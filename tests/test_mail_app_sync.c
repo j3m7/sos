@@ -33,7 +33,7 @@
 // --- the card ------------------------------------------------------------------------------------------
 
 static unsigned steps, at_step;         // at_step: 1 is before the first; 0: never
-static enum { GO_ON, CUT, OTHER, FULL, STAYS_FULL, DROP, MEANWHILE } then;   // the last two: before a command, not a file
+static enum { GO_ON, CUT, OTHER, FULL, STAYS_FULL, DROP, MEANWHILE, REFUSE } then;     // the last three: before a command, not a file
 static jmp_buf cut;
 static void (*other)(void);
 static bool inside;
@@ -41,7 +41,7 @@ static int fds[8];
 static unsigned nfds;
 
 static bool step(void) {                // false: the card refuses
-    if (inside || then == DROP || then == MEANWHILE)
+    if (inside || then >= DROP)
         return true;
     if (++steps != at_step && !(then == STAYS_FULL && at_step && steps > at_step))
         return true;
@@ -226,6 +226,15 @@ static fake_msg_t *msg(uint32_t uid) {
             return &srv.msgs[i];
     return NULL;
 }
+// The message's flags on each side; all bits: it isn't there.
+static unsigned there(uint32_t uid) {
+    const fake_msg_t *m = msg(uid);
+    return m ? m->flags : ~0u;
+}
+static unsigned flags_here(uint32_t uid) {
+    const store_file_t *f = file_of(uid);
+    return f ? f->flags : ~0u;
+}
 static bool sent(const char *what) { return strstr(srv.log, what) != NULL; }
 static void forget_log(void) { srv.log_len = 0; srv.log[0] = '\0'; }
 
@@ -254,11 +263,16 @@ static bool same_text(uint32_t uid) {
 static bool agree(void) {
     look();
     unsigned from = srv.n > opts.cap ? srv.n - opts.cap : 0;
-    bool ok = here.n == srv.n - from;
+    bool ok = true;
+    unsigned k = 0;
     for (unsigned i = from; ok && i < srv.n; i++)
-        ok = here.f[i - from].uid == srv.msgs[i].uid && here.f[i - from].flags == (srv.msgs[i].flags & 0x1f);
+        if (!(srv.msgs[i].flags & T)) { // marked as deleted: as good as gone
+            ok = k < here.n && here.f[k].uid == srv.msgs[i].uid && here.f[k].flags == (srv.msgs[i].flags & 0x1f);
+            k++;
+        }
+    ok = ok && k == here.n;
     for (unsigned i = from; ok && i < srv.n; i++)
-        ok = same_text(srv.msgs[i].uid);
+        ok = (srv.msgs[i].flags & T) || same_text(srv.msgs[i].uid);
     forget_log();
     ok = clean() && ok && !sent("STORE") && !sent("MOVE") && !sent("COPY") && !sent("EXPUNGE") && !sent("BODY") && !st.renamed;
     if (!ok) {
@@ -329,10 +343,10 @@ TEST(flags_both_ways) {
     CHECK(fake_imap_set_flags(&srv, 40, S));
     forget_log();
     CHECK(clean());
-    CHECK_EQ(msg(10)->flags, (unsigned)F);
-    CHECK_EQ(file_of(20)->flags, S | R);
-    CHECK_EQ(msg(30)->flags, (unsigned)F);
-    CHECK_EQ(file_of(30)->flags, F);
+    CHECK_EQ(there(10), (unsigned)F);
+    CHECK_EQ(flags_here(20), S | R);
+    CHECK_EQ(there(30), (unsigned)F);
+    CHECK_EQ(flags_here(30), F);
     CHECK_EQ(st.flags_sent, 3u);        // 10: two, 30: one
     CHECK_EQ(st.renamed, 2u);
     CHECK(agree());
@@ -420,7 +434,7 @@ TEST(without_move_or_uidplus) {
         CHECK(clean());
         CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 1u);
         CHECK(!file_of(20));
-        CHECK(caps ? !msg(20) : msg(20) && (msg(20)->flags & T));
+        CHECK(caps ? !msg(20) : msg(20) && there(20) == T);
         CHECK(clean());                 // marked at the server only: it doesn't come back, nor go twice
         CHECK(!file_of(20));
         CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 1u);
@@ -440,7 +454,7 @@ TEST(for_good_only_with_a_yes) {
     CHECK_EQ(st.unconfirmed, 1u);
     CHECK_EQ(st.old_requests, 1u);
     CHECK(!msg(30) && msg(20) && msg(40));
-    CHECK(file_of(20)->flags & T);
+    CHECK_EQ(flags_here(20) & ~S, (unsigned)T);
     CHECK(mark(40, T, 0));              // so the old yes doesn't count now
     CHECK(clean());
     CHECK_EQ(st.purged, 0u);
@@ -483,7 +497,7 @@ TEST(a_refused_change_is_kept) {
     CHECK(clean());
     CHECK_EQ(st.left, 5u);
     CHECK_EQ(srv.n, 5u);
-    CHECK(file_of(20)->flags & T);
+    CHECK_EQ(flags_here(20) & ~S, (unsigned)T);
     unsigned moves = 0;
     for (const char *p = srv.log; (p = strstr(p, "UID MOVE")); p++)
         moves++;
@@ -506,7 +520,7 @@ TEST(only_the_newest_are_kept) {
     for (uint32_t i = 6; i <= 9; i++)
         fake_imap_add(&srv, i, 0, "x");
     CHECK(clean());                     // 1 to 4 fall out, but what was changed is sent first
-    CHECK_EQ(msg(1)->flags, (unsigned)(F | R));
+    CHECK_EQ(there(1), (unsigned)(F | R));
     CHECK(!msg(2));
     CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 1u);
     look();
@@ -520,7 +534,7 @@ TEST(only_the_newest_are_kept) {
     CHECK(file_of(5) != NULL);
     srv.choose = NULL;
     CHECK(clean());
-    CHECK_EQ(msg(5)->flags, (unsigned)F);
+    CHECK_EQ(there(5), (unsigned)F);
     CHECK(!file_of(5));
     end();
 }
@@ -542,7 +556,7 @@ TEST(a_number_only_select_may_give) {
     CHECK_EQ(st.downloaded, 1u);
     CHECK(clean());
     CHECK(!st.reset);
-    CHECK_EQ(msg(10)->flags, (unsigned)F);
+    CHECK_EQ(there(10), (unsigned)F);
     CHECK(agree());
     end();
 }
@@ -558,7 +572,7 @@ TEST(a_lost_state_and_more_new_ones) {
     for (uint32_t i = 6; i <= 10; i++)
         fake_imap_add(&srv, i, 0, "x");
     CHECK(clean());
-    CHECK_EQ(msg(1)->flags, (unsigned)F);
+    CHECK_EQ(there(1), (unsigned)F);
     CHECK(!msg(2) && !msg(3) && msg(4) && msg(5));
     CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 1u);
     CHECK_EQ(fake_imap_box(&srv, "Work")->n, 1u);
@@ -592,6 +606,69 @@ TEST(copied_once_only) {
     CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 3u);
     CHECK_EQ(srv.n, 2u);
     end();
+}
+
+TEST(a_full_state) {
+    begin();
+    opts.cap = 5;
+    fake_imap_add(&srv, 1, 0, "old");
+    CHECK(clean());
+    CHECK(mark(1, F, 0));
+    static store_state_t s;             // records enough, of messages that have gone, and none for this one
+    static uint8_t b[STATE_FILE_MAX];
+    s.uidvalidity = srv.uidvalidity;
+    s.n = 0;
+    for (uint32_t i = 0; i < STORE_MAX; i++)
+        CHECK(store_add(&s, 1000 + i) != NULL);
+    CHECK(!store_add(&s, 1));
+    inside = true;
+    CHECK(store_state_save(state, &s, b));
+    inside = false;
+    for (uint32_t i = 5000; i < 5005; i++)
+        fake_imap_add(&srv, i, 0, "new");
+    CHECK(clean());
+    CHECK_EQ(st.left, 1u);
+    CHECK_EQ(st.downloaded, 5u);
+    CHECK(file_of(1) != NULL);          // it waits till there is room
+    CHECK(clean());
+    CHECK_EQ(there(1), (unsigned)F);
+    CHECK(agree());
+    end();
+}
+
+TEST(copied_for_one_target_only) {
+    for (int how = 0; how < 5; how++) {
+        five();
+        srv.caps = FAKE_CAP_UIDPLUS;
+        CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+        srv.choose = refuse_mark;
+        CHECK(clean());
+        srv.choose = NULL;
+        fake_box_t *work = fake_imap_box(&srv, "Work"), *trash = fake_imap_box(&srv, "Trash");
+        CHECK_EQ(work->n, 1u);
+        work->n = 0;                    // that copy is removed there
+        if (how == 0) {
+            CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Trash"));      // elsewhere now
+        } else if (how == 1) {          // taken back, and asked again
+            CHECK(store_unask(requests, "INBOX", srv.uidvalidity, 20, false));
+            CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+        } else if (how == 2) {          // deleted instead
+            CHECK(store_unask(requests, "INBOX", srv.uidvalidity, 20, false) && mark(20, T, 0));
+        } else if (how == 3) {          // asked again as it is
+            CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+        } else {                        // the memory of another target, left by a race
+            CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Trash"));
+            CHECK(store_copied(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+        }
+        CHECK(clean());
+        CHECK(!msg(20));
+        CHECK_EQ(work->n + trash->n, 1u);
+        CHECK_EQ(work->n, (unsigned)(how == 1 || how == 3));
+        inside = true;                  // and nothing of the request is left
+        CHECK(rmdir(requests) == 0);
+        inside = false;
+        end();
+    }
 }
 
 static unsigned elsewhere(void *arg, const char *cmd) {
@@ -636,7 +713,7 @@ TEST(in_portions) {
         CHECK(clean());
         stop_after = 0;
         CHECK(clean());
-        CHECK_EQ(msg(10)->flags & F, (unsigned)(k % 2 ? F : 0));
+        CHECK_EQ(there(10) & F, (unsigned)(k % 2 ? F : 0));
         CHECK(agree());
     }
     end();
@@ -698,8 +775,8 @@ TEST(a_lost_state) {
     CHECK(st.state_broken);
     CHECK_EQ(st.adopted, 4u);
     CHECK_EQ(st.downloaded, 0u);
-    CHECK_EQ(msg(10)->flags, (unsigned)(S | F));    // set on either side, so on both
-    CHECK_EQ(file_of(20)->flags, S);
+    CHECK_EQ(there(10), (unsigned)(S | F));    // set on either side, so on both
+    CHECK_EQ(flags_here(20), S);
     CHECK(!file_of(50));
     CHECK(agree());
     f = fopen(state, "wb");             // the firmware's: refused, and nothing is touched
@@ -723,7 +800,7 @@ TEST(two_files_of_one) {
     snprintf(line, sizeof line, "cp '%s' '%s'", a, b);
     CHECK(system(line) == 0);
     CHECK(clean());                     // the one with the agreed flags is the old one
-    CHECK_EQ(msg(20)->flags, (unsigned)F);
+    CHECK_EQ(there(20), (unsigned)F);
     CHECK(agree());
     CHECK(mail_maildir_path(maildir, 20, srv.uidvalidity, S, a, sizeof a));
     CHECK(__real_rename(b, a) == 0);
@@ -734,7 +811,7 @@ TEST(two_files_of_one) {
     CHECK(clean());                     // neither is: both stay, and nothing is sent
     CHECK_EQ(st.twice, 1u);
     CHECK(!sent("STORE"));
-    CHECK_EQ(msg(20)->flags, (unsigned)F);
+    CHECK_EQ(there(20), (unsigned)F);
     look();
     CHECK_EQ(here.n, 6u);
     end();
@@ -747,7 +824,7 @@ TEST(two_files_of_one) {
     for (uint32_t i = 60; i < 65; i++)
         fake_imap_add(&srv, i, 0, "new");
     CHECK(clean());
-    CHECK_EQ(msg(20)->flags, (unsigned)F);
+    CHECK_EQ(there(20), (unsigned)F);
     CHECK(agree());
     end();
 }
@@ -851,21 +928,23 @@ static unsigned in_box(const char *name, const char *subject) {
     return n;
 }
 
-// `again`: a copy may have been made twice (no MOVE, and the answer or the memory of it was lost).
-static bool as_wanted(bool again) {
+// no_move: the server has only COPY. again: then a copy may have been made twice, as its answer or the memory of it was lost.
+static bool as_wanted(bool no_move, bool again) {
     bool ok = true;
     for (uint32_t uid = 1; uid <= N; uid++) {
         char subject[24];
         snprintf(subject, sizeof subject, "number-%u-", uid);
         fake_msg_t *m = msg(uid);
+        if (m && no_move && (m->flags & T))
+            m = NULL;                   // the EXPUNGE was refused: marked, and as good as gone
         bool flags = m && (m->flags & 0x1f) == want[uid].flags, good;
         unsigned trash = in_box("Trash", subject), work = in_box("Work", subject);
         switch (want[uid].fate) {
         case STAYS:    good = flags && !trash && !work; break;
-        case TO_TRASH: good = !m && (trash == 1 || (again && trash)) && !work; break;
-        case TO_WORK:  good = !m && (work == 1 || (again && work)) && !trash; break;
+        case TO_TRASH: good = !m && (trash == 1 || (no_move && again && trash)) && !work; break;
+        case TO_WORK:  good = !m && (work == 1 || (no_move && again && work)) && !trash; break;
         case GONE:     good = !m && !trash && !work; break;
-        default:       good = (m ? flags && (!trash || again) : trash == 1) && !work; break;
+        default:       good = (m ? flags && (!trash || no_move) : trash == 1) && !work; break;
         }
         if (!good)
             printf("  %u: fate %d, flags %x, there %d %x, trash %u, work %u\n", uid, want[uid].fate, want[uid].flags, m != NULL,
@@ -882,6 +961,8 @@ static unsigned at_command(void *arg, const char *cmd) {
         return 0;
     if (then == DROP)
         return FAKE_DROP;
+    if (then == REFUSE)
+        return FAKE_REFUSE;
     for (int i = 0; i < 3; i++)
         change_there();
     return 0;
@@ -912,16 +993,16 @@ static unsigned story(unsigned number, int how, unsigned at) {
             change_there();
         }
     }
-    static const char *const names[] = { "", "cut", "another program", "refused", "all refused", "dropped", "the server" };
+    static const char *const names[] = { "", "cut", "another program", "refused", "all refused", "dropped", "the server", "said no" };
     then = how;
     other = number % 2 ? take_back : change_here;
     at_step = at;
     commands = 0;
-    if (how == DROP || how == MEANWHILE)
+    if (how >= DROP)
         srv.choose = at_command;
     int r = go();
     srv.choose = NULL;
-    unsigned n = how == DROP || how == MEANWHILE ? commands : steps;
+    unsigned n = how >= DROP ? commands : steps;
     static store_state_t s;
     static uint8_t b[STATE_FILE_MAX];
     state_load_t left = store_state_load(state, &s, b);
@@ -931,7 +1012,7 @@ static unsigned story(unsigned number, int how, unsigned at) {
         printf("r %d: %s\n", r, why);
     ok = clean() && ok;
     ok = clean() && ok;                 // a rename that lost its race is seen by the next one
-    ok = as_wanted(!(number % 3)) && ok;
+    ok = as_wanted(!(number % 3), how == CUT || how == FULL || how == STAYS_FULL || how == DROP) && ok;
     ok = agree() && ok;
     if (!ok)
         printf("story %u, %s before step %u of %u\n", number, names[how], at, n);
@@ -953,6 +1034,7 @@ TEST(another_program_before_every_step) { stories(OTHER, 0, 12); }
 TEST(the_card_refuses_a_step) { stories(FULL, 0, 8); }
 TEST(the_card_refuses_all_from_a_step_on) { stories(STAYS_FULL, 0, 8); }
 TEST(dropped_after_every_command) { stories(DROP, 0, 40); }
+TEST(a_no_to_every_command) { stories(REFUSE, 0, 40); }
 TEST(the_server_changes_at_every_command) { stories(MEANWHILE, 0, 40); }
 
 TEST_MAIN(RUN(first_sync);
@@ -970,6 +1052,8 @@ TEST_MAIN(RUN(first_sync);
           RUN(a_number_only_select_may_give);
           RUN(a_lost_state_and_more_new_ones);
           RUN(copied_once_only);
+          RUN(copied_for_one_target_only);
+          RUN(a_full_state);
           RUN(another_target_at_the_last_moment);
           RUN(in_portions);
           RUN(large_ones);
@@ -982,4 +1066,5 @@ TEST_MAIN(RUN(first_sync);
           RUN(the_card_refuses_a_step);
           RUN(the_card_refuses_all_from_a_step_on);
           RUN(dropped_after_every_command);
-          RUN(the_server_changes_at_every_command);)
+          RUN(the_server_changes_at_every_command);
+          RUN(a_no_to_every_command);)

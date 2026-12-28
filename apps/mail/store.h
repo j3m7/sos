@@ -31,7 +31,6 @@ enum {
     STORE_OVERSIZED = 1u << 2,          // the server sent more for it than it said. With STORE_HEADER but without
                                         // STORE_HERE: for its header too, so it isn't asked for again
     STORE_TRASHED   = 1u << 3,          // on a server without MOVE: its copy is in Trash, it is still to be marked here
-    STORE_COPIED    = 1u << 4,          // the same for a move
 };
 
 typedef struct {
@@ -76,10 +75,13 @@ bool store_drop_others(const char *maildir, uint32_t uidvalidity);
 
 // --- the requests ---
 // <dir>/<uidvalidity>-<uid>-<folder's hash>.move or .purge: "SOSREQ1\n", the folder and, for a move, the target, a line each.
+// Beside a move, .copied: the same text, by the sync, on a server without MOVE: the copy is at that target, and the message is
+// still to be marked. To ask anew or to take it back removes that first.
 
 typedef struct {
     uint32_t uid;
     bool purge;
+    bool copied;                        // to `target`
     char target[STORE_NAME_MAX + 1];    // "" with purge
 } store_req_t;
 
@@ -87,6 +89,7 @@ typedef struct {
 bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 bool store_unask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge);
 
+bool store_copied(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 // Does the request stand, for this target (NULL: for good)?
 bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 

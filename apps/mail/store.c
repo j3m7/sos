@@ -125,7 +125,7 @@ bool store_state_parse(const uint8_t *b, size_t n, store_state_t *st) {
         const uint8_t *p = b + STATE_HEADER + i * STATE_RECORD;
         store_rec_t r = { .uid = get4(p), .size = get4(p + 4), .flags = (uint16_t)(p[8] | p[9] << 8), .state = p[10] };
         const unsigned known = IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_FLAGGED | IMAP_FLAG_DRAFT;
-        if (r.uid <= last || (r.flags & ~known) || (r.state & ~0x1fu) || p[11])
+        if (r.uid <= last || (r.flags & ~known) || (r.state & ~0x0fu) || p[11])
             return false;
         last = r.uid;
         st->r[i] = r;
@@ -341,41 +341,59 @@ static uint32_t hash(const char *s) {
     return h;
 }
 
-static bool req_path(char out[STORE_PATH], const char *dir, const char *folder, uint32_t uv, uint32_t uid, bool purge) {
+typedef enum { MOVE, PURGE, COPIED } kind_t;
+static const char *const kinds[] = { "move", "purge", "copied" };
+
+static bool req_path(char out[STORE_PATH], const char *dir, const char *folder, uint32_t uv, uint32_t uid, kind_t kind) {
     int n = snprintf(out, STORE_PATH, "%s/%u-%u-%08x.%s", dir, (unsigned)uv, (unsigned)uid, (unsigned)hash(folder),
-                     purge ? "purge" : "move");
+                     kinds[kind]);
     if (n < STORE_PATH)
         return true;
     errno = ENAMETOOLONG;
     return false;
 }
 
-bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+static bool drop(const char *dir, const char *folder, uint32_t uv, uint32_t uid, kind_t kind) {
+    char path[STORE_PATH];
+    return req_path(path, dir, folder, uv, uid, kind) && (unlink(path) == 0 || errno == ENOENT);
+}
+
+static bool req_write(const char *dir, const char *folder, uint32_t uv, uint32_t uid, kind_t kind, const char *target) {
     char path[STORE_PATH], text[REQ_MAX];
     if (!plain_name(folder) || (target && !plain_name(target))) {
         errno = EINVAL;
         return false;
     }
-    if (!store_make_dirs(dir) || !req_path(path, dir, folder, uidvalidity, uid, !target))
+    if (!store_make_dirs(dir) || !req_path(path, dir, folder, uv, uid, kind))
         return false;
-    int n = snprintf(text, sizeof text, target ? "%s%s\n%s\n" : "%s%s\n", req_magic, folder, target);
+    int n = target ? snprintf(text, sizeof text, "%s%s\n%s\n", req_magic, folder, target)
+                   : snprintf(text, sizeof text, "%s%s\n", req_magic, folder);
     return write_file(path, (const uint8_t *)text, (size_t)n);
 }
 
+bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+    return (!target || drop(dir, folder, uidvalidity, uid, COPIED)) &&
+           req_write(dir, folder, uidvalidity, uid, target ? MOVE : PURGE, target);
+}
+
+bool store_copied(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+    return req_write(dir, folder, uidvalidity, uid, COPIED, target);
+}
+
 bool store_unask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge) {
-    char path[STORE_PATH];
-    return req_path(path, dir, folder, uidvalidity, uid, purge) && (unlink(path) == 0 || errno == ENOENT);
+    return (purge || drop(dir, folder, uidvalidity, uid, COPIED)) &&
+           drop(dir, folder, uidvalidity, uid, purge ? PURGE : MOVE);
 }
 
 // A request's name: its numbers and kind.
-static bool req_name(const char *s, uint32_t *uv, uint32_t *uid, uint32_t *h, bool *purge) {
+static bool req_name(const char *s, uint32_t *uv, uint32_t *uid, uint32_t *h, kind_t *kind) {
     unsigned a, b, c;
     int at = 0;
     char again[64];
     if (strlen(s) >= sizeof again || sscanf(s, "%u-%u-%x.%n", &a, &b, &c, &at) != 3 || !at)
         return false;
-    *purge = !strcmp(s + at, "purge");
-    snprintf(again, sizeof again, "%u-%u-%08x.%s", a, b, c, *purge ? "purge" : "move");
+    *kind = !strcmp(s + at, "purge") ? PURGE : !strcmp(s + at, "copied") ? COPIED : MOVE;
+    snprintf(again, sizeof again, "%u-%u-%08x.%s", a, b, c, kinds[*kind]);
     *uv = a;
     *uid = b;
     *h = c;
@@ -408,13 +426,14 @@ static bool req_read(const char *path, bool purge, char *b, size_t cap, char **f
 
 bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
     char path[STORE_PATH], text[REQ_MAX], *f, *t;
-    return req_path(path, dir, folder, uidvalidity, uid, !target) && req_read(path, !target, text, sizeof text, &f, &t) &&
+    return req_path(path, dir, folder, uidvalidity, uid, target ? MOVE : PURGE) && req_read(path, !target, text, sizeof text, &f, &t) &&
            !strcmp(f, folder) && (!target || !strcmp(t, target));
 }
 
+static int rank(const store_req_t *r) { return r->purge ? 0 : r->copied ? 2 : 1; }     // a move, then its .copied
 static int by_req(const void *a, const void *b) {
     const store_req_t *x = a, *y = b;
-    return x->uid != y->uid ? (x->uid < y->uid ? -1 : 1) : (int)x->purge - (int)y->purge;
+    return x->uid != y->uid ? (x->uid < y->uid ? -1 : 1) : rank(x) - rank(y);
 }
 
 bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, store_req_t **to, unsigned *n,
@@ -422,7 +441,7 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
     store_req_t *all = NULL;
     unsigned room = 0;
     uint32_t mine = hash(folder), gone[16][2];
-    bool gone_purge[16];
+    kind_t gone_kind[16];
     unsigned ngone = 0;
     int e = 0;
     *to = NULL;
@@ -438,12 +457,12 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
             break;
         }
         uint32_t uv, uid, h;
-        bool purge;
+        kind_t kind;
         char path[STORE_PATH], text[REQ_MAX], *f, *t;
-        if (!req_name(entry->d_name, &uv, &uid, &h, &purge) || h != mine)
+        if (!req_name(entry->d_name, &uv, &uid, &h, &kind) || h != mine)
             continue;
         if (snprintf(path, sizeof path, "%s/%s", dir, entry->d_name) >= (int)sizeof path ||
-            !req_read(path, purge, text, sizeof text, &f, &t)) {
+            !req_read(path, kind == PURGE, text, sizeof text, &f, &t)) {
             ++*bad;
             continue;
         }
@@ -453,7 +472,7 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
             if (ngone < 16) {           // the rest at the next sync
                 gone[ngone][0] = uv;
                 gone[ngone][1] = uid;
-                gone_purge[ngone++] = purge;
+                gone_kind[ngone++] = kind;
             }
             continue;
         }
@@ -466,7 +485,7 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
             }
             all = more;
         }
-        all[*n] = (store_req_t){ .uid = uid, .purge = purge };
+        all[*n] = (store_req_t){ .uid = uid, .purge = kind == PURGE, .copied = kind == COPIED };
         if (t)
             strcpy(all[*n].target, t);
         ++*n;
@@ -480,9 +499,22 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
     }
     *to = all;
     for (unsigned i = 0; i < ngone; i++)
-        if (store_unask(dir, folder, gone[i][0], gone[i][1], gone_purge[i]))
+        if (drop(dir, folder, gone[i][0], gone[i][1], gone_kind[i]) && gone_kind[i] != COPIED)
             ++*old;
-    if (all)
-        qsort(all, *n, sizeof *all, by_req);
+    if (!all)
+        return true;
+    // A .copied counts for the move of its own target only; one without it is left over.
+    qsort(all, *n, sizeof *all, by_req);
+    unsigned k = 0;
+    for (unsigned i = 0; i < *n; i++) {
+        if (!all[i].copied) {
+            all[k++] = all[i];
+        } else if (k && all[k - 1].uid == all[i].uid && !all[k - 1].purge && !strcmp(all[k - 1].target, all[i].target)) {
+            all[k - 1].copied = true;
+        } else {
+            drop(dir, folder, uidvalidity, all[i].uid, COPIED);
+        }
+    }
+    *n = k;
     return true;
 }

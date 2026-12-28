@@ -442,7 +442,7 @@ static bool decide(sync_t *y) {
             r = store_add(&y->state, w->uid);
             if (!r) {                   // full, by what is no longer among the newest: once that has gone
                 y->st->left++;
-                y->st->uncertain |= w->beyond;
+                w->beyond = false;      // it stays till then
                 continue;
             }
             r->size = w->size;
@@ -462,12 +462,11 @@ static bool decide(sync_t *y) {
         w->set = (uint8_t)(ours & here);
         w->clear = (uint8_t)(ours & ~here);
         decide_act(y, w);
-        unsigned keep = w->act == ACT_DELETE ? STORE_TRASHED : w->act == ACT_MOVE ? STORE_COPIED : 0;
-        if (r->state & (STORE_TRASHED | STORE_COPIED) & ~keep) {        // taken back since
-            r->state &= (uint8_t)~((STORE_TRASHED | STORE_COPIED) & ~keep);
+        if (w->act != ACT_DELETE && (r->state & STORE_TRASHED)) {       // taken back since
+            r->state &= (uint8_t)~STORE_TRASHED;
             y->unsaved++;
         }
-        w->copied = r->state & keep;
+        w->copied = w->act == ACT_MOVE ? request(y, w->uid, false)->copied : r->state & STORE_TRASHED;
         if (!theirs || w->act)          // it goes anyway
             continue;
         unsigned name = (w->here & ~theirs) | (there & theirs);
@@ -594,10 +593,13 @@ static bool send_copies(sync_t *y, unsigned what, const char *to, size_t budget)
         for (unsigned i = first; i < at; i++) {
             row_t *w = &y->row[i];
             store_rec_t *r = wants_copy(w, what) ? store_find(&y->state, w->uid) : NULL;
-            if (r) {
-                r->state |= w->act == ACT_MOVE ? STORE_COPIED : STORE_TRASHED;
-                w->copied = true;
-            }
+            if (!r)
+                continue;
+            if (w->act == ACT_DELETE)
+                r->state |= STORE_TRASHED;
+            else if (!store_copied(y->o->requests, y->o->folder, y->uidvalidity, w->uid, to))
+                return card(y, "a request can't be written");
+            w->copied = true;
         }
         if (!save(y))
             return false;
@@ -680,7 +682,7 @@ static bool drop_gone(sync_t *y) {
         if (uid == last || find_row(y, uid))
             continue;
         last = uid;
-        if (changed_here(y, uid))
+        if (store_find(&y->state, uid) && changed_here(y, uid))
             y->st->dropped++;
         if (!remove_files(y, uid)) {
             y->st->left++;
