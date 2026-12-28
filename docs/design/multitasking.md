@@ -4,6 +4,11 @@ Status (2026-12-27): **an overview, nothing of it is built.** The user agreed to
 of §6 in a conversation the same day, and answered the questions (§7). Each step gets a design note of its own before
 its code. A first experiment with boxed calls ran in QEMU and on dev-3 (§4.1). §8 says what is not verified.
 
+**Since 2026-12-28 the direction is another one:** [processes.md](processes.md), a kernel with everything else in processes. What reads a stranger's
+bytes then runs outside the kernel as a whole, so §4's boxed calls and steps 2 and 2b of §6 are **not going to be built**. §2, §3
+and what the experiment found (§4.1) still hold and are used there. Its §8 has the steps now, and its §10 asks again
+how many programs run at once and whether they may start one another.
+
 ## 1. Where SOS stands
 
 | | Core 0 | Core 1 |
@@ -74,7 +79,7 @@ fair the order. The measurement shows which calls have to be split up.
 
 **Not in it:** threads or a preemptive scheduler on core 0, and priorities, unless a measurement asks for them.
 
-## 4. Boxed calls on core 0
+## 4. Boxed calls on core 0 (dropped)
 
 **The idea:** core 0 drops its privilege for one function that reads untrusted bytes. The MPU opens only that
 function's memory and the code, on a stack of its own. The function ends with a supervisor call, core 0 is
@@ -140,8 +145,8 @@ and `core1_regions.c` as they are. It ran in QEMU (`mps3-an524`) and on dev-3, t
 | # | What | Boards | Judged by |
 |---|---|---|---|
 | 1 | The time of each kind of call on core 0, in test builds | Plus 2 W | A program reads, writes and syncs files while someone types over SSH: which call is the longest, and what typing feels of it |
-| 2 | The boxed call, with the request parser | both | Functions that write outside, loop for ever, overflow the stack or return bad pointers: each ends in a refused request, and the board goes on. The time a call adds |
-| 2b | Decompression in the box | both | Its speed against today's |
+| 2 (dropped) | The boxed call, with the request parser | both | Functions that write outside, loop for ever, overflow the stack or return bad pointers: each ends in a refused request, and the board goes on. The time a call adds |
+| 2b (dropped) | Decompression in the box | both | Its speed against today's |
 | 3 | Ending one program without a reset of core 1 | Plus 2 W | The hostile programs of `sdk/tests/hostile`, with one program at a time; nothing of a program is left for the next |
 | 4 | Two programs, switching when one waits; fair turns and limits; the shell's commands | Plus 2 W | An IRC client beside a program that copies files; neither reaches the other's memory; one ends and the other goes on |
 | 5 | The timer | Plus 2 W | A program that only computes beside one that is used |
