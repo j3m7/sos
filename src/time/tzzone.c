@@ -558,6 +558,7 @@ typedef enum { FROM_COPY, FROM_BEGIN, FROM_PLACE } from_phase_t;
 
 typedef struct {
     fs_file_t in;                           // the file given
+    fs_id_t in_id;                          // only this one is removed at the end
     bool in_open;
     stage_t out;                            // the bundle, staged in /sys/tmp
     char buf[1024];
@@ -632,6 +633,14 @@ static bool from_copy(shell_t *sh, from_job_t *c, bool *complete) {
     return true;
 }
 
+// Removes the file given, if its name is still the file that was read: it can be renamed meanwhile, and
+// another put there. A frame of its own for the fs_stat_t.
+static __attribute__((noinline)) bool remove_given(const fs_cred_t *who, const from_job_t *c) {
+    fs_stat_t st;
+    return fs_stat(who, c->src, &st) == FS_OK && st.id.ino == c->in_id.ino &&
+           st.id.gen == c->in_id.gen && fs_remove(who, c->src) == FS_OK;
+}
+
 static bool from_step(shell_t *sh, void *arg, bool cancel) {
     from_job_t *c = arg;
     if (cancel)
@@ -658,7 +667,7 @@ static bool from_step(shell_t *sh, void *arg, bool cancel) {
         return true;
     // The file given is the person's (root's: files_cred() is FS_ROOT).
     if (r == PLACE_DONE && strcmp(c->src, TZZONE_BUNDLE) != 0 &&
-        fs_remove(files_cred(sh), c->src) == FS_OK)
+        remove_given(files_cred(sh), c))
         shell_eprintf(sh, "removed %s\n", c->src);
     return from_end(c);
 }
@@ -724,6 +733,9 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     }
     if (err == FS_OK && (err = fs_open(&c->in, who, src, FS_O_READ)) == FS_OK) {
         c->in_open = true;
+        err = fs_file_id(&c->in, &c->in_id);
+    }
+    if (err == FS_OK) {
         err = fs_read(&c->in, c->buf, sizeof(c->buf), &c->got);
     }
     // gzip's first two bytes. A plain bundle never starts with 0x1f: its first line is its

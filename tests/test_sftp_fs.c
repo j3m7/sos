@@ -507,6 +507,9 @@ TEST(fsetstat_leaves_another_file_alone) {
     CHECK_EQ(sftp_fs_fsettime(fd, T_1975), -1);
     CHECK_EQ(sftp_fs_fchmod(fd, 0600), -1);
     CHECK_EQ(sftp_fs_fchown(fd, was.uid, was.gid), -1);
+    CHECK_EQ(sftp_fs_fstat(fd, &now_is), 0);                // FSTAT tells of the open file
+    CHECK(now_is.id.ino != was.id.ino && now_is.mtime.sec == T_2025);
+    CHECK_EQ(sftp_fs_fstat(-1, &now_is), -1);
     CHECK_EQ(fs_stat(&FS_ROOT, "/old", &now_is), FS_OK);
     CHECK_EQ(now_is.mode, was.mode);
     CHECK_EQ(card_mtime("/old"), T_2025 + 2);

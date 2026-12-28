@@ -309,7 +309,8 @@ FatFs would allow. Over lwext4 the table is all there is.
   handle (§2).
 - **Renaming a file that is open** (2026-12-27): its readers read on, whoever they are, since a handle knows its
   inode and not its name. Open to write it is `FS_BUSY`, and in `/sys/log` the readers lose it, by the
-  next rule. Before, every open file was refused, as FatFs's lock had it. Whoever keeps a path beside
+  next rule. Before, this was `FS_BUSY` too, as FatFs's lock had it, but
+  for root, the system and the owner, who took the file from other users' readers. Whoever keeps a path beside
   an open handle must compare the two (`fs_file_id()`, `fs_stat()`) before it changes anything by the path:
   `gunzip` before it deletes its input, SFTP's `FSETSTAT`.
 - **Readers give way to the log** (decision §12, 17). Today `logreaders.c` records every

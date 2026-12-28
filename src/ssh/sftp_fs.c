@@ -500,6 +500,11 @@ int sftp_fs_stat(const char *path, fs_stat_t *st) {
     return err == FS_OK ? 0 : sftp_fs_refused(err) ? WS_PERMISSIONS : -1;
 }
 
+int sftp_fs_fstat(int fd, fs_stat_t *st) {
+    fs_file_t *f = get(fd);
+    return f && sftp_fs_cred() && fs_fstat(f, st) == FS_OK ? 0 : -1;
+}
+
 int sftp_fs_closedir(fs_dir_t *dir, const void *session) {
     for (int i = 0; i < SFTP_MAX_DIRS; i++) {
         if (dir_session[i] == session) {
