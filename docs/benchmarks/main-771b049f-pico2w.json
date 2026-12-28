@@ -1,0 +1,194 @@
+{
+ "schema": 1,
+ "label": "main",
+ "started": "2026-12-28 19:31 UTC",
+ "seconds": 157,
+ "board": {
+  "name": "Pico 2 W + Adalogger",
+  "card": null
+ },
+ "image": {
+  "version": "SOS v0.2.0-1748-g771b049fac1e (771b049fac1e)",
+  "commit": "771b049fac1e"
+ },
+ "options": {
+  "repeat": 3,
+  "size_kb": 4096,
+  "text_kb": 1024,
+  "files": 1000,
+  "small": 50,
+  "messages": 250,
+  "quick": false,
+  "groups": [
+   "lua"
+  ]
+ },
+ "group_seconds": {
+  "lua": 155.9
+ },
+ "results": {
+  "lua.start": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`lua -e 'print(1)'`",
+   "samples": [
+    48.789,
+    42.028,
+    44.905,
+    44.256,
+    52.256
+   ],
+   "value": 44.905
+  },
+  "lua.request": {
+   "group": "lua",
+   "unit": "us",
+   "better": "lower",
+   "title": "one sos.time() request to core 0, timed by the board",
+   "samples": [
+    459.553,
+    459.084,
+    462.392
+   ],
+   "value": 459.553,
+   "extra": {
+    "calls": 2000
+   }
+  },
+  "lua.loop": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "an arithmetic loop",
+   "samples": [
+    2918.403,
+    2917.479,
+    2979.406
+   ],
+   "value": 2918.403,
+   "extra": {
+    "iterations": 1500000
+   }
+  },
+  "lua.loop_inner": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "the arithmetic loop, timed by the board",
+   "samples": [
+    2861.688,
+    2860.473,
+    2860.164
+   ],
+   "value": 2860.473,
+   "extra": {
+    "iterations": 1500000
+   }
+  },
+  "lua.string": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "tostring, table.concat, gsub",
+   "samples": [
+    1325.098,
+    1363.772,
+    1311.83
+   ],
+   "value": 1325.098,
+   "extra": {
+    "rounds": 40
+   }
+  },
+  "lua.float": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "multiply-adds of doubles, timed by the board",
+   "samples": [
+    1135.612,
+    1144.037,
+    1136.938
+   ],
+   "value": 1136.938,
+   "extra": {
+    "iterations": 500000
+   }
+  },
+  "lua.table": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "filling and summing a table of numbers, timed by the board",
+   "samples": [
+    974.483,
+    976.622,
+    968.073
+   ],
+   "value": 974.483,
+   "extra": {
+    "numbers": 2000,
+    "rounds": 100
+   }
+  },
+  "lua.call": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "function calls (a recursive fib), timed by the board",
+   "samples": [
+    355.07,
+    355.66,
+    356.233
+   ],
+   "value": 355.66,
+   "extra": {
+    "fib": 24
+   }
+  },
+  "lua.hash": {
+   "group": "lua",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "sos.hash sha256, 4 KB at a time",
+   "samples": [
+    874.861,
+    915.106,
+    765.169
+   ],
+   "value": 874.861
+  },
+  "lua.print": {
+   "group": "lua",
+   "unit": "KB/s",
+   "better": "higher",
+   "title": "`print` of lines to the terminal",
+   "samples": [
+    257.912,
+    267.419,
+    268.779
+   ],
+   "value": 267.419
+  },
+  "lua.start_cold": {
+   "group": "lua",
+   "unit": "ms",
+   "better": "lower",
+   "title": "`lua -e 'print(1)'` with core 1 parked",
+   "samples": [
+    57.653,
+    54.792,
+    49.587
+   ],
+   "value": 54.792,
+   "extra": {
+    "park_wait_s": 35
+   }
+  }
+ },
+ "skipped": {
+  "lua.table_sram": "no PSRAM: lua.table is in SRAM"
+ },
+ "failed": {}
+}
