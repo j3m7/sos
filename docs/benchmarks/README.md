@@ -45,6 +45,64 @@ tens of percent on them (below), so the log makes no better-or-worse call on tho
 word the table shows. The card and processor figures (`fs.*`, `hash.*`, `pipes.*`, `dir.*`, the
 other `lua.*`, `mail.list`) repeat within a few percent, and a word on them means something.
 
+### Lua only: main (b8dce834) to main (771b049f), 2026-12-28
+
+`bench.py run --only lua` with the default options, for the four figures that came with #1140
+(`lua.float`, `lua.table`, `lua.table_sram`, `lua.call`). Both boards at the default 150 MHz, both with
+the same commit, every script's result checked:
+
+| board | image | it took | result |
+|---|---|---:|---|
+| Pico 2 W + Adalogger | `771b049fac1e` | 2.6 min | [page](main-771b049f-pico2w.md), [json](main-771b049f-pico2w.json) |
+| Pico Plus 2 W | `771b049fac1e` | 3.0 min | [page](main-771b049f-picoplus2w.md), [json](main-771b049f-picoplus2w.json) |
+
+#### Pico 2 W
+
+| benchmark | unit | b8dce834 | 771b049f | change | | what |
+|---|---|---:|---:|---:|---|---|
+| `lua.start` | ms | 39.5 | 44.9 | +13.6 % | noise | `lua -e 'print(1)'` |
+| `lua.request` | us | - | 460 |  | new | one sos.time() request to core 0, timed by the board |
+| `lua.loop` | ms | 4,665 | 2,918 | -37.4 % | **better** | an arithmetic loop |
+| `lua.loop_inner` | ms | - | 2,860 |  | new | the arithmetic loop, timed by the board |
+| `lua.string` | ms | 1,798 | 1,325 | -26.3 % | **better** | tostring, table.concat, gsub |
+| `lua.float` | ms | - | 1,137 |  | new | multiply-adds of doubles, timed by the board |
+| `lua.table` | ms | - | 974 |  | new | filling and summing a table of numbers, timed by the board |
+| `lua.call` | ms | - | 356 |  | new | function calls (a recursive fib), timed by the board |
+| `lua.hash` | KB/s | 298 | 875 | +193.5 % | **better** | sos.hash sha256, 4 KB at a time |
+| `lua.print` | KB/s | 95.5 | 267 | +180.1 % | **better** | `print` of lines to the terminal |
+| `lua.start_cold` | ms | - | 54.8 |  | new | `lua -e 'print(1)'` with core 1 parked |
+
+#### Pico Plus 2 W
+
+| benchmark | unit | b8dce834 | 771b049f | change | | what |
+|---|---|---:|---:|---:|---|---|
+| `lua.start` | ms | 41.9 | 364 | +768.0 % | **worse** | `lua -e 'print(1)'` |
+| `lua.request` | us | - | 562 |  | new | one sos.time() request to core 0, timed by the board |
+| `lua.loop` | ms | 4,706 | 3,548 | -24.6 % | **better** | an arithmetic loop |
+| `lua.loop_inner` | ms | - | 3,157 |  | new | the arithmetic loop, timed by the board |
+| `lua.string` | ms | 1,484 | 1,951 | +31.4 % | **worse** | tostring, table.concat, gsub |
+| `lua.float` | ms | - | 1,225 |  | new | multiply-adds of doubles, timed by the board |
+| `lua.table` | ms | - | 2,052 |  | new | filling and summing a table of numbers, timed by the board |
+| `lua.table_sram` | ms | - | 941 |  | new | the same with the script's memory in SRAM (`lua -s`) |
+| `lua.call` | ms | - | 423 |  | new | function calls (a recursive fib), timed by the board |
+| `lua.hash` | KB/s | 297 | 659 | +122.1 % | **better** | sos.hash sha256, 4 KB at a time |
+| `lua.print` | KB/s | 139 | 206 | +47.5 % | **better** | `print` of lines to the terminal |
+| `lua.start_cold` | ms | - | 380 |  | new | `lua -e 'print(1)'` with core 1 parked |
+
+- **Tables take 2.2 times as long in PSRAM** (`lua.table` 2,052 ms, `lua.table_sram` 941 ms, one script on
+  one board). PSRAM is where a script's memory is by default on a Pico Plus 2 W; `lua -s` puts it in SRAM,
+  and then the figure is the Pico 2 W's (974 ms), which has only that.
+- **A script starts 0.3 s later on a Pico Plus 2 W than on a Pico 2 W** (`lua.start` 364 and 45 ms): its
+  2 MB of PSRAM are cleared for each script, which was accepted on 2026-12-25.
+- **Calls and floating point are 19 % and 8 % slower on the Pico Plus 2 W.** Scripts run there without the
+  processor's privilege and with their memory in PSRAM; how much each costs wasn't measured.
+- **At 218 MHz** a Pico Plus 2 W took 793 ms for `lua.float`, 1,264 for `lua.table`, 590 for
+  `lua.table_sram`, 263 for `lua.call` and 230 for `lua.start` (204e2da15, a day earlier): 35 to 38 % less
+  than here.
+- **The loop, the hash and `print` are faster than in b8dce834 on both boards, `lua.string` on one only.**
+  Which changes did it wasn't looked into, and one figure between two builds says little by itself (below:
+  27 % from where the code is in flash).
+
 ### v0.1.0 to main (b8dce834), 2026-12-08
 
 Three runs with `bench.py` at a43a0526, default options, each on a card formatted just before:
