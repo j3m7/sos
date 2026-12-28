@@ -120,7 +120,7 @@ class Program:
         self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17,
+    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17,
              "ctrl-g": 7, "ctrl-k": 11, "ctrl-u": 21, "shift-down": 0x111}
 
     @staticmethod
