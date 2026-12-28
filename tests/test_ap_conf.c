@@ -31,6 +31,21 @@ TEST(defaults) {
     CHECK(address == 0xc0a80401 && prefix == 24);
 }
 
+TEST(security) {
+    memset(&net, 0, sizeof(net));
+    CHECK(!ap_conf_set_security(&net, "wpa3") && ap_conf_security(&net) == AP_WPA3);
+    CHECK(!ap_conf_set_security(&net, "wpa3-wpa2") && ap_conf_security(&net) == AP_WPA3_WPA2);
+    static const char *const bad[] = {"", "wpa", "WPA3", "wpa2-wpa3", "wpa3 ", "open", "3"};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(ap_conf_set_security(&net, bad[i]));
+    CHECK_EQ(net.ap_security, AP_WPA3_WPA2);        // a refused one changes nothing
+    CHECK(!ap_conf_set_security(&net, "wpa2") && net.ap_security == AP_WPA2);      // chosen, not the default
+    CHECK(!ap_conf_set_security(&net, "default") && net.ap_security == 0);
+    CHECK(!strcmp(ap_conf_security_name(AP_WPA3), "WPA3"));
+    CHECK(!strcmp(ap_conf_security_name(AP_WPA3_WPA2), "WPA3 and WPA2"));
+    CHECK(!ap_conf_security_name(0) && !ap_conf_security_name(4) && !ap_conf_security_name(255));
+}
+
 TEST(names) {
     memset(&net, 0, sizeof(net));
     char name[AP_NAME_MAX + 1];
@@ -137,4 +152,4 @@ TEST(overlaps) {
     CHECK(!ap_conf_overlaps(0xc0a80401, 28, 0xc0a80411, 28));
 }
 
-TEST_MAIN(RUN(defaults); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)
+TEST_MAIN(RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)

@@ -22,6 +22,7 @@ typedef struct {
     // While it is up, what it started with: `wifi ap set` and `key new` count from the next start.
     const char *name;
     unsigned channel;
+    unsigned security;                      // AP_WPA2 and so on (net/ap_conf.h)
     uint32_t address;
     uint8_t prefix;
     bool old_key;                           // `key new` since
@@ -39,6 +40,8 @@ void wifi_ap_poll(void);
 bool wifi_ap_stop(void);
 void wifi_ap_status(wifi_ap_status_t *out);
 void wifi_ap_key_changed(void);             // the saved passphrase is another one now
+// With what is saved now it can't start before the board restarts: the chip keeps another WPA3 password.
+bool wifi_ap_needs_restart(void);
 #define WIFI_AP_CLIENTS_MAX 16u
 // The hardware addresses of the clients that are on it: how many. Asks the chip.
 unsigned wifi_ap_clients(uint8_t macs[WIFI_AP_CLIENTS_MAX][6]);

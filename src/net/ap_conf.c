@@ -49,6 +49,12 @@ unsigned ap_conf_security(const settings_network_t *net) {
     return net->ap_security ? net->ap_security : AP_WPA2;
 }
 
+const char *ap_conf_security_name(unsigned security) {
+    static const char *const names[] = {
+        [AP_WPA2] = "WPA2", [AP_WPA3] = "WPA3", [AP_WPA3_WPA2] = "WPA3 and WPA2"};
+    return security < sizeof(names) / sizeof(names[0]) ? names[security] : NULL;
+}
+
 void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix) {
     const uint8_t *a = net->ap_addr;
     *address = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
@@ -104,6 +110,19 @@ const char *ap_conf_set_address(settings_network_t *net, const char *text) {
         net->ap_addr[i] = (uint8_t)(address >> (24 - 8 * i));
     net->ap_prefix = (uint8_t)prefix;
     return NULL;
+}
+
+const char *ap_conf_set_security(settings_network_t *net, const char *text) {
+    static const struct {
+        const char *text;
+        uint8_t security;
+    } known[] = {{"default", 0}, {"wpa2", AP_WPA2}, {"wpa3", AP_WPA3}, {"wpa3-wpa2", AP_WPA3_WPA2}};
+    for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+        if (!strcmp(text, known[i].text)) {
+            net->ap_security = known[i].security;
+            return NULL;
+        }
+    return "wpa2, wpa3 or wpa3-wpa2 (both)";
 }
 
 void ap_conf_password(const uint8_t random[AP_PASSWORD_LEN], char out[AP_PASSWORD_LEN + 1]) {

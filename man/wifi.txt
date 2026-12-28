@@ -12,7 +12,8 @@ SYNOPSIS
     wifi ap                                                (root)
     wifi ap on | off | key [new]                   (console only)
     wifi ap set name <name> | channel <n>                  (root)
-    wifi ap set address <address>/<length> | security wpa2 (root)
+    wifi ap set address <address>/<length>                 (root)
+    wifi ap set security wpa2 | wpa3 | wpa3-wpa2           (root)
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -108,7 +109,8 @@ DESCRIPTION
     The board then joins no other network and doesn't scan: 'wifi ap off'
     goes back to the saved ones. Both are for the USB console, as they end
     every session over the network. 'wifi ap key' shows the passphrase, and
-    'wifi ap key new' makes another, which every client must be told.
+    'wifi ap key new' makes another, which every client must be told. With
+    WPA3 it takes a 'reboot' too: the Wi-Fi chip keeps the old one until then.
 
     Clients aren't told when it stops: they wait, and are back some seconds
     after it is. After 'wifi ap off', use 'wifi connect' on a client that is
@@ -120,7 +122,11 @@ DESCRIPTION
         channel     1 to 11, or 13 where the country allows it; else 6
         address     the board's own there, in a private network of /24 to
                     /28; else 192.168.4.1/24
-        security    wpa2, the only one so far
+        security    wpa2, which every device knows and the default; wpa3,
+                    which keeps what was sent before from someone who
+                    learns the passphrase later; or wpa3-wpa2, where each
+                    device takes the one it knows. SOS boards join with
+                    WPA2, so wpa3 alone keeps them out
     The board gives each client an address (DHCP) and shows it with the name
     the client gave, if no other has that name. An address set by hand on a
     client also works: take one below .10, as the board gives out those from
