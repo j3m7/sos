@@ -54,6 +54,16 @@ EOF
     [ "$(grep -c '^<9>line 50 of the text *<0>$' "$work/out")" = 1 ]
     keys "30x6 enter end show q q" t
     has "line 60 of the text"
+    keys "30x6 enter end show J show q q" t
+    has "line 5 of the text"                                            # started again: from its first line
+    [ "$(grep -c '^line 60 of the text$' "$work/out")" = 1 ]
+    # No newline at its end; nothing at all.
+    printf 'a\nlast' > "$work/root/e"
+    keys "30x6 show q" e
+    has "last"
+    : > "$work/root/e"
+    keys "30x6 enter e X ctrl-o ctrl-q show q" e
+    has "X"
     # A match in the pager, in reverse between plain text.
     keys "30x6 enter / 4 0 enter marks q q" t
     has "line <8>40<0> of the text"

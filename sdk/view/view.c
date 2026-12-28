@@ -212,7 +212,7 @@ _Static_assert((int)SOS_KEY_UP == KEY_UP && (int)SOS_KEY_PGDN == KEY_PGDN && (in
                SOS_KEY_SHIFT_CTRL_END - SOS_KEY_SHIFT_UP == KEY_SHIFT_CTRL_END - KEY_SHIFT_UP, "the keys' numbers");
 
 int view_key(screen_t *s, int ms) {
-    if (s != shown) {
+    if (s != shown || s->row != scratch) {      // another, or the same one started again
         shown = s;
         screen_set_row(s, scratch, SCREEN_COLS_MAX);
         screen_new_terminal(s);

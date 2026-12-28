@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// views <file>: the file's lines as a list (view/view.h). Enter shows the file from that line in the pager over it, `e`
-// opens the editor over it (Ctrl-O saves), `q` goes back or ends. views.sh runs it; it is also the example of all three.
+// views <file>: the file's lines as a list (view/view.h). Enter shows the file in the pager over it (there, `J` starts
+// it again), `e` opens the editor over it (Ctrl-O saves), `q` goes back or ends. views.sh runs it; it is also the example of all three.
 
 #include <errno.h>
 #include <stdio.h>
@@ -41,7 +41,7 @@ static bool load(void) {
     text[size] = '\0';
     lines = 0;
     for (size_t i = 0; i < size; i++)
-        lines += text[i] == '\n';
+        lines += text[i] == '\n' || i == size - 1;      // the last one may have no end
     line = malloc((lines + 1) * sizeof *line);
     if (!line)
         return false;
@@ -50,6 +50,7 @@ static bool load(void) {
     for (size_t i = 0; i < size; i++)
         if (text[i] == '\n')
             line[k++] = i + 1;
+    line[lines] = size && text[size - 1] != '\n' ? size + 1 : size;
     return true;
 }
 
@@ -70,6 +71,7 @@ static unsigned attr(void *ctx, size_t i) {
 }
 
 static int page(void) {
+again:;
     pager_source_t src = { .read = pager_read_mem, .ctx = text, .size = size };
     int key = 0;
     if (!pager_init(&pager, name, src, 0))
@@ -79,23 +81,31 @@ static int page(void) {
             pager_resize(&pager, view_rows(), view_cols());
         else if (key == KEYS_NONE)
             pager_step(&pager, view_now_us());
-        else if (pager_key(&pager, key) == PAGER_QUIT)
+        else if (key == 'J' || pager_key(&pager, key) == PAGER_QUIT)
             break;
     }
     pager_free(&pager);
+    if (key == 'J')                     // as a mail reader goes on to the next message
+        goto again;
     return key;
 }
 
+// To a new file, which then takes the place of the old one: a full card loses nothing.
 static bool save(void) {
-    static char part[1024];
-    FILE *f = fopen(name, "wb");
+    static char part[1024], new[256];
+    if (snprintf(new, sizeof new, "%s.new", name) >= (int)sizeof new)
+        return false;
+    FILE *f = fopen(new, "wb");
     if (!f)
         return false;
     size_t at = 0, n;
     bool ok = true;
     while (ok && (n = editor_export(&editor, &at, part, sizeof part)) > 0)
         ok = fwrite(part, 1, n, f) == n;
-    return !fclose(f) && ok;
+    ok = !fclose(f) && ok && !rename(new, name);
+    if (!ok)
+        remove(new);
+    return ok;
 }
 
 static int edit(void) {

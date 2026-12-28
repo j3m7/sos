@@ -19,7 +19,8 @@
 //     view_close();
 //
 // One over another (a message over the list) is another screen given to view_key(): it is drawn whole when it changes.
-// The first key for each is KEY_RESIZED, and again after a new size. Ctrl-C ends the program and never comes, so
+// The first key for each is KEY_RESIZED, and again after a new size. A row of more than 4,087 bytes (some 400 columns of
+// characters with marks) is cut. Ctrl-C ends the program and never comes, so
 // what it does in the three (stop a search, copy) isn't there: Ctrl-G stops a search too.
 
 #ifndef SOS_VIEW_H
