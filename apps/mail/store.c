@@ -54,7 +54,7 @@ static long read_file(const char *path, uint8_t *to, size_t cap) {
 }
 
 // The whole file in one step: beside it, then renamed over it.
-static bool write_file(const char *path, const uint8_t *b, size_t n) {
+bool store_write(const char *path, const uint8_t *b, size_t n) {
     char tmp[STORE_PATH + 8];
     if (snprintf(tmp, sizeof tmp, "%s.part", path) >= (int)sizeof tmp) {
         errno = ENAMETOOLONG;
@@ -169,7 +169,7 @@ state_load_t store_state_load(const char *path, store_state_t *st, uint8_t *buf)
 }
 
 bool store_state_save(const char *path, const store_state_t *st, uint8_t *buf) {
-    return write_file(path, buf, store_state_write(st, buf));
+    return store_write(path, buf, store_state_write(st, buf));
 }
 
 // Where uid is, or belongs.
@@ -368,7 +368,7 @@ static bool req_write(const char *dir, const char *folder, uint32_t uv, uint32_t
         return false;
     int n = target ? snprintf(text, sizeof text, "%s%s\n%s\n", req_magic, folder, target)
                    : snprintf(text, sizeof text, "%s%s\n", req_magic, folder);
-    return write_file(path, (const uint8_t *)text, (size_t)n);
+    return store_write(path, (const uint8_t *)text, (size_t)n);
 }
 
 bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {

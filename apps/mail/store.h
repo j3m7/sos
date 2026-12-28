@@ -17,6 +17,9 @@
 #define STORE_PATH     256
 #define STORE_NAME_MAX 255              // a folder's name as the server has it
 
+// A file written beside `path` and put in its place. False: errno.
+bool store_write(const char *path, const uint8_t *b, size_t n);
+
 // --- the state ---
 // little-endian; header (32 bytes): "SOSMST3\n", uidvalidity 4 (not 0), uidnext 4, count 4, 12 of 0; then per message, by
 // rising UID, 12 bytes: uid 4, size 4, agreed flags 2, STORE_* 1, 0. The firmware refuses the file, as another version's.

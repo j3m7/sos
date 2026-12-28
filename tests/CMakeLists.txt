@@ -2605,6 +2605,7 @@ add_test(NAME mail_sync COMMAND test_mail_sync)
 # apps/mail/store.c and sync.c, the mail program's: over the PC's files, with every call that changes one wrapped, so that
 # a sync can be cut before it or another program can come between.
 add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
+    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES}
     ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_app_sync PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)

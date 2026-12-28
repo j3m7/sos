@@ -21,6 +21,7 @@
 
 #include "mail/maildir.h"
 #include "mail_fake_server.h"
+#include "index.h"
 #include "store.h"
 #include "sync.h"
 #include "test.h"
@@ -260,6 +261,41 @@ static bool same_text(uint32_t uid) {
 }
 
 // Both sides the same, and a further sync sends nothing and changes nothing.
+// The index has a summary of each file, the one that the file gives, and no other.
+static index_t ix;
+static bool index_right(void) {
+    char path[STORE_PATH];
+    look();
+    index_load(mail_index_path(state, false, path, sizeof path) ? path : "", srv.uidvalidity, &ix);
+    bool ok = !ix.changed && ix.n == here.n;
+    for (unsigned i = 0; ok && i < here.n; i++) {
+        static uint8_t text[MAIL_HDR_WINDOW];
+        static index_t one;
+        static store_state_t s;
+        static uint8_t buf[STATE_FILE_MAX];
+        mail_index_rec_t a, b;
+        bool ah, bh;
+        const store_rec_t *r;
+        ok = mail_maildir_path(maildir, here.f[i].uid, srv.uidvalidity, here.f[i].flags, path, sizeof path);
+        FILE *f = ok ? fopen(path, "rb") : NULL;
+        size_t n = f ? fread(text, 1, sizeof text, f) : 0;
+        if (f)
+            fclose(f);
+        ok = ok && f && store_state_load(state, &s, buf) == STATE_OK && (r = store_find(&s, here.f[i].uid));
+        if (!ok)
+            break;
+        one.n = one.sorted = 0;
+        index_put(&one, here.f[i].uid, r->state & STORE_HEADER, text, n);
+        index_sort(&one);
+        ok = index_get(&one, here.f[i].uid, &a, &ah) && index_get(&ix, here.f[i].uid, &b, &bh) && ah == bh &&
+             a.s.has_date == b.s.has_date && a.s.date == b.s.date && !strcmp(a.s.from, b.s.from) &&
+             !strcmp(a.s.subject, b.s.subject);
+    }
+    if (!ok)
+        printf("  the index: %u of %u\n", ix.n, here.n);
+    return ok;
+}
+
 static bool agree(void) {
     look();
     unsigned from = srv.n > opts.cap ? srv.n - opts.cap : 0;
@@ -274,7 +310,8 @@ static bool agree(void) {
     for (unsigned i = from; ok && i < srv.n; i++)
         ok = (srv.msgs[i].flags & T) || same_text(srv.msgs[i].uid);
     forget_log();
-    ok = clean() && ok && !sent("STORE") && !sent("MOVE") && !sent("COPY") && !sent("EXPUNGE") && !sent("BODY") && !st.renamed;
+    ok = clean() && ok && !sent("STORE") && !sent("MOVE") && !sent("COPY") && !sent("EXPUNGE") && !sent("BODY") && !st.renamed && !st.summarized;
+    ok = index_right() && ok;
     if (!ok) {
         for (unsigned i = 0; i < here.n; i++)
             printf("  here %u:%x", here.f[i].uid, here.f[i].flags);
@@ -605,6 +642,115 @@ TEST(copied_once_only) {
     CHECK(clean());
     CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 3u);
     CHECK_EQ(srv.n, 2u);
+    end();
+}
+
+TEST(summaries) {
+    static uint8_t b[INDEX_FILE_MAX], c[INDEX_FILE_MAX];
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    fake_imap_add(&srv, 10, 0, "a small one");
+    fake_imap_add_sized(&srv, 20, S, 5000);         // its header only
+    fake_imap_add(&srv, 30, 0, "another");
+    CHECK(mail_index_path(state, false, path, sizeof path));
+    CHECK(clean());
+    CHECK_EQ(st.summarized, 0u);                    // from what came, no file was read
+    CHECK(index_right());
+    CHECK(index_get(&ix, 10, &r, &header) && !header && strstr(r.s.subject, "a small one"));
+    CHECK(index_get(&ix, 20, &r, &header) && header);
+    CHECK(!index_get(&ix, 11, &r, &header));
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    size_t n = f ? fread(b, 1, sizeof b, f) : 0;
+    if (f)
+        fclose(f);
+    CHECK_EQ(n, (size_t)MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD);
+    CHECK(__real_unlink(path) == 0);                // lost: made from the files
+    CHECK(clean());
+    CHECK_EQ(st.summarized, 3u);
+    CHECK(index_right());
+    for (unsigned i = 0; i < n + 3; i++) {          // each byte damaged; shorter, longer, none
+        size_t k = i < n ? n : i == n ? n - 1 : i == n + 1 ? n + 1 : 0;
+        memcpy(c, b, n);
+        c[n] = 0;
+        if (i < n)
+            c[i] ^= 0xff;
+        inside = true;
+        CHECK(store_write(path, c, k));
+        inside = false;
+        index_load(path, srv.uidvalidity, &ix);
+        CHECK(ix.n <= 3 && ix.sorted == ix.n);
+        if (i < MAIL_INDEX_HEADER || i >= n)
+            CHECK(ix.n == 0 && ix.changed);
+        if (i % 40 == 0 || i >= n) {                // a text that was changed can't be told from another; the rest heals
+            bool text = i >= MAIL_INDEX_HEADER && i < n && !ix.changed;
+            CHECK(clean());
+            CHECK(text || index_right());
+        }
+    }
+    __real_unlink(path);
+    CHECK(clean());
+    CHECK(mark(10, T, 0));                          // gone from the folder, gone from the index
+    CHECK(clean());
+    CHECK(index_right());
+    CHECK_EQ(ix.n, 2u);
+    end();
+}
+
+static void put(uint32_t uid, const char *subject) {
+    char text[64];
+    int n = snprintf(text, sizeof text, "Subject: %s\r\n\r\nx", subject);
+    index_put(&ix, uid, false, (const uint8_t *)text, (size_t)n);
+}
+
+TEST(the_index_itself) {
+    static uint8_t b[INDEX_FILE_MAX + 1];
+    static store_state_t s;
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    inside = true;
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    index_load(path, 5, &ix);
+    CHECK(ix.n == 0 && !ix.changed);
+    put(3, "three"), put(1, "one"), put(2, "two");
+    CHECK(index_save(path, 5, &ix));
+    put(2, "again");                    // in its place
+    CHECK_EQ(ix.n, 3u);
+    CHECK(index_get(&ix, 2, &r, &header) && !strcmp(r.s.subject, "again"));
+    CHECK(index_get(&ix, 1, &r, &header) && !strcmp(r.s.subject, "one"));
+    // The second record twice: what isn't in order is left out.
+    uint8_t *second = ix.b + MAIL_INDEX_HEADER + MAIL_INDEX_RECORD;
+    memcpy(second + MAIL_INDEX_RECORD, second, MAIL_INDEX_RECORD);
+    CHECK(store_write(path, ix.b, MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD));
+    index_load(path, 5, &ix);
+    CHECK(ix.n == 2 && ix.changed);
+    // A message that is known but not here has no summary.
+    ix.n = ix.sorted = 0;
+    put(1, "one"), put(2, "two");
+    s.uidvalidity = 5;
+    s.n = 0;
+    CHECK(store_add(&s, 1) && store_add(&s, 2));
+    store_find(&s, 2)->state = STORE_HERE;
+    index_keep(&ix, &s);
+    CHECK(ix.n == 1 && index_has(&ix, 2));
+    // Full: no more go in, and a file that is longer is none.
+    ix.n = ix.sorted = 0;
+    for (uint32_t i = 0; i <= STORE_MAX; i++)
+        put(STORE_MAX + 1 - i, "x");
+    CHECK_EQ(ix.n, (unsigned)STORE_MAX);
+    CHECK(index_save(path, 5, &ix));
+    memcpy(b, ix.b, INDEX_FILE_MAX);
+    b[INDEX_FILE_MAX] = 0;
+    index_load(path, 5, &ix);
+    CHECK(ix.n == STORE_MAX && !ix.changed);
+    CHECK(store_write(path, b, sizeof b));
+    index_load(path, 5, &ix);
+    CHECK_EQ(ix.n, 0u);
+    inside = false;
     end();
 }
 
@@ -1084,6 +1230,8 @@ TEST_MAIN(RUN(first_sync);
           RUN(copied_once_only);
           RUN(copied_for_one_target_only);
           RUN(asked_anew_during_the_sync);
+          RUN(summaries);
+          RUN(the_index_itself);
           RUN(a_full_state);
           RUN(another_target_at_the_last_moment);
           RUN(in_portions);
