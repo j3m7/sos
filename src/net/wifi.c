@@ -500,6 +500,33 @@ static bool keys_lost(void) {
                              (js & KEY_WAIT_LINK) && !(js & KEY_WAIT_KEYED));
 }
 
+// While up, with the link gone: is the chip logging in again by itself, as it does when the key of a WPA3
+// connection has had its 12 hours (net/wifi_sec.h)? The address is kept, and the network counts as up.
+static bool relogin;
+static uint32_t relogin_ms;
+
+static bool chip_logs_in(void) {
+    if (join_how != WIFI_JOIN_WPA3)
+        return false;
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    cyw43_arch_lwip_begin();                    // the lock of the driver's events too
+    uint32_t js = cyw43_state.wifi_join_state;
+    bool first = !relogin;
+    if (first)
+        relogin_ms = now;
+    wifi_relogin_t r = first && js & 0xf ? WIFI_RELOGIN_NO      // not ended by the chip: another loss
+                       : wifi_sec_relogin(&js, netif_is_link_up(sta()), now - relogin_ms);
+    if (r != WIFI_RELOGIN_NO)
+        cyw43_state.wifi_join_state = js;
+    if (r == WIFI_RELOGIN_IN)
+        netif_set_link_up(sta());
+    cyw43_arch_lwip_end();
+    relogin = r != WIFI_RELOGIN_NO;
+    if (first && relogin)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: the chip has ended the WPA3 connection and logs in again");
+    return relogin;
+}
+
 static void poll_key_wait(void) {
     cyw43_arch_lwip_begin();
     uint32_t js = cyw43_state.wifi_join_state;
@@ -957,6 +984,7 @@ static void connected(void) {
             "%02x:%02x:%02x:%02x:%02x:%02x, %d dBm)%s", nets[cur].ssid, ip, b[0], b[1], b[2], b[3],
             b[4], b[5], (int)rssi, join_how == WIFI_JOIN_WPA3 ? " with WPA3" : "");
     state = W_UP;
+    relogin = false;
     attempt = 0;
     reset_failures();
     strcpy(addr_ssid, nets[cur].ssid);
@@ -1388,6 +1416,11 @@ void wifi_poll(void) {
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
         if (link == CYW43_LINK_UP)
             psk_advance();
+        if (link == CYW43_LINK_UP && relogin) {
+            relogin = false;
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: logged in again after %u ms",
+                    (unsigned)(to_ms_since_boot(get_absolute_time()) - relogin_ms));
+        }
         if (link == CYW43_LINK_UP && time_reached(next_dns_check)) {
             cyw43_arch_lwip_begin();
             apply_dns();
@@ -1395,6 +1428,8 @@ void wifi_poll(void) {
             next_dns_check = make_timeout_time_ms(1000);
         }
         bool no_keys = keys_lost();
+        if (link != CYW43_LINK_UP && !no_keys && chip_logs_in())
+            break;
         if (link != CYW43_LINK_UP || no_keys) {
             if (no_keys)
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the access point has started over and "

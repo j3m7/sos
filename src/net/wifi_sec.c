@@ -70,3 +70,24 @@ unsigned wifi_sec_keep(wifi_ap_t *aps, unsigned n, unsigned net, wifi_join_t how
     }
     return kept;
 }
+
+// cyw43_ctrl.c's WIFI_JOIN_STATE_*, which no header has.
+#define JOIN_KIND   0x000fu
+#define JOIN_ACTIVE 0x0001u
+#define JOIN_AUTH   0x0200u
+#define JOIN_ALL    0x0e01u
+
+wifi_relogin_t wifi_sec_relogin(uint32_t *join_state, bool link_up, uint32_t ms) {
+    uint32_t kind = *join_state & JOIN_KIND;
+    if (kind > JOIN_ACTIVE)                     // refused, or no such network
+        return WIFI_RELOGIN_NO;
+    if (kind == 0) {
+        *join_state |= JOIN_ACTIVE;             // the events still to come make it JOIN_ALL
+        if (*join_state == JOIN_ALL) {          // they have all been
+            *join_state = JOIN_ACTIVE;
+            return WIFI_RELOGIN_IN;
+        }
+    }
+    bool begun = link_up || *join_state & JOIN_AUTH;    // the driver clears JOIN_AUTH as it sets the link up
+    return ms >= (begun ? WIFI_RELOGIN_END_MS : WIFI_RELOGIN_BEGIN_MS) ? WIFI_RELOGIN_NO : WIFI_RELOGIN_WAIT;
+}
