@@ -765,6 +765,8 @@ and why the other doesn't. It notes runs made on different boards or with differ
 
 ## Mail board run
 
+On a Pico Plus 2 W, or a Pico 2 W image built with `-DSOS_FEATURE_MAIL=ON`.
+
 `tools/board/mail-test.py` runs `mail` on a board with a dedicated test account (`--smtp-port 587`:
 sending with STARTTLS). It adds the
 account on the console, then checks `mail check`, `mail accounts`, the refusals over SSH (what needs
@@ -1116,7 +1118,7 @@ Before you measure, check the board:
 
 - `/sys/man` holds the 77 pages. After `sd format` it is empty; run `man install` (the image's
   commit must be on GitHub), or `tar` archives nothing.
-- For the mail step, the card trusts both Gmail roots, GTS Root R1 and R4:
+- For the mail step, the image has mail (on a Pico 2 W, `-DSOS_FEATURE_MAIL=ON`), and the card trusts both Gmail roots, GTS Root R1 and R4:
   `tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and `r4.crt`. Each only works
   while the server serves that chain, so a run that fails on the certificate needs the other one.
 

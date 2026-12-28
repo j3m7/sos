@@ -162,7 +162,7 @@ vlm [<file>]                         # on the board
 ## mailfilter: mail into folders, by rules
 
 Moves the messages of an account's INBOX into folders by the rules in `~/mailrules.lua`; without
-`--apply` it only says what it would move. It needs an SOS with `sos.mail` (sos #1645). [mailfilter/README.md](mailfilter/README.md) has the rules,
+`--apply` it only says what it would move. It needs an SOS with `sos.mail` (sos #1645): a Pico Plus 2 W's. [mailfilter/README.md](mailfilter/README.md) has the rules,
 [mailfilter/DESIGN.md](mailfilter/DESIGN.md) how it works with SOS.
 
 ```

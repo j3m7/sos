@@ -86,8 +86,7 @@ NOTES
     free memory to connect, and says so if there is less.
 
     For as long as it runs, irc holds one of the two connections that users'
-    commands share, that connection's memory, and about 20 KB of its own. On a
-    Pico 2 W that can make a large 'mail sync' refuse: leave irc first.
+    commands share, that connection's memory, and about 20 KB of its own.
 
     Servers cut off who sends too fast, so after five lines at once one goes
     out every 2 seconds. When too much is waiting, your line stays where it

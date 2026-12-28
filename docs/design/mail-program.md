@@ -1,6 +1,6 @@
 # Mail as a program, with the Maildir as the truth: design note
 
-Status (2026-12-27): **a proposal; of §10's steps only the first is done, the viewer on the PC.** Mail leaves the firmware and
+Status (2026-12-27): **a proposal; of §10's steps the first and the third are done, the viewer on the PC and the rename.** Mail leaves the firmware and
 becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
 the record of what the user wants, which ends the board's mail lock. §11 has the user's
@@ -243,11 +243,10 @@ messages, the MIME fixtures and the fuzzers' corpus for mail and MIME in seven f
 and from ours at `-O0` and `-O2`, in the emulator; so do 1,500 more at random (`-O2`), and the finished viewer on the 13 MIME fixtures.
 The program is 69 KB at `-O2`. `just test-sdk` repeats all but the 1,500. It says nothing of speed: that is step 2.
 
-**The Pico 2 W's mail goes on its own, at any time:** the option's default becomes off for that board. It waits
-for nothing here, and that board's attack surface shrinks at once. A build without mail exists already
-(`pico2w-ota`). One thing goes with it by accident and must not: **`irc` keeps its password only in an image
-with mail** (`SOS_HAVE_MAIL` in `irc_store.c`), as the key is mail's. The key's code (`mailkey.c`) is built
-without mail too, for the users' SSH keys, so the test is what has to change. In step 8 it leaves `src/mail`, its
+**The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
+with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
+**`irc` keeps its password without mail too**, although the key is mail's: the key's code
+(`mailkey.c`) is in every image with a card, for the users' SSH keys as well. In step 8 it leaves `src/mail`, its
 derivation unchanged, or what is sealed no longer opens.
 
 On the Plus 2 W the attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and

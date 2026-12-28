@@ -3,8 +3,8 @@
 //
 // A user's IRC settings on the card: ~/irc.conf, theirs and private (0600); root, who has no home,
 // has /var/conf/irc.conf. Read and written as the user (files_cred()). And the password in them,
-// sealed with this board's key where there is one (a build with mail, whose key it is:
-// mail/mailkey.h).
+// sealed with a key of this board's (mail/mailkey.h, in every image with a card, with mail or
+// without).
 
 #ifndef SOS_IRC_STORE_H
 #define SOS_IRC_STORE_H

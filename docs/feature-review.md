@@ -816,6 +816,8 @@ it, in the channel `#review`.
 
 ## 14. TLS, HTTPS and mail accounts
 
+The steps with `mail` need a Pico Plus 2 W, or a Pico 2 W image built with `-DSOS_FEATURE_MAIL=ON`.
+
 What TLS deliberately doesn't do (no revocation checking, any destination for AIA downloads and
 redirects) and the minimum key sizes are recorded in
 [docs/tls.md](tls.md#what-tls-checks-and-what-it-doesnt).
@@ -1276,7 +1278,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows
-   `features: LUA MAIL HTTPD WIREGUARD IRC (off: NATIVE PYTHON AP)` (a Pico 2 W has neither of the first two); `ssh $B` logs in.
+   `features: LUA HTTPD WIREGUARD IRC (off: MAIL NATIVE PYTHON AP)` (on a Pico 2 W, MAIL, NATIVE and PYTHON are off by default); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 

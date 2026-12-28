@@ -145,7 +145,8 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 3. **Nothing else needs it.** Code joining two options is built when both are (build-features.md
    decision 3), but no always-built part needs an option to be on. An option may itself need
    the carrier (MAIL and HTTPD need FILES): asking for it on a target without that is a configure error,
-   and its default there is off, never an AUTO cached in a build directory.
+   and its default there is off, never an AUTO cached in a build directory. MAIL is off by default on the
+   Pico 2 W too, since 2026-12-27.
 4. **A real target would leave it out.**
 
 **Two exceptions to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far

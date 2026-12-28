@@ -23,15 +23,22 @@ function(sos_feature name doc default)
     set(SOS_FEATURES ${SOS_FEATURES} ${name} PARENT_SCOPE)
 endfunction()
 
-# MAIL keeps its data on the card, and HTTPD serves files from it: on by default with one (SOS_HAVE_FILES, from the carrier in
-# cmake/board.cmake), off without, and refused on there.
+# HTTPD serves files from the card: on by default with one (SOS_HAVE_FILES, from the carrier in cmake/board.cmake), off
+# without, and refused on there.
 if (SOS_HAVE_FILES)
     set(sos_files_default ON)
 else()
     set(sos_files_default OFF)
 endif()
+# MAIL needs the card too, and is on by default on the Pico Plus 2 W alone: the Pico 2 W has no mail since 2026-12-27
+# (docs/design/mail-program.md §11). A build directory configured before that keeps it on.
+if (SOS_HAVE_FILES AND PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    set(sos_mail_default ON)
+else()
+    set(sos_mail_default OFF)
+endif()
 sos_feature(LUA      "Lua scripts on core 1: lua" ON)
-sos_feature(MAIL     "Mail over IMAP: mail" ${sos_files_default})
+sos_feature(MAIL     "Mail over IMAP: mail" ${sos_mail_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 sos_feature(IRC      "The IRC client: irc" ON)

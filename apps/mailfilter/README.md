@@ -8,7 +8,7 @@ mailfilter work --apply          # move it; the server follows at the next `mail
 mailfilter work --apply --all    # also the messages an earlier run left in the INBOX
 ```
 
-It needs an SOS with `sos.mail` (sos #1645). Run it as the user whose mail it is: a script root
+It needs an SOS with `sos.mail` (sos #1645): a Pico Plus 2 W's, as a Pico 2 W's has no mail since 2026-12-27. Run it as the user whose mail it is: a script root
 starts has no mail. Tried on 2026-12-24 with a few messages in a test folder on a Pico 2 W, an earlier
 version on a Pico Plus 2 W. A large INBOX and a run from cron haven't been tried on a board; on a PC, with
 small headers, it went through 20,000 messages in the 128 KB of Lua memory a script gets on a Pico 2 W.
