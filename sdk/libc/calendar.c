@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Dates (<time.h>): UTC only. SOS has a time zone, but no call that tells a program.
+// Dates (<time.h>): UTC, and local time by TZ, which SOS sets to the board's zone: a POSIX rule. Without one, or with one that
+// isn't a rule, it is UTC. The rules are the firmware's source (src/time/tzrule.c).
 
 #include <errno.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
+
+#include "time/tzrule.h"
 
 static int leap(long y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
 
-struct tm *gmtime_r(const time_t *when, struct tm *to) {
+// More than a time_t holds: near its ends the local time is past them.
+static struct tm *date(long long s, struct tm *to) {
     static const unsigned char month[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    long long s = *when, days = s / 86400, rest = s % 86400;
+    long long days = s / 86400, rest = s % 86400;
     if (rest < 0) {
         rest += 86400;
         days--;
@@ -49,6 +55,27 @@ struct tm *gmtime_r(const time_t *when, struct tm *to) {
 }
 
 static struct tm last;
+struct tm *gmtime_r(const time_t *when, struct tm *to) { return date(*when, to); }
 struct tm *gmtime(const time_t *when) { return gmtime_r(when, &last); }
-struct tm *localtime_r(const time_t *when, struct tm *to) { return gmtime_r(when, to); }
-struct tm *localtime(const time_t *when) { return gmtime_r(when, &last); }
+
+struct tm *localtime_r(const time_t *when, struct tm *to) {
+    static tzrule_t zone;               // tm_zone points into it
+    static char of[72];                 // the rule it was made from
+    static int made;
+    const char *tz = getenv("TZ");
+    if (!tz || strlen(tz) >= sizeof of)
+        tz = "";
+    if (!made || strcmp(of, tz)) {
+        tzrule_parse(tz, &zone, NULL);  // UTC if it isn't one
+        strcpy(of, tz);
+        made = 1;
+    }
+    tzrule_local_t l = tzrule_at(&zone, *when);
+    if (!date((long long)*when + l.offset, to))
+        return NULL;
+    to->tm_isdst = l.dst;
+    to->tm_gmtoff = l.offset;
+    to->tm_zone = l.abbr;
+    return to;
+}
+struct tm *localtime(const time_t *when) { return localtime_r(when, &last); }

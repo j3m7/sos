@@ -26,11 +26,19 @@ for level in -O0 -O2; do
     fi
 done
 gcc -w -std=gnu11 -O1 tests/libc/more.c -o "$work/more" -lm
-(cd "$work/root" && "$work/more") > "$work/pc"
 for level in -O0 -O2; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/more.c -o "out/more$level"
-    "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/more$level" > "$work/sos$level" || true
-    diff "$work/pc" "$work/sos$level" && echo "more, $level: $(wc -l < "$work/pc") lines agree" || failed=1
+    for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0"; do
+        (cd "$work/root" && TZ=$zone "$work/more") > "$work/pc"
+        ZONE=$zone "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/more$level" > "$work/sos$level" || true
+        diff "$work/pc" "$work/sos$level" && echo "more, $level, $zone: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
+    # No zone, one that isn't a rule, one that is too long: UTC.
+    (cd "$work/root" && TZ=UTC0 "$work/more") > "$work/pc"
+    for zone in "" America/Los_Angeles "$(printf 'A%.0s' $(seq 100))"; do
+        env ${zone:+"ZONE=$zone"} "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/more$level" > "$work/sos$level" || true
+        diff "$work/pc" "$work/sos$level" || { echo "more, $level: '$zone' isn't UTC"; failed=1; }
+    done
 done
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"

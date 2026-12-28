@@ -10,7 +10,7 @@ With KEYS set there is a full screen of 24 x 80, and time passes only while the 
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
-Ctrl-C comes. NO_TIME: the calendar isn't set. The last frame is printed when the screen closes, with a letter for each colour.
+Ctrl-C comes. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, SECRETS="name=secret ..." are the user's,
 and `?some_words` among the keys waits until the screen shows "some words"."""
 import base64
@@ -80,7 +80,7 @@ class Program:
         with open(argv[0], "rb") as f:
             image = f.read()
         strings = [os.path.basename(argv[0])] + argv[1:]
-        env = ["USER=ann", "HOME=/"]
+        env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
         args = (4 * words + len(block) + 7) & ~7
