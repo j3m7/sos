@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""Lua: starting a script, a request to core 0, the interpreter (a loop, strings), sos.hash, print.
+"""Lua: starting a script, a request to core 0, the interpreter (loops, strings, tables, calls),
+sos.hash, print.
 
 lua.start_cold starts a script with core 1 parked, lua.start with it warm.
 
 lua.request and lua.loop_inner are timed inside the script with sos.uptime(), the board's own
 microsecond timer, not the workstation's clock (bench.py's rule). They compare two builds of the
 same code on the same board (card-jobs.md section 11.1: Lua before and after the core 1 runner),
-not releases, and leaving out the Wi-Fi round trip is what makes them fine enough for that."""
+not releases, and leaving out the Wi-Fi round trip is what makes them fine enough for that.
+
+lua.float, lua.table, lua.table_sram and lua.call are timed the same way (#1140). A script's tables
+are in PSRAM by default on a board that has it, which lua.table_sram, the same script under `lua -s`,
+is there to compare with; on a board without PSRAM it is skipped."""
 
 import hashlib
 import re
@@ -24,6 +29,10 @@ FIGURES = [
     ("lua.loop", "ms", "lower", "an arithmetic loop"),
     ("lua.loop_inner", "ms", "lower", "the arithmetic loop, timed by the board"),
     ("lua.string", "ms", "lower", "tostring, table.concat, gsub"),
+    ("lua.float", "ms", "lower", "multiply-adds of doubles, timed by the board"),
+    ("lua.table", "ms", "lower", "filling and summing a table of numbers, timed by the board"),
+    ("lua.table_sram", "ms", "lower", "the same with the script's memory in SRAM (`lua -s`)"),
+    ("lua.call", "ms", "lower", "function calls (a recursive fib), timed by the board"),
     ("lua.hash", "KB/s", "higher", "sos.hash sha256, 4 KB at a time"),
     ("lua.print", "KB/s", "higher", "`print` of lines to the terminal"),
     ("lua.start_cold", "ms", "lower", "`lua -e 'print(1)'` with core 1 parked"),
@@ -44,11 +53,11 @@ def timed_ms(b, code, want, what, timeout=180):
     return once
 
 
-def board_timed(b, code, what, want=None):
+def board_timed(b, code, what, want=None, opt=""):
     """The figure a script prints last on its one line, its own timing; `want`, if given, is
     the word before it (the answer, checked)."""
     def once():
-        out = b.out(f"lua -e '{code}'", 180).strip()
+        out = b.out(f"lua {opt}-e '{code}'", 180).strip()
         words = out.split()
         if not words or not re.fullmatch(r"\d+(\.\d+)?", words[-1]) or \
                 words[:-1] != ([want] if want is not None else []):
@@ -67,6 +76,57 @@ def cold_start(b, start):
                                   f"{PARK_S + 5} s", mem[-300:])
         return start()
     return once
+
+
+def floats_answer(n):
+    x = 0.0
+    for i in range(1, n + 1):
+        x = x * 0.999 + i * 0.25
+    return f"{x:.6f}"
+
+
+def table_answer(n, rounds):
+    return f"{sum(i * 0.5 + r for r in range(1, rounds + 1) for i in range(1, n + 1)):.1f}"
+
+
+def fib(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+
+def numbers(b):
+    """lua.float, lua.table, lua.table_sram, lua.call: `ms` is the script's own time."""
+    ms = "string.format(\"%.3f\",(sos.uptime()-t0)*1000)"
+
+    n = 100000 if b.a.quick else 500000
+    code = (f"local t0=sos.uptime() local x=0.0 for i=1,{n} do x=x*0.999+i*0.25 end "
+            f"print(string.format(\"%.6f\",x),{ms})")
+    b.add("lua.float", b.repeat(board_timed(b, code, "lua floats", floats_answer(n))),
+          extra={"iterations": n})
+
+    # A new table each round, so growth counts too. Each round starts with a full collection:
+    # without it the old tables add up to more than the 64 KB of `lua -s`, and the collections
+    # that forces would count against SRAM. 2,000 numbers are about 18 KB.
+    size, rounds = 2000, 20 if b.a.quick else 100
+    code = (f"local t0=sos.uptime() local s=0.0 for r=1,{rounds} do collectgarbage() local t={{}} "
+            f"for i=1,{size} do t[i]=i*0.5+r end for i=1,{size} do s=s+t[i] end end "
+            f"print(string.format(\"%.1f\",s),{ms})")
+    want, extra = table_answer(size, rounds), {"numbers": size, "rounds": rounds}
+    b.add("lua.table", b.repeat(board_timed(b, code, "lua table", want)), extra=extra)
+    if "psram:" not in b.out("mem"):
+        b.skip(["lua.table_sram"], "no PSRAM: lua.table is in SRAM")
+    elif b.out("lua -s -e 'print(1)'").strip() != "1":
+        b.skip(["lua.table_sram"], "this image has no lua -s")
+    else:
+        b.add("lua.table_sram", b.repeat(board_timed(b, code, "lua table in SRAM", want, "-s ")),
+              extra=extra)
+
+    n = 20 if b.a.quick else 24
+    code = (f"local t0=sos.uptime() local function f(n) if n<2 then return n end "
+            f"return f(n-1)+f(n-2) end print(f({n}),{ms})")
+    b.add("lua.call", b.repeat(board_timed(b, code, "lua calls", str(fib(n)))), extra={"fib": n})
 
 
 def run(b):
@@ -97,6 +157,8 @@ def run(b):
             "end local s=table.concat(t,\",\") n=n+#s:gsub(\"1\",\"x\") end print(n)")
     b.add("lua.string", b.repeat(timed_ms(b, code, want, "lua strings")),
           extra={"rounds": rounds})
+
+    numbers(b)
 
     calls = 64 if b.a.quick else 256
     want_h = hashlib.sha256(b"a" * 4096).hexdigest()
