@@ -1,6 +1,6 @@
 # Mail as a program, with the Maildir as the truth: design note
 
-Status (2026-12-28): **steps 1 to 3 of §10 are done; of steps 4 and 5 the sync, as a program, on the PC only.** Mail leaves the firmware and
+Status (2026-12-28): **steps 1 to 3 of §10 are done; of steps 4 and 5 the sync, as a program, which has run on a board.** Mail leaves the firmware and
 becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
 the record of what the user wants, which ends the board's mail lock. §11 has the user's
@@ -270,7 +270,27 @@ is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`
 session got a hook for a login that somebody else sends (`mail_session_start_login()`), so core 0 sends the secret between the
 command and its line's end. `tests/sync.sh` runs it in the emulator against a small server. It is 117 KB at `-O2`
 and takes 1.7 MB of memory, 1.6 MB of it the sync's tables and the message that comes in.
-*Not yet:* a run on a board, `mail add` and `check`, STARTTLS, cron, the state's fuzzer.
+
+**The sync on a board** (dev-3, 2026-12-28, a real server; INBOX and Sent, 20 messages of each kept, of 24,281 and 572; one run
+of each first sync, two or three of the others, by `time`'s figures):
+
+| | Core 0 | Core 1 | In all | Written to the card |
+|---|---|---|---|---|
+| first sync, 2.5 MB: the program | 10.3 s | 4.1 s | 29 s | 3.5 MB |
+| the firmware | 10.1 s | | 22 s | 3.2 MB |
+| nothing new: the program | 0.66, 0.72 s | 0.4 s | 3.1 s | none |
+| the firmware | 0.85 to 0.97 s | | 2.8 to 3.1 s | 0.34 MB |
+
+- Both have the same messages under the same names; six of INBOX's 20 were compared, byte for byte.
+- **A download costs core 0 as much as before.** What it does there is the connection and the encrypted card, not mail: `fetch` of 1 MB
+  to the card takes it 3.0 s, so about 7.5 s of the 10. The mail code itself is a small part, and that is what moves.
+- **A sync with nothing new,** the usual one, costs it about a fifth less, most of all since an unchanged state isn't written again.
+- What is gained is therefore the attack surface, once the firmware's mail goes (step 8), and programs that can be changed without flashing; for core 0's time, the reader
+  counts more, whose work is with text.
+- At first the program took 11.1 and 1.1 s of core 0, and 37 s in all: the session reads 256 bytes at a time, each a call. It reads 4 KB ahead now.
+- 89 KB of the heap for the connection against 52 KB for the firmware's, and 2.1 MB of PSRAM against 0.08 MB, while it runs.
+
+*Not yet:* `mail add` and `check`, STARTTLS, cron, the state's fuzzer.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).

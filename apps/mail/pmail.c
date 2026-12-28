@@ -90,8 +90,20 @@ static int failed(const char *what, const char *text) {         // what: ours, o
 
 static int io_read(void *ctx, uint8_t *to, size_t cap) {
     (void)ctx;
-    int n = call(SOS_CALL_READ, conn, ptr(to), (int)cap);
-    return n > 0 ? n : n == -SOS_EAGAIN ? 0 : -1;
+    // The session takes 256 bytes at a time: each a question to core 0, if it weren't for this.
+    static uint8_t ahead[4096];
+    static size_t at, len;
+    if (at == len) {
+        int n = call(SOS_CALL_READ, conn, ptr(ahead), sizeof ahead);
+        if (n <= 0)
+            return n == -SOS_EAGAIN ? 0 : -1;
+        at = 0;
+        len = (size_t)n;
+    }
+    size_t n = len - at < cap ? len - at : cap;
+    memcpy(to, ahead + at, n);
+    at += n;
+    return (int)n;
 }
 
 static int io_write(void *ctx, const uint8_t *from, size_t n) {
