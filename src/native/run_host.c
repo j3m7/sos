@@ -437,15 +437,16 @@ static bool serve_conns(void) {
     }
     if (!progconn_takes(&req))
         return false;
-    if (!conns && req.number == SOS_CALL_CONNECT) {
+    if (!conns && (req.number == SOS_CALL_CONNECT || req.number == SOS_CALL_POLL)) {     // a wait for keys alone too
         conns = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *conns);
         if (conns)
             conns->secret = open_secret;
     }
     if (!conns) {
-        answered(req.number == SOS_CALL_CONNECT ? -SOS_ENOMEM : -SOS_EBADF, 0);
+        answered(req.number == SOS_CALL_CONNECT || req.number == SOS_CALL_POLL ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;
     }
+    conns->keys = !taskscreen_is_open() ? PROGCONN_NO_SCREEN : taskscreen_has_keys() ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
     if (progconn_serve(conns, &req, task->data, time_us_64(), &ans, &due))

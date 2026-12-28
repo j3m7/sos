@@ -41,6 +41,10 @@ bool taskscreen_is_open(void) {
     return lscr != NULL;
 }
 
+bool taskscreen_has_keys(void) {
+    return lscr && lsv_has_keys(&lscr->v);
+}
+
 void taskscreen_forget(void) {
     lscr = NULL;
 }

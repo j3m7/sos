@@ -87,9 +87,9 @@ typedef struct { int32_t handle; uint16_t want, got; } sos_poll_t;   // 8 at mos
 ```
 
 `want` is readable, writable or both; `got` adds failed. To know that something is readable, core 0 reads up to 512 bytes
-ahead: TLS can't say it otherwise. Two handles are not connections: file 0 and
-`SOS_POLL_KEYS`, the open screen's keys (not built yet: they are refused, until step 4 needs them). So a full-screen client waits for a key, the server and a time
-in one call. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
+ahead: TLS can't say it otherwise. `SOS_POLL_KEYS` stands
+for the open screen's keys, which `SCREEN_KEY` then gives: so a full-screen client waits for a key, the server and a time
+in one call. File 0 isn't taken: no program needs it yet. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
 
 Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
 ([wake-on-event.md](wake-on-event.md)).
@@ -272,7 +272,5 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
 - How much core 0 gains with a real client, whose work on the bytes moves to core 1 (steps 4 and 6).
 - That 4 KB a call is enough for a fast download. Mail doesn't need it: Gmail sent about 100 KB/s
   (email-sync.md §5).
-- That one `POLL` for keys and network can share the screen's wait without a change to
-  `taskscreen.c`.
 - How long `secret list` holds core 0 with 32 of them: a file read and a key derived for each, in one go.
 - The structures' sizes, and that 512 bytes of text around a secret are enough.

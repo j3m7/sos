@@ -45,6 +45,8 @@ typedef struct {
 // False: no memory for it, and nothing has changed. `name` goes before what is said, and must stay.
 bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name);
 bool taskscreen_is_open(void);
+// Keys wait for the task to ask for them. False without a screen.
+bool taskscreen_has_keys(void);
 // The task is freed under an open screen: the view belongs to its shell, which closes it when it goes on;
 // the next task may open its own.
 void taskscreen_forget(void);

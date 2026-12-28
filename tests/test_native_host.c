@@ -1842,6 +1842,70 @@ TEST(connections_go_on) {
     CHECK_EQ(fake_tls_closed, 1);
     nothing_held();
 }
+
+// One wait for a key, the server and a time, as a full-screen client needs it.
+static void waits_for_both(int32_t first, uint32_t ms) {
+    sos_poll_t l[2] = { { .handle = first, .want = SOS_POLL_READ }, { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ } };
+    screen_asks(SOS_CALL_POLL, ms, 0, l, sizeof l);
+    if (fs.ops)
+        view();
+}
+static int both_got(void) {
+    sos_poll_t l[2];
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    t->mail = NATIVE_NO_MAIL;
+    memcpy(l, t->data, sizeof l);
+    CHECK_EQ(t->ans.value, (l[0].got != 0) + (l[1].got != 0));
+    return l[0].got | l[1].got << 4;
+}
+
+TEST(keys_and_connections) {
+    connects();
+    waits_for_both(SOS_CONN_FIRST, 0);
+    CHECK_EQ(t->ans.value, -SOS_EBADF);         // no screen
+    t->mail = NATIVE_NO_MAIL;
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    waits_for_both(SOS_CONN_FIRST, SOS_POLL_FOREVER);
+    CHECK(view());
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    key('a');
+    CHECK(view());
+    CHECK_EQ(both_got(), SOS_POLL_READ << 4);
+    waits_for_both(SOS_CONN_FIRST, SOS_POLL_FOREVER);
+    CHECK_EQ(both_got(), SOS_POLL_READ << 4);   // still there: a wait takes none
+    fake_tls_gives(&fake_tls[0], "x");
+    waits_for_both(SOS_CONN_FIRST, 0);
+    CHECK_EQ(both_got(), SOS_POLL_READ | SOS_POLL_READ << 4);
+    screen_asks(SOS_CALL_SCREEN_KEY, 20, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    waits_for_both(SOS_CONN_FIRST, 0);
+    CHECK_EQ(both_got(), SOS_POLL_READ);
+    CHECK_EQ(call_in(1, SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL, 0).value, 1);
+    fs.ops->resize(fs.self, 24, 80);            // a new size is a key
+    waits_for_both(SOS_CONN_FIRST, SOS_POLL_FOREVER);
+    CHECK_EQ(both_got(), SOS_POLL_READ << 4);
+    screen_asks(SOS_CALL_SCREEN_KEY, 20, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    waits_for_both(SOS_CONN_FIRST, 50);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    now += 50000;
+    view();
+    CHECK_EQ(both_got(), 0);
+    sos_poll_t l = { .handle = SOS_POLL_KEYS, .want = SOS_POLL_WRITE };
+    screen_asks(SOS_CALL_POLL, 0, 0, &l, sizeof l);
+    view();
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    core1_ends(NATIVE_EXITED, 0);
+    while (fs.ops && view()) {}
+    while (step(false)) {}
+    nothing_held();
+}
 #else
 // Provisional: an image without the test commands has none of these calls.
 TEST(no_connections) {
@@ -1863,6 +1927,7 @@ TEST_MAIN(
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);
     RUN(connections_go_on);
+    RUN(keys_and_connections);
 #else
     RUN(no_connections);
 #endif
