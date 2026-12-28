@@ -1426,13 +1426,16 @@ void wifi_poll(void) {
         if (link != CYW43_LINK_UP && !no_keys && chip_logs_in())
             break;
         if (link != CYW43_LINK_UP || no_keys) {
-            if (no_keys)
+            if (no_keys && relogin)
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: no keys at the new login, reconnecting");
+            else if (no_keys)
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the access point has started over and "
                         "sends no keys, reconnecting");
             else
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                         "wifi: link lost (status %d), reconnecting", link);
             keys_since = 0;
+            relogin = false;
             // Not asked for (wifi_reconnect() leaves W_UP without coming here): a drop.
             down_since_s = uptime_s();
             drops++;

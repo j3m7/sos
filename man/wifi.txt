@@ -38,13 +38,17 @@ DESCRIPTION
     several access points the board ends up on the strongest; the log names
     it.
 
-    A network that offers WPA3 only is joined with WPA3, one that offers WPA2
-    with WPA2, also if it has both. Once a network was joined with WPA3 it
-    says 'WPA3 only', and the board doesn't join it with WPA2 any more: an
-    access point that has its name but no WPA3 may be somebody else's, after
-    the password. 'wifi' says when that is why it isn't joined. If the
-    network has really changed, save it again: 'wifi set' for the first one,
-    'wifi remove <n>' and 'wifi add' for another.
+    A network that offers WPA3 is joined with WPA3, also if it has WPA2 too,
+    any other with WPA2. With WPA3 the board logs in anew every 12 hours: the
+    network is gone for a few seconds, which open connections normally
+    survive.
+
+    Once a network was joined with WPA3 it says 'WPA3 only', and the board
+    doesn't join it with WPA2 any more: an access point that has its name but
+    no WPA3 may be somebody else's, after the password. 'wifi' says when that
+    is why it isn't joined. If the network has really changed, save it again:
+    'wifi set' for the first one, 'wifi remove <n>' and 'wifi add' for
+    another.
 
     'wifi country <XX>' sets the country whose radio rules to follow, as two
     capital letters (US), or 'worldwide' for the chip's worldwide set (the
