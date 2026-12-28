@@ -4,6 +4,7 @@
 #
 # server.py <port file> <log> <base64 of the login> [<messages>]: an IMAP server for one client after the other, with the
 # folders INBOX, Sent, Trash and Work. What the client sends goes to the log. Its mail lasts as long as it runs.
+# While <port file>.old is there it has no SASL-IR; with <port file>.drop it closes in the middle of a message.
 # It says of itself what a server with MOVE and UIDPLUS does. For test.sh: the stricter server is tests/mail_fake_server.c.
 import os
 import re
@@ -23,8 +24,8 @@ def message(n):
             f"Subject: number {n}\r\n\r\n{body}").encode()
 
 
-boxes = {"INBOX": {n: [message(n), set()] for n in range(1, count + 1)}, "Sent": {1: [message(1000), {"\\Seen"}]}, "Trash": {}, "Work": {}}
-marks = {"INBOX": "", "Sent": " \\Sent", "Trash": " \\Trash", "Work": ""}
+boxes = {"INBOX": {n: [message(n), set()] for n in range(1, count + 1)}, "Sent": {1: [message(1000), {"\\Seen"}]}, "Trash": {}, "Work": {}, "Entw&APw-rfe": {}}
+marks = {"INBOX": "", "Sent": " \\Sent", "Trash": " \\Trash", "Work": "", "Entw&APw-rfe": ""}
 log = open(sys.argv[2], "w")
 
 
@@ -40,12 +41,12 @@ def uids(text, box):
 
 while True:
     c, _ = s.accept()
-    box = {}
+    box, old, drop = {}, os.path.exists(sys.argv[1] + ".old"), os.path.exists(sys.argv[1] + ".drop")
     with c.makefile("rwb") as f:
         def say(text, data=b""):
             f.write(text.encode() + data)
 
-        say("* OK [CAPABILITY IMAP4rev1 SASL-IR AUTH=PLAIN] ready\r\n")
+        say(f"* OK [CAPABILITY IMAP4rev1{' SASL-IR' * (not old)} AUTH=PLAIN] ready\r\n")
         f.flush()
         for raw in f:
             line = raw.decode().rstrip("\r\n")
@@ -56,6 +57,10 @@ while True:
             if word == "UID":
                 word, _, rest = rest.partition(" ")
                 word = "UID " + word
+            if word == "AUTHENTICATE" and rest == "PLAIN":
+                say("+ \r\n")
+                f.flush()
+                rest = "PLAIN " + f.readline().decode().rstrip("\r\n")
             if word == "AUTHENTICATE":
                 good = rest == "PLAIN " + login
                 answer = "OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS SPECIAL-USE] in" if good else "NO [AUTHENTICATIONFAILED] wrong"
@@ -78,6 +83,11 @@ while True:
                         say(f"* {i} FETCH (UID {u} FLAGS ({' '.join(sorted(m[1]))}) RFC822.SIZE {len(m[0])})\r\n")
                         continue
                     data = m[0] if "HEADER" not in rest else m[0][:m[0].index(b"\r\n\r\n") + 4]
+                    if drop:
+                        data = data[:-9]
+                        say(f"* {i} FETCH (UID {u} BODY[] {{{len(m[0])}}}\r\n", data)
+                        f.flush()
+                        raise SystemExit
                     say(f"* {i} FETCH (UID {u} BODY[{'HEADER' if 'HEADER' in rest else ''}] {{{len(data)}}}\r\n", data + b")\r\n")
             elif word == "UID STORE":
                 which, how, flags = re.match(r"(\S+) (\S+) \((.*)\)", rest).groups()

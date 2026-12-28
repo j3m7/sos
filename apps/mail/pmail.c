@@ -80,8 +80,9 @@ static const char *plain(const char *text) {
     return out;
 }
 
-static int failed(const char *what, const char *text) {
-    fprintf(stderr, "pmail: %s: %s\n", what, plain(text));
+static int failed(const char *what, const char *text) {         // what: ours, or shown()
+    fprintf(stderr, "pmail: %s: ", what);
+    fprintf(stderr, "%s\n", plain(text));
     return 1;
 }
 
@@ -202,12 +203,16 @@ static bool list_folders(void) {
     static const imap_handler_t handler = { .list = on_list };
     mail_session_handler(&session, &handler, NULL);
     imap_cmd_t *c = mail_session_command(&session, "LIST");
-    if (!c)
+    if (!c) {
+        snprintf(why, sizeof why, "the session isn't ready");
         return false;
+    }
     imap_cmd_string(c, "", 0);
     imap_cmd_string(c, "*", 1);
     bool ok = mail_session_send(&session, now_ms()) && until(MAIL_S_READY);
     mail_session_handler(&session, NULL, NULL);
+    if (!ok && !why[0])
+        snprintf(why, sizeof why, "%s", mail_session_error(&session));
     if (ok && mail_session_result(&session) != IMAP_OK) {
         snprintf(why, sizeof why, "the server doesn't list its folders: %s", mail_session_text(&session));
         ok = false;
@@ -216,9 +221,9 @@ static bool list_folders(void) {
 }
 
 static const char *shown(unsigned i) {
-    static char out[3 * IMAP_TOKEN_MAX + 1];
+    static char out[3 * IMAP_TOKEN_MAX + 64];
     mail_folder_display(list.name[i], strlen(list.name[i]), out, sizeof out);
-    return plain(out);
+    return strcpy(out, plain(out));     // its own: plain()'s is the next text's
 }
 
 static bool is_inbox(const char *name) { return !strcasecmp(name, "INBOX"); }
@@ -296,10 +301,13 @@ static int read_settings(const char *home, settings_t *s) {
     if (fd < 0)
         return failed(path, errno == ENOENT ? "there is no such account" : strerror(errno));
     size_t n = 0;
-    ssize_t k;
+    ssize_t k = 0;
     while (n < sizeof text && (k = read(fd, text + n, sizeof text - n)) > 0)
         n += (size_t)k;
+    int e = errno;
     close(fd);
+    if (k < 0)
+        return failed(path, strerror(e));
     if (n > SETTINGS_FILE_MAX)
         return failed(path, "it is too long");
     const char *bad = settings_parse(account, text, n, s, &line);
@@ -330,6 +338,8 @@ static int sync_account(const char *home, const char *only) {
     sync_t *y = sync_new(&session, &env);
     if (!y)
         return failed(account, "not enough memory");
+    if (list.dropped)
+        printf("%u of the server's folders are left out: too many, or their names can't be used\n", list.dropped);
     unsigned done = 0;
     uint64_t bytes = 0;
     bool ok = true;
@@ -340,8 +350,13 @@ static int sync_account(const char *home, const char *only) {
             bool wanted = only ? !round && (!strcmp(only, list.name[i]) || !strcmp(only, shown(i)) ||
                                             (is_inbox(only) && is_inbox(list.name[i])))
                                : round ? sent : is_inbox(list.name[i]);
-            if (!wanted || late(NULL) || bytes >= BYTES_LIMIT)
+            if (!wanted)
                 continue;
+            if (late(NULL) || bytes >= BYTES_LIMIT) {
+                printf("%s: left for the next sync: this one has reached its limit\n", shown(i));
+                done++;
+                continue;
+            }
             ok = sync_one(y, i, home, &s, &bytes);
             done++;
         }

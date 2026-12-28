@@ -578,6 +578,7 @@ void mail_session_abort(mail_session_t *s, const char *why) {
     s->st = MAIL_S_DONE;
     snprintf(s->text, sizeof(s->text), "%s", why);
     s->tag[0] = '\0';
+    s->login_due = false;
     wipe(s->sasl, sizeof(s->sasl));
     wipe(s->out, sizeof(s->out));
     s->out_len = s->out_pos = 0;

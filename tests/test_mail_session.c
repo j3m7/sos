@@ -402,6 +402,13 @@ TEST(a_login_by_someone_else) {
     CHECK_EQ(run(), MAIL_S_FAILED);
     CHECK(!strcmp(mail_session_error(&s), "the server answered before the command had been sent"));
     CHECK(!mail_session_sending(&s));
+    reset();                            // ended by us before it went
+    mail_session_start_login(&s, &io, login, now);
+    say(GREETING_CAPS);
+    CHECK_EQ(run(), MAIL_S_AUTH);
+    CHECK(mail_session_sending(&s));
+    mail_session_abort(&s, "no more");
+    CHECK(!mail_session_sending(&s));
 }
 
 TEST(a_stalled_write_then_the_rest) {

@@ -66,6 +66,19 @@ one() (
     pmail 0 sync work
     if grep -qE 'STORE|MOVE|BODY' "$at/log"; then echo "$level: not in step:"; cat "$at/log"; return 1; fi
 
+    pmail 0 sync work Entwürfe                                          # as it is shown, not as it is sent
+    says "Entwürfe: 0 on the server"
+    [ -d "$mail/work/.Entwürfe/cur" ]
+    touch "$at/port.old"                                                # a login in two lines
+    pmail 0 sync work
+    rm "$at/port.old"
+    sent 'AUTHENTICATE PLAIN'
+    mv "$mail/_state/work/INBOX.state" "$at/state"                      # a folder that fails is named
+    mkdir "$mail/_state/work/INBOX.state"
+    pmail 1 sync work
+    says "pmail: INBOX: the state can't be read: "
+    rmdir "$mail/_state/work/INBOX.state"
+    mv "$at/state" "$mail/_state/work/INBOX.state"
     pmail 1 sync work Nowhere
     says "the server has no such folder"
     account "imap = mail.example" "user = ann" "secret = other"
@@ -74,6 +87,13 @@ one() (
     account "imap = mail.example" "user = ann" "secret = nosuch"
     pmail 1 sync work
     says "there is none of that name: secret add"
+    account "imap = mail.example" "user = ann"
+    rm "$mail/work/cur/9.77.sos:2,"
+    touch "$at/port.drop"
+    pmail 1 sync work
+    says "pmail: INBOX: "
+    [ ! -e "$mail/work/cur/9.77.sos:2," ]
+    [ "$(find "$mail/work/cur" -type f | wc -l)" = 18 ]
     NET=1 pmail 1 sync work
     says "mail.example: connection refused"
     pmail 2 sync ../work
