@@ -23,6 +23,7 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/meter.h"
+#include "core/settings.h"
 #include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
@@ -210,7 +211,8 @@ static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1
     bool nobody = cred->uid == SHELL_UID_NOBODY || !sh->user[0];
     snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : sh->user);
     snprintf(pwd, sizeof sh->cwd + 8, "PWD=%s", sh->cwd);
-    char *env[3] = { user, pwd };
+    char zone[4 + CONFIG_TZ_RULE_MAX];
+    char *env[4] = { user, pwd };
     int envc = 2;
     if (!nobody) {
         files_home_dir(cred->uid, sh->user, dir, sizeof dir);
@@ -218,6 +220,10 @@ static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1
             snprintf(home, sizeof home, "HOME=%s", dir);
             env[envc++] = home;
         }
+    }
+    if (settings()->tz_name[0]) {               // without a name the rule isn't a zone (main.c)
+        snprintf(zone, sizeof zone, "TZ=%s", settings()->tz_rule);
+        env[envc++] = zone;
     }
     uint32_t len = native_args(NULL, 0, argc, argv, envc, env);
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,

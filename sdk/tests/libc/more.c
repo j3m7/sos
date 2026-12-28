@@ -84,12 +84,15 @@ static void maths(void) {
 }
 
 static void days(void) {
-    static const long T[] = {0, 1, 86399, 86400, 951782400, 951868800, 1078012800, 1735084800, 1798761599, 2147483647, -1, -86401};
+    static const long T[] = {0, 1, 86399, 86400, 951782400, 951868800, 1078012800, 1772963999, 1772964000, 1793523599, 1793523600, 1735084800, 1798761599, 2147483647, -1, -86401};
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
         time_t t = (time_t)T[i];
         struct tm *d = gmtime(&t);
         printf("%ld: %d-%d-%d %d:%d:%d, %d %d\n", T[i], d->tm_year, d->tm_mon, d->tm_mday, d->tm_hour, d->tm_min, d->tm_sec,
                d->tm_wday, d->tm_yday);
+        d = localtime(&t);
+        printf("%d-%d-%d %d:%d:%d, %d %d, %d %ld %s\n", d->tm_year, d->tm_mon, d->tm_mday, d->tm_hour, d->tm_min, d->tm_sec,
+               d->tm_wday, d->tm_yday, d->tm_isdst, (long)d->tm_gmtoff, d->tm_zone);
     }
 }
 

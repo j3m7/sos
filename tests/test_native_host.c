@@ -15,6 +15,7 @@
 #include "core/core1_box_chip.h"
 #include "core/heap.h"
 #include "core/loopwake.h"
+#include "core/settings.h"
 #include "cron/cron.h"
 #include "edit/fshost.h"
 #include "edit/taskscreen.h"
@@ -430,6 +431,9 @@ static void nothing_held(void) {
     CHECK(!native_stop_user(1000));
 }
 
+static sos_config_t conf;
+const sos_config_t *settings(void) { return &conf; }
+
 static void native(const char *line) {
     static char words[256];
     char *argv[40];
@@ -480,9 +484,10 @@ static void one_run(void) {
     // The arguments.
     CHECK_EQ(t->argc, 3);
     CHECK_EQ(t->argv, l->stack_top);
-    static const char *const words[] = { "prog", "one", "two", NULL, "USER=ann", "PWD=/", "HOME=/home/ann", NULL };
+    const char *const words[] = { "prog", "one", "two", NULL, "USER=ann", "PWD=/", "HOME=/home/ann",
+                                  conf.tz_name[0] ? "TZ=PST8PDT,M3.2.0,M11.1.0" : NULL, NULL };
     CHECK_EQ(t->envp, t->argv + 16);
-    for (uint32_t i = 0; i < 8; i++) {
+    for (uint32_t i = 0; i < (conf.tz_name[0] ? 9 : 8); i++) {
         uint32_t at;
         memcpy(&at, arena + (t->argv - BASE) + 4 * i, 4);
         CHECK(words[i] ? at >= l->stack_top && at < l->mem.data.end && !strcmp((char *)arena + (at - BASE), words[i])
@@ -505,6 +510,11 @@ static void one_run(void) {
 TEST(a_run) {
     one_run();
     one_run();                          // and again: as clean as the first
+    strcpy(conf.tz_rule, "PST8PDT,M3.2.0,M11.1.0");
+    one_run();                          // a rule without a name isn't a zone
+    strcpy(conf.tz_name, "America/Los_Angeles");
+    one_run();
+    memset(&conf, 0, sizeof conf);
 }
 
 static void wish(uint32_t heap) {       // the header's field: `cc -heap-size=N`
