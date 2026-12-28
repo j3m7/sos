@@ -75,11 +75,12 @@ jobs:
             for f in "${files[@]}"; do
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
-                apps/*.[ch] | apps/tetris/* | apps/cc/*) sdk=true; continue ;;      # in nothing but
+                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/*) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | src/edit/taskscreen_abi.h | \
-                src/files/openfiles_abi.h) sdk=true ;;
+                src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/mail/mime* | \
+                tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
               esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"
@@ -177,7 +178,7 @@ jobs:
       - name: just test-apps
         run: just test-apps
 
-  # The C library, the example programs (sdk/) and Tetris, compiled by the compiler that boards run
+  # The C library, the example programs (sdk/), Tetris and mail's viewer, compiled by the compiler that boards run
   # and started in an emulated processor. The compiler compiling itself (sdk/tests/self.sh) takes
   # half an hour of processor time and is run by hand.
   sdk:

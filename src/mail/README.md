@@ -74,7 +74,7 @@ as `FS_SYSTEM` (the directories are root's), written by the firmware as `FS_SYST
 `/var/mail/<uid>` and `/var/tmp/<uid>` are made the same way (`mailpath.c`'s `mail_make_dirs()`,
 `stage_user_dir_make()`), since their parents are root's.
 Results are worded by `fs_strerror()`. `mail_read.c` (`mail list`, `mail read` and the other
-commands' message lookup), `mime_view.c` (the render and its view file, private, in the user's
+commands' message lookup), `mime_view.c` (the render, by `mime_text.c`, and its view file, private, in the user's
 staging directory `/var/tmp/<uid>`) and `mail_save.c` are the account owner's for the mail and
 the shell's for the staging. `mail send` keeps the account's reference with the question
 (`pending_t.ref`) for the build, the send that follows and the settle.

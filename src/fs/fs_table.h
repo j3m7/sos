@@ -12,7 +12,8 @@
 //   - Readers give way to the log (fs_table_yield()): before the log writer opens, removes,
 //     renames or cuts a file, the file's readers stand aside (they read on but no longer block
 //     a writer), and are revoked as well when what they read is freed or rewritten.
-//   - A remove or rename over a file is refused while fs_table_busy() says so.
+//   - A remove or rename over a file is refused while fs_table_busy() says so. A rename of it to another
+//     name only while it has a writer (fs_table_written()): its readers read on.
 //   - A reader may open to yield (fs_table_open_yielding()): it blocks nobody, and is revoked when a
 //     writer opens the file, or the layer says the file is about to go (fs_table_give_way()).
 //   - One reader can be revoked by itself (fs_table_take()), by the layer's rule of who goes first.

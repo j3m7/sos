@@ -1,6 +1,6 @@
 # Mail as a program, with the Maildir as the truth: design note
 
-Status (2026-12-27): **a proposal, nothing is built.** Mail leaves the firmware and
+Status (2026-12-27): **a proposal; of §10's steps the first and the third are done, the viewer on the PC and the rename.** Mail leaves the firmware and
 becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
 the record of what the user wants, which ends the board's mail lock. §11 has the user's
@@ -229,7 +229,7 @@ row. The second needs a sending program of its own, once a program can start ano
 
 | # | What | Judged by |
 |---|---|---|
-| 1 | **A message viewer as a program:** the MIME and HTML code, a file in, text out. On the PC only | The same text as the firmware's code gives, for the fuzzers' whole corpus, in the emulator. *Stop if* the compiler gets it wrong in ways we can't find |
+| 1 | **A message viewer as a program:** the MIME and HTML code, a file in, text out. On the PC only | The same text as the firmware's code gives, for the fuzzers' whole corpus, in the emulator. *Stop if* the compiler gets it wrong in ways we can't find. **Done 2026-12-27** (`apps/mail`): see below |
 | 2 | **A board run:** the viewer's time on a large message; listing `cur/` with 500 and 2,000 files | *Stop and think again if* 2,000 take over 2 s: then the reader needs a list of its own |
 | 3 | **Renaming a file that is being read** (§6, A), in the file layer | Its tests on both backends: the reader reads on to the end; a writer still refuses; the log's rule as it was; cuts |
 | 4 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
@@ -238,9 +238,14 @@ row. The second needs a sending program of its own, once a program can start ano
 | 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
 | 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
 
+**Step 1, as measured:** the firmware's text code (`mime_text.c` and the decoders) builds unchanged as a program. 1,269
+messages, the MIME fixtures and the fuzzers' corpus for mail and MIME in seven forms each and 100 made at random, give the same text from the PC's compiler
+and from ours at `-O0` and `-O2`, in the emulator; so do 1,500 more at random (`-O2`), and the finished viewer on the 13 MIME fixtures.
+The program is 69 KB at `-O2`. `just test-sdk` repeats all but the 1,500. It says nothing of speed: that is step 2.
+
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
-with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM). A build without mail exists already
-(`pico2w-ota`). **`irc` keeps its password without mail too**, although the key is mail's: the key's code
+with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
+**`irc` keeps its password without mail too**, although the key is mail's: the key's code
 (`mailkey.c`) is in every image with a card, for the users' SSH keys as well. In step 8 it leaves `src/mail`, its
 derivation unchanged, or what is sealed no longer opens.
 

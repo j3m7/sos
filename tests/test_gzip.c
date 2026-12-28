@@ -146,6 +146,8 @@ static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int cancel_after;        // shell_run_job cancels the job after this many steps (0: never)
 static int cd_after;            // ... and sets sh->cwd to cd_to after this many (a `cd` typed while
+static bool put_another;        // (that other file)
+static int move_after;          // ... and renames the input, putting another file at its name, after this many
 static const char *cd_to;       // a background job runs: it is stepped on the live shell)
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
@@ -293,6 +295,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
         }
         if (cd_after && steps == cd_after)
             strcpy(sh->cwd, cd_to);
+        if (move_after && steps == move_after) {
+            CHECK_EQ(fs_rename(&FS_ROOT, "/text.txt.gz", "/moved.gz", 0), FS_OK);
+            if (put_another)
+                card_put("/text.txt.gz", "junk.gz");
+        }
         steps++;
         if (heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM) > files_pool_most)
             files_pool_most = heap_tag_used_in(HEAP_FILES, HEAP_POOL_PSRAM);
@@ -344,7 +351,7 @@ static void setup(void) {
     low_after_rename = 0;
     zlib_at_start = 0;
     write_space = 4096;
-    cancel_after = cd_after = 0;
+    cancel_after = cd_after = move_after = 0;
     swap_after = 0;
     swapped = false;
     tick = 1000;
@@ -385,6 +392,25 @@ TEST(gunzip_replaces_x_gz_with_x) {
     CHECK_HAS("text.txt: 28893 bytes in ");
     CHECK(steps > 1);                       // in steps, not all at once
     check_released();
+}
+
+// The input renamed while it is read, with or without another file at its name: it is read to its end,
+// and what is at the name isn't the one that was read, so it isn't deleted.
+TEST(gunzip_deletes_only_the_file_it_read) {
+    for (int another = 0; another < 2; another++) {
+        setup();
+        tick = 5000;
+        card_put("/text.txt.gz", "text.txt.gz");
+        move_after = 1;
+        put_another = another;
+        run("gunzip text.txt.gz");
+        CHECK(steps > 1);
+        CHECK(card_is("/text.txt", "text.txt"));
+        CHECK(card_has("/moved.gz"));
+        CHECK_EQ(card_has("/text.txt.gz"), another);
+        CHECK_HAS(another ? "not deleted: it is another file now" : "not deleted: no such file");
+        check_released();
+    }
 }
 
 // A card pulled and one put back mid-gunzip, at each step in turn (#446): stopped, said, nothing
@@ -1275,6 +1301,7 @@ TEST_MAIN(
     RUN(a_bomb_through_a_pipe_is_paced);
     RUN(ctrl_c_stops_gunzip_of_a_pipe);
     RUN(gunzip_replaces_x_gz_with_x);
+    RUN(gunzip_deletes_only_the_file_it_read);
     RUN(gunzip_stops_when_the_card_changes_and_deletes_nothing);
     RUN(gunzip_k_keeps_the_input_and_tgz_gives_tar);
     RUN(gunzip_does_not_replace_without_f);

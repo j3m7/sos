@@ -15,15 +15,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "mail/mime_text.h"
 #include "shell/shell.h"
 
 #define MIME_VIEW_STEP_BYTES 4096   // read per step of the job
-#define MIME_VIEW_PARTS_MAX  48     // parts kept for choosing and listing (the walker reports
-                                    // up to 32 leaves, plus their containers)
 
 // flags
-#define MIME_VIEW_TEXT_ONLY   1u    // the chosen text part only: no header block, no part list
-#define MIME_VIEW_HEADER_ONLY 2u    // the stored file is the message's header only (over 1 MB):
+#define MIME_VIEW_TEXT_ONLY   MIME_TEXT_ONLY    // the chosen text part only: no header block, no part list
+#define MIME_VIEW_HEADER_ONLY MIME_TEXT_HEADER_ONLY    // the stored file is the message's header only (over 1 MB):
                                     // the header block and a line saying so, no body
 #define MIME_VIEW_OUTPUT      4u    // then the file's text to the command's output too (paced,
                                     // shell_write), in the same job, after the lock is released:

@@ -286,15 +286,15 @@ static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *
     return sftp_stat(fileName, atr);
 }
 
-// FSTAT: by the name the handle was opened with, as the FatFs port, with no special names.
+// FSTAT: of the open file, not by the name it was opened with, which may be another file's by now.
+// atr is untouched on a failure (FSTAT's wolfSSH code says only "failure").
 static int SFTP_GetAttributes_Handle(WOLFSSH *ssh, WFD fd, char *name, WS_SFTP_FILEATRB *atr) {
+    static fs_stat_t st;                // as sftp_stat()'s
     (void)ssh;
-    (void)fd;
-    if (name == NULL || atr == NULL)
+    (void)name;
+    if (atr == NULL || sftp_fs_fstat(fd, &st) != 0)
         return WS_FATAL_ERROR;
-    if (sftp_stat(name, atr) != WS_SUCCESS)    // as the port: atr untouched on a failure (FSTAT's
-                                               // wolfSSH code says only "failure")
-        return WS_FATAL_ERROR;
+    sftp_attrs(&st, atr);
     return WS_SUCCESS;
 }
 

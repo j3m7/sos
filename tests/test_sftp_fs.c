@@ -488,6 +488,35 @@ TEST(settime_sets_the_modification_time) {
     CHECK_EQ(sftp_fs_close(fd), 0);
 }
 
+// A handle open to read whose file was renamed, with another put at its name: what the client asks of
+// the handle isn't done to that one.
+TEST(fsetstat_leaves_another_file_alone) {
+    setup();
+    CHECK_EQ(sftp_fs_settime("/old", T_1975), 0);
+    int fd = sftp_fs_open("/old", SFTP_FS_READ);
+    CHECK(fd >= 0);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_2025), 0);              // it is at its name
+    CHECK_EQ(sftp_fs_rename("/old", "/moved"), 0);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_1975), -1);             // nothing is there
+    int other = sftp_fs_open("/old", SFTP_FS_WRITE | SFTP_FS_TRUNC);
+    CHECK_EQ(sftp_fs_close(other), 0);
+    CHECK_EQ(sftp_fs_settime("/old", T_2025 + 2), 0);
+    fs_stat_t was, now_is;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/old", &was), FS_OK);
+    CHECK_EQ(sftp_fs_fsetstat_check(fd), -1);
+    CHECK_EQ(sftp_fs_fsettime(fd, T_1975), -1);
+    CHECK_EQ(sftp_fs_fchmod(fd, 0600), -1);
+    CHECK_EQ(sftp_fs_fchown(fd, was.uid, was.gid), -1);
+    CHECK_EQ(sftp_fs_fstat(fd, &now_is), 0);                // FSTAT tells of the open file
+    CHECK(now_is.id.ino != was.id.ino && now_is.mtime.sec == T_2025);
+    CHECK_EQ(sftp_fs_fstat(-1, &now_is), -1);
+    CHECK_EQ(fs_stat(&FS_ROOT, "/old", &now_is), FS_OK);
+    CHECK_EQ(now_is.mode, was.mode);
+    CHECK_EQ(card_mtime("/old"), T_2025 + 2);
+    CHECK_EQ(card_mtime("/moved"), T_2025);
+    CHECK_EQ(sftp_fs_close(fd), 0);
+}
+
 // A date before 1980 (FAT's dates started there): ext4 holds it, so it is set (the user's
 // decision 5 of 2026-12-14).
 TEST(settime_before_1980) {
@@ -1069,6 +1098,7 @@ TEST_MAIN(
     RUN(exclusive_without_create_creates_nothing);
     RUN(remove_and_rmdir_check_the_type);
     RUN(settime_sets_the_modification_time);
+    RUN(fsetstat_leaves_another_file_alone);
     RUN(settime_before_1980);
     RUN(fsettime_syncs_then_sets_the_time);
     RUN(truncate_cuts_or_extends_with_zeros);

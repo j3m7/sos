@@ -14,8 +14,8 @@
 // The card it was opened on is kept: a request on another card fails (FILES_CARD_CHANGED in
 // script_host.c). The end of the file or directory closes it, as does any other request, an error, and
 // the job's end (script_held_release()). While a file is held, the layer's open-file table
-// (fs/fs_table.h) refuses to remove or rename it (FS_BUSY), or revokes the handle (FS_REVOKED):
-// never a spliced read. So that a script that reads a little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes
+// (fs/fs_table.h) refuses to remove or replace it (FS_BUSY), or revokes the handle (FS_REVOKED); renamed, it is
+// read on, and a new reading (offset 0) opens the name again: never a spliced read. So that a script that reads a little and then waits (a timer, an HTTP reply) doesn't keep it locked, core 0 closes
 // a handle unused for SCRIPT_HELD_IDLE_US (script_held_idle()); the place is kept, and the next request
 // opens the file again and goes on from there. While open, the handle holds the files layer
 // (files_hold(), #849), so `sd unmount` and `sd format` refuse instead of cutting it: for at most

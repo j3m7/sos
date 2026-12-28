@@ -568,8 +568,13 @@ TEST(sftp_reader_loses_the_file_to_its_owner) {
             CHECK_EQ(way == MOVED ? fs_rename(who, names[0], "/var/inbox/b", 0)
                                   : fs_rename(who, names[1], names[0], FS_RENAME_REPLACE), FS_OK);
         }
-        CHECK(sftp_fs_pread(fd, buf, 4, on) < 0);               // no end of file: a failure
-        CHECK(sftp_fs_pread(fd, buf, 4, start) < 0);
+        if (way == MOVED) {                                     // the file is as it was: it reads on
+            CHECK_EQ(sftp_fs_pread(fd, buf, 4, on), 3);
+            CHECK_EQ(sftp_fs_pread(fd, buf, 4, start), 4);
+        } else {
+            CHECK(sftp_fs_pread(fd, buf, 4, on) < 0);           // no end of file: a failure
+            CHECK(sftp_fs_pread(fd, buf, 4, start) < 0);
+        }
         CHECK_EQ(sftp_fs_close(fd), 0);
         fd = sftp_fs_open(names[0], SFTP_FS_READ);
         CHECK_EQ(fd >= 0, way < REMOVED || way == REPLACED);

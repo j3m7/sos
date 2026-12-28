@@ -307,6 +307,12 @@ FatFs would allow. Over lwext4 the table is all there is.
   below say which readers give way instead.
 - **Removing or renaming over an open file:** `FS_BUSY`. lwext4 would free the inode under the
   handle (§2).
+- **Renaming a file that is open** (2026-12-27): its readers read on, whoever they are, since a handle knows its
+  inode and not its name. Open to write it is `FS_BUSY`, and in `/sys/log` the readers lose it, by the
+  next rule. Before, this was `FS_BUSY` too, as FatFs's lock had it, but
+  for root, the system and the owner, who took the file from other users' readers. Whoever keeps a path beside
+  an open handle must compare the two (`fs_file_id()`, `fs_stat()`) before it changes anything by the path:
+  `gunzip` before it deletes its input, SFTP's `FSETSTAT`.
 - **Readers give way to the log** (decision §12, 17). Today `logreaders.c` records every
   read-only open, and the writer's path decides, never the reader's: before an open for writing,
   a remove, a rename or a truncate of a path in `/sys/log`, whoever makes it, the file's readers
@@ -318,7 +324,7 @@ FatFs would allow. Over lwext4 the table is all there is.
   table's alone.
 - **Readers give way to root, the system and the file's owner** (decision §12, 53). A change by one
   of them goes ahead while other ordinary users read the file: an open to write, a remove, a rename
-  from or over it, and root's `chown`. The readers' next read or seek says `FS_REVOKED`, and they
+  over it, and root's `chown`. The readers' next read or seek says `FS_REVOKED`, and they
   can open the name again.
   - **Who doesn't give way:** a writer; root's and the system's readers; the owner's own, to the
     owner. One of them is enough for `FS_BUSY`, and then the others read on too.
@@ -332,7 +338,7 @@ FatFs would allow. Over lwext4 the table is all there is.
   - **What readers see:** a command and a script get the message, an SFTP transfer fails, `more` says
     that a read failed. The handle counts as open until it is closed, for `sd unmount` too.
 - **A reader may offer to give way** (`FS_O_YIELD`, for the web server: httpd.md §6). It never makes
-  anyone else's call `FS_BUSY`. A writer's open, a remove or a rename that goes ahead revokes it, as
+  anyone else's call `FS_BUSY`. A writer's open, a remove or a rename over it that goes ahead revokes it, as
   a log's rotation does, and it can open the name again. This is a courtesy, asked for by the
   reader, and the log's rule doesn't rest on it.
 - **The card changing** (taken out, formatted, `sd unmount`): every handle goes stale and its
