@@ -64,6 +64,14 @@ one() (
     pmail 1 add work < "$at/in"                                         # the answers end
     says "not added"
     [ ! -e "$mail/_accounts/work" ]
+    printf 'a\0b\na\nann\n\n' > "$at/in"
+    pmail 0 add work < "$at/in"
+    says "that isn't a server"
+    [ "$(head -1 "$mail/_accounts/work")" = "imap = a" ]
+    account "imap = mail.example" "user = ann" "colour = red"
+    pmail 1 accounts
+    says "line 3: there is no such setting"
+    pmail 0 remove work                                                 # settings that are wrong can go
     account "imap = mail.example" "user = ann" "colour = red"
     pmail 1 sync work
     says "line 3: there is no such setting"
@@ -110,6 +118,8 @@ one() (
     account "imap = mail.example" "user = ann" "secret = other"
     pmail 1 sync work
     says "login refused"
+    pmail 1 check work
+    says "login refused"
     account "imap = mail.example" "user = ann" "secret = nosuch"
     pmail 1 sync work
     says "there is none of that name: secret add"
@@ -124,7 +134,15 @@ one() (
     says "mail.example: connection refused"
     pmail 0 remove work                                                 # the mail stays
     says "rm -r /var/mail/$(id -u)/work /var/mail/$(id -u)/_state/work"
+    says "secret remove work"
     [ -e "$mail/work/cur/7.77.sos:2,FS" ]
+    printf 'n\n' > "$at/in"                                             # and isn't another account's without a yes
+    pmail 1 add work < "$at/in"
+    says "Not added."
+    [ ! -e "$mail/_accounts/work" ]
+    printf 'y\nmail.example\nann\n\n' > "$at/in"
+    pmail 0 add work < "$at/in"
+    [ -e "$mail/_accounts/work" ]
     pmail 2 sync ../work
     pmail 2
     echo "$level: the program syncs, and says what is wrong"

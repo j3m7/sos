@@ -89,21 +89,22 @@ static int failed(const char *what, const char *text) {         // what: ours, o
 
 // --- the connection ------------------------------------------------------------------------------------
 
+// The session takes 256 bytes at a time: each a question to core 0, if it weren't for this.
+static uint8_t ahead[4096];
+static size_t ahead_at, ahead_len;
+
 static int io_read(void *ctx, uint8_t *to, size_t cap) {
     (void)ctx;
-    // The session takes 256 bytes at a time: each a question to core 0, if it weren't for this.
-    static uint8_t ahead[4096];
-    static size_t at, len;
-    if (at == len) {
+    if (ahead_at == ahead_len) {
         int n = call(SOS_CALL_READ, conn, ptr(ahead), sizeof ahead);
         if (n <= 0)
             return n == -SOS_EAGAIN ? 0 : -1;
-        at = 0;
-        len = (size_t)n;
+        ahead_at = 0;
+        ahead_len = (size_t)n;
     }
-    size_t n = len - at < cap ? len - at : cap;
-    memcpy(to, ahead + at, n);
-    at += n;
+    size_t n = ahead_len - ahead_at < cap ? ahead_len - ahead_at : cap;
+    memcpy(to, ahead + ahead_at, n);
+    ahead_at += n;
     return (int)n;
 }
 
@@ -134,6 +135,8 @@ static void rest(void) {
 
 static void idle(void *arg) {
     (void)arg;
+    if (ahead_at < ahead_len)           // the session stops after 2 KB: the rest is here, and core 0 knows of nothing
+        return;
     sos_poll_t on = { .handle = conn, .want = SOS_POLL_READ };
     if (mail_session_sending(&session))
         on.want |= SOS_POLL_WRITE;
@@ -407,6 +410,23 @@ static int check_account(const char *home) {
     return 0;
 }
 
+// A line that is typed, without its end. False: there is none. One that can't be an answer (too long, a NUL in it) is "=".
+static bool typed(char *to, size_t cap) {
+    size_t n = 0;
+    bool bad = false;
+    int c;
+    while ((c = getchar()) != EOF && c != '\n') {
+        if (!c || n == cap - 1)
+            bad = true;
+        else if (c != '\r')
+            to[n++] = (char)c;
+    }
+    to[n] = '\0';
+    if (bad)
+        strcpy(to, "=");
+    return c != EOF || n;
+}
+
 // An answer as a line of the settings, put behind the others and looked at with them. False: no answer, or it was wrong too often.
 static bool ask(const char *question, const char *key, const char *other, char *text, size_t cap) {
     static settings_t s;
@@ -416,13 +436,8 @@ static bool ask(const char *question, const char *key, const char *other, char *
         unsigned at;
         printf("%s: ", question);
         fflush(stdout);
-        if (!fgets(line, sizeof line, stdin))
+        if (!typed(line, sizeof line))
             return putchar('\n'), false;
-        size_t len = strcspn(line, "\r\n");
-        if (!line[len] && len == sizeof line - 1)       // the rest of a line that is too long
-            for (int c; (c = getchar()) != '\n' && c != EOF;)
-                ;
-        line[len] = '\0';
         const char *value = line[strspn(line, " \t")] ? line : other;
         if (snprintf(text + n, cap - n, "%s = %s\n", key, value) < (int)(cap - n)) {
             const char *bad = settings_parse(account, text, strlen(text), &s, &at);
@@ -435,6 +450,22 @@ static bool ask(const char *question, const char *key, const char *other, char *
     return false;
 }
 
+// Mail that is here from an account of this name: another mailbox's flags and deletes would be sent for the new one's messages.
+static bool take_over(const char *home) {
+    char mail[STORE_PATH], state[STORE_PATH], line[16];
+    struct stat st;
+    snprintf(mail, sizeof mail, "%s/%s", home, account);
+    snprintf(state, sizeof state, "%s/_state/%s", home, account);
+    if (stat(mail, &st) < 0 && stat(state, &st) < 0)
+        return true;
+    printf("There is mail here from an account of this name. Is this the same mailbox? [y/N] ");
+    fflush(stdout);
+    if (typed(line, sizeof line) && (!strcmp(line, "y") || !strcmp(line, "Y")))
+        return true;
+    printf("Not added. Take another name, or remove that mail: rm -r %s %s\n", mail, state);
+    return false;
+}
+
 static int add_account(const char *home) {
     static char text[SETTINGS_FILE_MAX + 1];
     static settings_t s;
@@ -444,6 +475,8 @@ static int add_account(const char *home) {
     snprintf(path, sizeof path, "%s/_accounts/%s", home, account);
     if (stat(path, &st) == 0)
         return failed(account, "there is an account of that name");
+    if (!take_over(home))
+        return 1;
     if (!ask("IMAP server (name, or name:port)", "imap", "", text, sizeof text) || !ask("User name", "user", "", text, sizeof text) ||
         !ask("Messages to keep per folder [500]", "cap", "500", text, sizeof text))
         return failed(account, "not added");
@@ -489,12 +522,14 @@ static int list_accounts(const char *home) {
 
 // The settings only: the mail may be what somebody wants to keep.
 static int remove_account(const char *home) {
+    static settings_t s;
     char path[STORE_PATH];
     struct stat st;
+    bool known = !read_settings(home, &s);              // or it says what is wrong with them
     snprintf(path, sizeof path, "%s/_accounts/%s", home, account);
     if (unlink(path) < 0)
-        return failed(account, errno == ENOENT ? "there is no such account" : strerror(errno));
-    printf("Removed. Its secret stays until: secret remove <name>\n");
+        return errno == ENOENT ? 1 : failed(account, strerror(errno));
+    printf("Removed. Its secret stays until: secret remove %s\n", known ? s.secret : "<name>");
     snprintf(path, sizeof path, "%s/%s", home, account);
     if (stat(path, &st) == 0)
         printf("Its mail stays here until: rm -r %s %s/_state/%s\n", path, home, account);
