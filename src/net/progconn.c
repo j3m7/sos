@@ -202,6 +202,7 @@ static int32_t do_write(progconn_one_t *o, const uint8_t *data, uint32_t len) {
     if (len > SOS_IO_MAX)
         return -SOS_EINVAL;
     push_out(o);
+    look_ahead(o);                              // the server's end is seen before the bytes are taken
     tls_state_t s = tls_state(o->c);
     if (s == TLS_CLOSED || s == TLS_FAILED)
         return -SOS_EIO;

@@ -286,6 +286,13 @@ TEST(last_words) {
     CHECK_EQ(reads(h, 100), 5);
     CHECK(!memcmp(data, "* BYE", 5));
     CHECK_EQ(reads(h, 100), -SOS_EIO);
+
+    fresh();                                    // it has ended, which nobody has read yet: nothing is taken
+    h = opens("h", SOS_CONN_PLAIN);
+    fake_tls[0].state = TLS_READY;
+    fake_tls[0].then = TLS_CLOSED;
+    CHECK_EQ(writes(h, "x"), -SOS_EIO);
+    CHECK_EQ(reads(h, 100), 0);
 }
 
 TEST(start_tls) {

@@ -25,6 +25,7 @@ enum {
 // end; -SOS_EIO is a connection that failed or was cut short, after what had come before (512 bytes of it, when it was a
 // write that failed). A write's bytes are
 // taken whole and sent later: that they were taken isn't that they arrived. A close waits a moment for them.
+// After the server's end nothing can be written: -SOS_EIO.
 #define SOS_CONN_FIRST 64               // the lowest handle; nothing else is to be made of the number
 #define SOS_CONN_MAX   2                // open at once
 #define SOS_RANDOM_MAX 256u
