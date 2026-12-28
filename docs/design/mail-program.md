@@ -111,7 +111,9 @@ form now (`mail/answered.h`). It is made in one step (written beside, renamed), 
 The message's file stays until the server has moved it.
 
 **A delete for good** (in Trash) is the same with `.purge`, written when the person has said yes. `T` in Trash
-without one is left alone and reported.
+without one is left alone and reported. Undelete removes the `.purge` with the `T`, and the sync removes one
+whose message has no `T`, so an old yes doesn't count for a later delete. Between two syncs another program can take `T` off
+and set it again; the yes then still stands, for the message it was given for.
 
 | Both are there | The sync |
 |---|---|
@@ -133,7 +135,9 @@ Accounts share nothing on the card, so nothing is locked for the board. The lock
 program-net.md §2.3. They end with the program. **The price:** while a sync runs, `sd unmount` is refused.
 
 **Changing a file that is open.** Today the file layer refuses to rename, replace or remove an open file
-(`EBUSY`, ext4.md §4.3), other than Linux. It is a rule, not a limit of the disk format: it came over from
+(`EBUSY`, ext4.md §4.3), other than Linux. Only root, the system and the file's owner go ahead of other
+ordinary users who read it, and those lose the file; with A they read on after a rename.
+The refusal is a rule, not a limit of the disk format: it came over from
 FatFs, whose handles know where the file's directory entry is. A handle over ext4 knows the inode, which a
 rename leaves alone; renaming a *directory* above an open file works already. Two changes:
 
@@ -155,8 +159,8 @@ reaches all three. What A owes them:
 - **Tests** for each: a script renames a file it has open to read and reads on; one open to write stays error 16
   (`test_lua_file`, `test_py_files`, `test_openfiles`).
 - **Words that change:** `lua_os.h`'s head, [lua.md](../lua.md) (files that are open; the files that
-  `sos.copy` and `require` read in pieces, which can't be renamed meanwhile today), [files.md](../files.md), `man mv`, and micropython.md if it says so. `os.remove` keeps
-  today's rule until B.
+  `sos.copy` and `require` read in pieces, which can't be renamed meanwhile today), [files.md](../files.md),
+  `man mv`, and micropython.md if it says so. `os.remove` keeps today's rule until B.
 
 Until B, whoever meets `EBUSY` tries again for a moment. The sync then passes the file over with its record as
 it was; an index or state that can't be put in place is left for the next sync.
@@ -180,10 +184,10 @@ from the same libraries:
 
 - **The firmware has no command and no file of mail's.** The password is a secret of program-net.md §3, bound
   to both servers. `mail add` asks for the settings and then says which `secret add` line to type; `mail check`
-  logs in with it. *Lost:* one step more than now, as a program can't ask for a password.
+  logs in with it. *Lost:* one step more than now, so that the program doesn't see the password.
 - **The settings** (servers, user, From, cap) are in the user's own `/var/mail/<uid>/`. Editing them can't send
-  the password elsewhere, since the servers are bound to the secret. *Lost:* today `from=` is bound too, so an
-  edited file can't send under another name; then only the mail server checks it.
+  the password elsewhere, since the servers are bound to the secret. *Lost:* today `user=` and `from=` are bound
+  too, so an edited file can't log in or send under another name; then only the mail server checks them.
 - **`mail owner` goes.** Root gives the files to another user, who adds the secret again.
 - **The name:** the shell looks for its own commands first, so while both exist the program is `pmail`. It
   becomes `mail` when the firmware's goes.
@@ -207,7 +211,8 @@ It takes a fault in a parser first. Then it has what the program has:
 | send mail as the user, and so send out what it read | sending is in the same program |
 | read the user's other files, and connect to any server | nothing holds one program to less than its user (program-net.md §4) |
 
-It can't reach core 0's memory, the keys or other users' private files, and it never has the password. Today such a
+It can't reach core 0's memory, the keys or other users' private files. It isn't given the password, but may get it from the server unless the
+firmware does the login (program-net.md §3, open). Today such a
 fault is in the firmware and reaches all of that. The capabilities system planned for later can close the third
 row. The second needs a sending program of its own, once a program can start another or several can run.
 

@@ -3,7 +3,7 @@
 Status (2026-12-27): **a proposal, nothing is built.** It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
-user's answers, §12 what is not verified.
+user's answers and one open question, §12 what is not verified.
 
 ## 1. Goal
 
@@ -91,14 +91,15 @@ Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
 
 | Wanted | Why there is none |
 |---|---|
-| A lock | A file open for writing can't be opened for writing again: `EBUSY` ([ext4.md](ext4.md) §4.3). It is freed when the program ends, however it ends, since core 0 closes its files. The file keeps `sd unmount` waiting meanwhile |
+| A lock | A file open for writing can't be opened for writing again: `EBUSY` ([ext4.md](ext4.md) §4.3). It is freed when the program ends, however it ends, since core 0 closes its files. Meanwhile `sd unmount` is refused |
 | An HTTP request | a library over `CONNECT` |
-| The password's prompt | the firmware's own, §3: what a program asks is shown as it is typed |
+| The password's prompt | the firmware's own, §3, so that no program sees it. A program could ask unseen on its own screen (calls 37 to 40), but would then have it |
 | An editor, a list, a pager | libraries over the screen's calls |
 
 ## 3. Secrets
 
-A password belongs to a user, has a name, and **goes to the servers it was made for and nowhere else**.
+A password belongs to a user, has a name, and **core 0 sends it only to the servers it was made for**. A program
+isn't given it, but as designed so far a hostile one can still get it from the server: see "What is left".
 
     secret add <name> <host>:<port> [<host>:<port>...]     asks for it, never shown
     secret list                                            names and servers, never the secret
@@ -135,7 +136,9 @@ Core 0 puts `before`, the secret and `after` together, encodes that if asked, an
 
 **The rules,** all tested on core 0:
 
-- The connection is TLS, its handshake is over, and its certificate was accepted.
+- The connection is TLS, its handshake is over, and its certificate was accepted, dates included: while the
+  clock isn't set, no secret is sent (`dates_unchecked`, `tls/tls.h`). A schedule's
+  first run after a start may wait for that.
 - The host and port it was opened to are among the secret's.
 - **Once for a connection.** Otherwise a program that was taken over could log in, then send the
   secret again as the text of a message and read it back. An HTTP client that logs in at every
@@ -143,9 +146,17 @@ Core 0 puts `before`, the secret and `after` together, encodes that if asked, an
 - The secret's bytes go out in order with the program's own writes. Core 0's copy is wiped once
   they are taken, and when the connection ends.
 
-**What is left:** a program that was taken over can still spend its one use badly: send the secret where
-the server passes it on, instead of logging in. An IRC server takes a message from someone who has not
-logged in; a mail server normally doesn't. Use app passwords, as today.
+**What is left: a hostile program can learn the secret.** One send is enough, if the server repeats what it
+was sent. IMAP answers a command with the command's own tag, so a secret sent as the tag comes back; IRC's
+`PING` answers with its argument; a message's text can be read again. A fixed form around the secret isn't
+enough by itself, since the program chooses what the server is waiting for: a login line inside a message
+is text. So these rules keep the secret from a program that goes wrong, from other servers and from the card, not
+from a program that was taken over or written to steal it. Two ways, for the user to choose (§11):
+
+| | What | Price |
+|---|---|---|
+| A | **Leave it so, and say so.** Use app passwords, which can be withdrawn one by one | any program a user starts can get that user's secrets, from the servers they are for |
+| B | **The firmware logs in.** `CONNECT` names a secret; core 0 makes the TLS connection, does the login itself and hands over a connection that is logged in. `SECRET_SEND` goes. The secret keeps which login it is for: IMAP, SMTP or IRC, each with SASL PLAIN | the calls know three protocols' logins, and core 0 reads the server's answers until the login is over. HTTP needs a form of its own, later |
 
 ## 4. Limits of one program: later
 
@@ -217,13 +228,18 @@ takes care not to stand in its way:
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
-## 11. Decided by the user, 2026-12-27
+## 11. The user's answers, 2026-12-27
 
 1. **A right of its own for the network:** yes, but as part of the later capabilities system, not now (§4, §5).
 2. **A program that limits itself** (a call like `pledge`): not now, for the same reason.
 3. **Programs from cron:** yes, users' and root's entries; not the boot script (§6).
 4. **Plain connections:** yes. No stored secret ever goes over one.
 5. **The IRC client:** whether it replaces the firmware's `irc` is decided after step 4.
+
+**Open:**
+
+6. **May a hostile program learn a secret** (§3, "What is left")? *Recommended: B, the firmware logs in.* Today no script or
+   program can get a saved mail password, and with A that would be lost.
 
 ## 12. Not verified
 
