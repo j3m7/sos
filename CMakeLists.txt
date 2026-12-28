@@ -1212,16 +1212,6 @@ if (SOS_TEST_WIFI_STA_FAIL)
     message(WARNING "SOS: TEST BUILD: the first Wi-Fi bring-up is skipped (SOS_TEST_WIFI_STA_FAIL)")
 endif()
 
-# Test builds only (#1837): -DSOS_TEST_WIFI_PREFER_WPA3=ON joins with WPA3 where WPA2 is on offer too.
-option(SOS_TEST_WIFI_PREFER_WPA3 "TEST ONLY: WPA3 where an access point offers WPA2 and WPA3" OFF)
-if (SOS_TEST_WIFI_PREFER_WPA3)
-    if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR "SOS_TEST_WIFI_PREFER_WPA3 needs SOS_TEST_COMMANDS=ON (test builds only)")
-    endif()
-    target_compile_definitions(sos PRIVATE SOS_TEST_WIFI_PREFER_WPA3=1)
-    message(STATUS "SOS: this image prefers WPA3 to WPA2 (SOS_TEST_WIFI_PREFER_WPA3)")
-endif()
-
 # Test commands (issue #188): -DSOS_TEST_COMMANDS=ON adds `mem hold` and `mem release` on the
 # console, which take heap memory and keep it so the out-of-memory paths can be made to happen
 # on a board, `sd fault` (#213), which fails a card write or resets the board before one, and

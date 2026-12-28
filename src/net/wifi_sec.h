@@ -32,12 +32,11 @@ const char *wifi_sec_name(uint8_t offers);
 typedef enum { WIFI_JOIN_WPA2, WIFI_JOIN_WPA3, WIFI_JOIN_NOT } wifi_join_t;
 
 // How to join a network with a passphrase, of which the scan saw `offers` (all its access points'
-// together, 0: none seen).
+// together, 0: none seen): with WPA3 where that is on offer.
 // had_wpa3: it was joined with WPA3 before. It isn't joined with less again (WIFI_JOIN_NOT): an access
 //   point with its name that offers WPA2 only may be there to collect what a passphrase can be guessed from.
-// prefer_wpa3: WPA3 where both are on offer, else WPA2.
 // guess_wpa3: what to try when nothing is known.
-wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool prefer_wpa3, bool guess_wpa3);
+wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool guess_wpa3);
 
 // Take network net's access points that can't be joined this way out of the list. Returns how many
 // entries are left.

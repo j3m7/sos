@@ -66,20 +66,18 @@ TEST(names) {
 }
 
 TEST(how_to_join) {
-    const uint8_t both = WIFI_SEC_WPA2 | WIFI_SEC_WPA3;
-    CHECK_EQ(wifi_sec_choose(WIFI_SEC_WPA2, false, false, false), WIFI_JOIN_WPA2);
-    CHECK_EQ(wifi_sec_choose(WIFI_SEC_WPA2, false, true, true), WIFI_JOIN_WPA2);
-    CHECK_EQ(wifi_sec_choose(WIFI_SEC_WPA3, false, false, false), WIFI_JOIN_WPA3);
-    CHECK_EQ(wifi_sec_choose(both, false, false, true), WIFI_JOIN_WPA2);
-    CHECK_EQ(wifi_sec_choose(both, false, true, false), WIFI_JOIN_WPA3);
-    CHECK_EQ(wifi_sec_choose(0, false, true, false), WIFI_JOIN_WPA2);
-    CHECK_EQ(wifi_sec_choose(0, false, false, true), WIFI_JOIN_WPA3);
-    CHECK_EQ(wifi_sec_choose(WIFI_SEC_OLD, false, false, false), WIFI_JOIN_WPA2);
-    CHECK_EQ(wifi_sec_choose(WIFI_SEC_OTHER, false, false, false), WIFI_JOIN_WPA2);
+    for (int guess = 0; guess < 2; guess++) {       // which counts only when nothing is known
+        CHECK_EQ(wifi_sec_choose(WIFI_SEC_WPA2, false, guess), WIFI_JOIN_WPA2);
+        CHECK_EQ(wifi_sec_choose(WIFI_SEC_OLD, false, guess), WIFI_JOIN_WPA2);
+        CHECK_EQ(wifi_sec_choose(WIFI_SEC_OTHER, false, guess), WIFI_JOIN_WPA2);
+        CHECK_EQ(wifi_sec_choose(WIFI_SEC_WPA3, false, guess), WIFI_JOIN_WPA3);
+        CHECK_EQ(wifi_sec_choose(WIFI_SEC_WPA2 | WIFI_SEC_WPA3, false, guess), WIFI_JOIN_WPA3);
+        CHECK_EQ(wifi_sec_choose(0, false, guess), guess ? WIFI_JOIN_WPA3 : WIFI_JOIN_WPA2);
+    }
     // Joined with WPA3 before: with that or not at all, whatever else is said.
     for (unsigned o = 0; o < 32; o++)
-        for (unsigned f = 0; f < 4; f++)
-            CHECK_EQ(wifi_sec_choose((uint8_t)o, true, f & 1, f & 2),
+        for (int guess = 0; guess < 2; guess++)
+            CHECK_EQ(wifi_sec_choose((uint8_t)o, true, guess),
                      !o || o & WIFI_SEC_WPA3 ? WIFI_JOIN_WPA3 : WIFI_JOIN_NOT);
 }
 

@@ -203,11 +203,6 @@ static uint8_t cur_offers;              // WIFI_SEC_*: what cur's access points 
 // One bit for each network. Not joined when it was last its turn, as only less than WPA3 was on offer and it
 // had that before; and, until a connection: nothing is known of it, and WPA3 is what to try next.
 static uint32_t wpa3_missing, guess_wpa3;
-#ifdef SOS_TEST_WIFI_PREFER_WPA3
-#define PREFER_WPA3 true
-#else
-#define PREFER_WPA3 false               // where both are on offer (src/net/README.md, "WPA2 or WPA3")
-#endif
 static wifi_psk_job_t *psk_job;         // W_UP: working the network's key out (heap), or NULL
 static bool psk_due;                    // W_UP: to be worked out from psk_at on
 static absolute_time_t psk_at;
@@ -633,7 +628,7 @@ static bool choose_security(void) {
     join_how = WIFI_JOIN_WPA2;
     if (!nets[cur].password[0])
         return true;
-    join_how = wifi_sec_choose(cur_offers, nets[cur].wpa3, PREFER_WPA3, guess_wpa3 >> cur & 1);
+    join_how = wifi_sec_choose(cur_offers, nets[cur].wpa3, guess_wpa3 >> cur & 1);
     if (join_how == WIFI_JOIN_NOT) {
         wpa3_missing |= 1u << cur;
         retry_later("no WPA3 on offer, with which it was joined before", true);
