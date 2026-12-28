@@ -302,7 +302,21 @@ after about 48 ms, against 28 ms.
 *Open:* Ctrl-C always ends a program and never comes as a key (native.md §13). In the editor it copies a selection, so there it
 would throw a draft away. Before the reader has its editor: the draft kept as it is typed, or a way for a program to ask for the key.
 
-*Not yet:* STARTTLS, cron, the state's fuzzer.
+**The reader, its first part (step 7, `apps/mail/{box,reader}.c`):** `pmail`, or `pmail read <account>`, shows INBOX, a message in the
+pager over it, and changes with `d u N F`. `box.c` is a folder as §3 has it: the names of the files, the requests and the index, and
+from the state the uidvalidity alone; a change is a rename or a request at once. It only looks at requests: those left over are the sync's to
+remove. Dates are in the zone that the environment's `TZ` names, which SOS doesn't set yet, so in UTC. On dev-3, with made-up messages of a few
+hundred bytes, two runs each:
+
+| Folder | The list is there after | Core 0 | Core 1 |
+|---|---|---|---|
+| 500 messages | 1.1, 1.3 s | 0.46, 0.55 s | 0.4 s |
+| 2,000 messages | 2.0, 2.1 s | 0.98, 1.06 s | 0.7 s |
+
+That is with the program's start, about 0.8 s of it, so step 2's limit for the list alone holds. The next message is there after
+0.06 to 0.09 s. *Still to come in it:* a sync by `$` (which only reads the card again now), folders, moves, tags, the limit, writing.
+
+*Not yet:* `TZ` for programs, STARTTLS, cron, the state's fuzzer.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).

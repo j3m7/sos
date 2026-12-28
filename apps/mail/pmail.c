@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// pmail add <account> | check <account> | accounts | remove <account> | sync <account> [<folder>]
+// pmail [read [<account>]] | add <account> | check <account> | accounts | remove <account> | sync <account> [<folder>]
 //
-// Mail as a program (docs/design/mail-program.md). It keeps the accounts' settings and syncs: INBOX and the folder the server marks as Sent, or the one
+// Mail as a program (docs/design/mail-program.md). It shows INBOX (reader.h), keeps the accounts' settings and syncs: INBOX and the folder the server marks as Sent, or the one
 // that is named. The account's settings are the user's (settings.h); the password is their secret, which core 0 sends: the
 // program never has it. Ctrl-C may end it anywhere.
 
@@ -23,6 +23,7 @@
 #include "mail/session.h"
 #include "native/abi.h"
 #include "net/progconn_abi.h"
+#include "reader.h"
 #include "settings.h"
 #include "shell/termtext.h"
 #include "store.h"
@@ -494,6 +495,32 @@ static int add_account(const char *home) {
     return 0;
 }
 
+// The reader, for this account or for the only one.
+static int read_mail(const char *home) {
+    static char only[24];
+    char path[STORE_PATH];
+    unsigned n = 0;
+    if (!account[0]) {
+        snprintf(path, sizeof path, "%s/_accounts", home);
+        DIR *d = opendir(path);
+        for (struct dirent *e; d && (e = readdir(d));)
+            if (settings_name_ok(e->d_name) && !n++)
+                strcpy(only, e->d_name);
+        if (d)
+            closedir(d);
+        if (!n)
+            return fprintf(stderr, "pmail: there is no account: pmail add <account>\n"), 1;
+        if (n > 1)
+            return fprintf(stderr, "pmail: there are several accounts: pmail read <account>\n"), 1;
+        account = only;
+    }
+    static settings_t s;
+    if (read_settings(home, &s))
+        return 1;
+    const char *bad = reader_run(home, account);
+    return bad ? failed(account, bad) : 0;
+}
+
 static int list_accounts(const char *home) {
     static settings_t s;
     char path[STORE_PATH];
@@ -538,13 +565,14 @@ static int remove_account(const char *home) {
 
 int main(int argc, char **argv) {
     static const struct { const char *name; int least, most; } commands[] = {
-        { "add", 3, 3 }, { "check", 3, 3 }, { "accounts", 2, 2 }, { "remove", 3, 3 }, { "sync", 3, 4 },
+        { "add", 3, 3 }, { "check", 3, 3 }, { "accounts", 2, 2 }, { "remove", 3, 3 }, { "sync", 3, 4 }, { "read", 2, 3 },
     };
-    unsigned which = 0;
-    while (which < 5 && (argc < 2 || strcmp(argv[1], commands[which].name)))
+    enum { N = sizeof commands / sizeof *commands };
+    unsigned which = argc < 2 ? N - 1 : 0;
+    while (argc > 1 && which < N && strcmp(argv[1], commands[which].name))
         which++;
-    if (which == 5 || argc < commands[which].least || argc > commands[which].most) {
-        fprintf(stderr, "usage: pmail add <account>\n       pmail check <account>\n       pmail accounts\n"
+    if (which == N || (argc > 1 && argc < commands[which].least) || argc > commands[which].most) {
+        fprintf(stderr, "usage: pmail [read [<account>]]\n       pmail add <account>\n       pmail check <account>\n       pmail accounts\n"
                         "       pmail remove <account>\n       pmail sync <account> [<folder>]\n");
         return 2;
     }
@@ -563,6 +591,7 @@ int main(int argc, char **argv) {
     case 1:  return check_account(mail);
     case 2:  return list_accounts(mail);
     case 3:  return remove_account(mail);
-    default: return sync_account(mail, argc > 3 ? argv[3] : NULL);
+    case 4:  return sync_account(mail, argc > 3 ? argv[3] : NULL);
+    default: return read_mail(mail);
     }
 }

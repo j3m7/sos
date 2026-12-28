@@ -2611,6 +2611,11 @@ add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_
 target_include_directories(test_mail_app_sync PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 target_link_options(test_mail_app_sync PRIVATE -Wl,--wrap=open,--wrap=close,--wrap=write,--wrap=rename,--wrap=unlink,--wrap=mkdir,--wrap=opendir)
 add_test(NAME mail_app_sync COMMAND test_mail_app_sync)
+add_executable(test_mail_app_box test_mail_app_box.c ${SOS_ROOT}/apps/mail/box.c ${SOS_ROOT}/apps/mail/store.c
+    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c)
+target_include_directories(test_mail_app_box PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
+target_link_options(test_mail_app_box PRIVATE -Wl,--wrap=rename)
+add_test(NAME mail_app_box COMMAND test_mail_app_box)
 add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c)
 target_include_directories(test_mail_app_settings PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 add_test(NAME mail_app_settings COMMAND test_mail_app_settings)

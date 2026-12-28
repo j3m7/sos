@@ -98,8 +98,9 @@ bool store_copied(const char *dir, const char *folder, uint32_t uidvalidity, uin
 // Does the request stand, for this target (NULL: for good)?
 bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 
-// This folder's requests, by UID, malloc'd (*n of them). Those for another uidvalidity are removed and counted in *old, what
-// can't be read is left alone and counted in *bad. False: errno.
+// This folder's requests, by UID, malloc'd (*n of them). Those for another uidvalidity are removed and counted in *old, and
+// a .copied left over is removed too; with NULL, for who only looks, nothing is. What can't be read is left alone and
+// counted in *bad. False: errno.
 bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, store_req_t **to, unsigned *n,
                     unsigned *old, unsigned *bad);
 
