@@ -9,7 +9,7 @@ sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # The most it needs is one sync_t (sync.h) and the C library's own; the rest is static.
 mapfile -t views < <("$sos/sdk/view/files.sh")
 "$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=1900000 "${views[@]}" "-I$sos/apps/mail" \
-    "$sos"/apps/mail/{pmail,settings,store,sync,index,box,reader}.c \
-    "$sos"/src/mail/{summary,index,header,maildir,session,imap_parse,imap_cmd,folder,mutf7}.c \
+    "$sos"/apps/mail/{pmail,account,settings,store,sync,index,box,reader}.c \
+    "$sos"/src/mail/{summary,index,header,maildir,session,imap_parse,imap_cmd,folder,folderlist,mutf7}.c \
     "$sos"/src/mail/mime_{enc,hdr,qp,b64,cs,text,parse,html}.c "$sos"/src/time/{timeconv,tzrule}.c "$sos/src/files/path.c" -o "$3"
 python3 -I "$sos/sdk/tools/apart.py" "$3" > /dev/null
