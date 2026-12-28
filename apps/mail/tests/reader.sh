@@ -94,6 +94,7 @@ for level in -O0 -O2; do
     has "Subject: number 20"
     has " 18/20"
     # With the server: new mail, a change here sent, one there taken; then a stop, a wrong password and no server.
+    touch "$at/port2.inbox"
     python3 -I "$app/tests/server.py" "$at/port2" "$at/log2" AGFubgBzM2NyZXQ= 22 & server=$!
     for _ in $(seq 100); do [ -e "$at/port2" ] && break; sleep 0.05; done
     online() {
@@ -102,7 +103,7 @@ for level in -O0 -O2; do
             "$at/root" "out/pmail$level" read work > "$at/out" 2>&1 || status=$?
         [ "$status" = 0 ] || { echo "$level: online: ended with $status"; cat "$at/out"; exit 1; }
     }
-    online '80x8 $ ?INBOX:_22 show $ ?INBOX:_22_on_the_server_( show q' s3cret
+    online '80x8 $ ?INBOX:_22 show home $ ?INBOX:_22_on_the_server_( show q' s3cret
     has "number 22"
     has "INBOX: 22 on the server, 2 new"
     has "flags sent"

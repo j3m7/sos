@@ -114,7 +114,7 @@ one() (
     rmdir "$mail/_state/work/INBOX.state"
     mv "$at/state" "$mail/_state/work/INBOX.state"
     pmail 1 sync work Nowhere
-    says "the server has no such folder"
+    says "pmail: Nowhere: the server has no such folder"
     account "imap = mail.example" "user = ann" "secret = other"
     pmail 1 sync work
     says "login refused"

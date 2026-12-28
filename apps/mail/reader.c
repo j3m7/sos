@@ -299,7 +299,8 @@ static int show_keys(void) {
 
 // --- a sync ---------------------------------------------------------------------------------------------
 
-static struct { char last[128], words[48]; bool quit; } job;
+static struct { char last[128], words[48]; uint64_t shown; bool quit; } job;
+#define PROGRESS_US 1000000u             // a frame is work for core 0
 
 static void sync_says(void *arg, const char *line) {
     (void)arg;
@@ -315,8 +316,10 @@ static bool sync_waits(void *arg, bool key_there) {
     n = strlen(words);
     if (n + 13 < sizeof words)
         strcpy(words + n, ", q stops it");
-    if (!key_there && !strcmp(words, job.words))
+    uint64_t now = view_now_us();
+    if (!key_there && (now - job.shown < PROGRESS_US || !strcmp(words, job.words)))
         return job.quit;                        // nothing to show or to ask core 0 for
+    job.shown = now;
     strcpy(job.words, words);
     list_set_status(&list, words);
     for (;;) {
@@ -330,7 +333,7 @@ static bool sync_waits(void *arg, bool key_there) {
         else if (key == 'q' || key == '$' || key == 7)
             job.quit = true;
         else if (key == 'j' || key == 'k' || key == KEY_UP || key == KEY_DOWN || key == KEY_PGUP || key == KEY_PGDN || key == ' ')
-            (void)list_key(&list, key);         // moving about; the rest is for afterwards
+            (void)list_key(&list, key);         // moving about; other keys do nothing meanwhile
     }
 }
 
@@ -338,16 +341,14 @@ static bool sync_waits(void *arg, bool key_there) {
 static int sync_now(void) {
     static const account_ui_t ui = { .say = sync_says, .wait = sync_waits, .keys = true };
     job.last[0] = job.words[0] = '\0';
+    job.shown = 0;
     job.quit = false;
     bool ok = account_sync(home, account, here.folder, &ui);
     if (trouble)
         return LEAVE;
-    uint32_t uid = uid_here(), newest = box->n ? box->row[0].uid : 0;
-    size_t top = list_cursor(&list);
+    uint32_t uid = uid_here();
     read_box();
     rows_changed(uid);
-    if (top == 0 && box->n && box->row[0].uid != newest)
-        list_goto(&list, 0);                    // it was on the newest, and is again
     list_message(&list, ok ? job.last : account_error());
     return 0;
 }

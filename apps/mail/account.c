@@ -100,10 +100,12 @@ static void end_line(void) {
     line[0] = '\0';
 }
 
-// Why it goes no further. `what` is ours, or shown().
+// Why it goes no further. `what` is ours, shown() or plain().
 static bool failed(const char *what, const char *text) {
     static char all[sizeof why];
-    snprintf(all, sizeof all, "%s: %s", what, plain(text));
+    int n = snprintf(all, sizeof all, "%s: ", what);        // first: `what` may be plain()'s
+    if (n > 0 && n < (int)sizeof all)
+        snprintf(all + n, sizeof all - (size_t)n, "%s", plain(text));
     strcpy(why, all);
     return false;
 }
@@ -261,6 +263,8 @@ static bool log_in(const settings_t *s) {
 
 // --- the folders ---------------------------------------------------------------------------------------
 
+static bool is_inbox(const char *name) { return !strcasecmp(name, "INBOX"); }
+
 static void on_list(void *ctx, unsigned attrs, char delim, const char *name, size_t n, bool cut) {
     (void)ctx;
     if (attrs & (IMAP_LIST_NOSELECT | IMAP_LIST_NONEXISTENT))
@@ -273,6 +277,8 @@ static void on_list(void *ctx, unsigned attrs, char delim, const char *name, siz
     char *to = list.names + list.used;
     memcpy(to, name, n);
     to[n] = '\0';
+    if (is_inbox(to))
+        memcpy(to, "INBOX", 5);         // in any case for the server; here in one, as requests are found by it
     list.used += n + 1;
     list.name[list.n] = to;
     list.attrs[list.n] = attrs;
@@ -305,8 +311,6 @@ static const char *shown(unsigned i) {
     mail_folder_display(list.name[i], strlen(list.name[i]), out, sizeof out);
     return strcpy(out, plain(out));     // its own: plain()'s is the next text's
 }
-
-static bool is_inbox(const char *name) { return !strcasecmp(name, "INBOX"); }
 
 // --- a sync -------------------------------------------------------------------------------------------
 

@@ -152,8 +152,8 @@ const char *folders_place(const folders_t *f, unsigned i, folder_place_t *to) {
         snprintf(to->maildir, sizeof to->maildir, "%s/%s%s%s", f->home, f->account, name[0] ? "/" : "", name) >= STORE_PATH - 64 ||
         snprintf(to->requests, sizeof to->requests, "%s/_state/%s/requests", f->home, f->account) >= STORE_PATH - 64)
         return "the name is too long for the card";
-    // INBOX as the server writes it: a request names it so.
-    if (r->item < 0)
+    // INBOX in one way, however the server writes it: requests are found by the name.
+    if (r->inbox || r->item < 0)
         strcpy(to->folder, "INBOX");
     else
         snprintf(to->folder, sizeof to->folder, "%.*s", f->item[r->item].len, f->text + f->item[r->item].off);
