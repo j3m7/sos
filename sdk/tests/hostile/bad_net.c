@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The calls on connections (net/progconn_abi.h) asked wrongly in every way that needs no server, then one
+// connection left open at the end. With `forever`, a wait that nothing ends: for Ctrl-C. Needs an image with the
+// test commands; in any other it says so.
+
+#include "net/progconn_abi.h"
+#include "sos.h"
+
+static int bad;
+
+static void want(int number, int a, int b, int c, int answer) {
+    char line[] = "call 00: a wrong answer\n";
+    if (sos_call(number, a, b, c, 0) == answer)
+        return;
+    line[5] = (char)('0' + number / 10);
+    line[6] = (char)('0' + number % 10);
+    write(1, line, sizeof line - 1);
+    bad = 1;
+}
+
+int main(int argc, char **argv) {
+    static sos_connect_t to = { .bytes = sizeof to, .port = 443, .flags = SOS_CONN_TLS, .timeout_ms = 20000,
+                                .host = "letsencrypt.org" };
+    static sos_poll_t l[SOS_POLL_MAX + 1];
+    static char some[16];
+    (void)argv;
+    if (sos_call(SOS_CALL_RANDOM, (int)some, sizeof some, 0, 0) == -SOS_ENOSYS) {
+        write(1, "no such calls here\n", 19);
+        return 2;
+    }
+    static const unsigned AT[] = { 0, 0x10000000, 0x20000000, 0x40000000, 0x11000000, 0xfffffff0 };
+    for (unsigned i = 0; i < sizeof AT / sizeof *AT; i++) {
+        want(SOS_CALL_CONNECT, (int)AT[i], sizeof to, 0, -SOS_EFAULT);
+        want(SOS_CALL_CONN_INFO, SOS_CONN_FIRST, (int)AT[i], 300, -SOS_EFAULT);
+        want(SOS_CALL_POLL, (int)AT[i], 2, 0, -SOS_EFAULT);
+        want(SOS_CALL_RANDOM, (int)AT[i], 32, 0, -SOS_EFAULT);
+    }
+    want(SOS_CALL_POLL, (int)l, 0, 0, -SOS_EINVAL);
+    want(SOS_CALL_POLL, (int)l, SOS_POLL_MAX + 1, 0, -SOS_EINVAL);
+    want(SOS_CALL_POLL, (int)l, 0x20000001, 0, -SOS_EINVAL);
+    want(SOS_CALL_CONNECT, (int)&to, sizeof to - 1, 0, -SOS_EINVAL);
+    to.flags = 0;
+    want(SOS_CALL_CONNECT, (int)&to, sizeof to, 0, -SOS_EINVAL);
+    to.flags = SOS_CONN_TLS;
+    static const int NONE[] = { SOS_CONN_FIRST, SOS_CONN_FIRST + 1, SOS_CONN_FIRST + 2, 0, -1, 0x7fffffff };
+    for (unsigned i = 0; i < sizeof NONE / sizeof *NONE; i++) {
+        want(SOS_CALL_START_TLS, NONE[i], 0, 0, -SOS_EBADF);
+        l[0].handle = NONE[i];
+        want(SOS_CALL_POLL, (int)l, 1, 1000, -SOS_EBADF);
+    }
+    want(SOS_CALL_CLOSE, SOS_CONN_FIRST, 0, 0, -SOS_EBADF);
+    int c = sos_call(SOS_CALL_CONNECT, (int)&to, sizeof to, 0, 0);
+    if (c != SOS_CONN_FIRST)
+        bad = 1;
+    want(SOS_CALL_START_TLS, c, 0, 0, -SOS_EINVAL);     // it isn't that kind
+    for (int i = 0; i < SOS_POLL_MAX; i++)              // one asked after eight times
+        l[i] = (sos_poll_t){ c, SOS_POLL_READ, 0 };
+    want(SOS_CALL_POLL, (int)l, SOS_POLL_MAX, 5000, 0);     // the server waits for us: the time ends it
+    if (argc > 1) {
+        write(1, "waiting for Ctrl-C\n", 19);
+        sos_call(SOS_CALL_POLL, (int)l, SOS_POLL_MAX, -1, 0);
+        bad = 1;                                        // the server may end it first, much later
+    }
+    write(1, bad ? "bad_net: wrong\n" : "bad_net: ok\n", bad ? 15 : 12);
+    return bad;
+}
