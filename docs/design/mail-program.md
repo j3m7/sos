@@ -1,7 +1,7 @@
 # Mail as a program, with the Maildir as the truth: design note
 
-Status (2026-12-27): **a proposal, nothing is built.** Mail leaves the firmware of the Pico Plus 2 W and
-becomes a native program ([native.md](native.md)), over the generic calls of
+Status (2026-12-27): **a proposal, nothing is built.** Mail leaves the firmware and
+becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
 the record of what the user wants, which ends the board's mail lock. §11 has the questions for the
 user, §12 what is not verified.
@@ -16,7 +16,8 @@ user, §12 what is not verified.
 The code of `src/mail` was about 150 KB of flash in a build of 2026-12-22, 23,400 lines. About a third is
 plain C already; `session.c`, `smtp.c` and `sync.c` run over a transport that is passed in.
 
-**The Pico 2 W has no native programs.** Its mail stays in the firmware (question 1).
+**The Pico 2 W loses mail** (the user, 2026-12-27): it has no native programs, and a second form of the code
+for it isn't wanted. So no firmware has mail in the end, and `src/mail` becomes the program's source.
 
 ## 2. What is there now
 
@@ -127,7 +128,6 @@ marks kept for later (email-send.md §5.3) aren't needed.
 |---|---|
 | Two syncs of one account | `_state/<account>/sync.lock`, open for writing for the sync's length. The second gets `EBUSY` and says so |
 | Sending a draft twice | `_out/<account>/send.lock`, the same way. The `.maybe` mark (email-send.md §5.2) stays for a send that was cut |
-| `mail owner`, `mail remove`, the firmware's | they take both of an account's locks |
 
 Accounts share nothing on the card, so nothing is locked for the board. The locks need no call: see
 program-net.md §2.3. They end with the program. **The price:** while a sync runs, `sd unmount` is refused.
@@ -164,23 +164,22 @@ from the same libraries:
 |---|---|
 | `mail` | the reader: list, message, folders, reply, write, send, `$` |
 | `mail sync <account>`, `mail list`, `mail flag` ... | the commands of now, by the same program without a screen; for cron and `sh` scripts |
-| firmware: `mail add`, `check`, `remove`, `owner`, `accounts` | the account files and the sealed password |
+| `mail add`, `check`, `accounts`, `remove` | the account's settings, a file of the user's; `check` logs in |
 
-- **The account's password** is a secret of program-net.md §3. `mail add` makes it, bound to both servers.
-  The settings that a program must read (servers, user, From, cap) move to a file of the user's; the program
-  passes on to core 0 nothing it could change to send the password elsewhere, since the servers are bound to
-  the secret. *Lost:* today `from=` is bound to the password too, so an edited file can't send under
-  another name; a file of the user's can say anything there, and only the mail server checks it.
-- **`mail check`** needs a login and so the program: the firmware's `mail add` saves without trying. The first
-  `mail sync` says if the password is wrong. *Lost:* today `mail add` saves only what worked.
-- **The names:** the shell looks for its own commands first. While both exist the program is called `pmail`;
-  when the firmware's goes, the firmware keeps `mailbox` (or what is chosen: question 4) and the program is
-  `mail`.
+- **The firmware has no command and no file of mail's.** The password is a secret of program-net.md §3, bound
+  to both servers. `mail add` asks for the settings and then says which `secret add` line to type; `mail check`
+  logs in with it. *Lost:* one step more than now, as a program can't ask for a password.
+- **The settings** (servers, user, From, cap) are in the user's own `/var/mail/<uid>/`. Editing them can't send
+  the password elsewhere, since the servers are bound to the secret. *Lost:* today `from=` is bound too, so an
+  edited file can't send under another name; then only the mail server checks it.
+- **`mail owner` goes.** Root gives the files to another user, who adds the secret again.
+- **The name:** the shell looks for its own commands first, so while both exist the program is `pmail`. It
+  becomes `mail` when the firmware's goes.
 - **The screen:** the list, the pager and the editor are firmware (`src/edit`, 213 KB of source, plain C in
   large part) and become libraries in `sdk/`, over the screen's calls. Other programs get them too. This is
   the largest piece of work.
-- **The code is shared, not copied:** the parsers stay in `src/mail`, built for the firmware (Pico 2 W),
-  the program and the host's tests and fuzzers.
+- **The code moves** to `apps/mail` when the firmware's mail goes. Until then both build from `src/mail`, as do
+  the host's tests and fuzzers, which move with it.
 - **Memory:** 2 MB of PSRAM, the default. No heap of core 0's but for the connection.
 
 **Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
@@ -222,22 +221,27 @@ of its limits (question 5).
 | 4 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
 | 5 | The sync as a program, after steps 1 to 6 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
 | 6 | The list, pager and editor as libraries | The emulator, with keys from a file |
-| 7 | The reader, reply, send | Then daily use beside the firmware's |
-| 8 | Mail leaves the Plus 2 W's image; `sos.mail` and `mailfilter` with it | The image's size, and that the Pico 2 W's still builds |
+| 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
+| 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
 
-The attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and board runs
-are asked for as [testing.md](../testing.md) has it.
+**The Pico 2 W's mail goes on its own, at any time:** the option's default becomes off for that board. It waits
+for nothing here, and that board's attack surface shrinks at once. A build without mail exists already
+(`pico2w-ota`). One thing goes with it by accident and must not: **`irc` keeps its password only in an image
+with mail** (`SOS_HAVE_MAIL` in `irc_store.c`), as the key is mail's. The key's code (`mailkey.c`) is built
+without mail too, for the users' SSH keys, so the test is what has to change. In step 8 it leaves `src/mail`, its
+derivation unchanged, or what is sealed no longer opens.
+
+On the Plus 2 W the attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and
+board runs are asked for as [testing.md](../testing.md) has it.
 
 ## 11. Questions for the user
 
-1. **The Pico 2 W:** keep its mail in the firmware, faults mended and nothing new? *Recommended: yes.* The
-   other way is to drop it there; then `src/mail` needs one form only.
-2. **May any program's rename reach the server** (§4)? The design rests on it. *Recommended: yes*, with the
+1. **The Pico 2 W:** *Decided 2026-12-27:* it loses mail altogether.
+2. **`mailfilter`:** *Decided 2026-12-27:* deprecated; rules become a later feature of the program.
+3. **May any program's rename reach the server** (§4)? The design rests on it. *Recommended: yes*, with the
    limit on many `T`s.
-3. **Root's mail:** root's programs run as "nobody", so root has none. *Recommended:* mail is for users;
-   root's accounts go to one with `mail owner` first.
+4. **Root's mail:** root's programs run as "nobody", so root has none. *Recommended:* mail is for users.
    *Lost:* root can no longer read or sync a user's account as `<user>/<name>`, as it can now.
-4. **The names** (§7): what the firmware's few account commands are called when `mail` is the program.
 5. **`mail -r`**, a reader that can't send? *Recommended:* later, if at all.
 6. **While the reader is open, core 1 is taken:** no script, no `cc`, and a scheduled sync is skipped. Is
    that good enough until programs can share core 1? *Recommended: yes*, as `$` syncs from the reader.
