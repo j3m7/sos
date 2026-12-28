@@ -12,8 +12,12 @@ DESCRIPTION
         1 brief blink       all is well (the heartbeat)
 
     Fast, even blinking, five times a second, is not one of these: the
-    board was stopped with 'poweroff --halt' and it is safe to cut its
-    power. A reset or a power cycle starts it again.
+    board was stopped with 'poweroff --halt' or the shutdown button, and it
+    is safe to cut its power. A reset or a power cycle starts it again.
+
+    On a Pico Plus 2 W, steady light after holding BOOTSEL for 3 seconds
+    means it is shutting down; dark for 2 s and then the usual patterns,
+    that it was refused (see 'poweroff').
 
     There is no 'led' command: the board picks the pattern itself. See
     'health', THE LED, for when a change shows, what a stopped pattern means,
