@@ -329,6 +329,8 @@ memory together, 2.7 MB at most with the program.
 **Tags and the limit in the reader:** `t T ;` and `l` as in the firmware's (mail-reader-2.md §4, §6), with its code for the limit's words
 (`src/mail/limit.c`). `;` with `d u s N F` changes the tagged messages one after another, each as the key alone does, so there is nothing
 to finish afterwards if it is stopped (`q`) or the card goes: those that are done are done. Both are kept by UID, and go with a change of folder.
+One with two files is left for a sync and the others are done. On dev-3, in a folder of 2,000: a limit by the subject 0.4 s; the 139 it showed
+deleted, undeleted, flagged and unflagged in 2.1 to 2.5 s each.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
