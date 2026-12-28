@@ -3,7 +3,8 @@
 //
 // The trust anchors of one TLS connection. Every connection gets a WOLFSSL_CTX of its own
 // (tls.c), and wolfSSL keeps CAs per CTX, so what's loaded here is that connection's alone: the
-// built-in roots (tls_roots.h), the approved /certs/roots.pem (certstore.h), and optionally
+// approved roots file on the card (certstore.h; the built-in roots, tls_roots.h, in a build
+// without a card), and optionally
 // one extra root for that connection only, which `tls roots add` uses to prove a candidate
 // root before anyone trusts it (docs/design/tls-roots-add.md §4.3). Host-tested
 // (tests/test_certchain.c) with the firmware's wolfSSL settings.
@@ -37,10 +38,11 @@ int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bo
 // size?" for anything else.
 const char *tls_root_error(int r);
 
-// Load a new connection's trust anchors into `ctx`: the built-in roots, the approved card file
-// (if any; a missing or changed file only logs), and `extra` (extra_len bytes of DER) if not
-// NULL. A built-in root that can't be loaded (expired, with the clock set) is skipped and
-// logged once by name. `dates_ok`: every root's own dates are ignored, as while the clock isn't
+// Load a new connection's trust anchors into `ctx`: the approved card file (a missing or changed
+// file only logs) and `extra` (extra_len bytes of DER) if not NULL. With no root at all this
+// still succeeds, and the handshake then refuses every server for want of a trusted root. A build
+// without a card loads the built-in roots instead: one that can't be loaded (expired, with the
+// clock set) is skipped and logged once by name, and none at all is an error. `dates_ok`: every root's own dates are ignored, as while the clock isn't
 // set (the connection's dates are waived: tls_dates_waived()). Returns WOLFSSL_SUCCESS; or,
 // with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
 // ("loading root certificate"), or of the extra root ("loading the extra root").

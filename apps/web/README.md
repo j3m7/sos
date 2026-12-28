@@ -79,9 +79,8 @@ A terminal has 24 rows, and most pages start with more menu than that. So:
   The browser starts in about a second. Find runs over the lines on the card: 4 s for the whole
   Lua manual. From the net, `letsencrypt.org` showed its first screen 2.2 s after Enter, and
   the Wikipedia page above 8 s after (its download), whole after 55 s.
-- **Many sites won't open at first.** SOS is built with two roots it trusts (ISRG Root X1, which
-  signs Let's Encrypt's certificates, and one of SSL.com's). A site under any other root fails with
-  "Not trusted. As root: tls roots add <host> (SOS knows few roots)". Root runs that once at the
+- **Many sites won't open at first.** A new board trusts no root certificates. A site under a root
+  it lacks fails with "Not trusted. As root: tls roots add <host> (its root is missing)". Root runs that once at the
   shell, and the site and all others under the same root open from then on (SOS's docs/tls.md;
   the card holds up to 32 roots).
 - **HTTPS only.** Nothing is ever asked for over plain http: an `http://` address, typed, linked

@@ -15,8 +15,8 @@
 #define TLS_USAGE "usage: tls roots\n"
 #endif
 
-// `tls roots [approve | forget | add ...]`: extra TLS roots from the SD card
-// (src/tls/certstore.c, src/tls/certadd.c). With no card, only the built-in ones.
+// `tls roots [approve | forget | add ...]`: the TLS roots on the SD card (src/tls/certstore.c,
+// src/tls/certadd.c). A build without a card has the built-in ones instead.
 void tls_command(shell_t *sh, char *args) {
     if (args && !strncmp(args, "roots", 5) && (args[5] == ' ' || !args[5])) {
         char *rest = args + 5;

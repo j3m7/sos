@@ -70,7 +70,7 @@ static char nts_server_used[CONFIG_NTP_SERVER_MAX + 1];
 static uint64_t retry_at_us;            // boot timer; 0 = no retry delay pending
 static uint32_t retry_delay_ms;         // nts_done()'s
 static uint64_t failed_us;              // boot timer, last failed sync (0 = none since success)
-static char failed_why[128];
+static char failed_why[160];
 
 // Last accepted sync (NTS or SNTP).
 static uint64_t synced_us;              // boot timer (0 = never)

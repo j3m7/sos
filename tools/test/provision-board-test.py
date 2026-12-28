@@ -58,7 +58,7 @@ class Board:
         if text == "tls roots":
             data = self.files.get(pb.ROOTS)
             good = data is not None and digest(data) == self.pinned
-            return ("built-in: A, B\nsd:       /var/conf/tls/roots.pem " +
+            return ("roots:    /var/conf/tls/roots.pem " +
                     ("approved, 22 certificate(s)" if good else "none approved") +
                     ("\npinned:   " + ":".join(re.findall("..", self.pinned[:16].upper())) + "..."
                      if self.pinned else ""))

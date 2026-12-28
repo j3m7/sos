@@ -1,5 +1,9 @@
 # Build features: design note for turning subsystems on and off with CMake
 
+> **Since 2026-12-27 (#1185)** a build with a card has no built-in roots: only the approved file on
+> the card is trusted, and a board without one trusts no server. Where this note speaks of built-in
+> roots it describes the time before; [tls.md](../tls.md) is current.
+
 Question (the user's, 2026-11-27): **can SOS be built with features switched on or off at
 compile time** (the editor, Lua, SSH and so on), so that it can serve as a base for other
 projects and stripped-down images can exist?

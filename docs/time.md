@@ -12,10 +12,12 @@ NTP requests that carry a single-use cookie and an AES-SIV tag, and accepts only
 check out under the server's key. Each sync sends 4 queries and uses the one with the shortest
 round trip, which keeps Wi-Fi power-saving delays out of the result. The server is set on the
 console with `timectl server <name>`; the default is the build-time `SOS_NTS_SERVER`
-(`time.cloudflare.com`). The server's certificate chain must end at a trusted root: built in
-(`src/tls/tls_roots.c`: SSL.com Root Certification Authority ECC for Cloudflare, ISRG Root X1 for
-Let's Encrypt, which most other NTS servers use) or approved from the SD card (see
-[Trusted root certificates](tls.md#trusted-root-certificates)).
+(`time.cloudflare.com`). The server's certificate chain must end at a root approved on the
+card: SSL.com Root Certification Authority ECC for Cloudflare, ISRG Root X1 for Let's Encrypt, which
+most other NTS servers use. **A new board trusts no root**, so its first sync fails until one is
+added (see [A new board has no roots](tls.md#a-new-board-has-no-roots)). Without the card, or with
+its roots file changed, syncs go on only with the keys of an exchange already made, so not after a
+restart: the RTC alone keeps the time then.
 
 SOS syncs in five cases:
 

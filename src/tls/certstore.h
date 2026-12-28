@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Extra TLS trust anchors from the SD card (issue #2): /certs/roots.pem, used only while its
+// TLS trust anchors from the SD card (issue #2): /var/conf/tls/roots.pem, used only while its
 // SHA-256 matches the hash approved on the console (`tls roots approve`, kept in the config).
-// /certs itself is root's (the file layer's test of owner and mode). If the file is
-// missing, changed or unreadable, TLS uses the built-in roots alone (src/tls/tls_roots.c).
+// Its directory is root's (the file layer's test of owner and mode). If the file is missing,
+// changed or unreadable, TLS trusts no server: there are no other roots (#1185).
 
 #ifndef SOS_CERTSTORE_H
 #define SOS_CERTSTORE_H
@@ -55,8 +55,7 @@ certstore_base_t certstore_add_base(uint8_t **buf, size_t *len, const char **why
 // NULL, or why it isn't approved.
 const char *certstore_pin(const uint8_t hash[WC_SHA256_DIGEST_SIZE]);
 
-// What `tls roots` shows, as values (for Lua's sos.tls.roots()): the built-in roots are
-// tls_roots[] (tls/tls_roots.h); this reads and checks the card's file as `tls roots` does.
+// What `tls roots` shows, as values (for Lua's sos.tls.roots()): this reads and checks the card's file as `tls roots` does.
 typedef struct {
     const char *state;          // "approved", "none approved", "missing: not used", ...
     bool used;                  // the file's certificates are trusted

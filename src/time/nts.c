@@ -227,6 +227,15 @@ static void ke_poll(void) {
         return;
     tls_state_t st = tls_poll(ke.tls);
     if (st == TLS_FAILED) {
+#if SOS_HAVE_FILES
+        if (tls_stats(ke.tls)->untrusted) {     // a new board trusts no root: say what adds one
+            char why[sizeof(ke.host) + 80];
+            snprintf(why, sizeof(why), "no trusted root (see 'tls roots'): run 'tls roots add %s:%u' as root",
+                     ke.host, NTS_KE_PORT);
+            fail(why);
+            return;
+        }
+#endif
         fail(tls_error(ke.tls));
         return;
     }
@@ -545,7 +554,7 @@ static struct {
     bool ke_retried;                // after an NTS NAK
     unsigned samples, ok;
     int64_t best_offset_us, best_delay_us;
-    char error[128];
+    char error[160];
 } sy;
 
 static bool sync_active(void) {

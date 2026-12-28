@@ -70,7 +70,7 @@ the menu out, Enter on its <b>[-]</b> line folds it again; <b>m</b> does it for 
 line that says <b>a form</b> has a search box or the like in it. A page that says where its main part
 starts is shown from there: Home goes to its top.</p>
 <h2>When a site doesn't open</h2>
-<p>Many won't at first: SOS is built with two roots it trusts, and a site under any other answers
+<p>Many won't at first: a new board trusts no root certificates, and a site under one it lacks answers
 "Not trusted". Root adds a site's root once, at the shell, with <b>tls roots add &lt;host&gt;</b>;
 after that the site and the others under that root open.</p>
 <p>Only https is spoken: an http address is asked for over https. Sites that need cookies, a

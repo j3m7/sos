@@ -432,9 +432,9 @@ void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out) {
     snprintf(head, sizeof(head), "%s %s", c->fs ? c->fs : "?", c->encrypted ? "encrypted" : "plain");
     if (!c->approved) {
         if (c->certs == STATECHECK_PATH_DIR)
-            result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; unapproved roots: built-in only", head);
+            result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; roots not approved: no TLS", head);
         else
-            result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; no roots file: built-in only", head);
+            result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; no roots file: no TLS", head);
         return;
     }
     switch (c->roots) {
@@ -442,16 +442,16 @@ void statecheck_judge_card(const statecheck_card_t *c, health_result_t *out) {
         result(out, HEALTH_PASS, "%s; " CARD_LOG_DIR " ok; roots.pem matches its approval", head);
         break;
     case STATECHECK_ROOTS_CHANGED:
-        result(out, HEALTH_WARN, "roots.pem changed since approval: built-in roots only");
+        result(out, HEALTH_WARN, "roots.pem changed since approval: no TLS");
         break;
     case STATECHECK_ROOTS_MISSING:
-        result(out, HEALTH_WARN, "approved roots.pem missing: built-in roots only");
+        result(out, HEALTH_WARN, "approved roots.pem missing: no TLS");
         break;
     case STATECHECK_ROOTS_TOO_BIG:
-        result(out, HEALTH_WARN, "roots.pem over 64 KB: built-in roots only");
+        result(out, HEALTH_WARN, "roots.pem over 64 KB: no TLS");
         break;
     case STATECHECK_ROOTS_UNREADABLE:
-        result(out, HEALTH_WARN, "roots.pem unreadable: built-in roots only");
+        result(out, HEALTH_WARN, "roots.pem unreadable: no TLS");
         break;
     }
 }

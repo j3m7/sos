@@ -45,6 +45,7 @@ static uint64_t now_us = 1000000;
 static int lock;
 static unsigned opening;                // heap_reserve_opening()'s last
 static yield_cert_t anchor;
+static bool no_roots;                   // the card has no approved roots (tls/trust.h)
 
 uint64_t time_us_64(void) { return now_us; }
 void cyw43_arch_lwip_begin(void) { lock++; }
@@ -71,6 +72,8 @@ int tls_trust_load(WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, boo
     (void)extra_len;
     (void)dates_ok;
     (void)what;
+    if (no_roots)
+        return WOLFSSL_SUCCESS;
     static unsigned char der[4096];
     int n = yield_cert_der(anchor, der, sizeof(der));
     return wolfSSL_CTX_load_verify_buffer(ctx, der, n, WOLFSSL_FILETYPE_ASN1);
@@ -308,6 +311,37 @@ TEST(waived_dates_count_as_unchecked) {
     clock_set = true;
 }
 
+static unsigned chain_seen;
+static void on_chain(void *arg, unsigned i, unsigned count, const uint8_t *der, size_t len) {
+    (void)arg;
+    CHECK(i < count && der && len);
+    chain_seen++;
+}
+
+// A board that trusts no root (#1185) refuses every server, whoever's connection it is and whether
+// or not dates count, and says it was for want of a root; `tls roots add` still gets the chain.
+TEST(no_roots_refuses_every_server) {
+    no_roots = true;
+    for (int k = 0; k < 4; k++) {
+        clock_set = k != 1;
+        chain_seen = 0;
+        tls_opts_t o = {.relax_dates = k == 2, .chain_fn = on_chain};
+        srv = yield_server_new(chain, 3, false);
+        tls_conn_t *c = tls_open_ex(YIELD_HOST, 443, &o, 20000, k < 3 ? TLS_SYSTEM : TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        CHECK_EQ(handshake(c), TLS_FAILED);
+        CHECK(tls_stats(c)->untrusted);
+        CHECK(!tls_stats(c)->dates_refused);        // so NTS doesn't retry with dates waived
+        CHECK_EQ(chain_seen, 3);
+        CHECK(strstr(tls_error(c), "isn't signed by a root") != NULL);
+        CHECK_EQ(tls_write(c, "secret", 6), -1);
+        close_it(c);
+    }
+    clock_set = true;
+    no_roots = false;
+}
+
 TEST(a_plain_connection) {
     tls_opts_t o = {.clear_first = true};           // means nothing there
     tls_conn_t *c = tls_open_plain("127.0.0.1", 80, &o, 20000, TLS_USER);
@@ -507,6 +541,7 @@ TEST_MAIN(
     tls_init();
     RUN(tls_from_the_start);
     RUN(waived_dates_count_as_unchecked);
+    RUN(no_roots_refuses_every_server);
     RUN(a_plain_connection);
     RUN(starttls_then_tls);
     RUN(starttls_checks_the_certificate);

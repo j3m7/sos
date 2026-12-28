@@ -183,7 +183,7 @@ TEST(the_roots_file_counts_at_setup) {
     CHECK(why && strstr(why, "not enough free memory for a TLS connection"));
 }
 
-// The context and the built-in roots are allocated first and may come out of the largest block,
+// The context is allocated first and may come out of the largest block,
 // so the file needs its margin in that block too: a block just the file's size is refused up
 // front, not left to fail as "out of memory" after DNS and connect (#916).
 TEST(the_roots_file_and_its_margin_share_the_largest_block) {
