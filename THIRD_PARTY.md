@@ -53,7 +53,9 @@ Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from A
 | `config/ld/section_ram_vector_table.incl` | `section_ram_vector_table.incl`, same folder | 32-byte edges and marks for the vector table |
 | `config/lwipopts.h` | `pico-examples` `pico_w/wifi/lwipopts_examples_common.h` | Trimmed and tuned for SOS |
 | lwIP's `src/core/init.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/init.c` (lwIP, BSD-3-Clause) | One compile-time sanity check removed, the one that wants `TCP_WND` to fit in the packet pool (#789); the change is `src/net/patches/lwip-init-pool-check.patch`, whose comment says why, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
-| lwIP's `src/core/tcp_in.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/tcp_in.c` (lwIP, BSD-3-Clause) | Two receive-window fixes from lwIP's master branch (upstream commits 3b94c1ab and 777e6d40, after the 2.2.1 release the SDK pins), carried unchanged; the change is `src/net/patches/lwip-tcp-in-window.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
+| lwIP's `src/core/tcp_in.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/tcp_in.c` (lwIP, BSD-3-Clause) | Four fixes from lwIP's master branch (upstream commits 3d896ba0, 6a3a9442, 3b94c1ab and 777e6d40, after the 2.2.1 release the SDK pins), carried unchanged, and two changes of SOS's own: the segment size is set by the handshake's first SYN only, and the persist timer stops when nothing is left to send; the change is `src/net/patches/lwip-tcp-in-window.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
+| lwIP's `src/core/tcp_out.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/tcp_out.c` (lwIP, BSD-3-Clause) | SOS's own change: data is added to the last segment waiting to be sent only as far as the current segment size allows; the change is `src/net/patches/lwip-tcp-out-space.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
+| lwIP's `src/core/ipv4/dhcp.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/ipv4/dhcp.c` (lwIP, BSD-3-Clause) | SOS's own change: a lease's DNS servers go to SOS (`src/net/dns_servers.c`), not into the resolver's list; the change is `src/net/patches/lwip-dhcp-dns.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
 | lwIP's `src/core/ipv4/etharp.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/ipv4/etharp.c` (lwIP, BSD-3-Clause) | A length check (upstream commit dc08cf7e) from lwIP's master branch (after the 2.2.1 release the SDK pins), carried unchanged; the change is `src/net/patches/lwip-etharp-length.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
 | lwIP's `src/core/ipv4/ip4.c`, patched in the build directory | `pico-sdk/lib/lwip/src/core/ipv4/ip4.c` (lwIP, BSD-3-Clause) | Two length checks (upstream commits d5523bbf and 102f8ffb) from lwIP's master branch (after the 2.2.1 release the SDK pins), carried unchanged; the change is `src/net/patches/lwip-ip4-length.patch`, and `cmake/lwip_patch.cmake` checks the upstream file it applies to is unchanged |
 
@@ -97,13 +99,26 @@ Each modified file carries a comment describing the SOS changes. To compare with
 
 ```sh
 git clone https://github.com/tjko/pico-sshd.git /tmp/pico-sshd
-git -C /tmp/pico-sshd diff 9c025dc HEAD   # upstream changes since the last check (see below)
+git -C /tmp/pico-sshd diff dd23346 HEAD   # upstream changes since the last check (see below)
 diff -u /tmp/pico-sshd/src/server.c src/ssh/pico-sshd/server.c                       # SOS changes
 ```
 
-The copy was taken at upstream 697e33c. The only upstream commit since then is 9c025dc
-(2026-11-25), which is SOS's own fixes (below) merged upstream; the copy already has all of them,
-so it's in step with upstream as of that commit.
+The copy was taken at upstream 697e33c. Upstream has made 11 commits since then, up to dd23346
+(2026-12-07; checked 2026-12-27). SOS's copy needs nothing from them:
+
+| Upstream commit | In SOS |
+|---|---|
+| 9c025dc: SOS's own fixes (below) | has them |
+| 3d61b0e: new defaults in `user_settings.h` | the same settings in `config/user_settings.h` |
+| bacc182: codes the I/O callbacks return | the same, except that any `tcp_write()` error reads as would-block |
+| d891c8f: links `pico_aon_timer` | linked in `CMakeLists.txt` |
+| 5c623c3: README | not copied |
+| 8e84ae9: output sent in part isn't sent again | the same |
+| 0245dc1: input that doesn't fit the buffer is kept | another way: after the SYN-ACK the window is held to the buffer's size, and data that doesn't fit is left for lwIP to deliver again |
+| ca3aae8: channel data is read on every pass | the same |
+| 77f85f8: the client's EOF doesn't end the session early | the same, with an exit status |
+| 0bfa833: the login goes on when input arrives | another way: from the main loop (`ssh_server_service()`) |
+| dd23346: the session ends when the client closes its channel | the same (#1103) |
 
 ### Fixes offered upstream
 
@@ -114,11 +129,13 @@ Reported 2026-11-23: items 1, 2, 3, 5, 8 and 9 as fixes in
 with two lwIP error-handling fixes added during its review (return `ERR_ABRT` from callbacks
 that abort their connection; don't close the pcb again in `ssh_server_err()`). **Merged
 upstream on 2026-11-25** as 9c025dc. Items 4, 6, 7 and 10, the ML-KEM stack finding and the
-multi-session work are notes only, in
-[tjko/pico-sshd#3](https://github.com/tjko/pico-sshd/issues/3) (no reply yet); item 11 hasn't
-been reported. Also noted in #3: with an rx buffer smaller than the SSH window (4096),
-`ssh_process_input()` can leave channel data unread and stall the session (SOS's copy has the
-same code path; it uses 4096, which avoids it).
+multi-session work were noted in
+[tjko/pico-sshd#3](https://github.com/tjko/pico-sshd/issues/3). Since then upstream has changed
+its defaults for items 4 and 10 and the ML-KEM finding (3d61b0e), and merged nine pull requests of
+ours (#4 to #12, the commits above from bacc182 on), among them the login half of item 6 (0bfa833)
+and the input stall also noted in #3 (ca3aae8). Open upstream: item 7, the rest of item 6 and
+multiple sessions; #13 (a message to refused clients) is open, with a review comment to answer.
+Item 11 hasn't been reported.
 
 1. `CMakeLists.txt`: `target_sources(pico-telnetd-lib ...)` adds the library's sources to the
    wrong target, so `pico-sshd-lib` only builds in projects that also use pico-telnetd.
@@ -129,8 +146,7 @@ same code path; it uses 4096, which avoids it).
    global `wolfssl` macro and applies the SP define to every target; should be
    `target_compile_definitions(wolfssl INTERFACE ...)`.
 4. `wolfssl/user_settings.h`: defines `WOLFSSH_ALLOW_USERAUTH_NONE`, which (with
-   `auth_enabled = false`) allows unauthenticated logins; and lacks `HAVE_ED25519_MAKE_KEY`,
-   which `wolfSSH_MakeEd25519Key()` needs. Worth at least a warning in the README.
+   `auth_enabled = false`) allows unauthenticated logins. Worth at least a warning in the README.
 5. `src/server.c`, `ssh_server_recv()`: when the input ring buffer is full, the remaining
    pbufs are neither consumed nor refused (no `ERR_MEM`), so their data is lost and the pbufs
    leak.
