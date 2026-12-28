@@ -53,7 +53,7 @@ import boardio  # noqa: E402
 import soaklib  # noqa: E402
 from soaklib import (  # noqa: E402,F401 (some for tools/test/perm-soak-test.py)
     Board, KEYS, Log, Model, NOEXEC_RE, Op, SoakFailure, Stopped, WORD_CHARS,
-    check_listing, check_sums, check_sums_part, classify_shell, health_problems, home_path,
+    check_listing, check_sums, check_sums_part, classify_shell, health_baseline, health_problems, home_path,
     new_log_problems, parse_health, parse_health_details, parse_ls_l, parse_sd_errors,
     parse_uptime, plan_ops, round_rng, sd_free_mb, sd_grew, sftp_line, sftp_stat_refused,
     sftp_strict_refused, shell_line, sum_lines)
@@ -211,7 +211,8 @@ class Soak:
             up = parse_uptime(sh.run("uptime"))
             if not self.is_root(sh):
                 raise SoakFailure("baseline", "the root login's prompt isn't a root shell's")
-            rows = parse_health(sh.run("health", 60))
+            text = sh.run("health", 60)
+            rows = health_baseline(parse_health(text), parse_health_details(text))
             sd = parse_sd_errors(sh.run("sd info", 60))
             if up is None or not rows or sd is None:
                 raise SoakFailure("baseline", f"uptime {up}, {len(rows)} health rows, sd errors {sd}")
@@ -243,7 +244,9 @@ class Soak:
                     # The entry an earlier run left (quiesce switched it off): the same one goes on.
                     n, on = entries[0]
                     if not on:
-                        sh.run(f"cron enable {n}")
+                        out = sh.run(f"cron enable {n}")
+                        if (n, True) not in self.cron_table(sh):
+                            raise SoakFailure("cron enable", f"{u}: entry {n} is still off: {out.strip()[:300]!r}")
                         self.log(f"setup: {u}'s cron entry {n} was off: enabled")
                     self.cron[u] = {"n": n, "count": 0, "t": time.time(),
                                     "grace": time.time() + self.args.cron_grace}

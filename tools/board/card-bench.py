@@ -77,16 +77,19 @@ IDLE_QUESTION_RE = re.compile(r"[?:] \Z")
 
 def out_line(text="", err=False, end="\n"):
     """print() that never raises: a hung-up terminal or a closed pipe (EIO, EPIPE) must not stop
-    the card from being put back."""
+    the card from being put back; nor must a signal's own line inside another print (RuntimeError)."""
     stream = sys.stderr if err else sys.stdout
     try:
         print(text, file=stream, flush=True, end=end)
-    except (OSError, ValueError):
+    except RuntimeError:
+        pass    # the stream itself is well: only this line is lost
+    except Exception:
         try:    # what the stream still holds would fail again at exit (status 120): point it nowhere
             fd = os.open(os.devnull, os.O_WRONLY)
             os.dup2(fd, stream.fileno())
-            os.close(fd)
-        except (OSError, ValueError):
+            if fd != stream.fileno():
+                os.close(fd)
+        except Exception:
             pass
 
 
@@ -372,12 +375,20 @@ class Transcript:
         self.red = Redactor()
         self.mem = []
         self.f = None
+        self.error = None                   # why the file is cut short
+
+    def _write(self, text):
+        """Never raises: a full disk must not stop the card from being put back."""
+        try:
+            self.f.write(text)
+            self.f.flush()
+        except (OSError, ValueError) as e:
+            self.error = self.error or str(e)
 
     def feed(self, text):
         text = self.red.feed(text)
         if self.f:
-            self.f.write(text)
-            self.f.flush()
+            self._write(text)
         else:
             self.mem.append(text)
 
@@ -393,8 +404,11 @@ class Transcript:
     def close(self):
         tail = self.red.flush()
         if self.f:
-            self.f.write(tail)
-            self.f.close()
+            self._write(tail)
+            try:
+                self.f.close()
+            except OSError as e:            # what it still held
+                self.error = self.error or str(e)
             self.f = None
 
 
@@ -520,6 +534,7 @@ class CardBench:
         self.fmt_wall_s = None
         self.final = None                   # (clean?, why, info) after the last sd info
         self.card_dir = None
+        self.log_path = None
         self.problems = []
         self.hard_stop = False
 
@@ -742,8 +757,6 @@ class CardBench:
                 # the default's own run was the first; under --no-default there was none
                 if self.a.no_default or khz != self.default_khz:
                     self.bench_run(khz)
-            if not self.runs:
-                self.problems.append("no bench was run")
             status = 1 if self.problems else 0
         except Refused as e:
             self.say(f"refused: {e}")
@@ -785,8 +798,13 @@ class CardBench:
         except OSError:
             pass
         if self.card_dir and self.runs:
-            self.write_rows()
+            try:
+                self.write_rows()
+            except OSError as e:
+                self.problems.append(f"the rows weren't all written: {e}")
         self.t.close()
+        if self.t.error:
+            self.problems.append(f"the log is cut short: {self.t.error}")
         if self.card_dir:
             self.summary()
         return 2 if status == 2 else (1 if self.problems else 0)
@@ -816,7 +834,7 @@ class CardBench:
                      f"retried, {info.get('boot_timeouts')} timeouts)")
         for p in self.problems:
             out_line(f"  PROBLEM: {p}")
-        out_line(f"  log {self.log_path}\n  csv {os.path.join(self.a.out, 'all.csv')}")
+        out_line(f"  log {self.log_path or 'not written'}\n  csv {os.path.join(self.a.out, 'all.csv')}")
 
 
 def parse_clocks(text):

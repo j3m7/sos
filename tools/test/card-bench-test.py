@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 tool = os.path.join(root, "tools/board/card-bench.py")
@@ -43,6 +44,71 @@ def read(name):
     with open(os.path.join(fix, name)) as f:
         return f.read()
 
+
+# --- output that can't be written never raises ---------------------------------------------------
+class Broken:
+    def __init__(self, e):
+        self.e = e
+
+    def write(self, text):
+        raise self.e
+
+    def flush(self):
+        raise self.e
+
+    close = flush
+
+    def fileno(self):
+        raise ValueError("no file")
+
+
+out = sys.stdout
+for e in (RuntimeError("reentrant call"), OSError(5, "EIO"), ValueError("closed")):
+    sys.stdout = Broken(e)
+    try:
+        cb.out_line("x")
+        raised = None
+    except Exception as got:
+        raised = got
+    finally:
+        sys.stdout = out
+    check(raised is None, f"out_line raised {raised!r}")
+
+# a log on a full disk: every line goes on, and the run says that its log is cut short
+t = cb.Transcript()
+with open("/dev/full", "w") as full:
+    t.f = full
+    try:
+        t.note("a line")
+        t.feed("more\n")
+        t.close()
+        raised = None
+    except Exception as got:
+        raised = got
+    check(raised is None and "No space" in (t.error or ""), f"a full disk: raised {raised!r}, error {t.error!r}")
+    try:
+        full.close()                        # what it still holds fails again
+    except OSError:
+        pass
+
+# the output directory can't be made (a file has its name): the run ends with its problems and exit 1
+class NoIo:
+    def close(self):
+        pass
+
+
+with tempfile.NamedTemporaryFile() as f:
+    cb_run = cb.CardBench(types.SimpleNamespace(card="0x00005948", out=f.name, format=None, who="Alice"),
+                          {"name": "dev-9"}, "nohost", NoIo())
+    status = None
+    try:
+        cb_run.open_card_dir({"name": "SDU1", "serial": 0x5948})
+        check(False, "a directory under a file")
+    except OSError:
+        cb_run.runs = [{"label": "default clock", "status": "FAILED: x", "res": None, "table": None, "khz_asked": ""}]
+        status = cb_run.finish(1)
+    check(status == 1 and any("rows weren't all written" in p for p in cb_run.problems),
+          f"no output directory: {status} {cb_run.problems}")
 
 # --- the readers, on a real transcript's lines -------------------------------------------------
 info = cb.parse_info(read("info.txt"))

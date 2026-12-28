@@ -357,12 +357,20 @@ def parse_health_details(out):
 # The card check's warnings about the TLS roots file (src/core/statecheck.c): about the board's
 # configuration against the card that is in, not about the card's health.
 ROOTS_WARN_RE = re.compile(r"roots\.pem changed since approval|approved roots\.pem missing|"
-                           r"roots\.pem over 64 KB|roots\.pem unreadable|unapproved roots")
+                           r"roots\.pem over 64 KB|roots\.pem unreadable")
+
+
+def health_baseline(rows, details):
+    """The rows to compare later ones with: a card WARN about the TLS roots is NOTE there, not WARN,
+    so a fault of the card itself still counts as new after it (health_problems())."""
+    if rows.get("card") == "WARN" and ROOTS_WARN_RE.search(details.get("card", "")):
+        return {**rows, "card": "NOTE"}
+    return rows
 
 
 def health_problems(base_rows, rows, details=None, notes=None):
-    """FAIL rows, and WARN rows that weren't WARN in the baseline. A card WARN about the TLS roots
-    (ROOTS_WARN_RE in its `details`) isn't one: it is appended to `notes` instead."""
+    """FAIL rows, and WARN rows that weren't WARN in the baseline (health_baseline()). A
+    card WARN about the TLS roots (ROOTS_WARN_RE in its `details`) isn't one: it is appended to `notes` instead."""
     bad = [f"{n} FAIL" for n, s in sorted(rows.items()) if s == "FAIL"]
     for n, s in sorted(rows.items()):
         if s != "WARN" or base_rows.get(n) == "WARN":
