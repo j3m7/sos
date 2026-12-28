@@ -38,6 +38,32 @@ one() (
 
     pmail 1 sync work
     says "there is no such account"
+    pmail 0 accounts
+    says "no accounts"
+    pmail 1 check work
+    says "there is no such account"
+    printf 'mail example\nMail.Example\n  \nann\n\n' > "$at/in"          # a wrong server, an empty name, then the 500
+    pmail 0 add work < "$at/in"
+    says "that isn't a server"
+    says "that isn't a login name"
+    says "secret add work mail.example:993"
+    [ "$(cat "$mail/_accounts/work")" = $'imap = Mail.Example\nuser = ann\ncap = 500' ]
+    pmail 1 add work < "$at/in"
+    says "there is an account of that name"
+    pmail 0 check work
+    says "work: logged in to mail.example:993 as ann: 5 folders"
+    pmail 0 accounts
+    says "work             mail.example:993  ann  secret work  500 messages per folder"
+    pmail 0 remove work
+    [ ! -e "$mail/_accounts/work" ]
+    pmail 1 remove work
+    { printf 'a\n'; head -c 700 /dev/zero | tr '\0' x; echo; printf 'ann\n7\n'; } > "$at/in"
+    pmail 0 add work < "$at/in"                                         # a line too long is one wrong answer
+    pmail 0 remove work
+    printf 'a\nann\n' > "$at/in"
+    pmail 1 add work < "$at/in"                                         # the answers end
+    says "not added"
+    [ ! -e "$mail/_accounts/work" ]
     account "imap = mail.example" "user = ann" "colour = red"
     pmail 1 sync work
     says "line 3: there is no such setting"
@@ -96,6 +122,9 @@ one() (
     [ "$(find "$mail/work/cur" -type f | wc -l)" = 18 ]
     NET=1 pmail 1 sync work
     says "mail.example: connection refused"
+    pmail 0 remove work                                                 # the mail stays
+    says "rm -r /var/mail/$(id -u)/work /var/mail/$(id -u)/_state/work"
+    [ -e "$mail/work/cur/7.77.sos:2,FS" ]
     pmail 2 sync ../work
     pmail 2
     echo "$level: the program syncs, and says what is wrong"
