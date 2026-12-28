@@ -38,6 +38,14 @@ DESCRIPTION
     several access points the board ends up on the strongest; the log names
     it.
 
+    A network that offers WPA3 only is joined with WPA3, one that offers WPA2
+    with WPA2, also if it has both. Once a network was joined with WPA3 it
+    says 'WPA3 only', and the board doesn't join it with WPA2 any more: an
+    access point that has its name but no WPA3 may be somebody else's, after
+    the password. 'wifi' says when that is why it isn't joined. If the
+    network has really changed, save it again: 'wifi set' for the first one,
+    'wifi remove <n>' and 'wifi add' for another.
+
     'wifi country <XX>' sets the country whose radio rules to follow, as two
     capital letters (US), or 'worldwide' for the chip's worldwide set (the
     default). Saved; takes effect at the next boot.
@@ -67,8 +75,9 @@ DESCRIPTION
     then sees a new device, and may give the board another IP address.
 
     'wifi scan' lists the access points around, the strongest first: the
-    channel each is on, its signal, its address and its network's name. '*'
-    marks the one connected to. Several lines with one name are a network
+    channel each is on, its signal, its address, its security and its
+    network's name. '*' marks the one connected to; 'other' as security
+    needs more than a password. Several lines with one name are a network
     with several access points. '4+8' is an access point 40 MHz wide: on
     channel 4 and using channel 8 too, which is most of the band. The last
     line counts the access points on each channel. A network that hides its
@@ -125,8 +134,8 @@ DESCRIPTION
         security    wpa2, which every device knows and the default; wpa3,
                     which keeps what was sent before from someone who
                     learns the passphrase later; or wpa3-wpa2, where each
-                    device takes the one it knows. SOS boards join with
-                    WPA2, so wpa3 alone keeps them out
+                    device takes the one it knows. SOS boards before
+                    December 2026 know WPA2 only
     The board gives each client an address (DHCP) and shows it with the name
     the client gave, if no other has that name. An address set by hand on a
     client also works: take one below .10, as the board gives out those from

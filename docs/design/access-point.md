@@ -147,11 +147,11 @@ client. Both ends have the same chip; no other device was tried with WPA3.
 | the network restarted under a joined client; the access point sends it away (§3.2), and it joins anew when its link is lost | data back after 7.3 to 8.3 s, 6 of 6 |
 | a client that was on the network is back, the access point not restarted; it is sent away too, and tries again | after 10.5 to 11.6 s, 6 of 6 (transition mode) |
 
-With SOS as the access point (dev-3), started in transition mode right after a restart:
+With SOS as the access point (dev-3):
 
 | | |
 |---|---|
-| dev-2 with WPA3, then with WPA2, then with WPA3 | in after 1.8, 0.9 and 11.8 s, pings both ways |
+| transition mode right after a restart: dev-2 with WPA3, then with WPA2, then with WPA3 | in after 1.8, 0.9 and 11.8 s, pings both ways |
 | the 64 digits as a WPA3 password | refused |
 | dev-1 (SOS, WPA2, its address from the board) and dev-2 (WPA3) joining a network just started | both in, 4 of 4 |
 | `wifi ap key new` with WPA3, off and on | doesn't start, and says why; with `wpa2` it does |
@@ -172,15 +172,21 @@ With SOS as the access point (dev-3), started in transition mode right after a r
   again. It is let in without a key exchange, as in §3.2, and sending it away with reason 2 works here
   too, protected management frames or not. The client's own rule from §3.2 wasn't enough for WPA3 in this
   program: no data after 24 s, 2 of 2.
-- **A client that comes back** finds the access point holding its old, protected association, and is told
-  to try later (status 30). Some 6 s later its chip associates again and gets no keys, as after a restart,
-  and is sent away. Doing that at once would be quicker, but
-  then anyone could end another's association with a forged request, which the protection is there for.
+- **A client that comes back in transition mode** finds the access point holding its old, protected
+  association, and is told to try later (status 30). The chip doesn't notice there that a client leaves,
+  not even one that says so (nothing seen, 8 of 8); with WPA3 only it does, and the client is back after
+  1.7 s. Some 6 s after the refusal the client's chip associates again and gets no keys, as after a restart,
+  and is sent away. It then got in at its second or third join, however long it waited in between (0 to 6 s,
+  8 of 8). SOS as the client, restarted 5 times: back after 6, 20 and 34 s, and twice not within 40 s, when
+  the board went to its other saved network. Sending the old association away at once would be quicker, but
+  then anyone could end another's with a forged request, which the protection is there for. Two SOS boards
+  do better with `wpa3`.
 - **The driver's `sae_max_pwe_loop` never gets to the chip:** its value and its interface are swapped in
   `cyw43_ll_wifi_ap_init()`. It made no difference seen here, with the chip's own 20 or with 5.
 - **What WPA3 gives:** a passphrase learned later doesn't open what was recorded before, a client can't
   read another's traffic with it, and nobody outside can disconnect clients. In transition mode only
-  the clients that use WPA3 have that; SOS's station joins with WPA2 so far, and can't join `wpa3` at all.
+  the clients that use WPA3 have that. SOS's station joins `wpa3` with WPA3, and `wpa3-wpa2` with WPA2 so
+  far (`src/net/README.md`, "WPA2 or WPA3").
 - **WPA2 stays the default** (user, 2026-12-27) until a device that isn't an SOS board has joined. All
   three stay, so that such a test can go through them in one session.
 
@@ -471,8 +477,8 @@ Whether two clients reach each other, which issues 3 and 4 waited for, is answer
 
 Each gets its own design pass and issues when it comes; these are the questions known now.
 
-1. **WPA3 and transition mode** (#1809): built (§3.3). Left: SOS's station joining with WPA3, an issue of
-   its own; laptops and phones; then whether transition mode becomes the default.
+1. **WPA3 and transition mode** (#1809): built (§3.3). SOS's station joins with
+   it too (#1837). Left: laptops and phones; then whether transition mode becomes the default.
 2. **The access point and the station at once** (#1810): one radio, so the access point follows the joined
    network's channel and its clients drop when it moves; one fewer client fits; the subnet check
    covers the station's network; the DNS hook's names must not answer the board's lookups meant for
