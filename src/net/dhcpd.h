@@ -65,6 +65,14 @@ uint32_t dhcpd_to(const dhcpd_t *d, const uint8_t out[DHCPD_ANSWER]);
 // The n clients that the chip has: the leases of others end after DHCPD_GONE_S.
 void dhcpd_clients(dhcpd_t *d, uint32_t now_s, const uint8_t (*macs)[6], unsigned n);
 
+// The board has another name now: a client that had it loses it.
+void dhcpd_rename(dhcpd_t *d, const char *own_name);
+
+// The names of the network, the board's own included: the address of one of n bytes (0: nobody's), and
+// the name at an address (NULL: none).
+uint32_t dhcpd_address(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n);
+const char *dhcpd_name(const dhcpd_t *d, uint32_t now_s, uint32_t address);
+
 // The lease of a client, NULL: it has none.
 const dhcpd_lease_t *dhcpd_of(const dhcpd_t *d, uint32_t now_s, const uint8_t mac[6]);
 

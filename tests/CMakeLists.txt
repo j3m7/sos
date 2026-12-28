@@ -218,7 +218,8 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
         ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
         ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c
-        ${SOS_ROOT}/src/net/dns_servers.c ${SOS_ROOT}/src/net/dns_wifi.c ${SOS_ROOT}/src/net/dns_msg.c)
+        ${SOS_ROOT}/src/net/dns_servers.c ${SOS_ROOT}/src/net/dns_wifi.c ${SOS_ROOT}/src/net/dns_msg.c
+        ${SOS_ROOT}/src/net/dns_local.c)
     target_include_directories(lwip_host PRIVATE ${SOS_ROOT}/src)
     target_include_directories(lwip_host PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_host
         ${SOS_ROOT}/config ${LWIP_HOST_ROOT}/src/include)
@@ -252,6 +253,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME fw_in COMMAND test_fw_in)
     # The DHCP server's socket on the board's own network.
     add_executable(test_ap_dhcp test_ap_dhcp.c ${SOS_ROOT}/src/net/ap_dhcp.c ${SOS_ROOT}/src/net/dhcpd.c
+        ${SOS_ROOT}/src/net/ap_dns.c ${SOS_ROOT}/src/net/dnsd.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_ap_dhcp PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
@@ -3146,6 +3148,7 @@ sos_fuzz(setrec ${SOS_ROOT}/src/core/setrec.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 sos_fuzz(dns_msg ${SOS_ROOT}/src/net/dns_msg.c)
+sos_fuzz(dnsd ${SOS_ROOT}/src/net/dnsd.c ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
@@ -3900,6 +3903,9 @@ set(DHCPD_SRC ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_RO
 add_executable(test_dhcpd test_dhcpd.c ${DHCPD_SRC})
 target_include_directories(test_dhcpd PRIVATE ${SOS_ROOT}/src)
 add_test(NAME dhcpd COMMAND test_dhcpd)
+add_executable(test_dnsd test_dnsd.c ${SOS_ROOT}/src/net/dnsd.c ${DHCPD_SRC})
+target_include_directories(test_dnsd PRIVATE ${SOS_ROOT}/src)
+add_test(NAME dnsd COMMAND test_dnsd)
 # src/net/fw_live.c: its rules in use, and changes on trial.
 add_executable(test_fw_live test_fw_live.c ${SOS_ROOT}/src/net/fw_live.c ${SOS_ROOT}/src/net/net_trial.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw_live PRIVATE ${SOS_ROOT}/src)

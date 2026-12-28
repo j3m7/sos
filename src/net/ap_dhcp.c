@@ -147,6 +147,11 @@ bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name) {
     return true;
 }
 
+void ap_dhcp_rename(const char *own_name) {
+    if (pcb)
+        dhcpd_rename(&server, own_name);
+}
+
 bool ap_dhcp_waits(void) {
     return waiting != NULL;
 }
@@ -180,6 +185,11 @@ bool ap_dhcp_news(ap_dhcp_news_t *out) {
     *out = news[0];
     memmove(news, news + 1, --news_n * sizeof(news[0]));
     return true;
+}
+
+const dhcpd_t *ap_dhcp_table(uint32_t *now) {
+    *now = now_s();
+    return pcb ? &server : NULL;
 }
 
 bool ap_dhcp_lease(const uint8_t mac[6], dhcpd_lease_t *out) {

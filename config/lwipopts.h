@@ -100,6 +100,14 @@ void sos_dhcp_dns(const struct ip4_addr *servers, unsigned n);
 #define LWIP_TCP                    1
 #define LWIP_UDP                    1
 #define LWIP_DNS                    1
+#if SOS_HAVE_AP
+// The names of the board's own Wi-Fi network, before a server is asked (src/net/dns_local.h).
+// It returns an err_t, which isn't known yet here.
+#include <stddef.h>
+struct ip4_addr;
+signed char sos_dns_local(const char *name, size_t n, struct ip4_addr *address);
+#define DNS_LOOKUP_LOCAL_EXTERN(name, n, address, type) sos_dns_local(name, n, address)
+#endif
 #define LWIP_DHCP                   1
 #define DHCP_DOES_ARP_CHECK         0
 #define LWIP_DHCP_DOES_ACD_CHECK    0

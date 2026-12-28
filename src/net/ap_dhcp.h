@@ -23,6 +23,9 @@ bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name);
 // Before n is removed: a socket left over could answer on another interface that gets its number.
 void ap_dhcp_close(void);
 
+// The board has another name now.
+void ap_dhcp_rename(const char *own_name);
+
 // Does a message wait for the list?
 bool ap_dhcp_waits(void);
 // The clients the chip has. Answers what waits, or drops it.
@@ -36,6 +39,9 @@ typedef struct {
     unsigned missed;                        // for DHCPD_NOTHING
 } ap_dhcp_news_t;
 bool ap_dhcp_news(ap_dhcp_news_t *out);
+
+// The leases, and the time to judge them by; NULL: closed.
+const dhcpd_t *ap_dhcp_table(uint32_t *now_s);
 
 // The lease of a client; false: it has none.
 bool ap_dhcp_lease(const uint8_t mac[6], dhcpd_lease_t *out);
