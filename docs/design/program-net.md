@@ -1,6 +1,7 @@
 # Connections and secrets for programs: design note
 
-Status (2026-12-27): **a proposal, nothing is built.** It gives native programs
+Status (2026-12-27): **step 1 of §10 is built, in test images only** (`net/progconn.c`; its structures are in
+`net/progconn_abi.h`), and hasn't run on a board. It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -69,6 +70,11 @@ typedef struct {
 A cut connection and a clean end are told apart, as a client must not take half an answer for a whole
 one. Calls that wait are the library's, made of these and `POLL`.
 
+**A write is taken whole**, into a copy core 0 sends from (4 KB for a connection); the next is `-SOS_EAGAIN` until
+that is out. TLS wants a write that didn't fit again with the same bytes, which a program can't be relied on for. So
+a write's answer says that it was taken, not that it was sent. `CLOSE` waits up to 2 s for the rest; a program's end
+doesn't.
+
 **`CONN_INFO`** gives the state (opening, clear, handshake, ready, ended, failed), `tls_error()`'s text,
 whether it is TLS 1.2, whether the dates went unchecked, and the server certificate's names. These
 are texts from outside, already made one line by `tls_name_text()`; a program filters what it shows as
@@ -80,8 +86,9 @@ it does the server's.
 typedef struct { int32_t handle; uint16_t want, got; } sos_poll_t;   // 8 at most
 ```
 
-`want` is readable, writable or both; `got` adds failed. Two handles are not connections: file 0 and
-`SOS_POLL_KEYS`, the open screen's keys. So a full-screen client waits for a key, the server and a time
+`want` is readable, writable or both; `got` adds failed. To know that something is readable, core 0 reads up to 512 bytes
+ahead: TLS can't say it otherwise. Two handles are not connections: file 0 and
+`SOS_POLL_KEYS`, the open screen's keys (not built yet: they are refused, until step 4 needs them). So a full-screen client waits for a key, the server and a time
 in one call. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
 
 Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
@@ -194,14 +201,15 @@ Since then an entry has its user (permissions.md §8.1), so the reason is weaker
 - **The runner** checks every span before core 0 sees the request, as it does now (`native_look()`).
 - **At a program's end**, however it came, its connections are closed and its waiting secret is wiped,
   in the step that closes its files. The next program starts after that.
-- **SRAM:** the connection as for any client; the table and one line for the secret, under 2 KB
-  (estimated). Only while a program runs.
+- **Memory:** the connection as for any client, in SRAM. The table with its buffers is 9.3 KB, in PSRAM, from a
+  program's first `CONNECT` to its end. The secret's line will be in SRAM.
 
 ## 8. Errors
 
 No new numbers. `EAGAIN` not now, or a secret while the clock isn't set, `EACCES` a server that isn't the secret's or a connection without TLS,
-`ENOENT` no such secret, `EBUSY` the secret was sent on this connection already, `ENOMEM` not admitted, `EINVAL`
-the wrong kind or state, `EFAULT` a span outside the program.
+`ENOENT` no such secret, `EBUSY` the secret was sent on this connection already, `ENOMEM` no memory for the connection, `EINVAL`
+the wrong kind or state, `EFAULT` a span outside the program. A connection that isn't admitted (memory, the board's two) is opened and has failed
+at once, so that `CONN_INFO` can say why.
 
 ## 9. Several programs later
 

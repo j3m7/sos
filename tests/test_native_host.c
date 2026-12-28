@@ -29,6 +29,11 @@
 #include "shell/keys.h"
 #include "time/timesync.h"
 
+#ifdef SOS_TEST_COMMANDS
+#include "core/random.h"
+#include "fake_tls.h"
+#include "net/progconn_abi.h"
+#endif
 #include "holds_count.h"
 #include "test.h"
 
@@ -309,7 +314,8 @@ static uint32_t tick;                   // what each look at the clock takes
 uint64_t time_us_64(void) { return now += tick; }
 void core0_turn(void) {}
 void loop_wake(uint32_t classes) { (void)classes; }
-void loop_due(uint64_t at) { (void)at; }
+static uint64_t due_at;
+void loop_due(uint64_t at) { due_at = at; }
 void loop_due_now(void) {}
 static char logged[256];
 void log_msg(int pri, const char *fmt, ...) {
@@ -1673,8 +1679,159 @@ TEST(screen_stops) {
     nothing_held();
 }
 
+#ifdef SOS_TEST_COMMANDS
+static bool no_random;
+bool random_bytes(void *ctx, uint8_t *to, size_t len) {
+    (void)ctx;
+    memset(to, 0x5a, len);
+    return !no_random;
+}
+
+static void connects(void) {
+    fresh();
+    fake_tls_reset();
+    native("native /prog");
+    loaded();
+    sos_connect_t a = { .bytes = sizeof a, .port = 443, .flags = SOS_CONN_TLS, .timeout_ms = 1000, .host = "h" };
+    CHECK_EQ(call_in(1, SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL, 0).value, -SOS_EBADF);
+    CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST);
+    fake_tls[0].state = TLS_READY;
+}
+
+static void waits_for(uint32_t ms) {
+    sos_poll_t l = { .handle = SOS_CONN_FIRST, .want = SOS_POLL_READ };
+    t->req = (openfiles_req_t){ .number = SOS_CALL_POLL, .arg = { ms }, .len = sizeof l };
+    memcpy(t->data, &l, sizeof l);
+    t->mail = NATIVE_ASKED;
+    polls(5);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+}
+
+TEST(connections) {
+    connects();
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/prog").value, 3);      // files have their own numbers
+    CHECK_EQ(call(SOS_CALL_WRITE, SOS_CONN_FIRST, 0, "GET").value, 3);
+    CHECK(fake_tls[0].sent_len == 3 && !memcmp(fake_tls[0].sent, "GET", 3));
+    CHECK_EQ(call(SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL).value, -SOS_EAGAIN);
+    waits_for(50);
+    CHECK_EQ(due_at, now + 50000);
+    fake_tls_gives(&fake_tls[0], "200");
+    polls(1);
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    CHECK_EQ(t->ans.value, 1);
+    t->mail = NATIVE_NO_MAIL;
+    openfiles_ans_t r = call(SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL);
+    CHECK(r.value == 3 && r.len == 3 && !memcmp(t->data, "200", 3));
+    waits_for(50);
+    now += 50000;
+    polls(1);
+    CHECK(t->mail == NATIVE_ANSWERED && !t->ans.value);
+    t->mail = NATIVE_NO_MAIL;
+    fake_tls[0].room = 0;               // what it wrote goes out while it calculates
+    CHECK_EQ(call(SOS_CALL_WRITE, SOS_CONN_FIRST, 0, "later").value, 5);
+    fake_tls[0].room = 100;
+    polls(1);
+    CHECK_EQ(fake_tls[0].sent_len, 8);
+    r = call(SOS_CALL_RANDOM, 1000, 0, NULL);
+    CHECK(r.value == 256 && r.len == 256 && t->data[255] == 0x5a);
+    no_random = true;
+    r = call(SOS_CALL_RANDOM, 10, 0, NULL);
+    CHECK(r.value == -SOS_EIO && !r.len);
+    no_random = false;
+    core1_ends(NATIVE_EXITED, 0);       // left open
+    while (step(false)) {}
+    CHECK_EQ(fake_tls_opened, 1);
+    CHECK_EQ(fake_tls_closed, 1);
+    nothing_held();
+    native("native /prog");             // the next one has none of them
+    loaded();
+    CHECK_EQ(call(SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL).value, -SOS_EBADF);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
+}
+
+// However it ends: Ctrl-C, its session lost, `core1 stop`. Idle, waiting, or in a close that waits.
+TEST(connections_of_a_stopped_one) {
+    for (int how = 0; how < 3; how++) {
+        for (int at = 0; at < 3; at++) {
+            connects();
+            if (at == 1)
+                waits_for(SOS_POLL_FOREVER);
+            if (at == 2) {
+                fake_tls[0].room = 0;
+                CHECK_EQ(call(SOS_CALL_WRITE, SOS_CONN_FIRST, 0, "bye").value, 3);
+                t->req = (openfiles_req_t){ .number = SOS_CALL_CLOSE, .arg = { SOS_CONN_FIRST } };
+                t->mail = NATIVE_ASKED;
+                due_at = 0;
+                polls(2);
+                CHECK_EQ(t->mail, NATIVE_ASKED);
+                CHECK_EQ(due_at, now + 2000000);
+            }
+            if (how == 0)
+                CHECK(!step(true));
+            else if (how == 1)
+                native_forget(&sh);
+            else
+                kind->stop(&sh);
+            polls(1);
+            CHECK_EQ(fake_tls_closed, 0);       // not under a program that core 1 still runs
+            core1_ends(NATIVE_STOPPED, 0);
+            while (how == 2 && step(false)) {}
+            polls(3);
+            CHECK_EQ(fake_tls_closed, 1);
+            nothing_held();
+        }
+    }
+}
+
+// While it calculates its connections open, and under its screen its waits are served.
+TEST(connections_go_on) {
+    connects();
+    fake_tls[0].state = TLS_HANDSHAKE;
+    fake_tls[0].opens_in = fake_tls[0].steps + 3;
+    polls(3);
+    CHECK_EQ(fake_tls[0].state, TLS_READY);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    waits_for(SOS_POLL_FOREVER);
+    fake_tls_gives(&fake_tls[0], "x");
+    CHECK(view());
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    CHECK_EQ(t->ans.value, 1);
+    t->mail = NATIVE_NO_MAIL;
+    core1_ends(NATIVE_EXITED, 0);
+    while (fs.ops && view()) {}
+    while (step(false)) {}
+    CHECK_EQ(fake_tls_closed, 1);
+    nothing_held();
+}
+#else
+// Provisional: an image without the test commands has none of these calls.
+TEST(no_connections) {
+    fresh();
+    native("native /prog");
+    loaded();
+    for (uint32_t n = 41; n <= 46; n++)
+        CHECK_EQ(call(n, 64, 10, NULL).value, -SOS_ENOSYS);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
+}
+#endif
+
 TEST_MAIN(
     map_arena();
+#ifdef SOS_TEST_COMMANDS
+    RUN(connections);
+    RUN(connections_of_a_stopped_one);
+    RUN(connections_go_on);
+#else
+    RUN(no_connections);
+#endif
     RUN(a_run);
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);

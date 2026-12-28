@@ -144,6 +144,9 @@ bool tls_is_plain(const tls_conn_t *c);
 // Advance the connection; returns its state.
 tls_state_t tls_poll(tls_conn_t *c);
 
+// Its state as it is. tls_poll() may do a step of a handshake each time it is called: once in a pass is enough.
+tls_state_t tls_state(const tls_conn_t *c);
+
 // The main loop, every pass: counts the connections still opening again for the heap's reserve
 // (#763), so one whose job is stopped stops counting once its deadline has passed.
 void tls_tick(void);

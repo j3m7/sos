@@ -935,6 +935,10 @@ bool tls_is_plain(const tls_conn_t *c) {
     return c->plain;
 }
 
+tls_state_t tls_state(const tls_conn_t *c) {
+    return c->state;
+}
+
 tls_state_t tls_poll(tls_conn_t *c) {
     switch (c->state) {
     case TLS_RESOLVING:

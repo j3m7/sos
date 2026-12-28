@@ -1247,6 +1247,10 @@ if (SOS_TEST_COMMANDS)
             "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_BOX_TEST=1)
     endif()
+    if (SOS_FEATURE_NATIVE)     # a program's connections, while their calls are provisional (program-net.md §2)
+        target_sources(sos PRIVATE src/net/progconn.c)
+        set_source_files_properties(src/net/progconn.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+    endif()
     if (SOS_HAVE_FILES)         # `sd fault`
         target_sources(sos PRIVATE src/files/sdfault.c)
         set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
