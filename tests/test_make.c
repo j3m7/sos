@@ -222,12 +222,15 @@ static void put(const char *name, const char *text) {
     }
 }
 
-// `name`, dated `ago` seconds before now.
+static time_t laid_at;                  // what a whole project's dates count from; 0: now
+
+// `name`, dated `ago` seconds before then.
 static void put_old(const char *name, int ago) {
     put(name, "x\n");
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", sh.cwd, name);
-    struct timespec t[2] = {{.tv_sec = time(NULL) - ago}, {.tv_sec = time(NULL) - ago}};
+    time_t at = (laid_at ? laid_at : time(NULL)) - ago;
+    struct timespec t[2] = {{.tv_sec = at}, {.tv_sec = at}};
     CHECK_EQ(utimensat(AT_FDCWD, path, t, 0), 0);
 }
 
@@ -288,10 +291,12 @@ static bool has(const char *text) {
 }
 
 // The project that `lay` puts down, made by both with `args`, twice: the same commands in the same order,
-// and the same success. The recipes write their names to `log`.
+// and the same success. The recipes write their names to `log`. Files of one age get one date, also when a
+// second ends while they are laid.
 static bool same(void (*lay)(void), const char *args) {
     char ours[2][4096], theirs[2][4096];
     bool ok[2], gnu_ok[2];
+    laid_at = time(NULL);
     fresh("gnu");
     lay();
     for (int i = 0; i < 2; i++) {
@@ -302,6 +307,7 @@ static bool same(void (*lay)(void), const char *args) {
     }
     fresh("ours");
     lay();
+    laid_at = 0;
     for (int i = 0; i < 2; i++) {
         ok[i] = make(args);
         slurp("log", ours[i], sizeof(ours[i]));
