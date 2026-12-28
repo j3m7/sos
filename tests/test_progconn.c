@@ -4,8 +4,10 @@
 // src/net/progconn.c: a program's connections (docs/design/program-net.md §2), over tests/fake_tls.c. What a
 // hostile program would ask is among it: handles of others and closed ones, structures cut short.
 
+#include <stdio.h>
 #include <string.h>
 
+#include "core/heaptag.h"
 #include "fake_tls.h"
 #include "native/abi.h"
 #include "net/progconn.h"
@@ -63,7 +65,7 @@ static int polls(int32_t h, uint16_t want, uint32_t ms) {
 TEST(whose) {
     static const struct { uint32_t number, arg; bool ours; } S[] = {
         { SOS_CALL_CONNECT, 0, true }, { SOS_CALL_START_TLS, 3, true }, { SOS_CALL_CONN_INFO, 0, true },
-        { SOS_CALL_POLL, 0, true }, { 45, 64, false }, { SOS_CALL_RANDOM, 64, false },
+        { SOS_CALL_POLL, 0, true }, { SOS_CALL_SECRET_SEND, 0, true }, { 47, 64, false }, { SOS_CALL_RANDOM, 64, false },
         { SOS_CALL_READ, 0, false }, { SOS_CALL_READ, 8, false }, { SOS_CALL_READ, 63, false },
         { SOS_CALL_READ, 64, true }, { SOS_CALL_READ, 65, true }, { SOS_CALL_READ, 66, false },
         { SOS_CALL_WRITE, 64, true }, { SOS_CALL_CLOSE, 65, true }, { SOS_CALL_CLOSE, 0xffffffff, false },
@@ -71,6 +73,157 @@ TEST(whose) {
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++)
         CHECK_EQ(progconn_takes(&(openfiles_req_t){ .number = S[i].number, .arg = { S[i].arg } }), S[i].ours);
+}
+
+// --- secrets: the store is this ---
+
+static char asked[200];
+static int32_t secret_err;
+static int32_t gives_secret(const char *name, const char *host, uint16_t port, char out[PROGCONN_SECRET]) {
+    snprintf(asked, sizeof asked, "%s %s:%u", name, host, port);
+    memset(out, 0, PROGCONN_SECRET);
+    if (!secret_err)
+        strcpy(out, "s3cret");
+    return secret_err;
+}
+
+static sos_secret_send_t with(int32_t h, uint32_t form, const char *before, size_t nb, const char *after) {
+    sos_secret_send_t a = { .bytes = sizeof a, .handle = h, .form = form, .name = "mail",
+                            .before = (uint16_t)nb, .after = (uint16_t)strlen(after) };
+    memcpy(a.text, before, nb);
+    memcpy(a.text + nb, after, a.after);
+    return a;
+}
+static int32_t sends(const sos_secret_send_t *a) { return call(SOS_CALL_SECRET_SEND, 0, 0, a, sizeof *a); }
+
+static int32_t secret_ready(uint16_t flags, tls_state_t state) {
+    fresh();
+    p.secret = gives_secret;
+    secret_err = 0;
+    asked[0] = '\0';
+    int32_t h = opens("Mail.example", flags);
+    fake_tls[0].state = state;
+    return h;
+}
+
+TEST(a_secret) {
+    int32_t h = secret_ready(SOS_CONN_TLS, TLS_READY);
+    CHECK_EQ(writes(h, "AUTH "), 5);
+    sos_secret_send_t a = with(h, SOS_SECRET_BASE64, "\0me\0", 4, "");
+    CHECK_EQ(sends(&a), 0);
+    CHECK_EQ(ans.len, 0);
+    CHECK(!strcmp(asked, "mail Mail.example:993"));
+    CHECK_EQ(writes(h, "\r\n"), 2);
+    CHECK_EQ(fake_tls[0].sent_len, 5 + 16 + 2);
+    CHECK(!memcmp(fake_tls[0].sent, "AUTH AG1lAHMzY3JldA==\r\n", 23));
+    CHECK_EQ(sends(&a), -SOS_EBUSY);                // once for a connection
+    CHECK_EQ(call(SOS_CALL_CLOSE, (uint32_t)h, 0, NULL, 0), 0);
+    CHECK_EQ(opens("b", SOS_CONN_TLS), h);          // the next one of the number is another
+    fake_tls[0].state = TLS_READY;
+    a = with(h, SOS_SECRET_RAW, "Bearer ", 7, "\r\n");
+    CHECK_EQ(sends(&a), 0);
+    CHECK_EQ(fake_tls[0].sent_len, 15);
+    CHECK(!memcmp(fake_tls[0].sent, "Bearer s3cret\r\n", 15));
+}
+
+TEST(a_secret_refused) {
+    static const struct { uint16_t flags; tls_state_t state; int32_t want; } S[] = {
+        { SOS_CONN_PLAIN, TLS_CLEAR, -SOS_EACCES }, { SOS_CONN_PLAIN, TLS_CONNECTING, -SOS_EACCES },
+        { SOS_CONN_PLAIN, TLS_READY, -SOS_EACCES }, { SOS_CONN_CLEAR_FIRST, TLS_CLEAR, -SOS_EACCES },
+        { SOS_CONN_CLEAR_FIRST, TLS_HANDSHAKE, -SOS_EAGAIN }, { SOS_CONN_TLS, TLS_CONNECTING, -SOS_EAGAIN },
+        { SOS_CONN_TLS, TLS_HANDSHAKE, -SOS_EAGAIN }, { SOS_CONN_TLS, TLS_CLOSED, -SOS_EIO },
+        { SOS_CONN_TLS, TLS_FAILED, -SOS_EIO }, { SOS_CONN_CLEAR_FIRST, TLS_READY, 0 },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        int32_t h = secret_ready(S[i].flags, S[i].state);
+        sos_secret_send_t a = with(h, SOS_SECRET_RAW, "", 0, "");
+        CHECK_EQ(sends(&a), S[i].want);
+        CHECK_EQ(asked[0] != '\0', !S[i].want);     // the store isn't even asked
+        CHECK_EQ(fake_tls[0].sent_len, S[i].want ? 0 : 6);
+    }
+    int32_t h = secret_ready(SOS_CONN_TLS, TLS_READY);
+    fake_tls[0].stats.dates_unchecked = true;
+    sos_secret_send_t a = with(h, SOS_SECRET_RAW, "x", 1, "y");
+    CHECK_EQ(sends(&a), -SOS_EAGAIN);
+    fake_tls[0].stats.dates_unchecked = false;
+    for (int32_t e = 1; e < 20; e++) {              // what the store says; it isn't used up by that
+        secret_err = -e;
+        CHECK_EQ(sends(&a), -e);
+    }
+    CHECK_EQ(fake_tls[0].sent_len, 0);
+    p.secret = NULL;
+    CHECK_EQ(sends(&a), -SOS_ENOENT);
+    p.secret = gives_secret;
+    secret_err = 0;
+#define WRONG(change, len, want) do { sos_secret_send_t x = a; change; \
+        CHECK_EQ(call(SOS_CALL_SECRET_SEND, 0, 0, &x, len), want); } while (0)
+    WRONG(x.handle = 3, sizeof x, -SOS_EBADF);
+    WRONG(x.handle = h + 1, sizeof x, -SOS_EBADF);
+    WRONG(x.form = 0, sizeof x, -SOS_EINVAL);
+    WRONG(x.form = 3, sizeof x, -SOS_EINVAL);
+    WRONG(memset(x.name, 'a', sizeof x.name), sizeof x, -SOS_EINVAL);
+    WRONG(x.before = 500; x.after = 13, sizeof x, -SOS_EINVAL);
+    WRONG(x.before = 65535; x.after = 65535, sizeof x, -SOS_EINVAL);
+    WRONG(x.bytes--, sizeof x, -SOS_EINVAL);
+    WRONG((void)x, sizeof x - 1, -SOS_EINVAL);
+    WRONG((void)x, 0, -SOS_EINVAL);
+#undef WRONG
+    uint8_t big[sizeof a + 4] = { 0 };
+    a.bytes = sizeof big;
+    memcpy(big, &a, sizeof a);
+    big[sizeof big - 1] = 1;                        // what this firmware doesn't know
+    CHECK_EQ(call(SOS_CALL_SECRET_SEND, 0, 0, big, sizeof big), -SOS_EINVAL);
+    big[sizeof big - 1] = 0;
+    CHECK_EQ(call(SOS_CALL_SECRET_SEND, 0, 0, big, sizeof big), 0);
+    CHECK(fake_tls[0].sent_len == 8 && !memcmp(fake_tls[0].sent, "xs3crety", 8));
+}
+
+// In its place among the writes, and gone from memory however it ends.
+TEST(a_secret_that_waits) {
+    int32_t h = secret_ready(SOS_CONN_TLS, TLS_READY);
+    fake_tls[0].room = 3;
+    CHECK_EQ(writes(h, "AUTH "), 5);
+    char text[513];
+    memset(text, 'b', 512);
+    text[512] = '\0';
+    sos_secret_send_t a = with(h, SOS_SECRET_BASE64, text, 512, "");    // the longest text
+    CHECK_EQ(sends(&a), -SOS_EAGAIN);               // behind the write
+    CHECK_EQ(asked[0], '\0');
+    fake_tls[0].room = 10;
+    progconn_tick(&p);
+    CHECK_EQ(sends(&a), 0);
+    CHECK(p.one[0].line != NULL);
+    CHECK_EQ(writes(h, "\r\n"), -SOS_EAGAIN);
+    CHECK_EQ(polls(h, SOS_POLL_WRITE, 0), 0);
+    fake_tls[0].room = 5000;
+    fake_wiped = 0;
+    progconn_tick(&p);
+    CHECK_EQ(p.one[0].line, NULL);
+    CHECK(fake_wiped >= SOS_SECRET_TEXT + PROGCONN_SECRET);
+    CHECK_EQ(polls(h, SOS_POLL_WRITE, 0), SOS_POLL_WRITE);
+    CHECK_EQ(fake_tls[0].sent_len, 5 + 692);
+    CHECK_EQ(fake_tls[0].broken, 0);
+    for (int how = 0; how < 3; how++) {
+        h = secret_ready(SOS_CONN_TLS, TLS_READY);
+        a.handle = h;
+        fake_tls[0].room = 0;
+        CHECK_EQ(sends(&a), 0);
+        CHECK(p.one[0].line != NULL);
+        fake_wiped = 0;
+        if (how == 0) {
+            fake_tls_fails(&fake_tls[0], "reset");
+            progconn_tick(&p);
+        } else if (how == 1) {
+            CHECK(!served(SOS_CALL_CLOSE, (uint32_t)h, 0, NULL, 0));
+            now = due;
+            CHECK_EQ(call(SOS_CALL_CLOSE, (uint32_t)h, 0, NULL, 0), 0);
+        } else {
+            progconn_end(&p);
+        }
+        CHECK_EQ(p.one[0].line, NULL);
+        CHECK(fake_wiped >= SOS_SECRET_TEXT + PROGCONN_SECRET);
+    }
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), 0);
 }
 
 TEST(connect) {
@@ -394,5 +547,5 @@ TEST(closing) {
 }
 
 TEST_MAIN(RUN(whose); RUN(connect); RUN(not_open); RUN(reading); RUN(writing); RUN(waiting); RUN(steps); RUN(last_words);
-          RUN(start_tls); RUN(info);
+          RUN(start_tls); RUN(info); RUN(a_secret); RUN(a_secret_refused); RUN(a_secret_that_waits);
           RUN(closing);)

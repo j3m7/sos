@@ -36,6 +36,7 @@ extern unsigned fake_tls_opened, fake_tls_closed;
 extern bool fake_tls_none;              // no memory for one
 void fake_tls_reset(void);
 void fake_tls_gives(tls_conn_t *c, const char *s);
+extern size_t fake_wiped;              // bytes, by keyprov_wipe(), which is here too
 void fake_tls_fails(tls_conn_t *c, const char *why);
 
 #endif

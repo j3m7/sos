@@ -32,6 +32,7 @@
 #include "native/run.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/random.h"
+#include "core/secrets.h"
 #include "net/progconn.h"
 #endif
 #include "script/script_opts.h"
@@ -415,6 +416,17 @@ static void serve_screen(void) {
 }
 
 #ifdef SOS_TEST_COMMANDS
+static int32_t open_secret(const char *name, const char *host, uint16_t port, char out[PROGCONN_SECRET]) {
+    _Static_assert(PROGCONN_SECRET == SECRET_LEN_MAX + 1, "one length");
+    switch (secrets_open(calls->who->uid, name, host, port, out)) {
+    case SECRET_OK:           return 0;
+    case SECRET_NONE:         return -SOS_ENOENT;
+    case SECRET_OTHER_SERVER: return -SOS_EACCES;
+    case SECRET_NO_MEMORY:    return -SOS_ENOMEM;
+    default:                  return -SOS_EIO;
+    }
+}
+
 // The calls on connections; false: not one. One that waits stays the request being served.
 static bool serve_conns(void) {
     if (req.number == SOS_CALL_RANDOM) {
@@ -425,8 +437,11 @@ static bool serve_conns(void) {
     }
     if (!progconn_takes(&req))
         return false;
-    if (!conns && req.number == SOS_CALL_CONNECT)
+    if (!conns && req.number == SOS_CALL_CONNECT) {
         conns = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *conns);
+        if (conns)
+            conns->secret = open_secret;
+    }
     if (!conns) {
         answered(req.number == SOS_CALL_CONNECT ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;

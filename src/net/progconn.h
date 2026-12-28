@@ -19,6 +19,11 @@
 
 #define PROGCONN_AHEAD 512u             // bytes read before they are asked for
 #define PROGCONN_CLOSE_US 2000000u      // a close waits this long for the last write to go out
+#define PROGCONN_SECRET   256u          // the longest secret and its zero
+
+// The program's user's secret `name` for this server, a C string: 0, or -SOS_E* and `out` zeroed.
+typedef int32_t (*progconn_secret_fn)(const char *name, const char *host, uint16_t port,
+                                      char out[PROGCONN_SECRET]);
 
 typedef struct {
     tls_conn_t *c;                      // NULL: free
@@ -28,18 +33,23 @@ typedef struct {
     // The program's last write until it is out. TLS wants a write that didn't fit again with the same bytes, which
     // a program can't be relied on for.
     uint32_t out_at, out_len;
+    uint8_t *line;                      // it is this and not in `out`: a secret with its text, in SRAM, wiped after
     uint8_t ahead[PROGCONN_AHEAD];
     uint8_t out[SOS_IO_MAX];
+    char host[sizeof((sos_connect_t *)0)->host];
+    uint16_t port;
+    bool secret_sent;
 } progconn_one_t;
 
 // One program's. All zero: none open.
 typedef struct {
+    progconn_secret_fn secret;          // NULL: there are none
     progconn_one_t one[SOS_CONN_MAX];
     bool waiting;                       // SOS_CALL_POLL, until `until`
     uint64_t until;
 } progconn_t;
 
-// Whether the request is one of these: 41 to 44, or a read, write or close of such a handle.
+// Whether the request is one of these: 41 to 45, or a read, write or close of such a handle.
 bool progconn_takes(const openfiles_req_t *req);
 
 // Serve such a request; as openfiles_serve(), with SOS_IO_MAX bytes at `data`. The requests:
@@ -48,6 +58,7 @@ bool progconn_takes(const openfiles_req_t *req);
 //   conn_info     handle, bytes                            poll        ms         the sos_poll_ts; they are
 //   read          handle, bytes                                                   the answer's data too
 //   write         handle            the bytes              close       handle
+//   secret_send   -                 a sos_secret_send_t
 //
 // False: not finished, call it again with the same request after the next wake of the network, and no later than
 // *due.

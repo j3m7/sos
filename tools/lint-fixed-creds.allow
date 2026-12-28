@@ -67,6 +67,14 @@ src/mail/mailpath.c:mail_make_dirs | /var/mail/<uid>, just made private by root 
 src/mail/mailpath.c:mail_owner_cred | root's credential for uid 0, the record for another's: every file call of an account is its owner's (§9)
 src/mail/mail_cmd.c:mail_ref_resolve | an owner with no record (a user gone, or no room): root's for root, else the caller's own
 
+# The users' secrets, /var/conf/secrets/<uid>/<name> (docs/design/program-net.md §3): the uid is the shell's or the
+# program's own, the name checked (a-z, 0-9, '-'). The files are root's, in root's 0700 directories, so that no
+# program of the user's reads them.
+src/core/secrets.c:load | <uid>/<checked name>, read as the system
+src/core/secrets.c:save | <uid>/<checked name> and its .new, and the two directories above, made as the system
+src/core/secrets.c:names | <uid>, the caller's own directory, listed as the system
+src/core/secrets.c:forget | <uid>/<checked name>, the caller's own, removed as the system
+
 # Adopt and the mount's part for the mail directories (step 6, §6): /var/mail/<uid> and the old
 # shape's /var/mail/_state, the firmware's own paths, after the caller was checked to be root.
 src/files/owners.c:drop_old_state | /var/mail/_state, the old shape's, removed when empty
