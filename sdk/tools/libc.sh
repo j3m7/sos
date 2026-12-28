@@ -9,6 +9,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mkdir -p out/libc
 flags=("-B$tcc/lib" -ccompat -O2 -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -nostdinc
        -Ilibc/include -Ilibc/yasos "-I$tcc/include" -Istart -I../src -DYASLIBC_NOOS)
+# The firmware's names in localtime() become the library's own: a program may have functions called so.
+for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../src/time/timeconv.h | tr -d '(' | sort -u); do
+    flags+=("-D$name=__libc_$name")
+done
 objects=()
 for c in libc/yasos/*.c libc/yasos/noos/*.c libc/atoi_plain.c libc/fmt_float.c libc/strtod.c libc/math_small.c \
          libc/calendar.c ../src/time/tzrule.c ../src/time/timeconv.c libc/screen.c libc/setjmp.S; do
