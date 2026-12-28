@@ -25,6 +25,7 @@ typedef struct {
     uint8_t bssid[6];
     int16_t rssi;           // dBm, the strongest reading
     uint8_t net;            // which saved network it belongs to
+    uint8_t offers;         // WIFI_SEC_* (net/wifi_sec.h), 0: not known
 } wifi_ap_t;
 
 // The network to try: as above, skipping those whose bit is set in failed. -1 if every one of

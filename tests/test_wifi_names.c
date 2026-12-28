@@ -80,7 +80,7 @@ static const uint8_t *mac(unsigned n) {
 }
 
 static void heard(unsigned n, const char *ssid, size_t len, unsigned channel, int rssi) {
-    wifi_stations_add(aps, &ap_count, &ap_full, mac(n), (const uint8_t *)ssid, len, channel, 0, rssi);
+    wifi_stations_add(aps, &ap_count, &ap_full, mac(n), (const uint8_t *)ssid, len, channel, 0, 4, rssi);
 }
 
 static bool is(unsigned i, unsigned n, const char *name, unsigned channel, int rssi) {
@@ -127,9 +127,9 @@ TEST(the_channel_an_access_point_is_on) {
     wifi_station_channels(3, true, 200, &ch, &second);
     CHECK(ch == 3 && second == 0);
     forget();
-    wifi_stations_add(aps, &ap_count, &ap_full, mac(1), (const uint8_t *)"wide", 4, 4, 8, -50);
+    wifi_stations_add(aps, &ap_count, &ap_full, mac(1), (const uint8_t *)"wide", 4, 4, 8, 4, -50);
     CHECK(ap_count == 1 && aps[0].channel == 4 && aps[0].second == 8);
-    wifi_stations_add(aps, &ap_count, &ap_full, mac(1), (const uint8_t *)"wide", 4, 4, 0, -40);
+    wifi_stations_add(aps, &ap_count, &ap_full, mac(1), (const uint8_t *)"wide", 4, 4, 0, 12, -40);
     CHECK(ap_count == 1 && aps[0].second == 0);         // the stronger reading's
 }
 

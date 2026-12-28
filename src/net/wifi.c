@@ -28,6 +28,7 @@
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
 #include "net/wifi_psk.h"
+#include "net/wifi_sec.h"
 
 #define CONNECT_TIMEOUT_MS  30000   // one attempt
 #define REJOIN_INTERVAL_MS  3000    // re-issue the join while the network isn't found
@@ -194,8 +195,19 @@ static absolute_time_t scan_deadline;   // W_SCANNING, W_VERIFY: stop waiting fo
 static absolute_time_t next_rejoin;
 static absolute_time_t badauth_until;   // W_CONNECTING: BADAUTH still showing then = wrong password
 static bool badauth_seen;
+static bool wpa3_again;                 // this attempt's join with WPA3 was refused once
 static unsigned attempt;                // failed attempts since the last connection, + this one
 static bool join_with_key;              // the join asked for hands the chip the network's stored key
+static wifi_join_t join_how;            // ...and is with WPA2 or WPA3 (a network with a passphrase)
+static uint8_t cur_offers;              // WIFI_SEC_*: what cur's access points offered in the scan
+// One bit for each network. Not joined when it was last its turn, as only less than WPA3 was on offer and it
+// had that before; and, until a connection: nothing is known of it, and WPA3 is what to try next.
+static uint32_t wpa3_missing, guess_wpa3;
+#ifdef SOS_TEST_WIFI_PREFER_WPA3
+#define PREFER_WPA3 true
+#else
+#define PREFER_WPA3 false               // where both are on offer (src/net/README.md, "WPA2 or WPA3")
+#endif
 static wifi_psk_job_t *psk_job;         // W_UP: working the network's key out (heap), or NULL
 static bool psk_due;                    // W_UP: to be worked out from psk_at on
 static absolute_time_t psk_at;
@@ -265,6 +277,10 @@ static absolute_time_t names_until;
 #define SCAN_BSS_VERSION 109            // the record's (wl_bss_info) in this chip firmware
 #define SCAN_N_CAP_AT    93             // from the start of cyw43_ev_scan_result_t
 #define SCAN_CTL_CH_AT   100
+#define SCAN_BSS_AT      12              // where the record starts
+#define SCAN_IE_OFF_AT   (SCAN_BSS_AT + 116)     // 2 bytes: its elements, from its start
+#define SCAN_IE_LEN_AT   (SCAN_BSS_AT + 120)     // 4 bytes
+#define SCAN_BSS_MAX     2048u           // longer than any event
 static wifi_station_t *stations;
 static unsigned stations_count;
 static bool stations_full;
@@ -351,7 +367,34 @@ static void apply_addressing(void) {
 }
 
 static uint32_t auth_mode(void) {
-    return nets[cur].password[0] ? CYW43_AUTH_WPA2_AES_PSK : CYW43_AUTH_OPEN;
+    return !nets[cur].password[0] ? CYW43_AUTH_OPEN
+         : join_how == WIFI_JOIN_WPA3 ? CYW43_AUTH_WPA3_SAE_AES_PSK : CYW43_AUTH_WPA2_AES_PSK;
+}
+
+// When an access point's security isn't what was asked for, the driver asks for WPA in its place and joins
+// again by name (cyw43_ctrl.c, CYW43_EV_PRUNE). That is how a network with WPA only is joined, but a join
+// with WPA3 must not end there (net/wifi_sec.h): then it is asked for as before, and fails. In the
+// driver's context.
+void __real_cyw43_ll_wifi_set_wpa_auth(cyw43_ll_t *ll);
+void __wrap_cyw43_ll_wifi_set_wpa_auth(cyw43_ll_t *ll);
+void __wrap_cyw43_ll_wifi_set_wpa_auth(cyw43_ll_t *ll) {
+    if (auth_mode() != CYW43_AUTH_WPA3_SAE_AES_PSK)
+        __real_cyw43_ll_wifi_set_wpa_auth(ll);
+}
+
+// What the access point offers, from the elements at the end of the chip's record, which the driver
+// has been through too (cyw43_ll_wifi_parse_scan_result()).
+static uint8_t scan_offers(const cyw43_ev_scan_result_t *r) {
+    const uint8_t *raw = (const uint8_t *)r;
+    uint32_t len = r->_0[4], ie_len;
+    uint16_t ie_off;
+    if (r->_0[3] != SCAN_BSS_VERSION || len > SCAN_BSS_MAX || len < SCAN_IE_LEN_AT + 4 - SCAN_BSS_AT)
+        return 0;
+    memcpy(&ie_off, raw + SCAN_IE_OFF_AT, sizeof(ie_off));
+    memcpy(&ie_len, raw + SCAN_IE_LEN_AT, sizeof(ie_len));
+    if (ie_off > len || ie_len > len - ie_off)
+        return 0;
+    return wifi_sec_read(raw + SCAN_BSS_AT + ie_off, ie_len, r->auth_mode & 1);
 }
 
 // A scan result: remember it if it's an access point of one of our networks (the strongest
@@ -376,7 +419,7 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
         wifi_station_channels(r->channel, known && raw[SCAN_N_CAP_AT],
                               known ? raw[SCAN_CTL_CH_AT] : 0, &channel, &second);
         wifi_stations_add(stations, &stations_count, &stations_full, r->bssid, r->ssid,
-                          r->ssid_len, channel, second, r->rssi);
+                          r->ssid_len, channel, second, scan_offers(r), r->rssi);
     }
     unsigned net;
     for (net = 0; net < net_count; net++)
@@ -394,10 +437,12 @@ static int scan_result(void *env, const cyw43_ev_scan_result_t *r) {
         memcpy(scan_rx[i].bssid, r->bssid, 6);
         scan_rx[i].rssi = r->rssi;
         scan_rx[i].net = (uint8_t)net;
+        scan_rx[i].offers = 0;
         scan_rx_count = i + 1;
     } else if (r->rssi > scan_rx[i].rssi) {
         scan_rx[i].rssi = r->rssi;
     }
+    scan_rx[i].offers |= scan_offers(r);
     loop_wake(WAKE_NET);                // one of our networks: the poll may join it sooner
     return 0;
 }
@@ -534,10 +579,15 @@ static void log_aps(void) {
 // Joining another network than the one the address is from: drop the address and the lease,
 // so the link counts as up only once DHCP there has given one. (The same network again keeps
 // it: DHCP asks to keep the address, and connections on it may survive.)
+// An address without a network is from a join that was ended before it counted as connected.
 static void forget_address_unless_same_network(void) {
-    if (!addr_ssid[0] || !strcmp(addr_ssid, nets[cur].ssid))
+    if (addr_ssid[0] && !strcmp(addr_ssid, nets[cur].ssid))
         return;
     cyw43_arch_lwip_begin();
+    if (!addr_ssid[0] && ip4_addr_isany(netif_ip4_addr(sta()))) {
+        cyw43_arch_lwip_end();
+        return;
+    }
     dhcp_release_and_stop(sta());       // removes the address; not associated, so nothing is sent
     dhcp_start(sta());                  // starts over (discover) once the link is up
     cyw43_arch_lwip_end();
@@ -545,6 +595,27 @@ static void forget_address_unless_same_network(void) {
 }
 
 static void request_join(void);
+static void retry_later(const char *why, bool wrong_password);
+
+// WPA2 or WPA3, for the network just picked. False: not at all, and the next attempt is arranged.
+static bool choose_security(void) {
+    cur_offers = 0;
+    for (unsigned i = 0; i < scan_count; i++)
+        if (scan_aps[i].net == cur)
+            cur_offers |= scan_aps[i].offers;
+    join_how = WIFI_JOIN_WPA2;
+    if (!nets[cur].password[0])
+        return true;
+    join_how = wifi_sec_choose(cur_offers, nets[cur].wpa3, PREFER_WPA3, guess_wpa3 >> cur & 1);
+    if (join_how == WIFI_JOIN_NOT) {
+        wpa3_missing |= 1u << cur;
+        retry_later("no WPA3 on offer, with which it was joined before", true);
+        return false;
+    }
+    wpa3_missing &= ~(1u << cur);
+    scan_count = wifi_sec_keep(scan_aps, scan_count, cur, join_how);
+    return true;
+}
 
 static void start_join(void) {
     join_bssid_set = prefer_bssid;      // move_to_strongest() chose join_bssid, in nets[cur]
@@ -566,9 +637,15 @@ static void start_join(void) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
                     "wifi: '%s' not seen in the scan", nets[cur].ssid);
         forget_address_unless_same_network();
+        if (!choose_security())
+            return;
+    } else if (nets[cur].password[0]) {     // as this network was joined before
+        scan_count = wifi_sec_keep(scan_aps, scan_count, cur, join_how);
     }
     // With the key saved for this name and passphrase on this board, if there is one.
-    join_with_key = wifi_psk_usable(owner_secret(), &nets[cur]);
+    // WPA3 has no such key, and takes the passphrase.
+    wpa3_again = false;
+    join_with_key = join_how == WIFI_JOIN_WPA2 && wifi_psk_usable(owner_secret(), &nets[cur]);
     request_join();
 }
 
@@ -595,6 +672,19 @@ static void key_refused(void) {
     request_join();
 }
 
+// A join with WPA3 was refused: once more, at once. The chip keeps the key of its last WPA3 connection
+// with an access point and comes with that first. One that has started over since doesn't know it, and the
+// join fails whatever the password; by that the chip forgets the key (src/net/README.md, "WPA2 or WPA3").
+static bool wpa3_once_more(void) {
+    if (wpa3_again || auth_mode() != CYW43_AUTH_WPA3_SAE_AES_PSK)
+        return false;
+    wpa3_again = true;
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: '%s' refused the join with WPA3; once more", nets[cur].ssid);
+    cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+    request_join();
+    return true;
+}
+
 static void request_join(void) {
     int err = join();
     if (err) {
@@ -614,6 +704,7 @@ static void request_join(void) {
 static void reset_failures(void) {
     failed = 0;
     failed_rounds = 0;
+    guess_wpa3 = 0;
     memset(tries, 0, sizeof(tries));
 }
 
@@ -643,10 +734,36 @@ static const char *save_key_change(sos_config_t *cfg, void *arg) {
                ? NULL : "the network has changed";
 }
 
+static const char *save_wpa3_change(sos_config_t *cfg, void *arg) {
+    const config_wifi_net_t *n = arg;
+    return config_wifi_set_wpa3(cfg, n->ssid, n->password) ? NULL : "the network has changed";
+}
+
+// Connected with WPA3: from now on this network is joined with nothing less (net/wifi_sec.h).
+static void save_wpa3(void) {
+    const char *err = settings_change(save_wpa3_change, &nets[cur]);
+    if (err) {                          // the next connection tries again
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: that '%s' has WPA3 isn't saved: %s",
+                nets[cur].ssid, err);
+        return;
+    }
+    cyw43_arch_lwip_begin();            // as in the settings, or the next attempt sees a change
+    nets[cur].wpa3 = 1;
+    wifi_psk_wipe(nets[cur].psk, sizeof(nets[cur].psk));
+    wifi_psk_wipe(nets[cur].psk_check, sizeof(nets[cur].psk_check));
+    cyw43_arch_lwip_end();
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: '%s' is joined with WPA3 only from now on",
+            nets[cur].ssid);
+}
+
 // One pass of the main loop while connected.
 static void psk_advance(void) {
     if (psk_due && !psk_job && time_reached(psk_at)) {
         psk_due = false;
+        if (join_how == WIFI_JOIN_WPA3) {
+            save_wpa3();
+            return;
+        }
         // Not for a key that couldn't be saved or checked: on trial, without an owner secret.
         if (!wifi_psk_wanted(owner_secret(), settings_may_save() == NULL, &nets[cur]))
             return;
@@ -758,6 +875,7 @@ static void begin_attempt(void) {
     }
     if (take_networks(c, count)) {      // the failures counted were for other networks
         reset_failures();
+        wpa3_missing = 0;
         prefer_bssid = false;
     }
     // The hostname is sent with DHCP requests (lwIP keeps the pointer): a copy, under the lock.
@@ -836,15 +954,16 @@ static void connected(void) {
     // aggregated.
     wifi_apply_retries();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi: connected to '%s', ip %s (access point "
-            "%02x:%02x:%02x:%02x:%02x:%02x, %d dBm)", nets[cur].ssid, ip, b[0], b[1], b[2], b[3],
-            b[4], b[5], (int)rssi);
+            "%02x:%02x:%02x:%02x:%02x:%02x, %d dBm)%s", nets[cur].ssid, ip, b[0], b[1], b[2], b[3],
+            b[4], b[5], (int)rssi, join_how == WIFI_JOIN_WPA3 ? " with WPA3" : "");
     state = W_UP;
     attempt = 0;
     reset_failures();
     strcpy(addr_ssid, nets[cur].ssid);
     next_keepalive = make_timeout_time_ms(KEEPALIVE_MS);
-    // Joined with the passphrase: its key is worked out and stored, for the joins to come.
-    psk_due = nets[cur].password[0] && !join_with_key;
+    // Joined with the passphrase: its key is worked out and stored, for the joins to come; or, with
+    // WPA3, that it was.
+    psk_due = nets[cur].password[0] && (join_how == WIFI_JOIN_WPA3 ? !nets[cur].wpa3 : !join_with_key);
     psk_at = make_timeout_time_ms(PSK_DELAY_MS);
 }
 
@@ -858,6 +977,8 @@ static void retry_later(const char *why, bool wrong_password) {
                    (net_count > 1 && (wrong_password || !cur_seen));
     if (give_up)
         failed |= 1u << cur;
+    if (give_up && !cur_offers)         // hidden or out of reach: WPA2 and WPA3 in turn
+        guess_wpa3 ^= 1u << cur;
     bool round_over = failed == (1u << net_count) - 1;
     if (round_over) {
         failed = 0;
@@ -879,6 +1000,18 @@ static void retry_later(const char *why, bool wrong_password) {
     cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
     state = W_WAIT;
     deadline = make_timeout_time_ms(delay_ms);
+}
+
+// The access point refused the password. A network that was joined with WPA3 before took this very one, so
+// it gets the tries of a passing failure: an access point that hasn't noticed that the board was gone
+// refuses it for a while (docs/design/access-point.md §3.3).
+static void password_refused(void) {
+    if (auth_mode() != CYW43_AUTH_WPA3_SAE_AES_PSK)
+        retry_later("wrong password", true);
+    else if (nets[cur].wpa3)
+        retry_later("refused, though this password was right before", false);
+    else
+        retry_later("refused, probably a wrong password", true);
 }
 
 void wifi_stop(void) {
@@ -1224,10 +1357,14 @@ void wifi_poll(void) {
         } else if (link == CYW43_LINK_BADAUTH && time_reached(badauth_until)) {
             if (join_with_key)
                 key_refused();
-            else
-                retry_later("wrong password", true);
+            else if (!wpa3_once_more())
+                password_refused();
         } else if (link == CYW43_LINK_FAIL) {
-            retry_later("connection failed", false);
+            // With WPA3 that is how a wrong password mostly ends.
+            if (auth_mode() != CYW43_AUTH_WPA3_SAE_AES_PSK)
+                retry_later("connection failed", false);
+            else if (!wpa3_once_more())
+                password_refused();
         } else if (time_reached(deadline)) {
             retry_later("no connection within 30 s", false);
         } else if (link == CYW43_LINK_NONET && time_reached(next_rejoin)) {
@@ -1239,6 +1376,8 @@ void wifi_poll(void) {
     case W_VERIFY:
         if (!cyw43_wifi_scan_active(&cyw43_state) || time_reached(scan_deadline)) {
             take_scan();
+            if (nets[cur].password[0])
+                scan_count = wifi_sec_keep(scan_aps, scan_count, cur, join_how);
             state = W_CONNECTING;       // the link is checked again there
             if (cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA) == CYW43_LINK_UP &&
                 !move_to_strongest())
@@ -1324,6 +1463,18 @@ bool wifi_network(void) {
 
 const char *wifi_ssid(void) {
     return state == W_UP ? nets[cur].ssid : NULL;
+}
+
+const char *wifi_security(void) {
+    return state != W_UP ? NULL : !nets[cur].password[0] ? "open"
+         : join_how == WIFI_JOIN_WPA3 ? "WPA3" : "WPA2";
+}
+
+bool wifi_wpa3_missing(const char *ssid) {
+    for (unsigned i = 0; i < net_count; i++)
+        if (!strcmp(nets[i].ssid, ssid))
+            return wpa3_missing >> i & 1;
+    return false;
 }
 
 const char *wifi_state(void) {
