@@ -39,8 +39,8 @@ DESCRIPTION
     it.
 
     A network that offers WPA3 is joined with WPA3, also if it has WPA2 too,
-    any other with WPA2. (If WPA3 never worked there, WPA2 gets a turn after
-    failed tries.) With WPA3 the board logs in anew every 12 hours: the
+    any other with WPA2. (If WPA3 fails and never worked there, WPA2 is
+    tried next.) With WPA3 the board logs in anew every 12 hours: the
     network is gone for a few seconds, which open connections normally
     survive.
 

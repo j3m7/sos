@@ -1006,6 +1006,15 @@ static void connected(void) {
 
 // The attempt failed. wrong_password: the access point said so (not a timeout).
 static void retry_later(const char *why, bool wrong_password) {
+    // WPA3 that never worked there, and WPA2 is on offer: that next, in the same turn.
+    if (join_how == WIFI_JOIN_WPA3 && nets[cur].password[0] && !nets[cur].wpa3 && cur_offers & WIFI_SEC_WPA2) {
+        try_other |= 1u << cur;
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s' with WPA3: %s; trying WPA2", nets[cur].ssid, why);
+        cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+        state = W_WAIT;
+        deadline = make_timeout_time_ms(QUICK_RETRY_DELAY_MS);
+        return;
+    }
     if (tries[cur] < UINT8_MAX)
         tries[cur]++;
     // Give the network up for this round? With others to try, a wrong password or a network
@@ -1014,7 +1023,7 @@ static void retry_later(const char *why, bool wrong_password) {
                    (net_count > 1 && (wrong_password || !cur_seen));
     if (give_up)
         failed |= 1u << cur;
-    if (give_up && (!cur_offers || cur_offers & WIFI_SEC_WPA3))     // hidden, out of reach, or both on offer
+    if (give_up && (!cur_offers || cur_offers & WIFI_SEC_WPA3))     // hidden, out of reach, or WPA2 failed too
         try_other ^= 1u << cur;
     bool round_over = failed == (1u << net_count) - 1;
     if (round_over) {
