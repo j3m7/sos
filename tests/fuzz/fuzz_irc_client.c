@@ -95,7 +95,7 @@ static void draw(int pieces) {
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     int rows = SCREEN_ROWS_MIN + fuzz_byte(&data, &size) % 20;
     int cols = SCREEN_COLS_MIN + fuzz_byte(&data, &size) % 100;
-    static const irc_io_t io = {rd, wr, NULL};
+    static const irc_io_t io = {rd, wr, NULL, NULL};
     static const uint8_t welcome[] = ":irc 001 me :Welcome\r\n";
     uint32_t now = 1000;
     irc_client_init(&c, logbuf, sizeof(logbuf));

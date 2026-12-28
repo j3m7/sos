@@ -52,6 +52,9 @@ typedef struct {
     int (*read)(void *ctx, uint8_t *buf, size_t cap);
     int (*write)(void *ctx, const uint8_t *buf, size_t n);
     void *ctx;
+    // The line "AUTHENTICATE <base64 of NUL, the name, NUL, the password>", for a caller that hasn't the password
+    // itself. > 0: all of it is taken, 0: not all yet, call again; < 0 failed. NULL: irc_session_start() has it.
+    int (*login)(void *ctx);
 } irc_io_t;
 
 typedef enum {
@@ -86,6 +89,7 @@ typedef struct {
     bool auth;                          // log in with a password
     unsigned char auth_at;              // how far it is
     bool offered;                       // CAP LS named sasl
+    bool login_due;                     // io.login() is to be called, until it has taken the line
     char sasl[4 * ((IRC_USER_MAX + IRC_PASS_MAX + 4) / 3) + 1];
     // Sending: `wire` is the line going out, `queue` whole lines waiting for their turn.
     char wire[IRC_LINE_MAX + 3];
@@ -103,7 +107,7 @@ typedef struct {
 } irc_session_t;
 
 // Start on a connection that is ready: `nick` (irc_nick_ok()), and for SASL a login name and the
-// password's n bytes (user NULL: none). False if one of them can't be sent (the session has then
+// password's n bytes (user NULL: none; pass NULL: io->login sends them). False if one of them can't be sent (the session has then
 // failed, and says why).
 bool irc_session_start(irc_session_t *s, const irc_io_t *io, irc_message_fn on_message, void *ctx,
                        const char *nick, const char *user, const char *pass, size_t n,

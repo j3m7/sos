@@ -1,7 +1,8 @@
 # Connections and secrets for programs: design note
 
 Status (2026-12-27): **steps 1 to 3 of §10 are done, in test images only** (`net/progconn.c`, `core/secrets.c`; the
-structures are in `net/progconn_abi.h`); the third hasn't run on a board. It gives native programs
+structures are in `net/progconn_abi.h`); the third hasn't run on a board. **Step 4 is written** (`apps/irc/irc.c`) and works in the emulator, not yet
+tried on a board. It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -237,6 +238,15 @@ takes care not to stand in its way:
 | 6 | The mail program's sync ([mail-program.md](mail-program.md)) uses the calls | Then the numbers are final and go into normal builds |
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
+
+**Step 4, as written:** the firmware's own session and conversations (`src/irc/`) with a loop and a screen of 450 lines; 69 KB, and
+122 KB of memory while it runs. What it asked of the interface:
+
+- `SOS_POLL_KEYS`, as planned, and no more than a question to `taskscreen.c`.
+- The session got a hook for a login that somebody else sends (`irc_io_t.login`). The mail program's needs the same.
+- While a connection opens, `POLL` for writing says when it is open or has failed. That is enough.
+- **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:
+  the built-in `irc` names it and says how to trust it, while `CONN_INFO` has only the error's words.
 
 **Step 2, as measured** (Pico Plus 2 W, 2026-12-27, Release with the test commands, commit 9cd11388c341; KB of 1,000 bytes): a file of 2,214,421 bytes
 from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fetch <url> - | wc`, in turn, three times each.

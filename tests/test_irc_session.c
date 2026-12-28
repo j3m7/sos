@@ -68,7 +68,7 @@ static bool start(const char *nick, const char *user, const char *pw) {
     memset(&srv, 0, sizeof(srv));
     seen[0] = '\0';
     now = 5000;
-    static const irc_io_t io = {rd, wr, NULL};
+    static const irc_io_t io = {rd, wr, NULL, NULL};
     return irc_session_start(&s, &io, on_message, &srv, nick, user, pw, pw ? strlen(pw) : 0, now);
 }
 
@@ -110,6 +110,46 @@ TEST(login_without_a_password) {
     EQ(s.nick, "SOS9");                             // the server's word for who we are
     CHECK(irc_session_is_me(&s, "sos9"));
     CHECK(s.ascii);
+}
+
+// A caller that hasn't the password: it sends that line, whole, in as many calls as it needs.
+static int login_calls, login_fails_at;
+static int login(void *ctx) {
+    (void)ctx;
+    login_calls++;
+    if (login_calls == login_fails_at)
+        return -1;
+    if (login_calls == 1)
+        return wr(NULL, (const uint8_t *)"AUTHENTICATE ", 13) * 0;
+    if (login_calls == 2)
+        return 0;
+    return wr(NULL, (const uint8_t *)"XYZ\r\n", 5);
+}
+
+TEST(login_by_the_caller) {
+    static const irc_io_t io = {rd, wr, NULL, login}, without = {rd, wr, NULL, NULL};
+    CHECK(!irc_session_start(&s, &without, on_message, &srv, "sos", "alice", NULL, 0, now));
+    for (login_fails_at = 0; login_fails_at < 3; login_fails_at++) {
+        memset(&srv, 0, sizeof srv);
+        login_calls = 0;
+        CHECK(irc_session_start(&s, &io, on_message, &srv, "sos", "alice", NULL, 0, now));
+        EQ(say(""), "CAP LS 302\r\nNICK sos\r\nUSER sos 0 * sos\r\n");
+        say(":irc CAP * LS :sasl=PLAIN\r\n:irc CAP sos ACK :sasl\r\n");
+        CHECK_EQ(login_calls, 0);
+        // A PING comes in the middle: its answer waits for the line's end.
+        EQ(say("AUTHENTICATE +\r\nPING :x\r\n"), login_fails_at == 1 ? "" : login_fails_at == 2 ? "AUTHENTICATE " :
+                                                  "AUTHENTICATE XYZ\r\nPONG x\r\n");
+        CHECK_EQ(s.st, login_fails_at ? IRC_S_FAILED : IRC_S_LOGIN);
+        if (login_fails_at) {
+            EQ(irc_session_error(&s), "the login couldn't be sent");
+            continue;
+        }
+        CHECK_EQ(login_calls, 3);
+        EQ(say("AUTHENTICATE +\r\n:irc 903 sos :ok\r\n"), "CAP END\r\n");
+        CHECK_EQ(login_calls, 3);
+        say(":irc 001 sos :Welcome\r\n");
+        CHECK_EQ(s.st, IRC_S_READY);
+    }
 }
 
 TEST(login_works_however_the_bytes_come) {
@@ -445,6 +485,7 @@ TEST(how_it_ends) {
 
 TEST_MAIN(
     RUN(login_without_a_password);
+    RUN(login_by_the_caller);
     RUN(login_works_however_the_bytes_come);
     RUN(a_password_is_used_or_the_login_fails);
     RUN(what_cant_be_sent_is_refused_at_the_start);

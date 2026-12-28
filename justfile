@@ -62,6 +62,7 @@ test-sdk tcc="build-tcc":
     sdk/tests/screen.sh {{ quote(tcc) }}
     apps/tetris/tests/test.sh {{ quote(tcc) }}
     apps/mail/tests/test.sh {{ quote(tcc) }}
+    apps/irc/tests/test.sh {{ quote(tcc) }}
 
 # Every app's package, Tetris and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
