@@ -347,7 +347,8 @@ for i = 1, 1000 do f:write(os.date("%F %T"), " ", i, "\n") end
 - **Small writes belong in one open file:** 500 short lines appended take 0.2 s that way, and far
   longer with the file opened for each. 10,000 short lines are read in 0.65 s on a Pico 2 W.
 - **A file is somebody's while it is open.** Others may read what you read, but nobody else can open a file you
-  are writing, not even your own script a second time, and `os.remove` on it says it is in use.
+  are writing, not even your own script a second time, and `os.remove` on an open file says it is in use.
+  `os.rename` works on a file that is only being read, which reads on, and not on one being written.
   Six can be open at once.
 - **Close it, or use `<close>`.** A file whose variable is gone stays open until the collector finds it and the
   script calls `io.open()` again, or until the script ends. What it held is written then; if that fails, the script
@@ -392,7 +393,7 @@ The rest of Lua's `io`:
 
 | Function | What it does in SOS |
 |---|---|
-| `os.rename(from, to)` | renames or moves; a file at `to` is replaced in one step, so there is always the old one or the new one |
+| `os.rename(from, to)` | renames or moves; a file at `to` is replaced in one step, so there is always the old one or the new one. `from` may be open to read, not to write; a file at `to` may not be open |
 | `os.remove(path)` | deletes a file or an empty directory; not a file that is open |
 | `os.tmpname()` | the name of a new empty file in your home, or in the script's directory without one; remove it when done |
 | `os.time([table])`, `os.date([format [, t]])` | in the board's time zone; `"!"` before the format means UTC. Without a time they fail while the clock isn't set (see [Dates and the clock](#dates-and-the-clock)) |
@@ -1197,7 +1198,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Reading files:** `sos.copy`, `require` and `lfs.dir` read a file or directory in
   4 KB pieces, one request each. Core 0 keeps it open from one piece to the next, so a big file
   is opened once and read in order, a listing visits each entry once, and what the script gets
-  is one version of the file. While a file is open so, removing or renaming it (another shell's
+  is one version of the file. While a file is open so, removing or replacing it (another shell's
   `rm`, an SFTP upload over it, a download's replace) is refused (`locked`): while the script is
   reading it, and for about two seconds after the last piece. A card changed mid-read fails the read with
   "the card changed".

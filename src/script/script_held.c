@@ -131,9 +131,9 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
     if (r != FS_OK)
         return r;
     h->used_us = now_us;
-    // The end as it was then: the file may have changed. Offset 0 is an empty file's end, and always
-    // a new reading: no loop asks for it twice.
-    if (held && h->ended && offset == 0) {
+    // Offset 0 is always a new reading: no loop asks for it twice. The file may have changed since its
+    // end was reached, or been renamed while open, and the name may be another file's now.
+    if (held && offset == 0) {
         script_held_release(h);
         held = false;
     }

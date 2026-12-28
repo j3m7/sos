@@ -4,7 +4,7 @@ SOS is firmware that turns a Raspberry Pi Pico 2 W (or a Pimoroni Pico Plus 2 W)
 headless computer you use over Wi-Fi. You log in with SSH, and from the shell you can:
 - work with files on an encrypted microSD card;
 - download over HTTPS;
-- read and send e-mail;
+- read and send e-mail (on the Pico Plus 2 W);
 - talk to the other people logged in;
 - log in to other machines and copy files to and from them;
 - publish web pages from the card;
@@ -65,7 +65,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - routes of its own (`route`): through another router, or nowhere.
 - **Web server:** `httpd` serves pages from users' `~/public_html` and root's `/var/www`, over
   plain HTTP and to anyone on the network. It is off until root turns it on.
-- **E-mail:** IMAP and SMTP accounts over TLS, each owned by one user. You can:
+- **E-mail (Pico Plus 2 W):** IMAP and SMTP accounts over TLS, each owned by one user. You can:
   - copy mail to the card, then read, flag, move and delete it, in a full-screen reader
     (`mail`) or with one command at a time. The reader also browses folders, tags messages to
     change them together, and limits the list to those that match;

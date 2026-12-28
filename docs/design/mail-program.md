@@ -1,0 +1,275 @@
+# Mail as a program, with the Maildir as the truth: design note
+
+Status (2026-12-27): **a proposal; of §10's steps the first and the third are done, the viewer on the PC and the rename.** Mail leaves the firmware and
+becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
+[program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
+the record of what the user wants, which ends the board's mail lock. §11 has the user's
+decisions, §12 what is not verified.
+
+## 1. Why
+
+- **What strangers send is parsed in the box.** Today a fault in the MIME, HTML or IMAP code is a fault
+  of the firmware. In a program it reaches what that program may reach (§8).
+- **Less on core 0:** parsing, rendering, the sync's logic. TLS and the card stay there.
+- **Updates without flashing**, as a package ([packages.md](packages.md)).
+
+The code of `src/mail` was about 150 KB of flash in a build of 2026-12-22, 23,400 lines. About a third is
+plain C already; `session.c`, `smtp.c` and `sync.c` run over a transport that is passed in.
+
+**The Pico 2 W loses mail** (the user, 2026-12-27): it has no native programs, and a second form of the code
+for it isn't wanted. So no firmware has mail in the end, and `src/mail` becomes the program's source.
+
+## 2. What is there now
+
+`<folder>.state` is the truth ([email-sync.md](email-sync.md) §5, §6a). It has the server's flags as last
+seen, the changes not sent yet, deletes and moves. The files' names follow it: a file renamed by anyone else
+is renamed back, one that was deleted is downloaded again.
+
+So the state file has two writers: whoever changes a message, and the sync, which reads it at its start
+and saves its own copy every 10 downloads. The mail lock keeps them apart, one mail job at a time on the whole
+board, for as long as a sync takes.
+
+A Maildir needs no such lock, since a message is one file and a change is one rename. That was given up for
+two reasons: a rename took about 350 ms on FAT, and a name that no record explains "could send the server a
+flag nobody set" (§6a). The first is gone with ext4 (50 to 90 ms). The second is answered in §4.
+
+## 3. Who writes what
+
+| On the card | Says | Written by |
+|---|---|---|
+| `cur/` file names | what the user wants, and what is here | anyone; the sync |
+| `requests/`, new (§5) | moves, and deletes for good | anyone; the sync removes them |
+| `<folder>.state` | what the server had when we last agreed | **the sync only** |
+| `<folder>.idx`, `.idx.new` | date, sender, subject; whether only the header is here | the sync only |
+| `server-folders`, `owner` | as now | the sync only |
+| `_drafts/`, `_out/`, `_saved/` | as now | the reader, sending |
+
+The reader needs no state file: it lists `cur/`, reads `requests/`, and takes the summaries from the
+index.
+
+**The state** (`SOSMST3`) keeps UID, size, the agreed flags and whether the message is stored, whole or
+header only. The pending flags, DELETE, MOVE and their targets go.
+
+**The index** gets a bit in each record for "header only", which the reader takes from the state today.
+
+## 4. Flags
+
+For each message the sync has three values of each flag: **agreed** (the state), **here** (the
+name) and **the server's**. For one flag:
+
+| Here | Server | Then |
+|---|---|---|
+| as agreed | as agreed | nothing |
+| changed | as agreed | send ours |
+| as agreed | changed | rename the file |
+| changed | changed | they are the same now, a flag has two values: only the agreed one follows |
+
+There is no conflict to settle, and two flags of one message are judged apart.
+
+**The order** makes a cut harmless: first the server's OK or the rename, then the state. After a cut the
+agreed flags are old and both sides already say the same, which is the last row. **A record's flags
+are only agreed once the change was made.** If a rename fails, they stay as they were; to save them
+all the same would make the next sync take the old name for a wish of the user's.
+
+- **The file was renamed meanwhile** (the reader, during a sync): the sync's rename finds no such file,
+  leaves it, and the next sync sees both changes.
+- **What is left:** after a cut between a rename and the save, a flag that the user turns back before the
+  next sync is taken for the server's change and set again. It costs one flag, once.
+
+**A file without a record** (a cut between a download and the save, or a state that was lost): there are no
+agreed flags. If the server has the message, a flag that is set on either side stays set on both, and the
+file is kept. If it doesn't, and the listing can be trusted, the file is removed, as today.
+
+**As today:** a message that has gone from the server goes here too, with any change still waiting. A new
+UIDVALIDITY empties the folder. One that falls out of the newest `cap` is removed, but not while it has a
+change to send. Files whose names aren't SOS's are left alone.
+
+**`T` means one thing: delete this.** The server's own `\Deleted`, set by another client, isn't put into the
+name any more. It is kept in the state for the report only.
+
+**A flag nobody set.** With this design a rename by any program of the user's reaches the server. That is
+the point of it, and how mbsync with Mutt works. The worst of it is a faulty script that adds `T` to many
+messages: they go to Trash on the server, where they can be had back until the provider empties it. There is no
+limit on how many; the sync says how many it moved, on the screen and in the log.
+
+## 5. Deletes and moves
+
+**Delete:** the file gets `T`. The reader shows it dim. The sync moves the message to Trash on the
+server, then removes the file, then the record. Undelete takes `T` off, and until a sync has run nothing is
+lost by it: today the file and its unsent flags are gone at once.
+
+**A file that is missing is not a delete.** A listing can miss a file that is being renamed; a
+damaged card loses files; someone tidies up over SFTP. The sync looks once more, then downloads it again, as
+today. Only `T` deletes.
+
+**A move** can't be said by a name, so it is a small file:
+
+    /var/mail/<uid>/_state/<account>/requests/<uidvalidity>-<uid>-<folder hash>.move
+
+with the folder, the target's name as the server has it, and a version. The kept `\Answered` marks have this
+form now (`mail/answered.h`). It is made in one step (written beside, renamed), and taken back by removing it.
+The message's file stays until the server has moved it.
+
+**A delete for good** (in Trash) is the same with `.purge`, written when the person has said yes. `T` in Trash
+without one is left alone and reported. Undelete removes the `.purge` with the `T`, and the sync removes one
+whose message has no `T`, so an old yes doesn't count for a later delete. Between two syncs another program can take `T` off
+and set it again; the yes then still stands, for the message it was given for.
+
+| Both are there | The sync |
+|---|---|
+| a move and `T` | moves, as nothing is lost by that |
+| a request for an old UIDVALIDITY, or for a message that has gone | removes it and counts it in its report |
+| a target the server doesn't have | leaves it, and says so each time |
+
+**An answered mark** is now only a rename to add `R`. It needs no memory for a folder's state, so the
+marks kept for later (email-send.md §5.3) aren't needed.
+
+## 6. What still excludes what
+
+| | How |
+|---|---|
+| Two syncs of one account | `_state/<account>/sync.lock`, open for writing for the sync's length. The second gets `EBUSY` and says so |
+| Sending a draft twice | `_out/<account>/send.lock`, the same way. The `.maybe` mark (email-send.md §5.2) stays for a send that was cut |
+
+Accounts share nothing on the card, so nothing is locked for the board. The locks need no call: see
+program-net.md §2.3. They end with the program. **The price:** while a sync runs, `sd unmount` is refused.
+
+**Changing a file that is open.** Today the file layer refuses to rename, replace or remove an open file
+(`EBUSY`, ext4.md §4.3), other than Linux. Only root, the system and the file's owner go ahead of other
+ordinary users who read it, and those lose the file; with A they read on after a rename.
+The refusal is a rule, not a limit of the disk format: it came over from
+FatFs, whose handles know where the file's directory entry is. A handle over ext4 knows the inode, which a
+rename leaves alone; renaming a *directory* above an open file works already. Two changes:
+
+| | What | Size |
+|---|---|---|
+| A | **A plain rename goes ahead while the file is only being read.** Its readers read on. Refused as before: a file open for writing (whoever writes a `.part` finds it again by its path), and any path in `/sys/log`, which has its own rule | small: `fs_rename()`'s test of the source, and its tests |
+| B | **A replace or a remove goes ahead too, and readers keep the old contents.** The old file goes to `/.removing`, where long files go already and which every mount empties; the background passes over what is still open. Its space comes back at the last close | medium: the background's queue, power cuts, a full card, `sd unmount` |
+
+A comes first, as a change of its own, since the shell, SFTP and scripts gain by it too. With it the sync can
+change a message's flags while it is being read. B is for a new index over one that is being read, and for
+removing a message someone reads. It matters once programs share core 1, and can wait until then.
+
+**Lua's and Python's `os`** (asked by the user). Neither needs code of its own: `os.rename` of both is the same
+call as a native program's (`SOS_CALL_RENAME`, `do_rename()` in `files/openfiles.c`), so a change in `fs_rename()`
+reaches all three. What A owes them:
+
+- **The call always asks for a replace.** The new test of the source must hold there too, not only for a plain
+  rename; an open file at the *target* stays refused until B.
+- **Tests** for each: a script renames a file it has open to read and reads on; one open to write stays error 16
+  (`test_lua_file`, `test_py_files`, `test_openfiles`).
+- **Words that change:** `lua_os.h`'s head, [lua.md](../lua.md) (files that are open; the files that
+  `sos.copy` and `require` read in pieces, which can't be renamed meanwhile today), [files.md](../files.md),
+  `man mv`, and micropython.md if it says so. `os.remove` keeps today's rule until B.
+
+Until B, whoever meets `EBUSY` tries again for a moment. The sync then passes the file over with its record as
+it was; an index or state that can't be put in place is left for the next sync.
+
+**A path that has gone** when it is opened: the reader looks for the UID in `cur/` once more.
+
+**One UID twice** in a listing: list once more, as a rename may have been seen from both sides. If both
+stay, the one whose flags are the agreed ones is removed. If neither or both have those, both stay, nothing
+is sent for that UID, and the report says so.
+
+## 7. The program
+
+A program can't start another, and core 1 runs one. So the reader has the sync and the sending inside it,
+from the same libraries:
+
+| | Does |
+|---|---|
+| `mail` | the reader: list, message, folders, reply, write, send, `$` |
+| `mail sync <account>`, `mail list`, `mail flag` ... | the commands of now, by the same program without a screen; for cron and `sh` scripts |
+| `mail add`, `check`, `accounts`, `remove` | the account's settings, a file of the user's; `check` logs in |
+
+- **The firmware has no command and no file of mail's.** The password is a secret of program-net.md §3, bound
+  to both servers. `mail add` asks for the settings and then says which `secret add` line to type; `mail check`
+  logs in with it. *Lost:* one step more than now, so that the program isn't given the password.
+- **The settings** (servers, user, From, cap) are in the user's own `/var/mail/<uid>/`. Editing them can't send
+  the password elsewhere, since the servers are bound to the secret. *Lost:* today `user=` and `from=` are bound
+  too, so an edited file can't log in or send under another name; then only the mail server checks them.
+- **`mail owner` goes.** Root gives the files to another user, who adds the secret again.
+- **The name:** the shell looks for its own commands first, so while both exist the program is `pmail`. It
+  becomes `mail` when the firmware's goes.
+- **The screen:** the list, the pager and the editor are firmware (`src/edit`, 213 KB of source, plain C in
+  large part) and become libraries in `sdk/`, over the screen's calls. Other programs get them too. This is
+  the largest piece of work.
+- **The code moves** to `apps/mail` when the firmware's mail goes. Until then both build from `src/mail`, as do
+  the host's tests and fuzzers, which move with it.
+- **Memory:** 2 MB of PSRAM, the default. No heap of core 0's but for the connection.
+
+**Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
+2026-12-27). Sorting mail by rules becomes a later feature of the mail program, not part of this work.
+
+## 8. What a hostile message can still do
+
+It takes a fault in a parser first. Then it has what the program has:
+
+| It can | Because |
+|---|---|
+| read and change this user's mail | that is the program's work |
+| send mail as the user, and so send out what it read | sending is in the same program |
+| read the user's other files, and connect to any server | nothing holds one program to less than its user (program-net.md §4) |
+
+It can't reach core 0's memory, the keys or other users' private files. It isn't given the password, but
+can get it from the server (program-net.md §3; accepted by the user). Today such a
+fault is in the firmware and reaches all of that. The capabilities system planned for later can close the third
+row. The second needs a sending program of its own, once a program can start another or several can run.
+
+## 9. From the old store to the new
+
+- **Nothing is converted**, as only the user's boards have mail. Sync with the old firmware first, so that
+  nothing waits to be sent. Then remove the account's Maildir and state, and sync with the program. Drafts
+  stay as they are.
+- **The two can't mix.** The firmware refuses a state it doesn't know (`SOSMST` with another number:
+  `mail_fstate_refused()`), before it changes anything, and the program refuses the firmware's. So no lock
+  between them is needed while both exist. An account belongs to one of them.
+
+## 10. Steps
+
+| # | What | Judged by |
+|---|---|---|
+| 1 | **A message viewer as a program:** the MIME and HTML code, a file in, text out. On the PC only | The same text as the firmware's code gives, for the fuzzers' whole corpus, in the emulator. *Stop if* the compiler gets it wrong in ways we can't find. **Done 2026-12-27** (`apps/mail`): see below |
+| 2 | **A board run:** the viewer's time on a large message; listing `cur/` with 500 and 2,000 files | *Stop and think again if* 2,000 take over 2 s: then the reader needs a list of its own |
+| 3 | **Renaming a file that is being read** (§6, A), in the file layer | Its tests on both backends: the reader reads on to the end; a writer still refuses; the log's rule as it was; cuts |
+| 4 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
+| 5 | The sync as a program, after steps 1 to 5 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
+| 6 | The list, pager and editor as libraries | The emulator, with keys from a file |
+| 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
+| 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
+
+**Step 1, as measured:** the firmware's text code (`mime_text.c` and the decoders) builds unchanged as a program. 1,269
+messages, the MIME fixtures and the fuzzers' corpus for mail and MIME in seven forms each and 100 made at random, give the same text from the PC's compiler
+and from ours at `-O0` and `-O2`, in the emulator; so do 1,500 more at random (`-O2`), and the finished viewer on the 13 MIME fixtures.
+The program is 69 KB at `-O2`. `just test-sdk` repeats all but the 1,500. It says nothing of speed: that is step 2.
+
+**The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
+with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
+**`irc` keeps its password without mail too**, although the key is mail's: the key's code
+(`mailkey.c`) is in every image with a card, for the users' SSH keys as well. In step 8 it leaves `src/mail`, its
+derivation unchanged, or what is sealed no longer opens.
+
+On the Plus 2 W the attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and
+board runs are asked for as [testing.md](../testing.md) has it.
+
+## 11. Decided by the user, 2026-12-27
+
+1. **The Maildir's rules** (§4, §5): outside changes of flags and `T` reach the server, a missing file never does, a
+   delete for good is confirmed by the person, and there is no limit on deletes, only a report of how many.
+2. **The Pico 2 W** loses mail altogether.
+3. **`mailfilter`** is deprecated; rules become a later feature of the program.
+4. **Root's mail:** none, mail is for ordinary users. *Lost:* root can no longer read or sync a user's account as
+   `<user>/<name>`, as it can now.
+5. **While the reader is open, core 1 is taken**, and a scheduled sync is skipped: good enough for now.
+6. **`mail -r`**, a reader that can't send: not now.
+
+## 12. Not verified
+
+- **How long a listing takes.** `ls` of 1,000 files took 1.2 s and of 1,500 files 3.5 s on dev-3 (ext4.md
+  §9.5), most of it for the inodes, which a program's `readdir` doesn't read. A pattern in a directory of
+  1,000, which doesn't either, took 0.16 s with the reading of 10 files. So 2,000 names may take well under a
+  second; a program gets 32 of them a call.
+- **That the compiler builds `src/mail` correctly.** It has built itself and the C library.
+- **The program's size and speed**, from PSRAM through a cache that both cores share.
+- **How much core 0 saves.** In one measured sync of 27 s, 3.3 s were in `tls_read()`, which stays (email-sync.md §5).
+- **Other Maildir programs** on this store. The names are Maildir's; nobody has tried one against §4.

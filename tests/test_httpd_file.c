@@ -271,6 +271,10 @@ TEST(reading) {
     CHECK_EQ(read_at(6, 32, ""), HTTPD_FILE_OK);
     CHECK_EQ(read_at(0, 4, "plot"), HTTPD_FILE_OK);
     CHECK_EQ(fs_mem_open_files(), 1);
+    // Renamed between two chunks, it is read on.
+    CHECK_EQ(fs_rename(&card_creds[0], path, "/home/alice/moved", 0), FS_OK);
+    CHECK_EQ(read_at(4, 32, " a"), HTTPD_FILE_OK);
+    CHECK_EQ(fs_rename(&card_creds[0], "/home/alice/moved", path, 0), FS_OK);
     // Between two chunks it can be replaced, as a solver does; then it isn't the same file.
     card_file("/home/alice/public_html/plots/new", "plot b", ALICE_UID, 0644);
     CHECK_EQ(fs_rename(&card_creds[0], "/home/alice/public_html/plots/new", path,

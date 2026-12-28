@@ -545,7 +545,7 @@ way to a DMA channel, so what was checked stays as it was.
 | a relative path | against the directory the program was started in; there is no `chdir` |
 
 - **An open file is locked, unlike on Linux.** One open to write can't be opened by anyone else, even to
-  read; one that is open can't be removed or replaced, but for a reader root or the owner takes it from.
+  read, nor renamed; one that is open can't be removed or replaced, but for a reader root or the owner takes it from.
   These give `EBUSY`, and a reader that lost its file `ESTALE`. A card pulled out gives `EIO`.
   A file or directory a program has open holds the card, as a script's does: `sd unmount` and `sd format`
   refuse until it is closed.

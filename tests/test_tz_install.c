@@ -530,6 +530,26 @@ TEST(from_a_plain_or_gzipped_file) {
     finish();
 }
 
+// The file given is renamed while it is installed, and another put at its name: that one stays.
+static void another_at_step_2(int step) {
+    if (step != 2)
+        return;
+    CHECK_EQ(fs_rename(&FS_ROOT, CARD_CONF "/zones.bundle", CARD_CONF "/moved", 0), FS_OK);
+    write_file(CARD_CONF "/zones.bundle", "mine", 4);
+}
+
+TEST(from_removes_only_the_file_it_read) {
+    start();
+    write_file(CARD_CONF "/zones.bundle", bundle.data, bundle.len);
+    before_step = another_at_step_2;
+    tz("install --from " CARD_CONF "/zones.bundle");
+    CHECK(installed());
+    CHECK(exists(CARD_CONF "/zones.bundle"));
+    CHECK(exists(CARD_CONF "/moved"));
+    CHECK(strstr(out, "removed ") == NULL);
+    finish();
+}
+
 // The file given is the console's to read and remove (files_cred()): one in /sys, where only the
 // console (or SOS) may change anything, is removed once the bundle is in place. The bundle itself
 // is read and written as FS_SYSTEM, whichever shell asks.
@@ -970,6 +990,7 @@ TEST_MAIN(
     RUN(ctrl_c_during_the_download_installs_nothing);
     RUN(an_install_replaces_the_cards_bundle);
     RUN(from_a_plain_or_gzipped_file);
+    RUN(from_removes_only_the_file_it_read);
     RUN(from_a_file_read_and_removed_as_the_consoles);
     RUN(from_is_roots_on_any_channel);
     RUN(setting_the_zone_is_roots_on_any_channel);

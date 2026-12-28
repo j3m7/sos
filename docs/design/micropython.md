@@ -344,7 +344,7 @@ the last row it is SOS's code to write, over the shared services:
     another one can't be opened for its sake, and at the end at the latest.
   - A `close` that fails at the script's end, after the interpreter's, makes the script fail and is said.
 - **`os`:** `listdir`, `stat` (Python's ten numbers), `remove` or `unlink`, `rename` (replaces a file
-  there), `mkdir`, `rmdir`, `getcwd`, and `fsync(f)`, after which what was written is on the card even if
+  there; the one renamed may be open to read), `mkdir`, `rmdir`, `getcwd`, and `fsync(f)`, after which what was written is on the card even if
   the power fails. No `chdir`: a script's directory is where it was started. A name on the card that isn't
   UTF-8 comes from `listdir` as bytes, and every call takes it so. Errors are `OSError` with `errno`.
 - **`input()`** asks the person at the shell; with a pipe before the script it reads a line of that, and the

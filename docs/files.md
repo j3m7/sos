@@ -122,7 +122,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   synced within a second, with no further output needed. A `> file` line isn't slowed by a slow
   SSH client, since nothing goes to the terminal.
 - **Open files are protected:** a file that a running command has open can't be deleted or
-  renamed, and the card can't be formatted or unmounted meanwhile. One exception: root, SOS itself and
+  replaced, and the card can't be formatted or unmounted meanwhile. It can be renamed or moved while
+  it is only being read: the command reads on. One exception: root, SOS itself and
   the file's owner can change, replace or delete a file that other users are only reading. Their
   command then stops with `the file was changed or removed meanwhile: open it again`, an SFTP
   download fails, and `more` says that a read failed.

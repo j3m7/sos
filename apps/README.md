@@ -10,6 +10,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`geom/`](geom/DESIGN.md), [`foil/`](foil/DESIGN.md), [`vlm/`](vlm/DESIGN.md), [`airfoils/`](airfoils/DESIGN.md) | an aircraft's geometry, 2D airfoil analysis, vortex-lattice analysis, the airfoils they share |
 | [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
+| `mail/` | the start of mail as a program ([design](../docs/design/mail-program.md)): a viewer for one message, tried on the PC only, no package yet |
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
@@ -161,7 +162,7 @@ vlm [<file>]                         # on the board
 ## mailfilter: mail into folders, by rules
 
 Moves the messages of an account's INBOX into folders by the rules in `~/mailrules.lua`; without
-`--apply` it only says what it would move. It needs an SOS with `sos.mail` (sos #1645). [mailfilter/README.md](mailfilter/README.md) has the rules,
+`--apply` it only says what it would move. It needs an SOS with `sos.mail` (sos #1645): a Pico Plus 2 W's. [mailfilter/README.md](mailfilter/README.md) has the rules,
 [mailfilter/DESIGN.md](mailfilter/DESIGN.md) how it works with SOS.
 
 ```

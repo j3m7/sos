@@ -37,7 +37,7 @@
 # build; the firmware's (build/, the debug preset), read for the Cortex-M33 with the ARM
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
-# build-tidy/, the debug preset with the burn image, the test commands and the TLS profile on,
+# build-tidy/, the debug preset with mail, the burn image, the test commands and the TLS profile on,
 # for the sources only those options build. Each is configured here if it doesn't exist yet, and
 # configured again if a CMakeLists.txt or cmake/ file changed since (#1025: a worktree older than
 # a new configure-time header, sos_bundle_hashes.h, failed tidy with "file not found"); the
@@ -108,12 +108,16 @@ else
     cmake --preset debug >/dev/null
 fi
 [[ -f build/generated/sos_version.c ]] || cmake --build build >/dev/null
-# The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_PERMANENT_COMMANDS,
+# The option-gated sources (CMakeLists.txt: SOS_FEATURE_MAIL, SOS_BURN_IMAGE, SOS_PERMANENT_COMMANDS,
 # SOS_TEST_COMMANDS, SOS_TLS_PROFILE), all in one directory, which nobody flashes.
 if [[ -f build-tidy/compile_commands.json ]]; then
     reconfigure build-tidy
+    # One from before mail was off by default here (2026-12-27), or made just after.
+    grep -q '^SOS_FEATURE_MAIL:BOOL=ON' build-tidy/CMakeCache.txt ||
+        cmake -DSOS_FEATURE_MAIL=ON build-tidy >/dev/null 2>&1 ||
+        { echo "tidy: configuring build-tidy with mail failed" >&2; exit 2; }
 else
-    cmake --preset debug -B build-tidy -DSOS_ALL_SOURCES=ON -DSOS_BURN_IMAGE=ON \
+    cmake --preset debug -B build-tidy -DSOS_ALL_SOURCES=ON -DSOS_FEATURE_MAIL=ON -DSOS_BURN_IMAGE=ON \
         -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON \
         -DSOS_TLS_PROFILE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
 fi
