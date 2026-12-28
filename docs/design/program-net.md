@@ -1,7 +1,7 @@
 # Connections and secrets for programs: design note
 
-Status (2026-12-27): **step 1 of §10 is built, in test images only** (`net/progconn.c`; its structures are in
-`net/progconn_abi.h`), and hasn't run on a board. It gives native programs
+Status (2026-12-27): **steps 1 and 2 of §10 are done, in test images only** (`net/progconn.c`; its structures are in
+`net/progconn_abi.h`). It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -234,6 +234,22 @@ takes care not to stand in its way:
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
+**Step 2, as measured** (Pico Plus 2 W, 2026-12-27, Release with the test commands, commit 9cd11388c341): a file of 2,214,421 bytes
+from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fetch <url> - | wc`, in turn, three times each.
+
+| | Core 0 (`time`'s `cpu`) | Core 1 | Speed |
+|---|---|---|---|
+| the program | 2.19, 2.23, 2.20 s | 0.33 to 0.43 s | 97 to 103 KB/s |
+| `fetch` | 2.01, 2.02, 2.00 s | | 188 to 209 KB/s |
+
+- **Core 0 works 1.1 times as long as for `fetch`:** go on. The two don't do quite the same: `fetch` also hashes the file
+  and its `wc` counts it, on core 0, while the program does nothing with the bytes. About 1,300 calls moved the file.
+- So nearly all of core 0's time is the connection's own, about 1 s for a megabyte. **What a program takes off core 0 is what it does with
+  the bytes**, not the download.
+- **Half the speed:** most likely the receive window, 8 segments as for most connections, where `fetch` asks for more. Not tried with
+  a larger one. Enough for mail (§12); a downloader would want a field for it in `sos_connect_t`, which can grow.
+- `sdk/tests/hostile/bad_net.c`: every wrong call refused, Ctrl-C ends a wait without end, and `mem` shows no memory left behind.
+
 ## 11. The user's answers, 2026-12-27
 
 1. **A right of its own for the network:** yes, but as part of the later capabilities system, not now (§4, §5).
@@ -247,7 +263,7 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
 
 ## 12. Not verified
 
-- What a call costs with TLS data behind it, and so whether core 0 gains (step 2).
+- How much core 0 gains with a real client, whose work on the bytes moves to core 1 (steps 4 and 6).
 - That 4 KB a call is enough for a fast download. Mail doesn't need it: Gmail sent about 100 KB/s
   (email-sync.md §5).
 - That one `POLL` for keys and network can share the screen's wait without a change to

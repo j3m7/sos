@@ -22,7 +22,7 @@ static void want(int number, int a, int b, int c, int answer) {
 
 int main(int argc, char **argv) {
     static sos_connect_t to = { .bytes = sizeof to, .port = 443, .flags = SOS_CONN_TLS, .timeout_ms = 20000,
-                                .host = "letsencrypt.org" };
+                                .host = "ftp.debian.org" };    // it leaves a silent client alone for 40 s and more
     static sos_poll_t l[SOS_POLL_MAX + 1];
     static char some[16];
     (void)argv;
@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         write(1, "waiting for Ctrl-C\n", 19);
         sos_call(SOS_CALL_POLL, (int)l, SOS_POLL_MAX, -1, 0);
-        bad = 1;                                        // the server may end it first, much later
+        bad = 1;                                        // the server ended it: too late for the test
     }
     write(1, bad ? "bad_net: wrong\n" : "bad_net: ok\n", bad ? 15 : 12);
     return bad;
