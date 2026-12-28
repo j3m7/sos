@@ -30,6 +30,8 @@ enum {
     STORE_HEADER    = 1u << 1,          // only its header is wanted, or here
     STORE_OVERSIZED = 1u << 2,          // the server sent more for it than it said. With STORE_HEADER but without
                                         // STORE_HERE: for its header too, so it isn't asked for again
+    STORE_TRASHED   = 1u << 3,          // on a server without MOVE: its copy is in Trash, it is still to be marked here
+    STORE_COPIED    = 1u << 4,          // the same for a move
 };
 
 typedef struct {
@@ -85,7 +87,8 @@ typedef struct {
 bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 bool store_unask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge);
 
-bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge);
+// Does the request stand, for this target (NULL: for good)?
+bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 
 // This folder's requests, by UID, malloc'd (*n of them). Those for another uidvalidity are removed and counted in *old, what
 // can't be read is left alone and counted in *bad. False: errno.

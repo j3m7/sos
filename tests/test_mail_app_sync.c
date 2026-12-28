@@ -33,7 +33,7 @@
 // --- the card ------------------------------------------------------------------------------------------
 
 static unsigned steps, at_step;         // at_step: 1 is before the first; 0: never
-static enum { GO_ON, CUT, OTHER, FULL } then;
+static enum { GO_ON, CUT, OTHER, FULL, STAYS_FULL, DROP, MEANWHILE } then;   // the last two: before a command, not a file
 static jmp_buf cut;
 static void (*other)(void);
 static bool inside;
@@ -41,7 +41,9 @@ static int fds[8];
 static unsigned nfds;
 
 static bool step(void) {                // false: the card refuses
-    if (inside || ++steps != at_step)
+    if (inside || then == DROP || then == MEANWHILE)
+        return true;
+    if (++steps != at_step && !(then == STAYS_FULL && at_step && steps > at_step))
         return true;
     if (then == CUT)
         longjmp(cut, 1);
@@ -50,7 +52,7 @@ static bool step(void) {                // false: the card refuses
         other();
         inside = false;
     }
-    if (then == FULL) {
+    if (then == FULL || then == STAYS_FULL) {
         errno = ENOSPC;
         return false;
     }
@@ -58,6 +60,13 @@ static bool step(void) {                // false: the card refuses
 }
 
 int __real_open(const char *path, int flags, ...);
+int __wrap_open(const char *path, int flags, ...);
+int __wrap_close(int fd);
+int __wrap_rename(const char *a, const char *b);
+int __wrap_unlink(const char *path);
+int __wrap_mkdir(const char *path, mode_t mode);
+ssize_t __wrap_write(int fd, const void *b, size_t n);
+DIR *__wrap_opendir(const char *path);
 int __real_close(int fd);
 int __real_rename(const char *a, const char *b);
 int __real_unlink(const char *path);
@@ -121,6 +130,8 @@ static uint32_t ms;
 static unsigned idles;
 static const char *folders[] = { "INBOX", "Trash", "Work" };
 
+static unsigned stop_after;             // asked so often, it says stop; 0: never
+static bool stopping(void *arg) { (void)arg; return stop_after && !--stop_after; }
 static uint32_t now(void *arg) { (void)arg; return ms; }
 static void idle(void *arg) {
     (void)arg;
@@ -154,7 +165,7 @@ static int go(void) {
     static sync_t *y;
     static int r;
     mail_io_t io = fake_imap_io(&srv);
-    sync_env_t env = { .now_ms = now, .idle = idle };
+    sync_env_t env = { .now_ms = now, .idle = idle, .stop = stopping };
     fake_imap_connect(&srv);
     CHECK(mail_session_start(&s, &io, "u", "p", 1, ms));
     while (mail_session_step(&s, ms) != MAIL_S_READY)
@@ -242,10 +253,11 @@ static bool same_text(uint32_t uid) {
 // Both sides the same, and a further sync sends nothing and changes nothing.
 static bool agree(void) {
     look();
-    bool ok = here.n == srv.n;
-    for (unsigned i = 0; ok && i < srv.n; i++)
-        ok = here.f[i].uid == srv.msgs[i].uid && here.f[i].flags == (srv.msgs[i].flags & 0x1f);
-    for (unsigned i = 0; ok && i < srv.n; i++)
+    unsigned from = srv.n > opts.cap ? srv.n - opts.cap : 0;
+    bool ok = here.n == srv.n - from;
+    for (unsigned i = from; ok && i < srv.n; i++)
+        ok = here.f[i - from].uid == srv.msgs[i].uid && here.f[i - from].flags == (srv.msgs[i].flags & 0x1f);
+    for (unsigned i = from; ok && i < srv.n; i++)
         ok = same_text(srv.msgs[i].uid);
     forget_log();
     ok = clean() && ok && !sent("STORE") && !sent("MOVE") && !sent("COPY") && !sent("EXPUNGE") && !sent("BODY") && !st.renamed;
@@ -457,7 +469,7 @@ TEST(moves) {
     CHECK(clean());
     CHECK_EQ(st.no_target, 1u);         // it says so each time
     CHECK_EQ(st.old_requests, 0u);
-    CHECK(store_asked(requests, "Other", srv.uidvalidity, 10, false));
+    CHECK(store_asked(requests, "Other", srv.uidvalidity, 10, "Work"));
     end();
 }
 
@@ -510,6 +522,123 @@ TEST(only_the_newest_are_kept) {
     CHECK(clean());
     CHECK_EQ(msg(5)->flags, (unsigned)F);
     CHECK(!file_of(5));
+    end();
+}
+
+static unsigned another_number(void *arg, const char *cmd) {
+    (void)arg;
+    if (!strcmp(cmd, "UID STORE") || !strcmp(cmd, "UID FETCH"))
+        fake_imap_say(&srv, "* OK [UIDVALIDITY 7] [UIDNEXT 9] ha\r\n* OK [UIDVALIDITY 7] ha\r\n");
+    return 0;
+}
+
+TEST(a_number_only_select_may_give) {
+    five();
+    CHECK(mark(10, F, S));
+    fake_imap_add(&srv, 60, 0, "new");
+    srv.choose = another_number;
+    CHECK(clean());
+    srv.choose = NULL;
+    CHECK_EQ(st.downloaded, 1u);
+    CHECK(clean());
+    CHECK(!st.reset);
+    CHECK_EQ(msg(10)->flags, (unsigned)F);
+    CHECK(agree());
+    end();
+}
+
+TEST(a_lost_state_and_more_new_ones) {
+    begin();                            // files without a record that are no longer among the newest
+    opts.cap = 5;
+    for (uint32_t i = 1; i <= 5; i++)
+        fake_imap_add(&srv, i, 0, "x");
+    CHECK(clean());
+    CHECK(mark(1, F, 0) && mark(2, T, 0) && store_ask(requests, "INBOX", srv.uidvalidity, 3, "Work"));
+    CHECK(__real_unlink(state) == 0);
+    for (uint32_t i = 6; i <= 10; i++)
+        fake_imap_add(&srv, i, 0, "x");
+    CHECK(clean());
+    CHECK_EQ(msg(1)->flags, (unsigned)F);
+    CHECK(!msg(2) && !msg(3) && msg(4) && msg(5));
+    CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 1u);
+    CHECK_EQ(fake_imap_box(&srv, "Work")->n, 1u);
+    CHECK(agree());
+    end();
+}
+
+static unsigned refuse_mark(void *arg, const char *cmd) {
+    (void)arg;
+    return !strcmp(cmd, "UID STORE") ? FAKE_REFUSE : 0;
+}
+
+TEST(copied_once_only) {
+    five();
+    srv.caps = FAKE_CAP_UIDPLUS;        // no MOVE
+    CHECK(mark(20, T, 0) && mark(30, T, 0) && store_ask(requests, "INBOX", srv.uidvalidity, 40, "Work"));
+    srv.choose = refuse_mark;
+    for (int i = 0; i < 3; i++)
+        CHECK(clean());
+    CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 2u);
+    CHECK_EQ(fake_imap_box(&srv, "Work")->n, 1u);
+    CHECK_EQ(srv.n, 5u);
+    CHECK(mark(30, 0, T));              // taken back, and deleted again later: that is another copy
+    srv.choose = NULL;
+    CHECK(clean());
+    CHECK_EQ(srv.n, 3u);
+    CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 2u);
+    CHECK(agree());
+    CHECK(mark(30, T, 0));
+    CHECK(clean());
+    CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 3u);
+    CHECK_EQ(srv.n, 2u);
+    end();
+}
+
+static unsigned elsewhere(void *arg, const char *cmd) {
+    (void)arg;
+    if (!strcmp(cmd, "UID STORE"))
+        CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Trash"));
+    return 0;
+}
+
+TEST(another_target_at_the_last_moment) {
+    five();
+    CHECK(mark(10, F, 0) && store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+    srv.choose = elsewhere;
+    CHECK(clean());
+    srv.choose = NULL;
+    CHECK(msg(20) != NULL);
+    CHECK(clean());
+    CHECK_EQ(fake_imap_box(&srv, "Work")->n, 0u);
+    CHECK_EQ(fake_imap_box(&srv, "Trash")->n, 1u);
+    end();
+}
+
+TEST(in_portions) {
+    begin();
+    for (uint32_t i = 1; i <= 30; i++)
+        fake_imap_add_sized(&srv, i, 0, 1000);
+    fake_imap_add_sized(&srv, 31, 0, 2500);     // the newest is larger than a portion
+    opts.bytes_cap = 2000;
+    unsigned n = 0;
+    do {
+        CHECK(clean());
+        CHECK(st.downloaded >= 1 && st.downloaded <= 2);
+    } while (st.stopped && ++n < 40);
+    CHECK(agree());
+    opts.bytes_cap = 0;
+    end();
+    five();                             // stopped by the person, anywhere
+    for (unsigned k = 1; k < 12; k++) {
+        CHECK(mark(10, k % 2 ? F : 0, k % 2 ? 0 : F) && mark(20, k % 2 ? 0 : R, k % 2 ? R : 0));
+        fake_imap_add(&srv, 60 + k, 0, "new");
+        stop_after = k;
+        CHECK(clean());
+        stop_after = 0;
+        CHECK(clean());
+        CHECK_EQ(msg(10)->flags & F, (unsigned)(k % 2 ? F : 0));
+        CHECK(agree());
+    }
     end();
 }
 
@@ -609,6 +738,18 @@ TEST(two_files_of_one) {
     look();
     CHECK_EQ(here.n, 6u);
     end();
+    five();                             // the second one has the change, and newer messages came
+    opts.cap = 5;
+    CHECK(mail_maildir_path(maildir, 20, srv.uidvalidity, 0, a, sizeof a));
+    CHECK(mail_maildir_path(maildir, 20, srv.uidvalidity, F, b, sizeof b));
+    snprintf(line, sizeof line, "cp '%s' '%s'", a, b);
+    CHECK(system(line) == 0);
+    for (uint32_t i = 60; i < 65; i++)
+        fake_imap_add(&srv, i, 0, "new");
+    CHECK(clean());
+    CHECK_EQ(msg(20)->flags, (unsigned)F);
+    CHECK(agree());
+    end();
 }
 
 TEST(a_server_that_lies) {
@@ -679,10 +820,13 @@ static void take_back(void) {           // undelete, while the sync may be at it
     change_here();
 }
 
+static uint32_t next_uid;
 static void change_there(void) {
     static const unsigned one[] = { S, F, R };
     uint32_t uid = 1 + any(N);
     fake_msg_t *m = msg(uid);
+    if (!any(4))
+        fake_imap_add(&srv, next_uid++, 0, "a new one");
     if (!m || want[uid].fate != STAYS)
         return;
     if (any(5)) {
@@ -699,34 +843,48 @@ static void change_there(void) {
     }
 }
 
-static bool in_box(const char *name, const char *subject) {
+static unsigned in_box(const char *name, const char *subject) {
     const fake_box_t *b = fake_imap_box(&srv, name);
+    unsigned n = 0;
     for (unsigned i = 0; i < b->n; i++)
-        if (strstr(b->msgs[i].text, subject))
-            return true;
-    return false;
+        n += strstr(b->msgs[i].text, subject) != NULL;
+    return n;
 }
 
-static bool as_wanted(void) {
+// `again`: a copy may have been made twice (no MOVE, and the answer or the memory of it was lost).
+static bool as_wanted(bool again) {
     bool ok = true;
     for (uint32_t uid = 1; uid <= N; uid++) {
         char subject[24];
         snprintf(subject, sizeof subject, "number-%u-", uid);
         fake_msg_t *m = msg(uid);
-        bool trash = in_box("Trash", subject), work = in_box("Work", subject), good;
+        bool flags = m && (m->flags & 0x1f) == want[uid].flags, good;
+        unsigned trash = in_box("Trash", subject), work = in_box("Work", subject);
         switch (want[uid].fate) {
-        case STAYS:    good = m && !trash && !work && (m->flags & 0x1f) == want[uid].flags; break;
-        case TO_TRASH: good = !m && trash && !work; break;
-        case TO_WORK:  good = !m && work && !trash; break;
+        case STAYS:    good = flags && !trash && !work; break;
+        case TO_TRASH: good = !m && (trash == 1 || (again && trash)) && !work; break;
+        case TO_WORK:  good = !m && (work == 1 || (again && work)) && !trash; break;
         case GONE:     good = !m && !trash && !work; break;
-        default:       good = (m && !trash) || (!m && trash); break;
+        default:       good = (m ? flags && (!trash || again) : trash == 1) && !work; break;
         }
         if (!good)
-            printf("  %u: fate %d, flags %x, there %d %x, trash %d, work %d\n", uid, want[uid].fate, want[uid].flags, m != NULL,
+            printf("  %u: fate %d, flags %x, there %d %x, trash %u, work %u\n", uid, want[uid].fate, want[uid].flags, m != NULL,
                    m ? m->flags : 0, trash, work);
         ok = ok && good;
     }
     return ok;
+}
+
+static unsigned commands;
+static unsigned at_command(void *arg, const char *cmd) {
+    (void)arg;
+    if (!strcmp(cmd, "AUTHENTICATE") || !strcmp(cmd, "UID FETCH msg") || ++commands != at_step)
+        return 0;
+    if (then == DROP)
+        return FAKE_DROP;
+    for (int i = 0; i < 3; i++)
+        change_there();
+    return 0;
 }
 
 // One story from its seed: a folder in step, changes on both sides, a sync that is disturbed at a step; then whole ones.
@@ -735,6 +893,9 @@ static unsigned story(unsigned number, int how, unsigned at) {
     seed = number * 7919 + 1;
     begin();
     srv.caps = number % 3 ? 0 : FAKE_CAP_UIDPLUS;
+    if (number % 5 == 2)
+        opts.cap = 8;                   // some are no longer among the newest
+    next_uid = N + 1;
     for (uint32_t i = 1; i <= N; i++) {
         char subject[24];
         snprintf(subject, sizeof subject, "number-%u-", i);
@@ -751,24 +912,29 @@ static unsigned story(unsigned number, int how, unsigned at) {
             change_there();
         }
     }
+    static const char *const names[] = { "", "cut", "another program", "refused", "all refused", "dropped", "the server" };
     then = how;
     other = number % 2 ? take_back : change_here;
     at_step = at;
+    commands = 0;
+    if (how == DROP || how == MEANWHILE)
+        srv.choose = at_command;
     int r = go();
-    unsigned n = steps;
+    srv.choose = NULL;
+    unsigned n = how == DROP || how == MEANWHILE ? commands : steps;
     static store_state_t s;
     static uint8_t b[STATE_FILE_MAX];
     state_load_t left = store_state_load(state, &s, b);
     CHECK(left == STATE_OK || left == STATE_NONE);      // never half a state
-    bool ok = how == CUT ? r == (n == at ? -1 : 1) : how == OTHER ? r == 1 : true;
+    bool ok = how == CUT ? r == (n == at ? -1 : 1) : how == OTHER || how == MEANWHILE ? r == 1 : true;
     if (!ok)
         printf("r %d: %s\n", r, why);
     ok = clean() && ok;
     ok = clean() && ok;                 // a rename that lost its race is seen by the next one
-    ok = as_wanted() && ok;
+    ok = as_wanted(!(number % 3)) && ok;
     ok = agree() && ok;
     if (!ok)
-        printf("story %u, %s before step %u of %u\n", number, how == CUT ? "cut" : how == OTHER ? "other" : "full", at, n);
+        printf("story %u, %s before step %u of %u\n", number, names[how], at, n);
     CHECK(ok);
     end();
     return ok ? n : 0;
@@ -785,6 +951,9 @@ static void stories(int how, unsigned from, unsigned to) {
 TEST(cut_before_every_step) { stories(CUT, 0, 12); }
 TEST(another_program_before_every_step) { stories(OTHER, 0, 12); }
 TEST(the_card_refuses_a_step) { stories(FULL, 0, 8); }
+TEST(the_card_refuses_all_from_a_step_on) { stories(STAYS_FULL, 0, 8); }
+TEST(dropped_after_every_command) { stories(DROP, 0, 40); }
+TEST(the_server_changes_at_every_command) { stories(MEANWHILE, 0, 40); }
 
 TEST_MAIN(RUN(first_sync);
           RUN(flags_both_ways);
@@ -798,6 +967,11 @@ TEST_MAIN(RUN(first_sync);
           RUN(moves);
           RUN(a_refused_change_is_kept);
           RUN(only_the_newest_are_kept);
+          RUN(a_number_only_select_may_give);
+          RUN(a_lost_state_and_more_new_ones);
+          RUN(copied_once_only);
+          RUN(another_target_at_the_last_moment);
+          RUN(in_portions);
           RUN(large_ones);
           RUN(a_new_numbering);
           RUN(a_lost_state);
@@ -805,4 +979,7 @@ TEST_MAIN(RUN(first_sync);
           RUN(a_server_that_lies);
           RUN(cut_before_every_step);
           RUN(another_program_before_every_step);
-          RUN(the_card_refuses_a_step);)
+          RUN(the_card_refuses_a_step);
+          RUN(the_card_refuses_all_from_a_step_on);
+          RUN(dropped_after_every_command);
+          RUN(the_server_changes_at_every_command);)

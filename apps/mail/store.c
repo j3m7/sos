@@ -125,7 +125,7 @@ bool store_state_parse(const uint8_t *b, size_t n, store_state_t *st) {
         const uint8_t *p = b + STATE_HEADER + i * STATE_RECORD;
         store_rec_t r = { .uid = get4(p), .size = get4(p + 4), .flags = (uint16_t)(p[8] | p[9] << 8), .state = p[10] };
         const unsigned known = IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_FLAGGED | IMAP_FLAG_DRAFT;
-        if (r.uid <= last || (r.flags & ~known) || (r.state & ~(STORE_HERE | STORE_HEADER | STORE_OVERSIZED)) || p[11])
+        if (r.uid <= last || (r.flags & ~known) || (r.state & ~0x1fu) || p[11])
             return false;
         last = r.uid;
         st->r[i] = r;
@@ -322,6 +322,7 @@ bool store_drop_others(const char *maildir, uint32_t uidvalidity) {
 // --- the requests --------------------------------------------------------------------------------------
 
 static const char req_magic[] = "SOSREQ1\n";
+#define REQ_MAX (2 * STORE_NAME_MAX + 32)
 
 static bool plain_name(const char *s) {
     size_t n = strlen(s);
@@ -350,7 +351,7 @@ static bool req_path(char out[STORE_PATH], const char *dir, const char *folder, 
 }
 
 bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
-    char path[STORE_PATH], text[2 * STORE_NAME_MAX + 16];
+    char path[STORE_PATH], text[REQ_MAX];
     if (!plain_name(folder) || (target && !plain_name(target))) {
         errno = EINVAL;
         return false;
@@ -364,12 +365,6 @@ bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32
 bool store_unask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge) {
     char path[STORE_PATH];
     return req_path(path, dir, folder, uidvalidity, uid, purge) && (unlink(path) == 0 || errno == ENOENT);
-}
-
-bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge) {
-    char path[STORE_PATH];
-    struct stat st;
-    return req_path(path, dir, folder, uidvalidity, uid, purge) && stat(path, &st) == 0;
 }
 
 // A request's name: its numbers and kind.
@@ -411,6 +406,12 @@ static bool req_read(const char *path, bool purge, char *b, size_t cap, char **f
     return !*end && plain_name(*folder) && (purge || plain_name(*target));
 }
 
+bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+    char path[STORE_PATH], text[REQ_MAX], *f, *t;
+    return req_path(path, dir, folder, uidvalidity, uid, !target) && req_read(path, !target, text, sizeof text, &f, &t) &&
+           !strcmp(f, folder) && (!target || !strcmp(t, target));
+}
+
 static int by_req(const void *a, const void *b) {
     const store_req_t *x = a, *y = b;
     return x->uid != y->uid ? (x->uid < y->uid ? -1 : 1) : (int)x->purge - (int)y->purge;
@@ -438,7 +439,7 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
         }
         uint32_t uv, uid, h;
         bool purge;
-        char path[STORE_PATH], text[2 * STORE_NAME_MAX + 32], *f, *t;
+        char path[STORE_PATH], text[REQ_MAX], *f, *t;
         if (!req_name(entry->d_name, &uv, &uid, &h, &purge) || h != mine)
             continue;
         if (snprintf(path, sizeof path, "%s/%s", dir, entry->d_name) >= (int)sizeof path ||

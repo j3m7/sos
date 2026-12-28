@@ -31,6 +31,7 @@ typedef struct {
     uint8_t here;                       // its file's flags
     uint8_t set, clear;                 // to send
     uint8_t act;                        // act_t
+    bool copied;                        // its copy is where it is to go
     uint16_t folder;                    // ACT_MOVE: the target's index
 } row_t;
 
@@ -43,7 +44,7 @@ struct sync {
     // What the server says.
     uint32_t uidvalidity, uidnext;
     bool exists_said;
-    enum { TAKE_NOTHING, TAKE_LIST, TAKE_BODY } take;
+    enum { TAKE_NOTHING, TAKE_NUMBERS, TAKE_LIST, TAKE_BODY } take;
     row_t row[STORE_MAX * 2];           // the newest, then those beyond
     unsigned rows, room;                // room: how many the command under way may add
     bool expunged;                      // while listing
@@ -97,6 +98,8 @@ static void on_number(void *arg, uint32_t n, const char *what) {
 static void on_status(void *arg, const char *tag, imap_status_t st, const char *code, bool cut, const char *text) {
     sync_t *y = arg;
     (void)tag, (void)st, (void)cut, (void)text;
+    if (y->take != TAKE_NUMBERS)        // only what SELECT says: these go into names and the state
+        return;
     imap_code_number(code, "UIDVALIDITY", &y->uidvalidity);
     imap_code_number(code, "UIDNEXT", &y->uidnext);
 }
@@ -215,7 +218,10 @@ static bool open_folder(sync_t *y) {
     imap_cmd_t *c = mail_session_command(y->s, "SELECT");
     if (c)
         imap_cmd_string(c, y->o->folder, strlen(y->o->folder));
-    if (!run(y, c))
+    y->take = TAKE_NUMBERS;
+    bool ok = run(y, c);
+    y->take = TAKE_NOTHING;
+    if (!ok)
         return false;
     if (!said_ok(y))
         return fail(y, "the server won't open the folder", mail_session_text(y->s));
@@ -229,6 +235,16 @@ static bool open_folder(sync_t *y) {
 static int by_uid(const void *a, const void *b) {
     const row_t *x = a, *y = b;
     return x->uid < y->uid ? -1 : x->uid > y->uid;
+}
+
+// By UID, each once.
+static void sort_rows(sync_t *y) {
+    unsigned k = 0;
+    qsort(y->row, y->rows, sizeof *y->row, by_uid);
+    for (unsigned i = 0; i < y->rows; i++)
+        if (!k || y->row[k - 1].uid != y->row[i].uid)
+            y->row[k++] = y->row[i];
+    y->rows = k;
 }
 
 static bool list_server(sync_t *y) {
@@ -253,16 +269,8 @@ static bool list_server(sync_t *y) {
         return false;
     if (!said_ok(y))
         return fail(y, "the server won't list the folder's messages", mail_session_text(y->s));
-    // Rows that are missing, or out of the UIDs' order: the list can't say what has gone.
-    uint32_t last = 0;
-    unsigned k = 0;
-    for (unsigned i = 0; i < y->rows; i++)
-        if (y->row[i].uid > last) {
-            last = y->row[i].uid;
-            y->row[k++] = y->row[i];
-        }
-    y->st->uncertain = y->expunged || k < n;
-    y->rows = k;
+    sort_rows(y);
+    y->st->uncertain = y->expunged || y->rows < n;      // rows are missing: it can't say what has gone
     return true;
 }
 
@@ -271,36 +279,48 @@ static row_t *find_row(sync_t *y, uint32_t uid) {
     return bsearch(&key, y->row, y->rows, sizeof key, by_uid);
 }
 
-// Has the user changed this message here? No record: nothing says so.
+// May the user have changed this message here? Without a record of it only the server's flags can tell.
 static bool changed_here(sync_t *y, uint32_t uid) {
     unsigned n;
     const store_file_t *f = store_files_of(&y->files, uid, &n);
     const store_rec_t *r = store_find(&y->state, uid);
-    return n && r && (r->state & STORE_HERE) &&
-           ((f->flags & IMAP_FLAG_DELETED) || (f->flags & FLAGS) != r->flags || request(y, uid, false));
+    if (n && (!r || !(r->state & STORE_HERE) || request(y, uid, false)))
+        return true;
+    for (unsigned i = 0; i < n; i++)
+        if ((f[i].flags & IMAP_FLAG_DELETED) || (f[i].flags & FLAGS) != r->flags)
+            return true;
+    return false;
 }
 
 // Messages with a change here that aren't among the newest: does the server have them still?
 static bool list_beyond(sync_t *y) {
-    unsigned at = 0, rows = y->rows;
-    while (at < y->state.n) {
+    unsigned at = 0, newest = y->rows, room = STORE_MAX * 2 - newest;
+    uint32_t last = 0;
+    while (at < y->files.n) {
         size_t len = 0;
         unsigned asked = 0;
-        for (; at < y->state.n; at++) {
-            uint32_t uid = y->state.r[at].uid;
+        for (; at < y->files.n; at++) {
+            uint32_t uid = y->files.f[at].uid;
             row_t key = { .uid = uid };
-            if (bsearch(&key, y->row, rows, sizeof key, by_uid) || !changed_here(y, uid))
+            if (uid == last || bsearch(&key, y->row, newest, sizeof key, by_uid) || !changed_here(y, uid))
                 continue;
+            if (asked == room) {        // more than can be asked about: they stay
+                y->st->uncertain = true;
+                at = y->files.n;
+                break;
+            }
             char one[12];
             int k = snprintf(one, sizeof one, "%s%u", len ? "," : "", (unsigned)uid);
             if (len + (size_t)k > SET_MAX)
                 break;
             memcpy(y->set + len, one, (size_t)k + 1);
             len += (size_t)k;
+            last = uid;
             asked++;
         }
         if (!asked)
             break;
+        room -= asked;
         imap_cmd_t *c = mail_session_command(y->s, "UID");
         if (c) {
             imap_cmd_raw(c, "FETCH");
@@ -316,17 +336,17 @@ static bool list_beyond(sync_t *y) {
             return false;
         if (!said_ok(y))
             y->st->uncertain = true;
-        for (unsigned i = first; i < y->rows; i++)
-            y->row[i].beyond = true;
+        // Only what isn't among the newest: a UID nobody asked for may be one of those.
+        unsigned k = first;
+        for (unsigned i = first; i < y->rows; i++) {
+            row_t w = y->row[i];
+            w.beyond = true;
+            if (!bsearch(&w, y->row, newest, sizeof w, by_uid))
+                y->row[k++] = w;
+        }
+        y->rows = k;
     }
-    if (y->rows == rows)
-        return true;
-    qsort(y->row, y->rows, sizeof *y->row, by_uid);
-    unsigned k = 0;                     // a UID nobody asked for, or twice: the first
-    for (unsigned i = 0; i < y->rows; i++)
-        if (!k || y->row[k - 1].uid != y->row[i].uid)
-            y->row[k++] = y->row[i];
-    y->rows = k;
+    sort_rows(y);
     return true;
 }
 
@@ -420,8 +440,11 @@ static bool decide(sync_t *y) {
         if (!r || !(r->state & STORE_HERE)) {
             // No agreed flags: what either side has set stays set, so only what both have is agreed.
             r = store_add(&y->state, w->uid);
-            if (!r)
-                return fail(y, "more messages than a folder may have", NULL);
+            if (!r) {                   // full, by what is no longer among the newest: once that has gone
+                y->st->left++;
+                y->st->uncertain |= w->beyond;
+                continue;
+            }
             r->size = w->size;
             r->flags = w->here & w->flags & FLAGS;
             r->state = STORE_HERE | (w->size > y->o->size_cap ? STORE_HEADER : 0);
@@ -439,6 +462,12 @@ static bool decide(sync_t *y) {
         w->set = (uint8_t)(ours & here);
         w->clear = (uint8_t)(ours & ~here);
         decide_act(y, w);
+        unsigned keep = w->act == ACT_DELETE ? STORE_TRASHED : w->act == ACT_MOVE ? STORE_COPIED : 0;
+        if (r->state & (STORE_TRASHED | STORE_COPIED) & ~keep) {        // taken back since
+            r->state &= (uint8_t)~((STORE_TRASHED | STORE_COPIED) & ~keep);
+            y->unsaved++;
+        }
+        w->copied = r->state & keep;
         if (!theirs || w->act)          // it goes anyway
             continue;
         unsigned name = (w->here & ~theirs) | (there & theirs);
@@ -446,7 +475,7 @@ static bool decide(sync_t *y) {
             r->flags = (uint16_t)(agreed ^ theirs);
             w->here = (uint8_t)name;
             // remove_files() goes by the names listed.
-            ((store_file_t *)f)->flags = (uint8_t)name;
+            y->files.f[f - y->files.f].flags = (uint8_t)name;
             y->st->renamed++;
             y->unsaved++;
         } else if (errno != ENOENT) {
@@ -467,6 +496,8 @@ static bool wants_clear(const row_t *w, unsigned flag) { return w->clear & flag;
 static bool wants_act(const row_t *w, unsigned what) {
     return w->act && w->act == (what & 0xff) && (w->act != ACT_MOVE || w->folder == what >> 8);
 }
+static bool wants_copy(const row_t *w, unsigned what) { return !w->copied && wants_act(w, what); }
+static bool wants_mark(const row_t *w, unsigned what) { return w->copied && wants_act(w, what); }
 
 // The next rows from *at on into y->set, up to `budget` characters: how many; *at is then behind them.
 static unsigned next_set(sync_t *y, wants_t wants, unsigned what, unsigned *at, size_t budget, unsigned *first) {
@@ -477,7 +508,7 @@ static unsigned next_set(sync_t *y, wants_t wants, unsigned what, unsigned *at, 
         if (!wants(w, what))
             continue;
         // Just before it is sent: does the file say so still? Someone may have undeleted it since it was listed.
-        if (wants == wants_act && !(w->act == ACT_MOVE ? store_asked(y->o->requests, y->o->folder, y->uidvalidity, w->uid, false)
+        if ((wants == wants_act || wants == wants_copy || wants == wants_mark) && !(w->act == ACT_MOVE ? store_asked(y->o->requests, y->o->folder, y->uidvalidity, w->uid, y->o->folders[w->folder])
                                                        : is_there(y, w->uid, w->here))) {
             w->act = ACT_NONE;
             continue;
@@ -518,7 +549,10 @@ static bool send_flags(sync_t *y) {
         unsigned flag = all[j / 2].flag, at = 0, first, n;
         bool set = !(j % 2);
         wants_t wants = set ? wants_set : wants_clear;
-        while (!stop(y) && (n = next_set(y, wants, flag, &at, SET_MAX, &first))) {
+        while (!stop(y)) {
+            n = next_set(y, wants, flag, &at, SET_MAX, &first);
+            if (!n)
+                break;
             if (!uid_command(y, "STORE", set ? "+FLAGS" : "-FLAGS", all[j / 2].name, NULL))
                 return false;
             if (!said_ok(y)) {
@@ -544,6 +578,33 @@ static bool send_flags(sync_t *y) {
     return true;
 }
 
+// A server without MOVE: first the copies, each remembered, so that neither a cut nor a refused mark copies it twice.
+static bool send_copies(sync_t *y, unsigned what, const char *to, size_t budget) {
+    unsigned at = 0, first, n;
+    while (!stop(y)) {
+        n = next_set(y, wants_copy, what, &at, budget, &first);
+        if (!n)
+            break;
+        if (!uid_command(y, "COPY", NULL, NULL, to))
+            return false;
+        if (!said_ok(y)) {
+            y->st->left += n;
+            continue;
+        }
+        for (unsigned i = first; i < at; i++) {
+            row_t *w = &y->row[i];
+            store_rec_t *r = wants_copy(w, what) ? store_find(&y->state, w->uid) : NULL;
+            if (r) {
+                r->state |= w->act == ACT_MOVE ? STORE_COPIED : STORE_TRASHED;
+                w->copied = true;
+            }
+        }
+        if (!save(y))
+            return false;
+    }
+    return true;
+}
+
 // Deletes, deletes for good and moves of one kind; `to` NULL: for good.
 static bool send_act(sync_t *y, unsigned what, const char *to, uint32_t *done) {
     unsigned caps = mail_session_caps(y->s), at = 0, first, n;
@@ -551,27 +612,23 @@ static bool send_act(sync_t *y, unsigned what, const char *to, uint32_t *done) {
     size_t budget = MAIL_SESSION_OUT_MAX - 48 - (to ? 2 * strlen(to) + 16 : 0);
     if (budget > SET_MAX)
         budget = SET_MAX;
-    while (!stop(y) && (n = next_set(y, wants_act, what, &at, budget, &first))) {
-        bool ok = true;
-        if (to) {
-            if (!uid_command(y, move ? "MOVE" : "COPY", NULL, NULL, to))
-                return false;
-            ok = said_ok(y);
-        }
-        if (ok && !move) {
-            if (!uid_command(y, "STORE", "+FLAGS", "(\\Deleted)", NULL))
-                return false;
-            ok = said_ok(y);
-            if (ok && expunge && !uid_command(y, "EXPUNGE", NULL, NULL, NULL))
-                return false;           // a no to this: the server keeps it, marked, and that counts as gone
-        }
-        if (!ok) {
+    if (to && !move && !send_copies(y, what, to, budget))
+        return false;
+    while (!stop(y)) {
+        n = next_set(y, to && !move ? wants_mark : wants_act, what, &at, budget, &first);
+        if (!n)
+            break;
+        if (move ? !uid_command(y, "MOVE", NULL, NULL, to) : !uid_command(y, "STORE", "+FLAGS", "(\\Deleted)", NULL))
+            return false;
+        if (!said_ok(y)) {
             y->st->left += n;
             continue;
         }
+        if (!move && expunge && !uid_command(y, "EXPUNGE", NULL, NULL, NULL))
+            return false;               // a no to this: the server keeps it, marked, and that counts as gone
         for (unsigned i = first; i < at; i++) {
             row_t *w = &y->row[i];
-            if (!wants_act(w, what))
+            if (!wants_act(w, what) || (to && !move && !w->copied))
                 continue;
             ++*done;
             // The file, the requests, the record. What stays by an error goes at the next sync, as gone from the server.
@@ -744,7 +801,8 @@ static bool download(sync_t *y, int kind) {
             row_t *w = &y->row[at - 1];
             if (due(y, w) == kind) {
                 uint32_t limit = kind == 2 ? BODY_MAX : w->size + SYNC_SLACK;
-                if (kind == 1 && y->o->bytes_cap && y->st->bytes + sum + w->size > y->o->bytes_cap) {
+                if (y->o->bytes_cap && (y->st->bytes || y->nbatch) && y->st->bytes + sum + w->size > y->o->bytes_cap &&
+                    kind == 1) {        // but one always, or a large one would stop every sync
                     if (!y->nbatch) {
                         y->st->stopped = true;
                         return true;

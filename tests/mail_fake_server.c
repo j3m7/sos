@@ -335,6 +335,8 @@ fake_box_t *fake_imap_box(fake_imap_t *s, const char *name) {
     return NULL;
 }
 
+void fake_imap_say(fake_imap_t *s, const char *text) { say(s, "%s", text); }
+
 void fake_imap_answer(fake_imap_t *s, const char *line) {
     char tag[16], cmd[32];
     if (sscanf(line, "%15s %31s", tag, cmd) != 2)
