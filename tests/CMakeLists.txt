@@ -2611,6 +2611,9 @@ add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_
 target_include_directories(test_mail_app_sync PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 target_link_options(test_mail_app_sync PRIVATE -Wl,--wrap=open,--wrap=close,--wrap=write,--wrap=rename,--wrap=unlink,--wrap=mkdir,--wrap=opendir)
 add_test(NAME mail_app_sync COMMAND test_mail_app_sync)
+add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c)
+target_include_directories(test_mail_app_settings PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
+add_test(NAME mail_app_settings COMMAND test_mail_app_settings)
 # The time limits against a server that never completes a command: the same sources.
 set(MAIL_LIMITS_SOURCES ${MAIL_SYNC_SOURCES})
 list(REMOVE_ITEM MAIL_LIMITS_SOURCES test_mail_sync.c)

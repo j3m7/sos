@@ -1,6 +1,6 @@
 # Mail as a program, with the Maildir as the truth: design note
 
-Status (2026-12-28): **steps 1 to 3 of §10 are done; of steps 4 and 5 there are the store and the sync of one folder, on the PC only.** Mail leaves the firmware and
+Status (2026-12-28): **steps 1 to 3 of §10 are done; of steps 4 and 5 the sync, as a program, on the PC only.** Mail leaves the firmware and
 becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
 the record of what the user wants, which ends the board's mail lock. §11 has the user's
@@ -265,7 +265,12 @@ between the server's answer and that memory, or a lost answer, a second copy can
 **The index, as written** (`apps/mail/index.c`): a summary is made from the message as it comes, in memory, by the firmware's code
 (`src/mail/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
 at the next sync. An index that can't be read or written never fails a sync.
-*Not yet:* the lock, the accounts, the program itself, its fuzzer, a run in the emulator.
+**The program** (`apps/mail/pmail.c`, `build.sh`): `pmail sync <account> [<folder>]`, INBOX and the folder marked as Sent, or the one that
+is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`settings.h`), for now written by hand. The firmware's
+session got a hook for a login that somebody else sends (`mail_session_start_login()`), so core 0 sends the secret between the
+command and its line's end. `tests/sync.sh` runs it in the emulator against a small server. It is 117 KB at `-O2`
+and takes 1.7 MB of memory, 1.6 MB of it the sync's tables and the message that comes in.
+*Not yet:* a run on a board, `mail add` and `check`, STARTTLS, cron, the state's fuzzer.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
