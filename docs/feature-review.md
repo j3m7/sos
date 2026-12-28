@@ -1278,7 +1278,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows
-   `features: LUA HTTPD WIREGUARD IRC (off: MAIL NATIVE PYTHON AP)` (a Pico 2 W has none of the first three); `ssh $B` logs in.
+   `features: LUA HTTPD WIREGUARD IRC (off: MAIL NATIVE PYTHON AP)` (on a Pico 2 W, MAIL, NATIVE and PYTHON are off by default); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 
