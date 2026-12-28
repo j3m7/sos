@@ -1,0 +1,17 @@
+# EXPERIMENT: the same tests on an RP2350, run from RAM (nothing is written to the flash).
+cmake_minimum_required(VERSION 3.13)
+set(PICO_BOARD pimoroni_pico_plus2_w_rp2350)
+include($ENV{PICO_SDK_PATH}/external/pico_sdk_import.cmake)
+project(boxcall_board C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+pico_sdk_init()
+set(S ${CMAKE_CURRENT_LIST_DIR}/../../../src)
+add_executable(boxcall_board board.c ../tests.c ../boxcall.c ${S}/core/core1_box_frame.c ${S}/core/core1_regions.c
+               ${S}/core/mpu.c ${S}/httpd/http_req.c)
+target_include_directories(boxcall_board PRIVATE .. ${S})
+target_compile_definitions(boxcall_board PRIVATE ON_BOARD=1 ${DEFS} PICO_STACK_SIZE=0x1000)
+target_compile_options(boxcall_board PRIVATE -mcmse -O2 -Wall -Wextra)
+target_link_libraries(boxcall_board pico_stdlib hardware_exception hardware_watchdog)
+pico_set_binary_type(boxcall_board no_flash)
+pico_enable_stdio_usb(boxcall_board 1)
+pico_enable_stdio_uart(boxcall_board 0)
