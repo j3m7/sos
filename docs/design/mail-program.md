@@ -146,6 +146,18 @@ A comes first, as a change of its own, since the shell, SFTP and scripts gain by
 change a message's flags while it is being read. B is for a new index over one that is being read, and for
 removing a message someone reads. It matters once programs share core 1, and can wait until then.
 
+**Lua's and Python's `os`** (asked by the user). Neither needs code of its own: `os.rename` of both is the same
+call as a native program's (`SOS_CALL_RENAME`, `do_rename()` in `files/openfiles.c`), so a change in `fs_rename()`
+reaches all three. What A owes them:
+
+- **The call always asks for a replace.** The new test of the source must hold there too, not only for a plain
+  rename; an open file at the *target* stays refused until B.
+- **Tests** for each: a script renames a file it has open to read and reads on; one open to write stays error 16
+  (`test_lua_file`, `test_py_files`, `test_openfiles`).
+- **Words that change:** `lua_os.h`'s head, [lua.md](../lua.md) (files that are open; the files that
+  `sos.copy` and `require` read in pieces, which can't be renamed meanwhile today), [files.md](../files.md), `man mv`, and micropython.md if it says so. `os.remove` keeps
+  today's rule until B.
+
 Until B, whoever meets `EBUSY` tries again for a moment. The sync then passes the file over with its record as
 it was; an index or state that can't be put in place is left for the next sync.
 
