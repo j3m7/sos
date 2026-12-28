@@ -57,8 +57,8 @@ static void puts_(mime_text_t *v, const char *s) {
 // --- the decoder chain: cte -> charset -> (html) -> safe -> out ----------------------------------
 
 static void to_file(void *arg, const uint8_t *b, size_t n) {
-    mime_text_t *v = arg;
-    put(v, b, n);
+    mime_text_t *v = arg;               // n >= 1, as every sink's
+    v->out(v->arg, b, n);
     v->wrote_text = true;
     v->last_lf = b[n - 1] == '\n';
 }
