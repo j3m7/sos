@@ -271,6 +271,38 @@ bool store_list(const char *maildir, uint32_t uidvalidity, store_files_t *to) {
     return !e;
 }
 
+bool store_count(const char *maildir, const char *state, unsigned *unread, unsigned *total) {
+    uint8_t head[STATE_HEADER];
+    *unread = *total = 0;
+    int fd = open(state, O_RDONLY);
+    ssize_t k = fd < 0 ? -1 : read(fd, head, sizeof head);
+    if (fd >= 0)
+        close(fd);
+    if (k != (ssize_t)sizeof head || memcmp(head, magic, 8))
+        return false;
+    uint32_t wanted = get4(head + 8);
+    DIR *d = open_cur(maildir);
+    if (!d)
+        return errno == ENOENT;
+    int e;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(d);
+        uint32_t uid, uv;
+        if (!entry) {
+            e = errno;
+            break;
+        }
+        if (mail_maildir_parse(entry->d_name, &uid, &uv) && uv == wanted) {
+            ++*total;
+            *unread += !(name_flags(entry->d_name) & (IMAP_FLAG_SEEN | IMAP_FLAG_DELETED));
+        }
+    }
+    closedir(d);
+    errno = e;
+    return !e;
+}
+
 const store_file_t *store_files_of(const store_files_t *l, uint32_t uid, unsigned *n) {
     unsigned lo = 0, hi = l->n;
     while (lo < hi) {

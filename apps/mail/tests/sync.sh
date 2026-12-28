@@ -28,7 +28,7 @@ one() (
         local wanted=$1 status=0
         shift
         : > "$at/log"
-        NET=${NET-$(cat "$at/port")} SECRETS="work=s3cret other=wrong" MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" \
+        NET=${NET-$(cat "$at/port")} SECRETS="work=s3cret other=wrong" MEM=$((5 << 19)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" \
             "out/pmail$level" "$@" > "$at/out" 2>&1 || status=$?
         [ "$status" = "$wanted" ] || { echo "$level: pmail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
     }
@@ -114,7 +114,7 @@ one() (
     rmdir "$mail/_state/work/INBOX.state"
     mv "$at/state" "$mail/_state/work/INBOX.state"
     pmail 1 sync work Nowhere
-    says "the server has no such folder"
+    says "pmail: Nowhere: the server has no such folder"
     account "imap = mail.example" "user = ann" "secret = other"
     pmail 1 sync work
     says "login refused"

@@ -305,7 +305,7 @@ would throw a draft away. Before the reader has its editor: the draft kept as it
 **The reader, its first part (step 7, `apps/mail/{box,reader}.c`):** `pmail`, or `pmail read <account>`, shows INBOX, a message in the
 pager over it, and changes with `d u N F`. `box.c` is a folder as §3 has it: the names of the files, the requests and the index, and
 from the state the uidvalidity alone; a change is a rename or a request at once. It only looks at requests: those left over are the sync's to
-remove. Dates are in the zone that the environment's `TZ` names, which SOS doesn't set yet, so in UTC. On dev-3, with made-up messages of a few
+remove. Dates are in the zone that the environment's `TZ` names (`timectl zone`), or else in UTC. On dev-3, with made-up messages of a few
 hundred bytes, two runs each:
 
 | Folder | The list is there after | Core 0 | Core 1 |
@@ -314,9 +314,17 @@ hundred bytes, two runs each:
 | 2,000 messages | 2.0, 2.1 s | 0.98, 1.06 s | 0.7 s |
 
 That is with the program's start, about 0.8 s of it, so step 2's limit for the list alone holds. The next message is there after
-0.06 to 0.09 s. *Still to come in it:* a sync by `$` (which only reads the card again now), folders, moves, tags, the limit, writing.
+0.06 to 0.09 s. *Still to come in it:* tags, the limit, writing.
 
-*Not yet:* `TZ` for programs, STARTTLS, cron, the state's fuzzer.
+**Sync, folders and moves in the reader (`apps/mail/{account,folders}.c`):** `$` syncs the open folder and no other. The list stays on
+screen, with the progress in the bottom row once a second at most, as each frame is work for core 0; `q` stops the sync where that loses
+nothing. The cursor stays with its message when new mail comes in above it. Each sync also saves the server's list of folders in
+`server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
+the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
+found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
+memory together, 2.7 MB at most with the program.
+
+*Not yet:* STARTTLS, cron, the state's fuzzer.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).

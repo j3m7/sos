@@ -4,7 +4,7 @@
 #
 # server.py <port file> <log> <base64 of the login> [<messages>]: an IMAP server for one client after the other, with the
 # folders INBOX, Sent, Trash and Work. What the client sends goes to the log. Its mail lasts as long as it runs.
-# While <port file>.old is there it has no SASL-IR; with <port file>.drop it closes in the middle of a message.
+# While <port file>.old is there it has no SASL-IR; with <port file>.inbox it lists "Inbox"; with <port file>.drop it closes in the middle of a message.
 # It says of itself what a server with MOVE and UIDPLUS does. For test.sh: the stricter server is tests/mail_fake_server.c.
 import os
 import re
@@ -66,9 +66,12 @@ while True:
                 answer = "OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS SPECIAL-USE] in" if good else "NO [AUTHENTICATIONFAILED] wrong"
             elif word == "LIST":
                 for name, mark in marks.items():
+                    if name == "INBOX" and os.path.exists(sys.argv[1] + ".inbox"):
+                        name = "Inbox"
                     say(f'* LIST (\\HasNoChildren{mark}) "/" "{name}"\r\n')
             elif word == "SELECT":
-                box = boxes[rest.strip('"')]
+                name = rest.strip('"')
+                box = boxes["INBOX" if name.upper() == "INBOX" else name]
                 say(f"* {len(box)} EXISTS\r\n* OK [UIDVALIDITY 77] fine\r\n* OK [UIDNEXT {max(box, default=0) + 1}] fine\r\n")
                 answer = "OK [READ-WRITE] selected"
             elif word == "FETCH":
