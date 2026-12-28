@@ -168,6 +168,9 @@ extern "C"
 /* Keep ML-KEM key vectors (4 KB inline) off the stack: wolfSSH puts an MlKemKey on the
  * stack during key exchange, which otherwise pushes peak stack use past 7 KB. */
 #define WOLFSSL_MLKEM_DYNAMIC_KEYS
+/* The exchange's working memory one polynomial at a time: a login's heap peak is 8 KB lower (40.9 to
+ * 32.7 KB on a Pico Plus 2 W), and the exchange takes as long (#1459). */
+#define WOLFSSL_MLKEM_ENCAPSULATE_SMALL_MEM
 #define WOLFSSL_NO_MAKE_KEY
 #define WOLFSSL_SHAKE128
 #define WOLFSSL_SHAKE256

@@ -205,7 +205,11 @@ without it would show that warning to anyone with a current client. The login it
 host key and the client's key) is Ed25519 either way.
 
 It costs about 30 KB of flash (ML-KEM and the SHA-3 it needs; measured by building without
-them, issue #120) and a few KB of heap during the exchange. To build without it, turn off
+them, issue #120), 5 KB more heap at a login's peak (32.7 KB, against 27.6 KB with plain
+Curve25519) and about 7 ms (33 ms for the exchange's longest step, against 26 ms), measured on a
+Pico Plus 2 W at 218 MHz. The heap figure is with `WOLFSSL_MLKEM_ENCAPSULATE_SMALL_MEM`
+(`config/user_settings.h`), which works on one polynomial at a time: without it the peak is 8 KB
+higher and the time is the same (issue #1459). To build without ML-KEM, turn off
 the `WOLFSSL_HAVE_MLKEM` block and `WOLFSSL_SHA3` in `config/user_settings.h`; clients then
 fall back to `curve25519-sha256`. That is a decision about what the board protects against,
 not a tuning knob, which is why it is on.
