@@ -195,9 +195,9 @@ void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *
 // load: core 0's 1-minute busy fraction (percent) WARNs over HEALTH_LOAD_WARN_PCT, and so do
 // more than HEALTH_PEER_PASSES_WARN passes a second over the last minute woken by nothing but SSH
 // connections that haven't logged in (decision 5: under its 1 ms gap they reach about 1000; a
-// login takes a few dozen). The longest pass of the last minute is in the text only (its
-// threshold waits for board numbers, #655); so is the pass rate, which Lua or a transfer may
-// raise for good reason.
+// login takes a few dozen). The longest pass of the last minute is in the text only, as
+// normal work makes long ones (0.8 s while tar unpacked 16,384 files); so is the pass rate, which
+// Lua or a transfer may raise for good reason.
 #define HEALTH_LOAD_WARN_PCT 80
 #define HEALTH_PEER_PASSES_WARN 200
 void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,

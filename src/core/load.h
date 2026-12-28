@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // CPU load accounting (#655). Core 0 runs the main loop, which ends a pass with loop_sleep()
-// (core/loopwake.h): up to 5 ms, ended early by a wake, skipped when work is ready. Its load is
+// (core/loopwake.h): up to 100 ms, ended early by a wake, skipped when work is ready. Its load is
 // the share of wall time outside that sleep, so a pass that skips it counts as busy throughout.
-// Core 1 runs Lua and is sampled once per pass: busy when a script runs and isn't waiting for
-// core 0, output, a line or a sleep. Both are
+// Core 1 runs one task at a time (a Lua script for one) and is sampled every 10 ms while it does:
+// busy when the task isn't waiting for core 0, output, a line or a sleep. Both are
 // kept as exponentially weighted averages over 1, 5 and 15 minutes, updated once a second, and
 // the passes' work time is kept as an average and a maximum per minute: the longest pass is
 // what makes SSH lag or trips the watchdog, whatever the average says. Pure C, no floats, host
