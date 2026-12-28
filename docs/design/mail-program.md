@@ -251,11 +251,11 @@ a message of 1 MB into a file of text in 8 s (base64) and 15 s (HTML of 1.3 MB).
 the firmware's `mail read`, and why more than twice the message is read.
 
 **Step 4 and the sync of step 5, as written** (`apps/mail/store.c`, `sync.c`; on the PC only): a program may wait, so the sync is
-written from top to bottom: 940 lines, and 520 for the store, where the firmware's `sync.c` alone has 2,400, its index's included. It keeps the
+written from top to bottom: 950 lines, and 530 for the store, where the firmware's `sync.c` alone has 2,400, its index's included. It keeps the
 firmware's session, parser and names. `tests/test_mail_app_sync.c` runs it against the fake server, over the PC's files: some 3,130
 syncs that are disturbed at one step each, by a cut, another program's change, a card that refuses that write or all from then on, a
 connection that drops, a command that is refused, or a change at the server. After two whole syncs both sides agree, no message is lost, and every flag is
-what whoever changed it wanted. Of 37 faults planted in the code the tests catch 36; the other takes a message that the server sends
+what whoever changed it wanted. Of 38 faults planted in the code the tests catch 37; the other takes a message that the server sends
 unasked. A server without `MOVE` gets one copy only: until the message is marked, the state remembers the one in Trash, and a file `.copied` beside
 the request, with its target, the one of a move. To ask anew or to take it back removes that file first, so nothing is ever marked for a copy
 that was meant for elsewhere. After a cut

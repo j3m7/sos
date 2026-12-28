@@ -89,6 +89,8 @@ typedef struct {
 bool store_ask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 bool store_unask(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, bool purge);
 
+// Is it remembered that the copy is at this target?
+bool store_is_copied(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 bool store_copied(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);
 // Does the request stand, for this target (NULL: for good)?
 bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target);

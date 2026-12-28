@@ -466,7 +466,8 @@ static bool decide(sync_t *y) {
             r->state &= (uint8_t)~STORE_TRASHED;
             y->unsaved++;
         }
-        w->copied = w->act == ACT_MOVE ? request(y, w->uid, false)->copied : r->state & STORE_TRASHED;
+        const store_req_t *move = request(y, w->uid, false);
+        w->copied = w->act == ACT_MOVE ? move && move->copied : r->state & STORE_TRASHED;
         if (!theirs || w->act)          // it goes anyway
             continue;
         unsigned name = (w->here & ~theirs) | (there & theirs);
@@ -498,6 +499,13 @@ static bool wants_act(const row_t *w, unsigned what) {
 static bool wants_copy(const row_t *w, unsigned what) { return !w->copied && wants_act(w, what); }
 static bool wants_mark(const row_t *w, unsigned what) { return w->copied && wants_act(w, what); }
 
+// Is the move still asked for, and if its copy was made, is that still the one meant? Asking anew removes .copied first.
+static bool move_stands(sync_t *y, const row_t *w) {
+    const char *to = y->o->folders[w->folder];
+    return store_asked(y->o->requests, y->o->folder, y->uidvalidity, w->uid, to) &&
+           (!w->copied || store_is_copied(y->o->requests, y->o->folder, y->uidvalidity, w->uid, to));
+}
+
 // The next rows from *at on into y->set, up to `budget` characters: how many; *at is then behind them.
 static unsigned next_set(sync_t *y, wants_t wants, unsigned what, unsigned *at, size_t budget, unsigned *first) {
     size_t len = 0;
@@ -507,8 +515,8 @@ static unsigned next_set(sync_t *y, wants_t wants, unsigned what, unsigned *at, 
         if (!wants(w, what))
             continue;
         // Just before it is sent: does the file say so still? Someone may have undeleted it since it was listed.
-        if ((wants == wants_act || wants == wants_copy || wants == wants_mark) && !(w->act == ACT_MOVE ? store_asked(y->o->requests, y->o->folder, y->uidvalidity, w->uid, y->o->folders[w->folder])
-                                                       : is_there(y, w->uid, w->here))) {
+        if ((wants == wants_act || wants == wants_copy || wants == wants_mark) &&
+            !(w->act == ACT_MOVE ? move_stands(y, w) : is_there(y, w->uid, w->here))) {
             w->act = ACT_NONE;
             continue;
         }

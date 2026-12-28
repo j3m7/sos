@@ -424,10 +424,18 @@ static bool req_read(const char *path, bool purge, char *b, size_t cap, char **f
     return !*end && plain_name(*folder) && (purge || plain_name(*target));
 }
 
-bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+static bool stands(const char *dir, const char *folder, uint32_t uv, uint32_t uid, kind_t kind, const char *target) {
     char path[STORE_PATH], text[REQ_MAX], *f, *t;
-    return req_path(path, dir, folder, uidvalidity, uid, target ? MOVE : PURGE) && req_read(path, !target, text, sizeof text, &f, &t) &&
-           !strcmp(f, folder) && (!target || !strcmp(t, target));
+    return req_path(path, dir, folder, uv, uid, kind) && req_read(path, kind == PURGE, text, sizeof text, &f, &t) &&
+           !strcmp(f, folder) && (kind == PURGE || !strcmp(t, target));
+}
+
+bool store_asked(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+    return stands(dir, folder, uidvalidity, uid, target ? MOVE : PURGE, target);
+}
+
+bool store_is_copied(const char *dir, const char *folder, uint32_t uidvalidity, uint32_t uid, const char *target) {
+    return stands(dir, folder, uidvalidity, uid, COPIED, target);
 }
 
 static int rank(const store_req_t *r) { return r->purge ? 0 : r->copied ? 2 : 1; }     // a move, then its .copied

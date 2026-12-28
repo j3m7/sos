@@ -454,7 +454,7 @@ TEST(for_good_only_with_a_yes) {
     CHECK_EQ(st.unconfirmed, 1u);
     CHECK_EQ(st.old_requests, 1u);
     CHECK(!msg(30) && msg(20) && msg(40));
-    CHECK_EQ(flags_here(20) & ~S, (unsigned)T);
+    CHECK_EQ(flags_here(20) & ~(unsigned)S, (unsigned)T);
     CHECK(mark(40, T, 0));              // so the old yes doesn't count now
     CHECK(clean());
     CHECK_EQ(st.purged, 0u);
@@ -497,7 +497,7 @@ TEST(a_refused_change_is_kept) {
     CHECK(clean());
     CHECK_EQ(st.left, 5u);
     CHECK_EQ(srv.n, 5u);
-    CHECK_EQ(flags_here(20) & ~S, (unsigned)T);
+    CHECK_EQ(flags_here(20) & ~(unsigned)S, (unsigned)T);
     unsigned moves = 0;
     for (const char *p = srv.log; (p = strstr(p, "UID MOVE")); p++)
         moves++;
@@ -669,6 +669,36 @@ TEST(copied_for_one_target_only) {
         inside = false;
         end();
     }
+}
+
+static unsigned asked_anew(void *arg, const char *cmd) {
+    (void)arg;
+    fake_box_t *work = fake_imap_box(&srv, "Work");
+    if (!strcmp(cmd, "UID STORE") && work->n) {
+        work->n = 0;                    // the copy is removed there, and the move asked for again
+        CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+        srv.choose = NULL;
+    }
+    return 0;
+}
+
+TEST(asked_anew_during_the_sync) {
+    five();
+    srv.caps = FAKE_CAP_UIDPLUS;
+    CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
+    srv.choose = refuse_mark;
+    CHECK(clean());
+    CHECK_EQ(fake_imap_box(&srv, "Work")->n, 1u);
+    CHECK(mark(10, F, 0));              // its STORE comes before the mark
+    srv.choose = asked_anew;
+    CHECK(clean());
+    CHECK(srv.choose == NULL);
+    CHECK(msg(20) != NULL);
+    CHECK(clean());
+    CHECK(!msg(20));
+    CHECK_EQ(fake_imap_box(&srv, "Work")->n, 1u);
+    CHECK(agree());
+    end();
 }
 
 static unsigned elsewhere(void *arg, const char *cmd) {
@@ -1053,6 +1083,7 @@ TEST_MAIN(RUN(first_sync);
           RUN(a_lost_state_and_more_new_ones);
           RUN(copied_once_only);
           RUN(copied_for_one_target_only);
+          RUN(asked_anew_during_the_sync);
           RUN(a_full_state);
           RUN(another_target_at_the_last_moment);
           RUN(in_portions);
