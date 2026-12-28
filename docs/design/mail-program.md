@@ -237,7 +237,7 @@ row. The second needs a sending program of its own, once a program can start ano
 | 3 | **Renaming a file that is being read** (§6, A), in the file layer | Its tests on both backends: the reader reads on to the end; a writer still refuses; the log's rule as it was; cuts |
 | 4 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
 | 5 | The sync as a program, after steps 1 to 5 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
-| 6 | The list, pager and editor as libraries | The emulator, with keys from a file |
+| 6 | The list, pager and editor as libraries | The emulator, with keys from a file. **Done 2026-12-28** (`sdk/view`): see below |
 | 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
 | 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
 
@@ -291,6 +291,16 @@ of the program's first sync and one of the firmware's, two to four of the others
 - At first the program took 11.1 and 1.1 s of core 0, and 37 s in all: the session reads 256 bytes at a time, each a call. It reads 4 KB ahead now,
   and doesn't wait for the connection while some of that is left (29 s before that).
 - 89 KB of the heap for the connection against 52 KB for the firmware's, and 2.1 MB of PSRAM against 0.08 MB, while it runs.
+
+**The full-screen views (step 6, `sdk/view`):** the firmware's `src/edit/{list,pager,editor,prompt,screen}.c` build unchanged
+as a program's, but for the key that stops a search, whose name is a macro now. `view.c` turns what they write for a terminal into
+the rows of the screen calls, and the calls' keys into theirs; `sdk/tests/views.c` is a program with all three (80 KB), tested in
+the emulator and tried on dev-3. There, 60 pages through a text of 176 KB cost core 0 0.75 s and 0.76 s, starting the program
+included, against 1.17 s twice for `more`, which reads its file from the card again as it goes. The first part of the new page came
+after about 48 ms, against 28 ms.
+
+*Open:* Ctrl-C always ends a program and never comes as a key (native.md §13). In the editor it copies a selection, so there it
+would throw a draft away. Before the reader has its editor: the draft kept as it is typed, or a way for a program to ask for the key.
 
 *Not yet:* STARTTLS, cron, the state's fuzzer.
 

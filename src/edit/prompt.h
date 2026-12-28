@@ -13,6 +13,12 @@
 // Pure C, host tested: keys (keys.h codes) in, a row for the frame driver (screen.h) out. The
 // view embeds a prompt_t, gives it the keys first, and acts on what prompt_key() returns.
 
+// The key that stops a search or a replace, as the bottom row names it. Ctrl-G stops them too, and is the only one in a
+// program on core 1 (sdk/view), which Ctrl-C ends.
+#ifndef PROMPT_STOP_KEY
+#define PROMPT_STOP_KEY "Ctrl-C"
+#endif
+
 #define PROMPT_TEXT_MAX 64              // bytes typed at a text prompt
 #define PROMPT_MSG_MAX  128             // a message or a choice's question, with its NUL
 

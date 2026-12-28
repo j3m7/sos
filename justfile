@@ -60,6 +60,7 @@ test-sdk tcc="build-tcc":
     sdk/tests/programs.sh {{ quote(tcc) }}
     sdk/tests/libc.sh {{ quote(tcc) }}
     sdk/tests/screen.sh {{ quote(tcc) }}
+    sdk/tests/views.sh {{ quote(tcc) }}
     apps/tetris/tests/test.sh {{ quote(tcc) }}
     apps/mail/tests/test.sh {{ quote(tcc) }}
     apps/mail/tests/sync.sh {{ quote(tcc) }}

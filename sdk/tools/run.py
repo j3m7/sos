@@ -7,7 +7,9 @@ Cortex-M33 (Python's `unicorn` package), loaded by the firmware's own loader. It
 checks no memory protection, and calls the firmware refuses may work here. With MEM_SHOW set it says at the end
 how much memory was touched.
 With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
-a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three. At its end
+a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
+(`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
+`40x12` makes the terminal 40 columns by 12 rows. At its end
 Ctrl-C comes. NO_TIME: the calendar isn't set. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, SECRETS="name=secret ..." are the user's,
 and `?some_words` among the keys waits until the screen shows "some words"."""
@@ -111,18 +113,27 @@ class Program:
         self.entry = entry
         keys = os.environ.get("KEYS")
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
+        self.size = (24, 80)
         self.rows, self.clock, self.frames = None, 1_000_000_000_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
         self.net, self.conns, self.began = net and int(net), {}, time.monotonic()
         self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"space": 32, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17}
+    NAMED = {"space": 32, "home": 0x104, "end": 0x105, "enter": 13, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17,
+             "ctrl-g": 7, "ctrl-k": 11, "ctrl-u": 21, "shift-down": 0x111}
 
     @staticmethod
     def repeat(word):
         key, star, n = word.rpartition("*")
         return [key] * int(n) if star and key else [word]
+
+    def key_code(self, k):
+        return self.NAMED.get(k) or (ord(k) if ord(k) < 128 else 0x01000000 + ord(k))
+
+    def print_screen(self, marks=False):
+        for r in range(max(self.rows, default=-1) + 1):
+            print(self.text(self.rows.get(r, b""), marks).rstrip())
 
     # Whether the program may hand over these bytes; for an answer, not in its code.
     def inside(self, at, n, answer):
@@ -135,14 +146,13 @@ class Program:
             return -22 if a[1] < 4 else -16
         if n == 37:
             self.rows = {}
-            return self.put(a[0], struct.pack("<HH", 24, 80)) * 0
+            return self.put(a[0], struct.pack("<HH", *self.size)) * 0
         if n == 40 and self.rows is None:
             return 0
         if self.rows is None:
             return -22
         if n == 40:
-            for r in range(max(self.rows, default=-1) + 1):
-                print(self.text(self.rows.get(r, b"")).rstrip())
+            self.print_screen()
             print(f"({self.frames} frames)", flush=True)
             self.rows = None
             return 0
@@ -160,13 +170,13 @@ class Program:
             return 0
         if a[1] < 8:
             return -22
-        ms, size = a[2], struct.pack("<HH", 24, 80)
+        ms, size = a[2], struct.pack("<HH", *self.size)
         if self.net and not self.key_ready():
             if self.keys or ms == 0:
                 return self.put(a[0], size) * 0
         elif self.net:
             k = self.keys.pop(0)
-            self.put(a[0], size + struct.pack("<I", self.NAMED.get(k) or (ord(k) if ord(k) < 128 else 0x01000000 + ord(k))))
+            self.put(a[0], size + struct.pack("<I", self.key_code(k)))
             return 1
         if not self.keys:
             print("^C")
@@ -182,10 +192,20 @@ class Program:
             self.clock += left * 1000
             self.keys.pop(0)
             return self.screen(n, [a[0], a[1], 0xFFFFFFFF if ms == 0xFFFFFFFF else ms - left])
-        if ms == 0:
+        if k[0] == "!" and len(k) > 1:
+            k = k[1:]
+        elif ms == 0:
             return self.put(a[0], size) * 0
         self.keys.pop(0)
-        self.put(a[0], size + struct.pack("<I", self.NAMED.get(k) or ord(k)))
+        if k in ("show", "marks"):
+            self.print_screen(k == "marks")
+            return self.screen(n, a)
+        if k[0].isdigit() and "x" in k:
+            self.size = tuple(int(v) for v in k.split("x"))[::-1]
+            self.rows = {r: d for r, d in self.rows.items() if r < self.size[0]}
+            self.put(a[0], struct.pack("<HHI", *self.size, 0x02000000))
+            return 1
+        self.put(a[0], size + struct.pack("<I", self.key_code(k)))
         return 1
 
     # Connections (net/progconn_abi.h), each a socket. "TLS" is only noted: a secret isn't sent without it. While there
@@ -290,11 +310,12 @@ class Program:
             return -11
 
     @staticmethod
-    def text(row):
+    def text(row, marks=False):
         out, at, back = b"", 0, 0
         while at < len(row):
             if row[at] == 0:
-                back = row[at + 2] & 15
+                back = 0 if marks else row[at + 2] & 15
+                out += b"<%x>" % struct.unpack_from("<H", row, at + 1) if marks else b""
                 at += 3
             else:
                 out += b" krgybmcw"[back:back + 1] if back and row[at] == 32 else row[at:at + 1]

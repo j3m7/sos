@@ -594,7 +594,7 @@ static size_t status_row(list_t *l, char *out, size_t n) {
     size_t cols = (size_t)l->scr.cols;
     if (l->scan.on) {
         char line[96];
-        snprintf(line, sizeof(line), "searching: %lu of %lu rows (Ctrl-C stops)",
+        snprintf(line, sizeof(line), "searching: %lu of %lu rows (" PROMPT_STOP_KEY " stops)",
                  (unsigned long)(l->count - l->scan.left), (unsigned long)l->count);
         return screen_put_text(out, n, line, cols, NULL);
     }

@@ -610,7 +610,7 @@ static editor_action_t find_key(editor_t *ed, int key) {
 
 // --- find and replace (#959) ---------------------------------------------------------------------
 
-#define REP_QUESTION "replace? Y yes, N no, A all, Ctrl-C stop"
+#define REP_QUESTION "replace? Y yes, N no, A all, " PROMPT_STOP_KEY " stop"
 #define REP_KEYS     "yna"
 
 static bool match_at(const editor_t *ed, size_t p, const char *q, size_t qn) {

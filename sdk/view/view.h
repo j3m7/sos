@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// SOS's own full-screen list, pager and editor in a program: src/edit/list.h, pager.h and editor.h say what each
+// does and which keys it has. They are the firmware's source, compiled into the program; this shows them on the
+// program's screen and gives them keys. A program that uses it is built with $(sdk/view/files.sh) and -I<sos>/src, and
+// doesn't use the library's screen.h, whose names are others there.
+//
+//     static list_t list;
+//     list_init(&list, "fruit", source, "");
+//     if (view_open() < 0) { perror("screen"); return 1; }
+//     for (;;) {
+//         int key = view_key(&list.scr, list_busy(&list) ? 0 : -1);       // shows it, then waits for a key
+//         if (key == VIEW_FAILED) break;
+//         if (key == KEY_RESIZED) list_resize(&list, view_rows(), view_cols());
+//         else if (key == KEYS_NONE) list_step(&list, view_now_us());     // the time is over
+//         else if (list_key(&list, key) == LIST_QUIT) break;
+//     }
+//     view_close();
+//
+// One over another (a message over the list) is another screen given to view_key(): it is drawn whole when it changes.
+// The first key for each is KEY_RESIZED, and again after a new size. A row of more than 4,087 bytes (some 400 columns of
+// characters with marks) is cut. Ctrl-C ends the program and never comes, so
+// what it does in the three (stop a search, copy) isn't there: Ctrl-G stops a search too.
+
+#ifndef SOS_VIEW_H
+#define SOS_VIEW_H
+
+#include <stdint.h>
+
+#include "edit/screen.h"
+#include "shell/keys.h"
+
+#define VIEW_FAILED (-2)                // errno says why
+
+int view_open(void);                    // below 0: errno, as screen_open() of the library's screen.h
+int view_close(void);
+int view_rows(void);
+int view_cols(void);
+uint64_t view_now_us(void);
+// Shows `s`, then waits for a key: `ms` at most, below 0 for ever. A byte or a KEY_* of keys.h, a character past ASCII
+// as its bytes one after another; KEYS_NONE when the time is over; or VIEW_FAILED.
+int view_key(screen_t *s, int ms);
+
+#endif
