@@ -192,8 +192,8 @@ target_include_directories(test_tcpwnd BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
     ${SOS_ROOT}/src)
 add_test(NAME tcpwnd COMMAND test_tcpwnd)
 
-# lwIP's TCP with the patches in src/net/patches: the SDK's own lwIP, init.c, tcp_in.c and
-# tcp_out.c patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
+# lwIP's TCP with the patches in src/net/patches: the SDK's own lwIP, some of its
+# files patched by cmake/lwip_patch.cmake as for the firmware, with config/lwipopts.h and
 # a host port header (tests/stubs/lwip_host). The SDK: PICO_SDK_PATH from local.cmake or the
 # environment (CI's setup action exports it to every job).
 if (NOT DEFINED PICO_SDK_PATH)
@@ -206,13 +206,14 @@ set(LWIP_HOST_ROOT ${PICO_SDK_PATH}/lib/lwip)
 if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     include(${SOS_ROOT}/cmake/lwip_patch.cmake)
     sos_lwip_patched_sources(${LWIP_HOST_ROOT} ${CMAKE_BINARY_DIR}/lwip_patched lwip_init_c
-        lwip_tcp_in_c lwip_tcp_out_c lwip_dhcp_c)
+        lwip_tcp_in_c lwip_tcp_out_c lwip_dhcp_c lwip_etharp_c lwip_ip4_c)
     set(LWIP_HOST_SRC ${lwip_init_c} ${lwip_tcp_in_c} ${lwip_tcp_out_c} ${lwip_dhcp_c}
+        ${lwip_etharp_c} ${lwip_ip4_c}
         ${LWIP_HOST_ROOT}/src/netif/ethernet.c)
     foreach(f def dns inet_chksum ip mem memp netif pbuf raw stats sys tcp timeouts udp)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/${f}.c)
     endforeach()
-    foreach(f acd autoip etharp icmp igmp ip4_addr ip4 ip4_frag)
+    foreach(f acd autoip icmp igmp ip4_addr ip4_frag)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
@@ -231,6 +232,11 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_include_directories(test_lwip_tcp_in PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lwip_tcp_in PRIVATE lwip_host)
     add_test(NAME lwip_tcp_in COMMAND test_lwip_tcp_in)
+    # Frames that end inside a header: ARP, IPv4 and UDP.
+    add_executable(test_lwip_short test_lwip_short.c)
+    target_include_directories(test_lwip_short PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_lwip_short PRIVATE lwip_host)
+    add_test(NAME lwip_short COMMAND test_lwip_short)
     # SOF_REUSEADDR on the SSH server's listener (#903): a restart binds through TIME_WAIT.
     add_executable(test_lwip_reuse test_lwip_reuse.c)
     target_include_directories(test_lwip_reuse PRIVATE ${SOS_ROOT}/src)
