@@ -73,7 +73,38 @@ for level in -O0 -O2; do
     reads 0 "80x8 u show q"
     has "that message isn't deleted or moved"
     reads 0 "80x8 ; d show q"
-    has "no messages are tagged"
+    has "nothing is tagged: t tags"
+    # Tagged: flagged and back, as one; deleted and back, with one that isn't; a key that isn't for them; all and none.
+    reads 0 "80x8 t t ; F show ; F show down*3 t ; d show home u down*2 ; u show ; h show home F q"
+    has "N   *Dec 28 18:20"
+    has "NF  *Dec 28 18:20"
+    has "2 marked"
+    has "2 unmarked"
+    has "3 deleted"
+    has "2 undeleted, 1 skipped: not deleted or moved"
+    has "; works with d u s N F"
+    reads 0 "80x8 T show T show q"
+    has "20 tagged"
+    has "18 unread"
+    # One with two files among the tagged is left, and the older one is done all the same.
+    cp "$cur/15.77.sos:2," "$cur/15.77.sos:2,F"
+    reads 0 "80x8 down*4 t t t ; N show ; N show q"
+    has "2 marked, 1 skipped: two files, $ first"
+    has "2 unmarked, 1 skipped: two files"
+    rm "$cur/15.77.sos:2,F"
+    # The limit: a sender and a number, flags, tags under it, one that nothing matches, one that is wrong, none.
+    reads 0 "80x8 l ~ s space 1 7 enter show q"
+    has "1 of 20"
+    reads 0 "80x8 l ~ s space 1 7 enter N N show t l backspace*5 ~ T enter down show l backspace*2 n o n e enter show l backspace*2 ~ x enter show down l backspace*2 enter show q"
+    has "limit: ~s 17"
+    has "a limit is text"
+    has "no message matches"
+    has "1 tagged, limit: ~T"
+    has "1 tagged | 4/20"
+    reads 0 "80x8 l ~ N enter enter J q show l enter show l backspace*2 enter home N down*3 N show q"
+    has "limit: ~N | 2/18"
+    has "16 of 20"
+    has "18 unread"
     file 20.77.sos:2,F
     # A message whose text is larger than the memory: its start.
     cp "$cur/1.77.sos:2," "$at/first"
@@ -115,7 +146,7 @@ for level in -O0 -O2; do
     has "not synced  Entwürfe"
     has "Trash  (trash)"
     online '80x9 / 2 1 enter ?2/22 s / W o r k enter show enter show s show q q' s3cret
-    has "move it to"
+    has "move to"
     has "N  M Dec 28 18:21"
     online '80x9 $ ?1_moved show c / W o r k enter ?5/5 enter show $ ?Work:_1 show enter show q c ?1__Work show q q' s3cret
     has "not synced yet: $ syncs"
@@ -125,8 +156,15 @@ for level in -O0 -O2; do
     grep -q 'MOVE 21 "*Work' "$at/log2" || { echo "$level: not moved"; grep MOVE "$at/log2"; exit 1; }
     online '80x9 s / W o r k enter ?3/5 enter up show u show s enter up u s home enter show q' s3cret
     has "moved: u takes it back"
-    has "it is in that folder"
+    has "that's the open folder"
     [ -z "$(ls "$mail/_state/work/requests")" ] || { echo "$level: a request is left"; exit 1; }
+    # Two tagged and moved, under a limit that hides one of them; the sync does both, and what matches is there again.
+    online '80x9 / 1 0 enter ?number_10 t t l ~ s space 1 0 enter ?1_of show ; s / W o r k enter ?3/5 enter ?2_to_be show $ ?2_moved show l backspace*5 enter show q' s3cret
+    has "2 to be moved"
+    has "2 moved"
+    for m in 9 10; do
+        grep -qE "MOVE ([0-9]+,)*$m(,[0-9]+)* " "$at/log2" || { echo "$level: $m not moved"; grep MOVE "$at/log2"; cat "$at/out"; exit 1; }
+    done
     online '80x8 $ ?refused show N q' wrong
     has "login refused"
     file 22.77.sos:2,S

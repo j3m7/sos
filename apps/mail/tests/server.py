@@ -39,6 +39,13 @@ def uids(text, box):
     return out
 
 
+def lines(f):
+    try:
+        yield from f
+    except ConnectionError:             # a client that was stopped
+        return
+
+
 while True:
     c, _ = s.accept()
     box, old, drop = {}, os.path.exists(sys.argv[1] + ".old"), os.path.exists(sys.argv[1] + ".drop")
@@ -48,7 +55,7 @@ while True:
 
         say(f"* OK [CAPABILITY IMAP4rev1{' SASL-IR' * (not old)} AUTH=PLAIN] ready\r\n")
         f.flush()
-        for raw in f:
+        for raw in lines(f):
             line = raw.decode().rstrip("\r\n")
             print(line, file=log, flush=True)
             tag, word, *rest = line.split(" ", 2)

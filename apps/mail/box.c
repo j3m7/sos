@@ -109,8 +109,10 @@ const char *box_flag(box_t *b, uint32_t uid, unsigned set, unsigned clear) {
         }
         if (errno != ENOENT)
             return strerror(errno);
-        if (!list(b))
+        if (!list(b)) {
+            b->status = BOX_ERROR;      // no rows, but the messages aren't gone
             return strerror(errno);
+        }
     }
     return gone;
 }

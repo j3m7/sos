@@ -163,6 +163,18 @@ TEST(another_program_was_there_first) {
     CHECK(there("3.7.sos:2,FS") && there("3.7.sos:2,S"));
 }
 
+TEST(a_folder_that_cant_be_read_again_isnt_empty) {
+    four();
+    CHECK_EQ(box_load(&b, &inbox), BOX_OK);
+    strcpy(meanwhile[0], file("1.7.sos:2,"));
+    strcpy(meanwhile[1], requests);     // a file where the requests' directory should be
+    CHECK(box_flag(&b, 1, IMAP_FLAG_SEEN, 0) != NULL);
+    CHECK_EQ(b.status, BOX_ERROR);
+    CHECK_EQ(b.n, 0);
+    CHECK_EQ(unlink(requests), 0);
+    CHECK_EQ(box_load(&b, &inbox), BOX_OK);
+}
+
 TEST(deletes) {
     four();
     CHECK_EQ(box_load(&b, &inbox), BOX_OK);
@@ -210,5 +222,6 @@ TEST(moves) {
     CHECK(!store_asked(requests, "INBOX", UV, 4, "Work"));
 }
 
-TEST_MAIN(RUN(what_is_shown); RUN(nothing_to_show); RUN(flags); RUN(another_program_was_there_first); RUN(deletes); RUN(moves);
+TEST_MAIN(RUN(what_is_shown); RUN(nothing_to_show); RUN(flags); RUN(another_program_was_there_first); RUN(a_folder_that_cant_be_read_again_isnt_empty);
+          RUN(deletes); RUN(moves);
           remove_all();)

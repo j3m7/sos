@@ -75,7 +75,7 @@ struct tm *localtime_r(const time_t *when, struct tm *to) {
         return NULL;
     to->tm_isdst = l.dst;
     to->tm_gmtoff = l.offset;
-    to->tm_zone = l.abbr;
+    to->tm_zone = (char *)l.abbr;
     return to;
 }
 struct tm *localtime(const time_t *when) { return localtime_r(when, &last); }

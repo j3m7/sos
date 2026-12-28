@@ -18,6 +18,7 @@
 #include "edit/pager.h"
 #include "folders.h"
 #include "mail/imap.h"
+#include "mail/limit.h"
 #include "mail/mime_text.h"
 #include "time/timeconv.h"
 #include "time/tzrule.h"
@@ -34,15 +35,48 @@ static char target[STORE_NAME_MAX + 1]; // the last move's
 static tzrule_t zone;
 static const char *home, *account;
 static uint32_t ask_uid;                // the message a question is about
+enum { ASK_DELETE = 1, ASK_DELETE_TAGGED, ASK_LIMIT };
 static const char *trouble;             // the screen failed for this
 
 // --- the rows ------------------------------------------------------------------------------------------
 
-static size_t row_count(void *ctx) { return (void)ctx, box->n; }
+// Messages by UID, which a reload doesn't change; the newest first, as the box has them.
+typedef struct { unsigned n; uint32_t uid[STORE_FILES]; } uids_t;
+static uids_t tags, matches;            // matches: those the limit shows
+static char limit[MAIL_LIMIT_MAX + 1];  // "": none
+static uint32_t of_uidvalidity;         // what both are of
+static uint16_t shown[STORE_FILES];     // the list's rows, as rows of the box
+static unsigned rows;
+
+static bool in(const uids_t *u, uint32_t uid) {
+    unsigned lo = 0, hi = u->n;
+    while (lo < hi) {
+        unsigned mid = (lo + hi) / 2;
+        if (u->uid[mid] == uid)
+            return true;
+        if (u->uid[mid] > uid)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return false;
+}
+
+static const box_row_t *row_at(size_t i) { return &box->row[shown[i]]; }
+
+// The row of uid, or else of the next older message shown, or else the last one. 0 with none.
+static unsigned row_near(uint32_t uid) {
+    unsigned i = 0;
+    while (i < rows && row_at(i)->uid > uid)
+        i++;
+    return i < rows ? i : rows ? rows - 1 : 0;
+}
+
+static size_t row_count(void *ctx) { return (void)ctx, rows; }
 
 static unsigned row_attr(void *ctx, size_t i) {
     (void)ctx;
-    const box_row_t *r = &box->row[i];
+    const box_row_t *r = row_at(i);
     return (r->flags & IMAP_FLAG_SEEN ? 0 : LIST_BOLD) | (r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED ? LIST_DIM : 0);
 }
 
@@ -66,12 +100,14 @@ static size_t cell(char *out, size_t cap, size_t n, const char *text, size_t wid
 // are 35 columns).
 static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     (void)ctx;
-    const box_row_t *r = &box->row[i];
+    const box_row_t *r = row_at(i);
     mail_index_rec_t rec;
     bool header_only, known = index_get(&box->index, r->uid, &rec, &header_only);
     char flags[5] = { r->flags & IMAP_FLAG_SEEN ? ' ' : 'N', r->flags & IMAP_FLAG_FLAGGED ? 'F' : ' ',
                       r->flags & IMAP_FLAG_ANSWERED ? 'A' : ' ', r->flags & IMAP_FLAG_DELETED ? 'D' : r->is & BOX_MOVED ? 'M' : ' ' };
     size_t n = cell(out, cap, 0, flags, 4), used = 5, sender = 20;
+    if (in(&tags, r->uid))
+        out[n - 1] = '*';
     if (cols >= 64) {
         char date[16] = "-";
         if (known && rec.s.has_date)
@@ -86,24 +122,71 @@ static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     list_cell(out, cap, n, known ? rec.s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
 }
 
+static char unread_for[96];             // why the folder couldn't be read, as the list says it
 static void read_box(void) {
     box_load(box, &here.at);
     int e = errno;
-    static char why[96];
+    unread_for[0] = '\0';
     if (box->status == BOX_ERROR)
-        snprintf(why, sizeof why, "the folder can't be read: %s", strerror(e));
+        snprintf(unread_for, sizeof unread_for, "the folder can't be read: %s", strerror(e));
     list_set_empty(&list, box->status == BOX_NOT_SYNCED ? "not synced yet: $ syncs"
                         : box->status == BOX_OTHER      ? "synced by another version of SOS, which this one leaves alone"
-                        : box->status == BOX_ERROR      ? why
+                        : box->status == BOX_ERROR      ? unread_for
                                                         : "no messages");
 }
 
-// The rows are others now: the cursor stays with its message.
-static void rows_changed(uint32_t uid) { list_changed(&list, uid ? box_near(box, uid) : 0); }
+// Which messages the limit shows now, and `keep`. How many of the others only lack a summary to look at.
+static unsigned run_limit(uint32_t keep) {
+    unsigned unknown = 0;
+    matches.n = 0;
+    for (unsigned i = 0; i < box->n; i++) {
+        const box_row_t *r = &box->row[i];
+        mail_index_rec_t rec;
+        bool header_only;
+        mail_limit_msg_t m = { .flags = r->flags, .deleted = r->flags & IMAP_FLAG_DELETED, .tagged = in(&tags, r->uid),
+                               .s = index_get(&box->index, r->uid, &rec, &header_only) ? &rec.s : NULL };
+        mail_limit_match_t is = mail_limit_match(limit, &m);
+        if (is == MAIL_LIMIT_YES || r->uid == keep)
+            matches.uid[matches.n++] = r->uid;
+        else
+            unknown += is == MAIL_LIMIT_NO_SUMMARY;
+    }
+    return unknown;
+}
+
+// The rows are others now: the cursor stays with its message, and tags of messages that are gone go.
+static void rows_changed(uint32_t uid) {
+    static uids_t left;
+    if (box->status != BOX_ERROR && box->uidvalidity != of_uidvalidity) {
+        of_uidvalidity = box->uidvalidity;
+        tags.n = 0;
+        if (limit[0])
+            run_limit(0);
+    }
+    rows = 0;
+    if (box->status == BOX_ERROR) {                     // not read: nothing is known to be gone
+        if (!unread_for[0])
+            list_set_empty(&list, "the folder can't be read: $ tries again");
+        list_changed(&list, 0);
+        return;
+    }
+    left.n = 0;
+    for (unsigned i = 0; i < box->n; i++) {
+        if (tags.n && in(&tags, box->row[i].uid))
+            left.uid[left.n++] = box->row[i].uid;
+        if (!limit[0] || in(&matches, box->row[i].uid))
+            shown[rows++] = (uint16_t)i;
+    }
+    memcpy(tags.uid, left.uid, left.n * sizeof *left.uid);
+    tags.n = left.n;
+    if (box->n && !rows)
+        list_set_empty(&list, "no message matches the limit");
+    list_changed(&list, uid ? row_near(uid) : 0);
+}
 
 static uint32_t uid_here(void) {
     size_t i = list_cursor(&list);
-    return i == LIST_NO_ROW ? 0 : box->row[i].uid;
+    return i == LIST_NO_ROW ? 0 : row_at(i)->uid;
 }
 
 // --- a message ------------------------------------------------------------------------------------------
@@ -200,7 +283,7 @@ static int show_message(unsigned i) {
     free_text();
     const char *why = render(fd, header_only);
     close(fd);
-    snprintf(name, sizeof name, "message %u of %u", i + 1, box->n);
+    snprintf(name, sizeof name, "message %u of %u", row_near(uid) + 1, rows);
     pager_source_t src = { .read = pager_read_mem, .ctx = text.b, .size = text.n };
     free(for_pager);
     for_pager = NULL;
@@ -255,6 +338,11 @@ static const char *const key_lines[] = {
     "  s              move it to another folder",
     "  N, F           mark it unread or read; flag or unflag it",
     "  Tab            the next unread message",
+    "  t, T           tag it, or not; all of them, or none",
+    "  ; and d u s N F   that to all tagged messages",
+    "  l              show only some: words of the sender or the",
+    "                 subject, ~f or ~s and one for one of the two, and",
+    "                 ~N ~F ~A ~D ~T unread flagged answered deleted tagged",
     "  c              open another folder",
     "  $              sync the folder with the server (q stops it)",
     "  /, n           search the rows; search again",
@@ -348,6 +436,8 @@ static int sync_now(void) {
         return LEAVE;
     uint32_t uid = uid_here();
     read_box();
+    if (limit[0])
+        run_limit(uid);
     rows_changed(uid);
     list_message(&list, ok ? job.last : account_error());
     return 0;
@@ -366,7 +456,7 @@ static void act(int key, uint32_t uid, bool sure) {
         why = box->row[i].flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back";
     } else if (key == 'd' && box->at.trash && !sure) {
         ask_uid = uid;
-        if (!list_choose(&list, 1, "delete it for good? (y/N)", "yn"))
+        if (!list_choose(&list, ASK_DELETE, "delete it for good? (y/N)", "yn"))
             list_message(&list, "answer the question first");
         return;
     } else if (key == 'd') {
@@ -379,7 +469,7 @@ static void act(int key, uint32_t uid, bool sure) {
     if (why)
         list_message(&list, why);
     else if (key == 'd')
-        list_goto(&list, box_find(box, uid) + 1);       // on to the next; the last stays
+        list_goto(&list, row_near(uid) + 1);            // on to the next; the last stays
 }
 
 // --- the folders ----------------------------------------------------------------------------------------
@@ -445,8 +535,10 @@ static void open_row(unsigned i) {
     folders_shown(&folders, i, name, sizeof name);
     snprintf(title, sizeof title, "%s %s", account, name);
     list_set_title(&list, title);
+    tags.n = 0;
+    limit[0] = '\0';
     read_box();
-    list_changed(&list, 0);
+    rows_changed(0);
     list_goto(&list, 0);
 }
 
@@ -457,33 +549,198 @@ static int open_folder(void) {
     return i == LEAVE ? LEAVE : 0;
 }
 
+// Where to; `to` is it. 1: it was chosen, 0: not, LEAVE.
+static int choose_target(folder_place_t *to) {
+    int k = choose_folder("move to", target);
+    if (k == LEAVE || k >= (int)folders.n)
+        return k == LEAVE ? LEAVE : 0;
+    const char *why = folders_place(&folders, (unsigned)k, to);
+    if (!why && !strcmp(to->folder, here.folder))
+        why = "that's the open folder";
+    if (why)
+        return list_message(&list, why), 0;
+    strcpy(target, to->folder);
+    return 1;
+}
+
 static int move_message(uint32_t uid) {
     static folder_place_t to;
     unsigned i = box_find(box, uid);
     if (i == box->n || away(&box->row[i]))
         return act('s', uid, false), 0;                 // which says why not
-    int k = choose_folder("move it to", target);
-    if (k == LEAVE || k >= (int)folders.n)
-        return k == LEAVE ? LEAVE : 0;
-    const char *why = folders_place(&folders, (unsigned)k, &to);
-    if (!why && !strcmp(to.folder, here.folder))
-        why = "it is in that folder";
-    if (!why) {
-        strcpy(target, to.folder);
-        why = box_move(box, uid, target);
-    }
+    int chosen = choose_target(&to);
+    if (chosen != 1)
+        return chosen;
+    const char *why = box_move(box, uid, target);
     rows_changed(uid);
     if (why)
         list_message(&list, why);
     else
-        list_goto(&list, box_find(box, uid) + 1);
+        list_goto(&list, row_near(uid) + 1);
     return 0;
+}
+
+// --- the tagged ones, and the limit --------------------------------------------------------------------
+
+static void tag_one(void) {
+    uint32_t uid = uid_here();
+    unsigned i = 0;
+    while (i < tags.n && tags.uid[i] > uid)
+        i++;
+    if (i < tags.n && tags.uid[i] == uid) {
+        memmove(tags.uid + i, tags.uid + i + 1, (--tags.n - i) * sizeof *tags.uid);
+    } else {
+        memmove(tags.uid + i + 1, tags.uid + i, (tags.n++ - i) * sizeof *tags.uid);
+        tags.uid[i] = uid;
+    }
+    list_redraw(&list);
+    list_goto(&list, list_cursor(&list) + 1);
+}
+
+// All that are shown, or none of them if all are. What the limit hides stays as it is.
+static void tag_all(void) {
+    static uids_t now;
+    bool all = true;
+    for (unsigned i = 0; i < rows && all; i++)
+        all = in(&tags, row_at(i)->uid);
+    now.n = 0;
+    for (unsigned i = 0; i < box->n; i++) {
+        uint32_t uid = box->row[i].uid;
+        if (!limit[0] || in(&matches, uid) ? !all : in(&tags, uid))
+            now.uid[now.n++] = uid;
+    }
+    memcpy(tags.uid, now.uid, now.n * sizeof *now.uid);
+    tags.n = now.n;
+    list_redraw(&list);
+}
+
+// `key` for every tagged message it applies to. Each is done by itself, and one that is done stays so. LEAVE, or 0.
+static int act_tagged(int key, bool sure) {
+    static uids_t all;                  // the tags themselves may change on the way
+    static char said[128];
+    static folder_place_t to;
+    unsigned done = 0, left = 0, gone = 0, twice = 0, flag = key == 'N' ? IMAP_FLAG_SEEN : IMAP_FLAG_FLAGGED;
+    const char *why = NULL;
+    uint32_t at = uid_here();
+    bool clear = true, stop = false;
+    if (!tags.n)
+        return list_message(&list, "nothing is tagged: t tags"), 0;
+    if (key <= 0 || key >= 0x80 || !strchr("dusNF", key))
+        return list_message(&list, "; works with d u s N F"), 0;
+    if (key == 'd' && box->at.trash && !sure) {
+        snprintf(said, sizeof said, "delete %u messages for good? (y/N)", tags.n);
+        if (!list_choose(&list, ASK_DELETE_TAGGED, said, "yn"))
+            list_message(&list, "answer the question first");
+        return 0;
+    }
+    if (key == 's') {
+        int chosen = choose_target(&to);
+        if (chosen != 1)
+            return chosen;
+    }
+    memcpy(all.uid, tags.uid, tags.n * sizeof *all.uid);
+    all.n = tags.n;
+    // One state for all: set, unless each has it.
+    for (unsigned i = 0; i < all.n && clear; i++) {
+        unsigned k = box_find(box, all.uid[i]);
+        clear = k == box->n || away(&box->row[k]) || box->row[k].is & BOX_TWICE || box->row[k].flags & flag;
+    }
+    uint64_t shown_at = view_now_us();
+    for (unsigned i = 0; i < all.n && !why && !stop; i++) {
+        uint32_t uid = all.uid[i];
+        unsigned k = box_find(box, uid);
+        if (k == box->n) {
+            gone++;
+            continue;
+        }
+        if (away(&box->row[k]) != (key == 'u')) {
+            left++;
+            continue;
+        }
+        if (box->row[k].is & BOX_TWICE && key != 's') {
+            twice++;                                    // only a sync settles it; the others needn't wait
+            continue;
+        }
+        why = key == 'd'   ? box_delete(box, uid)
+              : key == 'u' ? box_undelete(box, uid)
+              : key == 's' ? box_move(box, uid, target)
+              : clear      ? box_flag(box, uid, 0, flag)
+                           : box_flag(box, uid, flag, 0);
+        if (!why) {
+            done++;
+        } else if (box->status == BOX_OK && box_find(box, uid) == box->n) {
+            gone++;                                     // another program had it meanwhile
+            why = NULL;
+        }
+        if (view_now_us() - shown_at < PROGRESS_US)
+            continue;
+        snprintf(said, 48, "%u of %u, q stops", i + 1, all.n);
+        rows_changed(at);
+        list_set_status(&list, said);
+        for (int k2; (k2 = view_key(&list.scr, 0)) != KEYS_NONE && !stop;) {
+            if (k2 == VIEW_FAILED)
+                return trouble = strerror(errno), LEAVE;
+            if (k2 == KEY_RESIZED)
+                list_resize(&list, view_rows(), view_cols());
+            stop = k2 == 'q' || k2 == 7;
+        }
+        shown_at = view_now_us();
+    }
+    rows_changed(at);
+    static const char *const did[] = { "deleted", "undeleted", "to be moved", "marked", "unmarked" };
+    size_t n = (size_t)snprintf(said, sizeof said, "%u %s", done,
+                                did[key == 'd' ? 0 : key == 'u' ? 1 : key == 's' ? 2 : clear ? 4 : 3]);
+    if (left)
+        n += (size_t)snprintf(said + n, sizeof said - n, key == 'u' ? ", %u skipped: not deleted or moved" : ", %u skipped: deleted or moved", left);
+    if (twice)
+        n += (size_t)snprintf(said + n, sizeof said - n, ", %u skipped: two files, $ first", twice);
+    if (gone)
+        n += (size_t)snprintf(said + n, sizeof said - n, ", %u gone", gone);
+    if (why || stop)
+        snprintf(said + n, sizeof said - n, ", then %s", why ? why : "stopped");
+    list_message(&list, said);
+    return 0;
+}
+
+static void set_limit(const char *words) {
+    static uids_t was;
+    static char said[64];
+    bool summaries;
+    const char *why = mail_limit_check(words, &summaries);
+    if (why) {
+        list_message(&list, why);
+        return;
+    }
+    char before[sizeof limit];
+    uint32_t uid = uid_here();
+    said[0] = '\0';
+    strcpy(before, limit);
+    memcpy(was.uid, matches.uid, matches.n * sizeof *was.uid);
+    was.n = matches.n;
+    snprintf(limit, sizeof limit, "%s", words + strspn(words, " "));
+    if (limit[0]) {
+        unsigned unknown = run_limit(0);
+        if (matches.n) {
+            snprintf(said, sizeof said, "%u of %u", matches.n, box->n);
+        } else {                                        // what was shown stays
+            strcpy(said, "no message matches");
+            strcpy(limit, before);
+            memcpy(matches.uid, was.uid, was.n * sizeof *was.uid);
+            matches.n = was.n;
+        }
+        size_t n = strlen(said);
+        if (unknown)
+            snprintf(said + n, sizeof said - n, "; %u have no summary: $ makes them", unknown);
+    }
+    rows_changed(uid);
+    if (said[0])
+        list_message(&list, said);
 }
 
 static void next_unread(void) {
     size_t at = list_cursor(&list);
-    for (size_t k = 1; k <= box->n; k++) {
-        size_t i = (at + k) % box->n;
+    for (size_t k = 1; k <= rows; k++) {
+        size_t i = (at + k) % rows;
         if (row_attr(NULL, i) == LIST_BOLD) {
             list_goto(&list, i);
             return;
@@ -504,17 +761,19 @@ static int read_messages(void) {
         int key = show_message(i);
         if (key != 'J' && key != 'K')
             return key == 's' ? move_message(uid) : key && key != LEAVE ? (act(key, uid, false), 0) : key;
-        // Below or above, past what can't be read.
-        i = box_near(box, uid);
-        unsigned k = i;
-        if (key == 'K' || (i < box->n && box->row[i].uid >= uid))       // it has gone: J is the one in its place
-            k = key == 'J' ? k + 1 : k - 1;
-        while (k < box->n && away(&box->row[k]))
-            k = key == 'J' ? k + 1 : k - 1;
-        if (k >= box->n) {
+        // The next older or newer of those shown, past what can't be read.
+        unsigned k = key == 'J' ? 0 : rows;
+        if (key == 'J')
+            while (k < rows && (row_at(k)->uid >= uid || away(row_at(k))))
+                k++;
+        else
+            while (k > 0 && (row_at(k - 1)->uid <= uid || away(row_at(k - 1))))
+                k--;
+        if (k == (key == 'J' ? rows : 0)) {
             list_message(&list, key == 'J' ? "no more messages" : "no earlier messages");
             return 0;
         }
+        k -= key == 'K';
         list_goto(&list, k);
     }
 }
@@ -523,8 +782,14 @@ static void show_status(void) {
     char words[48] = "";
     size_t i = list_cursor(&list);
     unsigned unread = box_unread(box);
-    if (i != LIST_NO_ROW && away(&box->row[i]))
-        strcpy(words, box->row[i].flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back");
+    if (i != LIST_NO_ROW && away(row_at(i)))
+        strcpy(words, row_at(i)->flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back");
+    else if (tags.n && limit[0])
+        snprintf(words, sizeof words, "%u tagged, limit: %s", tags.n, limit);
+    else if (tags.n)
+        snprintf(words, sizeof words, "%u tagged", tags.n);
+    else if (limit[0])
+        snprintf(words, sizeof words, "limit: %s", limit);
     else if (unread)
         snprintf(words, sizeof words, "%u unread", unread);
     list_set_status(&list, words);
@@ -541,7 +806,7 @@ const char *reader_run(const char *mail, const char *name) {
     box = calloc(1, sizeof *box);
     if (!box)
         return "not enough memory";
-    list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFch?$");
+    list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFtTlch?$");
     list_bind(&list, codes);
     folders_none(&folders, home, account);
     why = folders_place(&folders, 0, &here);
@@ -568,11 +833,25 @@ const char *reader_run(const char *mail, const char *name) {
         list_action_t a = list_key(&list, key);
         if (a == LIST_QUIT)
             break;
-        if (a == LIST_ANSWER && !list_answer(&list)->cancelled && list_answer(&list)->choice == 'y')
-            act('d', ask_uid, true);
+        if (a == LIST_ANSWER && !list_answer(&list)->cancelled) {
+            const list_answer_t *said = list_answer(&list);
+            if (said->id == ASK_LIMIT)
+                set_limit(said->text);
+            else if (said->choice == 'y' && said->id == ASK_DELETE)
+                act('d', ask_uid, true);
+            else if (said->choice == 'y')
+                go_on = act_tagged('d', true);
+        }
         key = a == LIST_OPEN ? KEY_RIGHT : a == LIST_KEY ? list_last_key(&list) : 0;
         if (a == LIST_KEY && list_for_tagged(&list)) {
-            list_message(&list, "no messages are tagged");
+            go_on = act_tagged(key, false);
+        } else if (key == 'l') {
+            if (!list_ask(&list, ASK_LIMIT, "Limit: ", limit, MAIL_LIMIT_MAX))
+                list_message(&list, "answer the question first");
+        } else if (key == 'T') {
+            tag_all();
+        } else if (key == 't' && uid_here()) {
+            tag_one();
         } else if (key == '$') {
             go_on = sync_now();
         } else if (key == 'h' || key == '?') {

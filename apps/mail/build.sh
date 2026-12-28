@@ -10,6 +10,6 @@ sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mapfile -t views < <("$sos/sdk/view/files.sh")
 "$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=2400000 "${views[@]}" "-I$sos/apps/mail" \
     "$sos"/apps/mail/{pmail,account,settings,store,sync,index,box,folders,reader}.c \
-    "$sos"/src/mail/{summary,index,header,maildir,session,imap_parse,imap_cmd,folder,folderlist,mutf7}.c \
+    "$sos"/src/mail/{summary,index,header,maildir,session,imap_parse,imap_cmd,folder,folderlist,limit,mutf7}.c \
     "$sos"/src/mail/mime_{enc,hdr,qp,b64,cs,text,parse,html}.c "$sos"/src/time/{timeconv,tzrule}.c "$sos/src/files/path.c" -o "$3"
 python3 -I "$sos/sdk/tools/apart.py" "$3" > /dev/null

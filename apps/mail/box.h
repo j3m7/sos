@@ -55,7 +55,8 @@ unsigned box_near(const box_t *b, uint32_t uid);
 unsigned box_unread(const box_t *b);    // not those that are deleted or moved
 bool box_path(const box_t *b, unsigned row, char *out, size_t cap);
 
-// The changes. NULL: it is made, and the row says so. Or why not; the rows are read again if the message wasn't where it was.
+// The changes. NULL: it is made, and the row says so. Or why not; the rows are read again if the message wasn't where it was,
+// and if they can't be, there are none and the status is BOX_ERROR.
 const char *box_flag(box_t *b, uint32_t uid, unsigned set, unsigned clear);     // SEEN, FLAGGED, ANSWERED
 const char *box_delete(box_t *b, uint32_t uid);         // in Trash only after a yes: it is for good
 const char *box_undelete(box_t *b, uint32_t uid);       // takes a move back too
