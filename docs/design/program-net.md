@@ -3,7 +3,7 @@
 Status (2026-12-27): **a proposal, nothing is built.** It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
-user's answers and one open question, §12 what is not verified.
+user's answers, §12 what is not verified.
 
 ## 1. Goal
 
@@ -99,7 +99,7 @@ Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
 ## 3. Secrets
 
 A password belongs to a user, has a name, and **core 0 sends it only to the servers it was made for**. A program
-isn't given it, but as designed so far a hostile one can still get it from the server: see "What is left".
+isn't given it, but a hostile one can still get it from the server: see "What is left".
 
     secret add <name> <host>:<port> [<host>:<port>...]     asks for it, never shown
     secret list                                            names and servers, never the secret
@@ -151,12 +151,10 @@ was sent. IMAP answers a command with the command's own tag, so a secret sent as
 `PING` answers with its argument; a message's text can be read again. A fixed form around the secret isn't
 enough by itself, since the program chooses what the server is waiting for: a login line inside a message
 is text. So these rules keep the secret from a program that goes wrong, from other servers and from the card, not
-from a program that was taken over or written to steal it. Two ways, for the user to choose (§11):
-
-| | What | Price |
-|---|---|---|
-| A | **Leave it so, and say so.** Use app passwords, which can be withdrawn one by one | any program a user starts can get that user's secrets, from the servers they are for |
-| B | **The firmware logs in.** `CONNECT` names a secret; core 0 makes the TLS connection, does the login itself and hands over a connection that is logged in. `SECRET_SEND` goes. The secret keeps which login it is for: IMAP, SMTP or IRC, each with SASL PLAIN | the calls know three protocols' logins, and core 0 reads the server's answers until the login is over. HTTP needs a form of its own, later |
+from a program that was taken over or written to steal it: that one can get the secrets of the user who started it,
+from the servers they are for. **The user accepts this for now** (2026-12-27): the store stays generic, and which
+program may use which secret, and when, comes with the capabilities (§4). Use app passwords, which can be withdrawn one
+by one. Turned down: a login done by the firmware, which would have put three protocols' logins into the calls.
 
 ## 4. Limits of one program: later
 
@@ -236,10 +234,8 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
 4. **Plain connections:** yes. No stored secret ever goes over one.
 5. **The IRC client:** whether it replaces the firmware's `irc` is decided after step 4.
 
-**Open:**
-
-6. **May a hostile program learn a secret** (§3, "What is left")? *Recommended: B, the firmware logs in.* Today no script or
-   program can get a saved mail password, and with A that would be lost.
+6. **A hostile program can learn a secret** (§3, "What is left"): accepted. A generic store now; what a program may do
+   with it, and when, is restricted later.
 
 ## 12. Not verified
 

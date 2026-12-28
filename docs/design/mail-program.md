@@ -211,8 +211,8 @@ It takes a fault in a parser first. Then it has what the program has:
 | send mail as the user, and so send out what it read | sending is in the same program |
 | read the user's other files, and connect to any server | nothing holds one program to less than its user (program-net.md §4) |
 
-It can't reach core 0's memory, the keys or other users' private files. It isn't given the password, but may get it from the server unless the
-firmware does the login (program-net.md §3, open). Today such a
+It can't reach core 0's memory, the keys or other users' private files. It isn't given the password, but
+can get it from the server (program-net.md §3; accepted by the user). Today such a
 fault is in the firmware and reaches all of that. The capabilities system planned for later can close the third
 row. The second needs a sending program of its own, once a program can start another or several can run.
 
