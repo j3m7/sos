@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// See reader.h.
+
+#include "reader.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "box.h"
+#include "edit/list.h"
+#include "edit/pager.h"
+#include "mail/imap.h"
+#include "mail/mime_text.h"
+#include "time/timeconv.h"
+#include "time/tzrule.h"
+#include "view.h"
+
+#define LEAVE     (-100)                // a view's answer: the screen can't be used any more
+#define TEXT_STEP (32u << 10)
+
+static box_t *box;
+static list_t list;
+static box_place_t place;
+static tzrule_t zone;
+static uint32_t ask_uid;                // the message a question is about
+static const char *trouble;             // the screen failed for this
+
+// --- the rows ------------------------------------------------------------------------------------------
+
+static size_t row_count(void *ctx) { return (void)ctx, box->n; }
+
+static unsigned row_attr(void *ctx, size_t i) {
+    (void)ctx;
+    const box_row_t *r = &box->row[i];
+    return (r->flags & IMAP_FLAG_SEEN ? 0 : LIST_BOLD) | (r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED ? LIST_DIM : 0);
+}
+
+static void date_text(int64_t t, char *out, size_t cap) {
+    static const char month[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    timeconv_cal_t c;
+    timeconv_to_cal(t + tzrule_at(&zone, t).offset, &c);
+    snprintf(out, cap, "%.3s %2d %02d:%02d", month + 3 * ((c.month - 1) % 12), c.day, c.hour, c.min);
+}
+
+static size_t cell(char *out, size_t cap, size_t n, const char *text, size_t width) {
+    n = list_cell(out, cap, n, text, width);
+    if (n + 1 < cap) {
+        out[n++] = ' ';
+        out[n] = '\0';
+    }
+    return n;
+}
+
+// The flags, the date from 64 columns up, the sender in 6 to 20 columns, and the subject in what is left (23 at least, if there
+// are 35 columns).
+static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    (void)ctx;
+    const box_row_t *r = &box->row[i];
+    mail_index_rec_t rec;
+    bool header_only, known = index_get(&box->index, r->uid, &rec, &header_only);
+    char flags[5] = { r->flags & IMAP_FLAG_SEEN ? ' ' : 'N', r->flags & IMAP_FLAG_FLAGGED ? 'F' : ' ',
+                      r->flags & IMAP_FLAG_ANSWERED ? 'A' : ' ', r->flags & IMAP_FLAG_DELETED ? 'D' : r->is & BOX_MOVED ? 'M' : ' ' };
+    size_t n = cell(out, cap, 0, flags, 4), used = 5, sender = 20;
+    if (cols >= 64) {
+        char date[16] = "-";
+        if (known && rec.s.has_date)
+            date_text(rec.s.date, date, sizeof date);
+        n = cell(out, cap, n, date, 12);
+        used += 13;
+    } else {
+        sender = cols < 35 ? 6 : cols > 49 ? 20 : cols - 29;
+    }
+    n = cell(out, cap, n, known ? rec.s.from : "", sender);
+    used += sender + 1;
+    list_cell(out, cap, n, known ? rec.s.subject : "(no summary: a sync makes it)", cols > used ? cols - used : 0);
+}
+
+static void read_box(void) {
+    box_load(box, &place);
+    int e = errno;
+    static char why[96];
+    if (box->status == BOX_ERROR)
+        snprintf(why, sizeof why, "the folder can't be read: %s", strerror(e));
+    list_set_empty(&list, box->status == BOX_NOT_SYNCED ? "not synced yet: pmail sync"
+                        : box->status == BOX_OTHER      ? "synced by another version of SOS, which this one leaves alone"
+                        : box->status == BOX_ERROR      ? why
+                                                        : "no messages");
+}
+
+// The rows are others now: the cursor stays with its message.
+static void rows_changed(uint32_t uid) { list_changed(&list, uid ? box_near(box, uid) : 0); }
+
+static uint32_t uid_here(void) {
+    size_t i = list_cursor(&list);
+    return i == LIST_NO_ROW ? 0 : box->row[i].uid;
+}
+
+// --- a message ------------------------------------------------------------------------------------------
+
+static struct { char *b; size_t n, room; bool cut; } text;
+
+static void add_text(void *arg, const uint8_t *b, size_t n) {
+    (void)arg;
+    while (n && !text.cut) {
+        if (text.n == text.room) {
+            char *more = realloc(text.b, text.room + TEXT_STEP);
+            if (!more) {
+                text.cut = true;
+                break;
+            }
+            text.b = more;
+            text.room += TEXT_STEP;
+        }
+        size_t k = text.room - text.n < n ? text.room - text.n : n;
+        memcpy(text.b + text.n, b, k);
+        text.n += k;
+        b += k;
+        n -= k;
+    }
+}
+
+static void free_text(void) {
+    free(text.b);
+    memset(&text, 0, sizeof text);
+}
+
+// The file as text. NULL, or why not.
+static const char *render(int fd, bool header_only) {
+    static uint8_t piece[4096];
+    ssize_t n;
+    uint64_t pos, end;
+    mime_text_t *t = malloc(mime_text_size());
+    if (!t)
+        return "not enough memory";
+    mime_text_init(t, header_only ? MIME_TEXT_HEADER_ONLY : 0, add_text, NULL);
+    while ((n = read(fd, piece, sizeof piece)) > 0)
+        mime_text_scan(t, piece, (size_t)n);
+    if (n == 0 && mime_text_start(t, &pos, &end)) {
+        if (lseek(fd, (off_t)pos, SEEK_SET) < 0)
+            n = -1;
+        while (n >= 0 && pos < end) {
+            n = read(fd, piece, end - pos < sizeof piece ? (size_t)(end - pos) : sizeof piece);
+            if (n <= 0)
+                break;
+            mime_text_body(t, piece, (size_t)n);
+            pos += (uint64_t)n;
+        }
+        if (n >= 0)
+            mime_text_body_end(t);
+    }
+    const char *why = n < 0 ? strerror(errno) : NULL;
+    if (!why)
+        mime_text_list(t);
+    free(t);
+    return why;
+}
+
+static int show_keys(void);
+
+// Row i in the pager. The key that ended it and isn't the pager's own, 0 to go back to the list, or LEAVE.
+static int show_message(unsigned i) {
+    static pager_t pager;
+    char path[STORE_PATH + 64], name[48];
+    const char *note = NULL;
+    uint32_t uid = box->row[i].uid;
+    mail_index_rec_t rec;
+    bool header_only = false;
+    (void)index_get(&box->index, uid, &rec, &header_only);          // not there: false, as it was
+    if (!(box->row[i].flags & IMAP_FLAG_SEEN) && !header_only)
+        note = box_flag(box, uid, IMAP_FLAG_SEEN, 0);
+    i = box_find(box, uid);                             // read again if it wasn't where it was
+    rows_changed(uid);
+    if (i == box->n) {
+        list_message(&list, "that message is gone");
+        return 0;
+    }
+    int fd = box_path(box, i, path, sizeof path) ? open(path, O_RDONLY) : -1;
+    if (fd < 0) {
+        int e = errno;
+        read_box();                                     // another program has renamed it: it is found at the next key
+        rows_changed(uid);
+        list_message(&list, e == ENOENT ? "it was changed by another program: try again" : strerror(e));
+        return 0;
+    }
+    free_text();
+    const char *why = render(fd, header_only);
+    close(fd);
+    snprintf(name, sizeof name, "message %u of %u", i + 1, box->n);
+    pager_source_t src = { .read = pager_read_mem, .ctx = text.b, .size = text.n };
+    if (!why && !pager_init(&pager, name, src, 0))
+        why = "not enough memory";
+    if (why) {
+        free_text();
+        list_message(&list, why);
+        return 0;
+    }
+    if (text.cut)
+        pager_message(&pager, "only its start: there isn't enough memory for all of it");
+    else if (note) {
+        static char said[128];
+        snprintf(said, sizeof said, "not marked as read: %s", note);
+        pager_message(&pager, said);
+    }
+    int key;
+    for (;;) {
+        key = view_key(&pager.scr, pager_busy(&pager) ? 0 : -1);
+        if (key == KEY_RESIZED) {
+            pager_resize(&pager, view_rows(), view_cols());
+        } else if (key == VIEW_FAILED) {
+            trouble = strerror(errno);
+            key = LEAVE;
+            break;
+        } else if (key == KEYS_NONE) {
+            pager_step(&pager, view_now_us());
+        } else if (!pager.finding && !pager_busy(&pager) && (key == 'h' || key == '?')) {
+            if (show_keys() == LEAVE) {
+                key = LEAVE;
+                break;
+            }
+        } else if (!pager.finding && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dNFJK", key)))) {
+            break;
+        } else if (pager_key(&pager, key) == PAGER_QUIT) {
+            key = 0;
+            break;
+        }
+    }
+    pager_free(&pager);
+    free_text();
+    return key == KEY_LEFT ? 0 : key;
+}
+
+// --- the keys ------------------------------------------------------------------------------------------
+
+static const char *const key_lines[] = {
+    "In the list of messages",
+    "  Enter, Right   read the message",
+    "  d, u           delete it; undelete it, or take a move back",
+    "  N, F           mark it unread or read; flag or unflag it",
+    "  Tab            the next unread message",
+    "  $              read the folder on the card again",
+    "  /, n           search the rows; search again",
+    "  j, k, Space, b, Home, End, <number> Enter   move about",
+    "  q              leave (Ctrl-C too, at any moment)",
+    "",
+    "In a message",
+    "  Space, b, j, k, /   page, scroll, find",
+    "  J, K           the next and the previous message",
+    "  d N F          as in the list",
+    "  Left, q        back to the list",
+    "",
+    "Changes are made here at once, and on the server by the next sync.",
+};
+
+static size_t keys_count(void *ctx) { return (void)ctx, sizeof key_lines / sizeof *key_lines; }
+static void keys_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    (void)ctx, (void)cols;
+    snprintf(out, cap, "%s", key_lines[i]);
+}
+
+static int show_keys(void) {
+    static list_t page;
+    static const int back[] = { KEY_LEFT, 0 };
+    list_init(&page, "keys (q goes back)", (list_source_t){ .count = keys_count, .row = keys_row }, "h?");
+    list_bind(&page, back);
+    for (;;) {
+        int key = view_key(&page.scr, list_busy(&page) ? 0 : -1);
+        if (key == VIEW_FAILED)
+            return trouble = strerror(errno), LEAVE;
+        if (key == KEY_RESIZED) {
+            list_resize(&page, view_rows(), view_cols());
+        } else if (key == KEYS_NONE) {
+            list_step(&page, view_now_us());
+        } else {
+            list_action_t a = list_key(&page, key);
+            if (a == LIST_QUIT || a == LIST_KEY || a == LIST_OPEN)
+                return 0;
+        }
+    }
+}
+
+static bool away(const box_row_t *r) { return r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED; }
+
+static void act(int key, uint32_t uid, bool sure) {
+    unsigned i = box_find(box, uid);
+    const char *why = NULL;
+    if (i == box->n) {
+        why = "that message is gone";
+    } else if (key == 'u') {
+        why = away(&box->row[i]) ? box_undelete(box, uid) : "that message isn't deleted or moved";
+    } else if (away(&box->row[i])) {
+        why = box->row[i].flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back";
+    } else if (key == 'd' && box->at.trash && !sure) {
+        ask_uid = uid;
+        if (!list_choose(&list, 1, "delete it for good? (y/N)", "yn"))
+            list_message(&list, "answer the question first");
+        return;
+    } else if (key == 'd') {
+        why = box_delete(box, uid);
+    } else {
+        unsigned flag = key == 'N' ? IMAP_FLAG_SEEN : IMAP_FLAG_FLAGGED;
+        why = box->row[i].flags & flag ? box_flag(box, uid, 0, flag) : box_flag(box, uid, flag, 0);
+    }
+    rows_changed(uid);
+    if (why)
+        list_message(&list, why);
+    else if (key == 'd')
+        list_goto(&list, box_find(box, uid) + 1);       // on to the next; the last stays
+}
+
+static void next_unread(void) {
+    size_t at = list_cursor(&list);
+    for (size_t k = 1; k <= box->n; k++) {
+        size_t i = (at + k) % box->n;
+        if (row_attr(NULL, i) == LIST_BOLD) {
+            list_goto(&list, i);
+            return;
+        }
+    }
+    list_message(&list, "no unread messages");
+}
+
+// The message under the cursor, and on from it as long as the person says so. LEAVE, or 0.
+static int read_messages(void) {
+    for (;;) {
+        uint32_t uid = uid_here();
+        unsigned i = box_find(box, uid);
+        if (i == box->n)
+            return 0;
+        if (away(&box->row[i]))
+            return act('N', uid, false), 0;             // which says why not
+        int key = show_message(i);
+        if (key != 'J' && key != 'K')
+            return key && key != LEAVE ? act(key, uid, false), 0 : key;
+        // Below or above, past what can't be read.
+        i = box_find(box, uid);
+        unsigned k = i;
+        do
+            k = key == 'J' ? k + 1 : k - 1;
+        while (k < box->n && away(&box->row[k]));
+        if (i == box->n || k >= box->n) {
+            list_message(&list, key == 'J' ? "no more messages" : "no earlier messages");
+            return 0;
+        }
+        list_goto(&list, k);
+    }
+}
+
+static void show_status(void) {
+    char words[48] = "";
+    size_t i = list_cursor(&list);
+    unsigned unread = box_unread(box);
+    if (i != LIST_NO_ROW && away(&box->row[i]))
+        strcpy(words, box->row[i].flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back");
+    else if (unread)
+        snprintf(words, sizeof words, "%u unread", unread);
+    list_set_status(&list, words);
+}
+
+const char *reader_run(const char *home, const char *account) {
+    static char maildir[STORE_PATH], state[STORE_PATH], requests[STORE_PATH], title[48];
+    static const int codes[] = { '\t', KEY_RIGHT, 0 };
+    const char *why;
+    snprintf(maildir, sizeof maildir, "%s/%s", home, account);
+    snprintf(state, sizeof state, "%s/_state/%s/INBOX.state", home, account);
+    snprintf(requests, sizeof requests, "%s/_state/%s/requests", home, account);
+    snprintf(title, sizeof title, "%s INBOX", account);
+    place = (box_place_t){ .folder = "INBOX", .maildir = maildir, .state = state, .requests = requests };
+    const char *tz = getenv("TZ");
+    if (!tz || !tzrule_parse(tz, &zone, &why))
+        tzrule_parse("UTC0", &zone, &why);
+    box = calloc(1, sizeof *box);
+    if (!box)
+        return "not enough memory";
+    list_init(&list, title, (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "duNFh?$");
+    list_bind(&list, codes);
+    read_box();
+    rows_changed(0);
+    if (view_open() < 0)
+        return errno == ENOTTY ? "it needs a terminal" : strerror(errno);
+    for (int go_on = 0; go_on != LEAVE;) {
+        show_status();
+        int key = view_key(&list.scr, list_busy(&list) ? 0 : -1);
+        if (key == VIEW_FAILED) {
+            trouble = strerror(errno);
+            break;
+        }
+        if (key == KEY_RESIZED) {
+            list_resize(&list, view_rows(), view_cols());
+            continue;
+        }
+        if (key == KEYS_NONE) {
+            list_step(&list, view_now_us());
+            continue;
+        }
+        list_action_t a = list_key(&list, key);
+        if (a == LIST_QUIT)
+            break;
+        if (a == LIST_ANSWER && !list_answer(&list)->cancelled && list_answer(&list)->choice == 'y')
+            act('d', ask_uid, true);
+        key = a == LIST_OPEN ? KEY_RIGHT : a == LIST_KEY ? list_last_key(&list) : 0;
+        if (key == '$') {
+            uint32_t uid = uid_here();
+            read_box();
+            rows_changed(uid);
+        } else if (key == 'h' || key == '?') {
+            go_on = show_keys();
+        } else if (key == '\t') {
+            next_unread();
+        } else if (key == KEY_RIGHT) {
+            go_on = read_messages();
+        } else if (key && uid_here()) {
+            act(key, uid_here(), false);
+        }
+    }
+    view_close();
+    free(box);
+    return trouble;
+}

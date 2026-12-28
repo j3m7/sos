@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# reader.sh <compiler's directory>: the reader at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package), over mail
+# that server.py gave: what each key shows, and what it makes of the files. A folder and its changes in every case are
+# tests/test_mail_app_box.c's.
+set -euo pipefail
+export LC_ALL=C.UTF-8
+tcc=$(cd "${1:?usage: reader.sh <compiler\'s directory>}" && pwd)
+sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+app=$sos/apps/mail
+cd "$sos/sdk"
+tools/libc.sh "$tcc" > /dev/null
+work=$(mktemp -d)
+server=
+trap '[ -z "$server" ] || kill "$server" 2> /dev/null || true; rm -rf "$work"' EXIT
+
+# reads <status> <keys> <words...>: what is shown is in $at/out
+reads() {
+    local wanted=$1 status=0 keys=$2
+    shift 2
+    MEM=$((2 << 20)) KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail$level" "$@" > "$at/out" 2>&1 || status=$?
+    [ "$status" = "$wanted" ] || { echo "$level: pmail $*: ended with $status, not $wanted"; cat "$at/out"; exit 1; }
+}
+has() { grep -qF -- "$1" "$at/out" || { echo "$level: no '$1' in:"; cat "$at/out"; exit 1; }; }
+hasnt() { ! grep -qF -- "$1" "$at/out" || { echo "$level: there is '$1' in:"; cat "$at/out"; exit 1; }; }
+file() { [ -e "$cur/$1" ] || { echo "$level: no file $1:"; ls "$cur"; exit 1; }; }
+
+for level in -O0 -O2; do
+    at=$work/$level
+    mail=$at/root/var/mail/$(id -u)
+    cur=$mail/work/cur
+    mkdir -p "$mail/_accounts"
+    "$app/build.sh" "$tcc" "$level" "out/pmail$level"
+    reads 1 "q"
+    has "there is no account"
+    printf 'imap = mail.example\nuser = ann\n' > "$mail/_accounts/work"
+    reads 0 "80x8 show q"
+    has "not synced yet: pmail sync"
+    python3 -I "$app/tests/server.py" "$at/port" "$at/log" AGFubgBzM2NyZXQ= 20 & server=$!
+    for _ in $(seq 100); do [ -e "$at/port" ] && break; sleep 0.05; done
+    NET=$(cat "$at/port") SECRETS="work=s3cret" MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail$level" sync work > /dev/null
+    kill "$server"
+    wait "$server" 2> /dev/null || true
+    server=
+
+    # The rows: not read, in UTC; narrower without the date.
+    reads 0 "80x8 marks q" read work
+    has "<9>N    Dec 28 18:20 Jürgen               number 20"
+    has "20 unread | 1/20"
+    reads 0 "40x8 show q"
+    has "N    Jürgen      number 20"
+    # Read: it isn't new any more. On to the next, back again, and past the first.
+    reads 0 "80x24 enter show J show K K show q"
+    has "This is message 20."
+    has "This is message 19."
+    has "no earlier messages"
+    file 20.77.sos:2,S
+    file 19.77.sos:2,S
+    file 18.77.sos:2,
+    # From the message: deleted, which a sync does; the next is under the cursor. A deleted one isn't opened or changed.
+    reads 0 "80x8 down*2 enter d show up enter show F u show q"
+    file 18.77.sos:2,S
+    has "   D Dec 28 18:18"
+    has "deleted: u undeletes"
+    # Flags, both ways, and the next unread one.
+    reads 0 "80x8 F N down F F tab F show q"
+    file 20.77.sos:2,F
+    file 19.77.sos:2,S
+    file 17.77.sos:2,F
+    has "NF   Dec 28 18:17"
+    reads 0 "80x8 u show q"
+    has "that message isn't deleted or moved"
+    # What another program set stays.
+    mv "$cur/16.77.sos:2," "$cur/16.77.sos:2,R"
+    reads 0 "80x8 down*4 enter q show q"
+    file 16.77.sos:2,RS
+    has "  A  Dec 28 18:16"
+    # The keys' page, from the list and from a message; a search.
+    reads 0 "80x24 h show q enter h q show / 1 2 enter q / n u m b e r space 3 enter show q"
+    has "In the list of messages"
+    has "Subject: number 20"
+    has " 18/20"
+    # Two accounts: which one has to be said. One that isn't there. No terminal.
+    cp "$mail/_accounts/work" "$mail/_accounts/other"
+    reads 1 "q"
+    has "there are several accounts"
+    reads 1 "q" read nobody
+    has "there is no such account"
+    status=0
+    MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail$level" read work > "$at/out" 2>&1 || status=$?
+    [ $status = 1 ] && has "pmail: work: "
+    # Mail of the version before: left alone.
+    printf 'SOSMST2\n' > "$mail/_state/work/INBOX.state"
+    reads 0 "80x8 show enter N q" read work
+    has "synced by another version of SOS"
+    echo "$level: the reader shows the mail and changes it"
+done

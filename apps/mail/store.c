@@ -453,7 +453,9 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
     unsigned ngone = 0;
     int e = 0;
     *to = NULL;
-    *n = *old = *bad = 0;
+    *n = *bad = 0;
+    if (old)
+        *old = 0;
     DIR *d = opendir(dir);
     if (!d)
         return errno == ENOENT;
@@ -477,7 +479,7 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
         if (strcmp(f, folder))
             continue;                   // another folder with the same hash
         if (uv != uidvalidity) {
-            if (ngone < 16) {           // the rest at the next sync
+            if (old && ngone < 16) {    // the rest at the next sync
                 gone[ngone][0] = uv;
                 gone[ngone][1] = uid;
                 gone_kind[ngone++] = kind;
@@ -519,7 +521,7 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
             all[k++] = all[i];
         } else if (k && all[k - 1].uid == all[i].uid && !all[k - 1].purge && !strcmp(all[k - 1].target, all[i].target)) {
             all[k - 1].copied = true;
-        } else {
+        } else if (old) {
             drop(dir, folder, uidvalidity, all[i].uid, COPIED);
         }
     }
