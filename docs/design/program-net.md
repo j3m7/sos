@@ -234,21 +234,23 @@ takes care not to stand in its way:
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
-**Step 2, as measured** (Pico Plus 2 W, 2026-12-27, Release with the test commands, commit 9cd11388c341): a file of 2,214,421 bytes
+**Step 2, as measured** (Pico Plus 2 W, 2026-12-27, Release with the test commands, commit 9cd11388c341; KB of 1,000 bytes): a file of 2,214,421 bytes
 from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fetch <url> - | wc`, in turn, three times each.
 
 | | Core 0 (`time`'s `cpu`) | Core 1 | Speed |
 |---|---|---|---|
 | the program | 2.19, 2.23, 2.20 s | 0.33 to 0.43 s | 97 to 103 KB/s |
-| `fetch` | 2.01, 2.02, 2.00 s | | 188 to 209 KB/s |
+| `fetch` | 2.01, 2.02, 2.00 s | | 193 to 214 KB/s |
 
 - **Core 0 works 1.1 times as long as for `fetch`:** go on. The two don't do quite the same: `fetch` also hashes the file
   and its `wc` counts it, on core 0, while the program does nothing with the bytes. About 1,300 calls moved the file.
-- So nearly all of core 0's time is the connection's own, about 1 s for a megabyte. **What a program takes off core 0 is what it does with
+- So nearly all of core 0's time is the connection and the calls for it, about 1 s for a megabyte; the calls' part wasn't measured
+  alone. **What a program takes off core 0 is what it does with
   the bytes**, not the download.
 - **Half the speed:** most likely the receive window, 8 segments as for most connections, where `fetch` asks for more. Not tried with
   a larger one. Enough for mail (§12); a downloader would want a field for it in `sos_connect_t`, which can grow.
-- `sdk/tests/hostile/bad_net.c`: every wrong call refused, Ctrl-C ends a wait without end, and `mem` shows no memory left behind.
+- `sdk/tests/hostile/bad_net.c`: the wrong calls it had then were refused (with a few more since, tried on no board), Ctrl-C ends a wait
+  without end (with its server changed to one that leaves a silent client alone), and `mem` shows no memory left behind.
 
 ## 11. The user's answers, 2026-12-27
 

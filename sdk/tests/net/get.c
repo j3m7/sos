@@ -74,8 +74,10 @@ int main(int argc, char **argv) {
     add(" HTTP/1.1\r\nHost: ");
     add(argv[1]);
     add("\r\nUser-Agent: net-get\r\nConnection: close\r\n\r\n");
-    if (len == sizeof text)
+    if (len == sizeof text) {
+        len = 0;
         return fail("the path is too long", -1);
+    }
     int n = write(c, text, len);
     if (n != (int)len)
         return fail("can't ask", c);
