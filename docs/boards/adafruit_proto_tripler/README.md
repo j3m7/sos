@@ -62,7 +62,8 @@ VSYS. The switch's third contact is not connected.
   `power` shows approximately the battery's voltage. On USB it says nothing about the battery.
 - **The Plus 2 W's regulator (AP7366) only steps down:** 3.3 V starts to sag when the battery nears
   3.4 V. The ADC's reference sags with it, so SOS's own voltage readings then come out too high.
-- **LEDs:** orange is charging; green is full, or no battery. Without USB both are off.
+- **LEDs:** orange is charging; green is full. Adafruit's guide says green with no battery too, but the
+  charger's output floats then (its datasheet, Table 5-1), so don't rely on it. Without USB both are off.
 - **Polarity:** the schematic shows no reverse-polarity protection. Check the battery's plug
   against the board's markings before connecting it.
 - **Other power inputs:** no connector, only the solder holes.
@@ -84,8 +85,9 @@ The Plus 2 W's BOOTSEL button, which SOS can read on GPIO45. Not tied to the Tri
 - Held for 3 seconds, it does what `poweroff --halt` does. The LED changes when the 3 seconds are
   up. A shorter press does nothing.
 - When the LED blinks fast and evenly it is safe to slide the switch to Off. RESET boots again.
-- If something is busy (a file open after 10 s, a format, a card job) it refuses, as `poweroff` does,
-  and the LED shows it.
+- If something is busy (a file open or a script or program running after 10 s, a format, a card job), or
+  the card didn't take its last writes, it refuses, as `poweroff` does, and the LED shows it.
+- Let go before a reset or before power comes back: held then, it starts the USB boot mode.
 - All of its feedback is on the Pico's green LED, so it works without the Tripler.
 - Test: long presses during heavy flash, PSRAM and card activity. The button also pulls the flash
   chip's select line low, through a diode and 1k.
@@ -93,7 +95,8 @@ The Plus 2 W's BOOTSEL button, which SOS can read on GPIO45. Not tied to the Tri
 ### 2. NeoPixel status light
 
 On GP28, for power and shutdown only; the Pico's green LED keeps its blink codes. A per-board
-setting, off by default (such as `led pixel 28`), which reserves the pin. Low brightness.
+setting, off by default (such as `led pixel 28`), which reserves the pin. Low brightness. It runs from
+3.3 V, which may be under the LED's rated minimum: check its colours, and what it draws when dark.
 
 | Light | Meaning | Needs step |
 |---|---|---|
@@ -117,7 +120,7 @@ polarity of the battery and of the cable against both boards.
 - `power` shows the voltage, the percentage and the state, such as `battery 3.92 V, 71%, charging`.
 - Charging: USB present and the level rising. Charged: USB present, near 100 % and no longer
   rising. This can lag; the Tripler's own LEDs show the charger's exact state.
-- It only measures: it can't disconnect the battery.
+- It only measures: it can't disconnect the battery, and it draws a little from it with the switch Off.
 
 ### 4. Low battery
 
@@ -131,8 +134,9 @@ On battery only:
 - **Power-on with a flat battery and no USB:** it stops early in boot, before mounting the card.
 
 With the switch still On, the halted board keeps drawing current from the SD card, the NeoPixel and
-the rest of 3.3 V. At a guessed 2 mA, the 5 % or so left at 3.5 V lasts two to three days: measure
-it. Use a battery with a built-in protection circuit.
+the rest of 3.3 V. At a guessed 2 mA, the 5 % or so left at 3.5 V lasts two to three days, but
+only in a low-power state SOS doesn't have yet: today's halt keeps the chip awake and would last hours.
+Measure both. Use a battery with a built-in protection circuit.
 
 ### Along the way
 
@@ -151,13 +155,13 @@ Not planned; it makes the slide switch itself start a clean shutdown. A paper de
 
 **The cut:** the top-side trace from the switch's "Off" leg to the ground strip beside it, 0.4 mm wide
 with about 1.5 mm exposed, under the "E" of "Enable". The nearest other copper on top is the GP17 via (the
-SD card's select), 1.3 mm away in the "O" of "Off"; GP17 also runs on the back of the board there.
+SD card's select) in the "O" of "Off": only about 0.7 mm away, edge to edge; GP17 also runs on the back of the board there.
 Afterwards the leg must not connect to ground. A solder bridge restores it.
 
 | Part (BSS138 or similar) | Drain | Source | Gate |
 |---|---|---|---|
 | Q1 | the switch's "Off" leg | GND | VSYS through 1M |
-| Q2 | Q1's gate | GND | HOLD (a free GPIO, such as GP10), with 100k to GND |
+| Q2 | Q1's gate | GND | HOLD (a free GPIO, such as GP10), with 8.2k to GND (100k isn't enough on A2 chips: erratum E9) |
 | Q3 | SENSE (such as GP11, internal pull-up) | GND | the switch's third contact, with 1M to GND |
 
 - SOS sets HOLD high early in boot. Switched off, SENSE goes high and the power stays on until SOS
@@ -171,7 +175,8 @@ Afterwards the leg must not connect to ground. A solder bridge restores it.
 about 0.5 V to give, so 10 s at 150 mA takes about 3 F, with inrush limiting and reverse blocking.
 The battery already holds the energy; only the enable signal has to wait.
 
-**Without the fuel gauge**, the battery could be read by two taps: its voltage from JST `+` through 200k to
-GP27, with 200k and 100 nF from there to ground; and the charge state from the green LED's anode
-through 10k to GP26 (near 0 V charging, about 2 to 2.5 V charged; measure first, it must stay under
-3.3 V). Never connect the charger's STAT pin directly: it goes to about 5 V.
+**No bare voltage taps.** Wiring the battery or the green LED to GP26 or GP27 through resistors, instead of
+the fuel gauge, feeds current into the chip's unpowered pins whenever the switch is Off. On the Plus
+2 W those header pins also reach GPIO40 and GPIO41, which allow only 0.5 V above their supply (RP2350
+datasheet, absolute maximum ratings). Each tap would need a MOSFET that disconnects it when 3.3 V is
+off, as the Plus 2 W has for VSYS. Never connect the charger's STAT pin directly: it goes to about 5 V.
