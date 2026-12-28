@@ -1,8 +1,8 @@
 # Several programs, a fair loop and boxed calls: overview
 
 Status (2026-12-27): **an overview, nothing of it is built.** The user agreed to the three areas and to the order
-of §6 in a conversation the same day. Each step gets a design note of its own before its code. §7 has the
-questions for the user, §8 what is not verified.
+of §6 in a conversation the same day, and answered the questions (§7). Each step gets a design note of its own before
+its code. A first experiment with boxed calls ran in QEMU and on dev-3 (§4.1). §8 says what is not verified.
 
 ## 1. Where SOS stands
 
@@ -104,13 +104,36 @@ they need.
 **Cost, estimated:** 2 to 3 KB of RAM, most of it the stack, and 2 to 4 KB of flash, once for all boxed calls. A
 parser's own memory is opened to it where it is, so it isn't needed twice.
 
+### 4.1 A first experiment
+
+2026-12-27, on the branch `boxcall-qemu` (`experiments/boxcall`), in no image: a boxed call with `http_req.c`, `mpu.c`
+and `core1_regions.c` as they are. It ran in QEMU (`mps3-an524`) and on dev-3, there from RAM and without SOS around it.
+
+- **It holds.** 33 cases, most of them hostile: writes and reads outside, running data, turning the MPU off, endless loops, a
+  full stack, bad stack pointers, the Non-secure state. Each ends as it should, core 0 goes on, and so do
+  the interrupts. The same on both, 20 rounds on the chip.
+- **The parser answers the same** in the box as outside, for 3,000 whole and damaged requests.
+- **Time at 150 MHz:** an empty boxed call takes 681 cycles, 4.5 µs, 247 of them the MPU's table. A browser's
+  request takes 65 µs outside and 70 µs in the box, 7% more. All of it from RAM: code in flash, and putting
+  `memguard.c`'s table back, will cost more.
+- **Stack:** the parser took about 100 bytes of it, an interrupt's frame included, so 2 KB is ample for it.
+
+**Two mistakes that QEMU found,** both real on the chip when put back:
+
+- A function whose last supervisor call can't push its frame faults first, and the call stays pending. Taken afterwards, it looked like
+  core 0's way in: the function ran again in QEMU, and the chip reset. The pending call has to be cleared, and the way in
+  has to be armed.
+- An interrupt that uses floating point, before the function does, leaves its values in s0 to s15 for it to read.
+  `FPCCR.CLRONRET` has the chip clear them. Step 3 should look whether core 1's box needs it too.
+
 ## 5. What the areas share
 
 - **The supervisor call, the MPU tables and the fault rules** of core 1's box serve both §2 and §4. Two copies that
   drift apart would be a risk of their own, so step 2 looks at what can be shared.
 - **Tests without a board.** Mistakes in switching and in faults depend on timing and are hard to repeat on a board.
-  `just test-sdk` already runs programs in an emulator (unicorn). Whether QEMU can run the switch, the MPU and the
-  faults themselves, as YasOS does with its kernel, is to be found out in step 2.
+  `just test-sdk` already runs programs in an emulator (unicorn). QEMU runs the switch, the MPU and the faults themselves:
+  `core1_box.c` works there unchanged, and every case of §4.1 ended as on the chip. What it can't show is time, the
+  cache, the Wi-Fi driver and the RP2350's own parts.
 
 ## 6. Steps
 
@@ -127,22 +150,22 @@ parser's own memory is opened to it where it is, so it isn't needed twice.
 - Step 2 depends on none of the others and could go first.
 - If step 1 finds calls that hold the loop too long, splitting them comes before step 4.
 
-## 7. Questions for the user
+## 7. Answers (the user, 2026-12-27)
 
-1. **How many programs at once?** Recommended: design for a small fixed number, 4, and start with 2.
-2. **Do Lua scripts share core 1 with programs?** Recommended: not in step 4, but nothing in the design should rule it
-   out. Until then a script needs core 1 to itself, as now.
-3. **The arena's default of 2 MB:** smaller, or as it is with each program saying what it needs? Recommended: decide
-   after measuring the IRC client and the mail reader.
-4. **How long may one call hold the loop?** Recommended: set it after step 1. A figure is needed to say which calls
-   have to be split.
-5. **Boxed calls on the Pico 2 W too?** Recommended: yes. It has the same exposure, and the cost is under 1% of its heap.
+All as recommended:
+
+1. **How many programs at once:** designed for a small fixed number, 4; the start is 2.
+2. **Lua scripts beside programs:** not in step 4, but nothing in the design rules it out. Until then a script needs
+   core 1 to itself, as now.
+3. **The arena:** fixed sizes to begin with. The aim is that the program's file says what it needs (the user). The file's header
+   has fields for the heap and the stack already, and today they can only make the arena larger than 2 MB.
+4. **How long one call may hold the loop:** set after step 1.
+5. **Boxed calls on the Pico 2 W too:** yes.
 
 ## 8. Not verified
 
-- The costs in §4, and what a switch or a boxed call takes in time.
+- The memory a boxed call costs in SOS (§4), its time with code in flash, and the time of a switch between programs.
 - That core 1 can be cleaned of a program without a reset (step 3). If it can't, §2 has to be thought over.
-- That a fault and a time limit on core 0 can end a call safely while interrupts, the Wi-Fi driver's among them,
-  go on.
-- That QEMU's model of the chip is near enough for §5.
+- That a fault and a time limit can end a call inside SOS, with the Wi-Fi driver's interrupts and SOS's own fault
+  handler. §4.1 had only a clock's and USB's.
 - How much of the PSRAM is really free on a board in use.
