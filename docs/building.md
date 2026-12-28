@@ -253,7 +253,7 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA MAIL HTTPD WIREGUARD IRC`), and
+On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD IRC (off: MAIL NATIVE PYTHON AP)` on a Pico 2 W), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 

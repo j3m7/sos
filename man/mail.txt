@@ -28,7 +28,9 @@ SYNOPSIS
 
 DESCRIPTION
     Mail is in images for the Pico Plus 2 W. One for a Pico 2 W has no
-    mail command, unless it was built with it.
+    mail command, unless it was built with it: before updating one to an
+    image without mail, 'mail remove' takes the accounts and their sealed
+    passwords off the card.
 
     Mail on the board is being built in phases. So far: accounts (adding
     one, listing them, checking that a login works), an account's folders,
