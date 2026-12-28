@@ -993,9 +993,9 @@ static void connected(void) {
     state = W_UP;
     relogin = sent_away = false;
     attempt = 0;
-    uint32_t worked = try_other & 1u << cur;    // what got it in is what the next join begins with
-    reset_failures();
-    try_other = worked;
+    uint32_t other = try_other;         // kept, or a network whose WPA3 fails would lose its turn with WPA2
+    reset_failures();                   // each time the board gets into another one
+    try_other = other;
     strcpy(addr_ssid, nets[cur].ssid);
     next_keepalive = make_timeout_time_ms(KEEPALIVE_MS);
     // Joined with the passphrase: its key is worked out and stored, for the joins to come; or, with
