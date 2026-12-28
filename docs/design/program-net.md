@@ -1,15 +1,15 @@
-# Connections, secrets and limits for programs: design note
+# Connections and secrets for programs: design note
 
 Status (2026-12-27): **a proposal, nothing is built.** It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
-questions for the user, §12 what is not verified.
+user's answers, §12 what is not verified.
 
 ## 1. Goal
 
 - **A client is a program on the card**, not firmware: IRC, mail, a web client. It is updated without
   flashing, and what it parses is parsed in the box (native.md §4).
-- **Generic calls only.** Core 0 knows connections, secrets and limits. IMAP, SMTP, HTTP and IRC are
+- **Generic calls only.** Core 0 knows connections and secrets. IMAP, SMTP, HTTP and IRC are
   libraries in `sdk/`.
 - **As few as will do**, since a call's number is a promise for good (native.md §5).
 
@@ -30,7 +30,6 @@ step 2), not assumed.
 | 44 | `POLL` | list, how many, ms | how many are ready, 0 when the time is over |
 | 45 | `SECRET_SEND` | `sos_secret_send_t`, its bytes | 0 once it is taken; `POLL` says when it is out |
 | 46 | `RANDOM` | to, bytes (256 at most) | how many |
-| 47 | `RESTRICT` | text, its bytes | 0 |
 
 `READ`, `WRITE` and `CLOSE` are the ones there are. The numbers follow the screen's (37 to 40) and are
 **provisional**: they are in test builds only until two different programs have used each call
@@ -148,43 +147,21 @@ Core 0 puts `before`, the secret and `after` together, encodes that if asked, an
 the server passes it on, instead of logging in. An IRC server takes a message from someone who has not
 logged in; a mail server normally doesn't. Use app passwords, as today.
 
-## 4. Limits a program puts on itself
+## 4. Limits of one program: later
 
-A generic `CONNECT` may go anywhere, and a program reads all its user can read. A program that parses
-what strangers send needs neither. So it says once what it needs, before it reads any of it, and
-core 0 refuses the rest until it ends. OpenBSD's `pledge` and `unveil` are the model.
-
-    connect imap.example.com:993
-    connect smtp.example.com:465
-    secret work
-    write /var/mail/1000
-    read /sys/tz
-
-- **Once, and for good:** a second `RESTRICT` is `EPERM`. No call lifts it.
-- **What isn't named is refused**, with `EACCES`: another server, another secret, any other path.
-  An empty text takes away all three kinds. What is open stays open.
-- **A path stands for itself and all below it.** That is safe to test as text: the paths are made
-  absolute first, and the file layer follows no link (ext4.md §4.7).
-- **It only takes away.** The user's own rights are tested as before.
-- 16 lines and 2 KB at most. A line that isn't understood refuses the whole call, so a program
-  never runs with less protection than it asked for. A program that gets `ENOSYS` from an older
-  firmware must stop.
-
-It protects against a program that goes wrong, not against one that was written to do harm: that one
-doesn't ask for limits. For that there are the gates (§5).
+A program can do all its user can: read each of their files, connect anywhere, send their secrets to the
+servers those are for. Holding one program to less (its servers, its secrets, its directories) is left to a
+**capabilities system for apps**, which the user plans for later (2026-12-27). It isn't designed here, and no call
+is set aside for it. Files, connections and secrets each have one place on core 0 where such a test fits.
 
 ## 5. Who may
 
-| | Gate | Default |
-|---|---|---|
-| Start a program | `/sys/bin/native`, as now | root only |
-| `CONNECT` from a program | `/sys/bin/native-net`, new | root only |
-| `secret` | the user, for their own | everyone |
+| | Who |
+|---|---|
+| Start a program | whom the gate `/sys/bin/native` lets, root only by default, as now ([groups.md](groups.md) §5) |
+| `CONNECT` from a program | whoever may start one. A right of its own comes with the capabilities |
+| `secret` | every user, for their own |
 
-- **The starter's credential is tested**, at the start, as for `/sys/bin/native`
-  ([groups.md](groups.md) §5.1), and kept with the program. Without it `CONNECT` is `EACCES` and all else works.
-- This stretches what a gate is, from starting a runtime to a right within one. The alternative is
-  none: whoever may start a program may connect. Scripts have it so, for HTTPS (`sos.http`).
 - **Root's programs run as "nobody"** and so have no secrets. That stays.
 - **No address is refused**, the local network's neither: `http` and `ssh` have it so. The filter of
   [firewall.md](firewall.md) is for what comes in.
@@ -194,7 +171,7 @@ doesn't ask for limits. For that there are the gates (§5).
 `native` refuses on cron's runner, "since a schedule can hold any command line" (native.md §12.4).
 Since then an entry has its user (permissions.md §8.1), so the reason is weaker, and a mail sync needs it:
 
-- An entry of a user's may start a program, as that user, by the same gates.
+- An entry of a user's may start a program, as that user, if the gate lets them.
 - Root's entry starts it as "nobody", as root's shell does. The boot script stays refused.
 - **Core 1 is taken:** the run is skipped and logged, as for an entry that comes due while another runs.
 - The entry's time limit stops it as `core1 stop` does. It has no terminal, and its input is at its end.
@@ -213,9 +190,9 @@ Since then an entry has its user (permissions.md §8.1), so the reason is weaker
 
 ## 8. Errors
 
-New numbers: `SOS_EPERM` (1). The rest exist: `EAGAIN` not now, `EACCES` the gate, a limit or a server
-that isn't the secret's, `ENOENT` no such secret, `EBUSY` the secret was sent on this connection already,
-`ENOMEM` not admitted, `EINVAL` the wrong kind or state, `EFAULT` a span outside the program.
+No new numbers. `EAGAIN` not now, `EACCES` a server that isn't the secret's or a connection without TLS,
+`ENOENT` no such secret, `EBUSY` the secret was sent on this connection already, `ENOMEM` not admitted, `EINVAL`
+the wrong kind or state, `EFAULT` a span outside the program.
 
 ## 9. Several programs later
 
@@ -223,7 +200,7 @@ Core 1 runs one task. Several native programs would need a scheduler and a mailb
 already keeps a program's registers whole between two calls. That is not planned here. This note only
 takes care not to stand in its way:
 
-- handles, limits, gates and waits belong to a program, never to "the" program;
+- handles and waits belong to a program, never to "the" program;
 - a call that waits says so by not being answered, so another program could run meanwhile;
 - the lock of §2.3 works between programs.
 
@@ -231,25 +208,22 @@ takes care not to stand in its way:
 
 | # | What | Judged by |
 |---|---|---|
-| 1 | `progconn.c`, calls 41 to 44 and 46, the gate; test builds only | Host tests with a scripted server. Hostile programs, one per call: spans outside, handles of others and closed ones, a connection left open, no pause |
+| 1 | `progconn.c`, calls 41 to 44 and 46; test builds only | Host tests with a scripted server. Hostile programs, one per call: spans outside, handles of others and closed ones, a connection left open, no pause |
 | 2 | **A board run:** a program that fetches a file over TLS and drops it | Its rate, and core 0's time in `load`, against `fetch`. *Stop if* core 0 works over 1.5 times as long as for `fetch`, and find out why |
 | 3 | `secret`, call 45 | Host tests: each rule of §3 broken once; a file edited, renamed, moved |
-| 4 | `RESTRICT` | Host tests and a fuzzer for the text; each kind refused after it |
-| 5 | **A small IRC client** in `apps/`, over the calls, with SASL | The interface: whatever it needs and can't have changes the calls now |
-| 6 | Cron (§6) | Host tests of the skip, the limit, the user |
-| 7 | The mail program's sync ([mail-program.md](mail-program.md)) uses the calls | Then the numbers are final and go into normal builds |
+| 4 | **A small IRC client** in `apps/`, over the calls, with SASL | The interface: whatever it needs and can't have changes the calls now |
+| 5 | Cron (§6) | Host tests of the skip, the limit, the user |
+| 6 | The mail program's sync ([mail-program.md](mail-program.md)) uses the calls | Then the numbers are final and go into normal builds |
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
-## 11. Questions for the user
+## 11. Decided by the user, 2026-12-27
 
-1. **A gate of its own for the network** (§5)? *Recommended: yes.* It lets root open programs to a
-   group without opening the network to them.
-2. **Programs from cron** (§6)? *Recommended: yes*, users' and root's entries; not the boot script.
-3. **Plain connections** at all? *Recommended: yes*, for servers on the local network. No secret ever
-   goes over one.
-4. **The IRC client:** a test of the interface only, or meant to replace the firmware's `irc` on the Plus
-   2 W? *Recommended:* decide after step 5.
+1. **A right of its own for the network:** yes, but as part of the later capabilities system, not now (§4, §5).
+2. **A program that limits itself** (a call like `pledge`): not now, for the same reason.
+3. **Programs from cron:** yes, users' and root's entries; not the boot script (§6).
+4. **Plain connections:** yes. No stored secret ever goes over one.
+5. **The IRC client:** whether it replaces the firmware's `irc` is decided after step 4.
 
 ## 12. Not verified
 

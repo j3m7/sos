@@ -88,9 +88,9 @@ change to send. Files whose names aren't SOS's are left alone.
 name any more. It is kept in the state for the report only.
 
 **A flag nobody set.** With this design a rename by any program of the user's reaches the server. That is
-the point of it, and how other Maildir programs work. A script can move mail to any folder with `sos.mail` now. What
-could do harm at scale is `T`, so a sync that meets more than 20 messages marked `T` that are also over
-half of the folder sends none of those, says so, and goes on with the rest; `--deletes` sends them.
+the point of it, and how mbsync with Mutt works. The worst of it is a faulty script that adds `T` to many
+messages: they go to Trash on the server, where they can be had back until the provider empties it. There is no
+limit on how many; the sync says how many it moved, on the screen and in the log.
 
 ## 5. Deletes and moves
 
@@ -193,14 +193,11 @@ It takes a fault in a parser first. Then it has what the program has:
 |---|---|
 | read and change this user's mail | that is the program's work |
 | send mail as the user, and so send out what it read | sending is in the same program |
+| read the user's other files, and connect to any server | nothing holds one program to less than its user (program-net.md §4) |
 
-It can't reach core 0's memory, keys, other users' files, the user's other files, or any other server: the
-program calls `RESTRICT` with the account's two servers, its secret and `/var/mail/<uid>` before it opens a
-message. It never has the password.
-
-The second row could be closed by a sending program of its own, once a program can start another or
-several can run. Until then the reader could be started without sending (`mail -r`), with SMTP left out
-of its limits (question 5).
+It can't reach core 0's memory, the keys or other users' private files, and it never has the password. Today such a
+fault is in the firmware and reaches all of that. The capabilities system planned for later can close the third
+row. The second needs a sending program of its own, once a program can start another or several can run.
 
 ## 9. From the old store to the new
 
@@ -219,7 +216,7 @@ of its limits (question 5).
 | 2 | **A board run:** the viewer's time on a large message; listing `cur/` with 500 and 2,000 files | *Stop and think again if* 2,000 take over 2 s: then the reader needs a list of its own |
 | 3 | **Renaming a file that is being read** (§6, A), in the file layer | Its tests on both backends: the reader reads on to the end; a writer still refuses; the log's rule as it was; cuts |
 | 4 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
-| 5 | The sync as a program, after steps 1 to 6 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
+| 5 | The sync as a program, after steps 1 to 5 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
 | 6 | The list, pager and editor as libraries | The emulator, with keys from a file |
 | 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
 | 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
@@ -236,15 +233,19 @@ board runs are asked for as [testing.md](../testing.md) has it.
 
 ## 11. Questions for the user
 
-1. **The Pico 2 W:** *Decided 2026-12-27:* it loses mail altogether.
-2. **`mailfilter`:** *Decided 2026-12-27:* deprecated; rules become a later feature of the program.
-3. **May any program's rename reach the server** (§4)? The design rests on it. *Recommended: yes*, with the
-   limit on many `T`s.
-4. **Root's mail:** root's programs run as "nobody", so root has none. *Recommended:* mail is for users.
-   *Lost:* root can no longer read or sync a user's account as `<user>/<name>`, as it can now.
-5. **`mail -r`**, a reader that can't send? *Recommended:* later, if at all.
-6. **While the reader is open, core 1 is taken:** no script, no `cc`, and a scheduled sync is skipped. Is
-   that good enough until programs can share core 1? *Recommended: yes*, as `$` syncs from the reader.
+Open:
+
+1. **The Maildir's rules** (§4, §5), which the design rests on: outside changes of flags and `T` reach the server, a
+   missing file never does, no limit on deletes. *Recommended: yes.*
+
+Decided 2026-12-27:
+
+2. **The Pico 2 W** loses mail altogether.
+3. **`mailfilter`** is deprecated; rules become a later feature of the program.
+4. **Root's mail:** none, mail is for ordinary users. *Lost:* root can no longer read or sync a user's account as
+   `<user>/<name>`, as it can now.
+5. **While the reader is open, core 1 is taken**, and a scheduled sync is skipped: good enough for now.
+6. **`mail -r`**, a reader that can't send: not now.
 
 ## 12. Not verified
 
