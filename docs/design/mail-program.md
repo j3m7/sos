@@ -132,14 +132,22 @@ marks kept for later (email-send.md §5.3) aren't needed.
 Accounts share nothing on the card, so nothing is locked for the board. The locks need no call: see
 program-net.md §2.3. They end with the program. **The price:** while a sync runs, `sd unmount` is refused.
 
-**In SOS a file that is open can't be renamed or removed** (`EBUSY`, ext4.md §4.3), other than on Linux.
-So:
+**Changing a file that is open.** Today the file layer refuses to rename, replace or remove an open file
+(`EBUSY`, ext4.md §4.3), other than Linux. It is a rule, not a limit of the disk format: it came over from
+FatFs, whose handles know where the file's directory entry is. A handle over ext4 knows the inode, which a
+rename leaves alone; renaming a *directory* above an open file works already. Two changes:
 
-- the reader opens a message, converts it, closes it, and only then renames it to add `S`;
-- whoever meets `EBUSY` tries again for a moment. The sync then passes the file over with its record as it
-  was; the reader says that the message is in use;
-- a new `.idx` or state that can't be put in place because the old one is being read is tried again,
-  then left for the next sync. Readers have them open for one read at a time.
+| | What | Size |
+|---|---|---|
+| A | **A plain rename goes ahead while the file is only being read.** Its readers read on. Refused as before: a file open for writing (whoever writes a `.part` finds it again by its path), and any path in `/sys/log`, which has its own rule | small: `fs_rename()`'s test of the source, and its tests |
+| B | **A replace or a remove goes ahead too, and readers keep the old contents.** The old file goes to `/.removing`, where long files go already and which every mount empties; the background passes over what is still open. Its space comes back at the last close | medium: the background's queue, power cuts, a full card, `sd unmount` |
+
+A comes first, as a change of its own, since the shell, SFTP and scripts gain by it too. With it the sync can
+change a message's flags while it is being read. B is for a new index over one that is being read, and for
+removing a message someone reads. It matters once programs share core 1, and can wait until then.
+
+Until B, whoever meets `EBUSY` tries again for a moment. The sync then passes the file over with its record as
+it was; an index or state that can't be put in place is left for the next sync.
 
 **A path that has gone** when it is opened: the reader looks for the UID in `cur/` once more.
 
@@ -175,8 +183,8 @@ from the same libraries:
   the program and the host's tests and fuzzers.
 - **Memory:** 2 MB of PSRAM, the default. No heap of core 0's but for the connection.
 
-**Lua:** `sos.mail` goes with the firmware's mail. A script can do its work with files: list `cur/`, read a
-message, write a `.move` request. A module in `apps/` does that, and `mailfilter` moves to it.
+**Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
+2026-12-27). Sorting mail by rules becomes a later feature of the mail program, not part of this work.
 
 ## 8. What a hostile message can still do
 
@@ -210,13 +218,14 @@ of its limits (question 5).
 |---|---|---|
 | 1 | **A message viewer as a program:** the MIME and HTML code, a file in, text out. On the PC only | The same text as the firmware's code gives, for the fuzzers' whole corpus, in the emulator. *Stop if* the compiler gets it wrong in ways we can't find |
 | 2 | **A board run:** the viewer's time on a large message; listing `cur/` with 500 and 2,000 files | *Stop and think again if* 2,000 take over 2 s: then the reader needs a list of its own |
-| 3 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
-| 4 | The sync as a program, after steps 1 to 6 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
-| 5 | The list, pager and editor as libraries | The emulator, with keys from a file |
-| 6 | The reader, reply, send | Then daily use beside the firmware's |
-| 7 | Mail leaves the Plus 2 W's image; `sos.mail` with it | The image's size, and that the Pico 2 W's still builds |
+| 3 | **Renaming a file that is being read** (§6, A), in the file layer | Its tests on both backends: the reader reads on to the end; a writer still refuses; the log's rule as it was; cuts |
+| 4 | The store (§3 to §6) as a library: state, flags, requests | Host tests. A cut before every card step, then a sync; **another writer's change before every step**, then a sync: nothing lost, nothing sent that nobody asked for. `fuzz_mail_sync` moved to it |
+| 5 | The sync as a program, after steps 1 to 6 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
+| 6 | The list, pager and editor as libraries | The emulator, with keys from a file |
+| 7 | The reader, reply, send | Then daily use beside the firmware's |
+| 8 | Mail leaves the Plus 2 W's image; `sos.mail` and `mailfilter` with it | The image's size, and that the Pico 2 W's still builds |
 
-The attack surface shrinks at step 7, not before. Each step is useful or harmless by itself, and board runs
+The attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and board runs
 are asked for as [testing.md](../testing.md) has it.
 
 ## 11. Questions for the user
