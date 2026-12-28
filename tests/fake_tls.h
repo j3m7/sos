@@ -15,11 +15,14 @@ struct tls_conn {
     uint16_t port;
     uint32_t timeout_ms;
     tls_state_t state;
+    unsigned steps;                     // how often it was advanced
+    unsigned opens_in;                  // it is TLS_READY after so many; 0: the test says when
     char in[8192];                      // to be read; after the last of it, `then`
     size_t in_at, in_len;
     tls_state_t then;                   // TLS_READY: nothing yet
     char sent[16384];
     size_t sent_len;
+    bool gone;                          // a write fails it, with what is left to read
     size_t room;                        // bytes it takes until the test gives more
     char again[4096];                   // a write that didn't fit
     size_t again_len;

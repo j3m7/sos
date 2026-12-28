@@ -53,7 +53,12 @@ tls_conn_t *tls_open_plain(const char *host, uint16_t port, const tls_opts_t *o,
 }
 
 bool tls_is_plain(const tls_conn_t *c) { return c->plain; }
-tls_state_t tls_poll(tls_conn_t *c) { return c->state; }
+tls_state_t tls_state(const tls_conn_t *c) { return c->state; }
+tls_state_t tls_poll(tls_conn_t *c) {
+    if (++c->steps == c->opens_in)
+        c->state = TLS_READY;
+    return c->state;
+}
 const char *tls_error(const tls_conn_t *c) { return c->error; }
 const tls_stats_t *tls_stats(const tls_conn_t *c) { return &c->stats; }
 
@@ -75,6 +80,10 @@ static int gives(tls_conn_t *c, void *buf, size_t len) {
 }
 
 static int takes(tls_conn_t *c, const void *buf, size_t len) {
+    if (c->gone) {
+        fake_tls_fails(c, "reset");
+        return -1;
+    }
     if (c->again_len && (c->again_len != len || memcmp(c->again, buf, len)))
         c->broken++;
     c->again_len = 0;

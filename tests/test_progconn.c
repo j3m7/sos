@@ -255,6 +255,39 @@ TEST(waiting) {
     CHECK_EQ(call(SOS_CALL_POLL, 0, 0, l, sizeof *l), -SOS_EINVAL);
 }
 
+// Each step of a handshake may take long: one a pass, whatever the program asks for meanwhile.
+TEST(steps) {
+    fresh();
+    int32_t h = opens("h", SOS_CONN_TLS);
+    tls_conn_t *c = &fake_tls[0];
+    c->state = TLS_HANDSHAKE;
+    sos_poll_t l[8];
+    for (int i = 0; i < 8; i++)
+        l[i] = (sos_poll_t){ h, SOS_POLL_READ | SOS_POLL_WRITE, 0 };
+    CHECK(!served(SOS_CALL_POLL, 1000, 0, l, sizeof l));
+    p.waiting = false;
+    CHECK_EQ(reads(h, 10), -SOS_EAGAIN);
+    CHECK_EQ(writes(h, "x"), -SOS_EAGAIN);
+    CHECK_EQ(call(SOS_CALL_START_TLS, (uint32_t)h, 0, NULL, 0), -SOS_EINVAL);
+    CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 4096, NULL, 0), sizeof(sos_conn_info_t));
+    CHECK_EQ(c->steps, 0);
+    progconn_tick(&p);
+    CHECK_EQ(c->steps, 1);
+}
+
+// The server said why and went: the write that finds out doesn't take that along.
+TEST(last_words) {
+    fresh();
+    int32_t h = opens("h", SOS_CONN_TLS);
+    fake_tls[0].state = TLS_READY;
+    fake_tls_gives(&fake_tls[0], "* BYE");
+    fake_tls[0].gone = true;
+    CHECK_EQ(writes(h, "NOOP"), 4);
+    CHECK_EQ(reads(h, 100), 5);
+    CHECK(!memcmp(data, "* BYE", 5));
+    CHECK_EQ(reads(h, 100), -SOS_EIO);
+}
+
 TEST(start_tls) {
     fresh();
     int32_t h = opens("h", SOS_CONN_CLEAR_FIRST);
@@ -316,6 +349,8 @@ TEST(info) {
     CHECK_EQ(i.flags, SOS_CONN_IS_TLS12 | SOS_CONN_DATES_UNCHECKED | SOS_CONN_CERT_KNOWN);
     CHECK(!strcmp(i.subject, "h") && !strcmp(i.issuer, "/CN=R"));
     CHECK_EQ(strlen(i.error), sizeof i.error - 1);
+    CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 20, NULL, 0), 20);
+    CHECK(!memcmp(data + 8, "a reason lo", 12));
     CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 8, NULL, 0), 8);
     CHECK_EQ(ans.len, 8);
     CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 7, NULL, 0), -SOS_EINVAL);
@@ -351,5 +386,6 @@ TEST(closing) {
     CHECK_EQ(fake_tls_opened, fake_tls_closed);
 }
 
-TEST_MAIN(RUN(whose); RUN(connect); RUN(not_open); RUN(reading); RUN(writing); RUN(waiting); RUN(start_tls); RUN(info);
+TEST_MAIN(RUN(whose); RUN(connect); RUN(not_open); RUN(reading); RUN(writing); RUN(waiting); RUN(steps); RUN(last_words);
+          RUN(start_tls); RUN(info);
           RUN(closing);)

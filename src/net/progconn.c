@@ -36,12 +36,23 @@ static bool carries(tls_state_t s) {            // the program's bytes
 }
 
 static int get(tls_conn_t *c, void *to, size_t n) {
-    return tls_poll(c) == TLS_CLEAR ? tls_clear_read(c, to, n) : tls_read(c, to, n);
+    return tls_state(c) == TLS_CLEAR ? tls_clear_read(c, to, n) : tls_read(c, to, n);
+}
+
+static void look_ahead(progconn_one_t *o) {
+    if (o->ahead_len || !carries(tls_state(o->c)))
+        return;
+    int n = get(o->c, o->ahead, sizeof o->ahead);
+    o->ahead_len = n > 0 ? (uint32_t)n : 0;
 }
 
 static void push_out(progconn_one_t *o) {
+    // First what the server said last: a write to one that has gone fails the connection, and with it goes
+    // what came before.
+    if (o->out_len)
+        look_ahead(o);
     while (o->out_at < o->out_len) {
-        tls_state_t s = tls_poll(o->c);
+        tls_state_t s = tls_state(o->c);
         if (!carries(s)) {
             if (s == TLS_CLOSED || s == TLS_FAILED)
                 o->out_at = o->out_len = 0;     // it will never go
@@ -66,7 +77,7 @@ static void one_close(progconn_one_t *o) {
 void progconn_tick(progconn_t *p) {
     for (int i = 0; i < SOS_CONN_MAX; i++)
         if (p->one[i].c) {
-            tls_poll(p->one[i].c);
+            tls_poll(p->one[i].c);          // the only place: each may be a costly step of a handshake
             push_out(&p->one[i]);
         }
 }
@@ -111,11 +122,11 @@ static int32_t do_connect(progconn_t *p, const uint8_t *data, uint32_t len) {
 }
 
 static int32_t do_start_tls(progconn_one_t *o) {
-    if (tls_poll(o->c) != TLS_CLEAR)
+    if (tls_state(o->c) != TLS_CLEAR)
         return -SOS_EINVAL;
     push_out(o);
     if (o->out_len)
-        return tls_poll(o->c) == TLS_CLEAR ? -SOS_EAGAIN : -SOS_EIO;
+        return tls_state(o->c) == TLS_CLEAR ? -SOS_EAGAIN : -SOS_EIO;
     if (o->ahead_len) {                         // tls_start_tls() can't see these
         tls_clear_fail(o->c, "the server sent more than its answer before TLS began");
         return -SOS_EIO;
@@ -137,7 +148,7 @@ static uint16_t state_of(tls_state_t s) {
 }
 
 static int32_t do_info(progconn_one_t *o, uint32_t room, uint8_t *data, openfiles_ans_t *ans) {
-    sos_conn_info_t i = { .state = state_of(tls_poll(o->c)) };
+    sos_conn_info_t i = { .state = state_of(tls_state(o->c)) };
     if (room < offsetof(sos_conn_info_t, error))
         return -SOS_EINVAL;
     const tls_stats_t *st = tls_is_plain(o->c) ? NULL : tls_stats(o->c);
@@ -151,6 +162,8 @@ static int32_t do_info(progconn_one_t *o, uint32_t room, uint8_t *data, openfile
     snprintf(i.error, sizeof i.error, "%s", tls_error(o->c));
     i.bytes = room < sizeof i ? room : (uint32_t)sizeof i;
     memcpy(data, &i, i.bytes);
+    if (i.bytes > offsetof(sos_conn_info_t, error))
+        data[i.bytes - 1] = 0;                  // a text cut by the room keeps its zero
     ans->len = i.bytes;
     return (int32_t)i.bytes;
 }
@@ -171,14 +184,14 @@ static int32_t do_read(progconn_one_t *o, uint32_t want, uint8_t *data, openfile
         ans->len = n;
         return (int32_t)n;
     }
-    if (carries(tls_poll(o->c))) {
+    if (carries(tls_state(o->c))) {
         int got = get(o->c, data, want);
         if (got > 0) {
             ans->len = (uint32_t)got;
             return got;
         }
     }
-    switch (tls_poll(o->c)) {
+    switch (tls_state(o->c)) {
     case TLS_CLOSED: ans->end = true; return 0;
     case TLS_FAILED: return -SOS_EIO;
     default:         return -SOS_EAGAIN;
@@ -189,7 +202,7 @@ static int32_t do_write(progconn_one_t *o, const uint8_t *data, uint32_t len) {
     if (len > SOS_IO_MAX)
         return -SOS_EINVAL;
     push_out(o);
-    tls_state_t s = tls_poll(o->c);
+    tls_state_t s = tls_state(o->c);
     if (s == TLS_CLOSED || s == TLS_FAILED)
         return -SOS_EIO;
     if (!carries(s) || o->out_len)
@@ -203,16 +216,13 @@ static int32_t do_write(progconn_one_t *o, const uint8_t *data, uint32_t len) {
 static uint16_t ready(progconn_one_t *o, uint16_t want) {
     uint16_t got = 0;
     if (want & SOS_POLL_READ) {
-        if (!o->ahead_len && carries(tls_poll(o->c))) {
-            int n = get(o->c, o->ahead, sizeof o->ahead);
-            o->ahead_len = n > 0 ? (uint32_t)n : 0;
-        }
-        tls_state_t s = tls_poll(o->c);
+        look_ahead(o);
+        tls_state_t s = tls_state(o->c);
         if (o->ahead_len || s == TLS_CLOSED || s == TLS_FAILED)
             got |= SOS_POLL_READ;
     }
     push_out(o);
-    tls_state_t s = tls_poll(o->c);
+    tls_state_t s = tls_state(o->c);
     if ((want & SOS_POLL_WRITE) && !o->out_len && (carries(s) || s == TLS_CLOSED || s == TLS_FAILED))
         got |= SOS_POLL_WRITE;                  // or it says -SOS_EIO
     return s == TLS_FAILED ? got | SOS_POLL_FAILED : got;

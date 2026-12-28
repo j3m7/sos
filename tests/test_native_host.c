@@ -1751,19 +1751,63 @@ TEST(connections) {
     nothing_held();
 }
 
+// However it ends: Ctrl-C, its session lost, `core1 stop`. Idle, waiting, or in a close that waits.
 TEST(connections_of_a_stopped_one) {
-    for (int waiting = 0; waiting < 2; waiting++) {
-        connects();
-        if (waiting)
-            waits_for(SOS_POLL_FOREVER);
-        CHECK(!step(true));             // Ctrl-C
-        polls(1);
-        CHECK_EQ(fake_tls_closed, 0);   // not under a program that core 1 still runs
-        core1_ends(NATIVE_STOPPED, 0);
-        polls(3);
-        CHECK_EQ(fake_tls_closed, 1);
-        nothing_held();
+    for (int how = 0; how < 3; how++) {
+        for (int at = 0; at < 3; at++) {
+            connects();
+            if (at == 1)
+                waits_for(SOS_POLL_FOREVER);
+            if (at == 2) {
+                fake_tls[0].room = 0;
+                CHECK_EQ(call(SOS_CALL_WRITE, SOS_CONN_FIRST, 0, "bye").value, 3);
+                t->req = (openfiles_req_t){ .number = SOS_CALL_CLOSE, .arg = { SOS_CONN_FIRST } };
+                t->mail = NATIVE_ASKED;
+                due_at = 0;
+                polls(2);
+                CHECK_EQ(t->mail, NATIVE_ASKED);
+                CHECK_EQ(due_at, now + 2000000);
+            }
+            if (how == 0)
+                CHECK(!step(true));
+            else if (how == 1)
+                native_forget(&sh);
+            else
+                kind->stop(&sh);
+            polls(1);
+            CHECK_EQ(fake_tls_closed, 0);       // not under a program that core 1 still runs
+            core1_ends(NATIVE_STOPPED, 0);
+            while (how == 2 && step(false)) {}
+            polls(3);
+            CHECK_EQ(fake_tls_closed, 1);
+            nothing_held();
+        }
     }
+}
+
+// While it calculates its connections open, and under its screen its waits are served.
+TEST(connections_go_on) {
+    connects();
+    fake_tls[0].state = TLS_HANDSHAKE;
+    fake_tls[0].opens_in = fake_tls[0].steps + 3;
+    polls(3);
+    CHECK_EQ(fake_tls[0].state, TLS_READY);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    waits_for(SOS_POLL_FOREVER);
+    fake_tls_gives(&fake_tls[0], "x");
+    CHECK(view());
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    CHECK_EQ(t->ans.value, 1);
+    t->mail = NATIVE_NO_MAIL;
+    core1_ends(NATIVE_EXITED, 0);
+    while (fs.ops && view()) {}
+    while (step(false)) {}
+    CHECK_EQ(fake_tls_closed, 1);
+    nothing_held();
 }
 #else
 // Provisional: an image without the test commands has none of these calls.
@@ -1784,6 +1828,7 @@ TEST_MAIN(
 #ifdef SOS_TEST_COMMANDS
     RUN(connections);
     RUN(connections_of_a_stopped_one);
+    RUN(connections_go_on);
 #else
     RUN(no_connections);
 #endif
