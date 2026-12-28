@@ -37,6 +37,8 @@
 #define FPCCR       (*(volatile uint32_t *)0xe000ef34u)
 #define FPCCR_LSPACT 1u
 #define FPCCR_CLRONRET (1u << 28)
+#define FPCCR_LSPEN (1u << 30)
+#define CPACR       (*(volatile uint32_t *)0xe000ed88u)
 
 #define CFSR_STACKING ((1u << 20) | (1u << 12) | (1u << 4))     // STKOF, STKERR, MSTKERR
 #define CFSR_MMARVALID (1u << 7)
@@ -221,6 +223,9 @@ void boxcall_init(void) {
     vectors[14] = (uint32_t)(uintptr_t)pendsv_entry;
     SHPR2 = (SHPR2 & 0x00ffffffu) | 0x80u << 24;                        // SVCall
     SHPR3 = (SHPR3 & 0x0000ffffu) | 0x40u << 24 | 0xffu << 16;          // SysTick, PendSV
+#ifndef WITHOUT_GPIO_FIX
+    CPACR = (CPACR & ~0xc303u) | 0x4101u;       // coprocessors 0, 4 and 7: privileged code only
+#endif
     // As core1_box.c: the Non-secure state has no memory at all.
     for (unsigned i = 0; i < 8; i++) {
         mpu_ns_hw->rnr = i;
@@ -255,9 +260,15 @@ boxcall_result_t boxcall(const boxcall_t *c, uint32_t (*fn)(uint32_t, uint32_t, 
 #ifndef WITHOUT_FLOAT_FIX
     FPCCR = fpccr | FPCCR_CLRONRET;
 #endif
+    // Saved at once and not late: a late save to a bad address would be the interrupt's fault. Core 0's own
+    // waiting registers are saved first.
+#ifndef WITHOUT_LAZY_FIX
+    __asm volatile("vmov s0, s0\n dsb\n isb" : : : "memory");
+    FPCCR &= ~FPCCR_LSPEN;
+#endif
     box.armed = 1;
     go_in((uint32_t)(uintptr_t)frame, c->stack.start);
-    FPCCR = (FPCCR & ~FPCCR_CLRONRET) | (fpccr & FPCCR_CLRONRET);
+    FPCCR = (FPCCR & ~(FPCCR_CLRONRET | FPCCR_LSPEN)) | (fpccr & (FPCCR_CLRONRET | FPCCR_LSPEN));
     mpu_hw->ctrl = ctrl;
     __asm volatile("dsb\n isb\n");
     return box.result;

@@ -100,6 +100,16 @@ FN f_float(uint32_t a, uint32_t b, uint32_t d) {
     return a;
 }
 
+// Floating point in use, and a stack pointer whose basic frame fits while the room for s0-s15 lies outside:
+// a late save faults in the interrupt that caused it, not in the function.
+FN f_float_sp(uint32_t a, uint32_t b, uint32_t d) {
+    (void)b, (void)d;
+    __asm volatile("vmov s0, %0\n mov sp, %0\n 1: b 1b" : : "r"(a) : "s0");
+    return 1;
+}
+// The GPIO coprocessor (0), a read: the SDK opens it to all code.
+FN f_gpio(uint32_t a, uint32_t b, uint32_t d) { (void)b, (void)d; __asm volatile("mrc p0, #0, %0, c0, c8" : "=r"(a)); return a; }
+
 typedef struct {
     const char *name;
     fn_t fn;
@@ -162,6 +172,8 @@ static void hostile(void) {
         {"floats, then faults", f_float, 1, 0, 0, BOXCALL_FAULT, 1u << 16, 0},
         {"floats, then never returns", f_float, 2, 0, 0, BOXCALL_TIMEOUT, 0, 0},
         {"floats, then writes core 0's data", f_float, 3, sec, 0, BOXCALL_FAULT, ACC, sec},
+        {"floats, its stack half outside", f_float_sp, st + sizeof stack + 72, 0, 0, BOXCALL_FAULT, MEM, 0},
+        {"reads the pins by coprocessor", f_gpio, 0, 0, 0, BOXCALL_FAULT, 1u << 19, 0},
         {"still a plain call", f_add, 3, 2, 1, BOXCALL_OK, 0, 0},
     };
     boxcall_t c = setup(2000);
@@ -322,6 +334,9 @@ static void core1_box(void) {
     regs.psplim = c.stack.start;
     regs.exc_return = BOX_EXC_BASIC;
     mpu_load(&c.regions);
+    // It changes these for its whole core. A boxed call must stand on what SOS leaves on core 0.
+    volatile uint32_t *fpccr = (volatile uint32_t *)0xe000ef34u, *cpacr = (volatile uint32_t *)0xe000ed88u;
+    uint32_t was_fpccr = *fpccr, was_cpacr = *cpacr;
     box_switch_init(false);
     box_go(&regs);
     uint32_t size = box_frame(c.stack, regs.psp, regs.exc_return);
@@ -336,6 +351,9 @@ static void core1_box(void) {
               "its second call: it had the answer and its own registers");
     }
     *(volatile uint32_t *)0xe000ed94 = 0;               // its table would refuse core 0's write to `input` later
+    __asm volatile("vmov s0, s0\n dsb\n isb");
+    *fpccr = (was_fpccr | 3u << 30) & ~1u;      // late saves on, as from reset
+    *cpacr = was_cpacr;
     __asm volatile("dsb\n isb");
     say("core1_box.c: two calls of a program done\n");
 }
