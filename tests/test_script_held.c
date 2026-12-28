@@ -115,17 +115,41 @@ TEST(root_takes_a_held_file) {
     script_held_release(&h);
 }
 
+// Renamed between two chunks, with another file put at its name: the reading goes on in the file it
+// began, and a new one, from the start, is the name's file.
+TEST(a_held_file_renamed_reads_on_and_a_new_reading_opens_the_name) {
+    card_new();
+    CHECK(layer_put_file("/m.lua", 20000, 3, 0));
+    CHECK(layer_put_file("/n.lua", 20000, 4, 0));
+    memset(&h, 0, sizeof(h));
+    size_t got;
+    static uint8_t first[CHUNK], next[CHUNK], want[CHUNK], other[CHUNK];
+    CHECK_EQ(script_held_read(&h, "/m.lua", CHUNK, 5, 0, want, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/n.lua", 0, 5, 0, other, CHUNK, &got), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/m.lua", 0, 5, 0, first, CHUNK, &got), FS_OK);
+    CHECK(h.open && memcmp(first, other, CHUNK) != 0);
+    CHECK_EQ(fs_rename(&FS_USER, "/m.lua", "/old.lua", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_USER, "/n.lua", "/m.lua", 0), FS_OK);
+    CHECK_EQ(script_held_read(&h, "/m.lua", CHUNK, 5, 0, next, CHUNK, &got), FS_OK);
+    CHECK(got == CHUNK && !memcmp(next, want, CHUNK));
+    CHECK(h.open);
+    CHECK_EQ(script_held_read(&h, "/m.lua", 0, 5, 0, next, CHUNK, &got), FS_OK);
+    CHECK(got == CHUNK && !memcmp(next, other, CHUNK));
+    script_held_release(&h);
+}
+
 TEST(a_held_file_cant_be_replaced_and_a_card_change_refuses) {
     card_new();
     CHECK(layer_put_file("/m.lua", 20000, 3, 0));
     memset(&h, 0, sizeof(h));
     size_t got;
     uint8_t buf[CHUNK];
+    CHECK(layer_put_file("/n.lua", 100, 4, 0));
     CHECK_EQ(script_held_read(&h, "/m.lua", 0, 5, 0, buf, CHUNK, &got), FS_OK);
     CHECK(h.open);
     // The same user's rm or a download's replace, mid-read: refused, not spliced.
     CHECK_EQ(fs_remove(&FS_USER, "/m.lua"), FS_BUSY);
-    CHECK_EQ(fs_rename(&FS_USER, "/m.lua", "/n.lua", 0), FS_BUSY);
+    CHECK_EQ(fs_rename(&FS_USER, "/n.lua", "/m.lua", FS_RENAME_REPLACE), FS_BUSY);
     // The card changed (another generation): the next chunk is refused and nothing stays held.
     CHECK_EQ(script_held_read(&h, "/m.lua", CHUNK, 6, 0, buf, CHUNK, &got), SCRIPT_HELD_CARD_CHANGED);
     CHECK(h.kind == SCRIPT_HELD_NONE && !h.open);
@@ -205,7 +229,7 @@ TEST(an_idle_handle_is_closed_and_reopened_at_its_place) {
     CHECK_EQ(script_held_read(&h, "/w.bin", 0, 1, t, buf, CHUNK, &got), FS_OK);
     script_held_idle(&h, t + SCRIPT_HELD_IDLE_US - 1);
     CHECK(h.open);                                      // not yet
-    CHECK_EQ(fs_rename(&FS_USER, "/w.bin", "/x.bin", 0), FS_BUSY);
+    CHECK_EQ(fs_remove(&FS_USER, "/w.bin"), FS_BUSY);
     script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
     CHECK(!h.open);
     CHECK_EQ(fs_rename(&FS_SYSTEM, "/w.bin", "/x.bin", 0), FS_OK);     // no longer locked
@@ -929,6 +953,7 @@ TEST_MAIN(
     RUN(an_empty_file_read_again_is_looked_at);
     RUN(a_file_is_opened_once_and_read_whole);
     RUN(root_takes_a_held_file);
+    RUN(a_held_file_renamed_reads_on_and_a_new_reading_opens_the_name);
     RUN(a_held_file_cant_be_replaced_and_a_card_change_refuses);
     RUN(a_directory_is_opened_once_and_each_entry_comes_once);
     RUN(an_idle_handle_is_closed_and_reopened_at_its_place);

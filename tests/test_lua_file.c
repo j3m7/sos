@@ -554,6 +554,10 @@ TEST(os_files) {
     PRINTS("io.open('c', 'w'):write('x') print(os.rename('c', 'd')) io.open('d'):read(1) print(os.remove('d'))",
            "true\ntrue\n");
     PRINTS("local f = io.open('e', 'w') print((select(3, os.remove('e')))) f:close() print(os.remove('e'))", "16\ntrue\n");
+    // One it reads is renamed and read on; one it writes isn't.
+    PRINTS("local f = io.open('a') io.write(f:read(1)) print(os.rename('a', 'g')) print(f:read('a')) f:close() "
+           "f = io.open('g', 'a') print((select(3, os.rename('g', 'a')))) f:close() print(os.rename('g', 'a'))",
+           "ntrue\new\n16\ntrue\n");
     CHECK_EQ(fs_mkdir(&ANN, "/home/dir"), FS_OK);
     PRINTS("print(os.remove('dir')) print((select(3, os.remove('dir'))))", "true\n2\n");
     FAILS("os.remove('a\\0b')", "NUL byte");

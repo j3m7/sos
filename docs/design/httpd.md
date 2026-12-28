@@ -209,7 +209,7 @@ someone takes the file. For each chunk:
   holds it until the whole response's limit (§7), about 21 minutes for 10 MB. And while any file is
   open, everyone's opens, removes and renames look their path up once more, to ask the table (not
   measured).
-- **A directory above the file** renamed or closed off doesn't stop a transfer that is running: like
+- **The file, or a directory above it,** renamed or closed off doesn't stop a transfer that is running: like
   the `chmod`, it counts from the next request, or from when the file is opened again.
 
 **One buffer serves every connection.** lwIP copies what it sends (`LWIP_NETIF_TX_SINGLE_PBUF`),

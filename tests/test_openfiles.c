@@ -314,6 +314,22 @@ TEST(a_full_card) {
     c_close(fd);
 }
 
+// rename() of a file that is open: to read, it reads on; to write, EBUSY.
+TEST(rename_while_open) {
+    setup();
+    put("a", "hello");
+    int32_t fd = c_open("a", SOS_O_RDONLY, 0);
+    CHECK_EQ(c_read(fd, 2), 2);
+    CHECK_EQ(c_rename("a", "b"), 0);
+    CHECK_EQ(c_read(fd, 10), 3);
+    CHECK(!memcmp(data, "llo", 3));
+    CHECK_EQ(c_close(fd), 0);
+    CHECK(holds("b", "hello"));
+    fd = c_open("b", SOS_O_WRONLY, 0);
+    CHECK_EQ(c_rename("b", "a"), -SOS_EBUSY);
+    CHECK_EQ(c_close(fd), 0);
+}
+
 TEST(names) {
     setup();
     put("a", "A");
@@ -697,6 +713,7 @@ TEST_MAIN(
     RUN(append_writes_at_the_end);
     RUN(gaps);
     RUN(a_full_card);
+    RUN(rename_while_open);
     RUN(names);
     RUN(stat_and_fstat);
     RUN(rights);
