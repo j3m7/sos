@@ -40,7 +40,7 @@ flag nobody set" (§6a). The first is gone with ext4 (50 to 90 ms). The second i
 | `cur/` file names | what the user wants, and what is here | anyone; the sync |
 | `requests/`, new (§5) | moves, and deletes for good | anyone; the sync removes them |
 | `<folder>.state` | what the server had when we last agreed | **the sync only** |
-| `<folder>.idx`, `.idx.new` | date, sender, subject; whether only the header is here | the sync only |
+| `<folder>.idx` | date, sender, subject; whether only the header is here | the sync only |
 | `server-folders`, `owner` | as now | the sync only |
 | `_drafts/`, `_out/`, `_saved/` | as now | the reader, sending |
 
@@ -50,7 +50,9 @@ index.
 **The state** (`SOSMST3`) keeps UID, size, the agreed flags and whether the message is stored, whole or
 header only. The pending flags, DELETE, MOVE and their targets go.
 
-**The index** gets a bit in each record for "header only", which the reader takes from the state today.
+**The index** gets a bit in each record for "header only", which the reader takes from the state today,
+and is version 2 by that: the firmware takes it for no index. There is no `.idx.new`: the sync has all summaries in memory and writes
+them once, at a folder's end.
 
 ## 4. Flags
 
@@ -252,15 +254,18 @@ the firmware's `mail read`, and why more than twice the message is read.
 
 **Step 4 and the sync of step 5, as written** (`apps/mail/store.c`, `sync.c`; on the PC only): a program may wait, so the sync is
 written from top to bottom: 950 lines, and 530 for the store, where the firmware's `sync.c` alone has 2,400, its index's included. It keeps the
-firmware's session, parser and names. `tests/test_mail_app_sync.c` runs it against the fake server, over the PC's files: some 3,130
+firmware's session, parser and names. `tests/test_mail_app_sync.c` runs it against the fake server, over the PC's files: some 3,490
 syncs that are disturbed at one step each, by a cut, another program's change, a card that refuses that write or all from then on, a
 connection that drops, a command that is refused, or a change at the server. After two whole syncs both sides agree, no message is lost, and every flag is
-what whoever changed it wanted. Of 38 faults planted in the code the tests catch 37; the other takes a message that the server sends
+what whoever changed it wanted. Of 52 faults planted in the code the tests catch 51; the other takes a message that the server sends
 unasked. A server without `MOVE` gets one copy only: until the message is marked, the state remembers the one in Trash, and a file `.copied` beside
 the request, with its target, the one of a move. To ask anew or to take it back removes that file first, so nothing is ever marked for a copy
 that was meant for elsewhere. After a cut
 between the server's answer and that memory, or a lost answer, a second copy can still be made.
-*Not yet:* the index (`.idx`), the lock, the accounts, the program itself, its fuzzer, a run in the emulator.
+**The index, as written** (`apps/mail/index.c`): a summary is made from the message as it comes, in memory, by the firmware's code
+(`src/mail/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
+at the next sync. An index that can't be read or written never fails a sync.
+*Not yet:* the lock, the accounts, the program itself, its fuzzer, a run in the emulator.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).

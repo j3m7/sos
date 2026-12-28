@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "mail/maildir.h"
+#include "index.h"
 #include "store.h"
 
 #define FLAGS (IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_FLAGGED | IMAP_FLAG_DRAFT)     // what both sides have
@@ -53,6 +54,8 @@ struct sync {
     store_files_t files;
     store_req_t *req;
     unsigned reqs, unsaved;
+    index_t index;
+    char index_path[STORE_PATH];        // "": not read yet
     // The message coming in.
     struct { uint32_t uid, limit; bool taken; } batch[SYNC_BATCH];
     unsigned nbatch;
@@ -782,6 +785,7 @@ static void take_message(sync_t *y, uint32_t uid) {
     }
     r->state = (uint8_t)(STORE_HERE | (y->headers ? STORE_HEADER | (r->state & STORE_OVERSIZED) : 0));
     w->has_file = true;
+    index_put(&y->index, uid, y->headers, y->body, y->body_n);
     if (y->headers)
         y->st->headers++;
     else
@@ -850,6 +854,39 @@ static bool download(sync_t *y, int kind) {
     return true;
 }
 
+// --- the summaries -------------------------------------------------------------------------------------
+
+// For messages that have none, from their files; then the index. The sync is done by now: an error only leaves it to the next.
+static void summaries(sync_t *y, bool ok) {
+    if (!y->index_path[0] || y->card_failed)
+        return;
+    index_sort(&y->index);
+    for (unsigned i = y->state.n; ok && i--;) {
+        const store_rec_t *r = &y->state.r[i];
+        char path[STORE_PATH + 64];
+        unsigned n;
+        const store_file_t *f = store_files_of(&y->files, r->uid, &n);
+        if (!(r->state & STORE_HERE) || !n || index_has(&y->index, r->uid) || !file_path(y, path, r->uid, f->flags))
+            continue;
+        if (y->env.stop && y->env.stop(y->env.arg))
+            break;                      // not `stopped`: the messages are all there
+        int fd = open(path, O_RDONLY);
+        if (fd < 0)
+            continue;                   // renamed since
+        size_t at = 0;
+        ssize_t k = 0;
+        while (at < MAIL_HDR_WINDOW && (k = read(fd, y->body + at, MAIL_HDR_WINDOW - at)) > 0)
+            at += (size_t)k;
+        close(fd);
+        if (k < 0)
+            continue;
+        index_put(&y->index, r->uid, r->state & STORE_HEADER, y->body, at);
+        y->st->summarized++;
+    }
+    if (y->index.changed && !index_save(y->index_path, y->uidvalidity, &y->index))
+        y->st->index_failed = true;
+}
+
 // --- a folder ------------------------------------------------------------------------------------------
 
 static bool prepare(sync_t *y) {
@@ -894,6 +931,10 @@ static bool folder(sync_t *y) {
         if (!save(y))
             return false;
     }
+    if (mail_index_path(y->o->state, false, y->index_path, sizeof y->index_path))
+        index_load(y->index_path, y->uidvalidity, &y->index);
+    else
+        return fail(y, "a bad option", NULL);
     if (!list_server(y))
         return false;
     if (!store_list(y->o->maildir, y->uidvalidity, &y->files))
@@ -913,7 +954,10 @@ static bool folder(sync_t *y) {
         return false;
     for (unsigned i = 0; i < y->rows; i++)
         y->st->listed += !y->row[i].beyond;
-    return decide(y) && send_changes(y) && drop_gone(y) && download(y, 1) && download(y, 2) && save(y);
+    if (!decide(y) || !send_changes(y) || !drop_gone(y))
+        return false;
+    index_keep(&y->index, &y->state);
+    return download(y, 1) && download(y, 2) && save(y);
 }
 
 bool sync_folder(sync_t *y, const sync_opts_t *o, sync_stats_t *stats) {
@@ -926,7 +970,9 @@ bool sync_folder(sync_t *y, const sync_opts_t *o, sync_stats_t *stats) {
     y->card_failed = y->body_on = false;
     y->files.n = 0;
     mail_session_handler(y->s, &handler, y);
+    y->index_path[0] = '\0';
     bool ok = folder(y);
+    summaries(y, ok);
     mail_session_handler(y->s, NULL, NULL);
     free(y->req);
     y->req = NULL;

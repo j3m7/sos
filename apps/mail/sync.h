@@ -50,10 +50,12 @@ typedef struct {
     uint32_t old_requests, bad_requests;
     uint32_t twice;                     // messages with two files, and nothing to tell which is meant
     uint32_t oversized;                 // more came than the server had said
+    uint32_t summarized;                // summaries made from files, as the index had none
     uint64_t bytes;
     bool reset;                         // the server numbered the folder anew: the copy here was emptied
     bool state_broken;                  // the state couldn't be read: taken for none
     bool uncertain;                     // the server's list wasn't whole: nothing was removed
+    bool index_failed;                  // the summaries couldn't be written: at the next sync
     bool stopped;                       // by stop() or bytes_cap: the rest at the next sync
 } sync_stats_t;
 
@@ -66,7 +68,7 @@ typedef struct {
 
 typedef struct sync sync_t;
 
-// About 1.2 MB; NULL: no memory. It can sync any number of folders over s, one after the other.
+// About 1.6 MB; NULL: no memory. It can sync any number of folders over s, one after the other.
 sync_t *sync_new(mail_session_t *s, const sync_env_t *env);
 void sync_free(sync_t *y);
 
