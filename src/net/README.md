@@ -245,7 +245,7 @@ access points offer together:
 |---|---|
 | WPA2 | WPA2 |
 | WPA3 | WPA3 |
-| both | WPA3 |
+| both | WPA3; if the tries of a round fail and it never worked there, WPA2 and WPA3 in turn |
 | not known: hidden, or not seen by the scan | WPA2, and after the tries of a round WPA3, in turn |
 | anything, for a network joined with WPA3 before | WPA3; not at all if it isn't on offer |
 
@@ -255,7 +255,9 @@ access points offer together:
   never counts the login (georgerobotics/cyw43-driver issue 161, fixed there in #176, which isn't in our
   SDK): SOS lost the link after 43,120 s in a run of 13 hours, and joined anew in 3 s. Now it keeps the
   state going, the address and the network's "connected", and joins anew only if no login has begun after
-  2.5 s, it isn't through after 5 s, or it is refused. Tried with a life of 20 s (`wifi iovar`, before the
+  2.5 s, it isn't through after 5 s, it is refused, or it is in for 3 s without keys (`keys_lost()`). A
+  board that the access point sends away joins anew at once: the chip doesn't log in by itself then, and
+  `__wrap_cyw43_cb_process_async_event()` sees the message. Tried with a life of 20 s (`wifi iovar`, before the
   join): 1.3 to 1.5 s without network, 8 of 8, and downloads of 12 MB ran on across it. An SOS access point
   with `wpa3-wpa2` doesn't let the chip's own login in; the join anew came after 4 s and the network was
   back after 7, 5 of 5, the downloads whole there too. The key can't be renewed while connected: a second

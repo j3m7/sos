@@ -144,10 +144,7 @@ static void send_away(const uint8_t mac[6], uint32_t reason) {
 // A client that associates again, as one does that was on the network before it stopped, is let in by
 // the chip but gets no keys: it starts the exchange only for a new association. So such a client is
 // told that it has to start over. Here the driver handles an event: no request to the chip.
-void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
-void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
-void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
-    __real_cyw43_cb_process_async_event(data, ev);
+void wifi_ap_event(const cyw43_async_event_t *ev) {
     if (ev->interface == CYW43_ITF_AP && ev->event_type == REASSOC_IND && ev->status == 0 &&
         again_n < count_of(again))          // one too many tries again by itself
         memcpy(again[again_n++], ev->_1 + 8, 6);    // the event's address

@@ -987,10 +987,11 @@ endif()
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
 # The driver's own way back from WPA3 to WPA, which src/net/wifi.c doesn't allow.
 target_link_options(sos PRIVATE -Wl,--wrap=cyw43_ll_wifi_set_wpa_auth)
-# The Wi-Fi chip's events, and the driver's start of a network, for the board's own (src/net/wifi_ap.c).
+# The Wi-Fi chip's events (src/net/wifi.c).
+target_link_options(sos PRIVATE -Wl,--wrap=cyw43_cb_process_async_event)
+# The driver's start of a network, for the board's own (src/net/wifi_ap.c).
 if (SOS_FEATURE_AP)
-    target_link_options(sos PRIVATE -Wl,--wrap=cyw43_cb_process_async_event
-        -Wl,--wrap=cyw43_ll_wifi_ap_init)
+    target_link_options(sos PRIVATE -Wl,--wrap=cyw43_ll_wifi_ap_init)
 endif()
 # The SDK's functions that write the vector table or a shared handler's chain, read-only from boot on:
 # core/memguard.c opens them for the call (docs/design/core0-mpu.md §5).

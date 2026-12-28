@@ -49,11 +49,13 @@ const char *wifi_sec_name(uint8_t offers) {
          : offers & WIFI_SEC_OLD ? "WPA/WEP" : offers & WIFI_SEC_OPEN ? "open" : "?";
 }
 
-wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool guess_wpa3) {
+wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool try_other) {
     if (had_wpa3)
         return !offers || offers & WIFI_SEC_WPA3 ? WIFI_JOIN_WPA3 : WIFI_JOIN_NOT;
     if (!offers)
-        return guess_wpa3 ? WIFI_JOIN_WPA3 : WIFI_JOIN_WPA2;
+        return try_other ? WIFI_JOIN_WPA3 : WIFI_JOIN_WPA2;
+    if (offers & WIFI_SEC_WPA2 && try_other)
+        return WIFI_JOIN_WPA2;
     return offers & WIFI_SEC_WPA3 ? WIFI_JOIN_WPA3 : WIFI_JOIN_WPA2;
 }
 

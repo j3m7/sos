@@ -35,8 +35,9 @@ typedef enum { WIFI_JOIN_WPA2, WIFI_JOIN_WPA3, WIFI_JOIN_NOT } wifi_join_t;
 // together, 0: none seen): with WPA3 where that is on offer.
 // had_wpa3: it was joined with WPA3 before. It isn't joined with less again (WIFI_JOIN_NOT): an access
 //   point with its name that offers WPA2 only may be there to collect what a passphrase can be guessed from.
-// guess_wpa3: what to try when nothing is known.
-wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool guess_wpa3);
+// try_other: the usual choice has failed. Without WPA3 before, the other one gets a turn where both are on offer
+//   (some access point's WPA3 may not work with this chip) or nothing is known (WPA2 is the usual one there).
+wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool try_other);
 
 // Take network net's access points that can't be joined this way out of the list. Returns how many
 // entries are left.
