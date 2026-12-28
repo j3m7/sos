@@ -137,6 +137,9 @@ starts. From then on it repeats a pattern every 2 s, the first that applies:
   didn't start has no LED.
 - Each change of pattern is logged (`kern`, info): `led: card`, `led: net`, `led: clock`,
   `led: lua`, `led: heartbeat`, so `dmesg` says what the LED showed and when.
+- **The shutdown button** (Pico Plus 2 W, `src/core/pwrbtn.h`) takes the LED over: steady on while it
+  shuts down, then `poweroff --halt`'s fast, even blinks once it is safe to cut the power; or dark
+  for 2 s and back to the patterns if it was refused (`man poweroff`).
 - `man health` has the table too.
 
 ## Health checks

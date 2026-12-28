@@ -338,6 +338,9 @@ set(SOS_SOURCES
     src/core/history_board.c
     src/core/board.c
     src/core/ledpat.c
+    src/core/poweroff.c
+    src/core/pwrbtn.c
+    src/core/pwrbtn_board.c
     src/core/chipinfo.c
     src/core/sensors.c
     src/core/sensors_board.c

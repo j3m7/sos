@@ -704,6 +704,14 @@ add_executable(test_ledpat test_ledpat.c ${SOS_ROOT}/src/core/ledpat.c)
 target_include_directories(test_ledpat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ledpat COMMAND test_ledpat)
 
+add_executable(test_pwrbtn test_pwrbtn.c ${SOS_ROOT}/src/core/pwrbtn.c)
+target_include_directories(test_pwrbtn PRIVATE ${SOS_ROOT}/src)
+add_test(NAME pwrbtn COMMAND test_pwrbtn)
+
+add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
+target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
+add_test(NAME poweroff COMMAND test_poweroff)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)

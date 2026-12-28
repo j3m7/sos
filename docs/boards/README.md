@@ -21,6 +21,9 @@ dev-3 builds with `just build plus2w-release` (`build-plus2w-release/sos.bin`), 
 serial (`SOS_FLASH_SERIAL=0952B42A617AA974`), and runs `smoke.py --board dev-3 --no-card`. Its
 schematic is in [pimoroni_pico_plus2/](pimoroni_pico_plus2/).
 
+The planned base for development, with a battery, is the Adafruit Proto Tripler PiCowbell:
+[adafruit_proto_tripler/](adafruit_proto_tripler/README.md).
+
 ## Hardware changes that need a setting
 
 | Board | Change | Since | SOS setting |

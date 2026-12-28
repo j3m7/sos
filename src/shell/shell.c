@@ -79,6 +79,7 @@
 #include "core/rootsecret.h"
 #include "core/rootsource.h"
 #include "core/consoleonly.h"
+#include "core/poweroff.h"
 #include "core/sensors.h"
 #include "core/settings.h"
 #include "core/slot.h"
@@ -2792,102 +2793,32 @@ static void run_sync(shell_t *sh, char *args) {
 }
 #endif
 
-// `poweroff [--halt]`: gets the board ready to lose power (docs/design/ext4.md §16, decision 43).
-// The log files' lines and every write held back go to the card; open files get up to
-// POWEROFF_WAIT_US to end; then the card is unmounted as `sd unmount` does, and it is safe to
-// cut power. Files still open then: it says so and stops, the card mounted and committed. Any
-// session. With --halt (console only) the board then stops until a reset or a power cycle
-// (wdog_halt()); for that, core 1 must be idle too: nothing would serve a script's requests.
-#define POWEROFF_WAIT_US 10000000u
-#define POWEROFF_POLL_US 100000u
-
-typedef struct {
-    bool halt;
-    uint64_t until_us;
-} poweroff_t;
-static poweroff_t poweroff;             // one at a time: poweroff_running
-
-static bool poweroff_running;
-
-// What still holds the board from a power cut, in words; NULL when nothing does.
-static const char *poweroff_held(const poweroff_t *p, char *buf, size_t len) {
-#if SOS_HAVE_FILES
-    if (sdcard_mounted() && files_busy()) {
-        snprintf(buf, len, "%d holder%s of open files (a file command, an SFTP transfer, a "
-                 "script or program (core1 stop), mail or a write being saved)", files_holders(),
-                 files_holders() == 1 ? "" : "s");
-        return buf;
-    }
-#endif
-    if (p->halt && core1_running()) {
-        snprintf(buf, len, "%s running on core 1", core1_task_name() ? core1_task_name() : "a task");
-        return buf;
-    }
-    return NULL;
-}
-
-static bool poweroff_step(shell_t *sh, void *arg, bool cancel) {
-    poweroff_t *p = arg;
-    char held[160];
+// `poweroff [--halt]`: gets the board ready to lose power (core/poweroff.h). With --halt (console
+// only) the board then stops until a reset or a power cycle (wdog_halt()). The job's argument is its
+// number and whether to halt, by value: a stopped one may be taken over by another.
+#define POWEROFF_ARG(id, halt) ((void *)(((uintptr_t)(id) << 1) | (halt)))
+static bool poweroff_job(shell_t *sh, void *arg, bool cancel) {
+    unsigned id = (unsigned)((uintptr_t)arg >> 1);
+    bool halt = (uintptr_t)arg & 1;
+    char text[POWEROFF_TEXT_MAX];
     if (cancel) {
         shell_eprintf(sh, "poweroff: interrupted; nothing was unmounted\n");
-        poweroff_running = false;
+        poweroff_cancel(id);
         return false;
     }
-#if SOS_HAVE_FILES
-    const char *busy = sdcard_busy();   // a format or a card job: not a matter of seconds
-#else
-    const char *busy = NULL;
-#endif
-    const char *why = busy ? busy : poweroff_held(p, held, sizeof(held));
-    if (why && !busy && shell_now_us() < p->until_us) {
+    poweroff_state_t st = poweroff_step(id, shell_now_us(), text, sizeof(text));
+    if (st == POWEROFF_WAITING) {
         shell_job_wait_until(sh, shell_now_us() + POWEROFF_POLL_US);
         return true;
     }
-    poweroff_running = false;
-#if SOS_HAVE_FILES
-    logfile_flush();
-    const char *err = sdcard_commit();
-    // A card that is read-only after an error takes nothing more: what it didn't commit is lost
-    // whether power stays or not, so the card is unmounted all the same, and the loss said.
-    bool lost = err && sdcard_read_only();
-    if (err && !lost) {
-        shell_eprintf(sh, "poweroff: the card didn't take what was written (%s); not safe to "
-                          "cut power yet: see 'sd info'\n", err);
+    if (text[0])
+        shell_eprintf(sh, "poweroff: %s\n", text);
+    if (st == POWEROFF_REFUSED) {
         shell_job_failed(sh);
         return false;
     }
-#else
-    bool lost = false;
-#endif
-    if (busy) {
-        shell_eprintf(sh, "poweroff: refused: %s. Nothing was unmounted: not safe to cut power "
-                          "until it ends\n", busy);
-        shell_job_failed(sh);
-        return false;
-    }
-    if (why) {
-        shell_eprintf(sh, "poweroff: refused: %s after 10 s. %s, and the card is still mounted\n",
-                      why, lost ? "The card is read-only after an error (see 'sd info')"
-                                : "What was written is on the card");
-        shell_job_failed(sh);
-        return false;
-    }
-#if SOS_HAVE_FILES
-    if (lost)
-        shell_eprintf(sh, "poweroff: the card is read-only after an error: what it hadn't "
-                          "committed by then is lost (the log says how much)\n");
-    // Also when the card isn't mounted: the log writer's retry would mount it (and write) after
-    // the line below said it was safe.
-    if (!sdcard_unmount_by_hand("poweroff") && !lost) {
-        shell_eprintf(sh, "poweroff: the card failed its last writes: the last changes may be "
-                          "missing\n");
-        lost = true;
-    }
-#endif
-    clocks_reboot();                    // a power cut from here on is no sign against the clock
-    if (!p->halt) {
-        if (lost)
+    if (!halt) {
+        if (st == POWEROFF_READY_LOST)
             shell_job_failed(sh);
         shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' (root) or "
                          "'reboot' brings the card back)\n");
@@ -2917,8 +2848,9 @@ static void run_poweroff(shell_t *sh, char *args) {
     }
     if (halt && shell_refused_on_trial(sh, "poweroff --halt"))    // the trial's end would never come
         return;
-    if (poweroff_running) {
-        shell_eprintf(sh, "poweroff: another session's is waiting for open files\n");
+    unsigned id = poweroff_begin(halt, shell_now_us());
+    if (!id) {
+        shell_eprintf(sh, "poweroff: another one is waiting for open files\n");
         shell_job_failed(sh);
         return;
     }
@@ -2927,17 +2859,10 @@ static void run_poweroff(shell_t *sh, char *args) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
             sh->io->name, who[0] && strcmp(who, sh->io->name) ? " " : "",
             who[0] && strcmp(who, sh->io->name) ? who : "");
-#if SOS_HAVE_FILES
-    // First of all, so that a power cut during the wait loses nothing written before it.
-    logfile_flush();
-    (void)sdcard_commit();              // looked at again, and reported, at the end
-#endif
-    poweroff = (poweroff_t){ .halt = halt, .until_us = shell_now_us() + POWEROFF_WAIT_US };
-    poweroff_running = true;
-    char held[160];
-    if (poweroff_held(&poweroff, held, sizeof(held)))
+    char held[POWEROFF_TEXT_MAX];
+    if (poweroff_waits_for(held, sizeof(held)))
         shell_eprintf(sh, "poweroff: waiting up to 10 s for %s (Ctrl-C stops)\n", held);
-    shell_run_job(sh, poweroff_step, &poweroff);
+    shell_run_job(sh, poweroff_job, POWEROFF_ARG(id, halt));
 }
 
 // --- health: self-checks (core/health.h) ---
