@@ -56,9 +56,9 @@ THE SHUTDOWN BUTTON
         the usual patterns  runs on, and the log says why ('dmesg')
 
     The steady light lasts a second at least, before a refusal too.
-    The fast blinks say that cutting the power is safe, not that every
-    write was taken: with a card that failed its last ones, the console
-    says so before the board stops.
+    The fast blinks say that cutting the power is safe, not that the card
+    took every last write. If it failed some, only a console that is logged
+    in says so.
 
     A shorter press does nothing. Let go of the button before a reset or
     before power comes back: held then, it starts the USB boot mode
