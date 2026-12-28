@@ -695,14 +695,15 @@ TEST(broken_packets) {
     }
 }
 
-// In several buffers, cut anywhere past what lwIP itself wants in one (IP's header).
+// In several buffers, cut anywhere: lwIP itself wants all of IP's header in the first.
 TEST(packets_in_pieces) {
     policy(true, "reject any");
     for (size_t piece = 5; piece < 45; piece++) {
         now_ms += 1000;
         tcp(THEM, US, 4000, 22, TCP_ACK, 100, 77, 5);
-        CHECK_EQ(receive_in(&wifi, piece, 0), 1);
-        CHECK(is_reset(out_wifi.ip, THEM, 77, 105));
+        CHECK_EQ(receive_in(&wifi, piece, 0), piece >= 20);
+        if (piece >= 20)
+            CHECK(is_reset(out_wifi.ip, THEM, 77, 105));
     }
 }
 

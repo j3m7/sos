@@ -1,0 +1,41 @@
+# SOS patch to lwIP's src/core/ipv4/ip4.c: two fixes from lwIP's master branch, made after the 2.2.1
+# release that pico-sdk 2.3.1 pins, carried here as upstream committed them. Applied at configure time
+# by cmake/lwip_patch.cmake, which refuses to build if ip4.c is not the exact file this was made
+# against.
+#
+#   d5523bbfd1c4c3aacf6b78888a133d301120fada (2026-11-25): a packet shorter than an IPv4 header is
+#     dropped before its header is read. Upstream counts it in IPv6's statistics, so without IPv6,
+#     as here, in none.
+#   102f8ffb151e146c609d4f315dc78c587cb7ad66 (2026-11-25): the UDP port is looked at, for a DHCP
+#     answer to an address that isn't ours, only when the UDP header is there.
+#
+# SOS's filter (src/net/fw_in.c, called from ip4_input() after the version is read) checks both
+# lengths as well: these hold without it. The test is in tests/test_lwip_short.c. When the SDK's lwIP
+# has both commits, delete this file and its entry in cmake/lwip_patch.cmake (the SHA-256 check there
+# stops the build when ip4.c changes).
+#
+--- src/core/ipv4/ip4.c
++++ src/core/ipv4/ip4.c
+@@ -475,6 +475,13 @@
+   IP_STATS_INC(ip.recv);
+   MIB2_STATS_INC(mib2.ipinreceives);
+ 
++  if (p->len < IP_HLEN) {
++    pbuf_free(p);
++    IP6_STATS_INC(ip.lenerr);
++    IP6_STATS_INC(ip.drop);
++    return ERR_OK;
++  }
++
+   /* identify the IP header */
+   iphdr = (struct ip_hdr *)p->payload;
+   if (IPH_V(iphdr) != 4) {
+@@ -612,7 +619,7 @@
+    */
+   if (netif == NULL) {
+     /* remote port is DHCP server? */
+-    if (IPH_PROTO(iphdr) == IP_PROTO_UDP) {
++    if ((IPH_PROTO(iphdr) == IP_PROTO_UDP) && (p->len >= (iphdr_hlen + UDP_HLEN))) {
+       const struct udp_hdr *udphdr = (const struct udp_hdr *)((const u8_t *)iphdr + iphdr_hlen);
+       LWIP_DEBUGF(IP_DEBUG | LWIP_DBG_TRACE, ("ip4_input: UDP packet to DHCP client port %"U16_F"\n",
+                                               lwip_ntohs(udphdr->dest)));
