@@ -126,6 +126,8 @@ and `core1_regions.c` as they are. It ran in QEMU (`mps3-an524`) and on dev-3, t
 - An interrupt that uses floating point, before the function does, leaves its values in s0 to s15 for it to read.
   `FPCCR.CLRONRET` has the chip clear them. Step 3 should look whether core 1's box needs it too.
 
+Two more cases on 2026-12-28 found two more holes, both closed in the prototype: [boxed-call.md](boxed-call.md) §7.
+
 ## 5. What the areas share
 
 - **The supervisor call, the MPU tables and the fault rules** of core 1's box serve both §2 and §4. Two copies that
@@ -140,7 +142,7 @@ and `core1_regions.c` as they are. It ran in QEMU (`mps3-an524`) and on dev-3, t
 | # | What | Boards | Judged by |
 |---|---|---|---|
 | 1 | The time of each kind of call on core 0, in test builds | Plus 2 W | A program reads, writes and syncs files while someone types over SSH: which call is the longest, and what typing feels of it |
-| 2 | The boxed call, with the request parser | both | Functions that write outside, loop for ever, overflow the stack or return bad pointers: each ends in a refused request, and the board goes on. The time a call adds |
+| 2 | The boxed call, with the request parser ([boxed-call.md](boxed-call.md)) | both | Functions that write outside, loop for ever, overflow the stack or return bad pointers: each ends in a refused request, and the board goes on. The time a call adds |
 | 2b | Decompression in the box | both | Its speed against today's |
 | 3 | Ending one program without a reset of core 1 | Plus 2 W | The hostile programs of `sdk/tests/hostile`, with one program at a time; nothing of a program is left for the next |
 | 4 | Two programs, switching when one waits; fair turns and limits; the shell's commands | Plus 2 W | An IRC client beside a program that copies files; neither reaches the other's memory; one ends and the other goes on |
