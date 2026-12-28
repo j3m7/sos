@@ -3,8 +3,8 @@
 Status (2026-12-27): **a proposal, nothing is built.** Mail leaves the firmware and
 becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
-the record of what the user wants, which ends the board's mail lock. §11 has the questions for the
-user, §12 what is not verified.
+the record of what the user wants, which ends the board's mail lock. §11 has the user's
+decisions, §12 what is not verified.
 
 ## 1. Why
 
@@ -231,15 +231,10 @@ derivation unchanged, or what is sealed no longer opens.
 On the Plus 2 W the attack surface shrinks at step 8, not before. Each step is useful or harmless by itself, and
 board runs are asked for as [testing.md](../testing.md) has it.
 
-## 11. Questions for the user
+## 11. Decided by the user, 2026-12-27
 
-Open:
-
-1. **The Maildir's rules** (§4, §5), which the design rests on: outside changes of flags and `T` reach the server, a
-   missing file never does, no limit on deletes. *Recommended: yes.*
-
-Decided 2026-12-27:
-
+1. **The Maildir's rules** (§4, §5): outside changes of flags and `T` reach the server, a missing file never does, a
+   delete for good is confirmed by the person, and there is no limit on deletes, only a report of how many.
 2. **The Pico 2 W** loses mail altogether.
 3. **`mailfilter`** is deprecated; rules become a later feature of the program.
 4. **Root's mail:** none, mail is for ordinary users. *Lost:* root can no longer read or sync a user's account as
