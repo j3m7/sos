@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include "net/progconn_abi.h"
+
 static native_look_t answer(int32_t value) {
     return (native_look_t){ .what = NATIVE_ANSWER, .value = value };
 }
@@ -125,6 +127,31 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         return into(mem, by_number(number, cut(a[1]), a[2]), a[0], a[1]);
     case SOS_CALL_SCREEN_CLOSE:
         return by_number(number, 0, 0);
+    // Connections (net/progconn_abi.h). Core 0 answers -SOS_ENOSYS where it has none.
+    case SOS_CALL_CONNECT:              // too long is refused, not cut: half a structure is none
+        if (!box_may(mem, a[0], a[1], false))
+            return answer(-SOS_EFAULT);
+        if (a[1] > SOS_IO_MAX)
+            return answer(-SOS_EINVAL);
+        l = by_number(number, 0, 0);
+        l.in[0] = (native_part_t){ a[0], a[1] };
+        l.req.len = a[1];
+        return l;
+    case SOS_CALL_START_TLS:
+        return by_number(number, a[0], 0);
+    case SOS_CALL_CONN_INFO:
+        return into(mem, by_number(number, a[0], cut(a[2])), a[1], a[2]);
+    case SOS_CALL_POLL:
+        if (!a[1] || a[1] > SOS_POLL_MAX)
+            return answer(-SOS_EINVAL);
+        l = into(mem, by_number(number, a[2], 0), a[0], a[1] * (uint32_t)sizeof(sos_poll_t));
+        if (l.what == NATIVE_ASK) {     // the box has it readable too
+            l.in[0] = l.out;
+            l.req.len = l.out.len;
+        }
+        return l;
+    case SOS_CALL_RANDOM:
+        return into(mem, by_number(number, cut(a[1]), 0), a[0], a[1]);
     default:
         return answer(-SOS_ENOSYS);
     }

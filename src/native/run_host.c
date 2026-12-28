@@ -30,6 +30,10 @@
 #include "files/stage.h"
 #include "fs/fs.h"
 #include "native/run.h"
+#ifdef SOS_TEST_COMMANDS
+#include "core/random.h"
+#include "net/progconn.h"
+#endif
 #include "script/script_opts.h"
 #include "script/script_rights.h"
 #include "time/timesync.h"
@@ -60,6 +64,9 @@ static uint32_t args_len;
 static openfiles_t *calls;              // the program's open files
 static openfiles_req_t req;             // the call being served, core 0's own copy
 static bool serving;
+#ifdef SOS_TEST_COMMANDS                   // provisional (docs/design/program-net.md §2)
+static progconn_t *conns;               // the program's connections; NULL until its first
+#endif
 static char close_error[64];            // of a file the program left open; "": none
 // Its standard input.
 static bool piped;                      // a pipe comes into its line
@@ -407,6 +414,42 @@ static void serve_screen(void) {
         answered(-SOS_ENOTTY, 0);
 }
 
+#ifdef SOS_TEST_COMMANDS
+// The calls on connections; false: not one. One that waits stays the request being served.
+static bool serve_conns(void) {
+    if (req.number == SOS_CALL_RANDOM) {
+        uint32_t n = req.arg[0] < SOS_RANDOM_MAX ? req.arg[0] : SOS_RANDOM_MAX;
+        bool ok = random_bytes(NULL, task->data, n);
+        answered(ok ? (int32_t)n : -SOS_EIO, ok ? n : 0);
+        return true;
+    }
+    if (!progconn_takes(&req))
+        return false;
+    if (!conns && req.number == SOS_CALL_CONNECT)
+        conns = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *conns);
+    if (!conns) {
+        answered(req.number == SOS_CALL_CONNECT ? -SOS_ENOMEM : -SOS_EBADF, 0);
+        return true;
+    }
+    openfiles_ans_t ans;
+    uint64_t due;
+    if (progconn_serve(conns, &req, task->data, time_us_64(), &ans, &due))
+        answered(ans.value, ans.len);
+    else if (due != UINT64_MAX)
+        loop_due(due);                  // or the network wakes the loop
+    return true;
+}
+#endif
+
+static void conns_end(void) {
+#ifdef SOS_TEST_COMMANDS
+    if (conns)
+        progconn_end(conns);
+    heap_release(HEAP_NATIVE, conns);
+    conns = NULL;
+#endif
+}
+
 // The calls that aren't about files. A read of the input that has to wait is left to job_step().
 static bool serve_own(void) {
     switch (req.number) {
@@ -472,6 +515,10 @@ static void serve(void) {
         serve_screen();
         return;
     }
+#ifdef SOS_TEST_COMMANDS
+    if (serve_conns())
+        return;
+#endif
     openfiles_ans_t ans;
     if (!openfiles_serve(calls, &req, task->data, &ans)) {
         loop_due_now();                 // a write behind a gap: some of it per pass
@@ -487,6 +534,7 @@ static void serve(void) {
 // Core 1 is done with the program. What that left open is closed, one per pass; true when nothing is.
 static bool files_closed(void) {
     fs_err_t err;
+    conns_end();
     if (!openfiles_close_one(calls, &err))
         return true;
     if (err != FS_OK && !close_error[0])
@@ -521,6 +569,10 @@ static void poll_task(void) {
             if (task->stage == NATIVE_READY)
                 load_step();
         }
+#ifdef SOS_TEST_COMMANDS
+        if (conns)
+            progconn_tick(conns);
+#endif
         serve_if_asked();
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
