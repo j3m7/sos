@@ -272,14 +272,14 @@ session got a hook for a login that somebody else sends (`mail_session_start_log
 command and its line's end. `tests/sync.sh` runs it in the emulator against a small server. It is 117 KB at `-O2`
 and takes 1.7 MB of memory, 1.6 MB of it the sync's tables and the message that comes in.
 
-**The sync on a board** (dev-3, 2026-12-28, a real server; INBOX and Sent, 20 messages of each kept, of 24,281 and 572; one run
-of each first sync, two or three of the others, by `time`'s figures):
+**The sync on a board** (dev-3, 2026-12-28, a real server; INBOX and Sent, 20 messages of each kept, of 24,281 and 572; two runs
+of the program's first sync and one of the firmware's, two to four of the others, by `time`'s figures):
 
 | | Core 0 | Core 1 | In all | Written to the card |
 |---|---|---|---|---|
-| first sync, 2.5 MB: the program | 10.3 s | 4.1 s | 29 s | 3.5 MB |
+| first sync, 2.5 MB: the program | 10.1, 10.2 s | 3.7 s | 25 s | 3.5 MB |
 | the firmware | 10.1 s | | 22 s | 3.2 MB |
-| nothing new: the program | 0.66, 0.72 s | 0.4 s | 3.1 s | none |
+| nothing new: the program | 0.66 to 0.73 s | 0.4 s | 3.1 to 3.9 s | none |
 | the firmware | 0.85 to 0.97 s | | 2.8 to 3.1 s | 0.34 MB |
 
 - Both have the same messages under the same names; six of INBOX's 20 were compared, byte for byte.
@@ -288,7 +288,8 @@ of each first sync, two or three of the others, by `time`'s figures):
 - **A sync with nothing new,** the usual one, costs it about a fifth less, most of all since an unchanged state isn't written again.
 - What is gained is therefore the attack surface, once the firmware's mail goes (step 8), and programs that can be changed without flashing; for core 0's time, the reader
   counts more, whose work is with text.
-- At first the program took 11.1 and 1.1 s of core 0, and 37 s in all: the session reads 256 bytes at a time, each a call. It reads 4 KB ahead now.
+- At first the program took 11.1 and 1.1 s of core 0, and 37 s in all: the session reads 256 bytes at a time, each a call. It reads 4 KB ahead now,
+  and doesn't wait for the connection while some of that is left (29 s before that).
 - 89 KB of the heap for the connection against 52 KB for the firmware's, and 2.1 MB of PSRAM against 0.08 MB, while it runs.
 
 *Not yet:* STARTTLS, cron, the state's fuzzer.
