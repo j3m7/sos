@@ -670,6 +670,7 @@ set(SOS_SOURCES_MAIL
     src/mail/mime_html.c
     src/mail/mime_parse.c
     src/mail/mime_qp.c
+    src/mail/mime_text.c
     src/mail/mime_view.c
     src/mail/smtp.c
     src/mail/mail_net.c
