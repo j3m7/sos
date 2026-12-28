@@ -1,8 +1,7 @@
 # Connections and secrets for programs: design note
 
 Status (2026-12-27): **steps 1 to 3 of §10 are done, in test images only** (`net/progconn.c`, `core/secrets.c`; the
-structures are in `net/progconn_abi.h`); the third hasn't run on a board. **Step 4 is written** (`apps/irc/irc.c`) and works in the emulator, not yet
-tried on a board. It gives native programs
+structures are in `net/progconn_abi.h`), and **step 4** (`apps/irc/irc.c`); all four have run on a board. It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -249,6 +248,12 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
 - **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:
   the built-in `irc` names it and says how to trust it, while `CONN_INFO` has only the error's words.
 
+**On a board** (dev-3, 2026-12-27, commit eb7340137, against a test server with a Let's Encrypt certificate; single runs): logged in with a stored
+secret 1 s after the start. A wrong password, no secret, another server's secret, and `-p` with an account are each
+refused with their reason. Chat, accents, scrolling back, a server that goes away, Ctrl-Q and Ctrl-C work; no memory is left behind.
+Core 0 for start, login and 8 s: 0.56 s, the built-in `irc` 0.45 s. For 30 idle seconds more: 0.09 s and 0.08 s. So IRC gains
+nothing on core 0. `secret list` of 32 takes 0.1 s.
+
 **Step 2, as measured** (Pico Plus 2 W, 2026-12-27, Release with the test commands, commit 9cd11388c341; KB of 1,000 bytes): a file of 2,214,421 bytes
 from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fetch <url> - | wc`, in turn, three times each.
 
@@ -273,7 +278,8 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
 2. **A program that limits itself** (a call like `pledge`): not now, for the same reason.
 3. **Programs from cron:** yes, users' and root's entries; not the boot script (§6).
 4. **Plain connections:** yes. No stored secret ever goes over one.
-5. **The IRC client:** whether it replaces the firmware's `irc` is decided after step 4.
+5. **The IRC client:** the firmware's `irc` stays for now (decided after step 4, 2026-12-27). To be looked at again when mail uses
+   the same calls and they are in normal images.
 
 6. **A hostile program can learn a secret** (§3, "What is left"): accepted. A generic store now; what a program may do
    with it, and when, is restricted later.

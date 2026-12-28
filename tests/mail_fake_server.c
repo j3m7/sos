@@ -335,6 +335,8 @@ fake_box_t *fake_imap_box(fake_imap_t *s, const char *name) {
     return NULL;
 }
 
+void fake_imap_say(fake_imap_t *s, const char *text) { say(s, "%s", text); }
+
 void fake_imap_answer(fake_imap_t *s, const char *line) {
     char tag[16], cmd[32];
     if (sscanf(line, "%15s %31s", tag, cmd) != 2)
@@ -508,6 +510,14 @@ void fake_imap_answer(fake_imap_t *s, const char *line) {
         for (unsigned q = 1; q <= s->n && !(lie & FAKE_FETCH_NO); q++)
             if (set[0] && in_set(set, s->msgs[q - 1].uid))
                 order[n_order++] = q;
+        if (!strstr(items, "BODY")) {       // only the items: apps/mail/sync.c's messages beyond the newest
+            for (unsigned o = 0; o < n_order; o++) {
+                const fake_msg_t *m = &s->msgs[order[o] - 1];
+                say(s, "* %u FETCH (UID %u FLAGS (%s) RFC822.SIZE %u)\r\n", order[o], (unsigned)m->uid,
+                    flags_text(m->flags), (unsigned)m->size);
+            }
+            n_order = 0;
+        }
         for (unsigned o = 0; o < n_order; o++) {
             unsigned q = (lie & FAKE_REORDER) ? order[n_order - 1 - o] : order[o];
             const fake_msg_t *m = &s->msgs[q - 1];

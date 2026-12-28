@@ -1,6 +1,6 @@
 # Mail as a program, with the Maildir as the truth: design note
 
-Status (2026-12-27): **a proposal; of §10's steps the first and the third are done, the viewer on the PC and the rename.** Mail leaves the firmware and
+Status (2026-12-28): **steps 1 to 3 of §10 are done; of steps 4 and 5 there are the store and the sync of one folder, on the PC only.** Mail leaves the firmware and
 becomes a native program for the Pico Plus 2 W ([native.md](native.md)), over the generic calls of
 [program-net.md](program-net.md). At the same time the Maildir's files take the place of the state file as
 the record of what the user wants, which ends the board's mail lock. §11 has the user's
@@ -85,7 +85,8 @@ UIDVALIDITY empties the folder. One that falls out of the newest `cap` is remove
 change to send. Files whose names aren't SOS's are left alone.
 
 **`T` means one thing: delete this.** The server's own `\Deleted`, set by another client, isn't put into the
-name any more. It is kept in the state for the report only.
+name any more. As today, a message that has it counts as gone: it isn't kept here, and a delete on a server without
+`MOVE` and `UIDPLUS`, which can only mark the message, doesn't bring it back.
 
 **A flag nobody set.** With this design a rename by any program of the user's reaches the server. That is
 the point of it, and how mbsync with Mutt works. The worst of it is a faulty script that adds `T` to many
@@ -242,6 +243,24 @@ row. The second needs a sending program of its own, once a program can start ano
 messages, the MIME fixtures and the fuzzers' corpus for mail and MIME in seven forms each and 100 made at random, give the same text from the PC's compiler
 and from ours at `-O0` and `-O2`, in the emulator; so do 1,500 more at random (`-O2`), and the finished viewer on the 13 MIME fixtures.
 The program is 69 KB at `-O2`. `just test-sdk` repeats all but the 1,500. It says nothing of speed: that is step 2.
+
+**Step 2, as measured** (dev-3, 2026-12-27, one run): the names of 500 messages are read in 0.07 s and of 2,000 in 0.29 s, sorted in
+0.03 s more, so the reader needs no list of its own. A rename takes 5 ms among 500 files and 8 ms among 2,000. The viewer turns
+a message of 1 MB into a file of text in 8 s (base64) and 15 s (HTML of 1.3 MB). Core 0 works 6 s and 11 s of that, for
+2.3 and 2.8 MB read from the encrypted card and 0.9 and 1.5 MB written; into a pipe the first takes it 3.9 s. *Open:* how that compares with
+the firmware's `mail read`, and why more than twice the message is read.
+
+**Step 4 and the sync of step 5, as written** (`apps/mail/store.c`, `sync.c`; on the PC only): a program may wait, so the sync is
+written from top to bottom: 950 lines, and 530 for the store, where the firmware's `sync.c` alone has 2,400, its index's included. It keeps the
+firmware's session, parser and names. `tests/test_mail_app_sync.c` runs it against the fake server, over the PC's files: some 3,130
+syncs that are disturbed at one step each, by a cut, another program's change, a card that refuses that write or all from then on, a
+connection that drops, a command that is refused, or a change at the server. After two whole syncs both sides agree, no message is lost, and every flag is
+what whoever changed it wanted. Of 38 faults planted in the code the tests catch 37; the other takes a message that the server sends
+unasked. A server without `MOVE` gets one copy only: until the message is marked, the state remembers the one in Trash, and a file `.copied` beside
+the request, with its target, the one of a move. To ask anew or to take it back removes that file first, so nothing is ever marked for a copy
+that was meant for elsewhere. After a cut
+between the server's answer and that memory, or a lost answer, a second copy can still be made.
+*Not yet:* the index (`.idx`), the lock, the accounts, the program itself, its fuzzer, a run in the emulator.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).

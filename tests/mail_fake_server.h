@@ -168,6 +168,9 @@ fake_box_t *fake_imap_box(fake_imap_t *s, const char *name);
 // A message's bytes (generated ones into buf, which needs size bytes); its length in *n.
 const char *fake_imap_body(const fake_imap_t *s, unsigned i, char *buf, size_t *n);
 
+// Untagged lines of the test's own, from choose(): they come before the answer.
+void fake_imap_say(fake_imap_t *s, const char *text);
+
 // Answer one command line (without CRLF), as srv_write() does on CRLF.
 void fake_imap_answer(fake_imap_t *s, const char *line);
 
