@@ -72,6 +72,17 @@ for level in -O0 -O2; do
     has "NF   Dec 28 18:17"
     reads 0 "80x8 u show q"
     has "that message isn't deleted or moved"
+    reads 0 "80x8 ; d show q"
+    has "no messages are tagged"
+    file 20.77.sos:2,F
+    # A message whose text is larger than the memory: its start.
+    cp "$cur/1.77.sos:2," "$at/first"
+    { printf 'Subject: large\nContent-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: 8bit\n\n'
+      head -c 1000000 /dev/zero | tr '\0' '\351' | fold -b -w 70; } > "$cur/1.77.sos:2,"
+    reads 0 "80x8 end enter show q q"
+    has "only its start"
+    has "Subject: large"
+    mv "$at/first" "$cur/1.77.sos:2,S"
     # What another program set stays.
     mv "$cur/16.77.sos:2," "$cur/16.77.sos:2,R"
     reads 0 "80x8 down*4 enter q show q"

@@ -13,7 +13,7 @@
 #include "mail/imap.h"
 #include "mail/maildir.h"
 
-static const char gone[] = "that message is gone";
+static const char gone[] = "that message is gone", twice[] = "that message has two files: a sync settles it";
 
 // Its files and requests as they are now.
 static bool list(box_t *b) {
@@ -97,7 +97,7 @@ const char *box_flag(box_t *b, uint32_t uid, unsigned set, unsigned clear) {
         if (i == b->n)
             break;
         if (b->row[i].is & BOX_TWICE)
-            return "that message has two files: a sync settles it";
+            return twice;
         unsigned flags = b->row[i].flags, to = (flags | set) & ~clear;
         char from_path[STORE_PATH + 64], to_path[STORE_PATH + 64];
         if (!box_path(b, i, from_path, sizeof from_path) ||
@@ -116,8 +116,11 @@ const char *box_flag(box_t *b, uint32_t uid, unsigned set, unsigned clear) {
 }
 
 const char *box_delete(box_t *b, uint32_t uid) {
-    if (box_find(b, uid) == b->n)
+    unsigned i = box_find(b, uid);
+    if (i == b->n)
         return gone;
+    if (b->row[i].is & BOX_TWICE)       // or a yes would stay that nobody was told of
+        return twice;
     // The yes first: without a T it asks for nothing.
     if (b->at.trash && !store_ask(b->at.requests, b->at.folder, b->uidvalidity, uid, NULL))
         return strerror(errno);

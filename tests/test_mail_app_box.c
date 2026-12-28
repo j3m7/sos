@@ -180,6 +180,10 @@ TEST(deletes) {
     CHECK(there("9.7.sos:2,T") && store_asked(requests, "INBOX", UV, 9, NULL));
     CHECK(!box_undelete(&b, 9));
     CHECK(there("9.7.sos:2,") && !store_asked(requests, "INBOX", UV, 9, NULL));
+    put("3.7.sos:2,FS");
+    CHECK_EQ(box_load(&b, &trash), BOX_OK);
+    CHECK(box_delete(&b, 3) != NULL);
+    CHECK(!store_asked(requests, "INBOX", UV, 3, NULL));
 }
 
 TEST(moves) {

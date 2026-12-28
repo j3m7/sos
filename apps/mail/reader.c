@@ -104,6 +104,7 @@ static uint32_t uid_here(void) {
 // --- a message ------------------------------------------------------------------------------------------
 
 static struct { char *b; size_t n, room; bool cut; } text;
+static void *for_pager;                 // held back while the text grows, which may take all there is
 
 static void add_text(void *arg, const uint8_t *b, size_t n) {
     (void)arg;
@@ -127,6 +128,8 @@ static void add_text(void *arg, const uint8_t *b, size_t n) {
 
 static void free_text(void) {
     free(text.b);
+    free(for_pager);
+    for_pager = NULL;
     memset(&text, 0, sizeof text);
 }
 
@@ -136,8 +139,9 @@ static const char *render(int fd, bool header_only) {
     ssize_t n;
     uint64_t pos, end;
     mime_text_t *t = malloc(mime_text_size());
-    if (!t)
-        return "not enough memory";
+    for_pager = malloc(PAGER_WINDOW + 1024);
+    if (!t || !for_pager)
+        return free(t), "not enough memory";
     mime_text_init(t, header_only ? MIME_TEXT_HEADER_ONLY : 0, add_text, NULL);
     while ((n = read(fd, piece, sizeof piece)) > 0)
         mime_text_scan(t, piece, (size_t)n);
@@ -193,6 +197,8 @@ static int show_message(unsigned i) {
     close(fd);
     snprintf(name, sizeof name, "message %u of %u", i + 1, box->n);
     pager_source_t src = { .read = pager_read_mem, .ctx = text.b, .size = text.n };
+    free(for_pager);
+    for_pager = NULL;
     if (!why && !pager_init(&pager, name, src, 0))
         why = "not enough memory";
     if (why) {
@@ -338,12 +344,13 @@ static int read_messages(void) {
         if (key != 'J' && key != 'K')
             return key && key != LEAVE ? act(key, uid, false), 0 : key;
         // Below or above, past what can't be read.
-        i = box_find(box, uid);
+        i = box_near(box, uid);
         unsigned k = i;
-        do
+        if (key == 'K' || (i < box->n && box->row[i].uid >= uid))       // it has gone: J is the one in its place
             k = key == 'J' ? k + 1 : k - 1;
-        while (k < box->n && away(&box->row[k]));
-        if (i == box->n || k >= box->n) {
+        while (k < box->n && away(&box->row[k]))
+            k = key == 'J' ? k + 1 : k - 1;
+        if (k >= box->n) {
             list_message(&list, key == 'J' ? "no more messages" : "no earlier messages");
             return 0;
         }
@@ -404,7 +411,9 @@ const char *reader_run(const char *home, const char *account) {
         if (a == LIST_ANSWER && !list_answer(&list)->cancelled && list_answer(&list)->choice == 'y')
             act('d', ask_uid, true);
         key = a == LIST_OPEN ? KEY_RIGHT : a == LIST_KEY ? list_last_key(&list) : 0;
-        if (key == '$') {
+        if (a == LIST_KEY && list_for_tagged(&list)) {
+            list_message(&list, "no messages are tagged");
+        } else if (key == '$') {
             uint32_t uid = uid_here();
             read_box();
             rows_changed(uid);
