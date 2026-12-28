@@ -2602,7 +2602,7 @@ set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/v
     ${SOS_ROOT}/src/mail/limit.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
-    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c
+    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c ${SOS_ROOT}/src/mail/mime_text.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
     ${SOS_ROOT}/src/files/stage.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
@@ -2661,7 +2661,7 @@ set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_s
     ${SOS_ROOT}/src/mail/mail_read.c)
 foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_net mail_owner mailpath mail_save
         message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-        mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
+        mime_text mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
         index)
     list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
 endforeach()
@@ -2716,7 +2716,7 @@ target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
 # src/mail/mime_view.c: the render job, through the file layer over its card in memory
 # (FS_MEM_SRC; over ext4 as its twin), with the MIME fixtures.
-add_executable(test_mime_view test_mime_view.c ${SOS_ROOT}/src/mail/mime_view.c
+add_executable(test_mime_view test_mime_view.c ${SOS_ROOT}/src/mail/mime_view.c ${SOS_ROOT}/src/mail/mime_text.c
     ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
     ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
