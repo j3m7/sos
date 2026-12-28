@@ -6,7 +6,7 @@ SYNOPSIS
     poweroff --halt                       (console only)
 
 DESCRIPTION
-    The board has no power switch: it stops when its power is cut. Cutting
+    SOS can't switch the power off: the board stops when it is cut. Cutting
     it at any moment never damages the card, but it can lose the last
     second or so of writes (see 'sync'). 'poweroff' leaves nothing to lose:
 
@@ -44,6 +44,20 @@ DESCRIPTION
     is refused too: it says 'poweroff --halt: only on the serial console,
     ...'): it takes the board away from everyone, and a login that halts
     the board can't bring it back.
+
+THE SHUTDOWN BUTTON
+    On a Pico Plus 2 W, holding the board's BOOTSEL button for 3 seconds
+    does what 'poweroff --halt' does, without a console or a login: whoever
+    presses it is at the board. The LED tells how it goes:
+
+        steady on           held long enough: let go; it is shutting down
+        fast, even blinks   halted: safe to cut the power
+        dark for 2 s, then  refused, for one of the reasons above: the board
+        the usual patterns  runs on, and the log says why ('dmesg')
+
+    A shorter press does nothing. Let go of the button before a reset or
+    before power comes back: held then, it starts the USB boot mode
+    instead of SOS. A Pico 2 W has no such button.
 
 SEE ALSO
     sync, reboot, sd, led

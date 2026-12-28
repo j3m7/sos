@@ -360,7 +360,8 @@ configuration and system files; any other user, a Lua script and a cron task may
 change them. A few things stay on the **serial console** even for root over SSH, because they
 need someone at the device: `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`,
 `poweroff --halt`. So a stolen key listed for root can reconfigure the board and read what root
-reads, but cannot reset it to a new owner, burn OTP, or halt it. What this adds to the threat
+reads, but cannot reset it to a new owner, burn OTP, or halt it. On a Pico Plus 2 W the BOOTSEL
+button, held for 3 s, halts it too, without a login: whoever can press it can also cut the power. What this adds to the threat
 model:
 
 - **A key listed for root is as strong as the console password** for everything but that list.

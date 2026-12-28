@@ -55,6 +55,7 @@
 #include "core/memguard.h"
 #include "core/loopwake.h"
 #include "core/meter.h"
+#include "core/pwrbtn.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/polltime.h"
@@ -477,6 +478,9 @@ int main(void) {
 #endif
     board_led_set(true);                // steady while booting, until the loop's first pattern
     pin_board_init();                   // `pin`'s hardware (shell/pin_cmd.h)
+#if SOS_BOARD_PLUS2
+    pwrbtn_init();                      // the shutdown button (core/pwrbtn.h)
+#endif
 
 #if SOS_HAVE_WIREGUARD
     wg_boot();                          // the tunnel, if it was on: starts once there's a network
@@ -657,9 +661,24 @@ int main(void) {
         POLL_MARK("memhold");
         memhold_poll();                 // a delayed `mem release first <s>`
 #endif
+#if SOS_BOARD_PLUS2
+        POLL_MARK("pwrbtn");
+        pwrbtn_poll();                  // held long enough: shuts down and halts
+#endif
         POLL_MARK("led");
         // The LED: the heartbeat, or the most important thing wrong (core/ledpat.h, #709). Here,
         // after the pass's work, as the heartbeat always was: one change per step at most.
+#if SOS_BOARD_PLUS2
+        bool btn_on;
+        if (pwrbtn_led(&btn_on)) {          // the shutdown button has it; then a new period
+            if (btn_on != led) {
+                led = btn_on;
+                board_led_set(led);
+            }
+            ledpat_start(&led_player);
+            next_blink = make_timeout_time_ms(50);
+        }
+#endif
         if (time_reached(next_blink)) {
             bool on;
             ledpat_state_t st = {

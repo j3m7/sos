@@ -576,6 +576,18 @@ before a restart") and resets. A fault's or the watchdog's reset does none of th
 `wdog_halt()` is `poweroff --halt`'s end: core 0 stays in it, feeding the watchdog and blinking
 the LED five times a second, until a reset or a power cycle.
 
+## Powering off (`poweroff.c`, `pwrbtn.c`, `pwrbtn_board.c`)
+
+`poweroff.c` holds the steps that make it safe to cut the power: write what is held back, wait up to
+10 s for open files, unmount the card. The `poweroff` command (`shell/shell.c`) and the shutdown button
+both run them, one at a time. Host tested (`tests/test_poweroff.c`).
+
+The shutdown button is the Pico Plus 2 W's BOOTSEL button, which that board also wires to GPIO45. Held
+for 3 s, it shuts down and halts as `poweroff --halt` does, and is refused as that is, on an
+update's trial too. `pwrbtn.c` decides what counts as a hold (`tests/test_pwrbtn.c`): a button down
+since boot doesn't, nor do two presses on either side of a long pass. `pwrbtn_board.c` reads the pin
+once per pass of the main loop; `main.c` gives it the LED while it works.
+
 ## Fault record (`fault.c`)
 
 A hard fault or an SDK panic stores a record in the watchdog's scratch registers 0-3 (they
