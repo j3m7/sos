@@ -185,8 +185,11 @@ With SOS as the access point (dev-3):
   `cyw43_ll_wifi_ap_init()`. It made no difference seen here, with the chip's own 20 or with 5.
 - **What WPA3 gives:** a passphrase learned later doesn't open what was recorded before, a client can't
   read another's traffic with it, and nobody outside can disconnect clients. In transition mode only
-  the clients that use WPA3 have that. SOS's station joins `wpa3` with WPA3, and `wpa3-wpa2` with WPA2 so
-  far (`src/net/README.md`, "WPA2 or WPA3").
+  the clients that use WPA3 have that. SOS's station joins both `wpa3` and `wpa3-wpa2` with WPA3
+  (`src/net/README.md`, "WPA2 or WPA3").
+- **Each client logs in anew every 12 hours**, by its own chip's clock from its own login; the same setting
+  on the access point's chip did nothing (20 s, seen for 52 s). 1.4 s with `wpa3`, 7 s with `wpa3-wpa2`,
+  where the old association is in the way as above.
 - **WPA2 stays the default** (user, 2026-12-27) until a device that isn't an SOS board has joined. All
   three stay, so that such a test can go through them in one session.
 

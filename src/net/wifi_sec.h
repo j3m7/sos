@@ -32,15 +32,28 @@ const char *wifi_sec_name(uint8_t offers);
 typedef enum { WIFI_JOIN_WPA2, WIFI_JOIN_WPA3, WIFI_JOIN_NOT } wifi_join_t;
 
 // How to join a network with a passphrase, of which the scan saw `offers` (all its access points'
-// together, 0: none seen).
+// together, 0: none seen): with WPA3 where that is on offer.
 // had_wpa3: it was joined with WPA3 before. It isn't joined with less again (WIFI_JOIN_NOT): an access
 //   point with its name that offers WPA2 only may be there to collect what a passphrase can be guessed from.
-// prefer_wpa3: WPA3 where both are on offer, else WPA2.
-// guess_wpa3: what to try when nothing is known.
-wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool prefer_wpa3, bool guess_wpa3);
+// try_other: the usual choice has failed. Without WPA3 before, the other one gets a turn where both are on offer
+//   (some access point's WPA3 may not work with this chip) or nothing is known (WPA2 is the usual one there).
+wifi_join_t wifi_sec_choose(uint8_t offers, bool had_wpa3, bool try_other);
 
 // Take network net's access points that can't be joined this way out of the list. Returns how many
 // entries are left.
 unsigned wifi_sec_keep(wifi_ap_t *aps, unsigned n, unsigned net, wifi_join_t how);
+
+// The chip gives a WPA3 connection's key 12 hours, then ends the connection and logs in again by
+// itself, in some 1.4 s. The driver clears its join state at that and never counts the login (fixed
+// upstream in cyw43-driver #176). ms after the end, this mends *join_state (cyw43_state's) so that
+// the driver does, and says what to do. link_up: the driver has set the link up again.
+typedef enum {
+    WIFI_RELOGIN_WAIT,          // the chip is at it, or may still begin
+    WIFI_RELOGIN_IN,            // it is in and the driver missed it: set the link up
+    WIFI_RELOGIN_NO,            // it isn't, or was refused: join anew
+} wifi_relogin_t;
+#define WIFI_RELOGIN_BEGIN_MS 2500u     // by then the access point has let it in
+#define WIFI_RELOGIN_END_MS   5000u     // by then it has its keys, and the board is connected
+wifi_relogin_t wifi_sec_relogin(uint32_t *join_state, bool link_up, uint32_t ms);
 
 #endif

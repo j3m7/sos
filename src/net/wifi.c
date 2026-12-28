@@ -201,13 +201,9 @@ static bool join_with_key;              // the join asked for hands the chip the
 static wifi_join_t join_how;            // ...and is with WPA2 or WPA3 (a network with a passphrase)
 static uint8_t cur_offers;              // WIFI_SEC_*: what cur's access points offered in the scan
 // One bit for each network. Not joined when it was last its turn, as only less than WPA3 was on offer and it
-// had that before; and, until a connection: nothing is known of it, and WPA3 is what to try next.
-static uint32_t wpa3_missing, guess_wpa3;
-#ifdef SOS_TEST_WIFI_PREFER_WPA3
-#define PREFER_WPA3 true
-#else
-#define PREFER_WPA3 false               // where both are on offer (src/net/README.md, "WPA2 or WPA3")
-#endif
+// had that before; and: the usual one of WPA2 and WPA3 has failed there, so the other is next
+// (wifi_sec_choose()).
+static uint32_t wpa3_missing, try_other;
 static wifi_psk_job_t *psk_job;         // W_UP: working the network's key out (heap), or NULL
 static bool psk_due;                    // W_UP: to be worked out from psk_at on
 static absolute_time_t psk_at;
@@ -500,6 +496,46 @@ static bool keys_lost(void) {
                              (js & KEY_WAIT_LINK) && !(js & KEY_WAIT_KEYED));
 }
 
+// While up, with the link gone: is the chip logging in again by itself, as it does when the key of a WPA3
+// connection has had its 12 hours (net/wifi_sec.h)? The address is kept, and the network counts as up.
+static bool relogin;
+static uint32_t relogin_ms;
+static volatile bool sent_away;         // by the access point, or the test command: the chip won't log in by itself
+
+#define REASSOC_IND     10u                 // the chip's event: a client has associated again
+void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
+void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
+void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
+    __real_cyw43_cb_process_async_event(data, ev);
+    if (ev->interface == CYW43_ITF_STA &&
+        (ev->event_type == CYW43_EV_DEAUTH_IND || ev->event_type == CYW43_EV_DISASSOC_IND))
+        sent_away = true;
+    if (ev->interface == CYW43_ITF_AP && ev->event_type == REASSOC_IND && ev->status == 0)
+        wifi_ap_came_back(ev->_1 + 8);      // the event's address
+}
+
+static bool chip_logs_in(void) {
+    if (join_how != WIFI_JOIN_WPA3)
+        return false;
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    cyw43_arch_lwip_begin();                    // the lock of the driver's events too
+    uint32_t js = cyw43_state.wifi_join_state;
+    bool first = !relogin;
+    if (first)
+        relogin_ms = now;
+    wifi_relogin_t r = first && (js & 0xf || sent_away) ? WIFI_RELOGIN_NO      // not ended by the chip
+                       : wifi_sec_relogin(&js, netif_is_link_up(sta()), now - relogin_ms);
+    if (r != WIFI_RELOGIN_NO)
+        cyw43_state.wifi_join_state = js;
+    if (r == WIFI_RELOGIN_IN)
+        netif_set_link_up(sta());
+    cyw43_arch_lwip_end();
+    relogin = r != WIFI_RELOGIN_NO;
+    if (first && relogin)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: the chip has ended the WPA3 connection and logs in again");
+    return relogin;
+}
+
 static void poll_key_wait(void) {
     cyw43_arch_lwip_begin();
     uint32_t js = cyw43_state.wifi_join_state;
@@ -606,7 +642,7 @@ static bool choose_security(void) {
     join_how = WIFI_JOIN_WPA2;
     if (!nets[cur].password[0])
         return true;
-    join_how = wifi_sec_choose(cur_offers, nets[cur].wpa3, PREFER_WPA3, guess_wpa3 >> cur & 1);
+    join_how = wifi_sec_choose(cur_offers, nets[cur].wpa3, try_other >> cur & 1);
     if (join_how == WIFI_JOIN_NOT) {
         wpa3_missing |= 1u << cur;
         retry_later("no WPA3 on offer, with which it was joined before", true);
@@ -704,7 +740,7 @@ static void request_join(void) {
 static void reset_failures(void) {
     failed = 0;
     failed_rounds = 0;
-    guess_wpa3 = 0;
+    try_other = 0;
     memset(tries, 0, sizeof(tries));
 }
 
@@ -957,8 +993,11 @@ static void connected(void) {
             "%02x:%02x:%02x:%02x:%02x:%02x, %d dBm)%s", nets[cur].ssid, ip, b[0], b[1], b[2], b[3],
             b[4], b[5], (int)rssi, join_how == WIFI_JOIN_WPA3 ? " with WPA3" : "");
     state = W_UP;
+    relogin = sent_away = false;
     attempt = 0;
-    reset_failures();
+    uint32_t other = try_other;         // kept, or a network whose WPA3 fails would lose its turn with WPA2
+    reset_failures();                   // each time the board gets into another one
+    try_other = other;
     strcpy(addr_ssid, nets[cur].ssid);
     next_keepalive = make_timeout_time_ms(KEEPALIVE_MS);
     // Joined with the passphrase: its key is worked out and stored, for the joins to come; or, with
@@ -969,6 +1008,16 @@ static void connected(void) {
 
 // The attempt failed. wrong_password: the access point said so (not a timeout).
 static void retry_later(const char *why, bool wrong_password) {
+    // WPA3 that never worked there, and WPA2 is on offer: that next, in the same turn.
+    if (join_how == WIFI_JOIN_WPA3 && nets[cur].password[0] && !nets[cur].wpa3 && cur_offers & WIFI_SEC_WPA2) {
+        try_other |= 1u << cur;
+        prefer_bssid = false;           // or start_join() keeps to that access point, and to WPA3
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s' with WPA3: %s; trying WPA2", nets[cur].ssid, why);
+        cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+        state = W_WAIT;
+        deadline = make_timeout_time_ms(QUICK_RETRY_DELAY_MS);
+        return;
+    }
     if (tries[cur] < UINT8_MAX)
         tries[cur]++;
     // Give the network up for this round? With others to try, a wrong password or a network
@@ -977,8 +1026,8 @@ static void retry_later(const char *why, bool wrong_password) {
                    (net_count > 1 && (wrong_password || !cur_seen));
     if (give_up)
         failed |= 1u << cur;
-    if (give_up && !cur_offers)         // hidden or out of reach: WPA2 and WPA3 in turn
-        guess_wpa3 ^= 1u << cur;
+    if (give_up && (!cur_offers || cur_offers & WIFI_SEC_WPA3))     // hidden, out of reach, or WPA2 failed too
+        try_other ^= 1u << cur;
     bool round_over = failed == (1u << net_count) - 1;
     if (round_over) {
         failed = 0;
@@ -1388,6 +1437,11 @@ void wifi_poll(void) {
         link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
         if (link == CYW43_LINK_UP)
             psk_advance();
+        if (link == CYW43_LINK_UP && relogin) {
+            relogin = false;
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi: logged in again after %u ms",
+                    (unsigned)(to_ms_since_boot(get_absolute_time()) - relogin_ms));
+        }
         if (link == CYW43_LINK_UP && time_reached(next_dns_check)) {
             cyw43_arch_lwip_begin();
             apply_dns();
@@ -1395,14 +1449,19 @@ void wifi_poll(void) {
             next_dns_check = make_timeout_time_ms(1000);
         }
         bool no_keys = keys_lost();
+        if (link != CYW43_LINK_UP && !no_keys && chip_logs_in())
+            break;
         if (link != CYW43_LINK_UP || no_keys) {
-            if (no_keys)
+            if (no_keys && relogin)
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: no keys at the new login, reconnecting");
+            else if (no_keys)
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the access point has started over and "
                         "sends no keys, reconnecting");
             else
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
                         "wifi: link lost (status %d), reconnecting", link);
             keys_since = 0;
+            relogin = false;
             // Not asked for (wifi_reconnect() leaves W_UP without coming here): a drop.
             down_since_s = uptime_s();
             drops++;
@@ -1509,6 +1568,7 @@ bool wifi_fault_drop(void) {
         return false;
     // The chip answers with its DISASSOC event, on which the driver sets the link down and clears
     // its join state (cyw43_ctrl.c); wifi_poll()'s W_UP case then sees the link lost.
+    sent_away = true;
     cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
     return true;
 }

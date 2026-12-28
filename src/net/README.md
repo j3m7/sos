@@ -245,13 +245,25 @@ access points offer together:
 |---|---|
 | WPA2 | WPA2 |
 | WPA3 | WPA3 |
-| both | WPA2 |
+| both | WPA3; if that fails and never worked there, WPA2 in the same turn (some access point's may not work with this chip), and from then on until that fails too, a restart, `wifi connect` or a change of the saved networks |
 | not known: hidden, or not seen by the scan | WPA2, and after the tries of a round WPA3, in turn |
 | anything, for a network joined with WPA3 before | WPA3; not at all if it isn't on offer |
 
-- **Both: WPA2 for now.** A connection with WPA3 is reported to drop after about 11 hours with this chip
-  (georgerobotics/cyw43-driver issue 161), and these networks work with WPA2. `PREFER_WPA3` in `wifi.c` is
-  the other choice, for test images `-DSOS_TEST_WIFI_PREFER_WPA3=ON`.
+- **A new login every 12 hours** (`chip_logs_in()`, `wifi_sec_relogin()`): the station's chip gives the key
+  of a WPA3 connection 43,200 s (its variable `sae_pmk_expiry_timeout`; the user keeps that, December 2026),
+  then ends the connection and logs in again by itself. The driver clears its join state at the end and
+  never counts the login (georgerobotics/cyw43-driver issue 161, fixed there in #176, which isn't in our
+  SDK): SOS lost the link after 43,120 s in a run of 13 hours, and joined anew in 3 s. Now it keeps the
+  state going, the address and the network's "connected", and joins anew only if no login has begun after
+  2.5 s, it isn't through after 5 s, it is refused, or it is in for 3 s without keys (`keys_lost()`). A
+  board that the access point sends away joins anew at once: the chip doesn't log in by itself then, and
+  `__wrap_cyw43_cb_process_async_event()` sees the message. Tried with a life of 20 s (`wifi iovar`, before the
+  join): 1.3 to 1.5 s without network, 8 of 8, and downloads of 12 MB ran on across it (one that began in
+  that moment failed: no route). An SOS access point
+  with `wpa3-wpa2` doesn't let the chip's own login in; the join anew came after 4 s and the network was
+  back after 7, 5 of 5, the downloads whole there too. The key can't be renewed while connected: a second
+  join leaves the old key's end where it was, and the chip's reassociation loses the link. Lives over
+  43,200 s aren't taken.
 - **Never back to WPA2:** whoever sets up an access point with the network's name and WPA2 gets, from a
   board that joins it, enough to try passphrases against at leisure. So 3 s after a connection with WPA3
   that is saved with the network, and from then on it isn't joined with less; `wifi` says so. The first
