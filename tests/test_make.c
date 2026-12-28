@@ -443,6 +443,8 @@ TEST(random_projects) {
 }
 
 // Random projects of pattern rules, variables and a directory. What ours refuses isn't compared, but counted.
+// A file made in the first run can be a new source, in the second, for one made before it: the sleep, a tick of
+// the kernel's clock at least, keeps their dates apart.
 static void lay_patterns(void) {
     static const char *const ENDS[] = {".o", ".c", ".x", ".h"};
     static const char *const RULES[] = {
@@ -467,7 +469,7 @@ static void lay_patterns(void) {
         if (used & 1u << k)
             continue;
         used |= 1u << k;
-        n += (size_t)snprintf(mk + n, sizeof(mk) - n, "%s\n\techo rule %u $@ $< $^ >> log\n\ttouch $@\n", RULES[k], k);
+        n += (size_t)snprintf(mk + n, sizeof(mk) - n, "%s\n\techo rule %u $@ $< $^ >> log\n\tsleep 0.01\n\ttouch $@\n", RULES[k], k);
     }
     if (rnd(2))
         n += (size_t)snprintf(mk + n, sizeof(mk) - n, "a.o s/ab.o: %s a.h\n", rnd(2) ? "b.h" : "s/b.c");
