@@ -14,10 +14,10 @@
 #include "settings.h"
 
 // For whoever asked. While it waits for the server it calls `wait`, if there is one: with `keys` also as soon as the open screen has
-// a key. True from it stops the work at the next point where that loses nothing, up to a few messages later.
+// a key, and says so: `key`. True from it stops the work at the next point where that loses nothing, up to a few messages later.
 typedef struct {
     void (*say)(void *arg, const char *line);   // what was done, safe for a terminal, without its newline
-    bool (*wait)(void *arg);
+    bool (*wait)(void *arg, bool key);
     bool keys;
     void *arg;
 } account_ui_t;

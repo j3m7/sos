@@ -131,6 +131,12 @@ class Program:
     def key_code(self, k):
         return self.NAMED.get(k) or (ord(k) if ord(k) < 128 else 0x01000000 + ord(k))
 
+    def resize(self, k, a):
+        self.size = tuple(int(v) for v in k.split("x"))[::-1]
+        self.rows = {r: d for r, d in self.rows.items() if r < self.size[0]}
+        self.put(a[0], struct.pack("<HHI", *self.size, 0x02000000))
+        return 1
+
     def print_screen(self, marks=False):
         for r in range(max(self.rows, default=-1) + 1):
             print(self.text(self.rows.get(r, b""), marks).rstrip())
@@ -176,6 +182,11 @@ class Program:
                 return self.put(a[0], size) * 0
         elif self.net:
             k = self.keys.pop(0)
+            if k == "show":
+                self.print_screen()
+                return self.screen(n, a)
+            if k[0].isdigit() and "x" in k:
+                return self.resize(k, a)
             self.put(a[0], size + struct.pack("<I", self.key_code(k)))
             return 1
         if not self.keys:
@@ -201,10 +212,7 @@ class Program:
             self.print_screen(k == "marks")
             return self.screen(n, a)
         if k[0].isdigit() and "x" in k:
-            self.size = tuple(int(v) for v in k.split("x"))[::-1]
-            self.rows = {r: d for r, d in self.rows.items() if r < self.size[0]}
-            self.put(a[0], struct.pack("<HHI", *self.size, 0x02000000))
-            return 1
+            return self.resize(k, a)
         self.put(a[0], size + struct.pack("<I", self.key_code(k)))
         return 1
 

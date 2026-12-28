@@ -12,6 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "account.h"
 #include "box.h"
 #include "edit/list.h"
 #include "edit/pager.h"
@@ -28,6 +29,7 @@ static box_t *box;
 static list_t list;
 static box_place_t place;
 static tzrule_t zone;
+static const char *home, *account;
 static uint32_t ask_uid;                // the message a question is about
 static const char *trouble;             // the screen failed for this
 
@@ -78,7 +80,7 @@ static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     }
     n = cell(out, cap, n, known ? rec.s.from : "", sender);
     used += sender + 1;
-    list_cell(out, cap, n, known ? rec.s.subject : "(no summary: a sync makes it)", cols > used ? cols - used : 0);
+    list_cell(out, cap, n, known ? rec.s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
 }
 
 static void read_box(void) {
@@ -87,7 +89,7 @@ static void read_box(void) {
     static char why[96];
     if (box->status == BOX_ERROR)
         snprintf(why, sizeof why, "the folder can't be read: %s", strerror(e));
-    list_set_empty(&list, box->status == BOX_NOT_SYNCED ? "not synced yet: pmail sync"
+    list_set_empty(&list, box->status == BOX_NOT_SYNCED ? "not synced yet: $ syncs"
                         : box->status == BOX_OTHER      ? "synced by another version of SOS, which this one leaves alone"
                         : box->status == BOX_ERROR      ? why
                                                         : "no messages");
@@ -249,7 +251,7 @@ static const char *const key_lines[] = {
     "  d, u           delete it; undelete it, or take a move back",
     "  N, F           mark it unread or read; flag or unflag it",
     "  Tab            the next unread message",
-    "  $              read the folder on the card again",
+    "  $              sync with the server (q stops it)",
     "  /, n           search the rows; search again",
     "  j, k, Space, b, Home, End, <number> Enter   move about",
     "  q              leave (Ctrl-C too, at any moment)",
@@ -288,6 +290,61 @@ static int show_keys(void) {
                 return 0;
         }
     }
+}
+
+// --- a sync ---------------------------------------------------------------------------------------------
+
+static struct { char last[128], words[48]; bool quit; } job;
+
+static void sync_says(void *arg, const char *line) {
+    (void)arg;
+    snprintf(job.last, sizeof job.last, "%s", line);
+}
+
+// Between two things the server says. True: enough.
+static bool sync_waits(void *arg, bool key_there) {
+    (void)arg;
+    char words[48];
+    size_t n;
+    account_progress(words, sizeof words);
+    n = strlen(words);
+    if (n + 13 < sizeof words)
+        strcpy(words + n, ", q stops it");
+    if (!key_there && !strcmp(words, job.words))
+        return job.quit;                        // nothing to show or to ask core 0 for
+    strcpy(job.words, words);
+    list_set_status(&list, words);
+    for (;;) {
+        int key = view_key(&list.scr, 0);
+        if (key == VIEW_FAILED)
+            trouble = strerror(errno);
+        if (key == VIEW_FAILED || key == KEYS_NONE)
+            return trouble || job.quit;
+        if (key == KEY_RESIZED)
+            list_resize(&list, view_rows(), view_cols());
+        else if (key == 'q' || key == '$' || key == 7)
+            job.quit = true;
+        else if (key == 'j' || key == 'k' || key == KEY_UP || key == KEY_DOWN || key == KEY_PGUP || key == KEY_PGDN || key == ' ')
+            (void)list_key(&list, key);         // moving about; the rest is for afterwards
+    }
+}
+
+// The folder with the server, then as it is now. The cursor stays with its message.
+static int sync_now(void) {
+    static const account_ui_t ui = { .say = sync_says, .wait = sync_waits, .keys = true };
+    job.last[0] = job.words[0] = '\0';
+    job.quit = false;
+    bool ok = account_sync(home, account, place.folder, &ui);
+    if (trouble)
+        return LEAVE;
+    uint32_t uid = uid_here(), newest = box->n ? box->row[0].uid : 0;
+    size_t top = list_cursor(&list);
+    read_box();
+    rows_changed(uid);
+    if (top == 0 && box->n && box->row[0].uid != newest)
+        list_goto(&list, 0);                    // it was on the newest, and is again
+    list_message(&list, ok ? job.last : account_error());
+    return 0;
 }
 
 static bool away(const box_row_t *r) { return r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED; }
@@ -369,10 +426,12 @@ static void show_status(void) {
     list_set_status(&list, words);
 }
 
-const char *reader_run(const char *home, const char *account) {
+const char *reader_run(const char *mail, const char *name) {
     static char maildir[STORE_PATH], state[STORE_PATH], requests[STORE_PATH], title[48];
     static const int codes[] = { '\t', KEY_RIGHT, 0 };
     const char *why;
+    home = mail;
+    account = name;
     snprintf(maildir, sizeof maildir, "%s/%s", home, account);
     snprintf(state, sizeof state, "%s/_state/%s/INBOX.state", home, account);
     snprintf(requests, sizeof requests, "%s/_state/%s/requests", home, account);
@@ -414,9 +473,7 @@ const char *reader_run(const char *home, const char *account) {
         if (a == LIST_KEY && list_for_tagged(&list)) {
             list_message(&list, "no messages are tagged");
         } else if (key == '$') {
-            uint32_t uid = uid_here();
-            read_box();
-            rows_changed(uid);
+            go_on = sync_now();
         } else if (key == 'h' || key == '?') {
             go_on = show_keys();
         } else if (key == '\t') {

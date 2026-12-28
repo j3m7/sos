@@ -187,7 +187,7 @@ static void wait_for(unsigned want) {
     sos_poll_t on[2] = { { .handle = conn, .want = (uint16_t)want }, { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ } };
     if (call(SOS_CALL_POLL, ptr(on), ui->keys ? 2 : 1, WAIT_MS) < 0)
         rest();         // never a loop without a pause; the session's times end it
-    if (ui->wait && ui->wait(ui->arg))
+    if (ui->wait && ui->wait(ui->arg, on[1].got))
         stopped = true;
 }
 
