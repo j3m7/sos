@@ -60,4 +60,4 @@ EXAMPLES
     root@sos# update install sos.bin
 
 SEE ALSO
-    version, bootkey, config, reboot
+    verify, version, bootkey, config, reboot

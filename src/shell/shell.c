@@ -113,6 +113,7 @@
 #include "fs/ext4_format.h"
 #include "fs/fs.h"
 #include "files/sums.h"
+#include "files/verify.h"
 #include "files/tail.h"
 #include "files/tar.h"
 #include "files/unzip.h"

@@ -2174,6 +2174,24 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         add_test(NAME k1key COMMAND test_k1key)
     endif()
 
+    # `verify` (docs/design/signing.md §7) over the card in memory, on images made and signed here.
+    if (TARGET OpenSSL::Crypto)
+        set(SIGN_SRC ${SOS_ROOT}/src/files/imgread.c ${SOS_ROOT}/src/files/keyload.c
+            ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/sha256hw.c fake_sha256.c
+            ${SOS_ROOT}/src/core/keyfile.c ${SOS_ROOT}/src/core/k1key.c ${SOS_ROOT}/src/core/k256.c
+            ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/updrules.c ${SOS_ROOT}/src/core/updboard.c
+            ${SOS_ROOT}/src/core/updtrust.c ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/loopwake.c
+            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/progline.c
+            ${SOS_ROOT}/src/shell/charwidth.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/stub_shell_waits.c ${FS_MEM_SRC})
+        add_executable(test_verify test_verify.c ${SOS_ROOT}/src/files/verify.c ${SIGN_SRC})
+        target_include_directories(test_verify PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+        target_compile_definitions(test_verify PRIVATE SOS_UPDATE_INSTALL=1)
+        target_link_libraries(test_verify PRIVATE wolfssl_host OpenSSL::Crypto)
+        add_test(NAME verify COMMAND test_verify)
+    endif()
+
     # The TLS handshake's per-certificate yield (#219, WOLFSSL_ASYNC_CERT_YIELD in
     # config/user_settings.h): the firmware's wolfSSL client against an OpenSSL server over
     # memory, with a fresh chain of letsencrypt.org's shape; the verdicts must not change.

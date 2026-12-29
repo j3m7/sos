@@ -556,6 +556,16 @@ set(SOS_SOURCES_FILES
     src/files/path.c                # path resolution: only the card's commands call it (#1097)
     src/files/sums.c
     src/files/sums_parse.c
+    src/files/verify.c              # with the rest of docs/design/signing.md, in every build with a card
+    src/files/imgread.c
+    src/files/keyload.c
+    src/core/keyfile.c
+    src/core/k1key.c
+    src/core/k256.c
+    src/core/updimg.c
+    src/core/updrules.c
+    src/core/updboard.c
+    src/core/updtrust.c
     src/files/sdcrypt.c
     src/files/cardkey.c
     src/files/cardid.c
@@ -1185,8 +1195,8 @@ endif()
 # `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
-    target_sources(sos PRIVATE src/shell/update_install.c src/core/updimg.c src/core/updrules.c
-        src/core/updwrite.c src/core/k256.c src/core/updback.c src/core/updrun.c
+    target_sources(sos PRIVATE src/shell/update_install.c
+        src/core/updwrite.c src/core/updback.c src/core/updrun.c
         src/core/updtrial.c)
     target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
 endif()
@@ -1249,7 +1259,7 @@ if (SOS_TEST_COMMANDS)
         target_compile_definitions(sos PRIVATE SOS_BOX_TEST=1)
     endif()
     if (SOS_HAVE_FILES)         # `sd fault`, and `k1time` (docs/design/signing.md §9)
-        set(FILES_TEST_SOURCES src/files/sdfault.c src/core/k1time.c src/core/k1key.c src/core/k256.c)
+        set(FILES_TEST_SOURCES src/files/sdfault.c src/core/k1time.c)
         target_sources(sos PRIVATE ${FILES_TEST_SOURCES})
         set_source_files_properties(${FILES_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")

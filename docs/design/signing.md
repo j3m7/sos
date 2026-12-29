@@ -238,7 +238,9 @@ seals made 824 bytes of blocks.
 alice@sos> verify sos-signed.bin
 SOS v0.3.0-12-g3deb7df34a01, for a Pico Plus 2 W with an Adalogger
 hash:       verified
-signature:  verified, key 91c2e04d... (the running firmware's)
+signature:  verified
+key:        91c2e04d... (all 64 digits)
+            the running firmware's, in boot key slot 0
 this board: 'update install' would take it
 ```
 
