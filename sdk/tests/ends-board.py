@@ -176,7 +176,7 @@ def scripts():
     for name in names:
         out = r.run(f"core1 user {name}", 60)
         line = out.strip().splitlines()[-1] if out.strip() else ""
-        good = re.search(rf"^OK +{re.escape(name)}\\b", out, re.M) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
+        good = re.search(rf"^OK +{re.escape(name)}:", out, re.M) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
         say(good, f"in the box, {name}: {line[-120:]!r}")
     for name, line, want in (("an error", "lua -e \"error('no')\"", r"^lua: .*no"),
                              ("a loop", 'lua -e "while true do end"', r"^lua: .*stopped"),
@@ -186,6 +186,15 @@ def scripts():
         good = re.search("(?m)" + want, out) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
         say(good, f"a script with {name}: {out.strip()[-110:]!r}")
         fine(f"a script with {name}")
+    for how in ("bss", "block", "stack", "arena", "code", "overflow", "panic", "assert", "canary", "undefined"):
+        out = lines(p, [f"lua -e \"print(sos.fault('{how}'))\"", GOOD[0]])
+        say(re.search(r"^lua: .*stopped: ", out, re.M) and exact(GOOD[1], out) == 1,
+            f"Lua, its C code at fault, {how}: {' '.join(re.findall('^lua: .*', out, re.M))[-120:]!r}")
+    for how in ("hang", "irq"):         # in C code, or in a tick, that never looks: cut off 10 s after the stop
+        out = stopped_by_other(f"lua -e \"sos.fault('{how}')\"")
+        good = "it was cut off" in out and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
+        say(good, f"Lua, cut off, {how}: {out.strip()[-120:]!r}")
+        fine(f"a cut script, {how}")
     out = lines(p, [GOOD[0], "native -m 64K hello", "native -m 64K read_sram"] * 100, 300)
     n = exact(GOOD[1], out), exact("hello", out), len(re.findall(r"^native: .*stopped: ", out, re.M))
     say(n == (100, 100, 100), f"scripts and programs in turn: {n} of 100 each")
@@ -313,6 +322,8 @@ finally:
         r.run("group del endstest")
     n = resets_now() - resets0
     say(args.resets < 0 or n == args.resets, f"core 1 was reset {n} times" if args.resets >= 0 else "resets not looked at")
+    n = 0 if args.resets < 0 else number(r, "core1 resets", r"; (\d+) tasks began without")
+    say(n == 0, f"{n} tasks began without core 1's stack limit")
     say(boots() - up0 >= time.monotonic() - clock0 - 5, "the board didn't restart")
     print("after: ", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     p.run("rm -r ends")

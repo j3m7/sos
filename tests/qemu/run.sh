@@ -83,7 +83,7 @@ repairs)
     test=script_end
     w the-ring-at-a-prompt core1_user.c 'if (box_cut_asked(&regs))' 'if (0)'
     w the-tick-stopped core1_user.c $'if (k->tick)\n        core1_tick_stop();' ''
-    w the-runners-stack-limit core1_user.c $'__asm volatile("msr msplim, %0" : : "r"(0));' ''
+    w the-runners-stack-limit core1_user.c $'__asm volatile("msr msplim, %0" : : "r"(limit));' '(void)limit;'
     }
     bad=0
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done

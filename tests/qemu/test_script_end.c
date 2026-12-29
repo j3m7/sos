@@ -155,6 +155,7 @@ static core1_user_end_t __attribute__((naked, noinline)) on_its_stack(uint32_t *
     __asm volatile("push {r4, lr}\n mov r4, sp\n mov sp, r0\n bl there\n mov sp, r4\n pop {r4, pc}\n");
 }
 
+#define LIMIT 0x100u
 static core1_user_end_t run(void (*entry)(void *), bool ticks) {
     const core1_kind_t k = {.name = "s", .entry = entry, .boxed = true, .user = true, .tick = ticks ? tick_fn : NULL,
                             .line = line_of};
@@ -164,11 +165,12 @@ static core1_user_end_t run(void (*entry)(void *), bool ticks) {
     memset(arena, 0xa5, sizeof arena);
     core1_user_forget();
     __asm volatile("mrs %0, msp" : "=r"(before));
+    __asm volatile("msr msplim, %0" : : "r"(LIMIT));     // what core 1 has from its launch
     core1_user_end_t e = on_its_stack(stack_priv + 256);
     __asm volatile("mrs %0, msp" : "=r"(after));
     __asm volatile("mrs %0, msplim" : "=r"(lim));
     __asm volatile("mrs %0, control" : "=r"(control));
-    CHECK(before == after && !lim && !(control & 3));
+    CHECK(before == after && lim == LIMIT && !(control & 3));
     CHECK(!core1_user_ticks() && tick_stopped && !core1_user_in_line());
     CHECK(!m33_hw->cfsr && !m33_hw->hfsr && !(m33_hw->shcsr & M33_SHCSR_SVCALLPENDED_BITS));
     return e;
@@ -195,12 +197,13 @@ static const struct {
     {"an unknown call", s_bad_call, CORE1_USER_BAD_CALL}, {"a tick's return", s_tick_back, CORE1_USER_BAD_CALL},
 };
 
-// Rung for at every instruction from the runner's start to `after` of them past the script's own.
-static void cuts(const char *name, void (*fn)(void *), uint32_t after) {
+// Rung for at every 23rd instruction from the runner's start, `first` the first, and then at each of `after` once the
+// script has begun.
+static void cuts(const char *name, void (*fn)(void *), uint32_t first, uint32_t after) {
     uint32_t early = 0, inside = 0;
     doing = name;
     doing_m = 0;
-    for (doing_n = 1; inside < after && doing_n < 20000; doing_n += inside ? 1 : 23) {
+    for (doing_n = first; inside < after && doing_n < 20000; doing_n += inside ? 1 : 23) {
         tick_every = 700 + doing_n % 61;        // nowhere in step with the ring
         box_cut_clear();
         core0_in(doing_n);
@@ -243,9 +246,9 @@ int tests(void) {
                 CHECK(fault_taken().program && fault_taken().cfsr);
             good_runs();
         }
-    cuts("a script that computes", s_busy, 850);         // over a tick
-    cuts("one that sleeps", s_sleeps, 150);
-    cuts("one at its prompt", s_prompt, 150);
+    cuts("a script that computes", s_busy, 1, 850);         // over a tick
+    cuts("one that sleeps", s_sleeps, 9, 150);
+    cuts("one at its prompt", s_prompt, 17, 150);
     say("%d checks, %d failed\n", checks, failed);
     return failed;
 }

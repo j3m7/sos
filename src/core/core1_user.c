@@ -219,6 +219,8 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
     priv_at = stack_priv;
     // This stack is the runner's and the handlers' from here on. Below its part is the task's, which
     // privileged code may write: a limit, so that going too deep is a fault and not a write there.
+    uint32_t limit;                     // the whole stack's, since core 1's launch: for the next task again
+    __asm volatile("mrs %0, msplim" : "=r"(limit));
     __asm volatile("msr msplim, %0" : : "r"(stack_priv.start));
     box_switch_init(true);
 
@@ -314,7 +316,7 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
     if (k->tick)
         core1_tick_stop();
     tk.on = tk.in_line = false;
-    __asm volatile("msr msplim, %0" : : "r"(0));
+    __asm volatile("msr msplim, %0" : : "r"(limit));
     stats.stack_priv = deepest(stack_priv);
     priv_at = (core1_span_t){0};
     return end;

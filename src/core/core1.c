@@ -116,6 +116,10 @@ bool core1_guarded(void) {
     return !unguarded;
 }
 
+#ifdef SOS_TEST_COMMANDS
+static volatile unsigned unlimited;     // tasks that began without the stack limit of core 1's launch
+#endif
+
 static void core1_main(void) {
     core1_mpu_own();                    // before anything else: each reset turns the MPU off
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
@@ -128,6 +132,12 @@ static void core1_main(void) {
         __dmb();
         stack_paint();
         core1_task.state = CORE1_RUNNING;
+#ifdef SOS_TEST_COMMANDS
+        uint32_t limit;
+        __asm volatile("mrs %0, msplim" : "=r"(limit));
+        if (limit < (uintptr_t)stack || limit > (uintptr_t)stack + 64)
+            unlimited++;
+#endif
         if (!memguard_holds())
             unguarded = true;
         if (kind->tick && !task_user)   // (a task without privilege: its runner starts it)
@@ -692,7 +702,8 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
 }
 
 #ifdef SOS_TEST_COMMANDS
-unsigned core1_resets(void) {
+unsigned core1_resets(unsigned *no_limit) {
+    *no_limit = unlimited;
     return resets;
 }
 

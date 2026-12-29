@@ -205,7 +205,8 @@ void core1_cut_text(char *why, size_t cap);
 void core1_boot(void);
 
 #ifdef SOS_TEST_COMMANDS
-unsigned core1_resets(void);            // of core 1 since boot, those that parked it left out (`core1 resets`)
+// `core1 resets`: those of core 1 since boot, but for parking; and how many tasks began without its stack's limit.
+unsigned core1_resets(unsigned *no_limit);
 #endif
 
 // Is core 1 up (launched on its stack), not parked?
