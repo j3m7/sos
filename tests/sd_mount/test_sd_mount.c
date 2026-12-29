@@ -88,10 +88,13 @@ uint32_t get_rand_32(void) { return 4; }
 
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
-static void *zallocs[8];                // the last ones: a card job is among them (format_run_on())
+static void *zallocs[8];                // the last ones: a card job is among them (format_start())
 static unsigned n_zallocs;
+static bool no_job_memory;              // no memory for a card job
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     (void)tag; (void)cls;
+    if (no_job_memory)
+        return NULL;
     void *p = calloc(1, n);
     zallocs[n_zallocs++ % 8] = p;
     return p;
@@ -252,6 +255,11 @@ const char *clocks_mhz(char *out, size_t cap, uint32_t khz) {
     return out;
 }
 
+uint32_t clocks_divided(uint32_t source_khz, unsigned divider) { return source_khz / divider; }
+unsigned clocks_spi_divider(uint32_t source_khz, uint32_t want_khz) {
+    return (source_khz + want_khz - 1) / want_khz;
+}
+
 // --- the shell and the log ---------------------------------------------------------------------------
 
 static char shown[4096];               // what was printed since a test emptied it
@@ -278,9 +286,12 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     snprintf(told, sizeof(told), "%s", line);
 }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
+static bool dies_asked;                 // the card stops answering while the question waits
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)prompt; (void)secret;
     char yes[] = "yes";                 // the one question here is `sd format`'s
+    if (dies_asked)
+        cfg.silent = true;
     answer(sh, yes, arg);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
@@ -1133,13 +1144,13 @@ static bool is_empty(uint32_t s) {
     return true;
 }
 
-// `sd format <words>` on a card in use, answered 'yes', its job run to the end. False: refused
-// before core 1 had it.
-static bool format_run_on(const char *words) {
+// `sd format <words>` on a card in use, answered 'yes': its job, which core 1 has yet to run.
+// NULL: refused before core 1 had it.
+static const shell_io_t format_io = {.name = "console", .console = true};
+static shell_t format_sh = {.io = &format_io};
+static card_job_t *format_start(const char *words) {
     run(BY_BOOT);
     CHECK(result.mounted);
-    static const shell_io_t io_console = {.name = "console", .console = true};
-    static shell_t sh = {.io = &io_console};
     char args[64];
     snprintf(args, sizeof(args), "format %s", words);
     core1_answers = true;
@@ -1147,20 +1158,30 @@ static bool format_run_on(const char *words) {
     job_step = NULL;
     told[0] = '\0';
     loop_pass();
-    sdcard_command(&sh, args);
+    sdcard_command(&format_sh, args);
     if (!job_step)
-        return false;
-    host_core = 1;
+        return NULL;
     card_job_t *job = NULL;
     for (unsigned i = 0; i < n_zallocs && i < 8 && !job; i++)
         if (zallocs[i] && &((card_job_t *)zallocs[i])->ops->kind == core1_kind())
             job = zallocs[i];
     CHECK(job != NULL);
+    return job;
+}
+static void format_on_core_1(card_job_t *job) {
+    host_core = 1;
     card_job_task(job);
     host_core = 0;
     core1_task.state = CORE1_DONE;
+}
+// The same, its job run to the end. False: refused before core 1 had it.
+static bool format_run_on(const char *words) {
+    card_job_t *job = format_start(words);
+    if (!job)
+        return false;
+    format_on_core_1(job);
     loop_pass();
-    CHECK(!job_step(&sh, NULL, false));
+    CHECK(!job_step(&format_sh, NULL, false));
     CHECK(!expired);
     return true;
 }
@@ -1432,6 +1453,98 @@ TEST(a_format_with_erase_needs_an_erase_command) {
     CHECK(result.mounted);
 }
 
+// A Ctrl-C lets the format go on without its shell: the card is held until it ends (`clocks sd`
+// is refused), then given back by the main loop, whichever way it ended.
+static void clock_is_refused(bool refused) {
+    static shell_t other = {.io = &format_io};
+    told[0] = '\0';
+    loop_pass();
+    sdcard_clock_set(&other, 200);
+    if (refused)
+        CHECK(strstr(told, "the card is in use by sd format: it can't be stopped") != NULL);
+    else
+        CHECK_EQ(told[0], '\0');
+}
+typedef enum { ENDS_LATER, ENDED_ALREADY, FAILS } format_end_t;
+static void cancelled_format(const char *words, format_end_t end) {
+    card_job_t *job = format_start(words);
+    CHECK(job != NULL);
+    if (!job)
+        return;
+    if (end == ENDED_ALREADY)
+        format_on_core_1(job);
+    CHECK(!job_step(&format_sh, NULL, true));
+    CHECK(strstr(told, "sd format can't be stopped part way") != NULL);
+    card_job_poll();
+    if (end != ENDED_ALREADY) {
+        clock_is_refused(true);
+        if (end == FAILS)
+            sdcard_owner_gone();            // `config reset`
+        format_on_core_1(job);
+        loop_pass();
+        card_job_poll();
+    }
+    CHECK(card_job_name() == NULL);
+    CHECK(core1_kind() == NULL);
+    CHECK_EQ(sdcard_mounted(), end != FAILS);
+    clock_is_refused(false);
+    CHECK_EQ(sdcard_mounted(), end != FAILS);
+    CHECK(!expired);
+}
+TEST(a_cancelled_format_of_a_plain_card_goes_on) {
+    plain_card();
+    cancelled_format("plain", ENDS_LATER);
+}
+TEST(a_cancelled_format_of_an_encrypted_card_goes_on) {
+    encrypted_card();
+    cancelled_format("", ENDS_LATER);
+}
+TEST(a_cancelled_format_with_erase_goes_on) {
+    encrypted_card();
+    cancelled_format("erase", ENDS_LATER);
+}
+TEST(a_format_cancelled_as_it_ends_gives_the_card_back) {
+    encrypted_card();
+    cancelled_format("", ENDED_ALREADY);
+}
+TEST(a_cancelled_format_that_fails_gives_the_card_back) {
+    encrypted_card();
+    cancelled_format("", FAILS);
+}
+
+// Refused as its job begins, before anything is written: the card is as it was. The next retry
+// mounts it again, or it stays unmounted by the command that unmounted it.
+static void format_refused_at_its_start(bool no_memory, bool by_hand) {
+    encrypted_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    if (by_hand)
+        CHECK(sdcard_unmount_by_hand("sd unmount"));
+    char args[] = "format";
+    core1_answers = true;
+    job_step = NULL;
+    loop_pass();
+    no_job_memory = no_memory;
+    dies_asked = !no_memory;
+    sdcard_command(&format_sh, args);
+    no_job_memory = dies_asked = cfg.silent = false;
+    CHECK(job_step == NULL);
+    CHECK(strstr(told, no_memory ? "not enough memory for sd format" : "no card") != NULL);
+    CHECK(card_job_name() == NULL);
+    run(BY_RETRY);
+    CHECK_EQ(result.mounted, !by_hand);
+    if (by_hand) {
+        CHECK(!sdcard_mount(&format_sh));
+        CHECK(strstr(told, "the card was unmounted by 'sd unmount'") != NULL);
+    }
+}
+TEST(a_format_without_memory_leaves_the_card) { format_refused_at_its_start(true, false); }
+TEST(a_format_without_memory_leaves_a_card_unmounted_by_hand) { format_refused_at_its_start(true, true); }
+TEST(a_format_of_a_card_that_stops_answering_leaves_it) { format_refused_at_its_start(false, false); }
+TEST(a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand) {
+    format_refused_at_its_start(false, true);
+}
+
 TEST(shred_takes_a_mounted_encrypted_card) {
     encrypted_card();
     fill();
@@ -1588,6 +1701,15 @@ int main(int argc, char **argv) {
     RUN(a_format_stops_at_a_sector_it_cannot_read);
     RUN(a_format_stops_at_a_config_reset);
     RUN(a_format_stops_at_a_config_reset_in_the_last_piece);
+    RUN(a_cancelled_format_of_a_plain_card_goes_on);
+    RUN(a_cancelled_format_of_an_encrypted_card_goes_on);
+    RUN(a_cancelled_format_with_erase_goes_on);
+    RUN(a_format_cancelled_as_it_ends_gives_the_card_back);
+    RUN(a_cancelled_format_that_fails_gives_the_card_back);
+    RUN(a_format_without_memory_leaves_the_card);
+    RUN(a_format_without_memory_leaves_a_card_unmounted_by_hand);
+    RUN(a_format_of_a_card_that_stops_answering_leaves_it);
+    RUN(a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
     RUN(a_constant_goes_through_sram_on_a_plain_card);
