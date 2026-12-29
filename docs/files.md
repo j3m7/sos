@@ -159,7 +159,8 @@ SOS keeps its own data in two trees, and each user has a home of their own
 
 | Path | Holds |
 |---|---|
-| `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). An ordinary user's shell and SFTP session start there; root's start at `/` |
+| `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). The user's SSH shell and SFTP session start there |
+| `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's shell scripts run from there; its Lua scripts and native programs don't, since they run as "nobody", who can't enter it: keep those in `/var/bin` |
 | `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it) |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
@@ -193,7 +194,7 @@ has no execute bit". So:
 - `/`, `/sys`, `/var` and `/var/conf`, and what root puts in them, are root's, and readable by all
   but the log (`/sys/log`), the schedule (`/var/conf/cron.tab`), the mail accounts' files and
   the staging directories;
-- a user's home, mail and staging directory are theirs alone;
+- a user's home, mail and staging directory are theirs alone, and `/root` is root's;
 - `/var/inbox` is the shared place.
 
 Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP session has the

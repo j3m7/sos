@@ -32,7 +32,8 @@
 #define CONFIG_GROUP_MEMBERS_MAX CONFIG_MAX_USERS
 #define CONFIG_UID_ROOT      0
 #define CONFIG_UID_FIRST     1000       // the first uid given out
-#define CONFIG_UID_LAST      65533      // the last one: 65534 is "nobody" (users.md §7), 65535 no uid
+#define CONFIG_UID_LAST      65533      // the last one: 65534 is "nobody" (users.md §7), 65535 no user's
+#define CONFIG_UID_SUDO      65535      // in a key's list only: the key may use `sudo` (docs/design/sudo.md §4.3)
 #define CONFIG_UID_EXHAUSTED 65534      // what next_uid holds once uid 65533 has been given out
 #define CONFIG_KEY_BLOB_MAX  128    // SSH wire-format public key (Ed25519 51, ECDSA P-256 104)
 #define CONFIG_KEY_COMMENT_MAX 40
@@ -109,7 +110,8 @@ typedef struct {
     uint8_t blob[CONFIG_KEY_BLOB_MAX];          // as in authorized_keys, base64-decoded
     char comment[CONFIG_KEY_COMMENT_MAX + 1];   // a label for the key ("laptop"), not a person
     uint8_t uid_count;                          // how many of uids[] are used
-    uint16_t uids[CONFIG_KEY_USERS_MAX];        // the users it is listed for: 0 is root; in the order given
+    uint16_t uids[CONFIG_KEY_USERS_MAX];        // the users it is listed for: 0 is root; in the order given;
+                                                // CONFIG_UID_SUDO among them: "may sudo"
 } config_key_t;
 
 // A user other than root: a stable uid and a name (config_check_username()).
@@ -411,7 +413,10 @@ const char *config_key_type(const config_key_t *key, char *buf, size_t buflen);
 
 // Add a key for the users in key->uids (at least one; each root or a user the configuration
 // has). A key that is already trusted isn't stored twice: it gains the users (the comment stays
-// as it was). Returns NULL on success, otherwise a reason (no user, an unknown one, list full).
+// as it was). CONFIG_UID_SUDO among them marks it as one that may use `sudo`: the key must then be
+// listed for a user other than root. Returns NULL on success, otherwise a reason (no user, an
+// unknown one, a list full) with nothing changed.
+#define CONFIG_KEY_USERS_FULL "no room for +sudo beside root and 7 users: take one off the key first"
 const char *config_key_add(sos_config_t *cfg, const config_key_t *key);
 
 // The index of the trusted key with this blob, or -1.
@@ -420,11 +425,12 @@ int config_key_index(const sos_config_t *cfg, const uint8_t *blob, size_t len);
 // Remove key `index` (0-based), keeping the order of the rest. False if out of range.
 bool config_key_remove(sos_config_t *cfg, unsigned index);
 
-// Stop listing key `index` for uid. The key goes when no user is left (*key_removed, if not
-// NULL, says so). False if the key is out of range or isn't listed for that user.
+// Stop listing key `index` for uid. CONFIG_UID_SUDO goes with the last user other than root, and
+// the key when no user is left (*key_removed, if not NULL, says so). False if the key is out of
+// range or isn't listed for that user.
 bool config_key_remove_user(sos_config_t *cfg, unsigned index, uint16_t uid, bool *key_removed);
 
-// Is this key listed for uid?
+// Is this key listed for uid? (CONFIG_UID_SUDO: is it marked as one that may use `sudo`?)
 bool config_key_has_user(const config_key_t *key, uint16_t uid);
 
 // True if blob matches one of the configured keys, whoever it is listed for.

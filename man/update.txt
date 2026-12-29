@@ -59,5 +59,8 @@ EXAMPLES
     scp sos.bin root@<device-ip>:
     root@sos# update install sos.bin
 
+    The copy lands in root's home, /root, where an SSH shell starts. On the
+    console, 'cd' goes there first.
+
 SEE ALSO
     verify, version, bootkey, config, reboot

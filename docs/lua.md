@@ -272,9 +272,11 @@ coroutine libraries, `require` (see [Modules](#modules)), and `sos`.
 A script works on the card's files as the user who started it: `lua <file>`, `lua -b`, `lua -e`,
 the `lua` prompt and a `lua` line in a shell script are their shell's user's. A script root
 starts, on the console or over SSH, is "nobody" (uid 65534), and so are `/var/lua/autorun.lua`
-and cron's scripts: a script never has root's rights. The user is kept for as long as the script
-runs, after its shell has gone too (`lua -b`); when `user del` removes that user, the script is
-stopped. What a script writes is its user's (`ls -l`).
+and cron's scripts: a script never has root's rights. So a script in `/root` (0700) doesn't start,
+for root either ("permission denied"): keep root's scripts where "nobody" can read them, as in
+`/var/bin`. The user is kept for as long as the script runs, after its shell has gone too
+(`lua -b`); when `user del` removes that user, the script is stopped. What a script writes is its user's
+(`ls -l`).
 
 
 | Function | |

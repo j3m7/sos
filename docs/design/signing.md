@@ -297,15 +297,24 @@ board that only you ever connect to could meet it. Whether it may is a decision 
 | Image, Plus 2 W | 1,080 B for the curve. The commands and the sealing: to be measured |
 | Image, standard Pico 2 W | to be measured, and more: `updimg.c`, `updrules.c` and `k256.c` are built today only with slots and a card, so this build gains them as well. They move to every build with a card |
 | Static RAM | none for the curve |
-| Heap while signing | about 6.5 KB at most on a 64-bit PC, and 4.3 KB for each key structure. On the board: to be measured |
-| Stack, and time for one signature | **to be measured first** (§11, step 1) |
+| Heap for one call, most | 32 KB on both boards, in SRAM (the trial on a PC had 6.5 KB) |
+| Stack of core 0, most | 2.7 KB of its 8, interrupts included |
 
-- **Time matters most.** One `sign` has four long calls on core 0, and nothing else runs during each: the public key from the private one, the
-  signature, and `k256_verify()` twice (§6, steps 5 and 6). Each is a step of the job of its own, and each is measured.
-- **If one takes longer than 500 ms,** wolfCrypt's multiplication is split into steps, which is a larger patch. Core 1's runner isn't an easy way out: a card job
+**Measured on 2026-12-29** with `k1time 20`, twice, on release images at 150 MHz: the longest time that core 0 was held.
+
+| | Pico 2 W | Plus 2 W |
+|---|---|---|
+| making a key | 386 ms | 246 ms |
+| the public half | 387 ms | 246 ms |
+| a signature | 389 ms | 246 ms |
+| `k256_verify()` | 421 ms | 195 ms |
+
+- **So nothing is split:** no call takes 500 ms.
+- **Time mattered most.** One `sign` has four long calls on core 0, and nothing else runs during each: the public key from the private one, the
+  signature, and `k256_verify()` twice (§6, steps 5 and 6). Each is a step of the job of its own.
+- **If one had taken longer than 500 ms,** wolfCrypt's multiplication would have been split into steps, which is a larger patch. Core 1's runner isn't an easy way out: a card job
   allocates nothing there ([card-jobs.md](card-jobs.md) §4) and wolfCrypt allocates throughout, the random generator answers only on core 0, and
   `sign` would be refused while a script runs.
-- **The stack** is core 0's 8 KB, shared with interrupts. This generic code is probably new to the board: P-256 and P-384 have their own.
 - **The smallest room** is the `pico2w-ota` build's: 1,925 KB of 2,016 on 2026-12-27.
 
 ## 10. Tests
@@ -333,7 +342,7 @@ Each is a pull request that leaves `main` working.
 
 | # | What | Done when |
 |---|---|---|
-| 1 | The patch, its tests, and a test command that times a key and a signature | both boards measured; §9's question answered: does the multiplication have to be split |
+| 1 | The patch, its tests, and a test command that times a key and a signature | **Done:** both boards measured, and the multiplication needn't be split (§9) |
 | 2 | `verify`, with the reader of key files (which needs step 1's curve), §6's size table, and the sources moved to every build with a card | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
 | 3 | `signkey` | `picotool` signs with a board's key, and `signkey` prints the same hash as `make-sign-key.sh` for a PC's |
 | 4 | `sign` | a Plus 2 W installs an image that a Pico 2 W signed, and the other way round |

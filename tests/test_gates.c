@@ -265,7 +265,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 48, 8, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
+    {"shell/shell.c", 49, 8, 0},                   // SHELL_CONSOLE: those of §8.2 that are words, named below
     {"net/wifi_cmd.c", 13, 0, 0},
     {"net/wifi_ap_cmd.c", 1, 4, 0},                // set; on, off, key and key new
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
