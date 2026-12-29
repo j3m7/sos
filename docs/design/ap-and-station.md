@@ -196,13 +196,13 @@ network joined lwIP has that network's servers, or the tunnel's, as on any board
 
 **Names.** The board's own lookups ask the table of clients first (`sos_dns_local()`), for `NAME` and
 `NAME.home.arpa`. With a LAN beside it that is wrong: a client picks its own name, so one that calls itself
-`nas` would take the place of the LAN's `nas` in everything the board does. And `home.arpa` is meant for
-home networks (RFC 8375), so the LAN may use it as well. So:
+`nas` would take the place of the LAN's `nas` in everything the board does. So:
 
-- **the zone becomes `ap.home.arpa`**, in both modes: `DHCPD_ZONE`, used by both servers and the lookup.
-  Clients get it as their domain, so a laptop still finds `dev-1` by its bare name;
+- **the zone stays `home.arpa`** (user, 2026-12-29). It is meant for home networks (RFC 8375), so a joined
+  network may use it as well, and a client could then take the full name of a host there, for the board's own
+  lookups only. Accepted until the zone can be set (#1879);
 - **while a network is joined, the board's own lookups take only full names from the table**: `ssh
-  dev-1.ap.home.arpa`. A bare name goes to the joined network's servers. With no network joined, `join` on
+  dev-1.home.arpa`. A bare name goes to the joined network's servers. With no network joined, `join` on
   or off, bare names work as today, and lwIP has no servers: the last lease's would only make a lookup wait;
 - the DNS server itself answers as before, for its own network and only that: REFUSED for the rest. Passing
   questions on belongs to #1811, and so does a zone for each board.
@@ -229,7 +229,7 @@ not whether a network is saved, and if it was, the trial waits for `wifi_up()`.
 | | Step | Tests |
 |---|---|---|
 | 1 | The trial of §2: the small program from the WPA3 work, extended to join as well. dev-3 or dev-1 runs both, a second board is the client, the LAN the joined network. No change to SOS | the table in §2; results go into this note, and §4 is corrected |
-| 2 | Groundwork, useful without the rest: events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), the zone (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
+| 2 | Groundwork, useful without the rest: events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), full names (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
 | 3 | `wifi ap set join`, the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost, another channel); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
 
 Board run for step 3, minutes not hours: SSH from the LAN and from a client at the same time; nothing passes
@@ -245,11 +245,14 @@ networks (the radio has none); two boards that each join the other's network; fo
 
 ## 10. Decisions for the user
 
+1 to 4 are decided as proposed (user, 2026-12-29); for 4 the zone stays, and #1879 is to make it a setting.
+5 and 6 are open.
+
 | | Proposed | Instead |
 |---|---|---|
 | 1 | `join` is off by default: turning the access point on means that alone, as today | on by default: both whenever a network is saved |
 | 2 | clients drop for some seconds when the joined network has another channel | join only networks on the access point's channel, and mostly none |
 | 3 | an address left at the default moves out of the way by itself; one that root set doesn't | never by itself: root sets another |
-| 4 | zone `ap.home.arpa`; with a network joined, the board's own lookups need the full name | bare names go to the LAN first, then to the clients: shorter to type, but a name missing on the LAN falls to whoever claims it |
+| 4 | zone `home.arpa`, as today; with a network joined, the board's own lookups need the full name | bare names go to the LAN first, then to the clients: shorter to type, but a name missing on the LAN falls to whoever claims it |
 | 5 | no route target `ap` until something needs it | build it now, for later |
 | 6 | an update must join again only if the board was joined before it | either network is enough, as today |
