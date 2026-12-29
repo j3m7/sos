@@ -88,7 +88,7 @@ uint32_t get_rand_32(void) { return 4; }
 
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
-static void *zallocs[8];                // the last ones: a card job is among them (format_run_on())
+static void *zallocs[8];                // the last ones: a card job is among them (format_start())
 static unsigned n_zallocs;
 static bool no_job_memory;              // no memory for a card job
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
@@ -264,9 +264,12 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     snprintf(told, sizeof(told), "%s", line);
 }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
+static bool dies_asked;                 // the card stops answering while the question waits
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)prompt; (void)secret;
     char yes[] = "yes";                 // the one question here is `sd format`'s
+    if (dies_asked)
+        cfg.silent = true;
     answer(sh, yes, arg);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; }
@@ -1319,23 +1322,37 @@ TEST(a_cancelled_format_that_fails_gives_the_card_back) {
     cancelled_format("", FAILS);
 }
 
-// Refused for memory, before anything is written: the next retry mounts the card again.
-TEST(a_format_without_memory_leaves_the_card) {
-    plain_card();
+// Refused as its job begins, before anything is written: the card is as it was. The next retry
+// mounts it again, or it stays unmounted by the command that unmounted it.
+static void format_refused_at_its_start(bool no_memory, bool by_hand) {
+    encrypted_card();
     run(BY_BOOT);
     CHECK(result.mounted);
-    char args[] = "format plain";
+    if (by_hand)
+        CHECK(sdcard_unmount_by_hand("sd unmount"));
+    char args[] = "format";
     core1_answers = true;
     job_step = NULL;
     loop_pass();
-    no_job_memory = true;
+    no_job_memory = no_memory;
+    dies_asked = !no_memory;
     sdcard_command(&format_sh, args);
-    no_job_memory = false;
+    no_job_memory = dies_asked = cfg.silent = false;
     CHECK(job_step == NULL);
-    CHECK(strstr(told, "not enough memory for sd format") != NULL);
+    CHECK(strstr(told, no_memory ? "not enough memory for sd format" : "no card") != NULL);
     CHECK(card_job_name() == NULL);
     run(BY_RETRY);
-    CHECK(result.mounted);
+    CHECK_EQ(result.mounted, !by_hand);
+    if (by_hand) {
+        CHECK(!sdcard_mount(&format_sh));
+        CHECK(strstr(told, "the card was unmounted by 'sd unmount'") != NULL);
+    }
+}
+TEST(a_format_without_memory_leaves_the_card) { format_refused_at_its_start(true, false); }
+TEST(a_format_without_memory_leaves_a_card_unmounted_by_hand) { format_refused_at_its_start(true, true); }
+TEST(a_format_of_a_card_that_stops_answering_leaves_it) { format_refused_at_its_start(false, false); }
+TEST(a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand) {
+    format_refused_at_its_start(false, true);
 }
 
 TEST(shred_takes_a_mounted_encrypted_card) {
@@ -1494,6 +1511,9 @@ int main(int argc, char **argv) {
     RUN(a_format_cancelled_as_it_ends_gives_the_card_back);
     RUN(a_cancelled_format_that_fails_gives_the_card_back);
     RUN(a_format_without_memory_leaves_the_card);
+    RUN(a_format_without_memory_leaves_a_card_unmounted_by_hand);
+    RUN(a_format_of_a_card_that_stops_answering_leaves_it);
+    RUN(a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
     RUN(a_constant_goes_through_sram_on_a_plain_card);
