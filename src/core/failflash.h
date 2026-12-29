@@ -32,4 +32,11 @@ unsigned failflash_count(void);
 void failflash_attempt(void);
 void failflash_clear(void);
 
+// The count of wrong answers to `sudo` (docs/design/sudo.md §6). failflash_sudo_attempt() is false
+// if it couldn't be written: then no check may start. failflash_clear() clears this one too: who has
+// the console's password lets `sudo` be tried again.
+unsigned failflash_sudo_count(void);
+bool failflash_sudo_attempt(void);
+void failflash_sudo_clear(void);
+
 #endif

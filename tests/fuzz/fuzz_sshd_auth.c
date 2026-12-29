@@ -203,8 +203,8 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->ctx = ctx;
 }
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
-    sh->uid = uid;
-    snprintf(sh->user, sizeof(sh->user), "%s", name);
+    sh->login_uid = uid;
+    snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 void shell_greet(shell_t *sh) { (void)sh; }
 __attribute__((unused)) static void (*stub_shell_poll)(shell_t *sh);   // a test's: what a shell does
@@ -261,7 +261,7 @@ bool shell_require_root(shell_t *sh) {
         shell_eprintf(sh, "root only\n");
     return shell_is_root(sh);
 }
-void shell_by(const shell_t *sh, char *out, size_t len) { snprintf(out, len, "%s", sh->user); }
+void shell_by(const shell_t *sh, char *out, size_t len) { snprintf(out, len, "%s", sh->login_user); }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
 // SFTP's file functions (ssh/sftp_fs.h): what the last SFTP step named, for test_sshd_keydel.c,
 // which includes this file and reads them. The fuzz program itself only sets them.

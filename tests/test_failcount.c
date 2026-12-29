@@ -286,13 +286,13 @@ TEST(a_write_that_did_not_take_is_noticed) {
     CHECK(failcount_attempt());
     CHECK_EQ(failcount_get(), 4);
     reboot();
-    CHECK_EQ(failcount_get(), 2);       // the two that did land
+    CHECK_EQ(failcount_get(), 4);       // the last one took what the failed ones left
     // A clear that didn't take isn't a clear.
     silent_program = true;
     CHECK(!failcount_clear());
     silent_program = false;
     reboot();
-    CHECK_EQ(failcount_get(), 2);
+    CHECK_EQ(failcount_get(), 4);
     CHECK(failcount_clear());
     reboot();
     CHECK_EQ(failcount_get(), 0);
@@ -359,6 +359,198 @@ TEST(marker_stays) {
 }
 
 
+// --- `sudo`'s count, beside the console's (docs/design/sudo.md §6) ------------------------------
+
+TEST(the_two_counts_are_apart) {
+    fresh();
+    CHECK(failcount_attempt());
+    CHECK(failcount_sudo_attempt());
+    CHECK(failcount_sudo_attempt());
+    CHECK(failcount_sudo_attempt());
+    CHECK_EQ(erases, 1);
+    for (int again = 0; again < 2; again++) {
+        CHECK_EQ(failcount_get(), 1);
+        CHECK_EQ(failcount_sudo_get(), 3);
+        reboot();
+    }
+    CHECK(failcount_clear());
+    CHECK_EQ(failcount_sudo_get(), 3);
+    CHECK(failcount_attempt());
+    CHECK(failcount_sudo_clear());
+    reboot();
+    CHECK_EQ(failcount_get(), 1);
+    CHECK_EQ(failcount_sudo_get(), 0);
+    CHECK_EQ(erases, 1);
+}
+
+// Either count's full track starts the sector over, with both written back.
+TEST(a_full_track_keeps_both_counts) {
+    fresh();
+    CHECK(failcount_attempt());
+    CHECK(failcount_attempt());
+    for (unsigned i = 0; i < FAILCOUNT_SUDO_CAPACITY - 3; i++)
+        CHECK(failcount_sudo_attempt());
+    CHECK(failcount_sudo_clear());
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(failcount_sudo_attempt());
+    CHECK_EQ(erases, 1);
+    CHECK(failcount_sudo_attempt());                // no bit left
+    CHECK_EQ(erases, 2);
+    CHECK_EQ(failcount_sudo_get(), 4);
+    CHECK_EQ(failcount_get(), 2);
+    reboot();
+    CHECK_EQ(failcount_sudo_get(), 4);
+    CHECK_EQ(failcount_get(), 2);
+
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_CAPACITY; i++)
+        CHECK(failcount_attempt());
+    CHECK(failcount_clear());
+    for (unsigned i = 0; i < 10; i++)
+        CHECK(failcount_sudo_attempt());
+    CHECK_EQ(erases, 1);
+    CHECK(failcount_attempt());
+    CHECK_EQ(erases, 2);
+    reboot();
+    CHECK_EQ(failcount_get(), 1);
+    CHECK_EQ(failcount_sudo_get(), 10);             // the console's checks don't turn `sudo` on again
+}
+
+// A sector the last release wrote: its console count stands, and `sudo`'s page is untouched.
+TEST(an_older_firmwares_sector_goes_on) {
+    fresh();
+    CHECK(failcount_attempt());
+    for (unsigned i = FAILCOUNT_SECTOR - FAILCOUNT_PAGE; i < FAILCOUNT_SECTOR; i++)
+        CHECK_EQ(flash[i], 0xff);
+    CHECK(failcount_sudo_attempt());
+    CHECK_EQ(erases, 1);
+    CHECK_EQ(failcount_get(), 1);
+}
+
+// What flash doesn't take is said, and neither count goes down for it.
+TEST(a_write_that_fails_lowers_neither_count) {
+    fresh();
+    for (unsigned i = 0; i < 4; i++)
+        CHECK(failcount_sudo_attempt());
+    CHECK(failcount_attempt());
+    silent_program = true;
+    CHECK(!failcount_sudo_attempt());
+    CHECK_EQ(failcount_sudo_get(), 5);
+    CHECK_EQ(failcount_get(), 1);
+    CHECK(!failcount_attempt());
+    CHECK_EQ(failcount_sudo_get(), 5);
+    CHECK_EQ(failcount_get(), 2);
+    silent_program = false;
+    // The erase of a full track takes, and nothing after it does.
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_CAPACITY; i++)
+        CHECK(failcount_attempt());
+    CHECK(failcount_clear());
+    for (unsigned i = 0; i < 10; i++)
+        CHECK(failcount_sudo_attempt());
+    fail_program_at = 0;
+    CHECK(!failcount_attempt());
+    CHECK_EQ(failcount_sudo_get(), 10);
+    CHECK_EQ(failcount_get(), 1);
+    CHECK(failcount_attempt());                     // and both go back into flash with the next
+    reboot();
+    CHECK_EQ(failcount_sudo_get(), 10);
+}
+
+// What only RAM held goes back into flash when the sector starts over: for the count that is
+// attempted as for the other. Neither is lower after it, nor after a restart.
+TEST(a_new_sector_gets_what_only_ram_held) {
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_CAPACITY - 3; i++)
+        CHECK(failcount_attempt());
+    CHECK(failcount_clear());
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(failcount_attempt());                 // full, 3 outstanding
+    fail_erase = true;
+    for (unsigned i = 0; i < 5; i++)
+        CHECK(!failcount_attempt());
+    CHECK_EQ(failcount_get(), 8);
+    fail_erase = false;
+    CHECK(failcount_attempt());
+    CHECK_EQ(failcount_get(), 9);
+    reboot();
+    CHECK_EQ(failcount_get(), 9);
+    // `sudo` has 9; the console's full track erases the sector, and the marker isn't written.
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_CAPACITY; i++)
+        CHECK(failcount_attempt());
+    CHECK(failcount_clear());
+    for (unsigned i = 0; i < 9; i++)
+        CHECK(failcount_sudo_attempt());
+    fail_program_at = 0;
+    CHECK(!failcount_attempt());
+    CHECK(failcount_sudo_attempt());                // the check may run: this must stay
+    CHECK_EQ(failcount_sudo_get(), 10);
+    reboot();
+    CHECK_EQ(failcount_sudo_get(), 10);
+    CHECK_EQ(failcount_get(), 1);
+}
+
+// The same with every write of that attempt failing in turn, for either count: once an attempt says
+// it is in flash, all of its count is, whatever failed before.
+TEST(an_attempt_that_took_has_the_whole_count_in_flash) {
+    for (int at = 0; at < 5; at++)
+        for (int sudo = 0; sudo < 2; sudo++) {
+            fresh();
+            for (unsigned i = 0; i < FAILCOUNT_CAPACITY - 4; i++)
+                failcount_attempt();
+            CHECK(failcount_clear());
+            for (unsigned i = 0; i < 4; i++)
+                CHECK(failcount_attempt());         // full, 4 outstanding
+            for (unsigned i = 0; i < 9; i++)
+                CHECK(failcount_sudo_attempt());
+            fail_program_at = at;
+            failcount_attempt();                    // the sector starts over, and is cut somewhere
+            fail_program_at = -1;
+            CHECK_EQ(failcount_get(), 5);
+            CHECK_EQ(failcount_sudo_get(), 9);
+            CHECK(sudo ? failcount_sudo_attempt() : failcount_attempt());
+            CHECK_EQ(failcount_get(), sudo ? 5 : 6);
+            CHECK_EQ(failcount_sudo_get(), sudo ? 10 : 9);
+            reboot();
+            CHECK_EQ(failcount_get(), sudo ? 5 : 6);
+            CHECK_EQ(failcount_sudo_get(), sudo ? 10 : 9);
+        }
+}
+
+// What only RAM held of the other count doesn't fit its track any more: the sector starts over.
+TEST(an_attempt_saves_the_other_count_from_a_full_track) {
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_SUDO_CAPACITY - 4; i++)
+        CHECK(failcount_sudo_attempt());
+    CHECK(failcount_sudo_clear());
+    silent_program = fail_erase = true;        // the marker stays
+    for (unsigned i = 0; i < 9; i++)
+        CHECK(!failcount_sudo_attempt());
+    silent_program = fail_erase = false;
+    CHECK(failcount_attempt());
+    reboot();
+    CHECK_EQ(failcount_sudo_get(), 9);
+    CHECK_EQ(failcount_get(), 1);
+}
+
+TEST(inspect_sees_sudos_tracks) {
+    failcount_info_t i;
+    fresh();
+    for (unsigned n = 0; n < 3; n++)
+        CHECK(failcount_sudo_attempt());
+    CHECK(failcount_sudo_clear());
+    CHECK(failcount_sudo_attempt());
+    failcount_inspect(flash, &i);
+    CHECK_EQ(i.sudo_attempts, 4);
+    CHECK_EQ(i.sudo_cleared, 3);
+    CHECK_EQ(i.attempts, 0);
+    CHECK(!i.sudo_bad && !i.stray && !i.cleared_over);
+    flash[FAILCOUNT_SECTOR - FAILCOUNT_PAGE + 20] = 0;
+    failcount_inspect(flash, &i);
+    CHECK(i.sudo_bad && !i.stray && !i.cleared_over);
+}
+
 // --- failcount_inspect: what the `failcount` health check reads --------------------------------
 
 TEST(inspect_erased_marked_other_none) {
@@ -424,6 +616,14 @@ TEST_MAIN(
     RUN(a_write_that_did_not_take_is_noticed);
     RUN(a_failed_restart_keeps_the_count);
     RUN(marker_stays);
+    RUN(the_two_counts_are_apart);
+    RUN(a_full_track_keeps_both_counts);
+    RUN(an_older_firmwares_sector_goes_on);
+    RUN(a_write_that_fails_lowers_neither_count);
+    RUN(a_new_sector_gets_what_only_ram_held);
+    RUN(an_attempt_that_took_has_the_whole_count_in_flash);
+    RUN(an_attempt_saves_the_other_count_from_a_full_track);
+    RUN(inspect_sees_sudos_tracks);
     RUN(inspect_erased_marked_other_none);
     RUN(inspect_counts_like_the_login);
     RUN(inspect_finds_stray_bits_and_cleared_over);

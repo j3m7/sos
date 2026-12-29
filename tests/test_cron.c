@@ -593,7 +593,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "whoru")) {            // who a task's line runs as, and from where
-        shell_printf(s, "uid=%u user=%s cwd=%s\n", (unsigned)s->uid, s->user, s->cwd);
+        shell_printf(s, "uid=%u user=%s cwd=%s\n", (unsigned)s->login_uid, s->login_user, s->cwd);
         return true;
     }
     if (!strcmp(argv[0], "logchg")) {           // a change to the board, as the record names it

@@ -93,6 +93,10 @@ static size_t only_header(const uint8_t *m, unsigned code, uint8_t *out) {
     return HEADER;
 }
 
+bool dnsd_refused(const uint8_t *answer) {
+    return (answer[3] & 15) == REFUSED;
+}
+
 size_t dnsd_answer(const dhcpd_t *d, uint32_t now_s, const uint8_t *m, size_t len, uint8_t out[DNSD_ANSWER]) {
     if (len < HEADER || (m[2] & 0x80))      // never an answer to an answer
         return 0;

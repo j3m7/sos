@@ -90,4 +90,14 @@ void failflash_attempt(void) {
 void failflash_clear(void) {
     if (!failcount_clear())
         write_failed("clearing");
+    failflash_sudo_clear();
+}
+
+unsigned failflash_sudo_count(void) { return failcount_sudo_get(); }
+
+bool failflash_sudo_attempt(void) { return usable && failcount_sudo_attempt(); }
+
+void failflash_sudo_clear(void) {
+    if (!failcount_sudo_clear())
+        write_failed("clearing");
 }

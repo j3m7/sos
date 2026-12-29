@@ -363,17 +363,28 @@ void statecheck_judge_failcount(const statecheck_failcount_t *f, health_result_t
     const failcount_info_t *i = &f->info;
     unsigned cleared = i->cleared > i->attempts ? i->attempts : i->cleared;
     unsigned in_flash = i->state == FAILCOUNT_SECTOR_MARKED ? i->attempts - cleared : 0;
+    unsigned sudo_in_flash = i->state == FAILCOUNT_SECTOR_MARKED && i->sudo_cleared < i->sudo_attempts
+                                 ? i->sudo_attempts - i->sudo_cleared : 0;
     if (f->count > in_flash) {
         result(out, HEALTH_WARN, "%u counted in RAM only: flash writes failed",
                f->count - in_flash);
+    } else if (f->sudo_count > sudo_in_flash) {
+        result(out, HEALTH_WARN, "sudo: %u counted in RAM only: flash writes failed",
+               f->sudo_count - sudo_in_flash);
     } else if (i->state == FAILCOUNT_SECTOR_OTHER) {
         result(out, HEALTH_WARN, "no marker: counts as 0 until the next password check");
     } else if (i->state == FAILCOUNT_SECTOR_MARKED && (i->stray || i->cleared_over)) {
         result(out, HEALTH_WARN, "tracks inconsistent (attempts %u, cleared %u): read as %u",
                i->attempts, i->cleared, in_flash);
+    } else if (i->state == FAILCOUNT_SECTOR_MARKED && i->sudo_bad) {
+        result(out, HEALTH_WARN, "sudo's tracks inconsistent (attempts %u, cleared %u): read as %u",
+               i->sudo_attempts, i->sudo_cleared, sudo_in_flash);
     } else if (f->count) {
         result(out, HEALTH_WARN, "%u wrong password%s since the last right one", f->count,
                f->count == 1 ? "" : "s");
+    } else if (f->sudo_count) {
+        result(out, HEALTH_WARN, "sudo: %u wrong password%s since the last right one", f->sudo_count,
+               f->sudo_count == 1 ? "" : "s");
     } else if (i->state == FAILCOUNT_SECTOR_MARKED) {
         result(out, HEALTH_PASS, "0 wrong passwords; %u of %u checks used", i->attempts,
                (unsigned)FAILCOUNT_CAPACITY);

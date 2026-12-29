@@ -28,7 +28,7 @@ bool sdcard_mount(shell_t *sh) {
 }
 static const fs_cred_t ALICE = {.uid = 1000, .gid = 1000};
 const fs_cred_t *files_cred(const shell_t *s) {
-    return s->uid == SHELL_UID_ROOT ? &FS_ROOT : &ALICE;
+    return s->login_uid == SHELL_UID_ROOT ? &FS_ROOT : &ALICE;
 }
 bool native_stopping(void) {
     return false;
@@ -127,7 +127,7 @@ TEST(clock) {
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/w"), FS_OK);

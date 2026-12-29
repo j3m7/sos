@@ -439,6 +439,38 @@ bool settings_console_checking(void) {
     return pw_checking;
 }
 
+struct settings_check {
+    pwv_job_t job;
+};
+
+settings_check_t *settings_check_new(const char *password) {
+    if (!have_pw_key || !settings_console_has_password())
+        return NULL;
+    settings_check_t *c = heap_zalloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*c));
+    if (c && !pwv_start(&c->job, password, strlen(password), me.console_salt, me.console_iterations)) {
+        settings_check_free(c);
+        c = NULL;
+    }
+    return c;
+}
+
+int settings_check_step(settings_check_t *c) {
+    if (!pwv_step(&c->job, CHECK_SLICE))
+        return 0;
+    uint8_t verifier[PWV_LEN];
+    bool right = pwv_finish(&c->job, pw_key, verifier) && settings_console_has_password() &&
+                 pwv_equal(verifier, me.console_verifier);
+    keyprov_wipe(verifier, sizeof(verifier));
+    return right ? 1 : -1;
+}
+
+void settings_check_free(settings_check_t *c) {
+    if (!c)
+        return;
+    pwv_abort(&c->job);
+    heap_release(HEAP_SHELL, c);
+}
+
 // --- loading -------------------------------------------------------------------------------------
 
 static void defaults(void) {

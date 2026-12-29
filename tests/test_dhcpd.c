@@ -119,6 +119,9 @@ TEST(another_domain) {
     CHECK(discover(1, 0) == DHCPD_ANSWERED && request(1, SELF, SELF + 9, 0, "dev-1") == DHCPD_NEW);
     CHECK(has(15, DHCPD_ZONE_MAX) && !memcmp(has(15, DHCPD_ZONE_MAX), longest, DHCPD_ZONE_MAX));
     CHECK(has(1, 4) && has(6, 4) && has(51, 4) && has(54, 4));
+    d.routes = true;                                        // and with a router it is full
+    CHECK(request(1, SELF, SELF + 9, 0, "dev-1") == DHCPD_ANSWERED && get32(has(3, 4)) == SELF);
+    CHECK(has(15, DHCPD_ZONE_MAX) && has(6, 4) && out[DHCPD_ANSWER - 1] == 0);
     dhcpd_start(&d, SELF, 24, 10, "sos3", "lan");
     CHECK(discover(1, 0) == DHCPD_ANSWERED && has(15, 3) && !memcmp(has(15, 3), "lan", 3));
 }

@@ -25,7 +25,7 @@
 static const uint8_t cookie[4] = {99, 130, 83, 99};
 
 enum {
-    O_PAD = 0, O_MASK = 1, O_DNS = 6, O_NAME = 12, O_DOMAIN = 15, O_ADDRESS = 50, O_LEASE = 51,
+    O_PAD = 0, O_MASK = 1, O_ROUTER = 3, O_DNS = 6, O_NAME = 12, O_DOMAIN = 15, O_ADDRESS = 50, O_LEASE = 51,
     O_TYPE = 53, O_SERVER = 54, O_END = 255,
 };
 enum { DISCOVER = 1, OFFER, REQUEST, DECLINE, ACK, NAK, RELEASE, INFORM };
@@ -214,8 +214,8 @@ static uint8_t *option32(uint8_t *p, uint8_t code, uint32_t v) {
     return option(p, code, b, 4);
 }
 
-// The most there is: the type, four of 4 bytes, the zone, and the end.
-_Static_assert(M_OPTIONS + 3 + 4 * 6 + 2 + DHCPD_ZONE_MAX + 1 <= DHCPD_ANSWER, "every option fits");
+// The most there is: the type, five of 4 bytes, the zone, and the end.
+_Static_assert(M_OPTIONS + 3 + 5 * 6 + 2 + DHCPD_ZONE_MAX + 1 <= DHCPD_ANSWER, "every option fits");
 
 static void answer(const dhcpd_t *d, const uint8_t *m, uint8_t type, uint32_t yours, uint8_t *out) {
     memset(out, 0, DHCPD_ANSWER);
@@ -235,6 +235,8 @@ static void answer(const dhcpd_t *d, const uint8_t *m, uint8_t type, uint32_t yo
         if (yours)                          // none for INFORM, which has its address
             p = option32(p, O_LEASE, DHCPD_LEASE_S);
         p = option32(p, O_MASK, prefix_mask(d->prefix));
+        if (d->routes)
+            p = option32(p, O_ROUTER, d->self);
         p = option32(p, O_DNS, d->self);
         p = option(p, O_DOMAIN, d->zone, (uint8_t)strlen(d->zone));
     }

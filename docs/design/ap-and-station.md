@@ -12,9 +12,9 @@ Today a board either joins a network or runs its own ([access-point.md](access-p
 - boards on a bench or in the field reach each other by name through one of them, which keeps its clock,
   mail, updates and tunnel through the network it has joined;
 - a board can be reached from the LAN and from its own network;
-- it is what forwarding (#1811) needs first.
+- it is what forwarding ([forwarding.md](forwarding.md)) needs first.
 
-**Nothing passes between the two networks.** `IP_FORWARD` stays 0, and each interface takes only its own
+**Nothing passes between the two networks** unless forwarding is built in and on. Each interface takes only its own
 address. A client reaches the board and the other clients, not the LAN or the internet; the LAN reaches the
 board, not the clients.
 
@@ -202,8 +202,8 @@ network joined lwIP has that network's servers, or the tunnel's, as on any board
 - **while a network is joined, the board's own lookups take only full names from the table**: `ssh
   dev-1.home.arpa`. A bare name goes to the joined network's servers. With no network joined, `join` on or
   off, bare names work as today, and lwIP has no servers: the last lease's would only make a lookup wait;
-- the DNS server itself answers as before, for its own network and only that: REFUSED for the rest. Passing
-  questions on belongs to #1811, and so does a zone for each board.
+- the DNS server itself answers as before, for its own network and only that: REFUSED for the rest. Only
+  with forwarding on does it pass other questions on ([forwarding.md](forwarding.md) §6).
 
 ## 8. What waits for a network
 
@@ -263,14 +263,20 @@ answered right after the board had left it; 36 more, the same steps among them, 
 joined the LAN with its own network up, the chip left one request of the driver unanswered (`do_ioctl(2, 263,
 16): timeout`); it was connected 2 s later.
 
-Not run: WPA3 on both networks at once, which takes a third board; a router that changes its channel;
+WPA3 on both networks at once, the same day with three boards: a Pico Plus 2 W joined one Pico 2 W's network with
+WPA3 and had the other as a WPA3 client on its own. The board got as far as the login of the network it had
+joined, and the client as far as the board's, also after the client joined anew, after the board joined anew, and
+after its restart. A host in the LAN that reaches for a client that is there, with forwarding off, gets no answer
+([forwarding.md](forwarding.md) §9).
+
+Not run: a router that changes its channel;
 phones and laptops.
 
 No soak is planned.
 
 Left out: the station and the access point on different channels (the chip has one radio); joining 5 GHz
 networks (the radio has none); two boards that each join the other's network (the second doesn't get in,
-§2); forwarding (#1811).
+§2); forwarding, which has a note of its own ([forwarding.md](forwarding.md)).
 
 ## 10. Decisions
 

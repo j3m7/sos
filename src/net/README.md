@@ -120,6 +120,11 @@ for which it starts again (`start_again()`) with what it had but the address.
 get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
 `ap_dns.c` and `dnsd.c` are the same for the DNS server, which takes its names from the leases;
 `dns_local.c` gives them to the board's own lookups, before lwIP asks a server.
+
+With `SOS_FEATURE_FORWARD` and `wifi ap set forward on` (`docs/design/forwarding.md`) packets pass between that
+network and the joined one. `fw_in.c` says which may at all, `fw_pass.c` judges them, `rxpool.c` answers lwIP's
+hook, and `dns_relay.c` passes the clients' questions on.
+
 With a network joined they are asked for full names only, `NAME.home.arpa`: a client picks its own name.
 `wifi_ap_cmd.c` is the command; `ap_conf.c` has the defaults, what may be set, and which address is free
 (`ap_conf_place()`). `wifi_events.h` keeps what clients do out of the driver's one join state, the station's.
