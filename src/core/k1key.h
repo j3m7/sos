@@ -6,7 +6,7 @@
 // keeps out of TLS (src/tls/patches/wolfssl-ecc-k1.patch). A signature is checked with core/k256.h,
 // which shares no curve code with this.
 //
-// Each call takes a while on core 0, with some KB of heap, all of it in SRAM. What holds the key here is
+// Each call holds core 0 for up to 0.4 s, with some 32 KB of heap, all of it in SRAM. What holds the key here is
 // wiped; wolfCrypt's own temporaries aren't all (its multiplication leaves a product on the stack that,
 // with the signature, would give the key). Numbers are big-endian. The caller asks health_keys_ready(HEALTH_GATE_KEYS) before k1key_make() and
 // k1key_sign(): both draw random numbers that must stay secret. After wolfCrypt_Init().
