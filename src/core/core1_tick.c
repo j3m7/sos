@@ -79,15 +79,24 @@ void core1_tick_init(void) {
 
 void core1_tick_start(void (*fn)(void)) {
     tick_fn = fn;
-    core1_tick_resume();
-}
-
-void core1_tick_resume(void) {
     tick.sleeping = false;
     tick.tick_at = timer_hw->timerawl;                  // due now
     timer_hw->intr = 1u << alarm_no;
     irq_set_enabled(irq_no(), true);                    // on this core, core 1
     irq_set_pending(irq_no());                          // the handler arms the alarm
+}
+
+#define FAR_US (1u << 30)               // well within half the low word's wrap
+void core1_tick_at(uint64_t at, void (*fn)(void)) {
+    uint32_t irqs = save_and_disable_interrupts();
+    uint64_t now = time_us_64();
+    tick_fn = fn;
+    tick.sleeping = false;
+    tick.tick_at = (uint32_t)(at > now + FAR_US ? now + FAR_US : at < now ? now : at);
+    timer_hw->intr = 1u << alarm_no;
+    irq_set_enabled(irq_no(), true);
+    arm(tick.tick_at);
+    restore_interrupts(irqs);
 }
 
 void core1_tick_off(void) {

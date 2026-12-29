@@ -23,7 +23,9 @@
 
 #define CORE1_PLACES       2u
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
-#define CORE1_TURN_US      10000u       // a program that calls gives way after so long, if there is another
+#define CORE1_TURN_US      10000u       // a program gives way after so long, if the other has something to do
+
+#define CORE1_LEAST_US     100u         // ... and has at least so long before one whose wait is over has it back
 
 typedef struct {                        // code that stands still: its other registers are on its stack
     uint32_t limit, sp;
@@ -31,7 +33,7 @@ typedef struct {                        // code that stands still: its other reg
 
 typedef struct core1_place core1_place_t;
 struct core1_place {
-    // Core 0 writes these before CORE1_START, and nothing of it but `stop` and `mark` until CORE1_DONE.
+    // Core 0 writes these before CORE1_START, and nothing of it but `stop`, `news` and `mark` until CORE1_DONE.
     void (*entry)(core1_place_t *p);    // on core 1, on the place's own stack; returns when its program is over
     void *arg;
     core1_regions_t table;              // the MPU's, while it is its turn
@@ -40,12 +42,15 @@ struct core1_place {
     // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest, DONE by the place's own code as the last thing it does.
     volatile int state;
     volatile bool stop;                 // core 0 asks it to stop
+    volatile bool news;                 // core 0 has done something it may be waiting for
     volatile bool mark;                 // core 0: its program is to be left, wherever it stands (then box_ring())
     // Core 1's. What it waits for and how often it has, for the stop rule (core/core1_stoprule.h).
     volatile uint8_t waiting;           // CORE1_WAIT_*
     volatile uint32_t waits, beats;
     bool idle;                          // the turn it has just given up is one of a wait
     uint64_t until;                     // ... for that time, or something core 0 does
+    uint64_t had;                       // microseconds of core 1, to compare with the other's
+    bool owes;                          // it had much more than the other, which comes first until they are even
     core1_stand_t stand;
 };
 
@@ -95,6 +100,7 @@ void core1_place_give(core1_place_t *p);
 
 bool core1_place_running(const core1_place_t *p);       // started, and not over
 void core1_place_stop(core1_place_t *p);
+void core1_place_news(core1_place_t *p);        // what it may be waiting for is there: it has its turn at once
 uint32_t core1_place_seconds(const core1_place_t *p);
 // Once it is over: why, in a line for whoever started it. Logged here.
 void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap);

@@ -42,6 +42,7 @@ void native_fix_copy(uint8_t *to) {
 static bool wait_for(core1_place_t *p, const native_task_t *t, native_stage_t stage) {
     p->waits++;
     p->waiting = CORE1_WAIT_CORE0;
+    __dmb();                            // before the look: core 0 rings only for one that waits
     while (t->stage != stage && !core1_place_leaves(p))
         core1_place_wait(p, UINT64_MAX);
     p->waiting = CORE1_WAIT_NONE;
@@ -56,6 +57,7 @@ static bool print(core1_place_t *p, native_task_t *t, const char *s, uint32_t n)
         if (!room) {
             p->waits++;
             p->waiting = CORE1_WAIT_OUTPUT;
+            __dmb();                    // (as above)
             while (t->head - t->tail == NATIVE_OUT && !core1_place_leaves(p))
                 core1_place_wait(p, UINT64_MAX);
             p->waiting = CORE1_WAIT_NONE;
@@ -91,6 +93,7 @@ static bool ask(core1_place_t *p, native_task_t *t, native_look_t *w) {
     p->waits++;
     p->waiting = CORE1_WAIT_CORE0;
     core1_wake();
+    __dmb();                            // (as above)
     while (t->mail != NATIVE_ANSWERED && !core1_place_leaves(p))
         core1_place_wait(p, UINT64_MAX);
     p->waiting = CORE1_WAIT_NONE;
@@ -190,7 +193,6 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
 
     begin(t, l->entry, l->stack_top, 0, (uint32_t[3]){ t->argc, t->argv, t->envp }, l->table_at);
-    t->begun = true;
     for (;;) {
         if (core1_place_leaves(p))
             return NATIVE_STOPPED;

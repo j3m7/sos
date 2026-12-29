@@ -79,7 +79,6 @@ typedef struct {
     // write, reads the file into both and says LOADED.
     volatile native_stage_t stage;
     // Core 1's from here.
-    volatile bool begun;                // the program's own code has had its first turn
     volatile native_end_t end;
     volatile int32_t status;
     fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
