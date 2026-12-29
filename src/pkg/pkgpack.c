@@ -83,6 +83,7 @@ typedef struct {
     gzw_t gzw;
     size_t zlen;
     char from[FROM_MAX];
+    fs_stat_t st;                   // 296 bytes, not on the stack
     uint8_t buf[BUF], zbuf[BUF];
 } job_t;
 
@@ -190,18 +191,16 @@ static fs_err_t open_cc(shell_t *sh, job_t *j) {
 }
 
 static bool looked(shell_t *sh, job_t *j) {
-    static char name[PKG_PATH_MAX + 1];
     walk_stop(&j->walk);
     j->walking = false;
-    if (pkgrecipe_unmet(&j->recipe, name))
-        return give_up(sh, j, name, "PKG.in names it, and there is no such file");
+    if (pkgrecipe_unmet(&j->recipe, j->from))
+        return give_up(sh, j, j->from, "PKG.in names it, and there is no such file");
     if (j->recipe.program[0]) {
-        fs_stat_t st;
         snprintf(j->from, sizeof(j->from), "%s/%s", j->dir, j->recipe.program);
-        fs_err_t err = fs_stat(j->who, j->from, &st);
+        fs_err_t err = fs_stat(j->who, j->from, &j->st);
         if (err == FS_NOENT)
             return give_up(sh, j, j->from, "not built yet ('make' in that directory)");
-        const char *why = err != FS_OK ? fs_strerror(err) : st.kind != FS_KIND_FILE ? "not a file"
+        const char *why = err != FS_OK ? fs_strerror(err) : j->st.kind != FS_KIND_FILE ? "not a file"
                                                           : add(j, "bin/", j->recipe.program, false);
         if (why)
             return give_up(sh, j, j->from, why);
@@ -222,15 +221,14 @@ static bool looked(shell_t *sh, job_t *j) {
 
 // One entry of the tree.
 static bool look(shell_t *sh, job_t *j) {
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone runs commands
     int err;
-    walk_event_t e = walk_next(&j->walk, &st, &err);
+    walk_event_t e = walk_next(&j->walk, &j->st, &err);
     const char *path = walk_path(&j->walk);
     if (e == WALK_ERROR)
         return give_up(sh, j, path, walk_strerror(err));
     if (e == WALK_END)
         return looked(sh, j);
-    if (e != WALK_FILE || st.kind != FS_KIND_FILE || !strcmp(path, j->arc) || !strcmp(path, j->part))
+    if (e != WALK_FILE || j->st.kind != FS_KIND_FILE || !strcmp(path, j->arc) || !strcmp(path, j->part))
         return true;
     const char *rel = path + (strcmp(j->dir, "/") != 0 ? strlen(j->dir) : 0) + 1;
     const char *why = NULL;
@@ -249,20 +247,19 @@ static bool look(shell_t *sh, job_t *j) {
 
 // One entry of cc's directory: its files are the licences (sdk/tools/card.sh), the rest is in directories.
 static bool licences(shell_t *sh, job_t *j) {
-    static fs_stat_t st;
-    fs_err_t err = fs_readdir(&j->cc_dir, &st);
+    fs_err_t err = fs_readdir(&j->cc_dir, &j->st);
     if (err != FS_OK)
         return give_up(sh, j, j->cc, fs_strerror(err));
-    if (!st.name[0]) {
+    if (!j->st.name[0]) {
         (void)fs_closedir(&j->cc_dir);
         j->dir_open = false;
         j->state = HASH;
         return true;
     }
-    if (st.kind != FS_KIND_FILE || !strcmp(st.name, "PKG") || !strcmp(st.name, "PKG.sig"))
+    if (j->st.kind != FS_KIND_FILE || !strcmp(j->st.name, "PKG") || !strcmp(j->st.name, "PKG.sig"))
         return true;
-    const char *why = add_app(j, st.name, true);
-    return why ? give_up(sh, j, st.name, why) : true;
+    const char *why = add_app(j, j->st.name, true);
+    return why ? give_up(sh, j, j->st.name, why) : true;
 }
 
 // --- reading them --------------------------------------------------------------------------------
@@ -494,7 +491,6 @@ static bool pack_step(shell_t *sh, void *arg, bool cancel) {
 
 // PKG.in read, and the archive's name from it. NULL, or why not, with *what it is about.
 static const char *prepare(shell_t *sh, job_t *j, const char *dir, const char **what) {
-    static char why_line[80];
     fs_err_t err;
     size_t len;
     unsigned line;
@@ -508,8 +504,8 @@ static const char *prepare(shell_t *sh, job_t *j, const char *dir, const char **
         return err == FS_INVAL ? "too long" : fs_strerror(err);
     const char *why = pkgrecipe_read(j->recipe_text, len, &j->recipe, &line);
     if (why && line) {
-        snprintf(why_line, sizeof(why_line), "line %u: %s", line, why);
-        return why_line;
+        snprintf((char *)j->buf, BUF, "line %u: %s", line, why);
+        return (char *)j->buf;
     }
     if (why)
         return why;
@@ -518,10 +514,9 @@ static const char *prepare(shell_t *sh, job_t *j, const char *dir, const char **
     if (!path_resolve(sh->cwd, name, j->arc, sizeof(j->arc)) || !part_name(j->part, sizeof(j->part), j->arc))
         return "the archive's path is too long";
     *what = j->arc;
-    fs_stat_t st;
-    err = fs_stat(j->who, j->arc, &st);
+    err = fs_stat(j->who, j->arc, &j->st);
     if (err == FS_OK)
-        return st.kind == FS_KIND_DIR ? "is a directory" : j->force ? NULL : "already exists (-f replaces it)";
+        return j->st.kind == FS_KIND_DIR ? "is a directory" : j->force ? NULL : "already exists (-f replaces it)";
     return err == FS_NOENT ? NULL : fs_strerror(err);
 }
 

@@ -34,6 +34,7 @@ typedef struct {
     char program[PKG_NAME_MAX + 1]; // `bin`: the name to type, and the built program beside PKG.in; "" for none
     bool licences;                  // `tree`: the licences of what cc puts into a program
     uint32_t met[(PKGRECIPE_WORDS + 31) / 32];  // pkgrecipe_takes(): the patterns that a file had
+    char head[PKGRECIPE_HEAD];      // pkgrecipe_read()'s own: too long for the stack
 } pkgrecipe_t;
 
 // Read the PKG.in `text`. NULL, or why it can't be used (static text), with *line the line it is in (0: none).

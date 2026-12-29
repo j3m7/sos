@@ -91,7 +91,6 @@ size_t pkgrecipe_head(const pkgrecipe_t *r, char *out) {
 }
 
 const char *pkgrecipe_read(const char *text, size_t len, pkgrecipe_t *r, unsigned *line) {
-    static char head[PKGRECIPE_HEAD];               // off the stack; core 0 alone runs commands
     memset(r, 0, sizeof(*r));
     *line = 0;
     if (len > PKGRECIPE_MAX)
@@ -111,10 +110,10 @@ const char *pkgrecipe_read(const char *text, size_t len, pkgrecipe_t *r, unsigne
     size_t own = 0;
     for (unsigned key = 0; key < RECIPE_OWN; key++)
         own += r->value[key] ? strlen(keys[key]) + r->len[key] + 3 : 0;
-    if (own > sizeof(head))
+    if (own > sizeof(r->head))
         return "about or needs is too long";
-    unsigned at_line, words = 0;                    // at_line: of `head`, which nobody has
-    const char *why = pkg_read_head(head, pkgrecipe_head(r, head), &r->pkg, &at_line);
+    unsigned at_line, words = 0;                    // at_line: of r->head, which nobody has
+    const char *why = pkg_read_head(r->head, pkgrecipe_head(r, r->head), &r->pkg, &at_line);
     if (!why && r->len[RECIPE_VERSION] >= sizeof(r->version))
         why = "bad version";
     if (!why)
@@ -136,7 +135,7 @@ const char *pkgrecipe_read(const char *text, size_t len, pkgrecipe_t *r, unsigne
 
 // Component by component, so that a '*' never passes a '/'.
 static bool path_match(char *pattern, const char *rel) {
-    static char name[PKG_PATH_MAX + 1];
+    char name[PKG_PATH_MAX + 1];
     for (;;) {
         size_t p = strcspn(pattern, "/"), n = strcspn(rel, "/");
         bool more = pattern[p] == '/';
