@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Two programs on one core (docs/design/two-programs.md §2, §3): the turns (src/core/core1_turns.c), the switch and the
+// fault handler as the board has them. Core 0 is two timers: SysTick answers calls and moves the clock on, the other does
+// one thing to one program, at any instruction: of either program's, of the runner's, of a switch between the two.
+
+#include <string.h>
+
+#include "core/core1.h"
+#include "core/core1_mpu.h"
+#include "core/core1_places.h"
+#include "core/core1_tick.h"
+#include "core/fault.h"
+#include "core/mpu.h"
+#include "hardware/irq.h"
+#include "hardware/structs/m33.h"
+#include "hardware/sync.h"
+#include "machine.h"
+
+#define TIMER1     0x50001000u          // CMSDK timer 1
+#define TIMER1_IRQ 4u
+#define NUM(p) ((uint32_t)(uintptr_t)(p))
+#define A32 __attribute__((aligned(32)))
+#define NAKED __attribute__((naked, noinline, used)) static void
+#define STACK_WORDS 256u
+#define DATA_WORDS  64u
+
+static A32 uint32_t runner[3072];       // core 1's stack: a small one for each place, and the loop's
+static A32 uint32_t stack[CORE1_PLACES][STACK_WORDS], data[CORE1_PLACES][DATA_WORDS];
+static int failed, checks;
+static const char *doing = "";
+static uint32_t doing_n, doing_m;
+
+static void check_at(bool ok, const char *what, int line) {
+    checks++;
+    if (!ok && failed++ < 20)
+        say("FAILED: %s, %lu %lu (line %d): %s\n", doing, (unsigned long)doing_n, (unsigned long)doing_m, line, what);
+}
+#define CHECK(c) check_at((c), #c, __LINE__)
+
+core1_task_t core1_task;
+core1_pulse_t core1_pulse;
+static volatile uint32_t clock_us;
+static uint32_t naps;
+void loop_wake(uint32_t classes) { (void)classes; }
+uint64_t time_us_64(void) { return clock_us; }
+void core1_tick_stop(void) {}
+void core1_tick_resume(void) {}
+void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
+static const core1_regions_t *loaded;   // whose table the MPU has
+void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
+void core1_mpu_own(void) { loaded = NULL; }
+bool core1_mpu_boxed(void) { return loaded != NULL; }
+
+// --- programs. r0: their data -------------------------------------------------------------------------
+
+// Every register goes into the result, r0 to r3 and the flags too, and each changes all the time. Calls 2, now and then.
+NAKED p_work(void) {
+    __asm volatile(
+        "mov r3, r0\n"
+        "movs r4, #1\n movs r5, #2\n movs r6, #3\n movs r7, #4\n"
+        "mov r8, #5\n mov r9, #6\n mov r10, #7\n mov r11, #8\n"
+        "vmov.f32 s0, #1.0\n vmov.f32 s1, #2.0\n vmov.f32 s2, #3.0\n vmov.f32 s15, #0.5\n"
+        "vmov.f32 s17, #1.5\n vmov.f32 s31, #2.5\n vmov.f32 s16, #0.25\n"
+        "ldr r2, =0x00400000\n vmsr fpscr, r2\n"
+        "mov r12, #200\n"
+        "1: mov r1, r4\n mov r2, r5\n"
+        "add r4, r4, r5\n eor r5, r5, r4, lsl #3\n"
+        "adds r6, r6, r5\n adc r7, r7, r6, ror #5\n"
+        "eor r7, r7, r2\n add r8, r8, r7\n"
+        "eor r9, r9, r8, ror #7\n add r10, r10, r9\n"
+        "eor r11, r11, r10, ror #9\n add r4, r4, r11\n"
+        "add r6, r6, r1\n"
+        "push {r4-r11}\n"
+        "vadd.f32 s1, s1, s0\n vadd.f32 s17, s17, s1\n vsub.f32 s2, s17, s1\n"
+        "vadd.f32 s31, s31, s2\n vadd.f32 s15, s15, s16\n"
+        "pop {r4-r11}\n"
+        "tst r12, #31\n bne 2f\n"
+        "movs r0, #2\n svc #0\n add r4, r4, r0\n"
+        "2: subs r12, r12, #1\n bne 1b\n"
+        "stmia r3!, {r4-r11}\n vmrs r0, fpscr\n str r0, [r3], #4\n vstmia r3!, {s0-s31}\n"
+        "movs r0, #1\n svc #0\n b .\n"
+        ".ltorg\n");
+}
+#define RESULT 41u
+NAKED p_loop(void) { __asm volatile("movs r1, #1\n str r1, [r0]\n b .\n"); }
+NAKED p_waits(void) { __asm volatile("movs r0, #4\n svc #0\n b .\n"); }     // for ever
+NAKED p_sleeps(void) { __asm volatile("movs r0, #3\n svc #0\n movs r0, #1\n svc #0\n b .\n"); }
+NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
+NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
+NAKED p_deep(void) { __asm volatile("1: push {r0-r7}\n b 1b\n"); }
+
+// --- the runner's side, as native/run_core1.c has it ----------------------------------------------------
+
+typedef enum { RUNS, EXITED, STOPPED, CUT, FAULTED } end_t;
+static struct {
+    box_regs_t regs;
+    volatile end_t end;
+    volatile bool asked, answered;
+    bool answers;                       // core 0 does
+} job[CORE1_PLACES];
+static fault_info_t fault;
+
+// The runner's own floating point registers are the place's: the compiler may keep something in them.
+static void turn_away(core1_place_t *p, unsigned i, uint64_t until) {
+    uint32_t low, high;
+    __asm volatile("vmov s16, %0\n vmov s31, %0" : : "r"(0x3f800000u + i) : "s16", "s31");
+    core1_place_wait(p, until);
+    __asm volatile("vmov %0, s16\n vmov %1, s31" : "=r"(low), "=r"(high));
+    CHECK(low == 0x3f800000u + i && high == low);
+}
+
+static end_t serve(core1_place_t *p, unsigned i) {
+    for (;;) {
+        if (p->stop)
+            return STOPPED;
+        box_back_t back = core1_place_go(p, &job[i].regs);
+        CHECK(loaded == &p->table || back == BOX_LOOK);
+        if (back == BOX_FAULT) {
+            fault = fault_taken();
+            return FAULTED;
+        }
+        if (back == BOX_LOOK)
+            return CUT;
+        uint32_t *f = (uint32_t *)(uintptr_t)job[i].regs.psp;
+        CHECK(NUM(f) >= NUM(stack[i]) && NUM(f) + 32 <= NUM(stack[i]) + sizeof stack[i]);
+        uint64_t until = time_us_64() + 20000;
+        switch (f[0]) {
+        case 1:
+            return EXITED;
+        case 2:
+        case 4:
+            job[i].answered = false;
+            job[i].asked = true;
+            p->waiting = CORE1_WAIT_CORE0;
+            while (!(f[0] == 2 && job[i].answered) && !core1_place_leaves(p))
+                turn_away(p, i, UINT64_MAX);
+            p->waiting = CORE1_WAIT_NONE;
+            f[0] = 0x55;
+            break;
+        case 3:
+            p->waiting = CORE1_WAIT_SLEEP;
+            while (time_us_64() < until && !core1_place_leaves(p))
+                turn_away(p, i, until);
+            p->waiting = CORE1_WAIT_NONE;
+            break;
+        default:
+            break;
+        }
+    }
+}
+static void entry(core1_place_t *p) {
+    unsigned i = (unsigned)(p - core1_place);
+    CHECK(p->arg == &job[i]);
+    job[i].end = serve(p, i);
+}
+
+// --- core 0 -------------------------------------------------------------------------------------------
+
+typedef enum { NOTHING, RING, MARK, STOP } act_t;
+static act_t act;
+static unsigned act_on, live;           // which place; how many are to end before the loop may
+static bool again;                      // place 0 gets a new program each time it is over
+static uint32_t agains;
+static bool then_ends_other;            // once place 0 is over, place 1's program is left: it would go on for ever
+
+static void start(unsigned i, void (*fn)(void)) {
+    core1_place_t *p = &core1_place[i];
+    memset(&job[i], 0, sizeof job[i]);
+    memset(stack[i], 0, sizeof stack[i]);
+    memset(data[i], 0, sizeof data[i]);
+    uint32_t *f = stack[i] + STACK_WORDS - 8;
+    f[0] = NUM(data[i]);
+    f[1] = NUM(data[1 - i]);
+    f[6] = NUM(fn) & ~1u;
+    f[7] = 1u << 24;
+    job[i].regs = (box_regs_t){.psp = NUM(f), .psplim = NUM(stack[i]), .exc_return = BOX_EXC_BASIC};
+    extern char __flash_binary_start[], __flash_binary_end[];
+    p->table = (core1_regions_t){0};
+    core1_regions_add(&p->table, (core1_span_t){NUM(__flash_binary_start), NUM(__flash_binary_end)}, CORE1_MAY_USER | CORE1_MAY_RUN);
+    core1_regions_add(&p->table, (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    core1_regions_add(&p->table, (core1_span_t){NUM(data[i]), NUM(data[i]) + sizeof data[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
+    p->entry = entry;
+    p->arg = &job[i];
+    p->stop = p->mark = false;
+    __dmb();
+    p->state = CORE1_START;
+    live++;
+}
+
+static uint32_t right[RESULT], ticks;
+static bool is_right(unsigned i) { return !memcmp(data[i], right, sizeof right); }
+
+void agent(void) {
+    clock_us += 3000;
+    if (++ticks > 20000) {
+        say("FAILED: %s, %lu %lu: it never ends\n", doing, (unsigned long)doing_n, (unsigned long)doing_m);
+        leave(6);
+    }
+    unsigned running = 0;
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        if (job[i].asked) {
+            job[i].asked = false;
+            job[i].answered = true;
+        }
+        if (again && i == 0 && core1_place[0].state == CORE1_DONE) {
+            CHECK(job[0].end == EXITED && is_right(0));
+            agains++;
+            again = agains < 200;
+            if (again)
+                start(0, p_work);
+        }
+        running += core1_place[i].state == CORE1_START || core1_place[i].state == CORE1_RUNNING;
+    }
+    if (then_ends_other && !again && core1_place[0].state == CORE1_DONE) {
+        then_ends_other = false;
+        core1_place[1].mark = true;
+        box_ring();
+    }
+    if (!running && !again)
+        core1_places_leave(true);
+}
+static void core0(void) {
+    REG(TIMER1) = 0;
+    REG(TIMER1 + 12) = 1;
+    __dsb();
+    if (act == MARK)
+        core1_place[act_on].mark = true;
+    if (act == STOP)
+        core1_place[act_on].stop = true;
+    if (act != NOTHING)
+        box_ring();
+}
+static void core0_in(uint32_t instructions, act_t what, unsigned who) {
+    act = what;
+    act_on = who;
+    REG(TIMER1) = 0;
+    REG(TIMER1 + 12) = 1;
+    REG(TIMER1 + 8) = 0;
+    REG(TIMER1 + 4) = instructions;
+    REG(TIMER1) = 9;
+}
+
+// Both places' programs to their ends.
+static void run(void) {
+    uint32_t msp, lim, after, lim_after, control;
+    core1_places_leave(false);
+    ticks = 0;
+    REG(0xe000e014) = 599;
+    REG(0xe000e018) = 0;
+    REG(0xe000e010) = 7;
+    __asm volatile("mrs %0, msp" : "=r"(msp));
+    __asm volatile("mrs %0, msplim" : "=r"(lim));
+    // Core 1's stack is the one this test runs on, which lies above the two small ones.
+    core1_places_run(runner);
+    __asm volatile("mrs %0, msp" : "=r"(after));
+    __asm volatile("mrs %0, msplim" : "=r"(lim_after));
+    __asm volatile("mrs %0, control" : "=r"(control));
+    REG(0xe000e010) = 0;
+    REG(TIMER1) = 0;
+    CHECK(msp == after && lim == lim_after && !(control & 3) && !loaded);
+    CHECK(!m33_hw->cfsr && !m33_hw->hfsr && !(m33_hw->shcsr & M33_SHCSR_SVCALLPENDED_BITS));
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        CHECK(core1_place[i].state != CORE1_RUNNING);
+        core1_place[i].state = CORE1_IDLE;
+        for (unsigned w = i * CORE1_PLACE_STACK / 4; w < i * CORE1_PLACE_STACK / 4 + 64; w++)
+            CHECK(runner[w] == 0x5a5aa5a5);     // far from full
+    }
+    live = 0;
+}
+
+// The deepest use of the small stacks, by the pattern.
+static uint32_t deepest(void) {
+    uint32_t most = 0;
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        const uint32_t *low = runner + i * CORE1_PLACE_STACK / 4;
+        uint32_t n = 0;
+        while (n < CORE1_PLACE_STACK / 4 && low[n] == 0x5a5aa5a5)
+            n++;
+        if (CORE1_PLACE_STACK - 4 * n > most)
+            most = CORE1_PLACE_STACK - 4 * n;
+    }
+    return most;
+}
+
+// --- the tests ----------------------------------------------------------------------------------------
+
+// One thing done to place `who` at each of many instructions, while place 1 works or waits.
+static void at_any(const char *name, void (*fn)(void), act_t what, unsigned who, end_t want, uint32_t upto, uint32_t step) {
+    doing = name;
+    uint32_t early = 0;
+    core1_turns = 0;
+    for (doing_n = 1; doing_n < upto; doing_n += step) {
+        start(0, fn);
+        start(1, p_work);
+        core0_in(doing_n, what, who);
+        run();
+        if (what == RING) {
+            CHECK(job[0].end == want && is_right(0));
+        } else {
+            CHECK(job[0].end == want || job[0].end == EXITED);
+            early += job[0].end == EXITED;
+        }
+        CHECK(job[1].end == EXITED && is_right(1));
+    }
+    say("  %s: %lu turns, %lu times over before it\n", name, (unsigned long)core1_turns, (unsigned long)early);
+    CHECK(core1_turns > upto / step);
+}
+
+int tests(void) {
+    for (unsigned i = 0; i < sizeof runner / sizeof *runner; i++)
+        runner[i] = 0x5a5aa5a5;
+    fault_boot();
+    REG(0xe000ed20) = REG(0xe000ed20) | 0x80u << 24;    // SysTick, as all interrupts
+    irq_set_exclusive_handler(TIMER1_IRQ, core0);
+    irq_set_enabled(TIMER1_IRQ, true);
+    ((volatile uint8_t *)0xe000e400)[TIMER1_IRQ] = 0;   // core 0 waits for nobody
+    box_ring_init();
+    box_ring_listen();
+    __asm volatile("msr msplim, %0" : : "r"(0x100));     // what core 1 has from its launch
+
+    doing = "alone";
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        core1_turns = 0;
+        start(i, p_work);
+        run();
+        CHECK(job[i].end == EXITED && core1_turns <= 1);
+        if (!i)
+            memcpy(right, data[0], sizeof right);
+        CHECK(is_right(i) && right[0] && right[8] == 0x00400000);
+    }
+    doing = "two";
+    core1_turns = 0;
+    start(0, p_work);
+    start(1, p_work);
+    run();
+    CHECK(is_right(0) && is_right(1) && core1_turns > 8);
+
+    at_any("a ring for nobody", p_work, RING, 0, EXITED, 12000, 29);
+    at_any("one is left", p_work, MARK, 0, CUT, 12000, 29);
+    at_any("one that waits is left", p_waits, MARK, 0, CUT, 6000, 17);
+    at_any("one that waits is stopped", p_waits, STOP, 0, STOPPED, 6000, 17);
+    at_any("one that computes is left", p_loop, MARK, 0, CUT, 6000, 17);
+    at_any("one that calls is left", p_chats, MARK, 0, CUT, 6000, 17);
+
+    doing = "one that waits is stopped while the other computes";
+    for (doing_n = 1; doing_n < 3000; doing_n += 13) {
+        start(0, p_waits);
+        start(1, p_loop);
+        core0_in(doing_n, STOP, 0);
+        then_ends_other = true;         // were it not for the ring, the first one would never have its turn
+        run();
+        CHECK(job[0].end == STOPPED && job[1].end == CUT);
+    }
+
+    doing = "faults";
+    for (doing_n = 0; doing_n < 40; doing_n++) {
+        start(0, doing_n & 1 ? p_peeks : p_deep);
+        start(1, p_work);
+        run();
+        CHECK(job[0].end == FAULTED && fault.program && job[1].end == EXITED && is_right(1));
+        CHECK(!(doing_n & 1) || fault.addr == NUM(data[1]));
+    }
+
+    doing = "sleeps";
+    doing_n = naps = 0;
+    start(0, p_sleeps);
+    start(1, p_sleeps);
+    run();
+    CHECK(job[0].end == EXITED && job[1].end == EXITED && naps > 2);
+
+    doing = "200 programs beside one";
+    again = true;
+    agains = 0;
+    start(0, p_work);
+    start(1, p_chats);
+    then_ends_other = true;
+    run();
+    CHECK(agains == 200 && job[1].end == CUT);
+
+    say("  a place's stack: %lu bytes at most\n", (unsigned long)deepest());
+    say("%d checks, %d failed\n", checks, failed);
+    return failed;
+}

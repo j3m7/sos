@@ -9,10 +9,12 @@ sdk=${PICO_SDK_PATH:-$HOME/sos-deps/pico-sdk}
 out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
-build_and_run() {       # <the sources' directory> <name> <program_end or script_end>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end or two_programs>
     local src=$root/src elf=$out/$2.elf more=()
     if [ "$3" = script_end ]; then
         more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "-Wl,--wrap=box_switch_init")
+    elif [ "$3" = two_programs ]; then
+        more=("$1/core1_turns.c")
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
         -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST \
@@ -22,14 +24,14 @@ build_and_run() {       # <the sources' directory> <name> <program_end or script
         machine.c "test_$3.c" "${more[@]}" "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
-    timeout 30 qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
+    timeout 60 qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
 without() {             # <name> then, once or more: <file> <this> <what to put in its place>
     local dir=$out/$1
     mkdir -p "$dir"
-    cp "$root"/src/core/{core1_box,fault,core1_user}.c "$dir/"
+    cp "$root"/src/core/{core1_box,fault,core1_user,core1_turns}.c "$dir/"
     python3 - "$dir" "${@:2}" <<'PY'
 import sys
 dir, *rest = sys.argv[1:]
@@ -46,12 +48,12 @@ PY
         echo "NOT NOTICED: $1"
         return 1
     fi
-    if ! grep -q FAILED "$dir/log" && [ $status != 124 ]; then      # timeout's
+    if ! grep -qE 'FAILED|qemu: fatal' "$dir/log" && [ $status != 124 ]; then      # timeout's
         echo "DIDN'T BUILD OR RUN: $1"; head -5 "$dir/log"
         return 1
     fi
     local how
-    how=$(grep -m1 FAILED "$dir/log" | cut -c1-90 || true)
+    how=$(grep -m1 -E 'FAILED|qemu: fatal' "$dir/log" | cut -c1-90 || true)
     echo "noticed: $1 (${how:-it hung})"
 }
 
@@ -59,11 +61,11 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end; do
+    for t in program_end script_end two_programs; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
-    cat "$out"/{program_end,script_end}.log
+    cat "$out"/{program_end,script_end,two_programs}.log
     exit $bad
     ;;
 repairs)
@@ -81,7 +83,6 @@ repairs)
     w the-main-stacks-limit fault.c '"msr msplim, r3\n"' ''
     w the-privilege core1_box.c $'"bic r1, r1, #1\\n"\n        "msr control, r1\\n"\n        "isb\\n"\n        "ldr lr, [r2, #44]\\n"' '"ldr lr, [r2, #44]\n"'
     w the-answer core1_box.c $'"mrs r1, msp\\n"\n        "str r0, [r1]\\n"\n        "msr psplim, r3\\n"' '"msr psplim, r3\n"'
-    w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
     w the-count core1_box.c 'rings = rings + 1;' ''
     w the-look-on-the-way-in core1_box.c $'"bne 7f\\n"' ''
     w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
@@ -91,6 +92,14 @@ repairs)
     w the-mark-taken-back core1_user.c 'marked = false;' ''
     w the-tick-stopped core1_user.c $'if (k->tick)\n        core1_tick_stop();' ''
     w the-runners-stack-limit core1_user.c $'__asm volatile("msr msplim, %0" : : "r"(limit));' '(void)limit;'
+    test=two_programs
+    w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
+    w the-table-of-each core1_turns.c 'if (ready != p) {' 'if (!ready) {'
+    w the-count-before-the-look core1_turns.c $'uint32_t rings = box_rings();   // before the looks at what they are for\n' '' core1_turns.c 'box_go(regs, rings)' 'box_go(regs, box_rings())'
+    w a-stop-for-one-that-waits core1_turns.c 'core1_place_leaves(q) || ' ''
+    w a-turn-after-a-time core1_turns.c 'time_us_64() - turn_from >= CORE1_TURN_US' '0'
+    w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
+    w the-limit-lifted core1_turns.c $'"msr msplim, r0\\n"' ''
     }
     bad=0
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
