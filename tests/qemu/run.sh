@@ -55,13 +55,18 @@ PY
     echo "noticed: $1 (${how:-it hung})"
 }
 
+jobs=()
 case "${1:-}" in
 '')
-    build_and_run "$root/src/core" program_end program_end
-    build_and_run "$root/src/core" script_end script_end
+    bad=0
+    for t in program_end script_end; do
+        build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
+    done
+    for j in "${jobs[@]}"; do wait "$j" || bad=1; done
+    cat "$out"/{program_end,script_end}.log
+    exit $bad
     ;;
 repairs)
-    jobs=()
     test=program_end
     w() { without "$@" & jobs+=($!); }
     # shellcheck disable=SC2016
@@ -76,12 +81,14 @@ repairs)
     w the-main-stacks-limit fault.c '"msr msplim, r3\n"' ''
     w the-privilege core1_box.c $'"bic r1, r1, #1\\n"\n        "msr control, r1\\n"\n        "isb\\n"\n        "ldr lr, [r2, #44]\\n"' '"ldr lr, [r2, #44]\n"'
     w the-answer core1_box.c $'"mrs r1, msp\\n"\n        "str r0, [r1]\\n"\n        "msr psplim, r3\\n"' '"msr psplim, r3\n"'
-    w the-name core1_box.c '&& current && current == cut' '&& current'
-    w the-look-on-the-way-in core1_box.c $'"beq 7f\\n"' ''
+    w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
+    w the-count core1_box.c 'rings = rings + 1;' ''
+    w the-look-on-the-way-in core1_box.c $'"bne 7f\\n"' ''
     w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
-    w the-clear-at-a-start core1_box.c $'cut = NULL;' ''
     test=script_end
-    w the-ring-at-a-prompt core1_user.c 'if (box_cut_asked(&regs))' 'if (0)'
+    w the-ring-at-a-prompt core1_user.c 'if (marked)                     //' 'if (0) //'
+    w the-ring-is-no-call core1_user.c 'if (back == BOX_LOOK)' 'if (0)'
+    w the-mark-taken-back core1_user.c 'marked = false;' ''
     w the-tick-stopped core1_user.c $'if (k->tick)\n        core1_tick_stop();' ''
     w the-runners-stack-limit core1_user.c $'__asm volatile("msr msplim, %0" : : "r"(limit));' '(void)limit;'
     }

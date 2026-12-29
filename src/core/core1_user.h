@@ -88,7 +88,7 @@ typedef enum {
     CORE1_USER_BAD_CALL,                // a call the runner doesn't know
     CORE1_USER_BAD_CHIP,                // core 1's security attribution isn't the expected one
     CORE1_USER_FAULTED,                 // fault_taken() (core/fault.h) says at what
-    CORE1_USER_CUT,                     // core 0 had it taken off core 1 (box_cut(), core/core1_box.h)
+    CORE1_USER_CUT,                     // core 0 had it taken off core 1 (core1_user_leave())
 } core1_user_end_t;
 
 typedef struct {
@@ -107,8 +107,8 @@ uint32_t core1_user_stack_low(void);
 // The task ended in one of these ways and waits to be collected; which. Core 1 is back in core1.c's loop then.
 core1_user_end_t core1_user_ended(void);
 void core1_user_say(core1_user_end_t e);     // core 1's loop: the last thing it does for such a task
-// The task's registers, by which core 0 has it cut off.
-const box_regs_t *core1_user_regs(void);
+// Core 0: the task is to be left, wherever it stands, or not entered any more. It stays so until core1_user_forget().
+void core1_user_leave(void);
 const char *core1_user_end_text(core1_user_end_t e);
 void core1_user_forget(void);
 // Core 0, when it had to reset core 1 under such a task: the privileged stack's depth, for the statistics.

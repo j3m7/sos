@@ -25,9 +25,10 @@ _Static_assert(offsetof(box_regs_t, psp) == 32 && offsetof(box_regs_t, exc_retur
 // Privileged memory: in no region of the program's.
 CORE1_PRIV static box_regs_t *volatile current __attribute__((used));   // the program that runs
 CORE1_PRIV static box_regs_t *volatile going __attribute__((used));     // box_go() is about to go into it
-CORE1_PRIV static const box_regs_t *volatile cut __attribute__((used)); // to be left: core 0 writes it
+CORE1_PRIV static volatile uint32_t rings __attribute__((used));        // so many came
+CORE1_PRIV static volatile uint32_t seen __attribute__((used));         // ... when the runner looked last
 
-_Static_assert(BOX_CALL == 0 && BOX_FAULT == 1 && BOX_CUT == 2, "the assembly's answers");
+_Static_assert(BOX_CALL == 0 && BOX_FAULT == 1 && BOX_LOOK == 2, "the assembly's answers");
 
 // Whose call it is follows from EXC_RETURN alone, which the hardware makes: bit 2, the process stack,
 // which only a program uses. Never from the call's number or a register, which a program chooses.
@@ -55,10 +56,12 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
         "beq 8f\n"
         "movs r1, #0\n"
         "str r1, [r3]\n"
-        "ldr r3, =%c[cut]\n"           // rung for since the runner last looked: not into it. A ring
+        "ldr r3, =%c[rings]\n"         // rung for since the runner last looked: not into it. A ring
         "ldr r3, [r3]\n"               // after this look finds the program
-        "cmp r3, r0\n"
-        "beq 7f\n"
+        "ldr r1, =%c[seen]\n"
+        "ldr r1, [r1]\n"
+        "cmp r3, r1\n"
+        "bne 7f\n"
         "str r0, [r2]\n"
         "str lr, [r0, #44]\n"
         "add r1, r0, #48\n"
@@ -111,7 +114,7 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
 
         "7:\n"
         "mrs r1, msp\n"
-        "movs r0, #2\n"                // BOX_CUT
+        "movs r0, #2\n"                // BOX_LOOK
         "str r0, [r1]\n"
         "8:\n"
         "bx lr\n"
@@ -119,7 +122,7 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
         "9:\n"
         "udf #0\n"                      // from a handler: never contained, the chip is reset
         ".ltorg\n"
-        : : [cur] "i"(&current), [going] "i"(&going), [cut] "i"(&cut));
+        : : [cur] "i"(&current), [going] "i"(&going), [rings] "i"(&rings), [seen] "i"(&seen));
 }
 
 // The end of a handler that found the program where it can't or mustn't go on: to the runner, which waits
@@ -145,18 +148,20 @@ void __attribute__((naked, no_instrument_function)) box_leave(uint32_t back) {
         : : [cur] "i"(&current));
 }
 
-box_back_t __attribute__((naked, noinline, no_instrument_function)) box_go(box_regs_t *regs) {
-    (void)regs;
+box_back_t __attribute__((naked, noinline, no_instrument_function)) box_go(box_regs_t *regs, uint32_t since) {
+    (void)regs, (void)since;
     __asm volatile(
         "push {r3-r11, lr}\n"           // r3: keeps the stack on 8 bytes
         "vpush {s16-s31}\n"
+        "ldr r2, =%c[seen]\n"
+        "str r1, [r2]\n"
         "ldr r1, =%c[going]\n"
         "str r0, [r1]\n"
         "svc #0\n"
         "vpop {s16-s31}\n"
         "pop {r3-r11, pc}\n"
         ".ltorg\n"
-        : : [going] "i"(&going));
+        : : [going] "i"(&going), [seen] "i"(&seen));
 }
 
 // --- the ring ----------------------------------------------------------------------------------------
@@ -164,13 +169,15 @@ box_back_t __attribute__((naked, noinline, no_instrument_function)) box_go(box_r
 // A doorbell, the chip's interrupt from one core to the other. It has the priority of all others, so it never
 // comes in the middle of one, and what it finds is the program or the runner.
 
-static int bell = -1;                   // box_cut_init()'s
+static int bell = -1;                   // box_ring_init()'s
 
-// Whether to leave the program. The bell rings until it is taken back, whoever it was for.
+// Whether a program is to be left: the one that runs, always. The bell rings until it is taken back. Counted before
+// the look: a ring that finds the runner has to be seen on the way in.
 static uint32_t __attribute__((used)) rung(uint32_t exc_return) {
     multicore_doorbell_clear_current_core((uint)bell);
+    rings = rings + 1;
     __dsb();
-    return (exc_return & EXC_RETURN_THREAD) && fault_of_program(exc_return) && current && current == cut;
+    return (exc_return & EXC_RETURN_THREAD) && fault_of_program(exc_return) && current;
 }
 
 static void __attribute__((naked, no_instrument_function)) ring_entry(void) {
@@ -181,37 +188,52 @@ static void __attribute__((naked, no_instrument_function)) ring_entry(void) {
         "pop {r4, lr}\n"
         "cmp r0, #0\n"
         "beq 1f\n"
-        "movs r0, #2\n"                // BOX_CUT
-        "b box_leave\n"
+        "ldr r2, =%c[cur]\n"           // the program stands still, whole, as after a call of its own: the hardware
+        "ldr r0, [r2]\n"               // has put the other half of its registers on its stack
+        "movs r3, #0\n"
+        "str r3, [r2]\n"
+        "movs r1, #2\n"                // BOX_LOOK
+        "mrs r2, msp\n"
+        "str r1, [r2]\n"
+        "stmia r0, {r4-r11}\n"
+        "mrs r1, psp\n"
+        "str r1, [r0, #32]\n"
+        "str lr, [r0, #36]\n"
+        "add r1, r0, #48\n"
+        "vstmia r1, {s16-s31}\n"
+        "msr psplim, r3\n"
+        "mrs r1, control\n"
+        "bic r1, r1, #1\n"
+        "msr control, r1\n"
+        "isb\n"
+        "ldr lr, [r0, #44]\n"
         "1:\n"
-        "bx lr\n");
+        "bx lr\n"
+        ".ltorg\n"
+        : : [cur] "i"(&current));
 }
 
-void box_cut_init(void) {
+void box_ring_init(void) {
     bell = multicore_doorbell_claim_unused(1u << 1, true);
     irq_set_exclusive_handler(multicore_doorbell_irq_num((uint)bell), ring_entry);
 }
 
-void box_cut_listen(void) {
+void box_ring_listen(void) {
     if (bell < 0)                       // the first ring would reset the chip, with nothing said
-        panic("box_cut_init() wasn't called");
+        panic("box_ring_init() wasn't called");
     multicore_doorbell_clear_current_core((uint)bell);
     irq_set_enabled(multicore_doorbell_irq_num((uint)bell), true);
 }
 
-void box_cut(const box_regs_t *regs) {
-    cut = regs;
-    __dmb();
+void box_ring(void) {
+    __dmb();                            // what it is about, before it
     multicore_doorbell_set_other_core((uint)bell);
 }
 
-bool box_cut_asked(const box_regs_t *regs) {
-    return cut == regs;
-}
-
-void box_cut_clear(void) {
-    cut = NULL;
-    multicore_doorbell_clear_other_core((uint)bell);
+uint32_t box_rings(void) {
+    uint32_t n = rings;
+    __dmb();                            // before the look at what they are about
+    return n;
 }
 
 void box_switch_init(bool doubles) {
