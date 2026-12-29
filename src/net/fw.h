@@ -18,7 +18,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FW_RULES        16u
+#define FW_RULES        16u                 // about what is for the board
+#define FW_PASS_RULES   8u                  // about what passes through: in every list as many as were saved fit
 #define FW_RULE_LEN     12u                 // a rule as saved
 #define FW_PASS_LEN     (FW_RULE_LEN + 5u)  // one about what passes through
 #define FW_RULE_TEXT    96u                 // the longest rule as text, and its end
@@ -92,7 +93,7 @@ typedef struct {
 } fw_rule_t;
 
 typedef struct {
-    fw_rule_t rule[FW_RULES];
+    fw_rule_t rule[FW_RULES + FW_PASS_RULES];
     uint8_t rules;
     bool open[FW_INTERFACES];               // the policy, for what no rule fits. False: closed
     bool chosen[FW_INTERFACES];             // root set it, so it isn't just the default
@@ -158,6 +159,9 @@ void fw_rule_save(const fw_rule_t *r, uint8_t out[FW_RULE_LEN]);
 // len bytes of rules into s. False if one isn't a rule this firmware knows, as leaving it out could
 // open what it closed: then s has no rules and is closed on every interface.
 bool fw_rules_load(fw_set_t *s, const uint8_t *in, size_t len);
+// Is there no room for one more like r?
+bool fw_rules_full(const fw_set_t *s, const fw_rule_t *r);
+
 // The rules about what passes through are saved apart: firmware that passes nothing on doesn't miss them.
 void fw_pass_save(const fw_rule_t *r, uint8_t out[FW_PASS_LEN]);
 bool fw_pass_load(fw_set_t *s, const uint8_t *in, size_t len);      // added to s, after fw_rules_load()

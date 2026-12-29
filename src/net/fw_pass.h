@@ -14,7 +14,7 @@
 #include "net/fw.h"
 
 #define FW_FLOWS        48u
-#define FW_FLOWS_EACH   16u                 // of one host: it can't push out all of the others'
+#define FW_FLOWS_EACH   16u                 // of one address
 #define FW_FLOW_MS      120000u             // after its last packet
 
 // A datagram or an echo request that was let through, for its answers.

@@ -86,7 +86,8 @@ static void show(shell_t *sh) {
     if (joins != join)
         shell_printf(sh, "           %s from the next start on\n", join ? "on" : "off");
     bool forward = ap_conf_forward(settings_network()), will = SOS_HAVE_FORWARD && forward && join;
-    shell_printf(sh, "forward:   %s\n", s.up ? s.forwards ? "on, clients reach the joined network" : "off"
+    shell_printf(sh, "forward:   %s\n", s.up ? !s.forwards ? "off" : wifi_up() ? "on, clients reach the joined network"
+                                               : "on, once the board has joined a network"
                      : !forward ? "off" : !SOS_HAVE_FORWARD ? "on, but this firmware can't"
                      : join ? "on" : "on, but not without 'join on'");
     if (s.up && s.forwards != will)

@@ -57,7 +57,8 @@ RULES
         proto 47            another protocol, by its number
         any                 everything
 
-    A new rule goes to the end. 'at 1' puts it first. There is room for 16.
+    A new rule goes to the end. 'at 1' puts it first. There is room for 16,
+    and for 8 more with 'to' (below).
 
     'fw test' says what would happen to a packet, and by which rule:
 
@@ -77,7 +78,7 @@ WHAT PASSES THROUGH
     It can name tcp, udp, ping and any. 'on' is where the packet comes in.
     These rules come after the others in the list. A new one doesn't end TCP
     connections that already run through the board. Nothing ever passes to or
-    from the tunnel.
+    from the tunnel. 'fw' counts what was let through.
 
 NOT LOCKING YOURSELF OUT
     A change that would refuse a new SSH session like your own is on trial for

@@ -1018,6 +1018,17 @@ TEST(openings_from_the_lan) {
     CHECK(is_unreachable(answer(&ap), AP_US, 13));
 }
 
+TEST(a_new_rule_ends_what_runs) {
+    forwarding(NULL);
+    udp(AP_THEM, LAN, 5000, 53);
+    CHECK_EQ(through(&ap, &wifi), 1);
+    udp(LAN, AP_THEM, 53, 5000);
+    CHECK_EQ(through(&wifi, &ap), 1);
+    own_network(true, "drop udp to any on ap");
+    udp(LAN, AP_THEM, 53, 5000);
+    lost(&wifi, FW_WIFI);
+}
+
 // With every rule in favour.
 TEST(what_never_passes) {
     forwarding("allow any to any");
@@ -1069,6 +1080,11 @@ TEST(never_into_the_tunnel) {
     lost(&ap, FW_AP);
     udp(AP_THEM, LAN, 5000, 53);                    // but the joined network itself
     CHECK_EQ(through(&ap, &wifi), 1);
+    tcp(FAR, AP_THEM, 22, 4000, TCP_ACK, 1, 1, 0);  // an answer, or lwIP's error about this, would go in there
+    lost(&wifi, FW_WIFI);
+    pkt[8] = 1;
+    sum_ip();
+    lost(&wifi, FW_WIFI);
     route_out_use(&(route_table_t){0});
     netif_set_link_down(&wifi);
     udp(AP_THEM, LAN, 5000, 53);
@@ -1138,6 +1154,7 @@ int main(int argc, char **argv) {
     RUN(its_time_is_up);
     RUN(openings_from_the_lan);
     RUN(what_never_passes);
+    RUN(a_new_rule_ends_what_runs);
     RUN(never_into_the_tunnel);
     RUN(the_board_itself_as_before);
     if (test_unknown_names())

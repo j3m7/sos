@@ -254,8 +254,21 @@ TEST(saved_and_in_order) {
         back = (fw_set_t){.open = {true}};
         CHECK(!fw_pass_load(&back, b, sizeof(b)) && !back.rules && !back.open[0]);
     }
-    back = (fw_set_t){.open = {true}, .rules = FW_RULES - 2};
-    CHECK(!fw_pass_load(&back, all, sizeof(all)));          // more than fit
+    back = (fw_set_t){.open = {true}, .rules = FW_RULES};
+    CHECK(fw_pass_load(&back, all, sizeof(all)) && back.rules == FW_RULES + 3 && back.open[0]);     // a room of their own
+    uint8_t many[(FW_PASS_RULES + 1) * FW_PASS_LEN];
+    for (unsigned i = 0; i <= FW_PASS_RULES; i++)
+        memcpy(many + i * FW_PASS_LEN, all + 2 * FW_PASS_LEN, FW_PASS_LEN);       // the one for tcp 22
+    back = (fw_set_t){.rules = FW_RULES};
+    CHECK(fw_pass_load(&back, many, FW_PASS_RULES * FW_PASS_LEN) && fw_rules_full(&back, &back.rule[0]) &&
+          fw_rules_full(&back, &back.rule[FW_RULES]));
+    int by;                                                 // the last one counts too
+    back.rule[FW_RULES + FW_PASS_RULES - 1].number = 99;
+    const fw_packet_t syn = {.interface = FW_WIFI, .protocol = FW_TCP, .from = HOST, .to = CLIENT, .to_port = 99,
+                             .tcp_flags = FW_TCP_SYN, .passes = true, .ttl = 9};
+    CHECK(fw_judge(&back, &syn, &by) == FW_ALLOW && by == FW_RULES + FW_PASS_RULES - 1);
+    back = (fw_set_t){.open = {true}};
+    CHECK(!fw_pass_load(&back, many, sizeof(many)) && !back.open[0]);
     CHECK(!fw_pass_load(&back, all, sizeof(all) - 1));
     static const char *const wrong[] = {"allow ssh to any", "allow http to 10.0.0.1", "allow dns to any", "allow icmp to any",
                                         "allow proto 47 to any", "allow tcp to", "allow tcp to nowhere",

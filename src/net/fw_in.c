@@ -30,8 +30,15 @@ static fw_limit_t limits[FW_INTERFACES];
 static fw_in_stats_t stats[FW_INTERFACES];
 static bool (*pings)(uint16_t id, uint32_t to);
 
+#if SOS_HAVE_FORWARD
+static fw_flows_t flows;
+#endif
+
 void fw_in_use(const fw_set_t *s) {
     set = *s;
+#if SOS_HAVE_FORWARD
+    memset(&flows, 0, sizeof(flows));       // answers wait for the new rules' word too
+#endif
 }
 
 void fw_in_serves(struct udp_pcb *u) {
@@ -237,7 +244,6 @@ unsigned fw_in_close(void) {
 
 #if SOS_HAVE_FORWARD
 static bool forward;
-static fw_flows_t flows;
 static const struct pbuf *passing;          // compared, never followed
 static uint32_t passed[FW_INTERFACES];
 
@@ -281,8 +287,10 @@ static bool between(const fw_packet_t *p, const struct pbuf *b, const ip4_addr_t
     // DHCP is each network's own. lwIP would take what is for a client's port for the board's client.
     if (p->protocol == FW_UDP && (p->to_port == FW_DHCP_PORT || p->to_port == FW_DHCP_CLIENT_PORT))
         return false;
-    route_found_t way = route_out_find(p->to);
-    return way.state == ROUTE_OK && way.interface == (p->interface == FW_AP ? FW_WIFI : FW_AP);
+    // Both ways: an answer, or an error of lwIP's about it, goes to where the source leads. With the tunnel as the
+    // default route that isn't here for a source from the internet.
+    route_found_t way = route_out_find(p->to), back = route_out_find(p->from);
+    return back.state == ROUTE_OK && back.interface == p->interface && way.state == ROUTE_OK && way.interface == (p->interface == FW_AP ? FW_WIFI : FW_AP);
 }
 #endif
 

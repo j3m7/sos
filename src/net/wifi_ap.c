@@ -482,7 +482,7 @@ static void start(bool joined) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' is up with %s on channel %u, address "
             "%s, at most %d clients", name, ap_conf_security_name(security), channel, ip, max_clients);
     if (forwards)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: its clients reach the joined network through the board");
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: it passes packets on between its clients and the joined network");
     if (!serving)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "wifi ap: no DHCP server: no socket or memory for it");
     if (!naming)

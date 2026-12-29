@@ -65,6 +65,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             need(asked[1][c][h][ports]);
         } else {
             need((p.icmp_type == FW_UNREACHABLE || p.icmp_type == FW_TIME_EXCEEDED) && p.quoted_from == p.to);
+            need(p.quoted_protocol == FW_TCP ||
+                 (p.quoted_to == p.from && asked[p.quoted_protocol == FW_ICMP][c][h][p.quoted_protocol == FW_ICMP ? pc : pc | ph << 1]));
         }
     }
     return 0;

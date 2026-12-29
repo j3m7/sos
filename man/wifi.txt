@@ -189,7 +189,10 @@ DESCRIPTION
     Hosts of the joined network can answer clients but not start anything
     with them, unless a rule lets them ('man fw'). The board then also
     passes the clients' questions for other names on to the joined network's
-    DNS servers. Nothing passes to or from the tunnel.
+    DNS servers, but not those that end in 'domain': where the joined network
+    uses home.arpa too, set another. Nothing passes to or from the tunnel:
+    where that is the default route, clients reach the joined network's own
+    hosts and nothing behind it, and other names aren't looked up for them.
 
     Clients and the board reach each other by name: 'ssh NAME', or
     NAME.home.arpa (or the domain you set) where a bare name isn't looked

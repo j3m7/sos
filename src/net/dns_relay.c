@@ -14,10 +14,11 @@
 #include "net/route_out.h"
 
 #define WAITING     16u
-#define EACH        6u                      // of one client: it can't push out all of the others'
+#define EACH        6u                      // of one address
 #define WAIT_MS     5000u
 #define HEADER      12u
 #define QUESTION    (255u + 4u)             // the longest name, type and class
+#define ANSWER      1232                    // the usual limit
 
 typedef struct {
     ip4_addr_t client, asked[DNS_MAX_SERVERS];
@@ -31,8 +32,9 @@ static struct udp_pcb *out;                 // while somebody waits: each time o
 static struct udp_pcb *in;
 static struct netif *clients;
 
-// FNV-1a over the question of a message, letters as they are: a server sends them back so. 0: it has none.
-static uint32_t question_of(const struct pbuf *p) {
+// FNV-1a over the question of a message, letters as they are: a server sends them back so. *end: where it ends.
+// 0: it has none, or not about the internet's names.
+static uint32_t question_of(const struct pbuf *p, size_t *end) {
     const uint8_t *m = p->payload;
     size_t at = HEADER, len = p->len;
     if (len < HEADER || m[4] || m[5] != 1)
@@ -43,12 +45,23 @@ static uint32_t question_of(const struct pbuf *p) {
         at += 1u + m[at];
     }
     at += 5;
-    if (at > len || at > HEADER + QUESTION)
+    if (at > len || at > HEADER + QUESTION || m[at - 2] || m[at - 1] != 1)
         return 0;
     uint32_t h = 2166136261u;
     for (size_t i = HEADER; i < at; i++)
         h = (h ^ m[i]) * 16777619u;
+    *end = at;
     return h ? h : 1;
+}
+
+// How long an answer may be (EDNS): no longer than comes in one piece, as fragments are dropped.
+static void limit_answer(uint8_t *m, size_t len, size_t at) {
+    static const uint8_t opt[] = {0, 0, 41};
+    if (len >= at + 5 && !memcmp(m + 6, "\0\0\0", 4) && !memcmp(m + at, opt, sizeof(opt)) &&
+        (m[at + 3] << 8 | m[at + 4]) > ANSWER) {
+        m[at + 3] = (uint8_t)(ANSWER >> 8);
+        m[at + 4] = (uint8_t)ANSWER;
+    }
 }
 
 static void end(ask_t *a) {
@@ -78,7 +91,8 @@ static void got(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t 
                 a = &asks[i];
                 break;
             }
-    if (!a || sys_now() - a->at_ms >= WAIT_MS || question_of(p) != a->question) {
+    size_t at;
+    if (!a || sys_now() - a->at_ms >= WAIT_MS || question_of(p, &at) != a->question) {
         pbuf_free(p);
         return;
     }
@@ -156,25 +170,31 @@ static bool id_taken(uint16_t id) {
 bool dns_relay_ask(struct pbuf *p, const ip_addr_t *from, uint16_t port, struct udp_pcb *server, struct netif *on) {
     ip4_addr_t servers[DNS_MAX_SERVERS];
     struct netif *wifi = route_out_wifi();
-    uint32_t question = question_of(p);
+    size_t at;
+    uint32_t question = question_of(p, &at);
     // With the tunnel as the default route the LAN's servers aren't to see what is looked up, and nothing goes
     // from the clients into the tunnel.
     unsigned n = wifi && route_out_default() == FW_WIFI ? dns_servers_wifi(servers) : 0;
     if (!n || !question)
         return false;
-    ask_t *a = place(ip_2_ip4(from), port, (uint16_t)(((uint8_t *)p->payload)[0] << 8 | ((uint8_t *)p->payload)[1]),
-                     question);
-    end(a);                                 // nobody else waits: a new port
+    const uint8_t *m = p->payload;
+    uint16_t client_id = (uint16_t)(m[0] << 8 | m[1]), id = 0;
+    ask_t *a = place(ip_2_ip4(from), port, client_id, question);
+    bool again = a->left && a->client_id == client_id && a->port == port && a->question == question &&
+                 ip4_addr_eq(&a->client, ip_2_ip4(from));
+    if (again)
+        id = a->id;                         // the first answer may be on its way
+    else
+        end(a);                             // nobody else waits: a new port
     if (!out && !open_socket(wifi))
         return false;
     in = server;
     clients = on;
-    const uint8_t *m = p->payload;
-    *a = (ask_t){.client = *ip_2_ip4(from), .port = port, .client_id = (uint16_t)(m[0] << 8 | m[1]),
+    *a = (ask_t){.client = *ip_2_ip4(from), .port = port, .client_id = client_id,
                  .question = question, .at_ms = sys_now()};
-    do {
-        a->id = (uint16_t)LWIP_RAND();
-    } while (id_taken(a->id));
+    while (!again && id_taken(id = (uint16_t)LWIP_RAND()))
+        ;
+    a->id = id;
     // All at once: the first good answer counts, and one that is down costs no time.
     for (unsigned i = 0; i < n; i++) {
         struct pbuf *q = pbuf_alloc(PBUF_TRANSPORT, p->len, PBUF_RAM);
@@ -183,6 +203,7 @@ bool dns_relay_ask(struct pbuf *p, const ip_addr_t *from, uint16_t port, struct 
         pbuf_take(q, m, p->len);
         ((uint8_t *)q->payload)[0] = (uint8_t)(a->id >> 8);
         ((uint8_t *)q->payload)[1] = (uint8_t)a->id;
+        limit_answer(q->payload, q->len, at);
         ip_addr_t to;
         ip_addr_copy_from_ip4(to, servers[i]);
         a->asked[i] = servers[i];

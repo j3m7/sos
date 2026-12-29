@@ -478,16 +478,23 @@ TEST(for_other_hosts) {
     CHECK(flash.rules == 1 && flash.passes == 2);
     SAYS(&alice, "fw test tcp 22 from 10.0.0.9 to 192.168.7.10 on wifi", "let in, by rule 3");
     SAYS(&alice, "fw test tcp 22 from 10.0.0.8 to 192.168.7.10 on wifi", "dropped: only answers pass");
-    SAYS(&alice, "fw test tcp 80 from 192.168.7.10 to 10.0.0.8 on ap", "passed on, as all");
+    SAYS(&alice, "fw test tcp 80 from 192.168.7.10 to 10.0.0.8 on ap", "let through, as all");
     SAYS(&alice, "fw test udp 53 from 192.168.7.10 to 10.0.0.8 on ap", "dropped, without an answer, by rule 2");
     FAILS(&alice, "fw test tcp 80 from 192.168.7.10 to any on ap", "say to which address");
     FAILS(&alice, "fw test tcp 80 from 192.168.7.10 to 10.0.0.8", "say 'on ap' or 'on wifi'");
     FAILS(&root, "fw allow ssh to any", "name a service by its port");
     FAILS(&root, "fw allow tcp to any on wg", "nothing passes from or to the tunnel");
-    CHECK(!strstr(type(&alice, "fw"), "passed on"));
+    CHECK(!strstr(type(&alice, "fw"), "let through"));
     passed_on = 5;
-    SAYS(&alice, "fw", "passed on: 15 from ap to wifi, 5 from wifi to ap\n");
+    SAYS(&alice, "fw", "let through: 15 from ap to wifi, 5 from wifi to ap\n");
     passed_on = 0;
+    for (unsigned i = 0; i < FW_PASS_RULES - 2; i++)
+        SAYS(&root, "fw drop udp to any on ap", "added");
+    FAILS(&root, "fw drop udp to any on ap", "no room: 8 rules with 'to'");
+    SAYS(&root, "fw drop ssh from 9.9.9.9", "rule 2 added");
+    SAYS(&root, "fw del 2", "deleted");
+    for (unsigned i = 0; i < FW_PASS_RULES - 2; i++)
+        SAYS(&root, "fw del 4", "deleted");
     SAYS(&root, "fw drop tcp from 10.0.0.9 to any", "rule 4 added");    // no matter for one's own session
     SAYS(&root, "fw del 2", "rule 2 deleted: drop udp");
     CHECK(flash.rules == 1 && flash.passes == 2);

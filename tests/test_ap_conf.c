@@ -297,6 +297,12 @@ TEST(forward) {
     CHECK(!ap_conf_set_forward(&net, "on") && ap_conf_forward(&net));
     CHECK(ap_conf_set_address(&net, "default") && ap_conf_forward(&net));
     CHECK(!ap_conf_set_address(&net, "192.168.8.1/24") && ap_conf_forward(&net));
+    static const char *const taken[] = {"192.168.4.1/24", "192.168.4.65/26", "172.22.4.9/24", "10.214.4.1/28"};
+    for (unsigned i = 0; i < 4; i++) {              // some board's default, typed in
+        settings_network_t n = {0};
+        CHECK(ap_conf_set_address(&net, taken[i]) && ap_conf_forward(&net));
+        CHECK(!ap_conf_set_address(&n, taken[i]) && ap_conf_set_forward(&n, "on") && !n.ap_forward);
+    }
     CHECK(!ap_conf_set_forward(&net, "off") && !ap_conf_forward(&net) && !ap_conf_set_address(&net, "default"));
 }
 

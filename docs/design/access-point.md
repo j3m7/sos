@@ -367,7 +367,7 @@ lookups.
 - **Names:** each lease with a hostname, and the board's own name. Asked as `NAME` (lwIP's resolver
   has no search domain, so `ssh dev-1` asks for `dev-1`) or `NAME.home.arpa`. Case doesn't matter.
 - **The ending is a setting** (`wifi ap set domain`, #1879), `home.arpa` by default, and counts from the next
-  start. At most 30 characters, which the DHCP answer of 300 bytes has room for. A client picks its own
+  start. At most 30 characters, which the DHCP answer of 308 bytes has room for. A client picks its own
   name, so with the ending `com` one that calls itself `example` would be `example.com` for the board: one
   word alone is only for `lan`, `home` and `internal`, which aren't on the internet. Two or more are root's to
   answer for. Refused: `local` (mDNS), `localhost`, `onion`, and `arpa` but for `home.arpa` and what ends in it.
@@ -403,8 +403,8 @@ at once.
 ## 9. Settings and commands
 
 **Settings go in the network record** ([settings-store.md](settings-store.md)): it is read before
-Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net_settings.h`), and
-512 must stay free (`SETTAB_ROOM`), so 2,860 more can be used. 131 of the 664 are the access point's:
+Wi-Fi starts. Its longest is 848 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net_settings.h`), and
+512 must stay free (`SETTAB_ROOM`), so 2,676 more can be used. The access point's:
 
 | Setting | |
 |---|---|
@@ -414,6 +414,7 @@ Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | security | `wpa2`, the default; `wpa3`; `wpa3-wpa2` (§3.3). One that was chosen is told from the default, which may change then |
 | channel | 1 to 13, as the country allows; default 6 |
 | address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board (or the next free one: [ap-and-station.md](ap-and-station.md) §6): it must be changed before a board forwards (§13, stage 3) |
+| `join`, `domain`, `forward` | the joined network beside it, the names' ending, forwarding: [ap-and-station.md](ap-and-station.md) §3, §8 above, [forwarding.md](forwarding.md) §8 |
 
 - **The derived key (§3.1) isn't stored.** It is worked out from the name and the passphrase at each
   start, in slices of the main loop, as for a joined network (`src/net/wifi_psk.c`): half a second. Stored,
@@ -437,6 +438,7 @@ Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | `wifi ap` | on or off, name, channel, security, address, clients with address and name |
 | `wifi ap on` / `off` | start or stop, and save; **console only** (§6) |
 | `wifi ap set name NAME`, `channel N`, `address A/LEN`, `security wpa2`, `wpa3`, `wpa3-wpa2` | saved; applied at the next start |
+| `wifi ap set join on`, `domain DOMAIN`, `forward on` | the same |
 | `wifi ap key` | show the passphrase; console only |
 | `wifi ap key new` | a new passphrase: every client must be told it; with WPA3 after a restart of the board (§3.3) |
 

@@ -33,8 +33,9 @@ works only on a network planned for it (§2). In a hotel or on a phone's hotspot
 
 - it came in on `ap` or `wifi`, and its way out (`route_out_find()`) is the other one. Never the tunnel, in
   neither direction, also when the tunnel is the default route; never back out where it came from;
-- its source is one that this interface may have: from `ap` only the board's subnet there, from `wifi`
-  nothing that is routed elsewhere;
+- its source is one that this interface may have, and the way back to it is this interface: from `ap` only the
+  board's subnet there. With the tunnel as the default route nothing from the internet passes, so no error of
+  lwIP's about it can go into the tunnel;
 - its destination is no address of the board's on any interface, no broadcast address of any of its networks,
   and not loopback, link-local, multicast or above;
 - it isn't UDP to a DHCP port;
@@ -65,9 +66,10 @@ sockets, and the board's own rules say nothing about it.
 - **TCP has no table.** A LAN host can so find out which clients are up (an ACK gets a reset), and could
   end a connection whose sequence numbers it guesses. It can't open one.
 - **A new rule doesn't end TCP connections that are running**, for the same reason.
-- **UDP and pings have a table of flows**: 48, of which one host gets 16, each for 120 s after its last packet.
-  A full table loses the oldest. The side that began is judged by the rules at each packet, so a new rule counts
-  at once.
+- **UDP and pings have a table of flows**: 48, of which one address gets 16, each for 120 s after its last packet.
+  A full table loses the oldest. A client that takes several addresses can fill it: others then lose answers, no
+  more. The side that began is judged by the rules at each packet, and any change of rules empties the table, so
+  that it counts at once.
 - **An error must quote** a packet of the host it is for. For UDP and pings that flow must be in the table.
 - **Refusals and "time exceeded"** count against the filter's limit of 10 a second for each interface.
 - A packet that arrives with a time to live of 0 is dropped: lwIP would count on from 255.
@@ -80,9 +82,11 @@ sockets, and the board's own rules say nothing about it.
 - A rule with `to` is only about what passes through, one without it only about the board itself. `to any` is
   every host.
 - What: `tcp`, `udp`, with a port or without, `ping`, `any`. The services by name are the board's own.
-- They come after the board's own rules in the list, and share its 16 places. They are saved in a list of their
-  own (tag 24, optional), so that older firmware reads the board's own rules as before.
-- `fw` counts what was passed on, and what was dropped is in the interface's counters.
+- They come after the board's own rules in the list, and have 8 places of their own. They are saved in a list of
+  their own (tag 24, optional), so that older firmware reads the board's own rules as before, and may add to them:
+  with shared places the two lists might not fit together later, and the board would close.
+- `fw` counts what the filter let through (lwIP may still drop one, for want of a hardware address, say), and what
+  was dropped is in the interface's counters.
 
 ## 5. DHCP
 
@@ -99,9 +103,11 @@ servers (`dns_relay.c`): the clients know no other server, and only the board kn
   Then it refuses as without forwarding.
 - 16 questions wait at most, 6 of one client, 5 s each. Each has a random number of its own, the socket has a
   random port for as long as somebody waits, and an answer must come from a server that was asked, with the
-  same question.
-- UDP only, no cache. An answer too long for a datagram comes back cut, and TCP to the board's port 53 isn't
-  there. A client that needs more can ask the LAN's server itself.
+  same question. The same question again keeps its number, as the first answer may be on its way.
+- UDP only, no cache. Of a client that takes long answers (EDNS) the size is cut to 1,232 bytes, as the filter drops
+  fragments. A longer answer comes back cut, and TCP to the board's port 53 isn't there. A client that needs more can ask the LAN's server itself.
+- Names under the board's own ending never go out. So where the LAN uses `home.arpa` too, clients don't find its
+  hosts by those names: give one of the two another ending (`wifi ap set domain`).
 - LAN hosts can't ask the board for its clients' names. Left out.
 
 ## 7. What lwIP needed
@@ -111,7 +117,8 @@ servers (`dns_relay.c`): the clients know no other server, and only the board kn
   thrown away at the other end. Fixed in SOS's patch of `ip4.c`.
 - **The receive pool.** A packet whose next hop's hardware address isn't known waits in lwIP. It is copied, so
   that it doesn't hold a buffer of the pool, and only up to 256 bytes: a larger one is dropped after asking
-  for the address (`may_wait()`, `rxpool.c`).
+  for the address (`may_wait()`, `rxpool.c`). Four addresses at a time are asked for each way: each takes a place
+  in lwIP's table of 20, and somebody who tries every address would push out the hosts that are known.
 - `IP_FORWARD_ALLOW_TX_ON_RX_NETIF` stays 0, and so does `IP_FRAG`: both sides have an MTU of 1,500.
 
 ## 8. Option and setting
@@ -119,7 +126,8 @@ servers (`dns_relay.c`): the clients know no other server, and only the board kn
 - **`SOS_FEATURE_FORWARD`**, off by default, needs `SOS_FEATURE_AP`. Without it `IP_FORWARD` is 0, and none of
   this is in the image.
 - **`wifi ap set forward on|off`**, off by default, from the network's next start on. It works with `join on`
-  only. Refused while the address is the default, and the address can't go back to the default while it is on.
+  only. Refused while the address is one that boards have by default, typed in or not, and it can't become one while
+  forwarding is on.
 - The setting and the rules are in the settings record of every build. One without the option keeps them and
   passes nothing.
 

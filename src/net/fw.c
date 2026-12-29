@@ -143,7 +143,7 @@ static bool fits(const fw_set_t *s, const fw_rule_t *r, const fw_packet_t *p) {
 }
 
 fw_verdict_t fw_judge(const fw_set_t *s, const fw_packet_t *p, int *rule) {
-    for (unsigned i = 0; i < s->rules && i < FW_RULES; i++) {
+    for (unsigned i = 0; i < s->rules && i < FW_RULES + FW_PASS_RULES; i++) {
         if (fits(s, &s->rule[i], p)) {
             *rule = (int)i;
             return (fw_verdict_t)s->rule[i].verdict;
@@ -425,7 +425,7 @@ void fw_pass_save(const fw_rule_t *r, uint8_t out[FW_PASS_LEN]) {
 
 bool fw_pass_load(fw_set_t *s, const uint8_t *in, size_t len) {
     size_t n = len / FW_PASS_LEN, i = 0;
-    if (!(len % FW_PASS_LEN) && n + s->rules <= FW_RULES) {
+    if (!(len % FW_PASS_LEN) && n <= FW_PASS_RULES && s->rules <= FW_RULES) {
         for (fw_rule_t *r = &s->rule[s->rules]; i < n; i++, r++) {
             const uint8_t *at = in + i * FW_PASS_LEN;
             if (!load_rule(r, at) || !may_pass(r) || at[FW_RULE_LEN + 4] > 32)
@@ -446,10 +446,21 @@ bool fw_pass_load(fw_set_t *s, const uint8_t *in, size_t len) {
     return true;
 }
 
+// How many are about the board itself: the first ones.
+static unsigned own_rules(const fw_set_t *s) {
+    unsigned n = 0;
+    while (n < s->rules && !s->rule[n].passes)
+        n++;
+    return n;
+}
+
+bool fw_rules_full(const fw_set_t *s, const fw_rule_t *r) {
+    unsigned own = own_rules(s);
+    return r->passes ? s->rules - own >= FW_PASS_RULES : own >= FW_RULES;
+}
+
 unsigned fw_rule_put(fw_set_t *s, const fw_rule_t *r, unsigned at) {
-    unsigned ours = 0;                      // how many are about the board itself
-    while (ours < s->rules && !s->rule[ours].passes)
-        ours++;
+    unsigned ours = own_rules(s);
     if (r->passes ? at < ours : at > ours)
         at = ours;
     memmove(&s->rule[at + 1], &s->rule[at], (s->rules - at) * sizeof(*r));

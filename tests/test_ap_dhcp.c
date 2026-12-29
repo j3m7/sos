@@ -384,14 +384,16 @@ static const uint8_t question[] = "\x12\x34\1\0\0\1\0\0\0\0\0\0\3www\7example\3o
     } while (0)
 
 // The server's answer to the question that went out as frame k; code: DNS's; id_off: a wrong id.
+static unsigned answer_port = 53, answer_name;
 static void answers(unsigned k, uint32_t from, unsigned code, unsigned id_off) {
     uint8_t a[400] = {0};
     const uint8_t *q = lan[k] + 42;
     memcpy(a, q, sizeof(question) - 1);
     a[1] = (uint8_t)(a[1] + id_off);
+    a[14] = (uint8_t)(a[14] + answer_name);
     a[2] = 0x81, a[3] = (uint8_t)(0x80 | code);
     memset(a + sizeof(question) - 1, 0x5a, sizeof(a) - sizeof(question) + 1);
-    datagram(&wifi, from == SERVER ? host : host2, from, 0x0a000001u, 53, (unsigned)(lan[k][34] << 8 | lan[k][35]), a, sizeof(a));
+    datagram(&wifi, from == SERVER ? host : host2, from, 0x0a000001u, answer_port, (unsigned)(lan[k][34] << 8 | lan[k][35]), a, sizeof(a));
     arrives(&wifi);
 }
 
@@ -410,6 +412,11 @@ TEST(questions_passed_on) {
     CHECK(!memcmp(lan[2] + 44, question + 2, sizeof(question) - 3) && !memcmp(lan[2] + 42, lan[3] + 42, 2));
     answers(2, SERVER, 0, 1);                                       // another's
     answers(2, SERVER + 7, 0, 0);                                   // a stranger
+    answer_port = 54;
+    answers(2, SERVER, 0, 0);
+    answer_port = 53, answer_name = 1;
+    answers(2, SERVER, 0, 0);                                       // to another question
+    answer_name = 0;
     CHECK_EQ(sent_n, 0);
     answers(2, SERVER, 2, 0);                                       // it failed: the other may know
     CHECK_EQ(sent_n, 0);
@@ -451,6 +458,63 @@ TEST(what_the_board_answers_itself) {
     route_out_use(&(route_table_t){0});
 }
 
+TEST(asked_again) {
+    forwarding();
+    ASKS(1, 5000);
+    ASKS(1, 5000);                                                  // it waited a second
+    CHECK(other_n == 4 && !memcmp(lan[0] + 34, lan[2] + 34, 2) && !memcmp(lan[0] + 42, lan[2] + 42, 2));
+    answers(0, SERVER, 0, 0);
+    CHECK(sent_n == 1 && sent[43] == 1);
+    ASKS(1, 5000);
+    CHECK(memcmp(lan[0] + 34, lan[2] + 34, 2) || memcmp(lan[0] + 42, lan[2] + 42, 2));      // that one is over
+}
+
+// A client says how long an answer may be (EDNS); no fragment would get to it.
+TEST(how_long_an_answer_may_be) {
+    static const uint8_t opt[] = {0, 0, 41, 0x10, 0, 0, 0, 0, 0, 0, 0};    // 4096
+    uint8_t q[sizeof(question) - 1 + sizeof(opt)];
+    memcpy(q, question, sizeof(question) - 1);
+    memcpy(q + sizeof(question) - 1, opt, sizeof(opt));
+    q[11] = 1;
+    forwarding();
+    for (unsigned i = 0; i < 2; i++) {
+        datagram(&ap, clients[0], CLIENT, 0xc0a80401u, 5000 + i, 53, q, sizeof(q));
+        arrives(&ap);
+        const uint8_t *o = lan[2 * i] + 42 + sizeof(question) - 1;
+        CHECK(lan_len == 42 + sizeof(q) && !memcmp(o, opt, 3) && (o[3] << 8 | o[4]) == (i ? 512 : 1232));
+        q[sizeof(question) - 1 + 3] = 2;
+    }
+}
+
+TEST(not_without_forwarding) {
+    forwarding();
+    CHECK(ap_dns_open(&ap, false));
+    with_dns_rule();
+    ASKS(1, 5000);
+    CHECK(sent_n == 1 && (sent[45] & 15) == 5 && !other_n);
+}
+
+// Who tries every address keeps only a few places of lwIP's table, and the known hosts stay in it.
+TEST(a_scan) {
+    forwarding();
+    static const uint8_t data[600];
+    for (unsigned i = 0; i < 60; i++, now_ms += 20) {
+        datagram(&ap, clients[0], CLIENT, 0x0a000070u + i, 5000, 6000, data, i & 1 ? 600 : 100);
+        arrives(&ap);
+    }
+    CHECK_EQ(other_n, 4);
+    static const uint32_t known[] = {SERVER, SERVER + 1};
+    for (unsigned i = 0; i < 2; i++) {
+        datagram(&ap, clients[0], CLIENT, known[i], 5000, 6000, data, 600);
+        arrives(&ap);
+        CHECK(other_n == 5 + i && lan_len == 642);
+    }
+    now_ms += 5000;
+    datagram(&ap, clients[0], CLIENT, 0x0a0000c8u, 5000, 6000, data, 100);
+    arrives(&ap);
+    CHECK_EQ(other_n, 7);                                           // and then others
+}
+
 TEST(many_questions) {
     forwarding();
     for (unsigned i = 0; i < 200; i++, now_ms += 5)
@@ -459,6 +523,19 @@ TEST(many_questions) {
     CHECK_EQ(lwip_stats.memp[MEMP_UDP_PCB]->used, 3);
     answers(2, SERVER, 0, 0);                                       // the last one's
     CHECK(sent_n == 1 && sent[43] == 199);
+    forwarding();                                                   // one client leaves another's alone
+    arp_from(&ap, clients[1], CLIENT + 1);
+    uint8_t q[sizeof(question) - 1], its[2][700];
+    memcpy(q, question, sizeof(q));
+    q[1] = 77;
+    datagram(&ap, clients[1], CLIENT + 1, 0xc0a80401u, 7000, 53, q, sizeof(q));
+    arrives(&ap);
+    memcpy(its, lan, sizeof(its));
+    for (unsigned i = 0; i < 40; i++)
+        ASKS(i, 5000 + i);
+    memcpy(lan, its, sizeof(its));
+    answers(0, SERVER, 0, 0);
+    CHECK(sent_n == 1 && sent[43] == 77 && !memcmp(sent, clients[1], 6));
     ap_dns_close();
     CHECK_EQ(lwip_stats.memp[MEMP_UDP_PCB]->used, 1);
 }
@@ -560,4 +637,5 @@ TEST_MAIN(networks(); RUN(a_known_client_is_answered_at_once); RUN(a_new_one_wai
           RUN(who_gets_nothing); RUN(a_client_that_left); RUN(a_renewal_is_answered_to_the_client_alone);
           RUN(the_log_is_not_flooded); RUN(names); RUN(names_of_another_domain);
           RUN(questions_passed_on); RUN(what_the_board_answers_itself);
-          RUN(many_questions); RUN(waiting_for_an_address); RUN(nothing_is_left_over);)
+          RUN(many_questions); RUN(waiting_for_an_address); RUN(asked_again);
+          RUN(how_long_an_answer_may_be); RUN(not_without_forwarding); RUN(a_scan); RUN(nothing_is_left_over);)

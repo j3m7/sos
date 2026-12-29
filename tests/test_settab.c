@@ -292,8 +292,8 @@ TEST(everything_at_its_longest) {
     memcpy(n->ap_addr, "\x0a\1\2\3", 4);
     n->ap_prefix = 28;
     n->ap_join = n->ap_forward = 1;
-    n->passes = FW_RULES;
-    for (unsigned i = 0; i < FW_RULES; i++) {
+    n->passes = FW_PASS_RULES;
+    for (unsigned i = 0; i < FW_PASS_RULES; i++) {
         fw_rule_t r = {.verdict = FW_ALLOW, .what = FW_TCP_PORT, .number = (uint16_t)(i + 1), .passes = true,
                        .to = 0xc0a80700u, .to_prefix = 24, .interface = FW_WIFI};
         fw_pass_save(&r, n->pass[i]);

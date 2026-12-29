@@ -49,7 +49,7 @@ judge what comes for them. An unmarked socket that isn't connected waits for an 
 
 - A rule with `to` is only about what the board passes on for others, one without only about the board
   ([forwarding.md](forwarding.md) §4).
-- Read in order, and the first that fits decides. Up to 16.
+- Read in order, and the first that fits decides. Up to 16, and 8 more with `to`.
 - If none fits, the interface's policy decides: `open` or `closed` (§3.3).
 - A refusal is counted per rule and per interface. The log gets at most one line a minute.
 
