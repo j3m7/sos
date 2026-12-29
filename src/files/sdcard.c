@@ -2459,9 +2459,17 @@ static const char *format_busy(void) {
 
 // After a refusal that wrote nothing: the card as it was, for the quiet retry to mount again
 // (the hold's end left it unmounted by hand).
-static void format_abandon(card_job_t *job, bool by_hand) {
+typedef struct {
+    bool by_hand;
+    const char *cause;
+} format_before_t;
+static void format_put_back(const format_before_t *was) {
+    unmounted_by_hand = was->by_hand;
+    by_hand_cause = was->cause;
+}
+static void format_abandon(card_job_t *job, const format_before_t *was) {
     card_job_abandon(job);
-    unmounted_by_hand = by_hand;
+    format_put_back(was);
 }
 
 // Core 0, from the answer `yes`, with nothing holding the card or its files.
@@ -2472,17 +2480,19 @@ static void format_as_job(shell_t *sh) {
         shell_job_failed(sh);
         return;
     }
-    bool by_hand = unmounted_by_hand;
+    const format_before_t was = {unmounted_by_hand, by_hand_cause};
     fs_unmount();
     card.state.mounted = false;
     crypt_off();
     // The hold initializes the card again for real, so its CID is read again: card detect
     // sleeps while the question waits, and the card may have been swapped (#559).
     card_job_t *job = card_job_begin(sh, &format_ops, format_erase ? sizeof(format_work_t) : 0);
-    if (!job)
+    if (!job) {                             // said why (no memory for it, no card): nothing written
+        format_put_back(&was);
         return;
+    }
     if (!cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
-        format_abandon(job, by_hand);
+        format_abandon(job, &was);
         shell_eprintf(sh, "not formatted: the card changed since the question (put the card "
                           "shown back, or run sd format again)\n");
         shell_job_failed(sh);
@@ -2491,7 +2501,7 @@ static void format_as_job(shell_t *sh) {
     // The last refusals come before the first write: from start_*() on, the card isn't what it was.
     const char *no = card_job_ready(job);
     if (no) {
-        format_abandon(job, by_hand);
+        format_abandon(job, &was);
         shell_eprintf(sh, "not formatted: %s\n", no);
         shell_job_failed(sh);
         return;
@@ -2499,7 +2509,7 @@ static void format_as_job(shell_t *sh) {
     if (format_erase) {
         sdcard_erase_info_t info;
         if (!sdcard_hold_erase_info(&info) || !info.has_erase) {
-            format_abandon(job, by_hand);
+            format_abandon(job, &was);
             shell_eprintf(sh, "not formatted: the card has no erase command\n");
             shell_job_failed(sh);
             return;
@@ -2507,7 +2517,7 @@ static void format_as_job(shell_t *sh) {
         ((format_work_t *)job->work)->au_sectors = info.au_sectors;
     }
     if (!(format_plain ? start_plain(sh) : start_encrypted(sh))) {
-        format_abandon(job, by_hand);
+        format_abandon(job, &was);
         shell_job_failed(sh);
         return;
     }
@@ -2935,10 +2945,12 @@ static const char *hold_busy(void) {
 }
 
 static const char *busy_msg(void) {
-    static char msg[48];
+    static char msg[96];
     if (!holding || !hold_who)
         return "the card is in use";
-    snprintf(msg, sizeof(msg), "the card is in use by %s", hold_who);
+    // A format goes on after a Ctrl-C (format_ops.no_stop), which can look like a stop.
+    snprintf(msg, sizeof(msg), "the card is in use by %s%s", hold_who,
+             hold_mode == SDCARD_HOLD_FORMAT ? ": it can't be stopped, 'sd' shows its progress" : "");
     return msg;
 }
 

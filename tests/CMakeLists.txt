@@ -4222,6 +4222,15 @@ if (TARGET wolfcrypt_host)
         a_format_stops_at_a_sector_it_cannot_read
         a_format_stops_at_a_config_reset
         a_format_stops_at_a_config_reset_in_the_last_piece
+        a_cancelled_format_of_a_plain_card_goes_on
+        a_cancelled_format_of_an_encrypted_card_goes_on
+        a_cancelled_format_with_erase_goes_on
+        a_format_cancelled_as_it_ends_gives_the_card_back
+        a_cancelled_format_that_fails_gives_the_card_back
+        a_format_without_memory_leaves_the_card
+        a_format_without_memory_leaves_a_card_unmounted_by_hand
+        a_format_of_a_card_that_stops_answering_leaves_it
+        a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
         a_constant_goes_through_sram_on_a_plain_card
