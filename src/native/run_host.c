@@ -26,7 +26,6 @@
 #include "core/random.h"
 #include "core/secrets.h"
 #include "core/settings.h"
-#include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -245,8 +244,6 @@ static const char *prepare(const shell_t *sh, const fs_cred_t *cred, const core1
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
 static const char *start(shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
     static char why_not[64];
-    if (cron_is_runner(sh))
-        return "not from a schedule or the boot script";
     const char *why = gate_refusal(sh);
     if (why)
         return why;
@@ -821,7 +818,7 @@ static bool input_step(shell_t *sh) {
             answered(-SOS_EIO, 0);      // what came is incomplete
         return false;
     }
-    if (shell_output_piped(sh)) {       // in a pipe, or a line of a shell script: nobody to ask
+    if (shell_output_piped(sh) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
         answered(0, 0);
         return false;
     }

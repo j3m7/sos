@@ -16,6 +16,7 @@
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"
+#include "script/script_rights.h"
 #include "shell/byname.h"
 #include "shell/words.h"
 
@@ -27,6 +28,7 @@
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
 #define MARKER_MASK 0xFFFF0000u
+#define CORE1_RETRY_US 100000u      // a program that was stopped is gone after about this
 #define CRON_LUA_GRACE_S 30        // a Lua task asked to stop has this long, then is let go
 #define WHAT_SHOWN 60               // the longest part of a task's line in a log message
 #define TAB_PATH "/var/conf/cron.tab"
@@ -49,6 +51,7 @@ typedef enum {
     NOTE_NO_CRED,                   // refused: the user has no credential record
     NOTE_NO_MEMORY,                 // refused: not enough memory
     NOTE_NO_START,                  // refused: its Lua script didn't start
+    NOTE_CORE1,                     // its program had no core 1 to run on: skipped
     NOTE_USER_LOG,                  // its output couldn't be written to cron.log
 } note_t;
 
@@ -61,6 +64,7 @@ static const char *const note_texts[] = {
     "refused: no credential record for the user: the board needs a restart",
     "refused: not enough memory",
     "refused: its Lua script didn't start (the log says why)",
+    "skipped: another program or script was running on core 1 ('core1')",
     "its output couldn't be written to cron.log in the home",
 };
 
@@ -974,9 +978,43 @@ static unsigned queue_next(void) {
     return st.queue[best];
 }
 
+// Does the line start a compiled program itself (`native <file>`, first or after a `|`)?
+static __attribute__((noinline)) bool line_of_program(const char *what) {
+    char text[SHELL_LINE_MAX + 1];
+    words_t w;
+    snprintf(text, sizeof(text), "%s", what);
+    if (words_split(text, &w))
+        return false;
+    for (int i = 0; i < w.n; i++)
+        if (w.v[i] && (!i || w.kind[i - 1] == WORD_PIPE) && !strcmp(w.v[i], "native"))
+            return true;
+    return false;
+}
+
+// A program stopped a moment ago (an entry's, at its limit) still has core 1. Any line may need it, a Lua task or a
+// script's line as well: whoever is next waits for that, and isn't refused for it.
+static bool core1_ending(void) {
+    if (cron_port_core1() != CRON_CORE1_ENDING)
+        return false;
+    loop_due(shell_now_us() + CORE1_RETRY_US);
+    return true;
+}
+
+// Entry n's turn. Its program may have nothing to run on: skipped, as an entry is that comes due while it runs.
+static void start_or_skip(unsigned n) {
+    if (cron_port_core1() != CRON_CORE1_TAKEN || !line_of_program(tab[n - 1].what)) {
+        task_start(n);
+        return;
+    }
+    note_set(&tab[n - 1], NOTE_CORE1);
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u skipped: core 1 is taken ('core1')", n);
+}
+
 // The next of the waiting entries, while nothing runs: still there and on, cron still on.
 static void queue_start(void) {
     while (!run && st.queued) {
+        if (core1_ending())
+            return;
         unsigned n = queue_next();
         queue_drop(n);
         tab[n - 1].wait_said = false;
@@ -985,7 +1023,7 @@ static void queue_start(void) {
         if (cron_port_off())
             off_skip(n);
         else
-            task_start(n);
+            start_or_skip(n);
     }
 }
 
@@ -1040,10 +1078,10 @@ void cron_poll(void) {
     }
     if (run)
         task_step();
-    if (!run && st.asked) {         // `cron run`, even when the entry or cron is off
+    if (!run && st.asked && !core1_ending()) {      // `cron run`, even when the entry or cron is off
         unsigned n = st.asked;
         st.asked = 0;
-        task_start(n);
+        start_or_skip(n);
     }
     queue_start();
     if (!cron_port_off())
@@ -1468,7 +1506,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     // A name, or a word with a '/', where no command is: a script run by its name. A schedule
     // doesn't change meaning when a file is added to a `bin` (run-by-name.md §5, decision C).
     if (names_script(what)) {
-        snprintf(why, size, "give the path to the script (lua <file> or sh <file>)");
+        snprintf(why, size, "give the path (lua <file>, sh <file> or native <file>)");
         return why;
     }
     // Root's line may be anything root may type over SSH: not the console's own (users.md §8.2);
@@ -1480,20 +1518,28 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     if (words_split(text, &w) || !w.v[0])
         return "no command";
     for (int i = 0; i < w.n; i++) {
-        if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE) || strcmp(w.v[i], "sh"))
+        if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
-        if (i + 1 >= w.n || !w.v[i + 1]) {
-            snprintf(why, size, "sh needs a file");
+        const bool program = !strcmp(w.v[i], "native");
+        if (!program && strcmp(w.v[i], "sh"))
+            continue;
+        int at = i + 1;
+        if (program && at < w.n && w.v[at] && !strcmp(w.v[at], "-m"))
+            at += 2;                // its size is looked at when it starts
+        if (at >= w.n || !w.v[at]) {
+            snprintf(why, size, "%s needs a file", w.v[i]);
             return why;
         }
         char path[SHELL_PATH_MAX];
-        if (!path_resolve(cwd, w.v[i + 1], path, sizeof(path))) {
-            snprintf(why, size, "%.64s: path too long", w.v[i + 1]);
+        if (!path_resolve(cwd, w.v[at], path, sizeof(path))) {
+            snprintf(why, size, "%.64s: path too long", w.v[at]);
             return why;
         }
-        const char *no = probe ? cron_port_may_run(who, path) : NULL;
+        // A program of root's runs as "nobody" (native.md §5).
+        const fs_cred_t *as = program && probe ? cron_port_cred(script_uid_of(uid)) : who;
+        const char *no = probe ? as ? cron_port_may_run(as, path) : "no credential record" : NULL;
         if (no) {
-            snprintf(why, size, "%.64s: %s", w.v[i + 1], no);
+            snprintf(why, size, "%.64s: %s", w.v[at], no);
             return why;
         }
         if (probe)

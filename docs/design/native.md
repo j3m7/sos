@@ -299,7 +299,7 @@ settled with the layout (fs-layout.md).
 - **The compiler** is then nothing special: `cc` is a program in `/var/bin`. Building something of
   several files is an `sh` script of `cc` lines, each within the shell's 256 bytes and 32 words;
   TinyCC can take its options from a file.
-- **Not at first:** cron and start at boot.
+- **Not at first:** start at boot. (Cron came later: program-net.md §6.)
 
 **On a secured board** the firmware is signed and programs on the card are not. That is the point
 of the box: the signature covers the code that enforces it. A secured board
@@ -564,8 +564,8 @@ way to a DMA channel, so what was checked stays as it was.
   describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
   its starter, root's as "nobody" (question 1). The credential is copied at the start and kept by core 0.
   Starting by name tests the same gate.
-- **Not from cron or the boot script:** `native` refuses on their runner (`cron_is_runner()`), since a
-  schedule can hold any command line.
+- **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
+  taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
 - **Memory:** 2 MB of PSRAM, more if the file's header asks for a larger heap (`-heap-size=<bytes>` of the
   compiler; its code, data and stack are added), or what `-m` gives, 16 KB to 8 MB, as for a script and with
   the same reserve for the rest of the system. A program can't take more while it runs.
@@ -593,7 +593,7 @@ way to a DMA channel, so what was checked stays as it was.
   the line; more than 80 characters or colours can't be, and such a question starts a row of its own. A
   program may take a line in parts. Ctrl-D is the end of the input, and one may read on after it. Ctrl-C
   there ends the program. In a line whose output goes into a pipe there is nobody to ask: that is the end
-  at once. With `&` it stops with "asks a question", and `fg` asks it; `cron` runs no program at all. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
+  at once. With `&` it stops with "asks a question", and `fg` asks it; from `cron` it is the end at once. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
   stopped. A program can print what looks like a prompt of the board's own, as a script can; what is typed
   at it is shown on the screen, which a password never is.
 - **Its free memory** is what `SOS_CALL_HEAP` says, for the library's allocator.

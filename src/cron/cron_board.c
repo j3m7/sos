@@ -13,6 +13,7 @@
 
 #include "chat/chat.h"
 #include "core/config.h"
+#include "core/core1.h"
 #include "core/resetwhy.h"
 #include "core/settings.h"
 #include "files/files.h"
@@ -172,6 +173,16 @@ void cron_port_lua_stop(uint32_t handle) {
 #else
     (void)handle;
 #endif
+}
+
+cron_core1_t cron_port_core1(void) {
+#if SOS_HAVE_NATIVE
+    if (native_stopping())
+        return CRON_CORE1_ENDING;
+    if (core1_kind())
+        return CRON_CORE1_TAKEN;
+#endif
+    return CRON_CORE1_FREE;
 }
 
 void cron_port_shell_gone(shell_t *sh) {

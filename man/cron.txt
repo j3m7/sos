@@ -109,12 +109,21 @@ WHAT RUNS
     '|'. A Lua script can't run commands: a task that needs them is a shell
     script. A script can't be run by its name in a schedule: a word that no
     command knows, as the first word or after a '|', and that is a name or
-    has a '/', is refused ("give the path to the script"). Write 'lua
-    <file>' or 'sh <file>', so that an entry doesn't change meaning when a
+    has a '/', is refused ("give the path"). Write 'lua <file>', 'sh
+    <file>' or 'native <file>', so that an entry doesn't change meaning when a
     file is added to a bin directory. At the limit or 'cron stop' the script
     is asked to stop ('cron stop' says "stopping"). One that hasn't stopped
     30 s later is left to Lua ('core1', 'core1 stop'), the run is logged as
     failed, and cron goes on with other entries.
+
+    'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
+    entry's user ("nobody" for root's), also after a '|' (Pico Plus 2 W; 'man
+    native'). While a program or a script has core 1 the entry is skipped, and
+    the log and your list say so; in an 'sh' script the 'native' line fails
+    instead. A program that reads what is typed finds the end of its input
+    at once.
+
+        cron add every 15m -- native bin/pmail sync work
 
     A task has no terminal. Each line of its output is tagged with the
     entry's number ('cron 3: ...'), ten lines a second at most; lines over
@@ -204,4 +213,4 @@ FILES
     written over the file.
 
 SEE ALSO
-    sh, jobs, log, timectl
+    native, sh, jobs, log, timectl

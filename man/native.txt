@@ -59,7 +59,7 @@ DESCRIPTION
     taken from PSRAM and cleared at the start, so a larger one takes longer
     to start. A program started by its name gets what it has without -m.
 
-    Not from a schedule ('cron') or the boot script.
+    A schedule may start one ('man cron'), the boot script can't.
 
     WHO MAY START ONE. Starting a program needs the execute right on the
     file /sys/bin/native. It is made root:root 0700, so only root may, until

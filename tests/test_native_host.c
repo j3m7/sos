@@ -16,7 +16,6 @@
 #include "core/heap.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
-#include "cron/cron.h"
 #include "edit/fshost.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
@@ -311,7 +310,7 @@ meter_id_t meter_enter(meter_id_t id, uint64_t at) {
     return was;
 }
 void meter_leave(meter_id_t was, uint64_t at) { (void)at; metered = was; }
-static bool from_cron, gate_shut, chip_open, no_cred;
+static bool gate_shut, chip_open, no_cred;
 static uint32_t tick;                   // what each look at the clock takes
 uint64_t time_us_64(void) { return now += tick; }
 void core0_turn(void) {}
@@ -327,7 +326,6 @@ void log_msg(int pri, const char *fmt, ...) {
     vsnprintf(logged, sizeof logged, fmt, ap);
     va_end(ap);
 }
-bool cron_is_runner(const shell_t *s) { (void)s; return from_cron; }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->uid || s->uid == starter; }
 uint16_t script_uid(const shell_t *s) { return s->uid ? s->uid : SHELL_UID_NOBODY; }
@@ -404,11 +402,13 @@ static void fresh(void) {
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
     memset(&sh, 0, sizeof sh);
     memset(&other, 0, sizeof other);
+    static const shell_io_t person;
+    sh.io = &person;
     sh.uid = 1000;
     strcpy(sh.user, "ann");
     strcpy(sh.cwd, "/");
     other.uid = 1001;
-    no_stack = no_memory = no_start = from_cron = gate_shut = chip_open = no_cred = failed = false;
+    no_stack = no_memory = no_start = gate_shut = chip_open = no_cred = failed = false;
     said[0] = out[0] = '\0';
     ends = 0;
     space = 4096;
@@ -656,9 +656,9 @@ TEST(how_it_ends) {
 
 // Every refusal and failure before core 1 has it.
 TEST(refusals) {
-    static bool *const flags[] = { &from_cron, &gate_shut, &chip_open, &no_cred, &no_stack, &no_memory, &no_start };
+    static bool *const flags[] = { &gate_shut, &chip_open, &no_cred, &no_stack, &no_memory, &no_start };
     static const char *const why[] = {
-        "not from a schedule or the boot script", "not allowed (ls -l /sys/bin/native)",
+        "not allowed (ls -l /sys/bin/native)",
         "the chip's settings would let Non-secure code reach flash or OTP",
         "no credential record for this user: the board needs a restart",
         "not enough memory (native -m <size> asks for less)", "not enough memory (native -m <size> asks for less)",
@@ -1315,18 +1315,24 @@ TEST(from_a_pipe) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
-    // Its output goes into one: nobody to ask.
-    fresh();
-    out_pipe = true;
-    native("native /prog");
-    loaded();
-    CHECK(!t->tty[0] && !t->tty[1] && !t->tty[2]);
-    reads(9);
-    CHECK(step(false));
-    CHECK(got("") && !question);
-    core1_ends(NATIVE_EXITED, 0);
-    step(false);
-    nothing_held();
+    // Its output goes into one, or it is cron's: nobody to ask.
+    static const shell_io_t unattended = { .unattended = true };
+    for (int cron = 0; cron < 2; cron++) {
+        fresh();
+        out_pipe = !cron;
+        terminal = !cron;
+        if (cron)
+            sh.io = &unattended;
+        native("native /prog");
+        loaded();
+        CHECK(!t->tty[0] && !t->tty[1] && !t->tty[2]);
+        reads(9);
+        CHECK(step(false));
+        CHECK(got("") && !question);
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        nothing_held();
+    }
 }
 
 TEST(time_and_directory) {

@@ -1,7 +1,7 @@
 # Connections and secrets for programs: design note
 
-Status (2026-12-28): **steps 1 to 4 and 6 of §10 are done; the calls are in every image for the Pico Plus 2 W** (`net/progconn.c`, `core/secrets.c`; the
-structures are in `net/progconn_abi.h`; the clients are `apps/irc` and `apps/mail`). Left: cron (§6). It gives native programs
+Status (2026-12-28): **all the steps of §10 are done; the calls are in every image for the Pico Plus 2 W** (`net/progconn.c`, `core/secrets.c`; the
+structures are in `net/progconn_abi.h`; the clients are `apps/irc` and `apps/mail`). It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -188,12 +188,14 @@ is set aside for it. Files, connections and secrets each have one place on core 
 
 ## 6. Programs from the schedule
 
-`native` refuses on cron's runner, "since a schedule can hold any command line" (native.md §12.4).
-Since then an entry has its user (permissions.md §8.1), so the reason is weaker, and a mail sync needs it:
+`native` used to refuse on cron's runner, since a schedule can hold any command line. Since then an entry has its user
+(permissions.md §8.1), and a mail sync needs it. Built as follows (`cron.c`):
 
 - An entry of a user's may start a program, as that user, if the gate lets them.
 - Root's entry starts it as "nobody", as root's shell does. The boot script stays refused.
 - **Core 1 is taken:** the run is skipped and logged, as for an entry that comes due while another runs.
+  Only for a line that starts the program itself: inside an `sh` script `native` fails with its reason. A program that
+  was just stopped is waited for.
 - The entry's time limit stops it as `core1 stop` does. It has no terminal, and its input is at its end.
 
 ## 7. On core 0
@@ -234,7 +236,7 @@ takes care not to stand in its way:
 | 2 | **A board run:** a program that fetches a file over TLS and drops it | Its rate, and core 0's time in `load`, against `fetch`. *Stop if* core 0 works over 1.5 times as long as for `fetch`, and find out why |
 | 3 | `secret`, call 45 | Host tests: each rule of §3 broken once; a file edited, renamed, moved |
 | 4 | **A small IRC client** in `apps/`, over the calls, with SASL | The interface: whatever it needs and can't have changes the calls now |
-| 5 | Cron (§6) | Host tests of the skip, the limit, the user |
+| 5 | Cron (§6): done | Host tests of the skip, the limit, the user |
 | 6 | The mail program's sync ([mail-program.md](mail-program.md)) uses the calls | Done. The numbers are final and in normal builds |
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
