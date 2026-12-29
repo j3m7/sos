@@ -19,7 +19,7 @@
 // checks itself.
 //
 // What this is not: it counts, it does not classify. A gate swapped for one of another kind in
-// the same file with another swapped back, a test of sh->uid written out by hand, or a gate in a
+// the same file with another swapped back, a test of shell_uid() written out by hand, or a gate in a
 // header (shell.h's own predicates are the only ones) passes unseen. It makes whoever adds a
 // gate come here; the review of which right it is stays a person's.
 //

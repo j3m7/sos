@@ -179,6 +179,11 @@ answer would depend on which of its jobs is in place at that moment. What is ask
 shell, is stored when it starts: whose an outgoing `ssh` connection is (`sshc_run.c`), and whether a
 question is root's (`shell_question_taken()` asks the question's flag, not the holder's shell).
 
+Step 2 found these askers outside the running line. Step 4 gives each its stored answer: `shell_question_taken()`
+as above; `mime_view_forget()`, called when a session ends (§5.1); and `users_line()` (`record.c`), which
+`sshc_run.c` reaches from the main loop when an idle or ended connection is logged, and which would charge
+the line to the wrong user's share of the log.
+
 ### 5.3 When the session changes
 
 - **The connection drops, or the session is taken over with `attach <n>`:** nobody who has only the key
@@ -291,8 +296,8 @@ No release between step 1 and step 4: going back to older firmware (§4.3) is a 
 
 1. **The list** (§4; built): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
    and the page says so.
-2. **The two users** (§5.2): the fields renamed, every reader decided. No change in behaviour.
-3. **The password** (§6): the check with a job of its own, and the count, with host tests. Nothing calls
+2. **The two users** (§5.2; built): the fields renamed, every reader decided. No change in behaviour.
+3. **The password** (§6; built): the check with a job of its own, and the count, with host tests. Nothing calls
    them yet. The `failcount` health check looks at the new page too.
 4. **`sudo`** (§3, §5), Tab offering root's words after it, with its page, `man intro`, `commands.md`, `remote-access.md`, `SECURITY.md`,
    and users.md §5.5 and decision 3.

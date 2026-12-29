@@ -375,7 +375,7 @@ static const shell_io_t io_console = {.name = "console", .console = true};
 static const shell_io_t io_ssh = {.name = "ssh"};
 static shell_t sh;
 // Root's second shell, over SSH, session 2 (users.md §8.1).
-static shell_t ssh_root = {.io = &io_ssh, .uid = 0, .user = "root", .slot = 2};
+static shell_t ssh_root = {.io = &io_ssh, .login_uid = 0, .login_user = "root", .slot = 2};
 
 // `tls roots add test.example` to its question, answered `answer`. True if it got there.
 static bool add(const char *answer) {
@@ -473,7 +473,7 @@ TEST(add_is_refused_to_an_ordinary_user) {
     base_pem = NULL;
     pins = 0;
     for (int on_console = 0; on_console < 2; on_console++) {
-        shell_t user = {.io = on_console ? &io_console : &io_ssh, .uid = 1000, .user = "alice"};
+        shell_t user = {.io = on_console ? &io_console : &io_ssh, .login_uid = 1000, .login_user = "alice"};
         out[0] = '\0';
         job_failed = false;
         job = NULL;

@@ -407,15 +407,34 @@ struct shell {
     unsigned rec_line;
     uint16_t rec_hash;
     bool rec_more;
-    // Who the shell is (docs/design/users.md §6.1), set when it is bound: root on the console, the
+    // Who logged in (docs/design/users.md §6.1), set when it is bound: root on the console, the
     // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
-    // with the shell when it moves to another channel (shell_rebind()).
-    uint16_t uid;
-    char user[SHELL_USER_MAX + 1];
+    // with the shell when it moves to another channel (shell_rebind()). Read through shell_uid() or
+    // shell_login_uid(), and shell_user() or shell_login_user(), never here: they say which is meant.
+    uint16_t login_uid;
+    char login_user[SHELL_USER_MAX + 1];
     // The SSH session slot it is served on, from 1 (set by sshd.c); 0 on the console, for a
     // detached shell and for shells that aren't sessions. Only for naming it (shell_who()).
     uint8_t slot;
 };
+
+// Whose a shell is: two questions (docs/design/sudo.md §5.2), with one answer until `sudo` is built.
+// Who logged in, which never changes: the sessions, their names, the chat, `attach`, the key.
+static inline uint16_t shell_login_uid(const shell_t *sh) {
+    return sh->login_uid;
+}
+static inline const char *shell_login_user(const shell_t *sh) {
+    return sh->login_user;
+}
+// Whom the line that runs now acts as: its rights, its files, its accounts. Only for the shell whose
+// own line is running: of another shell it depends on which of its jobs is in place at that moment.
+// What is asked later, or by another shell, keeps the answer from when it started.
+static inline uint16_t shell_uid(const shell_t *sh) {
+    return shell_login_uid(sh);
+}
+static inline const char *shell_user(const shell_t *sh) {
+    return shell_login_user(sh);
+}
 
 // Who may run what (docs/design/users.md §6.1). Two questions that were one bit: is this shell
 // root, a fact about its user; and is it on the serial console, a fact about its channel.
@@ -438,7 +457,7 @@ static inline bool shell_is_console(const shell_t *sh) {
 }
 // A shell with no channel is no one's (a zeroed shell_t has uid 0).
 static inline bool shell_is_root(const shell_t *sh) {
-    return sh && sh->io && shell_user_is_root(sh->uid);
+    return sh && sh->io && shell_user_is_root(shell_uid(sh));
 }
 // The SHELL_ROOT and SHELL_CONSOLE bits of the words this shell may run, for Tab and the
 // script check (complete_src_t.granted, shell_sub_check_as()).

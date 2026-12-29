@@ -546,8 +546,8 @@ void stub_reset(void) {
     stub_asked[0] = '\0';
     memset(&stub_sh, 0, sizeof(stub_sh));
     stub_sh.io = &io;
-    stub_sh.uid = 1000;
-    snprintf(stub_sh.user, sizeof(stub_sh.user), "ann");
+    stub_sh.login_uid = 1000;
+    snprintf(stub_sh.login_user, sizeof(stub_sh.login_user), "ann");
     snprintf(stub_sh.cwd, sizeof(stub_sh.cwd), "/");
     stub_piped_in = stub_piped_out = false;
     stub_http_step = 0;

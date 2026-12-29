@@ -365,8 +365,14 @@ count behind that delay is kept in flash so that a reboot doesn't reset it.
   count is the difference. The sector is erased once when first used, and again only when
   the first track is full, after 14336 checks; what is outstanding is carried over (capped
   at 64, far beyond the longest delay). A power cut during that one erase loses the count.
-- **If flash can't be written** the count goes up in RAM until the next reboot, and the log
-  says so once.
+- **If flash can't be written** the count goes up in RAM, and the log says so once. The next
+  attempt that works puts all of it in flash; until then a reboot forgets it.
+- **A second count, for `sudo`** (docs/design/sudo.md §6), in the sector's last page: two tracks of
+  1024 bits. Either count's full track erases the sector, and both are carried over.
+  `sudocheck.c` decides with it when an answer is checked: one check on the board at a time, the
+  console's delays, off after 10 wrong in a row until a right password at the console
+  (`failflash_clear()`). Its check has a job of its own (`settings_check_new()`), beside the
+  console's. No command uses it yet.
 - **Limit:** someone with a cable and the USB bootloader can erase the sector. `failcount.c`
   has no hardware in it and is unit tested on the host.
 

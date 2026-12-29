@@ -318,6 +318,7 @@ set(SOS_SOURCES
     src/core/keyprov.c
     src/core/seal.c
     src/core/pwverify.c
+    src/core/sudocheck.c
     src/core/random.c
     src/core/wdog.c
     src/core/load.c

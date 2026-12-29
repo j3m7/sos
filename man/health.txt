@@ -120,7 +120,8 @@ DESCRIPTION
                     release build; FAIL when secure boot is on and this
                     firmware's key is in no valid slot (see 'bootkey')
         failcount   the count of wrong console passwords: WARN when it isn't
-                    zero (the text gives the count)
+                    zero (the text gives the count), and the count of wrong
+                    answers to the coming 'sudo'
         hostkey     the stored SSH host key is still the one sshd serves (its
                     fingerprint in the text); FAIL if the record changed
         card        /sys/log and /var/conf/tls on the mounted card, and the

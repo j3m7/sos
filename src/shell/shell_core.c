@@ -558,8 +558,10 @@ _Static_assert(SHELL_PROMPT_MAX == SHELL_USER_MAX + 1 + CONFIG_HOSTNAME_MAX + 2 
                "a prompt holds the whole of a user's name and the hostname");
 
 const char *shell_prompt(const shell_t *sh, char buf[SHELL_PROMPT_MAX]) {
-    snprintf(buf, SHELL_PROMPT_MAX, "%s%s%s%s", sh->user, sh->user[0] ? "@" : "",
-             settings()->hostname, shell_is_root(sh) ? "# " : "> ");
+    // Who logged in, the mark too: a message can draw it while a background job is in place.
+    const bool login_root = sh->io && shell_user_is_root(shell_login_uid(sh));
+    snprintf(buf, SHELL_PROMPT_MAX, "%s%s%s%s", shell_login_user(sh), shell_login_user(sh)[0] ? "@" : "",
+             settings()->hostname, login_root ? "# " : "> ");
     return buf;
 }
 
@@ -2227,8 +2229,8 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
-    sh->uid = uid;
-    snprintf(sh->user, sizeof(sh->user), "%s", name);
+    sh->login_uid = uid;
+    snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {

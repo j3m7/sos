@@ -347,8 +347,8 @@ static unsigned mode_of(const char *path, unsigned uid) {
 #define HAS(text) do { if (!strstr(out, text)) printf("%s", out); CHECK(strstr(out, text) != NULL); } while (0)
 
 static void as_alice(void) {
-    sh.uid = ALICE;
-    strcpy(sh.user, "alice");
+    sh.login_uid = ALICE;
+    strcpy(sh.login_user, "alice");
     strcpy(sh.cwd, "/home/alice");
 }
 
@@ -368,7 +368,7 @@ static void setup(void) {
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", ALICE, ALICE), FS_OK);
     CHECK_EQ(fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine)), FS_OK);
-    strcpy(sh.user, "root");
+    strcpy(sh.login_user, "root");
 }
 
 static void clean(const char *top) {
@@ -427,7 +427,7 @@ TEST(a_user_installs_at_home) {
     CHECK_EQ(mode_of("/home/alice/bin/foil", ALICE), 0755);
     clean("/home/alice");
     // Hers and the system's are apart, and she can't touch the system's.
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     pack_to("/p/tui-1.0.tgz", "tui", "1.0", "", tui, &key_mine);
     run("pkg install /p/tui-1.0.tgz");
     as_alice();
@@ -440,8 +440,8 @@ TEST(a_user_installs_at_home) {
     CHECK_EQ(failed_calls, 0);
     CHECK(!there("/home/alice/apps/foil") && !there("/home/alice/bin/foil") && !there("/home/alice/bin/foilold"));
     // No home, no area.
-    sh.uid = ALICE + 1;
-    strcpy(sh.user, "bob");
+    sh.login_uid = ALICE + 1;
+    strcpy(sh.login_user, "bob");
     run("pkg install /p/foil-1.0.tgz");
     HAS("you have no home directory");
     CHECK(released());

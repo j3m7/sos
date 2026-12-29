@@ -79,14 +79,14 @@ static bool root_secret(void *ctx, uint8_t o[KEYPROV_ROOT_LEN]) {
     return true;
 }
 
-static shell_t alice = {.uid = 1000, .user = "alice"};
-static shell_t bob = {.uid = 1001, .user = "bob"};
-static shell_t root = {.uid = 0, .user = "root"};
+static shell_t alice = {.login_uid = 1000, .login_user = "alice"};
+static shell_t bob = {.login_uid = 1001, .login_user = "bob"};
+static shell_t root = {.login_uid = 0, .login_user = "root"};
 static const fs_cred_t alice_cred = {.uid = 1000, .gid = 1000};
 static const fs_cred_t bob_cred = {.uid = 1001, .gid = 1001};
 
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh->uid == 1000 ? &alice_cred : sh->uid == 1001 ? &bob_cred : &FS_ROOT;
+    return sh->login_uid == 1000 ? &alice_cred : sh->login_uid == 1001 ? &bob_cred : &FS_ROOT;
 }
 static bool no_home;
 void files_home_dir(uint16_t uid, const char *name, char *o, size_t cap) {

@@ -98,7 +98,7 @@ static void start(uint8_t how) {
     if (idle) {
         scheduled = how % 6 == 5 && !(how & 8);
         // A shell's script: its user's, but root's (how & 0x20) is "nobody"'s, as is root's schedule's.
-        stub_sh.uid = how & 0x20 ? SHELL_UID_ROOT : 1000;
+        stub_sh.login_uid = how & 0x20 ? SHELL_UID_ROOT : 1000;
         stub_mail_uid = how % 6 == 5 ? (how & 8 ? 1000 : SHELL_UID_NOBODY)
                                      : how & 0x20 ? SHELL_UID_NOBODY : 1000;
     }
@@ -196,7 +196,7 @@ static void step(void) {
             else if (b & 2)
                 script_host_stop(&stub_sh);
             else
-                script_host_stop_user(stub_sh.uid);
+                script_host_stop_user(stub_sh.login_uid);
         }
         else if (b < 200)
             stub_shell_gone();
@@ -260,7 +260,7 @@ static void no_gate_no_start(void) {
 // owner types then: the prompt is no prompt any more for the stop rule, no line is handed over and
 // the stop stays asked (docs/design/script-box.md §3).
 static void a_stop_from_elsewhere_at_the_prompt(void) {
-    stub_sh.uid = 1000;
+    stub_sh.login_uid = 1000;
     stub_mail_uid = 1000;
     command("lua");
     if (!script_host_running())
@@ -271,9 +271,9 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
     }
     must(stub_shell_question() && script_host_at_prompt(), "an open prompt isn't one");
     uint32_t line = script_job.repl_seq;
-    stub_sh.uid = SHELL_UID_ROOT;
+    stub_sh.login_uid = SHELL_UID_ROOT;
     script_host_stop(&stub_sh);
-    stub_sh.uid = 1000;
+    stub_sh.login_uid = 1000;
     must(script_job.repl_quit && core1_task.stop && !script_host_at_prompt(), "a prompt to be left is still one");
     char typed[] = "print(1)";
     for (int i = 0; i < 6; i++) {

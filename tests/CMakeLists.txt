@@ -507,6 +507,11 @@ add_executable(test_failcount test_failcount.c ${SOS_ROOT}/src/core/failcount.c)
 target_include_directories(test_failcount PRIVATE ${SOS_ROOT}/src)
 add_test(NAME failcount COMMAND test_failcount)
 
+# src/core/sudocheck.c: when an answer to `sudo` is checked, over the real count.
+add_executable(test_sudocheck test_sudocheck.c ${SOS_ROOT}/src/core/sudocheck.c ${SOS_ROOT}/src/core/failcount.c)
+target_include_directories(test_sudocheck PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME sudocheck COMMAND test_sudocheck)
+
 # src/core/keymode.c: the console-only boot that asks for the password, a confirmation and the button.
 add_executable(test_keymode test_keymode.c ${SOS_ROOT}/src/core/keymode.c)
 target_include_directories(test_keymode PRIVATE ${SOS_ROOT}/src)
