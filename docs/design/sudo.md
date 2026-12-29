@@ -180,6 +180,11 @@ answer would depend on which of its jobs is in place at that moment. What is ask
 shell, is stored when it starts: whose an outgoing `ssh` connection is (`sshc_run.c`), and whether a
 question is root's (`shell_question_taken()` asks the question's flag, not the holder's shell).
 
+Step 2 found these askers outside the running line. Step 4 gives each its stored answer: `shell_question_taken()`
+as above; `mime_view_forget()`, called when a session ends (§5.1); and `users_line()` (`record.c`), which
+`sshc_run.c` reaches from the main loop when an idle or ended connection is logged, and which would charge
+the line to the wrong user's share of the log.
+
 ### 5.3 When the session changes
 
 - **The connection drops, or the session is taken over with `attach <n>`:** nobody who has only the key
