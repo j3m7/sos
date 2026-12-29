@@ -2616,7 +2616,7 @@ add_executable(test_mail_app_box test_mail_app_box.c ${SOS_ROOT}/apps/mail/box.c
 target_include_directories(test_mail_app_box PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 target_link_options(test_mail_app_box PRIVATE -Wl,--wrap=rename)
 add_test(NAME mail_app_box COMMAND test_mail_app_box)
-add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c)
+add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_app_settings PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 add_test(NAME mail_app_settings COMMAND test_mail_app_settings)
 # The time limits against a server that never completes a command: the same sources.

@@ -324,13 +324,26 @@ the folder it is in carries out and `u` takes back. INBOX is always written so h
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
 memory together, 2.7 MB at most with the program.
 
-*Not yet:* STARTTLS, cron, the state's fuzzer.
+*Not yet:* cron, the state's fuzzer.
 
 **Tags and the limit in the reader:** `t T ;` and `l` as in the firmware's (mail-reader-2.md §4, §6), with its code for the limit's words
 (`src/mail/limit.c`). `;` with `d u s N F` changes the tagged messages one after another, each as the key alone does, so there is nothing
 to finish afterwards if it is stopped (`q`) or the card goes: those that are done are done. Both are kept by UID, and go with a change of folder.
 One with two files is left for a sync and the others are done. On dev-3, in a folder of 2,000: a limit by the subject 0.4 s; the 139 it showed
 deleted, undeleted, flagged and unflagged in 2.1 to 2.5 s each.
+
+**Sending (`apps/mail/{conn,send}.c`, 2026-12-28):** `pmail send <account> <draft>` shows everything that goes out, asks for `yes`, and sends
+it, with the firmware's code for the draft, the message, SMTP and STARTTLS (email-send.md §3 to §5, email.md §10), over TLS from the start or after STARTTLS. Other than there:
+
+- **The message stays in memory** from the question to its last byte, up to 0.9 MB with the draft. So what goes out is what was shown, and
+  no hash and no file in between are needed. `_out` only has a message that was sent and whose copy isn't in the server's Sent yet.
+- **The password** goes as with IMAP: `smtp.c` asks a hook to send it (`smtp_start_login()`), and core 0 does. The secret needs both servers.
+- **STARTTLS:** the program reads 4 KB ahead, so it looks itself whether anything came behind the server's agreement. Core 0 only knows
+  of what it hasn't been asked for yet.
+- **The settings** got `smtp`, `smtp-security`, `from` and `sent` (`settings.h`). Without `smtp` an account only reads.
+- **Ctrl-C** ends the program at once. The draft's mark ("may have been sent") is on the card before the message goes, so it stays then.
+
+*Not run against a real server yet.* A sent reply doesn't mark the original as answered yet: that comes with replies.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
