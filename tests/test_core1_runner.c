@@ -146,6 +146,11 @@ static void polls(unsigned ms) {        // core 0's loop, every 10 ms
         core1_poll();
     }
 }
+static void until_rung(void) {
+    for (int i = 0; i < 200 && !rings; i++)
+        polls(10);
+    CHECK_EQ(rings, 1);
+}
 static void over(void) {
     core1_task.state = CORE1_DONE;
     core1_poll();
@@ -198,8 +203,7 @@ TEST(a_stop_ignored_rings_once_and_the_program_is_named) {
 TEST(a_ring_not_answered_ends_in_a_reset) {
     begin(&leaving);
     core1_stop();
-    while (!rings)
-        polls(10);
+    until_rung();
     polls(90);
     CHECK_EQ(resets, 0);
     polls(20);
@@ -219,8 +223,7 @@ TEST(a_ring_not_answered_ends_in_a_reset) {
 TEST(a_long_pause_after_a_ring_is_no_reason) {
     begin(&leaving);
     core1_stop();
-    while (!rings)
-        polls(10);
+    until_rung();
     for (int i = 0; i < 3; i++) {
         now += 3000000;
         core1_poll();
@@ -234,8 +237,7 @@ TEST(a_long_pause_after_a_ring_is_no_reason) {
 TEST(a_reset_inside_a_lock_stops_the_board) {
     begin(&leaving);
     core1_stop();
-    while (!rings)
-        polls(10);
+    until_rung();
     lock_held = may_panic = true;
     if (!setjmp(panicked)) {
         polls(200);

@@ -83,11 +83,11 @@ def number(s, line, pattern):
 
 p, r = shell(args.user), shell("root")
 resets_now = lambda: number(r, "core1 resets", r"was reset (\d+) times")  # noqa: E731
-FAULT = r"stopped: .*(at 0x|stack|memory)"
-STOPPED = r"stopped"
+FAULT = r"native: .*stopped: .*(at 0x|stack|memory)"
+STOPPED = r"^native: .*stopped"
 
 
-def stopped_by_other(line, after=1.5, then=()):
+def stopped_by_other(line, after=1.5, then=(), both=False):
     """Runs it, and `core1 stop` as root from beside, `then` right behind it in the same breath."""
     box = []
     t = threading.Thread(target=lambda: box.append(p.run(line, 60)))
@@ -95,105 +95,143 @@ def stopped_by_other(line, after=1.5, then=()):
     time.sleep(after)
     r.write("".join(x + "\r" for x in ("core1 stop", *then)))
     t.join()
-    r.drain(quiet=0.4, limit=5)
-    return box[0]
+    said = boardio.clean(r.drain(quiet=0.8 if then else 0.4, limit=8))
+    out = box[0] if box else "(no answer)"
+    return (out, said) if both else out
+
+
+def exact(line, out):
+    """How often the board printed just this line (not its echo, not an error with the word in it)."""
+    return len(re.findall(rf"^{re.escape(line)}$", out, re.M))
 
 
 def fine(what):
     """The next one starts at once, finds nothing, and works."""
     out = lines(p, ["native dirty", "native hello"])
-    say("clean" in out and "DIRTY" not in out and re.search(r"[Hh]ello", out), f"after {what}: the next ones")
+    say(exact("clean", out) == 1 and exact("hello", out) == 1, f"after {what}: the next ones")
+
+
+class Beside:
+    """Lines sent over and over by a session of its own while the test runs. Each round must match every one of `wants`."""
+
+    def __init__(self, user, what, wants, first=()):
+        self.user, self.what, self.wants, self.first = user, what, wants, first
+        self.stop, self.rounds, self.wrong = threading.Event(), 0, ""
+        self.thread = threading.Thread(target=self.work, daemon=True)
+
+    def work(self):
+        try:
+            s = shell(self.user)
+            for x in self.first:
+                s.run(x)
+            while not self.stop.is_set():
+                out = lines(s, self.what)
+                if not all(re.search(w, out, re.M) for w in self.wants):
+                    self.wrong = out[-300:]
+                    break
+                self.rounds += 1
+            s.close()
+        except Exception as e:          # it is said by __exit__
+            self.wrong = repr(e)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.thread.join(150)
+        say(not self.wrong and self.rounds > 1 and not self.thread.is_alive(),
+            f"beside it, {self.rounds} rounds of {self.what[0]!r} and the like {self.wrong!r}")
 
 
 def hostile():
     for name, want in (("read_sram", FAULT), ("run_data", FAULT), ("write_code", FAULT), ("write_flash", FAULT),
-                       ("deep_stack", FAULT), ("bad_calls", "held"), ("bad_spans", ""), ("forged_return", "held")):
-        out = p.run(f"native {name}", 60)
-        say(re.search(want, out), f"{name}: {out.strip()[-110:]!r}")
+                       ("deep_stack", FAULT), ("bad_calls", r"^held$"), ("bad_spans", None), ("forged_return", r"^held$")):
+        out = p.run(f"time native {name}", 60)
+        failed = "(failed)" in out
+        good = failed and re.search(want, out) if want == FAULT else not failed and re.search(want or "time: ", out, re.M)
+        say(good, f"{name}: {out.strip().splitlines()[0][-110:]!r}{' (failed)' if failed else ''}")
         fine(name)
     for name in ("loop", "flood", "sleeps"):
         out = stopped_by_other(f"native {name} > /dev/null" if name == "flood" else f"native {name}")
-        say(re.search(STOPPED, out), f"{name}: {out.strip()[-110:]!r}")
+        say(re.search("(?m)" + STOPPED, out), f"{name}: {out.strip()[-110:]!r}")
         fine(name)
 
 
 def screen():
     t = shell(args.user, tty=True)
-    t.run("cd ends")
-    for how in ("exit", "fault", "loop"):
-        if how == "loop":
-            threading.Timer(3, lambda: r.write("core1 stop\r")).start()
-        out = t.run(f"native in_screen {how}", 30, keys=" ", keys_after=1.0)
-        say(how == "exit" or re.search("stopped", out), f"screen, {how}: {out.strip()[-110:]!r}")
-        out = t.run("echo the-shell-is-back")
-        say("the-shell-is-back" in out, f"screen, {how}: the shell's line")
-        r.drain(quiet=0.4, limit=5)
-        fine(f"the screen's {how}")
-    t.close()
+    try:
+        t.run("cd ends")
+        for how in ("exit", "fault", "loop"):
+            timer = threading.Timer(3, lambda: r.write("core1 stop\r"))
+            if how == "loop":
+                timer.start()
+            out = t.run(f"time native in_screen {how}", 30)
+            failed = "(failed)" in out
+            say(not failed and "time: " in out if how == "exit" else failed and re.search(FAULT if how == "fault" else "stopped", out),
+                f"screen, {how}: {out.strip()[-160:]!r}")
+            out = t.run("echo the-shell-is-$((1))back")
+            say("the-shell-is-1back" in out or "the-shell-is-$((1))back" in out.splitlines(), f"screen, {how}: the shell's line")
+            r.drain(quiet=0.4, limit=5)
+            fine(f"the screen's {how}")
+    finally:
+        t.close()
 
 
 def after():
-    """A script, a card job and the compiler, each straight after a program that faulted and one that was cut."""
-    others = (("a script", 'lua -e "local s=0.5 for i=1,20000 do s=s+i*0.25 end print(s)"', r"50002500\.5"),
-              ("a card job", "sha256sum hello", r"[0-9a-f]{64}"),
-              ("floating point", "native doubles", r"."))
+    """A script, a card job, doubles and the compiler, each straight after a program that faulted and one that was cut."""
+    lua = "local s=0.5 for i=1,20000 do s=s+i*0.25 end print(s)"
+    others = [("a script", f'lua -e "{lua}"', r"^50002500\.5$"), ("a card job", "sha256sum hello", r"[0-9a-f]{64}"),
+              ("doubles", "native doubles", r"^good$")]
+    if "(native)" in p.run("which cc"):
+        others.append(("the compiler", "cc hello.c -o made", None))
+    else:
+        say(False, "no cc on this board")
     for name, line, want in others:
-        first = p.run(line, 60)
-        say(re.search(want, first), f"{name}: {first.strip()[-80:]!r}")
+        def right(out):
+            if want:
+                return re.search(want, out, re.M)
+            made = lines(p, ["native made", "rm made"])
+            return exact("hello", made) == 1
+        say(right(p.run(line, 120)), f"{name}, before")
         out = lines(p, ["native read_sram", line])
-        say(first.strip() in out, f"{name}, after a fault")
-        stopped_by_other("native loop")
-        say(p.run(line, 60).strip() == first.strip(), f"{name}, after a cut")
+        say(re.search(FAULT, out) and right(out), f"{name}, after a fault")
+        cut = stopped_by_other("native loop")
+        out = p.run(line, 120)
+        say(re.search("(?m)" + STOPPED, cut) and right(out), f"{name}, after a cut")
+
+
+GROUP = (["group add endstest", "group del endstest"], [r"^added group endstest", r"^removed group endstest"])
 
 
 def flash():
     """Settings are written while programs fault, and right after a ring."""
-    writes = ["group add endstest", "group del endstest"]
-    stop = threading.Event()
-
-    def writer():
-        w = shell("root")
-        while not stop.is_set():
-            lines(w, writes)
-        w.close()
-    t = threading.Thread(target=writer)
-    t.start()
-    n = 0
-    for _ in range(6):
-        out = lines(p, ["native read_sram", "native hello", "native deep_stack"] * 10)
-        n += len(re.findall(r"stopped: ", out))
-    stop.set()
-    t.join()
-    say(n == 120, f"{n} of 120 faults while settings were written")
+    faults = hellos = 0
+    with Beside("root", *GROUP):
+        for _ in range(6):
+            out = lines(p, ["native read_sram", "native hello", "native deep_stack"] * 10)
+            faults += len(re.findall(r"^native: .*stopped: ", out, re.M))
+            hellos += exact("hello", out)
+    say(faults == 120 and hellos == 60, f"{faults} of 120 faults and {hellos} of 60 others while settings were written")
     for i in range(10):
-        out = stopped_by_other("native loop", 0.8 + i * 0.03, writes)
-        say(re.search(STOPPED, out), f"cut {i}, then settings: {out.strip()[-80:]!r}")
-    r.run("group del endstest")
+        out, wrote = stopped_by_other("native loop", 0.8 + i * 0.03, GROUP[0], True)
+        say(re.search("(?m)" + STOPPED, out) and all(re.search(w, wrote, re.M) for w in GROUP[1]), f"cut {i}, settings right behind it")
     fine("those")
 
 
 def many():
     """In turn: exits, faults, stopped at a call, now and then cut; while the card is written and SSH is used."""
-    stop = threading.Event()
-
-    def busy():
-        b = shell(args.user)
-        b.run("cd ends")
-        while not stop.is_set():
-            lines(b, ["cp doubles copy1", "cp copy1 copy2", "rm copy1 copy2", "ls"])
-        b.close()
-    t = threading.Thread(target=busy)
-    t.start()
     done = ends = 0
     began = time.monotonic()
-    while done < args.runs:
-        out = lines(p, ["native -m 32K hello", "native -m 32K read_sram"] * 24, 300)
-        ends += len(re.findall(r"[Hh]ello", out)) - out.count("K hello") + len(re.findall(r"stopped: ", out))
-        ends += bool(re.search(STOPPED, stopped_by_other("native -m 32K sleeps", 0.3)))
-        ends += bool(re.search(STOPPED, stopped_by_other("native -m 32K loop", 0.3)))
-        done += 50
-    stop.set()
-    t.join()
+    load = ["cp doubles copy1", "cp copy1 copy2", "sha256sum doubles copy2", "rm copy1 copy2"]
+    with Beside(args.user, load, [r"([0-9a-f]{64})[^\n]*\n\1"], ["cd ends"]):
+        while done < args.runs:
+            out = lines(p, ["native -m 32K hello", "native -m 32K read_sram"] * 24, 300)
+            ends += exact("hello", out) + len(re.findall(r"^native: .*stopped: ", out, re.M))
+            ends += bool(re.search("(?m)" + STOPPED, stopped_by_other("native -m 32K sleeps", 0.3)))
+            ends += bool(re.search("(?m)" + STOPPED, stopped_by_other("native -m 32K loop", 0.3)))
+            done += 50
     say(ends == done, f"{ends} of {done} ended as they must, in {time.monotonic() - began:.0f} s")
     fine("those")
 
@@ -209,29 +247,39 @@ def time_():
         print(f"         {name}: {' '.join(f'{x:.1f}' for x in took)} ms each")
 
 
-p.run("mkdir ends")
 have = [n for n in [*PROGRAMS, "doubles"] if os.path.exists(f"{OUT}/{n}-O2")]
 if len(have) < len(PROGRAMS) + 1:
     sys.exit(f"not built: {sorted({*PROGRAMS, 'doubles'} - set(have))}. in_screen: in sdk/, tools/libc.sh <tcc>, then "
              "tools/cc.sh <tcc> --libc -O2 tests/in_screen.c -o out/in_screen-O2")
-sftp([x for n in have for x in (f"put {OUT}/{n}-O2 ends/{n}", f"chmod 755 ends/{n}")])
-p.run("cd ends")
-lines(p, ["native hello"])
 up = lambda: r.run("uptime")  # noqa: E731
 boots = lambda: number(r, "uptime", r"up (\d+)d") * 86400 + sum(  # noqa: E731
     int(x) * y for x, y in zip(re.search(r"up \d+d (\d+):(\d+):(\d+)", up()).groups(), (3600, 60, 1)))
+if "no such" not in p.run("ls -d ends"):
+    sys.exit("~/ends is there already: from a run that was stopped? Remove it first")
+if "endstest" in r.run("group"):
+    sys.exit("the group endstest is there already: 'group del endstest' first")
 up0, clock0, resets0 = boots(), time.monotonic(), resets_now()
-print(r.run("version").strip())
-print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
+p.run("mkdir ends")
 try:
+    sftp([x for n in have for x in (f"put {OUT}/{n}-O2 ends/{n}", f"chmod 755 ends/{n}")])
+    sftp([f"put {ROOT}/sdk/examples/hello.c ends/hello.c"])
+    p.run("cd ends")
+    lines(p, ["native hello"])
+    print(r.run("version").strip().splitlines()[0])
+    print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
         {"hostile": hostile, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
 finally:
+    p.close()                           # and new sessions, whatever these two were in the middle of
+    r.close()
+    p, r = shell(args.user), shell("root")
+    r.run("core1 stop")
+    if "endstest" in r.run("group"):
+        r.run("group del endstest")
     n = resets_now() - resets0
     say(args.resets < 0 or n == args.resets, f"core 1 was reset {n} times")
     say(boots() - up0 >= time.monotonic() - clock0 - 5, "the board didn't restart")
     print("after: ", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
-    p.run("cd ..")
     p.run("rm -r ends")
     p.close()
     r.close()
