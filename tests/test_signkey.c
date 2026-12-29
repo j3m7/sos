@@ -139,7 +139,12 @@ TEST(nothing_is_left_of_a_failure) {
     CHECK(!signkey("signkey new k.pem"));
     SAYS(err, FILES_CARD_CHANGED);
     CHECK(there("/k.pem"));             // that card's, if this were another: not ours to remove
-    swap_at = 0;
+    CHECK_EQ(fs_remove(&FS_ROOT, "/k.pem"), FS_OK);
+    cancel_at = 2;                      // and stopped before the job has seen the change
+    CHECK(!signkey("signkey new k.pem"));
+    SAYS(err, "stopped");
+    CHECK(there("/k.pem"));
+    cancel_at = swap_at = 0;
     fs_mem_set_capacity(300);              // k.pem has 223 of them
     CHECK(!signkey("signkey new full.pem"));
     CHECK(!there("/full.pem"));

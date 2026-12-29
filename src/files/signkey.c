@@ -35,7 +35,7 @@ typedef struct {
 } signkey_job_t;
 
 static bool end(shell_t *sh, signkey_job_t *j, const char *why) {
-    if (j->made)
+    if (j->made && !files_card_changed(j->hold))        // on another card nothing is ours
         fs_remove(files_cred(sh), j->path);
     if (why) {
         files_say(sh, 1, "signkey: ", j->name, ": ", why, NULL);
@@ -98,7 +98,7 @@ static bool say(shell_t *sh, signkey_job_t *j) {
         shell_printf(sh, "Back it up: a board that trusts only this key takes no other firmware.\n");
         if (!card.encrypted)
             shell_eprintf(sh, "WARNING: this card isn't encrypted: whoever has the card has the key\n");
-        shell_log_change(sh, "signkey: made the key %s", hex);
+        shell_log_change(sh, "signkey: made %s", hex);
         j->made = false;                // it stays
     } else if (j->what == PUBLIC) {
         char pem[KEYFILE_PUBLIC_LEN];
@@ -114,10 +114,8 @@ static bool signkey_step(shell_t *sh, void *arg, bool cancel) {
     signkey_job_t *j = arg;
     if (cancel)
         return end(sh, j, "stopped");
-    if (files_card_changed(j->hold)) {
-        j->made = false;                // another card: nothing on it is ours
+    if (files_card_changed(j->hold))
         return end(sh, j, FILES_CARD_CHANGED);
-    }
     if (j->state == SAY)
         return shell_job_room(sh, OUT_ROOM) ? say(sh, j) : true;
     const char *why = j->state == MAKE ? write_new(sh, j) : read_key(sh, j);
