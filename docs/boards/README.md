@@ -15,11 +15,11 @@ what a board's hardware changes mean for SOS.
 |---|---|---|---|
 | dev-1 | `pico2_w` (default) | 4 MB | Pico 2 W + PiCowbell Adalogger; secure boot on |
 | dev-2 | `pico2_w` (default) | 4 MB | Pico 2 W + PiCowbell Adalogger; unsecured: never write its OTP |
-| dev-3 | `pimoroni_pico_plus2_w_rp2350` | 16 MB | Pimoroni Pico Plus 2 W (RP2350B, A4), serial `0952B42A617AA974`, SSH host `sos3`, `shared = no`; no card, no RTC (phase 1 of [docs/design/board-plus2w.md](../design/board-plus2w.md)); unsecured: never write its OTP |
+| dev-3 | `pimoroni_pico_plus2_w_rp2350` | 16 MB | Pimoroni Pico Plus 2 W (RP2350B, A4), serial `0952B42A617AA974`, with an Adalogger's card and RTC since 2026-12-06 ([docs/design/board-plus2w.md](../design/board-plus2w.md)); unsecured: never write its OTP. **Retired 2026-12-29**: no longer in `boards.conf` |
 
-dev-3 builds with `just build plus2w-release` (`build-plus2w-release/sos.bin`), flashes by its
-serial (`SOS_FLASH_SERIAL=0952B42A617AA974`), and runs `smoke.py --board dev-3 --no-card`. Its
-schematic is in [pimoroni_pico_plus2/](pimoroni_pico_plus2/).
+dev-3 was the only Pico Plus 2 W, so no board runs the `plus2w` presets now. To build one:
+`just build plus2w-release` (`build-plus2w-release/sos.bin`). The board type's schematic is in
+[pimoroni_pico_plus2/](pimoroni_pico_plus2/).
 
 The planned base for development, with a battery, is the Adafruit Proto Tripler PiCowbell:
 [adafruit_proto_tripler/](adafruit_proto_tripler/README.md).
