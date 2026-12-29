@@ -3345,6 +3345,13 @@ sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/sr
     ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_MEM_SRC})
 sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+# The mail program's: its state and requests, and its sync against the same server, over files of the PC's (tmpfs).
+sos_fuzz(mail_app_state ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/src/mail/maildir.c)
+sos_fuzz_use(mail_app_state INCLUDE ${SOS_ROOT}/apps/mail)
+sos_fuzz(mail_app_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
+    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+sos_fuzz_use(mail_app_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/apps/mail)
 # src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step, pushed
 # against a hostile server; on the same card (on ext4 itself, test_mail_change's twin).
 sos_fuzz(mail_push ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/change.c
