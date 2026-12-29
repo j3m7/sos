@@ -17,9 +17,13 @@ mkdir "$work/want" "$work/src"
 
 read -ra source < <(sed -n 's/^source: //p' "$sos/apps/mail/PKG.in")
 for what in "${source[@]}"; do
-    [[ $what == *=* ]] || (cd "$sos" && cp -R --parents "$what" "$work/src")
-done
-find "$work/src" -name '*.[od]' -delete       # somebody's own build
+    [[ $what != *=* ]] || continue
+    if [ -e "$sos/.git" ]; then                 # what pack.py takes; root may run this in somebody's checkout
+        git -c safe.directory='*' -C "$sos" ls-files -z -- "$what"
+    else
+        (cd "$sos" && find "$what" -type f ! -name '*.[od]' -print0)
+    fi
+done | (cd "$sos" && xargs -0 cp --parents -t "$work/src")
 cat > "$work/cc" <<END                      # what apps/cc/cc.c adds
 #!/usr/bin/env bash
 t=$tcc s=$sos/sdk

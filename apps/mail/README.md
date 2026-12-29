@@ -1,8 +1,8 @@
 # mail: pmail, mail as a program
 
 Reads, writes and sends mail, and syncs it with an IMAP server, on a Pico Plus 2 W. It runs without privilege on the second
-core and never has the password: SOS keeps that and sends it (`man secret`). [The design](../../docs/design/mail-program.md)
-is in the repository. It is called `pmail` while the firmware has a `mail` of its own; the two don't share accounts, so an
+core and never has the password: SOS keeps that and sends it (`man secret`). The design is
+`docs/design/mail-program.md` in the repository. It is called `pmail` while the firmware has a `mail` of its own; the two don't share accounts, so an
 account that both use needs another name here.
 
 It needs a firmware with the command `secret`, and root has to open `/sys/bin/native` for the user (`man native`). Root has
@@ -53,4 +53,5 @@ apps/mail/build.sh ../tcc -O2 sdk/out/pmail
 ```
 
 The licences of the C library and of the compiler's runtime, parts of which are in the program, are in `sdk/LICENCES.md`.
-pmail's own is the GNU GPL, version 3 or later. `tests/` has its tests; `just test-sdk` runs them.
+pmail's own is the GNU GPL, version 3 or later. Its tests are in `apps/mail/tests`; in the repository
+`just test-sdk` runs them.
