@@ -92,6 +92,15 @@ void *psheap_alloc_top(size_t n) {
     return take(tlsf_memalign_top, n);
 }
 
+bool psheap_top_fits(size_t n) {
+    if (!ctl || n == 0 || n > pool_bytes)
+        return false;
+    psheap_lock_enter();
+    bool fits = tlsf_top_fits(ctl, psheap_align(), n);
+    psheap_lock_exit();
+    return fits;
+}
+
 void psheap_free(void *p) {
     if (!p || !psheap_owns(p))
         return;

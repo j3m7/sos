@@ -32,6 +32,7 @@ static atomic_size_t bulk_fallbacks;
 #pragma weak psheap_owns
 #pragma weak psheap_alloc
 #pragma weak psheap_alloc_top
+#pragma weak psheap_top_fits
 #pragma weak psheap_free
 #pragma weak psheap_usable
 #pragma weak psheap_resize_in_place
@@ -367,6 +368,10 @@ void *heap_alloc_psram_top(heap_tag_t tag, size_t n) {
     if (p)
         grew(tag, HEAP_POOL_PSRAM, psheap_usable(p));
     return p;
+}
+
+bool heap_psram_top_fits(size_t n) {
+    return ps_ready() && psheap_top_fits(n);
 }
 
 bool heap_pool_ready(heap_pool_t pool) {

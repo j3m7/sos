@@ -88,6 +88,7 @@ size_t tlsf_largest_free_class(tlsf_t tlsf);
 void* tlsf_resize_in_place(tlsf_t tlsf, void* ptr, size_t size);
 void* tlsf_malloc_near(tlsf_t tlsf, size_t size);
 void* tlsf_memalign_top(tlsf_t tlsf, size_t align, size_t size);
+int tlsf_top_fits(tlsf_t tlsf, size_t align, size_t size);
 
 #if defined(__cplusplus)
 };

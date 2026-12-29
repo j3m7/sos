@@ -1361,6 +1361,92 @@ void* tlsf_malloc_near(tlsf_t tlsf, size_t size)
 }
 
 /*
+** Whether `size` bytes can be cut from the end of a free block, aligned: what is left before them is
+** nothing, or enough for a block of its own. gap: how much that is.
+*/
+static int has_top(block_header_t* block, size_t align, size_t size, size_t* gap)
+{
+	const tlsfptr_t start = tlsf_cast(tlsfptr_t, block_to_ptr(block));
+	tlsfptr_t at;
+	if (block_size(block) < size)
+	{
+		return 0;
+	}
+	at = (start + tlsf_cast(tlsfptr_t, block_size(block) - size)) & ~tlsf_cast(tlsfptr_t, align - 1);
+	if (at < start)
+	{
+		return 0;
+	}
+	*gap = tlsf_cast(size_t, at - start);
+	if (*gap < sizeof(block_header_t) && !(start & (align - 1)))
+	{
+		*gap = 0;	/* too little to split off: from the start, and the rest stays behind it */
+	}
+	return !*gap || *gap >= sizeof(block_header_t);
+}
+
+/*
+** The free block for tlsf_memalign_top(), and its list. From the class of `roomy` up every block will
+** do. Below it one may: a block that was taken here and freed has just the size for the next of its
+** kind. So the first few of each such class are looked at before, and the rest of them when nothing
+** larger is free: the time is bounded except in that last case, as in tlsf_malloc_near().
+*/
+static block_header_t* search_top(control_t* control, size_t align, size_t size, int* fli, int* sli, size_t* gap)
+{
+	enum { LOOK_FIRST = 4 };
+	const size_t roomy = adjust_request_size(size + align + sizeof(block_header_t), align);
+	int end_fl, end_sl, all;
+	if (!roomy)
+	{
+		return 0;
+	}
+	mapping_search(roomy, &end_fl, &end_sl);
+	for (all = 0; all < 2; all++)
+	{
+		int fl, sl;
+		mapping_insert(size, &fl, &sl);
+		while (fl < FL_INDEX_COUNT && (fl != end_fl || sl != end_sl))
+		{
+			block_header_t* block = control->blocks[fl][sl];
+			int n;
+			for (n = 0; block != &control->block_null && (all || n < LOOK_FIRST); block = block->next_free, n++)
+			{
+				if (has_top(block, align, size, gap))
+				{
+					*fli = fl;
+					*sli = sl;
+					return block;
+				}
+			}
+			if (++sl == SL_INDEX_COUNT)
+			{
+				sl = 0;
+				fl++;
+			}
+		}
+		if (!all && end_fl < FL_INDEX_COUNT)
+		{
+			block_header_t* block;
+			*fli = end_fl;
+			*sli = end_sl;
+			block = search_suitable_block(control, fli, sli);
+			if (block && has_top(block, align, size, gap))
+			{
+				return block;
+			}
+		}
+	}
+	return 0;
+}
+
+/* The size to cut off: never less than a free block, as it is one for a moment. */
+static size_t top_size(size_t size)
+{
+	const size_t adjust = adjust_request_size(size, ALIGN_SIZE);
+	return adjust && adjust < sizeof(block_header_t) ? sizeof(block_header_t) : adjust;
+}
+
+/*
 ** tlsf_memalign() from the other end: the block is cut from the end of the free block found, and
 ** what is left stays free below it. Large blocks that come and go, taken this way, stay clear of
 ** the small ones that last, which tlsf_malloc() cuts from the start.
@@ -1368,33 +1454,35 @@ void* tlsf_malloc_near(tlsf_t tlsf, size_t size)
 void* tlsf_memalign_top(tlsf_t tlsf, size_t align, size_t size)
 {
 	control_t* control = tlsf_cast(control_t*, tlsf);
-	const size_t adjust = adjust_request_size(size, ALIGN_SIZE);
-	const size_t gap_minimum = sizeof(block_header_t);
+	const size_t adjust = top_size(size);
 	block_header_t* block;
+	size_t gap = 0;
+	int fl, sl;
 	if (!adjust)
 	{
 		return 0;
-	}
-	/* Too small to be split off as a block of its own: from the start, as ever. */
-	if (adjust < gap_minimum)
-	{
-		return tlsf_memalign(tlsf, align, size);
 	}
 	if (align < ALIGN_SIZE)
 	{
 		align = ALIGN_SIZE;
 	}
-	/* As tlsf_memalign() asks, so that both serve the same sizes. */
-	block = block_locate_free(control, adjust_request_size(adjust + align + gap_minimum, align));
+	block = search_top(control, align, adjust, &fl, &sl, &gap);
 	if (block)
 	{
-		const tlsfptr_t start = tlsf_cast(tlsfptr_t, block_to_ptr(block));
-		const tlsfptr_t last = start + tlsf_cast(tlsfptr_t, block_size(block) - adjust);
-		const size_t gap = tlsf_cast(size_t,
-			(last & ~tlsf_cast(tlsfptr_t, align - 1)) - start);
-		/* The request had room for align and a whole free block before it. */
-		tlsf_assert(gap >= gap_minimum && "gap size too small");
-		block = block_trim_free_leading(control, block, gap);
+		remove_free_block(control, block, fl, sl);
+		if (gap)
+		{
+			block = block_trim_free_leading(control, block, gap);
+		}
 	}
 	return block_prepare_used(control, block, adjust);
+}
+
+/* Whether tlsf_memalign_top() would serve this now. */
+int tlsf_top_fits(tlsf_t tlsf, size_t align, size_t size)
+{
+	const size_t adjust = top_size(size);
+	size_t gap;
+	int fl, sl;
+	return adjust && search_top(tlsf_cast(control_t*, tlsf), align < ALIGN_SIZE ? ALIGN_SIZE : align, adjust, &fl, &sl, &gap);
 }
