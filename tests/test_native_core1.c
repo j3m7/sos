@@ -4,7 +4,7 @@
 // src/native/run_core1.c: core 1's side of a native program, from its start to its end, with real files
 // (tests/data/native). The arena is at a 32-bit address, and its code region is read-only while core 1's
 // side runs, as the MPU has it for the runner too: a write there ends the test. The program is a list of
-// calls in place of box_go(), core 0 a function called while core 1 waits.
+// calls in place of core1_place_go(), core 0 a function called while core 1 waits. The turns are tests/qemu's.
 
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 
 #include "core/core1.h"
+#include "core/core1_places.h"
 #include "core/core1_tick.h"
 #include "hardware/structs/sau.h"
 #include "hardware/sync.h"
@@ -27,8 +28,8 @@
 #define DIRTY  0xa5
 
 fake_sau_t fake_sau;
-core1_task_t core1_task;
 core1_pulse_t core1_pulse;
+static core1_place_t place;
 void loop_wake(uint32_t classes) { (void)classes; }
 
 // What the linker gives on a board. The routine isn't run from here: box_go() calls it.
@@ -77,7 +78,7 @@ static bool core0_answers;
 static void answer_mail(void) {
     if (t.mail != NATIVE_ASKED || !core0_answers)
         return;
-    CHECK_EQ(core1_pulse.waiting, CORE1_WAIT_CORE0);
+    CHECK_EQ(place.waiting, CORE1_WAIT_CORE0);
     mails[n_mails++ % 16] = t.req;
     memcpy(mail_data, t.data, sizeof mail_data);
     memset(t.data, 0x3c, sizeof t.data);
@@ -90,7 +91,7 @@ void core0_turn(void) {
     if (++turns > 100000)
         abort();                        // it waits for something that never comes
     if (stop_when_waiting)
-        core1_task.stop = true;
+        place.stop = true;
     if (core0_drains)
         drain();
     answer_mail();
@@ -111,30 +112,37 @@ void core0_turn(void) {
     t.stage = NATIVE_LOADED;
 }
 
-void box_switch_init(bool doubles) { (void)doubles; }
-
-// The clock, which goes on only in a sleep, and the tick, which must be off while the program runs.
+// The clock, which goes on only in a sleep.
 static uint64_t now;
-static bool ticks;
 static unsigned naps;
 static uint64_t stop_at;                // a stop is asked then; 0: never
 uint64_t time_us_64(void) { return now; }
-void core1_tick_resume(void) { ticks = true; }
-void core1_tick_stop(void) { ticks = false; }
-void core1_sleep(uint64_t until) {
-    CHECK(ticks && core1_pulse.waiting == CORE1_WAIT_SLEEP);
+static void nap(uint64_t until) {
+    CHECK_EQ(place.waiting, CORE1_WAIT_SLEEP);
     naps++;
     now += until - now < CORE1_TICK_US ? until - now : CORE1_TICK_US;
     if (stop_at && now >= stop_at)
-        core1_task.stop = true;
+        place.stop = true;
 }
+
+// The other place's turn: here core 0's, or nobody's.
+static unsigned pauses;
+void core1_place_wait(core1_place_t *p, uint64_t until) {
+    CHECK(p == &place && !core1_place_leaves(p));
+    if (until == UINT64_MAX && p->waiting != CORE1_WAIT_SLEEP)
+        core0_turn();
+    else
+        nap(until);
+}
+void core1_place_pause(core1_place_t *p) { pauses += p == &place; }
 
 fault_info_t fault_taken(void);
 fault_info_t fault_taken(void) { return (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true }; }
 
-box_back_t box_go(box_regs_t *r) {
+box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
+    CHECK(p == &place && r == &t.regs);
     CHECK_EQ(r->psp % 8, 0);
-    CHECK(!ticks && core1_pulse.waiting == CORE1_WAIT_NONE);
+    CHECK_EQ(p->waiting, CORE1_WAIT_NONE);
     CHECK_EQ(r->psplim, t.at.stack_low);
     uint32_t *frame = (uint32_t *)(uintptr_t)r->psp;
     if (entries++ == 0) {               // load_fix(), and the call it returns to
@@ -171,7 +179,7 @@ box_back_t box_go(box_regs_t *r) {
         abort();
     }
     if (stop_at_entry == entries)
-        core1_task.stop = true;
+        place.stop = true;
     memcpy(frame, calls[i].a, sizeof calls[i].a);
     frame[4] = calls[i].number;
     if (calls[i].over_frame) {
@@ -216,11 +224,11 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     memset(arena, DIRTY, BYTES);
     code_may(PROT_READ);
     memcpy(t.tty, tty, sizeof tty);
-    ticks = true;                       // the runner starts the tick
-    native_entry(&t);
-    CHECK(!ticks);
+    place.arg = &t;
+    place.waits = place.beats = 0;
+    native_entry(&place);
     code_may(PROT_READ | PROT_WRITE);
-    core1_task.stop = false;
+    place.stop = false;
     drain();
     return t.end;
 }
@@ -250,7 +258,8 @@ TEST(a_run) {
     CHECK_EQ(first_r9, t.at.table_at);
     CHECK_EQ(first_sp, t.at.stack_top);
     CHECK_EQ(first_pc | 1, t.at.entry);
-    CHECK_EQ(core1_pulse.waiting, CORE1_WAIT_NONE);
+    CHECK_EQ(place.waiting, CORE1_WAIT_NONE);
+    CHECK(place.waits > 0 && place.beats > 0 && pauses);        // for the stop rule, and the other place
 }
 
 TEST(output) {
@@ -343,7 +352,7 @@ TEST(stops) {
     CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_STOPPED);
     CHECK_EQ(entries, 0);
     fresh();
-    core1_task.stop = true;             // while it clears
+    place.stop = true;             // while it clears
     CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_STOPPED);
     CHECK_EQ(t.stage, NATIVE_CLEARING);
     fresh();
@@ -387,7 +396,7 @@ TEST(left_without_a_call) {
         CHECK_EQ(go("hello-O2", c, 2), NATIVE_FAULTED);
         CHECK_EQ(entries, leave_at);
         CHECK(t.fault.program && t.fault.cfsr == 0x82 && t.fault.addr == 0x20000000);
-        leave_how = BOX_CUT;
+        leave_how = BOX_LOOK;
         CHECK_EQ(go("hello-O2", c, 2), NATIVE_CUT);
         CHECK_EQ(entries, leave_at);
         CHECK(!t.fault.cfsr);

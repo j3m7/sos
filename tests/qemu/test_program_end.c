@@ -39,6 +39,7 @@ bool core1_mpu_boxed(void) { return true; }
 // --- core 0 -------------------------------------------------------------------------------------------
 
 static const box_regs_t *rings_for;     // NULL: SysTick does nothing
+static const box_regs_t *volatile marked;       // the program to be left: the bell only says "look"
 static uint32_t agent_runs;
 static bool agent_floats;               // and leaves values in s0 to s15
 
@@ -47,8 +48,10 @@ void agent(void) {
     agent_runs++;
     if (agent_floats)
         __asm volatile("vmov s0, %0\n vmov s7, %0\n vmov s15, %0" : : "r"(0x5ec4e7) : "s0", "s7", "s15");
-    if (rings_for)
-        box_cut(rings_for);
+    if (rings_for) {
+        marked = rings_for;
+        box_ring();
+    }
 }
 static void agent_in(uint32_t instructions, const box_regs_t *who) {
     rings_for = who;
@@ -70,6 +73,8 @@ typedef struct {
     uint32_t r4_r11[8], s[16], fpscr, msp, msplim, control, masks;
 } mine_t;
 
+static uint32_t go_rings __attribute__((used));
+static uint32_t looks;                  // BOX_LOOK, and the program went on
 // box_go() with the runner's registers all set, and looked at after it.
 static box_back_t __attribute__((naked, noinline)) go_with(box_regs_t *r, mine_t *before, mine_t *after) {
     (void)r, (void)before, (void)after;
@@ -83,6 +88,8 @@ static box_back_t __attribute__((naked, noinline)) go_with(box_regs_t *r, mine_t
         "mrs r3, msp\n"
         "str r3, [r1, #100]\n"
         "ldmia r1, {r4-r11}\n"
+        "ldr r1, =go_rings\n"
+        "ldr r1, [r1]\n"
         "bl box_go\n"
         "ldr r2, [sp, #64]\n"
         "stmia r2!, {r4-r11}\n"
@@ -104,12 +111,13 @@ static box_back_t __attribute__((naked, noinline)) go_with(box_regs_t *r, mine_t
         "movs r3, #0\n"
         "vmsr fpscr, r3\n"
         "vpop {s16-s31}\n"
-        "pop {r2, r4-r11, pc}\n");
+        "pop {r2, r4-r11, pc}\n"
+        ".ltorg\n");
 }
 
 static uint32_t msp_first;              // for the test of many
 
-static box_back_t go(void) {
+static box_back_t go_once(void) {
     static mine_t before, after;
     for (int i = 0; i < 8; i++)
         before.r4_r11[i] = 0x1000u + (uint32_t)i;
@@ -127,6 +135,18 @@ static box_back_t go(void) {
     CHECK(!(m33_hw->shcsr & M33_SHCSR_SVCALLPENDED_BITS));
     CHECK(!m33_hw->cfsr && !m33_hw->hfsr);
     return back;
+}
+// BOX_LOOK: it is marked, and stands where it was found.
+static box_back_t go(void) {
+    for (;;) {
+        go_rings = box_rings();
+        if (marked == &regs)
+            return BOX_LOOK;
+        box_back_t back = go_once();
+        if (back != BOX_LOOK)
+            return back;
+        looks++;
+    }
 }
 
 static void start(void (*fn)(void), box_regs_t *r) {
@@ -235,7 +255,7 @@ NAKED p_waits_outside(void) { __asm volatile("ldr r1, =_stack_top\n sub r1, #819
 NAKED p_masks(void) { __asm volatile("cpsid i\n cpsid f\n msr basepri, r0\n msr faultmask, r0\n b .\n"); }
 
 static void good_runs(void) {           // and finds nothing of the last one's
-    box_cut_clear();
+    marked = NULL;
     start(p_good, &regs);
     CHECK(to_the_end() == BOX_CALL);
     for (uint32_t i = 0; i < 8; i++)
@@ -267,7 +287,7 @@ static const struct {
 #define N_FAULTS (sizeof FAULTS / sizeof *FAULTS)
 
 static void one_fault(uint32_t i) {
-    box_cut_clear();
+    marked = NULL;
     start(FAULTS[i].fn, &regs);
     CHECK(to_the_end() == BOX_FAULT);
     fault_info_t f = fault_taken();
@@ -296,17 +316,17 @@ static void cuts(const char *name, void (*fn)(void), uint32_t upto, bool may_fau
     doing = name;
     cut_n = fault_n = early_n = 0;
     for (doing_n = 1; doing_n < upto; doing_n++) {
-        box_cut_clear();
+        marked = NULL;
         start(fn, &regs);
         agent_in(doing_n, &regs);
         box_back_t back = to_the_end();
-        CHECK(back == BOX_CUT || (may_fault && back == BOX_FAULT));
-        cut_n += back == BOX_CUT;
+        CHECK(back == BOX_LOOK || (may_fault && back == BOX_FAULT));
+        cut_n += back == BOX_LOOK;
         fault_n += back == BOX_FAULT;
-        early_n += back == BOX_CUT && regs.psp == NUM(stack + 256 - 8) && !regs.runner_exc;
+        early_n += back == BOX_LOOK && regs.psp == NUM(stack + 256 - 8) && !regs.runner_exc;
         agent_off();
-        if (back == BOX_CUT)
-            CHECK(go() == BOX_CUT);     // and it isn't entered again
+        if (back == BOX_LOOK)
+            CHECK(go() == BOX_LOOK);     // and it isn't entered again
         good_runs();
     }
     say("  %s: %lu cut, %lu of them before the entry, %lu faulted\n", name, (unsigned long)cut_n,
@@ -317,7 +337,7 @@ static void cuts(const char *name, void (*fn)(void), uint32_t upto, bool may_fau
 static void an_interrupts_floats(void) {
     doing = "an interrupt that uses floating point";
     doing_n = 0;
-    box_cut_clear();
+    marked = NULL;
     start(p_looks, &regs);
     agent_floats = true;
     agent_in(500, NULL);
@@ -331,19 +351,22 @@ static void an_interrupts_floats(void) {
 
 static void late_rings(void) {
     doing = "late rings";
-    // For one that is over, while the next one runs: at every instruction, and not cleared at all.
+    // For another one, at every instruction: this one goes on, every register as it was.
+    looks = 0;
     for (doing_n = 1; doing_n < 400; doing_n++) {
-        box_cut_clear();
+        marked = NULL;
         start(p_good, &regs);
         agent_in(doing_n, &other);
         CHECK(to_the_end() == BOX_CALL);
         CHECK(data[9] == 41 && data[10] == 51 && data[11] == 0x40d00000);
         agent_off();
     }
-    // For the same registers, used again: cleared at the start.
+    CHECK(looks > 50);
+    say("  rung for another: left %lu times, and it went on\n", (unsigned long)looks);
+    // A ring that nobody has looked at when the next one starts.
     start(p_exit, &regs);
     CHECK(to_the_end() == BOX_CALL);
-    box_cut(&regs);
+    box_ring();
     good_runs();
 }
 
@@ -361,10 +384,10 @@ static void many(void) {
             one_fault(doing_n / 3 % N_FAULTS);
             break;
         case 1:
-            box_cut_clear();
+            marked = NULL;
             start(p_busy, &regs);
             agent_in(100 + doing_n % 97, &regs);
-            CHECK(to_the_end() == BOX_CUT);
+            CHECK(to_the_end() == BOX_LOOK);
             break;
         case 2:
             good_runs();
@@ -382,8 +405,8 @@ int tests(void) {
     mpu_load(&t);
     fault_boot();
     fault_contain(stack, sizeof stack, true, true);
-    box_cut_init();
-    box_cut_listen();
+    box_ring_init();
+    box_ring_listen();
     box_switch_init(false);
     __asm volatile("msr msplim, %0" : : "r"(NUM(stack) + sizeof stack));   // any limit below, to see it kept
     good_runs();

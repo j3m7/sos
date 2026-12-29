@@ -216,7 +216,7 @@ else
 fi
 ends=false
 for f in "${changed[@]}"; do
-    [[ $f == src/core/@(core1_box|core1_user|fault|mpu|core1_regions)* || $f == tests/qemu/* ]] && ends=true
+    [[ $f == src/core/@(core1_box|core1_user|core1_turns|core1_places|fault|mpu|core1_regions)* || $f == tests/qemu/* ]] && ends=true
 done
 if $ends; then
     if command -v qemu-system-arm > /dev/null; then

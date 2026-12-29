@@ -652,7 +652,7 @@ if (ARM_GCC_EXE)
 endif()
 
 # src/core/core1.c as the Plus 2 W has it: how core 0 ends a task.
-add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_stoprule.c
+add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_places.c ${SOS_ROOT}/src/core/core1_stoprule.c
     ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_core1_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core1_runner/include ${SOS_ROOT}/src)
 target_compile_options(test_core1_runner PRIVATE -USOS_BOARD_PLUS2 -DSOS_BOARD_PLUS2=1)
@@ -667,7 +667,7 @@ add_test(NAME native_run COMMAND test_native_run)
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
-    ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_wait.c)
+    ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_core1 COMMAND test_native_core1)
