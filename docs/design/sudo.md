@@ -296,8 +296,8 @@ No release between step 1 and step 4: going back to older firmware (§4.3) is a 
 
 1. **The list** (§4; built): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
    and the page says so.
-2. **The two users** (§5.2): the fields renamed, every reader decided. No change in behaviour.
-3. **The password** (§6): the check with a job of its own, and the count, with host tests. Nothing calls
+2. **The two users** (§5.2; built): the fields renamed, every reader decided. No change in behaviour.
+3. **The password** (§6; built): the check with a job of its own, and the count, with host tests. Nothing calls
    them yet. The `failcount` health check looks at the new page too.
 4. **`sudo`** (§3, §5), Tab offering root's words after it, with its page, `man intro`, `commands.md`, `remote-access.md`, `SECURITY.md`,
    and users.md §5.5 and decision 3.
