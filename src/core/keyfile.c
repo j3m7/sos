@@ -230,7 +230,7 @@ const char *keyfile_result_text(keyfile_result_t r) {
     case KEYFILE_PASSWORD:   return "it has a password: take it off with 'openssl ec' on a PC";
     case KEYFILE_CURVE:      return "not a firmware signing key: those are of the curve secp256k1";
     case KEYFILE_COMPRESSED: return "its public half is compressed: on a PC, openssl ec -in <key.pem> "
-                                    "-conv_form uncompressed -out <new.pem>";
+                                    "-conv_form uncompressed -out <new.pem> (a public key: -pubin -pubout too)";
     case KEYFILE_BAD:        return "a damaged key";
     }
     return "?";
