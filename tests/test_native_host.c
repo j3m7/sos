@@ -385,9 +385,9 @@ void log_msg(int pri, const char *fmt, ...) {
     va_end(ap);
 }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
-bool script_may_control(const shell_t *s, uint16_t starter) { return !s->uid || s->uid == starter; }
-uint16_t script_uid(const shell_t *s) { return s->uid ? s->uid : SHELL_UID_NOBODY; }
-uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->uid; }
+bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
+uint16_t script_uid(const shell_t *s) { return s->login_uid ? s->login_uid : SHELL_UID_NOBODY; }
+uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->login_uid; }
 const fs_cred_t *files_cred_own(uint16_t uid) {
     static fs_cred_t own;
     own = uid ? FS_USER : FS_ROOT;
@@ -409,7 +409,7 @@ static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
 bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
     (void)g;
-    CHECK_EQ(who->uid, sh.uid);         // asked for who typed it, not for whom it runs as
+    CHECK_EQ(who->uid, sh.login_uid);         // asked for who typed it, not for whom it runs as
     *why = FS_OK;
     return !gate_shut;
 }
@@ -462,10 +462,10 @@ static void fresh(void) {
     memset(&other, 0, sizeof other);
     static const shell_io_t person;
     sh.io = &person;
-    sh.uid = 1000;
-    strcpy(sh.user, "ann");
+    sh.login_uid = 1000;
+    strcpy(sh.login_user, "ann");
     strcpy(sh.cwd, "/");
-    other.uid = 1001;
+    other.login_uid = 1001;
     no_stack = no_memory = no_start = gate_shut = chip_open = no_cred = failed = false;
     said[0] = out[0] = '\0';
     refusal = NULL;
@@ -769,8 +769,8 @@ TEST(refusals) {
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
         if (root) {
-            sh.uid = 0;
-            strcpy(sh.user, "root");
+            sh.login_uid = 0;
+            strcpy(sh.login_user, "root");
         }
         native("native /prog");
         CHECK(failed && !job && strstr(said, fs_strerror(FS_ACCES)));
@@ -931,8 +931,8 @@ TEST(user_del_and_a_second_start) {
     CHECK(!step(false));
     nothing_held();
     fresh();                            // root's isn't any user's
-    sh.uid = 0;
-    strcpy(sh.user, "root");
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
     native("native /prog");
     CHECK(t && !native_stop_user(0) && !place.stop);
     CHECK(!step(true));
@@ -940,7 +940,7 @@ TEST(user_del_and_a_second_start) {
     polls(1);
     nothing_held();
     fresh();                            // nor is one that nobody started
-    sh.uid = SHELL_UID_NOBODY;
+    sh.login_uid = SHELL_UID_NOBODY;
     native("native /prog");
     CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !place.stop);
     CHECK(!step(true));

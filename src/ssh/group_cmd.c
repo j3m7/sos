@@ -272,7 +272,7 @@ void id_command(shell_t *sh, char *args) {
         return;
     }
     if (!name) {
-        id_print(sh, sh->uid);
+        id_print(sh, shell_uid(sh));
         return;
     }
     int uid = config_user_find(settings(), name);

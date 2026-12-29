@@ -18,9 +18,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FW_RULES        16u
+#define FW_RULES        16u                 // about what is for the board
+#define FW_PASS_RULES   8u                  // about what passes through: in every list as many as were saved fit
 #define FW_RULE_LEN     12u                 // a rule as saved
-#define FW_RULE_TEXT    80u                 // the longest rule as text, and its end
+#define FW_PASS_LEN     (FW_RULE_LEN + 5u)  // one about what passes through
+#define FW_RULE_TEXT    96u                 // the longest rule as text, and its end
 #define FW_HEAD         56u                 // of a packet, fw_read() looks at no more
 
 // The interfaces, by number: saved, so never renumber one.
@@ -42,7 +44,12 @@ typedef struct {
     uint8_t tcp_flags;
     uint8_t icmp_type;
     uint16_t icmp_id;                       // echo requests and replies
-    // An ICMP error quotes the packet it is about.
+    uint8_t ttl;
+    bool passes;                            // the caller's: it is for another host (net/fw_pass.h)
+    // An ICMP error quotes the packet it is about. quoted_protocol: 0: nothing that can be read; TCP or UDP
+    // with these ports; ICMP: an echo request or reply, with this id.
+    uint8_t quoted_protocol;
+    uint16_t quoted_from_port, quoted_to_port;
     bool quotes_echo;                       // it is an echo request, and these are its:
     uint32_t quoted_from, quoted_to;
     uint16_t quoted_id;
@@ -79,10 +86,14 @@ typedef struct {
     uint32_t from;                          // the bits past the prefix are 0
     uint8_t prefix;                         // 0: from any address
     uint8_t interface;                      // or FW_ANY_INTERFACE
+    // About what the board passes on between its networks, not about what is for itself; and to where.
+    bool passes;
+    uint32_t to;
+    uint8_t to_prefix;
 } fw_rule_t;
 
 typedef struct {
-    fw_rule_t rule[FW_RULES];
+    fw_rule_t rule[FW_RULES + FW_PASS_RULES];
     uint8_t rules;
     bool open[FW_INTERFACES];               // the policy, for what no rule fits. False: closed
     bool chosen[FW_INTERFACES];             // root set it, so it isn't just the default
@@ -92,7 +103,8 @@ typedef struct {
 // A set of all zeros is closed on every interface, with no rules.
 
 // What decides about a packet that answers nothing of the board's: the rules in their order, then
-// the interface's policy. *rule: the one that did, or -1.
+// the interface's policy. *rule: the one that did, or -1. For one that passes only the rules about
+// those count, and then: from the board's own network it may, from the others not.
 fw_verdict_t fw_judge(const fw_set_t *s, const fw_packet_t *p, int *rule);
 
 // --- what to do ---------------------------------------------------------------------------------
@@ -123,6 +135,11 @@ typedef enum {
     FW_PROHIBITED,
 } fw_action_t;
 
+// May one more refusal go out? Counts it.
+bool fw_limit_refusal(fw_limit_t *l, uint32_t now_ms);
+// The refusal of a packet from its sender's view; FW_SILENT: it draws none.
+fw_action_t fw_refusal(const fw_packet_t *p);
+
 // All of it. for_us: the packet is for the address of the interface it came in on, not for a
 // broadcast or multicast address, which never draw an answer. *rule as fw_judge(), and -1 if it
 // didn't come to that.
@@ -131,7 +148,8 @@ fw_action_t fw_decide(const fw_set_t *s, fw_limit_t *l, const fw_packet_t *p, fw
 
 // --- as text, and as saved ----------------------------------------------------------------------
 
-// "drop ssh from 10.0.0.0/8 on wg". `from` and `on` may be left out: any. NULL, or what is wrong.
+// "drop ssh from 10.0.0.0/8 on wg". `from` and `on` may be left out: any. With `to`, any or an address, it is
+// about what passes through: "allow tcp 22 from 192.168.1.5 to 192.168.7.12 on wifi". NULL, or what is wrong.
 const char *fw_rule_parse(fw_rule_t *r, const char *text);
 void fw_rule_text(const fw_rule_t *r, char out[FW_RULE_TEXT]);
 const char *fw_interface_name(unsigned interface);          // NULL: there is none
@@ -141,5 +159,15 @@ void fw_rule_save(const fw_rule_t *r, uint8_t out[FW_RULE_LEN]);
 // len bytes of rules into s. False if one isn't a rule this firmware knows, as leaving it out could
 // open what it closed: then s has no rules and is closed on every interface.
 bool fw_rules_load(fw_set_t *s, const uint8_t *in, size_t len);
+// Is there no room for one more like r?
+bool fw_rules_full(const fw_set_t *s, const fw_rule_t *r);
+
+// The rules about what passes through are saved apart: firmware that passes nothing on doesn't miss them.
+void fw_pass_save(const fw_rule_t *r, uint8_t out[FW_PASS_LEN]);
+bool fw_pass_load(fw_set_t *s, const uint8_t *in, size_t len);      // added to s, after fw_rules_load()
+
+// Put rule r at place `at` (0: the first); there is room. The two kinds are kept apart, those about the board
+// first, as they are saved. Returns its place.
+unsigned fw_rule_put(fw_set_t *s, const fw_rule_t *r, unsigned at);
 
 #endif

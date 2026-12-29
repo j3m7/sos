@@ -224,7 +224,7 @@ static void host_setup(void) {
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
     out_clear();
 }

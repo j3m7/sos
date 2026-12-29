@@ -25,6 +25,11 @@
 // The count is the first minus the second. The sector is erased only when the attempts track
 // is full, which takes thousands of checks.
 //
+// The last page holds a second count, of the wrong answers to `sudo` (docs/design/sudo.md §6), in
+// two tracks of its own, so that someone guessing over SSH never makes the console wait. Whichever
+// count needs the sector erased, both are written back. Firmware from before `sudo` leaves that
+// page alone until it erases the sector.
+//
 // This file has no hardware in it and is unit tested on the host; core/failflash.c puts it on
 // the board's flash.
 
@@ -40,7 +45,10 @@
 // The two tracks: 7 pages each, after the marker's page. 14336 checks before an erase.
 #define FAILCOUNT_TRACK_BYTES (7 * FAILCOUNT_PAGE)
 #define FAILCOUNT_CAPACITY    (FAILCOUNT_TRACK_BYTES * 8u)
-// When the attempts track is full the sector is erased and the outstanding count written
+// The two tracks of `sudo`'s count: half a page each. 1024 checks before an erase.
+#define FAILCOUNT_SUDO_TRACK_BYTES (FAILCOUNT_PAGE / 2)
+#define FAILCOUNT_SUDO_CAPACITY    (FAILCOUNT_SUDO_TRACK_BYTES * 8u)
+// When an attempts track is full the sector is erased and the outstanding count written
 // back, capped at this: more than enough for the longest delay.
 #define FAILCOUNT_CARRY_MAX 64u
 
@@ -79,6 +87,11 @@ bool failcount_attempt(void);
 // The password was right: the count is zero again. False if that couldn't be written.
 bool failcount_clear(void);
 
+// The same three for `sudo`'s count. A check may start only if failcount_sudo_attempt() is true.
+unsigned failcount_sudo_get(void);
+bool failcount_sudo_attempt(void);
+bool failcount_sudo_clear(void);
+
 // What a sector holds, for the `failcount` health check and `health state-dump`. Reads only.
 typedef enum {
     FAILCOUNT_SECTOR_NONE,      // no sector to read (sector NULL)
@@ -92,6 +105,8 @@ typedef struct {
     unsigned attempts, cleared; // each track's count, as failcount_init() reads them (MARKED)
     bool stray;                 // a track has cleared bits after its count
     bool cleared_over;          // the cleared track is longer than the attempts track
+    unsigned sudo_attempts, sudo_cleared;   // `sudo`'s tracks
+    bool sudo_bad;              // either of the two faults above, in them
 } failcount_info_t;
 
 void failcount_inspect(const uint8_t *sector, failcount_info_t *out);

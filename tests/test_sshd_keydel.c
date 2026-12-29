@@ -130,10 +130,10 @@ TEST(a_session_knows_its_user_and_says_so) {
     login_as(1, key_a, sizeof(key_a), 0, 12);
     sshd_poll();
     CHECK(slot_shell[0] && slot_shell[1]);
-    CHECK_EQ(slot_shell[0]->sh.uid, alice);
-    CHECK(!strcmp(slot_shell[0]->sh.user, "alice"));
-    CHECK_EQ(slot_shell[1]->sh.uid, 0);
-    CHECK(!strcmp(slot_shell[1]->sh.user, "root"));
+    CHECK_EQ(slot_shell[0]->sh.login_uid, alice);
+    CHECK(!strcmp(slot_shell[0]->sh.login_user, "alice"));
+    CHECK_EQ(slot_shell[1]->sh.login_uid, 0);
+    CHECK(!strcmp(slot_shell[1]->sh.login_user, "root"));
     CHECK(!strcmp(slot_shell[0]->who, "alice/1"));
     CHECK(!strcmp(slot_shell[1]->who, "root/2"));
     CHECK(strstr(stub_printed, "logged in as alice (key laptop)\n"));
@@ -273,7 +273,7 @@ TEST(a_detached_shell_is_freed_when_its_key_is_no_longer_listed_for_its_user) {
     CHECK(config_key_remove_user(&cfg, 0, bob_uid, NULL));
     sshd_poll();
     CHECK_EQ(detached_count(), 1);                          // bob's went, alice's stays
-    CHECK(!strcmp((detach_get(0) ? detach_get(0) : detach_get(1))->sh.user, "alice"));
+    CHECK(!strcmp((detach_get(0) ? detach_get(0) : detach_get(1))->sh.login_user, "alice"));
     CHECK(config_key_remove(&cfg, 0));
     sshd_poll();
     CHECK_EQ(detached_count(), 0);

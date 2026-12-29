@@ -9,20 +9,33 @@
 
 #define ATTEMPTS_OFFSET (1 * FAILCOUNT_PAGE)
 #define CLEARED_OFFSET  (ATTEMPTS_OFFSET + FAILCOUNT_TRACK_BYTES)
-_Static_assert(CLEARED_OFFSET + FAILCOUNT_TRACK_BYTES <= FAILCOUNT_SECTOR, "two tracks fit");
+#define SUDO_ATTEMPTS_OFFSET (CLEARED_OFFSET + FAILCOUNT_TRACK_BYTES)
+#define SUDO_CLEARED_OFFSET  (SUDO_ATTEMPTS_OFFSET + FAILCOUNT_SUDO_TRACK_BYTES)
+_Static_assert(SUDO_CLEARED_OFFSET + FAILCOUNT_SUDO_TRACK_BYTES <= FAILCOUNT_SECTOR, "the tracks fit");
 
 static const uint8_t marker[8] = { 'S', 'O', 'S', 'F', 'A', 'I', 'L', '1' };
 
 static const failcount_store_t *st;
-static unsigned attempts, cleared;      // bits cleared in each track, as last read or written
-static unsigned extra;                  // counted in RAM only: flash couldn't take them
 static bool have_marker;
+
+// The two counts in the sector, each of two tracks.
+typedef struct {
+    size_t attempts_at, cleared_at;     // where its tracks start
+    size_t bytes;                       // how long each is
+    unsigned attempts, cleared;         // bits cleared in each, as last read or written
+    unsigned extra;                     // counted in RAM only: flash couldn't take them
+} count_t;
+enum { CONSOLE, SUDO, COUNTS };
+static count_t counts[COUNTS] = {
+    [CONSOLE] = { ATTEMPTS_OFFSET, CLEARED_OFFSET, FAILCOUNT_TRACK_BYTES, 0, 0, 0 },
+    [SUDO] = { SUDO_ATTEMPTS_OFFSET, SUDO_CLEARED_OFFSET, FAILCOUNT_SUDO_TRACK_BYTES, 0, 0, 0 },
+};
 
 // A track's count: its leading cleared bits, lowest bit of the first byte first. Bits are
 // cleared in that order, so anything after the first set bit isn't part of the count.
-static unsigned track_count(const uint8_t *track) {
+static unsigned track_count(const uint8_t *track, size_t bytes) {
     unsigned n = 0;
-    for (size_t i = 0; i < FAILCOUNT_TRACK_BYTES; i++) {
+    for (size_t i = 0; i < bytes; i++) {
         uint8_t b = track[i];
         if (b == 0) {
             n += 8;
@@ -40,12 +53,11 @@ static unsigned track_count(const uint8_t *track) {
 static void load(void) {
     const uint8_t *s = st->read(st->ctx);
     have_marker = s && memcmp(s, marker, sizeof(marker)) == 0;     // no sector: nothing stored
-    attempts = cleared = 0;
-    if (have_marker) {
-        attempts = track_count(s + ATTEMPTS_OFFSET);
-        cleared = track_count(s + CLEARED_OFFSET);
-        if (cleared > attempts)         // can't happen by our writes: don't make it a negative
-            cleared = attempts;
+    for (count_t *c = counts; c < counts + COUNTS; c++) {
+        c->attempts = have_marker ? track_count(s + c->attempts_at, c->bytes) : 0;
+        c->cleared = have_marker ? track_count(s + c->cleared_at, c->bytes) : 0;
+        if (c->cleared > c->attempts)   // can't happen by our writes: don't make it a negative
+            c->cleared = c->attempts;
     }
 }
 
@@ -76,15 +88,16 @@ static bool clear_bits(size_t offset, unsigned from, unsigned to) {
     return true;
 }
 
-// Erase and start the sector again holding `carry` outstanding attempts. If power is lost
-// between the erase and the writes the count is lost with it; that window opens once in
-// FAILCOUNT_CAPACITY checks, or when the sector held something else.
-static bool restart(unsigned carry) {
+// Erase and start the sector again holding carry[] outstanding attempts of each count. If power
+// is lost between the erase and the writes the counts are lost with it; that window opens once in
+// a track's capacity of checks, or when the sector held something else.
+static bool restart(const unsigned carry[COUNTS]) {
     uint8_t buf[FAILCOUNT_PAGE];
     if (!st->erase(st->ctx))
         return false;
     have_marker = false;
-    attempts = cleared = 0;
+    for (count_t *c = counts; c < counts + COUNTS; c++)
+        c->attempts = c->cleared = 0;
     const uint8_t *s = st->read(st->ctx);
     if (!s)
         return false;
@@ -97,63 +110,101 @@ static bool restart(unsigned carry) {
         memcmp(s, marker, sizeof(marker)))
         return false;
     have_marker = true;
-    if (!clear_bits(ATTEMPTS_OFFSET, 0, carry))
-        return false;
-    attempts = carry;
+    for (unsigned i = 0; i < COUNTS; i++) {
+        if (!clear_bits(counts[i].attempts_at, 0, carry[i]))
+            return false;
+        counts[i].attempts = carry[i];
+    }
     return true;
 }
 
 void failcount_init(const failcount_store_t *store) {
     st = store;
-    extra = 0;
+    for (count_t *c = counts; c < counts + COUNTS; c++)
+        c->extra = 0;
     load();
 }
 
-unsigned failcount_get(void) {
-    return attempts - cleared + extra;
+static unsigned outstanding(const count_t *c) {
+    return c->attempts - c->cleared + c->extra;
 }
 
-bool failcount_attempt(void) {
-    unsigned want = failcount_get() + 1;
+static unsigned capped(unsigned n) {
+    return n > FAILCOUNT_CARRY_MAX ? FAILCOUNT_CARRY_MAX : n;
+}
+
+// Clear the next n bits of a count's attempts track.
+static bool add(count_t *c, unsigned n) {
+    if (!clear_bits(c->attempts_at, c->attempts, c->attempts + n))
+        return false;
+    c->attempts += n;
+    return true;
+}
+
+static bool attempt(count_t *c) {
+    unsigned want[COUNTS], carry[COUNTS];
+    for (unsigned i = 0; i < COUNTS; i++) {
+        want[i] = outstanding(&counts[i]);
+        carry[i] = capped(want[i]);     // if the sector starts over: what only RAM held too
+    }
+    const unsigned me = (unsigned)(c - counts);
+    want[me]++;
+    count_t *other = &counts[!me];
     bool ok = true, restarted = false;
     if (!have_marker) {
-        ok = restart(0);
-    } else if (attempts >= FAILCOUNT_CAPACITY) {
-        unsigned carry = attempts - cleared;
-        ok = restart(carry > FAILCOUNT_CARRY_MAX ? FAILCOUNT_CARRY_MAX : carry);
+        ok = restart(carry);
+    } else if (c->attempts + c->extra >= c->bytes * 8u ||
+               other->attempts + other->extra > other->bytes * 8u) {
+        ok = restart(carry);
         restarted = true;
+    } else {
+        // What only RAM holds, as earlier writes failed, goes into flash with this one: a reboot
+        // must not give it back. The other count's too, if it takes it.
+        if (!add(other, other->extra))
+            load();
+        ok = add(c, c->extra);
     }
-    if (ok && clear_bits(ATTEMPTS_OFFSET, attempts, attempts + 1)) {
-        attempts++;
+    if (ok && add(c, 1)) {
         if (restarted)
-            want = failcount_get();     // the cap applied: that is the count now
+            for (unsigned i = 0; i < COUNTS; i++)   // the cap applied: these are the counts now
+                want[i] = counts[i].attempts - counts[i].cleared;
     } else {
         ok = false;
         load();                         // whatever flash holds now is what a reboot will see
     }
-    // Whatever flash did, the count in RAM never goes down here: what flash holds short of
-    // `want` (a restart that failed after its erase lost the carry) is made up in RAM.
-    unsigned flash_count = attempts - cleared;
-    extra = want > flash_count ? want - flash_count : 0;
+    // Whatever flash did, neither count in RAM goes down here: what flash holds short of `want`
+    // (a restart that failed after its erase lost the carry) is made up in RAM.
+    for (unsigned i = 0; i < COUNTS; i++) {
+        unsigned flash_count = counts[i].attempts - counts[i].cleared;
+        counts[i].extra = want[i] > flash_count ? want[i] - flash_count : 0;
+    }
     return ok;
 }
 
-bool failcount_clear(void) {
-    extra = 0;
-    if (!have_marker || cleared == attempts)
+static bool clear(count_t *c) {
+    c->extra = 0;
+    if (!have_marker || c->cleared == c->attempts)
         return true;
-    if (!clear_bits(CLEARED_OFFSET, cleared, attempts)) {
+    if (!clear_bits(c->cleared_at, c->cleared, c->attempts)) {
         load();                         // whatever did get written is what a reboot will see
         return false;
     }
-    cleared = attempts;
+    c->cleared = c->attempts;
     return true;
 }
 
+unsigned failcount_get(void) { return outstanding(&counts[CONSOLE]); }
+bool failcount_attempt(void) { return attempt(&counts[CONSOLE]); }
+bool failcount_clear(void) { return clear(&counts[CONSOLE]); }
+
+unsigned failcount_sudo_get(void) { return outstanding(&counts[SUDO]); }
+bool failcount_sudo_attempt(void) { return attempt(&counts[SUDO]); }
+bool failcount_sudo_clear(void) { return clear(&counts[SUDO]); }
+
 // Does a track have cleared bits past its count? Bits are cleared lowest first, so after the
 // count every bit must still be set.
-static bool track_stray(const uint8_t *track, unsigned count) {
-    for (unsigned bit = count; bit < FAILCOUNT_CAPACITY; bit++)
+static bool track_stray(const uint8_t *track, size_t bytes, unsigned count) {
+    for (unsigned bit = count; bit < bytes * 8u; bit++)
         if (!(track[bit / 8] & (1u << (bit % 8))))
             return true;
     return false;
@@ -175,9 +226,17 @@ void failcount_inspect(const uint8_t *sector, failcount_info_t *out) {
         return;
     }
     out->state = FAILCOUNT_SECTOR_MARKED;
-    out->attempts = track_count(sector + ATTEMPTS_OFFSET);
-    out->cleared = track_count(sector + CLEARED_OFFSET);
-    out->stray = track_stray(sector + ATTEMPTS_OFFSET, out->attempts) ||
-                 track_stray(sector + CLEARED_OFFSET, out->cleared);
-    out->cleared_over = out->cleared > out->attempts;
+    for (unsigned i = 0; i < COUNTS; i++) {
+        const uint8_t *at = sector + counts[i].attempts_at, *cl = sector + counts[i].cleared_at;
+        size_t bytes = counts[i].bytes;
+        unsigned attempts = track_count(at, bytes), cleared = track_count(cl, bytes);
+        *(i == SUDO ? &out->sudo_attempts : &out->attempts) = attempts;
+        *(i == SUDO ? &out->sudo_cleared : &out->cleared) = cleared;
+        *(i == SUDO ? &out->sudo_bad : &out->stray) = track_stray(at, bytes, attempts) ||
+                                                      track_stray(cl, bytes, cleared);
+        if (i == SUDO)
+            out->sudo_bad |= cleared > attempts;
+        else
+            out->cleared_over = cleared > attempts;
+    }
 }

@@ -32,7 +32,7 @@ static void start(void) {
 
 static void begin(void) {
     stub_reset();
-    stub_mail_uid = stub_sh.uid;
+    stub_mail_uid = stub_sh.login_uid;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     fake_core1_reset(zeros);

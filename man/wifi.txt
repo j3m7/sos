@@ -16,6 +16,7 @@ SYNOPSIS
     wifi ap set security wpa2 | wpa3 | wpa3-wpa2           (root)
     wifi ap set join on | off                              (root)
     wifi ap set domain <domain>                            (root)
+    wifi ap set forward on | off                           (root)
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -152,25 +153,47 @@ DESCRIPTION
         domain      what the names there end in, up to 30 characters; else
                     home.arpa. Two words or more, like bench.lan, or one of
                     lan, home and internal
+        forward     on: clients reach the joined network through the board.
+                    See below; off by default
 
     With 'join on' the board joins first, and starts its own network when it
-    has, or when it has looked for all the saved ones. There is one radio: its
-    own network is on the joined one's channel, and moves with it, in 1 to 2
-    seconds and without losing its clients. Nothing passes from one network
-    to the other. An address left at the default changes when the joined
-    network has the same ones, and the clients get new ones; one that you set
-    doesn't: the board's network stops, and 'wifi ap' says why. While a
-    network is joined the board itself looks clients up by their full names
-    only, NAME.home.arpa, or NAME.<domain> with one you set: a bare name is
-    the joined network's to answer. Two boards can't each join the other's
-    network.
+    has, or when it has looked for all the saved ones. There is one radio:
+    its own network is on the joined one's channel, and moves with it, in 1
+    to 2 seconds and without losing its clients. Nothing passes from one
+    network to the other, unless 'forward' is on. An address left at the
+    default changes when the joined network has the same ones, and the
+    clients get new ones; one that you set doesn't: the board's network
+    stops, and 'wifi ap' says why. While a network is joined the board
+    itself looks clients up by their full names only, NAME.home.arpa, or
+    NAME.<domain> with one you set: a bare name is the joined network's to
+    answer. Two boards can't each join the other's network.
 
     The board gives each client an address (DHCP) and shows it with the name
     the client gave, if no other has that name. An address set by hand on a
     client also works: take one below .10, as the board gives out those from
-    there on (in a /28, from the network's 4th on). It gives no router:
-    clients reach the board and each other, and nothing else, through this
-    network. A phone may leave it by itself for one with internet access.
+    there on (in a /28, from the network's 4th on). It gives no router
+    unless it forwards: clients reach the board and each other, and nothing
+    else, through this network. A phone may leave it by itself for one with
+    internet access.
+
+    'wifi ap set forward on' lets clients reach the joined network, in
+    firmware built for it ('version' lists FORWARD). Addresses aren't
+    translated (no NAT), so the network must know the way back:
+        - this network has an address of its own, set with 'wifi ap set
+          address', that nothing else there uses;
+        - 'wifi ap set join' is on, and the board's address on the joined
+          network stays the same ('net ip', or a reservation in the router);
+        - the router there has a route to this network through that address.
+          A host can have it instead: 'route add 192.168.7.0/24
+          192.168.1.20' on a SOS board.
+    Hosts of the joined network can answer clients but not start anything
+    with them, unless a rule lets them ('man fw'). The board then also
+    passes the clients' questions for other names on to the joined network's
+    DNS servers, but not those that end in 'domain': where the joined network
+    uses home.arpa too, set another. Nothing passes to or from the tunnel:
+    where that is the default route, clients reach only the joined network's
+    own hosts and what 'route' sends there, and other names aren't looked
+    up for them.
 
     Clients and the board reach each other by name: 'ssh NAME', or
     NAME.home.arpa (or the domain you set) where a bare name isn't looked

@@ -34,6 +34,14 @@ void fw_in_serves(struct udp_pcb *u);
 // True if lwIP may have the packet. False: it is dealt with, and freed.
 bool fw_in(struct pbuf *p, struct netif *inp);
 
+// Pass packets on between the board's own network and the joined one (docs/design/forwarding.md), or not, as from
+// the start. Only in firmware with SOS_FEATURE_FORWARD.
+void fw_in_forward(bool on);
+// Is this the packet that fw_in() has just let through to another host?
+bool fw_in_passes(const struct pbuf *p);
+// How many it let through since boot that came in on this interface.
+uint32_t fw_in_passed(unsigned interface);
+
 // The interface that has this address of the board's; FW_INTERFACES: none.
 unsigned fw_in_interface(uint32_t address);
 

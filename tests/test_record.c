@@ -48,8 +48,8 @@ static const shell_io_t ssh_io = {.name = "ssh", .identity = identity};
 static const shell_io_t bare_io = {.name = "other"};      // a channel with nothing to add
 
 static shell_t make(const shell_io_t *io, uint16_t uid, const char *user) {
-    shell_t sh = {.io = io, .uid = uid};
-    snprintf(sh.user, sizeof(sh.user), "%s", user);
+    shell_t sh = {.io = io, .login_uid = uid};
+    snprintf(sh.login_user, sizeof(sh.login_user), "%s", user);
     return sh;
 }
 

@@ -62,6 +62,17 @@ static settab_result_t rules_ok(const uint8_t *v, size_t len) {
     return fw_rules_load(&s, v, len) ? SETTAB_OK : SETTAB_DAMAGED;
 }
 
+// As above, for those about what passes through.
+static settab_result_t passes_ok(const uint8_t *v, size_t len) {
+    fw_set_t s = {0};
+    for (size_t i = 0; i < len; i += FW_PASS_LEN) {
+        settab_result_t r = rules_ok(v + i, FW_RULE_LEN);
+        if (r != SETTAB_OK)
+            return r;
+    }
+    return fw_pass_load(&s, v, len) ? SETTAB_OK : SETTAB_DAMAGED;
+}
+
 static settab_result_t policies_ok(const uint8_t *v, size_t len) {
     for (size_t i = 0; i < len; i += 2) {
         if (v[i] >= FW_INTERFACES || v[i + 1] > 1)
@@ -136,6 +147,8 @@ static const settab_field_t network_fields[] = {
     {.tag = 21 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_prefix), .max = 32},
     {.tag = 22 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_join), .max = 1},
     {.tag = 23 | SETREC_TAG_OPTIONAL, .kind = SETTAB_TEXT, NET(ap_domain)},
+    {.tag = 24 | SETREC_TAG_OPTIONAL, LIST_OF(pass, passes), .bytes = passes_ok},
+    {.tag = 25 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_forward), .max = 1},
 };
 
 const settab_t settings_network_table = {

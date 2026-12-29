@@ -203,7 +203,7 @@ static void make_key(shell_t *sh, const sshc_place_t *p, bool replace) {
         return;
     }
     char comment[SSHC_COMMENT_MAX + 1];
-    snprintf(comment, sizeof(comment), "%s@%s", sh->user, settings()->hostname);
+    snprintf(comment, sizeof(comment), "%s@%s", shell_user(sh), settings()->hostname);
     why = sshc_keybase_make(p->uid, comment, &k);
     if (!why)
         why = sshc_key_store(sh, p, &k);

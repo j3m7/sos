@@ -53,11 +53,11 @@ static void start(void) {
     memset(&con, 0, sizeof(con));
     memset(&ssh_sh, 0, sizeof(ssh_sh));
     con.io = &console_io;
-    con.uid = SHELL_UID_ROOT;
-    snprintf(con.user, sizeof(con.user), "root");
+    con.login_uid = SHELL_UID_ROOT;
+    snprintf(con.login_user, sizeof(con.login_user), "root");
     ssh_sh.io = &ssh_io;
-    ssh_sh.uid = SHELL_UID_ROOT;
-    snprintf(ssh_sh.user, sizeof(ssh_sh.user), "root");
+    ssh_sh.login_uid = SHELL_UID_ROOT;
+    snprintf(ssh_sh.login_user, sizeof(ssh_sh.login_user), "root");
     ssh_sh.slot = 2;
     nth_clear();
     nth_bind(&con);
@@ -122,22 +122,22 @@ TEST(an_unattended_root_never_takes_a_question_over) {
 // A scheduled entry never takes a user's either, its own user's or root's.
 TEST(an_unattended_shell_never_takes_a_users_question_over) {
     start();
-    ssh_sh.uid = 1000;
-    snprintf(ssh_sh.user, sizeof(ssh_sh.user), "alice");
+    ssh_sh.login_uid = 1000;
+    snprintf(ssh_sh.login_user, sizeof(ssh_sh.login_user), "alice");
     CHECK(!shell_question_taken(&ssh_sh, "mail add", SHELL_QUESTIONS(steps)));
     ssh_sh.ask.fn = step_a;
     ssh_sh.ask.started_us = nth_now_us;
     nth_now_us += 30ull * 60 * 1000000;
     con.io = &cron_io;
     CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
-    con.uid = 1000;
+    con.login_uid = 1000;
     CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
     CHECK(ssh_sh.ask.fn == step_a);
     CHECK_EQ(logged[0], 0);
     // Nor a command of a pipeline's, a script's or `watch`'s line, which can't ask.
     static max_align_t line[64];
     con.io = &console_io;
-    con.uid = SHELL_UID_ROOT;
+    con.login_uid = SHELL_UID_ROOT;
     con.job.chain = (void *)line;
     CHECK(shell_question_taken(&con, "mail add", SHELL_QUESTIONS(steps)));
     con.job.chain = NULL;
