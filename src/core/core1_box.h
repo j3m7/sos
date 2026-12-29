@@ -53,6 +53,7 @@ box_back_t box_go(box_regs_t *regs);
 // box_cut_clear(), which comes before every start: a ring that comes late ends nothing else.
 void box_cut(const box_regs_t *regs);
 void box_cut_clear(void);
+bool box_cut_asked(const box_regs_t *regs);     // core 1's runner, where it waits for something: the ring ends the wait
 void box_cut_init(void);                // core 0, at boot
 void box_cut_listen(void);              // core 1, each time it is launched
 // For exception handlers written in assembly: out of the program that runs, `back` is box_go()'s answer.

@@ -76,8 +76,8 @@ A script's interpreter is the firmware's own code, so nothing is loaded: the kin
 entered unprivileged, on the process stack, through the switch native programs use (§7). The
 runner stays privileged on the main stack. Everything in native.md §4 that is not about a
 program's file holds for a script too: the Non-secure state is closed, the stack has a limit the
-script can't change, coprocessors 0 and 7 are closed, core 1 is reset after every script before
-its memory is freed, a fault ends the script, a fault in the runner's own code resets the chip.
+script can't change, coprocessors 0 and 7 are closed, what a script can leave in the core is undone at its end
+([program-end.md](program-end.md) §4), a fault ends the script, a fault in the runner's own code resets the chip.
 
 The regions are a list of what is allowed. An address in none of them faults.
 

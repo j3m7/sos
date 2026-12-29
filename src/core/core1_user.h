@@ -81,12 +81,14 @@ enum {
     CORE1_USER_CALL_LINE,
 };
 
-// How a task's run without privilege ended, when it wasn't by its entry's return or a fault.
+// How a task's run without privilege ended, when it wasn't by its entry's return.
 typedef enum {
     CORE1_USER_FINE,
     CORE1_USER_BAD_STACK,               // a call with its stack pointer outside its part of the stack
     CORE1_USER_BAD_CALL,                // a call the runner doesn't know
     CORE1_USER_BAD_CHIP,                // core 1's security attribution isn't the expected one
+    CORE1_USER_FAULTED,                 // fault_taken() (core/fault.h) says at what
+    CORE1_USER_CUT,                     // core 0 had it taken off core 1 (box_cut(), core/core1_box.h)
 } core1_user_end_t;
 
 typedef struct {
@@ -102,11 +104,14 @@ typedef struct {
 const core1_user_stats_t *core1_user_stats(void);
 // Where core 1's stack starts, for a test that aims at it (core/core1.c); 0: none is taken.
 uint32_t core1_user_stack_low(void);
-// The task has stopped at something it may not do and waits to be collected; which.
+// The task ended in one of these ways and waits to be collected; which. Core 1 is back in core1.c's loop then.
 core1_user_end_t core1_user_ended(void);
+void core1_user_say(core1_user_end_t e);     // core 1's loop: the last thing it does for such a task
+// The task's registers, by which core 0 has it cut off.
+const box_regs_t *core1_user_regs(void);
 const char *core1_user_end_text(core1_user_end_t e);
 void core1_user_forget(void);
-// Core 0, when it cuts such a task off: the privileged stack's depth is measured for the statistics.
+// Core 0, when it had to reset core 1 under such a task: the privileged stack's depth, for the statistics.
 void core1_user_cut(void);
 
 // Core 0: the task is inside its wait for a line. The runner's word, from memory the task can't
@@ -114,10 +119,10 @@ void core1_user_cut(void);
 bool core1_user_in_line(void);
 
 // Core 1, the runner, with the table on: the kind's entry(arg) without privilege on `stack`, after
-// `mem`'s arena is cleared. Returns when the entry has. `stack_priv` is the part above, for the
+// `mem`'s arena is cleared. Returns when the task is over, and how it ended. `stack_priv` is the part above, for the
 // figures. The kind's tick is the runner's to start here, not its caller's.
-void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_span_t stack_priv,
-                    const core1_mem_t *mem);
+core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack,
+                                core1_span_t stack_priv, const core1_mem_t *mem);
 
 // The alarm's handler (core1_tick.c). Is the task that ticks one without privilege? Then a tick that
 // is due is given to core1_user_tick() with the handler's own EXC_RETURN, and the handler leaves with

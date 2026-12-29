@@ -315,7 +315,7 @@ static void out_drop(void) {
     script_out_tail = script_out_head;
 }
 
-// For the kind's `cut` (core/core1.h): core 1 was reset under the script. Its statics are core 0's now, and hold
+// For the kind's `cut` (core/core1.h): the script was taken off core 1. Its statics are core 0's now, and hold
 // whatever it had written: they get the answer a script that failed leaves.
 void script_host_cut(const char *why) {
     script_ans.seq = taken = script_req.seq;          // no request of its is answered any more: one

@@ -105,14 +105,21 @@ void core1_mpu_own(void) {}
 void core1_tick_start(void (*fn)(void)) { (void)fn; }
 void core1_tick_stop(void) {}
 void core1_tick_off(void) {}
-void core1_user_forget(void) {}
+static core1_user_end_t user_end;
+static box_regs_t user_regs;
+void core1_user_forget(void) { user_end = CORE1_USER_FINE; }
+void core1_user_say(core1_user_end_t e) { user_end = e; }
+const box_regs_t *core1_user_regs(void) { return &user_regs; }
+fault_info_t fault_taken(void) { return the_fault; }
 void core1_user_cut(void) {}
 bool core1_user_in_line(void) { return false; }
 bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) { (void)t, (void)m; return true; }
-core1_user_end_t core1_user_ended(void) { return CORE1_USER_FINE; }
-const char *core1_user_end_text(core1_user_end_t e) { (void)e; return ""; }
-void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t low, core1_span_t priv, const core1_mem_t *m) {
+core1_user_end_t core1_user_ended(void) { return user_end; }
+const char *core1_user_end_text(core1_user_end_t e) { (void)e; return "it asked"; }
+core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t low, core1_span_t priv,
+                                const core1_mem_t *m) {
     (void)k, (void)arg, (void)low, (void)priv, (void)m;
+    return CORE1_USER_FINE;
 }
 void bgcheck_judge_core1(bgcheck_core1_state_t *s, const bgcheck_core1_in_t *in, health_result_t *out) { (void)s, (void)in, (void)out; }
 
@@ -124,17 +131,20 @@ static bool plan(core1_regions_t *t, const core1_mem_t *m) { (void)t, (void)m; r
 static const box_regs_t *leaves(void) { return &regs; }
 static void was_cut(const char *why) { snprintf(cut_text, sizeof cut_text, "%s", why); }
 static const char *detail(void) { return "/prog"; }
+static const char *script_label(void) { return "x.lua"; }
 #define KIND .name = "native", .entry = entry, .boxed = true, .patience_s = 1, .plan = plan, .cut = was_cut, \
              .detail = detail, .stops_by_cut = true
 static const core1_kind_t leaving = { KIND, .leaves = leaves };
 static const core1_kind_t staying = { KIND };
+static const core1_kind_t script = { .name = "lua", .entry = entry, .boxed = true, .user = true, .patience_s = 10,
+                                     .cut = was_cut, .detail = script_label };
 
 static void begin(const core1_kind_t *k) {
     core1_mem_want_t want = {0};
     CHECK(core1_stack_take() && core1_memory_take(&want));
     CHECK(!core1_start(k, NULL));
     CHECK_EQ(core1_task.state, CORE1_START);
-    CHECK_EQ(leaves_told, k->leaves != NULL);
+    CHECK_EQ(leaves_told, k->leaves || k->user);
     CHECK(!rung_for_);
     core1_task.state = CORE1_RUNNING;
     resets = rings = clears = gives = 0;
@@ -267,7 +277,40 @@ TEST(a_fault_of_a_kind_that_waits) {
     CHECK_EQ(resets, 0);
 }
 
+// The runner has said how, core 1 is in its loop, and core 0 says it is over. Before that it "runs": whoever looks
+// first must not take it for a script that ended well.
+TEST(a_script_ends_without_a_reset_however_it_ends) {
+    static const struct { core1_user_end_t e; const char *cut, *log; } S[] = {
+        { CORE1_USER_FINE, "", "" },
+        { CORE1_USER_FAULTED, "x.lua stopped: bad memory access", "CFSR 0x00000082 address 0x20000000; only the task was ended" },
+        { CORE1_USER_BAD_CALL, "x.lua stopped: it asked", "only the task was ended" },
+        { CORE1_USER_CUT, "stopped: it ignored the stop, so it was cut off", "ignored a stop for 10 s: it was cut off" },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        begin(&script);
+        the_fault = (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true };
+        if (S[i].e == CORE1_USER_CUT) {
+            core1_stop();
+            polls(9000);
+            CHECK_EQ(rings, 0);
+            until_rung();
+            CHECK(rung_for_ == &user_regs);
+        }
+        if (S[i].e) {
+            core1_user_say(S[i].e);
+            CHECK(core1_running());
+            core1_poll();
+            CHECK_EQ(core1_task.state, CORE1_DONE);
+        }
+        CHECK(!strncmp(cut_text, S[i].cut, strlen(S[i].cut)) && !cut_text[0] == !S[i].cut[0]);
+        CHECK(strstr(logged, S[i].log));
+        over();
+        CHECK_EQ(resets, 0);
+    }
+}
+
 TEST_MAIN(
+    RUN(a_script_ends_without_a_reset_however_it_ends);
     RUN(boot_readies_the_ring);
     RUN(an_end_needs_no_reset);
     RUN(a_stop_ignored_rings_once_and_the_program_is_named);
