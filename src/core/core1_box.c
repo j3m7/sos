@@ -230,6 +230,10 @@ void box_ring(void) {
     multicore_doorbell_set_other_core((uint)bell);
 }
 
+void box_ring_own(void) {
+    multicore_doorbell_set_current_core((uint)bell);
+}
+
 uint32_t box_rings(void) {
     uint32_t n = rings;
     __dmb();                            // before the look at what they are about

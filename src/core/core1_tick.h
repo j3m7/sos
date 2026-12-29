@@ -44,9 +44,9 @@ void core1_tick_start(void (*fn)(void));
 void core1_tick_stop(void);
 // A tick for a kind that wants the alarm for its sleeps and has nothing to do in a tick.
 void core1_tick_nothing(void);
-// A task that ticks only at times (a native program's runner, whose program no interrupt cuts into): on
-// again, with the same `fn`, after a core1_tick_stop() of its own.
-void core1_tick_resume(void);
+// `fn` once at `at` (time_us_64()'s clock), instead of what the alarm was for; at once if that is past. It may come too
+// early for a time more than 15 minutes ahead, and comes again every CORE1_TICK_US until something else is asked for.
+void core1_tick_at(uint64_t at, void (*fn)(void));
 // Core 0, with core 1 held in reset: the alarm is off.
 void core1_tick_off(void);
 
