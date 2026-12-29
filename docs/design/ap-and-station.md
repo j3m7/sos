@@ -44,20 +44,23 @@ on channel 4. A ping every 50 ms each way.
 | the station leaves and joins again, the client pinging | the client stays, gap 0.3 to 1.3 s, 5 of 5, WPA2 and WPA3 (in one of them the station wasn't back after 20 s). It gets event 80 (a channel switch) while the station looks for its network. In an earlier run a WPA3 client stopped getting answers before the station left (3 of 16 pings) and stayed out through two of these; it had come back after a refused try, and the cause isn't known |
 | a scan of all channels | 0.65 s, gap 0.17 s on both sides |
 | a join by name that finds nothing | gap 0.17 s |
-| the access point stopped and started, the station joined | the station stays, gap 0.34 s, of which 0.3 s is the program's own pause; the client is back after 2.2 s, 3 of 3 |
+| the access point (WPA2) stopped and started, the station joined | the station stays, gap 0.34 s, of which 0.3 s is the program's own pause; the client is back after 2.2 s, 3 of 3 |
 | `maxassoc` with a network joined | 10, as alone |
-| power saving (PM2) on both boards | nothing lost, longest gap 0.11 s |
+| power saving (PM2), a ping every 1.1 s so that the radio sleeps in between, 15 s each: on neither, either and both boards | the client lost none, 14 of 14 each time; the round trip from the board to the router went from 6 to about 40 ms with it on, and one ping of 14 was lost there in two of the four |
 | TCP over the joined network, `ampdu_ba_wsize` 2 and 8 in turn, 8 times each | medians 1,108 and 1,067 KB/s from the board, 1,060 and 1,078 to it: no difference |
 | `WLC_GET_CHANNEL` during a scan | the hardware channel strays, the target channel doesn't |
 | WPA3 on both sides with different passphrases, either one first | each takes its own and refuses the other's and a wrong one |
-| WPA3 clients that leave and come back, retrying as SOS does | all in, after 1.6 to 15 s. Longer than 4 s: 6 of 18 with a network joined, 3 of 18 with the access point alone, too few to tell apart; the slow ones are those of access-point.md §3.3 |
-| two boards that each join the other's network | the second one doesn't get in, with WPA2 or WPA3, 4 of 4 combinations |
+| WPA3 clients that leave and come back, retrying as SOS does | all in, after 1.6 to 15 s. Longer than 4 s: 6 of 18 with a network joined, 3 of 18 with the access point alone, too few to tell apart |
+| the same with one try each | often refused, and in at the next try or the one after. With the access point alone and with a network joined the same, 4 of 8 each, whether the client left first or its chip was just reset. So it isn't the joined network; why WPA3 alone refuses a client that comes back isn't known (access-point.md §3.3 has it for transition mode) |
+| two boards that each join the other's network | the second one never gets in: 4 of 4 combinations of WPA2 and WPA3 with one try, and with WPA2 20 tries in 25 s, twice. The cause wasn't looked for |
+
+All but the power saving row ran with power saving off, SOS's default.
 
 Not tried: a router that changes its channel while the board is joined; a client on a WPA3 access point
 while the station is on a WPA3 network (the passphrases were tried with the station just gone from it, as
-that takes a third board); a Pico Plus 2 W; clients that aren't SOS boards; the driver without the event
-filter of §5, which the program had. The mesh also offers WPA3, and the program didn't get in with it in 40
-s, with no access point running; what SOS does there is a question of its own.
+that takes a third board; it is in the board run of §9); a Pico Plus 2 W; clients that aren't SOS boards;
+the driver without the event filter of §5, which the program had. The mesh also offers WPA3, and the program
+didn't get in with it in 40 s, with no access point running; what SOS does there is a question of its own.
 
 ## 3. The setting
 
@@ -99,7 +102,8 @@ takes the access point along, and its clients stay (§2). SOS restarts nothing f
 **It never starts during a scan or a join:** the driver sets the channel on the station's interface at the
 start, and a station that waits for its keys or its address is on one already, though `wifi_up()` is false.
 So the access point starts only with the station connected (`W_UP`) or idle between two attempts (`W_WAIT`,
-`W_OFF`), and no new attempt begins while it is starting. The channel is read right before the start, after
+`W_OFF`), no scan running (`cyw43_wifi_scan_active()`: a scan of root's or a script's comes in any state),
+and no new attempt or scan begins while it is starting. The channel is read right before the start, after
 the key is worked out.
 
 **The channel shown** by `wifi ap` is the chip's target channel, read with each look at the client list,
@@ -107,13 +111,18 @@ with "the joined network's" beside it. The hardware channel strays during a scan
 for a start without a network.
 
 **A channel the country doesn't allow** (12 or 13, `ap_conf_channel()`): with the joined network there, the
-access point doesn't start and says why. If the chip takes it there later, SOS stops it. The joined network
-stays.
+access point doesn't start and says why. If the chip takes it there later, SOS stops it at the next look at
+the channel, which comes after each connection and every 30 s. The joined network stays.
 
 **The station works as on any board.** Its rounds, joins by name, the second scan and the move to a stronger
-access point cost the clients 0.2 to 1.3 s each, so nothing is left out, and hidden networks are found.
-`wifi scan`, Tab's completion of network names and a script's scan work. `wifi connect`, `set`, `add` and
-`remove` leave the access point up.
+access point stay as they are, and hidden networks are found. What was measured of it cost the clients 0.2
+to 1.5 s; the move itself, and a join by name repeated for 30 s, are part of the board run (§9). `wifi
+scan`, Tab's completion of network names and a script's scan work. `wifi connect`, `set`, `add` and `remove`
+leave the access point up.
+
+**WPA3 on both at once** is offered, as the passphrases are kept apart. If the board run shows that a client
+doesn't get in with WPA3 while the station is on a WPA3 network, the access point is WPA2 only then: `wifi
+ap` says so, and a saved `wpa3` doesn't start, never something weaker than was chosen.
 
 **What still restarts the access point by itself** is an address that collides (§6), and the driver starting
 the chip again. Such a restart changes the address and nothing else: what root has set since (`wifi ap set`,
@@ -221,14 +230,16 @@ not whether a network is saved, and if it was, the trial waits for `wifi_up()`.
 Board run for step 3, minutes not hours: SSH from the LAN and from a client at the same time; nothing passes
 between the networks (a client and a LAN host each get a route to the other's subnet through the board, or
 no packet would come to it; `fw`'s counters show the drops); the joined network taken away and brought back,
-a client that stays through it; a board that joins another board's network with the defaults on both, and a
-new passphrase waiting: the old one still gets in after the address has moved; restart, and both are back.
+a client that stays through it; the board joined to a WPA3 network with a WPA3 client on its own (three
+boards); a saved network that isn't there, for a minute, with a client; a board that joins another board's
+network with the defaults on both, and a new passphrase waiting: the old one still gets in after the address
+has moved; restart, and both are back.
 
 No soak is planned.
 
 Left out: the station and the access point on different channels (the chip has one radio); joining 5 GHz
-networks (the radio has none); two boards that each join the other's network (the chip doesn't do it, §2);
-forwarding (#1811).
+networks (the radio has none); two boards that each join the other's network (the second doesn't get in,
+§2); forwarding (#1811).
 
 ## 10. Decisions
 
