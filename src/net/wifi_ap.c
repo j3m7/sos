@@ -496,10 +496,14 @@ static void look_around(void) {
         later(not_here);
         return;
     }
+    // Alone, it stays: the tunnel is off then (net/wg_if.c), and root may be connected through this network.
+    if (wifi_ap_alone())
+        return;
     ap_joined_t j = joined_network();
     const char *clash = ap_conf_clash(settings_network(), &j, lwip_ntohl(address.addr), on_prefix, on_set);
     if (clash) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: stopped, to start with another address: %s", clash);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, on_set ? "wifi ap: stopped: %s"
+                : "wifi ap: stopped, to start with a free address: %s", clash);
         start_again();
     }
 }
@@ -515,8 +519,7 @@ void wifi_ap_poll(void) {
     case A_OFF:
     case A_WAIT:
         if (time_reached(next)) {
-            if (state == A_OFF)
-                since = get_absolute_time();
+            since = get_absolute_time();
             begin();
         }
         break;

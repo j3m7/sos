@@ -337,7 +337,8 @@ void updrun_poll(void) {
 void updrun_start(slot_id_t slot, const char *version) {
     updtrial_record_t r = {.outcome = UPDTRIAL_STARTED, .slot = slot == SLOT_B};
     const sos_config_t *c = settings();
-    bool joined = wifi_ap_on() && !wifi_ap_alone() ? wifi_up() : c->wifi[0].ssid[0] != '\0';
+    // Also while `wifi ap set join on` still waits for this restart.
+    bool joined = wifi_ap_on() ? wifi_up() : c->wifi[0].ssid[0] != '\0';
     r.had = (uint8_t)((settings_has_owner_secret() ? UPDTRIAL_HAD_CONFIG : 0u) |
                       (joined ? UPDTRIAL_HAD_WIFI : 0u) |
                       (c->key_count ? UPDTRIAL_HAD_SSH : 0u) |

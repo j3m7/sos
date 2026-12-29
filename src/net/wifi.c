@@ -1528,7 +1528,8 @@ ap_station_t wifi_station(void) {
     return (ap_station_t){
         .joined = state == W_UP,
         // The chip logging in again is a join too.
-        .busy = state == W_SCANNING || state == W_CONNECTING || state == W_VERIFY || relogin,
+        .busy = state == W_SCANNING || state == W_CONNECTING || state == W_VERIFY ||
+                (state == W_UP && relogin),
         .scanning = board_radio_ok() && cyw43_wifi_scan_active(&cyw43_state),
         .networks = state != W_OFF,
         .round_failed = failed_rounds != 0,

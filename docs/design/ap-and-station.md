@@ -166,10 +166,10 @@ defaults. The joined network's address comes from outside and can't be chosen; t
 - **Address set by root:** it isn't changed behind root's back. The access point doesn't start while it
   overlaps the joined network's or the tunnel's subnet, and says so with the remedy (`wifi ap set address`),
   as with the tunnel today.
-- **Checked** when the access point starts and whenever the station's address or netmask changes: a new
+- **Checked** when the access point starts and, with `join on`, whenever the station's address or netmask changes: a new
   lease, another network, `net ip`; and whenever the tunnel's address, the routes or the DNS servers change.
-  The tunnel goes off today when it overlaps `ap` (`place()`, `src/net/wg_if.c`); with an address left at
-  the default `ap` moves instead. If they overlap then, the board's network stops at once and starts again
+  The tunnel goes off today when it overlaps `ap` (`place()`, `src/net/wg_if.c`); with an address left at the default `ap` moves instead. With `join off` it stays as it was, and the
+  tunnel off: root may be connected through it, and has no other way in. If they overlap then, the board's network stops at once and starts again
   by the rules above, its clients with new addresses. The joined network never yields: it may be how root is
   connected.
 - Until the main loop gets there both interfaces have the subnet. No packet crosses over: an answer leaves

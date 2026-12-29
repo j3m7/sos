@@ -365,6 +365,18 @@ TEST(a_network_of_its_own_beside_a_joined_one) {
         }
 }
 
+// `wifi ap set join on` was saved, and counts from the restart on: the board wasn't joined.
+TEST(joining_begins_with_the_update) {
+    setup(SLOT_A, 12000);
+    own_network = true;
+    beside = station = joined = false;                                     // what wifi_up() says while it is alone
+    updrun_start(SLOT_B, "v9.9.9");
+    boot(SLOT_B);
+    beside = joined = true;
+    CHECK(!loop_until(301));
+    CHECK_EQ(buys, 1);
+}
+
 // It comes up well, but as a board that was never set up: it can't read what is there.
 TEST(an_image_that_lost_the_settings) {
     for (int w = 0; w < 3; w++) {
@@ -511,6 +523,7 @@ TEST(what_can_fail_before) {
 TEST_MAIN(RUN(kept_after_a_minute); RUN(right_whatever_the_rom_does); RUN(confirmed_twice);
           RUN(a_sector_that_takes_more_than_one_repair); RUN(given_up_when_something_is_missing);
           RUN(a_network_of_its_own); RUN(a_network_of_its_own_beside_a_joined_one);
+          RUN(joining_begins_with_the_update);
     RUN(an_image_that_lost_the_settings);
           RUN(an_image_that_lost_the_network_record); RUN(not_kept_by_hand_without_the_settings);
           RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)
