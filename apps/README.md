@@ -10,7 +10,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`geom/`](geom/DESIGN.md), [`foil/`](foil/DESIGN.md), [`vlm/`](vlm/DESIGN.md), [`airfoils/`](airfoils/DESIGN.md) | an aircraft's geometry, 2D airfoil analysis, vortex-lattice analysis, the airfoils they share |
 | [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
-| `mail/` | the start of mail as a program ([design](../docs/design/mail-program.md)): a viewer for one message, tried on the PC only, no package yet |
+| [`mail/`](mail/README.md) | mail as a program, `pmail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | `irc/` | a small IRC client, the first program with connections of its own ([design](../docs/design/program-net.md)): for images with the test commands, no package yet |
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
@@ -35,7 +35,7 @@ pkg install --unsigned files-1.0.0.tgz tui-1.0.0.tgz web-1.0.0.tgz     # on the 
 ```
 
 Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `mailfilter`, `vpnconf`,
-`web`, `tetris` and `cc`. The airfoil database is the user's `~/airfoils`. **Installed before by `install.sh`?** The files
+`web`, `tetris`, `pmail` and `cc`. The airfoil database is the user's `~/airfoils`. **Installed before by `install.sh`?** The files
 in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to replace them.
 
 ## Packages
@@ -43,7 +43,7 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 `PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
-`just packages` builds Tetris and `cc` first, makes all the packages, and ends with the new ones and their directory:
+`just packages` builds Tetris, `pmail` and `cc` first, makes all the packages, and ends with the new ones and their directory:
 
 | | |
 |---|---|
@@ -203,5 +203,5 @@ On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100
 on a PC. `just packages` builds both; `pack.py` alone leaves them out until they are built.
 
 **Their source packages**, `<name>-<version>-source.tgz`, are made beside them, to be published with them: the licences ask
-for it. `tetris`'s has Tetris alone; `cc`'s has the compiler, the C library and the scripts, and builds without a download.
+for it. `tetris`'s has Tetris alone; `mail`'s has all of pmail, to build it on the board with `make` ([mail/README.md](mail/README.md)); `cc`'s has the compiler, the C library and the scripts, and builds without a download.
 `pkg` doesn't install them. A change in `sdk/` needs a new version of `cc` before a new Tetris can be packed.
