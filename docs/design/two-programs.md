@@ -1,7 +1,7 @@
 # Two programs on core 1, taking turns when one waits
 
 Status (2026-12-29): **a design, nothing of it is built.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
-of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers and one open question, §10 says what is not verified.
+of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers, §10 says what is not verified.
 
 ## 1. What it gives, and what not
 
@@ -13,7 +13,7 @@ Two native programs run at once. While one waits for a key, a file, the network 
 **What stays as it is:**
 
 - **A program that computes keeps core 1** until its next call. The other one waits, however long that is. A compiler calls often, a program that only calculates doesn't.
-  The timer of step 3 ends this, and question 5 has a way to end most of it sooner.
+  The sixth pull request (§7) ends most of this, and the timer of step 3 the rest.
 - **Two connections for the whole board** (`TLS_MAX_USER_CONNS`), whoever opens them: programs, `fetch`, `http`. The IRC client holds one all the time and a mail sync takes one while it runs. A
   third is refused, a scheduled sync's too. A connection needs 64 KB of free SRAM to start, so more than two isn't planned.
 - **A script or a card job needs core 1 alone.** With a mail reader open, `lua` is refused as today, and so is `sd check`. A script beside programs is step 3.
@@ -155,6 +155,7 @@ Each a pull request of its own, with a review:
 | 3 | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
 | 4 | The second program, without a full screen: start, stop, `core1`, `&` | §8, without screens |
 | 5 | Two full screens; cron | the rest of §8 |
+| 6 | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5) | a key is answered while the other one computes; how much slower that one gets |
 
 In 2 and 3 nothing changes for the user, so a mistake in them shows before two programs can hide it.
 
@@ -176,20 +177,17 @@ go on with every register as it was. `run.sh repairs` gets the new rules.
 
 No soak without the user's word.
 
-## 9. Answers and a question
+## 9. Answers (the user, 2026-12-29)
 
-The user, 2026-12-29, all as recommended:
+All as recommended:
 
 1. **One user may have both places.** Others then wait, until they or root look at `core1`.
 2. **Two full screens at once,** in two sessions.
 3. **6 open files for each program,** though two can use up the 12 of ordinary users. A larger table would cost memory all the time.
 4. **First come, first served,** no priorities, also for `&` and cron.
-
-Open:
-
-5. **May core 0's answer interrupt a program that computes?** With §3 a ring can do that at any time. Core 0 would ring when it has something for a program that waits: an answer, a key, room for its output, a piece of its file.
-   That one would have its turn at once while a calculation in the other place stands still for a moment. A sleep that ends isn't core 0's doing, so for that the alarm has to interrupt too. Recommended: yes, as a sixth pull request after the five of §7. Then only two programs that *both* compute need step 3's timer.
-   The price: a program is interrupted more often, and how much that slows it has to be measured.
+5. **What core 0 has for a waiting program may interrupt one that computes,** as a sixth pull request after the other five. With §3 a ring can do that at any time. Core 0 rings for an answer, a key, room for the output, a piece
+   of the file. The waiting program has its turn at once, while a calculation in the other place stands still for a moment. A sleep that ends isn't core 0's doing, so for that the alarm has to interrupt too. Then only
+   two programs that *both* compute need step 3's timer. The price: a program is interrupted more often, and how much that slows it is measured.
 
 ## 10. Not verified
 
