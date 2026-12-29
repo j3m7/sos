@@ -25,4 +25,4 @@ Apps as signed tar files, installed with what they need ([design](../../docs/des
 
 Tests: `tests/test_pkg.c` (the pure parts), `tests/test_pkg_cmd.c` (the command, in memory and over ext4, stopped
 at every step, and with each call to the card failing once), `tests/pkg-packed.sh` (the apps' own packages, as `apps/pack.py` makes them),
-`tests/fuzz/fuzz_pkg.c`. `pkg-packed.sh` also holds `pkg pack` to `pack.py`: the same `PKG` for each app.
+`tests/fuzz/fuzz_pkg.c`. `pkg-packed.sh` also holds `pkg pack` to `pack.py`: the same `PKG` for each app in Lua.
