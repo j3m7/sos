@@ -87,7 +87,8 @@ channel, so they are done before the board's network is on the air.
 
 1. At boot, and after `wifi ap on`, the access point waits until the station is connected (about 5 s as a
    rule), or its first round of saved networks has failed. After 40 s it doesn't wait for the rest of the
-   round: the attempt under way is ended (`cyw43_wifi_leave()`), and counts as failed.
+   round: a scan that runs is waited out (10 s at most), a join under way is ended (`cyw43_wifi_leave()`),
+   and the attempt counts as failed.
 2. Connected: it starts on the joined network's channel, read from the chip (`WLC_GET_CHANNEL`). `wifi ap
    set channel` doesn't count then, and `wifi ap` shows whose channel it is.
 3. Not connected: it starts on its own channel, as today, and the station goes on looking.
@@ -113,6 +114,9 @@ set since (`wifi ap set`, `key new`) waits for a start that root asks for, as `w
 router's new channel would put a new passphrase on the air unannounced, and with WPA3, where the chip takes
 that only after a reboot, the network wouldn't come back at all. So the running name, passphrase and
 security are kept, the passphrase as a secret in RAM that is wiped when the network stops for good.
+That holds for a restart that follows at once. A network that is down because it couldn't start (its address
+overlaps, no memory) reads the saved settings at each new try, as today (`begin()`, `src/net/wifi_ap.c`), so
+that `wifi ap set address` is a remedy.
 
 **Looking for a network with clients on the air** costs them a gap, so while the access point is up:
 
@@ -123,15 +127,15 @@ security are kept, the passphrase as a secret in RAM that is wiped when the netw
   before the access point starts: at boot, or with `wifi connect`;
 - the second scan after a join (`W_VERIFY`) and the move to a stronger access point are left out;
 - `wifi scan` works, and says that clients may notice. Tab's completion of network names shows only what is
-  saved: a key press shouldn't cost the clients anything. A script's scan (`src/script/script_net.c`) is
-  asked for like `wifi scan`, so it works too; both use `wifi_names_start()`, which gets to know who asks.
+  saved: a key press shouldn't cost the clients anything. A script's scan (`src/script/script_net.c`) was
+  asked for, so it works too. Tab and the script both use `wifi_names_start()`, which gets to know who asks.
 
 **What makes the station join anew** (`wifi_reconnect()`) differs in what it does to the access point:
 
 | | The access point |
 |---|---|
 | `wifi connect` | goes down first, and the order above starts again: the way to a hidden network. Root who is logged in through the access point is told that the session ends |
-| `wifi set`, `add`, `remove`, `prefer`, `setup` | stays up; the station leaves and looks again as after a lost link |
+| `wifi set`, `add`, `remove`, `setup` | stays up; the station leaves and looks again as after a lost link |
 | a lost link | stays up |
 
 ## 5. Keeping the two apart in the driver
