@@ -159,7 +159,7 @@ static const char *add(job_t *j, const char *before, const char *rel, bool of_cc
         heap_release(HEAP_FILES, f);
         return "too many files: its PKG would be over 32 KB";
     }
-    memmove(&j->file[i + 1], &j->file[i], (j->files - i) * sizeof(j->file[0]));
+    memmove((void *)&j->file[i + 1], (const void *)&j->file[i], (j->files - i) * sizeof(j->file[0]));
     j->file[i] = f;
     j->files++;
     j->text_len += FILE_LINE + n;
