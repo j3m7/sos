@@ -219,10 +219,14 @@ TEST(place_beside_routes) {
     memset(&net, 0, sizeof(net));
     memcpy(net.wg_allowed[0], "\0\0\0\0\0", 5);
     memcpy(net.wg_allowed[1], "\xc0\xa8\0\0\x10", 5);
-    net.wg_allowed_count = 2;
+    memcpy(net.wg_allowed[2], "\x80\0\0\0\x01", 5);
+    net.wg_allowed_count = 3;
     CHECK_EQ(place(NULL), A1);                          // there is no tunnel
     tunnel(0x0a090001u, 24);
     CHECK_EQ(place(NULL), A2);
+    net.wg_allowed[1][4] = 1;                           // half of everything
+    CHECK_EQ(place(NULL), A1);
+    net.wg_allowed[1][4] = 16;
     memcpy(net.wg_dns[0], "\xac\x16\x04\x35", 4);
     net.wg_dns_count = 1;
     CHECK_EQ(place(NULL), A3);

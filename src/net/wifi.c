@@ -503,12 +503,12 @@ static bool relogin;
 static uint32_t relogin_ms;
 static volatile bool sent_away;         // by the access point, or the test command: the chip won't log in by itself
 
-_Static_assert(WIFI_EVENT_LINK == CYW43_EV_LINK, "the driver's number");
+_Static_assert(WIFI_EVENT_LINK == CYW43_EV_LINK && WIFI_EVENT_OF_AP == CYW43_ITF_AP, "the driver's numbers");
 #define REASSOC_IND     10u                 // the chip's event: a client has associated again
 void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
-    if (wifi_event_for_driver(ev->interface == CYW43_ITF_AP, ev->event_type))
+    if (wifi_event_for_driver(ev->interface, ev->event_type))
         __real_cyw43_cb_process_async_event(data, ev);
     if (ev->interface == CYW43_ITF_STA &&
         (ev->event_type == CYW43_EV_DEAUTH_IND || ev->event_type == CYW43_EV_DISASSOC_IND))

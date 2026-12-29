@@ -46,7 +46,7 @@ static void show(shell_t *sh) {
     own_name(name);
     uint32_t a;
     uint8_t prefix;
-    wifi_ap_place(&a, &prefix);
+    const char *taken = wifi_ap_place(&a, &prefix);
     address_text(a, prefix, address, sizeof(address));
     unsigned channel = ap_conf_channel(settings_network(), settings()->wifi_country);
     // Up: what is on the air, and beside it what was set since.
@@ -72,7 +72,9 @@ static void show(shell_t *sh) {
     char now[PREFIX_TEXT + 4];
     address_text(s.address, s.prefix, now, sizeof(now));
     shell_printf(sh, "address:   %s\n", s.up ? now : address);
-    if (new_address)
+    if (s.up && taken)
+        shell_printf(sh, "           it won't start again: %s\n", taken);
+    else if (new_address)
         shell_printf(sh, "           %s from the next start on\n", address);
     if (!s.up)
         return;

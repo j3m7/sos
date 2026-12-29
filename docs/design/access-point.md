@@ -262,8 +262,9 @@ The access point's netif is an Ethernet-like one too, so today it would be taken
   `allow` rules for `any`: one such as `allow http` opens the web server on `ap` as well.
 - **The policy needs no new room:** the network record holds up to 4 (`NET_POLICIES`), and saves
   only those that differ from the default.
-- **Its subnet must not overlap** the station's network or the tunnel's. While they do, the access
-  point doesn't start, and says why. The tunnel's check (`place()`, [wireguard.md](wireguard.md)
+- **Its subnet must not overlap** the station's network or the tunnel's. An address left at the default
+  moves out of the way ([ap-and-station.md](ap-and-station.md) §6). With one that root set the access
+  point doesn't start while they overlap, and says why. The tunnel's check (`place()`, [wireguard.md](wireguard.md)
   §5.4) looks only at Wi-Fi today; it looks at `ap` too.
 - **What the board sends to 255.255.255.255 or multicast** goes to Wi-Fi (`route_find()`,
   routing.md §3). The servers' sockets are bound to `ap`, which lwIP routes without the hook
@@ -407,7 +408,7 @@ Wi-Fi starts. Its longest is 664 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
 | security | `wpa2`, the default; `wpa3`; `wpa3-wpa2` (§3.3). One that was chosen is told from the default, which may change then |
 | channel | 1 to 13, as the country allows; default 6 |
-| address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board: it must be changed before a board forwards (§13, stage 3) |
+| address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board (or the next free one: [ap-and-station.md](ap-and-station.md) §6): it must be changed before a board forwards (§13, stage 3) |
 
 - **The derived key (§3.1) isn't stored.** It is worked out from the name and the passphrase at each
   start, in slices of the main loop, as for a joined network (`src/net/wifi_psk.c`): half a second. Stored,

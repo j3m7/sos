@@ -14,10 +14,11 @@
 #include <stdbool.h>
 
 #define WIFI_EVENT_LINK     16u             // the chip's number, and the driver's CYW43_EV_LINK
+#define WIFI_EVENT_OF_AP    1u              // the interface, CYW43_ITF_AP
 
 // Of the access point's events only the link's: the driver keeps that for each interface.
-static inline bool wifi_event_for_driver(bool access_point, unsigned type) {
-    return !access_point || type == WIFI_EVENT_LINK;
+static inline bool wifi_event_for_driver(unsigned interface, unsigned type) {
+    return interface != WIFI_EVENT_OF_AP || type == WIFI_EVENT_LINK;
 }
 
 #endif

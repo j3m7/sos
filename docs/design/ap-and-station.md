@@ -227,7 +227,7 @@ not whether a network is saved, and if it was, the trial waits for `wifi_up()`.
 |---|---|---|
 | 1 | The trial of §2: done, 2026-12-29 | the results are in §2; §4 follows them |
 | 2 | Groundwork, useful without the rest (done, 2026-12-29): events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), full names (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
-| 3 | `wifi ap set join`, the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
+| 3 | `wifi ap set join`, the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial, full names also during the second scan after a join (`W_VERIFY`, where `wifi_up()` is false) | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
 
 Board run for step 3, minutes not hours: SSH from the LAN and from a client at the same time; nothing passes
 between the networks (a client and a LAN host each get a route to the other's subnet through the board, or
