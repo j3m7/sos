@@ -63,6 +63,15 @@ TEST(between_two_tries) {
     CHECK_EQ(ap_order(&s, false, UINT32_MAX), AP_ORDER_WAIT);
 }
 
+// One saved network that isn't there: tries of 30 s and a second between them, as wifi.c does.
+TEST(one_that_is_not_there) {
+    uint32_t ms = 0;
+    ap_station_t s = {.networks = true, .busy = true};
+    for (; ms < 200000 && ap_order(&s, false, ms) == AP_ORDER_WAIT; ms += 100)
+        s.busy = ms % 31000 < 30000;
+    CHECK(ms > 30000 && ms < 31000);
+}
+
 TEST(scans) {
     ap_station_t s = {.joined = true, .networks = true, .scanning = true};
     CHECK_EQ(ap_order(&s, false, 0), AP_ORDER_WAIT);
@@ -72,4 +81,4 @@ TEST(scans) {
     CHECK_EQ(ap_order(&s, true, 0), AP_ORDER_WAIT);
 }
 
-TEST_MAIN(RUN(starts); RUN(between_two_tries); RUN(scans);)
+TEST_MAIN(RUN(starts); RUN(between_two_tries); RUN(one_that_is_not_there); RUN(scans);)

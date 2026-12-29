@@ -93,7 +93,7 @@ takes the access point along, and its clients stay (§2). SOS restarts nothing f
 **The station goes first at boot,** so that the usual start costs nobody even that gap:
 
 1. At boot, and after `wifi ap on`, the access point waits until the station is connected (about 5 s as a
-   rule), or its first round of saved networks has failed. After 40 s it waits only for a scan or a join under way to end, and for a scan 60 s at most: the driver takes one that the chip never took for running for ever.
+   rule), or its first round of saved networks has failed. After 25 s it waits only for a scan or a join under way to end (so about 33 s from power-on with one saved network that isn't there, as a try for it takes 30 s), and for a scan 60 s at most: the driver takes one that the chip never took for running for ever.
 2. Connected: it starts on the joined network's channel, read from the chip (`WLC_GET_CHANNEL`).
 3. Not connected: it starts on its own channel (`wifi ap set channel`), as today, and the station goes on
    looking.
@@ -166,12 +166,13 @@ defaults. The joined network's address comes from outside and can't be chosen; t
 - **Address set by root:** it isn't changed behind root's back. The access point doesn't start while it
   overlaps the joined network's or the tunnel's subnet, and says so with the remedy (`wifi ap set address`),
   as with the tunnel today.
-- **Checked** when the access point starts and, with `join on`, whenever the station's address or netmask changes: a new
-  lease, another network, `net ip`; and whenever the tunnel's address, the routes or the DNS servers change.
-  The tunnel goes off today when it overlaps `ap` (`place()`, `src/net/wg_if.c`); with an address left at the default `ap` moves instead. With `join off` it stays as it was, and the
-  tunnel off: root may be connected through it, and has no other way in. If they overlap then, the board's network stops at once and starts again
-  by the rules above, its clients with new addresses. The joined network never yields: it may be how root is
-  connected.
+- **Checked** when the access point starts and, with `join on`, whenever the station's address or netmask
+  changes: a new lease, another network, `net ip`; and whenever the tunnel's address, the routes or the DNS
+  servers change. If they overlap then, the board's network stops at once and starts again by the rules
+  above, its clients with new addresses. The joined network never yields: it may be how root is connected.
+  The tunnel is off while it overlaps `ap` (`place()`, `src/net/wg_if.c`), and comes up when `ap` has moved.
+  With `join off` a running network stays as it is, and the tunnel off: root may be connected through it,
+  and has no other way in.
 - Until the main loop gets there both interfaces have the subnet. No packet crosses over: an answer leaves
   by the interface that has its source address, and a source is taken only from where its route leads
   (`route_source_ok()`).
