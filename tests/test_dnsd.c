@@ -135,7 +135,7 @@ TEST(another_domain) {
         CHECK_EQ(ask("dev-1.home.arpa", A), REFUSED);
         CHECK_EQ(dnsd_lookup(&d, now, "dev-1.home.arpa", 15, false), 0);
         CHECK(ask("dev-1", A) == OK && ask(zones[i], A) == OK);
-        // The longest name of a client, and the longest question's room is not in use.
+        // The longest name of a client, in full.
         CHECK(ask("12.4.168.192.in-addr.arpa", PTR) == OK && got == len + 12 + 33 + strlen(zones[i]) + 2);
         CHECK(!memcmp(out + got - 5, "\3lan", 5) || i == 2);
     }
