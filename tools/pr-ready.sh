@@ -214,6 +214,17 @@ elif $firmware; then
 else
     note SKIP "features-fast" "no firmware change"
 fi
+ends=false
+for f in "${changed[@]}"; do
+    [[ $f == src/core/@(core1_box|fault|mpu|core1_regions)* || $f == tests/qemu/* ]] && ends=true
+done
+if $ends; then
+    if command -v qemu-system-arm > /dev/null; then
+        step "a program's ends, on QEMU" tests/qemu/run.sh
+    else
+        note SKIP "a program's ends, on QEMU" "no qemu-system-arm here; tests/qemu/README.md"
+    fi
+fi
 if $man; then
     step "man pages" tools/man-bundle.sh --check
 fi

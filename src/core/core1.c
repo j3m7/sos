@@ -105,6 +105,10 @@ const char *core1_stack_peak_kind(void) {
 static core1_regions_t regions;         // a boxed task's, made by core 0 before its start
 static core1_stop_t stopping;           // what a task asked to stop has shown since
 #endif
+#ifdef CORE1_USER
+static core1_ring_t ring;               // core 1 was rung for, to leave its program
+static core1_stop_verdict_t rung_for;   // ... and why
+#endif
 
 static volatile bool unguarded;         // a task began without the table for SOS's own code
 
@@ -115,6 +119,9 @@ bool core1_guarded(void) {
 static void core1_main(void) {
     core1_mpu_own();                    // before anything else: each reset turns the MPU off
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
+#ifdef CORE1_USER
+    box_cut_listen();
+#endif
     for (;;) {
         while (core1_task.state != CORE1_START)
             __wfe();
@@ -152,10 +159,17 @@ static void core1_main(void) {
 
 // --- core 0 --------------------------------------------------------------------------------------
 
+#ifdef SOS_TEST_COMMANDS
+static unsigned resets;                 // of core 1 since boot, but for those that park it
+#endif
+
 // Hold core 1 in reset. Only where it holds nothing: idle in its loop, or in a resettable task or
 // a boxed one.
 static void hold(void) {
     multicore_reset_core1();            // nothing runs on the stack now
+#ifdef SOS_TEST_COMMANDS
+    resets++;
+#endif
 #ifdef CORE1_MPU
     fault_contained_clear();            // one that came just before belongs to no later task
 #endif
@@ -173,6 +187,9 @@ static void stack_give(void) {
 
 static void park(void) {
     hold();
+#ifdef SOS_TEST_COMMANDS
+    resets--;
+#endif
     stack_give();
 }
 
@@ -327,10 +344,14 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     if (k->boxed && !(task_user ? user_plan() : k->plan && k->plan(&regions, &memory)))
         return "its memory can't be protected (a bug)";
     if (task_user)                      // where its frames are: its part of the stack
-        fault_contain(stack, CORE1_STACK, true);
+        fault_contain(stack, CORE1_STACK, true, false);
     else if (k->plan)                   // a program's stack is in its memory
-        fault_contain(memory.arena, memory.arena_len, true);
+        fault_contain(memory.arena, memory.arena_len, true, k->leaves);
     stopping = (core1_stop_t){0};
+#endif
+#ifdef CORE1_USER
+    ring = (core1_ring_t){0};
+    box_cut_clear();                    // a ring for the last one ends nothing of this one
 #endif
     kind = k;
     task_arg = arg;
@@ -350,7 +371,7 @@ void core1_end(void) {
     if (core1_task.state != CORE1_DONE)
         return;
 #ifdef CORE1_MPU
-    if ((kind->plan || task_user) && launched)
+    if (((kind->plan && !kind->leaves) || task_user) && launched)
         hold();                         // nothing the program left pending outlives it
 #endif
     meter_core1_end();
@@ -454,13 +475,9 @@ static void cut_off(const char *why) {
     core1_wake();
 }
 
-bool core1_collect_fault(void) {
-    fault_info_t f;
-    if (!core1_running() || !fault_contained(&f))
-        return false;
-    // Before anything is logged: that can write flash, which comes back here (core/flashop.c).
-    hold();
-    char what[112], why[160];
+void core1_fault_text(const fault_info_t *at_fault, char *why, size_t cap) {
+    fault_info_t f = *at_fault;
+    char what[112];
     fault_describe(&f, fault_panic_text(&f), what, sizeof(what));
     const char *name = task_label();
     log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s", name, what);
@@ -475,12 +492,32 @@ bool core1_collect_fault(void) {
     else
         snprintf(last_fault, sizeof(last_fault), "%.18s: %.20s", name, fault_what(f.cfsr));
     faults += !(f.program && kind->plan);
-    snprintf(why, sizeof(why), "%.32s stopped: %s", name, what);
+    snprintf(why, cap, "%.32s stopped: %s", name, what);
+}
+
+bool core1_collect_fault(void) {
+    fault_info_t f;
+    if (!core1_running() || !fault_contained(&f))
+        return false;
+    // Before anything is logged: that can write flash, which comes back here (core/flashop.c).
+    hold();
+    char why[160];
+    core1_fault_text(&f, why, sizeof(why));
     cut_off(why);
     return true;
 }
 
 #ifdef CORE1_USER
+void core1_cut_text(char *why, size_t cap) {
+    if (rung_for == CORE1_STOP_TOO_LONG)
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "core 1: %.32s hadn't ended %u s after a stop: it was cut off",
+                task_label(), CORE1_STOP_TOTAL_S);
+    else
+        log_msg(SOS_LOG_KERN | SOS_LOG_INFO, "core 1: %.32s stopped: it made no call, so it was cut off",
+                task_label());
+    snprintf(why, cap, "%s: stopped", task_label());
+}
+
 // A task without privilege that asked the runner for what it may not: the runner waits for this.
 static bool collect_user(void) {
     core1_user_end_t e = core1_user_ended();
@@ -506,6 +543,23 @@ static bool collect_user(void) {
 
 // A stop the task doesn't act on (core/core1_stoprule.h).
 static void stop_poll(void) {
+#ifdef CORE1_USER
+    if (ring.last_us && core1_running()) {      // core 1 is about to leave its program
+        if (!core1_ring_late(&ring, time_us_64())) {
+            loop_due(time_us_64() + CORE1_RING_LOOK_US);
+            return;
+        }
+        __dmb();
+        if (!core1_running())
+            return;
+        hold();
+        box_cut_clear();
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "core 1: %.32s couldn't be taken off it: core 1 was reset",
+                task_label());
+        cut_off("stopped: core 1 had to be reset");
+        return;
+    }
+#endif
     core1_stop_look_t look = {
         .asked = core1_running() && core1_task.stop && will_cut(kind),
         .waiting = waiting_word(),
@@ -517,6 +571,15 @@ static void stop_poll(void) {
     core1_stop_verdict_t v = core1_stop_judge(&stopping, &look, look.asked ? kind->patience_s : 0);
     if (v == CORE1_STOP_GOES_ON)
         return;
+#ifdef CORE1_USER
+    if (kind->leaves) {
+        rung_for = v;
+        core1_ring_late(&ring, time_us_64());
+        box_cut(kind->leaves());
+        loop_due(time_us_64() + CORE1_RING_LOOK_US);
+        return;
+    }
+#endif
     hold();
     if (v == CORE1_STOP_IGNORED && kind->stops_by_cut) {
         char why[128];
@@ -606,6 +669,8 @@ void core1_check_dump(health_print_fn print, void *arg) {
              "core1: running %d, cancel %d, waiting %d, beats %lu, for %lu s, %s", c.running,
              core1_task.stop, c.waiting, (unsigned long)c.beats, (unsigned long)c.run_s,
              c.name ? c.name : "-");
+    print(arg, line);
+    snprintf(line, sizeof(line), "core1: %u resets since boot, parking left out", resets);
     print(arg, line);
 }
 #endif

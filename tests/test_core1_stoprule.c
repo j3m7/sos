@@ -203,6 +203,21 @@ TEST(what_core_0_takes_a_wait_for) {
     }
 }
 
+// Core 1 was rung for: late after 100 ms that core 0 has seen, whatever a flash write took in between.
+TEST(a_ring_is_late_by_what_core_0_saw) {
+    core1_ring_t r = {0};
+    uint64_t now = 5000000;
+    CHECK(!core1_ring_late(&r, now));
+    for (int ms = 1; ms < 100; ms++)
+        CHECK(!core1_ring_late(&r, now += 1000));
+    CHECK(core1_ring_late(&r, now += 1000));
+    r = (core1_ring_t){0};
+    CHECK(!core1_ring_late(&r, now));
+    for (int i = 0; i < 4; i++)
+        CHECK(!core1_ring_late(&r, now += 3000000));
+    CHECK(core1_ring_late(&r, now += 3000000));
+}
+
 TEST_MAIN(
     RUN(silence_ends_at_the_patience);
     RUN(new_waits_are_no_progress);
@@ -218,4 +233,5 @@ TEST_MAIN(
     RUN(nothing_a_task_writes_puts_off_the_total);
     RUN(the_clocks_run_once_core_0_closes_the_prompt);
     RUN(what_core_0_takes_a_wait_for);
+    RUN(a_ring_is_late_by_what_core_0_saw);
 )

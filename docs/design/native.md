@@ -129,8 +129,8 @@ flash and write and execute all of the programs' memory: its box is wider than t
   about 0.1 s per MB of PSRAM (phase 2).
 - **Nothing of the program outlives it.** The floating point unit saves its registers late, into
   the stack frame of the code that was interrupted. Left pending when a program ends, that write
-  could land in memory given to someone else. So core 1 is reset after every native program,
-  however it ended, before its arena is freed.
+  could land in memory given to someone else. So the late saving is off on core 1, and what else a
+  program can leave is undone at its end ([program-end.md](program-end.md) §4). Core 1 isn't reset.
 - **Interrupts go on.** Unprivileged Secure code can't mask them, so the pause a flash write asks
   of core 1 still works. If the program's stack pointer is bad at that moment, the pause becomes a
   fault instead, and lua-arena.md §5.6's rule for a fault during a flash write covers it.
@@ -551,7 +551,7 @@ way to a DMA channel, so what was checked stays as it was.
   refuse until it is closed.
 - **When the program ends, however it ends**, its entry has returned or it was cut off, so nothing of
   it runs. Core 0 closes the program's own handles, one per pass of its loop (`fs_close_owner()` can't:
-  every credential is core 0's), and then calls `core1_end()`, which resets core 1 and frees the
+  every credential is core 0's), and then calls `core1_end()`, which frees the
   memory. The main loop drives this, not the shell's job, which may be gone with its session. What was
   written stays, as after a killed program elsewhere: nothing is removed or rolled back. A write core 0
   had begun is finished or fails as a whole request of at most 4 KB, so no lock of the file system is

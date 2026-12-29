@@ -604,7 +604,8 @@ survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
   at a breakpoint, which without a debugger hangs until the watchdog). Both cores share the
   table, so a fault on core 1 resets the device too, instead of leaving core 1 dead. The exception is a
   boxed task (a script or a native program on the Plus 2 W, `core1_user.h`, `fault.h`): its fault is recorded, and core 0
-  resets core 1 and ends the task (`core1_collect_fault()`, docs/design/lua-arena.md §5.6).
+  resets core 1 and ends the task (`core1_collect_fault()`, docs/design/lua-arena.md §5.6). A native program is
+  left without that reset: the handler goes back to the runner (`box_leave()`, docs/design/program-end.md).
 - **Panic:** `PICO_PANIC_FUNCTION=sos_panic` (CMake). The record holds the caller's address and
   the address of the message, which the next boot prints if it is the same build.
 - **Stack canary:** `__stack_chk_fail()`, which a function built with `-fstack-protector-strong`

@@ -1,0 +1,13 @@
+# Tests on QEMU's Cortex-M33
+
+What only a processor can show: exceptions, stacks, privilege. `run.sh` builds the switch into a program
+(`src/core/core1_box.c`) and the fault handler (`src/core/fault.c`) as they are, for QEMU's `mps3-an524`, and runs
+`test_program_end.c`: every way a program ends, and that the next one finds nothing of it. It takes about 5 s.
+
+`run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
+to fail. A minute; run it when the test or one of the two files changes.
+
+- Needs `qemu-system-arm` and `arm-none-eabi-gcc`. `just pr-ready` runs `run.sh` when a change touches what it builds; CI doesn't.
+- Core 0 is the SysTick interrupt, and the doorbell a timer whose interrupt also stays up until it is cleared.
+- `-icount` makes an instruction a tick: each run is the same, and an interrupt can come at every instruction.
+- Not in it: the real doorbell, the real second core, flash writes, timing. A board shows those.
