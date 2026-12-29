@@ -110,8 +110,9 @@ NO_CARD_LUA_REFUSED = ("lua: root's alone", "lua -e 'print(1 + 1)'",
                        [r"no adopted card to read /sys/bin/lua from: only root may start Lua"])
 
 # Instead, on an image built for no carrier (`version`: "..., no carrier)"; build-targets.md §3):
-# there is no card code at all. Its commands, log files and health rows aren't there, and Lua's
-# file functions answer "no card on this board" (script_bridge.h, SCRIPT_NO_CARD).
+# there is no card code at all. Its commands, log files and health rows aren't there, nor is Lua's
+# `io`, and `require` answers "no card on this board" (script_bridge.h, SCRIPT_NO_CARD). TLS trusts
+# the roots built into the image, as there is no file with others.
 NO_CARRIER_TEXT = "no card on this board"
 
 
@@ -151,8 +152,8 @@ NO_CARRIER_STEPS = [
     ("log: no files", absent("log", r"^files:"), None),
     ("health: no card rows", absent("health", r"^(card|sd-bus|sd-check) "), None),
     ("sd: not a command", "sd", [r"unknown command"]),
-    ("lua: no card", "lua -e 'print(sos.features().FILES, io.open(\"/x\"))'",
-     [r"^false\tnil\t" + NO_CARRIER_TEXT + "$"]),
+    ("tls roots: built-in", "tls roots", [r"^built-in: \S.*ISRG Root X1"]),
+    ("lua: no io", "lua -e 'print(sos.features().FILES, io)'", [r"^false\tnil$"]),
     ("lua: require", "lua -e 'print(pcall(require, \"nosuch\"))'", [NO_CARRIER_TEXT]),
     ("fetch: no file", "fetch https://letsencrypt.org/robots.txt", [r"usage: fetch .*no card"]),
     ("fetch -", "fetch https://letsencrypt.org/robots.txt - | wc", [r"^[1-9]\d* \d+ \d+$"]),
@@ -238,7 +239,8 @@ def ssh_steps_named(run, ssh, names):
 def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False):
     steps = SSH_STEPS
     if no_card:
-        steps = [s for s in SSH_STEPS if s[0] not in CARD_STEPS] + \
+        left_out = CARD_STEPS | ({"tls roots"} if no_carrier else set())
+        steps = [s for s in SSH_STEPS if s[0] not in left_out] + \
             (NO_CARRIER_STEPS if no_carrier else NO_CARD_STEPS)
         if not no_carrier and not is_root(ssh):     # an image with no card code has no gate
             steps = [s for s in steps if s[0] not in LUA_STEPS] + [NO_CARD_LUA_REFUSED]
