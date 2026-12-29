@@ -97,23 +97,35 @@ kept offline or on one machine is enough. With none, the console remains the way
 
 ### 4.3 The record
 
-A new field of the system record ([settings-store.md](settings-store.md)): one array of at most 8
-marks, each the first 8 bytes of the SHA-256 of a trusted key's blob. Its tag is the next free one,
-with `SETREC_TAG_OPTIONAL`. It isn't `SETTAB_SECRET`, as provisioning writes it in an unsealed record.
+A trusted key is stored with the uids it is listed for ([settings-store.md](settings-store.md), the
+system record's tag 4). "May sudo" is one more entry in that list, **65535**, which is no user's: uids
+end at 65533, and 65534 is "nobody". There is no new field.
 
-- **Upgrading** changes nothing: a record without the field has nobody on the list.
-- **Older firmware** ignores the field and keeps it. The keys are ordinary users' keys there, and
-  there is no `sudo`: it fails closed. A mark on a root listing would be worse either way: if older
-  firmware may ignore it, the key has full root there; if it may not, the whole record is "newer", and
-  the board has no users, keys or Wi-Fi.
-- **A mark with no such key is dropped** when the record is loaded, as a Wi-Fi network's stored key
-  is. One case is left: older firmware removes a key and later trusts the same key again; after the
-  upgrade it is on the list again.
-- **Room is short.** The record's longest list is 3,415 bytes of 4,036, and 512 must stay free, which
-  leaves 109. The array takes 68 at most and leaves 41 for every later field. Whole hashes would take
-  about 260 and not fit.
-- **Why 8 bytes are enough:** to pass for a key on the list, another key must have the same mark,
-  about 2^64 tries, and root must have trusted it.
+- **Room:** none is taken. A key has 8 places, for root and 7 users. A key listed for root needs no
+  mark, so 7 users and the mark fit. Only a key listed for root and all 7 users has no place for it:
+  `key add` says so, and `key del <n> root` makes one.
+- **It goes where the key goes:** nothing else refers to it, so no mark is left behind.
+- **It is no login.** A login looks up a name, and no name gives 65535. `config_user_name()` goes on
+  answering that there is no such user. What handles the list knows the entry by itself: the check of
+  a loaded record (`users_valid_keys()`), `config_key_add()`, removing a user from a key, and the
+  names `key list` and the log show. An entry alone, with no user other than root, isn't accepted.
+- **Upgrading** changes nothing: no key has the entry.
+- **Going back to firmware from before `sudo`** works while no key has it. With one, the older firmware
+  finds a user that doesn't exist and refuses the whole system record as "newer": no users, keys or
+  Wi-Fi, so the board is off the network. It fails closed, and nothing is erased or written over.
+
+> **Before going back to older firmware,** take `+sudo` off every key: `key del <n> +sudo`. If it was
+> forgotten, flash the newer firmware again over USB and everything is back. **Don't run
+> `config reset`,** though the older firmware's message offers it: it erases the settings for good,
+> with the secret that opens an encrypted card.
+
+`man key` says the same. An update that goes back by itself isn't affected: no setting can be saved
+while new firmware is on trial, so no key gets the entry then.
+
+Two other ways were weighed. A field of its own that older firmware ignores keeps the board on the
+network after going back, but takes 68 of the 109 bytes the record has left (a mark for each key), or
+13 (a bit for each key, and a check value over all of them, or a bit could come to mean another key).
+Both need code to match marks with keys. The user chose the entry (2026-12-29).
 
 ## 5. One line as root
 
@@ -252,7 +264,7 @@ The password is wiped as soon as the check has started.
 ## 8. Cost
 
 - **Flash:** an estimate, 300 to 400 lines. Not measured.
-- **RAM:** a flag in each job and question, and 65 bytes in the configuration. During a check, one
+- **RAM:** a flag in each job and question, and nothing more in the configuration. During a check, one
   `pwv_job_t` and the kept line.
 
 ## 9. Tests
@@ -263,9 +275,10 @@ The password is wiped as soon as the check has started.
 - **Host, the gates:** users.md §12's table of every gated command gets a fourth caller, `alice` with
   `sudo`: as root over SSH, console only still refused.
 - **Host, the rest:** the check beside a console login, each order; the count across a reset and an
-  erase, and the limit with several questions open; the record (round trip, a mark with no key, what the last release does with it); attach and
+  erase, and the limit with several questions open; the record (round trip, the entry
+  with and without a user, a full list, what the last release does with it), and no login as 65535; attach and
   detach (§5.3), with a job that asks only afterwards; a pasted block after `sudo`.
-- **Fuzz:** `fuzz_settab` with the new field.
+- **Fuzz:** `fuzz_settab` with the entry.
 - **Lint:** `lint-console-only.py` and the manual's marks stay as they are: "(root)" now also means
   "with `sudo`", which `man intro` says.
 - **Board:** one run at the end, on dev-1: a key on the list alone refused as root, `sudo pkg install`,
@@ -275,7 +288,7 @@ The password is wiped as soon as the check has started.
 
 Each step is a PR, and only the last gives anyone new rights.
 
-1. **The list** (§4): the field, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
+1. **The list** (§4): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
    and the page says so.
 2. **The two users** (§5.2): the fields renamed, every reader decided. No change in behaviour.
 3. **The password** (§6): the check with a job of its own, and the count, with host tests. Nothing calls
