@@ -132,7 +132,7 @@ void core1_place_give(core1_place_t *p) {
 }
 
 uint32_t core1_place_seconds(const core1_place_t *p) {
-    return core1_place_running(p) ? (uint32_t)((time_us_64() - own[no(p)].started_us) / 1000000) : 0;
+    return p->state != CORE1_IDLE ? (uint32_t)((time_us_64() - own[no(p)].started_us) / 1000000) : 0;
 }
 
 // --- a program's stop ------------------------------------------------------------------------------------

@@ -68,6 +68,10 @@ static void __attribute__((noreturn)) first(void) {
     core1_place_t *p = turn;
     p->entry(p);
     p->waiting = CORE1_WAIT_NONE;
+    if (ready == p) {                   // its table goes before its memory: what was code there is read-only for this core too
+        core1_mpu_own();
+        ready = NULL;
+    }
     __dmb();
     p->state = CORE1_DONE;
     core1_wake();
@@ -132,8 +136,6 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
     p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
     p->idle = false;
-    if (ready == p)                     // the table is a new one
-        ready = NULL;
     __dmb();
     p->state = CORE1_RUNNING;
 }

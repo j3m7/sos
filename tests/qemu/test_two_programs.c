@@ -28,6 +28,7 @@
 
 static A32 uint32_t runner[3072];       // core 1's stack: a small one for each place, and the loop's
 static A32 uint32_t stack[CORE1_PLACES][STACK_WORDS], data[CORE1_PLACES][DATA_WORDS];
+static A32 uint32_t code[DATA_WORDS];   // place 0's programs have it as code, and the runner clears it for the next one
 static int failed, checks;
 static const char *doing = "";
 static uint32_t doing_n, doing_m;
@@ -51,7 +52,7 @@ void core1_tick_resume(void) {}
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
 static const core1_regions_t *loaded;   // whose table the MPU has
 void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
-void core1_mpu_own(void) { loaded = NULL; }
+void core1_mpu_own(void) { static const core1_regions_t none; mpu_load(&none); loaded = NULL; }
 bool core1_mpu_boxed(void) { return loaded != NULL; }
 
 // --- programs. r0: their data -------------------------------------------------------------------------
@@ -154,6 +155,8 @@ static end_t serve(core1_place_t *p, unsigned i) {
 static void entry(core1_place_t *p) {
     unsigned i = (unsigned)(p - core1_place);
     CHECK(p->arg == &job[i]);
+    if (!i)
+        memset(code, 0, sizeof code);
     job[i].end = serve(p, i);
 }
 
@@ -182,6 +185,8 @@ static void start(unsigned i, void (*fn)(void)) {
     core1_regions_add(&p->table, (core1_span_t){NUM(__flash_binary_start), NUM(__flash_binary_end)}, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(&p->table, (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(data[i]), NUM(data[i]) + sizeof data[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    if (!i)
+        core1_regions_add(&p->table, (core1_span_t){NUM(code), NUM(code) + sizeof code}, CORE1_MAY_USER | CORE1_MAY_RUN);
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
     p->entry = entry;
     p->arg = &job[i];
@@ -377,6 +382,15 @@ int tests(void) {
     agains = 0;
     start(0, p_work);
     start(1, p_chats);
+    then_ends_other = true;
+    run();
+    CHECK(agains == 200 && job[1].end == CUT);
+
+    doing = "200 programs beside one that waits";     // nothing else loads a table between two of them
+    again = true;
+    agains = 0;
+    start(0, p_work);
+    start(1, p_waits);
     then_ends_other = true;
     run();
     CHECK(agains == 200 && job[1].end == CUT);

@@ -218,6 +218,7 @@ TEST(an_end_needs_no_reset) {
     CHECK(core1_running());
     p->state = CORE1_DONE;
     CHECK(!core1_running());            // though core 1's loop goes on
+    CHECK_EQ(core1_place_seconds(p), 2);        // `core1` may still show it
     polls(100);
     CHECK_EQ(core1_task.state, CORE1_RUNNING);
     CHECK_EQ(gives, 0);                 // core 0 may still be at it

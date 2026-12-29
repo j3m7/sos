@@ -99,6 +99,7 @@ repairs)
     w a-stop-for-one-that-waits core1_turns.c 'core1_place_leaves(q) || ' ''
     w a-turn-after-a-time core1_turns.c 'time_us_64() - turn_from >= CORE1_TURN_US' '0'
     w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
+    w the-table-taken-back core1_turns.c $'core1_mpu_own();\n        ready = NULL;' ''
     w the-limit-lifted core1_turns.c $'"msr msplim, r0\\n"' ''
     }
     bad=0
