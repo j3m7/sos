@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// pmail [read [<account>]] | add <account> | check <account> | accounts | remove <account> | sync <account> [<folder>] | send <account> <draft>
+// pmail [read [<account>]] | add <account> | check <account> | accounts | remove <account> | sync <account> [<folder>] | drafts <account> | send <account> <draft>
 //
 // Mail as a program (docs/design/mail-program.md). It shows INBOX (reader.h), keeps the accounts' settings
 // and syncs (account.h): INBOX and the folder the server marks as Sent, or the one that is named. It sends a draft (send.h) after a
@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "account.h"
+#include "drafts.h"
 #include "reader.h"
 #include "send.h"
 #include "settings.h"
@@ -79,9 +80,25 @@ static bool typed(char *to, size_t cap) {
     return c != EOF || n;
 }
 
+static int list_drafts(const char *home) {
+    static drafts_row_t row[DRAFTS_MAX];
+    int n = drafts_list(home, account, row, DRAFTS_MAX);
+    if (n < 0)
+        return failed(account, strerror(errno));
+    for (int i = 0; i < n; i++) {
+        printf("%-9s %s%s", row[i].name, row[i].maybe ? "(maybe sent) " : "", row[i].to[0] ? row[i].to : "(to nobody yet)");
+        if (row[i].more)
+            printf(" +%u", row[i].more);
+        printf("  %s\n", row[i].subject[0] ? plain(row[i].subject) : "(no subject)");
+    }
+    if (!n)
+        printf("no drafts\n");
+    return 0;
+}
+
 static int send_draft(const char *home, const char *draft) {
     char line[16];
-    if (!send_name_ok(draft))
+    if (!drafts_name_ok(draft))
         return failed(draft, "that isn't a draft's name: a-z, 0-9, - and _, 32 at most"), 2;
     if (!send_make(home, account, draft))
         return fprintf(stderr, "pmail: %s\n", send_error()), 1;
@@ -263,7 +280,7 @@ static int remove_account(const char *home) {
 
 int main(int argc, char **argv) {
     static const struct { const char *name; int least, most; } commands[] = {
-        { "add", 3, 3 }, { "check", 3, 3 }, { "accounts", 2, 2 }, { "remove", 3, 3 }, { "sync", 3, 4 }, { "send", 4, 4 }, { "read", 2, 3 },
+        { "add", 3, 3 }, { "check", 3, 3 }, { "accounts", 2, 2 }, { "remove", 3, 3 }, { "sync", 3, 4 }, { "send", 4, 4 }, { "drafts", 3, 3 }, { "read", 2, 3 },
     };
     enum { N = sizeof commands / sizeof *commands };
     unsigned which = argc < 2 ? N - 1 : 0;
@@ -271,7 +288,7 @@ int main(int argc, char **argv) {
         which++;
     if (which == N || (argc > 1 && argc < commands[which].least) || argc > commands[which].most) {
         fprintf(stderr, "usage: pmail [read [<account>]]\n       pmail add <account>\n       pmail check <account>\n       pmail accounts\n"
-                        "       pmail remove <account>\n       pmail sync <account> [<folder>]\n       pmail send <account> <draft>\n");
+                        "       pmail remove <account>\n       pmail sync <account> [<folder>]\n       pmail drafts <account>\n       pmail send <account> <draft>\n");
         return 2;
     }
     account = argc > 2 ? argv[2] : "";
@@ -291,6 +308,7 @@ int main(int argc, char **argv) {
     case 3:  return remove_account(mail);
     case 4:  return sync_account(mail, argc > 3 ? argv[3] : NULL);
     case 5:  return send_draft(mail, argv[3]);
+    case 6:  return list_drafts(mail);
     default: return read_mail(mail);
     }
 }
