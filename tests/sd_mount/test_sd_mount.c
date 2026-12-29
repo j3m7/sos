@@ -168,7 +168,13 @@ fs_mount_t fs_mount(fs_why_t *why, const char **kind, const char **refusal) {
     fs_is_mounted = true;
     return FS_MOUNTED;
 }
-void fs_unmount(void) { fs_is_mounted = false; }
+static bool unmount_writes;             // as lwext4's does: an open group's commit, the journal's end
+void fs_unmount(void) {
+    static uint8_t out[512];
+    if (fs_is_mounted && unmount_writes)
+        sdcard_volume_write(SB_SECTOR + 50, 1, out);
+    fs_is_mounted = false;
+}
 void fs_card_event(fs_card_event_t e) { (void)e; }
 void fs_no_card(fs_why_t *why) { *why = (fs_why_t){ "no card", 19 }; }
 const char *fs_format_kind(void) { return "ext4"; }
@@ -1318,6 +1324,32 @@ TEST(a_retry_keeps_the_first_failure) {
     CHECK_EQ(c.failed.op, SDFAIL_READ);
     CHECK_EQ(c.failed.sector, SB_SECTOR + 800);
 }
+// A card taken out to be looked at: the unmount's writes, to an empty socket, don't take the place of
+// what failed first, and what the next card fails isn't counted to this one.
+TEST(a_card_taken_out_keeps_its_first_failure) {
+    plain_card();
+    run(BY_DETECT);
+    CHECK(result.mounted);
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = SB_SECTOR + 800;
+    loop_pass();
+    CHECK(!sdcard_volume_read(SB_SECTOR + 800, 1, io));
+    unmount_writes = true;
+    cfg.silent = true;
+    detect_level = true;
+    loop_pass();
+    sdcard_poll();
+    host_sleep_us(60000);
+    loop_pass();
+    sdcard_poll();
+    CHECK(!sdcard_mounted());
+    sdcard_counters_t c;
+    sdcard_counters(&c);
+    CHECK_EQ(c.since_boot.failed_writes, 1);
+    CHECK_EQ(c.failed.op, SDFAIL_READ);
+    CHECK_EQ(c.failed.sector, SB_SECTOR + 800);
+    CHECK(c.failed.over);
+}
 // On core 0, the writes held back are told of a second after the last, or as the card is
 // started again.
 TEST(failed_writes_are_said_together) {
@@ -1549,6 +1581,7 @@ int main(int argc, char **argv) {
     RUN(a_job_has_its_own_first_failure);
     RUN(a_format_names_the_write_that_ended_it);
     RUN(a_retry_keeps_the_first_failure);
+    RUN(a_card_taken_out_keeps_its_first_failure);
     RUN(failed_writes_are_said_together);
     RUN(a_format_stops_when_an_erase_is_refused);
     RUN(a_format_stops_when_an_erase_is_late);

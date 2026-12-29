@@ -166,7 +166,8 @@ for base, now, want in ((roots, roots, []), (roots, fault, ["card WARN"]), (faul
 sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts\nvolume: ext4, 7400 MB, 7000 MB free, block 4096 bytes"
 check(ps.parse_sd_errors(sd) == (1, 3, 0), "sd errors")
 errors = sd.split("\n")[0]
-for card in ("card:   unmounted by hand ('sd mount' mounts it again)", "in use: sd format, 5/9 sectors"):
+for card in ("card:   unmounted by hand ('sd mount' mounts it again)", "in use: sd format, 5/9 sectors",
+             "volume: ext4 (not used: its blocks are 1024 bytes)"):
     check(ps.parse_sd_errors(card + "\n" + errors) is None, f"sd errors of a card not mounted: {card}")
 check(ps.sd_grew((1, 3, 0), (1, 3, 0)) == [] and ps.sd_grew((1, 3, 0), (1, 4, 1)) == ["retried 3 -> 4", "timeouts 0 -> 1"], "sd growth")
 check(ps.sd_free_mb("volume: ext4, 7400 MB, 7000 MB free, block 4096 bytes") == 7000, "free MB")

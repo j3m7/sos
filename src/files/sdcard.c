@@ -1951,8 +1951,10 @@ void sdcard_poll(void) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
         erase_stuck = false;                // out of the socket is powered off
         fullcheck_sd_set(NULL);             // the next card may be another
-        sdstat.failed.over = true;          // and its failures aren't this one's
         drop_card("card taken out");
+        // The next card's failures aren't this one's. Not before the unmount, whose last writes
+        // find the socket empty: they would take the place of what failed first.
+        sdstat.failed.over = true;
         card_lost = false;
         return;
     }
