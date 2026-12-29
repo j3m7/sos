@@ -641,6 +641,13 @@ if (ARM_GCC_EXE)
              -DWORK=${CMAKE_CURRENT_BINARY_DIR}/native_fix_alone -P ${CMAKE_CURRENT_SOURCE_DIR}/native_fix_alone.cmake)
 endif()
 
+# src/core/core1.c as the Plus 2 W has it: how core 0 ends a task.
+add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_stoprule.c
+    ${SOS_ROOT}/src/core/fault_rule.c)
+target_include_directories(test_core1_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core1_runner/include ${SOS_ROOT}/src)
+target_compile_options(test_core1_runner PRIVATE -USOS_BOARD_PLUS2 -DSOS_BOARD_PLUS2=1)
+add_test(NAME core1_runner COMMAND test_core1_runner)
+
 # src/native/run_call.c: a native program's calls looked at, and its arguments (native.md §12.2, §12.4).
 add_executable(test_native_run test_native_run.c ${SOS_ROOT}/src/native/run_call.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_regions.c)

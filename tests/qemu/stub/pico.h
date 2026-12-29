@@ -1,0 +1,13 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+typedef unsigned int uint;
+#define _u(x) x##u
+#define static_assert _Static_assert
+#define __force_inline inline __attribute__((always_inline))
+#define __packed_aligned __attribute__((packed, aligned(4)))
+static inline uint get_core_num(void) { return *(volatile uint32_t *)0xd0000000u; }
+void panic(const char *fmt, ...) __attribute__((noreturn));
+#define __not_in_flash_func(f) f
+#define __no_inline_not_in_flash_func(f) f

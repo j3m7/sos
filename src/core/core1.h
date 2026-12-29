@@ -25,8 +25,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/core1_box.h"
 #include "core/core1_mem.h"
 #include "core/core1_regions.h"
+#include "core/fault_rule.h"
 #include "core/loopwake.h"
 
 struct shell;
@@ -60,7 +62,7 @@ typedef struct {
     // A boxed kind whose entry can run without privilege (core/core1_user.h): it reads the clock and
     // sleeps only through core/core1_wait.h, and reads nothing in RAM but what a task may
     // (core/core1_statics.h). On the Plus 2 W the runner runs it so, and in no other way: the entry sees only
-    // its own memory, and core 1 is reset after each of its tasks, as for a kind with a plan.
+    // its own memory. Core 1 isn't reset when it ends, however that is (`leaves`, below).
     bool user;
     // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
     // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
@@ -75,8 +77,13 @@ typedef struct {
     bool stops_by_cut;
     // A boxed kind that runs an unprivileged program (docs/design/native.md §4): it makes the MPU table
     // itself, on core 0, of the task's memory; false when it can't. Core 1 is reset after each of its
-    // tasks, however it ended, before the memory is freed. NULL: the runner makes the table.
+    // tasks, however it ended, before the memory is freed, but for a kind that `leaves`. NULL: the runner makes the table.
     bool (*plan)(core1_regions_t *t, const core1_mem_t *mem);
+    // Such a kind whose program ends without a reset of core 1 (docs/design/program-end.md): where core 0 finds
+    // the program's registers, by which it is cut off. After a fault or a cut box_go() returns to the entry,
+    // which ends as after any end and leaves in the task's block what it was; the client says so with
+    // core1_fault_text() or core1_cut_text(). NULL: core 1 is reset.
+    const box_regs_t *(*leaves)(void);
     // Core 0, when the task was cut off, before it is over; its memory is still there. `why` is one
     // line for whoever started it: the client answers no more of its requests.
     void (*cut)(const char *why);
@@ -189,6 +196,19 @@ void core1_poll(void);
 // tell the client and log it. True if it did. core1_poll() calls it; so does a flash write, which
 // core 1 can't be paused for from there (core/flashop.c).
 bool core1_collect_fault(void);
+// Core 0, once a task that `leaves` is over: what ended it, in a line for whoever started it. Logged here. The first
+// for a fault its entry noted (fault_taken()), the second for a program that was cut off.
+void core1_fault_text(const fault_info_t *f, char *why, size_t cap);
+void core1_cut_text(char *why, size_t cap);
+
+// Core 0, once at boot, before the first task.
+void core1_boot(void);
+
+#ifdef SOS_TEST_COMMANDS
+// `core1 resets`: those of core 1 since boot, but for parking; and how many tasks began without its stack's limit.
+unsigned core1_resets(unsigned *no_limit);
+#endif
+
 // Is core 1 up (launched on its stack), not parked?
 bool core1_up(void);
 // Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept

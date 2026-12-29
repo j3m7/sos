@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "core/core1_box.h"
+#include "core/fault_rule.h"
 #include "files/openfiles.h"
 #include "native/abi.h"
 #include "native/box_check.h"
@@ -66,6 +67,7 @@ typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
 typedef enum { NATIVE_NO_MAIL, NATIVE_ASKED, NATIVE_ANSWERED } native_mail_t;
 typedef enum {
     NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
+    NATIVE_FAULTED, NATIVE_CUT,
 } native_end_t;
 
 // In the task's SRAM block: in no region of the program's. Core 0 fills it before the start.
@@ -79,6 +81,7 @@ typedef struct {
     // Core 1's from here.
     volatile native_end_t end;
     volatile int32_t status;
+    fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
     box_regs_t regs;
     volatile uint32_t head;             // bytes ever put into `out`
     volatile uint32_t tail;             // ... and taken: core 0's

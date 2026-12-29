@@ -8,23 +8,34 @@
 #include <stddef.h>
 
 #include "hardware/exception.h"
+#include "hardware/irq.h"
 #include "hardware/structs/m33.h"
 #include "hardware/structs/mpu.h"
 #include "hardware/sync.h"
+#include "pico/multicore.h"
 #include "pico/platform.h"
 
 #include "core/core1_statics.h"
+#include "core/fault_rule.h"
 
 _Static_assert(offsetof(box_regs_t, psp) == 32 && offsetof(box_regs_t, exc_return) == 36 &&
                offsetof(box_regs_t, psplim) == 40 && offsetof(box_regs_t, runner_exc) == 44 &&
                offsetof(box_regs_t, s16_s31) == 48, "the assembly's offsets");
 
-// The program that runs, or ran last. Privileged memory: in no region of the program's.
-CORE1_PRIV static box_regs_t *volatile current __attribute__((used));
+// Privileged memory: in no region of the program's.
+CORE1_PRIV static box_regs_t *volatile current __attribute__((used));   // the program that runs
+CORE1_PRIV static box_regs_t *volatile going __attribute__((used));     // box_go() is about to go into it
+CORE1_PRIV static const box_regs_t *volatile cut __attribute__((used)); // to be left: core 0 writes it
+
+_Static_assert(BOX_CALL == 0 && BOX_FAULT == 1 && BOX_CUT == 2, "the assembly's answers");
 
 // Whose call it is follows from EXC_RETURN alone, which the hardware makes: bit 2, the process stack,
 // which only a program uses. Never from the call's number or a register, which a program chooses.
-// The runner's r0 is read from its frame: another exception taken first may have changed the register.
+//
+// A call from the runner counts only when box_go() has announced it (`going`): one the program made and
+// couldn't push the frame for stays pending behind the fault, and would come here as the runner's.
+//
+// box_go()'s answer is r0, and so goes into the frame on the main stack.
 static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
     __asm volatile(
         "mov.w r0, #0xd0000000\n"       // SIO: which core. Core 0 makes no such call
@@ -38,8 +49,16 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
         // The runner: go (on) into the program.
         "tst lr, #8\n"                  // from thread mode only
         "beq 9f\n"
-        "mrs r0, msp\n"
-        "ldr r0, [r0]\n"
+        "ldr r3, =%c[going]\n"
+        "ldr r0, [r3]\n"
+        "cmp r0, #0\n"
+        "beq 8f\n"
+        "movs r1, #0\n"
+        "str r1, [r3]\n"
+        "ldr r3, =%c[cut]\n"           // rung for since the runner last looked: not into it. A ring
+        "ldr r3, [r3]\n"               // after this look finds the program
+        "cmp r3, r0\n"
+        "beq 7f\n"
         "str r0, [r2]\n"
         "str lr, [r0, #44]\n"
         "add r1, r0, #48\n"
@@ -71,7 +90,12 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
         // The program: back into the runner, after its own call.
         "1:\n"
         "ldr r0, [r2]\n"
-        "cbz r0, 9f\n"
+        "cmp r0, #0\n"
+        "beq 9f\n"
+        "movs r1, #0\n"
+        "str r1, [r2]\n"
+        "mrs r2, msp\n"
+        "str r1, [r2]\n"               // BOX_CALL
         "stmia r0, {r4-r11}\n"
         "mrs r1, psp\n"
         "str r1, [r0, #32]\n"
@@ -85,24 +109,113 @@ static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
         "ldr lr, [r0, #44]\n"
         "bx lr\n"
 
+        "7:\n"
+        "mrs r1, msp\n"
+        "movs r0, #2\n"                // BOX_CUT
+        "str r0, [r1]\n"
+        "8:\n"
+        "bx lr\n"
+
         "9:\n"
         "udf #0\n"                      // from a handler: never contained, the chip is reset
+        ".ltorg\n"
+        : : [cur] "i"(&current), [going] "i"(&going), [cut] "i"(&cut));
+}
+
+// The end of a handler that found the program where it can't or mustn't go on: to the runner, which waits
+// in box_go(), with r0 as its answer. The main stack is as the way in left it. Nothing of the program's is
+// kept. The runner's floating point registers are in its frame, since box_go() has used the unit before.
+void __attribute__((naked, no_instrument_function)) box_leave(uint32_t back) {
+    (void)back;
+    __asm volatile(
+        "ldr r1, =%c[cur]\n"
+        "ldr r2, [r1]\n"
+        "movs r3, #0\n"
+        "str r3, [r1]\n"
+        "mrs r1, msp\n"
+        "str r0, [r1]\n"
+        "msr psplim, r3\n"
+        "mrs r1, control\n"
+        "bic r1, r1, #1\n"
+        "msr control, r1\n"
+        "isb\n"
+        "ldr lr, [r2, #44]\n"
+        "bx lr\n"
         ".ltorg\n"
         : : [cur] "i"(&current));
 }
 
-void __attribute__((naked, noinline, no_instrument_function)) box_go(box_regs_t *regs) {
+box_back_t __attribute__((naked, noinline, no_instrument_function)) box_go(box_regs_t *regs) {
     (void)regs;
     __asm volatile(
         "push {r3-r11, lr}\n"           // r3: keeps the stack on 8 bytes
         "vpush {s16-s31}\n"
+        "ldr r1, =%c[going]\n"
+        "str r0, [r1]\n"
         "svc #0\n"
         "vpop {s16-s31}\n"
-        "pop {r3-r11, pc}\n");
+        "pop {r3-r11, pc}\n"
+        ".ltorg\n"
+        : : [going] "i"(&going));
+}
+
+// --- the ring ----------------------------------------------------------------------------------------
+//
+// A doorbell, the chip's interrupt from one core to the other. It has the priority of all others, so it never
+// comes in the middle of one, and what it finds is the program or the runner.
+
+static int bell = -1;                   // box_cut_init()'s
+
+// Whether to leave the program. The bell rings until it is taken back, whoever it was for.
+static uint32_t __attribute__((used)) rung(uint32_t exc_return) {
+    multicore_doorbell_clear_current_core((uint)bell);
+    __dsb();
+    return (exc_return & EXC_RETURN_THREAD) && fault_of_program(exc_return) && current && current == cut;
+}
+
+static void __attribute__((naked, no_instrument_function)) ring_entry(void) {
+    __asm volatile(
+        "push {r4, lr}\n"
+        "mov r0, lr\n"
+        "bl rung\n"
+        "pop {r4, lr}\n"
+        "cmp r0, #0\n"
+        "beq 1f\n"
+        "movs r0, #2\n"                // BOX_CUT
+        "b box_leave\n"
+        "1:\n"
+        "bx lr\n");
+}
+
+void box_cut_init(void) {
+    bell = multicore_doorbell_claim_unused(1u << 1, true);
+    irq_set_exclusive_handler(multicore_doorbell_irq_num((uint)bell), ring_entry);
+}
+
+void box_cut_listen(void) {
+    if (bell < 0)                       // the first ring would reset the chip, with nothing said
+        panic("box_cut_init() wasn't called");
+    multicore_doorbell_clear_current_core((uint)bell);
+    irq_set_enabled(multicore_doorbell_irq_num((uint)bell), true);
+}
+
+void box_cut(const box_regs_t *regs) {
+    cut = regs;
+    __dmb();
+    multicore_doorbell_set_other_core((uint)bell);
+}
+
+bool box_cut_asked(const box_regs_t *regs) {
+    return cut == regs;
+}
+
+void box_cut_clear(void) {
+    cut = NULL;
+    multicore_doorbell_clear_other_core((uint)bell);
 }
 
 void box_switch_init(bool doubles) {
-    current = NULL;
+    current = going = NULL;
     // Both cores use one vector table; core 0 makes no supervisor call.
     exception_handler_t was = exception_get_vtable_handler(SVCALL_EXCEPTION);
     if (was != svc_entry)
@@ -128,8 +241,9 @@ void box_switch_init(bool doubles) {
     }
 
     // The floating point registers go into the frame at once: a late write could land in memory that
-    // is no longer the program's.
-    m33_hw->fpccr = (m33_hw->fpccr | M33_FPCCR_ASPEN_BITS) & ~M33_FPCCR_LSPEN_BITS;
+    // is no longer the program's. And cleared on the way back from an interrupt that used them, which the
+    // program could read its values in.
+    m33_hw->fpccr = (m33_hw->fpccr | M33_FPCCR_ASPEN_BITS | M33_FPCCR_CLRONRET_BITS) & ~M33_FPCCR_LSPEN_BITS;
 
     // Non-secure: an MPU with no region and no default map, and unprivileged. The first instruction
     // fetched in that state faults.

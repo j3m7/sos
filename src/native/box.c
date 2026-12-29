@@ -119,7 +119,7 @@ static bool box_plan(core1_regions_t *t, const core1_mem_t *mem) {
     return box && box_regions(t, &box->mem);
 }
 
-static void box_cut(const char *why) {
+static void box_was_cut(const char *why) {
     snprintf(cut_why, sizeof(cut_why), "%s", why);
     cut_fault = fault_test_take();
 }
@@ -135,7 +135,7 @@ static void box_stop(shell_t *sh) {
 
 static const core1_kind_t box_kind = {
     .name = "box", .entry = box_entry, .stack = 2048, .resettable = true, .boxed = true,
-    .plan = box_plan, .cut = box_cut, .show = box_show, .stop = box_stop,
+    .plan = box_plan, .cut = box_was_cut, .show = box_show, .stop = box_stop,
 };
 
 static const char *start(const box_prog_t *p) {

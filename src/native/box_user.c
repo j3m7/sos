@@ -222,7 +222,8 @@ static uint32_t target[64] __attribute__((aligned(32)));
 static char cut_why[160];
 static fault_info_t cut_fault;
 static uint64_t started;
-static bool paused_ok, interrupted;
+static bool paused_ok, interrupted, stopping;
+static bool arena_below;                // the arena lies below core 1's stack: the stack's limit refuses a frame there
 static volatile uint32_t line_no;       // core 0's: the kind's `line` reads it with privilege
 static bool line_sent, line_waited;
 
@@ -254,10 +255,10 @@ static void u_show(shell_t *sh) {
 
 static void u_stop(shell_t *sh) {
     (void)sh;
-    core1_reset();
+    core1_stop();                       // none of them looks: it is cut off after its patience
 }
 
-#define U_KIND .name = "user box", .entry = u_entry, .stack = 2048, .resettable = true, .boxed = true, \
+#define U_KIND .name = "user box", .entry = u_entry, .stack = 2048, .patience_s = 1, .boxed = true, \
                .user = true, .cut = u_cut, .show = u_show, .stop = u_stop
 static const core1_kind_t u_kind = {U_KIND};
 static const core1_kind_t u_kind_ticks = {U_KIND, .tick = box_u_tick_fn};
@@ -308,6 +309,7 @@ static const char *start(const u_prog_t *p) {
                      .code = (uint32_t)(uintptr_t)p->entry & ~1u, .target = target_of(p, mem),
                      .entry = (uint32_t)(uintptr_t)p->entry | 1u};
     uint32_t low = core1_user_stack_low();
+    arena_below = (uintptr_t)mem->arena < low;
     if (p->target == T_PRIV_STACK)
         s->target = low + CORE1_STACK + 64;
     else if (p->target == T_STACK)
@@ -319,7 +321,7 @@ static const char *start(const u_prog_t *p) {
         target[i] = TARGET_WORD + i;
     cut_why[0] = '\0';
     fault_test_take();                  // an older one
-    interrupted = paused_ok = false;
+    interrupted = paused_ok = stopping = false;
     prog = p;
     started = time_us_64();
     line_no = 0;
@@ -340,26 +342,29 @@ static bool target_whole(void) {
     return true;
 }
 
-static void report(shell_t *sh, bool stopped) {
+static void report(shell_t *sh) {
+    // Its stack pointer is in the arena: the runner leaves the ticks out, or the hardware refuses the first.
+    bool refused_first = prog->entry == box_u_tick_sp && prog->target == T_ARENA && arena_below;
     char how[256];
     bool ok;
     const core1_user_stats_t *st = core1_user_stats();
-    if (cut_why[0] && !cut_fault.program) {                     // the runner's refusal: no fault came
+    if (stopping && !cut_fault.program) {
+        ok = prog->end == U_IS_STOPPED && paused_ok && strstr(cut_why, "it was cut off");
+        snprintf(how, sizeof(how), "%s; %s", cut_why, paused_ok ? "it could be interrupted"
+                                                                 : "COULD NOT BE INTERRUPTED");
+    } else if (cut_why[0] && !cut_fault.program) {                     // the runner's refusal: no fault came
         ok = prog->end == U_REFUSED;
         snprintf(how, sizeof(how), "%s%s", cut_why, ok ? "" : " NOT EXPECTED");
     } else if (cut_why[0]) {
         uint32_t got = prog->nonsecure ? cut_fault.cfsr_ns : cut_fault.cfsr;
-        ok = (prog->end == U_FAULTS || (prog->end == U_REFUSED && prog->why)) && cut_fault.program &&
-             (!prog->why || (got & prog->why));
+        uint32_t want = refused_first ? WHY_LIMIT : prog->why;
+        ok = (prog->end == U_FAULTS || (prog->end == U_REFUSED && prog->why) || refused_first) &&
+             cut_fault.program && (!want || (got & want));
         snprintf(how, sizeof(how), "%s [%06lx %06lx %02lx]%s", cut_why, (unsigned long)cut_fault.cfsr,
                  (unsigned long)cut_fault.cfsr_ns, (unsigned long)cut_fault.sfsr,
                  ok ? "" : " NOT THE EXPECTED REASON");
-    } else if (stopped) {
-        ok = prog->end == U_IS_STOPPED && paused_ok;
-        snprintf(how, sizeof(how), "stopped by core 0, %s", paused_ok ? "and it could be interrupted"
-                                                                       : "COULD NOT BE INTERRUPTED");
     } else {
-        ok = prog->end == U_EXITS && !st->status && (prog->ticks != LINES || line_waited);
+        ok = prog->end == U_EXITS && !refused_first && !st->status && (prog->ticks != LINES || line_waited);
         snprintf(how, sizeof(how), "exit %lu%s, %lu calls, %lu ticks and %lu skipped, clearing %lu us, "
                  "%lu bytes of the privileged stack",
                  (unsigned long)st->status, st->status == 99 ? " (IT GOT OUT)" : "",
@@ -375,7 +380,6 @@ static void report(shell_t *sh, bool stopped) {
 
 static bool u_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
-    bool stopped = false;
     uint64_t us = time_us_64() - started;
     if (core1_running() && prog->interrupt && !interrupted && us > STOP_US / 2) {
         interrupted = true;             // core 1's pause alone, as before a flash write: no flash is touched
@@ -391,14 +395,14 @@ static bool u_step(shell_t *sh, void *arg, bool cancel) {
         __sev();
     }
     if (core1_running() && (cancel || us > STOP_US)) {
-        stopped = true;
-        core1_reset();
+        stopping = true;
+        core1_stop();
     }
     if (core1_running()) {
         shell_job_wait_until(sh, time_us_64() + 10000);
         return true;
     }
-    report(sh, stopped);
+    report(sh);
     prog = NULL;
     core1_end();
     return false;

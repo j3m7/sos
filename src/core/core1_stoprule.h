@@ -42,4 +42,17 @@ typedef enum { CORE1_STOP_GOES_ON, CORE1_STOP_IGNORED, CORE1_STOP_TOO_LONG } cor
 core1_stop_verdict_t core1_stop_judge(core1_stop_t *s, const core1_stop_look_t *look,
                                       unsigned patience_s);
 
+// Core 1 was rung for, to leave its program at once (core/core1_box.h), and the program is still not over: has it
+// had its time? Then something is wrong with core 1's own code, and only a reset helps. It takes microseconds, but a
+// flash write may have paused core 1 between two looks, so each counts CORE1_RING_LOOK_US at most.
+#define CORE1_RING_US      100000u
+#define CORE1_RING_LOOK_US 20000u
+
+typedef struct {                        // zero: not rung
+    uint64_t last_us;                   // the look before
+    uint32_t waited_us;
+} core1_ring_t;
+
+bool core1_ring_late(core1_ring_t *r, uint64_t now_us);
+
 #endif

@@ -97,6 +97,17 @@ void core1_end(void) {
 const core1_kind_t *core1_kind(void) { return kind; }
 bool core1_running(void) { return core1_task.state == CORE1_RUNNING; }
 uint32_t core1_task_seconds(void) { return 5; }
+static unsigned told;                   // how often core 0 asked for the words
+void core1_fault_text(const fault_info_t *f, char *why, size_t cap) {
+    CHECK(!core1_running() && kind);    // over, and its memory still there
+    told++;
+    snprintf(why, cap, "/prog stopped: read of 0x%08x", (unsigned)f->addr);
+}
+void core1_cut_text(char *why, size_t cap) {
+    CHECK(!core1_running() && kind);
+    told++;
+    snprintf(why, cap, "/prog: stopped");
+}
 void core1_stop(void) {
     if (kind)
         core1_task.stop = true;
@@ -652,6 +663,30 @@ TEST(how_it_ends) {
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog stopped: read of 0x20000000\n"));
     nothing_held();
+    // Its runner says so instead, and core 1 goes on. Once, whoever looks first; and also with nobody there to read it.
+    for (int how = 0; how < 6; how++) {
+        fresh();
+        native("native /prog");
+        loaded();
+        CHECK(kind->leaves && kind->leaves() == &t->regs);
+        t->fault = (fault_info_t){ .addr = 0x20000000, .program = true };
+        core1_prints("before\n");
+        told = 0;
+        core1_ends(how % 2 ? NATIVE_CUT : NATIVE_FAULTED, 0);
+        if (how / 2 == 1)
+            native_poll();
+        if (how / 2 == 2) {
+            native_forget(&sh);
+            native_poll();
+            CHECK(!said[0]);
+            job = NULL;                 // the shell's, gone with it
+        } else {
+            CHECK(!step(false));
+            CHECK(failed && !strcmp(said, how % 2 ? "native: /prog: stopped\n" : "native: /prog stopped: read of 0x20000000\n"));
+        }
+        CHECK_EQ(told, 1);
+        nothing_held();
+    }
 }
 
 // Every refusal and failure before core 1 has it.

@@ -13,6 +13,7 @@
 #include "core/core1.h"
 #include "core/core1_tick.h"
 #include "core/core1_wait.h"
+#include "core/fault.h"
 
 // load_fix(), alone in its section (load_fix.c), and after it the call it returns to.
 extern const uint8_t __start_native_fix[], __stop_native_fix[];
@@ -131,7 +132,25 @@ static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back,
     t->regs.r4_r11[9 - 4] = r9;
 }
 
+// The program goes on until its next call. False: it is over, and *end says how.
+static bool go(native_task_t *t, native_end_t *end) {
+    switch (box_go(&t->regs)) {
+    case BOX_FAULT:
+        t->fault = fault_taken();
+        *end = NATIVE_FAULTED;
+        return false;
+    case BOX_CUT:
+        *end = NATIVE_CUT;
+        return false;
+    case BOX_CALL:
+        break;
+    }
+    *end = NATIVE_BAD_STACK;
+    return box_frame(t->at.mem.data, t->regs.psp, t->regs.exc_return) != 0;
+}
+
 static native_end_t run(native_task_t *t) {
+    native_end_t end;
     const load_t *l = &t->at;
     if (!box_sau_ok(NULL))
         return NATIVE_BAD_CHIP;
@@ -160,9 +179,8 @@ static native_end_t run(native_task_t *t) {
     load_fix_t *f = (load_fix_t *)(uintptr_t)top;
     *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
     begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[3]){ top }, 0);
-    box_go(&t->regs);
-    if (!box_frame(l->mem.data, t->regs.psp, t->regs.exc_return))
-        return NATIVE_BAD_STACK;
+    if (!go(t, &end))
+        return end;
     if (*(uint32_t *)(uintptr_t)t->regs.psp)
         return NATIVE_DAMAGED;
     memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
@@ -171,9 +189,8 @@ static native_end_t run(native_task_t *t) {
     for (;;) {
         if (core1_stop_asked())
             return NATIVE_STOPPED;
-        box_go(&t->regs);
-        if (!box_frame(l->mem.data, t->regs.psp, t->regs.exc_return))
-            return NATIVE_BAD_STACK;
+        if (!go(t, &end))
+            return end;
         uint32_t *frame = (uint32_t *)(uintptr_t)t->regs.psp;
         uint32_t was[BOX_FRAME_BASIC / 4];      // r0 to r3, r12, lr, pc, xPSR
         memcpy(was, frame, sizeof was);

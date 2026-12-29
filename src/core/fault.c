@@ -13,6 +13,7 @@
 #include "hardware/sync.h"
 #include "pico/platform.h"
 
+#include "core/core1_box.h"
 #include "core/core1_mpu.h"
 #include "core/core1_statics.h"
 #include "core/core1_user.h"
@@ -64,6 +65,8 @@ static fault_info_t contained;
 static volatile bool contained_set;
 static uintptr_t task_lo, task_hi;      // where the frames of the task that may be contained are
 static bool task_program;               // it runs an unprivileged program
+static bool task_leaves;                // ... and a fault of that one's goes back to its runner
+static fault_info_t taken;              // that fault
 
 // What a panic, an assertion or a canary in such a task leaves before it traps. The one record here
 // that a script's task itself can write.
@@ -71,27 +74,47 @@ CORE1_STATIC static struct {
     uint32_t kind, at, arg;
 } trap;
 
+#define CFSR_NS (*(io_rw_32 *)0xe002ed28u)     // the Non-secure state's, by its alias
+#define SFSR    (*(io_rw_32 *)0xe000ede4u)
+
+static void __not_in_flash_func(note)(fault_info_t *f, uint32_t cfsr, uint32_t exc_return,
+                                      const uint32_t *frame) {
+    *f = (fault_info_t){.cfsr = cfsr, .program = fault_of_program(exc_return)};
+    if (cfsr & CFSR_MMARVALID)
+        f->addr = m33_hw->mmfar;
+    else if (cfsr & CFSR_BFARVALID)
+        f->addr = m33_hw->bfar;
+    if (fault_frame_ok(cfsr, exc_return, (uintptr_t)frame, task_lo, task_hi)) {
+        f->lr = frame[5];
+        f->pc = frame[6];
+    }
+    if (cfsr & CFSR_UNDEFINSTR) {
+        f->trap = trap.kind;
+        f->trap_at = trap.at;
+        f->trap_arg = trap.arg;
+    }
+#ifdef SOS_BOX_TEST
+    f->cfsr_ns = CFSR_NS;
+    f->sfsr = SFSR;
+#endif
+}
+
+// What a reset would have cleared: the causes, which stay set and would be the next fault's too, and the
+// program's own call, when it was its frame that faulted. That one still waits.
+static void __not_in_flash_func(forget)(uint32_t cfsr) {
+    m33_hw->cfsr = cfsr;                // these are cleared by writing 1
+    m33_hw->hfsr = m33_hw->hfsr;
+    SFSR = SFSR;
+    CFSR_NS = CFSR_NS;
+    m33_hw->shcsr &= ~M33_SHCSR_SVCALLPENDED_BITS;
+    __dsb();
+    __isb();
+}
+
 static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32_t cfsr,
                                                                           uint32_t exc_return,
                                                                           const uint32_t *frame) {
-    contained = (fault_info_t){.cfsr = cfsr, .program = fault_of_program(exc_return)};
-    if (cfsr & CFSR_MMARVALID)
-        contained.addr = m33_hw->mmfar;
-    else if (cfsr & CFSR_BFARVALID)
-        contained.addr = m33_hw->bfar;
-    if (fault_frame_ok(cfsr, exc_return, (uintptr_t)frame, task_lo, task_hi)) {
-        contained.lr = frame[5];
-        contained.pc = frame[6];
-    }
-    if (cfsr & CFSR_UNDEFINSTR) {
-        contained.trap = trap.kind;
-        contained.trap_at = trap.at;
-        contained.trap_arg = trap.arg;
-    }
-#ifdef SOS_BOX_TEST
-    contained.cfsr_ns = *(io_ro_32 *)0xe002ed28u;
-    contained.sfsr = *(io_ro_32 *)0xe000ede4u;
-#endif
+    note(&contained, cfsr, exc_return, frame);
     __dmb();
     contained_set = true;
     __dsb();
@@ -100,11 +123,17 @@ static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32
         __wfe();
 }
 
-static void __attribute__((noreturn, used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame,
-                                                                             uint32_t exc_return) {
+// Returns only when the program is to be left.
+static void __attribute__((used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame,
+                                                                   uint32_t exc_return) {
     uint32_t cfsr = m33_hw->cfsr;
-    if (fault_containable(get_core_num(), exc_return, cfsr, core1_mpu_boxed(), task_program))
-        contained_wait(cfsr, exc_return, frame);
+    if (fault_containable(get_core_num(), exc_return, cfsr, core1_mpu_boxed(), task_program)) {
+        if (!task_leaves)
+            contained_wait(cfsr, exc_return, frame);
+        note(&taken, cfsr, exc_return, frame);
+        forget(cfsr);
+        return;
+    }
     uint32_t pc = 0, lr = 0;
     // The exception frame (r0-r3, r12, lr, pc, xpsr), if it's where a stack can be. After a
     // stack overflow it wasn't pushed, so what's there isn't this fault's.
@@ -126,14 +155,27 @@ static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(h
         "ite eq\n"
         "mrseq r0, msp\n"
         "mrsne r0, psp\n"
-        "movs r2, #0\n"
-        "msr msplim, r2\n"              // no stack limit for the handler
-        "mov.w r2, #0xd0000000\n"       // SIO's first register: this core's number
-        "ldr r2, [r2]\n"
-        "ldr r3, =fault_stack_end\n"
-        "ldr r3, [r3, r2, lsl #2]\n"
-        "mov sp, r3\n"
-        "b hardfault_c\n"
+        "mrs r2, msp\n"                // the runner's, if it is a program that is left
+        "mrs r3, msplim\n"
+        "mov.w ip, #0\n"
+        "msr msplim, ip\n"             // no stack limit for the handler
+        "mov.w ip, #0xd0000000\n"      // SIO's first register: this core's number
+        "ldr.w ip, [ip]\n"
+        "ldr lr, =fault_stack_end\n"
+        "ldr.w lr, [lr, ip, lsl #2]\n"
+        "mov sp, lr\n"
+        "push {r2, r3}\n"
+        "bl hardfault_c\n"
+        "pop {r2, r3}\n"
+        "msr msp, r2\n"
+        "msr msplim, r3\n"
+#ifdef CORE1_USER
+        "movs r0, #1\n"                // BOX_FAULT
+        "ldr r3, =box_leave\n"
+        "bx r3\n"
+#else
+        "b .\n"                        // never: no kind leaves here
+#endif
         ".ltorg\n");
 }
 
@@ -141,12 +183,17 @@ static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(h
 static uint32_t *fault_stack_end[2] __attribute__((used)) = {
     fault_stack[0] + FAULT_STACK_WORDS, fault_stack[1] + FAULT_STACK_WORDS};
 
-void fault_contain(const void *stack, size_t len, bool program) {
+void fault_contain(const void *stack, size_t len, bool program, bool leaves) {
     task_lo = (uintptr_t)stack;
     task_hi = task_lo + len;
     task_program = program;
+    task_leaves = leaves;
     trap.kind = FAULT_TRAP_NONE;        // and nothing of an earlier task's for this one to read
     trap.at = trap.arg = 0;
+}
+
+fault_info_t fault_taken(void) {
+    return taken;
 }
 
 bool fault_contained(fault_info_t *f) {
@@ -163,8 +210,8 @@ void fault_contained_clear(void) {
 
 #ifdef SOS_BOX_TEST
 fault_info_t fault_test_take(void) {
-    fault_info_t f = contained;
-    contained = (fault_info_t){0};
+    fault_info_t f = contained.cfsr || contained.sfsr || contained.cfsr_ns ? contained : taken;
+    contained = taken = (fault_info_t){0};
     return f;
 }
 #endif

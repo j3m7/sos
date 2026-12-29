@@ -48,6 +48,14 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
+#ifdef SOS_TEST_COMMANDS
+    if (argc == 2 && !strcmp(argv[1], "resets")) {
+        unsigned no_limit, n = core1_resets(&no_limit);
+        shell_printf(sh, "core 1 was reset %u times since boot, parking left out; %u tasks began without a stack limit\n", n,
+                     no_limit);
+        return;
+    }
+#endif
     bool stop = argc == 2 && !strcmp(argv[1], "stop");
     if (argc > 1 && !stop) {
         shell_eprintf(sh, "usage: core1 [stop]\n");
