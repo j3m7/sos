@@ -112,7 +112,7 @@ void stage_abort(stage_t *s);
 
 // The layout's directories (docs/design/permissions.md §5, fs-layout.md §2), with their modes,
 // all root's: / 0755, /home, /sys/{bin,man,tz}, /var/{conf,conf/tls,mail,lua,lua/lib,man}
-// and /var/tmp 0755, /sys/log, /sys/tmp, /var/conf/mail, /var/conf/tmp and /lost+found 0700,
+// and /var/tmp 0755, /root, /sys/log, /sys/tmp, /var/conf/mail, /var/conf/tmp and /lost+found 0700,
 // /var/inbox 1777. `made`: false for the top and lost+found, which a format makes.
 typedef struct {
     const char *path;
