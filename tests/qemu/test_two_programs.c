@@ -106,6 +106,12 @@ NAKED p_naps(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, #1\n 
 NAKED p_works_and_naps(void) {          // most of a turn's length, then a nap
     __asm volatile("mov r2, r0\n mov r4, #0\n 1: ldr r3, =100000\n 2: subs r3, #1\n bne 2b\n adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
 }
+NAKED p_long_then_naps(void) {          // 100 ms of work, then naps
+    __asm volatile("ldr r3, =2500000\n 2: subs r3, #1\n bne 2b\n 1: movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
+}
+NAKED p_sleeps_then_counts(void) {      // four sleeps of 20 ms, then work
+    __asm volatile("mov r2, r0\n movs r4, #4\n 1: movs r0, #3\n svc #0\n subs r4, #1\n bne 1b\n 2: adds r4, #1\n str r4, [r2]\n b 2b\n");
+}
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
 NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
 NAKED p_deep(void) { __asm volatile("1: push {r0-r7}\n b 1b\n"); }
@@ -120,6 +126,7 @@ static struct {
     bool answers;                       // core 0 does
 } job[CORE1_PLACES];
 static fault_info_t fault;
+static uint32_t late;                   // the longest that one had to wait after its nap was over
 
 // The runner's own floating point registers are the place's: the compiler may keep something in them.
 static void turn_away(core1_place_t *p, unsigned i, uint64_t until) {
@@ -166,6 +173,8 @@ static end_t serve(core1_place_t *p, unsigned i) {
             while (time_us_64() < until && !core1_place_leaves(p))
                 turn_away(p, i, until);
             p->waiting = CORE1_WAIT_NONE;
+            if (f[0] == 5 && time_us_64() - until > late && !core1_place_leaves(p))
+                late = (uint32_t)(time_us_64() - until);
             break;
         default:
             break;
@@ -441,6 +450,14 @@ int tests(void) {
         say("  beside %s: %lu of %lu rounds, and %lu\n", doing, (unsigned long)data[0][0], (unsigned long)alone, (unsigned long)data[1][0]);
         CHECK(data[0][0] > alone / 20 * 8 && data[1][0] > 5);
     }
+    // One worked for long while the other slept, and naps now: it doesn't pay for all of that.
+    doing = "one that worked for long";
+    late = 0;
+    start(0, p_long_then_naps);
+    start(1, p_sleeps_then_counts);
+    run_for(15000);
+    say("  %s waits for %lu us at most\n", doing, (unsigned long)late);
+    CHECK(data[1][0] > 1000 && late > CORE1_TURN_US && late < 2 * CORE1_TURN_US + 1000);
     // One of two that compute was asked to stop, and isn't left yet: the other has its turns.
     doing = "one that computes is asked to stop";
     start(0, p_counts);
