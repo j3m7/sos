@@ -79,6 +79,11 @@ fw_in_stats_t fw_in_stats(unsigned interface) {
     CHECK_EQ(lwip_locked, 1);
     return (fw_in_stats_t){.dropped = 100 + interface, .refused = 200, .limited = 300};
 }
+static uint32_t passed_on;
+uint32_t fw_in_passed(unsigned interface) {
+    CHECK_EQ(lwip_locked, 1);
+    return passed_on * (interface + 1);
+}
 unsigned fw_in_interface(uint32_t address) {
     CHECK_EQ(lwip_locked, 1);
     return address == 0x0a000001 ? FW_WIFI : address == 0x0a630001 ? FW_WG : FW_INTERFACES;
@@ -463,5 +468,39 @@ TEST(unread) {
     CHECK_EQ(given, n);
 }
 
-TEST_MAIN(restart(); RUN(status); RUN(reset_with_networks_behind_the_tunnel); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
+TEST(for_other_hosts) {
+    reset();
+    SAYS(&root, "fw allow tcp 22 from 10.0.0.9 to 192.168.7.10 on wifi",
+         "rule 1 added: allow tcp 22 from 10.0.0.9 to 192.168.7.10 on wifi\n");
+    SAYS(&root, "fw drop http", "rule 1 added: drop http");         // those about the board come first
+    SAYS(&root, "fw drop udp to any on ap at 1", "rule 2 added: drop udp from any to any on ap\n");
+    CHECK(used.rules == 3 && !used.rule[0].passes && used.rule[1].passes && used.rule[2].passes);
+    CHECK(flash.rules == 1 && flash.passes == 2);
+    SAYS(&alice, "fw test tcp 22 from 10.0.0.9 to 192.168.7.10 on wifi", "let in, by rule 3");
+    SAYS(&alice, "fw test tcp 22 from 10.0.0.8 to 192.168.7.10 on wifi", "dropped: only answers pass");
+    SAYS(&alice, "fw test tcp 80 from 192.168.7.10 to 10.0.0.8 on ap", "let through, as all");
+    SAYS(&alice, "fw test udp 53 from 192.168.7.10 to 10.0.0.8 on ap", "dropped, without an answer, by rule 2");
+    FAILS(&alice, "fw test tcp 80 from 192.168.7.10 to any on ap", "say to which address");
+    FAILS(&alice, "fw test tcp 80 from 192.168.7.10 to 10.0.0.8", "say 'on ap' or 'on wifi'");
+    FAILS(&root, "fw allow ssh to any", "name a service by its port");
+    FAILS(&root, "fw allow tcp to any on wg", "nothing passes from or to the tunnel");
+    CHECK(!strstr(type(&alice, "fw"), "let through"));
+    passed_on = 5;
+    SAYS(&alice, "fw", "let through: 15 from ap to wifi, 5 from wifi to ap\n");
+    passed_on = 0;
+    for (unsigned i = 0; i < FW_PASS_RULES - 2; i++)
+        SAYS(&root, "fw drop udp to any on ap", "added");
+    FAILS(&root, "fw drop udp to any on ap", "no room: 8 rules with 'to'");
+    SAYS(&root, "fw drop ssh from 9.9.9.9", "rule 2 added");
+    SAYS(&root, "fw del 2", "deleted");
+    for (unsigned i = 0; i < FW_PASS_RULES - 2; i++)
+        SAYS(&root, "fw del 4", "deleted");
+    SAYS(&root, "fw drop tcp from 10.0.0.9 to any", "rule 4 added");    // no matter for one's own session
+    SAYS(&root, "fw del 2", "rule 2 deleted: drop udp");
+    CHECK(flash.rules == 1 && flash.passes == 2);
+    restart();
+    CHECK(used.rules == 3 && !used.rule[0].passes && used.rule[1].number == 22);
+}
+
+TEST_MAIN(restart(); RUN(for_other_hosts); RUN(status); RUN(reset_with_networks_behind_the_tunnel); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
           RUN(reset_replaces_a_damaged_record); RUN(restarts); RUN(unread);)

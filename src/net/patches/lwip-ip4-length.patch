@@ -1,7 +1,7 @@
 # SOS patch to lwIP's src/core/ipv4/ip4.c: two fixes from lwIP's master branch, made after the 2.2.1
-# release that pico-sdk 2.3.1 pins, carried here as upstream committed them. Applied at configure time
-# by cmake/lwip_patch.cmake, which refuses to build if ip4.c is not the exact file this was made
-# against.
+# release that pico-sdk 2.3.1 pins, carried here as upstream committed them, and one of
+# SOS's own. Applied at configure time by cmake/lwip_patch.cmake, which refuses to build if ip4.c is not
+# the exact file this was made against.
 #
 #   d5523bbfd1c4c3aacf6b78888a133d301120fada (2026-11-25): a packet shorter than an IPv4 header is
 #     dropped before its header is read. Upstream counts it in IPv6's statistics, so without IPv6,
@@ -9,13 +9,53 @@
 #   102f8ffb151e146c609d4f315dc78c587cb7ad66 (2026-11-25): the UDP port is looked at, for a DHCP
 #     answer to an address that isn't ours, only when the UDP header is there.
 #
+#   SOS's own: ip4_forward() cleared the IP, TCP, UDP and ICMP checksums of every packet it passed on
+#     where lwIP works checksums out itself (CHECKSUM_GEN_*, 1 here), and kept them where the hardware
+#     does: the wrong way round. They stay now, IP's corrected for the new time to live.
+#     LWIP_CHECKSUM_CTRL_PER_NETIF, which SOS doesn't use, isn't looked at any more. It matters only
+#     with SOS_FEATURE_FORWARD. The test is in tests/test_fw_in.c (passed_on).
+#
 # SOS's filter (src/net/fw_in.c, called from ip4_input() after the version is read) checks both
-# lengths as well: these hold without it. The test is in tests/test_lwip_short.c. When the SDK's lwIP
-# has both commits, delete this file and its entry in cmake/lwip_patch.cmake (the SHA-256 check there
-# stops the build when ip4.c changes).
+# lengths as well: these hold without it. Their test is in tests/test_lwip_short.c.
+# When the SDK's lwIP has both commits and keeps the checksums, delete this file and its entry in
+# cmake/lwip_patch.cmake (the SHA-256 check there stops the build when ip4.c changes).
 #
 --- src/core/ipv4/ip4.c
 +++ src/core/ipv4/ip4.c
+@@ -337,7 +337,7 @@
+   }
+ 
+   /* Take care of setting checksums to 0 for checksum offload netifs */
+-  if (CHECKSUM_GEN_IP || NETIF_CHECKSUM_ENABLED(inp, NETIF_CHECKSUM_GEN_IP)) {
++  if (!CHECKSUM_GEN_IP) {
+     IPH_CHKSUM_SET(iphdr, 0);
+   }
+   switch (IPH_PROTO(iphdr)) {
+@@ -346,21 +346,21 @@
+   case IP_PROTO_UDPLITE:
+ #endif
+   case IP_PROTO_UDP:
+-    if (CHECKSUM_GEN_UDP || NETIF_CHECKSUM_ENABLED(inp, NETIF_CHECKSUM_GEN_UDP)) {
++    if (!CHECKSUM_GEN_UDP) {
+       ((struct udp_hdr *)((u8_t *)iphdr + IPH_HL_BYTES(iphdr)))->chksum = 0;
+     }
+     break;
+ #endif
+ #if LWIP_TCP
+   case IP_PROTO_TCP:
+-    if (CHECKSUM_GEN_TCP || NETIF_CHECKSUM_ENABLED(inp, NETIF_CHECKSUM_GEN_TCP)) {
++    if (!CHECKSUM_GEN_TCP) {
+       ((struct tcp_hdr *)((u8_t *)iphdr + IPH_HL_BYTES(iphdr)))->chksum = 0;
+     }
+     break;
+ #endif
+ #if LWIP_ICMP
+   case IP_PROTO_ICMP:
+-    if (CHECKSUM_GEN_ICMP || NETIF_CHECKSUM_ENABLED(inp, NETIF_CHECKSUM_GEN_ICMP)) {
++    if (!CHECKSUM_GEN_ICMP) {
+       ((struct icmp_hdr *)((u8_t *)iphdr + IPH_HL_BYTES(iphdr)))->chksum = 0;
+     }
+     break;
 @@ -475,6 +475,13 @@
    IP_STATS_INC(ip.recv);
    MIB2_STATS_INC(mib2.ipinreceives);

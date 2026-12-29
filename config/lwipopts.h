@@ -81,6 +81,17 @@ const struct ip4_addr *sos_ip4_gateway(const struct netif *n, const struct ip4_a
 // The DNS servers of a lease (src/net/dns_servers.h). lwIP's DHCP client calls it in place of
 // dns_setserver() (src/net/patches/lwip-dhcp-dns.patch).
 void sos_dhcp_dns(const struct ip4_addr *servers, unsigned n);
+#if SOS_HAVE_FORWARD
+// Packets for other hosts, between the board's own Wi-Fi network and the joined one: those that the filter let
+// through (src/net/fw_in.h, docs/design/forwarding.md), never back out of the interface they came in on.
+#define IP_FORWARD                  1
+#define IP_FORWARD_ALLOW_TX_ON_RX_NETIF 0
+int sos_ip4_canforward(struct pbuf *p);
+#define LWIP_HOOK_IP4_CANFORWARD(p, addr) sos_ip4_canforward(p)
+// One that waits for its next hop's hardware address leaves the receive pool (src/net/rxpool.c, may_wait()).
+#define PBUF_NEEDS_COPY(p)          (((p)->type_internal & PBUF_TYPE_FLAG_DATA_VOLATILE) || \
+                                     pbuf_match_allocsrc(p, PBUF_POOL))
+#endif
 // What the removed lwIP check is traded for (src/net/patches/lwip-init-pool-check.patch, #789):
 // out-of-order segments capped, and one connection's cap within half the pool.
 #if TCP_OOSEQ_MAX_PBUFS == 0 || 2 * TCP_OOSEQ_MAX_PBUFS > PBUF_POOL_SIZE
@@ -229,7 +240,8 @@ void sos_sntp_get_time(unsigned int *sec, unsigned int *us);
 #define MEMP_NUM_RAW_PCB            (2 + SOS_SSH_MAX_SHELLS)
 // lwIP's resolver, one per lookup under way (DNS_TABLE_SIZE), DHCP, SNTP, NTS, a lookup over Wi-Fi
 // (src/net/dns_wifi.c), the WireGuard tunnel's, and the DHCP and DNS servers' of the board's own
-// Wi-Fi network.
-#define MEMP_NUM_UDP_PCB            (4 + 4 + (SOS_HAVE_WIREGUARD ? 1 : 0) + (SOS_HAVE_AP ? 2 : 0))
+// Wi-Fi network, and its questions passed on (src/net/dns_relay.c).
+#define MEMP_NUM_UDP_PCB            (4 + 4 + (SOS_HAVE_WIREGUARD ? 1 : 0) + (SOS_HAVE_AP ? 2 : 0) + \
+                                     (SOS_HAVE_FORWARD ? 1 : 0))
 
 #endif /* SOS_LWIPOPTS_H */
