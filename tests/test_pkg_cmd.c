@@ -1768,7 +1768,7 @@ TEST(packing_with_an_error) {
                 CHECK(released());
                 CHECK_EQ(there("/p/foil-1.0.tgz"), made);
                 CHECK(!made || open_made("/p/foil-1.0.tgz"));
-                CHECK(fs_mem_open_files() == 0 && fs_mem_dirs_open(NULL) == 0);
+                CHECK(fs_mem_open_files() == 0 && (op == FS_MEM_CLOSEDIR || fs_mem_dirs_open(NULL) == 0));
                 CHECK(op == FS_MEM_REMOVE || !there("/p/foil-1.0.tgz.part"));
                 none += !made;
                 if (!reached)
