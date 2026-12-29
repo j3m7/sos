@@ -118,6 +118,14 @@ bool settings_console_checking(void);    // is one under way?
 // is under way, or it can't be checked.
 int settings_console_check_now(const char *password);
 
+// A check with a job of its own (`sudo`, docs/design/sudo.md §6): it neither disturbs the console's
+// check nor is disturbed by one. new: NULL if it can't start (no password, no memory). step: 0 = more
+// to do, 1 = right, -1 = wrong, by the password in use at that moment. free: wiped, at any time.
+typedef struct settings_check settings_check_t;
+settings_check_t *settings_check_new(const char *password);
+int settings_check_step(settings_check_t *check);
+void settings_check_free(settings_check_t *check);
+
 // The owner secret (to encrypt and open SD cards with). There is one only if a saved record holds it:
 // one that couldn't be stored is never kept (#372), and one whose provisioned settings aren't sealed
 // yet doesn't count. Only to be read if settings_has_owner_secret().

@@ -255,6 +255,50 @@ static bool password_is(const char *pw) {
     return r == 1;
 }
 
+// A check with its own job (`sudo`'s) beside the console's: each gives its own answer, whichever
+// ends first, and neither ends the other.
+TEST(two_checks_at_once_stay_apart) {
+    setup();
+    CHECK(!settings_check_new("anything"));         // no password is set
+    CHECK(!settings_console_set_password("the right one"));
+    for (int first = 0; first < 2; first++) {
+        settings_check_t *mine = settings_check_new(first ? "the right one" : "a wrong one");
+        CHECK(mine != NULL);
+        CHECK_EQ(settings_check_step(mine), 0);
+        CHECK(settings_console_check_begin(first ? "a wrong one" : "the right one"));
+        int console = 0, own = 0;
+        while (!console || !own) {
+            if (!own)
+                own = settings_check_step(mine);
+            if (!console)
+                console = settings_console_check_step();
+        }
+        CHECK_EQ(own, first ? 1 : -1);
+        CHECK_EQ(console, first ? -1 : 1);
+        settings_check_free(mine);
+    }
+    // Dropped half way, the console's goes on.
+    settings_check_t *mine = settings_check_new("the right one");
+    CHECK(settings_console_check_begin("the right one"));
+    CHECK_EQ(settings_check_step(mine), 0);
+    settings_check_free(mine);
+    int r;
+    while (!(r = settings_console_check_step()))
+        ;
+    CHECK_EQ(r, 1);
+    // The password in use when it ends decides: one changed meanwhile is wrong.
+    mine = settings_check_new("the right one");
+    CHECK_EQ(settings_check_step(mine), 0);
+    CHECK(!settings_console_set_password("another one"));
+    while (!(r = settings_check_step(mine)))
+        ;
+    CHECK_EQ(r, -1);
+    settings_check_free(mine);
+    no_memory = true;
+    CHECK(!settings_check_new("another one"));
+    no_memory = false;
+}
+
 // --- the three records ---------------------------------------------------------------------------
 
 static uint8_t *sector(unsigned id, unsigned copy) {
@@ -792,4 +836,5 @@ TEST_MAIN(RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread)
           RUN(provisioned_but_no_random_numbers); RUN(on_trial_nothing_is_written);
           RUN(old_contents); RUN(damage); RUN(newer);
           RUN(leftovers_without_an_identity); RUN(setup_is_cancelled); RUN(reset);
-          RUN(reset_is_cut); RUN(a_password_that_cannot_be_read);)
+          RUN(reset_is_cut); RUN(a_password_that_cannot_be_read);
+          RUN(two_checks_at_once_stay_apart);)
