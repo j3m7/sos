@@ -13,14 +13,15 @@ on a PC, and `picotool` signs with it at the end of a build. A board can check a
 but can't make a key or a signature.
 
 The goal: a board does all three, and **its files and the PC's are the same files.** A key made on either side signs on
-both, and an image signed on either side is accepted by both.
+both, and an image signed on either side is accepted by both. One limit: on the PC an image is signed from its
+`sos.unsealed.elf`, as the build does, never from a finished `.bin` (§6.1).
 
 | Made by | Used by |
 |---|---|
 | `signkey new` on the board | `picotool seal --sign`, `SOS_SIGN_KEY`, `openssl` |
 | `tools/make-sign-key.sh`, `openssl` | `sign` on the board |
 | `sign` on the board | `picotool info`, the boot ROM, `tools/flash.sh`, `update install` |
-| `picotool seal --sign`, a signed build | `verify` on the board |
+| a signed build, `tools/release/seal.sh` | `verify` and `update install` on the board |
 
 **Not in it:**
 
@@ -40,7 +41,8 @@ both, and an image signed on either side is accepted by both.
 | 4 | Protecting the key | *Follows from 3:* the file's mode, and the card's encryption. `picotool` can't open a key with a password, so the file has none (§5) |
 | 5 | Who may sign | *Recommended:* whoever can read the key file, as on a PC. A console-only rule would protect nothing: who can read the file can copy it and sign elsewhere |
 | 6 | What checks a signature | *Recommended:* `k256.c`, as today, also straight after signing. It shares no curve code with the signer |
-| 7 | Its own firmware | *Recommended:* allowed, with a warning in the man page (§8) |
+| 7 | A key this board trusts | *Recommended:* allowed, and `sign` and `signkey` warn each time the key is the running image's or in a valid boot key slot (§8) |
+| 8 | An image with a second block, from `picotool seal` on a `.bin` | *Recommended:* refused, with a message of its own (§6.1) |
 
 ## 3. The commands
 
@@ -49,10 +51,10 @@ both, and an image signed on either side is accepted by both.
 | `signkey new <key.pem>` | makes a key, 0600, and prints its hash. Never replaces a file | `tools/make-sign-key.sh <key.pem>` |
 | `signkey <key.pem>` | prints a key's hash, as `bootkey` and `boards.conf` have it | `openssl ec ... \| sha256sum` |
 | `signkey public <key.pem>` | prints the public key as PEM | `openssl ec -in <key.pem> -pubout` |
-| `sign <in> <out> <key.pem>` | writes a signed copy (§6) | `picotool seal --sign --hash <in> <out> <key.pem>` |
+| `sign <in> <out> <key.pem>` | writes a signed copy (§6) | `tools/release/seal.sh <unsealed.elf> <key.pem> <outdir>` |
 | `verify <file> [<key.pem>]` | checks an image (§7), and that this key signed it. A public key will do | `picotool info -b <file>` |
 
-`sign` takes its files in `picotool seal`'s order.
+`sign` takes its files in `picotool seal`'s order. A key file named `new` or `public` is given as `./new`.
 
 ```text
 root@sos# signkey new sos-sign.pem
@@ -95,14 +97,18 @@ The patch goes in as `src/tls/patches/wolfssl-ecc-k1.patch`, with a line in `cma
 | `ecc_key`, `DecodedCert` | 4 B larger each | unchanged |
 | wolfSSL and wolfSSH objects that differ from today's | not compared | **1 of 156:** `ecc.c` |
 
-So the code for TLS, certificates and SSH is today's, byte for byte. On a PC, with the patched file and a small
+So every object but `ecc.c` is today's, byte for byte. `ecc.c` itself serves TLS and SSH too: its doubling and its point check gain a
+branch, which P-256 and P-384 don't take where wolfCrypt has its faster code for them. On a PC, with the patched file and a small
 configuration of its own:
 
 - 200 keys made and 200 hashes signed, each accepted by `k256_verify()`, and refused with one bit of the hash changed;
 - a secp256k1 public key in DER refused, and so were P-256 and secp256k1 keys and certificates with explicit parameters;
 - a certificate with a named secp256k1 key parses, as it does today, but its curve is unknown, so its key can't be loaded.
 
-**These stay as tests:** the lookups and refusals above on the host, a TLS handshake whose ClientHello doesn't list group 22,
+**What the isolation rests on:** `wc_ecc_get_oid()` refuses a sum of 0 before it looks, and `wc_ecc_get_curve_id_from_oid()` passes over a `NULL` OID. A look-up
+by name (`wc_ecc_get_curve_idx_from_name()`) does find the curve. In TLS only the OpenSSL-style curve list uses that, which SOS doesn't build.
+
+**These stay as tests:** those two rules, the lookups and refusals above on the host, a TLS handshake whose ClientHello doesn't list group 22,
 and a lint that neither option is defined.
 
 **Timing.** The generic code is built with `ECC_TIMING_RESISTANT`: a ladder for the multiplication, and a blinded inverse for the
@@ -112,8 +118,12 @@ nonce. That is wolfCrypt's claim, not measured here. `k256.c` takes no such care
 
 **What is written:** what `openssl ecparam -name secp256k1 -genkey -noout` writes, and so `tools/make-sign-key.sh`: PEM
 with the label `EC PRIVATE KEY`, unencrypted, lines of 64 characters. The DER inside is always 118 bytes, and only the
-private number, X and Y vary. So it is written from a template, which matters: with no OID in the curve's table (§4), wolfCrypt's own encoder refuses
-this curve.
+private number, X and Y vary. So it is written from a template.
+
+**wolfCrypt's own encoders and decoders are never used for these keys.** With no OID in the curve's table (§4) they go wrong without an error. Both were seen:
+
+- `wc_EccKeyToDer()` succeeds and writes a key with an empty curve name, which nothing can read;
+- `wc_EccPrivateKeyDecode()` succeeds on a secp256k1 key in PKCS#8 and takes it for a P-256 key. It does that without the patch too.
 
 **What is read:**
 
@@ -126,20 +136,23 @@ this curve.
 | a key with a password | `openssl ec -aes256` | refuses it; `sign` too, saying so |
 
 The parser is our own and small, for these DER forms with this curve's name and nothing else. It works out the public key from the
-private one and refuses a file in which they don't match.
+private one and refuses a file in which they don't match. A file without its public half, as `openssl ec -no_public` writes, is taken:
+nothing is missing. (`picotool` 2.3.1 crashes on one.) A compressed public half is refused, with the `openssl ec` command that rewrites it.
 
 **Tried on 2026-12-29:** a key made by the patched wolfCrypt and written with the template. `openssl ec -check` calls it valid, and
 OpenSSL's own encoding of it is the same file, byte for byte. `picotool` signed with it, and with the other two private forms, and its signatures verify.
 
 **Making it:** `wc_ecc_make_key_ex()` with the board's random generator, refused if the generator's health checks have failed. The file is created
-0600 and synced. The key is wiped from RAM after each use.
+0600 and synced. SOS's own copies of the key are in internal RAM (`HEAP_INTERNAL`) and wiped after each use. The card's block cache may hold
+the file's blocks until they are reused, on the Plus 2 W in the PSRAM, a chip of its own that can be probed ([psram.md](psram.md) §3.3).
 
 **Keeping it:**
 
 - **It isn't sealed to the board.** That is what makes it a file for the PC. Whoever can read it has the key: root, its
   owner, and anyone with the card if the card isn't encrypted. `signkey new` warns on a plain card.
 - **A backup is a copy:** `scp root@<device-ip>:sos-sign.pem .` It then outlives a failed card, `config reset`, which locks an encrypted card, and `shred`.
-- **A key that others can read** (any mode bit for group or others) is refused by `sign`, as `ssh` does. `scp` from a PC may give a file
+- **A private key that others can read** (any mode bit for group or others) is refused by `sign`, as `ssh` does. `signkey` and `verify`
+  take it, with a warning. `scp` from a PC may give a file
   such a mode: `chmod 600` puts it right, and the message says so.
 - **Deleting it** is `rm`. As with any file, its blocks may stay on the card.
 
@@ -171,21 +184,41 @@ are there, so its offsets stay.
 **The steps,** as a job in small steps, like `update install`:
 
 1. Read the file through: its shape, its hash, its version and its `SOS-UPDATE` record. Refuse a damaged one, one on trial, and one that
-   would no longer fit its board's slot. An image without the record, such as the standard Pico 2 W's, can be signed, and `sign` says
-   that `update install` won't take it.
+   would no longer fit (below).
 2. Read the key, check it, and say what is being signed.
-3. Copy the image up to its last block into a temporary file beside `<out>`, hashing what is written. The whole-file hash must
-   be step 1's again, so a file changed in between is refused.
+3. Copy the image up to its last block into a temporary file beside `<out>`, hashing it for the signature. The old last block is read
+   and hashed too, but not written: the hash of the whole input must be step 1's again, so a file changed in between is refused.
 4. Build the block, sign, wipe the key.
 5. **Check with `k256_verify()` before the signature is written.** A wrong one is dropped, never written or shown: a faulty signature
    can give the key away. `picotool`'s signatures need the same check (#325).
 6. Write the block, sync, then read the file back and check it as `verify` does. Only then rename it to `<out>`.
 
 `<out>` must not exist, which also keeps it from being `<in>`. Ctrl-C, a full card or a card that is taken out leaves no `<out>`.
+The temporary file is `<out>.part`, 0600. `sign` removes it when it fails. After a power cut or a pulled card it stays, holds no secret, and the
+next `sign` to the same `<out>` replaces it. `<out>` gets the mode of a new file at the rename.
+
+**Whether it fits** can't come from `SLOT_SIZE`, which is this build's own slot. A small table has the boards by the name in the record, and a host test
+compares it with `slots_4mb.h` and `slots_16mb.h`:
+
+| The image's record | At most |
+|---|---|
+| `pimoroni_pico_plus2_w_rp2350/...` | 4,096 KB |
+| `pico2_w/...` | 2,016 KB |
+| none: the standard Pico 2 W's image | 4,056 KB, its flash below the stores; `sign` says that `update install` won't take it |
+| another board's name | refused |
 
 **The nonce** comes from the random generator, inside `wc_ecc_sign_hash_ex()`. Two signatures with the same nonce give the key away,
 so `sign` too is refused if the generator's health checks have failed. wolfCrypt's deterministic nonces would need another option, which
 changes `ecc_key` for all of TLS and SSH.
+
+### 6.1 An image that `picotool` signed from a `.bin`
+
+Every SOS `.bin` is sealed with a hash already. `picotool seal` doesn't replace that block, it appends a second one (#333). Tried:
+`picotool` calls the result verified, and `updimg_parse()` refuses it (`UPDIMG_SHAPE`).
+
+*Recommended:* that stays so. `update install` takes one shape because the boot ROM acts on items that no hash covers (ota.md §8), and
+a chain of blocks is what that rule is for. `sign` and `verify` recognise the case and say what to do:
+"signed by picotool from a .bin: seal sos.unsealed.elf instead, or use 'sign' on the original".
 
 ## 7. `verify`
 
@@ -205,27 +238,39 @@ this board: 'update install' would take it
   leaves it out.
 - **It fails** (its status, for scripts) for a wrong hash or signature, or no image. With `<key.pem>` it also fails for an unsigned one.
 - **It takes `sos.bin` only,** in the one shape of ota.md §8. `picotool` also reads `.elf` and `.uf2`, and images of other shapes; those are refused here
-  as not SOS images, not as badly signed.
+  as not the shape of a SOS image, not as badly signed.
 
 ## 8. What it protects, and what it doesn't
 
 | Who | Can they sign? |
 |---|---|
 | Root, over SSH too, and so a stolen root SSH key | **Yes,** and they can take the key away |
-| Another user | No: 0600 |
+| Root's `sh` scripts and scheduled lines | **Yes,** with nobody there: they have root's rights |
+| Apps that root starts, in Lua or C | Not with root's key: they run as "nobody" |
+| Apps that another user starts | **Yes, with that user's keys:** they run as the user, and can send a key away. So make keys as root |
+| Another user | Not with root's key: 0600. If they may `sudo` ([sudo.md](sudo.md), proposed), yes |
 | Someone with the card | Not if it is encrypted. If it is plain, **yes** |
 | Someone with the board, secure boot off | **Yes, with effort:** what opens the card is in flash, readable with a cable |
-| Someone with the board, secured | Not by reading flash |
+| Someone with the board, secured | Not by reading flash, if its boot keys are private. A board that trusts the public development keys, as dev-1, runs anyone's firmware: **yes** |
 | Code running with full privileges on the board | **Yes** |
 
 It is as safe as the same file on a PC, no safer. The gain is that no PC is needed.
 
-**A board that keeps the key of its own firmware** gains little from the signature: whoever becomes root there can sign, and
-`update install` then takes what they made. With secure boot on, that also gives them firmware that starts, which the boot key was meant to
-prevent. So for a board that matters, sign on another one and copy only the image and the public key.
+**A board that keeps a key it trusts itself loses what the signature was for:**
+
+- **Updates:** ota.md's decision 7 lets root update over SSH because an attacker needs root's SSH key *and* the signing key. With the
+  signing key on the board, root's SSH key is enough, from anywhere.
+- **The root secret:** with secure boot on, firmware they sign starts, and can read it. Whatever it protects is then theirs, and the board can't be trusted
+  again, even once the key is revoked ([keys-on-the-board.md](../security/keys-on-the-board.md) §7).
+- **More keys:** `bootkey add` asks for a trusted key's approval because root alone must not be able to add one (§6 there). Whoever has the
+  file can make that approval. They still need the console and the BOOTSEL button to use it.
+
+So for a board that matters, sign on another one and copy only the image and the public key. `sign` and `signkey` say so whenever they are given such
+a key (decision 7).
 
 **It doesn't meet [decision 4](../security/decisions.md#4-signing-keys).** A production key is made away from the development
-machine, with an offline backup. A separate board that is never on the network could do that. Whether it may is a decision of its own, not taken here.
+machine, never on one where AI sessions run, and has an offline backup. A board that agents reach over USB or SSH fails that, on the network or not. A separate
+board that only you ever connect to could meet it. Whether it may is a decision of its own, not taken here.
 
 **The first signed image commits a board.** An open board with an unsigned image takes any signed one. From then on
 `update install` takes only that key's, so every later build has to be signed with it, on either side. The way back with secure boot off is USB
@@ -235,13 +280,18 @@ machine, with an offline backup. A separate board that is never on the network c
 
 | | |
 |---|---|
-| Image | 1,080 B for the curve. The commands and the sealing: to be measured |
+| Image, Plus 2 W | 1,080 B for the curve. The commands and the sealing: to be measured |
+| Image, standard Pico 2 W | to be measured, and more: `updimg.c`, `updrules.c` and `k256.c` are built today only with slots and a card, so this build gains them as well. They move to every build with a card |
 | Static RAM | none for the curve |
 | Heap while signing | about 6.5 KB at most on a 64-bit PC, and 4.3 KB for each key structure. On the board: to be measured |
 | Stack, and time for one signature | **to be measured first** (§11, step 1) |
 
-- **Time matters most.** One signature is one call on core 0, and nothing else runs meanwhile. If it takes longer than 500 ms, it moves
-  to core 1's runner ([card-jobs.md](card-jobs.md) §3) or wolfCrypt's multiplication is split.
+- **Time matters most.** One `sign` has four long calls on core 0, and nothing else runs during each: the public key from the private one, the
+  signature, and `k256_verify()` twice (§6, steps 5 and 6). Each is a step of the job of its own, and each is measured.
+- **If one takes longer than 500 ms,** wolfCrypt's multiplication is split into steps, which is a larger patch. Core 1's runner isn't an easy way out: a card job
+  allocates nothing there ([card-jobs.md](card-jobs.md) §4) and wolfCrypt allocates throughout, the random generator answers only on core 0, and
+  `sign` would be refused while a script runs.
+- **The stack** is core 0's 8 KB, shared with interrupts. This generic code is probably new to the board: P-256 and P-384 have their own.
 - **The smallest room** is the `pico2w-ota` build's: 1,925 KB of 2,016 on 2026-12-27.
 
 ## 10. Tests
@@ -250,13 +300,16 @@ machine, with an offline backup. A separate board that is never on the network c
   - the block builder against images `picotool` signed, with one load map entry and two, unsigned and signed before;
   - a card error, a full card and Ctrl-C at every step: never an `<out>`;
   - a signature broken on purpose before step 5: nothing written;
+  - an image `picotool` sealed from a `.bin`: refused, with §6.1's message;
+  - the size table: a `pico2w-ota` image just below and just above 2,016 KB, signed by the Plus 2 W's build, and an unknown board;
   - the key file: each form of §5, written by OpenSSL and read here, and ours read by OpenSSL; another curve's key, one with a password,
-    one whose public half is another's, one cut short, Windows line ends;
+    one whose public half is another's, one cut short, one without its public half, one with it compressed, Windows line ends;
   - signatures against OpenSSL, both ways; §4's tests.
 - **Fuzzing:** `fuzz_updimg` also gives each image it accepts to the block builder. The result must parse. The key file's
   parser gets a fuzzer of its own.
-- **`tools/features.sh`** signs each image it builds with the host's build of the same code and has `picotool` check it, and the other way round, so
-  that a `picotool` that changes either format is noticed.
+- **`tools/features.sh`** signs each image it builds with the host's build of the same code and has `picotool` check it, and the other way round, from
+  the unsealed ELF, so that a `picotool` that changes either format is noticed. The second sealing goes through `tools/seal-check.sh`, since `picotool` writes a bad signature
+  now and then (#325).
 - **On boards:** sign on one, install on the other kind and on the same; with a key made there and with one from
   the PC; pings during a signature; heap and stack peaks.
 
@@ -267,16 +320,16 @@ Each is a pull request that leaves `main` working.
 | # | What | Done when |
 |---|---|---|
 | 1 | The patch, its tests, and a test command that times a key and a signature | both boards measured; §9's question about core 1 answered |
-| 2 | `verify`, with the reader of key files | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
+| 2 | `verify`, with the reader of key files (which needs step 1's curve) and the sources moved to every build with a card | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
 | 3 | `signkey` | `picotool` signs with a board's key, and `signkey` prints the same hash as `make-sign-key.sh` for a PC's |
 | 4 | `sign` | a Plus 2 W installs an image that a Pico 2 W signed, and the other way round |
 | 5 | man pages, a runbook, and the notes this changes: ota.md §8, "Signed builds" in development.md, `k256.h`'s comment | |
 
-Step 2 is useful by itself and needs no key.
+Step 2 is useful by itself: it needs no key made on a board.
 
 ## 12. Open
 
 1. The rows of §2 marked *Recommended*.
-2. Whether a production key may be made on a board of its own (§8).
+2. Whether a production key may be made on a board of its own that no agent's machine is ever connected to (§8).
 3. Whether `bootkey add`'s proof and approval should be made on a board too. The text they sign isn't an image, so it would be
    a command of its own. With the PEM file, `openssl` on a PC does it today.
