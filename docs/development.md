@@ -975,7 +975,8 @@ sections above: `native`, or the shell's for a screen and a pipe.
 | `slow` | looks of 1 ms or more |
 | `total ms` | of all looks |
 
-A wait for a key or for typed input is counted only when it is answered. `(connections)` is no call: it is what a program's connections take in
+A wait for a key or for typed input is counted only when it is answered. A `poll`, and a read from a
+pipe with nothing in it yet, take a look in each pass, as above. `(connections)` is no call: it is what a program's connections take in
 each pass, their handshakes above all. What it takes to send a drawn row or the program's output to the terminal isn't in the table.
 
 The timing itself costs one `time_us_64()` read per section, a few microseconds per pass, and
