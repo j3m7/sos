@@ -46,8 +46,13 @@ bool taskscreen_has_keys(void) {
     return lscr && lsv_has_keys(&lscr->v);
 }
 
-void taskscreen_forget(void) {
-    lscr = NULL;
+bool taskscreen_is_of(const void *job) {
+    return lscr && lscr->job == job;
+}
+
+void taskscreen_forget(const void *job) {
+    if (taskscreen_is_of(job))
+        lscr = NULL;
 }
 
 bool taskscreen_interrupted(void) {

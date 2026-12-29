@@ -157,7 +157,7 @@ no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (
 
 ## Programs that take turns (`core1_places.h`)
 
-Native programs are one task to `core1.c`, with two *places* in it (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). SOS still starts one program at a time.
+Native programs are one task to `core1.c`, with two *places* in it (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts the second beside the first.
 
 - **Core 1, `core1_turns.c`:** a loop on core 1's own stack gives each place its turn. The privileged code that serves a program's calls (`native/run_core1.c`)
   runs on a stack of 2 KB for each place, at the bottom of core 1's. Where it waits it calls `core1_place_wait()`, which is a turn for the other place; core 1

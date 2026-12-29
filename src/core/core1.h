@@ -90,6 +90,8 @@ typedef struct {
     // test's task, shown by its name only and not stopped.
     void (*show)(struct shell *sh);
     void (*stop)(struct shell *sh);
+    // One of several by the number `show` gave it: `core1 stop <n>`. NULL: there is only the one.
+    void (*stop_nth)(struct shell *sh, unsigned n);
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };

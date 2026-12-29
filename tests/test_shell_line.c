@@ -8192,6 +8192,39 @@ TEST(a_stopped_jobs_question_is_taken_over_too) {
     shell_end(&sh);
 }
 
+// Two jobs of one shell that ask with the same function, as two programs do: each is found and dropped by its argument.
+TEST(questions_are_told_apart_by_their_argument) {
+    static int one, two, none;
+    start(&io_plain);
+    type("ask &\r");
+    idle(2);
+    type("ask &\r");
+    idle(2);
+    int *const args[] = {&one, &two};
+    int n = 0;
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        if (sh.jobs.tab[i] && n < 2)
+            sh.jobs.tab[i]->ask.arg = args[n++];
+    CHECK_EQ(n, 2);
+    CHECK(shell_question_pending_by(&sh, fake_answer, &one) && shell_question_pending_by(&sh, fake_answer, &two));
+    CHECK(!shell_question_pending_by(&sh, fake_answer, &none) && !shell_question_pending_by(&sh, fake_answer, NULL));
+    shell_question_drop_by(&sh, fake_answer, &none);
+    CHECK_EQ(bg_used(&sh), 2);
+    shell_question_drop_by(&sh, fake_answer, &one);
+    CHECK(!shell_question_pending_by(&sh, fake_answer, &one) && shell_question_pending_by(&sh, fake_answer, &two));
+    CHECK(shell_question_pending(&sh, fake_answer));
+    shell_question_drop_by(&sh, fake_answer, &two);
+    CHECK(!shell_question_pending(&sh, fake_answer));
+    idle(8);                                // two notices
+    CHECK_EQ(bg_used(&sh), 0);
+    type("ask\r");                          // the foreground's
+    sh.ask.arg = &one;
+    shell_question_drop_by(&sh, fake_answer, &two);
+    CHECK(shell_question_pending_by(&sh, fake_answer, &one));
+    shell_question_drop_by(&sh, fake_answer, &one);
+    CHECK(sh.ask.fn == NULL);
+}
+
 // For Lua's prompt and chat (shell.h): a question or job is found in the foreground or in a
 // stopped background job, and dropping a stopped job's question ends a job left with nothing.
 TEST(questions_and_jobs_are_found_in_background_entries) {
@@ -11969,6 +12002,7 @@ TEST_MAIN(
     RUN(foreground_only_commands_refuse_and_and_ctrl_z);
     RUN(a_prompt_is_as_wide_as_it_is_drawn);
     RUN(questions_and_jobs_are_found_in_background_entries);
+    RUN(questions_are_told_apart_by_their_argument);
     RUN(a_stopped_jobs_question_is_taken_over_too);
     RUN(ctrl_z_at_a_secret_question_wipes_what_was_typed);
     RUN(the_caps_count_running_and_unshown_jobs);

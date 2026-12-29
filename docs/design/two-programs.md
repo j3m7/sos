@@ -1,6 +1,6 @@
 # Two programs on core 1, taking turns when one waits
 
-Status (2026-12-29): **a design, nothing of it is built.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
+Status (2026-12-29): **being built: §7 says what is done.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
 of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers, §10 says what is not verified.
 
 ## 1. What it gives, and what not
@@ -108,12 +108,13 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
 
 **Who asks** follows from the place, never from anything the program says.
 
-**Still shared after step 2,** found in its review, and due before a second program starts (step 4):
+**Was still shared after step 2,** found in its review, and is settled in step 4:
 
 - **A question belongs to a shell and a function, not to a job.** Two programs started with `&` from one shell can both wait for a line. When one ends, `shell_question_drop()` drops the other's
-  question too, and that program is then stopped as if its shell had gone. The question has to be looked up by its job as well.
+  question too, and that program is then stopped as if its shell had gone. The question is looked up by its job as well now (`shell_question_drop_by()`).
 - **The one full screen has no owner.** A program that ends unseen forgets the screen, also when it is the other's; while one has it, the other's read of its input gets `EBUSY`, its wait on connections
-  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` has to ask whether *this* program has the screen.
+  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` asks whether *this* program has the screen (`taskscreen_is_of()`), and until step 5 the
+  other's request to open one gets `EBUSY`.
 - `core1` showed the age of the task and not the program's: done in step 3.
 
 **Fair turns.** In each pass of its loop core 0 serves one request of each program at most, and starts with a different one each time. That is enough for two: nobody waits for
@@ -144,7 +145,7 @@ change to the file system, for the four programs' step if it is needed then. Con
 
 - **PSRAM.** The pool is a little under 8 MiB. A program gets 2 MiB, or more if its file asks for it, as today. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all.
   With what the file system holds, that is close to all there is. **It may fit, and may not:** the free memory also has to be in one piece. It is tried on dev-3 before anyone relies on it.
-- When there isn't enough: `native: not enough memory: 1.2 MB is free in one piece, it needs 2 MB`.
+- When there isn't enough: `native: cc: not enough memory: 1.2 MB is free in one piece, it needs 4.6 MB (native -m <size> asks for less)`.
 - **SRAM.** About 7 KB more for the second one's mailbox and output, a few KB for its table of files and its arguments, and what its connection takes when it has one.
 
 **Files.** The board has 16 open files, 12 of them for ordinary users. Two programs with 6 each could take all 12, and everybody else's file commands would then fail. It stays so for now (§9).
@@ -180,7 +181,7 @@ Each a pull request of its own, with a review:
 | 1 | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
 | 2 | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
 | 3 | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
-| 4 | The second program, without a full screen: start, stop, `core1`, `&` | §8, without screens |
+| 4 | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
 | 5 | Two full screens; cron | the rest of §8 |
 | 6 | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5) | a key is answered while the other one computes; how much slower that one gets |
 

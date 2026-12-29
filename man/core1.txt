@@ -3,13 +3,14 @@ NAME
 
 SYNOPSIS
     core1
-    core1 stop    (its starter, root)
+    core1 stop [<number>]    (its starter, root)
 
 DESCRIPTION
     The board has two cores. The first runs SOS itself: the shells, the
     network, the files. The second, core 1, runs one long task at a time: a
-    Lua script ('man lua'), a compiled program ('man native'), or a job on
-    the SD card such as 'sd check'. While one runs, no other can start.
+    Lua script ('man lua'), a job on the SD card such as 'sd check', or
+    compiled programs ('man native'), up to two at once. While one kind
+    runs, no other can start.
 
     'core1' shows what runs there, who started it and for how long:
 
@@ -22,6 +23,14 @@ DESCRIPTION
     started it and to root. A script's line also says where it runs (which
     session, or in the background), whether it waits for an answer, where its
     memory is, and its limit.
+
+    Two programs are listed with a number each, and 'core1 stop 2' stops the
+    second:
+
+        alice$ core1
+        1: /home/alice/primes: started by alice, running, for 71 s, 2 MB of
+        memory
+        2: /var/bin/cc: started by alice, running, for 3 s, 4708 KB of memory
 
     'core1 stop' stops it, wherever it was started. Only its starter and root
     may. A stopped script's last output has a second to reach its shell; if

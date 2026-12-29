@@ -1437,7 +1437,7 @@ static void stop_release(void) {
         return;
     }
     out_drop();
-    taskscreen_forget();
+    taskscreen_forget(JOB_ARG);
     finish();
 }
 

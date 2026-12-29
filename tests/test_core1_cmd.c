@@ -14,6 +14,7 @@
 
 static char out[512], err[512];
 static int failed, shown, stopped;
+static unsigned stopped_nth;
 static const core1_kind_t *now;
 
 static void put(char *buf, const char *fmt, va_list ap) {
@@ -49,6 +50,8 @@ static void show(shell_t *sh) { shell_printf(sh, "script\n"); shown++; }
 static void stop(shell_t *sh) { (void)sh; stopped++; }
 
 static const core1_kind_t script = {.name = "lua", .show = show, .stop = stop};
+static void stop_nth(shell_t *sh, unsigned n) { (void)sh; stopped_nth = n; }
+static const core1_kind_t several = {.name = "native", .show = show, .stop = stop, .stop_nth = stop_nth};
 static const core1_kind_t bare = {.name = "psram test"};
 
 static void run(const core1_kind_t *kind, int argc, const char *word, const char *more) {
@@ -59,6 +62,7 @@ static void run(const core1_kind_t *kind, int argc, const char *word, const char
     char *argv[] = {words[0], word ? words[1] : NULL, more ? words[2] : NULL, NULL};
     out[0] = err[0] = '\0';
     failed = shown = stopped = 0;
+    stopped_nth = 0;
     now = kind;
     core1_command(NULL, argc, argv);
 }
@@ -86,12 +90,29 @@ TEST(a_task_with_neither_is_named_and_left_alone) {
 
 TEST(wrong_words_do_nothing) {
     run(&script, 2, "halt", NULL);
-    CHECK(!strcmp(err, "usage: core1 [stop]\n") && failed == 1 && !shown && !stopped);
+    CHECK(!strcmp(err, "usage: core1 [stop [<number>]]\n") && failed == 1 && !shown && !stopped);
     run(&script, 3, "stop", "now");
-    CHECK(!strcmp(err, "usage: core1 [stop]\n") && failed == 1 && !shown && !stopped);
+    CHECK(!strcmp(err, "usage: core1 [stop [<number>]]\n") && failed == 1 && !shown && !stopped);
+}
+
+TEST(one_of_several) {
+    run(&several, 3, "stop", "2");
+    CHECK(stopped_nth == 2 && !stopped && !failed);
+    run(&several, 2, "stop", NULL);
+    CHECK(!stopped_nth && stopped == 1);
+    run(&script, 3, "stop", "1");       // a kind with one task
+    CHECK(stopped == 1 && !failed);
+    run(&script, 3, "stop", "2");
+    CHECK(!stopped && failed == 1 && strstr(err, "no number 2"));
+    static const char *const wrong[] = {"0", "12", "-1", "x", ""};
+    for (unsigned i = 0; i < 5; i++) {
+        run(&several, 3, "stop", wrong[i]);
+        CHECK(!stopped && !stopped_nth && failed == 1);
+    }
 }
 
 TEST_MAIN(
+    RUN(one_of_several);
     RUN(nothing_runs);
     RUN(a_task_shows_and_stops_itself);
     RUN(a_task_with_neither_is_named_and_left_alone);

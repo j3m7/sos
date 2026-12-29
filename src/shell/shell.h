@@ -982,6 +982,9 @@ uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn);
 // shell_cancel_question() does, and with it what was typed of an answer, which must not become
 // a command line; a stopped job's, which then ends if it has no job left.
 void shell_question_drop(shell_t *sh, shell_answer_fn fn);
+// The same two for one of several jobs that ask with the same `fn`: only the question asked with `arg`.
+bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg);
+void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg);
 // True if `fn`, started with `arg`, runs as a job of this shell: the foreground's, or a background
 // one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg);

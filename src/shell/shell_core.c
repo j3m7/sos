@@ -2795,41 +2795,54 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
     return false;
 }
 
+// Whether it is this question: `fn`'s, asked with *arg (NULL: with any).
+static bool is_question(const shell_question_t *q, shell_answer_fn fn, const void *const *arg) {
+    return q->fn == fn && (!arg || q->arg == *arg);
+}
+
 // The stopped background job that asks this question, or NULL.
-static const shell_bg_t *bg_asking(const shell_t *sh, shell_answer_fn fn) {
+static const shell_bg_t *bg_asking(const shell_t *sh, shell_answer_fn fn, const void *const *arg) {
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         const shell_bg_t *e = sh->jobs.tab[i];
-        if (e && e->state == SHELL_BG_STOPPED && e->ask.fn == fn)
+        if (e && e->state == SHELL_BG_STOPPED && is_question(&e->ask, fn, arg))
             return e;
     }
     return NULL;
 }
 
-bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
+static bool pending(const shell_t *sh, shell_answer_fn fn, const void *const *arg) {
     if (!fn)
         return false;
     // The foreground's, also while a background job steps.
-    return sh->ask.fn == fn || bg_asking(sh, fn) != NULL;
+    return is_question(&sh->ask, fn, arg) || bg_asking(sh, fn, arg) != NULL;
+}
+
+bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
+    return pending(sh, fn, NULL);
+}
+
+bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg) {
+    return pending(sh, fn, &arg);
 }
 
 uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
     if (sh->ask.fn == fn)
         return sh->ask.started_us;
-    const shell_bg_t *e = bg_asking(sh, fn);
+    const shell_bg_t *e = bg_asking(sh, fn, NULL);
     return e ? e->ask.started_us : shell_now_us();
 }
 
-void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
+static void drop(shell_t *sh, shell_answer_fn fn, const void *const *arg) {
     if (!fn)
         return;
-    if (sh->ask.fn == fn && !sh->jobs.cur) {
+    if (is_question(&sh->ask, fn, arg) && !sh->jobs.cur) {
         lineedit_clear(&sh->le);        // a half-typed answer must not become a command line
         pend_drop(sh);
         shell_cancel_question(sh);
     }
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         shell_bg_t *e = sh->jobs.tab[i];
-        if (!e || e->state != SHELL_BG_STOPPED || e->ask.fn != fn)
+        if (!e || e->state != SHELL_BG_STOPPED || !is_question(&e->ask, fn, arg))
             continue;
         memset(&e->ask, 0, sizeof(e->ask));
         if (!e->job.fn) {              // nothing left of it: it has ended, for its notice
@@ -2838,6 +2851,14 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
             e->why = NULL;
         }
     }
+}
+
+void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
+    drop(sh, fn, NULL);
+}
+
+void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg) {
+    drop(sh, fn, &arg);
 }
 
 static bool job_matches(const shell_job_t *j, shell_job_fn fn, const void *arg) {
