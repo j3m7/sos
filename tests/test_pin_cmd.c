@@ -137,11 +137,11 @@ static void start(pin_hw_t *hw) {
     memset(&sh, 0, sizeof(sh));
     memset(&other, 0, sizeof(other));
     sh.io = &console_io;                        // the console's root
-    sh.uid = SHELL_UID_ROOT;
-    snprintf(sh.user, sizeof(sh.user), "root");
+    sh.login_uid = SHELL_UID_ROOT;
+    snprintf(sh.login_user, sizeof(sh.login_user), "root");
     other.io = &ssh_io;                         // another shell: root over SSH, slot 2
-    other.uid = SHELL_UID_ROOT;
-    snprintf(other.user, sizeof(other.user), "root");
+    other.login_uid = SHELL_UID_ROOT;
+    snprintf(other.login_user, sizeof(other.login_user), "root");
     other.slot = 2;
     nth_clear();
     nth_bind(&sh);
@@ -245,7 +245,7 @@ TEST(owners_claim_clash_and_release) {
 
 TEST(root_only) {
     start(&hw30);
-    shell_t alice = {.io = &ssh_io, .uid = ALICE};
+    shell_t alice = {.io = &ssh_io, .login_uid = ALICE};
     runner = &alice;                                    // an ordinary user over SSH
     run("15 out 1");
     CHECK(strstr(err, "pin: needs root: log in as root (ssh root@<host>) or use the serial console")
@@ -357,7 +357,7 @@ TEST(a_change_of_a_pin_is_recorded) {
     runner = &other;                                    // root over SSH: named by its user (and key)
     run("15 out 0");
     CHECK(strstr(logged, "pin: GP15 set as output, level 0, by root\n") != NULL);
-    shell_t alice = {.io = &ssh_io, .uid = ALICE};
+    shell_t alice = {.io = &ssh_io, .login_uid = ALICE};
     runner = &alice;
     run("15 out 1");                                    // an ordinary user: refused, nothing logged
     CHECK_EQ(logged[0], 0);

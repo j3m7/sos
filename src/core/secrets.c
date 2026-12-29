@@ -339,7 +339,7 @@ static void got_secret(shell_t *sh, char *answer, void *arg) {
 
 static void add(shell_t *sh, int argc, char **argv) {
     const char *why = mailkey_unavailable();
-    secret_t *s = why ? NULL : take(sh->uid);
+    secret_t *s = why ? NULL : take(shell_uid(sh));
     if (!why && !s)
         why = "out of memory";
     if (!why && !name_ok(argv[0]))
@@ -350,7 +350,7 @@ static void add(shell_t *sh, int argc, char **argv) {
         if (!server_of(argv[i], strlen(argv[i]), &s->server[s->servers++]))
             why = "a server is <host>:<port>";
     if (!why)
-        why = no_place(sh->uid, argv[0]);
+        why = no_place(shell_uid(sh), argv[0]);
     if (why) {
         failed(sh, why);
         give(s);
@@ -362,10 +362,10 @@ static void add(shell_t *sh, int argc, char **argv) {
 }
 
 static void list(shell_t *sh) {
-    secret_t *s = take(sh->uid);
+    secret_t *s = take(shell_uid(sh));
     names_t *all = heap_alloc_in(HEAP_SHELL, HEAP_BULK, sizeof *all);
     fs_err_t err = FS_NOMEM;
-    unsigned n = s && all ? names(sh->uid, *all, &err) : 0;
+    unsigned n = s && all ? names(shell_uid(sh), *all, &err) : 0;
     for (unsigned i = 0; i < n; i++) {
         fs_err_t why;
         memcpy(s->name, (*all)[i], sizeof s->name);
@@ -392,7 +392,7 @@ static void forget(shell_t *sh, const char *name) {
     char path[PATH_MAX_S];
     fs_err_t err = FS_NOENT;
     if (name_ok(name)) {
-        path_of(sh->uid, name, "", path);
+        path_of(shell_uid(sh), name, "", path);
         err = fs_remove(&FS_SYSTEM, path);
     }
     if (err != FS_OK)
@@ -400,7 +400,7 @@ static void forget(shell_t *sh, const char *name) {
 }
 
 static void secret_command(shell_t *sh, int argc, char **argv) {
-    if (!sh->uid)
+    if (!shell_uid(sh))
         failed(sh, "root has none: its programs run as \"nobody\"");
     else if (argc >= 4 && !strcmp(argv[1], "add"))
         add(sh, argc - 2, argv + 2);

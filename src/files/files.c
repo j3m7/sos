@@ -217,7 +217,7 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
 // channel: a zeroed shell_t has uid 0, and it is no one's (the same shells shell_is_root()
 // refuses).
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io ? files_cred_of(sh->uid) : &FS_USER;
+    return sh && sh->io ? files_cred_of(shell_uid(sh)) : &FS_USER;
 }
 
 void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
@@ -495,7 +495,7 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     char path[PATH_LEN];
     char home[SHELL_PATH_MAX];
     if (!arg)                           // `cd` alone: the user's home ("/" for root, no card)
-        files_home_dir(sh->uid, sh->user, home, sizeof(home));
+        files_home_dir(shell_uid(sh), shell_user(sh), home, sizeof(home));
     if (!resolve(sh, arg ? arg : home, path))
         return;
     if (strlen(path) >= sizeof(sh->cwd)) {

@@ -292,14 +292,14 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     if (!pwd)
         return "out of memory";
     // Root's program runs as "nobody", who has no home.
-    bool nobody = cred->uid == SHELL_UID_NOBODY || !sh->user[0];
-    snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : sh->user);
+    bool nobody = cred->uid == SHELL_UID_NOBODY || !shell_user(sh)[0];
+    snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : shell_user(sh));
     snprintf(pwd, sizeof sh->cwd + 8, "PWD=%s", sh->cwd);
     char zone[4 + CONFIG_TZ_RULE_MAX];
     char *env[4] = { user, pwd };
     int envc = 2;
     if (!nobody) {
-        files_home_dir(cred->uid, sh->user, dir, sizeof dir);
+        files_home_dir(cred->uid, shell_user(sh), dir, sizeof dir);
         if (dir[1]) {
             snprintf(home, sizeof home, "HOME=%s", dir);
             env[envc++] = home;
@@ -413,8 +413,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->task->tty[0] = !p->piped && (person || (shell_in_background(sh) && !shell_output_piped(sh) &&
                                              shell_session_terminal(sh)));
         p->task->tty[1] = p->task->tty[2] = person;
-        p->starter_uid = sh->uid;
-        snprintf(p->starter_name, sizeof p->starter_name, "%s", sh->user);
+        p->starter_uid = shell_uid(sh);
+        snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
         snprintf(p->desc, sizeof p->desc, "%s", path);
         p->say_wait_at = time_us_64() + START_SAY_US;
         p->wait_said = false;

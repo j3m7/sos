@@ -17,9 +17,9 @@ void shell_by(const shell_t *sh, char *out, size_t len) {
         snprintf(out, len, "a script");
         return;
     }
-    const char *user = sh->user[0] ? sh->user : "a script";
+    const char *user = shell_login_user(sh)[0] ? shell_login_user(sh) : "a script";
     if (shell_is_console(sh)) {
-        snprintf(out, len, "%s on the console", sh->user[0] ? sh->user : "root");
+        snprintf(out, len, "%s on the console", shell_login_user(sh)[0] ? shell_login_user(sh) : "root");
         return;
     }
     char detail[128] = "";
@@ -33,11 +33,11 @@ void shell_by(const shell_t *sh, char *out, size_t len) {
 // gets the place of one that has used least of it. False: this one isn't written.
 static bool users_line(const shell_t *sh, const char *by) {
     static struct { uint16_t uid; log_spare_t spare; } users[CONFIG_MAX_USERS];
-    if (!sh || !sh->io || shell_user_is_root(sh->uid) || sh->uid == SHELL_UID_NOBODY)
+    if (!sh || !sh->io || shell_user_is_root(shell_uid(sh)) || shell_uid(sh) == SHELL_UID_NOBODY)
         return true;                        // NOBODY: root's schedule and scripts
     unsigned at = 0;
     for (unsigned i = 0; i < CONFIG_MAX_USERS; i++) {
-        if (users[i].uid == sh->uid) {
+        if (users[i].uid == shell_uid(sh)) {
             at = i;
             break;
         }
@@ -45,8 +45,8 @@ static bool users_line(const shell_t *sh, const char *by) {
         if (users[at].uid && (!users[i].uid || users[i].spare.used < users[at].spare.used))
             at = i;
     }
-    if (users[at].uid != sh->uid) {
-        users[at].uid = sh->uid;
+    if (users[at].uid != shell_uid(sh)) {
+        users[at].uid = shell_uid(sh);
         memset(&users[at].spare, 0, sizeof(users[at].spare));
     }
     unsigned left_out;

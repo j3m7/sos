@@ -323,7 +323,7 @@ static void start(void) {
     files_make_dirs(&FS_SYSTEM, CARD_CONF, true);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
-    strcpy(sh.user, "root");
+    strcpy(sh.login_user, "root");
     logged[0] = '\0';
     strcpy(sh.cwd, "/");
     out_len = 0;
@@ -1057,8 +1057,8 @@ TEST(a_second_clean_is_refused_while_the_first_question_is_open) {
     static shell_t other;                               // a second root shell: root over SSH, slot 2
     memset(&other, 0, sizeof(other));
     other.io = &io_ssh;
-    other.uid = SHELL_UID_ROOT;
-    strcpy(other.user, "root");
+    other.login_uid = SHELL_UID_ROOT;
+    strcpy(other.login_user, "root");
     other.slot = 2;
     strcpy(other.cwd, "/");
     nth_bind(&other);
@@ -1106,7 +1106,7 @@ TEST(clean_by_a_user_installs_without_it) {
         start();
         old_pages();
         sh.io = channel ? &io_console : &io_ssh;
-        sh.uid = 1000;
+        sh.login_uid = 1000;
         serve(pages);
         man("install --clean");
         CHECK(strstr(out, "man install: --clean needs root: installing without it") != NULL);
@@ -1142,7 +1142,7 @@ TEST(from_is_roots_not_a_users) {
     for (int who = 0; who < 3; who++) {
         start();
         sh.io = who == 1 ? &io_console : &io_ssh;       // root over SSH, the console, a user
-        sh.uid = who == 2 ? 1000 : SHELL_UID_ROOT;
+        sh.login_uid = who == 2 ? 1000 : SHELL_UID_ROOT;
         put_file(CARD_CONF "/man.tgz", pages);
         man("install --from " CARD_CONF "/man.tgz");
         if (who < 2) {

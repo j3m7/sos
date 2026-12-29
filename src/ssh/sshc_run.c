@@ -37,7 +37,9 @@ typedef struct {
     bool no_file;                       // root on the console, without a card: nothing to check against
     bool logged;
     unsigned unread;                    // lines of the known hosts that couldn't be compared
-    shell_t *sh;                        // whose it is
+    shell_t *sh;                        // the shell it runs in
+    uint16_t uid;                       // whose it is: as its line acted when it started
+    char starter[SHELL_USER_MAX + 1];   // their name; "": a script
     bool detached;                      // it was, at the last sshc_run_poll()
     uint64_t back_us;                   // when it was attached again
     uint64_t start_us;
@@ -130,7 +132,7 @@ void sshc_run_idle(shell_t *sh) {
 // --- ended by its user or root --------------------------------------------------------------------
 
 static bool may_end(const shell_t *sh) {
-    return shell_is_root(sh) || (sh->uid != SHELL_UID_NOBODY && sh->uid == run->sh->uid);
+    return shell_is_root(sh) || (shell_uid(sh) != SHELL_UID_NOBODY && shell_uid(sh) == run->uid);
 }
 
 // "console", "session 2", "detached", or "" (a script).
@@ -155,7 +157,7 @@ void sshc_run_show(shell_t *sh) {
         snprintf(to, sizeof(to), ", to %s@%s", run->user, run->name);
     uint64_t secs = (time_us_64() - run->start_us) / 1000000;
     shell_printf(sh, "outgoing:  %s by %s%s%s, for %llum%02llus%s\n", run->s.cmd,
-                 run->sh->user[0] ? run->sh->user : "a script",
+                 run->starter[0] ? run->starter : "a script",
                  !at[0] ? "" : run->sh->io->console ? ", on the " : run->sh->io->detached ? ", " : ", on ",
                  at, (unsigned long long)(secs / 60), (unsigned long long)(secs % 60), to);
     if (may)
@@ -170,22 +172,24 @@ void sshc_run_end(shell_t *sh) {
     }
     const shell_t *own = run->sh;
     if (!may_end(sh)) {
-        bool named = own->user[0] && !shell_is_root(own);
-        shell_eprintf(sh, "ssh: only %s%sroot can end this connection\n", named ? own->user : "",
+        bool named = run->starter[0] && !shell_user_is_root(run->uid);
+        shell_eprintf(sh, "ssh: only %s%sroot can end this connection\n", named ? run->starter : "",
                       named ? " or " : "");
         shell_job_failed(sh);
         return;
     }
     char at[16];
-    bool same = sh->uid == own->uid;
+    bool same = shell_uid(sh) == run->uid;
     if (!run->by[0]) {                  // else it is on its way already: the first one ended it
         where(sh, at, sizeof(at));
-        snprintf(run->by, sizeof(run->by), "%s%s%s%s", sh->user, at[0] ? " (" : "", at, at[0] ? ")" : "");
-        snprintf(run->ended, sizeof(run->ended), "%s ended this connection%s", same ? "you" : sh->user,
+        snprintf(run->by, sizeof(run->by), "%s%s%s%s", shell_user(sh), at[0] ? " (" : "", at,
+                 at[0] ? ")" : "");
+        snprintf(run->ended, sizeof(run->ended), "%s ended this connection%s", same ? "you" : shell_user(sh),
                  same && sh != own ? " from another shell" : "");
     }
     where(own, at, sizeof(at));
-    shell_printf(sh, "ssh: ended %s%s %s%s%s%s\n", same ? "your" : own->user[0] ? own->user : "a script",
+    shell_printf(sh, "ssh: ended %s%s %s%s%s%s\n", same ? "your"
+                 : run->starter[0] ? run->starter : "a script",
                  same ? "" : "'s", run->s.cmd, at[0] ? " (" : "", at, at[0] ? ")" : "");
     loop_wake(WAKE_NET);                // its job may be waiting for the network
 }
@@ -504,7 +508,7 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s) {
         shell_log_change(sh, "ssh: to %s: busy", s->to.host);
         goto failed;
     }
-    const char *user = s->to.user[0] ? s->to.user : sh->user;
+    const char *user = s->to.user[0] ? s->to.user : shell_user(sh);
     if (!user[0]) {
         shell_eprintf(sh, "%s: say who to log in as: <user>@%s\n", s->cmd, s->to.host);
         goto failed;
@@ -517,6 +521,8 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s) {
     }
     r->s = *s;
     r->sh = sh;
+    r->uid = shell_uid(sh);
+    snprintf(r->starter, sizeof(r->starter), "%s", shell_user(sh));
     r->start_us = time_us_64();
     snprintf(r->user, sizeof(r->user), "%s", user);
     known_name(s->to.host, s->to.port, r->name);

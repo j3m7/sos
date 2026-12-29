@@ -125,13 +125,13 @@ const char *settings_network_replace(settings_network_fn fn, void *arg) {
 }
 
 static const shell_io_t serial = {.name = "console", .console = true}, ssh_io = {.name = "ssh"};
-static shell_t console = {.io = &serial, .uid = 0, .user = "root"};
-static shell_t root = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t later = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
-static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t stray = {.io = &ssh_io, .uid = 0, .user = "root"};      // to an address no longer ours
+static shell_t console = {.io = &serial, .login_uid = 0, .login_user = "root"};
+static shell_t root = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t later = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t script = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t alice = {.io = &ssh_io, .login_uid = 1000, .login_user = "alice"};
+static shell_t tunnel = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t stray = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};      // to an address no longer ours
 static uint64_t later_since;
 bool sshd_client(const shell_t *sh, uint32_t *from, uint32_t *to, uint64_t *since_us) {
     if (sh == &script || sh == &console)

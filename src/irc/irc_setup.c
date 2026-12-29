@@ -203,7 +203,7 @@ void irc_setup(shell_t *sh) {
     const char *err = irc_store_load(sh, c, &found);
     if (err)
         shell_eprintf(sh, "irc: the saved settings can't be read (%s): new ones\n", err);
-    c->owner = sh->uid;
+    c->owner = shell_uid(sh);
     f->had_password = c->sealed_len != 0;
     c->sealed_len = 0;                          // sealed for the old settings: typed again
     if (c->port == (c->plain ? IRC_PORT_PLAIN : IRC_PORT_TLS))

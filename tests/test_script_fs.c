@@ -51,8 +51,8 @@ static const fs_cred_t BOB = {.uid = 1001, .gid = 1001};
 const fs_cred_t *files_cred(const shell_t *s) {
     cred_sh = s;
     cred_asks++;
-    return s->uid == SHELL_UID_ROOT ? &FS_ROOT : s->uid == 1000 ? &ALICE
-           : s->uid == 1001 ? &BOB : &FS_USER;
+    return s->login_uid == SHELL_UID_ROOT ? &FS_ROOT : s->login_uid == 1000 ? &ALICE
+           : s->login_uid == 1001 ? &BOB : &FS_USER;
 }
 
 static char said[512];
@@ -330,16 +330,16 @@ TEST(any_path_resolves_for_every_shell) {
         card();
         if (who == 0) {
             sh.io = &console_io;
-            sh.uid = SHELL_UID_ROOT;
-            strcpy(sh.user, "root");
+            sh.login_uid = SHELL_UID_ROOT;
+            strcpy(sh.login_user, "root");
         } else if (who == 1) {
             sh.io = &ssh_io;
-            sh.uid = SHELL_UID_ROOT;                // root over SSH: root too (decision 6)
-            strcpy(sh.user, "root");
+            sh.login_uid = SHELL_UID_ROOT;                // root over SSH: root too (decision 6)
+            strcpy(sh.login_user, "root");
         } else {
             sh.io = &ssh_io;
-            sh.uid = 1000;
-            strcpy(sh.user, "alice");
+            sh.login_uid = 1000;
+            strcpy(sh.login_user, "alice");
         }
         for (unsigned i = 0; i < sizeof(any) / sizeof(any[0]); i++) {
             if (!resolved(any[i])) {
@@ -393,8 +393,8 @@ static const run_row_t run_rows[] = {
 
 static void shell_of(uint16_t uid) {
     sh.io = uid == SHELL_UID_ROOT ? &console_io : &ssh_io;
-    sh.uid = uid;
-    strcpy(sh.user, uid == SHELL_UID_ROOT ? "root" : uid == 1000 ? "alice" : "bob");
+    sh.login_uid = uid;
+    strcpy(sh.login_user, uid == SHELL_UID_ROOT ? "root" : uid == 1000 ? "alice" : "bob");
 }
 
 // A root shell is told, once, before it runs a file that isn't root's or that group or others can

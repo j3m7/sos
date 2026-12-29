@@ -613,7 +613,7 @@ static void key_label(const uint8_t *key, size_t key_len, char *out, size_t len)
 // session 2), as messages show it. Set at each login, and again when the shell takes another slot.
 // A detached shell has no slot and is the user alone ("alice"), session_dropped().
 static void set_who(ssh_shell_t *s, unsigned slot) {
-    snprintf(s->who, sizeof(s->who), "%s/%u", s->sh.user, slot + 1);
+    snprintf(s->who, sizeof(s->who), "%s/%u", shell_login_user(&s->sh), slot + 1);
     s->sh.slot = (uint8_t)(slot + 1);       // shell_who() says the same
 }
 
@@ -621,7 +621,7 @@ static void set_who(ssh_shell_t *s, unsigned slot) {
 static void session_register(ssh_shell_t *s, unsigned slot) {
     char from[64];
     snprintf(from, sizeof(from), "ssh %s", s->from);
-    if (!chat_register(&s->sh, slot + 1, s->sh.user, from))
+    if (!chat_register(&s->sh, slot + 1, shell_login_user(&s->sh), from))
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "chat: no room to register session %u", slot + 1);
 }
 
@@ -686,7 +686,7 @@ static void session_dropped(unsigned i) {
                     i + 1, s->who, detach_state(s));
             // It has no slot now, and its old one will be someone else's: the user alone, until
             // it is attached (session_attach() names it again).
-            snprintf(s->who, sizeof(s->who), "%s", s->sh.user);
+            snprintf(s->who, sizeof(s->who), "%s", shell_login_user(&s->sh));
             s->sh.slot = 0;
             return;
         }
@@ -779,14 +779,14 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
 #if SOS_HAVE_FILES
     // The user's home, or "/" (root, no card, a card that isn't adopted: files_home_dir()).
-    files_home_dir(s->sh.uid, s->sh.user, s->sh.cwd, sizeof(s->sh.cwd));
+    files_home_dir(shell_login_uid(&s->sh), shell_login_user(&s->sh), s->sh.cwd, sizeof(s->sh.cwd));
 #endif
     set_who(s, i);
     // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.
     char label[CONFIG_KEY_COMMENT_MAX + 16];
     key_label(s->key, s->key_len, label, sizeof(label));
     shell_greet(&s->sh);
-    shell_printf(&s->sh, "logged in as %s (%s%s)\n", s->sh.user,
+    shell_printf(&s->sh, "logged in as %s (%s%s)\n", shell_login_user(&s->sh),
                  strncmp(label, "key ", 4) ? "key " : "", label);
 #if SOS_HAVE_FILES
     if (ss->pty)                        // for people: not in the output of a piped `ssh -T`
@@ -1118,7 +1118,7 @@ void sshd_logout(shell_t *sh, const char *arg) {
     const char *user = "?", *what = "detached session d";
     if (s) {
         s->ended = true;
-        user = s->sh.user;
+        user = shell_login_user(&s->sh);
     }
     if (ss) {
         end_request[n - 1] = ss->session_id;
