@@ -181,11 +181,13 @@ void dhcpd_rename(dhcpd_t *d, const char *own_name) {
             d->lease[i].name[0] = '\0';
 }
 
-void dhcpd_start(dhcpd_t *d, uint32_t address, uint8_t prefix, unsigned clients, const char *own_name) {
+void dhcpd_start(dhcpd_t *d, uint32_t address, uint8_t prefix, unsigned clients, const char *own_name,
+                 const char *zone) {
     memset(d, 0, sizeof(*d));
     d->self = address;
     d->prefix = prefix;
     snprintf(d->own_name, sizeof(d->own_name), "%s", own_name);
+    snprintf(d->zone, sizeof(d->zone), "%s", zone);
     uint32_t net = address & prefix_mask(prefix), last = (net | ~prefix_mask(prefix)) - 1;
     if (clients > DHCPD_LEASES)
         clients = DHCPD_LEASES;
@@ -212,6 +214,9 @@ static uint8_t *option32(uint8_t *p, uint8_t code, uint32_t v) {
     return option(p, code, b, 4);
 }
 
+// The most there is: the type, four of 4 bytes, the zone, and the end.
+_Static_assert(M_OPTIONS + 3 + 4 * 6 + 2 + DHCPD_ZONE_MAX + 1 <= DHCPD_ANSWER, "every option fits");
+
 static void answer(const dhcpd_t *d, const uint8_t *m, uint8_t type, uint32_t yours, uint8_t *out) {
     memset(out, 0, DHCPD_ANSWER);
     out[M_OP] = 2;
@@ -231,7 +236,7 @@ static void answer(const dhcpd_t *d, const uint8_t *m, uint8_t type, uint32_t yo
             p = option32(p, O_LEASE, DHCPD_LEASE_S);
         p = option32(p, O_MASK, prefix_mask(d->prefix));
         p = option32(p, O_DNS, d->self);
-        p = option(p, O_DOMAIN, DHCPD_ZONE, sizeof(DHCPD_ZONE) - 1);
+        p = option(p, O_DOMAIN, d->zone, (uint8_t)strlen(d->zone));
     }
     *p = O_END;
 }

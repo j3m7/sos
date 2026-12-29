@@ -286,5 +286,28 @@ TEST(join) {
     CHECK(!ap_conf_set_join(&net, "on") && !ap_conf_set_join(&net, "default") && !net.ap_join);
 }
 
-TEST_MAIN(RUN(clash_while_it_runs); RUN(join); RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
+TEST(domain) {
+    static const char *const good[] = {"lan", "Home", "internal", "bench.lan", "lab.example.org", "home.arpa",
+        "board1.HOME.arpa", "a-b.c1.2.x9", "my.lan1", "a2345678.b2345678.c2345678.lan"};
+    static const char *const bad[] = {"", ".", "a.", ".lan", "a..lan", "-a.lan", "a-.lan", "a.-lan", "a.lan-", "a_b.lan",
+        "a b.lan", "a.lan ", "caf\xc3\xa9.lan", "a\x01.lan", "a2345678.b2345678.c23456789.lan", "com", "bench", "arpa",
+        "local", "bench.local", "LOCAL", "x.localhost", "x.onion", "in-addr.arpa", "168.192.in-addr.arpa",
+        "xhome.arpa", "x.arpa", "192.168.4.1", "a.1", "7"};
+    memset(&net, 0, sizeof(net));
+    CHECK(!strcmp(ap_conf_domain(&net), "home.arpa"));
+    for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); i++)
+        CHECK(!ap_conf_set_domain(&net, good[i]) && !strcmp(ap_conf_domain(&net), good[i]));
+    CHECK(!ap_conf_set_domain(&net, "lan") && net.ap_domain[4] == 0 && net.ap_domain[20] == 0);
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(ap_conf_set_domain(&net, bad[i]) && !strcmp(net.ap_domain, "lan"));
+        if (bad[i][0] && strlen(bad[i]) <= NET_DOMAIN_MAX) {        // saved by something else
+            settings_network_t other = {0};
+            strcpy(other.ap_domain, bad[i]);
+            CHECK(!strcmp(ap_conf_domain(&other), "home.arpa"));
+        }
+    }
+    CHECK(!ap_conf_set_domain(&net, "default") && !net.ap_domain[0]);
+}
+
+TEST_MAIN(RUN(domain); RUN(clash_while_it_runs); RUN(join); RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
           RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)

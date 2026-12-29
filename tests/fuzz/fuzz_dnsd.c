@@ -12,10 +12,15 @@
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     static dhcpd_t d;
-    dhcpd_start(&d, 0xc0a80401u, 24, 10, "sos");
+    dhcpd_start(&d, 0xc0a80401u, 24, 10, "sos",
+                size & 1 ? "a2345678.b2345678.c2345678.lan" : "home.arpa");
     d.lease[0].state = DHCPD_BOUND;
     d.lease[0].until_s = 1000;
-    memcpy(d.lease[0].name, "a", 2);
+    // The first address's name is the longest, for the longest answer.
+    memcpy(d.lease[0].name, "abcdefghijklmnopqrstuvwxyz-12345", DHCPD_NAME_MAX + 1);
+    d.lease[1] = d.lease[0];
+    d.lease[1].address++;
+    memcpy(d.lease[1].name, "a", 2);
     uint8_t *m = malloc(size ? size : 1), *out = malloc(DNSD_ANSWER);   // their own sizes: a step past is seen
     if (!m || !out)
         abort();

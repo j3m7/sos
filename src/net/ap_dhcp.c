@@ -126,7 +126,7 @@ void ap_dhcp_close(void) {
     memset(&server, 0, sizeof(server));
 }
 
-bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name) {
+bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name, const char *domain) {
     ap_dhcp_close();
     pcb = udp_new();
     if (!pcb)
@@ -142,7 +142,7 @@ bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name) {
     uint8_t prefix = 0;
     for (uint32_t mask = lwip_ntohl(netif_ip4_netmask(n)->addr); mask; mask <<= 1)
         prefix++;
-    dhcpd_start(&server, lwip_ntohl(netif_ip4_addr(n)->addr), prefix, clients, own_name);
+    dhcpd_start(&server, lwip_ntohl(netif_ip4_addr(n)->addr), prefix, clients, own_name, domain);
     udp_recv(pcb, received, NULL);
     return true;
 }

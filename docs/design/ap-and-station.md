@@ -197,7 +197,8 @@ network joined lwIP has that network's servers, or the tunnel's, as on any board
 
 - **the zone stays `home.arpa`** (user, 2026-12-29). It is meant for home networks (RFC 8375), so a joined
   network may use it as well, and a client could then take the full name of a host there, for the board's
-  own lookups only. Accepted until the zone can be set (#1879);
+  own lookups only. Accepted for the default; `wifi ap set domain` sets another (#1879,
+  [access-point.md](access-point.md) §8);
 - **while a network is joined, the board's own lookups take only full names from the table**: `ssh
   dev-1.home.arpa`. A bare name goes to the joined network's servers. With no network joined, `join` on or
   off, bare names work as today, and lwIP has no servers: the last lease's would only make a lookup wait;

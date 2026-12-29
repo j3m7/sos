@@ -77,6 +77,10 @@ static void show(shell_t *sh) {
         shell_printf(sh, "           it won't start again: %s\n", taken);
     else if (new_address)
         shell_printf(sh, "           %s from the next start on\n", address);
+    const char *domain = ap_conf_domain(settings_network());
+    shell_printf(sh, "domain:    %s\n", s.up ? s.domain : domain);
+    if (s.up && strcmp(s.domain, domain))
+        shell_printf(sh, "           %s from the next start on\n", domain);
     shell_printf(sh, "join:      %s\n", !joins ? "off, the board joins no other network"
                      : wifi_up() ? "on, and the board has joined one" : "on");
     if (joins != join)
@@ -218,6 +222,8 @@ static const char *set_one(settings_network_t *net, void *arg) {
         return ap_conf_set_address(net, s->value);
     if (!strcmp(s->what, "join"))
         return ap_conf_set_join(net, s->value);
+    if (!strcmp(s->what, "domain"))
+        return ap_conf_set_domain(net, s->value);
     return ap_conf_set_security(net, s->value);
 }
 
@@ -237,9 +243,9 @@ static void set(shell_t *sh, char *args) {
         *value++ = '\0';
     if (!value || !*value || (strcmp(args, "name") && strcmp(args, "channel") &&
                               strcmp(args, "address") && strcmp(args, "security") &&
-                              strcmp(args, "join"))) {
+                              strcmp(args, "join") && strcmp(args, "domain"))) {
         failed(sh, "usage: wifi ap set name <name> | channel <n> | address <address>/<length> | "
-                   "security wpa2 | wpa3 | wpa3-wpa2 | join on | off");
+                   "security wpa2 | wpa3 | wpa3-wpa2 | join on | off | domain <domain>");
         return;
     }
     set_t s = {args, value};
@@ -295,7 +301,7 @@ void wifi_ap_command(shell_t *sh, char *args) {
         else
             failed(sh, "there is none yet: 'wifi ap on' makes one");
     } else {
-        failed(sh, "usage: wifi ap [on | off | key [new] | set name|channel|address|security|join <value>]");
+        failed(sh, "usage: wifi ap [on | off | key [new] | set name|channel|address|security|join|domain <value>]");
     }
 }
 
@@ -305,7 +311,7 @@ static const shell_word_t on_off[] = {{"on", NULL, 0}, {"off", NULL, 0}, {"defau
 static const shell_word_t or_default[] = {{"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t settable[] = {
     {"name", or_default, 0}, {"channel", or_default, 0}, {"address", or_default, 0},
-    {"security", security, 0}, {"join", on_off, 0}, {NULL, NULL, 0}};
+    {"security", security, 0}, {"join", on_off, 0}, {"domain", or_default, 0}, {NULL, NULL, 0}};
 static const shell_word_t renewal[] = {{"new", NULL, SHELL_CONSOLE}, {NULL, NULL, 0}};
 const shell_word_t wifi_ap_words[] = {
     {"on", NULL, SHELL_CONSOLE}, {"off", NULL, SHELL_CONSOLE}, {"key", renewal, SHELL_CONSOLE},

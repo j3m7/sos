@@ -107,7 +107,20 @@ static uint32_t joins(unsigned client, const char *name) {
 
 static void start(void) {
     now = 100;
-    dhcpd_start(&d, SELF, 24, 10, "sos3");
+    dhcpd_start(&d, SELF, 24, 10, "sos3", "home.arpa");
+}
+
+// The longest domain: every option is there, and the answer keeps its length.
+TEST(another_domain) {
+    static const char longest[] = "a2345678.b2345678.c2345678.lan";
+    CHECK_EQ(strlen(longest), DHCPD_ZONE_MAX);
+    now = 100;
+    dhcpd_start(&d, SELF, 24, 10, "sos3", longest);
+    CHECK(discover(1, 0) == DHCPD_ANSWERED && request(1, SELF, SELF + 9, 0, "dev-1") == DHCPD_NEW);
+    CHECK(has(15, DHCPD_ZONE_MAX) && !memcmp(has(15, DHCPD_ZONE_MAX), longest, DHCPD_ZONE_MAX));
+    CHECK(has(1, 4) && has(6, 4) && has(51, 4) && has(54, 4));
+    dhcpd_start(&d, SELF, 24, 10, "sos3", "lan");
+    CHECK(discover(1, 0) == DHCPD_ANSWERED && has(15, 3) && !memcmp(has(15, 3), "lan", 3));
 }
 
 TEST(a_client_gets_an_address) {
@@ -284,7 +297,7 @@ TEST(every_network_that_can_be_set) {
     for (unsigned prefix = 24; prefix <= 28; prefix++) {
         uint32_t size = 1u << (32 - prefix), net = 0xc0a80400u;
         for (uint32_t self = net + 1; self < net + size - 1; self++) {
-            dhcpd_start(&d, self, (uint8_t)prefix, 10, "sos");
+            dhcpd_start(&d, self, (uint8_t)prefix, 10, "sos", "home.arpa");
             unsigned n = 0;
             for (unsigned i = 0; i < DHCPD_LEASES; i++) {
                 uint32_t a = d.lease[i].address;
@@ -294,12 +307,12 @@ TEST(every_network_that_can_be_set) {
             CHECK_EQ(n, 10);
         }
     }
-    dhcpd_start(&d, SELF, 28, 99, "sos");
+    dhcpd_start(&d, SELF, 28, 99, "sos", "home.arpa");
     CHECK(d.lease[12].address && !d.lease[13].address);     // 13 besides the board
 }
 
 TEST(a_declined_one_comes_last) {
-    dhcpd_start(&d, SELF, 24, 10, "sos");
+    dhcpd_start(&d, SELF, 24, 10, "sos", "home.arpa");
     uint32_t seen[5];
     for (unsigned i = 0; i < 5; i++) {      // one client, and every address it gets is in use
         CHECK_EQ(discover(1, 0), DHCPD_ANSWERED);
@@ -314,7 +327,7 @@ TEST(a_declined_one_comes_last) {
 }
 
 TEST(where_an_answer_goes) {
-    dhcpd_start(&d, SELF, 24, 10, "sos");
+    dhcpd_start(&d, SELF, 24, 10, "sos", "home.arpa");
     discover(1, 0);
     uint32_t a = yours();
     CHECK_EQ(dhcpd_to(&d, out), 0);
@@ -335,7 +348,7 @@ TEST(where_an_answer_goes) {
 }
 
 TEST(the_board_has_another_name) {
-    dhcpd_start(&d, SELF, 24, 10, "sos");
+    dhcpd_start(&d, SELF, 24, 10, "sos", "home.arpa");
     uint32_t a = joins(1, "dev");
     CHECK(a && joins(2, "other"));
     dhcpd_rename(&d, "Dev");
@@ -347,13 +360,13 @@ TEST(the_board_has_another_name) {
 
 TEST(some_are_left_for_addresses_by_hand) {
     for (uint32_t self = SELF; self < SELF + 14; self++) {
-        dhcpd_start(&d, self, 28, 10, "sos");
+        dhcpd_start(&d, self, 28, 10, "sos", "home.arpa");
         for (unsigned i = 0; i < 10; i++)
             CHECK(d.lease[i].address >= SELF + 3 && d.lease[i].address < SELF + 14 && d.lease[i].address != self);
     }
 }
 
-TEST_MAIN(RUN(a_client_gets_an_address); RUN(the_same_one_again); RUN(after_a_restart_of_the_board);
+TEST_MAIN(RUN(a_client_gets_an_address); RUN(another_domain); RUN(the_same_one_again); RUN(after_a_restart_of_the_board);
           RUN(no_more_than_there_are); RUN(clients_that_left); RUN(names); RUN(an_address_in_use);
           RUN(what_gets_no_answer); RUN(inform); RUN(every_network_that_can_be_set); RUN(a_declined_one_comes_last);
           RUN(where_an_answer_goes); RUN(some_are_left_for_addresses_by_hand);
