@@ -286,13 +286,13 @@ TEST(a_write_that_did_not_take_is_noticed) {
     CHECK(failcount_attempt());
     CHECK_EQ(failcount_get(), 4);
     reboot();
-    CHECK_EQ(failcount_get(), 2);       // the two that did land
+    CHECK_EQ(failcount_get(), 4);       // the last one took what the failed ones left
     // A clear that didn't take isn't a clear.
     silent_program = true;
     CHECK(!failcount_clear());
     silent_program = false;
     reboot();
-    CHECK_EQ(failcount_get(), 2);
+    CHECK_EQ(failcount_get(), 4);
     CHECK(failcount_clear());
     reboot();
     CHECK_EQ(failcount_get(), 0);
@@ -491,6 +491,33 @@ TEST(a_new_sector_gets_what_only_ram_held) {
     CHECK_EQ(failcount_get(), 1);
 }
 
+// The same with every write of that attempt failing in turn, for either count: once an attempt says
+// it is in flash, all of its count is, whatever failed before.
+TEST(an_attempt_that_took_has_the_whole_count_in_flash) {
+    for (int at = 0; at < 5; at++)
+        for (int sudo = 0; sudo < 2; sudo++) {
+            fresh();
+            for (unsigned i = 0; i < FAILCOUNT_CAPACITY - 4; i++)
+                failcount_attempt();
+            CHECK(failcount_clear());
+            for (unsigned i = 0; i < 4; i++)
+                CHECK(failcount_attempt());         // full, 4 outstanding
+            for (unsigned i = 0; i < 9; i++)
+                CHECK(failcount_sudo_attempt());
+            fail_program_at = at;
+            failcount_attempt();                    // the sector starts over, and is cut somewhere
+            fail_program_at = -1;
+            CHECK_EQ(failcount_get(), 5);
+            CHECK_EQ(failcount_sudo_get(), 9);
+            CHECK(sudo ? failcount_sudo_attempt() : failcount_attempt());
+            CHECK_EQ(failcount_get(), sudo ? 5 : 6);
+            CHECK_EQ(failcount_sudo_get(), sudo ? 10 : 9);
+            reboot();
+            CHECK_EQ(failcount_get(), sudo ? 5 : 6);
+            CHECK_EQ(failcount_sudo_get(), sudo ? 10 : 9);
+        }
+}
+
 TEST(inspect_sees_sudos_tracks) {
     failcount_info_t i;
     fresh();
@@ -578,6 +605,7 @@ TEST_MAIN(
     RUN(an_older_firmwares_sector_goes_on);
     RUN(a_write_that_fails_lowers_neither_count);
     RUN(a_new_sector_gets_what_only_ram_held);
+    RUN(an_attempt_that_took_has_the_whole_count_in_flash);
     RUN(inspect_sees_sudos_tracks);
     RUN(inspect_erased_marked_other_none);
     RUN(inspect_counts_like_the_login);

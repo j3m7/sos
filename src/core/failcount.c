@@ -133,6 +133,14 @@ static unsigned capped(unsigned n) {
     return n > FAILCOUNT_CARRY_MAX ? FAILCOUNT_CARRY_MAX : n;
 }
 
+// Clear the next n bits of a count's attempts track.
+static bool add(count_t *c, unsigned n) {
+    if (!clear_bits(c->attempts_at, c->attempts, c->attempts + n))
+        return false;
+    c->attempts += n;
+    return true;
+}
+
 static bool attempt(count_t *c) {
     unsigned want[COUNTS], carry[COUNTS];
     for (unsigned i = 0; i < COUNTS; i++) {
@@ -144,12 +152,19 @@ static bool attempt(count_t *c) {
     bool ok = true, restarted = false;
     if (!have_marker) {
         ok = restart(carry);
-    } else if (c->attempts >= c->bytes * 8u) {
+    } else if (c->attempts + c->extra >= c->bytes * 8u) {
         ok = restart(carry);
         restarted = true;
+    } else {
+        // What only RAM holds, as earlier writes failed, goes into flash with this one: a reboot
+        // must not give it back. The other count's too, if it takes it.
+        count_t *other = &counts[!me];
+        if (other->extra && other->attempts + other->extra <= other->bytes * 8u &&
+            !add(other, other->extra))
+            load();
+        ok = add(c, c->extra);
     }
-    if (ok && clear_bits(c->attempts_at, c->attempts, c->attempts + 1)) {
-        c->attempts++;
+    if (ok && add(c, 1)) {
         if (restarted)
             for (unsigned i = 0; i < COUNTS; i++)   // the cap applied: these are the counts now
                 want[i] = counts[i].attempts - counts[i].cleared;
