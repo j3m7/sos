@@ -715,8 +715,8 @@ static bool serve_file(void) {
 }
 #else
 // No card on this board (build-targets.md §3): Lua has no `io` or `lfs` there (open_libs()), but
-// `require`, sos.hashfile and a download's file still ask, as do Python's file functions. Each
-// request fails with SCRIPT_NO_CARD. sos.features().FILES says so up front.
+// `require`, sos.copy, sos.hashfile and a download's file still ask. Each request fails with
+// SCRIPT_NO_CARD. sos.features().FILES says so up front.
 static void serve_hash_file(void) {
     script_hash_drop();
     req_error(SCRIPT_NO_CARD);

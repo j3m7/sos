@@ -161,8 +161,8 @@ DESCRIPTION
     network has the same ones, and the clients get new ones; one that you set
     doesn't: the board's network stops, and 'wifi ap' says why. While a
     network is joined the board itself looks clients up by their full names
-    only, NAME.home.arpa or NAME and the domain you set: a bare name is the
-    joined network's to answer. Two boards can't each join the other's
+    only, NAME.home.arpa, or NAME.<domain> with one you set: a bare name is
+    the joined network's to answer. Two boards can't each join the other's
     network.
 
     The board gives each client an address (DHCP) and shows it with the name
