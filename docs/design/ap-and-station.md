@@ -243,7 +243,7 @@ Done on 2026-12-29 with two Pico 2 Ws, one with both networks and one as its cli
 |---|---|
 | SSH from the LAN and from the client | both get in |
 | The client, with a route to the LAN through the board | no answer from the board's LAN address or the router; `fw` counts 6 packets dropped on `ap` |
-| A host in the LAN, with a route to the board's network through the board | no answer to pings or SSH from the board's own address there, nor from a client's; `fw` counts 9 packets dropped on `wifi` |
+| A host in the LAN, with a route to the board's network through the board | no answer to pings or SSH from the board's own address there (no client was in it: that takes a third board); `fw` counts 9 packets dropped on `wifi` |
 | The board joins its LAN again; `wifi scan` | the client gets 19 of 20 and 8 of 8 replies |
 | The saved network isn't there, for a minute | the client gets 60 of 60 replies |
 | The LAN comes later: channel 6 to 4 | 23 of 25 replies, never 2 lost in a row |
