@@ -32,7 +32,7 @@ groups; the rest of the code follows as before:
 
 - **lua**: the interpreter, strings, tables, the allocator, and the C library's and the SDK's
   functions it leans on;
-- **files**: the card, its cipher, ext4, `ls`.
+- **files**: the card, its cipher with AES's encryption table, ext4, `ls`.
 
 Being first, the groups have the same addresses in every build whose hot functions are the same.
 They cost no RAM. The functions of a group are the ones with 0.3 % or more of the samples of a
@@ -63,6 +63,14 @@ So they still depend on the order of the rest: moving core 1's shared code to `s
 (micropython.md §3.1) moved ext4 outside the groups by 1,952 bytes and made them 3 to 4 % slower, and with ext4 put back in its old places in the cache, by padding,
 the same change cost nothing. Medians on one file of one byte: `sos.exists` 1.66 ms before, 1.71 ms
 after, 1.64 ms with the padding; `sos.read` 4.54, 4.73 and 4.52 ms.
+
+**Writing** was in none of the profiles the list came from. In one build of 2026-12-29 the AES block, the loop around it and its
+table lay in each other's places in the cache, three for two places, and encrypting took several times what it should: a `write` of 4 KB by a program took 13.3 ms on average, an `fsync` 189 ms, against 6.1 and
+67 ms in another link order of the same code (150 MHz, the card's own time included). The three are at the end of the files group since, where they can't meet: at the end, so that everything
+else in the groups kept its place. Put into the middle, next to the AES block, they were as fast, but in one of two orders Lua's float loop took twice as long, for a reason that wasn't looked into.
+
+With it, against main, each in two link orders, at 218 MHz: a program that makes every call about files kept core 0 busy for 11.3 and 11.2 s, and 11.3 s in main's order without the clash. `bench.py`'s
+Lua, hash and directory figures are as main's, but for a script's request to core 0 (`lua.request`): 434 and 441 us against 408 and 416.
 
 After an `update install` the first start runs at 150 MHz, whatever `clocks sys` says: restart once
 before timing anything.
