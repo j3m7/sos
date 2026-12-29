@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""Two programs at once on a board (docs/design/two-programs.md section 8), about 4 minutes. By hand only.
+"""Two programs at once on a board (docs/design/two-programs.md section 8), about 6 minutes. By hand only.
 
     sdk/tests/two-board.py --board <name> --who <who holds its slot> [--runs 1000] [<step>...]
 
 The user (--user, claude) must be allowed to run native programs, and `cc` be on the board. Build the programs first:
-`just test-sdk`, or sdk/tests/programs.sh. Steps, all if none is named: hostile, many, waits, questions, compile.
+`just test-sdk`, or sdk/tests/programs.sh. The screens need in_screen as well, which
+ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, cron, compile.
 Files go to ~/two and are removed at the end. No flashing, no restart.
 Exit status 0: every line was as it must be, and the board never restarted.
 """
@@ -30,7 +31,7 @@ ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "many", "waits", "questions", "compile"]
+STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "cron", "compile"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -38,7 +39,7 @@ if why:
 KEY = [os.path.expanduser(x) for x in KEYS.get(args.user, [])]
 OUT = os.path.join(ROOT, "sdk/out")
 PROGRAMS = ["hello", "read_sram", "run_data", "write_code", "write_flash", "deep_stack", "loop", "flood", "sleeps", "bad_calls",
-            "bad_spans", "forged_return", "dirty", "doubles", "ask", "keeps"]
+            "bad_spans", "forged_return", "dirty", "doubles", "ask", "keeps", "in_screen"]
 FAULT = r"native: .*stopped: .*(at 0x|stack|memory)"
 STOPPED = r"^native: .*stopped"
 bad = 0
@@ -50,8 +51,8 @@ def say(ok, text):
     print(time.strftime("%H:%M:%S"), "ok  " if ok else "BAD ", text, flush=True)
 
 
-def shell(user):
-    s = boardio.Ssh(HOST, user, KEY if user == args.user else ())
+def shell(user, *more):
+    s = boardio.Ssh(HOST, user, [*(KEY if user == args.user else ()), *more])
     s.login()
     return s
 
@@ -101,13 +102,14 @@ class Beside:
         self.thread.join(210)
 
 
-def stop(name, runs=1):
-    """`core1 stop` for the program with this name, by its number if there are two."""
+def stop(name, last=False):
+    """`core1 stop` for the program with this name, by its number if there are two; `last`: the later one of two."""
     listed = r.run("core1")
-    m = re.search(rf"^(?:(\d): )?\S*/{name}: started by", listed, re.M)
-    if not m:
+    found = re.findall(rf"^(?:(\d): )?\S*/{name}: started by", listed, re.M)
+    if not found:
         return f"not listed: {listed!r}"
-    return r.run(f"core1 stop {m.group(1)}" if m.group(1) else "core1 stop")
+    n = found[-1 if last else 0]
+    return r.run(f"core1 stop {n}" if n else "core1 stop")
 
 
 def hostile():
@@ -204,6 +206,102 @@ def questions():
     say("nothing" in r.run("core1"), "both are gone")
 
 
+def screens():
+    """Two full screens in two sessions: each has its own keys, and the end of one leaves the other's."""
+    a, b = shell(args.user, "-tt"), shell(args.user, "-tt")
+    ends = {
+        "q": (lambda s, name: s.write("q"), r"is done"),
+        "Ctrl-C": (lambda s, name: s.write("\x03"), r"stopped|\^C"),
+        "core1 stop": (lambda s, name: stop("in_screen", True), r"stopped"),
+    }
+
+    def opens(s, name):
+        s.write(f"native in_screen keys {name}\r")
+        return s.wait_for(name + r" got -, 0", 10)
+
+    def types(s, name, key, n):
+        s.write(key)
+        return s.wait_for(rf"{name} got {key}, {n}|got {key}", 5)
+    try:
+        for s in (a, b):
+            s.run("cd two")
+        for how, (end, words) in ends.items():
+            opens(a, "ann")
+            opens(b, "bob")
+            both = r.run("core1")
+            say(len(re.findall(r"^[12]: ", both, re.M)) == 2, f"two screens: {both!r}")
+            saw = ["", ""]
+            for i in range(1, 11):
+                saw[0] += types(a, "ann", "abcdefghij"[i - 1], i)
+                saw[1] += types(b, "bob", "ABCDEFGHIJ"[i - 1], i)
+            say("bob" not in saw[0] and "ann" not in saw[1] and not re.search(r"got [A-J]", saw[0]) and not re.search(r"got [a-j]", saw[1]),
+                "ten keys each, and each its own")
+            end(b, "bob")
+            b.wait_for(boardio.PROMPT_RE + "$", 10)
+            out = b.run("echo the-shell-is-back")
+            say("the-shell-is-back" in out, f"bob's ended by {how}, and the shell is back")
+            types(a, "ann", "k", 11)
+            opens(b, "bob")                         # beside ann's again
+            types(b, "bob", "z", 1)
+            types(a, "ann", "l", 12)
+            a.write("q")
+            a.wait_for(r"ann is done", 10)
+            types(b, "bob", "y", 2)
+            b.write("q")
+            b.wait_for(r"bob is done", 10)
+        opens(a, "ann")
+        b.write("native in_screen fault\r")
+        b.wait_for(FAULT, 10)
+        types(a, "ann", "m", 1)
+        say(True, "one faults in its screen, the other goes on")
+        b.write("native in_screen loop\r")         # it computes: ann waits, and is there again after it
+        time.sleep(1.5)
+        a.write("n")
+        stop("in_screen", True)
+        a.wait_for(r"ann got n, 2", 10)
+        say(True, "one computes in its screen and is stopped, the other goes on")
+        a.write("q")
+        a.wait_for(r"ann is done", 10)
+    except boardio.Error as e:
+        say(False, f"screens: {e}")
+    finally:
+        a.close()
+        b.close()
+        time.sleep(2)
+    say("nothing" in r.run("core1"), "both are gone")
+
+
+def cron():
+    """An entry's program starts beside one that runs, and is skipped beside two."""
+    out = p.run("cron add every 6h -- native two/hello")
+    m = re.search(r"entry (\d+)", out)
+    if not m:
+        say(False, f"cron add: {out!r}")
+        return
+    n = m.group(1)
+    try:
+        with Beside("native keeps 20"):
+            p.run(f"cron run {n}")
+            time.sleep(4)
+            out = p.run("cat /home/%s/cron.log" % args.user)
+            say(exact("hello", out) == 1 or "hello" in out, f"cron's beside keeps: {out.strip()[-120:]!r}")
+            t = threading.Thread(target=lambda: p.run("native sleeps for-ever", 60))
+            t.start()
+            time.sleep(1)
+            r.run(f"cron run {n}")
+            time.sleep(3)
+            stop("sleeps")
+            t.join()
+            out = p.run("cron")
+            say("core 1" in out, f"skipped beside two: {out.strip()[-200:]!r}")
+            p.run(f"cron run {n}")
+            time.sleep(4)
+            say("core 1" not in p.run("cron"), "it runs again once a place is free")
+    finally:
+        p.run(f"cron del {n}")
+        p.run("rm /home/%s/cron.log" % args.user)
+
+
 def compile_():
     with Beside("native keeps 25") as beside:
         p.run("cc hello.c -o made", 60)
@@ -237,7 +335,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "compile": compile_}[step]()
+        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "cron": cron, "compile": compile_}[step]()
 finally:
     for s in (p, q, r):
         s.close()

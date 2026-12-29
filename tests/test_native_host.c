@@ -285,7 +285,8 @@ static struct {
     bool closing;
     fshost_then_fn then;
     void *then_arg;
-} fs;
+} hosts[CORE1_PLACES];
+#define fs hosts[cur]                   // that of the program a test looks at
 static bool no_host;
 static unsigned sizes_asked;
 
@@ -1712,7 +1713,7 @@ TEST(a_forgotten_screen_and_the_next) {
     native_poll();
     now += 1000000;
     native_poll();
-    CHECK(!taskscreen_is_open());
+    CHECK(!taskscreen_is_open(job_arg));
     typeof(fs) first = fs;
     memset(&fs, 0, sizeof fs);
     job = NULL;
@@ -1765,7 +1766,7 @@ TEST(screen_stops) {
     native_poll();
     now += 1000000;
     native_poll();
-    CHECK(!taskscreen_is_open() && ends == 1);
+    CHECK(!taskscreen_is_open(job_arg) && ends == 1);
     CHECK(!view() && !job && strstr(said, "stopped"));
     nothing_held();
     // The session is gone.
@@ -2256,30 +2257,124 @@ TEST(two_questions) {
     }
 }
 
-// One has the screen: the other has none, reads its lines and ends without touching it.
-TEST(a_screen_beside_another) {
+// Each has its screen, in a session of its own: rows, keys and Ctrl-C reach only the one they are for.
+static void screen_beside(void) {
     fresh();
     screen_open();
     native("native /prog");
     CHECK(!failed && cur == 1);
     loaded();
-    CHECK_EQ(call(SOS_CALL_SCREEN_OPEN, 4096, 0, NULL).value, -SOS_EBUSY);
+}
+static bool screen_of(unsigned i) { return taskscreen_is_open(job_args[i]); }
+
+TEST(two_screens) {
+    screen_beside();
+    // Until it has one the second is as any program without.
     CHECK_EQ(call(SOS_CALL_SCREEN_DRAW, 4096, 0, NULL).value, -SOS_EINVAL);
     CHECK_EQ(call(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL).value, 0);
-    CHECK(taskscreen_is_open());
     reads(9);
     CHECK_EQ(t->mail, NATIVE_ASKED);    // not refused: no screen of its own is in the way
     CHECK(!step(false) && question);
     person("x");
     CHECK(got("x\n"));
-    CHECK(!step(true));                 // it ends unseen
-    core1_ends(NATIVE_STOPPED, 0);
-    polls(2);
-    CHECK(!tasks[1] && taskscreen_is_open());
+    CHECK(screen_of(0) && !screen_of(1));
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(waits());
+    CHECK(step(false) && fs.ops && !job);
+    CHECK(fs.self != hosts[0].self);
+    fs.ops->resize(fs.self, 50, 80);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    CHECK(!memcmp(t->data, "\x32\0\x50\0", 4));
+    CHECK(screen_of(0) && screen_of(1));
+    // A row and a key.
+    screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, A_ROW, sizeof A_ROW);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    CHECK(row_has(1, "a?bc"));
     look_at(0);
+    CHECK(!row_has(1, "a?bc"));
+    for (unsigned i = 0; i < 2; i++) {
+        look_at(i);
+        screen_asks(SOS_CALL_SCREEN_KEY, 12, SOS_SCREEN_FOREVER, NULL, 0);
+        CHECK(view() && waits());
+    }
+    key('k');                           // the second's
+    look_at(0);
+    CHECK(view() && waits());
+    look_at(1);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    // Ctrl-C there, and the other's screen closes between it and its view's end: only the second is stopped.
+    key(0x03);
+    look_at(0);
+    key('q');
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
     screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
     CHECK(!view());
-    CHECK(!taskscreen_is_open());
+    CHECK_EQ(answer(), 0);
+    CHECK(job && !places[0].stop);
+    look_at(1);
+    CHECK(!view() && places[1].stop && !places[0].stop);
+    CHECK(!screen_of(0) && !screen_of(1));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(2);
+    CHECK(!tasks[1] && tasks[0]);
+    both_over();
+}
+
+// The end of one, seen or unseen, leaves the other's screen as it is; and one opens again beside it.
+TEST(one_screen_ends) {
+    for (int unseen = 0; unseen < 2; unseen++) {
+        screen_beside();
+        screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+        CHECK(step(false) && fs.ops);
+        fs.ops->resize(fs.self, 50, 80);
+        CHECK(view());
+        CHECK_EQ(answer(), 0);
+        void *arg = fs.then_arg;
+        look_at(0);
+        void *first = fs.then_arg;
+        look_at(1);
+        if (unseen) {                   // its shell doesn't come to it
+            kind->stop_nth(&sh, 2);
+            core1_ends(NATIVE_STOPPED, 0);
+            native_poll();
+            now += 1000000;
+            polls(1);
+            CHECK(!tasks[1] && !taskscreen_is_open(arg));
+            CHECK(!view());
+        } else {
+            core1_ends(NATIVE_EXITED, 0);
+            CHECK(!view());
+            CHECK(!step(false) && !tasks[1]);
+        }
+        CHECK(taskscreen_is_open(first) && !places[0].stop);
+        look_at(0);
+        screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, A_ROW, sizeof A_ROW);
+        CHECK(view());
+        CHECK_EQ(answer(), 0);
+        CHECK(row_has(1, "a?bc"));
+        screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+        CHECK(!view());
+        CHECK_EQ(answer(), 0);
+        both_over();
+    }
+}
+
+TEST(room_for_another) {
+    fresh();
+    CHECK(!native_has_room());          // nothing runs: it isn't what is asked
+    native("native /prog");
+    loaded();
+    CHECK(native_has_room());
+    refusal = "core 1 is still stopping what ran there: try again";
+    CHECK(!native_has_room());
+    refusal = NULL;
+    native("native /prog");
+    loaded();
+    CHECK(!native_has_room());
     both_over();
 }
 
@@ -2413,7 +2508,9 @@ TEST_MAIN(
     RUN(core1_with_two);
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);
-    RUN(a_screen_beside_another);
+    RUN(two_screens);
+    RUN(one_screen_ends);
+    RUN(room_for_another);
     RUN(no_pipe_between_two);
     RUN(one_is_still_ending);
     RUN(waits_for_core_1);

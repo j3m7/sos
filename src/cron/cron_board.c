@@ -179,7 +179,7 @@ cron_core1_t cron_port_core1(void) {
 #if SOS_HAVE_NATIVE
     if (native_stopping())
         return CRON_CORE1_ENDING;
-    if (core1_kind())
+    if (core1_kind() && !native_has_room())
         return CRON_CORE1_TAKEN;
 #endif
     return CRON_CORE1_FREE;

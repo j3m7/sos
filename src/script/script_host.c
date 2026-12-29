@@ -1121,7 +1121,7 @@ static void serve(bool main_loop) {
             req_error("interrupted");
         else if (input_nobody())
             req_error(input_nobody());
-        else if (taskscreen_is_open())    // its question would be under the screen
+        else if (taskscreen_is_open(JOB_ARG))    // its question would be under the screen
             req_error("the screen is open: read keys with s:key(), or close it first");
         else
             return;
@@ -1131,7 +1131,7 @@ static void serve(bool main_loop) {
         // Nothing of the request is touched until it is answered here: a draw's length is
         // the view's to read.
         bool stopping = core1_stop_asked() || !script_alive();
-        if (!stopping && (taskscreen_is_open() ||
+        if (!stopping && (taskscreen_is_open(JOB_ARG) ||
                           (script_ans.offset == SOS_CALL_SCREEN_OPEN && !input_nobody())))
             return;
         script_ans.result = 0;
@@ -1695,7 +1695,7 @@ static void screen_answer(void *job, int32_t value, uint32_t len) {
 static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "script", cancel);
-    bool interrupted = taskscreen_interrupted();
+    bool interrupted = taskscreen_interrupted(arg);
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
@@ -1722,7 +1722,7 @@ static const taskscreen_ops_t screen_ops = {
 static bool serve_screen_open(shell_t *sh) {
     taskscreen_req_t r;
     if (!screen_request(JOB_ARG, &r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
-        taskscreen_is_open())
+        taskscreen_is_open(JOB_ARG))
         return false;                   // (a stopping script's is answered by serve())
     const char *why = NULL;
     if (stdin_piped || shell_output_piped(sh) || shell_in_background(sh))

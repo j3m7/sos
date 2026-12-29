@@ -48,15 +48,14 @@ typedef struct {
 // From the task's own job, for a request to open that waits: the job is the screen's now, and answers it.
 // False: no memory for it, and nothing has changed. `name` goes before what is said, and must stay.
 bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name);
-bool taskscreen_is_open(void);
-// Whether it is this job's.
-bool taskscreen_is_of(const void *job);
+// Each job may have one, beside those of others in other sessions.
+bool taskscreen_is_open(const void *job);
 // Keys wait for the task to ask for them. False without a screen.
-bool taskscreen_has_keys(void);
-// The task is freed under an open screen of its own (another's stays as it is): the view belongs to its shell, which closes it when it goes on;
-// the next task may open its own.
+bool taskscreen_has_keys(const void *job);
+// The task is freed under its open screen: the view belongs to its shell, which closes it when it goes on. Another job
+// may have the same number by then, with a screen of its own.
 void taskscreen_forget(const void *job);
-// Whether Ctrl-C closed the last screen, once: for `then`.
-bool taskscreen_interrupted(void);
+// For `then` alone: whether Ctrl-C closed the job's screen.
+bool taskscreen_interrupted(const void *job);
 
 #endif

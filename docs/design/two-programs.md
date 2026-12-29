@@ -113,8 +113,8 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
 - **A question belongs to a shell and a function, not to a job.** Two programs started with `&` from one shell can both wait for a line. When one ends, `shell_question_drop()` drops the other's
   question too, and that program is then stopped as if its shell had gone. The question is looked up by its job as well now (`shell_question_drop_by()`).
 - **The one full screen has no owner.** A program that ends unseen forgets the screen, also when it is the other's; while one has it, the other's read of its input gets `EBUSY`, its wait on connections
-  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` asks whether *this* program has the screen (`taskscreen_is_of()`), and until step 5 the
-  other's request to open one gets `EBUSY`.
+  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` asks whether *this* program has the screen (`taskscreen_is_open(job)`), and each may have
+  one, in two sessions.
 - `core1` showed the age of the task and not the program's: done in step 3.
 
 **Fair turns.** In each pass of its loop core 0 serves one request of each program at most, and starts with a different one each time. That is enough for two: nobody waits for
@@ -159,7 +159,8 @@ lock ([mail-program.md](mail-program.md) §6).
 - **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait. Of one started with `&` the line waits with its other output, for `fg` or `jobs -o`.
 - **Ctrl-C** stops the program of that shell and no other.
 - **`core1`** lists both, numbered. `core1 stop` stops the only one; with two it asks for the number: `core1 stop 2`. Who may stop what doesn't change.
-- **cron** (step 5; until then it skips a program while anything runs on core 1) starts a program when a place is free, and skips it otherwise. A program that has just been stopped doesn't hold up the other place.
+- **cron** starts a program when a place is free, and skips it otherwise. While a program that was stopped hasn't ended yet, which takes a second or two, cron and `make` wait for it even
+  if the other place is free: its memory may be what the next one needs.
 - **`user del`, `poweroff`, taking the card out:** each goes over both.
 - **`health` and `load`:** core 1 is busy while either runs. Two programs that wait are no reason for a warning.
 
@@ -181,8 +182,8 @@ Each a pull request of its own, with a review:
 | 1, done | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
 | 2, done | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
 | 3, done | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
-| 4, in this change | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
-| 5 | Two full screens; cron | the rest of §8 |
+| 4, done | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
+| 5, in this change | Two full screens; cron | the rest of §8 |
 | 6 | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5) | a key is answered while the other one computes; how much slower that one gets |
 
 In 2 and 3 nothing changes for the user, so a mistake in them shows before two programs can hide it.

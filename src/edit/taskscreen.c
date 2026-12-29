@@ -20,7 +20,8 @@
 // default (24 x 80); fsterm.c draws its first frame by then too.
 #define SCREEN_SIZE_WAIT_US 600000u
 
-typedef struct {
+typedef struct lscr {
+    struct lscr *next;
     screen_t scr;
     lsv_t v;
     const taskscreen_ops_t *ops;
@@ -32,33 +33,45 @@ typedef struct {
     bool key_asked;                     // a key request is waiting, until key_until (0: no limit)
     uint64_t key_until;
     bool closing;                       // the task closed it, or it ended
+    bool interrupted;                   // Ctrl-C on it: the task ends as a Ctrl-C ends one
     uint32_t dropped;                   // bytes printed while it was open
 } lscr_t;
 
-static lscr_t *lscr;                    // the open screen's view; NULL when none
-static bool screen_interrupted;         // Ctrl-C on it: the task ends as a Ctrl-C ends one
+static lscr_t *views;                   // of the open screens, but for forgotten ones
+static const void *cut_job;             // the last view to go was this job's, and Ctrl-C closed it
+static bool cut;
 
-bool taskscreen_is_open(void) {
-    return lscr != NULL;
+static lscr_t *view_of(const void *job) {
+    lscr_t *s = views;
+    while (s && s->job != job)
+        s = s->next;
+    return s;
 }
 
-bool taskscreen_has_keys(void) {
-    return lscr && lsv_has_keys(&lscr->v);
+static void unlink_view(const lscr_t *s) {
+    for (lscr_t **at = &views; *at; at = &(*at)->next)
+        if (*at == s) {
+            *at = s->next;
+            return;
+        }
 }
 
-bool taskscreen_is_of(const void *job) {
-    return lscr && lscr->job == job;
+bool taskscreen_is_open(const void *job) {
+    return view_of(job);
+}
+
+bool taskscreen_has_keys(const void *job) {
+    const lscr_t *s = view_of(job);
+    return s && lsv_has_keys(&s->v);
 }
 
 void taskscreen_forget(const void *job) {
-    if (taskscreen_is_of(job))
-        lscr = NULL;
+    unlink_view(view_of(job));
 }
 
-bool taskscreen_interrupted(void) {
-    bool was = screen_interrupted;
-    screen_interrupted = false;
-    return was;
+// The host calls `then` in the step that freed the view, so no other view goes in between.
+bool taskscreen_interrupted(const void *job) {
+    return cut && cut_job == job;
 }
 
 static void put16(uint8_t *p, unsigned v) {
@@ -95,7 +108,7 @@ static void lscr_key(fshost_t *h, void *self, int key) {
     lscr_t *s = self;
     if (key == 0x03) {                  // Ctrl-C: the task stops, as anywhere else
         if (s->ops->there(s->job))
-            screen_interrupted = true;
+            s->interrupted = true;
         fshost_close(h, 0);
         return;
     }
@@ -208,17 +221,18 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
 
 static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
-    if (s->dropped && !cancel && !screen_interrupted && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
+    if (s->dropped && !cancel && !s->interrupted && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
                    s->name, (unsigned long)s->dropped);
 }
 
 static void lscr_free(void *self) {
     lscr_t *s = self;
+    unlink_view(s);
+    cut = s->interrupted;
+    cut_job = s->job;
     lsv_free(&s->v);
     heap_release(HEAP_EDIT, s);
-    if (lscr == s)
-        lscr = NULL;
 }
 
 static const fsview_ops_t lscr_ops = {
@@ -241,8 +255,8 @@ bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const
     s->job = job;
     s->name = name;
     s->open_by = time_us_64() + SCREEN_SIZE_WAIT_US;
-    lscr = s;
-    screen_interrupted = false;
+    s->next = views;
+    views = s;
     fshost_then(h, ops->then, job);
     fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
     return true;

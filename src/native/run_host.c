@@ -598,12 +598,8 @@ static bool asks_screen(prog_t *p) {
 }
 
 static void serve_screen(prog_t *p) {
-    if (taskscreen_is_of(job_of(p)))
+    if (taskscreen_is_open(job_of(p)))
         return;
-    if (taskscreen_is_open() && p->req.number == SOS_CALL_SCREEN_OPEN) {        // the other program's: one at a time so far
-        answered(p, -SOS_EBUSY, 0);
-        return;
-    }
     if (p->req.number == SOS_CALL_SCREEN_CLOSE)
         answered(p, 0, 0);
     else if (p->req.number != SOS_CALL_SCREEN_OPEN || p->req.arg[0] < 2 * sizeof(uint16_t))
@@ -645,7 +641,7 @@ static bool serve_conns(prog_t *p) {
         answered(p, p->req.number == SOS_CALL_CONNECT || p->req.number == SOS_CALL_POLL ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;
     }
-    p->conns->keys = !taskscreen_is_of(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys() ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
+    p->conns->keys = !taskscreen_is_open(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys(job_of(p)) ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
     if (progconn_serve(p->conns, &p->req, p->task->data, time_us_64(), &ans, &due))
@@ -668,7 +664,7 @@ static bool serve_own(prog_t *p) {
     case SOS_CALL_READ:
         if (!reads_input(p))
             return false;
-        if (taskscreen_is_of(job_of(p)))
+        if (taskscreen_is_open(job_of(p)))
             answered(p, -SOS_EBUSY, 0);    // its question would be under the screen
         else if (!p->req.arg[1])
             answered(p, 0, 0);
@@ -1000,7 +996,7 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p)
         return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
-    bool interrupted = taskscreen_interrupted();
+    bool interrupted = taskscreen_interrupted(arg);
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
@@ -1036,7 +1032,7 @@ static const taskscreen_ops_t screen_ops = {
 // Its request to open one: refused without a terminal of its own, or done once all it printed before is out. True:
 // the job is the screen's now.
 static bool screen_step(prog_t *p, shell_t *sh) {
-    if (!asks_screen(p) || p->req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open() || !runs(p) ||
+    if (!asks_screen(p) || p->req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open(job_of(p)) || !runs(p) ||
         stopping(p))
         return false;
     look_begins(p);
@@ -1192,6 +1188,10 @@ bool native_stopping(void) {
         if (p->task && !p->owner)
             return true;
     return false;
+}
+
+bool native_has_room(void) {
+    return core1_kind() == &native_kind && !core1_places_refusal(&native_kind);
 }
 
 bool native_stop_user(uint16_t uid) {

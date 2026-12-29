@@ -21,5 +21,7 @@ void native_forget(shell_t *sh);
 bool native_stop_user(uint16_t uid);
 // A program whose shell has let go of it (Ctrl-C) hasn't ended yet: it may still hold its files.
 bool native_stopping(void);
+// Programs have core 1, and another could start beside them, if the memory is enough.
+bool native_has_room(void);
 
 #endif
