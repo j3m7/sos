@@ -446,6 +446,13 @@ TEST(what_the_board_answers_itself) {
     asks(1);                                                        // a.home.arpa: nobody has it
     arrives(&ap);
     CHECK(sent_n == 1 && (sent[45] & 15) == 3 && !other_n);
+    uint8_t chaos[sizeof(question) - 1];
+    memcpy(chaos, question, sizeof(chaos));
+    chaos[sizeof(chaos) - 1] = 3;                                   // not about the internet: it stays here
+    datagram(&ap, clients[0], CLIENT, 0xc0a80401u, 5000, 53, chaos, sizeof(chaos));
+    arrives(&ap);
+    CHECK(sent_n == 2 && (sent[45] & 15) == 5 && !other_n);
+    sent_n = 1;
     ip4_addr_t none[DNS_MAX_SERVERS] = {{0}};
     dns_servers_fixed(none);
     ASKS(1, 5000);

@@ -189,7 +189,8 @@ be there to be locked out, or to type `fw keep`. `fw close` ends the connections
 that the rules in use wouldn't let in any more, and refuses if one's own is among them.
 
 Saved in the network record (settings-store.md §4): 16 rules of 12 bytes, and 2 bytes of policy for
-each of up to 4 interfaces; 208 bytes with the fields' headers.
+each of up to 4 interfaces; 208 bytes with the fields' headers. The 8 rules with `to` have a field of
+their own, 17 bytes each ([forwarding.md](forwarding.md) §4).
 
 ## 8. Decisions
 

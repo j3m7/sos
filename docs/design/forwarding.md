@@ -101,7 +101,7 @@ servers (`dns_relay.c`): the clients know no other server, and only the board kn
 - To all of the servers at once; the first good answer ("no such name" is one) goes back as it came.
 - Only while Wi-Fi is the default route: with the tunnel there, the LAN's servers aren't to see the names.
   Then it refuses as without forwarding.
-- 16 questions wait at most, 6 of one client, 5 s each. Each has a random number of its own, the socket has a
+- 16 questions wait at most, 6 of one address, 5 s each. Each has a random number of its own, the socket has a
   random port for as long as somebody waits, and an answer must come from a server that was asked, with the
   same question. The same question again keeps its number, as the first answer may be on its way.
 - UDP only, no cache. Of a client that takes long answers (EDNS) the size is cut to 1,232 bytes, as the filter drops
@@ -118,7 +118,8 @@ servers (`dns_relay.c`): the clients know no other server, and only the board kn
 - **The receive pool.** A packet whose next hop's hardware address isn't known waits in lwIP. It is copied, so
   that it doesn't hold a buffer of the pool, and only up to 256 bytes: a larger one is dropped after asking
   for the address (`may_wait()`, `rxpool.c`). Four addresses at a time are asked for each way: each takes a place
-  in lwIP's table of 20, and somebody who tries every address would push out the hosts that are known.
+  in lwIP's table of 20, and somebody who tries every address would push out the hosts that are known. While that goes on, packets to
+  other hosts whose address isn't known yet are dropped.
 - `IP_FORWARD_ALLOW_TX_ON_RX_NETIF` stays 0, and so does `IP_FRAG`: both sides have an MTU of 1,500.
 
 ## 8. Option and setting
