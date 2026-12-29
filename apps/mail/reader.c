@@ -38,7 +38,7 @@ static char target[STORE_NAME_MAX + 1]; // the last move's
 static tzrule_t zone;
 static const char *home, *account;
 static uint32_t ask_uid;                // the message a question is about
-enum { ASK_DELETE = 1, ASK_DELETE_TAGGED, ASK_LIMIT, ASK_SEND };
+enum { ASK_DELETE = 1, ASK_DELETE_TAGGED, ASK_LIMIT, ASK_SEND, ASK_DISCARD };
 static const char *trouble;             // the screen failed for this
 
 // --- the rows ------------------------------------------------------------------------------------------
@@ -232,7 +232,7 @@ static int show_message(unsigned i) {
     }
     free_text();
     for_pager = malloc(PAGER_WINDOW + 1024);
-    const char *why = for_pager ? render_message(fd, header_only ? MIME_TEXT_HEADER_ONLY : 0, &text) : "not enough memory";
+    const char *why = for_pager ? render_message(fd, header_only ? MIME_TEXT_HEADER_ONLY : 0, 0, &text) : "not enough memory";
     close(fd);
     snprintf(name, sizeof name, "message %u of %u", row_near(uid) + 1, rows);
     pager_source_t src = { .read = pager_read_mem, .ctx = text.b, .size = text.n };
@@ -314,16 +314,20 @@ static const char *const key_lines[] = {
     "it at once, and Ctrl-Q leaves the editor and asks whether to send it.",
 };
 
-static size_t keys_count(void *ctx) { return (void)ctx, sizeof key_lines / sizeof *key_lines; }
+static const char *const *page_line;
+static size_t page_lines;
+static size_t keys_count(void *ctx) { return (void)ctx, page_lines; }
 static void keys_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     (void)ctx, (void)cols;
-    snprintf(out, cap, "%s", key_lines[i]);
+    snprintf(out, cap, "%s", page_line[i]);
 }
 
-static int show_keys(void) {
+static int show_page(const char *title, const char *const *line, size_t n) {
     static list_t page;
     static const int back[] = { KEY_LEFT, 0 };
-    list_init(&page, "keys (q goes back)", (list_source_t){ .count = keys_count, .row = keys_row }, "h?");
+    page_line = line;
+    page_lines = n;
+    list_init(&page, title, (list_source_t){ .count = keys_count, .row = keys_row }, "h?");
     list_bind(&page, back);
     for (;;) {
         int key = view_key(&page.scr, list_busy(&page) ? 0 : -1);
@@ -341,16 +345,19 @@ static int show_keys(void) {
     }
 }
 
+static int show_keys(void) { return show_page("keys (q goes back)", key_lines, sizeof key_lines / sizeof *key_lines); }
+
 // --- a sync ---------------------------------------------------------------------------------------------
 
-static struct { char last[128], first[128], words[48]; uint64_t shown; bool quit; const char *doing; } job;
+#define JOB_LINES 6                      // that a send may say
+static struct { char last[128], line[JOB_LINES][256], words[48]; unsigned lines; uint64_t shown; bool quit; const char *doing; } job;
 #define PROGRESS_US 1000000u             // a frame is work for core 0
 
 static void sync_says(void *arg, const char *line) {
     (void)arg;
     snprintf(job.last, sizeof job.last, "%s", line);
-    if (!job.first[0])
-        strcpy(job.first, job.last);
+    if (job.lines < JOB_LINES)
+        snprintf(job.line[job.lines++], sizeof job.line[0], "%s", line);
 }
 
 // Between two things the server says. True: enough.
@@ -735,8 +742,10 @@ static void ask_send(void) {
     bool can = send_make(home, account, draft);
     if (can)
         send_to(to, sizeof to);
-    snprintf(question, sizeof question, can ? "Send? y yes, e edit, l later, d discard | %.80s" : "e edit, l later, d discard | not to be sent: %.70s",
-             can ? to : send_error());
+    if (!can)
+        snprintf(question, sizeof question, "e edit, l later, d discard | not to be sent: %.70s", send_error());
+    else                                                // first what a narrow screen mustn't cut
+        snprintf(question, sizeof question, "%s y yes, e edit, l later, d discard | %.60s", send_maybe_sent() ? "MAYBE SENT ALREADY. Again?" : "Send?", to);
     if (!list_choose(&list, ASK_SEND, question, can ? "yeld" : "eld")) {
         send_drop();
         draft_kept("");
@@ -756,6 +765,9 @@ static int write_draft(const char *note, bool fresh) {
         return 0;
     case COMPOSE_DROPPED:                               // what is on the card isn't what was written: no question to send that
         draft_kept("without the last changes");
+        return 0;
+    case COMPOSE_CHANGED:
+        draft_kept("another program changed it");
         return 0;
     case COMPOSE_UNTOUCHED:
         if (fresh) {
@@ -812,15 +824,29 @@ static int send_now(void) {
         return LEAVE;
     look_again();                                       // a message that was answered says so
     if (r == SEND_DONE)
-        snprintf(said, sizeof said, strcmp(job.first, job.last) ? "Sent. %s" : "%s", job.last);
+        snprintf(said, sizeof said, "%s", job.line[0]);
     else
         snprintf(said, sizeof said, r == SEND_MAYBE ? "MAYBE SENT, look into Sent first; %s kept: %.60s" : "not sent, %s kept: %.80s", draft, send_error());
     list_message(&list, said);
-    return 0;
+    if (r != SEND_DONE || job.lines < 2)
+        return 0;
+    // It went, but not all is as it should be: none of that may be missed.
+    static const char *line[JOB_LINES];
+    for (unsigned i = 0; i < job.lines; i++)
+        line[i] = job.line[i];
+    return show_page("sent, but (q goes back)", line, job.lines);
+}
+
+static void discard(bool sure) {
+    char path[STORE_PATH];
+    drafts_path(home, account, draft, path, sizeof path);
+    if (sure)
+        list_message(&list, drafts_remove(path) ? "the draft is gone" : strerror(errno));
+    else
+        draft_kept("");
 }
 
 static int answer_send(const list_answer_t *said) {
-    char path[STORE_PATH];
     if (said->choice == 'y' && !said->cancelled)
         return send_now();
     send_drop();
@@ -830,8 +856,8 @@ static int answer_send(const list_answer_t *said) {
         draft_kept("");
         return 0;
     }
-    drafts_path(home, account, draft, path, sizeof path);
-    list_message(&list, drafts_remove(path) ? "the draft is gone" : strerror(errno));
+    if (!list_choose(&list, ASK_DISCARD, "throw the draft away for good? (y/N)", "yn"))
+        draft_kept("");
     return 0;
 }
 
@@ -921,6 +947,8 @@ const char *reader_run(const char *mail, const char *name) {
             break;
         if (a == LIST_ANSWER && list_answer(&list)->id == ASK_SEND) {
             go_on = answer_send(list_answer(&list));
+        } else if (a == LIST_ANSWER && list_answer(&list)->id == ASK_DISCARD) {
+            discard(!list_answer(&list)->cancelled && list_answer(&list)->choice == 'y');
         } else if (a == LIST_ANSWER && !list_answer(&list)->cancelled) {
             const list_answer_t *said = list_answer(&list);
             if (said->id == ASK_LIMIT)

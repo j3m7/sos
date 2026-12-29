@@ -136,7 +136,7 @@ static const char *from_message(out_t *o, draft_make_t what, const char *message
     if (k < 0 || (f && lseek(fd, 0, SEEK_SET) < 0))
         why = strerror(errno);
     if (!why && !header_only)
-        why = render_message(fd, MIME_TEXT_ONLY, &text);
+        why = render_message(fd, MIME_TEXT_ONLY, QUOTE_MAX + 1, &text);
     close(fd);
     if (!why && what == DRAFT_FORWARD) {
         forward_head(o, f);

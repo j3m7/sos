@@ -9,10 +9,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef struct { char *b; size_t n, room; bool cut; } render_t;        // cut: there was no memory for the rest
+typedef struct { char *b; size_t n, room, most; bool cut; } render_t;  // cut: the rest is missing
 
-// `flags`: MIME_TEXT_*. NULL, or why not; what there is of it is the caller's to free either way (render_free()).
-const char *render_message(int fd, unsigned flags, render_t *to);
+// `flags`: MIME_TEXT_*; `most`: about as many bytes are enough, 0 for all. NULL, or why not; what there is of it is the caller's to free either way (render_free()).
+const char *render_message(int fd, unsigned flags, size_t most, render_t *to);
 void render_free(render_t *t);
 
 #endif

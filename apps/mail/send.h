@@ -27,6 +27,7 @@ typedef enum {
 // Reads the draft and makes the message. False: send_error(). True: then send_drop(), or send_go().
 bool send_make(const char *home, const char *account, const char *draft);
 void send_show(const account_ui_t *ui); // everything that goes out, for the person's yes
+bool send_maybe_sent(void);              // the draft may have been sent already
 void send_to(char *out, size_t cap);     // whom it goes to and about what, in a few words
 send_result_t send_go(const account_ui_t *ui);
 void send_drop(void);

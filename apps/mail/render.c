@@ -19,7 +19,7 @@ static void add_text(void *arg, const uint8_t *b, size_t n) {
     render_t *t = arg;
     while (n && !t->cut) {
         if (t->n == t->room) {
-            char *more = realloc(t->b, t->room + TEXT_STEP);
+            char *more = t->most && t->n >= t->most ? NULL : realloc(t->b, t->room + TEXT_STEP);
             if (!more) {
                 t->cut = true;
                 break;
@@ -35,12 +35,13 @@ static void add_text(void *arg, const uint8_t *b, size_t n) {
     }
 }
 
-const char *render_message(int fd, unsigned flags, render_t *to) {
+const char *render_message(int fd, unsigned flags, size_t most, render_t *to) {
     static uint8_t piece[4096];
     ssize_t n;
     uint64_t pos, end;
     mime_text_t *t = malloc(mime_text_size());
     memset(to, 0, sizeof *to);
+    to->most = most;
     if (!t)
         return "not enough memory";
     mime_text_init(t, flags, add_text, to);

@@ -24,29 +24,39 @@
 #define ROOM      (64u << 10)           // for what is written
 
 static editor_t editor;
+static struct stat known;               // the file as it was read or saved last
 
-static bool save(const char *path) {
+static bool changed(const char *path) {
+    struct stat now;
+    return stat(path, &now) < 0 || now.st_size != known.st_size || now.st_mtim.tv_sec != known.st_mtim.tv_sec ||
+           now.st_mtim.tv_nsec != known.st_mtim.tv_nsec;
+}
+
+static bool save(const char *path, bool over) {
+    if (!over && changed(path))
+        return errno = EBUSY, false;
     size_t n = editor_saved_len(&editor), at = 0, done = 0, k;
     char *all = malloc(n + 2);
     if (!all)
         return errno = ENOMEM, false;
     while ((k = editor_export(&editor, &at, all + done, n + 2 - done)) > 0)
         done += k;
-    bool ok = store_write(path, (const uint8_t *)all, done);
+    bool ok = store_write(path, (const uint8_t *)all, done) && stat(path, &known) == 0;
     int e = errno;
     free(all);
     errno = e;
     return ok;
 }
 
-static bool save_and_say(const char *path) {
-    char said[96];
-    bool ok = save(path);
-    if (ok)
-        strcpy(said, "saved");
-    else
-        snprintf(said, sizeof said, "NOT SAVED: %s", strerror(errno));
-    editor_saved(&editor, ok, said);
+static const char *not_saved(int e) {
+    static char said[96];
+    snprintf(said, sizeof said, "NOT SAVED: %s", e == EBUSY ? "another program changed it. Ctrl-S saves over that" : strerror(e));
+    return said;
+}
+
+static bool save_and_say(const char *path, bool over) {
+    bool ok = save(path, over);
+    editor_saved(&editor, ok, ok ? "saved" : not_saved(errno));
     return ok;
 }
 
@@ -69,6 +79,7 @@ static const char *open_editor(const char *path, const char *name) {
             close(fd);
         return strerror(e);
     }
+    known = st;
     size_t n = (size_t)st.st_size, got = 0, most = n + ROOM < EDITOR_MAX_TEXT ? n + ROOM : EDITOR_MAX_TEXT;
     char *to = st.st_size >= 0 && n <= EDITOR_MAX_TEXT ? editor_open(&editor, name, n, most, true) : NULL;
     if (!to) {
@@ -101,7 +112,7 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
         if (key == VIEW_FAILED) {
             int e = errno;
             if (since)
-                save(path);
+                save(path, false);
             errno = e;
             end = COMPOSE_FAILED;
             break;
@@ -112,16 +123,15 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
         } else if (key != KEYS_NONE) {
             tried = false;
             // Leaving saves too; only if that fails the editor asks whether to leave without.
-            if ((key == 17 || key == 24) && !prompt && editor.modified && !editor.quit_armed && save_and_say(path))
+            if ((key == 17 || key == 24) && !prompt && editor.modified && !editor.quit_armed && save_and_say(path, false))
                 since = 0;
             editor_action_t a = editor_key(&editor, key);
             if (a == EDITOR_QUIT) {
-                if (editor.modified)
-                    end = COMPOSE_DROPPED;
+                end = editor.modified ? COMPOSE_DROPPED : changed(path) ? COMPOSE_CHANGED : COMPOSE_LEFT;
                 break;
             }
             if (a == EDITOR_SAVE) {
-                save_and_say(path);
+                save_and_say(path, true);
                 since = 0;
             }
         }
@@ -134,18 +144,16 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
             since = view_now_us();
         if (tried || (key != KEYS_NONE && view_now_us() - since < LATEST_US))
             continue;
-        if (save(path)) {                       // without a word: a message or a question may be on the screen
+        if (save(path, false)) {                     // without a word: a message or a question may be on the screen
             editor.modified = false;
             screen_changed(&editor.scr);
             since = 0;
         } else {
-            char said[96];
             int e = errno;
             tried = true;
             since = view_now_us();              // not again at every key
-            snprintf(said, sizeof said, "NOT SAVED: %s", strerror(e));
             if (!prompt)
-                editor_message(&editor, said);
+                editor_message(&editor, not_saved(e));
         }
     }
     int e = errno;

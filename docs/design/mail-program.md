@@ -357,6 +357,10 @@ for a script.
 - **Saved as it is typed:** a second after the last key, and every ten while keys come. Ctrl-C loses that much at most.
   Ctrl-Q saves too. If the card takes nothing more the editor says so, leaving without the last changes takes a second Ctrl-Q, and then
   nothing is asked: the older text isn't what the person wrote.
+- **Another program that writes the draft meanwhile** is noticed by the file's size and time. The editor then saves only on Ctrl-S, and
+  nothing is asked about a text that it didn't show.
+- **The question** begins with "MAYBE SENT ALREADY" for a draft with that mark, and discarding asks once more. If something is amiss after a
+  message went, such as its copy, a page of its own says so.
 - **A draft made by a key and left without a change** is removed again.
 - **Replies** are the firmware's: `mail/reply.c` for the head and the quote, and the same `.re` beside the draft with the message it answers. Once
   the server has the reply, that message's file gets its `R`, under whatever other flags it has by then, and the next sync tells the server. A draft

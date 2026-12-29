@@ -28,7 +28,7 @@ one() (
     for _ in $(seq 100); do [ -e "$at/imap" ] && [ -e "$at/smtp" ] && break; sleep 0.05; done
     printf '%s\n' "imap = mail.example" "smtp = mail.example" "sent = server" "user = ann@example.com" > "$mail/_accounts/work"
     pmail() {
-        NET="$(cat "$at/imap") 465=$(cat "$at/smtp")" SECRETS="work=s3cret" MEM=$((6 << 19)) ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
+        NET="${NET-$(cat "$at/imap") 465=$(cat "$at/smtp")}" SECRETS="work=s3cret" MEM=$((6 << 19)) ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
             "$sos" "$at/root" "out/pmail-write$level" "$@" > "$at/out" 2>&1
     }
     # keys <status> <keys>: what is shown is in $at/out
@@ -60,12 +60,13 @@ one() (
     none
 
     # A reply: it isn't sent to oneself, it quotes, and the message is marked as answered, here and then on the server.
-    keys 0 "r ?Bo $(text Yes) ctrl-s ?saved show ctrl-q ?Send? y ?Sent_to_1 show $ ?flags_sent show q"
+    keys 0 "r ?Bo $(text Yes) ctrl-s ?saved show ctrl-q ?Send? y ?Sent_to_1 show $ ?flags_sent q"
     has "To: Bo <bo@example.org>"
     in_file "$at/smtp.2" "Subject: Re: Lunch"
     in_file "$at/smtp.2" "In-Reply-To: <lunch@example.org>"
     in_file "$at/smtp.2" "Yes"
     in_file "$at/smtp.log" "RCPT TO:<bo@example.org>"
+    grep -q "N A  Dec 28 10:03" <<< "$(grep -B 13 "Sent to 1" "$at/out")" || { echo "$level: the list doesn't show the answer"; cat "$at/out"; return 1; }
     is "$cur/3.77.sos:2,R"
     in_file "$at/imap.log" 'Answered'
     none
@@ -110,17 +111,53 @@ one() (
     mv "$cur/3.77.sos:2,FR" "$cur/3.77.sos:2,"
     keys 0 "r ?Bo $(text No) ctrl-q ?Send? l q"
     sed -i 's/^In-Reply-To: .*/In-Reply-To: <other@example.org>/' "$drafts/draft-1"
-    keys 0 "m ?new_message down enter ?No ctrl-q ?Send? y ?Not_marked show q"
-    has "Sent. Not marked as answered: the draft answers another message now"
+    keys 0 "m ?new_message down enter ?No ctrl-q ?Send? y ?Not_marked show q q"
+    has "sent, but (q goes back)"
+    has "Not marked as answered: the draft answers another message now"
     is "$cur/3.77.sos:2,"
     none
-    keys 0 "r ?Bo $(text No) ctrl-q ?Send? d ?gone show q"
+    keys 0 "r ?Bo $(text No) ctrl-q ?Send? d ?for_good n ?kept m ?new_message down enter ?No ctrl-q ?Send? d ?for_good y ?gone show q"
     has "the draft is gone"
     none
 
+    # The server's last word is missing: the next question says that it may have gone.
+    touch "$at/smtp.hangup"
+    keys 0 "r ?Bo $(text No) ctrl-q ?Send? y ?MAYBE_SENT show q"
+    rm "$at/smtp.hangup"
+    has "MAYBE SENT, look into Sent first; draft-1 kept"
+    is "$drafts/draft-1.maybe"
+    keys 0 "m ?new_message down show enter ?No ctrl-q ?ALREADY show l ?kept q"
+    has "draft-1   (maybe sent) bo@example.org"
+    has "MAYBE SENT ALREADY. Again? y yes, e edit"
+    # Another program writes it while it is open: only Ctrl-S replaces that, and nobody is asked about what the editor didn't show.
+    writes() { (until grep -qs "$1" "$drafts/draft-1"; do sleep 0.05; done; sleep 0.1; echo "$2" >> "$drafts/draft-1") & servers+=($!); }
+    writes First "by another"
+    keys 0 "m ?new_message down enter ?No $(text First) .1600 $(text Second) ?another_program show ctrl-q ?again ctrl-q ?kept show q"
+    has "NOT SAVED: another program changed it. Ctrl-S saves over that"
+    in_file "$drafts/draft-1" "by another"
+    if grep -q Second "$drafts/draft-1"; then echo "$level: it was saved over"; return 1; fi
+    writes Third "once more"
+    keys 0 "m ?new_message down enter ?No $(text Third) .1600 ctrl-q ?kept show q"
+    has "draft-1 kept, not sent (m shows it): another program changed it"
+    writes Fourth "and again"
+    keys 0 "m ?new_message down enter ?No $(text Fourth) .1600 $(text Fifth) ?another_program ctrl-s ?saved ctrl-q ?ALREADY l ?kept q"
+    in_file "$drafts/draft-1" "Fifth"
+    if grep -q "and again" "$drafts/draft-1"; then echo "$level: Ctrl-S didn't save"; return 1; fi
+    rm "$drafts"/draft-1*
+
     # Ctrl-C at any moment: what was written is on the card.
-    keys 130 "m $(text bo@example.org) .1300"
+    # Without the network the emulator's clock only passes while the program waits, for as long as it says.
+    status=0
+    KEYS="100x14 m $(text bo@example.org) .1300" NET='' pmail read work || status=$?
+    [ $status = 130 ]
     in_file "$drafts/draft-1" "To: bo@example.org"
+    rm "$drafts/draft-1"
+    status=0                                                            # and while the keys never stop for a second
+    KEYS="100x14 m $(for _ in $(seq 13); do printf 'x .900 '; done) z" NET='' pmail read work || status=$?
+    [ $status = 130 ]
+    in_file "$drafts/draft-1" "To: xxxxxxxxxx"
+    if grep -q z "$drafts/draft-1"; then echo "$level: it saves at every key"; return 1; fi
+    printf 'To: bo@example.org\nSubject: \n\n' > "$drafts/draft-1"
     # The card takes nothing more: that is said, leaving without it takes two keys, and what is older isn't sent.
     (until grep -qs older "$drafts/draft-1"; do sleep 0.05; done; mv "$drafts" "$drafts.away"; touch "$drafts") & servers+=($!)
     keys 0 "m ?new_message down enter ?bo $(text older) .1600 $(text newer) ?NOT_SAVED show ctrl-q ?again show ctrl-q ?kept show q"

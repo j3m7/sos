@@ -173,6 +173,11 @@ static bool marked(char *path, size_t cap) {
     return stat(path, &st) == 0;
 }
 
+bool send_maybe_sent(void) {
+    char path[STORE_PATH + 8];
+    return marked(path, sizeof path);
+}
+
 void send_to(char *out, size_t cap) {
     char more[16] = "";
     if (job.d.nrcpt > 1)
