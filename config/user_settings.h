@@ -394,6 +394,13 @@ extern time_t ssh_server_my_time(time_t *);
 /* Reduces heap usage, but slower */
 #define ECC_TIMING_RESISTANT
 
+/* secp256k1 for the firmware's signing keys (src/core/k1key.c), from SOS's own patch to ecc.c
+   (src/tls/patches/wolfssl-ecc-k1.patch), which keeps it out of TLS and certificates. Never
+   WOLFSSL_CUSTOM_CURVES or HAVE_ECC_KOBLITZ: those don't (docs/design/signing.md section 4). */
+#if SOS_HAVE_FILES
+#define SOS_ECC_SECP256K1
+#endif
+
 /* Compressed ECC Key Support */
 // #define HAVE_COMP_KEY
 

@@ -65,6 +65,9 @@
 #include "core/memguard.h"
 #include "core/secrets.h"
 #ifdef SOS_TEST_COMMANDS
+#if SOS_HAVE_FILES
+#include "core/k1time.h"
+#endif
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
@@ -3412,6 +3415,9 @@ static const shell_cmd_t commands[] = {
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
 #ifdef SOS_TEST_COMMANDS
     {"listdemo", NULL, listdemo_command, NULL, SHELL_SCREEN | SHELL_HIDDEN},    // edit/listdemo.c
+#endif
+#if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
+    {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
 #endif
 #if SOS_HAVE_FILES
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},

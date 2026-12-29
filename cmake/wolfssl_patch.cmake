@@ -3,12 +3,16 @@
 # (cmake/wolfssl_pico.cmake) and of the host tests (tests/CMakeLists.txt):
 #   src/internal.c: wolfssl-internal-tls12-curve.patch, SOS's own: a TLS 1.2 server's ECDHE curve
 #     must be one the client offered.
+#   wolfcrypt/src/ecc.c: wolfssl-ecc-k1.patch, SOS's own: secp256k1 for signing firmware, out of the
+#     reach of TLS and certificates (docs/design/signing.md §4).
 #
 # Each file's patches were made against the upstream file with the SHA-256 below (wolfSSL
 # v5.9.6-stable); a wolfSSL update that changes it must make them again (or drop them, once
 # upstream has the change: each patch's header says what it does).
 set(SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256
     644669ab028b7a2444c85bf11b6d5b45c509f1fe446ceba78df026286ee2e192)
+set(SOS_WOLFSSL_ECC_UPSTREAM_SHA256
+    00f393b8d7f956c61462df371d2358a9b94bb3a5e5f7d2e45095b7ead66ec6d8)
 set(SOS_WOLFSSL_PATCHES ${CMAKE_CURRENT_LIST_DIR}/../src/tls/patches)
 
 include(${CMAKE_CURRENT_LIST_DIR}/patch_copy.cmake)
@@ -18,7 +22,8 @@ include(${CMAKE_CURRENT_LIST_DIR}/patch_copy.cmake)
 function(sos_wolfssl_patched root src_var)
     set(src ${${src_var}})
     foreach(spec
-            "src/internal.c|${SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256}|wolfssl-internal-tls12-curve.patch")
+            "src/internal.c|${SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256}|wolfssl-internal-tls12-curve.patch"
+            "wolfcrypt/src/ecc.c|${SOS_WOLFSSL_ECC_UPSTREAM_SHA256}|wolfssl-ecc-k1.patch")
         string(REPLACE "|" ";" parts "${spec}")
         list(GET parts 0 rel)
         list(GET parts 1 sha)
