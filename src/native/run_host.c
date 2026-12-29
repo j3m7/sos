@@ -45,6 +45,7 @@
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program asks for more
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
+#define START_MOST_US 28000000u         // ... and then waits this long, if nobody is there to end it
 #define START_SAY_US 2000000u           // one that has to wait for core 1 this long says so
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `core1 stop`
 
@@ -64,6 +65,7 @@ typedef struct {
     meter_id_t meter;                   // `time`'s of its line: core 0's work for it counts there
     uint32_t gen;                       // the job's argument: which program it is of
     const void *line;                   // the pipeline it is part of, only to compare; NULL: none
+    bool wait_said;
     uint64_t say_wait_at;               // that it waits for core 1 to begin is said then; 0: it was, or needn't be
     bool stop_elsewhere;                // `core1 stop` was asked
     uint64_t stop_free_at;
@@ -415,6 +417,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         snprintf(p->starter_name, sizeof p->starter_name, "%s", sh->user);
         snprintf(p->desc, sizeof p->desc, "%s", path);
         p->say_wait_at = time_us_64() + START_SAY_US;
+        p->wait_said = false;
         p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
@@ -598,12 +601,8 @@ static bool asks_screen(prog_t *p) {
 }
 
 static void serve_screen(prog_t *p) {
-    if (taskscreen_is_of(job_of(p)))
+    if (taskscreen_is_open(job_of(p)))
         return;
-    if (taskscreen_is_open() && p->req.number == SOS_CALL_SCREEN_OPEN) {        // the other program's: one at a time so far
-        answered(p, -SOS_EBUSY, 0);
-        return;
-    }
     if (p->req.number == SOS_CALL_SCREEN_CLOSE)
         answered(p, 0, 0);
     else if (p->req.number != SOS_CALL_SCREEN_OPEN || p->req.arg[0] < 2 * sizeof(uint16_t))
@@ -645,7 +644,7 @@ static bool serve_conns(prog_t *p) {
         answered(p, p->req.number == SOS_CALL_CONNECT || p->req.number == SOS_CALL_POLL ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;
     }
-    p->conns->keys = !taskscreen_is_of(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys() ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
+    p->conns->keys = !taskscreen_is_open(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys(job_of(p)) ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
     if (progconn_serve(p->conns, &p->req, p->task->data, time_us_64(), &ans, &due))
@@ -668,7 +667,7 @@ static bool serve_own(prog_t *p) {
     case SOS_CALL_READ:
         if (!reads_input(p))
             return false;
-        if (taskscreen_is_of(job_of(p)))
+        if (taskscreen_is_open(job_of(p)))
             answered(p, -SOS_EBUSY, 0);    // its question would be under the screen
         else if (!p->req.arg[1])
             answered(p, 0, 0);
@@ -1000,7 +999,7 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p)
         return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
-    bool interrupted = taskscreen_interrupted();
+    bool interrupted = taskscreen_interrupted(arg);
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
@@ -1036,7 +1035,7 @@ static const taskscreen_ops_t screen_ops = {
 // Its request to open one: refused without a terminal of its own, or done once all it printed before is out. True:
 // the job is the screen's now.
 static bool screen_step(prog_t *p, shell_t *sh) {
-    if (!asks_screen(p) || p->req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open() || !runs(p) ||
+    if (!asks_screen(p) || p->req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open(job_of(p)) || !runs(p) ||
         stopping(p))
         return false;
     look_begins(p);
@@ -1126,27 +1125,36 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
 }
 
 // It can't begin while the other one computes: once it has waited for core 1 for a while its shell says so, once.
-static void say_wait(prog_t *p, shell_t *sh) {
+// Where nobody could end the wait with a Ctrl-C (cron, whose other entries would wait behind it) it has an end of its
+// own: true.
+static bool waits_too_long(prog_t *p, shell_t *sh) {
     if (!p->say_wait_at)
-        return;
+        return false;
     if (!runs(p) || p->task->begun) {
         p->say_wait_at = 0;
-        return;
+        return false;
     }
     uint64_t now = time_us_64();
     if (p->task->stage == NATIVE_READY) // it waits for core 0, which loads it
         p->say_wait_at = now + START_SAY_US;
     if (now >= p->say_wait_at) {
+        if (p->wait_said) {
+            shell_eprintf(sh, "native: core 1 had no time for it in %u s: not started\n", (START_SAY_US + START_MOST_US) / 1000000u);
+            return true;
+        }
         p->say_wait_at = now + START_SAY_US;
         for (const prog_t *q = progs; q < progs + PROGS; q++)
             if (q != p && q->task && runs(q)) {
                 shell_eprintf(sh, "native: waiting for core 1: %s is computing\n",
                               script_may_control(sh, q->starter_uid) ? q->desc : "another program");
-                p->say_wait_at = 0;
-                return;
+                p->wait_said = true;
+                p->say_wait_at = shell_session_terminal(sh) ? 0 : now + START_MOST_US;
+                break;
             }
     }
-    loop_due(p->say_wait_at);
+    if (p->say_wait_at)
+        loop_due(p->say_wait_at);
+    return false;
 }
 
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
@@ -1158,12 +1166,14 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         }
         return false;
     }
-    if (cancel) {                       // Ctrl-C, or the session ended: native_poll() finishes up
+    bool gives_up = !cancel && waits_too_long(p, sh);
+    if (gives_up)
+        shell_job_failed(sh);
+    if (cancel || gives_up) {           // Ctrl-C, or the session ended: native_poll() finishes up
         p->owner = NULL;
         stop(p);
         return false;
     }
-    say_wait(p, sh);
     drain(p, sh);
     if (screen_step(p, sh))
         return true;
@@ -1189,9 +1199,13 @@ void native_forget(shell_t *sh) {
 
 bool native_stopping(void) {
     for (const prog_t *p = progs; p < progs + PROGS; p++)
-        if (p->task && !p->owner)
+        if (p->task && (!p->owner || stopping(p)))
             return true;
     return false;
+}
+
+bool native_has_room(void) {
+    return core1_kind() == &native_kind && !core1_places_refusal(&native_kind);
 }
 
 bool native_stop_user(uint16_t uid) {

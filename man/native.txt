@@ -51,11 +51,11 @@ DESCRIPTION
     does with sos.screen: an editor or a game. It says what each row shows;
     colours and attributes are SOS's to write, and any other escape shows as
     '?'. Ctrl-C ends it and gives the screen back, and so does every other
-    end; Ctrl-L draws the screen again. Only one of two programs can have
-    such a screen. There is none for one in a pipe, an 'sh' script or the
-    background. What a program prints meanwhile isn't shown; if it then
-    fails, the last 256 bytes are, once the screen is back. The calls are in
-    src/edit/taskscreen_abi.h.
+    end; Ctrl-L draws the screen again. Two programs can each have such a
+    screen, in two sessions. There is none for one in a pipe, an 'sh' script
+    or the background. What a program prints meanwhile isn't shown; if it
+    then fails, the last 256 bytes are, once the screen is back. The calls
+    are in src/edit/taskscreen_abi.h.
 
     A program may open two connections at once, over TLS or plain, to any
     server the board reaches, and have a stored password sent on one ('man
