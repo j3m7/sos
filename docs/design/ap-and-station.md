@@ -1,6 +1,7 @@
 # The board's own network and a joined one at once: design note
 
-Status (2026-12-29): built (#1810), all three steps of §9; the board run is in §9 too. The chip was tried the same day and does both at once (§2). It is stage 2 of
+Status (2026-12-29): built (#1810), all three steps of §9, with the board run's results. The chip was tried
+the same day and does both at once (§2). It is stage 2 of
 [access-point.md](access-point.md) §13, and builds on what that note describes. The user's decisions are in
 §10.
 
@@ -226,7 +227,7 @@ not whether a network is saved, and if it was, the trial waits for `wifi_up()`.
 |---|---|---|
 | 1 | The trial of §2: done, 2026-12-29 | the results are in §2; §4 follows them |
 | 2 | Groundwork, useful without the rest (done, 2026-12-29): events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), full names (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
-| 3 | `wifi ap set join`, the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial, full names also during the second scan after a join (`W_VERIFY`, where `wifi_up()` is false) | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
+| 3 | `wifi ap set join` (done, 2026-12-29), the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial, full names also during the second scan after a join (`W_VERIFY`, where `wifi_up()` is false) | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
 
 Board run for step 3, minutes not hours: SSH from the LAN and from a client at the same time; nothing passes
 between the networks (a client and a LAN host each get a route to the other's subnet through the board, or
@@ -235,6 +236,28 @@ a client that stays through it; the board joined to a WPA3 network with a WPA3 c
 boards); a saved network that isn't there, for a minute, with a client; a board that joins another board's
 network with the defaults on both, and a new passphrase waiting: the old one still gets in after the address
 has moved; restart, and both are back.
+
+Done on 2026-12-29 with two Pico 2 Ws, one with both networks and one as its client:
+
+| Case | Result |
+|---|---|
+| SSH from the LAN and from the client | both get in |
+| The client, with a route to the LAN through the board | no answer from the board's LAN address or the router; `fw` counts 6 packets dropped |
+| The board joins its LAN again; `wifi scan` | the client gets 19 of 20 and 8 of 8 replies |
+| The saved network isn't there, for a minute | the client gets 60 of 60 replies |
+| The LAN comes later: channel 6 to 4 | 23 of 25 replies, never 2 lost in a row |
+| Restart with the LAN there | the board's network is up 0.3 s after the join in the first run; a WPA2 client is back in about 3 s, a WPA3 client in about 12 s |
+| Restart without the LAN | the board's network is up 33 s after power-on |
+| A board with the defaults joins another's network | its own moves to 172.22.4.1, with the old passphrase still while a new one waits |
+| The same with an address that root set | its own stays off and `wifi ap` says why; the join stays |
+| `join off` while both run | from the next `wifi ap on`; then the board has no address or route on the LAN |
+
+A board that joined with WPA3 doesn't come back when the network is set to WPA2 only: that is how a client
+is meant to act ([README.md](../../src/net/README.md), "WPA2 or WPA3"). One attempt in that last case got an
+SSH answer from the LAN right after the board had left it; 36 more, the same steps among them, got none.
+
+Not run: WPA3 on both networks at once, which takes a third board; a router that changes its channel;
+phones and laptops.
 
 No soak is planned.
 

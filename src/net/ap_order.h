@@ -13,8 +13,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// For the first round of the saved networks: a LAN in reach is joined by then. Shorter than one try for a
-// network that isn't there (30 s), so that the start comes right after it and not after the next.
+// For the first round of the saved networks: a LAN in reach is joined by then, as a rule (if not, the channel
+// moves once). Shorter than one try for a network that isn't there (30 s), so that the start comes right after
+// it and not after the next.
 #define AP_ORDER_FIRST_MS   25000u
 // A scan ends within seconds, but the driver takes one that the chip never took for running for ever.
 #define AP_ORDER_SCAN_MS    60000u
