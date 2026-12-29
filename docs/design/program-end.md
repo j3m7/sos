@@ -160,7 +160,7 @@ the others without a trace. "It happens rarely" doesn't change that.
 - 1,000 of 1,000 programs in turn (exit, fault, stopped at a call, cut) while the card was written over a second SSH session; the
   same heap and PSRAM in use after as before;
 - 60 faults and 10 cuts while settings were written to flash;
-- a card job, a program with doubles and the compiler after a fault and after a cut. A script too: it still ends with its own reset.
+- a card job, a program with doubles and the compiler after a fault and after a cut. A script too, which at that point still ended with its own reset.
 
 | Middle of 5 rounds | Without the change | With it, twice |
 |---|---|---|
@@ -169,6 +169,15 @@ the others without a trace. "It happens rarely" doesn't change that.
 | The compiler, a small file | 5.54 s | 5.49, 5.49 s |
 
 `sdk/tests/ends-board.py` does all of it. The last resort, a reset after 100 ms, never came on the board; a host test covers it.
+
+**Result for scripts (2026-12-28, dev-3, test builds): go.** All of the above again, and core 1 wasn't reset once, scripts included:
+
+- the 73 programs of `core1 user list`; eleven faults of Lua's C code, one of them in a tick; Lua's errors, out of memory, stopped in a loop, in a sleep and in a long match; one that hangs, cut off;
+- a script, a program and a faulting program in turn, 100 times;
+- Python, in an image of its own: an error, a recursion, out of memory, stopped in a loop, and a long calculation that was cut off;
+- no task began without its stack's limit, and 100 ends of all kinds left the memory in use the same to the byte.
+
+A short script takes 0.35 s with and without the change: clearing its memory is most of it, the reset never was.
 
 ## 8. Answers (the user, 2026-12-28)
 
