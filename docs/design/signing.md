@@ -295,7 +295,7 @@ board that only you ever connect to could meet it. Whether it may is a decision 
 | Image, Plus 2 W | 1,080 B for the curve. The commands and the sealing: to be measured |
 | Image, standard Pico 2 W | to be measured, and more: `updimg.c`, `updrules.c` and `k256.c` are built today only with slots and a card, so this build gains them as well. They move to every build with a card |
 | Static RAM | none for the curve |
-| Heap for one call, most | 32 KB on both boards, in SRAM: wolfCrypt's numbers have room for its largest (6.5 KB on a PC, where the build sizes them otherwise) |
+| Heap for one call, most | 32 KB on both boards, in SRAM (the trial on a PC had 6.5 KB) |
 | Stack of core 0, most | 2.7 KB of its 8, interrupts included |
 
 **Measured on 2026-12-29** with `k1time 20`, twice, on release images at 150 MHz: the longest time that core 0 was held.
