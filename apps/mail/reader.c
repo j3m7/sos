@@ -93,11 +93,10 @@ static const mail_index_rec_t *summary_of(uint32_t uid) {
     for (unsigned i = 0; i < DRAWN; i++)
         if (drawn[i].uid == uid)
             return &drawn[i];
-    mail_index_rec_t *r = &drawn[drawn_next];
-    if (!index_get(&box->index, uid, r, &header_only)) {
-        r->uid = 0;
+    mail_index_rec_t found, *r = &drawn[drawn_next];
+    if (!index_get(&box->index, uid, &found, &header_only))
         return NULL;
-    }
+    *r = found;
     drawn_next = (drawn_next + 1) % DRAWN;
     return r;
 }

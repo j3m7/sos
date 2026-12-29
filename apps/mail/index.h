@@ -39,6 +39,7 @@ typedef struct {
 typedef struct {
     unsigned n, sorted;                 // the first `sorted` are by UID, the others as they came
     bool changed;                       // since it was read or written
+    bool unread;                        // the card failed while it was read: index_get() tries again
     bool failed;                        // one that was made is lost: the card didn't take it
     unsigned made;                      // records made since it was read; the last ones, made % INDEX_BLOCK, are in `fresh`
     uint32_t uidvalidity;

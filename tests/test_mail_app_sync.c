@@ -79,21 +79,23 @@ DIR *__real_opendir(const char *path);
 
 static unsigned opened;                 // files opened to be read
 static unsigned bad_read;               // so many reads and opens for reading later one fails, and all after it; 0: none
-static bool reads(void) {
-    if (!bad_read || --bad_read)
+static unsigned bad_reads;              // then only so many; 0: all
+static bool reads(bool opening) {
+    if (!bad_read || (opening && bad_reads) || --bad_read)
         return true;
-    bad_read = 1;
+    bad_read = bad_reads == 1 ? 0 : 1;
+    bad_reads -= bad_reads > 0;
     errno = EIO;
     return false;
 }
-ssize_t __wrap_read(int fd, void *b, size_t n) { return reads() ? __real_read(fd, b, n) : -1; }
+ssize_t __wrap_read(int fd, void *b, size_t n) { return reads(false) ? __real_read(fd, b, n) : -1; }
 
 int __wrap_open(const char *path, int flags, ...) {
     va_list ap;
     va_start(ap, flags);
     int mode = flags & O_CREAT ? va_arg(ap, int) : 0;
     va_end(ap);
-    if (flags & O_CREAT ? !step() : !reads())
+    if (flags & O_CREAT ? !step() : !reads(true))
         return -1;
     opened += !(flags & O_CREAT);
     int fd = __real_open(path, flags, mode);
@@ -915,6 +917,26 @@ TEST(an_index_that_cant_be_read) {
         CHECK_EQ(ix.n, 200u);
         CHECK(index_get(&ix, 7, &r, &header) && !strcmp(r.s.subject, "a 7"));
     }
+    // Reads fail and files can be opened: a summary may be missing then, for as long as that lasts.
+    for (unsigned k = 1; k <= 3; k++)
+        for (unsigned many = 1; many <= 4; many++)
+            for (int moved = 0; moved < 2; moved++) {
+                if (moved) {                        // and another index has to be read
+                    index_load(path, 5, &ix);
+                    ix.e[6].at = 100;
+                }
+                forget_blocks(&ix);
+                bad_read = k, bad_reads = many;
+                bool got = index_get(&ix, 7, &r, &header);
+                CHECK(!got || !strcmp(r.s.subject, "a 7"));
+                bad_read = bad_reads = 0;
+                CHECK(index_get(&ix, 7, &r, &header) && !strcmp(r.s.subject, "a 7"));
+                CHECK_EQ(ix.n, 200u);
+            }
+    bad_read = 1;                                   // the first time already
+    index_load(path, 5, &ix);
+    bad_read = 0;
+    CHECK(index_get(&ix, 7, &r, &header) && ix.n == 200);
     bool saved = false;
     for (unsigned k = 1; k < 200 && !saved; k++) {
         index_load(path, 5, &ix);

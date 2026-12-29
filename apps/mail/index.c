@@ -26,13 +26,13 @@ static bool parse(const uint8_t *b, mail_index_rec_t *r, bool *header_only) {
 
 // --- the files -----------------------------------------------------------------------------------------
 
-// Up to n bytes, fewer only at the file's end or for an error.
-static size_t read_all(int fd, uint8_t *to, size_t n) {
+// Up to n bytes, fewer only at the file's end; -1: errno.
+static ssize_t read_all(int fd, uint8_t *to, size_t n) {
     size_t at = 0;
-    ssize_t k;
+    ssize_t k = 0;
     while (at < n && (k = read(fd, to + at, n - at)) > 0)
         at += (size_t)k;
-    return at;
+    return k < 0 ? -1 : (ssize_t)at;
 }
 
 static bool write_all(int fd, const uint8_t *b, size_t n) {
@@ -107,20 +107,14 @@ static const uint8_t *record(index_t *x, const index_entry_t *e, bool *other) {
             return NULL;
         }
         // Its numbers may be the same and mean other messages: they do with another uidvalidity.
-        if (!e->made && (read_all(fd, head, sizeof head) < sizeof head || !header_of(head, x->uidvalidity, &count))) {
-            *other = true;
-            close(fd);
-            return NULL;
-        }
-        ssize_t k = -1;
-        size_t n = 0;
-        if (lseek(fd, from, SEEK_SET) == from)
-            while (n < sizeof b->b && (k = read(fd, b->b + n, sizeof b->b - n)) > 0)
-                n += (size_t)k;
+        ssize_t n = e->made ? 0 : read_all(fd, head, sizeof head);
+        *other = !e->made && n >= 0 && (n < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count));
+        if (n >= 0 && !*other)
+            n = lseek(fd, from, SEEK_SET) == from ? read_all(fd, b->b, sizeof b->b) : -1;
         close(fd);
-        if (k < 0)
+        if (n < 0 || *other)
             return NULL;
-        memset(b->b + n, 0, sizeof b->b - n);       // no record has UID 0
+        memset(b->b + n, 0, sizeof b->b - (size_t)n);   // no record has UID 0
         b->at = (int)at;
         b->made = e->made;
     }
@@ -139,7 +133,7 @@ static void no_blocks(index_t *x) {
 
 void index_none(index_t *x) {
     x->n = x->sorted = x->made = 0;
-    x->changed = x->failed = false;
+    x->changed = x->unread = x->failed = false;
     x->uidvalidity = 0;
     x->path[0] = '\0';
     no_blocks(x);
@@ -150,14 +144,18 @@ static bool take(index_t *x, int fd) {
     uint8_t head[MAIL_INDEX_HEADER], more;
     uint32_t count, last = 0;
     index_block_t *b = NULL;
-    if (read_all(fd, head, sizeof head) < sizeof head || !header_of(head, x->uidvalidity, &count) || count > STORE_MAX)
+    ssize_t got = read_all(fd, head, sizeof head);
+    x->unread = got < 0;
+    if (got < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count) || count > STORE_MAX)
         return false;
     for (unsigned i = 0; i < count; i++) {
         if (i % INDEX_BLOCK == 0) {
             size_t n = (count - i < INDEX_BLOCK ? count - i : INDEX_BLOCK) * (size_t)MAIL_INDEX_RECORD;
             b = block_for(x, i / INDEX_BLOCK, false);
             b->at = -1;
-            if (read_all(fd, b->b, n) < n)
+            got = read_all(fd, b->b, n);
+            x->unread = got < 0;
+            if (got < (ssize_t)n)
                 return false;
             memset(b->b + n, 0, sizeof b->b - n);
             b->made = false;
@@ -171,7 +169,9 @@ static bool take(index_t *x, int fd) {
         x->e[x->n++] = (index_entry_t){ .uid = r.uid, .at = (uint16_t)i, .header_only = header_only };
     }
     x->changed = x->n != count;
-    return read(fd, &more, 1) == 0;
+    got = read(fd, &more, 1);
+    x->unread = got < 0;
+    return got == 0;
 }
 
 // Closes fd; below 0: there is no file.
@@ -191,7 +191,11 @@ static void load(const char *path, uint32_t uidvalidity, index_t *x, int fd) {
     x->sorted = x->n;
 }
 
-void index_load(const char *path, uint32_t uidvalidity, index_t *x) { load(path, uidvalidity, x, open(path, O_RDONLY)); }
+void index_load(const char *path, uint32_t uidvalidity, index_t *x) {
+    int fd = open(path, O_RDONLY), e = errno;
+    load(path, uidvalidity, x, fd);
+    x->unread |= fd < 0 && e != ENOENT;
+}
 
 static index_entry_t *find(const index_t *x, uint32_t uid) {
     unsigned lo = 0, hi = x->sorted;
@@ -207,7 +211,18 @@ static index_entry_t *find(const index_t *x, uint32_t uid) {
 
 bool index_has(const index_t *x, uint32_t uid) { return find(x, uid) != NULL; }
 
+// As it is now, or as x has it if it can't be opened.
+static bool again(index_t *x) {
+    int fd = open(x->path, O_RDONLY);
+    if (fd < 0 && errno != ENOENT)
+        return false;
+    load(x->path, x->uidvalidity, x, fd);
+    return true;
+}
+
 bool index_get(index_t *x, uint32_t uid, mail_index_rec_t *r, bool *header_only) {
+    if (x->unread && !x->made)
+        again(x);
     for (int look = 0; look < 2; look++) {
         const index_entry_t *e = find(x, uid);
         if (!e)
@@ -218,12 +233,9 @@ bool index_get(index_t *x, uint32_t uid, mail_index_rec_t *r, bool *header_only)
             *header_only = e->header_only;
             return true;
         }
-        if (x->made || look || (!b && !other))
-            break;                      // the card's error: perhaps not the next time
-        int fd = open(x->path, O_RDONLY);
-        if (fd < 0 && errno != ENOENT)
+        // A sync has written another; or else it is the card's error, and perhaps not the next time.
+        if (x->made || look || (!b && !other) || !again(x))
             break;
-        load(x->path, x->uidvalidity, x, fd);       // a sync has written another
     }
     return false;
 }
@@ -364,7 +376,7 @@ bool index_save(const char *path, uint32_t uidvalidity, index_t *x) {
             x->e[i].made = false;
         }
         x->made = 0;
-        x->changed = false;
+        x->changed = x->unread = false;
         x->uidvalidity = uidvalidity;
         no_blocks(x);
         if (path != x->path)
