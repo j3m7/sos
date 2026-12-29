@@ -432,6 +432,11 @@ static void look_begins(void) {
     look_us = time_us_64();
 }
 
+// The look counts for nothing: the view's or the job's step is where the call is served.
+static void look_dropped(void) {
+    look_us = 0;
+}
+
 // Once for each look: at the answer, or when the look is over without one.
 static void look_ends(bool has_answer) {
     if (look_us)
@@ -440,6 +445,7 @@ static void look_ends(bool has_answer) {
 }
 #else
 static void look_begins(void) {}
+static void look_dropped(void) {}
 static void look_ends(bool has_answer) { (void)has_answer; }
 #endif
 
@@ -619,6 +625,8 @@ static void serve(void) {
         return;
     look_begins();
     serve_now();
+    if (asks_screen() || reads_input())
+        look_dropped();
     look_ends(false);
 }
 
@@ -660,8 +668,15 @@ static void poll_task(void) {
             if (task->stage == NATIVE_READY)
                 load_step();
         }
-        if (conns)
+        if (conns) {
+#ifdef SOS_TEST_COMMANDS
+            uint64_t from = time_us_64();
+            progconn_tick(conns);       // handshakes and what goes out: no call's
+            polltime_call(&sos_polltime, "(connections)", time_us_64() - from, false);
+#else
             progconn_tick(conns);
+#endif
+        }
         serve_if_asked();
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
@@ -876,6 +891,7 @@ static bool screen_step(shell_t *sh) {
     if (!asks_screen() || req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open() || !core1_running() ||
         core1_stop_asked())
         return false;
+    look_begins();
     if (piped || shell_output_piped(sh) || shell_in_background(sh)) {
         answered(-SOS_ENOTTY, 0);
         return false;
@@ -893,8 +909,8 @@ static bool screen_step(shell_t *sh) {
 // The program reads its input, and all it printed before is out. True: the question is the shell's now,
 // and its answer starts the job again.
 static bool input_step(shell_t *sh) {
+    look_begins();
     if (piped) {
-        look_begins();
         uint32_t want = req.arg[1] < sizeof task->data ? req.arg[1] : sizeof task->data;
         int n = shell_read_in(sh, task->data, want);
         if (n > 0)
@@ -912,6 +928,7 @@ static bool input_step(shell_t *sh) {
     }
     // The shell draws the line again as it is edited, from its question on: that is what the program has
     // put in front of it, which is on the screen already.
+    look_dropped();
     tail[tail_len] = '\0';
     asking = true;
     bool person = shell_has_terminal(sh) || shell_in_background(sh);    // (then for `fg` to ask)
@@ -945,6 +962,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     tail_len = 0;                       // the person's Enter ended the line
     tail_ok = true;
     if (reads_input() && core1_running() && !core1_stop_asked()) {
+        look_begins();
         if (answer == SHELL_EOF) {
             answered(0, 0);
         } else {

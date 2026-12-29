@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// calls <empty directory>: every call about files, many times over, for calls-board.py. Exit status 0: each did what it
+// calls <empty directory>: the calls about files, many times over, for calls-board.py. Exit status 0: each did what it
 // should. What it made is removed again.
 #include "sos.h"
 
@@ -66,14 +66,26 @@ int main(int argc, char **argv) {
         if (stat(path, &st) < 0 || rename(path, other) < 0)
             return bad("stat, rename");
     }
+    // The same onto a name that is there: the file behind it goes.
+    for (int i = 0; i < 20; i++) {
+        name(path, dir, "a", i);
+        name(other, dir, "b", i);
+        f = open(path, SOS_O_WRONLY | SOS_O_CREAT, 0644);
+        if (f < 0 || write(f, path, 50) != 50 || sos_call(SOS_CALL_FSTAT, f, (int)&st, sizeof st, 0) < 0 || close(f) < 0)
+            return bad("a second small file");
+        if (sos_call(SOS_CALL_ACCESS, (int)path, SOS_R_OK, 0, 0) < 0 || sos_call(SOS_CALL_CHMOD, (int)path, 0600, 0, 0) < 0)
+            return bad("access, chmod");
+        if (rename(path, other) < 0)
+            return bad("rename onto a file");
+    }
     for (int round = 0; round < 5; round++) {
         int d = opendir(dir), n = 0;
         if (d < 0)
             return bad("opendir");
         while (sos_call(SOS_CALL_READDIR, d, (int)buf, sizeof buf, 0) > 0)
-            n++;
+            n++;                        // each has as many names as fit
         closedir(d);
-        if (n < 101)
+        if (!n)
             return bad("readdir");
     }
     for (int i = 0; i < 20; i++) {

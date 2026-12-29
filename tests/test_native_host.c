@@ -2021,6 +2021,7 @@ TEST(calls_of_the_job_are_timed) {
     tick = 0;
     CHECK_EQ(answer(), 0);
     CHECK_EQ(timed("screen draw").answered, 1);
+    CHECK_EQ(timed("screen draw").looks, 1);
     CHECK(timed("screen draw").max_us >= 1000);
     screen_asks(SOS_CALL_SCREEN_KEY, 12, 500, NULL, 0);
     CHECK(view() && waits());
@@ -2030,9 +2031,28 @@ TEST(calls_of_the_job_are_timed) {
     CHECK_EQ(answer(), 1);
     CHECK_EQ(timed("screen key").answered, 1);
     CHECK_EQ(timed("screen key").max_us, 0);
+    screen_asks(SOS_CALL_SCREEN_KEY, 12, 500, NULL, 0);
+    polls(20);
+    CHECK_EQ(timed("screen key").looks, 1);     // however many passes one waits
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!view() && job);
     step(false);
+    nothing_held();
+    // A line typed, and nobody there to type one.
+    native("native /prog");
+    loaded();
+    polltime_reset(&sos_polltime, 0);
+    reads(10);
+    polls(5);
+    CHECK(!step(false) && question);
+    polls(5);
+    CHECK_EQ(timed("input").looks, 0);
+    person("yes");
+    CHECK(got("yes\n"));
+    CHECK_EQ(timed("input").looks, 1);
+    CHECK_EQ(timed("input").answered, 1);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
     nothing_held();
 }
 #endif

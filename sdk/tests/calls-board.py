@@ -50,7 +50,8 @@ def sftp(*lines):
 
 
 def types(until):
-    """One character at a time, ten a second, each waited for: how long each echo took, in ms."""
+    """One character at a time, each waited for: how long each echo took, in ms. A stall is one figure however long it is,
+    so the middle and the slowest tenth look better than typing on without waiting would; the most is right."""
     took = []
     while not until.is_set():
         for back in ("x", "\x7f"):      # typed, then taken back
@@ -102,9 +103,11 @@ try:
     p.run("cd calls")
     print(r.run("version").strip().splitlines()[0])
     load("nothing runs", None, 10)
-    load("every call about files", "native calls dir")
+    load("the calls about files", "native calls dir")
     load("the same again", "native calls dir")
     load("the compiler", "cc hello.c -o made")
+    if "hello" not in p.run("native made"):
+        print("   IT MADE NOTHING")
 finally:
     p.close()
     p = shell(args.user)
