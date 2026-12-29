@@ -78,6 +78,7 @@ ssize_t __real_write(int fd, const void *b, size_t n);
 DIR *__real_opendir(const char *path);
 
 static unsigned opened;                 // files opened to be read
+static off_t bad_from;                  // reads fail from there on in a file; 0: none
 static unsigned bad_read;               // so many reads and opens for reading later one fails, and all after it; 0: none
 static unsigned bad_reads;              // then only so many; 0: all
 static bool reads(bool opening) {
@@ -88,7 +89,13 @@ static bool reads(bool opening) {
     errno = EIO;
     return false;
 }
-ssize_t __wrap_read(int fd, void *b, size_t n) { return reads(false) ? __real_read(fd, b, n) : -1; }
+ssize_t __wrap_read(int fd, void *b, size_t n) {
+    if (bad_from && lseek(fd, 0, SEEK_CUR) >= bad_from) {
+        errno = EIO;
+        return -1;
+    }
+    return reads(false) ? __real_read(fd, b, n) : -1;
+}
 
 int __wrap_open(const char *path, int flags, ...) {
     va_list ap;
@@ -936,6 +943,15 @@ TEST(an_index_that_cant_be_read) {
     bad_read = 1;                                   // the first time already
     index_load(path, 5, &ix);
     bad_read = 0;
+    CHECK(index_get(&ix, 7, &r, &header) && ix.n == 200);
+    bad_from = 30000;                               // a part that is bad for good: not read again for every row
+    index_load(path, 5, &ix);
+    opened = 0;
+    for (uint32_t uid = 200; uid; uid--)
+        CHECK(!index_get(&ix, uid, &r, &header));
+    CHECK_EQ(opened, (unsigned)INDEX_TRIES);
+    bad_from = 0;
+    index_load(path, 5, &ix);
     CHECK(index_get(&ix, 7, &r, &header) && ix.n == 200);
     bool saved = false;
     for (unsigned k = 1; k < 200 && !saved; k++) {

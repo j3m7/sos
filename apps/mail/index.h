@@ -20,6 +20,7 @@
 
 #define INDEX_FILE_MAX (MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * STORE_MAX)
 #define INDEX_BLOCK    23               // records read or kept at once: what fits in 4 KB
+#define INDEX_TRIES    3                // a part of the card may be bad for good, and every row asks
 #define INDEX_BLOCKS   4                // in memory: a screen of rows, or what a sync's end reads from side by side
 
 typedef struct {
@@ -39,7 +40,8 @@ typedef struct {
 typedef struct {
     unsigned n, sorted;                 // the first `sorted` are by UID, the others as they came
     bool changed;                       // since it was read or written
-    bool unread;                        // the card failed while it was read: index_get() tries again
+    bool unread;                        // the card failed while it was read: index_get() tries again, INDEX_TRIES times
+    unsigned tries;                     // since index_load()
     bool failed;                        // one that was made is lost: the card didn't take it
     unsigned made;                      // records made since it was read; the last ones, made % INDEX_BLOCK, are in `fresh`
     uint32_t uidvalidity;

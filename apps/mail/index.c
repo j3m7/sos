@@ -135,6 +135,7 @@ void index_none(index_t *x) {
     x->n = x->sorted = x->made = 0;
     x->changed = x->unread = x->failed = false;
     x->uidvalidity = 0;
+    x->tries = 0;
     x->path[0] = '\0';
     no_blocks(x);
 }
@@ -221,8 +222,11 @@ static bool again(index_t *x) {
 }
 
 bool index_get(index_t *x, uint32_t uid, mail_index_rec_t *r, bool *header_only) {
-    if (x->unread && !x->made)
+    if (x->unread && !x->made && x->tries < INDEX_TRIES) {
+        unsigned tries = x->tries + 1;
         again(x);
+        x->tries = tries;
+    }
     for (int look = 0; look < 2; look++) {
         const index_entry_t *e = find(x, uid);
         if (!e)
