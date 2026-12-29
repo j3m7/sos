@@ -1526,6 +1526,9 @@ TEST(not_packed_and_why) {
     app_file("man/Foil.txt", "x\n");
     not_packed("pkg pack foil", "man/Foil.txt: not a manual page's name");
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil/man/Foil.txt"), FS_OK);
+    app_file("x\nabout: evil\nneeds: a.lua", "x\n");
+    not_packed("pkg pack foil", "control character in its name");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil/x\nabout: evil\nneeds: a.lua"), FS_OK);
     fs_mem_put("/p/foil-1.0.tgz.part", "mine", 4);
     run("pkg pack foil");
     HAS("foil-1.0.tgz.part: exists (move or remove it)");
@@ -1549,11 +1552,27 @@ TEST(a_program_in_c_is_packed) {
     not_packed("pkg pack foil", "/p/foil/foil: not built yet");
     app_file("foil", "YAFF program");
     not_packed("pkg pack foil", "they are in the package cc, which isn't installed");
-    fs_mem_put("/var/apps/cc/PKG", "x", 1);
-    fs_mem_put("/var/apps/cc/PKG.sig", "x", 1);
-    fs_mem_put("/var/apps/cc/LICENSE", "gpl", 3);
-    fs_mem_put("/var/apps/cc/COPYRIGHT.musl", "mit", 3);
-    fs_mem_put("/var/apps/cc/lib/sos.o", "o", 1);
+    // Somebody's own directory of that name isn't the package.
+    fs_mem_put("/var/apps/cc/LICENSE", "mine", 4);
+    not_packed("pkg pack foil", "they are in the package cc, which isn't installed");
+    static const entry_t cc[] = {{"apps/cc/COPYRIGHT.musl", "mit"}, {"apps/cc/LICENSE", "gpl"}, {"apps/cc/lib/sos.o", "o"},
+                                 {"bin/cc", "YAFF"}, {0}};
+    pack_to("/p/cc-1.0.tgz", "cc", "1.0", "", cc, &key_mine);
+    run("pkg install -f /p/cc-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    fs_mem_put("/var/apps/cc/notes", "mine", 4);
+    fs_mem_put("/home/alice/apps/cc/cc.c", "mine", 4);
+    // Older than a source.
+    fs_mem_set_time(T_NOW + 10);
+    app_file("foil.c", "int main2;\n");
+    not_packed("pkg pack foil", "/p/foil/foil: older than foil.c: build it again");
+    app_file("foil", "YAFF program");
+    as_alice();
+    run("pkg pack /p/foil");
+    CHECK_EQ(failed_calls, 0);
+    HAS(" 3 files, not signed");
+    sh.login_uid = SHELL_UID_ROOT;
+    strcpy(sh.cwd, "/p");
     run("pkg pack foil");
     CHECK_EQ(failed_calls, 0);
     HAS("its source package isn't made here");
@@ -1584,6 +1603,7 @@ TEST(packing_stopped_anywhere) {
             before_step = NULL;
             cancel_after = swap_after = 0;
             CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_ZLIB) == 0 && !bigjob_running());
+            CHECK(fs_mem_open_files() == 0 && fs_mem_dirs_open(NULL) == 0);
             bool made = strstr(out, "pkg: made ") != NULL;
             CHECK_EQ(made, !failed_calls);
             changed += strstr(out, "changed while it was packed") != NULL;
@@ -1614,6 +1634,8 @@ TEST(packing_with_an_error) {
                 CHECK(released());
                 CHECK_EQ(there("/p/foil-1.0.tgz"), made);
                 CHECK(!made || open_made("/p/foil-1.0.tgz"));
+                CHECK(fs_mem_open_files() == 0 && fs_mem_dirs_open(NULL) == 0);
+                CHECK(op == FS_MEM_REMOVE || !there("/p/foil-1.0.tgz.part"));
                 none += !made;
                 if (!reached)
                     break;

@@ -4,8 +4,9 @@
 // An app's PKG.in: what its package is and which files go into it, as apps/pack.py reads it on a computer (its first
 // lines have the format). Pure C, no allocation: tests/test_pkg.c, tests/fuzz/fuzz_pkg.c.
 //
-// Stricter than pack.py in two things: a pattern has only '*' and '?', and `tree` is the C library's licences or
-// refused, as any other tree is made by a build on a computer.
+// Not as pack.py: a pattern has only '*' and '?'; `tree` is the C library's licences or refused, as any other tree is
+// made by a build on a computer; there is no git to say which files are the app's, so whatever matches is taken; the
+// name needn't be the directory's; tabs and '\r' are refused; and what is below has a most.
 
 #ifndef SOS_PKGRECIPE_H
 #define SOS_PKGRECIPE_H

@@ -91,10 +91,12 @@ MAKING ONE
     'files' go to apps/hello/; '*' and '?' don't pass a '/'. 'not' leaves
     some of them out, by name. What is in the directory's bin/ and man/ is
     taken too, as the programs and pages. 'needs', 'files', 'not' and 'about'
-    may be left out. Files whose names start with a '.' are never taken.
+    may be left out. A file whose name starts with a '.' is taken only by a
+    pattern that does too. Whatever matches is taken: look at the list.
 
     For a program in C, 'bin: <name> <file>' takes the program <name> beside
-    PKG.in: build it with 'make' first. <file> is where a computer's build
+    PKG.in: build it with 'make' first; one that is older than a .c, .h or .S
+    file there is refused. <file> is where a computer's build
     has it. 'tree: sdk/out/card/licences' adds the licences that have to go
     with it, from the package cc, which has to be installed.
 

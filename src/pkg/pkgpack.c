@@ -4,13 +4,12 @@
 // `pkg pack` (pkgpack.h): one job.
 //
 //   LOOK       every file below PKG.in's directory, and which of them it takes (pkgrecipe.h)
-//   LICENCES   for a program in C: the licences that go with it, from the package cc
 //   HASH       each file read once, for its SHA-256
 //   BEGIN      PKG written in memory, and checked as an install will check it; then <archive>.part is made
 //   WRITE      PKG and the files into it, each held to its hash: one that changed since is refused
 //
 // PKG comes first in an archive and has every hash, so the files are read twice. What PKG says is the same,
-// byte for byte, as pack.py's for the same files (tests/pkg-packed.sh).
+// byte for byte, as pack.py's for the same files (tests/pkg-packed.sh: the apps in Lua).
 
 #include "pkg/pkgpack.h"
 
@@ -48,7 +47,7 @@
 _Static_assert(PKG_TEXT_MAX / (FILE_LINE + sizeof("bin/a") - 1) < FILES_MAX, "file[] holds them");
 _Static_assert(BUF >= TARW_HEADER_MAX, "a header fits the buffer");
 
-typedef enum { LOOK, LICENCES, HASH, BEGIN, WRITE } state_t;
+typedef enum { LOOK, HASH, BEGIN, WRITE } state_t;
 
 typedef struct {
     uint64_t size;
@@ -61,7 +60,7 @@ typedef struct {
 
 typedef struct {
     state_t state;
-    bool force, made, walking, dir_open, in_open, hashing, packing;
+    bool force, made, walking, in_open, hashing, packing;
     files_hold_t hold;
     const void *big;                // bigjob_end()'s
     const fs_cred_t *who;
@@ -72,10 +71,11 @@ typedef struct {
     char arc[DIR_MAX], part[DIR_MAX + sizeof(PARTNAME_SUFFIX)];
     item_t *file[FILES_MAX];        // by path, as PKG has them
     unsigned files, at;
-    size_t text_len;                // PKG's length; until BEGIN, what it will be
+    size_t text_len;                // PKG's length, with the files taken so far
     char *text;
     walk_t walk;
-    fs_dir_t cc_dir;
+    fs_time_t newest;               // of the sources in C below PKG.in, and which it is ("": none)
+    char newest_name[PKG_PATH_MAX + 1];
     fs_file_t in, out;
     uint64_t left, got;             // of the file being read
     uint64_t written, synced_at, made_bytes;
@@ -104,8 +104,6 @@ static bool job_end(job_t *j) {
     close_in(j);
     if (j->walking)
         walk_stop(&j->walk);
-    if (j->dir_open)
-        (void)fs_closedir(&j->cc_dir);
     if (j->made) {                              // never on another card: the name there is somebody's
         (void)fs_close(&j->out);
         if (!files_card_changed(j->hold))
@@ -140,6 +138,9 @@ static const char *add(job_t *j, const char *before, const char *rel, bool of_cc
     size_t b = strlen(before), n = b + strlen(rel);
     if (n > PKG_PATH_MAX)
         return "path too long";
+    for (const char *c = rel; *c; c++)          // a '\n' in a name would be a line of PKG
+        if ((unsigned char)*c < ' ' || *c == 0x7f)
+            return "control character in its name";
     item_t *f = heap_zalloc_in(HEAP_FILES, HEAP_BULK, sizeof(*f) + n + 1);
     if (!f)
         return "out of memory";
@@ -172,22 +173,39 @@ static const char *add_app(job_t *j, const char *rel, bool of_cc) {
     return add(j, before, rel, of_cc);
 }
 
-// The package cc, in this user's home or the system's: its directory, opened.
-static fs_err_t open_cc(shell_t *sh, job_t *j) {
+// The licences that go with a program in C: the files right in the directory of the package cc, as its PKG lists
+// them (sdk/tools/card.sh); the rest of it is in directories. NULL, or why not.
+static const char *add_licences(shell_t *sh, job_t *j) {
+    static const char in[] = "apps/cc/", none[] = "they are in the package cc, which isn't installed";
     pkgarea_t area;
-    char home[PKGAREA_PATH];
-    fs_err_t err = FS_NOENT;
-    if (!shell_is_root(sh)) {
-        files_home_dir(j->who->uid, shell_user(sh), home, sizeof(home));
-        if (strcmp(home, "/") != 0 && pkgarea_home(&area, j->who, home))
-            err = fs_opendir(&j->cc_dir, j->who, pkgarea_path(&area, j->cc, "apps/", "cc"));
+    pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
+    const char *why = NULL;
+    bool may_pass;
+    size_t len;
+    char *text = NULL;
+    if (!p)
+        return "out of memory";
+    if (!shell_is_root(sh)) {                   // this user's own first
+        files_home_dir(j->who->uid, shell_user(sh), j->cc, sizeof(j->cc));
+        if (strcmp(j->cc, "/") != 0 && pkgarea_home(&area, j->who, j->cc))
+            text = pkgarea_pkg(&area, "cc", &len, p, &why, &may_pass);
     }
-    if (err == FS_NOENT || err == FS_NOPATH) {
+    if (!text && !why) {
         pkgarea_system(&area, j->who);
-        err = fs_opendir(&j->cc_dir, j->who, pkgarea_path(&area, j->cc, "apps/", "cc"));
+        text = pkgarea_pkg(&area, "cc", &len, p, &why, &may_pass);
     }
-    j->dir_open = err == FS_OK;
-    return err;
+    heap_release(HEAP_FILES, p);
+    if (!text)
+        return why ? why : none;
+    pkgarea_path(&area, j->cc, "apps/", "cc");
+    pkg_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*f));
+    why = f ? none : "out of memory";
+    for (size_t at = 0; f && (!why || why == none) && pkg_next_file(text, len, &at, f);)
+        if (!strncmp(f->path, in, sizeof(in) - 1) && !strchr(f->path + sizeof(in) - 1, '/'))
+            why = add_app(j, f->path + sizeof(in) - 1, true);
+    heap_release(HEAP_FILES, f);
+    heap_release(HEAP_FILES, text);
+    return why;
 }
 
 static bool looked(shell_t *sh, job_t *j) {
@@ -204,19 +222,17 @@ static bool looked(shell_t *sh, job_t *j) {
                                                           : add(j, "bin/", j->recipe.program, false);
         if (why)
             return give_up(sh, j, j->from, why);
+        if (j->newest_name[0] && fs_time_after(j->newest, j->st.mtime)) {
+            SAY(j->from, ": older than ", j->newest_name, ": build it again");
+            return give_up(sh, j, "the program", "not up to date");
+        }
     }
     j->at = 0;
     j->state = HASH;
     if (!j->recipe.licences)
         return true;
-    fs_err_t err = open_cc(sh, j);
-    if (err == FS_NOENT || err == FS_NOPATH)
-        return give_up(sh, j, "the licences that go with a program in C",
-                       "they are in the package cc, which isn't installed");
-    if (err != FS_OK)
-        return give_up(sh, j, j->cc, fs_strerror(err));
-    j->state = LICENCES;
-    return true;
+    const char *why = add_licences(sh, j);
+    return why ? give_up(sh, j, "the licences that go with a program in C", why) : true;
 }
 
 // One entry of the tree.
@@ -231,7 +247,12 @@ static bool look(shell_t *sh, job_t *j) {
     if (e != WALK_FILE || j->st.kind != FS_KIND_FILE || !strcmp(path, j->arc) || !strcmp(path, j->part))
         return true;
     const char *rel = path + (strcmp(j->dir, "/") != 0 ? strlen(j->dir) : 0) + 1;
-    const char *why = NULL;
+    const char *why = NULL, *dot = strrchr(rel, '.');
+    if (dot && (!strcmp(dot, ".c") || !strcmp(dot, ".h") || !strcmp(dot, ".S")) && strlen(rel) <= PKG_PATH_MAX &&
+        (!j->newest_name[0] || fs_time_after(j->st.mtime, j->newest))) {
+        j->newest = j->st.mtime;
+        strcpy(j->newest_name, rel);
+    }
     switch (pkgrecipe_takes(&j->recipe, rel)) {
     case RECIPE_LEFT:
         break;
@@ -243,23 +264,6 @@ static bool look(shell_t *sh, job_t *j) {
         break;
     }
     return why ? give_up(sh, j, rel, why) : true;
-}
-
-// One entry of cc's directory: its files are the licences (sdk/tools/card.sh), the rest is in directories.
-static bool licences(shell_t *sh, job_t *j) {
-    fs_err_t err = fs_readdir(&j->cc_dir, &j->st);
-    if (err != FS_OK)
-        return give_up(sh, j, j->cc, fs_strerror(err));
-    if (!j->st.name[0]) {
-        (void)fs_closedir(&j->cc_dir);
-        j->dir_open = false;
-        j->state = HASH;
-        return true;
-    }
-    if (j->st.kind != FS_KIND_FILE || !strcmp(j->st.name, "PKG") || !strcmp(j->st.name, "PKG.sig"))
-        return true;
-    const char *why = add_app(j, j->st.name, true);
-    return why ? give_up(sh, j, j->st.name, why) : true;
 }
 
 // --- reading them --------------------------------------------------------------------------------
@@ -376,7 +380,7 @@ static size_t put_line(char *to, const item_t *f) {
 
 // PKG, read back by what reads it at an install: what that wouldn't take isn't made.
 static bool begin(shell_t *sh, job_t *j) {
-    j->text = heap_alloc_in(HEAP_FILES, HEAP_BULK, j->text_len + PKGRECIPE_HEAD);
+    j->text = heap_alloc_in(HEAP_FILES, HEAP_BULK, j->text_len);
     if (!j->text)
         return give_up(sh, j, "PKG", "out of memory");
     size_t n = pkgrecipe_head(&j->recipe, j->text);
@@ -387,6 +391,8 @@ static bool begin(shell_t *sh, job_t *j) {
         n += put_line(j->text + n, j->file[i]);
     j->text_len = n;
     const char *why = pkg_read(j->text, n, &j->recipe.pkg, &line);
+    if (!why && j->recipe.pkg.files != j->files)
+        why = "PKG doesn't list what was taken";
     if (why)
         return give_up(sh, j, line > head && line - head <= j->files ? j->file[line - head - 1]->path : "PKG.in", why);
     if (!gzw_init(&j->gzw, GZW_LEVEL))
@@ -422,9 +428,13 @@ static bool finish(shell_t *sh, job_t *j) {
     }
     files_install_t done = files_install_part(sh, "pkg", "package", j->part, j->arc, j->force, FS_MODE_FILE, &why);
     if (done != FILES_INSTALLED) {
-        if (done == FILES_NOT_INSTALLED)
+        if (done == FILES_NOT_INSTALLED) {
             (void)fs_remove(j->who, j->part);
-        return give_up(sh, j, j->arc, why);
+            return give_up(sh, j, j->arc, why);
+        }
+        SAY(j->arc, ": ", why);                 // where the new one is has been said
+        shell_job_failed(sh);
+        return job_end(j);
     }
     char what[64];
     snprintf(what, sizeof(what), ": %u KB, %u file%s, not signed", (unsigned)((j->made_bytes + 1023) / 1024), j->files,
@@ -438,31 +448,36 @@ static bool write_files(shell_t *sh, job_t *j) {
         return finish(sh, j);
     const item_t *f = j->file[j->at];
     static const char changed[] = "changed while it was packed";
-    const char *why = NULL;
+    const char *why = NULL, *at = j->from;      // at: what `why` is about
     if (!j->in_open) {
         files_say(sh, 0, "  ", f->path, NULL);
         why = open_item(j, f);
-        if (!why)
-            why = emit_header(j, f->path, f->size, f->program);
-        return why ? give_up(sh, j, j->from, why) : true;
+        if (why)
+            return give_up(sh, j, j->from, why);
+        why = emit_header(j, f->path, f->size, f->program);
+        return why ? give_up(sh, j, j->arc, why) : true;
     }
     size_t n;
     why = read_item(j, &n);
     if (!why && j->got > f->size)
         why = changed;                          // more than its header says
-    if (!why && n)
+    if (!why && n) {
+        at = j->arc;
         why = emit(j, j->buf, n, false);
+    }
     if (!why && !n) {
         uint8_t sha256[WC_SHA256_DIGEST_SIZE];
         bool whole = j->got == f->size;
         why = end_item(j, sha256);
         if (!why && (!whole || memcmp(sha256, f->sha256, sizeof(sha256)) != 0))
             why = changed;
-        if (!why)
+        if (!why) {
+            at = j->arc;
             why = emit_zeros(j, tarw_pad(f->size), false);
+        }
         j->at++;
     }
-    return why ? give_up(sh, j, j->from, why) : true;
+    return why ? give_up(sh, j, at, why) : true;
 }
 
 // --- the job -------------------------------------------------------------------------------------
@@ -475,7 +490,7 @@ static bool pack_step(shell_t *sh, void *arg, bool cancel) {
         return job_end(j);
     }
     static bool (*const steps[])(shell_t *, job_t *) = {
-        [LOOK] = look, [LICENCES] = licences, [HASH] = hash, [BEGIN] = begin, [WRITE] = write_files};
+        [LOOK] = look, [HASH] = hash, [BEGIN] = begin, [WRITE] = write_files};
     uint64_t t0 = time_us_64();
     for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (!shell_job_room(sh, SHELL_ROOM_MAX))
@@ -571,7 +586,7 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
     if (j->recipe.value[RECIPE_SOURCE])
         SAY("its source package isn't made here: apps/pack.py makes it, on a computer");
     files_note_change(sh, j->arc);
-    j->text_len = PKGRECIPE_HEAD;               // at most, for its own lines
+    j->text_len = pkgrecipe_head(&j->recipe, (char *)j->buf);
     shell_run_job(sh, pack_step, j);
     return true;
 }
