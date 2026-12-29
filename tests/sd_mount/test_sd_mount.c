@@ -213,8 +213,18 @@ bool files_busy(void) { return false; }
 int files_holders(void) { return 0; }
 const fs_cred_t FS_SYSTEM;
 // The format: the superblock fs_mount() looks for, over what the card held there.
+static unsigned format_dies_after;      // so many writes, the card then silent (0: it lives)
 static fs_err_t format_volume(void *work, size_t work_len, fs_why_t *why) {
-    (void)work; (void)work_len; (void)why;
+    (void)work; (void)work_len;
+    static uint8_t blocks[4096];
+    for (unsigned i = 0; format_dies_after && i < format_dies_after + 66; i++) {
+        cfg.silent = i >= format_dies_after;    // and lwext4 lets go of its 64 blocks all the same
+        CHECK_EQ(sdcard_volume_write(SB_SECTOR + 1000 + 8 * i, 8, blocks), !cfg.silent);
+    }
+    if (format_dies_after) {
+        *why = (fs_why_t){ "the card failed a read or write", 5 };
+        return FS_IO;
+    }
     static uint8_t sb[512];
     memset(sb, 0, sizeof(sb));
     sb[SB_MAGIC_AT] = 0x53;
@@ -235,6 +245,7 @@ const char *clocks_mhz(char *out, size_t cap, uint32_t khz) {
 
 // --- the shell and the log ---------------------------------------------------------------------------
 
+static char shown[4096];               // what was printed since a test emptied it
 void shell_printf(shell_t *sh, const char *fmt, ...) {
     (void)sh;
     va_list ap;
@@ -243,6 +254,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     trace("    shell| %s", line);
     va_end(ap);
+    size_t n = strlen(shown);
+    snprintf(shown + n, sizeof(shown) - n, "%s", line);
 }
 static char told[512];                  // the last error
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {
@@ -283,6 +296,8 @@ bool shell_require_root(shell_t *sh) { (void)sh; return true; }
 bool shell_change_failed(shell_t *sh, const char *why) { (void)sh; return why != NULL; }
 static unsigned given_up;               // log lines that say so
 static unsigned read_lines, more_lines, kept_lines;     // and of reads that failed
+static unsigned write_lines;            // of writes that failed, one by one
+static char held_line[512];             // and the one for the rest
 void log_vmsg(int priority, const char *fmt, va_list ap) {
     (void)priority;
     char line[512];
@@ -292,6 +307,9 @@ void log_vmsg(int priority, const char *fmt, va_list ap) {
     read_lines += strstr(line, "sd: reading ") != NULL;
     more_lines += strstr(line, "more reads fail") != NULL;
     kept_lines += strstr(line, "kept mounted") != NULL;
+    write_lines += strstr(line, "sd: writing ") != NULL;
+    if (strstr(line, "more writes failed"))
+        snprintf(held_line, sizeof(held_line), "%s", line);
 }
 void log_msg(int priority, const char *fmt, ...) {
     va_list ap;
@@ -1190,6 +1208,60 @@ static void format_stops(const char *words, const char *said) {
         printf("told: %s\n", told);
     CHECK(!sdcard_mounted());
 }
+// A card that stops answering part way: the format says where, and `sd` still does, with the card
+// unmounted and after a mount that finds it as silent, and after one that works.
+static bool sd_info_says(const char *text) {
+    static const shell_io_t io_console = {.name = "console", .console = true};
+    static shell_t sh = {.io = &io_console};
+    char args[] = "info";
+    shown[0] = '\0';
+    loop_pass();
+    sdcard_command(&sh, args);
+    if (!strstr(shown, text))
+        printf("shown: %s\nnot in it: %s\n", shown, text);
+    return strstr(shown, text) != NULL;
+}
+TEST(a_format_says_where_the_card_stopped) {
+    plain_card();
+    format_dies_after = 100;
+    char where[96];
+    snprintf(where, sizeof(where), "the card didn't answer at sector %u, ", SB_SECTOR + 1000 + 800);
+    format_stops("plain", where);
+    CHECK_EQ(write_lines, SDFAIL_WRITES_SAID);
+    CHECK(strstr(held_line, "sd: 62 more writes failed, in sectors ") != NULL);
+    snprintf(where, sizeof(where), "failed: writing 8 sectors at %u: the card didn't answer (128)\n",
+             SB_SECTOR + 1000 + 800);
+    CHECK(sd_info_says("unmounted by hand"));
+    CHECK(sd_info_says(where));
+    CHECK(sd_info_says("the first of 66 in a row"));
+    CHECK(sd_info_says(", in sd format, at 25.0 MHz"));
+    CHECK(sd_info_says("since boot 66 failed"));
+    static const shell_io_t io_console = {.name = "console", .console = true};
+    static shell_t sh = {.io = &io_console};
+    char args[] = "mount";
+    loop_pass();
+    sdcard_command(&sh, args);
+    CHECK(!sdcard_mounted());
+    CHECK(sd_info_says(where));
+    plain_card();                       // its power cut and back
+    cfg.silent = false;
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    CHECK(sd_info_says(where));
+}
+// On core 0, the writes held back are told of a second after the last, or as one works again.
+TEST(failed_writes_are_said_together) {
+    mounted_card();
+    cfg.silent = true;
+    for (unsigned i = 0; i < 10; i++)
+        CHECK(!sdcard_volume_write(SB_SECTOR + 1000 + 8 * i, 8, io));
+    CHECK_EQ(write_lines, SDFAIL_WRITES_SAID);
+    CHECK_EQ(held_line[0], '\0');
+    host_sleep_us(1100000);
+    loop_pass();
+    sdcard_poll();
+    CHECK(strstr(held_line, "sd: 6 more writes failed, in sectors ") != NULL);
+}
 TEST(a_format_stops_when_an_erase_is_refused) {
     plain_card();
     fill();
@@ -1387,6 +1459,8 @@ int main(int argc, char **argv) {
     RUN(a_format_is_refused_when_the_erase_did_nothing);
     RUN(a_format_is_refused_when_the_erase_left_data);
     RUN(a_format_with_erase_needs_an_erase_command);
+    RUN(a_format_says_where_the_card_stopped);
+    RUN(failed_writes_are_said_together);
     RUN(a_format_stops_when_an_erase_is_refused);
     RUN(a_format_stops_when_an_erase_is_late);
     RUN(a_format_stops_at_a_sector_it_cannot_read);

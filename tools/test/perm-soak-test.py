@@ -163,7 +163,7 @@ for base, now, want in ((roots, roots, []), (roots, fault, ["card WARN"]), (faul
     b = ps.health_baseline(ps.parse_health(base), ps.parse_health_details(base))
     bad = ps.health_problems(b, ps.parse_health(now), ps.parse_health_details(now), [])
     check(bad == want, f"baseline {base!r}, then {now!r}: {bad}")
-sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts (health state-dump: by kind)"
+sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts"
 check(ps.parse_sd_errors(sd) == (1, 3, 0), "sd errors")
 check(ps.sd_grew((1, 3, 0), (1, 3, 0)) == [] and ps.sd_grew((1, 3, 0), (1, 4, 1)) == ["retried 3 -> 4", "timeouts 0 -> 1"], "sd growth")
 check(ps.sd_free_mb("volume: ext4, 7400 MB, 7000 MB free, block 4096 bytes") == 7000, "free MB")

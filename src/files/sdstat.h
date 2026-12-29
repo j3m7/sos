@@ -22,6 +22,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "files/sdfail.h"
+
 typedef struct {
     uint64_t sectors_read, sectors_written;
     uint32_t failed_reads, failed_writes;   // after the driver's retries
@@ -36,6 +38,7 @@ typedef struct {
     bool last_init_failed;
     uint32_t init_at_s;                 // the last one's uptime
     int last_error;                     // the driver's code for the last failed read or write
+    sdfail_t failed;                    // the first failure of the last run of them
     uint32_t slowed_from_khz;           // errors at this clock put the card back to 25 MHz; 0: none
     uint32_t khz_set;                   // the clock asked for (`clocks sd`), or the default
     uint32_t khz;                       // in use: the SPI block's, once the driver has set it up
