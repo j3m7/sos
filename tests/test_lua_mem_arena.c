@@ -342,6 +342,8 @@ TEST(a_script_starts_again_in_its_own_hole) {
     fresh();
     const uint32_t size = 1100 * 1024;
     begin(size, true);
+    void *beside = heap_alloc_psram_top(HEAP_HEALTH, 2000);     // the hole doesn't grow into what is free below it
+    CHECK(beside != NULL);
     void *fill[64] = {0};
     for (int i = 0; i < 64 && psheap_largest_free() >= size / 2; i++)
         fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, size / 2);
@@ -354,6 +356,7 @@ TEST(a_script_starts_again_in_its_own_hole) {
     }
     for (int i = 0; i < 64; i++)
         heap_release(HEAP_HEALTH, fill[i]);
+    heap_release(HEAP_HEALTH, beside);
 }
 
 TEST(an_sram_start_that_doesnt_fit_says_what_would) {
