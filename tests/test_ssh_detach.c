@@ -420,7 +420,7 @@ TEST(detach_keeps_question_and_history) {
     CHECK(detach_get(SOS_SSH_MAX_DETACHED) == NULL);
     CHECK(!strcmp(detach_state(s), "question open"));
     fk[0].in_len = fk[0].in_pos = 0;
-    detach_poll(2000, NULL);                        // nothing happens to it
+    detach_poll(2000, NULL, NULL);                        // nothing happens to it
     CHECK(s->sh.ask.fn == on_answer);
     CHECK_EQ(n_answered, 0);
     CHECK_EQ(fk[0].logouts, 0);
@@ -447,6 +447,33 @@ TEST(no_free_function_no_detach) {
     finish();
 }
 
+// A detached shell that runs a root line is freed when its key may no longer `sudo`; one that runs
+// nothing of root's is not (docs/design/sudo.md §5.3).
+static bool sudo_ok;
+static bool key_may(const uint8_t *key, size_t len) { (void)key, (void)len; return sudo_ok; }
+TEST(a_detached_root_line_ends_with_its_keys_right) {
+    setup();
+    ssh_shell_t *s = new_shell("alice", &fk[0], 1);
+    job_t j = {.run = true, .text = "tick\n"};
+    shell_run_job(&s->sh, job_step, &j);
+    const char *why = NULL;
+    CHECK(detach_shell(s, 5, &why));
+    sudo_ok = false;
+    detach_poll(10, NULL, key_may);
+    CHECK_EQ(j.steps, 1);
+    CHECK_EQ(detach_count(), 1);
+    s->sh.job.elevated = SHELL_ELEVATED_LEFT;
+    sudo_ok = true;
+    detach_poll(20, NULL, key_may);
+    CHECK_EQ(j.steps, 2);
+    CHECK_EQ(detach_count(), 1);
+    sudo_ok = false;
+    detach_poll(30, NULL, key_may);
+    CHECK_EQ(detach_count(), 0);
+    CHECK(was_freed("alice", "its key may no longer sudo, and it ran a root command"));
+    finish();
+}
+
 TEST(detached_job_keeps_running) {
     setup();
     ssh_shell_t *s = new_shell("alice", &fk[0], 1);
@@ -459,15 +486,15 @@ TEST(detached_job_keeps_running) {
     CHECK(detach_shell(s, 5, &why));
     CHECK_EQ(s->idle_us, 0);                        // busy
     CHECK(!strcmp(detach_state(s), "running"));
-    detach_poll(10, NULL);
-    detach_poll(20, NULL);
-    detach_poll(30, NULL);
+    detach_poll(10, NULL, NULL);
+    detach_poll(20, NULL, NULL);
+    detach_poll(30, NULL, NULL);
     CHECK_EQ(j.steps, 4);
     CHECK_EQ(fk[0].out_len, 0);                     // nothing reaches the old channel
     CHECK(!strcmp(ring_text(s), "tick\r\ntick\r\ntick\r\n"));   // as the terminal would get it
     CHECK_EQ(s->idle_us, 0);
     j.run = false;
-    detach_poll(40, NULL);                          // the job ends: the prompt goes in the ring
+    detach_poll(40, NULL, NULL);                          // the job ends: the prompt goes in the ring
     CHECK(!strcmp(ring_text(s), "tick\r\ntick\r\ntick\r\ntick\r\nsos> "));
     CHECK_EQ(s->idle_us, 40);
     CHECK(!strcmp(detach_state(s), "idle"));
@@ -584,7 +611,7 @@ TEST(attach_replays_and_redraws) {
     shell_poll(&s->sh);
     CHECK(!strcmp(answered, "abx"));
     // It is attached: detach_poll doesn't touch it, and it's for sshd to free.
-    detach_poll(t0 + 100 * MIN_US, NULL);
+    detach_poll(t0 + 100 * MIN_US, NULL, NULL);
     CHECK_EQ(n_freed, 0);
     drop(s);
     finish();
@@ -599,7 +626,7 @@ TEST(attach_full_screen_gets_key_attached) {
     CHECK(detach_wanted(s));
     const char *why = NULL;
     CHECK(detach_shell(s, MIN_US, &why));
-    detach_poll(MIN_US + 1, NULL);
+    detach_poll(MIN_US + 1, NULL, NULL);
     CHECK(r.steps > 0);                             // it goes on running
     CHECK_EQ(r.space_before, 0);                    // and draws nothing
     shell_write(&s->sh, "\x1b[?1049l", 8);         // whatever it did write isn't replayed
@@ -653,8 +680,8 @@ TEST(attach_without_drops_shows_all) {
     CHECK(detach_shell(a, 0, &why));
     CHECK(detach_shell(b, 0, &why));
     CHECK(detach_get(1) == b);
-    detach_poll(10, NULL);
-    detach_poll(20, NULL);
+    detach_poll(10, NULL, NULL);
+    detach_poll(20, NULL, NULL);
     CHECK(!strcmp(ring_text(b), "outout"));
     detach_attach(b, &io, &fk[2], 1, 65 * MIN_US);
     // d2, no "not shown" line, all the ring; a job runs, so no prompt: a newline to end its line.
@@ -705,11 +732,11 @@ TEST(write_space_budget_per_pass) {
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
     CHECK_EQ(shell_write_space(&s->sh), SSH_DETACH_BUDGET);
-    detach_poll(1, NULL);
+    detach_poll(1, NULL, NULL);
     CHECK_EQ(j.space_before, SSH_DETACH_BUDGET);
     CHECK_EQ(j.space_after, 0);
     CHECK_EQ(s->ring_len, SSH_DETACH_BUDGET);
-    detach_poll(2, NULL);                           // a new pass, a new budget
+    detach_poll(2, NULL, NULL);                           // a new pass, a new budget
     CHECK_EQ(j.space_before, SSH_DETACH_BUDGET);
     CHECK_EQ(j.space_after, 0);
     CHECK_EQ(s->ring_len, SSH_DETACH_RING);
@@ -717,11 +744,11 @@ TEST(write_space_budget_per_pass) {
     CHECK_EQ(shell_write_space(&s->sh), 0);
     CHECK_EQ(s->ring_dropped, 1);
     // Raw mode: nothing at all.
-    detach_poll(3, NULL);
+    detach_poll(3, NULL, NULL);
     job_t r = {.run = true};
     shell_run_raw(&s->sh, job_step, raw_key, &r);
     CHECK_EQ(shell_write_space(&s->sh), 0);
-    detach_poll(4, NULL);
+    detach_poll(4, NULL, NULL);
     CHECK_EQ(r.space_before, 0);
     finish();
     CHECK_EQ(r.cancels, 1);
@@ -737,14 +764,14 @@ TEST(budget_used_hurries_the_next_pass) {
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
     (void)hurry_take();
-    detach_poll(1, NULL);
+    detach_poll(1, NULL, NULL);
     CHECK_EQ(s->pass_output, SSH_DETACH_BUDGET);
     CHECK(hurry_take());
-    detach_poll(2, NULL);                           // still held to it
+    detach_poll(2, NULL, NULL);                           // still held to it
     CHECK(hurry_take());
     j.fill = false;
     j.text = "a line\n";
-    detach_poll(3, NULL);
+    detach_poll(3, NULL, NULL);
     CHECK(s->pass_output > 0 && s->pass_output <= SSH_DETACH_BUDGET / 2);
     CHECK(!hurry_take());
     finish();
@@ -758,10 +785,10 @@ TEST(idle_shell_freed_after_keep_time) {
     shell_ask(&s->sh, "Q? ", false, on_answer, NULL);
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
-    detach_poll(1000 + SSH_DETACH_KEEP_US - 1, NULL);
+    detach_poll(1000 + SSH_DETACH_KEEP_US - 1, NULL, NULL);
     CHECK_EQ(detach_count(), 1);
     CHECK_EQ(n_freed, 0);
-    detach_poll(1000 + SSH_DETACH_KEEP_US, NULL);
+    detach_poll(1000 + SSH_DETACH_KEEP_US, NULL, NULL);
     CHECK_EQ(detach_count(), 0);
     CHECK_EQ(n_freed, 1);
     CHECK(was_freed("alice", "idle for 30 minutes"));
@@ -775,25 +802,25 @@ TEST(busy_shell_kept_and_idle_clock_restarts) {
     shell_run_job(&s->sh, job_step, &j);
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
-    detach_poll(3 * SSH_DETACH_KEEP_US, NULL);      // busy: never freed for time
-    detach_poll(10 * SSH_DETACH_KEEP_US, NULL);
+    detach_poll(3 * SSH_DETACH_KEEP_US, NULL, NULL);      // busy: never freed for time
+    detach_poll(10 * SSH_DETACH_KEEP_US, NULL, NULL);
     CHECK_EQ(n_freed, 0);
     CHECK_EQ(s->idle_us, 0);
     const uint64_t t1 = 11 * SSH_DETACH_KEEP_US;
     j.run = false;
-    detach_poll(t1, NULL);                          // the job ends: idle from now
+    detach_poll(t1, NULL, NULL);                          // the job ends: idle from now
     CHECK_EQ(s->idle_us, t1);
     j.run = true;
     shell_run_job(&s->sh, job_step, &j);            // busy again (as typed-ahead input would be)
-    detach_poll(t1 + SSH_DETACH_KEEP_US - 1, NULL);
+    detach_poll(t1 + SSH_DETACH_KEEP_US - 1, NULL, NULL);
     CHECK_EQ(s->idle_us, 0);
     const uint64_t t2 = t1 + SSH_DETACH_KEEP_US;
     j.run = false;
-    detach_poll(t2, NULL);
+    detach_poll(t2, NULL, NULL);
     CHECK_EQ(s->idle_us, t2);
-    detach_poll(t1 + SSH_DETACH_KEEP_US + 10, NULL);    // the old clock would have freed it
+    detach_poll(t1 + SSH_DETACH_KEEP_US + 10, NULL, NULL);    // the old clock would have freed it
     CHECK_EQ(n_freed, 0);
-    detach_poll(t2 + SSH_DETACH_KEEP_US, NULL);
+    detach_poll(t2 + SSH_DETACH_KEEP_US, NULL, NULL);
     CHECK(was_freed("alice", "idle for 30 minutes"));
     CHECK_EQ(j.cancels, 0);
     finish();
@@ -810,13 +837,13 @@ TEST(a_key_no_longer_listed_for_its_user_frees) {
     CHECK(detach_shell(a, 0, &why));
     CHECK(detach_shell(b, 0, &why));
     gone_key = 0;
-    detach_poll(1, listed);
+    detach_poll(1, listed, NULL);
     CHECK_EQ(n_freed, 0);
     CHECK(jb.steps > 0);
     int steps = jb.steps;
     gone_key = 50;                                  // bob's key is removed
     gone_uid = ANY_USER;
-    detach_poll(2, listed);
+    detach_poll(2, listed, NULL);
     CHECK_EQ(jb.steps, steps);                      // it runs nothing more
     CHECK_EQ(n_freed, 1);
     CHECK(was_freed("bob", "its key is no longer listed for its user"));
@@ -841,17 +868,17 @@ TEST(a_user_taken_off_a_shared_key_frees_only_its_shells) {
     CHECK(detach_shell(a, 0, &why) && detach_shell(b, 0, &why));
     gone_key = 7;
     gone_uid = 1001;                                // `key del 1 bob`, or `user del bob`
-    detach_poll(1, listed);
+    detach_poll(1, listed, NULL);
     CHECK_EQ(n_freed, 1);
     CHECK(was_freed("bob", "its key is no longer listed for its user"));
     CHECK_EQ(j[0].cancels, 0);
     CHECK_EQ(j[1].cancels, 1);
     CHECK(detach_get(0) == a && detach_get(1) == NULL);
     gone_uid = 1002;                                // a user that has no shell here
-    detach_poll(2, listed);
+    detach_poll(2, listed, NULL);
     CHECK_EQ(n_freed, 1);
     gone_uid = 0;                                   // then root's
-    detach_poll(3, listed);
+    detach_poll(3, listed, NULL);
     CHECK_EQ(n_freed, 2);
     CHECK(was_freed("root", "its key is no longer listed for its user"));
     CHECK_EQ(detach_count(), 0);
@@ -869,12 +896,12 @@ TEST(typed_ahead_logout_frees) {
     CHECK(s->sh.ahead.len > 0);
     const char *why = NULL;
     CHECK(detach_shell(s, 0, &why));
-    detach_poll(1, NULL);                           // the job steps on
+    detach_poll(1, NULL, NULL);                           // the job steps on
     j.run = false;
-    detach_poll(2, NULL);                           // it ends; the input waits for the next pass
+    detach_poll(2, NULL, NULL);                           // it ends; the input waits for the next pass
     CHECK_EQ(n_freed, 0);
     CHECK_EQ(s->idle_us, 0);                        // typed-ahead input: busy
-    detach_poll(3, NULL);                           // runs it: echo, then logout
+    detach_poll(3, NULL, NULL);                           // runs it: echo, then logout
     CHECK_EQ(n_executed, 2);
     CHECK_EQ(n_freed, 1);
     CHECK(was_freed("alice", "logged out"));
@@ -895,13 +922,13 @@ TEST(ctrl_d_and_direct_logout_free) {
     CHECK(detach_shell(a, 0, &why));
     CHECK(detach_shell(b, 0, &why));
     ja.run = false;
-    detach_poll(1, NULL);
+    detach_poll(1, NULL, NULL);
     CHECK_EQ(n_freed, 0);
-    detach_poll(2, NULL);
+    detach_poll(2, NULL, NULL);
     CHECK(was_freed("alice", "logged out"));
     b->sh.io->logout(b->sh.ctx);                    // as `logout` from a script would
     CHECK(b->logged_out);
-    detach_poll(3, NULL);
+    detach_poll(3, NULL, NULL);
     CHECK(was_freed("bob", "logged out"));
     CHECK_EQ(n_freed, 2);
     CHECK_EQ(fk[0].logouts + fk[1].logouts, 0);
@@ -946,7 +973,7 @@ TEST(pool_full_of_busy_shells_refuses) {
 
     // One of them goes idle: it makes room.
     j[0].run = false;
-    detach_poll(600, NULL);
+    detach_poll(600, NULL, NULL);
     CHECK(s[0]->idle_us == 600);
     CHECK(detach_shell(x, 700, &why));
     CHECK(was_freed("s0", "idle, room for a newly detached shell"));
@@ -1121,7 +1148,7 @@ TEST(background_notices_wait_for_attach) {
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 8; i++)
-        detach_poll(2000 + (uint64_t)i, NULL);
+        detach_poll(2000 + (uint64_t)i, NULL, NULL);
     CHECK_EQ(bg_at(&s->sh, 0)->state, SHELL_BG_DONE);
     CHECK(strstr(ring_text(s), "[1] done") == NULL);
     CHECK(detach_wanted(s));                        // the unshown notice keeps it
@@ -1150,9 +1177,9 @@ TEST(a_paused_background_job_lets_a_detached_shell_expire) {
     CHECK(shell_worth_keeping(&s->sh));
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
-    detach_poll(2000, NULL);
+    detach_poll(2000, NULL, NULL);
     CHECK_EQ(detach_count(), 1);
-    detach_poll(2000 + SSH_DETACH_KEEP_US + 1, NULL);
+    detach_poll(2000 + SSH_DETACH_KEEP_US + 1, NULL, NULL);
     CHECK_EQ(detach_count(), 0);
     CHECK(was_freed("alice", "idle for 30 minutes"));
     CHECK_EQ(count_cancels, 1);
@@ -1181,7 +1208,7 @@ TEST(attach_replays_the_ring_then_the_jobs_in_order) {
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 40; i++)
-        detach_poll(2000 + (uint64_t)i, NULL);
+        detach_poll(2000 + (uint64_t)i, NULL, NULL);
     CHECK_EQ(bg_at(&s->sh, 0)->state, SHELL_BG_DONE);
     CHECK_EQ(bg_at(&s->sh, 1)->state, SHELL_BG_RUNNING);
     CHECK(bg_at(&s->sh, 1)->held.len > 0);
@@ -1217,7 +1244,7 @@ TEST(a_job_ending_before_the_prompt_is_shown_once) {
     const char *why = NULL;
     CHECK(detach_shell(s, 1000, &why));
     for (int i = 0; i < 4; i++)
-        detach_poll(2000 + (uint64_t)i, NULL);
+        detach_poll(2000 + (uint64_t)i, NULL, NULL);
     CHECK_EQ(bg_at(&s->sh, 0)->state, SHELL_BG_RUNNING);
     clear(&fk[1]);
     detach_attach(s, &io, &fk[1], 0, 3000);
@@ -1296,6 +1323,7 @@ TEST_MAIN(
     RUN(wanted_only_with_something_to_keep);
     RUN(detach_keeps_question_and_history);
     RUN(no_free_function_no_detach);
+    RUN(a_detached_root_line_ends_with_its_keys_right);
     RUN(detached_job_keeps_running);
     RUN(ring_keeps_the_newest_bytes);
     RUN(attach_replays_and_redraws);

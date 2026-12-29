@@ -49,6 +49,12 @@ bool ssh_login_valid(const sos_config_t *cfg, uint16_t uid, const uint8_t *key, 
            config_key_listed(cfg, key, key_len, uid);
 }
 
+bool ssh_login_may_sudo(const sos_config_t *cfg, const uint8_t *key, size_t key_len) {
+    return ssh_login_valid(cfg, CONFIG_UID_ROOT, key, key_len) ||
+           (key && key_len > 0 && key_len <= SSH_LOGIN_KEY_MAX &&
+            config_key_listed(cfg, key, key_len, CONFIG_UID_SUDO));
+}
+
 ssh_admit_t ssh_login_admit(bool root, bool has_cred, unsigned ordinary_held, unsigned max_sessions) {
     if (root)
         return SSH_ADMIT_OK;

@@ -6,6 +6,7 @@
 // link version_text.c, and define login_gate() unless they link login.c); the commands live in
 // shell.c (shell_execute).
 
+#include "shell/sudo.h"
 #include "shell/shell.h"
 #include "core/settings.h"
 #include "core/version.h"
@@ -730,7 +731,7 @@ void shell_cancel_question(shell_t *sh) {
 static void answer_give(shell_t *sh, const shell_question_t *q, char *answer) {
     const shell_job_fn job = sh->job.fn;
     void *const job_arg = sh->job.arg;
-    const bool was = sh->job.elevated;
+    const uint8_t was = sh->job.elevated;
     sh->job.elevated = q->elevated;
     sh->answering_us = q->started_us;
     q->fn(sh, answer, q->arg);
@@ -1241,7 +1242,7 @@ static void unask_aside(shell_t *sh) {
     shell_job_fn job = sh->job.fn;
     void *arg = sh->job.arg;
     shell_key_fn key = sh->job.key;
-    const bool elevated = sh->job.elevated;
+    const uint8_t elevated = sh->job.elevated;
     sh->job.fn = NULL;
     sh->job.arg = NULL;
     sh->job.key = NULL;
@@ -1290,7 +1291,7 @@ typedef struct {
     void *arg;
     shell_key_fn key;
     bool failed;
-    bool elevated;                      // the capture's command is the same line's
+    uint8_t elevated;                   // the capture's command is the same line's
     shell_wait_t wait;
 } host_job_t;
 
@@ -2093,9 +2094,17 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     }
     if (!elevated)                          // `sudo`'s own line is there already
         history_add(sh, cmd);
-    sh->job.elevated = elevated;            // from here: its patterns are expanded as root too
+    const char *rest = elevated ? NULL : sudo_rest(cmd);
+    if (rest) {                             // the whole line is `sudo`'s, its `|` and `>` too: taken
+        if (!sudo_typed(sh, rest))          // before it is split
+            return;
+        cmd += rest - cmd;
+        elevated = true;
+    }
+    const char *named = elevated ? "sudo " : "";
+    sh->job.elevated = elevated ? SHELL_ELEVATED : 0;   // from here: its patterns are expanded as root too
     pipeline_t *p = &sh->job.pipe;
-    snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
+    snprintf(p->name, sizeof(p->name), "%s%.*s", named, (int)sizeof(p->name) - 6, cmd);  // cut to fit
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
     // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
     size_t len = strlen(cmd);
@@ -2105,7 +2114,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         size_t n = len - 1;
         while (n && cmd[n - 1] == ' ')
             n--;
-        snprintf(line, sizeof(line), "%.*s", (int)n, cmd);
+        snprintf(line, sizeof(line), "%s%.*s", named, (int)n, cmd);
     }
     bool time_typed = !strncmp(cmd, "time", 4) && (cmd[4] == ' ' || !cmd[4]);
     words_t w;
@@ -2163,12 +2172,41 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
 // refused before it started), after saying why.
 static bool run_words_in(shell_t *sh, words_t *w, int argc);
 
+static void root_line_drop(shell_t *sh) {
+    if (sh->root_line)
+        wipe(sh->root_line, strlen(sh->root_line));
+    heap_release(HEAP_SHELL, sh->root_line);
+    sh->root_line = NULL;
+}
+
 void shell_run_elevated(shell_t *sh, char *line) {
-    if (sh->job.fn || sh->ask.fn || sh->jobs.cur || sh->job.route)
-        return;                             // not at a prompt: a guard
-    run_line(sh, line, true);
+    root_line_drop(sh);
+    sh->root_line = line;
+    loop_due_now();
+}
+
+// The kept line, at the start of a pass, before any input. Beside a question it is dropped: it was for
+// the prompt.
+static bool root_line_run(shell_t *sh) {
+    if (!sh->root_line)
+        return false;
+    bool idle = !sh->job.fn && !sh->ask.fn;
+    if (idle)
+        snprintf(sh->line, sizeof(sh->line), "%s", sh->root_line);
+    root_line_drop(sh);
+    if (!idle)
+        return false;
+    run_line(sh, sh->line, true);
     if (!sh->job.fn)
         prompt(sh);
+    if (sh->ahead.len)
+        loop_due_now();
+    return true;
+}
+
+void shell_input_fresh(shell_t *sh) {
+    shell_ahead_drop(sh);
+    sh->in.fresh = true;
 }
 
 // The words are known to shell_args_line() while the handlers start, and only then: put back
@@ -2541,6 +2579,8 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     sh->end_why = NULL;
     time_off(&sh->job);         // a timed line the session ended: nothing to say
     not_elevated(sh);
+    root_line_drop(sh);
+    sh->in.fresh = false;
     sh->ask = (shell_question_t){0};
     shell_clear_history(sh);    // the session's commands don't wait in RAM for the next one
     // Nor what was typed: the line being edited, the last line entered (an answer, a password
@@ -3410,6 +3450,8 @@ static bool fg_stop(shell_t *sh) {
     // isn't stopped either: its name is the line's first word.
     char name[24];
     const char *first = sh->job.pipe.name;
+    if (sh->job.elevated && !strncmp(first, "sudo ", 5))
+        first += strspn(first + 5, " ") + 5;
     if (sh->job.timed && !strncmp(first, "time ", 5))   // `time chat`: the command is chat (#1001)
         first += strspn(first + 5, " ") + 5;
     size_t n = strcspn(first, " ");
@@ -3613,6 +3655,16 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
         for (const shell_cmd_t *c = *t; c->name; c++) {
             if (strcmp(cmd, c->name))
                 continue;
+            if (sh->job.elevated && !sh->job.route) {   // a script's line has its own directory
+                if (sudo_session_word(argc, argv)) {
+                    shell_eprintf(sh, "sudo: '%s' is the session's own: type it without sudo\n", cmd);
+                    shell_job_failed(sh);
+                    return true;
+                }
+            }
+            if (sh->job.elevated && !shell_user_is_root(shell_login_uid(sh)) &&
+                (!strcmp(cmd, "lua") || (!strcmp(cmd, "native") && argc > 1)))
+                shell_eprintf(sh, "sudo: a program runs as \"nobody\", not as root\n");
             unsigned granted = shell_rights(sh);
             unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
             int upto = 0, saves = c->flags & SHELL_SAVES ? 0 : -1;  // the word flagged SHELL_SAVES
@@ -4834,6 +4886,8 @@ static void line_lost(shell_t *sh) {
 }
 
 static void process_input(shell_t *sh, const char *buf, size_t n) {
+    if (sh->in.fresh)                       // dropped to the end of the pass (shell_input_fresh())
+        return;
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
         if (c == '\n' && sh->in.last_was_cr) {      // swallow LF of a CRLF pair
@@ -4919,6 +4973,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 return;
             }
             prompt(sh);
+            if (sh->in.fresh)               // not an answer to what this line asks
+                return;
             if (++lines_this_pass >= LINES_PER_PASS) {      // enough for this pass
                 stash(sh, buf + i + 1, n - (i + 1));
                 return;
@@ -5055,6 +5111,8 @@ static void poll_raw(shell_t *sh) {
             shell_run_job(sh, prod, arg);
             return;
         }
+        if (sh->root_line)                      // the password was right: its line comes next
+            return;
         if (!sh->term.at_line_start)
             write_out(sh, "\n", 1);
         prompt(sh);
@@ -5152,6 +5210,9 @@ static void poll_fg(shell_t *sh) {
     char buf[32];
     int n;
     lines_this_pass = 0;
+    sh->in.fresh = false;
+    if (root_line_run(sh))
+        return;
     if (sh->job.pipe.first)         // a line runs: tee and `>` sync a stalled stream
         pipe_tick(&sh->job.pipe);
     for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
@@ -5222,7 +5283,80 @@ static void poll_fg(shell_t *sh) {
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }
 
+// --- a root line whose connection has gone (docs/design/sudo.md §5.3) ------------------------------
+
+#define LEFT_WHY "sudo: ended: a root command may not ask, or have the screen, once its connection has gone"
+
+static bool left(uint8_t elevated) { return elevated == SHELL_ELEVATED_LEFT; }
+
+// The full-screen program or check in the foreground ends, as at the session's end.
+static void raw_end(shell_t *sh, const char *note) {
+    end_job_quietly(sh);
+    pipe_drop(sh);
+    sh->ask = (shell_question_t){0};            // nor what it asked on its way out
+    shell_printf(sh, "%s\n", note);
+    prompt(sh);
+}
+
+// What a left line may not do, ended: at each pass, before any input is read.
+static void left_end(shell_t *sh) {
+    for (int i = 0; i < 4 && sh->ask.fn && left(sh->ask.elevated); i++)     // it may ask again
+        shell_question_cancel(sh, sh->ask.fn, LEFT_WHY);
+    if (sh->ask.fn && left(sh->ask.elevated)) {
+        shell_cancel_question(sh);
+        if (!sh->job.fn)
+            prompt(sh);
+    }
+    if (sh->job.fn && sh->job.key && left(sh->job.elevated))
+        raw_end(sh, LEFT_WHY);
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        shell_bg_t *e = sh->jobs.tab[i];
+        if (!e || e->state != SHELL_BG_STOPPED || !(e->ask.fn || e->job.key) ||
+            !(left(e->ask.elevated) || left(e->job.elevated)))
+            continue;
+        bg_step(sh, e, true);
+        e->state = SHELL_BG_DONE;
+        e->told = false;
+        e->failed = true;
+        e->why = "its connection had gone";
+    }
+}
+
+void shell_left(shell_t *sh) {
+    root_line_drop(sh);
+    if (sudo_asking(sh)) {
+        if (sh->ask.fn)
+            shell_question_cancel(sh, sh->ask.fn, "sudo: cancelled: the connection has gone");
+        else
+            raw_end(sh, "sudo: cancelled: the connection has gone");
+    }
+    if (sh->job.elevated)
+        sh->job.elevated = SHELL_ELEVATED_LEFT;
+    if (sh->ask.elevated)
+        sh->ask.elevated = SHELL_ELEVATED_LEFT;
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        shell_bg_t *e = sh->jobs.tab[i];
+        if (e && e->job.elevated)
+            e->job.elevated = SHELL_ELEVATED_LEFT;
+        if (e && e->ask.elevated)
+            e->ask.elevated = SHELL_ELEVATED_LEFT;
+    }
+    left_end(sh);
+    if (sh->ask.fn == line_ignored)             // "Enter goes on": nobody was typing any more
+        shell_cancel_question(sh);
+}
+
+bool shell_any_elevated(const shell_t *sh) {
+    bool any = sh->root_line || sh->job.elevated || (sh->ask.fn && sh->ask.elevated);
+    for (int i = 0; i < SHELL_BG_MAX && !any; i++) {
+        const shell_bg_t *e = sh->jobs.tab[i];
+        any = e && e->state != SHELL_BG_DONE && (e->job.elevated || (e->ask.fn && e->ask.elevated));
+    }
+    return any;
+}
+
 void shell_poll(shell_t *sh) {
+    left_end(sh);
     if (sh->job.fn && ticks(&sh->job))  // the foreground's tee and `>` sync a stalled stream
         loop_due(shell_now_us() + TICK_WAIT_US);
     poll_fg(sh);

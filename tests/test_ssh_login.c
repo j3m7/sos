@@ -381,7 +381,31 @@ TEST(with_shared_places_the_kind_refuses_nobody_who_was_admitted) {
     CHECK(admitted > 36);
 }
 
+// `sudo` is for a key listed for root or marked so, whoever's session it is; the mark is no login.
+TEST(which_keys_may_sudo) {
+    sos_config_t c;
+    memset(&c, 0, sizeof(c));
+    c.key_count = 1;
+    config_key_t *k = &c.keys[0];
+    k->len = 40;
+    memset(k->blob, 7, k->len);
+    k->uid_count = 1;
+    k->uids[0] = CONFIG_UID_ROOT;
+    CHECK(ssh_login_may_sudo(&c, k->blob, k->len));
+    k->uids[0] = 1000;
+    CHECK(!ssh_login_may_sudo(&c, k->blob, k->len));
+    k->uid_count = 2;
+    k->uids[1] = CONFIG_UID_SUDO;
+    CHECK(ssh_login_may_sudo(&c, k->blob, k->len));
+    CHECK(!ssh_login_valid(&c, CONFIG_UID_ROOT, k->blob, k->len));
+    CHECK(!ssh_login_valid(&c, CONFIG_UID_SUDO, k->blob, k->len));
+    CHECK(!ssh_login_may_sudo(&c, k->blob, 39));
+    CHECK(!ssh_login_may_sudo(&c, k->blob, 0));
+    CHECK(!ssh_login_may_sudo(&c, NULL, k->len));
+}
+
 TEST_MAIN(
+    RUN(which_keys_may_sudo);
     RUN(a_listed_key_logs_in_as_each_of_its_users);
     RUN(a_key_listed_for_another_user_only_is_refused);
     RUN(an_unknown_name_is_no_user_whatever_the_key);

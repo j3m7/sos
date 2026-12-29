@@ -14,13 +14,12 @@
 #include "shell/shell.h"
 
 #define NEEDS_ROOT "needs root: log in as root (ssh root@<host>) or use the serial console"
+#define NEEDS_SUDO "needs root: type it again with sudo in front, or log in as root (ssh root@<host>)"
 #define NEEDS_CONSOLE "only on the serial console (not over SSH, root or not)"
 
 void shell_refuse_root(shell_t *sh, const char *what) {
-    if (what)
-        shell_eprintf(sh, "%s: " NEEDS_ROOT "\n", what);
-    else
-        shell_eprintf(sh, "this " NEEDS_ROOT "\n");
+    const char *how = sh->io && sh->io->may_sudo && sh->io->may_sudo(sh) ? NEEDS_SUDO : NEEDS_ROOT;
+    shell_eprintf(sh, "%s%s %s\n", what ? what : "this", what ? ":" : "", how);
     shell_job_failed(sh);
 }
 

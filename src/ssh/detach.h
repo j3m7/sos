@@ -84,7 +84,8 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
 // Once a pass: step each detached shell (its output budget reset first), then free those that
 // ran logout, those whose key `listed` no longer accepts for their user (the key was deleted, or
 // taken off that user, or the user was), and those idle for SSH_DETACH_KEEP_US.
-void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, size_t len));
+void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, size_t len),
+                 bool (*may_sudo)(const uint8_t *key, size_t len));
 
 // Free every detached shell (sshd_stop()).
 void detach_free_all(const char *reason);

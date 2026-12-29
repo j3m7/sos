@@ -692,7 +692,7 @@ TEST(view_slots_are_given_back_not_taken) {
     unsigned got = 0;
     while (got < MANY && mime_view_path(&shells[got], path[got]))
         got++;
-    CHECK(got >= 2 && got < MANY);                         // others' slots (earlier tests) count
+    CHECK(got > 8 && got < MANY);                         // others' slots (earlier tests) count
     CHECK(!path[got][0]);                               // refused: nothing to write to
     put_file(path[1], "another session's view", 22);
     fs_file_t open_view;

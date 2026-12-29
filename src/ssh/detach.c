@@ -260,7 +260,8 @@ void detach_attach(ssh_shell_t *s, const shell_io_t *io, void *ctx, int slot, ui
     shell_attached(&s->sh);
 }
 
-void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, size_t len)) {
+void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, size_t len),
+                 bool (*may_sudo)(const uint8_t *key, size_t len)) {
     for (unsigned i = 0; i < SOS_SSH_MAX_DETACHED; i++) {
         ssh_shell_t *s = detached[i];
         if (!s)
@@ -268,6 +269,10 @@ void detach_poll(uint64_t now, bool (*listed)(uint16_t uid, const uint8_t *key, 
         // Before the shell's step: a key or user that was removed runs nothing more.
         if (listed && !listed(s->uid, s->key, s->key_len)) {
             release(i, "its key is no longer listed for its user");
+            continue;
+        }
+        if (may_sudo && shell_any_elevated(&s->sh) && !may_sudo(s->key, s->key_len)) {
+            release(i, "its key may no longer sudo, and it ran a root command");
             continue;
         }
         if (s->ended) {                 // `logout d<n>`: nothing more of it runs either

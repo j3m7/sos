@@ -37,6 +37,10 @@ const char *ssh_login_why(ssh_login_result_t r);
 // that user? What keeps a session, shell or SFTP, alive (docs/design/users.md §5.3).
 bool ssh_login_valid(const sos_config_t *cfg, uint16_t uid, const uint8_t *key, size_t key_len);
 
+// May a session of this key use `sudo` now: is it listed for root, or marked "may sudo"
+// (docs/design/sudo.md §4.1)?
+bool ssh_login_may_sudo(const sos_config_t *cfg, const uint8_t *key, size_t key_len);
+
 // What a login that is otherwise valid may still be refused for, decided once the user is known
 // (docs/design/permissions.md §8 and §11).
 typedef enum {

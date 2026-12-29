@@ -487,6 +487,7 @@ static int session_rows(void *ctx) {
 }
 
 static ssh_shell_t *shell_of(const shell_t *sh);
+static bool session_may_sudo(const shell_t *sh);
 
 static const shell_io_t session_io = {
     .name = "ssh",
@@ -501,6 +502,7 @@ static const shell_io_t session_io = {
     .columns = session_columns,
     .rows = session_rows,
     .identity = session_identity,
+    .may_sudo = session_may_sudo,
 };
 
 // The shell of each session slot, allocated (HEAP_SHELL) when the slot gets a new shell login and
@@ -522,6 +524,11 @@ static ssh_shell_t *shell_of(const shell_t *sh) {
         if (detach_get(n) && &detach_get(n)->sh == sh)
             return detach_get(n);
     return NULL;
+}
+
+static bool session_may_sudo(const shell_t *sh) {
+    const ssh_shell_t *s = shell_of(sh);
+    return s && ssh_login_may_sudo(settings(), s->key, s->key_len);
 }
 
 static void client_address(ssh_session_t *ss, char *out, size_t len) {
@@ -677,6 +684,7 @@ static void session_dropped(unsigned i) {
     const ssh_session_t *ss = ssh_server_session(server, i);
     if (ss && ss->eof_received)
         shell_end_background(&s->sh, "the input ended");
+    shell_left(&s->sh);                     // no root question or program waits for whoever attaches
     if (detach_wanted(s)) {
         const char *why;
         if (detach_shell(s, time_us_64(), &why)) {
@@ -846,6 +854,7 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
         char why[80];
         snprintf(why, sizeof(why), "taken over by a new login from %s", addr);
         chat_unregister(&t->sh);
+        shell_left(&t->sh);                 // the key alone gives no root program
         slot_shell[k] = NULL;               // its session_id stays: no new shell starts there
         attach_request[k] = 0;
         session_dismiss(ssh_server_session(server, k), &t->sh, why);
@@ -881,6 +890,10 @@ static void session_attach(unsigned i, ssh_session_t *ss) {
 // detached shell's). `key del`, `key del <n> <user>`, `user del` and `config reset` all end it.
 static bool login_listed(uint16_t uid, const uint8_t *key, size_t len) {
     return ssh_login_valid(settings(), uid, key, len);
+}
+
+static bool may_sudo(const uint8_t *key, size_t len) {
+    return ssh_login_may_sudo(settings(), key, len);
 }
 
 void sshd_stop(void) {
@@ -962,6 +975,18 @@ void sshd_poll(void) {
             ss->busy = false;
             continue;
         }
+        // A root line of a key that may no longer `sudo`: the session ends, as for a key that is no
+        // longer listed (docs/design/sudo.md §5.3).
+        if (slot_shell[i] && shell_any_elevated(&slot_shell[i]->sh) &&
+            !ssh_login_may_sudo(settings(), ss->auth_key, ss->auth_key_len)) {
+            log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
+                    "sshd: key may no longer sudo, ending %s (session %u): it runs a root command",
+                    slot_shell[i]->who, i + 1);
+            session_end(i);
+            ssh_session_disconnect(ss);
+            ss->busy = false;
+            continue;
+        }
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
             if (session_ids[i] != ss->session_id) {
                 session_ids[i] = ss->session_id;
@@ -1012,7 +1037,7 @@ void sshd_poll(void) {
         if (session_ready(ss, i))           // not a job's: the session's, after its poll; the
             loop_wake(WAKE_SSH_ROOM(i));    // room is back next pass, for a job that waits for it
     }
-    detach_poll(time_us_64(), login_listed);
+    detach_poll(time_us_64(), login_listed, may_sudo);
 }
 
 // --- attach ------------------------------------------------------------------------------------

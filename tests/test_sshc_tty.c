@@ -268,14 +268,14 @@ TEST(a_detached_session_whose_server_is_gone_ends) {
     CHECK(detach_shell(s, now_us, &why));
     for (int i = 0; i < 100; i++) {
         now_us += 100000;
-        detach_poll(now_us, any);
+        detach_poll(now_us, any, NULL);
     }
     CHECK(open_now && shell_job_running(&s->sh));   // the server is there: it goes on
     CHECK(strlen(conn.output) > sizeof(flood) - 1000);
     conn.gone = true;
     for (int i = 0; i < 3; i++) {
         now_us += 1000000;
-        detach_poll(now_us, any);
+        detach_poll(now_us, any, NULL);
     }
     CHECK(!open_now && !shell_job_running(&s->sh));
     detach_attach(s, &ssh_io, &b, 0, now_us);
@@ -289,7 +289,7 @@ TEST(a_detached_session_whose_server_is_gone_ends) {
 static void detached_for(uint64_t us) {
     for (uint64_t end = now_us + us; now_us < end;) {
         now_us += 500000;
-        detach_poll(now_us, any);
+        detach_poll(now_us, any, NULL);
     }
 }
 
@@ -363,7 +363,7 @@ TEST(another_terminal_is_made_as_the_first_was) {
     CHECK(first.alt && first.cursor_keys && first.hidden);
     const char *why;
     CHECK(detach_shell(s, now_us, &why));
-    detach_poll(now_us, any);
+    detach_poll(now_us, any, NULL);
     detach_attach(s, &ssh_io, &b, 0, now_us);
     shell_poll(&s->sh);
     termsim_feed(&other, b.out, b.out_len);
@@ -763,7 +763,7 @@ TEST(after_attach_the_new_terminals_size_is_told) {
     ssh_shell_t *s = over_ssh();
     const char *why;
     CHECK(detach_shell(s, now_us, &why));
-    detach_poll(now_us, any);
+    detach_poll(now_us, any, NULL);
     CHECK(!conn.sent_len);
     detach_attach(s, &ssh_io, &b, 0, now_us);
     conn.output = ASK;

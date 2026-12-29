@@ -39,11 +39,10 @@ DESCRIPTION
     auth) records each change and the users it concerned.
 
     '+sudo' in the place of a user's name marks a key as one that may use
-    'sudo': 'key add alice,+sudo'. It has no effect yet: this firmware has
-    no 'sudo'. It isn't a user, and lets nobody log in as root. The key must
-    be listed for a user other than root too, and the mark goes with the
-    last of them. 'key del <n> +sudo' takes it off, and 'key list' shows it
-    after the users.
+    'sudo' ('man sudo'): 'key add alice,+sudo'. It isn't a user, and lets
+    nobody log in as root. The key must be listed for a user other than root
+    too, and the mark goes with the last of them. 'key del <n> +sudo' takes
+    it off, and 'key list' shows it after the users.
 
     Before going back to firmware from before '+sudo', take it off every
     key. Older firmware refuses all the saved settings while a key has it:
@@ -74,4 +73,4 @@ EXAMPLES
     key add alice,+sudo ssh-ed25519 AAAAC3Nza... laptop
 
 SEE ALSO
-    user, ssh, setup, who, config
+    user, ssh, sudo, setup, who, config

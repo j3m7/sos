@@ -96,6 +96,8 @@ void files_release(files_hold_t hold) {
 // line (a background job has its own, parked with it).
 static void line_command(const shell_t *sh, char *out, size_t size) {
     const char *line = sh->job.pipe.name;
+    if (!strncmp(line, "sudo ", 5))                  // the command is what follows it
+        line += 5 + strspn(line + 5, " ");
     size_t n = strcspn(line, " ");
     if (n)
         snprintf(out, size, "%.*s", (int)(n < size - 1 ? n : size - 1), line);
