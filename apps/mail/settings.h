@@ -8,7 +8,7 @@
 //   user = me@example.com              the login name
 //   secret = work                      the password's name (`secret add`); without the line, the account's
 //   cap = 500                          how many of a folder's newest messages are kept here, 1 to 2000; 500
-//   smtp = smtp.example.com:465        the server that sends, TLS from the start; without a port 465. Without the line the account can't send
+//   smtp = smtp.example.com:465        the server that sends, TLS from the start; without a port 465, or 587 with starttls. Without the line the account can't send
 //   smtp-security = starttls           TLS once the server agrees to it, or tls: from the start. Without the line: starttls on port 587
 //   from = me@example.com              the sender's address; without the line, the login name if it is one
 //   sent = append                      after sending, the copy is put into the server's Sent; or server: it does that itself.
