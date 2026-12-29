@@ -518,6 +518,22 @@ TEST(an_attempt_that_took_has_the_whole_count_in_flash) {
         }
 }
 
+// What only RAM held of the other count doesn't fit its track any more: the sector starts over.
+TEST(an_attempt_saves_the_other_count_from_a_full_track) {
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_SUDO_CAPACITY - 4; i++)
+        CHECK(failcount_sudo_attempt());
+    CHECK(failcount_sudo_clear());
+    silent_program = true;
+    for (unsigned i = 0; i < 9; i++)
+        CHECK(!failcount_sudo_attempt());
+    silent_program = false;
+    CHECK(failcount_attempt());
+    reboot();
+    CHECK_EQ(failcount_sudo_get(), 9);
+    CHECK_EQ(failcount_get(), 1);
+}
+
 TEST(inspect_sees_sudos_tracks) {
     failcount_info_t i;
     fresh();
@@ -606,6 +622,7 @@ TEST_MAIN(
     RUN(a_write_that_fails_lowers_neither_count);
     RUN(a_new_sector_gets_what_only_ram_held);
     RUN(an_attempt_that_took_has_the_whole_count_in_flash);
+    RUN(an_attempt_saves_the_other_count_from_a_full_track);
     RUN(inspect_sees_sudos_tracks);
     RUN(inspect_erased_marked_other_none);
     RUN(inspect_counts_like_the_login);

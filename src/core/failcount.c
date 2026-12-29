@@ -149,18 +149,18 @@ static bool attempt(count_t *c) {
     }
     const unsigned me = (unsigned)(c - counts);
     want[me]++;
+    count_t *other = &counts[!me];
     bool ok = true, restarted = false;
     if (!have_marker) {
         ok = restart(carry);
-    } else if (c->attempts + c->extra >= c->bytes * 8u) {
+    } else if (c->attempts + c->extra >= c->bytes * 8u ||
+               other->attempts + other->extra > other->bytes * 8u) {
         ok = restart(carry);
         restarted = true;
     } else {
         // What only RAM holds, as earlier writes failed, goes into flash with this one: a reboot
         // must not give it back. The other count's too, if it takes it.
-        count_t *other = &counts[!me];
-        if (other->extra && other->attempts + other->extra <= other->bytes * 8u &&
-            !add(other, other->extra))
+        if (!add(other, other->extra))
             load();
         ok = add(c, c->extra);
     }
