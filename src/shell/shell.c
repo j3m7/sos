@@ -63,11 +63,11 @@
 #include "core/loopwake.h"
 #include "core/dmaguard.h"
 #include "core/memguard.h"
+#include "core/secrets.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
-#include "core/secrets.h"
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
@@ -532,6 +532,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_NATIVE
     shell_printf(sh, "native [-m <size>] <file> [<arg>...]  run a compiled program (on core 1)\n");
     shell_printf(sh, "make [-n] [-B] [-f <file>] [<target>...]  run a Makefile's commands where files are out of date\n");
+    shell_printf(sh, "secret add <name> <host>:<port>... | list | remove <name>  passwords that programs log in with\n");
 #endif
 #if SOS_HAVE_PYTHON
     shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
@@ -3446,9 +3447,7 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
 #endif
 #if SOS_HAVE_NATIVE
                                                       make_commands,
-#ifdef SOS_TEST_COMMANDS                // as the calls it is for (docs/design/program-net.md)
                                                       secret_commands,
-#endif
 #endif
 #if SOS_HAVE_IRC
                                                       irc_commands,

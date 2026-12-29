@@ -35,7 +35,7 @@ enum {
     // flags, or no room for the answer. -SOS_ENOMEM: none for it, or for a row.
     // After the last two of a draw the rows before the bad one are in, but not shown.
     // While it is open, what the program prints isn't shown, and a read of file 0 gives -SOS_EBUSY.
-    // 41 to 46: connections (net/progconn_abi.h), in images with the test commands only while they are provisional.
+    // 41 to 46: connections (net/progconn_abi.h).
 };
 
 // Reading file 0: a pipe's bytes, or a line the person typed, its end included, which a program may take

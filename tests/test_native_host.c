@@ -30,12 +30,10 @@
 #include "shell/keys.h"
 #include "time/timesync.h"
 
-#ifdef SOS_TEST_COMMANDS
 #include "core/random.h"
 #include "core/secrets.h"
 #include "fake_tls.h"
 #include "net/progconn_abi.h"
-#endif
 #include "holds_count.h"
 #include "test.h"
 
@@ -1692,7 +1690,6 @@ TEST(screen_stops) {
     nothing_held();
 }
 
-#ifdef SOS_TEST_COMMANDS
 static bool no_random;
 bool random_bytes(void *ctx, uint8_t *to, size_t len) {
     (void)ctx;
@@ -1921,31 +1918,14 @@ TEST(keys_and_connections) {
     while (step(false)) {}
     nothing_held();
 }
-#else
-// Provisional: an image without the test commands has none of these calls.
-TEST(no_connections) {
-    fresh();
-    native("native /prog");
-    loaded();
-    for (uint32_t n = 41; n <= 46; n++)
-        CHECK_EQ(call(n, 64, 10, NULL).value, -SOS_ENOSYS);
-    core1_ends(NATIVE_EXITED, 0);
-    while (step(false)) {}
-    nothing_held();
-}
-#endif
 
 TEST_MAIN(
     map_arena();
-#ifdef SOS_TEST_COMMANDS
     RUN(connections);
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);
     RUN(connections_go_on);
     RUN(keys_and_connections);
-#else
-    RUN(no_connections);
-#endif
     RUN(a_run);
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);

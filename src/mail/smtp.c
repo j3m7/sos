@@ -21,6 +21,7 @@ static void wipe_secrets(smtp_t *s) {
     wipe(s->sasl2, sizeof(s->sasl2));
     wipe(s->login_user, sizeof(s->login_user));
     s->sasl_len = s->sasl2_len = 0;
+    s->login_due = SMTP_LOGIN_NONE;
 }
 
 static void fail(smtp_t *s, const char *what, const char *detail) {
@@ -63,7 +64,11 @@ static bool domain_ok(const char *d) {
 // --- output --------------------------------------------------------------------------------------
 
 static bool out_busy(const smtp_t *s) {
-    return s->out_pos < s->out_len;
+    return s->out_pos < s->out_len || s->login_due;
+}
+
+bool smtp_sending(const smtp_t *s) {
+    return out_busy(s) || s->st == SMTP_S_BODY;
 }
 
 // Queue one command line: the pieces given (NULL ones skipped) and CRLF. Ours only: what goes in
@@ -90,8 +95,8 @@ static bool queue(smtp_t *s, const char *a, const char *b, const char *c, const 
     return true;
 }
 
-static void flush(smtp_t *s, uint32_t now_ms) {
-    while (s->st != SMTP_S_FAILED && out_busy(s)) {
+static void flush_out(smtp_t *s, uint32_t now_ms) {
+    while (s->st != SMTP_S_FAILED && s->out_pos < s->out_len) {
         int w = s->io.write(s->io.ctx, s->out + s->out_pos, s->out_len - s->out_pos);
         if (w < 0) {
             fail(s, "the connection failed", NULL);
@@ -107,11 +112,25 @@ static void flush(smtp_t *s, uint32_t now_ms) {
         if (s->dot_at != SIZE_MAX && s->out_pos > s->dot_at)
             s->dot_out = true;
     }
-    if (s->st != SMTP_S_FAILED && s->out_len && !out_busy(s)) {
+    if (s->st != SMTP_S_FAILED && s->out_len && s->out_pos == s->out_len) {
         wipe(s->out, sizeof(s->out));       // an AUTH line held a secret
         s->out_len = s->out_pos = 0;
         s->dot_at = SIZE_MAX;
     }
+}
+
+static void flush(smtp_t *s, uint32_t now_ms) {
+    flush_out(s, now_ms);
+    if (s->st == SMTP_S_FAILED || !s->login_due || s->out_len)
+        return;
+    int r = s->login(s->io.ctx, s->login_due);
+    if (r < 0)
+        fail(s, "the login couldn't be sent", NULL);
+    if (r <= 0)
+        return;
+    s->login_due = SMTP_LOGIN_NONE;
+    if (queue(s, NULL, NULL, NULL, NULL))   // its line's end
+        flush_out(s, now_ms);
 }
 
 // --- the message ---------------------------------------------------------------------------------
@@ -229,8 +248,13 @@ static void send_ehlo(smtp_t *s, const char *name) {
 
 static void start_auth(smtp_t *s) {
     if (s->caps & SMTP_CAP_AUTH_PLAIN) {
-        if (queue(s, "AUTH PLAIN ", s->sasl, NULL, NULL))
-            s->st = SMTP_S_AUTH;
+        if (!queue(s, "AUTH PLAIN ", s->sasl, NULL, NULL))
+            return;
+        s->st = SMTP_S_AUTH;
+        if (s->login) {
+            s->out_len -= 2;                // login() goes on with the line
+            s->login_due = SMTP_LOGIN_PLAIN;
+        }
     } else if (s->caps & SMTP_CAP_AUTH_LOGIN) {
         if (queue(s, "AUTH LOGIN", NULL, NULL, NULL))
             s->st = SMTP_S_AUTH_LOGIN;
@@ -292,7 +316,10 @@ static void on_reply(smtp_t *s, unsigned code) {
             fail(s, "the server refused AUTH LOGIN", s->text);
         break;
     case SMTP_S_AUTH_USER:
-        if (code == 334 && queue(s, s->sasl2, NULL, NULL, NULL))
+        if (code == 334 && s->login) {
+            s->login_due = SMTP_LOGIN_PASSWORD;
+            s->st = SMTP_S_AUTH;
+        } else if (code == 334 && queue(s, s->sasl2, NULL, NULL, NULL))
             s->st = SMTP_S_AUTH;
         else
             fail(s, "login refused (the app password may have been revoked)", s->text);
@@ -368,8 +395,7 @@ static void on_reply(smtp_t *s, unsigned code) {
 
 // --- the session ---------------------------------------------------------------------------------
 
-bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *password, size_t n,
-                const char *domain, uint32_t now_ms) {
+static void start(smtp_t *s, const mail_io_t *io, uint32_t now_ms) {
     memset(s, 0, sizeof(*s));
     smtp_reply_init(&s->r, on_line, s);
     s->io = *io;
@@ -378,6 +404,11 @@ bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *pa
     s->wait_ms = now_ms;
     s->refused = -1;
     s->dot_at = SIZE_MAX;
+}
+
+bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *password, size_t n,
+                const char *domain, uint32_t now_ms) {
+    start(s, io, now_ms);
     size_t u = strlen(user);
     if (u == 0 || u > MAIL_USER_MAX || n == 0 || n > MAIL_PASSWORD_MAX ||
         memchr(password, '\0', n) || !domain_ok(domain)) {
@@ -408,6 +439,23 @@ bool smtp_start_greeted(smtp_t *s, const mail_io_t *io, const char *user, const 
     if (!smtp_start(s, io, user, password, n, domain, now_ms))
         return false;
     send_ehlo(s, SMTP_EHLO_LITERAL);
+    return s->st != SMTP_S_FAILED;
+}
+
+bool smtp_start_login(smtp_t *s, const mail_io_t *io, const char *user,
+                      int (*login)(void *ctx, smtp_login_t what), const char *domain, bool greeted,
+                      uint32_t now_ms) {
+    start(s, io, now_ms);
+    size_t u = strlen(user);
+    if (u == 0 || u > MAIL_USER_MAX || !domain_ok(domain) ||
+        !mime_b64_encode((const uint8_t *)user, u, s->login_user, sizeof(s->login_user))) {
+        fail(s, "the credentials can't be sent", NULL);
+        return false;
+    }
+    s->login = login;
+    snprintf(s->domain, sizeof(s->domain), "%s", domain);
+    if (greeted)
+        send_ehlo(s, SMTP_EHLO_LITERAL);
     return s->st != SMTP_S_FAILED;
 }
 

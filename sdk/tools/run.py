@@ -10,8 +10,9 @@ With KEYS set there is a full screen of 24 x 80, and time passes only while the 
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
-Ctrl-C comes. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
-With NET=<port> too, the calls on connections work: each goes to that port of this PC, SECRETS="name=secret ..." are the user's,
+Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
+With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
+their port 465 to the other, SECRETS="name=secret ..." are the user's,
 and `?some_words` among the keys waits until the screen shows "some words"."""
 import base64
 import ctypes as C
@@ -114,13 +115,15 @@ class Program:
         keys = os.environ.get("KEYS")
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
         self.size = (24, 80)
-        self.rows, self.clock, self.frames = None, 1_000_000_000_000_000, 0
+        self.rows, self.clock, self.frames = None, int(os.environ.get("CLOCK", 1_000_000_000)) * 1_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
-        self.net, self.conns, self.began = net and int(net), {}, time.monotonic()
+        first, *others = (net or "0").split()
+        self.net, self.conns, self.began = int(first), {}, time.monotonic()
+        self.nets = {int(theirs): int(ours) for theirs, _, ours in (w.partition("=") for w in others)}
         self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17,
+    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17, "ctrl-s": 19,
              "ctrl-g": 7, "ctrl-k": 11, "ctrl-u": 21, "shift-down": 0x111}
 
     @staticmethod
@@ -179,6 +182,7 @@ class Program:
         ms, size = a[2], struct.pack("<HH", *self.size)
         if self.net and not self.key_ready():
             if self.keys or ms == 0:
+                self.stuck()
                 return self.put(a[0], size) * 0
         elif self.net:
             k = self.keys.pop(0)
@@ -233,6 +237,12 @@ class Program:
             self.keys.pop(0)
         return bool(self.keys)
 
+    def stuck(self):
+        if time.monotonic() - self.began > 30:
+            if self.rows is not None:
+                self.print_screen()
+            sys.exit(f"30 s, and still waiting: {(self.keys or [])[:1]}")
+
     def refuses(self, handle):          # every other write: a program has to try again
         c = self.conns[handle]
         c[5] = not c[5]
@@ -249,10 +259,11 @@ class Program:
             if not free:
                 return -24
             s = socket.socket()
-            failed = s.connect_ex(("127.0.0.1", self.net)) != 0
+            failed = s.connect_ex(("127.0.0.1", self.nets.get(port, self.net))) != 0
             s.setblocking(False)
-            # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once.
-            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True]
+            # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once, still to
+            # start TLS.
+            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True, flags == 2]
             return free[0]
         if n == 46:
             return self.put(a[0], os.urandom(min(a[1], 256)))
@@ -281,8 +292,7 @@ class Program:
                     break
                 time.sleep(0.002)
             self.clock += int((time.monotonic() - start) * 1e6)
-            if time.monotonic() - self.began > 30:
-                sys.exit(f"30 s, and still waiting: {self.keys[:1]}")
+            self.stuck()
             self.put(a[0], b"".join(struct.pack("<iHH", *w) for w in want))
             return count
         if n == 45:
@@ -302,8 +312,16 @@ class Program:
         if a[0] not in self.conns:
             return -9
         s = self.conns[a[0]][0]
+        if n == 42:                         # as the firmware: nothing may be unread
+            c = self.conns[a[0]]
+            if a[1] or a[2] or not c[6] or c[3] or c[4]:
+                return -22
+            c[1], c[3], c[6] = True, 2, False
+            c[4] = bool(select.select([s], [], [], 0)[0])
+            return 0
         if n == 43:
-            state, error = (1, b"") if self.conns[a[0]][3] else (6, b"connection refused") if self.conns[a[0]][4] else (4, b"")
+            c = self.conns[a[0]]
+            state, error = (1, b"") if c[3] else (6, b"connection refused") if c[4] else (2 if c[6] else 4, b"")
             return self.put(a[1], struct.pack("<IHH128s192x", min(a[2], 328), state, 0, error)[:a[2]])
         if n == 2:
             self.conns.pop(a[0])[0].close()

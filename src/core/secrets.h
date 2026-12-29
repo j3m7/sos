@@ -12,7 +12,7 @@
 //
 // Sealed with AES-256-GCM (core/seal.h) under a key of this board and its owner (mail/mailkey.h), with the
 // format's line, the uid, the name and the servers as associated data: a file that was changed, renamed or given to
-// another user doesn't open, and after `config reset` none does. In test builds only while the calls are provisional.
+// another user doesn't open, and after `config reset` none does.
 
 #ifndef SOS_SECRETS_H
 #define SOS_SECRETS_H
