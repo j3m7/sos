@@ -482,10 +482,8 @@ Each gets its own design pass and issues when it comes; these are the questions 
 
 1. **WPA3 and transition mode** (#1809): built (§3.3). SOS's station joins with
    it too (#1837). Left: laptops and phones; then whether transition mode becomes the default.
-2. **The access point and the station at once** (#1810): one radio, so the access point follows the joined
-   network's channel and its clients drop when it moves; one fewer client fits; the subnet check
-   covers the station's network; the DNS hook's names must not answer the board's lookups meant for
-   the LAN; `ap` as a route target, with `NET_ROUTE_AP` in the saved routes.
+2. **The access point and the station at once** (#1810): designed in [ap-and-station.md](ap-and-station.md),
+   not built.
 3. **Forwarding without NAT** between the access point and the network upstream (#1811). The user
    chose it over source NAT on 2026-12-27: much less new code, and real addresses end to end. It
    works only on a network planned for it:
