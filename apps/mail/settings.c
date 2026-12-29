@@ -54,6 +54,11 @@ static bool server(char *s, char *host, size_t cap, uint16_t *port) {
     return true;
 }
 
+static bool one_of(const char *s, const char *no, const char *yes, bool *to) {
+    *to = !strcmp(s, yes);
+    return *to || !strcmp(s, no);
+}
+
 static char *trim(char *s) {
     s += strspn(s, " \t");
     size_t n = strlen(s);
@@ -63,7 +68,7 @@ static char *trim(char *s) {
 }
 
 const char *settings_parse(const char *account, const char *text, size_t n, settings_t *s, unsigned *line) {
-    static const char *const keys[] = { "imap", "user", "secret", "cap" };
+    static const char *const keys[] = { "imap", "user", "secret", "cap", "smtp", "smtp-security", "from", "sent" };
     unsigned seen = 0;
     memset(s, 0, sizeof *s);
     s->imap_port = 993;
@@ -106,6 +111,14 @@ const char *settings_parse(const char *account, const char *text, size_t n, sett
             return "that isn't a secret's name";
         if (k == 3 && !number(value, STORE_MAX, &s->cap))
             return "that isn't a number from 1 to 2000";
+        if (k == 4 && !server(value, s->smtp, sizeof s->smtp, &s->smtp_port))
+            return "that isn't a server: name:port";
+        if (k == 5 && !one_of(value, "tls", "starttls", &s->starttls))
+            return "that isn't tls or starttls";
+        if (k == 6 && (!draft_addr_ok(value, strlen(value)) || !word(value, s->from, sizeof s->from)))
+            return "that isn't an address it can send from";
+        if (k == 7 && !one_of(value, "server", "append", &s->append))
+            return "that isn't server or append";
     }
     *line = 0;
     if (!(seen & 1))
@@ -114,5 +127,15 @@ const char *settings_parse(const char *account, const char *text, size_t n, sett
         return "it has no line \"user = \"";
     if (!(seen & 4))
         strcpy(s->secret, account);
+    if (!(seen & 1u << 5))
+        s->starttls = s->smtp_port == 587;
+    if (!s->smtp_port)
+        s->smtp_port = s->starttls ? 587 : 465;
+    if (!(seen & 1u << 7))
+        s->append = strcmp(s->imap, "imap.gmail.com") != 0;
+    if (!(seen & 1u << 6) && draft_addr_ok(s->user, strlen(s->user)))
+        strcpy(s->from, s->user);
+    if (s->smtp[0] && !s->from[0])
+        return "it has no line \"from = \", and the login name isn't an address";
     return NULL;
 }

@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
     int c = sos_call(SOS_CALL_CONNECT, (int)&to, sizeof to, 0, 0);
     if (c != SOS_CONN_FIRST)
         bad = 1;
+    want(SOS_CALL_START_TLS, c, 0, 1, -SOS_EINVAL);     // a word that isn't known
     want(SOS_CALL_START_TLS, c, 0, 0, -SOS_EINVAL);     // it isn't that kind
     for (int i = 0; i < SOS_POLL_MAX; i++)              // one asked after eight times
         l[i] = (sos_poll_t){ c, SOS_POLL_READ, 0 };

@@ -42,7 +42,7 @@ one() (
     says "no accounts"
     pmail 1 check work
     says "there is no such account"
-    printf 'mail example\nMail.Example\n  \nann\n\n' > "$at/in"          # a wrong server, an empty name, then the 500
+    printf 'mail example\nMail.Example\n  \nann\n\n\n' > "$at/in"        # a wrong server, an empty name, no server that sends, then the 500
     pmail 0 add work < "$at/in"
     says "that isn't a server"
     says "that isn't a login name"
@@ -52,21 +52,22 @@ one() (
     says "there is an account of that name"
     pmail 0 check work
     says "work: logged in to mail.example:993 as ann: 5 folders"
+    says "it can't send"
     pmail 0 accounts
     says "work             mail.example:993  ann  secret work  500 messages per folder"
     pmail 0 remove work
     [ ! -e "$mail/_accounts/work" ]
     pmail 1 remove work
-    { printf 'a\n'; head -c 700 /dev/zero | tr '\0' x; echo; printf 'ann\n7\n'; } > "$at/in"
+    { printf 'a\n'; head -c 700 /dev/zero | tr '\0' x; echo; printf 'ann\n-\n7\n'; } > "$at/in"
     pmail 0 add work < "$at/in"                                         # a line too long is one wrong answer
     pmail 0 remove work
     printf 'a\nann\n' > "$at/in"
     pmail 1 add work < "$at/in"                                         # the answers end
     says "not added"
     [ ! -e "$mail/_accounts/work" ]
-    printf 'a\0b\na\nann\n\n' > "$at/in"
+    printf 'a\0b\na\nann\n\n\n' > "$at/in"
     pmail 0 add work < "$at/in"
-    says "that isn't a server"
+    says "that can't be an answer"
     [ "$(head -1 "$mail/_accounts/work")" = "imap = a" ]
     account "imap = mail.example" "user = ann" "colour = red"
     pmail 1 accounts
@@ -140,7 +141,7 @@ one() (
     pmail 1 add work < "$at/in"
     says "Not added."
     [ ! -e "$mail/_accounts/work" ]
-    printf 'y\nmail.example\nann\n\n' > "$at/in"
+    printf 'y\nmail.example\nann\n\n\n' > "$at/in"
     pmail 0 add work < "$at/in"
     [ -e "$mail/_accounts/work" ]
     pmail 2 sync ../work

@@ -12,33 +12,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <time.h>
 #include <unistd.h>
 
-#include "files/openfiles_abi.h"
 #include "mail/folder.h"
 #include "mail/folderlist.h"
 #include "mail/session.h"
-#include "native/abi.h"
-#include "net/progconn_abi.h"
 #include "shell/termtext.h"
 #include "store.h"
 #include "sync.h"
 
-#define CONNECT_MS  30000
-#define WAIT_MS     1000                // the session's own times are looked at this often
 #define TIME_LIMIT  (15u * 60 * 1000)   // for all folders, as the firmware's
 #define BYTES_LIMIT ((uint64_t)50 << 20)
 #define FOLDERS     200                 // of the server's list
 #define NAMES       8192
 
-static int conn = -1;
 static mail_session_t session;
 static bool in_session;                 // it was started on this connection
-static sos_secret_send_t login;
-static char why[256];                   // it failed for this
+static const settings_t *login;         // whose secret it is
 static uint32_t began;
-static bool stopped;                    // the person has had enough
 static const char *folder_now;          // being synced, and what was done of it
 static sync_stats_t st;
 static const char *home, *account;
@@ -52,22 +43,6 @@ static struct {
     char delim[FOLDERS];
     char names[NAMES];
 } list;
-
-static int call(int number, int a, int b, int c) {
-    register int r0 __asm__("r0") = a;
-    register int r1 __asm__("r1") = b;
-    register int r2 __asm__("r2") = c;
-    register int r12 __asm__("r12") = number;
-    __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r12) : "memory");
-    return r0;
-}
-static int ptr(const void *p) { return (int)(uintptr_t)p; }
-
-static uint32_t now_ms(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint32_t)t.tv_sec * 1000u + (uint32_t)(t.tv_nsec / 1000000);
-}
 
 // Somebody else's text, without what a terminal would act on.
 const char *plain(const char *text) {
@@ -102,15 +77,15 @@ static void end_line(void) {
 
 // Why it goes no further. `what` is ours, shown() or plain().
 static bool failed(const char *what, const char *text) {
-    static char all[sizeof why];
+    static char all[sizeof conn_why];
     int n = snprintf(all, sizeof all, "%s: ", what);        // first: `what` may be plain()'s
     if (n > 0 && n < (int)sizeof all)
         snprintf(all + n, sizeof all - (size_t)n, "%s", plain(text));
-    strcpy(why, all);
+    strcpy(conn_why, all);
     return false;
 }
 
-const char *account_error(void) { return why; }
+const char *account_error(void) { return conn_why; }
 
 bool account_settings(const char *where, const char *name, settings_t *s) {
     static char text[SETTINGS_FILE_MAX + 1];
@@ -140,85 +115,33 @@ bool account_settings(const char *where, const char *name, settings_t *s) {
 
 // --- the connection ------------------------------------------------------------------------------------
 
-// The session takes 256 bytes at a time: each a question to core 0, if it weren't for this.
-static uint8_t ahead[4096];
-static size_t ahead_at, ahead_len;
-
-static int io_read(void *ctx, uint8_t *to, size_t cap) {
-    (void)ctx;
-    if (ahead_at == ahead_len) {
-        int n = call(SOS_CALL_READ, conn, ptr(ahead), sizeof ahead);
-        if (n <= 0)
-            return n == -SOS_EAGAIN ? 0 : -1;
-        ahead_at = 0;
-        ahead_len = (size_t)n;
-    }
-    size_t n = ahead_len - ahead_at < cap ? ahead_len - ahead_at : cap;
-    memcpy(to, ahead + ahead_at, n);
-    ahead_at += n;
-    return (int)n;
-}
-
-static int io_write(void *ctx, const uint8_t *from, size_t n) {
-    (void)ctx;
-    int r = call(SOS_CALL_WRITE, conn, ptr(from), (int)n);
-    return r == -SOS_EAGAIN ? 0 : r;
-}
-
 static int io_login(void *ctx) {
     (void)ctx;
-    int r = call(SOS_CALL_SECRET_SEND, ptr(&login), sizeof login, 0);
-    if (r == -SOS_EAGAIN)
-        return 0;
-    if (r < 0)
-        snprintf(why, sizeof why, "the secret \"%s\": %s", login.name,
-                 r == -SOS_ENOENT   ? "there is none of that name: secret add"
-                 : r == -SOS_EACCES ? "it isn't for this server"
-                 : r == -SOS_EIO    ? "it doesn't open any more, or the connection was lost"
-                                    : "it can't be sent");
-    return r < 0 ? -1 : 1;
-}
-
-static void rest(void) {
-    struct timespec t = { .tv_nsec = 200000000 };
-    nanosleep(&t, NULL);
-}
-
-// For the connection, or a key.
-static void wait_for(unsigned want) {
-    sos_poll_t on[2] = { { .handle = conn, .want = (uint16_t)want }, { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ } };
-    if (call(SOS_CALL_POLL, ptr(on), ui->keys ? 2 : 1, WAIT_MS) < 0)
-        rest();         // never a loop without a pause; the session's times end it
-    if (ui->wait && ui->wait(ui->arg, on[1].got))
-        stopped = true;
+    return conn_secret(login->secret, login->user);
 }
 
 static void idle(void *arg) {
     (void)arg;
-    if (ahead_at < ahead_len)           // the session stops after 2 KB: the rest is here, and core 0 knows of nothing
-        return;
-    wait_for(SOS_POLL_READ | (mail_session_sending(&session) ? SOS_POLL_WRITE : 0));
+    conn_wait(mail_session_sending(&session));
 }
 
-static uint32_t clock_ms(void *arg) { (void)arg; return now_ms(); }
-static bool late(void *arg) { (void)arg; return stopped || now_ms() - began > TIME_LIMIT; }
+static uint32_t clock_ms(void *arg) { (void)arg; return conn_now(); }
+static bool late(void *arg) { (void)arg; return conn_stopped || conn_now() - began > TIME_LIMIT; }
 
 // Until the session has done what it was told. False: it failed, or was stopped.
 static bool until(mail_state_t wanted) {
     for (;;) {
-        mail_state_t s = mail_session_step(&session, now_ms());
+        mail_state_t s = mail_session_step(&session, conn_now());
         if (s == wanted)
             return true;
         if (s == MAIL_S_FAILED || s == MAIL_S_DONE) {
-            static sos_conn_info_t i;
-            if (!why[0] && call(SOS_CALL_CONN_INFO, conn, ptr(&i), sizeof i) > 0 && i.state == SOS_CONN_FAILED && i.error[0])
-                snprintf(why, sizeof why, "%s", i.error);
-            else if (!why[0])
-                snprintf(why, sizeof why, "%s", mail_session_error(&session));
+            conn_reason();
+            if (!conn_why[0])
+                snprintf(conn_why, sizeof conn_why, "%s", mail_session_error(&session));
             return false;
         }
-        if (stopped && wanted != MAIL_S_DONE) {
-            snprintf(why, sizeof why, "stopped");
+        if (conn_stopped && wanted != MAIL_S_DONE) {
+            snprintf(conn_why, sizeof conn_why, "stopped");
             return false;
         }
         idle(NULL);
@@ -226,38 +149,13 @@ static bool until(mail_state_t wanted) {
 }
 
 static bool log_in(const settings_t *s) {
-    static sos_connect_t to = { .bytes = sizeof to, .flags = SOS_CONN_TLS, .timeout_ms = CONNECT_MS };
-    static sos_conn_info_t i;
-    ahead_at = ahead_len = 0;
     list.n = list.dropped = 0;
     list.used = 0;
-    to.port = s->imap_port;
-    strcpy(to.host, s->imap);
-    conn = call(SOS_CALL_CONNECT, ptr(&to), sizeof to, 0);
-    if (conn < 0) {
-        snprintf(why, sizeof why, conn == -SOS_ENOSYS ? "this firmware has no calls for connections" : "no connection (%d)", conn);
+    login = s;
+    if (!conn_open(s->imap, s->imap_port, false))
         return false;
-    }
-    for (;;) {
-        if (call(SOS_CALL_CONN_INFO, conn, ptr(&i), sizeof i) < 0 || i.state == SOS_CONN_FAILED || i.state == SOS_CONN_ENDED) {
-            snprintf(why, sizeof why, "%s", i.error[0] ? i.error : "the connection was closed");
-            return false;
-        }
-        if (i.state == SOS_CONN_READY)
-            break;
-        wait_for(SOS_POLL_WRITE);
-        if (stopped) {
-            snprintf(why, sizeof why, "stopped");
-            return false;
-        }
-    }
-    size_t n = strlen(s->user);         // NUL, the name, NUL, and core 0 puts the password behind it
-    login = (sos_secret_send_t){ .bytes = sizeof login, .handle = conn, .form = SOS_SECRET_BASE64, .before = (uint16_t)(n + 2) };
-    strcpy(login.name, s->secret);
-    memcpy(login.text + 1, s->user, n);
-    mail_io_t io = { io_read, io_write, NULL };
     in_session = true;
-    mail_session_start_login(&session, &io, io_login, now_ms());
+    mail_session_start_login(&session, &conn_io, io_login, conn_now());
     return until(MAIL_S_READY);
 }
 
@@ -290,17 +188,17 @@ static bool list_folders(void) {
     mail_session_handler(&session, &handler, NULL);
     imap_cmd_t *c = mail_session_command(&session, "LIST");
     if (!c) {
-        snprintf(why, sizeof why, "the session isn't ready");
+        snprintf(conn_why, sizeof conn_why, "the session isn't ready");
         return false;
     }
     imap_cmd_string(c, "", 0);
     imap_cmd_string(c, "*", 1);
-    bool ok = mail_session_send(&session, now_ms()) && until(MAIL_S_READY);
+    bool ok = mail_session_send(&session, conn_now()) && until(MAIL_S_READY);
     mail_session_handler(&session, NULL, NULL);
-    if (!ok && !why[0])
-        snprintf(why, sizeof why, "%s", mail_session_error(&session));
+    if (!ok && !conn_why[0])
+        snprintf(conn_why, sizeof conn_why, "%s", mail_session_error(&session));
     if (ok && mail_session_result(&session) != IMAP_OK) {
-        snprintf(why, sizeof why, "the server doesn't list its folders: %s", mail_session_text(&session));
+        snprintf(conn_why, sizeof conn_why, "the server doesn't list its folders: %s", mail_session_text(&session));
         ok = false;
     }
     return ok;
@@ -353,14 +251,12 @@ static void report(unsigned i, uint32_t ms) {
 
 // However far it came. What it failed for stays.
 static void log_out(void) {
-    if (conn < 0)
-        return;
-    if (in_session && mail_session_step(&session, now_ms()) == MAIL_S_READY) {
-        mail_session_logout(&session, now_ms());
+    if (in_session && mail_session_step(&session, conn_now()) == MAIL_S_READY) {
+        mail_session_logout(&session, conn_now());
         until(MAIL_S_DONE);             // how it ends doesn't matter any more
     }
-    call(SOS_CALL_CLOSE, conn, 0, 0);
-    conn = -1;
+    in_session = false;
+    conn_close();
 }
 
 static bool sync_one(sync_t *y, unsigned i, const settings_t *s, uint64_t *bytes) {
@@ -382,10 +278,10 @@ static bool sync_one(sync_t *y, unsigned i, const settings_t *s, uint64_t *bytes
         if (!strcmp(list.name[k], "Trash") || !strcmp(list.name[k], "[Gmail]/Trash"))
             o.trash = list.name[k];
     folder_now = list.name[i];
-    uint32_t t = now_ms();
+    uint32_t t = conn_now();
     bool ok = sync_folder(y, &o, &st);
     *bytes += st.bytes;
-    report(i, now_ms() - t);
+    report(i, conn_now() - t);
     return ok || failed(shown(i), sync_error(y));
 }
 
@@ -428,13 +324,11 @@ static void begin(const char *where, const char *name, const account_ui_t *who) 
     home = where;
     account = name;
     ui = who;
-    why[0] = '\0';
-    stopped = false;
+    conn_begin(who);
     folder_now = NULL;
     memset(&st, 0, sizeof st);
-    conn = -1;
     in_session = false;
-    began = now_ms();
+    began = conn_now();
 }
 
 static void alert(void) {
@@ -444,10 +338,10 @@ static void alert(void) {
     end_line();
 }
 
-static bool open_account(settings_t *s) {
+static bool open_account(const settings_t *s) {
     if (log_in(s) && list_folders())
         return true;
-    return failed(s->imap, why);
+    return failed(s->imap, conn_why);
 }
 
 bool account_check(const char *where, const char *name, const account_ui_t *who, settings_t *s, unsigned *folders) {
@@ -479,7 +373,7 @@ static bool sync_folders(const settings_t *s, const char *only) {
                 continue;
             done++;
             if (late(NULL) || bytes >= BYTES_LIMIT) {
-                add("%s: left for the next sync: this one %s", shown(i), stopped ? "was stopped" : "has reached its limit");
+                add("%s: left for the next sync: this one %s", shown(i), conn_stopped ? "was stopped" : "has reached its limit");
                 end_line();
                 continue;
             }
@@ -517,6 +411,43 @@ bool account_sync(const char *where, const char *name, const char *only, const a
     }
     log_out();
     close(lock);
+    return ok;
+}
+
+// The copy of a message that was sent.
+static int copy_read(void *ctx, uint8_t *to, size_t cap) {
+    account_copy_t *c = ctx;
+    size_t n = c->n - c->at < cap ? c->n - c->at : cap;
+    memcpy(to, c->text + c->at, n);
+    c->at += n;
+    return (int)n;
+}
+
+static const char *copy_check(void *ctx) { (void)ctx; return NULL; }     // it is the text that was sent
+
+bool account_keep_sent(const char *where, const char *name, const settings_t *s, account_copy_t *copy, const account_ui_t *who) {
+    begin(where, name, who);
+    copy->at = 0;
+    bool ok = open_account(s);
+    unsigned i = 0;
+    while (ok && i < list.n && !(list.attrs[i] & IMAP_LIST_SENT))
+        i++;
+    if (ok && i == list.n)
+        ok = failed(s->imap, "the server marks no folder as Sent");
+    if (ok) {
+        mail_source_t from = { copy_read, copy_check, copy };
+        ok = mail_session_append(&session, list.name[i], strlen(list.name[i]), "(\\Seen)", (uint32_t)copy->n, &from, conn_now()) &&
+             until(MAIL_S_READY);
+        if (!ok && !conn_why[0])
+            snprintf(conn_why, sizeof conn_why, "%s", mail_session_error(&session));
+        else if (ok && mail_session_result(&session) != IMAP_OK) {
+            snprintf(conn_why, sizeof conn_why, "%s", mail_session_text(&session));
+            ok = false;
+        }
+        if (!ok)
+            failed(shown(i), conn_why);
+    }
+    log_out();
     return ok;
 }
 
