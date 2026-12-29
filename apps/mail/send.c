@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "account.h"
+#include "drafts.h"
 #include "mail/message.h"
 #include "mail/smtp.h"
 #include "store.h"
@@ -58,11 +59,6 @@ static void say(const account_ui_t *ui, const char *format, ...) {
     vsnprintf(line, sizeof line, format, a);
     va_end(a);
     ui->say(ui->arg, line);
-}
-
-bool send_name_ok(const char *draft) {
-    size_t n = strspn(draft, "abcdefghijklmnopqrstuvwxyz0123456789-_");
-    return n && n <= 32 && !draft[n];
 }
 
 // --- the message ---------------------------------------------------------------------------------------
@@ -163,7 +159,7 @@ bool send_make(const char *home, const char *account, const char *draft) {
         return failed(account_error(), "");
     if (!job.s.smtp[0])
         return failed("the account's settings have no server to send with: a line \"smtp = name:port\"", "");
-    snprintf(job.draft, sizeof job.draft, "%s/_drafts/%s/%s", home, account, draft);
+    drafts_path(home, account, draft, job.draft, sizeof job.draft);
     job.text = read_draft(job.draft, &job.text_n);
     if (make())
         return true;
@@ -175,6 +171,13 @@ static bool marked(char *path, size_t cap) {
     struct stat st;
     snprintf(path, cap, "%s.maybe", job.draft);
     return stat(path, &st) == 0;
+}
+
+void send_to(char *out, size_t cap) {
+    char more[16] = "";
+    if (job.d.nrcpt > 1)
+        snprintf(more, sizeof more, " +%u", job.d.nrcpt - 1);
+    snprintf(out, cap, "%s%s: %s", job.rcpt[0].addr, more, job.d.subject[0] ? plain(job.d.subject) : "(no subject)");
 }
 
 // A line of the body: plain() takes some 200 bytes at a time, and nothing may be missing from what is shown.
@@ -343,42 +346,39 @@ static bool keep(char *path, size_t cap) {
     return store_write(path, (const uint8_t *)job.message, job.size);
 }
 
-// The draft goes, unless it isn't what was sent any more; then its mark.
-static void remove_draft(const char *maybe, const account_ui_t *ui) {
+// The draft goes, with what is beside it, unless it isn't what was sent any more.
+static void remove_draft(const account_ui_t *ui) {
     size_t n;
     char *now = read_draft(job.draft, &n);
     bool same = now && n == job.text_n && !memcmp(now, job.text, n);
     int e = errno;
     free(now);
-    if (!now && e == ENOENT)
-        same = true;
-    else if (!same)
+    if (!same && (now || e != ENOENT))
         say(ui, "The draft was changed meanwhile, or can't be read: it stays, marked as sent maybe");
-    else if (unlink(job.draft) < 0) {
+    else if (!drafts_remove(job.draft))
         say(ui, "The draft can't be removed: %s. It stays, marked as sent maybe", strerror(errno));
-        same = false;
-    }
-    if (same)
-        unlink(maybe);
 }
 
 // The files, at once: Ctrl-C may end the program in any wait after this. True: the copy in Sent is still to be made.
-static bool settle_sent(const char *maybe, char *path, size_t cap, bool *kept, const account_ui_t *ui) {
+static bool settle_sent(char *path, size_t cap, bool *kept, const account_ui_t *ui) {
+    const char *not = drafts_answered(job.home, job.account, job.draft, job.d.in_reply_to);
+    if (not)
+        say(ui, "Not marked as answered: %s", not);
     *kept = job.s.append && keep(path, cap);
     if (job.s.append && !*kept)         // then the draft is all there is of it, until the server has the copy
         say(ui, "Its copy can't be kept here: %s", strerror(errno));
     else
-        remove_draft(maybe, ui);
+        remove_draft(ui);
     return job.s.append;
 }
 
-static void copy_to_sent(const char *maybe, const char *path, bool kept, const account_ui_t *ui) {
+static void copy_to_sent(const char *path, bool kept, const account_ui_t *ui) {
     account_copy_t copy = { .text = job.message, .n = job.size };
     if (account_keep_sent(job.home, job.account, &job.s, &copy, ui)) {
         if (kept)
             unlink(path);
         else
-            remove_draft(maybe, ui);
+            remove_draft(ui);
         return;
     }
     say(ui, "Its copy isn't in the server's Sent: %s", account_error());
@@ -443,11 +443,11 @@ send_result_t send_go(const account_ui_t *ui) {
         failed("", conn_why);
     } else {
         say(ui, "Sent to %u. The server says: %s", job.d.nrcpt, plain(smtp_text(&smtp)));
-        copy_due = settle_sent(maybe, path, sizeof path, &kept, ui);
+        copy_due = settle_sent(path, sizeof path, &kept, ui);
     }
     log_out();
     if (copy_due)
-        copy_to_sent(maybe, path, kept, ui);
+        copy_to_sent(path, kept, ui);
     if (locked >= 0)
         close(locked);
     send_drop();

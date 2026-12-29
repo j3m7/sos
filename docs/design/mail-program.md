@@ -299,8 +299,8 @@ the emulator and tried on dev-3. There, 60 pages through a text of 176 KB cost c
 included, against 1.17 s twice for `more`, which reads its file from the card again as it goes. The first part of the new page came
 after about 48 ms, against 28 ms.
 
-*Open:* Ctrl-C always ends a program and never comes as a key (native.md §13). In the editor it copies a selection, so there it
-would throw a draft away. Before the reader has its editor: the draft kept as it is typed, or a way for a program to ask for the key.
+Ctrl-C always ends a program and never comes as a key (native.md §13), also in the editor, where it copies a selection in the firmware.
+The reader's editor saves the draft as it is typed instead.
 
 **The reader, its first part (step 7, `apps/mail/{box,reader}.c`):** `pmail`, or `pmail read <account>`, shows INBOX, a message in the
 pager over it, and changes with `d u N F`. `box.c` is a folder as §3 has it: the names of the files, the requests and the index, and
@@ -314,7 +314,7 @@ hundred bytes, two runs each:
 | 2,000 messages | 2.0, 2.1 s | 0.98, 1.06 s | 0.7 s |
 
 That is with the program's start, about 0.8 s of it, so step 2's limit for the list alone holds. The next message is there after
-0.06 to 0.09 s. *Still to come in it:* writing.
+0.06 to 0.09 s.
 
 **Sync, folders and moves in the reader (`apps/mail/{account,folders}.c`):** `$` syncs the open folder and no other. The list stays on
 screen, with the progress in the bottom row once a second at most, as each frame is work for core 0; `q` stops the sync where that loses
@@ -322,7 +322,7 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 `server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
-memory together, 2.7 MB at most with the program.
+memory together, 3 MB with the program, which is what its file asks for.
 
 *Not yet:* cron, the state's fuzzer.
 
@@ -347,7 +347,21 @@ it, with the firmware's code for the draft, the message, SMTP and STARTTLS (emai
 - **The draft is read once more after the yes** and has to be what was shown. With `send.lock` (§6) two programs can't send it twice. The
   firmware's own `mail send` knows neither, so the two shouldn't send for one account at the same moment while both exist.
 
-*Not run against a real server yet.* A sent reply doesn't mark the original as answered yet: that comes with replies.
+*Not run against a real server yet.*
+
+**Writing in the reader (`apps/mail/{drafts,compose,render}.c`, 2026-12-28):** `m` lists the drafts with a new message first (with no draft it
+begins one), and `r g f` reply, reply to everyone and pass on, from the list and from a message. Each makes a draft and opens `sdk/view`'s editor on
+it. When the editor closes the message is made, and the bottom row asks `y e l d`: send, edit, later, discard. `pmail drafts <account>` lists them
+for a script.
+
+- **Saved as it is typed:** a second after the last key, and every ten while keys come. Ctrl-C loses that much at most.
+  Ctrl-Q saves too. If the card takes nothing more the editor says so, leaving without the last changes takes a second Ctrl-Q, and then
+  nothing is asked: the older text isn't what the person wrote.
+- **A draft made by a key and left without a change** is removed again.
+- **Replies** are the firmware's: `mail/reply.c` for the head and the quote, and the same `.re` beside the draft with the message it answers. Once
+  the server has the reply, that message's file gets its `R`, under whatever other flags it has by then, and the next sync tells the server. A draft
+  that was changed to answer another message, or none, marks nothing.
+- **Passing on** (`f`, new) takes the message's fields and its text, at most 96 KB, and no attachments: the note in the editor says so.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).

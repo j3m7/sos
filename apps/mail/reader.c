@@ -14,9 +14,13 @@
 
 #include "account.h"
 #include "box.h"
+#include "compose.h"
+#include "drafts.h"
 #include "edit/list.h"
 #include "edit/pager.h"
 #include "folders.h"
+#include "render.h"
+#include "send.h"
 #include "mail/imap.h"
 #include "mail/limit.h"
 #include "mail/mime_text.h"
@@ -25,7 +29,6 @@
 #include "view.h"
 
 #define LEAVE     (-100)                // a view's answer: the screen can't be used any more
-#define TEXT_STEP (32u << 10)
 
 static box_t *box;
 static list_t list;
@@ -35,7 +38,7 @@ static char target[STORE_NAME_MAX + 1]; // the last move's
 static tzrule_t zone;
 static const char *home, *account;
 static uint32_t ask_uid;                // the message a question is about
-enum { ASK_DELETE = 1, ASK_DELETE_TAGGED, ASK_LIMIT };
+enum { ASK_DELETE = 1, ASK_DELETE_TAGGED, ASK_LIMIT, ASK_SEND };
 static const char *trouble;             // the screen failed for this
 
 // --- the rows ------------------------------------------------------------------------------------------
@@ -191,66 +194,13 @@ static uint32_t uid_here(void) {
 
 // --- a message ------------------------------------------------------------------------------------------
 
-static struct { char *b; size_t n, room; bool cut; } text;
+static render_t text;
 static void *for_pager;                 // held back while the text grows, which may take all there is
 
-static void add_text(void *arg, const uint8_t *b, size_t n) {
-    (void)arg;
-    while (n && !text.cut) {
-        if (text.n == text.room) {
-            char *more = realloc(text.b, text.room + TEXT_STEP);
-            if (!more) {
-                text.cut = true;
-                break;
-            }
-            text.b = more;
-            text.room += TEXT_STEP;
-        }
-        size_t k = text.room - text.n < n ? text.room - text.n : n;
-        memcpy(text.b + text.n, b, k);
-        text.n += k;
-        b += k;
-        n -= k;
-    }
-}
-
 static void free_text(void) {
-    free(text.b);
+    render_free(&text);
     free(for_pager);
     for_pager = NULL;
-    memset(&text, 0, sizeof text);
-}
-
-// The file as text. NULL, or why not.
-static const char *render(int fd, bool header_only) {
-    static uint8_t piece[4096];
-    ssize_t n;
-    uint64_t pos, end;
-    mime_text_t *t = malloc(mime_text_size());
-    for_pager = malloc(PAGER_WINDOW + 1024);
-    if (!t || !for_pager)
-        return free(t), "not enough memory";
-    mime_text_init(t, header_only ? MIME_TEXT_HEADER_ONLY : 0, add_text, NULL);
-    while ((n = read(fd, piece, sizeof piece)) > 0)
-        mime_text_scan(t, piece, (size_t)n);
-    if (n == 0 && mime_text_start(t, &pos, &end)) {
-        if (lseek(fd, (off_t)pos, SEEK_SET) < 0)
-            n = -1;
-        while (n >= 0 && pos < end) {
-            n = read(fd, piece, end - pos < sizeof piece ? (size_t)(end - pos) : sizeof piece);
-            if (n <= 0)
-                break;
-            mime_text_body(t, piece, (size_t)n);
-            pos += (uint64_t)n;
-        }
-        if (n >= 0)
-            mime_text_body_end(t);
-    }
-    const char *why = n < 0 ? strerror(errno) : NULL;
-    if (!why)
-        mime_text_list(t);
-    free(t);
-    return why;
 }
 
 static int show_keys(void);
@@ -281,7 +231,8 @@ static int show_message(unsigned i) {
         return 0;
     }
     free_text();
-    const char *why = render(fd, header_only);
+    for_pager = malloc(PAGER_WINDOW + 1024);
+    const char *why = for_pager ? render_message(fd, header_only ? MIME_TEXT_HEADER_ONLY : 0, &text) : "not enough memory";
     close(fd);
     snprintf(name, sizeof name, "message %u of %u", row_near(uid) + 1, rows);
     pager_source_t src = { .read = pager_read_mem, .ctx = text.b, .size = text.n };
@@ -317,7 +268,7 @@ static int show_message(unsigned i) {
                 key = LEAVE;
                 break;
             }
-        } else if (!pager.finding && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dsNFJK", key)))) {
+        } else if (!pager.finding && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dsNFJKrgfm", key)))) {
             break;
         } else if (pager_key(&pager, key) == PAGER_QUIT) {
             key = 0;
@@ -343,6 +294,8 @@ static const char *const key_lines[] = {
     "  l              show only some: words of the sender or the",
     "                 subject, ~f or ~s and one for one of the two, and",
     "                 ~N ~F ~A ~D ~T unread flagged answered deleted tagged",
+    "  m              write a message, or go on with a draft",
+    "  r, g, f        reply; reply to everyone; forward its text",
     "  c              open another folder",
     "  $              sync the folder with the server (q stops it)",
     "  /, n           search the rows; search again",
@@ -352,10 +305,13 @@ static const char *const key_lines[] = {
     "In a message",
     "  Space, b, j, k, /   page, scroll, find",
     "  J, K           the next and the previous message",
-    "  d s N F        as in the list",
+    "  d s N F m r g f   as in the list",
     "  Left, q        back to the list",
     "",
     "Changes are made here at once, and on the server by the next sync.",
+    "",
+    "What you write is saved as a draft while you write it. Ctrl-S saves",
+    "it at once, and Ctrl-Q leaves the editor and asks whether to send it.",
 };
 
 static size_t keys_count(void *ctx) { return (void)ctx, sizeof key_lines / sizeof *key_lines; }
@@ -387,12 +343,14 @@ static int show_keys(void) {
 
 // --- a sync ---------------------------------------------------------------------------------------------
 
-static struct { char last[128], words[48]; uint64_t shown; bool quit; } job;
+static struct { char last[128], first[128], words[48]; uint64_t shown; bool quit; const char *doing; } job;
 #define PROGRESS_US 1000000u             // a frame is work for core 0
 
 static void sync_says(void *arg, const char *line) {
     (void)arg;
     snprintf(job.last, sizeof job.last, "%s", line);
+    if (!job.first[0])
+        strcpy(job.first, job.last);
 }
 
 // Between two things the server says. True: enough.
@@ -400,7 +358,10 @@ static bool sync_waits(void *arg, bool key_there) {
     (void)arg;
     char words[48];
     size_t n;
-    account_progress(words, sizeof words);
+    if (job.doing)
+        snprintf(words, sizeof words, "%s", job.doing);
+    else
+        account_progress(words, sizeof words);
     n = strlen(words);
     if (n + 13 < sizeof words)
         strcpy(words + n, ", q stops it");
@@ -425,20 +386,29 @@ static bool sync_waits(void *arg, bool key_there) {
     }
 }
 
-// The folder with the server, then as it is now. The cursor stays with its message.
-static int sync_now(void) {
+static const account_ui_t *start_job(const char *doing) {
     static const account_ui_t ui = { .say = sync_says, .wait = sync_waits, .keys = true };
-    job.last[0] = job.words[0] = '\0';
-    job.shown = 0;
-    job.quit = false;
-    bool ok = account_sync(home, account, here.folder, &ui);
-    if (trouble)
-        return LEAVE;
+    memset(&job, 0, sizeof job);
+    job.doing = doing;
+    return &ui;
+}
+
+// The folder as it is on the card now. The cursor stays with its message.
+static void look_again(void) {
     uint32_t uid = uid_here();
     read_box();
     if (limit[0])
         run_limit(uid);
     rows_changed(uid);
+}
+
+// The folder with the server.
+static int sync_now(void) {
+    const account_ui_t *ui = start_job(NULL);
+    bool ok = account_sync(home, account, here.folder, ui);
+    if (trouble)
+        return LEAVE;
+    look_again();
     list_message(&list, ok ? job.last : account_error());
     return 0;
 }
@@ -749,6 +719,122 @@ static void next_unread(void) {
     list_message(&list, "no unread messages");
 }
 
+// --- writing -------------------------------------------------------------------------------------------
+
+static char draft[DRAFTS_NAME];         // the one that is written, or asked about
+
+static void draft_kept(const char *what) {
+    static char said[PROMPT_MSG_MAX];
+    snprintf(said, sizeof said, "%s kept, not sent (m shows it)%s%.60s", draft, what[0] ? ": " : "", what);
+    list_message(&list, said);
+}
+
+// What becomes of the draft: the message is made, so that the answer is about what goes out.
+static void ask_send(void) {
+    static char question[PROMPT_MSG_MAX], to[DRAFT_ADDR_MAX + DRAFT_SUBJECT_MAX + 32];
+    bool can = send_make(home, account, draft);
+    if (can)
+        send_to(to, sizeof to);
+    snprintf(question, sizeof question, can ? "Send? y yes, e edit, l later, d discard | %.80s" : "e edit, l later, d discard | not to be sent: %.70s",
+             can ? to : send_error());
+    if (!list_choose(&list, ASK_SEND, question, can ? "yeld" : "eld")) {
+        send_drop();
+        draft_kept("");
+    }
+}
+
+// The editor on it, then the question. LEAVE, or 0.
+static int write_draft(const char *note, bool fresh) {
+    char path[STORE_PATH];
+    const char *why;
+    drafts_path(home, account, draft, path, sizeof path);
+    switch (compose_edit(path, draft, note[0] ? note : "Ctrl-Q leaves and asks whether to send", &why)) {
+    case COMPOSE_FAILED:
+        return trouble = strerror(errno), LEAVE;
+    case COMPOSE_REFUSED:
+        draft_kept(why);
+        return 0;
+    case COMPOSE_DROPPED:                               // what is on the card isn't what was written: no question to send that
+        draft_kept("without the last changes");
+        return 0;
+    case COMPOSE_UNTOUCHED:
+        if (fresh) {
+            drafts_remove(path);
+            list_message(&list, "nothing was written: there is no draft");
+            return 0;
+        }
+        // fall through
+    case COMPOSE_LEFT:
+        ask_send();
+    }
+    return 0;
+}
+
+// `key`: m r g f, for the message uid. LEAVE, or 0.
+static int start_writing(int key, uint32_t uid) {
+    static settings_t s;
+    static char note[PROMPT_MSG_MAX];
+    char path[STORE_PATH + 64] = "";
+    bool header_only = false;
+    if (key == 'm') {
+        int chosen = compose_choose(home, account, draft);
+        if (chosen < 0)
+            return trouble = strerror(errno), LEAVE;
+        if (chosen < 2)
+            return chosen ? write_draft("", false) : 0;
+    } else {
+        mail_index_rec_t rec;
+        unsigned i = box_find(box, uid);
+        if (i == box->n || away(&box->row[i]))
+            return act(key, uid, false), 0;             // which says why not
+        (void)index_get(&box->index, uid, &rec, &header_only);
+        box_path(box, i, path, sizeof path);
+    }
+    if (!account_settings(home, account, &s)) {
+        list_message(&list, account_error());
+        return 0;
+    }
+    const char *const self[2] = { s.from[0] ? s.from : NULL, s.user };
+    const char *why = drafts_make(home, account, key == 'm' ? DRAFT_NEW : key == 'r' ? DRAFT_REPLY : key == 'g' ? DRAFT_REPLY_ALL : DRAFT_FORWARD,
+                                  path, header_only, self, draft, note, sizeof note);
+    if (why) {
+        look_again();                                   // it may have another name now
+        list_message(&list, why);
+        return 0;
+    }
+    return write_draft(note, true);
+}
+
+static int send_now(void) {
+    static char said[PROMPT_MSG_MAX];
+    send_result_t r = send_go(start_job("sending"));
+    if (trouble)
+        return LEAVE;
+    look_again();                                       // a message that was answered says so
+    if (r == SEND_DONE)
+        snprintf(said, sizeof said, strcmp(job.first, job.last) ? "Sent. %s" : "%s", job.last);
+    else
+        snprintf(said, sizeof said, r == SEND_MAYBE ? "MAYBE SENT, look into Sent first; %s kept: %.60s" : "not sent, %s kept: %.80s", draft, send_error());
+    list_message(&list, said);
+    return 0;
+}
+
+static int answer_send(const list_answer_t *said) {
+    char path[STORE_PATH];
+    if (said->choice == 'y' && !said->cancelled)
+        return send_now();
+    send_drop();
+    if (said->choice == 'e' && !said->cancelled)
+        return write_draft("", false);
+    if (said->choice != 'd' || said->cancelled) {
+        draft_kept("");
+        return 0;
+    }
+    drafts_path(home, account, draft, path, sizeof path);
+    list_message(&list, drafts_remove(path) ? "the draft is gone" : strerror(errno));
+    return 0;
+}
+
 // The message under the cursor, and on from it as long as the person says so. LEAVE, or 0.
 static int read_messages(void) {
     for (;;) {
@@ -760,7 +846,7 @@ static int read_messages(void) {
             return act('N', uid, false), 0;             // which says why not
         int key = show_message(i);
         if (key != 'J' && key != 'K')
-            return key == 's' ? move_message(uid) : key && key != LEAVE ? (act(key, uid, false), 0) : key;
+            return key == 's' ? move_message(uid) : key > 0 && strchr("mrgf", key) ? start_writing(key, uid) : key && key != LEAVE ? (act(key, uid, false), 0) : key;
         // The next older or newer of those shown, past what can't be read.
         unsigned k = key == 'J' ? 0 : rows;
         if (key == 'J')
@@ -806,7 +892,7 @@ const char *reader_run(const char *mail, const char *name) {
     box = calloc(1, sizeof *box);
     if (!box)
         return "not enough memory";
-    list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFtTlch?$");
+    list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFtTlch?$mrgf");
     list_bind(&list, codes);
     folders_none(&folders, home, account);
     why = folders_place(&folders, 0, &here);
@@ -833,7 +919,9 @@ const char *reader_run(const char *mail, const char *name) {
         list_action_t a = list_key(&list, key);
         if (a == LIST_QUIT)
             break;
-        if (a == LIST_ANSWER && !list_answer(&list)->cancelled) {
+        if (a == LIST_ANSWER && list_answer(&list)->id == ASK_SEND) {
+            go_on = answer_send(list_answer(&list));
+        } else if (a == LIST_ANSWER && !list_answer(&list)->cancelled) {
             const list_answer_t *said = list_answer(&list);
             if (said->id == ASK_LIMIT)
                 set_limit(said->text);
@@ -862,6 +950,8 @@ const char *reader_run(const char *mail, const char *name) {
             go_on = read_messages();
         } else if (key == 'c') {
             go_on = open_folder();
+        } else if (key == 'm' || (key > 0 && key < 0x80 && strchr("rgf", key) && uid_here())) {
+            go_on = start_writing(key, uid_here());
         } else if (key == 's' && uid_here()) {
             go_on = move_message(uid_here());
         } else if (key && uid_here()) {

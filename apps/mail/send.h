@@ -6,6 +6,7 @@
 // to the files meanwhile. One at a time.
 //
 //   /var/mail/<uid>/_drafts/<account>/<name>         the draft (mail/draft.h says what is in it)
+//   ...<name>.re                                     the message it answers (drafts.h), which is marked so once it was sent
 //   ...<name>.maybe                                  it may have been sent: made before it goes, and gone once the answer is known
 //   /var/mail/<uid>/_out/<account>/<id>.eml          sent, but its copy isn't in the server's Sent yet
 
@@ -13,6 +14,7 @@
 #define MAIL_APP_SEND_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "conn.h"
 
@@ -22,10 +24,10 @@ typedef enum {
     SEND_MAYBE,                         // it went, and no answer came: the draft stays, marked
 } send_result_t;
 
-bool send_name_ok(const char *draft);   // a-z, 0-9, '-' and '_', 32 at most
 // Reads the draft and makes the message. False: send_error(). True: then send_drop(), or send_go().
 bool send_make(const char *home, const char *account, const char *draft);
 void send_show(const account_ui_t *ui); // everything that goes out, for the person's yes
+void send_to(char *out, size_t cap);     // whom it goes to and about what, in a few words
 send_result_t send_go(const account_ui_t *ui);
 void send_drop(void);
 const char *send_error(void);           // safe for a terminal
