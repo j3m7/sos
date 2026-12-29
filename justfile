@@ -45,9 +45,10 @@ features-fast:
     tools/features.sh full no-lua no-mail plus2w full-test release minsize plus2w-release
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
-# `just test -R config` (`just test -j1` runs them one at a time)
+# `just test -R 'config|words'` (`just test -j1` runs them one at a time)
+[positional-arguments]
 test *ctest_args: test-build
-    ctest --test-dir build-tests --output-on-failure -j"$(nproc)" {{ ctest_args }}
+    ctest --test-dir build-tests --output-on-failure -j"$(nproc)" "$@"
 
 # The tests of the apps in Lua (apps/), side by side; needs Lua 5.5
 test-apps:
