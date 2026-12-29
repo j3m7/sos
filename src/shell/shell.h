@@ -227,6 +227,8 @@ typedef struct {
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
                                 // shell_job_owner()); 0: not yet
     shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
+    bool elevated;              // the line acts as root, whoever logged in (docs/design/sudo.md §5.1):
+                                // shell_uid(). It goes with the line, never to the next one
 } shell_job_t;
 
 typedef enum { SHELL_BG_RUNNING = 1, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
@@ -248,6 +250,7 @@ typedef struct {
     size_t hist_size;
     uint64_t started_us;        // shell_now_us() when its flow's first question was posed: one
                                 // asked by the answer to another keeps that one's
+    bool elevated;              // an elevated line asked: so is what its answer does
 } shell_question_t;
 
 // A background job's entry: allocated (HEAP_SHELL) when a line goes to the background (`&`, Ctrl-Z)
@@ -418,7 +421,8 @@ struct shell {
     uint8_t slot;
 };
 
-// Whose a shell is: two questions (docs/design/sudo.md §5.2), with one answer until `sudo` is built.
+// Whose a shell is: two questions (docs/design/sudo.md §5.2), with two answers while an elevated line
+// runs (shell_job_t.elevated).
 // Who logged in, which never changes: the sessions, their names, the chat, `attach`, the key.
 static inline uint16_t shell_login_uid(const shell_t *sh) {
     return sh->login_uid;
@@ -430,10 +434,10 @@ static inline const char *shell_login_user(const shell_t *sh) {
 // own line is running: of another shell it depends on which of its jobs is in place at that moment.
 // What is asked later, or by another shell, keeps the answer from when it started.
 static inline uint16_t shell_uid(const shell_t *sh) {
-    return shell_login_uid(sh);
+    return sh->job.elevated ? SHELL_UID_ROOT : shell_login_uid(sh);
 }
 static inline const char *shell_user(const shell_t *sh) {
-    return shell_login_user(sh);
+    return sh->job.elevated ? "root" : shell_login_user(sh);
 }
 
 // Who may run what (docs/design/users.md §6.1). Two questions that were one bit: is this shell
@@ -951,6 +955,11 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));
 // The tail alone ("root on the console", "alice (SHA256:... laptop) from 192.168.1.5", "a script").
 void shell_by(const shell_t *sh, char *out, size_t len);
+// Both for what comes after the line that did it, or from outside it: as whom it acted, kept from then
+// (shell_uid()).
+void shell_by_as(const shell_t *sh, uint16_t uid, char *out, size_t len);
+void shell_log_change_as(const shell_t *sh, uint16_t uid, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
 // What settings_change() or settings_set() returned: false if NULL. Else true, after saying why
 // nothing was changed and failing the job.
 bool shell_change_failed(shell_t *sh, const char *why);
@@ -984,6 +993,12 @@ static inline const char *shell_stop_reason(const shell_t *sh) {
            : !sh->ending ? "Ctrl-C" : sh->end_why ? sh->end_why : "the session ended";
 }
 
+// Run `line` as root's line, at the prompt of a shell where nothing runs (docs/design/sudo.md §5): its
+// stages, redirect, `&` and `time` too. The line after it is the login's again. `line` is changed, and
+// must live as long as a typed one (shell_t.line). It doesn't go into the history. Nothing calls it
+// yet: `sudo` will, and is the one to have asked for the password.
+void shell_run_elevated(shell_t *sh, char *line);
+
 // `jobs [-o [%]<n>]`, `kill [%]<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
 // §3.4): the commands, for shell.c's table.
 void shell_jobs_command(shell_t *sh, int argc, char **argv);
@@ -997,6 +1012,9 @@ void shell_bg_command(shell_t *sh, int argc, char **argv);
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn);
 // When the flow of that question, pending in this shell, posed its first (shell_question_t).
 uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn);
+// Is that question root's: root's own shell asked it, or an elevated line? It is the question's own
+// answer, for another shell to ask: shell_is_root() is about the line that runs now.
+bool shell_question_is_root(const shell_t *sh, shell_answer_fn fn);
 // Drop that question, not answered, wherever it waits (its owner has gone): the foreground's as
 // shell_cancel_question() does, and with it what was typed of an answer, which must not become
 // a command line; a stopped job's, which then ends if it has no job left.

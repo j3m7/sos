@@ -68,6 +68,17 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     say(fmt, ap);
     va_end(ap);
 }
+static uint16_t record_as;                  // whose the last record from outside a line was
+void shell_log_change_as(const shell_t *sh, uint16_t uid, const char *fmt, ...) {
+    va_list ap;
+    size_t n = strlen(record);
+    (void)sh;
+    record_as = uid;
+    va_start(ap, fmt);
+    vsnprintf(record + n, sizeof(record) - n, fmt, ap);
+    va_end(ap);
+    strncat(record, "\n", sizeof(record) - strlen(record) - 1);
+}
 void shell_log_change(const shell_t *sh, const char *fmt, ...) {
     va_list ap;
     size_t n = strlen(record);

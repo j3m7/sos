@@ -808,6 +808,7 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
 #define ASK_SLOTS (3 + SOS_SSH_MAX_SHELLS)      // the console, the SSH shells, 2 detached ones
 static struct {
     const shell_t *sh;
+    uint16_t asker;                             // as whom it asked: root's isn't the login's
     char account[MAIL_SPEC_MAX], folder[IMAP_TOKEN_MAX + 1];
     bool has_folder;
     uint32_t uid, uidvalidity;
@@ -815,7 +816,7 @@ static struct {
 
 static int ask_slot(const shell_t *sh, bool take) {
     for (int i = 0; i < ASK_SLOTS; i++)
-        if (asks[i].sh == sh)
+        if (asks[i].sh == sh && asks[i].asker == shell_uid(sh))
             return i;
     if (!take)
         return -1;
@@ -859,6 +860,7 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
     if (r && j->st.trash) {
         int k = ask_slot(sh, true);
         asks[k].sh = sh;
+        asks[k].asker = shell_uid(sh);
         snprintf(asks[k].account, sizeof(asks[k].account), "%s", account);
         asks[k].has_folder = folder != NULL;
         snprintf(asks[k].folder, sizeof(asks[k].folder), "%s", folder ? folder : "");
