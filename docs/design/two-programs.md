@@ -113,7 +113,7 @@ more than one request of the other's. A budget by time, as multitasking.md §3 h
 **Measure first.** `load polls` has one row for all of `native`. The time for each kind of call is added to it: how many, average, longest. If one kind holds the loop too long, it is split up before
 the second program comes.
 
-Measured on dev-3 on 2026-12-29 (encrypted card, a program that makes every call about files, someone typing over SSH):
+Measured on dev-3 on 2026-12-29 (at 150 MHz, encrypted card, a program that makes every call about files, someone typing over SSH):
 
 | Call | Average | Longest |
 |---|---|---|
@@ -125,7 +125,7 @@ Measured on dev-3 on 2026-12-29 (encrypted card, a program that makes every call
 | `read` of 4 KB | 4 ms | 11 ms |
 | others about files | under 6 ms | 18 ms; `open` once 42 ms, in the compiler |
 
-These are with the card's encryption in a fixed place in flash (code-placement.md); without it one build in two took two to three times as long. While the compiler runs, a typed character waits 27 to 30 ms, as with nothing
+These are with the card's encryption in a fixed place in flash (code-placement.md); in an unlucky build they took two to three times as long. At 218 MHz the longest was 166 to 200 ms. While the compiler runs, a typed character waits 27 to 30 ms, as with nothing
 running (22 to 25 ms); under the program that does nothing but these calls, one in ten waits 115 ms or more.
 
 **Nothing is split up before the second program.** With one request of each program in a pass, the worst pass gets longer only when both make one of the long calls at once, and programs seldom do. To cut a commit of ext4 into steps is a large
