@@ -137,16 +137,14 @@ static bool attempt(count_t *c) {
     unsigned want[COUNTS], carry[COUNTS];
     for (unsigned i = 0; i < COUNTS; i++) {
         want[i] = outstanding(&counts[i]);
-        carry[i] = capped(want[i]);     // the other count's, if the sector starts over
+        carry[i] = capped(want[i]);     // if the sector starts over: what only RAM held too
     }
     const unsigned me = (unsigned)(c - counts);
     want[me]++;
     bool ok = true, restarted = false;
     if (!have_marker) {
-        carry[me] = 0;
         ok = restart(carry);
     } else if (c->attempts >= c->bytes * 8u) {
-        carry[me] = capped(c->attempts - c->cleared);
         ok = restart(carry);
         restarted = true;
     }

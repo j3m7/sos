@@ -457,6 +457,40 @@ TEST(a_write_that_fails_lowers_neither_count) {
     CHECK_EQ(failcount_sudo_get(), 10);
 }
 
+// What only RAM held goes back into flash when the sector starts over: for the count that is
+// attempted as for the other. Neither is lower after it, nor after a restart.
+TEST(a_new_sector_gets_what_only_ram_held) {
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_CAPACITY - 3; i++)
+        CHECK(failcount_attempt());
+    CHECK(failcount_clear());
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(failcount_attempt());                 // full, 3 outstanding
+    fail_erase = true;
+    for (unsigned i = 0; i < 5; i++)
+        CHECK(!failcount_attempt());
+    CHECK_EQ(failcount_get(), 8);
+    fail_erase = false;
+    CHECK(failcount_attempt());
+    CHECK_EQ(failcount_get(), 9);
+    reboot();
+    CHECK_EQ(failcount_get(), 9);
+    // `sudo` has 9; the console's full track erases the sector, and the marker isn't written.
+    fresh();
+    for (unsigned i = 0; i < FAILCOUNT_CAPACITY; i++)
+        CHECK(failcount_attempt());
+    CHECK(failcount_clear());
+    for (unsigned i = 0; i < 9; i++)
+        CHECK(failcount_sudo_attempt());
+    fail_program_at = 0;
+    CHECK(!failcount_attempt());
+    CHECK(failcount_sudo_attempt());                // the check may run: this must stay
+    CHECK_EQ(failcount_sudo_get(), 10);
+    reboot();
+    CHECK_EQ(failcount_sudo_get(), 10);
+    CHECK_EQ(failcount_get(), 1);
+}
+
 TEST(inspect_sees_sudos_tracks) {
     failcount_info_t i;
     fresh();
@@ -543,6 +577,7 @@ TEST_MAIN(
     RUN(a_full_track_keeps_both_counts);
     RUN(an_older_firmwares_sector_goes_on);
     RUN(a_write_that_fails_lowers_neither_count);
+    RUN(a_new_sector_gets_what_only_ram_held);
     RUN(inspect_sees_sudos_tracks);
     RUN(inspect_erased_marked_other_none);
     RUN(inspect_counts_like_the_login);

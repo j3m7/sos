@@ -570,7 +570,7 @@ TEST(failcount_warn_inconsistent) {
     CHECK_EQ(r.status, HEALTH_WARN);
 }
 
-// `sudo`'s count (docs/design/sudo.md §6), said when the console's has nothing to say.
+// `sudo`'s count (docs/design/sudo.md §6), each fault after the console's of its kind.
 TEST(failcount_warn_sudo) {
     statecheck_failcount_t f = fc(FAILCOUNT_SECTOR_MARKED, 37, 37, 0);
     f.info.sudo_attempts = 12;
