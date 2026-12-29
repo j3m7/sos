@@ -201,6 +201,10 @@ bool core1_collect_fault(void);
 void core1_fault_text(const fault_info_t *f, char *why, size_t cap);
 void core1_cut_text(char *why, size_t cap);
 
+#ifdef SOS_TEST_COMMANDS
+unsigned core1_resets(void);            // of core 1 since boot, those that parked it left out (`core1 resets`)
+#endif
+
 // Is core 1 up (launched on its stack), not parked?
 bool core1_up(void);
 // Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept

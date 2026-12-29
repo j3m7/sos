@@ -661,6 +661,10 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
 }
 
 #ifdef SOS_TEST_COMMANDS
+unsigned core1_resets(void) {
+    return resets;
+}
+
 void core1_check_dump(health_print_fn print, void *arg) {
     bgcheck_core1_in_t c;
     gather(&c);
@@ -669,8 +673,6 @@ void core1_check_dump(health_print_fn print, void *arg) {
              "core1: running %d, cancel %d, waiting %d, beats %lu, for %lu s, %s", c.running,
              core1_task.stop, c.waiting, (unsigned long)c.beats, (unsigned long)c.run_s,
              c.name ? c.name : "-");
-    print(arg, line);
-    snprintf(line, sizeof(line), "core1: %u resets since boot, parking left out", resets);
     print(arg, line);
 }
 #endif
