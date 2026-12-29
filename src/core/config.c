@@ -369,15 +369,24 @@ static bool users_valid_table(const sos_config_t *c) {
     return true;
 }
 
+// Is the key listed for a user other than root? The "may sudo" entry needs one beside it.
+static bool key_has_ordinary(const config_key_t *key) {
+    for (unsigned i = 0; i < key->uid_count && i < CONFIG_KEY_USERS_MAX; i++)
+        if (key->uids[i] != CONFIG_UID_ROOT && key->uids[i] != CONFIG_UID_SUDO)
+            return true;
+    return false;
+}
+
 // Is every key listed for at least one user, only for users that exist, none twice in a list,
-// and no blob twice?
+// marked for `sudo` only beside a user other than root, and no blob twice?
 static bool users_valid_keys(const sos_config_t *c) {
     for (unsigned k = 0; k < c->key_count; k++) {
         const config_key_t *key = &c->keys[k];
         if (key->uid_count < 1 || key->uid_count > CONFIG_KEY_USERS_MAX)
             return false;
         for (unsigned i = 0; i < key->uid_count; i++) {
-            if (!config_user_name(c, key->uids[i]))
+            if (key->uids[i] == CONFIG_UID_SUDO ? !key_has_ordinary(key)
+                                                : !config_user_name(c, key->uids[i]))
                 return false;
             for (unsigned j = 0; j < i; j++)
                 if (key->uids[j] == key->uids[i])
@@ -767,34 +776,30 @@ const char *config_key_add(sos_config_t *cfg, const config_key_t *key) {
     if (key->uid_count == 0 || key->uid_count > CONFIG_KEY_USERS_MAX)
         return "a key is trusted for at least one user";
     for (unsigned i = 0; i < key->uid_count; i++)
-        if (!config_user_name(cfg, key->uids[i]))
+        if (key->uids[i] != CONFIG_UID_SUDO && !config_user_name(cfg, key->uids[i]))
             return "there is no such user";
     int at = config_key_index(cfg, key->blob, key->len);
+    if (at < 0 && cfg->key_count >= CONFIG_MAX_KEYS)
+        return "key list is full (8 keys)";
+    // One already trusted gains the users it didn't have, and keeps its comment. Each user once, in
+    // the order given. Made aside: a refusal changes nothing.
+    config_key_t k = at < 0 ? *key : cfg->keys[at];
     if (at < 0) {
-        if (cfg->key_count >= CONFIG_MAX_KEYS)
-            return "key list is full (8 keys)";
-        at = cfg->key_count++;
-        cfg->keys[at] = *key;
-        config_key_t *k = &cfg->keys[at];
-        // Each user once, in the order given.
-        unsigned n = 0;
-        for (unsigned i = 0; i < key->uid_count; i++) {
-            bool seen = false;
-            for (unsigned j = 0; j < n; j++)
-                seen = seen || k->uids[j] == key->uids[i];
-            if (!seen)
-                k->uids[n++] = key->uids[i];
-        }
-        for (unsigned i = n; i < CONFIG_KEY_USERS_MAX; i++)
-            k->uids[i] = 0;
-        k->uid_count = (uint8_t)n;
-        return NULL;
+        memset(k.uids, 0, sizeof(k.uids));
+        k.uid_count = 0;
     }
-    // Already trusted: the key gains the users it didn't have, and keeps its comment.
-    config_key_t *k = &cfg->keys[at];
-    for (unsigned i = 0; i < key->uid_count; i++)
-        if (!config_key_has_user(k, key->uids[i]))
-            k->uids[k->uid_count++] = key->uids[i];
+    for (unsigned i = 0; i < key->uid_count; i++) {
+        if (config_key_has_user(&k, key->uids[i]))
+            continue;
+        if (k.uid_count >= CONFIG_KEY_USERS_MAX)    // root, 7 users and the mark: one too many
+            return CONFIG_KEY_USERS_FULL;
+        k.uids[k.uid_count++] = key->uids[i];
+    }
+    if (config_key_has_user(&k, CONFIG_UID_SUDO) && !key_has_ordinary(&k))
+        return "+sudo needs a user other than root beside it";
+    if (at < 0)
+        at = cfg->key_count++;
+    cfg->keys[at] = k;
     return NULL;
 }
 
@@ -808,18 +813,25 @@ bool config_key_remove(sos_config_t *cfg, unsigned index) {
     return true;
 }
 
+// Take uid out of the key's list, if it is there.
+static void key_drop(config_key_t *k, uint16_t uid) {
+    for (unsigned i = 0; i < k->uid_count && i < CONFIG_KEY_USERS_MAX; i++)
+        if (k->uids[i] == uid) {
+            memmove(&k->uids[i], &k->uids[i + 1], (k->uid_count - i - 1u) * sizeof(k->uids[0]));
+            k->uids[--k->uid_count] = 0;
+            return;
+        }
+}
+
 bool config_key_remove_user(sos_config_t *cfg, unsigned index, uint16_t uid, bool *key_removed) {
     if (key_removed)
         *key_removed = false;
     if (index >= cfg->key_count || !config_key_has_user(&cfg->keys[index], uid))
         return false;
     config_key_t *k = &cfg->keys[index];
-    unsigned at = 0;
-    while (k->uids[at] != uid)
-        at++;
-    memmove(&k->uids[at], &k->uids[at + 1], (k->uid_count - at - 1u) * sizeof(k->uids[0]));
-    k->uid_count--;
-    k->uids[k->uid_count] = 0;
+    key_drop(k, uid);
+    if (!key_has_ordinary(k))           // "may sudo" goes with the last user other than root
+        key_drop(k, CONFIG_UID_SUDO);
     if (k->uid_count == 0) {
         config_key_remove(cfg, index);
         if (key_removed)
