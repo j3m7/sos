@@ -167,8 +167,8 @@ void wg_file_free(char *text, size_t len) {
 }
 
 static const shell_io_t io = {.name = "ssh0"};
-static shell_t root = {.io = &io, .uid = 0, .user = "root"};
-static shell_t alice = {.io = &io, .uid = 1000, .user = "alice"};
+static shell_t root = {.io = &io, .login_uid = 0, .login_user = "root"};
+static shell_t alice = {.io = &io, .login_uid = 1000, .login_user = "alice"};
 
 static const char *type(shell_t *sh, const char *a) {
     char w[64];

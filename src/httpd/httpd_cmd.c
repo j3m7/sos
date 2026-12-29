@@ -128,7 +128,7 @@ static void check(shell_t *sh, const char *target) {
     c->conf = NULL;
     int st = httpd_path_parse(target, &c->p);
     // Why something isn't served tells what is there, so a user asks about their own only.
-    const char *user = sh->user;
+    const char *user = shell_user(sh);
     bool own = shell_is_root(sh) || (c->p.user[0] && !strcmp(c->p.user, user));
     if (!st && own) {
         char why[HTTPD_RULES_WHY_MAX];

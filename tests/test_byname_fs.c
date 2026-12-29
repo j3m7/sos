@@ -47,12 +47,12 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
            : uid == 1001 ? &BOB : uid == SHELL_UID_NOBODY ? &FS_USER : NULL;
 }
 const fs_cred_t *files_cred(const shell_t *s) {
-    const fs_cred_t *c = files_cred_own(s->uid);
+    const fs_cred_t *c = files_cred_own(s->login_uid);
     return c ? c : &FS_USER;
 }
 // script_rights.c's rule: a script runs as its starter's user, root's as "nobody".
 uint16_t script_uid(const shell_t *s) {
-    return s->uid == SHELL_UID_ROOT ? SHELL_UID_NOBODY : s->uid;
+    return s->login_uid == SHELL_UID_ROOT ? SHELL_UID_NOBODY : s->login_uid;
 }
 
 // Lua's gate (files/stage.c, groups.md §5), stood in for: the one gate, and the answer for the
@@ -116,8 +116,8 @@ static shell_t sh;
 
 static void as(uint16_t uid, const char *name) {
     memset(&sh, 0, sizeof(sh));
-    sh.uid = uid;
-    snprintf(sh.user, sizeof(sh.user), "%s", name);
+    sh.login_uid = uid;
+    snprintf(sh.login_user, sizeof(sh.login_user), "%s", name);
     strcpy(sh.cwd, "/home/alice");
 }
 

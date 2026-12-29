@@ -190,8 +190,8 @@ const tls_stats_t *tls_stats(const tls_conn_t *c) { CHECK(c == &conn && opened);
 // --- driving it --------------------------------------------------------------------------------------
 
 static shell_io_t io = {.name = "ssh0"};
-static shell_t sh = {.io = &io, .uid = 1000, .user = "alice"};
-static shell_t sh2 = {.io = &io, .uid = 1001, .user = "bob"};
+static shell_t sh = {.io = &io, .login_uid = 1000, .login_user = "alice"};
+static shell_t sh2 = {.io = &io, .login_uid = 1001, .login_user = "bob"};
 
 static void command_on(shell_t *s, const char *line) {
     static char copy[600];

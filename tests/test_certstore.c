@@ -391,8 +391,8 @@ TEST(approve_and_forget_are_roots_on_any_channel) {
         static shell_t u;
         memset(&u, 0, sizeof(u));
         u.io = who == 2 ? &io_console : &io_ssh;
-        u.uid = who == 0 ? 0 : 1000;
-        snprintf(u.user, sizeof(u.user), "%s", who == 0 ? "root" : "alice");
+        u.login_uid = who == 0 ? 0 : 1000;
+        snprintf(u.login_user, sizeof(u.login_user), "%s", who == 0 ? "root" : "alice");
         nth_bind(&u);
         out[0] = '\0';
         job_failed = false;

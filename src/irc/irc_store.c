@@ -21,12 +21,12 @@
 
 // The file's path. NULL, or why there is none.
 static const char *path_of(const shell_t *sh, char *out, size_t cap) {
-    if (!sh->uid) {
+    if (!shell_uid(sh)) {
         snprintf(out, cap, "%s", CARD_CONF NAME);
         return NULL;
     }
     char home[SHELL_PATH_MAX];
-    files_home_dir(sh->uid, sh->user, home, sizeof(home));
+    files_home_dir(shell_uid(sh), shell_user(sh), home, sizeof(home));
     if (!strcmp(home, "/"))
         return "you have no home directory on the card to keep settings in";
     snprintf(out, cap, "%s" NAME, home);
@@ -51,7 +51,7 @@ const char *irc_store_load(shell_t *sh, irc_conf_t *c, bool *found) {
     if (err != FS_OK)
         return fs_strerror(err);
     *found = true;
-    return n == sizeof(text) ? "larger than a settings file" : irc_conf_parse(sh->uid, text, n, c);
+    return n == sizeof(text) ? "larger than a settings file" : irc_conf_parse(shell_uid(sh), text, n, c);
 }
 
 const char *irc_store_save(shell_t *sh, const irc_conf_t *c) {

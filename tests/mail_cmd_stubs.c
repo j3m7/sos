@@ -475,8 +475,8 @@ static bool begin(shell_t *sh, int argc, const char *const *argv) {
 // Who the shell is: the console is root; over SSH it is root or an ordinary user (alice), by
 // W.ssh_root, as a login's user is (docs/design/users.md §6).
 static void set_user(shell_t *sh, uint16_t uid, const char *name) {    // shell_set_user()
-    sh->uid = uid;
-    snprintf(sh->user, sizeof(sh->user), "%s", name);
+    sh->login_uid = uid;
+    snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 static void as_the_user(void) {
@@ -752,7 +752,7 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
 }
 
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh && sh->io ? files_cred_of(sh->uid) : &FS_USER;
+    return sh && sh->io ? files_cred_of(sh->login_uid) : &FS_USER;
 }
 
 const char *files_user_name(uint16_t uid) {

@@ -87,7 +87,7 @@ static shell_t shell_as(const shell_io_t *io, uint16_t uid) {
     shell_t sh;
     memset(&sh, 0, sizeof(sh));
     sh.io = io;
-    sh.uid = uid;
+    sh.login_uid = uid;
     return sh;
 }
 
@@ -157,7 +157,7 @@ TEST(a_record_never_moves_or_changes_meaning) {
 // hers, at the same place.
 TEST(a_kept_record_outlives_its_shell) {
     shell_t sh = shell_as(&io_ssh, ALICE);
-    const fs_cred_t *kept = files_cred_own(sh.uid);
+    const fs_cred_t *kept = files_cred_own(sh.login_uid);
     memset(&sh, 0, sizeof(sh));                     // the shell is gone
     sh = shell_as(&io_ssh, BOB);                    // and its slot is bob's
     CHECK(files_cred(&sh) != kept);
