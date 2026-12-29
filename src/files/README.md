@@ -18,7 +18,8 @@ left out, and `sd_stubs.c` has the one name the rest still refers to (the crash 
   core 1, where a card job calls the driver and `log_msg()` isn't safe, it hands the formatted
   line to the job's sink (`sdcard_log_core1()`), or drops and counts it when there is none
   (`sdcard_log_core1_dropped()`). `tools/lint-sd-log.py` keeps the log's own calls out of the
-  card's core 1 code (`sdcard.c`, `sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfault.c`).
+  card's core 1 code (`sdcard.c`, `sdcrypt.c`, `readahead.c`, `sdstat.c`, `sdfail.c`,
+  `sdfault.c`).
 - **Mounting:** `sdcard_mount()` mounts the card the first time something needs it: a file
   command, SFTP, or the TLS root certificates. Not after `sd unmount` (or a card job): then
   `mount()` refuses everyone until `sd mount`, a card put in (card detect) or a confirmed
@@ -201,7 +202,7 @@ and logs the summary when the task ends; then the memory is wiped and freed and 
 leaving the card unmounted by hand. A cancel (Ctrl-C, `kill`, the session's end) asks the task
 to stop and waits `CARD_JOB_STOP_WAIT_MS` for it; one that hasn't stopped by then is left to
 `card_job_poll()` (main loop), which finishes it and logs its summary, after "stopping (waiting
-for the card)". While a job runs, `sd` and `sd info` show `card_job_progress()`; other card
+for the card)". While a job runs, `sd` and `sd info` show `card_job_progress()` and the card's errors; other card
 users are told "the card is in use by <job>"; the `card` health check is busy with "<job>
 running".
 
@@ -707,6 +708,19 @@ and its error lines (`sdstat_error_line()`, from `sdcard.c`'s `error_message_pri
 the driver calls from inside itself counts and returns**: no formatting, no log, no call into
 `sdcard.c`, the file system or the log files, no waiting. The `sdstat-leaf` host test checks that
 `sdstat.c` references nothing but `countcheck_sd_kind()`.
+
+## `sdfail.c`: the failure that is kept (pure, host tested)
+
+A card that stops answering fails every call after it, and the log in RAM (4 KB) is soon full of
+those. `sdstat.failed` keeps the first failure of the last run of them: what was asked, where,
+the driver's code, the time, the card job, the clock and the sectors written since the card was started.
+A write that works ends a run (not in a format, where lwext4 lets go of its blocks after the write
+that failed), and so do a mount that works and a card job that has the card; a read ends only a run
+that began with a read. A start of the card alone doesn't: the retry of every minute can start a
+card that then gives no data. The record stays until another run begins. `sd info` shows it, mounted or
+not, and `format_run()` words a failed format with it. Of a run's failed writes `sdcard.c` logs
+the first `SDFAIL_WRITES_SAID`, then one line for the others: when a write works, the card is
+started again, its job ends, or a second after the last (`sdcard_poll()`).
 
 The log writer's quiet remount waits a minute after any mount attempt
 (`sdcard_last_mount_us()`), so a failed mount (about 4 s on a card that won't initialise) and

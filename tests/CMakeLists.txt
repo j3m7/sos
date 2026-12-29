@@ -355,6 +355,12 @@ add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c
 target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
 add_test(NAME readahead COMMAND test_readahead)
 
+# src/files/sdfail.c: the failure kept of a card's last run of them, its texts, and which failed
+# writes are logged.
+add_executable(test_sdfail test_sdfail.c ${SOS_ROOT}/src/files/sdfail.c)
+target_include_directories(test_sdfail PRIVATE ${SOS_ROOT}/src)
+add_test(NAME sdfail COMMAND test_sdfail)
+
 # src/files/bounce.c (docs/design/ext4.md §5.3): card sectors through an SRAM buffer, against a
 # fake card: the chunks, the buffer the card is given, and a failed chunk.
 add_executable(test_bounce test_bounce.c ${SOS_ROOT}/src/files/bounce.c)
@@ -4144,6 +4150,7 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
+        ${SOS_ROOT}/src/files/sdfail.c
         ${SOS_ROOT}/src/core/countcheck.c ${SOS_ROOT}/src/fs/ext4_card.c ${SD_MOUNT_DRIVER})
     target_include_directories(test_sd_mount PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
         ${SOS_ROOT}/src)
@@ -4204,6 +4211,12 @@ if (TARGET wolfcrypt_host)
         a_format_is_refused_when_the_erase_did_nothing
         a_format_is_refused_when_the_erase_left_data
         a_format_with_erase_needs_an_erase_command
+        a_format_says_where_the_card_stopped
+        a_job_has_its_own_first_failure
+        a_format_names_the_write_that_ended_it
+        a_retry_keeps_the_first_failure
+        a_card_taken_out_keeps_its_first_failure
+        failed_writes_are_said_together
         a_format_stops_when_an_erase_is_refused
         a_format_stops_when_an_erase_is_late
         a_format_stops_at_a_sector_it_cannot_read

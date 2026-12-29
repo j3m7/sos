@@ -529,6 +529,7 @@ set(SOS_SOURCES_FILES
     src/fs/fs.c                     # the file layer (src/fs/README.md); its ext4 backend below
     src/fs/fs_table.c               #   the open-file table
     src/fs/fs_gets.c
+    src/files/sdfail.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c

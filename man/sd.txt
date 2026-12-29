@@ -31,7 +31,12 @@ DESCRIPTION
     since the card was last started and since boot: reads and writes that failed
     after the driver's retries, errors it retried, and timeouts (what the sd-bus
     health check judges; see 'health'), and whose the card is ('owners:', see
-    OWNERS below). On an ext4 card its 'memory:' line is the file system's own:
+    OWNERS below). Once something failed, a 'failed:' line gives the first
+    failure of the last run of them: what was asked of the card, where, what it
+    answered, when, in which card job, the SPI clock then and how much had been
+    written. The errors and that line are shown for a card that isn't mounted
+    too, and stay until the board restarts ('failed:' until the next such run).
+    On an ext4 card its 'memory:' line is the file system's own:
     what it holds of its budget, its small blocks now and at most since boot,
     and the SRAM it may still take, which mail counts before a sync or a send.
     Its 'cache:' line counts the small records of the blocks held in memory:
