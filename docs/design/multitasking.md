@@ -1,6 +1,6 @@
 # Several programs on core 1: overview
 
-Status (2026-12-28): **the plan, nothing of it is built.** The user agreed to a first form of it on 2026-12-27 (§7), and on 2026-12-28 narrowed it to several
+Status (2026-12-28): **the plan. Step 1 is built** (2026-12-29), nothing else of it. The user agreed to a first form of it on 2026-12-27 (§7), and on 2026-12-28 narrowed it to several
 programs on core 1, on the Plus 2 W. SSH, the shell and every command stay on core 0 as they are. Each step gets a design note of its own before
 its code. §8 says what is not verified.
 
@@ -15,7 +15,7 @@ that study found several things that hold here too, and they are worked in.
 | Takes turns | cooperatively: jobs work in small steps | not at all: a second task is refused |
 | Wakes | on events ([wake-on-event.md](wake-on-event.md)) | when its task starts, or its answer is there |
 | Privilege | all of it | the runner has it. Native programs don't, nor do scripts on the Plus 2 W |
-| A fault | resets the board | of a boxed task: ends the task, and core 1 is reset |
+| A fault | resets the board | of a boxed task: ends the task |
 
 A program reaches files, the network and the screen by a call: the runner checks it and puts it in a mailbox, and
 core 0's loop serves it ([native.md](native.md) §5).
@@ -145,7 +145,7 @@ All on the Plus 2 W.
 | # | What | Judged by |
 |---|---|---|
 | 1 | Ending a program without a reset of core 1, one at a time as now ([program-end.md](program-end.md)) | The hostile programs, one after the other, with no reset; nothing of one is left for the next. **If this fails, the work stops** |
-| 2 | Two programs, switching when one waits, each with its own memory and files; fair turns on core 0 | A mail reader left open beside an IRC client. Neither reaches the other's memory; one ends and the other goes on |
+| 2 | Two programs, switching when one waits, each with its own memory and files; fair turns on core 0 ([two-programs.md](two-programs.md)) | A mail reader left open beside an IRC client. Neither reaches the other's memory; one ends and the other goes on |
 | 3 | The timer; a script beside programs | A program that only computes beside one that is used |
 | 4 | `ps` and `kill`, up to four programs, pipes from program to program | A compile in the background, a pipe of two programs, and a third in front |
 
