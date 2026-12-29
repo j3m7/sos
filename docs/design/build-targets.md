@@ -70,8 +70,8 @@ refuses any other at configure time:
 |---|---|---|---|
 | `pico2_w` | `adalogger` (default) | `debug`, `release`, `minsize` | dev-1, dev-2 |
 | `pico2_w` | `none` | `pico2w-none`, `pico2w-none-release` | dev-2 (no card) |
-| `pimoroni_pico_plus2_w_rp2350` | `adalogger` | `plus2w`, `plus2w-release` | dev-3, with its card and RTC (fitted 2026-12-06) |
-| `pimoroni_pico_plus2_w_rp2350` | `none` | `plus2w-none`, `plus2w-none-release` | dev-3 |
+| `pimoroni_pico_plus2_w_rp2350` | `adalogger` | `plus2w`, `plus2w-release` | none: dev-3, with its card and RTC, was retired 2026-12-29 |
+| `pimoroni_pico_plus2_w_rp2350` | `none` | `plus2w-none`, `plus2w-none-release` | none: dev-3 was retired 2026-12-29 |
 
 - **The board decides** the pin table, flash size, the sensors (VSYS on GPIO29 or GPIO43) and the
   LED (board-plus2w.md §3). The plain Pico 2's row and code (`core/board.c`'s
