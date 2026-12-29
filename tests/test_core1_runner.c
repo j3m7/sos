@@ -323,6 +323,15 @@ TEST(one_of_two) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
     CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // no third
     CHECK(strstr(core1_places_refusal(&placed), "two programs already"));
+    CHECK_EQ(rings, 1);                 // the second one's start
+    core1_place_news(p);
+    CHECK(p->news && rings == 1);       // it waits for nothing
+    p->waiting = CORE1_WAIT_CORE0;
+    core1_place_news(p);
+    CHECK(p->news && !q->news && rings == 2);
+    p->waiting = CORE1_WAIT_NONE;
+    p->news = false;
+    rings = 0;
     core1_place_stop(p);
     CHECK_EQ(rings, 1);                 // it may be waiting while the other one computes
     CHECK(!q->stop && !core1_places_stopping());
@@ -349,6 +358,7 @@ TEST(one_of_two) {
 // `core1 stop` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
 TEST(a_stop_for_the_whole_task) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
+    rings = 0;
     core1_stop();
     CHECK(p->stop && q->stop);
     CHECK_EQ(rings, 1);

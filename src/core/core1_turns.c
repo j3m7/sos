@@ -25,7 +25,8 @@ CORE1_PRIV static core1_stand_t loop;           // core1_places_run(), while a p
 CORE1_PRIV static core1_place_t *turn;          // whose it is
 CORE1_PRIV static core1_place_t *ready;         // whose table the MPU has, and the fault handler its bounds
 CORE1_PRIV static uint64_t turn_from;
-CORE1_PRIV static bool ticking;                 // the alarm is on: only while core 1 has nothing to do
+CORE1_PRIV static enum { OFF, FOR_IDLE, FOR_TURN } alarm;       // what core 1's timer is on for
+CORE1_PRIV static uint64_t turn_ends;           // FOR_TURN: the program that runs is left then, for the other one
 CORE1_PRIV static volatile bool may_leave;      // core 0's
 
 #ifdef SOS_BOX_TEST
@@ -60,6 +61,8 @@ _Static_assert(offsetof(core1_stand_t, limit) == 0 && offsetof(core1_stand_t, sp
 static void to_loop(core1_place_t *p, bool idle) {
     p->idle = idle;
     core1_turn(&p->stand, &loop);
+    p->news = false;                    // before the look for what it waits for
+    __dmb();
 }
 
 // Where a place begins. It says itself that it is over, and nothing after it: core 0 may free its memory then, and start
@@ -84,16 +87,51 @@ void core1_place_wait(core1_place_t *p, uint64_t until) {
     to_loop(p, true);
 }
 
-// Whether the other place is to have its turn before `p` goes on. One that core 0 wants to end has it at once.
+static bool has_program(const core1_place_t *q) {
+    int st = q->state;
+    return st == CORE1_START || st == CORE1_RUNNING;
+}
+
+// Whether the other place is to have its turn before `p` goes on. One that begins, that core 0 wants to end, or whose
+// wait is over has it at once; one that was going on when it gave way, after `p` has had its time.
 static bool other_is_due(const core1_place_t *p) {
+    uint64_t now = time_us_64();
     for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
-        int st = q->state;
-        if (q == p || (st != CORE1_START && st != CORE1_RUNNING))
+        if (q == p || !has_program(q))
             continue;
-        if (core1_place_leaves(q) || time_us_64() - turn_from >= CORE1_TURN_US)
+        if (q->state == CORE1_START || core1_place_leaves(q))
+            return true;
+        if (q->idle ? q->news || now >= q->until : now - turn_from >= CORE1_TURN_US)
             return true;
     }
     return false;
+}
+
+static void alarm_off(void) {
+    if (alarm != OFF)
+        core1_tick_stop();
+    alarm = OFF;
+}
+
+// The timer takes the program out when the other one's sleep ends or its turn comes, just as core 0's bell does.
+static void set_turns_end(const core1_place_t *p) {
+    uint64_t at = UINT64_MAX;
+    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
+        if (q == p || !has_program(q))
+            continue;
+        uint64_t due = q->idle ? q->until : turn_from + CORE1_TURN_US;
+        if (due < at)
+            at = due;
+    }
+    if (at == UINT64_MAX) {
+        alarm_off();
+        return;
+    }
+    if (alarm == FOR_TURN && turn_ends == at)
+        return;
+    alarm = FOR_TURN;
+    turn_ends = at;
+    core1_tick_at(at, box_ring_own);
 }
 
 void core1_place_pause(core1_place_t *p) {
@@ -110,10 +148,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
             to_loop(p, false);
             continue;
         }
-        if (ticking) {                  // while a program runs, the only interrupts are core 0's
-            core1_tick_stop();
-            ticking = false;
-        }
+        set_turns_end(p);
         if (ready != p) {
             fault_contain((const void *)(uintptr_t)p->frames.start, p->frames.end - p->frames.start, true, true);
             core1_mpu_box(&p->table);
@@ -122,8 +157,9 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         }
         core1_pulse.waiting = CORE1_WAIT_NONE;
         box_back_t back = box_go(regs, rings);
-        if (back != BOX_LOOK)           // (a ring: it has asked for nothing, and goes on if it may)
+        if (back != BOX_LOOK)
             return back;
+        turn_ends = 0;                  // a ring: it has asked for nothing, and goes on if it may. The timer may be used up
     }
 }
 
@@ -145,15 +181,13 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
 static void idle(uint8_t waiting, uint64_t until) {
     core1_pulse.waiting = waiting;
     if (until == UINT64_MAX) {
-        if (ticking)
-            core1_tick_stop();
-        ticking = false;
+        alarm_off();
         __wfe();
         return;
     }
-    if (!ticking)
-        core1_tick_resume();
-    ticking = true;
+    if (alarm != FOR_IDLE)
+        core1_tick_start(core1_tick_nothing);
+    alarm = FOR_IDLE;
     core1_pulse.beats++;
     core1_sleep(until);
 }
@@ -163,7 +197,7 @@ void core1_places_run(void *stack) {
     core1_tick_stop();                  // core 1's loop has just started it
     box_switch_init(false);
     turn = ready = NULL;
-    ticking = false;
+    alarm = OFF;
     __asm volatile("mrs %0, msplim" : "=r"(limit));     // the whole stack's, since core 1's launch
     __asm volatile("msr msplim, %0" : : "r"(low + CORE1_PLACES * CORE1_PLACE_STACK));
     for (;;) {
@@ -200,9 +234,7 @@ void core1_places_run(void *stack) {
             break;
         idle(waiting, until);
     }
-    if (ticking)
-        core1_tick_stop();
-    ticking = false;
+    alarm_off();
     core1_mpu_own();
     __asm volatile("msr msplim, %0" : : "r"(limit));
 }

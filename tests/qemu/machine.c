@@ -71,6 +71,12 @@ void multicore_doorbell_set_other_core(uint bell) {
     REG(TIMER + 4) = 1;
     REG(TIMER) = 9;
 }
+void multicore_doorbell_set_current_core(uint bell) {
+    (void)bell;
+    REG(TIMER + 8) = 0;                 // once
+    REG(TIMER + 4) = 1;
+    REG(TIMER) = 9;
+}
 void multicore_doorbell_clear_current_core(uint bell) {
     (void)bell;
     REG(TIMER) = 0;

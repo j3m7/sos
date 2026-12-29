@@ -101,7 +101,7 @@ const core1_mem_t *core1_place_memory(const core1_place_t *p) {
 
 const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const core1_place_job_t *job) {
     unsigned i = no(p);
-    p->stop = p->mark = false;          // the bell itself is never taken back: a ring too many does no harm
+    p->stop = p->mark = p->news = false;    // the bell itself is never taken back: a ring too many does no harm
     own[i].job = *job;
     own[i].stopping = (core1_stop_t){0};
     own[i].ring = (core1_ring_t){0};
@@ -110,6 +110,7 @@ const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const 
     if (core1_kind()) {
         __dmb();
         p->state = CORE1_START;
+        box_ring();                     // the other one may compute
         __sev();
         return NULL;
     }
@@ -165,6 +166,15 @@ void core1_place_stop(core1_place_t *p) {
     __sev();
     if (running() > 1)
         box_ring();
+}
+
+// Without the ring it would have to wait for the end of the other one's turn.
+void core1_place_news(core1_place_t *p) {
+    p->news = true;
+    __dmb();
+    if (p->waiting != CORE1_WAIT_NONE && running() > 1)
+        box_ring();
+    __sev();
 }
 
 void core1_places_stop(void) {

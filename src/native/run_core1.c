@@ -190,7 +190,6 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
 
     begin(t, l->entry, l->stack_top, 0, (uint32_t[3]){ t->argc, t->argv, t->envp }, l->table_at);
-    t->begun = true;
     for (;;) {
         if (core1_place_leaves(p))
             return NATIVE_STOPPED;

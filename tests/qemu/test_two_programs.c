@@ -47,8 +47,13 @@ static uint32_t naps;
 void loop_wake(uint32_t classes) { (void)classes; }
 void meter_core1_is(meter_id_t line) { (void)line; }
 uint64_t time_us_64(void) { return clock_us; }
-void core1_tick_stop(void) {}
-void core1_tick_resume(void) {}
+// The timer: agent() looks whether it is due.
+static uint64_t alarm_at;               // 0: off
+static void (*alarm_fn)(void);
+void core1_tick_nothing(void) {}
+void core1_tick_stop(void) { alarm_at = 0; }
+void core1_tick_start(void (*fn)(void)) { alarm_at = 1; alarm_fn = fn; }
+void core1_tick_at(uint64_t at, void (*fn)(void)) { alarm_at = at ? at : 1; alarm_fn = fn; }
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
 static const core1_regions_t *loaded;   // whose table the MPU has
 void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
@@ -87,6 +92,7 @@ NAKED p_work(void) {
 }
 #define RESULT 41u
 NAKED p_loop(void) { __asm volatile("movs r1, #1\n str r1, [r0]\n b .\n"); }
+NAKED p_counts(void) { __asm volatile("1: adds r1, #1\n str r1, [r0]\n b 1b\n"); }      // never calls
 NAKED p_waits(void) { __asm volatile("movs r0, #4\n svc #0\n b .\n"); }     // for ever
 NAKED p_sleeps(void) { __asm volatile("movs r0, #3\n svc #0\n movs r0, #1\n svc #0\n b .\n"); }
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
@@ -167,6 +173,7 @@ static act_t act;
 static unsigned act_on, live;           // which place; how many are to end before the loop may
 static bool again;                      // place 0 gets a new program each time it is over
 static uint32_t agains;
+static uint32_t both_end_at;            // two that only compute are left then
 static bool then_ends_other;            // once place 0 is over, place 1's program is left: it would go on for ever
 
 static void start(unsigned i, void (*fn)(void)) {
@@ -205,11 +212,22 @@ void agent(void) {
         say("FAILED: %s, %lu %lu: it never ends\n", doing, (unsigned long)doing_n, (unsigned long)doing_m);
         leave(6);
     }
+    if (alarm_at && clock_us >= alarm_at) {
+        alarm_at = clock_us + CORE1_TICK_US;
+        alarm_fn();
+    }
+    if (both_end_at && ticks == both_end_at) {
+        both_end_at = 0;
+        core1_place[0].mark = core1_place[1].mark = true;
+        box_ring();
+    }
     unsigned running = 0;
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         if (job[i].asked) {
             job[i].asked = false;
             job[i].answered = true;
+            core1_place[i].news = true;     // core1_place_news()
+            box_ring();
         }
         if (again && i == 0 && core1_place[0].state == CORE1_DONE) {
             CHECK(job[0].end == EXITED && is_right(0));
@@ -352,7 +370,7 @@ int tests(void) {
     at_any("one that calls is left", p_chats, MARK, 0, CUT, 6000, 17);
 
     doing = "one that waits is stopped while the other computes";
-    for (doing_n = 1; doing_n < 3000; doing_n += 13) {
+    for (doing_n = 1; doing_n < 12000; doing_n += 47) {
         start(0, p_waits);
         start(1, p_loop);
         core0_in(doing_n, STOP, 0);
@@ -360,6 +378,33 @@ int tests(void) {
         run();
         CHECK(job[0].end == STOPPED && job[1].end == CUT);
     }
+
+    // One that never calls: the other one's answers, its sleep's end and its turn come all the same.
+    doing = "one that works beside one that computes";
+    core1_turns = 0;
+    for (doing_n = 0; doing_n < 20; doing_n++) {
+        start(0, p_work);
+        start(1, p_counts);
+        then_ends_other = true;
+        run();
+        CHECK(job[0].end == EXITED && is_right(0) && ticks < 40);
+        CHECK(job[1].end == CUT && data[1][0]);
+    }
+    doing = "one that sleeps beside one that computes";
+    start(0, p_sleeps);
+    start(1, p_counts);
+    then_ends_other = true;
+    run();
+    CHECK(job[0].end == EXITED && ticks < 20 && job[1].end == CUT);
+    doing = "two that compute";
+    start(0, p_counts);
+    start(1, p_counts);
+    both_end_at = 400;
+    core1_turns = 0;
+    run();
+    CHECK(job[0].end == CUT && job[1].end == CUT);
+    say("  two that compute: %lu and %lu rounds, %lu turns\n", (unsigned long)data[0][0], (unsigned long)data[1][0], (unsigned long)core1_turns);
+    CHECK(data[0][0] > data[1][0] / 2 && data[1][0] > data[0][0] / 2 && core1_turns > 60 && core1_turns < 140);
 
     doing = "faults";
     for (doing_n = 0; doing_n < 40; doing_n++) {

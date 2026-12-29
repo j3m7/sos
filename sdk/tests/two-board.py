@@ -7,7 +7,7 @@
 
 The user (--user, claude) must be allowed to run native programs, and `cc` be on the board. Build the programs first:
 `just test-sdk`, or sdk/tests/programs.sh. The screens need in_screen as well, which
-ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, cron, compile.
+ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, cron, compile.
 Files go to ~/two and are removed at the end. No flashing, no restart.
 Exit status 0: every line was as it must be, and the board never restarted.
 """
@@ -31,7 +31,7 @@ ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "cron", "compile"]
+STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "cron", "compile"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -39,7 +39,7 @@ if why:
 KEY = [os.path.expanduser(x) for x in KEYS.get(args.user, [])]
 OUT = os.path.join(ROOT, "sdk/out")
 PROGRAMS = ["hello", "read_sram", "run_data", "write_code", "write_flash", "deep_stack", "loop", "flood", "sleeps", "bad_calls",
-            "bad_spans", "forged_return", "dirty", "doubles", "ask", "keeps", "in_screen"]
+            "bad_spans", "forged_return", "dirty", "doubles", "ask", "keeps", "spins", "in_screen"]
 FAULT = r"native: .*stopped: .*(at 0x|stack|memory)"
 STOPPED = r"^native: .*stopped"
 bad = 0
@@ -174,14 +174,20 @@ def waits():
         stop("loop")
         t.join()
     with Beside("native loop", 1.0):
-        box = []
-        t = threading.Thread(target=lambda: box.append(p.run("native hello", 60)))
-        t.start()
-        time.sleep(3.0)
+        began = time.monotonic()
+        out = lines(p, ["native hello"] * 10)
+        say(exact("hello", out) == 10, f"ten start beside one that computes: {(time.monotonic() - began) * 100:.0f} ms each")
         stop("loop")
+    with Beside("native loop", 1.0):            # both compute: each has its turns
+        t = threading.Thread(target=lambda: p.run("native loop", 60))
+        t.start()
+        time.sleep(1.5)
+        for n in (2, 1):
+            began = time.monotonic()
+            r.run(f"core1 stop {n}" if n == 2 else "core1 stop")
+            time.sleep(1.2)
         t.join()
-    say("waiting for core 1:" in box[0] and "loop is computing" in box[0] and exact("hello", box[0]) == 1,
-        f"one that has to wait to begin: {box[0]!r}")
+    say("nothing" in r.run("core1"), "two that compute are both stopped")
     out = p.run("native hello | native ask", 30)
     say("can't be piped" in out and "[hello]" not in out and "nothing" in r.run("core1"), f"no pipe between two: {out!r}")
 
@@ -275,6 +281,55 @@ def screens():
     say("nothing" in r.run("core1"), "both are gone")
 
 
+def turns():
+    """What one that only computes loses to the other, and what a key waits beside it."""
+    def spins():
+        m = re.search(r"^ms (\d+)", p.run("native spins", 60), re.M)
+        return int(m.group(1)) if m else 0
+
+    alone = sorted(spins() for _ in range(3))[1]
+    say(alone > 1000, f"computes alone: {alone} ms")
+    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 6),
+                             ("native loop", "one that computes too", 2.2)):
+        with Beside(line):
+            took = spins()
+            stop(line.split()[1])
+        say(0 < took < alone * most, f"beside {name}: {took} ms, {took / alone * 100 - 100:+.1f} %")
+    global q
+    q.close()
+    a = shell(args.user, "-tt")
+    try:
+        a.run("cd two")
+        for line in (None, "native loop"):
+            t = threading.Thread(target=lambda: p.run(line, 60))
+            if line:
+                t.start()
+                time.sleep(1)
+            a.write("native in_screen keys ann\r")
+            a.wait_for(r"ann got -, 0", 10)
+            waits = []
+            for i in range(1, 41):
+                began = time.monotonic()
+                a.write("abcdefgh"[i % 8])
+                a.wait_for(rf"ann got {'abcdefgh'[i % 8]}, {i}(?!\d)", 10)
+                waits.append((time.monotonic() - began) * 1000)
+                time.sleep(0.05)
+            a.write("q")
+            a.wait_for(r"ann is done", 10)
+            if line:
+                stop("loop")
+                t.join()
+            waits.sort()
+            say(waits[20] < 100, f"a key {'beside one that computes' if line else 'alone'}: {waits[20]:.0f} ms in the middle, {waits[36]:.0f} for the slowest tenth, {waits[-1]:.0f} at most")
+    except boardio.Error as e:
+        say(False, f"turns: {e}")
+    finally:
+        a.close()
+        time.sleep(1)
+        q = shell(args.user)
+        q.run("cd two")
+
+
 def cron():
     """An entry's program starts beside one that runs, and is skipped beside two."""
     out = p.run("cron add every 6h -- native two/hello")
@@ -302,11 +357,11 @@ def cron():
             time.sleep(4)
             out = p.run("cat /home/%s/cron.log" % args.user)
             say("core 1" not in p.run("cron") and exact(f"cron {n}: hello", out) == 2, f"it runs again once a place is free: {out.strip()[-160:]!r}")
-        with Beside("native loop"):                 # it computes: the entry can't begin, and doesn't hold up cron for ever
+        with Beside("native loop"):                 # one that only computes doesn't keep it out
             p.run(f"cron run {n}")
-            time.sleep(34)
+            time.sleep(4)
             out = p.run("cat /home/%s/cron.log" % args.user)
-            say("no time for it in 30 s" in out and "running: nothing" in p.run("cron status"), f"given up beside one that computes: {out.strip()[-200:]!r}")
+            say(exact(f"cron {n}: hello", out) == 3, f"cron's beside one that computes: {out.strip()[-160:]!r}")
             stop("loop")
     finally:
         p.run(f"cron del {n}")
@@ -346,7 +401,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "cron": cron, "compile": compile_}[step]()
+        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "cron": cron, "compile": compile_}[step]()
 finally:
     for s in (p, q, r):
         s.close()
