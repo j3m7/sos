@@ -199,9 +199,10 @@ static const count_t expected[] = {
     {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
     {"time/time_cmd.c", 9, 0, 2, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
-    {"cron/cron.c", 1, 0, 10, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
+    {"cron/cron.c", 1, 0, 11, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
-                                                   // -u and stop, the credential of the run); cron_restart_allowed():
+                                                   // -u and stop, the credential of the run); a root entry's program is
+                                                   // looked at as nobody, whom it runs as; cron_restart_allowed():
                                                    // root (a root entry's runner is root's); its channel is not the console
     {"script/script_host.c", 0, 0, 3, 0, 0},             // `core1` names a root-started script "root"; root's script runs as nobody;
                                                    // a user's cron task is theirs, a root one nobody's

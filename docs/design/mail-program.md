@@ -324,7 +324,7 @@ the folder it is in carries out and `u` takes back. INBOX is always written so h
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
 memory together, 3 MB with the program, which is what its file asks for.
 
-*Not yet:* cron.
+*Cron* starts it: `cron add every 15m -- native bin/pmail sync work`.
 
 **Fuzzers:** `fuzz_mail_app_state` (the state's file and the requests) and `fuzz_mail_app_sync` (the sync against a hostile server). *A limit they
 showed:* if a server announces a size that is far too small, only the message's header is kept; if the state is lost after that, the sync takes that

@@ -215,6 +215,9 @@ const fs_cred_t *cron_port_cred(uint16_t uid) {
         return &root_cred;
     if ((int)uid == no_cred_uid)
         return NULL;
+    static const fs_cred_t nobody = {.uid = SHELL_UID_NOBODY, .gid = SHELL_UID_NOBODY};
+    if (uid == SHELL_UID_NOBODY)
+        return &nobody;
     return uid >= 1000 && uid < 1004 ? &creds[uid - 1000] : NULL;
 }
 void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
@@ -373,7 +376,7 @@ const char *cron_port_session(const shell_t *s) {
     return s->io->console ? "console" : "ssh test";
 }
 // What cron add says to a line that isn't a Lua task (#1137's options in it).
-#define GIVE_PATH "cron: give the path to the script (lua <file> or sh <file>)"
+#define GIVE_PATH "cron: give the path (lua <file>, sh <file> or native <file>)"
 #define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
@@ -405,6 +408,10 @@ void cron_port_lua_stop(uint32_t handle) {
     if (handle == lua_handle)
         lua_stops++;
 }
+
+static cron_core1_t core1_is;
+static int native_runs;
+cron_core1_t cron_port_core1(void) { return core1_is; }
 
 static int shells_gone;
 void cron_port_shell_gone(shell_t *s) {
@@ -518,6 +525,10 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         script_command(s, argc, argv, &ff_fs);
         return true;
     }
+    if (!strcmp(argv[0], "native")) {
+        native_runs++;
+        return true;
+    }
     if (!strcmp(argv[0], "say")) {
         for (int i = 1; i < argc; i++)
             shell_printf(s, "%s%s", i > 1 ? " " : "", argv[i]);
@@ -604,7 +615,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("pwdx"), H("whoru"), H("logchg"),
+    H("sh"), H("say"), H("native"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -708,6 +719,7 @@ static void fresh(void) {
     ulog[0] = 0;
     ulog_why = NULL;
     lua_uid = 9999;
+    core1_is = CRON_CORE1_FREE;
     lua_user[0] = 0;
     tab_writes = 0;
     off = off_save_fails = false;
@@ -1686,7 +1698,7 @@ TEST(a_bad_table_file) {
     log_clear();
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:1: conf reset: only on the serial console; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path to the script (lua <file> or sh <file>); "
+    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path (lua <file>, sh <file> or native <file>); "
                  "not loaded"));
     CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p | -s] [-m <size>] <file>', "
                  "nothing else"));
@@ -1750,6 +1762,91 @@ TEST(a_script_is_any_path_the_runner_may_run) {
     cron_poll();
     CHECK_EQ(probes, 0);
     CHECK(in_log("cron: 1 entry loaded"));
+    cron_reset();
+}
+
+// `native <file>`: a command as any other, but it needs core 1.
+TEST(a_program) {
+    fresh();
+    probes = 0;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- native", "cron: native needs a file"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- native -m 4M", "cron: native needs a file"));
+    CHECK_EQ(probes, 0);
+    CHECK(says(&con, &con_chan, "cron add every 1m -- native -m 4M /bin/prog sync", "entry 1 added"));
+    CHECK(probes == 1 && probe_uid == SHELL_UID_NOBODY);        // root's program is nobody's
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1m -- 'say a | native prog'", "entry 2 added"));
+    CHECK(probes == 2 && probe_uid == 1000);
+    CHECK(says(&con, &con_chan, "cron del 2", ""));
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1m -- native prog", "entry 2 added"));
+    run_refused_why = "not marked to run: chmod +x";
+    run_refused_path = "/home/alice/prog";
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1m -- native prog", "cron: prog: not marked to run: chmod +x"));
+    run_refused_why = run_refused_path = NULL;
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1m -- say native", "entry 3 added"));
+    native_runs = 0;
+    log_clear();
+    CHECK(run_now(1));
+    CHECK_EQ(native_runs, 1);
+    CHECK(in_log("cron: entry 1 'native -m 4M /bin/prog sync' ended: ok"));
+    core1_is = CRON_CORE1_TAKEN;
+    CHECK(run_now(1));
+    CHECK_EQ(native_runs, 1);
+    CHECK(says(&con, &con_chan, "cron status", "entry 1: skipped: another program or script was running on core 1"));
+    // Taken: skipped, said in the log and to its owner, and what doesn't need it goes on.
+    core1_is = CRON_CORE1_TAKEN;
+    log_clear();
+    pass(60);
+    CHECK_EQ(native_runs, 1);
+    CHECK(in_log("cron: entry 1 skipped: core 1 is taken ('core1')"));
+    CHECK(in_log("cron: entry 2 skipped: core 1 is taken ('core1')"));
+    CHECK(in_log("cron: entry 3 of alice 'say native' ended: ok"));
+    CHECK(says(&con, &con_chan, "cron status", "entry 2: skipped: another program or script was running on core 1"));
+    // One that was stopped is waited for.
+    core1_is = CRON_CORE1_ENDING;
+    log_clear();
+    pass(60);
+    CHECK_EQ(native_runs, 1);
+    CHECK(!strstr(logged, "skipped") && !cron_task_running());
+    CHECK(says(&con, &con_chan, "cron status", "waiting for its turn: entry 1, 2, 3\n"));
+    core1_is = CRON_CORE1_FREE;
+    pass(1);
+    CHECK_EQ(native_runs, 3);
+    CHECK(says(&con, &con_chan, "cron status", "running: nothing"));
+    // A Lua task too: it would be refused, and its run lost.
+    CHECK(says(&con, &con_chan, "cron add every 1h -- lua /tmp/x.lua", "entry 4 added"));
+    lua_uid = 9999;
+    core1_is = CRON_CORE1_ENDING;
+    CHECK(run_now(4));
+    pass(2);
+    CHECK_EQ(lua_uid, 9999);
+    CHECK(says(&con, &con_chan, "cron status", "queued by cron run: entry 4"));
+    core1_is = CRON_CORE1_FREE;
+    pass(1);
+    CHECK_EQ(lua_uid, 0);
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    CHECK(!cron_task_running());
+    // ... and from the queue.
+    core1_is = CRON_CORE1_ENDING;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /tmp/y.lua", "entry 5 added"));
+    lua_uid = 9999;
+    pass(60);
+    CHECK_EQ(lua_uid, 9999);
+    core1_is = CRON_CORE1_FREE;
+    pass(1);
+    CHECK_EQ(lua_uid, 0);
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    CHECK(says(&con, &con_chan, "cron del 5", ""));
+    native_runs = 3;
+    // Off meanwhile, or the entry deleted: nothing waits for core 1.
+    core1_is = CRON_CORE1_ENDING;
+    pass(60);
+    CHECK(says(&con, &con_chan, "cron del 1", ""));
+    CHECK(says(&con, &con_chan, "cron off", ""));
+    pass(2);
+    CHECK_EQ(native_runs, 3);
+    core1_is = CRON_CORE1_FREE;
     cron_reset();
 }
 
@@ -2964,6 +3061,7 @@ TEST_MAIN(
     RUN(a_line_with_leading_spaces_keeps_its_marker);
     RUN(a_bad_table_file);
     RUN(a_script_is_any_path_the_runner_may_run);
+    RUN(a_program);
     RUN(a_lua_task);
     RUN(a_lua_task_with_options);
     RUN(a_crash_during_a_save_loses_no_table);

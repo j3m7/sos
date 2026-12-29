@@ -153,15 +153,15 @@ The lookup is one function, called where the shell meets a word it doesn't know:
 | A command line (the four "unknown command" places, so after `&`, `time`, `watch`, in a chain) | The lookup and the rewrite (§4) |
 | After a `\|` (`pipe_find_commands()`, [src/shell/pipe.c](../../src/shell/pipe.c)) | A Lua app reads the pipe, as `lua` does (`SHELL_STDIN`): `dmesg \| plot` works. A shell script after a `\|` is refused, as `sh` is (`user-commands` D6) |
 | A line of an `sh` script, in its check before it runs (`shell_sub_check()`, `shell_core.c`, called from `script.c`) | The lookup, as the shell running the script; the check then applies the kind's rules (a Lua app may take words and follow a `\|`, a shell script neither) |
-| `cron add` and the table's load (`shell_sub_check_as()`, `add_check` in `cron.c`) | **Refused**, with a fixed message and no lookup: `cron: give the path to the script (lua <file> or sh <file>)` (also for such a word after a `\|`: cron's runner looks names up like any shell, so a schedule would change meaning there too). A schedule doesn't change meaning when a file is added to a `bin` (decision C); cron's Lua tasks stay `lua [-p] [-m] <file>` |
+| `cron add` and the table's load (`shell_sub_check_as()`, `add_check` in `cron.c`) | **Refused**, with a fixed message and no lookup: `cron: give the path (lua <file>, sh <file> or native <file>)` (also for such a word after a `\|`: cron's runner looks names up like any shell, so a schedule would change meaning there too). A schedule doesn't change meaning when a file is added to a `bin` (decision C); cron's Lua tasks stay `lua [-p] [-m] <file>` |
 
 - **A word with a `/`** is treated as a name is in each row: looked up and rewritten on a command
   line, after a `|` and in a script's check; refused in cron, which wants the long form.
 - **The plumbing:** the lookup needs the shell (its user, home and card). Both entry points call
   one static helper: `shell_sub_check()` with its shell, `shell_sub_check_as()` (a rights mask
   only, cron's) with none, so no lookup happens for cron. Its message is a small change in
-  `add_check`: a first word that passes §3's name filter, or has a `/`, gets "give the path to
-  the script" instead of "unknown command".
+  `add_check`: a first word that passes §3's name filter, or has a `/`, gets "give the path
+  (lua <file>, sh <file> or native <file>)" instead of "unknown command".
 
 - **A script's check now reads the card** for each line whose first word is a name. The check
   runs twice (the pass before the script starts, and again as each line starts, `script.c`), and
