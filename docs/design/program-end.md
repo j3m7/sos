@@ -41,8 +41,8 @@ The boxed calls of the experiment were left this way, from the fault handler and
 **A fault.** `hardfault_entry` moves the main stack pointer to the fault stack and lifts its limit. It keeps both now, notes the fault as today, and
 if it is the program's (`fault_containable()`), puts them back and leaves. A fault of the runner's or of an interrupt still resets the chip.
 
-**Only kinds that say so leave.** The rule finds a script's fault containable too, and its runner doesn't know the new answers yet. So a kind has a mark, `leaves`; without it the
-handler waits for the reset as today.
+**Who leaves.** Native programs (their kind's mark, `leaves`) and every task without privilege, which is each script on the Plus 2 W. A test image's boxes with privilege of their
+own don't: for them the handler waits for the reset as before.
 
 **A cut.** Core 0 writes *which* program is to go, by the address of its registers, and rings a doorbell: an interrupt from one core to the other that neither SOS nor the parts of
 the SDK it uses take.
@@ -103,11 +103,19 @@ call's handler, and none is known to be possible from the memory a program can w
 | `core/fault.c` | the fault of a kind that leaves goes back instead of waiting. The rule in `fault_rule.h` stays |
 | `core/core1.c` | no `hold()` at the end of a kind that leaves; a cut rings and waits; what a fault says in the log can be asked for by the kind |
 | `native/run_core1.c`, `run_host.c` | two more ends, faulted and cut, with the fault's record in the program's block |
-| `native/box.c`, `box_user.c` | test images: their kinds don't leave, and stay as they are |
+| `core/core1_user.c` | scripts: the same two ends, and core 1 put in order after each |
+| `native/box.c` | test images: its kinds don't leave, and stay as they are |
+| `native/box_user.c` | test images: runs like a script, so it leaves; it judges a cut now, not a reset |
 | `core/flashop.c` | nothing. Its case for a core that waits in the fault handler stays for the kinds that wait |
 
-**Scripts follow in a second pull request,** right after the first. They use the same switch, but have a tick that enters their code. Until then they keep the reset. Card
-jobs have no box and aren't reset today.
+**Scripts, the second pull request.** They use the same switch, and have more to put in order, which the reset did before:
+
+- the tick, which enters their code: it is off after every end, its alarm and its marks too;
+- the main stack's limit: the runner lowers it to its own part of the stack, and gives back the one core 1 got at its launch. Without that, every later task would run with no limit;
+- the prompt: there the runner itself waits, with privilege, so a cut can't take it away. It looks for one each time it wakes.
+
+Core 1 says how a script ended, then waits until core 0 has told whoever started it. Until then the script counts as running, so nobody takes a fault for a good end.
+Card jobs have no box and aren't reset today.
 
 **Core 1 stays up** between programs, as between scripts and card jobs, until it is parked after 30 s. A start then doesn't have to launch it.
 
@@ -134,6 +142,7 @@ back, and an interrupt that comes again until it does.
 - a flash write (a setting is changed) while a program faults, and right after a ring;
 - a fault and a cut with the program's screen open, and while core 0 serves a call of its;
 - a script, a card job and the compiler straight after a program that faulted and one that was cut;
+- for scripts: every program of `core1 user list`, Lua's own faults (`sos.fault`), a script that is cut, each followed by a good one, and scripts and programs in turn;
 - free memory before and after, and the time of a start and an end against main.
 
 The run of 1,000 takes a few minutes. No soak.
@@ -151,7 +160,7 @@ the others without a trace. "It happens rarely" doesn't change that.
 - 1,000 of 1,000 programs in turn (exit, fault, stopped at a call, cut) while the card was written over a second SSH session; the
   same heap and PSRAM in use after as before;
 - 60 faults and 10 cuts while settings were written to flash;
-- a card job, a program with doubles and the compiler after a fault and after a cut. A script too: it still ends with its own reset.
+- a card job, a program with doubles and the compiler after a fault and after a cut. A script too, which at that point still ended with its own reset.
 
 | Middle of 5 rounds | Without the change | With it, twice |
 |---|---|---|
@@ -160,6 +169,15 @@ the others without a trace. "It happens rarely" doesn't change that.
 | The compiler, a small file | 5.54 s | 5.49, 5.49 s |
 
 `sdk/tests/ends-board.py` does all of it. The last resort, a reset after 100 ms, never came on the board; a host test covers it.
+
+**Result for scripts (2026-12-28, dev-3, test builds): go.** All of the above again, and core 1 wasn't reset once, scripts included:
+
+- the 73 programs of `core1 user list`; eleven faults of Lua's C code, one of them in a tick; Lua's errors, out of memory, stopped in a loop, in a sleep and in a long match; one that hangs, cut off;
+- a script, a program and a faulting program in turn, 100 times;
+- Python, in an image of its own: an error, a recursion, out of memory, stopped in a loop, and a long calculation that was cut off;
+- no task began without its stack's limit, and 100 ends of all kinds left the memory in use the same to the byte.
+
+A short script takes 0.35 s with and without the change.
 
 ## 8. Answers (the user, 2026-12-28)
 

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""How native programs end on a board (docs/design/program-end.md section 6), about 6 minutes. By hand only.
+"""How native programs and scripts end on a board (docs/design/program-end.md section 6), about 8 minutes. By hand only.
 
     sdk/tests/ends-board.py --board <name> --who <who holds its slot> [--runs 1000] [<step>...]
 
 The board needs an image with the test commands, and the user (--user, claude) must be allowed to run native programs.
 Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh and in_screen (this says how).
 
-Steps, all of them if none is named: hostile, screen, after, flash, many, time. Files go to ~/ends and are removed
+Steps, all of them if none is named: hostile, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
 at the end; `flash` adds and removes the group `endstest` over and over. No flashing, no restart.
-Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset once for each script and beyond that as often as --resets says (0).
+Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
 """
 import argparse
 import os
@@ -33,7 +33,7 @@ ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("--resets", type=int, default=0, help="how many resets of core 1 are right; -1: don't look")
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "screen", "after", "flash", "many", "time"]
+STEPS = args.steps or ["hostile", "scripts", "screen", "after", "flash", "many", "time"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -166,6 +166,40 @@ def hostile():
         fine(name)
 
 
+GOOD = ('lua -e "local s=0.5 for i=1,2000 do s=s+i*0.25 end print(s)"', "500250.5")
+
+
+def scripts():
+    """The test image's own programs in a script's box (`core1 user`), then Lua's ends, each followed by a good script."""
+    names = r.run("core1 user list").split()
+    say(len(names) > 30, f"{len(names)} programs for a script's box")
+    for name in names:
+        out = r.run(f"core1 user {name}", 60)
+        line = out.strip().splitlines()[-1] if out.strip() else ""
+        good = re.search(rf"^OK +{re.escape(name)}:", out, re.M) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
+        say(good, f"in the box, {name}: {line[-120:]!r}")
+    for name, line, want in (("an error", "lua -e \"error('no')\"", r"^lua: .*no"),
+                             ("a loop", 'lua -e "while true do end"', r"^lua: .*interrupted"),
+                             ("a sleep", 'lua -e "sos.sleep(100000)"', r"^lua: .*interrupted"),
+                             ("a long call", "lua -e \"print(('a'):rep(9999):find(('.-'):rep(9)..'b'))\"", r"^lua: .*interrupted"),
+                             ("no memory", "lua -e \"local t={} for i=1,1e9 do t[i]=('x'):rep(9999)..i end\"", r"^lua: .*memory")):
+        out = p.run(line, 60) if name in ("an error", "no memory") else stopped_by_other(line)
+        good = re.search("(?m)" + want, out) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
+        say(good, f"a script with {name}: {out.strip()[-110:]!r}")
+        fine(f"a script with {name}")
+    for how in ("bss", "block", "stack", "arena", "code", "overflow", "panic", "assert", "canary", "undefined",
+                "irq"):                 # the last in a tick
+        out = lines(p, [f"lua -e \"print(sos.fault('{how}'))\"", GOOD[0]])
+        say(re.search(r"^lua: .*stopped: ", out, re.M) and exact(GOOD[1], out) == 1,
+            f"Lua, its C code at fault, {how}: {' '.join(re.findall('^lua: .*', out, re.M))[-120:]!r}")
+    out = stopped_by_other("lua -e \"sos.fault('hang')\"")   # in C code that never looks: cut off 10 s after the stop
+    say("it was cut off" in out and exact(GOOD[1], lines(p, [GOOD[0]])) == 1, f"Lua, cut off: {out.strip()[-120:]!r}")
+    fine("a cut script")
+    out = lines(p, [GOOD[0], "native -m 64K hello", "native -m 64K read_sram"] * 100, 300)
+    n = exact(GOOD[1], out), exact("hello", out), len(re.findall(r"^native: .*stopped: ", out, re.M))
+    say(n == (100, 100, 100), f"scripts and programs in turn: {n} of 100 each")
+
+
 def screen():
     t = shell(args.user, tty=True)
     try:
@@ -186,9 +220,6 @@ def screen():
         t.close()
 
 
-scripts = 0                             # run so far: each of them still ends with a reset
-
-
 def after():
     """A script, a card job, doubles and the compiler, each straight after a program that faulted and one that was cut."""
     lua = "local s=0.5 for i=1,20000 do s=s+i*0.25 end print(s)"
@@ -204,8 +235,6 @@ def after():
                 return re.search(want, out, re.M)
             made = lines(p, ["native made", "rm made"])
             return exact("hello", made) == 1
-        global scripts
-        scripts += 3 * (name == "a script")
         say(right(p.run(line, 120)), f"{name}, before")
         out = lines(p, ["native read_sram", line])
         say(re.search(FAULT, out) and right(out), f"{name}, after a fault")
@@ -250,7 +279,7 @@ def many():
 
 def time_():
     """A start and an end, one more with floating point, and the compiler. In ms, five rounds of each."""
-    for name, line, n in (("hello", "native -m 64K hello", 40), ("doubles", "native -m 128K doubles", 40),
+    for name, line, n in (("a script", GOOD[0], 20), ("hello", "native -m 64K hello", 40), ("doubles", "native -m 128K doubles", 40),
                           ("the compiler", "cc hello.c -o made", 2)):
         took = []
         for _ in range(5):
@@ -283,7 +312,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
+        {"hostile": hostile, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
 finally:
     p.close()                           # and new sessions, whatever these two were in the middle of
     r.close()
@@ -292,7 +321,9 @@ finally:
     if "endstest" in r.run("group"):
         r.run("group del endstest")
     n = resets_now() - resets0
-    say(args.resets < 0 or n == args.resets + scripts, f"core 1 was reset {n} times, {scripts} scripts ran" if args.resets >= 0 else "resets not looked at")
+    say(args.resets < 0 or n == args.resets, f"core 1 was reset {n} times" if args.resets >= 0 else "resets not looked at")
+    n = 0 if args.resets < 0 else number(r, "core1 resets", r"; (\d+) tasks began without")
+    say(n == 0, f"{n} tasks began without core 1's stack limit")
     say(boots() - up0 >= time.monotonic() - clock0 - 5, "the board didn't restart")
     print("after: ", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     p.run("rm -r ends")

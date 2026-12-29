@@ -116,6 +116,10 @@ bool core1_guarded(void) {
     return !unguarded;
 }
 
+#ifdef SOS_TEST_COMMANDS
+static volatile unsigned unlimited;     // tasks that began without the stack limit of core 1's launch
+#endif
+
 static void core1_main(void) {
     core1_mpu_own();                    // before anything else: each reset turns the MPU off
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
@@ -128,6 +132,12 @@ static void core1_main(void) {
         __dmb();
         stack_paint();
         core1_task.state = CORE1_RUNNING;
+#ifdef SOS_TEST_COMMANDS
+        uint32_t limit;
+        __asm volatile("mrs %0, msplim" : "=r"(limit));
+        if (limit < (uintptr_t)stack || limit > (uintptr_t)stack + 64)
+            unlimited++;
+#endif
         if (!memguard_holds())
             unguarded = true;
         if (kind->tick && !task_user)   // (a task without privilege: its runner starts it)
@@ -137,10 +147,11 @@ static void core1_main(void) {
             core1_mpu_box(&regions);
 #endif
 #ifdef CORE1_USER
+        core1_user_end_t end = CORE1_USER_FINE;
         if (task_user) {
             uint32_t low = (uint32_t)(uintptr_t)stack;
-            core1_user_run(kind, task_arg, (core1_span_t){low, low + CORE1_STACK},
-                           (core1_span_t){low + CORE1_STACK, low + STACK_ALL}, &memory);
+            end = core1_user_run(kind, task_arg, (core1_span_t){low, low + CORE1_STACK},
+                                 (core1_span_t){low + CORE1_STACK, low + STACK_ALL}, &memory);
         } else
 #endif
         kind->entry(task_arg);
@@ -151,6 +162,14 @@ static void core1_main(void) {
         if (kind->tick && !task_user)
             core1_tick_stop();
         core1_pulse.waiting = CORE1_WAIT_NONE;
+#ifdef CORE1_USER
+        if (end != CORE1_USER_FINE) {   // core 0 says why, and then that it is over (collect_user())
+            core1_user_say(end);
+            while (core1_task.state == CORE1_RUNNING)
+                __wfe();
+            continue;
+        }
+#endif
         __dmb();
         core1_task.state = CORE1_DONE;
         core1_wake();                   // core 0 collects the task
@@ -350,7 +369,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     if (k->boxed && !(task_user ? user_plan() : k->plan && k->plan(&regions, &memory)))
         return "its memory can't be protected (a bug)";
     if (task_user)                      // where its frames are: its part of the stack
-        fault_contain(stack, CORE1_STACK, true, false);
+        fault_contain(stack, CORE1_STACK, true, true);
     else if (k->plan)                   // a program's stack is in its memory
         fault_contain(memory.arena, memory.arena_len, true, k->leaves);
     stopping = (core1_stop_t){0};
@@ -377,7 +396,7 @@ void core1_end(void) {
     if (core1_task.state != CORE1_DONE)
         return;
 #ifdef CORE1_MPU
-    if (((kind->plan && !kind->leaves) || task_user) && launched)
+    if (kind->plan && !kind->leaves && launched)
         hold();                         // nothing the program left pending outlives it
 #endif
     meter_core1_end();
@@ -465,7 +484,7 @@ static const char *task_label(void) {
     return kind->detail ? kind->detail() : kind->name;
 }
 
-// After hold(). Its stack stays until core1_end(): core 0 may be in the middle of a request that reads it.
+// Nothing of it runs on core 1. Its stack stays until core1_end(): core 0 may be in the middle of a request that reads it.
 static void cut_off(const char *why) {
     if (lock_left())
         panic("core 1 was cut off inside a lock");
@@ -515,6 +534,14 @@ bool core1_collect_fault(void) {
 
 #ifdef CORE1_USER
 void core1_cut_text(char *why, size_t cap) {
+    if (!kind->stops_by_cut) {
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING,
+                rung_for == CORE1_STOP_IGNORED ? "core 1: %.32s ignored a stop for %u s: it was cut off"
+                                               : "core 1: %.32s hadn't ended %u s after a stop: it was cut off",
+                task_label(), rung_for == CORE1_STOP_IGNORED ? kind->patience_s : CORE1_STOP_TOTAL_S);
+        snprintf(why, cap, "stopped: it ignored the stop, so it was cut off");
+        return;
+    }
     if (rung_for == CORE1_STOP_TOO_LONG)
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "core 1: %.32s hadn't ended %u s after a stop: it was cut off",
                 task_label(), CORE1_STOP_TOTAL_S);
@@ -524,15 +551,23 @@ void core1_cut_text(char *why, size_t cap) {
     snprintf(why, cap, "%s: stopped", task_label());
 }
 
-// A task without privilege that asked the runner for what it may not: the runner waits for this.
+// A task without privilege that didn't end by its entry's return: core 1's loop has said so, and waits for this.
 static bool collect_user(void) {
     core1_user_end_t e = core1_user_ended();
     if (!core1_running() || !task_user || e == CORE1_USER_FINE)
         return false;
-    hold();
-    core1_user_cut();                   // the depth, before its place is forgotten
+    __dmb();
     core1_user_forget();
     char why[160];
+    if (e == CORE1_USER_FAULTED || e == CORE1_USER_CUT) {
+        fault_info_t f = fault_taken();
+        if (e == CORE1_USER_FAULTED)
+            core1_fault_text(&f, why, sizeof(why));
+        else
+            core1_cut_text(why, sizeof(why));
+        cut_off(why);
+        return true;
+    }
     log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s; only the task was ended", task_label(),
             core1_user_end_text(e));
     snprintf(last_fault, sizeof(last_fault), "%.18s: a bad call", task_label());
@@ -578,10 +613,10 @@ static void stop_poll(void) {
     if (v == CORE1_STOP_GOES_ON)
         return;
 #ifdef CORE1_USER
-    if (kind->leaves) {
+    if (task_user || kind->leaves) {
         rung_for = v;
         core1_ring_late(&ring, time_us_64());
-        box_cut(kind->leaves());
+        box_cut(task_user ? core1_user_regs() : kind->leaves());
         loop_due(time_us_64() + CORE1_RING_LOOK_US);
         return;
     }
@@ -667,7 +702,8 @@ health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) 
 }
 
 #ifdef SOS_TEST_COMMANDS
-unsigned core1_resets(void) {
+unsigned core1_resets(unsigned *no_limit) {
+    *no_limit = unlimited;
     return resets;
 }
 

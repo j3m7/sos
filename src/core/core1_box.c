@@ -205,6 +205,10 @@ void box_cut(const box_regs_t *regs) {
     multicore_doorbell_set_other_core((uint)bell);
 }
 
+bool box_cut_asked(const box_regs_t *regs) {
+    return cut == regs;
+}
+
 void box_cut_clear(void) {
     cut = NULL;
     multicore_doorbell_clear_other_core((uint)bell);

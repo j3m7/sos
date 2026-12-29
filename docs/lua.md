@@ -1187,7 +1187,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   Should one ever not return, core 0, SSH and the watchdog keep running. On a Pico Plus 2 W the
   script is then cut off 10 s after the stop and the next one can start: `dmesg` says so, and after
   `core1 stop` or at the prompt so does the script's shell (`lua: stopped: it ignored the stop, so
-  core 1 was reset`). On a Pico 2 W no other script can start until the call
+  it was cut off`). On a Pico 2 W no other script can start until the call
   returns.
 
 - **A crash in the C code under a script** (a bug in SOS, never the script's own mistake) resets a

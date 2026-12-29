@@ -32,6 +32,7 @@ enum {
 CORE1_PRIV static volatile uint32_t ended;
 CORE1_PRIV static core1_user_stats_t stats;
 CORE1_PRIV static core1_span_t priv_at;     // the privileged part of the stack while such a task has it
+CORE1_PRIV static box_regs_t regs;          // the task's, while it stands still
 
 // The tick of a task without privilege (docs/design/script-box.md §3.1), and its wait for a line.
 // The runner's and the alarm handler's, both on core 1; core 0 reads `in_line` and, with core 1
@@ -54,6 +55,17 @@ const core1_user_stats_t *core1_user_stats(void) {
 
 core1_user_end_t core1_user_ended(void) {
     return (core1_user_end_t)ended;
+}
+
+void core1_user_say(core1_user_end_t e) {
+    __dmb();
+    ended = e;
+    __dsb();
+    core1_wake();
+}
+
+const box_regs_t *core1_user_regs(void) {
+    return &regs;
 }
 
 void core1_user_forget(void) {
@@ -115,15 +127,6 @@ static void __attribute__((naked, noreturn, no_instrument_function)) leave(void)
 
 // --- the runner --------------------------------------------------------------------------------------
 
-// Core 0 resets core 1 from here and tells whoever started the task (core1_poll()).
-static void __attribute__((noreturn)) stop_at(core1_user_end_t why) {
-    ended = why;
-    __dsb();
-    core1_wake();
-    for (;;)
-        __wfe();
-}
-
 // The runner painted the stack from further up, for a task that has all of it: again from here, so
 // that the figure is what the privileged part is used for from now on. An interrupt meanwhile only
 // writes below this frame, which is painted over once it is over.
@@ -141,7 +144,7 @@ static uint32_t deepest(core1_span_t s) {
     return (uint32_t)((uintptr_t)top - (uintptr_t)p);
 }
 
-// Core 0, with core 1 held or reset: the task was cut off and its runner never got to the end. How
+// Core 0, with core 1 held or reset: the runner never got to the end. How
 // deep the privileged part went is still there to read: a fault's handler runs on it too.
 void core1_user_cut(void) {
     if (priv_at.end)
@@ -196,12 +199,12 @@ uint32_t core1_user_tick(uint32_t exc_return) {
     return BOX_EXC_BASIC;               // the new frame holds no floating point registers
 }
 
-void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_span_t stack_priv,
-                    const core1_mem_t *mem) {
+core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack,
+                                core1_span_t stack_priv, const core1_mem_t *mem) {
     void (*entry)(void *) = k->entry;
     stats = (core1_user_stats_t){0};
     if (!box_sau_ok(NULL))
-        stop_at(CORE1_USER_BAD_CHIP);
+        return CORE1_USER_BAD_CHIP;
 
     // What the last user of the arena left: the task could read it. The beats say that it goes on.
     uint64_t t0 = time_us_64();
@@ -216,11 +219,12 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
     priv_at = stack_priv;
     // This stack is the runner's and the handlers' from here on. Below its part is the task's, which
     // privileged code may write: a limit, so that going too deep is a fault and not a write there.
+    uint32_t limit;                     // the whole stack's, since core 1's launch: for the next task again
+    __asm volatile("mrs %0, msplim" : "=r"(limit));
     __asm volatile("msr msplim, %0" : : "r"(stack_priv.start));
     box_switch_init(true);
 
-    // On this stack, which is in no region of the task's. All of its registers start at zero but r0.
-    box_regs_t regs;
+    // All of its registers start at zero but r0.
     uint32_t *frame = (uint32_t *)(uintptr_t)(stack.end - BOX_FRAME_BASIC);
     memset(frame, 0, BOX_FRAME_BASIC);
     frame[0] = (uint32_t)(uintptr_t)arg;
@@ -235,7 +239,8 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
     tk.on = true;
     if (k->tick)
         core1_tick_start(k->tick);      // its first tick comes at once, and is noted
-    for (;;) {
+    core1_user_end_t end = CORE1_USER_FINE;
+    while (end == CORE1_USER_FINE) {
         // A tick that came while this code had the core: the task runs its function first.
         if (tk.noted && !tk.busy) {
             tk.noted = false;
@@ -245,11 +250,17 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
                 regs.exc_return = BOX_EXC_BASIC;
             }
         }
-        box_go(&regs);
+        box_back_t back = box_go(&regs);
+        if (back != BOX_CALL) {
+            end = back == BOX_FAULT ? CORE1_USER_FAULTED : CORE1_USER_CUT;
+            break;
+        }
         // Its stack pointer is its own to set: the frame is read only once it is known to lie in
         // the stack part.
-        if (!box_frame(stack, regs.psp, regs.exc_return))
-            stop_at(CORE1_USER_BAD_STACK);
+        if (!box_frame(stack, regs.psp, regs.exc_return)) {
+            end = CORE1_USER_BAD_STACK;
+            break;
+        }
         frame = (uint32_t *)(uintptr_t)regs.psp;
         uint32_t what = frame[4];                       // r12
         stats.calls++;
@@ -292,19 +303,23 @@ void core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack, core1_
                     tk.line = line;
                     break;
                 }
+                if (box_cut_asked(&regs))       // the ring woke this core; box_go() says it
+                    break;
                 __wfe();
             }
             tk.in_line = false;
         } else {
-            stop_at(CORE1_USER_BAD_CALL);       // a tick's return with no tick among them (rule 5)
+            end = CORE1_USER_BAD_CALL;          // a tick's return with no tick among them (rule 5)
         }
     }
+    // However it ended.
     if (k->tick)
         core1_tick_stop();
-    tk.on = false;
-    __asm volatile("msr msplim, %0" : : "r"(0));
+    tk.on = tk.in_line = false;
+    __asm volatile("msr msplim, %0" : : "r"(limit));
     stats.stack_priv = deepest(stack_priv);
     priv_at = (core1_span_t){0};
+    return end;
 }
 
 #endif

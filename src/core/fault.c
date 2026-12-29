@@ -210,8 +210,8 @@ void fault_contained_clear(void) {
 
 #ifdef SOS_BOX_TEST
 fault_info_t fault_test_take(void) {
-    fault_info_t f = contained;
-    contained = (fault_info_t){0};
+    fault_info_t f = contained.cfsr || contained.sfsr || contained.cfsr_ns ? contained : taken;
+    contained = taken = (fault_info_t){0};
     return f;
 }
 #endif

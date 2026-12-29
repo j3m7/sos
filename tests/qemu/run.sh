@@ -9,14 +9,17 @@ sdk=${PICO_SDK_PATH:-$HOME/sos-deps/pico-sdk}
 out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
-build_and_run() {       # <the two sources' directory> <name>
-    local src=$root/src elf=$out/$2.elf
+build_and_run() {       # <the sources' directory> <name> <program_end or script_end>
+    local src=$root/src elf=$out/$2.elf more=()
+    if [ "$3" = script_end ]; then
+        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "-Wl,--wrap=box_switch_init")
+    fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
         -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST \
         -Istub -I. "-I$src" "-I$sdk/src/rp2350/hardware_structs/include" "-I$sdk/src/rp2350/hardware_regs/include" \
         "-I$sdk/src/rp2_common/hardware_base/include" "-I$sdk/src/common/pico_base_headers/include" \
         -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -Wl,-T,link.ld \
-        machine.c test_program_end.c "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
+        machine.c "test_$3.c" "${more[@]}" "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
     timeout 30 qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
@@ -26,7 +29,7 @@ build_and_run() {       # <the two sources' directory> <name>
 without() {             # <name> then, once or more: <file> <this> <what to put in its place>
     local dir=$out/$1
     mkdir -p "$dir"
-    cp "$root/src/core/core1_box.c" "$root/src/core/fault.c" "$dir/"
+    cp "$root"/src/core/{core1_box,fault,core1_user}.c "$dir/"
     python3 - "$dir" "${@:2}" <<'PY'
 import sys
 dir, *rest = sys.argv[1:]
@@ -38,7 +41,7 @@ for name, old, new in zip(*[iter(rest)] * 3):
     open(path, "w").write(text.replace(old, new))
 PY
     local status=0
-    build_and_run "$dir" "$1" > "$dir/log" 2>&1 || status=$?
+    build_and_run "$dir" "$1" "$test" > "$dir/log" 2>&1 || status=$?
     if [ $status = 0 ]; then
         echo "NOT NOTICED: $1"
         return 1
@@ -54,10 +57,12 @@ PY
 
 case "${1:-}" in
 '')
-    build_and_run "$root/src/core" program_end
+    build_and_run "$root/src/core" program_end program_end
+    build_and_run "$root/src/core" script_end script_end
     ;;
 repairs)
     jobs=()
+    test=program_end
     w() { without "$@" & jobs+=($!); }
     # shellcheck disable=SC2016
     {
@@ -75,6 +80,10 @@ repairs)
     w the-look-on-the-way-in core1_box.c $'"beq 7f\\n"' ''
     w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
     w the-clear-at-a-start core1_box.c $'cut = NULL;' ''
+    test=script_end
+    w the-ring-at-a-prompt core1_user.c 'if (box_cut_asked(&regs))' 'if (0)'
+    w the-tick-stopped core1_user.c $'if (k->tick)\n        core1_tick_stop();' ''
+    w the-runners-stack-limit core1_user.c $'__asm volatile("msr msplim, %0" : : "r"(limit));' '(void)limit;'
     }
     bad=0
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done

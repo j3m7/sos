@@ -62,7 +62,7 @@ typedef struct {
     // A boxed kind whose entry can run without privilege (core/core1_user.h): it reads the clock and
     // sleeps only through core/core1_wait.h, and reads nothing in RAM but what a task may
     // (core/core1_statics.h). On the Plus 2 W the runner runs it so, and in no other way: the entry sees only
-    // its own memory, and core 1 is reset after each of its tasks, as for a kind with a plan and no `leaves`.
+    // its own memory. Core 1 isn't reset when it ends, however that is (`leaves`, below).
     bool user;
     // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
     // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
@@ -205,7 +205,8 @@ void core1_cut_text(char *why, size_t cap);
 void core1_boot(void);
 
 #ifdef SOS_TEST_COMMANDS
-unsigned core1_resets(void);            // of core 1 since boot, those that parked it left out (`core1 resets`)
+// `core1 resets`: those of core 1 since boot, but for parking; and how many tasks began without its stack's limit.
+unsigned core1_resets(unsigned *no_limit);
 #endif
 
 // Is core 1 up (launched on its stack), not parked?
