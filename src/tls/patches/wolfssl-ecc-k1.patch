@@ -1,0 +1,78 @@
+SOS's own change to wolfSSL v5.9.6-stable (not an upstream commit), applied to wolfcrypt/src/ecc.c
+(docs/design/signing.md, section 4).
+
+What it changes, with SOS_ECC_SECP256K1 defined (config/user_settings.h): wolfCrypt has the curve
+secp256k1, for the firmware's signing keys. Upstream has it behind HAVE_ECC_KOBLITZ, which needs
+WOLFSSL_CUSTOM_CURVES: TLS would then offer the curve, and a certificate could bring curve parameters
+of its own. Neither is defined here. The curve's entry has no OID, and certificates and encoded keys
+name a curve by OID, so only code that asks for ECC_SECP256K1 finds it. The two other changes are
+upstream's own code for a curve whose "a" isn't -3, which doubling a point and checking that one is on
+the curve leave out without WOLFSSL_CUSTOM_CURVES. Every other file is as without the patch.
+tests/test_k1key.c: the signatures, and that OIDs, encoded keys and certificates don't reach the curve.
+
+Drop this once wolfSSL has the curve without custom curves in TLS.
+
+--- wolfcrypt/src/ecc.c
++++ wolfcrypt/src/ecc.c
+@@ -1396,6 +1396,25 @@
+         1,                                                                  /* cofactor   */
+     },
+     #endif /* HAVE_ECC_KOBLITZ */
++    #if defined(SOS_ECC_SECP256K1) && !defined(HAVE_ECC_KOBLITZ)
++    /* SOS: found by its number or its name only, so no certificate and no
++     * encoded key can select it. After P-256, the default for 32 bytes. */
++    {
++        32,                                                                 /* size/bytes */
++        ECC_SECP256K1,                                                      /* ID         */
++        "SECP256K1",                                                        /* curve name */
++        "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F", /* prime      */
++        "0000000000000000000000000000000000000000000000000000000000000000", /* A          */
++        "0000000000000000000000000000000000000000000000000000000000000007", /* B          */
++        "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", /* order      */
++        "79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798", /* Gx         */
++        "483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8", /* Gy         */
++        NULL,                                                               /* no OID     */
++        0,
++        0,                                                                  /* oid sum    */
++        1,                                                                  /* cofactor   */
++    },
++    #endif /* SOS_ECC_SECP256K1 */
+     #ifdef HAVE_ECC_BRAINPOOL
+     {
+         32,                                                                 /* size/bytes */
+@@ -2784,7 +2803,7 @@
+        err = mp_addmod_ct(z, z, modulus, z);
+ 
+    /* Determine if curve "a" should be used in calc */
+-#ifdef WOLFSSL_CUSTOM_CURVES
++#if defined(WOLFSSL_CUSTOM_CURVES) || defined(SOS_ECC_SECP256K1)
+    if (err == MP_OKAY) {
+       /* Use a and prime to determine if a == 3 */
+       err = mp_submod(modulus, a, modulus, t2);
+@@ -2837,7 +2856,7 @@
+           err = mp_addmod_ct(t1, t2, modulus, t1);
+    }
+    else
+-#endif /* WOLFSSL_CUSTOM_CURVES */
++#endif /* WOLFSSL_CUSTOM_CURVES || SOS_ECC_SECP256K1 */
+    {
+       /* assumes "a" == 3 */
+       (void)a;
+@@ -11511,7 +11530,7 @@
+        err = mp_submod(t1, t2, prime, t1);
+ 
+    /* Determine if curve "a" should be used in calc */
+-#ifdef WOLFSSL_CUSTOM_CURVES
++#if defined(WOLFSSL_CUSTOM_CURVES) || defined(SOS_ECC_SECP256K1)
+    if (err == MP_OKAY) {
+       /* Use a and prime to determine if a == 3 */
+       err = mp_set(t2, 0);
+@@ -11526,7 +11545,7 @@
+           err = mp_addmod(t1, t2, prime, t1);
+    }
+    else
+-#endif /* WOLFSSL_CUSTOM_CURVES */
++#endif /* WOLFSSL_CUSTOM_CURVES || SOS_ECC_SECP256K1 */
+    {
+       /* assumes "a" == 3 */
+       (void)a;

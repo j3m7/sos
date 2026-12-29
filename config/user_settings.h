@@ -394,6 +394,13 @@ extern time_t ssh_server_my_time(time_t *);
 /* Reduces heap usage, but slower */
 #define ECC_TIMING_RESISTANT
 
+/* secp256k1 for the firmware's signing keys (src/core/k1key.c), from SOS's own patch to ecc.c
+   (src/tls/patches/wolfssl-ecc-k1.patch), which keeps it out of TLS and certificates. Never
+   WOLFSSL_CUSTOM_CURVES or HAVE_ECC_KOBLITZ: those don't (docs/design/signing.md section 4). */
+#if SOS_HAVE_FILES
+#define SOS_ECC_SECP256K1
+#endif
+
 /* Compressed ECC Key Support */
 // #define HAVE_COMP_KEY
 
@@ -818,6 +825,11 @@ int sos_rng_seed(unsigned char *output, unsigned int sz);
     // #define NO_ASN_TIME
     // #define NO_CERTS
     // #define NO_SIG_WRAPPER
+
+/* Either would put secp256k1 in TLS's hello, and let a certificate bring curve parameters of its own. */
+#if defined(WOLFSSL_CUSTOM_CURVES) || defined(HAVE_ECC_KOBLITZ)
+#error "secp256k1 comes from SOS's patch alone (docs/design/signing.md section 4)"
+#endif
 
 #ifdef __cplusplus
 }

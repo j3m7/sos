@@ -270,7 +270,8 @@ is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`
 to type, `check` logs in, `accounts` lists them, and `remove` takes the settings away but leaves the mail, and says so. The firmware's
 session got a hook for a login that somebody else sends (`mail_session_start_login()`), so core 0 sends the secret between the
 command and its line's end. `tests/sync.sh` runs it in the emulator against a small server. It is 117 KB at `-O2`
-and takes 1.7 MB of memory, 1.6 MB of it the sync's tables and the message that comes in.
+and takes 1.1 MB of memory, 0.5 MB of it the sync's tables. A message that comes in goes to `tmp/` in blocks of 4 KB and gets its name in
+`cur/` when it is whole. (Until 2026-12-29 it was kept in memory until then, which took 1 MB more.)
 
 **The sync on a board** (dev-3, 2026-12-28, a real server; INBOX and Sent, 20 messages of each kept, of 24,281 and 572; two runs
 of the program's first sync and one of the firmware's, two to four of the others, by `time`'s figures):
@@ -291,6 +292,9 @@ of the program's first sync and one of the firmware's, two to four of the others
 - At first the program took 11.1 and 1.1 s of core 0, and 37 s in all: the session reads 256 bytes at a time, each a call. It reads 4 KB ahead now,
   and doesn't wait for the connection while some of that is left (29 s before that).
 - 89 KB of the heap for the connection against 52 KB for the firmware's, and 2.1 MB of PSRAM against 0.08 MB, while it runs.
+- **Written as it comes** (dev-4, 2026-12-29, the same account and 20 messages of each folder; two runs each, alternating with the
+  program before): the first sync takes 21.2 and 22.2 s against 22.7 and 23.8 s, and core 0 7.6 and 7.9 s against 8.1 and 7.9 s; nothing new, 3.8 and
+  3.0 s against 3.2 and 3.1 s. The program takes 2,090 KB of PSRAM instead of 2,962 KB, the reader with its sync too.
 
 **The full-screen views (step 6, `sdk/view`):** the firmware's `src/edit/{list,pager,editor,prompt,screen}.c` build unchanged
 as a program's, but for the key that stops a search, whose name is a macro now. `view.c` turns what they write for a terminal into
@@ -322,7 +326,8 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 `server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
-memory together, 3 MB with the program, which is what its file asks for.
+memory together, 1.6 MB with the program, so the default of 2 MB is enough. A message whose text is close to 1 MB is shown without its end, and
+the pager says so.
 
 *Cron* starts it: `cron add every 15m -- native bin/pmail sync work`.
 
