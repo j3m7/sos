@@ -202,7 +202,7 @@ leaving the card unmounted by hand. A cancel (Ctrl-C, `kill`, the session's end)
 to stop and waits `CARD_JOB_STOP_WAIT_MS` for it; one that hasn't stopped by then is left to
 `card_job_poll()` (main loop), which finishes it and logs its summary, after "stopping (waiting
 for the card)". While a job runs, `sd` and `sd info` show `card_job_progress()`; other card
-users are told "the card is in use by <job>"; the `card` health check is busy with "<job>
+users are told "the card is in use by <job>" (and of a format, that it can't be stopped); the `card` health check is busy with "<job>
 running".
 
 ## `scan.c`, `sd_scan.c`: `sd scan` (card-jobs.md §6; `scan.c` pure C, host tested)

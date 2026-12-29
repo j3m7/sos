@@ -2379,8 +2379,10 @@ static void format_as_job(shell_t *sh) {
     // The hold initializes the card again for real, so its CID is read again: card detect
     // sleeps while the question waits, and the card may have been swapped (#559).
     card_job_t *job = card_job_begin(sh, &format_ops, format_erase ? sizeof(format_work_t) : 0);
-    if (!job)
+    if (!job) {                             // said why (no memory for it, no card): nothing written
+        unmounted_by_hand = by_hand;
         return;
+    }
     if (!cardid_same(format_cid, (const uint8_t *)&card.state.CID)) {
         format_abandon(job, by_hand);
         shell_eprintf(sh, "not formatted: the card changed since the question (put the card "
@@ -2836,10 +2838,12 @@ static const char *hold_busy(void) {
 }
 
 static const char *busy_msg(void) {
-    static char msg[48];
+    static char msg[96];
     if (!holding || !hold_who)
         return "the card is in use";
-    snprintf(msg, sizeof(msg), "the card is in use by %s", hold_who);
+    // A format goes on after a Ctrl-C (format_ops.no_stop), which can look like a stop.
+    snprintf(msg, sizeof(msg), "the card is in use by %s%s", hold_who,
+             hold_mode == SDCARD_HOLD_FORMAT ? ": it can't be stopped, 'sd' shows its progress" : "");
     return msg;
 }
 
