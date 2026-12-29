@@ -55,14 +55,15 @@ const char *ap_conf_security_name(unsigned security) {
     return security < sizeof(names) / sizeof(names[0]) ? names[security] : NULL;
 }
 
-void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix) {
+bool ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix) {
     const uint8_t *a = net->ap_addr;
     *address = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
     *prefix = net->ap_prefix;
-    if (!usable(*address, *prefix)) {
-        *address = AP_ADDRESS_DEFAULT;
-        *prefix = AP_PREFIX_DEFAULT;
-    }
+    if (usable(*address, *prefix))
+        return true;
+    *address = AP_ADDRESS_DEFAULT;
+    *prefix = AP_PREFIX_DEFAULT;
+    return false;
 }
 
 const char *ap_conf_set_name(settings_network_t *net, const char *text) {
@@ -159,4 +160,53 @@ bool ap_conf_rules(fw_set_t *s) {
 
 bool ap_conf_overlaps(uint32_t a, unsigned a_prefix, uint32_t b, unsigned b_prefix) {
     return prefix_has(a, a_prefix < b_prefix ? a_prefix : b_prefix, b);
+}
+
+static uint32_t word(const uint8_t a[4]) {
+    return (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
+}
+
+// Does a route or the tunnel lead to addresses of this subnet, or is a DNS server in it? The subnet would
+// take that traffic: it is the narrower one, or as good as. A route for everything, or half of it, is no
+// claim to these, and one that says "unreachable" loses nothing.
+static bool led_to(const settings_network_t *net, const ap_joined_t *joined, uint32_t a, unsigned prefix) {
+    for (unsigned i = 0; i < net->routes && i < NET_ROUTES; i++) {
+        const uint8_t *r = net->route[i];
+        if (r[4] > 1 && r[5] != NET_ROUTE_UNREACHABLE && ap_conf_overlaps(a, prefix, word(r), r[4]))
+            return true;
+    }
+    if (net->wg_prefix) {
+        for (unsigned i = 0; i < net->wg_allowed_count && i < NET_ALLOWED; i++) {
+            const uint8_t *w = net->wg_allowed[i];
+            if (w[4] > 1 && ap_conf_overlaps(a, prefix, word(w), w[4]))
+                return true;
+        }
+        for (unsigned i = 0; i < net->wg_dns_count && i < NET_DNS; i++)
+            if (prefix_has(a, prefix, word(net->wg_dns[i])))
+                return true;
+    }
+    for (unsigned i = 0; joined && i < AP_DNS_MAX; i++)
+        if (joined->dns[i] && prefix_has(a, prefix, joined->dns[i]))
+            return true;
+    return false;
+}
+
+const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *joined, uint32_t *address,
+                          uint8_t *prefix) {
+    static const uint32_t choice[] = {AP_ADDRESS_DEFAULT, 0xac160401u, 0x0ad60401u};   // man/wifi.txt names them
+    bool set = ap_conf_address(net, address, prefix);
+    for (unsigned i = 0; i < (set ? 1 : sizeof(choice) / sizeof(choice[0])); i++) {
+        uint32_t a = set ? *address : choice[i];
+        bool lan = joined && joined->address && ap_conf_overlaps(a, *prefix, joined->address, joined->prefix);
+        bool tunnel = net->wg_prefix && ap_conf_overlaps(a, *prefix, word(net->wg_addr), net->wg_prefix);
+        if (set && lan)
+            return "the joined network has these addresses: 'wifi ap set address'";
+        if (set && tunnel)
+            return "the tunnel has these addresses: 'wifi ap set address'";
+        if (set || (!lan && !tunnel && !led_to(net, joined, a, *prefix))) {
+            *address = a;
+            return NULL;
+        }
+    }
+    return "other networks have all of its default addresses: 'wifi ap set address'";
 }

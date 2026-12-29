@@ -113,15 +113,17 @@ each would take the radio off the channel. lwIP then has no DNS servers (`dns_se
 get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
 `ap_dns.c` and `dnsd.c` are the same for the DNS server, which takes its names from the leases;
 `dns_local.c` gives them to the board's own lookups, before lwIP asks a server.
-`wifi_ap_cmd.c` is the command; `ap_conf.c` has the defaults and what may be set.
+With a network joined they are asked for full names only, `NAME.home.arpa`: a client picks its own name.
+`wifi_ap_cmd.c` is the command; `ap_conf.c` has the defaults, what may be set, and which address is free
+(`ap_conf_place()`). `wifi_events.h` keeps what clients do out of the driver's one join state, the station's.
 
 ## Leaving before a restart
 
 A restart that was asked for (`reboot`, an update's install, a script's `sos.reboot()`:
 everything that goes through `before_reset()` in `core/wdog.c`) ends with
 `wifi_leave_for_restart()`: if the board is on a network or joining one, the chip is asked to
-leave it (`cyw43_wifi_leave()`, the same request as `poweroff --halt`'s `wifi_stop()`), and the
-restart waits 100 ms for that frame to go out. It comes last, after the log files and the card,
+leave it (`cyw43_wifi_leave()`, the same request as `poweroff --halt`'s `wifi_stop()`; the board's own
+network is taken down before that), and the restart waits 100 ms for that frame to go out. It comes last, after the log files and the card,
 because nothing goes over the network once the board has left. It can't keep a restart from
 happening: there is one request to the chip, the driver waits at most 1 s to send it and 1 s for
 the answer, and the restart follows whatever the answer; the watchdog is fed just before. A hard

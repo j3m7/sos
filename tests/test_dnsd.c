@@ -80,7 +80,9 @@ TEST(names) {
         CHECK_EQ(got, len);
         CHECK_EQ(ask(known[i].name, ANY), OK);
         CHECK_EQ(got, len);
-        CHECK_EQ(dnsd_lookup(&d, now, known[i].name, strlen(known[i].name)), known[i].is);
+        CHECK_EQ(dnsd_lookup(&d, now, known[i].name, strlen(known[i].name), true), known[i].is);
+        CHECK_EQ(dnsd_lookup(&d, now, known[i].name, strlen(known[i].name), false),
+                 strchr(known[i].name, '.') ? known[i].is : 0);
     }
 }
 
@@ -93,7 +95,8 @@ TEST(names_it_does_not_have) {
     for (unsigned i = 0; i < sizeof(none) / sizeof(none[0]); i++) {
         CHECK_EQ(ask(none[i].name, A), none[i].says);
         CHECK_EQ(got, len);
-        CHECK_EQ(dnsd_lookup(&d, now, none[i].name, strlen(none[i].name)), 0);
+        CHECK_EQ(dnsd_lookup(&d, now, none[i].name, strlen(none[i].name), true), 0);
+        CHECK_EQ(dnsd_lookup(&d, now, none[i].name, strlen(none[i].name), false), 0);
     }
     now = 1000;                                         // the lease is over
     CHECK_EQ(ask("dev-1.home.arpa", A), NXDOMAIN);

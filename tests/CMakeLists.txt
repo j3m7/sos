@@ -471,6 +471,11 @@ add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_ke
 target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_keywait COMMAND test_wifi_keywait)
 
+# src/net/wifi_events.h: which of the chip's events the driver gets.
+add_executable(test_wifi_events test_wifi_events.c)
+target_include_directories(test_wifi_events PRIVATE ${SOS_ROOT}/src)
+add_test(NAME wifi_events COMMAND test_wifi_events)
+
 # src/net/wifi_sec.c: what an access point offers, and WPA2 or WPA3.
 add_executable(test_wifi_sec test_wifi_sec.c ${SOS_ROOT}/src/net/wifi_sec.c)
 target_include_directories(test_wifi_sec PRIVATE ${SOS_ROOT}/src)
