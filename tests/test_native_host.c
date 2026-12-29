@@ -1960,8 +1960,109 @@ TEST(keys_and_connections) {
     nothing_held();
 }
 
+#ifdef SOS_TEST_COMMANDS
+#include "core/polltime.h"
+
+static polltime_call_t timed(const char *name) {
+    for (unsigned i = 0; i < sos_polltime.calls; i++)
+        if (!strcmp(sos_polltime.call[i].name, name))
+            return sos_polltime.call[i];
+    return (polltime_call_t){ 0 };
+}
+
+// `load polls`: each look at a call is counted once, by its kind, with the time it took.
+TEST(calls_are_timed) {
+    connects();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    polltime_reset(&sos_polltime, 0);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "new").value, 3);
+    CHECK_EQ(call(SOS_CALL_READ, 3, 10, NULL).value, 0);
+    CHECK_EQ(call(SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL).value, -SOS_EAGAIN);
+    CHECK_EQ(call(99, 0, 0, NULL).value, -SOS_ENOSYS);
+    CHECK_EQ(timed("open").looks, 1);
+    CHECK_EQ(timed("open").answered, 1);
+    CHECK_EQ(timed("read").looks, 1);
+    CHECK_EQ(timed("conn read").looks, 1);
+    CHECK_EQ(timed("unknown").answered, 1);
+    CHECK_EQ(timed("open").max_us, 0);
+    tick = 1000;                        // each look at the clock
+    CHECK_EQ(call(SOS_CALL_GETCWD, 100, 0, NULL).value, 2);
+    tick = 0;
+    CHECK_EQ(timed("getcwd").max_us, 1000);
+    CHECK_EQ(timed("getcwd").slow, 1);
+    // A write behind a gap: a look in each pass, answered in the last. A pass without a request is no look.
+    CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
+    t->req = (openfiles_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 20000, 0 } };
+    t->mail = NATIVE_ASKED;
+    polls(1);
+    t->req = (openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
+    t->mail = NATIVE_ASKED;
+    unsigned passes = 0;
+    for (; t->mail != NATIVE_ANSWERED && passes < 100; passes++)
+        polls(1);
+    t->mail = NATIVE_NO_MAIL;
+    polls(5);
+    CHECK(passes > 1);
+    CHECK_EQ(timed("write").looks, passes);
+    CHECK_EQ(timed("write").answered, 1);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
+}
+
+// What the shell's job answers: the screen's calls and a pipe.
+TEST(calls_of_the_job_are_timed) {
+    fresh();
+    screen_open();
+    polltime_reset(&sos_polltime, 0);
+    screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, A_ROW, sizeof A_ROW);
+    tick = 1000;
+    CHECK(view());
+    tick = 0;
+    CHECK_EQ(answer(), 0);
+    CHECK_EQ(timed("screen draw").answered, 1);
+    CHECK_EQ(timed("screen draw").looks, 1);
+    CHECK(timed("screen draw").max_us >= 1000);
+    screen_asks(SOS_CALL_SCREEN_KEY, 12, 500, NULL, 0);
+    CHECK(view() && waits());
+    now += 400000;                      // waiting is no work
+    key('x');
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    CHECK_EQ(timed("screen key").answered, 1);
+    CHECK_EQ(timed("screen key").max_us, 0);
+    screen_asks(SOS_CALL_SCREEN_KEY, 12, 500, NULL, 0);
+    polls(20);
+    CHECK_EQ(timed("screen key").looks, 1);     // however many passes one waits
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view() && job);
+    step(false);
+    nothing_held();
+    // A line typed, and nobody there to type one.
+    native("native /prog");
+    loaded();
+    polltime_reset(&sos_polltime, 0);
+    reads(10);
+    polls(5);
+    CHECK(!step(false) && question);
+    polls(5);
+    CHECK_EQ(timed("input").looks, 0);
+    person("yes");
+    CHECK(got("yes\n"));
+    CHECK_EQ(timed("input").looks, 1);
+    CHECK_EQ(timed("input").answered, 1);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
+}
+#endif
+
 TEST_MAIN(
     map_arena();
+#ifdef SOS_TEST_COMMANDS
+    RUN(calls_are_timed);
+    RUN(calls_of_the_job_are_timed);
+#endif
     RUN(connections);
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);

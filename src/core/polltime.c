@@ -14,6 +14,8 @@ void polltime_reset(polltime_t *p, uint64_t now_us) {
         memset(&p->sec[i], 0, sizeof(p->sec[i]));
         p->sec[i].name = name;
     }
+    for (unsigned i = 0; i < p->calls; i++)
+        p->call[i] = (polltime_call_t){.name = p->call[i].name};
     p->since_us = now_us;
     p->passes = 0;
     p->work_us = 0;
@@ -107,6 +109,26 @@ void polltime_card(polltime_t *p, uint64_t us) {
         return;
     card_add(&p->card, clamp32(us));
     card_add(&p->pass_card, clamp32(us));
+}
+
+void polltime_call(polltime_t *p, const char *name, uint64_t us, bool answered) {
+    unsigned i = 0;
+    while (i < p->calls && strcmp(p->call[i].name, name) != 0)
+        i++;
+    if (i == p->calls) {
+        if (i < POLLTIME_CALLS)
+            p->call[p->calls++].name = i < POLLTIME_CALLS - 1 ? name : "other";
+        else
+            i = POLLTIME_CALLS - 1;
+    }
+    polltime_call_t *c = &p->call[i];
+    uint32_t d = clamp32(us);
+    c->looks++;
+    c->answered += answered;
+    c->slow += d >= POLLTIME_SLOW_US;
+    c->total_us += d;
+    if (d > c->max_us)
+        c->max_us = d;
 }
 
 void polltime_pass_end(polltime_t *p, uint64_t now_us) {

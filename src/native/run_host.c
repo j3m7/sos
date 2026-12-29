@@ -23,6 +23,9 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/meter.h"
+#ifdef SOS_TEST_COMMANDS
+#include "core/polltime.h"
+#endif
 #include "core/random.h"
 #include "core/secrets.h"
 #include "core/settings.h"
@@ -393,7 +396,61 @@ static void load_step(void) {
         }
 }
 
+// --- the time its calls take (test builds, `load polls`) --------------------------------------------------
+
+#ifdef SOS_TEST_COMMANDS
+static uint64_t look_us;                // a look at the request began; 0: none is timed
+
+static const char *call_name(void) {
+    static const char *const names[] = {
+        [SOS_CALL_OPEN] = "open", [SOS_CALL_CLOSE] = "close", [SOS_CALL_READ] = "read", [SOS_CALL_WRITE] = "write",
+        [SOS_CALL_LSEEK] = "lseek", [SOS_CALL_FSTAT] = "fstat", [SOS_CALL_STAT] = "stat", [SOS_CALL_ACCESS] = "access",
+        [SOS_CALL_UNLINK] = "unlink", [SOS_CALL_RENAME] = "rename", [SOS_CALL_MKDIR] = "mkdir",
+        [SOS_CALL_RMDIR] = "rmdir", [SOS_CALL_CHMOD] = "chmod", [SOS_CALL_FSYNC] = "fsync",
+        [SOS_CALL_OPENDIR] = "opendir", [SOS_CALL_READDIR] = "readdir", [SOS_CALL_CLOSEDIR] = "closedir",
+        [SOS_CALL_GETCWD] = "getcwd", [SOS_CALL_TIME] = "time", [SOS_CALL_SCREEN_OPEN] = "screen open",
+        [SOS_CALL_SCREEN_DRAW] = "screen draw", [SOS_CALL_SCREEN_KEY] = "screen key",
+        [SOS_CALL_SCREEN_CLOSE] = "screen close", [SOS_CALL_CONNECT] = "connect", [SOS_CALL_START_TLS] = "start tls",
+        [SOS_CALL_CONN_INFO] = "conn info", [SOS_CALL_POLL] = "poll", [SOS_CALL_SECRET_SEND] = "secret send",
+        [SOS_CALL_RANDOM] = "random",
+    };
+    if (req.number == SOS_CALL_READ && req.arg[0] == 0)
+        return "input";
+    if (progconn_takes(&req)) {
+        switch (req.number) {
+        case SOS_CALL_READ:  return "conn read";
+        case SOS_CALL_WRITE: return "conn write";
+        case SOS_CALL_CLOSE: return "conn close";
+        default:             break;
+        }
+    }
+    const char *name = req.number < sizeof names / sizeof *names ? names[req.number] : NULL;
+    return name ? name : "unknown";
+}
+
+static void look_begins(void) {
+    look_us = time_us_64();
+}
+
+// The look counts for nothing: the view's or the job's step is where the call is served.
+static void look_dropped(void) {
+    look_us = 0;
+}
+
+// Once for each look: at the answer, or when the look is over without one.
+static void look_ends(bool has_answer) {
+    if (look_us)
+        polltime_call(&sos_polltime, call_name(), time_us_64() - look_us, has_answer);
+    look_us = 0;
+}
+#else
+static void look_begins(void) {}
+static void look_dropped(void) {}
+static void look_ends(bool has_answer) { (void)has_answer; }
+#endif
+
 static void answered(int32_t value, uint32_t len) {
+    look_ends(true);
     task->ans = (openfiles_ans_t){ .value = value, .len = len };
     serving = false;
     __dmb();
@@ -531,8 +588,7 @@ static bool serve_own(void) {
     }
 }
 
-// The program's call, if it has made one. It waits meanwhile, so `data` is core 0's.
-static void serve(void) {
+static void serve_now(void) {
     if (!serving) {
         if (task->mail != NATIVE_ASKED)
             return;
@@ -555,11 +611,23 @@ static void serve(void) {
         loop_due_now();                 // a write behind a gap: some of it per pass
         return;
     }
+    look_ends(true);
     task->ans = ans;
     serving = false;
     __dmb();
     task->mail = NATIVE_ANSWERED;
     __sev();
+}
+
+// The program's call, if it has made one. It waits meanwhile, so `data` is core 0's.
+static void serve(void) {
+    if (!serving && task->mail != NATIVE_ASKED)
+        return;
+    look_begins();
+    serve_now();
+    if (asks_screen() || reads_input())
+        look_dropped();
+    look_ends(false);
 }
 
 // Core 1 is done with the program. What that left open is closed, one per pass; true when nothing is.
@@ -600,8 +668,15 @@ static void poll_task(void) {
             if (task->stage == NATIVE_READY)
                 load_step();
         }
-        if (conns)
+        if (conns) {
+#ifdef SOS_TEST_COMMANDS
+            uint64_t from = time_us_64();
+            progconn_tick(conns);       // handshakes and what goes out: no call's
+            polltime_call(&sos_polltime, "(connections)", time_us_64() - from, false);
+#else
             progconn_tick(conns);
+#endif
+        }
         serve_if_asked();
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
@@ -749,6 +824,7 @@ static bool screen_over(void) {
 static bool screen_request(taskscreen_req_t *r) {
     if (!asks_screen())
         return false;
+    look_begins();                      // to its answer; one that only waits for a key isn't counted here
     *r = (taskscreen_req_t){ .op = req.number, .ms = req.arg[1], .room = req.arg[0], .len = req.len,
                              .data = task->data };
     return true;
@@ -815,6 +891,7 @@ static bool screen_step(shell_t *sh) {
     if (!asks_screen() || req.number != SOS_CALL_SCREEN_OPEN || taskscreen_is_open() || !core1_running() ||
         core1_stop_asked())
         return false;
+    look_begins();
     if (piped || shell_output_piped(sh) || shell_in_background(sh)) {
         answered(-SOS_ENOTTY, 0);
         return false;
@@ -832,6 +909,7 @@ static bool screen_step(shell_t *sh) {
 // The program reads its input, and all it printed before is out. True: the question is the shell's now,
 // and its answer starts the job again.
 static bool input_step(shell_t *sh) {
+    look_begins();
     if (piped) {
         uint32_t want = req.arg[1] < sizeof task->data ? req.arg[1] : sizeof task->data;
         int n = shell_read_in(sh, task->data, want);
@@ -841,6 +919,7 @@ static bool input_step(shell_t *sh) {
             answered(0, 0);
         else if (n < 0)
             answered(-SOS_EIO, 0);      // what came is incomplete
+        look_ends(false);
         return false;
     }
     if (shell_output_piped(sh) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
@@ -849,6 +928,7 @@ static bool input_step(shell_t *sh) {
     }
     // The shell draws the line again as it is edited, from its question on: that is what the program has
     // put in front of it, which is on the screen already.
+    look_dropped();
     tail[tail_len] = '\0';
     asking = true;
     bool person = shell_has_terminal(sh) || shell_in_background(sh);    // (then for `fg` to ask)
@@ -882,6 +962,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     tail_len = 0;                       // the person's Enter ended the line
     tail_ok = true;
     if (reads_input() && core1_running() && !core1_stop_asked()) {
+        look_begins();
         if (answer == SHELL_EOF) {
             answered(0, 0);
         } else {

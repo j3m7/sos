@@ -722,6 +722,23 @@ static void cmd_load_polls(shell_t *sh) {
                      avg, (unsigned long)c->max_us, (unsigned long)c->slow, pct,
                      (unsigned long)p->worst_us[i]);
     }
+    // A program's calls (core 1's), part of the sections above: what one look at one takes.
+    bool head = false;
+    for (unsigned i = 0; i < p->calls; i++) {
+        const polltime_call_t *c = &p->call[i];
+        if (!c->looks)
+            continue;
+        if (!head)
+            shell_printf(sh, "%-13s %9s %9s %9s %9s %7s %9s\n", "call", "answered", "looks", "avg us", "max us",
+                         "slow", "total ms");
+        head = true;
+        uint64_t a10 = c->total_us * 10 / c->looks;
+        char avg[16];
+        snprintf(avg, sizeof(avg), "%lu.%lu", (unsigned long)(a10 / 10), (unsigned long)(a10 % 10));
+        shell_printf(sh, "%-13s %9lu %9lu %9s %9lu %7lu %9lu\n", c->name, (unsigned long)c->answered,
+                     (unsigned long)c->looks, avg, (unsigned long)c->max_us, (unsigned long)c->slow,
+                     (unsigned long)(c->total_us / 1000u));
+    }
 }
 #endif
 
