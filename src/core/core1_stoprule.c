@@ -31,3 +31,12 @@ core1_stop_verdict_t core1_stop_judge(core1_stop_t *s, const core1_stop_look_t *
         return CORE1_STOP_IGNORED;
     return s->total_us >= CORE1_STOP_TOTAL_S * 1000000ull ? CORE1_STOP_TOO_LONG : CORE1_STOP_GOES_ON;
 }
+
+bool core1_ring_late(core1_ring_t *r, uint64_t now_us) {
+    if (r->last_us) {
+        uint64_t us = now_us - r->last_us;
+        r->waited_us += us > CORE1_RING_LOOK_US ? CORE1_RING_LOOK_US : (uint32_t)us;
+    }
+    r->last_us = now_us;
+    return r->waited_us >= CORE1_RING_US;
+}

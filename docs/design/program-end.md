@@ -145,6 +145,22 @@ The run of 1,000 takes a few minutes. No soak.
 **Stop,** when an end needs the reset. If the reason is known and can be repaired, it is repaired and all of §6 runs again. If nobody can say why, the work ends: with several programs a reset would end
 the others without a trace. "It happens rarely" doesn't change that.
 
+**Result for native programs (2026-12-28, dev-3, a test build): go.** Core 1 wasn't reset once, and the board didn't restart:
+
+- every hostile program, and each one's successor clean; a program's end with its screen open;
+- 1,000 of 1,000 programs in turn (exit, fault, stopped at a call, cut) while the card was written over a second SSH session; the
+  same heap and PSRAM in use after as before;
+- 60 faults and 10 cuts while settings were written to flash;
+- a card job, a program with doubles and the compiler after a fault and after a cut. A script too: it still ends with its own reset.
+
+| Middle of 5 rounds | Without the change | With it, twice |
+|---|---|---|
+| A start and an end | 42.1 ms | 41.0, 41.2 ms |
+| The same with doubles | 65.7 ms | 63.3, 64.9 ms |
+| The compiler, a small file | 5.54 s | 5.49, 5.49 s |
+
+`sdk/tests/ends-board.py` does all of it. The last resort, a reset after 100 ms, never came on the board; a host test covers it.
+
 ## 8. Answers (the user, 2026-12-28)
 
 1. **Two pull requests:** native programs first, then Lua and Python, one right after the other.

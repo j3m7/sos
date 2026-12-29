@@ -6,7 +6,9 @@
 // returns with the program's registers in the same place. The runner is then privileged, in thread
 // mode, on the main stack; the program stands still.
 //
-// A fault or a stop ends the program without box_go() returning: core 1 is reset (core/core1.h).
+// A program can also be left without a call of its own (docs/design/program-end.md): after a fault, and
+// when core 0 has asked for it with box_cut(). box_go() says which. Of a kind of task that doesn't say
+// it `leaves` (core/core1.h), neither happens: core 1 is reset, and box_go() doesn't return.
 //
 // It belongs to no kind of task: a runner of any kind uses it, with the two checks below, which are
 // built for the host too (core1_box_frame.c, core1_box_sau.c).
@@ -39,7 +41,22 @@ typedef struct {
 // of whoever used it before (docs/design/script-box.md §5); no privileged code on core 1 may then use
 // doubles until the task is over.
 void box_switch_init(bool doubles);
-void box_go(box_regs_t *regs);
+typedef enum {
+    BOX_CALL,                           // its supervisor call: *regs is where it stands
+    BOX_FAULT,                          // it faulted (fault_taken(), core/fault.h). It can't go on
+    BOX_CUT,                            // it was cut off, or not entered at all. Nor this one
+} box_back_t;
+box_back_t box_go(box_regs_t *regs);
+
+// Core 0. The program with these registers is to be left, wherever it stands: core 1 is rung for, and
+// takes it out of the program at once, or doesn't go into it any more. It stays so until the next
+// box_cut_clear(), which comes before every start: a ring that comes late ends nothing else.
+void box_cut(const box_regs_t *regs);
+void box_cut_clear(void);
+void box_cut_init(void);                // core 0, at boot
+void box_cut_listen(void);              // core 1, each time it is launched
+// For exception handlers written in assembly: out of the program that runs, `back` is box_go()'s answer.
+void box_leave(uint32_t back);
 
 #define BOX_FRAME_BASIC 32u             // r0-r3, r12, lr, pc, xpsr
 #define BOX_FRAME_FP    104u            // and s0-s15, fpscr, one word unused

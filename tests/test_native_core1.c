@@ -52,6 +52,8 @@ static char printed[16384];
 static size_t n_printed;
 static bool core0_drains, core0_loads, stop_when_waiting, spoil;
 static bool tty[3];
+static unsigned leave_at;               // this entry ends it, and how
+static box_back_t leave_how;
 static uint32_t first[4], first_r9, first_sp, first_pc;
 
 static void code_may(int prot) {
@@ -127,7 +129,10 @@ void core1_sleep(uint64_t until) {
         core1_task.stop = true;
 }
 
-void box_go(box_regs_t *r) {
+fault_info_t fault_taken(void);
+fault_info_t fault_taken(void) { return (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true }; }
+
+box_back_t box_go(box_regs_t *r) {
     CHECK_EQ(r->psp % 8, 0);
     CHECK(!ticks && core1_pulse.waiting == CORE1_WAIT_NONE);
     CHECK_EQ(r->psplim, t.at.stack_low);
@@ -141,7 +146,7 @@ void box_go(box_regs_t *r) {
         load_fix_t f;                   // its pointers are 32 bits long only on a board
         memcpy(&f, (void *)(uintptr_t)frame[0], sizeof f);
         frame[0] = (uint32_t)load_fix(&f);
-        return;
+        return leave_at == 1 ? leave_how : BOX_CALL;
     }
     unsigned i = entries - 2;
     if (!i) {
@@ -177,6 +182,7 @@ void box_go(box_regs_t *r) {
     memcpy(returns, frame + 1, sizeof returns);
     if (calls[i].lost)
         r->psp = BASE;                  // in the code
+    return leave_at == entries ? leave_how : BOX_CALL;
 }
 
 static native_end_t go(const char *name, const call_t *c, unsigned n) {
@@ -373,6 +379,22 @@ TEST(damage) {
     CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
 }
 
+// A fault or a cut at its start or later: over at once, whatever its registers say, and its call isn't served.
+TEST(left_without_a_call) {
+    call_t c[] = { { .number = SOS_CALL_WRITE, .a = { 1, 0, 0 } }, { .number = SOS_CALL_WRITE, .a = { 1, 0, 0 }, .lost = true } };
+    for (leave_at = 1; leave_at <= 3; leave_at++) {
+        leave_how = BOX_FAULT;
+        CHECK_EQ(go("hello-O2", c, 2), NATIVE_FAULTED);
+        CHECK_EQ(entries, leave_at);
+        CHECK(t.fault.program && t.fault.cfsr == 0x82 && t.fault.addr == 0x20000000);
+        leave_how = BOX_CUT;
+        CHECK_EQ(go("hello-O2", c, 2), NATIVE_CUT);
+        CHECK_EQ(entries, leave_at);
+        CHECK(!t.fault.cfsr);
+    }
+    leave_at = 0;
+}
+
 static void map_arena(void) {
     if (mmap(arena, BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) !=
         arena) {
@@ -437,4 +459,5 @@ TEST_MAIN(
     RUN(damage);
     RUN(clock_and_terminal);
     RUN(sleeps);
+    RUN(left_without_a_call);
 )

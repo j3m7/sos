@@ -49,7 +49,8 @@ static unsigned piece;                  // the one being read, and how much of i
 static uint32_t piece_done;
 static uint32_t cleared;                // bytes of the code region, before the first piece
 static char load_error[80];             // why the file couldn't be loaded; "": it could
-static char cut_why[160];               // why core 1 was reset under it; "": it wasn't
+static char cut_why[160];               // its fault, or that it was cut off; "": neither
+static bool end_noted;                  // note_end() has looked
 static shell_t *owner;                  // whose job it is; NULL once that has gone
 static meter_id_t meter;                // `time`'s of its line: core 0's work for it counts there
 static uint32_t gen;                    // the job's argument: which program it is of
@@ -150,9 +151,15 @@ static void native_stop(shell_t *sh) {
     core1_stop();
 }
 
+// Its registers, by which core 0 has it cut off.
+static const box_regs_t *native_regs(void) {
+    return &task->regs;
+}
+
 static const core1_kind_t native_kind = {
     .name = "native", .entry = native_entry, .stack = 2048, .detail = native_detail, .boxed = true,
-    .patience_s = 1, .stops_by_cut = true, .tick = native_tick, .plan = native_plan, .cut = native_cut,
+    .patience_s = 1, .stops_by_cut = true, .tick = native_tick, .plan = native_plan,
+    .leaves = native_regs, .cut = native_cut,
     .show = native_show, .stop = native_stop,
 };
 
@@ -288,7 +295,7 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
     if (!why) {
         piece = piece_done = cleared = 0;
         load_error[0] = cut_why[0] = close_error[0] = '\0';
-        serving = asking = over_told = false;
+        serving = asking = over_told = end_noted = false;
         line_len = line_at = tail_len = last_len = 0;
         tail_ok = true;
         piped = shell_input_piped(sh);
@@ -318,6 +325,21 @@ static const char *start(shell_t *sh, const char *path, int argc, char *const *a
         core1_memory_give();
     }
     return why;
+}
+
+// What core 1 has left of the end: called once core1_running() was found false, before the end is reported or
+// anything is freed. Whoever comes first does it.
+static void note_end(void) {
+    if (!task || end_noted || core1_running())
+        return;
+    end_noted = true;
+    __dmb();
+    if (cut_why[0])                     // core 1 had to be reset (native_cut())
+        return;
+    if (task->end == NATIVE_FAULTED)
+        core1_fault_text(&task->fault, cut_why, sizeof cut_why);
+    else if (task->end == NATIVE_CUT)
+        core1_cut_text(cut_why, sizeof cut_why);
 }
 
 // --- while it runs -----------------------------------------------------------------------------------
@@ -587,6 +609,7 @@ static void poll_task(void) {
         }
         return;
     }
+    note_end();
     if (!files_closed())
         return;
     // Ended while its shell waited for a line (`core1 stop`): no step runs there to notice it.
@@ -733,7 +756,9 @@ static bool screen_request(taskscreen_req_t *r) {
 
 // It ended with its screen open, and not well: what it printed last says why.
 static bool screen_failed(void) {
-    words_due = task && !core1_running() && last_len &&
+    bool over = task && !core1_running();
+    note_end();
+    words_due = over && last_len &&
            (cut_why[0] || (task->end == NATIVE_EXITED ? task->status != 0 : task->end != NATIVE_STOPPED));
     return words_due;
 }
@@ -890,6 +915,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     if (core1_running() || out_waiting() || !files_closed())
         return true;
+    note_end();
     report(sh);
     finish();
     return false;
