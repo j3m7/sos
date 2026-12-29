@@ -11,7 +11,7 @@
 #   <port file>.refuse     it takes no mail for the address in there
 #   <port file>.hangup     it closes instead of answering a message
 #   <port file>.mark       at DATA and at QUIT it logs whether the file named in there is there
-#   <port file>.full       at DATA the directory named in there takes no more files
+#   <port file>.full       at DATA a file takes the place of the directory named in there
 #   <port file>.change     at DATA it adds a line to the file named in there
 #   <port file>.no         it refuses the message itself
 # For send.sh: the stricter server is tests/smtp_fake_server.c.
@@ -84,7 +84,9 @@ def serve(f):
             if told("mark"):
                 print("marked" if os.path.exists(open(port + ".mark").read().strip()) else "not marked", file=log, flush=True)
             if told("full"):                # no directory to keep a copy in any more
-                os.chmod(open(port + ".full").read().strip(), 0o500)
+                there = open(port + ".full").read().strip()
+                os.rename(there, there + ".away")
+                open(there, "w").close()    # a file: that stops root too, as whom CI runs this
             if told("change"):
                 with open(open(port + ".change").read().strip(), "a") as d:
                     d.write("One more line.\n")

@@ -47,6 +47,8 @@ one() (
     kept() { [ -e "$draft" ] && [ ! -e "$draft.maybe" ] || { echo "$level: the draft isn't as it was"; ls -l "$mail/_drafts/work"; return 1; }; }
     gone() { [ ! -e "$draft" ] && [ ! -e "$draft.maybe" ] || { echo "$level: the draft is still there"; ls -l "$mail/_drafts/work"; return 1; }; }
 
+    back() { rm "$mail/_out/work" && mv "$mail/_out/work.away" "$mail/_out/work"; }
+
     account
     write Hello text
     pmail 1 send work a
@@ -110,13 +112,13 @@ one() (
     write Full "No room for the copy."
     touch "$at/imap.full"
     pmail 0 send work a
-    chmod 700 "$mail/_out/work"
+    back
     rm "$at/imap.full"
     says "Its copy can't be kept here: "
     says "The draft stays, marked as sent maybe"
     [ -e "$draft" ] && [ -e "$draft.maybe" ]
     pmail 0 send work a                                                 # it goes once the server has the copy
-    chmod 700 "$mail/_out/work"
+    back
     rm "$at/smtp.full"
     gone
 
