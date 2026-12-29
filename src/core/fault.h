@@ -37,7 +37,7 @@ bool fault_last_stack_smash(void);
 // Of a task that runs an unprivileged program (docs/design/native.md §4) only the program's faults are
 // contained: the runner beside it may write everything, and its own reset the chip.
 // The handler keeps the record below and stays in a loop, until core 0 finds it and resets core 1
-// (core1_poll()). Of a kind of task that `leaves` (core/core1.h) it goes back to the runner instead, whose
+// (core1_poll()). Of a program in a place (core/core1_places.h) and a script it goes back to the runner instead, whose
 // box_go() returns BOX_FAULT (core/core1_box.h).
 
 // Core 0, before a task that may be contained starts: the stack it will run on (for a program: the

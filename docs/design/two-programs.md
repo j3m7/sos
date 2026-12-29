@@ -1,6 +1,6 @@
 # Two programs on core 1, taking turns when one waits
 
-Status (2026-12-29): **a design, nothing of it is built.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
+Status (2026-12-29): **being built: §7 says what is done.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
 of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers, §10 says what is not verified.
 
 ## 1. What it gives, and what not
@@ -30,7 +30,7 @@ keep the rules they have. A second program is put into the free place of the run
 loops. A wait hands over to the other place instead of putting core 1 to sleep. (The first draft turned every wait into a state; this is less new code for the same.)
 
 - **What the hand-over saves:** r4 to r11, lr, s16 to s31, the stack pointer and its limit. The limit is lifted first, then the pointer moves, then the new limit is set: an interrupt in between would fault otherwise.
-- **The loop that started the task stays on core 1's own stack,** and only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
+- **The loop that started the task stays on core 1's own stack:** it gives the turns, so a hand-over goes through it. Only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
 - **How deep they get** is measured for each by itself. `core1_stack_peak()` looks from the bottom up and would take a small stack down there for 32 KB in use, so it has to know them.
 
 **When a program gives way:** at a call that has to wait, and at any other call once it has had core 1 for 10 ms. Not at each call: a program that asks for the clock would hand core 1 to one that
@@ -55,7 +55,7 @@ two the end of one nap would take the other's alarm away.
 | Memory: the block and the arena. Core 1's runner gives out one, and only while it is idle | `core1.c` |
 | The MPU's table | `core1.c` |
 | The heartbeat: what it waits for, and its progress. With one, a program that waits would make the other's computing count as idle | `core1_pulse` |
-| The time on core 1, for `time` | `meter.c` |
+| The time on core 1, for `time`: the runner says whose it is, and the sampler counts it for that line | `meter.c` |
 
 For native programs all of these move to the place. `core1_stop()` still means the whole task, and marks both: the commands that wipe the board need that. They call nothing but
 `core1_poll()` while they wait, so the stop rule, the ring and the end of the task have to run from there, not from `native_poll()`.
@@ -72,10 +72,11 @@ go into A would be used up, and nobody would look at B again. So:
 - If a program runs, the handler saves it where it stands, as at a call, and goes back to the runner. It decides nothing.
 - If the runner runs, the ring is counted. The runner reads the count first and then the marks. The way into a program compares the count with the one read, and turns back if there was a ring since.
 - After a ring the runner hands over to a place that is marked. That place's own stack leaves whatever wait it stands in, and says that its program is over. Every wait looks at its own place's mark and stop flag.
+- A stop rings too when the other place is taken: a program that waits would see its flag only in its next turn, and the other may compute for long.
 - The other program goes on exactly where it was.
 
 **Only a place's own stack says that its program is over,** as the last thing it does, and touches nothing of it afterwards. So core 0 can free the memory. Nobody else can say it: the other stack could be used for a new program while the old one's
-loop still stands on it. This works too while the other program computes. A start clears its own place's mark and never the bell.
+loop still stands on it. Before it says so, it takes its protection table out of the MPU: what was the program's code is read-only for the runner as well, and may be the next program's data. This works too while the other program computes. A start clears its own place's mark and never the bell.
 
 **"Interrupted" isn't a call.** `box_go()` gets one more answer for it. Whoever gets it goes back into the program untouched: no look at its registers as if it had asked for something, and no answer written into them. That
 goes for the start-up routine that fixes a program's addresses, and for **scripts**: they use the same bell, and `core1_user.c` ends a script today at any answer it doesn't know. A script goes on unless it is marked.
@@ -103,17 +104,18 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
 | Full screen (`taskscreen.c`) | one on the board | one for each program, in different sessions |
 | The question at the terminal, standard input, the output's end | one | one each |
 | The number by which a shell's job knows its program | one | the same kind, looked up in both places |
-| Core 1's time for `time` | sampled, for one line | the runner adds up each program's own |
+| Core 1's time for `time` | sampled, for one line | sampled as before, for the line the runner names |
 
 **Who asks** follows from the place, never from anything the program says.
 
-**Still shared after step 2,** found in its review, and due before a second program starts (step 4):
+**Was still shared after step 2,** found in its review, and is settled in step 4:
 
 - **A question belongs to a shell and a function, not to a job.** Two programs started with `&` from one shell can both wait for a line. When one ends, `shell_question_drop()` drops the other's
-  question too, and that program is then stopped as if its shell had gone. The question has to be looked up by its job as well.
+  question too, and that program is then stopped as if its shell had gone. The question is looked up by its job as well now (`shell_question_drop_by()`).
 - **The one full screen has no owner.** A program that ends unseen forgets the screen, also when it is the other's; while one has it, the other's read of its input gets `EBUSY`, its wait on connections
-  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` has to ask whether *this* program has the screen.
-- **`core1` shows the age of the task,** which isn't the program's once there are two.
+  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` asks whether *this* program has the screen (`taskscreen_is_of()`), and until step 5 the
+  other's request to open one gets `EBUSY`.
+- `core1` showed the age of the task and not the program's: done in step 3.
 
 **Fair turns.** In each pass of its loop core 0 serves one request of each program at most, and starts with a different one each time. That is enough for two: nobody waits for
 more than one request of the other's. A budget by time, as multitasking.md §3 has it, comes with four programs, or earlier if a measurement asks for it.
@@ -143,7 +145,7 @@ change to the file system, for the four programs' step if it is needed then. Con
 
 - **PSRAM.** The pool is a little under 8 MiB. A program gets 2 MiB, or more if its file asks for it, as today. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all.
   With what the file system holds, that is close to all there is. **It may fit, and may not:** the free memory also has to be in one piece. It is tried on dev-3 before anyone relies on it.
-- When there isn't enough: `native: not enough memory: 1.2 MB is free in one piece, it needs 2 MB`.
+- When there isn't enough: `native: cc: not enough memory: 1.2 MB is free in one piece, it needs 4.6 MB (native -m <size> asks for less)`.
 - **SRAM.** About 7 KB more for the second one's mailbox and output, a few KB for its table of files and its arguments, and what its connection takes when it has one.
 
 **Files.** The board has 16 open files, 12 of them for ordinary users. Two programs with 6 each could take all 12, and everybody else's file commands would then fail. It stays so for now (§9).
@@ -154,10 +156,10 @@ lock ([mail-program.md](mail-program.md) §6).
 ## 5. What the user sees
 
 - **Starting:** `native prog` as today. A third is refused: `core 1 has two programs already ('core1')`.
-- **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait.
+- **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait. Of one started with `&` the line waits with its other output, for `fg` or `jobs -o`.
 - **Ctrl-C** stops the program of that shell and no other.
 - **`core1`** lists both, numbered. `core1 stop` stops the only one; with two it asks for the number: `core1 stop 2`. Who may stop what doesn't change.
-- **cron** starts a program when a place is free, and skips it otherwise, as now. A program that has just been stopped doesn't hold up the other place.
+- **cron** (step 5; until then it skips a program while anything runs on core 1) starts a program when a place is free, and skips it otherwise. A program that has just been stopped doesn't hold up the other place.
 - **`user del`, `poweroff`, taking the card out:** each goes over both.
 - **`health` and `load`:** core 1 is busy while either runs. Two programs that wait are no reason for a warning.
 
@@ -176,10 +178,10 @@ Each a pull request of its own, with a review:
 
 | # | What | Judged by |
 |---|---|---|
-| 1 | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
-| 2 | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
-| 3 | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
-| 4 | The second program, without a full screen: start, stop, `core1`, `&` | §8, without screens |
+| 1, done | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
+| 2, done | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
+| 3, done | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
+| 4, in this change | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
 | 5 | Two full screens; cron | the rest of §8 |
 | 6 | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5) | a key is answered while the other one computes; how much slower that one gets |
 

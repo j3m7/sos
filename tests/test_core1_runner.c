@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/core/core1.c, core 0's side of a task's end: what core 1 is rung for, what it is reset for, and what is
-// said. Core 1 is the test, which moves core1_task.state. As built for the Plus 2 W.
+// src/core/core1.c and core1_places.c, core 0's side of a task's end and of a program's in its place: what core 1 is
+// rung for, what it is reset for, and what is said. Core 1 is the test, which moves the states. As built for the Plus 2 W.
 
 #include <setjmp.h>
 #include <stdarg.h>
@@ -11,6 +11,7 @@
 #include "core/bgcheck.h"
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
+#include "core/core1_places.h"
 #include "core/core1_stoprule.h"
 #include "core/core1_tick.h"
 #include "core/core1_user.h"
@@ -35,15 +36,16 @@ extern char __end__, __HeapLimit, __flash_binary_end;
 char __end__, __HeapLimit, __flash_binary_end;
 
 static uint64_t now = 1000000;
-static unsigned resets, rings, clears, gives, inits;
-static const box_regs_t *rung_for_;
-static bool lock_held, faulted, leaves_told;
+static unsigned resets, rings, gives, inits;
+static bool lock_held, faulted, leaves_told, script_marked;
+static bool loop_leaves = true;         // core 1's loop returns when it is told that it may
+static bool told_to_leave;
 static fault_info_t the_fault;
-static char logged[512], cut_text[160];
+static char logged[512], cut_text[160], cut_text2[160];
 static jmp_buf panicked;
 static bool may_panic;
 
-uint64_t time_us_64(void) { return now; }
+uint64_t time_us_64(void) { return now++; }
 void panic(const char *fmt, ...) {
     (void)fmt;
     CHECK(may_panic);
@@ -65,10 +67,20 @@ bool is_spin_locked(unsigned lock) { return lock_held && lock == 7; }
 bool heap_lock_held(void) { return false; }
 bool psheap_lock_held(void) { return false; }
 
-void box_cut_init(void) { inits++; }
-void box_cut_listen(void) {}
-void box_cut(const box_regs_t *regs) { rings++; rung_for_ = regs; }
-void box_cut_clear(void) { clears++; rung_for_ = NULL; }
+void box_ring_init(void) { inits++; }
+void box_ring_listen(void) {}
+void box_ring(void) { rings++; }
+core1_place_t core1_place[CORE1_PLACES];
+void core1_places_run(void *low) { (void)low; }
+void core1_places_leave(bool leave) {
+    told_to_leave = leave;
+    if (!leave || !loop_leaves)
+        return;
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        CHECK(!core1_place_running(&core1_place[i]));
+    if (core1_task.state == CORE1_RUNNING)
+        core1_task.state = CORE1_DONE;
+}
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
 
 void fault_contain(const void *stack, size_t len, bool program, bool leaves) {
@@ -99,6 +111,7 @@ void loop_due(uint64_t at_us) { (void)at_us; }
 void loop_wake(uint32_t classes) { (void)classes; }
 bool memguard_holds(void) { return true; }
 void meter_core1_start(void) {}
+meter_id_t meter_core1_line(void) { return 3; }
 void meter_core1_end(void) {}
 void core1_mpu_box(const core1_regions_t *t) { (void)t; }
 void core1_mpu_own(void) {}
@@ -106,10 +119,9 @@ void core1_tick_start(void (*fn)(void)) { (void)fn; }
 void core1_tick_stop(void) {}
 void core1_tick_off(void) {}
 static core1_user_end_t user_end;
-static box_regs_t user_regs;
-void core1_user_forget(void) { user_end = CORE1_USER_FINE; }
+void core1_user_forget(void) { user_end = CORE1_USER_FINE; script_marked = false; }
+void core1_user_leave(void) { script_marked = true; box_ring(); }
 void core1_user_say(core1_user_end_t e) { user_end = e; }
-const box_regs_t *core1_user_regs(void) { return &user_regs; }
 fault_info_t fault_taken(void) { return the_fault; }
 void core1_user_cut(void) {}
 bool core1_user_in_line(void) { return false; }
@@ -125,16 +137,14 @@ void bgcheck_judge_core1(bgcheck_core1_state_t *s, const bgcheck_core1_in_t *in,
 
 // --- the kinds ----------------------------------------------------------------------------------------
 
-static box_regs_t regs;
 static void entry(void *arg) { (void)arg; }
 static bool plan(core1_regions_t *t, const core1_mem_t *m) { (void)t, (void)m; return true; }
-static const box_regs_t *leaves(void) { return &regs; }
 static void was_cut(const char *why) { snprintf(cut_text, sizeof cut_text, "%s", why); }
 static const char *detail(void) { return "/prog"; }
 static const char *script_label(void) { return "x.lua"; }
 #define KIND .name = "native", .entry = entry, .boxed = true, .patience_s = 1, .plan = plan, .cut = was_cut, \
              .detail = detail, .stops_by_cut = true
-static const core1_kind_t leaving = { KIND, .leaves = leaves };
+static const core1_kind_t placed = { .name = "native", .entry = core1_places_run, .places = true, .detail = detail };
 static const core1_kind_t staying = { KIND };
 static const core1_kind_t script = { .name = "lua", .entry = entry, .boxed = true, .user = true, .patience_s = 10,
                                      .cut = was_cut, .detail = script_label };
@@ -144,11 +154,34 @@ static void begin(const core1_kind_t *k) {
     CHECK(core1_stack_take() && core1_memory_take(&want));
     CHECK(!core1_start(k, NULL));
     CHECK_EQ(core1_task.state, CORE1_START);
-    CHECK_EQ(leaves_told, k->leaves || k->user);
-    CHECK(!rung_for_);
+    CHECK_EQ(leaves_told, k->user);
+    CHECK(!script_marked);
     core1_task.state = CORE1_RUNNING;
-    resets = rings = clears = gives = 0;
+    resets = rings = gives = 0;
     logged[0] = cut_text[0] = '\0';
+}
+static void was_cut_of(void *of, const char *why) { snprintf(of, sizeof cut_text, "%s", why); }
+// A program in a place; core 1 takes it on.
+static core1_place_t *begin_place(const char *name, char *cut) {
+    core1_mem_want_t want = {0};
+    CHECK(core1_stack_take());
+    bool first = !core1_kind();
+    core1_place_t *p = core1_place_take(&want);
+    CHECK(p && core1_place_memory(p)->block);
+    if (first) {
+        resets = rings = gives = 0;
+        logged[0] = '\0';
+    }
+    cut[0] = '\0';
+    CHECK(!core1_place_start(&placed, p, &(core1_place_job_t){ .name = name, .cut = was_cut_of, .of = cut, .patience_s = 1 }));
+    CHECK_EQ(p->state, CORE1_START);
+    CHECK(!p->stop && !p->mark && !told_to_leave);
+    if (first) {
+        CHECK_EQ(core1_task.state, CORE1_START);
+        core1_task.state = CORE1_RUNNING;
+    }
+    p->state = CORE1_RUNNING;
+    return p;
 }
 static void polls(unsigned ms) {        // core 0's loop, every 10 ms
     for (unsigned i = 0; i < ms; i += 10) {
@@ -160,6 +193,11 @@ static void until_rung(void) {
     for (int i = 0; i < 200 && !rings; i++)
         polls(10);
     CHECK_EQ(rings, 1);
+}
+static void until_marked(const core1_place_t *p) {
+    for (int i = 0; i < 200 && !p->mark; i++)
+        polls(10);
+    CHECK(p->mark);
 }
 static void over(void) {
     core1_task.state = CORE1_DONE;
@@ -175,9 +213,18 @@ TEST(boot_readies_the_ring) {
 }
 
 TEST(an_end_needs_no_reset) {
-    begin(&leaving);
+    core1_place_t *p = begin_place("/prog", cut_text);
     polls(2000);
-    over();
+    CHECK(core1_running());
+    p->state = CORE1_DONE;
+    CHECK(!core1_running());            // though core 1's loop goes on
+    CHECK_EQ(core1_place_seconds(p), 2);        // `core1` may still show it
+    polls(100);
+    CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    CHECK_EQ(gives, 0);                 // core 0 may still be at it
+    core1_place_give(p);
+    CHECK_EQ(gives, 1);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);     // at once: the next line of a script may want core 1
     CHECK_EQ(resets + rings, 0);
     begin(&staying);                    // the others keep theirs
     over();
@@ -185,69 +232,80 @@ TEST(an_end_needs_no_reset) {
 }
 
 TEST(a_stop_ignored_rings_once_and_the_program_is_named) {
-    begin(&leaving);
-    core1_stop();
+    core1_place_t *p = begin_place("/prog", cut_text);
+    core1_place_stop(p);
+    CHECK(p->stop && !core1_task.stop);
+    CHECK_EQ(rings, 0);                 // alone, it finds the stop itself
+    CHECK(strstr(core1_ready(&staying), "still stopping"));
     polls(900);
-    CHECK_EQ(rings, 0);
+    CHECK(!p->mark);
     polls(150);
+    CHECK(p->mark);
     CHECK_EQ(rings, 1);
-    CHECK(rung_for_ == &regs);
     polls(30);
     CHECK_EQ(rings, 1);
     char why[160];
-    core1_task.state = CORE1_DONE;
-    core1_poll();
-    core1_cut_text(why, sizeof why);
+    p->state = CORE1_DONE;
+    polls(300);
+    core1_place_cut_text(p, why, sizeof why);
     CHECK(!strcmp(why, "/prog: stopped"));
     CHECK(strstr(logged, "/prog stopped: it made no call"));
-    core1_end();
+    core1_place_give(p);
     CHECK_EQ(resets, 0);
     CHECK(!cut_text[0]);
-    begin(&leaving);                    // the next one isn't rung for
+    p = begin_place("/prog", cut_text); // the next one isn't marked, or rung for
     polls(1500);
     CHECK_EQ(rings, 0);
-    over();
+    p->state = CORE1_DONE;
+    core1_place_give(p);
     CHECK_EQ(resets, 0);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
 }
 
 TEST(a_ring_not_answered_ends_in_a_reset) {
-    begin(&leaving);
-    core1_stop();
-    until_rung();
+    core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
+    CHECK(p != q);
+    core1_place_stop(p);
+    until_marked(p);
     polls(90);
     CHECK_EQ(resets, 0);
     polls(20);
     CHECK_EQ(resets, 1);
-    CHECK(!rung_for_);
-    CHECK_EQ(core1_task.state, CORE1_DONE);
-    CHECK(strstr(cut_text, "had to be reset"));
-    CHECK(strstr(logged, "couldn't be taken off it"));
-    CHECK_EQ(gives, 0);                 // core 0 may still be in a request that reads its memory
+    CHECK(!core1_running());
+    CHECK(strstr(logged, "/prog couldn't be taken off it"));
+    CHECK(strstr(cut_text, "had to be reset") && strstr(cut_text2, "had to be reset"));     // both are told
+    CHECK_EQ(gives, 0);                 // core 0 may still be in a request that reads their memory
+    CHECK(!core1_place_take(&(core1_mem_want_t){0}));
     polls(300);
     CHECK_EQ(resets, 1);
-    core1_end();
-    CHECK_EQ(gives, 1);
+    core1_place_give(q);
+    CHECK_EQ(core1_task.state, CORE1_DONE);
+    core1_place_give(p);
+    CHECK_EQ(gives, 2);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
 }
 
 // A flash write stops both for seconds: what core 0 didn't see counts little, and a program that is over isn't late.
 TEST(a_long_pause_after_a_ring_is_no_reason) {
-    begin(&leaving);
-    core1_stop();
-    until_rung();
+    core1_place_t *p = begin_place("/prog", cut_text);
+    core1_place_stop(p);
+    until_marked(p);
     for (int i = 0; i < 3; i++) {
         now += 3000000;
         core1_poll();
     }
     CHECK_EQ(resets, 0);
     now += 3000000;
-    over();
+    p->state = CORE1_DONE;
+    core1_poll();
+    core1_place_give(p);
     CHECK_EQ(resets, 0);
 }
 
 TEST(a_reset_inside_a_lock_stops_the_board) {
-    begin(&leaving);
-    core1_stop();
-    until_rung();
+    core1_place_t *p = begin_place("/prog", cut_text);
+    core1_place_stop(p);
+    until_marked(p);
     lock_held = may_panic = true;
     if (!setjmp(panicked)) {
         polls(200);
@@ -255,7 +313,72 @@ TEST(a_reset_inside_a_lock_stops_the_board) {
     }
     lock_held = may_panic = false;
     CHECK_EQ(resets, 1);
-    over();
+    p->state = CORE1_DONE;              // (the board would have restarted)
+    core1_task.state = CORE1_DONE;
+    core1_place_give(p);
+}
+
+// Two at once: each its own stop, end and memory.
+TEST(one_of_two) {
+    core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
+    CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // no third
+    CHECK(strstr(core1_places_refusal(&placed), "two programs already"));
+    core1_place_stop(p);
+    CHECK_EQ(rings, 1);                 // it may be waiting while the other one computes
+    CHECK(!q->stop && !core1_places_stopping());
+    CHECK(core1_places_ending() && strstr(core1_places_refusal(&placed), "still stopping a program"));
+    until_marked(p);
+    CHECK(!q->mark);
+    p->state = CORE1_DONE;
+    polls(2000);
+    CHECK(core1_running() && !q->mark);
+    core1_place_give(p);
+    CHECK_EQ(gives, 1);
+    CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    CHECK(!core1_places_ending() && !core1_places_refusal(&placed));
+    p = begin_place("/three", cut_text);        // its place is free again
+    CHECK(p && p != q);
+    p->state = q->state = CORE1_DONE;
+    core1_place_give(q);
+    CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    core1_place_give(p);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+    CHECK_EQ(resets, 0);
+}
+
+// `core1 stop` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
+TEST(a_stop_for_the_whole_task) {
+    core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
+    core1_stop();
+    CHECK(p->stop && q->stop);
+    CHECK_EQ(rings, 1);
+    p->state = CORE1_DONE;
+    CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // nothing starts in it any more
+    CHECK(strstr(core1_places_refusal(&placed), "still stopping"));
+    until_marked(q);
+    q->state = CORE1_DONE;
+    core1_poll();
+    CHECK_EQ(core1_task.state, CORE1_DONE);     // core 1 is out of its loop, with nothing collected yet
+    CHECK_EQ(gives, 0);
+    core1_place_give(p);
+    core1_place_give(q);
+    CHECK_EQ(gives, 2);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+    CHECK_EQ(resets, 0);
+}
+
+TEST(a_loop_slow_to_leave) {
+    loop_leaves = false;
+    core1_place_t *p = begin_place("/prog", cut_text);
+    p->state = CORE1_DONE;
+    core1_place_give(p);
+    CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    CHECK(told_to_leave && core1_ready(&staying));
+    CHECK(!core1_place_take(&(core1_mem_want_t){0}));
+    core1_task.state = CORE1_DONE;
+    core1_poll();
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+    loop_leaves = true;
 }
 
 TEST(a_fault_of_a_kind_that_waits) {
@@ -267,13 +390,13 @@ TEST(a_fault_of_a_kind_that_waits) {
     CHECK(strstr(cut_text, "/prog stopped: "));
     CHECK_EQ(core1_task.state, CORE1_DONE);
     core1_end();
-    char why[160];                      // and of one that leaves: the same words
-    begin(&leaving);
-    core1_task.state = CORE1_DONE;
-    core1_fault_text(&the_fault, why, sizeof why);
+    char why[160];                      // and of one in a place: the same words
+    core1_place_t *p = begin_place("/prog", cut_text);
+    p->state = CORE1_DONE;
+    core1_place_fault_text(p, &the_fault, why, sizeof why);
     CHECK(strstr(why, "/prog stopped: "));
     CHECK(logged[0]);
-    core1_end();
+    core1_place_give(p);
     CHECK_EQ(resets, 0);
 }
 
@@ -294,7 +417,7 @@ TEST(a_script_ends_without_a_reset_however_it_ends) {
             polls(9000);
             CHECK_EQ(rings, 0);
             until_rung();
-            CHECK(rung_for_ == &user_regs);
+            CHECK(script_marked);
         }
         if (S[i].e) {
             core1_user_say(S[i].e);
@@ -316,6 +439,9 @@ TEST_MAIN(
     RUN(a_stop_ignored_rings_once_and_the_program_is_named);
     RUN(a_ring_not_answered_ends_in_a_reset);
     RUN(a_long_pause_after_a_ring_is_no_reason);
+    RUN(one_of_two);
+    RUN(a_stop_for_the_whole_task);
+    RUN(a_loop_slow_to_leave);
     RUN(a_reset_inside_a_lock_stops_the_board);
     RUN(a_fault_of_a_kind_that_waits);
 )

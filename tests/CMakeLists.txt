@@ -355,6 +355,12 @@ add_executable(test_readahead test_readahead.c ${SOS_ROOT}/src/files/readahead.c
 target_include_directories(test_readahead PRIVATE ${SOS_ROOT}/src)
 add_test(NAME readahead COMMAND test_readahead)
 
+# src/files/sdfail.c: the failure kept of a card's last run of them, its texts, and which failed
+# writes are logged.
+add_executable(test_sdfail test_sdfail.c ${SOS_ROOT}/src/files/sdfail.c)
+target_include_directories(test_sdfail PRIVATE ${SOS_ROOT}/src)
+add_test(NAME sdfail COMMAND test_sdfail)
+
 # src/files/bounce.c (docs/design/ext4.md §5.3): card sectors through an SRAM buffer, against a
 # fake card: the chunks, the buffer the card is given, and a failed chunk.
 add_executable(test_bounce test_bounce.c ${SOS_ROOT}/src/files/bounce.c)
@@ -470,6 +476,11 @@ add_test(NAME wifi_addrask COMMAND test_wifi_addrask)
 add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_keywait.c)
 target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_keywait COMMAND test_wifi_keywait)
+
+# src/net/ap_order.h: when the board's own network starts beside a joined one.
+add_executable(test_ap_order test_ap_order.c)
+target_include_directories(test_ap_order PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_order COMMAND test_ap_order)
 
 # src/net/wifi_events.h: which of the chip's events the driver gets.
 add_executable(test_wifi_events test_wifi_events.c)
@@ -647,7 +658,7 @@ if (ARM_GCC_EXE)
 endif()
 
 # src/core/core1.c as the Plus 2 W has it: how core 0 ends a task.
-add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_stoprule.c
+add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_places.c ${SOS_ROOT}/src/core/core1_stoprule.c
     ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_core1_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core1_runner/include ${SOS_ROOT}/src)
 target_compile_options(test_core1_runner PRIVATE -USOS_BOARD_PLUS2 -DSOS_BOARD_PLUS2=1)
@@ -662,7 +673,7 @@ add_test(NAME native_run COMMAND test_native_run)
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
-    ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/core1_wait.c)
+    ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_core1 COMMAND test_native_core1)
@@ -4139,6 +4150,7 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
+        ${SOS_ROOT}/src/files/sdfail.c
         ${SOS_ROOT}/src/core/countcheck.c ${SOS_ROOT}/src/fs/ext4_card.c ${SD_MOUNT_DRIVER})
     target_include_directories(test_sd_mount PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
         ${SOS_ROOT}/src)
@@ -4199,6 +4211,12 @@ if (TARGET wolfcrypt_host)
         a_format_is_refused_when_the_erase_did_nothing
         a_format_is_refused_when_the_erase_left_data
         a_format_with_erase_needs_an_erase_command
+        a_format_says_where_the_card_stopped
+        a_job_has_its_own_first_failure
+        a_format_names_the_write_that_ended_it
+        a_retry_keeps_the_first_failure
+        a_card_taken_out_keeps_its_first_failure
+        failed_writes_are_said_together
         a_format_stops_when_an_erase_is_refused
         a_format_stops_when_an_erase_is_late
         a_format_stops_at_a_sector_it_cannot_read

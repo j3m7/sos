@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Two programs on core 1 that take turns (docs/design/two-programs.md §2, §3). To core/core1.c they are one task;
+// each has a place here, with a small stack for the privileged code that serves its calls (native/run_core1.c). Where
+// that code waits, it hands core 1 to the other place, and core 1 sleeps only when both wait. Plus 2 W only.
+//
+// core1_turns.c is core 1's side, core1_places.c core 0's.
+
+#ifndef SOS_CORE1_PLACES_H
+#define SOS_CORE1_PLACES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/core1.h"
+#include "core/core1_box.h"
+#include "core/core1_mem.h"
+#include "core/core1_mpu.h"
+#include "core/core1_regions.h"
+#include "core/meter.h"
+
+#define CORE1_PLACES       2u
+#define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
+#define CORE1_TURN_US      10000u       // a program that calls gives way after so long, if there is another
+
+typedef struct {                        // code that stands still: its other registers are on its stack
+    uint32_t limit, sp;
+} core1_stand_t;
+
+typedef struct core1_place core1_place_t;
+struct core1_place {
+    // Core 0 writes these before CORE1_START, and nothing of it but `stop` and `mark` until CORE1_DONE.
+    void (*entry)(core1_place_t *p);    // on core 1, on the place's own stack; returns when its program is over
+    void *arg;
+    core1_regions_t table;              // the MPU's, while it is its turn
+    core1_span_t frames;                // where its program's stack may be, for the fault handler
+    meter_id_t line;                    // whose time it is (core/meter.h)
+    // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest, DONE by the place's own code as the last thing it does.
+    volatile int state;
+    volatile bool stop;                 // core 0 asks it to stop
+    volatile bool mark;                 // core 0: its program is to be left, wherever it stands (then box_ring())
+    // Core 1's. What it waits for and how often it has, for the stop rule (core/core1_stoprule.h).
+    volatile uint8_t waiting;           // CORE1_WAIT_*
+    volatile uint32_t waits, beats;
+    bool idle;                          // the turn it has just given up is one of a wait
+    uint64_t until;                     // ... for that time, or something core 0 does
+    core1_stand_t stand;
+};
+
+extern core1_place_t core1_place[CORE1_PLACES];
+
+// --- core 1 (core1_turns.c) ---------------------------------------------------------------------------
+
+// The task's entry: gives turns until core 0 has said core1_places_leave() and no place has a program.
+void core1_places_run(void *stack);     // where core 1's stack starts
+// A place's own code. One turn for the other place, and sleep if that waits too: call it in a loop that looks for what
+// it waits for, for `stop` and for `mark`.
+void core1_place_wait(core1_place_t *p, uint64_t until);
+// Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more. Gives the
+// other place its turn first when that is due. Nothing else may call box_go() for a place.
+box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
+
+// It has long work of its own to do: the other place has its turn first if that is due.
+void core1_place_pause(core1_place_t *p);
+
+static inline bool core1_place_leaves(const core1_place_t *p) {
+    return p->stop || p->mark;
+}
+
+#ifdef SOS_BOX_TEST
+extern volatile uint32_t core1_turns;   // how often one place has followed the other
+#endif
+
+// --- core 0 (core1_places.c) --------------------------------------------------------------------------
+
+typedef struct {
+    const char *name;                   // for messages
+    void (*cut)(void *of, const char *why);     // it was ended by a reset of core 1; its memory is still there
+    void *of;
+    unsigned patience_s;                // a stop may be ignored for so long
+} core1_place_job_t;
+
+// A free place and its memory, for its client to lay out before core1_place_start(); NULL when there is none, no memory,
+// or the task is stopping. core1_place_give() gives it back, whether its program ran (DONE) or never started.
+// Why core1_place_take() can't have one now, whatever the memory; NULL: it can.
+const char *core1_places_refusal(const core1_kind_t *kind);
+// Whether a program was told to stop and still has its place and memory.
+bool core1_places_ending(void);
+core1_place_t *core1_place_take(const core1_mem_want_t *want);
+const core1_mem_t *core1_place_memory(const core1_place_t *p);
+const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const core1_place_job_t *job);
+void core1_place_give(core1_place_t *p);
+
+bool core1_place_running(const core1_place_t *p);       // started, and not over
+void core1_place_stop(core1_place_t *p);
+uint32_t core1_place_seconds(const core1_place_t *p);
+// Once it is over: why, in a line for whoever started it. Logged here.
+void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap);
+void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap);
+
+// For core/core1.c.
+bool core1_places_running(void);        // any of them
+bool core1_places_stopping(void);       // one runs, and all that do were asked to stop
+void core1_places_stop(void);           // all: the task is to end
+// The stop rule for each, and the end of the task. Not NULL: core 1 has to be reset, over the one with this name. Then
+// core1_places_cut() for all.
+const char *core1_places_poll(void);
+void core1_places_cut(const char *why);
+void core1_places_leave(bool leave);    // core 1: the task may end now, or (false) not any more
+size_t core1_places_deepest(const uint32_t *stack, uint32_t pattern);   // the most a place has used of its stack
+
+#endif

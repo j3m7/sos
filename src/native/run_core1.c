@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Core 1's side of a native program: privileged, between the program's calls. See run.h.
+// Core 1's side of a native program: privileged, between the program's calls. See run.h. Each wait is a turn for the
+// program in the other place (core/core1_places.h).
 
 #include "native/run.h"
 
@@ -11,8 +12,7 @@
 #include "pico/time.h"
 
 #include "core/core1.h"
-#include "core/core1_tick.h"
-#include "core/core1_wait.h"
+#include "core/core1_places.h"
 #include "core/fault.h"
 
 // load_fix(), alone in its section (load_fix.c), and after it the call it returns to.
@@ -39,27 +39,27 @@ void native_fix_copy(uint8_t *to) {
 }
 
 // Until core 0 has done something, or asks for a stop.
-static bool wait_for(const native_task_t *t, native_stage_t stage) {
-    core1_pulse.waits++;
-    core1_pulse.waiting = CORE1_WAIT_CORE0;
-    while (t->stage != stage && !core1_stop_asked())
-        __wfe();
-    core1_pulse.waiting = CORE1_WAIT_NONE;
+static bool wait_for(core1_place_t *p, const native_task_t *t, native_stage_t stage) {
+    p->waits++;
+    p->waiting = CORE1_WAIT_CORE0;
+    while (t->stage != stage && !core1_place_leaves(p))
+        core1_place_wait(p, UINT64_MAX);
+    p->waiting = CORE1_WAIT_NONE;
     __dmb();
     return t->stage == stage;
 }
 
 // All of it, waiting for room; false when a stop came.
-static bool print(native_task_t *t, const char *s, uint32_t n) {
+static bool print(core1_place_t *p, native_task_t *t, const char *s, uint32_t n) {
     while (n) {
         uint32_t room = NATIVE_OUT - (t->head - t->tail);
         if (!room) {
-            core1_pulse.waits++;
-            core1_pulse.waiting = CORE1_WAIT_OUTPUT;
-            while (t->head - t->tail == NATIVE_OUT && !core1_stop_asked())
-                __wfe();
-            core1_pulse.waiting = CORE1_WAIT_NONE;
-            if (core1_stop_asked())
+            p->waits++;
+            p->waiting = CORE1_WAIT_OUTPUT;
+            while (t->head - t->tail == NATIVE_OUT && !core1_place_leaves(p))
+                core1_place_wait(p, UINT64_MAX);
+            p->waiting = CORE1_WAIT_NONE;
+            if (core1_place_leaves(p))
                 return false;
             continue;
         }
@@ -78,7 +78,7 @@ static bool print(native_task_t *t, const char *s, uint32_t n) {
 }
 
 // Core 0's answer to a call, its data where the program wants it; false when a stop came.
-static bool ask(native_task_t *t, native_look_t *w) {
+static bool ask(core1_place_t *p, native_task_t *t, native_look_t *w) {
     uint8_t *to = t->data;
     for (int i = 0; i < 2; i++) {       // their sum is at most SOS_IO_MAX (native_look())
         if (w->in[i].len)
@@ -88,12 +88,12 @@ static bool ask(native_task_t *t, native_look_t *w) {
     t->req = w->req;
     __dmb();
     t->mail = NATIVE_ASKED;
-    core1_pulse.waits++;
-    core1_pulse.waiting = CORE1_WAIT_CORE0;
+    p->waits++;
+    p->waiting = CORE1_WAIT_CORE0;
     core1_wake();
-    while (t->mail != NATIVE_ANSWERED && !core1_stop_asked())
-        __wfe();
-    core1_pulse.waiting = CORE1_WAIT_NONE;
+    while (t->mail != NATIVE_ANSWERED && !core1_place_leaves(p))
+        core1_place_wait(p, UINT64_MAX);
+    p->waiting = CORE1_WAIT_NONE;
     if (t->mail != NATIVE_ANSWERED)
         return false;                   // core 0 may be at it: neither is touched again
     __dmb();
@@ -106,15 +106,18 @@ static bool ask(native_task_t *t, native_look_t *w) {
     return true;
 }
 
-void native_tick(void) {}
-
-// The tick is on only for this: while the program itself runs, the only interrupt is
-// the pause a flash write asks for.
-static bool nap(uint64_t us) {
+static bool nap(core1_place_t *p, uint64_t us) {
     uint64_t now = time_us_64(), until = us < UINT64_MAX - now ? now + us : UINT64_MAX;
-    core1_tick_resume();
-    bool came = core1_wait_until(until);
-    core1_tick_stop();
+    bool came = true;
+    p->waiting = CORE1_WAIT_SLEEP;
+    while (time_us_64() < until) {
+        if (core1_place_leaves(p)) {
+            came = false;
+            break;
+        }
+        core1_place_wait(p, until);
+    }
+    p->waiting = CORE1_WAIT_NONE;
     return came;
 }
 
@@ -133,13 +136,13 @@ static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back,
 }
 
 // The program goes on until its next call. False: it is over, and *end says how.
-static bool go(native_task_t *t, native_end_t *end) {
-    switch (box_go(&t->regs)) {
+static bool go(core1_place_t *p, native_task_t *t, native_end_t *end) {
+    switch (core1_place_go(p, &t->regs)) {
     case BOX_FAULT:
         t->fault = fault_taken();
         *end = NATIVE_FAULTED;
         return false;
-    case BOX_CUT:
+    case BOX_LOOK:                      // marked: core 0 wants it gone
         *end = NATIVE_CUT;
         return false;
     case BOX_CALL:
@@ -149,7 +152,7 @@ static bool go(native_task_t *t, native_end_t *end) {
     return box_frame(t->at.mem.data, t->regs.psp, t->regs.exc_return) != 0;
 }
 
-static native_end_t run(native_task_t *t) {
+static native_end_t run(core1_place_t *p, native_task_t *t) {
     native_end_t end;
     const load_t *l = &t->at;
     if (!box_sau_ok(NULL))
@@ -160,16 +163,17 @@ static native_end_t run(native_task_t *t) {
         uint32_t n = l->mem.data.end - at;
         memset((void *)(uintptr_t)at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);
         core1_pulse.beats++;
-        if (core1_stop_asked())
+        p->beats++;
+        if (core1_place_leaves(p))
             return NATIVE_STOPPED;
+        core1_place_pause(p);
     }
     __dmb();
     t->stage = NATIVE_READY;
     core1_wake();
-    if (!wait_for(t, NATIVE_LOADED))
+    if (!wait_for(p, t, NATIVE_LOADED))
         return NATIVE_STOPPED;
 
-    box_switch_init(false);
     __dsb();
     __isb();                            // the code was written as data
 
@@ -179,17 +183,18 @@ static native_end_t run(native_task_t *t) {
     load_fix_t *f = (load_fix_t *)(uintptr_t)top;
     *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
     begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[3]){ top }, 0);
-    if (!go(t, &end))
+    if (!go(p, t, &end))
         return end;
     if (*(uint32_t *)(uintptr_t)t->regs.psp)
         return NATIVE_DAMAGED;
     memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
 
     begin(t, l->entry, l->stack_top, 0, (uint32_t[3]){ t->argc, t->argv, t->envp }, l->table_at);
+    t->begun = true;
     for (;;) {
-        if (core1_stop_asked())
+        if (core1_place_leaves(p))
             return NATIVE_STOPPED;
-        if (!go(t, &end))
+        if (!go(p, t, &end))
             return end;
         uint32_t *frame = (uint32_t *)(uintptr_t)t->regs.psp;
         uint32_t was[BOX_FRAME_BASIC / 4];      // r0 to r3, r12, lr, pc, xPSR
@@ -202,11 +207,11 @@ static native_end_t run(native_task_t *t) {
         bool stopped = false;
         switch (w.what) {
         case NATIVE_PRINT:
-            stopped = !print(t, (const char *)(uintptr_t)w.at, w.len);
+            stopped = !print(p, t, (const char *)(uintptr_t)w.at, w.len);
             w.value = (int32_t)w.len;
             break;
         case NATIVE_ASK:
-            stopped = !ask(t, &w);
+            stopped = !ask(p, t, &w);
             break;
         case NATIVE_TTY:
             w.value = (uint32_t)w.value < 3 && t->tty[w.value];
@@ -220,7 +225,7 @@ static native_end_t run(native_task_t *t) {
             memcpy((void *)(uintptr_t)w.at, (uint32_t[2]){ t->at.heap, t->at.stack_low }, 2 * sizeof(uint32_t));
             break;
         case NATIVE_SLEEP:
-            stopped = !nap(w.us);
+            stopped = !nap(p, w.us);
             break;
         case NATIVE_ANSWER:
         case NATIVE_EXIT:
@@ -234,8 +239,7 @@ static native_end_t run(native_task_t *t) {
     }
 }
 
-void native_entry(void *task) {
-    native_task_t *t = task;
-    core1_tick_stop();                  // the runner has just started it: see nap()
-    t->end = run(t);
+void native_entry(core1_place_t *p) {
+    native_task_t *t = p->arg;
+    t->end = run(p, t);
 }

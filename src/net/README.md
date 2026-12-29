@@ -109,6 +109,13 @@ keeps its first WPA3 password until it is reset, so a new passphrase then waits 
 The driver's interface gets its address, and no gateway, in the driver's own hook (`config/cyw43_sos.h`), before anything is on the air. Meanwhile the
 station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address, no join, no scan, as
 each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).
+
+With `wifi ap set join on` (`docs/design/ap-and-station.md`) the station works as on any board, and
+`wifi_ap_alone()` is false. `ap_order.h` says when the network may start: never during a scan or a join, and
+at boot after the station. The chip then keeps it on the joined network's channel by itself. `look_around()`
+follows what changes meanwhile: the channel, lwIP's DNS servers, and an address that another network has now,
+for which it starts again (`start_again()`) with what it had but the address.
+
 `ap_dhcp.c` is its DHCP server's socket, `dhcpd.c` what that says: only clients that are on the chip's list
 get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
 `ap_dns.c` and `dnsd.c` are the same for the DNS server, which takes its names from the leases;

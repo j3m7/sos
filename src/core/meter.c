@@ -134,11 +134,20 @@ void meter_heap(bool psram, int32_t n) {
         ;
 }
 
-void meter_core1_start(void) {
+meter_id_t meter_core1_line(void) {
     int k = place(active);
-    core1_id = k >= 0 ? active : 0;
-    if (k >= 0)
-        table[k].f.core1 = true;
+    if (k < 0)
+        return 0;
+    table[k].f.core1 = true;
+    return active;
+}
+
+void meter_core1_is(meter_id_t line) {
+    core1_id = line;
+}
+
+void meter_core1_start(void) {
+    meter_core1_is(meter_core1_line());
 }
 
 void meter_core1_end(void) {

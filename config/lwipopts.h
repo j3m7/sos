@@ -93,6 +93,9 @@ void sos_dhcp_dns(const struct ip4_addr *servers, unsigned n);
 #define IP_FRAG                     0
 
 #define LWIP_ARP                    1
+#if SOS_HAVE_AP
+#define ARP_TABLE_SIZE              20      // the clients of the board's own network, and the one joined
+#endif
 #define LWIP_ETHERNET               1
 #define LWIP_ICMP                   1
 #define LWIP_RAW                    1

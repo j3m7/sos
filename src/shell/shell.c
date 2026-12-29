@@ -540,7 +540,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
-    shell_printf(sh, "core1 [stop]      what runs on core 1 (a script, a card job) / stop it\n");
+    shell_printf(sh, "core1 [stop [n]]  what runs on core 1 (a script, programs) / stop it\n");
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");

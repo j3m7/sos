@@ -18,8 +18,9 @@
 
 struct netif;
 
-// n has its address. clients: how many the chip takes. False: no socket or memory for one.
-bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name);
+// n has its address. clients: how many the chip takes. domain: what the names there end in. False: no
+// socket or memory for one.
+bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name, const char *domain);
 // Before n is removed: a socket left over could answer on another interface that gets its number.
 void ap_dhcp_close(void);
 

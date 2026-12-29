@@ -5,7 +5,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
+#include "net/dhcpd.h"
 #include "net/prefix.h"
 #include "net/route.h"
 
@@ -31,7 +33,7 @@ void ap_conf_name(const settings_network_t *net, const char *hostname, char out[
 
 // Channels 12 and 13 aren't for everywhere. Without a country, and where they are closed or were for
 // long, 11 is the last one: too few is no harm.
-static bool allowed(unsigned channel, const char *country) {
+bool ap_conf_allowed(unsigned channel, const char *country) {
     static const char eleven[][3] = {"US", "CA", "MX", "TW", "CO", "PR"};
     if (channel <= 11)
         return true;
@@ -42,7 +44,7 @@ static bool allowed(unsigned channel, const char *country) {
 }
 
 unsigned ap_conf_channel(const settings_network_t *net, const char *country) {
-    return net->ap_channel && allowed(net->ap_channel, country) ? net->ap_channel : AP_CHANNEL_DEFAULT;
+    return net->ap_channel && ap_conf_allowed(net->ap_channel, country) ? net->ap_channel : AP_CHANNEL_DEFAULT;
 }
 
 unsigned ap_conf_security(const settings_network_t *net) {
@@ -83,7 +85,7 @@ const char *ap_conf_set_channel(settings_network_t *net, const char *text, const
     long n = is_default(text) ? 0 : prefix_number(text, '\0', 13, NULL);
     if (n < 0 || (!n && !is_default(text)))
         return "a channel from 1 to 13";
-    if (!allowed((unsigned)n, country))
+    if (!ap_conf_allowed((unsigned)n, country))
         return "channels 12 and 13 need a country that allows them ('wifi country')";
     net->ap_channel = (uint8_t)n;
     return NULL;
@@ -110,6 +112,70 @@ const char *ap_conf_set_address(settings_network_t *net, const char *text) {
     for (int i = 0; i < 4; i++)
         net->ap_addr[i] = (uint8_t)(address >> (24 - 8 * i));
     net->ap_prefix = (uint8_t)prefix;
+    return NULL;
+}
+
+const char *ap_conf_set_join(settings_network_t *net, const char *text) {
+    bool on = !strcmp(text, "on");
+    if (!on && strcmp(text, "off") && !is_default(text))
+        return "'on' or 'off'";
+    net->ap_join = on;
+    return NULL;
+}
+
+_Static_assert(NET_DOMAIN_MAX == DHCPD_ZONE_MAX, "one that is set fits in the DHCP server's answers");
+
+// NULL, or why not.
+static const char *check_domain(const char *text) {
+    static const char bad[] = "a domain has 1 to 30 letters, digits, '-' and '.', like bench.lan; a part of it "
+                              "is never empty and has no '-' at an end";
+    static const char *const alone[] = {"lan", "home", "internal"};
+    size_t n = strlen(text);
+    if (!n || n > NET_DOMAIN_MAX)
+        return bad;
+    const char *last = text;
+    bool letters = false;                   // in the last part
+    for (size_t i = 0; i < n; i++) {
+        char c = text[i], next = text[i + 1];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'), at_end = !next || next == '.';
+        if (c == '.' || c == '-') {
+            if (&text[i] == last || at_end)
+                return bad;
+        } else if (!letter && (c < '0' || c > '9')) {
+            return bad;
+        }
+        letters |= letter;
+        if (c == '.') {
+            last = &text[i + 1];
+            letters = false;
+        }
+    }
+    if (!letters)
+        return "a domain doesn't end in a number";
+    if (!strcasecmp(last, "local") || !strcasecmp(last, "localhost") || !strcasecmp(last, "onion"))
+        return "names that end in local, localhost or onion are not for a DNS server";
+    static const char home[] = AP_DOMAIN_DEFAULT;
+    size_t h = sizeof(home) - 1;
+    if (!strcasecmp(last, "arpa") &&
+        (n < h || strcasecmp(text + n - h, home) || (n > h && text[n - h - 1] != '.')))
+        return "of arpa, only home.arpa is for a network of your own";
+    for (unsigned i = 0; last == text && i < sizeof(alone) / sizeof(alone[0]); i++)
+        if (!strcasecmp(text, alone[i]))
+            return NULL;
+    return last == text ? "one word alone can be lan, home or internal; else two or more, like bench.lan" : NULL;
+}
+
+const char *ap_conf_domain(const settings_network_t *net) {
+    return net->ap_domain[0] && !check_domain(net->ap_domain) ? net->ap_domain : AP_DOMAIN_DEFAULT;
+}
+
+const char *ap_conf_set_domain(settings_network_t *net, const char *text) {
+    const char *why = is_default(text) ? NULL : check_domain(text);
+    if (why)
+        return why;
+    memset(net->ap_domain, 0, sizeof(net->ap_domain));
+    if (!is_default(text))
+        memcpy(net->ap_domain, text, strlen(text));
     return NULL;
 }
 
@@ -191,20 +257,24 @@ static bool led_to(const settings_network_t *net, const ap_joined_t *joined, uin
     return false;
 }
 
+const char *ap_conf_clash(const settings_network_t *net, const ap_joined_t *joined, uint32_t address,
+                          uint8_t prefix, bool set) {
+    if (joined && joined->address && ap_conf_overlaps(address, prefix, joined->address, joined->prefix))
+        return "the joined network has these addresses: 'wifi ap set address'";
+    if (net->wg_prefix && ap_conf_overlaps(address, prefix, word(net->wg_addr), net->wg_prefix))
+        return "the tunnel has these addresses: 'wifi ap set address'";
+    return !set && led_to(net, joined, address, prefix)
+        ? "a route or a DNS server has these addresses: 'wifi ap set address'" : NULL;
+}
+
 const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *joined, uint32_t *address,
                           uint8_t *prefix) {
     static const uint32_t choice[] = {AP_ADDRESS_DEFAULT, 0xac160401u, 0x0ad60401u};   // man/wifi.txt names them
-    bool set = ap_conf_address(net, address, prefix);
-    for (unsigned i = 0; i < (set ? 1 : sizeof(choice) / sizeof(choice[0])); i++) {
-        uint32_t a = set ? *address : choice[i];
-        bool lan = joined && joined->address && ap_conf_overlaps(a, *prefix, joined->address, joined->prefix);
-        bool tunnel = net->wg_prefix && ap_conf_overlaps(a, *prefix, word(net->wg_addr), net->wg_prefix);
-        if (set && lan)
-            return "the joined network has these addresses: 'wifi ap set address'";
-        if (set && tunnel)
-            return "the tunnel has these addresses: 'wifi ap set address'";
-        if (set || (!lan && !tunnel && !led_to(net, joined, a, *prefix))) {
-            *address = a;
+    if (ap_conf_address(net, address, prefix))
+        return ap_conf_clash(net, joined, *address, *prefix, true);
+    for (unsigned i = 0; i < sizeof(choice) / sizeof(choice[0]); i++) {
+        if (!ap_conf_clash(net, joined, choice[i], *prefix, false)) {
+            *address = choice[i];
             return NULL;
         }
     }

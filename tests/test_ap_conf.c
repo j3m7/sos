@@ -234,9 +234,9 @@ TEST(place_beside_routes) {
 
 TEST(place_beside_dns_servers) {
     memset(&net, 0, sizeof(net));
-    ap_joined_t lan = {.address = 0x0a000005u, .prefix = 24, .dns = {0x01010101u, 0, A1 + 52}};
+    ap_joined_t lan = {.address = 0x0a000005u, .prefix = 24, .dns = {0x01010101u, A1 + 52}};
     CHECK_EQ(place(&lan), A2);
-    lan.dns[2] = A1 + 256;
+    lan.dns[1] = A1 + 256;
     CHECK_EQ(place(&lan), A1);
 }
 
@@ -257,5 +257,57 @@ TEST(place_that_root_set) {
     CHECK_EQ(place(NULL), A2);
 }
 
-TEST_MAIN(RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
+// While it runs: with the address it has, whatever is saved for the next start.
+TEST(clash_while_it_runs) {
+    memset(&net, 0, sizeof(net));
+    ap_joined_t lan = {.address = A1 + 1, .prefix = 24};
+    CHECK(!ap_conf_clash(&net, NULL, A1, 24, false) && !ap_conf_clash(&net, &(ap_joined_t){0}, A1, 24, false));
+    CHECK(ap_conf_clash(&net, &lan, A1, 24, false) && ap_conf_clash(&net, &lan, A1, 24, true));
+    CHECK(!ap_conf_clash(&net, &lan, A2, 24, false));
+    CHECK(!ap_conf_set_address(&net, "192.168.4.1/24"));
+    CHECK(!ap_conf_clash(&net, &lan, A2, 24, false));
+    lan = (ap_joined_t){.address = 0x0a000005u, .prefix = 24, .dns = {A1 + 52}};
+    CHECK(ap_conf_clash(&net, &lan, A1, 24, false) && !ap_conf_clash(&net, &lan, A1, 24, true));
+    route(0, A2, 24, NET_ROUTE_WIFI);
+    CHECK(ap_conf_clash(&net, NULL, A2, 24, false) && !ap_conf_clash(&net, NULL, A2, 24, true));
+    tunnel(A2 + 9, 32);
+    CHECK(ap_conf_clash(&net, NULL, A2, 24, true));
+    // What it takes for the next start has no clash: it isn't stopped as soon as it is up.
+    CHECK(!ap_conf_set_address(&net, "default"));
+    uint32_t a = place(&lan);
+    CHECK(a == A3 && !ap_conf_clash(&net, &lan, a, 24, false));
+}
+
+TEST(join) {
+    memset(&net, 0, sizeof(net));
+    CHECK(!ap_conf_set_join(&net, "on") && net.ap_join == 1);
+    CHECK(ap_conf_set_join(&net, "yes") && ap_conf_set_join(&net, "") && ap_conf_set_join(&net, "on ") && net.ap_join == 1);
+    CHECK(!ap_conf_set_join(&net, "off") && !net.ap_join);
+    CHECK(!ap_conf_set_join(&net, "on") && !ap_conf_set_join(&net, "default") && !net.ap_join);
+}
+
+TEST(domain) {
+    static const char *const good[] = {"lan", "Home", "internal", "bench.lan", "lab.example.org", "home.arpa",
+        "board1.HOME.arpa", "a-b.c1.2.x9", "my.lan1", "a2345678.b2345678.c2345678.lan"};
+    static const char *const bad[] = {"", ".", "a.", ".lan", "a..lan", "-a.lan", "a-.lan", "a.-lan", "a.lan-", "a_b.lan",
+        "a b.lan", "a.lan ", "caf\xc3\xa9.lan", "a\x01.lan", "a2345678.b2345678.c23456789.lan", "com", "bench", "arpa",
+        "local", "bench.local", "LOCAL", "x.localhost", "x.onion", "in-addr.arpa", "168.192.in-addr.arpa",
+        "xhome.arpa", "x.arpa", "192.168.4.1", "a.1", "7"};
+    memset(&net, 0, sizeof(net));
+    CHECK(!strcmp(ap_conf_domain(&net), "home.arpa"));
+    for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); i++)
+        CHECK(!ap_conf_set_domain(&net, good[i]) && !strcmp(ap_conf_domain(&net), good[i]));
+    CHECK(!ap_conf_set_domain(&net, "lan") && net.ap_domain[4] == 0 && net.ap_domain[20] == 0);
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(ap_conf_set_domain(&net, bad[i]) && !strcmp(net.ap_domain, "lan"));
+        if (bad[i][0] && strlen(bad[i]) <= NET_DOMAIN_MAX) {        // saved by something else
+            settings_network_t other = {0};
+            strcpy(other.ap_domain, bad[i]);
+            CHECK(!strcmp(ap_conf_domain(&other), "home.arpa"));
+        }
+    }
+    CHECK(!ap_conf_set_domain(&net, "default") && !net.ap_domain[0]);
+}
+
+TEST_MAIN(RUN(domain); RUN(clash_while_it_runs); RUN(join); RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
           RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)

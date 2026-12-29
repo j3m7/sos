@@ -56,9 +56,10 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
-    bool stop = argc == 2 && !strcmp(argv[1], "stop");
-    if (argc > 1 && !stop) {
-        shell_eprintf(sh, "usage: core1 [stop]\n");
+    bool stop = (argc == 2 || argc == 3) && !strcmp(argv[1], "stop");
+    unsigned nth = argc == 3 && argv[2][0] >= '1' && argv[2][0] <= '9' && !argv[2][1] ? (unsigned)(argv[2][0] - '0') : 0;
+    if ((argc > 1 && !stop) || (argc == 3 && !nth)) {
+        shell_eprintf(sh, "usage: core1 [stop [<number>]]\n");
         shell_job_failed(sh);
         return;
     }
@@ -76,6 +77,11 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         else
             shell_printf(sh, "%s: running for %lu s\n", kind->name,
                          (unsigned long)core1_task_seconds());
+    } else if (nth && kind->stop_nth) {
+        kind->stop_nth(sh, nth);
+    } else if (nth > 1) {
+        shell_eprintf(sh, "core1 stop: core 1 runs one task, there is no number %u\n", nth);
+        shell_job_failed(sh);
     } else if (kind->stop) {
         kind->stop(sh);
     } else {

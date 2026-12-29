@@ -267,12 +267,58 @@ static void hold_told(sd_card_t *c, block_dev_err_t r) {
         c->spi_if_p->state.lost_write = SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
+// The card's failures, kept for `sd info` (files/sdfail.h): `khz` is the clock the call ran at.
+static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
+// Not inlined, and the next one: their frames are no part of a read's or a write's that works.
+static __attribute__((noinline)) void note_first(sdfail_op_t op, uint32_t sector, uint32_t count,
+                                                 block_dev_err_t r, uint32_t khz) {
+    sdfail_note(&sdstat.failed, &(sdfail_t){
+        .op = op, .code = (int)r, .sector = sector, .count = count, .khz = khz,
+        .at_us = time_us_64(), .written = sdstat.since_init.sectors_written,
+        .who = holding ? hold_who : NULL,
+    });
+}
+_Static_assert(SD_BLOCK_DEVICE_ERROR_UNSUPPORTED == 1 << 1 &&
+               SD_BLOCK_DEVICE_ERROR_PARAMETER == 1 << 2 && SD_BLOCK_DEVICE_ERROR_NO_INIT == 1 << 3 &&
+               SD_BLOCK_DEVICE_ERROR_NO_DEVICE == 1 << 4 &&
+               SD_BLOCK_DEVICE_ERROR_WRITE_PROTECTED == 1 << 5 &&
+               SD_BLOCK_DEVICE_ERROR_NO_RESPONSE == 1 << 7 && SD_BLOCK_DEVICE_ERROR_CRC == 1 << 8 &&
+               SD_BLOCK_DEVICE_ERROR_ERASE == 1 << 9 && SD_BLOCK_DEVICE_ERROR_WRITE == 1 << 10 &&
+               SD_BLOCK_DEVICE_ERROR_ERASE_LATE == 1 << 11 &&
+               SD_BLOCK_DEVICE_ERROR_ERASE_BUSY == 1 << 12 &&
+               SD_BLOCK_DEVICE_ERROR_READ == 1 << 15, "sdfail_words()'s codes are the driver's");
+
+// Writes that failed in a row: the first SDFAIL_WRITES_SAID are logged, the others counted, and told
+// of in one line when a write works again, the card is started again or its job ends, or
+// WRITES_SAID_US after the last one (sdcard_poll()).
+#define WRITES_SAID_US 1000000u
+static sdfail_writes_t failed_writes;
+static uint64_t failed_write_us;        // the last one's time
+
+static __attribute__((noinline)) void say_failed_write(uint32_t sector, uint32_t count,
+                                                       block_dev_err_t r) {
+    failed_write_us = time_us_64();
+    if (sdfail_write_said(&failed_writes, sector, count))
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: writing %lu sectors at %lu failed (%d): %s",
+               (unsigned long)count, (unsigned long)sector, (int)r, sdfail_words((int)r));
+}
+
+static void failed_writes_end(void) {
+    if (failed_writes.held)
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: %lu more write%s failed, in sectors %lu to %lu "
+               "('sd info' keeps the first failure)", (unsigned long)failed_writes.held,
+               failed_writes.held == 1 ? "" : "s",
+               (unsigned long)failed_writes.from, (unsigned long)failed_writes.to);
+    memset(&failed_writes, 0, sizeof(failed_writes));
+}
+
 // The driver's sync: closes a multi-block write it left open (CMD25) and waits for the card. A
 // write the layer was told worked may only be on the card once this succeeds (#247, #494), and
 // the read-ahead already holds its new sectors: if the sync fails, the card may still have the
 // old ones, so the held copies are dropped and the next read asks the card.
 static block_dev_err_t card_sync(sd_card_t *c) {
     uint64_t t0 = time_us_64();
+    uint32_t khz = spi_get_baudrate(spi.hw_inst) / 1000;    // clock_judge() may slow it
     uint32_t errors = bus_errors();
     block_dev_err_t r = c->sync(c);
     card_timed(t0);
@@ -280,6 +326,7 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
+        note_first(SDFAIL_SYNC, 0, 0, r, khz);
         readahead_drop(&ra);
     }
     return r;
@@ -505,7 +552,7 @@ static void say_failed_read(uint32_t sector, uint32_t count, block_dev_err_t r) 
 static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t sector,
                                           uint32_t count) {
     uint64_t t0 = time_us_64();
-    uint32_t errors = bus_errors();
+    uint32_t errors = bus_errors(), khz = spi_get_baudrate(spi.hw_inst) / 1000;
     block_dev_err_t r = lib_read_blocks(c, buf, sector, count);
     clock_judge(c, errors, r);
     card_timed(t0);
@@ -513,9 +560,11 @@ static block_dev_err_t read_blocks_logged(sd_card_t *c, uint8_t *buf, uint32_t s
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         card_wait_progress();
         SDSTAT_COUNT(sectors_read, count);
+        sdfail_worked(&sdstat.failed, SDFAIL_READ);
     } else {
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)r;
+        note_first(SDFAIL_READ, sector, count, r, khz);
         say_failed_read(sector, count, r);
         note_failure(r);
     }
@@ -555,11 +604,12 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
         write_failures++;
         SDSTAT_COUNT(failed_writes, 1);     // as the file system sees it
         sdstat.last_error = (int)f;
+        note_first(SDFAIL_WRITE, sector, count, f, spi_get_baudrate(spi.hw_inst) / 1000);
         return f;
     }
 #endif
     uint64_t t0 = time_us_64();
-    uint32_t errors = bus_errors();
+    uint32_t errors = bus_errors(), khz = spi_get_baudrate(spi.hw_inst) / 1000;
     block_dev_err_t r = lib_write_blocks(c, buf, sector, count);
     clock_judge(c, errors, r);
     hold_told(c, r);
@@ -575,13 +625,18 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         card_wait_progress();
         SDSTAT_COUNT(sectors_written, count);
+        // Not in a format: lwext4 lets go of its blocks after the write that ended it, and one of
+        // those may work.
+        if (!format_job)
+            sdfail_worked(&sdstat.failed, SDFAIL_WRITE);
+        if (failed_writes.said)
+            failed_writes_end();
     } else {
         write_failures++;
         SDSTAT_COUNT(failed_writes, 1);
         sdstat.last_error = (int)r;
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR,
-               "sd: writing %lu sectors at %lu failed (%d)", (unsigned long)count,
-               (unsigned long)sector, (int)r);
+        note_first(SDFAIL_WRITE, sector, count, r, khz);
+        say_failed_write(sector, count, r);
         note_failure(r);
     }
     return r;
@@ -751,6 +806,8 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
                (unsigned long)sector);
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)SD_BLOCK_DEVICE_ERROR_CRC;
+        note_first(SDFAIL_READ, sector, count, SD_BLOCK_DEVICE_ERROR_CRC,
+                   spi_get_baudrate(spi.hw_inst) / 1000);
         clock_judge(c, bus_errors(), SD_BLOCK_DEVICE_ERROR_CRC);   // as the card's own would be
         return SD_BLOCK_DEVICE_ERROR_CRC;
     }
@@ -974,6 +1031,7 @@ static DSTATUS init_layer(sd_card_t *c) {
     if (!was_up) {
         refused_logged = false;             // another card, perhaps: its refusal is logged again
         // A real initialisation: the `sd-bus` window starts again, with this one's own errors.
+        failed_writes_end();
         memset(&sdstat.since_init, 0, sizeof(sdstat.since_init));
         sdstat.inits++;
         sdstat.init_at_s = (uint32_t)(time_us_64() / 1000000);
@@ -1520,20 +1578,51 @@ static void say_erase(shell_t *sh) {
                  e.fule_support ? "yes" : "no");
 }
 
+// The bus's errors, and the first of the last failures: from RAM, so for a card that isn't mounted,
+// or answers no more, too.
+static void say_errors(shell_t *sh) {
+    sdcard_counters_t c;
+    sdcard_counters(&c);
+    const sdcard_ctr_t *i = &c.since_init, *b = &c.since_boot;
+    unsigned long i_failed = (unsigned long)i->failed_reads + i->failed_writes;
+    unsigned long i_retried = (unsigned long)i->crc + i->cmd + i->write;
+    unsigned long b_failed = (unsigned long)b->failed_reads + b->failed_writes;
+    unsigned long b_retried = (unsigned long)b->crc + b->cmd + b->write;
+    shell_printf(sh, "errors: since init %lu failed, %lu retried, %lu timeouts; since boot %lu "
+                     "failed, %lu retried, %lu timeouts\n",
+                 i_failed, i_retried, (unsigned long)i->timeout, b_failed, b_retried,
+                 (unsigned long)b->timeout);
+    if (b_failed || b_retried)
+        shell_printf(sh, "        since boot by kind: failed reads %lu, writes %lu; retried crc %lu, "
+                         "commands %lu, writes %lu\n", (unsigned long)b->failed_reads,
+                     (unsigned long)b->failed_writes, (unsigned long)b->crc, (unsigned long)b->cmd,
+                     (unsigned long)b->write);
+    if (!c.failed.in_a_row)
+        return;
+    char text[200];
+    sdfail_what(&c.failed, text, sizeof(text));
+    shell_printf(sh, "failed: %s\n", text);
+    sdfail_when(&c.failed, time_us_64(), text, sizeof(text));
+    shell_printf(sh, "        %s\n", text);
+}
+
 static void cmd_info(shell_t *sh) {
     if (erase_stuck) {                          // nothing is sent to it until it's powered off
         shell_printf(sh, "card:   still busy with an erase: power-cycle it (take it out and "
                          "put it back, or reset the board)\n");
+        say_errors(sh);
         return;
     }
     if (unmounted_by_hand && !card.state.mounted) {
         shell_printf(sh, "card:   unmounted by hand ('sd mount' mounts it again)\n");
+        say_errors(sh);
         return;
     }
     if (!mount(sh)) {
         say_card(sh, CARD_SAY_INFO, false);     // a card that can't be opened, named (#663)
         if (refused_kind)                       // and why it isn't used
             shell_printf(sh, REFUSED_INFO, refused_kind);
+        say_errors(sh);
         return;
     }
     fs_volume_t vol;
@@ -1543,15 +1632,7 @@ static void cmd_info(shell_t *sh) {
     shell_printf(sh, "card:   %s, %llu MB, SPI clock %lu kHz\n", card_type(),
                  (unsigned long long)card_mb, (unsigned long)(spi_get_baudrate(spi.hw_inst) / 1000));
     say_card(sh, CARD_SAY_INFO, true);
-    const sdcard_ctr_t *i = &sdstat.since_init, *b = &sdstat.since_boot;
-    unsigned long i_failed = (unsigned long)i->failed_reads + i->failed_writes;
-    unsigned long i_retried = (unsigned long)i->crc + i->cmd + i->write;
-    unsigned long b_failed = (unsigned long)b->failed_reads + b->failed_writes;
-    unsigned long b_retried = (unsigned long)b->crc + b->cmd + b->write;
-    shell_printf(sh, "errors: since init %lu failed, %lu retried, %lu timeouts; since boot %lu "
-                     "failed, %lu retried, %lu timeouts (health state-dump: by kind)\n",
-                 i_failed, i_retried, (unsigned long)i->timeout, b_failed, b_retried,
-                 (unsigned long)b->timeout);
+    say_errors(sh);
     say_erase(sh);
     if (card_kind == KIND_ENCRYPTED) {
         char id[2 * SDCRYPT_ID_LEN + 1];
@@ -1840,6 +1921,12 @@ void sdcard_poll(void) {
     fs_card_event(FS_CARD_POLL);        // between the card's calls
     ext4_logs();
     settle_lost();
+    if (failed_writes.held && !holding) {
+        if (time_us_64() - failed_write_us >= WRITES_SAID_US)
+            failed_writes_end();
+        else
+            loop_due(failed_write_us + WRITES_SAID_US);
+    }
     if (!sdcard_put_off())
         ext4_background();
     if (detect_gpio < 0 || checking)
@@ -1865,6 +1952,9 @@ void sdcard_poll(void) {
         erase_stuck = false;                // out of the socket is powered off
         fullcheck_sd_set(NULL);             // the next card may be another
         drop_card("card taken out");
+        // The next card's failures aren't this one's. Not before the unmount, whose last writes
+        // find the socket empty: they would take the place of what failed first.
+        sdstat.failed.over = true;
         card_lost = false;
         return;
     }
@@ -1927,6 +2017,9 @@ uint32_t sdcard_generation(void) {
 
 void sdcard_count_mount(void) {
     mount_generation++;
+    // What fails next is something new. A start alone doesn't say that: a card can answer it and give
+    // no data, and the retry of every minute would put that in place of what failed first.
+    sdstat.failed.over = true;
     memset(&reads_said, 0, sizeof(reads_said));     // it may be another card
 }
 
@@ -2261,8 +2354,15 @@ static void format_run(card_job_t *job) {
            (unsigned long)io_stats.reads, (unsigned long)io_stats.writes,
            (unsigned long)io_stats.sectors, (unsigned long)io_stats.last_sector,
            (unsigned long)io_stats.last_count);
+    failed_writes_end();
     if (err != FS_OK) {
         const char *words = why.words ? why.words : fs_strerror(err);
+        // The card's own failure, when there was one since the format began: where and at what.
+        char card_words[128];
+        if (err == FS_IO && sdstat.failed.in_a_row && sdstat.failed.at_us >= t0) {
+            sdfail_ended(&sdstat.failed, card_words, sizeof(card_words));
+            words = card_words;
+        }
         sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: format failed: %s (%d) after %lu ms", words,
                why.code, (unsigned long)ms);
         snprintf(job->summary, sizeof(job->summary), "format failed: %s", words);
@@ -2831,7 +2931,6 @@ static const core1_kind_t *hold_task;   // the task on core 1 that the hold is f
 static sdcard_hold_mode_t hold_mode;
 static uint32_t hold_raw_sectors;       // the card's own size
 static uint32_t hold_volume_sectors;    // the volume's: Volume mode only, 0 in Raw mode
-static const char *hold_who;            // for the card's "unmounted by" (BY_HAND_FMT)
 // What the card said of its erase (sdcard_hold_erase_info()): the driver's wait comes from it.
 static sd_erase_info_t erase_cache;
 
@@ -2912,8 +3011,10 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
         *sectors = hold_raw_sectors;
     }
     card_wait_end(NULL, true);
-    if (*sectors)
+    if (*sectors) {
+        sdstat.failed.over = true;              // what fails in the job is something new
         return true;
+    }
     snprintf(why, why_len, "%s", no);
     sdcard_hold_end();
     return false;
@@ -3001,12 +3102,15 @@ static sdcard_erase_t erase_sectors(uint64_t first, uint32_t count, sdcard_erase
         return SDCARD_ERASE_FAILED;
     block_dev_err_t r = card.erase(&card, (uint32_t)first, count, &erase_cache,
                                    (sd_erase_kind_t)kind);
-    if (r == SD_BLOCK_DEVICE_ERROR_NONE)
+    if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
+        sdfail_worked(&sdstat.failed, SDFAIL_ERASE);
         return SDCARD_ERASE_OK;
+    }
     if (r == SD_BLOCK_DEVICE_ERROR_NOT_ON_SPI)
         return SDCARD_ERASE_FAILED;             // nothing was sent: not an error of the card
     SDSTAT_COUNT(failed_writes, 1);
     sdstat.last_error = (int)r;
+    note_first(SDFAIL_ERASE, (uint32_t)first, count, r, spi_get_baudrate(spi.hw_inst) / 1000);
     if (r == SD_BLOCK_DEVICE_ERROR_ERASE_BUSY) {
         // Still busy after the card's time and the long wait after it. Nothing more is sent: the
         // card is marked not initialized (the driver refuses its calls) without the CMD0 that
@@ -3125,6 +3229,7 @@ void sdcard_hold_end(void) {
     if (!(card.state.m_Status & STA_NOINIT) && card_sync(&card) != SD_BLOCK_DEVICE_ERROR_NONE)
         sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: the card failed the last write of %s",
                hold_who ? hold_who : "a card job");
+    failed_writes_end();
     forget_card();                              // crypt_off(), put off by sdcard_owner_gone()
     holding = false;
     hold_task = NULL;
@@ -3711,10 +3816,12 @@ void sdcard_command(shell_t *sh, char *args) {
     char *arg = sub ? strtok(NULL, " ") : NULL;
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
     if (checking) {
-        // `sd` and `sd info` while a card job runs: its progress, from RAM (card-jobs.md §5.6).
+        // `sd` and `sd info` while a card job runs: its progress and the card's errors, from RAM
+        // (card-jobs.md §5.6).
         char progress[CARD_JOB_LINE];
         if ((!sub || !strcmp(sub, "info")) && !arg && card_job_progress(progress, sizeof(progress))) {
             shell_printf(sh, "in use: %s\n", progress);
+            say_errors(sh);
             return;
         }
         shell_eprintf(sh, "%s\n", busy_msg());

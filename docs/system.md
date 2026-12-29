@@ -75,6 +75,12 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   log names a place that can't be read once per mount, eight places at most (`sd: reading 8 sectors
   at 8224 failed (32768): the card can't read them`); `sd info` counts every failure. Copy what
   you need and replace the card.
+- Of writes that fail one after another the log names the first four, with the reason (`sd: writing 8
+  sectors at 234636848 failed (128): the card didn't answer`), and then says how many more there
+  were and where. `sd info` keeps the first of them (`failed: ...`: the sector, the reason, the
+  time, the card job, the SPI clock, how much had been written), for an unmounted card too, until the board
+  restarts: read it before that. An `sd format` that the card ended while the file system
+  was being made names that sector, the reason and the clock too.
 - A card can hang so that it answers nothing until its power is cut (seen once, in a test). A
   reset of the board, a flash or `sd mount` doesn't help, since the card keeps its power. The board
   runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.
@@ -169,7 +175,7 @@ as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_
 early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
 more work ready (`rm -r`, `tar` or `mail list` with a next item). Its load is the share of wall
 time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
-once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one, and is
+once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (or two programs that take turns), and is
 sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a prompt line,
 `sos.sleep` or a timer. Interrupt time (the Wi-Fi driver, lwIP, USB) counts as idle when it lands
 in the sleep and as busy when it lands in a pass. The `pass` line keeps the average and the

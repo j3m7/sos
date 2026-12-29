@@ -21,6 +21,7 @@
 #define AP_PREFIX_DEFAULT   24u
 #define AP_PREFIX_MIN       24u
 #define AP_PREFIX_MAX       28u
+#define AP_DOMAIN_DEFAULT   "home.arpa"     // RFC 8375
 
 // settings_network_t.ap_security. 0: not set, which stands for the default of the day, so that one
 // that was chosen stays when the default changes. WPA3_WPA2: each client takes the one it knows.
@@ -28,6 +29,8 @@ enum { AP_WPA2 = 1, AP_WPA3 = 2, AP_WPA3_WPA2 = 3 };
 
 // The network's name: the one set, or "sos-" and the hostname, cut to fit.
 void ap_conf_name(const settings_network_t *net, const char *hostname, char out[AP_NAME_MAX + 1]);
+// May a network be on this channel in the country?
+bool ap_conf_allowed(unsigned channel, const char *country);
 // The default too when the country (two letters, or "" for none) doesn't have the one set.
 unsigned ap_conf_channel(const settings_network_t *net, const char *country);
 unsigned ap_conf_security(const settings_network_t *net);
@@ -36,8 +39,11 @@ const char *ap_conf_security_name(unsigned security);
 // The board's address there; the default if none is set, or one that can't be used. False: the default.
 bool ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix);
 
+// What the names on the network end in: the default if none is set, or one that can't be used.
+const char *ap_conf_domain(const settings_network_t *net);
+
 // The network the board has joined, beside its own.
-#define AP_DNS_MAX          3u
+#define AP_DNS_MAX          2u
 typedef struct {
     uint32_t address;                       // ours in it; 0: none
     uint8_t prefix;
@@ -50,11 +56,18 @@ typedef struct {
 // routes and the tunnel lead to. joined NULL: no network.
 const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *joined, uint32_t *address,
                           uint8_t *prefix);
+// And while it runs with that address: NULL, or who has it now. set: root chose it.
+const char *ap_conf_clash(const settings_network_t *net, const ap_joined_t *joined, uint32_t address,
+                          uint8_t prefix, bool set);
 
 // Take a setting from the words of a command: NULL, or why not. "default" goes back to the default.
 const char *ap_conf_set_name(settings_network_t *net, const char *text);
 const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country);
 const char *ap_conf_set_address(settings_network_t *net, const char *text);
+const char *ap_conf_set_join(settings_network_t *net, const char *text);    // on, off
+// A client picks its own name, and has NAME.domain then in the board's own lookups. So one word alone is
+// only for what isn't on the internet: lan, home, internal.
+const char *ap_conf_set_domain(settings_network_t *net, const char *text);
 const char *ap_conf_set_security(settings_network_t *net, const char *text);
 
 // A passphrase from this many random bytes: letters and digits that aren't mistaken for others.

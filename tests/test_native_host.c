@@ -13,6 +13,7 @@
 
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
+#include "core/core1_places.h"
 #include "core/heap.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
@@ -44,73 +45,99 @@ static shell_t sh, other;
 
 // --- core 1 ------------------------------------------------------------------------------------------
 
-core1_task_t core1_task;
-static core1_mem_t memory;
-static native_task_t *t;                // what core 1 was given, while it has it
+// Two places. Most tests are about one program: the names below are those of the place a test looks at, which is the
+// one that was started last or that look_at() named.
+static core1_place_t places[CORE1_PLACES];
+static core1_mem_t memories[CORE1_PLACES];
+static core1_place_job_t jobs_of_places[CORE1_PLACES];
+static native_task_t *tasks[CORE1_PLACES];      // what core 1 was given, while it has it
+static unsigned cur;
+#define place        places[cur]
+#define memory       memories[cur]
+#define job_of_place jobs_of_places[cur]
+#define t            tasks[cur]
+static unsigned no(const core1_place_t *p) {
+    CHECK(p == &places[0] || p == &places[1]);
+    return p == &places[1];
+}
 static const core1_kind_t *kind;
 static bool stack_taken, no_stack, no_memory, no_start;
 static unsigned ends;                   // how often core 1 was given back
 static size_t asked;
 
 bool core1_stack_take(void) { return stack_taken = !no_stack; }
-const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
+void core1_memory_give(void) { stack_taken = false; }
+static const char *refusal;
+const char *core1_places_refusal(const core1_kind_t *k) {
+    CHECK(k->places);
+    return refusal ? refusal : memories[0].block && memories[1].block ? "core 1 has two programs already" : NULL;
+}
+static bool ending;
+bool core1_places_ending(void) { return ending; }
+core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     asked = want->arena;
-    if (no_memory || memory.block || want->arena > MOST)
+    if (no_memory || want->arena > MOST)
         return NULL;
-    memory = (core1_mem_t){ .block = malloc(want->block), .block_len = want->block, .arena = arena,
-                            .arena_len = want->arena };
+    cur = memories[0].block != NULL;
+    CHECK(!memory.block);
+    uint8_t *at = arena + cur * MOST;
+    memory = (core1_mem_t){ .block = malloc(want->block), .block_len = want->block, .arena = at, .arena_len = want->arena };
     memset(memory.block, 0xa5, want->block);
-    memset(arena, 0xa5, want->arena);   // what the last user left
-    return &memory;
+    memset(at, 0xa5, want->arena);      // what the last user left
+    return &place;
 }
-void core1_memory_give(void) {
-    free(memory.block);
-    memory = (core1_mem_t){ 0 };
-    stack_taken = false;
-}
-const char *core1_start(const core1_kind_t *k, void *arg) {
-    if (kind)
-        return "core 1 is running something";
+const core1_mem_t *core1_place_memory(const core1_place_t *p) { return &memories[no(p)]; }
+const char *core1_place_start(const core1_kind_t *k, core1_place_t *p, const core1_place_job_t *j) {
+    CHECK(p == &place && (!kind || kind == k));
     if (no_start)
         return "core 1 didn't start";
-    core1_regions_t r;
-    CHECK(k->boxed && k->patience_s == 1 && k->plan(&r, &memory));
-    CHECK_EQ(r.n, 2);
-    CHECK_EQ(r.at[0].start, BASE);
-    CHECK_EQ(r.at[0].end, r.at[1].start);
-    CHECK_EQ(r.at[1].end, BASE + memory.arena_len);
-    CHECK_EQ(r.may[0], CORE1_MAY_USER | CORE1_MAY_RUN);
-    CHECK_EQ(r.may[1], CORE1_MAY_USER | CORE1_MAY_WRITE);
+    const core1_regions_t *r = &p->table;
+    const uint32_t base = BASE + cur * MOST;
+    CHECK(k->places && !k->boxed && j->patience_s == 1 && p->entry == native_entry);
+    CHECK_EQ(r->n, 2);
+    CHECK_EQ(r->at[0].start, base);
+    CHECK_EQ(r->at[0].end, r->at[1].start);
+    CHECK_EQ(r->at[1].end, base + memory.arena_len);
+    CHECK_EQ(r->may[0], CORE1_MAY_USER | CORE1_MAY_RUN);
+    CHECK_EQ(r->may[1], CORE1_MAY_USER | CORE1_MAY_WRITE);
+    CHECK(p->frames.start == r->at[1].start && p->frames.end == r->at[1].end);
     kind = k;
-    t = arg;
-    core1_task = (core1_task_t){ .state = CORE1_RUNNING };
+    t = p->arg;
+    job_of_place = *j;
+    p->stop = false;
+    p->state = CORE1_RUNNING;
     return NULL;
 }
-void core1_end(void) {
-    CHECK_EQ(core1_task.state, CORE1_DONE);
-    ends++;
+void core1_place_give(core1_place_t *p) {
+    unsigned n = no(p);
+    CHECK(p->state != CORE1_RUNNING && p->state != CORE1_START);
+    ends += p->state == CORE1_DONE;
+    tasks[n] = NULL;
+    p->state = CORE1_IDLE;
+    free(memories[n].block);
+    memories[n] = (core1_mem_t){ 0 };
+    if (memories[!n].block)
+        return;
     kind = NULL;
-    t = NULL;
-    core1_task.state = CORE1_IDLE;
-    core1_memory_give();
+    stack_taken = false;
 }
 const core1_kind_t *core1_kind(void) { return kind; }
-bool core1_running(void) { return core1_task.state == CORE1_RUNNING; }
-uint32_t core1_task_seconds(void) { return 5; }
+bool core1_place_running(const core1_place_t *p) { return p->state == CORE1_RUNNING || p->state == CORE1_START; }
+uint32_t core1_place_seconds(const core1_place_t *p) { return 5 + no(p); }
 static unsigned told;                   // how often core 0 asked for the words
-void core1_fault_text(const fault_info_t *f, char *why, size_t cap) {
-    CHECK(!core1_running() && kind);    // over, and its memory still there
+void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap) {
+    CHECK(p->state == CORE1_DONE);      // over, and its memory still there
     told++;
     snprintf(why, cap, "/prog stopped: read of 0x%08x", (unsigned)f->addr);
 }
-void core1_cut_text(char *why, size_t cap) {
-    CHECK(!core1_running() && kind);
+void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap) {
+    CHECK(p->state == CORE1_DONE);
     told++;
     snprintf(why, cap, "/prog: stopped");
 }
-void core1_stop(void) {
-    if (kind)
-        core1_task.stop = true;
+void core1_place_stop(core1_place_t *p) {
+    CHECK(kind);
+    p->stop = true;
 }
 
 static void core1_clears(void) {
@@ -120,15 +147,17 @@ static void core1_clears(void) {
 static void core1_ends(native_end_t end, int status) {
     t->end = end;
     t->status = status;
-    core1_task.state = CORE1_DONE;
+    place.state = CORE1_DONE;
 }
 static void core1_prints(const char *s) {
     for (; *s; s++)
         t->out[t->head++ % NATIVE_OUT] = *s;
 }
 
-void native_entry(void *task) { (void)task; }     // never called: the test is core 1
-void native_tick(void) {}
+void native_entry(core1_place_t *p) { (void)p; }  // never called: the test is core 1
+void core1_places_run(void *stack) { (void)stack; }
+void core1_tick_nothing(void);
+void core1_tick_nothing(void) {}
 
 // The made-up routine: room for more than one step of the clearing, of which little is written.
 #define FIX 24u
@@ -155,8 +184,12 @@ static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const cha
 // --- the shell ---------------------------------------------------------------------------------------
 
 static char said[4096], out[8192];
-static shell_job_fn job;
-static void *job_arg;
+static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
+static shell_job_fn jobs[CORE1_PLACES];
+static void *job_args[CORE1_PLACES];
+#define job     jobs[cur]
+#define job_arg job_args[cur]
+static shell_t *asked_shells[CORE1_PLACES];
 static bool failed;
 static int space = 4096;
 
@@ -191,8 +224,10 @@ void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
 
 // The shell's question, and a pipe into the line.
-static shell_answer_fn question;
-static void *question_arg;
+static shell_answer_fn questions[CORE1_PLACES];
+static void *question_args[CORE1_PLACES];
+#define question     questions[cur]
+#define question_arg question_args[cur]
 static char prompt[128];
 static bool prompt_here;                // shell_ask_here(): the program printed it
 static const char *piped_in;            // what a pipe gives, a byte string at a time; NULL: nothing yet
@@ -200,7 +235,7 @@ static int pipe_over;                    // once that is taken: SHELL_IN_END, SH
 static bool in_pipe, out_pipe, terminal, session_terminal = true, clock_set;
 char shell_eof[] = "";
 void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg) {
-    (void)s;
+    asked_shells[cur] = s;
     CHECK(!question);
     question = answer;
     question_arg = arg;
@@ -208,11 +243,20 @@ void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg)
     prompt_here = false;
 }
 void shell_ask_here(shell_t *s) { (void)s; prompt_here = true; }
-bool shell_question_pending(const shell_t *s, shell_answer_fn fn) { (void)s; return question == fn; }
-void shell_question_drop(shell_t *s, shell_answer_fn fn) {
-    (void)s;
-    CHECK(question == fn);
-    question = NULL;
+static unsigned question_of(const shell_t *s, shell_answer_fn fn, const void *arg) {
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        if (questions[i] == fn && question_args[i] == arg && asked_shells[i] == s)
+            return i;
+    return CORE1_PLACES;
+}
+bool shell_question_pending_by(const shell_t *s, shell_answer_fn fn, const void *arg) {
+    return question_of(s, fn, arg) < CORE1_PLACES;
+}
+void shell_question_drop_by(shell_t *s, shell_answer_fn fn, const void *arg) {
+    unsigned i = question_of(s, fn, arg);
+    CHECK(i < CORE1_PLACES);
+    if (i < CORE1_PLACES)
+        questions[i] = NULL;
 }
 void shell_hide_input(shell_t *s) { (void)s; }
 void shell_show_input(shell_t *s) { (void)s; }
@@ -421,6 +465,9 @@ static void fresh(void) {
     other.uid = 1001;
     no_stack = no_memory = no_start = gate_shut = chip_open = no_cred = failed = false;
     said[0] = out[0] = '\0';
+    refusal = NULL;
+    ending = false;
+    cur = 0;
     ends = 0;
     space = 4096;
     question = NULL;
@@ -432,8 +479,8 @@ static void fresh(void) {
 }
 
 static void nothing_held(void) {
-    CHECK(!question);
-    CHECK(!kind && !memory.block && !stack_taken);
+    CHECK(!questions[0] && !questions[1]);
+    CHECK(!kind && !memories[0].block && !memories[1].block && !stack_taken);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holds_out, 0);
     CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM), 0);
@@ -467,6 +514,7 @@ static void loaded(void) {
         native_poll();
     tick = 0;
     CHECK(t->stage == NATIVE_LOADED);
+    t->begun = true;
     CHECK_EQ(t->mail, NATIVE_NO_MAIL);  // nothing is answered that this one didn't ask
 }
 
@@ -649,17 +697,16 @@ TEST(how_it_ends) {
     fresh();                            // stopped without having made a call: as any other stop
     native("native /prog");
     loaded();
-    CHECK(kind->stops_by_cut && kind->patience_s == 1);
-    kind->cut("/prog: stopped");
-    core1_task.state = CORE1_DONE;
+    job_of_place.cut(job_of_place.of, "/prog: stopped");
+    place.state = CORE1_DONE;
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog: stopped\n"));
     nothing_held();
     fresh();                            // cut off by a fault
     native("native /prog");
     loaded();
-    kind->cut("/prog stopped: read of 0x20000000");
-    core1_task.state = CORE1_DONE;
+    job_of_place.cut(job_of_place.of, "/prog stopped: read of 0x20000000");
+    place.state = CORE1_DONE;
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog stopped: read of 0x20000000\n"));
     nothing_held();
@@ -668,7 +715,6 @@ TEST(how_it_ends) {
         fresh();
         native("native /prog");
         loaded();
-        CHECK(kind->leaves && kind->leaves() == &t->regs);
         t->fault = (fault_info_t){ .addr = 0x20000000, .program = true };
         core1_prints("before\n");
         told = 0;
@@ -696,7 +742,7 @@ TEST(refusals) {
         "not allowed (ls -l /sys/bin/native)",
         "the chip's settings would let Non-secure code reach flash or OTP",
         "no credential record for this user: the board needs a restart",
-        "not enough memory (native -m <size> asks for less)", "not enough memory (native -m <size> asks for less)",
+        "not enough memory", "not enough memory",
         "core 1 didn't start",
     };
     for (size_t i = 0; i < sizeof flags / sizeof *flags; i++) {
@@ -751,7 +797,7 @@ TEST(a_read_that_fails) {
     core1_clears();
     fs_mem_fail_from(FS_MEM_READ, 1, FS_IO);
     polls(1000);
-    CHECK(core1_stop_asked());
+    CHECK(place.stop);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK(t->stage != NATIVE_LOADED);
     core1_ends(NATIVE_STOPPED, 0);
@@ -780,7 +826,7 @@ TEST(ctrl_c) {
             loaded();
         }
         CHECK(!step(true));
-        CHECK(core1_stop_asked());
+        CHECK(place.stop);
         polls(50);
         CHECK(when == 2 || t->stage != NATIVE_LOADED);  // nothing is loaded for a stopped one
         core1_prints("lost");
@@ -795,9 +841,9 @@ TEST(ctrl_c) {
     native("native /prog");
     loaded();
     native_forget(&other);
-    CHECK(!core1_stop_asked());
+    CHECK(!place.stop);
     native_forget(&sh);
-    CHECK(core1_stop_asked());
+    CHECK(place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
     CHECK_EQ(ends, 1);
@@ -815,14 +861,14 @@ TEST(stopped_from_elsewhere) {
     core1_prints("stuck");
     CHECK(step(false));
     kind->stop(&other);                 // another user's
-    CHECK(failed && !core1_stop_asked());
+    CHECK(failed && !place.stop);
     kind->show(&other);
     CHECK(strstr(said, "a native program is running, started by ann") && !strstr(said, "/prog"));
     said[0] = '\0';
     kind->show(&sh);
     CHECK(strstr(said, "/prog: started by ann, running, for 5 s, 2 MB of memory"));
     kind->stop(&sh);
-    CHECK(core1_stop_asked());
+    CHECK(place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(step(false));                 // its output still waits
     polls(3);
@@ -843,7 +889,7 @@ TEST(stopped_from_elsewhere) {
     CHECK(strstr(said, "the program was stopped"));
     CHECK(t && ends == 1);
     CHECK(!old(&sh, old_arg, true));
-    CHECK(t && !core1_stop_asked());
+    CHECK(t && !place.stop);
     core1_prints("late");               // ended by itself: it waits for its shell as long as it takes
     core1_ends(NATIVE_EXITED, 0);
     CHECK(step(false));
@@ -873,11 +919,12 @@ TEST(user_del_and_a_second_start) {
     fresh();
     native("native /prog");
     shell_job_fn first = job;
+    refusal = "core 1 is running lua";
     native("native /prog");
-    CHECK(failed && strstr(said, "core 1 is running"));
+    CHECK(failed && strstr(said, "core 1 is running lua"));
     CHECK(t && job == first && fs_mem_open_files() == 1);
-    CHECK(!native_stop_user(1001) && !core1_stop_asked());
-    CHECK(native_stop_user(1000) && core1_stop_asked());
+    CHECK(!native_stop_user(1001) && !place.stop);
+    CHECK(native_stop_user(1000) && place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
     nothing_held();
@@ -885,7 +932,7 @@ TEST(user_del_and_a_second_start) {
     sh.uid = 0;
     strcpy(sh.user, "root");
     native("native /prog");
-    CHECK(t && !native_stop_user(0) && !core1_stop_asked());
+    CHECK(t && !native_stop_user(0) && !place.stop);
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
@@ -893,7 +940,7 @@ TEST(user_del_and_a_second_start) {
     fresh();                            // nor is one that nobody started
     sh.uid = SHELL_UID_NOBODY;
     native("native /prog");
-    CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !core1_stop_asked());
+    CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !place.stop);
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
@@ -1049,7 +1096,7 @@ TEST(much_output) {
 }
 
 static void map_arena(void) {
-    if (mmap(arena, MOST, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) !=
+    if (mmap(arena, CORE1_PLACES * MOST, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) !=
         arena) {
         perror("the arena's address");
         exit(1);
@@ -1227,7 +1274,7 @@ TEST(stops_at_a_question) {
     reads(9);
     step(false);
     person(NULL);
-    CHECK(core1_stop_asked() && !job);
+    CHECK(place.stop && !job);
     core1_ends(NATIVE_STOPPED, 0);
     polls(2);
     CHECK_EQ(ends, 1);
@@ -1242,7 +1289,7 @@ TEST(stops_at_a_question) {
         reads(9);
         step(false);
         if (cut)
-            kind->cut("core 1 was reset");
+            job_of_place.cut(job_of_place.of, "core 1 was reset");
         else
             kind->stop(&sh);
         said[0] = '\0';
@@ -1263,7 +1310,7 @@ TEST(stops_at_a_question) {
         if (gone)
             native_forget(&sh);
         polls(1);
-        CHECK(core1_stop_asked());
+        CHECK(place.stop);
         core1_ends(NATIVE_STOPPED, 0);
         polls(2);
         CHECK_EQ(ends, 1);
@@ -1285,7 +1332,7 @@ TEST(stops_at_a_question) {
     loaded();
     reads(9);
     step(false);
-    core1_stop();
+    core1_place_stop(&place);
     person("late");
     CHECK_EQ(t->mail, NATIVE_ASKED);
     core1_ends(NATIVE_STOPPED, 0);
@@ -1301,11 +1348,11 @@ TEST(stops_at_a_question) {
     reads(9);
     step(false);
     person(shell_eof);
-    CHECK(got("") && !core1_stop_asked());
+    CHECK(got("") && !place.stop);
     reads(9);
     step(false);
     person(shell_eof);
-    CHECK(core1_stop_asked() && failed && strstr(said, "asked again"));
+    CHECK(place.stop && failed && strstr(said, "asked again"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(2);
     nothing_held();
@@ -1314,7 +1361,7 @@ TEST(stops_at_a_question) {
     reads(9);
     step(false);
     person(shell_eof);
-    CHECK(got("") && !core1_stop_asked());
+    CHECK(got("") && !place.stop);
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
@@ -1595,7 +1642,7 @@ TEST(last_words) {
     while ((*from & 0xc0) == 0x80)
         from++;
     snprintf(want, sizeof want, "%s\n", from);
-    kind->cut("core 1 was reset");
+    job_of_place.cut(job_of_place.of, "core 1 was reset");
     core1_ends(NATIVE_RUNS, 0);
     CHECK(!view());
     CHECK(!strcmp(out, want));
@@ -1674,9 +1721,9 @@ TEST(a_forgotten_screen_and_the_next) {
     typeof(fs) second = fs;
     fs = first;
     screen_ends(false);                 // says that it was stopped, and leaves the Ctrl-C alone
-    CHECK(!core1_task.stop);
+    CHECK(!place.stop);
     fs = second;
-    CHECK(!view() && core1_task.stop && strstr(said, "^C"));
+    CHECK(!view() && place.stop && strstr(said, "^C"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -1693,7 +1740,7 @@ TEST(screen_stops) {
     key(0x03);
     native_poll();
     CHECK(waits() && !view() && !job);
-    CHECK(core1_task.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
+    CHECK(place.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -1725,7 +1772,7 @@ TEST(screen_stops) {
     fresh();
     screen_open();
     screen_ends(true);
-    CHECK(core1_task.stop && !job);
+    CHECK(place.stop && !job);
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -2057,6 +2104,273 @@ TEST(calls_of_the_job_are_timed) {
 }
 #endif
 
+// --- two programs (docs/design/two-programs.md) ---------------------------------------------------------
+
+static void look_at(unsigned i) { cur = i; }
+
+// The second beside a first that is loaded and runs.
+static void two(void) {
+    fresh();
+    native("native /prog");
+    loaded();
+    native("native /prog");
+    CHECK(!failed && cur == 1 && t && tasks[0]);
+    loaded();
+}
+
+static void both_over(void) {
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        look_at(i);
+        if (!t)
+            continue;
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+    }
+    nothing_held();
+}
+
+TEST(two_at_once) {
+    two();
+    CHECK(job_args[0] != job_args[1]);
+    native("native /prog");             // no third
+    CHECK(failed && strstr(said, "two programs already"));
+    CHECK(tasks[0] && tasks[1]);
+    // Each has its own files and output, and both are served in one pass.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    static const char *const names[] = { "a", "b" };
+    for (unsigned i = 0; i < 2; i++) {
+        look_at(i);
+        t->req = (openfiles_req_t){ .number = SOS_CALL_OPEN, .arg = { SOS_O_RDWR | SOS_O_CREAT, 0644 }, .len = 1 };
+        memcpy(t->data, names[i], 1);
+        t->mail = NATIVE_ASKED;
+    }
+    native_poll();
+    for (unsigned i = 0; i < 2; i++) {
+        look_at(i);
+        CHECK(t->mail == NATIVE_ANSWERED && t->ans.value == 3);
+        t->mail = NATIVE_NO_MAIL;
+        CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, names[i]).value, 1);
+        core1_prints(names[i]);
+        step(false);
+    }
+    CHECK(!strcmp(out, "ab"));
+    // The first ends with its file open: the second's stays.
+    look_at(0);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false))
+        ;
+    CHECK(ends == 1 && !tasks[0] && kind && fs_mem_open_files() == 1);
+    look_at(1);
+    CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "c").value, 1);
+    native("native /prog");             // its place is free again
+    CHECK(!failed && cur == 0 && t);
+    loaded();
+    look_at(1);
+    CHECK_EQ(call(SOS_CALL_CLOSE, 3, 0, NULL).value, 0);
+    both_over();
+}
+
+TEST(core1_with_two) {
+    two();
+    said[0] = '\0';
+    kind->show(&sh);
+    CHECK(strstr(said, "1: /prog: started by ann, running, for 5 s") && strstr(said, "2: /prog: started by ann, running, for 6 s"));
+    CHECK(!strcmp(kind->detail(), "two programs"));
+    failed = false;
+    kind->stop(&sh);
+    CHECK(failed && strstr(said, "which one?") && !places[0].stop && !places[1].stop);
+    failed = false;
+    kind->stop_nth(&other, 2);          // not theirs
+    CHECK(failed && !places[1].stop);
+    failed = false;
+    kind->stop_nth(&sh, 3);
+    CHECK(failed && strstr(said, "no program 3"));
+    kind->stop_nth(&sh, 2);
+    CHECK(!places[0].stop && places[1].stop);
+    look_at(1);
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!step(false));
+    said[0] = '\0';
+    kind->show(&sh);
+    CHECK(!strstr(said, "1: "));        // alone it has no number
+    kind->stop(&sh);
+    CHECK(places[0].stop);
+    look_at(0);
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!step(false));
+    nothing_held();
+}
+
+TEST(ctrl_c_and_user_del_with_two) {
+    two();
+    look_at(1);
+    CHECK(!step(true));                 // Ctrl-C in the second's shell
+    CHECK(!places[0].stop && places[1].stop);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(1);
+    CHECK(!tasks[1] && tasks[0]);
+    both_over();
+    two();
+    CHECK(native_stop_user(1000) && places[0].stop && places[1].stop);
+    both_over();
+    two();                              // their session ends
+    native_forget(&sh);
+    CHECK(places[0].stop && places[1].stop && native_stopping());
+    for (unsigned i = 0; i < 2; i++) {
+        look_at(i);
+        core1_ends(NATIVE_STOPPED, 0);
+        job = NULL;
+    }
+    polls(1);
+    nothing_held();
+}
+
+// Two from one shell that both wait for a line: one's end leaves the other's question alone.
+TEST(two_questions) {
+    for (int stop = 0; stop < 2; stop++) {
+        two();
+        for (unsigned i = 0; i < 2; i++) {
+            look_at(i);
+            reads(9);
+            CHECK(!step(false) && question);
+        }
+        polls(3);
+        CHECK(!places[0].stop && !places[1].stop);
+        look_at(0);
+        if (stop) {
+            kind->stop_nth(&sh, 1);
+            core1_ends(NATIVE_STOPPED, 0);
+            polls(2);
+        } else {
+            question = NULL;            // it went with its line
+            polls(1);
+            CHECK(places[0].stop);
+            core1_ends(NATIVE_STOPPED, 0);
+            polls(2);
+        }
+        CHECK(!tasks[0] && questions[1] && !places[1].stop);
+        look_at(1);
+        person("x");
+        CHECK(got("x\n"));
+        both_over();
+    }
+}
+
+// One has the screen: the other has none, reads its lines and ends without touching it.
+TEST(a_screen_beside_another) {
+    fresh();
+    screen_open();
+    native("native /prog");
+    CHECK(!failed && cur == 1);
+    loaded();
+    CHECK_EQ(call(SOS_CALL_SCREEN_OPEN, 4096, 0, NULL).value, -SOS_EBUSY);
+    CHECK_EQ(call(SOS_CALL_SCREEN_DRAW, 4096, 0, NULL).value, -SOS_EINVAL);
+    CHECK_EQ(call(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL).value, 0);
+    CHECK(taskscreen_is_open());
+    reads(9);
+    CHECK_EQ(t->mail, NATIVE_ASKED);    // not refused: no screen of its own is in the way
+    CHECK(!step(false) && question);
+    person("x");
+    CHECK(got("x\n"));
+    CHECK(!step(true));                 // it ends unseen
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(2);
+    CHECK(!tasks[1] && taskscreen_is_open());
+    look_at(0);
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view());
+    CHECK(!taskscreen_is_open());
+    both_over();
+}
+
+// One pipeline can't have two; another line of the same shell can.
+TEST(no_pipe_between_two) {
+    static char line[2][8];
+    fresh();
+    in_pipeline(line[0]);
+    in_pipe = true;
+    native("native /prog");
+    CHECK(!failed);
+    loaded();
+    in_pipe = false;
+    out_pipe = true;
+    native("native /prog");
+    CHECK(failed && strstr(said, "can't be piped into another") && !tasks[1]);
+    in_pipeline(line[1]);
+    native("native /prog");
+    CHECK(!failed && tasks[1]);
+    loaded();
+    in_pipeline(NULL);
+    both_over();
+}
+
+TEST(one_is_still_ending) {
+    fresh();
+    ending = no_memory = true;
+    native("native /prog");
+    CHECK(failed && strstr(said, "try again in a second"));
+    nothing_held();
+}
+
+TEST(waits_for_core_1) {
+    for (int mine = 0; mine < 2; mine++) {
+        fresh();
+        native("native /prog");
+        loaded();
+        if (!mine)
+            sh.uid = 1002;              // someone else's isn't named
+        native("native /prog");
+        place.state = CORE1_START;
+        CHECK(step(false) && !said[0]);
+        now += 2000000;
+        CHECK(step(false));
+        CHECK(!strcmp(said, mine ? "native: waiting for core 1: /prog is computing\n"
+                                 : "native: waiting for core 1: another program is computing\n"));
+        said[0] = '\0';
+        now += 9000000;
+        CHECK(step(false) && !said[0]); // once
+        CHECK(!step(true));
+        CHECK(place.stop);
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(1);
+        both_over();
+        sh.uid = 1000;
+    }
+    // It had a turn and cleared its memory, was loaded, and then the other one computes.
+    fresh();
+    native("native /prog");
+    loaded();
+    native("native /prog");
+    loaded();
+    t->begun = false;
+    said[0] = '\0';
+    t->stage = NATIVE_READY;            // while core 0 loads it nothing is said
+    now += 9000000;
+    CHECK(step(false) && !said[0]);
+    t->stage = NATIVE_LOADED;
+    now += 1000000;
+    CHECK(step(false) && !said[0]);
+    now += 1000000;
+    CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
+    both_over();
+    // The first of two waits as well; one that is alone never says so.
+    fresh();
+    native("native /prog");
+    now += 9000000;
+    CHECK(step(false) && !said[0]);
+    native("native /prog");
+    loaded();
+    look_at(0);
+    tick = 0;
+    now += 2000000;
+    CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
+    both_over();
+    two();                              // one that begins in time says nothing
+    now += 9000000;
+    CHECK(step(false) && !said[0]);
+    both_over();
+}
+
 TEST_MAIN(
     map_arena();
 #ifdef SOS_TEST_COMMANDS
@@ -2095,4 +2409,12 @@ TEST_MAIN(
     RUN(last_words_and_the_line_before);
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
+    RUN(two_at_once);
+    RUN(core1_with_two);
+    RUN(ctrl_c_and_user_del_with_two);
+    RUN(two_questions);
+    RUN(a_screen_beside_another);
+    RUN(no_pipe_between_two);
+    RUN(one_is_still_ending);
+    RUN(waits_for_core_1);
 )

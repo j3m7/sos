@@ -542,7 +542,7 @@ class Shell:
         return b"resets   PASS  fine\nheap     PASS  ok\ncard     PASS  ok"
 
     def do_sd(self, args):
-        return b"card:   SDHC\nerrors: since init 0 failed, 0 retried, 0 timeouts; since boot 0 failed, 0 retried, 0 timeouts"
+        return b"card:   SDHC\nerrors: since init 0 failed, 0 retried, 0 timeouts; since boot 0 failed, 0 retried, 0 timeouts\nvolume: ext4, 100 MB, 60 MB free, block 4096 bytes"
 
     def do_wifi(self, args):
         return (b"pools:  packets 1/32 in use (most 9, 0 failures); segments most 8/64 (0 failures); connections "

@@ -17,7 +17,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     static dhcpd_t d;
     uint32_t self = 0xc0a80401u, now = 1;
     uint8_t prefix = (uint8_t)(24 + fuzz_byte(&data, &size) % 5);
-    dhcpd_start(&d, self, prefix, 1 + fuzz_byte(&data, &size) % 16u, "sos");
+    dhcpd_start(&d, self, prefix, 1 + fuzz_byte(&data, &size) % 16u, "sos", "a2345678.b2345678.c2345678.lan");
     while (size) {
         uint8_t mac[6] = {2, 0, 0, 0, 0, (uint8_t)(fuzz_byte(&data, &size) % 20)};
         now += fuzz_byte(&data, &size) * 8u;

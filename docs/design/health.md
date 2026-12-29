@@ -2570,7 +2570,7 @@ the card's counters in `files/sdcard.c` (`sdcard_counters()`), the read fault in
   initialisation's debug lines (debug builds) are still printed, as §9.9 says.
 - **Where the counts show:** `wifi stats` adds `driver: N timeouts, N bus, N io, N tx, N other
   since boot; N link drops; firmware 7.95.49`; `sd` adds `errors: since init N failed, N
-  retried, N timeouts; since boot ...`; `sos.wifi.status()` adds `firmware`, `drops` and
+  retried, N timeouts; since boot ...`, by kind once there are any, for an unmounted card too; `sos.wifi.status()` adds `firmware`, `drops` and
   `errors = {timeout, io, bus, tx, other}`; `sos.sd.info()` adds, once a card has started,
   `errors = {failed_reads, failed_writes, crc, cmd, write, timeouts}` and `spi_khz`;
   `sos.mem().lwip` adds `failures = {packets, segments, heap}`. `health state-dump` adds eight

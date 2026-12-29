@@ -529,6 +529,7 @@ set(SOS_SOURCES_FILES
     src/fs/fs.c                     # the file layer (src/fs/README.md); its ext4 backend below
     src/fs/fs_table.c               #   the open-file table
     src/fs/fs_gets.c
+    src/files/sdfail.c
     src/files/sdstat.c
     src/files/card_check.c
     src/files/files.c
@@ -784,6 +785,8 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
         src/core/core1_box_frame.c
         src/core/core1_box_sau.c
         src/core/core1_user.c
+        src/core/core1_places.c
+        src/core/core1_turns.c
         src/core/core1_user_plan.c)
 endif()
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.

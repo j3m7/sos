@@ -21,6 +21,7 @@
 #define NET_ALLOWED         4u
 #define NET_DNS             2u
 #define NET_KEEPALIVE_MAX   3600
+#define NET_DOMAIN_MAX      30u             // what a DHCP answer has room for (net/dhcpd.h)
 
 enum { NET_ROUTE_WIFI = 0, NET_ROUTE_WG = 1, NET_ROUTE_UNREACHABLE = 255 };
 
@@ -41,11 +42,13 @@ typedef struct {
     uint8_t wg_allowed_count, wg_allowed[NET_ALLOWED][5];   // address, prefix: beside the subnet
     uint8_t wg_dns_count, wg_dns[NET_DNS][4];
     // The board's own Wi-Fi network (net/ap_conf.h says what 0 or empty stands for, and what is used).
-    uint8_t ap_on;                                  // start it at boot, in place of joining one
+    uint8_t ap_on;                                  // start it at boot; alone, or see ap_join
     char ap_name[CONFIG_SSID_MAX + 1];
     char ap_password[CONFIG_PASSWORD_MAX + 1];
     uint8_t ap_security, ap_channel;
     uint8_t ap_addr[4], ap_prefix;                  // the board's address there
+    uint8_t ap_join;                                // join the saved networks too
+    char ap_domain[NET_DOMAIN_MAX + 1];             // what the names there end in
 } settings_network_t;
 
 extern const settab_t settings_network_table;
@@ -56,7 +59,7 @@ bool net_policy_chosen(const settings_network_t *net, unsigned interface);
 bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix);
 
 // The longest list, checked against the table by tests/test_settab.c.
-#define NETWORK_LONGEST 664u
+#define NETWORK_LONGEST 703u
 _Static_assert(NETWORK_LONGEST + SETTAB_ROOM <= SETREC_MAX, "room for newer firmware");
 
 #endif
