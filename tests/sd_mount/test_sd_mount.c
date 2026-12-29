@@ -1252,6 +1252,32 @@ TEST(a_format_says_where_the_card_stopped) {
     CHECK(result.mounted);
     CHECK(sd_info_says(where));
 }
+// What fails in a card job is something new, though the job only reads (`sd scan`): not counted to a
+// write that failed before it.
+TEST(a_job_has_its_own_first_failure) {
+    mounted_card();
+    cfg.silent = true;
+    CHECK(!sdcard_volume_write(SB_SECTOR + 2000, 8, io));
+    loop_pass();
+    sdcard_poll();
+    CHECK(!sdcard_mounted());
+    cfg.silent = false;
+    card_power_on();
+    static const core1_kind_t kind;
+    uint64_t sectors;
+    char why[96];
+    CHECK(sdcard_hold_begin(SDCARD_HOLD_RAW, "sd scan", &kind, &sectors, why, sizeof(why)));
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = SB_SECTOR + 800;
+    loop_pass();
+    CHECK(!sdcard_hold_read_raw(SB_SECTOR + 800, 1, io));
+    sdcard_counters_t c;
+    sdcard_counters(&c);
+    CHECK_EQ(c.failed.op, SDFAIL_READ);
+    CHECK_EQ(c.failed.sector, SB_SECTOR + 800);
+    CHECK(c.failed.who && !strcmp(c.failed.who, "sd scan"));
+    sdcard_hold_end();
+}
 // The write that ended the format is named, though some after it worked.
 TEST(a_format_names_the_write_that_ended_it) {
     plain_card();
@@ -1520,6 +1546,7 @@ int main(int argc, char **argv) {
     RUN(a_format_is_refused_when_the_erase_left_data);
     RUN(a_format_with_erase_needs_an_erase_command);
     RUN(a_format_says_where_the_card_stopped);
+    RUN(a_job_has_its_own_first_failure);
     RUN(a_format_names_the_write_that_ended_it);
     RUN(a_retry_keeps_the_first_failure);
     RUN(failed_writes_are_said_together);

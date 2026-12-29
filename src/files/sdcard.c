@@ -1951,6 +1951,7 @@ void sdcard_poll(void) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: card taken out");
         erase_stuck = false;                // out of the socket is powered off
         fullcheck_sd_set(NULL);             // the next card may be another
+        sdstat.failed.over = true;          // and its failures aren't this one's
         drop_card("card taken out");
         card_lost = false;
         return;
@@ -3801,7 +3802,8 @@ void sdcard_command(shell_t *sh, char *args) {
     char *arg = sub ? strtok(NULL, " ") : NULL;
     char *arg2 = arg ? strtok(NULL, " ") : NULL;
     if (checking) {
-        // `sd` and `sd info` while a card job runs: its progress, from RAM (card-jobs.md §5.6).
+        // `sd` and `sd info` while a card job runs: its progress and the card's errors, from RAM
+        // (card-jobs.md §5.6).
         char progress[CARD_JOB_LINE];
         if ((!sub || !strcmp(sub, "info")) && !arg && card_job_progress(progress, sizeof(progress))) {
             shell_printf(sh, "in use: %s\n", progress);

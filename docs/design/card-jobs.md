@@ -314,7 +314,7 @@ restart clears it.
 
 | Who | Sees |
 |---|---|
-| `sd`, `sd info` | "in use: <job>, <done>/<total>, pass <i>/<n>". Today every `sd` subcommand is refused while the card is held (`sdcard.c:2503-2507`): `sd` and `sd info` get an exception that reads RAM only |
+| `sd`, `sd info` | "in use: <job>, <done>/<total>, pass <i>/<n>", then the card's errors. Today every `sd` subcommand is refused while the card is held (`sdcard.c:2503-2507`): `sd` and `sd info` get an exception that reads RAM only |
 | The other `sd` commands, file commands, SFTP | Refused as during `sd check`: "the card is in use by <job>" |
 | `card` health check | `busy`: "<job> running" (`sdcard_health_t.busy`) |
 | `core1` health check | The runner's heartbeat, which the job feeds (§3) |

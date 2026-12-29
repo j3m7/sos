@@ -163,8 +163,11 @@ for base, now, want in ((roots, roots, []), (roots, fault, ["card WARN"]), (faul
     b = ps.health_baseline(ps.parse_health(base), ps.parse_health_details(base))
     bad = ps.health_problems(b, ps.parse_health(now), ps.parse_health_details(now), [])
     check(bad == want, f"baseline {base!r}, then {now!r}: {bad}")
-sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts"
+sd = "errors: since init 0 failed, 2 retried, 0 timeouts; since boot 1 failed, 3 retried, 0 timeouts\nvolume: ext4, 7400 MB, 7000 MB free, block 4096 bytes"
 check(ps.parse_sd_errors(sd) == (1, 3, 0), "sd errors")
+errors = sd.split("\n")[0]
+for card in ("card:   unmounted by hand ('sd mount' mounts it again)", "in use: sd format, 5/9 sectors"):
+    check(ps.parse_sd_errors(card + "\n" + errors) is None, f"sd errors of a card not mounted: {card}")
 check(ps.sd_grew((1, 3, 0), (1, 3, 0)) == [] and ps.sd_grew((1, 3, 0), (1, 4, 1)) == ["retried 3 -> 4", "timeouts 0 -> 1"], "sd growth")
 check(ps.sd_free_mb("volume: ext4, 7400 MB, 7000 MB free, block 4096 bytes") == 7000, "free MB")
 dm = ("[   10.000] wifi joined\n[   20.500] warning: sd retried a read\n[   30.000] error: ssh: bad thing\n"
@@ -415,7 +418,7 @@ with tempfile.TemporaryDirectory() as tmp:
         def run(self, line, timeout=30):
             return {"uptime": "up 0d 01:00:00 (last reset: reboot)\n", "health": f"resets   PASS  ok\ncard     {self.card}\n",
                     "mem": "heap in use 10\n", "cron": "1 every 1m on x /home/jmartinez/cron-soak.txt\n2 every 1m on x /home/claude/cron-soak.txt\n",
-                    "sd info": "errors: since init 0 failed, 0 retried, 0 timeouts; since boot 0 failed, 0 retried, 0 timeouts\n",
+                    "sd info": "errors: since init 0 failed, 0 retried, 0 timeouts; since boot 0 failed, 0 retried, 0 timeouts\nvolume: ext4, 100 MB, 60 MB free, block 4096 bytes\n",
                     "dmesg": ""}.get(line, "")
     soak, cmds = make_soak(tmp + "/h") if os.makedirs(tmp + "/h") is None else None
     soak.board.shell = lambda user: HealthSh(user, cmds)
