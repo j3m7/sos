@@ -11,6 +11,9 @@
 #include "net/prefix.h"
 #include "net/route.h"
 
+// What an address left at the default can be. man/wifi.txt names them.
+static const uint32_t choice[] = {AP_ADDRESS_DEFAULT, 0xac160401u, 0x0ad60401u};
+
 static bool is_default(const char *text) {
     return !strcmp(text, "default");
 }
@@ -91,6 +94,18 @@ const char *ap_conf_set_channel(settings_network_t *net, const char *text, const
     return NULL;
 }
 
+// Is the network's address one that no other board has by default?
+static bool of_its_own(const settings_network_t *net) {
+    uint32_t address;
+    uint8_t prefix;
+    if (!ap_conf_address(net, &address, &prefix))
+        return false;
+    for (unsigned i = 0; i < sizeof(choice) / sizeof(choice[0]); i++)
+        if (ap_conf_overlaps(address, prefix, choice[i], 24))
+            return false;
+    return true;
+}
+
 const char *ap_conf_set_address(settings_network_t *net, const char *text) {
     static const char bad[] = "an address and a length from /24 to /28 in a private network, "
                               "like 192.168.7.1/24";
@@ -109,9 +124,13 @@ const char *ap_conf_set_address(settings_network_t *net, const char *text) {
             !usable(address, (unsigned)prefix))
             return bad;
     }
+    settings_network_t to = *net;
     for (int i = 0; i < 4; i++)
-        net->ap_addr[i] = (uint8_t)(address >> (24 - 8 * i));
-    net->ap_prefix = (uint8_t)prefix;
+        to.ap_addr[i] = (uint8_t)(address >> (24 - 8 * i));
+    to.ap_prefix = (uint8_t)prefix;
+    if (net->ap_forward && !of_its_own(&to))
+        return "with 'forward on' the network needs an address of its own, not one that boards have by default";
+    *net = to;
     return NULL;
 }
 
@@ -120,6 +139,21 @@ const char *ap_conf_set_join(settings_network_t *net, const char *text) {
     if (!on && strcmp(text, "off") && !is_default(text))
         return "'on' or 'off'";
     net->ap_join = on;
+    return NULL;
+}
+
+bool ap_conf_forward(const settings_network_t *net) {
+    return net->ap_forward && of_its_own(net);
+}
+
+const char *ap_conf_set_forward(settings_network_t *net, const char *text) {
+    bool on = !strcmp(text, "on");
+    if (!on && strcmp(text, "off") && !is_default(text))
+        return "'on' or 'off'";
+    if (on && !of_its_own(net))
+        return "first give the network an address that no other has, on the LAN neither: 'wifi ap set address', "
+               "like 192.168.7.1/24";
+    net->ap_forward = on;
     return NULL;
 }
 
@@ -214,7 +248,7 @@ bool ap_conf_rules(fw_set_t *s) {
         }
         if (there)
             continue;
-        if (to.rules == FW_RULES)
+        if (fw_rules_full(&to, &r))
             return false;
         memmove(&to.rule[1], &to.rule[0], to.rules * sizeof(to.rule[0]));
         to.rule[0] = r;
@@ -269,7 +303,6 @@ const char *ap_conf_clash(const settings_network_t *net, const ap_joined_t *join
 
 const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *joined, uint32_t *address,
                           uint8_t *prefix) {
-    static const uint32_t choice[] = {AP_ADDRESS_DEFAULT, 0xac160401u, 0x0ad60401u};   // man/wifi.txt names them
     if (ap_conf_address(net, address, prefix))
         return ap_conf_clash(net, joined, *address, *prefix, true);
     for (unsigned i = 0; i < sizeof(choice) / sizeof(choice[0]); i++) {

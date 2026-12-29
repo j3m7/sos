@@ -85,6 +85,13 @@ static void status(shell_t *sh) {
                      s->open[i] ? "open" : "closed", (unsigned long)n.dropped,
                      (unsigned long)n.refused, (unsigned long)n.limited);
     }
+#if SOS_HAVE_FORWARD
+    cyw43_arch_lwip_begin();
+    uint32_t out = fw_in_passed(FW_AP), in = fw_in_passed(FW_WIFI);
+    cyw43_arch_lwip_end();
+    if (out || in)
+        shell_printf(sh, "let through: %lu from ap to wifi, %lu from wifi to ap\n", (unsigned long)out, (unsigned long)in);
+#endif
     if (!s->rules)
         shell_printf(sh, "no rules\n");
     for (unsigned i = 0; i < s->rules; i++) {
@@ -100,7 +107,7 @@ static void status(shell_t *sh) {
 // One packet of what a rule is about. False: it is about many kinds.
 static bool packet_of(const fw_rule_t *r, const fw_set_t *s, fw_packet_t *p) {
     *p = (fw_packet_t){.interface = r->interface == FW_ANY_INTERFACE ? FW_WIFI : r->interface,
-                       .from = r->from, .to_port = r->number};
+                       .from = r->from, .to = r->to, .passes = r->passes, .to_port = r->number, .ttl = 64};
     switch ((fw_what_t)r->what) {
     case FW_SSH:
     case FW_HTTP:
@@ -140,6 +147,12 @@ static void test(shell_t *sh, int argc, char **argv) {
                                                                        : "say what, as in a rule";
     if (!err && r.prefix != 32)
         err = "say from which address, like 'fw test ssh from 192.168.1.9 on wifi'";
+    if (!err && r.passes && !SOS_HAVE_FORWARD)
+        err = "this firmware passes nothing on: it is built without SOS_FEATURE_FORWARD";
+    if (!err && r.passes && r.to_prefix != 32)
+        err = "say to which address, like 'fw test tcp 22 from 192.168.1.9 to 192.168.7.12 on wifi'";
+    if (!err && r.passes && r.interface != FW_AP && r.interface != FW_WIFI)
+        err = "only between ap and wifi does anything pass through: say 'on ap' or 'on wifi'";
     if (!err && !packet_of(&r, fw_live(), &p))
         err = "say which port, ICMP type or protocol: one at a time";
     if (err) {
@@ -152,6 +165,9 @@ static void test(shell_t *sh, int argc, char **argv) {
         char text[FW_RULE_TEXT];
         fw_rule_text(&fw_live()->rule[rule], text);
         shell_printf(sh, "%s, by rule %d: %s\n", say[v], rule + 1, text);
+    } else if (p.passes) {
+        shell_printf(sh, v == FW_ALLOW ? "let through, as all that clients of ap begin\n"
+                                       : "dropped: only answers pass from wifi to ap without a rule\n");
     } else {
         shell_printf(sh, "%s, by the policy of %s\n", say[v], fw_interface_name(p.interface));
     }
@@ -227,10 +243,6 @@ static unsigned place(const char *s, unsigned max) {
 static void add(shell_t *sh, int argc, char **argv) {
     fw_set_t s = *fw_live();
     unsigned at = s.rules + 1u;
-    if (s.rules == FW_RULES) {
-        failed(sh, "no room: 16 rules at most");
-        return;
-    }
     if (argc > 3 && !strcmp(argv[argc - 2], "at")) {
         at = place(argv[argc - 1], s.rules + 1u);
         argc -= 2;
@@ -247,9 +259,19 @@ static void add(shell_t *sh, int argc, char **argv) {
         failed(sh, err);
         return;
     }
-    memmove(&s.rule[at], &s.rule[at - 1], (s.rules + 1u - at) * sizeof(r));
-    s.rule[at - 1] = r;
-    s.rules++;
+    if (r.passes && !SOS_HAVE_FORWARD) {
+        failed(sh, "this firmware passes nothing on: it is built without SOS_FEATURE_FORWARD");
+        return;
+    }
+    if (r.passes && r.interface == FW_WG) {
+        failed(sh, "nothing passes from or to the tunnel: 'on ap' or 'on wifi'");
+        return;
+    }
+    if (fw_rules_full(&s, &r)) {
+        failed(sh, r.passes ? "no room: 8 rules with 'to' at most" : "no room: 16 rules at most");
+        return;
+    }
+    at = fw_rule_put(&s, &r, at - 1) + 1;
     fw_rule_text(&r, text);
     snprintf(what, sizeof(what), "rule %u added: %s", at, text);
     change(sh, &s, what, save);

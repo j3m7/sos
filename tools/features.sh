@@ -47,6 +47,7 @@ combos=(
     "no-wireguard:-DSOS_FEATURE_WIREGUARD=OFF"
     "no-irc:-DSOS_FEATURE_IRC=OFF"
     "ap:-DSOS_FEATURE_AP=ON"
+    "forward:-DSOS_FEATURE_AP=ON -DSOS_FEATURE_FORWARD=ON"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"

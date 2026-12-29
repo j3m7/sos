@@ -22,6 +22,7 @@
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
 #include "net/fw_in.h"
+#include "net/route_out.h"
 #include "test.h"
 
 static u32_t now_ms = 5000;
@@ -735,6 +736,7 @@ TEST(limits) {
 TEST(closed_lets_dhcp_in) {
     policy(false, NULL);
     ip4_addr_t none = {0}, had = *netif_ip4_addr(&wifi), mask = *netif_ip4_netmask(&wifi);
+    const ip4_addr_t gw = *netif_ip4_gw(&wifi);
     netif_set_addr(&wifi, &none, &none, &none);
     udp_got = 0;
     fw_in_stats_t was = fw_in_stats(FW_WIFI);
@@ -759,7 +761,7 @@ TEST(closed_lets_dhcp_in) {
     receive(&wg);
     CHECK_EQ(fw_in_stats(FW_WG).dropped - was.dropped, 1);
     dhcp_stop(&wifi);                                   // for a fixed address, as wifi.c does
-    netif_set_addr(&wifi, &had, &mask, &none);
+    netif_set_addr(&wifi, &had, &mask, &gw);
     was = fw_in_stats(FW_WIFI);
     udp(THEM, US, 67, 68);
     CHECK_EQ(receive(&wifi), 0);
@@ -905,6 +907,211 @@ TEST(own_network_dhcp) {
     udp_remove(u);
 }
 
+// --- for other hosts ----------------------------------------------------------------------------
+
+#define LAN     0x0a000009u                 // a host on Wi-Fi
+
+// Give pkt to lwIP on `in`. Returns how many came out of `out`; the other two sent nothing.
+static int through(struct netif *in, struct netif *to) {
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)pkt_len, PBUF_POOL);
+    pbuf_take(p, pkt, (u16_t)pkt_len);
+    out_wifi.n = out_wg.n = out_ap.n = 0;
+    if (ip4_input(p, in) != ERR_OK)
+        pbuf_free(p);
+    CHECK_EQ(memp_pools[MEMP_PBUF_POOL]->stats->used, 0);
+    int n = sent_on(to)->n;
+    CHECK_EQ(out_wifi.n + out_wg.n + out_ap.n, n);
+    return n;
+}
+
+static void lost(struct netif *in, unsigned i) {
+    uint32_t dropped = fw_in_stats(i).dropped, passed = fw_in_passed(i);
+    CHECK_EQ(through(in, in), 0);
+    CHECK_EQ(fw_in_stats(i).dropped, dropped + 1);
+    CHECK_EQ(fw_in_passed(i), passed);
+}
+
+// pkt went out of n, but for its time to live and checksum.
+static bool same_but_ttl(const struct netif *n) {
+    const uint8_t *b = answer(n);
+    return sent_on(n)->len == pkt_len && b[8] == pkt[8] - 1 && !inet_chksum(b, 20) && !memcmp(b, pkt, 8) && b[9] == pkt[9] &&
+           !memcmp(b + 12, pkt + 12, pkt_len - 12);
+}
+
+static void forwarding(const char *rule) {
+    own_network(true, rule);
+    fw_in_forward(true);
+}
+
+TEST(nothing_is_passed_on_unasked) {
+    forwarding("allow any to any");
+    fw_in_forward(false);
+    tcp(AP_THEM, LAN, 4000, 22, TCP_SYN, 1, 0, 0);
+    lost(&ap, FW_AP);
+    tcp(LAN, AP_THEM, 4000, 22, TCP_SYN, 1, 0, 0);
+    lost(&wifi, FW_WIFI);
+}
+
+TEST(passed_on) {
+    forwarding(NULL);
+    uint32_t n = fw_in_passed(FW_AP);
+    tcp(AP_THEM, LAN, 4000, 22, TCP_SYN, 1, 0, 0);
+    CHECK(through(&ap, &wifi) == 1 && same_but_ttl(&wifi));
+    CHECK_EQ(fw_in_passed(FW_AP), n + 1);
+    tcp(LAN, AP_THEM, 22, 4000, TCP_SYN | TCP_ACK, 5, 2, 0);
+    CHECK(through(&wifi, &ap) == 1 && same_but_ttl(&ap));
+    tcp(AP_THEM, LAN, 4000, 22, TCP_ACK | TCP_PSH, 2, 6, 200);
+    CHECK(through(&ap, &wifi) == 1 && same_but_ttl(&wifi));
+    udp(AP_THEM, FAR, 5000, 53);                    // by the default route
+    CHECK(through(&ap, &wifi) == 1 && same_but_ttl(&wifi));
+    udp(FAR, AP_THEM, 53, 5000);
+    CHECK(through(&wifi, &ap) == 1 && same_but_ttl(&ap));
+    icmp(AP_THEM, LAN, ICMP_ECHO, 9);
+    CHECK_EQ(through(&ap, &wifi), 1);
+    icmp(LAN, AP_THEM, ICMP_ER, 9);
+    CHECK_EQ(through(&wifi, &ap), 1);
+    tcp(LAN, AP_THEM, 4000, 22, TCP_SYN, 1, 0, 0);
+    lost(&wifi, FW_WIFI);
+    udp(LAN, AP_THEM, 53, 5000);
+    lost(&wifi, FW_WIFI);
+    for (unsigned ttl = 0; ttl < 256; ttl += ttl < 2 ? 1 : 11) {    // the checksum each time
+        tcp(AP_THEM, LAN, 4000, 22, TCP_ACK, 1, 1, 0);
+        pkt[8] = (uint8_t)ttl;
+        sum_ip();
+        if (ttl > 1)
+            CHECK(through(&ap, &wifi) == 1 && same_but_ttl(&wifi));
+        else if (!ttl)
+            lost(&ap, FW_AP);
+    }
+}
+
+TEST(its_time_is_up) {
+    forwarding(NULL);
+    now_ms += 1000;
+    udp(AP_THEM, LAN, 5000, 33434);
+    pkt[8] = 1;
+    sum_ip();
+    CHECK_EQ(through(&ap, &ap), 1);
+    const uint8_t *b = answer(&ap);
+    CHECK(b[9] == IP_PROTO_ICMP && b[20] == ICMP_TE && get32(b + 12) == AP_US && get32(b + 16) == AP_THEM);
+    icmp(AP_THEM, LAN, ICMP_ECHO, 9);
+    pkt[8] = 1;
+    sum_ip();
+    CHECK_EQ(through(&ap, &ap), 0);                 // never about ICMP
+}
+
+TEST(openings_from_the_lan) {
+    forwarding("allow tcp 22 from 10.0.0.9 to 192.168.4.2 on wifi");
+    tcp(LAN, AP_THEM, 4000, 22, TCP_SYN, 1, 0, 0);
+    CHECK(through(&wifi, &ap) == 1 && same_but_ttl(&ap));
+    tcp(LAN + 1, AP_THEM, 4000, 22, TCP_SYN, 1, 0, 0);
+    lost(&wifi, FW_WIFI);
+    forwarding("reject tcp to any on wifi");
+    now_ms += 1000;
+    tcp(LAN, AP_THEM, 4000, 22, TCP_SYN, 100, 0, 0);
+    CHECK_EQ(through(&wifi, &wifi), 1);             // as from the client itself
+    CHECK(is_reset(answer(&wifi), LAN, 0, 101) && get32(answer(&wifi) + 12) == AP_THEM);
+    forwarding("reject udp to any on ap");
+    now_ms += 1000;
+    udp(AP_THEM, LAN, 5000, 80);
+    CHECK_EQ(through(&ap, &ap), 1);
+    CHECK(is_unreachable(answer(&ap), AP_US, 13));
+}
+
+TEST(a_new_rule_ends_what_runs) {
+    forwarding(NULL);
+    udp(AP_THEM, LAN, 5000, 53);
+    CHECK_EQ(through(&ap, &wifi), 1);
+    udp(LAN, AP_THEM, 53, 5000);
+    CHECK_EQ(through(&wifi, &ap), 1);
+    own_network(true, "drop udp to any on ap");
+    udp(LAN, AP_THEM, 53, 5000);
+    lost(&wifi, FW_WIFI);
+}
+
+// With every rule in favour.
+TEST(what_never_passes) {
+    forwarding("allow any to any");
+    static const uint32_t to[] = {US, WG_US, 0x0a0000ffu, 0x0a6300ffu, WG_THEM, 0xffffffffu, 0xe00000fbu, 0xf0000001u,
+                                  0x7f000001u, 5, 0xa9fe0102u, AP_THEM + 1};
+    for (unsigned i = 0; i < sizeof(to) / sizeof(to[0]); i++) {
+        udp(AP_THEM, to[i], 5000, 5353);
+        CHECK_EQ(through(&ap, &ap), 0);
+        tcp(AP_THEM, to[i], 4000, 22, TCP_SYN, 1, 0, 0);
+        CHECK_EQ(through(&ap, &ap), 0);
+    }
+    static const uint32_t from[] = {US, LAN, FAR, WG_THEM, AP_US, 0, 0xc0a804ffu, 0x7f000001u, 0xe0000001u, 0xffffffffu};
+    for (unsigned i = 0; i < sizeof(from) / sizeof(from[0]); i++) {
+        udp(from[i], LAN + 1, 5000, 5353);
+        lost(&ap, FW_AP);                           // a client in another's name
+    }
+    static const uint32_t in[] = {AP_THEM + 1, AP_US, WG_THEM, US, 0, 0x0a0000ffu, 0x7f000001u, 0xa9fe0102u};
+    for (unsigned i = 0; i < sizeof(in) / sizeof(in[0]); i++) {
+        udp(in[i], AP_THEM, 5000, 5353);
+        lost(&wifi, FW_WIFI);
+    }
+    udp(LAN, 0xc0a804ffu, 5000, 5353);              // to all clients
+    lost(&wifi, FW_WIFI);
+    udp(LAN, AP_US, 5000, 5353);
+    lost(&wifi, FW_WIFI);
+    udp(LAN, FAR, 5000, 5353);                      // back out where it came from
+    lost(&wifi, FW_WIFI);
+    udp(WG_THEM, AP_THEM, 5000, 5353);              // the tunnel
+    lost(&wg, FW_WG);
+    udp(WG_THEM, LAN, 5000, 5353);
+    lost(&wg, FW_WG);
+    udp(AP_THEM, LAN, 68, 67);
+    lost(&ap, FW_AP);
+    udp(LAN, AP_THEM, 67, 68);
+    lost(&wifi, FW_WIFI);
+    ip(47, AP_THEM, LAN, 30);
+    lost(&ap, FW_AP);
+    tcp(AP_THEM, LAN, 4000, 22, TCP_ACK, 1, 1, 0);
+    pkt[6] = 0x20;                                  // a fragment
+    sum_ip();
+    lost(&ap, FW_AP);
+}
+
+TEST(never_into_the_tunnel) {
+    forwarding("allow any to any");
+    route_table_t t = {.routes = 1, .fixed = {{.target = FW_WG}}};     // the default route
+    route_out_use(&t);
+    udp(AP_THEM, FAR, 5000, 53);
+    lost(&ap, FW_AP);
+    udp(AP_THEM, LAN, 5000, 53);                    // but the joined network itself
+    CHECK_EQ(through(&ap, &wifi), 1);
+    tcp(FAR, AP_THEM, 22, 4000, TCP_ACK, 1, 1, 0);  // an answer, or lwIP's error about this, would go in there
+    lost(&wifi, FW_WIFI);
+    pkt[8] = 1;
+    sum_ip();
+    lost(&wifi, FW_WIFI);
+    route_out_use(&(route_table_t){0});
+    netif_set_link_down(&wifi);
+    udp(AP_THEM, LAN, 5000, 53);
+    lost(&ap, FW_AP);
+    netif_set_link_up(&wifi);
+}
+
+TEST(the_board_itself_as_before) {
+    forwarding("allow ssh on ap");
+    tcp(AP_THEM, AP_US, 4000, 22, TCP_SYN, 1, 0, 0);
+    CHECK_EQ(receive(&ap), 1);
+    CHECK_EQ(answer(&ap)[33], TCP_SYN | TCP_ACK);
+    tcp(AP_THEM, AP_US, 4000, 22, TCP_RST, 2, 0, 0);
+    receive(&ap);
+    tcp(AP_THEM, US, 4000, 22, TCP_SYN, 1, 0, 0);   // its address on the other side
+    lost(&ap, FW_AP);
+    // A source that isn't the board's goes nowhere but as that packet did.
+    ip4_addr_t from = {lwip_htonl(AP_THEM)}, to = {lwip_htonl(LAN)}, other = {lwip_htonl(LAN + 1)};
+    udp(AP_THEM, LAN, 5000, 53);
+    CHECK_EQ(through(&ap, &wifi), 1);
+    CHECK(sos_ip4_route(&from, &other) != &wifi);
+    tcp(AP_THEM, AP_US, 4000, 99, TCP_RST, 2, 0, 0);
+    receive(&ap);
+    CHECK(sos_ip4_route(&from, &to) != &wifi);
+    fw_in_forward(false);
+}
+
 int main(int argc, char **argv) {
     if (test_args(argc, argv))
         return 2;
@@ -942,6 +1149,14 @@ int main(int argc, char **argv) {
     RUN(own_network_and_a_tied_socket);
     RUN(own_network_dns);
     RUN(own_network_dhcp);
+    RUN(nothing_is_passed_on_unasked);
+    RUN(passed_on);
+    RUN(its_time_is_up);
+    RUN(openings_from_the_lan);
+    RUN(what_never_passes);
+    RUN(a_new_rule_ends_what_runs);
+    RUN(never_into_the_tunnel);
+    RUN(the_board_itself_as_before);
     if (test_unknown_names())
         return 2;
     printf("%d checks, %d failed\n", test_checks, test_failures);

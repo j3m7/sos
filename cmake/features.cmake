@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Build options (docs/design/build-targets.md §4): only the large, self-contained parts of SOS
-# a real target would leave out get one, SOS_FEATURE_<NAME>, a plain ON/OFF option. Nothing
-# needs another, so there is nothing to work out or refuse. The C code sees SOS_HAVE_<NAME>
+# a real target would leave out get one, SOS_FEATURE_<NAME>, a plain ON/OFF option. Where one
+# needs another, the build is refused without it. The C code sees SOS_HAVE_<NAME>
 # defined to 0 or 1 on every source of the target and tests it with #if (build-features.md
 # decision 4), and the image says which it has (`version`, `health`, sos.features()) from
 # SOS_FEATURE_LIST. Everything else (the network, chat, the pager, the editor, man, gzip and
@@ -65,6 +65,11 @@ if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
 endif()
 # The board's own Wi-Fi network (docs/design/access-point.md §10): in no preset while it is new.
 sos_feature(AP       "The board's own Wi-Fi network: wifi ap" OFF)
+# Packets passed on between it and the network the board has joined (docs/design/forwarding.md).
+sos_feature(FORWARD  "Forwarding between the board's own Wi-Fi network and the joined one" OFF)
+if (SOS_FEATURE_FORWARD AND NOT SOS_FEATURE_AP)
+    message(FATAL_ERROR "SOS_FEATURE_FORWARD=ON needs SOS_FEATURE_AP=ON (docs/design/forwarding.md §8)")
+endif()
 foreach(f MAIL HTTPD NATIVE PYTHON)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "

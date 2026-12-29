@@ -1366,6 +1366,7 @@ static int l_features(lua_State *L) {
         {"NATIVE", SOS_HAVE_NATIVE},
         {"PYTHON", SOS_HAVE_PYTHON},
         {"AP", SOS_HAVE_AP},
+        {"FORWARD", SOS_HAVE_FORWARD},
     };
     lua_createtable(L, 0, (int)(sizeof(f) / sizeof(f[0])) + 1);
     for (unsigned i = 0; i < sizeof(f) / sizeof(f[0]); i++) {

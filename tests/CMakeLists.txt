@@ -55,7 +55,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON AP)
+foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -217,7 +217,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
         list(APPEND LWIP_HOST_SRC ${LWIP_HOST_ROOT}/src/core/ipv4/${f}.c)
     endforeach()
     add_library(lwip_host STATIC ${LWIP_HOST_SRC} ${SOS_ROOT}/src/net/rxpool.c     # its hooks
-        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
+        ${SOS_ROOT}/src/net/fw_in.c ${SOS_ROOT}/src/net/fw_pass.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c
         ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/route_out.c
         ${SOS_ROOT}/src/net/dns_servers.c ${SOS_ROOT}/src/net/dns_wifi.c ${SOS_ROOT}/src/net/dns_msg.c
         ${SOS_ROOT}/src/net/dns_local.c)
@@ -259,7 +259,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     add_test(NAME fw_in COMMAND test_fw_in)
     # The DHCP server's socket on the board's own network.
     add_executable(test_ap_dhcp test_ap_dhcp.c ${SOS_ROOT}/src/net/ap_dhcp.c ${SOS_ROOT}/src/net/dhcpd.c
-        ${SOS_ROOT}/src/net/ap_dns.c ${SOS_ROOT}/src/net/dnsd.c
+        ${SOS_ROOT}/src/net/ap_dns.c ${SOS_ROOT}/src/net/dns_relay.c ${SOS_ROOT}/src/net/dnsd.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_ap_dhcp PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
@@ -3276,6 +3276,7 @@ if (TARGET wolfcrypt_sp_host)
 endif()
 sos_fuzz(keyfile ${SOS_ROOT}/src/core/keyfile.c)    # a signing key's PEM file
 sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+sos_fuzz(fw_pass ${SOS_ROOT}/src/net/fw_pass.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
 sos_fuzz(httpd_path ${SOS_ROOT}/src/httpd/httpd_path.c)
@@ -4050,6 +4051,10 @@ sos_ext4_twin(test_httpd_conn)
 add_executable(test_fw test_fw.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_fw PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fw COMMAND test_fw)
+# src/net/fw_pass.c: what passes between the board's own network and the joined one.
+add_executable(test_fw_pass test_fw_pass.c ${SOS_ROOT}/src/net/fw_pass.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
+target_include_directories(test_fw_pass PRIVATE ${SOS_ROOT}/src)
+add_test(NAME fw_pass COMMAND test_fw_pass)
 # src/net/route.c: routes (docs/design/routing.md).
 add_executable(test_route test_route.c ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 target_include_directories(test_route PRIVATE ${SOS_ROOT}/src)

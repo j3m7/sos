@@ -60,7 +60,7 @@ static void same(const fw_rule_t *a, const fw_rule_t *b) {
     uint8_t x[FW_RULE_LEN], y[FW_RULE_LEN];
     fw_rule_save(a, x);
     fw_rule_save(b, y);
-    need(!memcmp(x, y, sizeof(x)));
+    need(!memcmp(x, y, sizeof(x)) && a->passes == b->passes && a->to == b->to && a->to_prefix == b->to_prefix);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
@@ -99,6 +99,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         same(&r, &again);
         fw_rule_save(&r, out);
         need(fw_rules_load(&s, out, sizeof(out)));  // what can be typed can be saved
+        if (r.passes) {
+            uint8_t pass[FW_PASS_LEN];
+            fw_pass_save(&r, pass);
+            s.rules = 0;
+            need(fw_pass_load(&s, pass, sizeof(pass)));
+            same(&r, &s.rule[0]);
+        }
     }
     free(text);
     return 0;
