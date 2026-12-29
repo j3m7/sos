@@ -116,8 +116,8 @@ static void lscr_resize(void *self, int rows, int cols) {
 // The task's request to the open screen, if one waits. Returns when the step is next due.
 static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
     taskscreen_req_t r;
-    if (!s->ops->request(&r)) {
-        if (!s->ops->waits || !s->ops->waits())
+    if (!s->ops->request(s->job, &r)) {
+        if (!s->ops->waits || !s->ops->waits(s->job))
             return FSHOST_NOW;
         fshost_wake_on(h, WAKE_CORE1);
         return FSHOST_NONE;
@@ -129,12 +129,12 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
                            s->scr.cols, &end);
         if (!err && end)
             screen_changed(&s->scr);
-        s->ops->answer(-err, 0);
+        s->ops->answer(s->job, -err, 0);
         break;
     }
     case SOS_CALL_SCREEN_KEY: {
         if (r.room < SIZE_BYTES + sizeof(uint32_t)) {
-            s->ops->answer(-SOS_EINVAL, 0);
+            s->ops->answer(s->job, -SOS_EINVAL, 0);
             break;
         }
         if (!s->key_asked) {
@@ -150,21 +150,21 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         int n = lsv_take(&s->v, keys, fit < SOS_SCREEN_KEYS_MAX ? (int)fit : SOS_SCREEN_KEYS_MAX);
         screen_size_out(s, r.data);
         memcpy(r.data + SIZE_BYTES, keys, (size_t)n * sizeof(uint32_t));
-        s->ops->answer(n, (uint32_t)(SIZE_BYTES + (uint32_t)n * sizeof(uint32_t)));
+        s->ops->answer(s->job, n, (uint32_t)(SIZE_BYTES + (uint32_t)n * sizeof(uint32_t)));
         break;
     }
     case SOS_CALL_SCREEN_CLOSE:
         s->closing = true;
         fshost_close(h, 0);
-        s->ops->answer(0, 0);
+        s->ops->answer(s->job, 0, 0);
         break;
     case SOS_CALL_SCREEN_OPEN:
         if (s->closing)
             return FSHOST_NOW;          // another, once this one has gone: its job's
-        s->ops->answer(-SOS_EBUSY, 0);
+        s->ops->answer(s->job, -SOS_EBUSY, 0);
         break;
     default:
-        s->ops->answer(-SOS_ENOSYS, 0);
+        s->ops->answer(s->job, -SOS_ENOSYS, 0);
         break;
     }
     return FSHOST_NOW;
@@ -177,9 +177,9 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
         fshost_close(h, 0);
         return FSHOST_NOW;
     }
-    s->ops->serve();
-    s->dropped += s->ops->drop_output();
-    if (s->ops->over()) {
+    s->ops->serve(s->job);
+    s->dropped += s->ops->drop_output(s->job);
+    if (s->ops->over(s->job)) {
         s->closing = true;              // ... or was stopped: its job says how
         fshost_close(h, 0);
         return FSHOST_NOW;
@@ -192,9 +192,9 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
             return s->open_by;
         s->opened = true;
         taskscreen_req_t r;
-        if (s->ops->request(&r) && r.op == SOS_CALL_SCREEN_OPEN) {
+        if (s->ops->request(s->job, &r) && r.op == SOS_CALL_SCREEN_OPEN) {
             screen_size_out(s, r.data);
-            s->ops->answer(0, SIZE_BYTES);
+            s->ops->answer(s->job, 0, SIZE_BYTES);
         }
         return FSHOST_NOW;
     }
@@ -203,7 +203,7 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
 
 static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
-    if (s->dropped && !cancel && !screen_interrupted && !(s->ops->shows_dropped && s->ops->shows_dropped()))
+    if (s->dropped && !cancel && !screen_interrupted && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
                    s->name, (unsigned long)s->dropped);
 }

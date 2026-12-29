@@ -22,7 +22,7 @@
 #define PROGCONN_SECRET   256u          // the longest secret and its zero
 
 // The program's user's secret `name` for this server, a C string: 0, or -SOS_E* and `out` zeroed.
-typedef int32_t (*progconn_secret_fn)(const char *name, const char *host, uint16_t port,
+typedef int32_t (*progconn_secret_fn)(void *of, const char *name, const char *host, uint16_t port,
                                       char out[PROGCONN_SECRET]);
 
 typedef struct {
@@ -44,6 +44,7 @@ typedef struct {
 // One program's. All zero: none open.
 typedef struct {
     progconn_secret_fn secret;          // NULL: there are none
+    void *secret_of;                    // its first argument
     progconn_one_t one[SOS_CONN_MAX];
     enum { PROGCONN_NO_SCREEN, PROGCONN_NO_KEYS, PROGCONN_KEYS } keys;      // the caller's to keep before a serve
     bool waiting;                       // SOS_CALL_POLL, until `until`

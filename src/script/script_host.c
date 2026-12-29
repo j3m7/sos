@@ -1641,12 +1641,14 @@ static bool screen_there(const void *job) {
     return !job_gone(job);
 }
 
-static void screen_serve(void) {
+static void screen_serve(void *job) {
+    (void)job;
     script_host_poll(false);            // the script's other requests (its files, the time)
     __dmb();
 }
 
-static uint32_t screen_drop_output(void) {
+static uint32_t screen_drop_output(void *job) {
+    (void)job;
     uint32_t printed = out_waiting();
     if (printed) {
         script_out_tail += printed;
@@ -1655,11 +1657,13 @@ static uint32_t screen_drop_output(void) {
     return printed;
 }
 
-static bool screen_over(void) {
+static bool screen_over(void *job) {
+    (void)job;
     return !owner || job_state() == CORE1_DONE || job_state() == CORE1_IDLE;
 }
 
-static bool screen_request(taskscreen_req_t *r) {
+static bool screen_request(void *job, taskscreen_req_t *r) {
+    (void)job;                          // one script on the board
     if (!req_take() || script_ans.type != LR_SCREEN)
         return false;                   // (served by script_host_poll(), or not yet)
     *r = (taskscreen_req_t){ .op = script_ans.offset, .ms = script_ans.arg, .room = SOS_SCREEN_DATA,
@@ -1677,7 +1681,8 @@ static void screen_done(int64_t result, uint32_t len, const char *why) {
 }
 
 // The view's answer, an error in a script's words.
-static void screen_answer(int32_t value, uint32_t len) {
+static void screen_answer(void *job, int32_t value, uint32_t len) {
+    (void)job;
     screen_done(value < 0 ? -1 : value, len,
                 value >= 0             ? NULL
                 : value == -SOS_ENOMEM ? "not enough memory for the screen's rows"
@@ -1716,7 +1721,7 @@ static const taskscreen_ops_t screen_ops = {
 // own (a pipe, a shell script's line, the background).
 static bool serve_screen_open(shell_t *sh) {
     taskscreen_req_t r;
-    if (!screen_request(&r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
+    if (!screen_request(JOB_ARG, &r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
         taskscreen_is_open())
         return false;                   // (a stopping script's is answered by serve())
     const char *why = NULL;

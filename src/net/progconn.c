@@ -267,7 +267,7 @@ static int32_t do_secret(progconn_t *p, const uint8_t *data, uint32_t len) {
         return -SOS_ENOMEM;
     memcpy(line, a.text, a.before);
     char *secret = (char *)line + a.before;
-    int32_t err = p->secret ? p->secret(a.name, o->host, o->port, secret) : -SOS_ENOENT;
+    int32_t err = p->secret ? p->secret(p->secret_of, a.name, o->host, o->port, secret) : -SOS_ENOENT;
     o->line = line;                             // out_done() wipes it from here on
     if (err) {
         out_done(o);

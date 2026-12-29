@@ -27,20 +27,21 @@ typedef struct {
     uint8_t *data;
 } taskscreen_req_t;
 
+// Each gets the job the screen was opened with.
 typedef struct {
     bool (*there)(const void *job);     // the task the screen was opened for hasn't been freed
-    void (*serve)(void);                // answer its other requests; never end or free it
-    uint32_t (*drop_output)(void);      // what it printed is dropped: how many bytes
-    bool (*over)(void);                 // it ended or was stopped
-    bool (*request)(taskscreen_req_t *r);       // one for the screen waits; the same until it is answered
+    void (*serve)(void *job);           // answer its other requests; never end or free it
+    uint32_t (*drop_output)(void *job);     // what it printed is dropped: how many bytes
+    bool (*over)(void *job);            // it ended or was stopped
+    bool (*request)(void *job, taskscreen_req_t *r);    // one for the screen waits; the same until it is answered
     // The result, or below 0 an error's number negated, with `len` bytes of its data.
-    void (*answer)(int32_t value, uint32_t len);
+    void (*answer)(void *job, int32_t value, uint32_t len);
     // Whether the task's side shows the end of what was dropped itself (in `then`): its number of bytes isn't said.
     // NULL: never.
-    bool (*shows_dropped)(void);
+    bool (*shows_dropped)(void *job);
     // Its request is one that waits, and is answered elsewhere: no step is needed until core 1 asks again, or a key.
     // NULL: never.
-    bool (*waits)(void);
+    bool (*waits)(void *job);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 
