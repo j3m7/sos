@@ -15,6 +15,7 @@
 #include <wolfssl/wolfcrypt/sha512.h>
 
 #include "pkg/pkgcmd.h"
+#include "pkg/pkgpack.h"
 #include "ssh/sshd.h"
 #define HOST_COMMANDS pkg_commands
 #include "core/cardpaths.h"
@@ -61,7 +62,7 @@ static char make_cwd[SHELL_PATH_MAX];
 
 const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
     (void)s, (void)cwd_unsure;
-    CHECK(!strcmp(line, "make"));
+    CHECK(!strcmp(line, "make foil"));
     snprintf(why, size, "make: unknown command");
     return make_steps < 0 ? why : NULL;
 }
@@ -69,6 +70,10 @@ const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char 
 shell_sub_result_t shell_sub_start(shell_t *s, shell_sub_t *sub, const char *line) {
     (void)line;
     CHECK_EQ(sub->depth, 1);
+    const shell_t *who = NULL;
+    const char *in = pkgpack_cwd_nth(0, &who);
+    CHECK(in && !strcmp(in, "/home/alice") && who == s && !pkgpack_cwd_nth(1, &who));    // the prompt's, as rm asks
+    CHECK(!files_busy());                       // the card may go between make's lines
     CHECK(!bigjob_running());                   // free for what the recipes run
     snprintf(make_cwd, sizeof(make_cwd), "%s", s->cwd);
     makes++;
@@ -79,6 +84,7 @@ shell_sub_result_t shell_sub_step(shell_t *s, shell_sub_t *sub, bool cancel) {
     (void)sub;
     CHECK(!strcmp(s->cwd, make_cwd));
     if (cancel) {
+        CHECK(!s->stop_why == (cancel_after != 0));
         makes_stopped++;
         return SHELL_SUB_FAILED;
     }
@@ -1638,7 +1644,7 @@ TEST(built_and_packed) {
     setup_build();
     run("pkg build /p/foil");
     CHECK_EQ(failed_calls, 0);
-    HAS("pkg: make, in /p/foil\n  bin/foil\npkg: made /home/alice/foil-1.0.tgz: ");
+    HAS("pkg: make foil, in /p/foil\n  bin/foil\npkg: made /home/alice/foil-1.0.tgz: ");
     CHECK(!strcmp(make_cwd, "/p/foil") && !strcmp(sh.cwd, "/home/alice") && makes == 1);
     CHECK(released() && heap_tag_used(HEAP_SHELL) == 0);
     // There already: said before make runs, not after.
@@ -1653,7 +1659,7 @@ TEST(built_and_packed) {
         setup_build();
         make_ends = bad[i];
         run("pkg build /p/foil");
-        HAS("pkg: make: failed\npkg: nothing packed\n");
+        HAS("pkg: make foil: failed\npkg: nothing packed\n");
         CHECK(failed_calls == 1 && !there("/home/alice/foil-1.0.tgz") && released());
     }
     setup_build();
@@ -1670,7 +1676,7 @@ TEST(built_and_packed) {
     setup_build();
     make_steps = -1;                            // a board without make
     run("pkg build /p/foil");
-    HAS("make: unknown command");
+    HAS("pkg: make: unknown command\npkg: make foil: failed\n");
     CHECK(!there("/home/alice/foil-1.0.tgz") && released() && heap_tag_used(HEAP_SHELL) == 0);
     // Root doesn't; a package without a program in C needs no make.
     setup_build();
@@ -1706,7 +1712,8 @@ TEST(a_build_stopped_anywhere) {
             run("pkg build /p/foil");
             cancel_after = swap_after = 0;
             CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_SHELL) == 0 && !bigjob_running());
-            CHECK(!strcmp(sh.cwd, "/home/alice"));
+            const shell_t *who;
+            CHECK(!strcmp(sh.cwd, "/home/alice") && !sh.stop_why && !pkgpack_cwd_nth(0, &who));
             in_make += makes_stopped;
             if (!way)
                 CHECK_EQ(there("/home/alice/foil-1.0.tgz"), !failed_calls);

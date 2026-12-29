@@ -59,10 +59,13 @@ typedef struct {
     char path[];                    // in the package
 } item_t;
 
-typedef struct {
+typedef struct job {
+    struct job *live_next;          // the builds running now (pkgpack_cwd_nth())
+    const shell_t *owner;
     state_t state;
     bool force, line_runs, made, walking, in_open, hashing, packing;
-    files_hold_t hold;
+    files_card_t card;              // the card it began on
+    files_hold_t hold;              // from LOOK on: make holds what it needs itself
     const void *big;                // bigjob_end()'s; NULL while make runs, as its lines may want the turn
     shell_sub_t *sub;               // MAKE: its line (HEAP_SHELL, as make's own and sh's), and the directory it runs in
     char line_cwd[SHELL_PATH_MAX];
@@ -90,6 +93,17 @@ typedef struct {
     uint8_t buf[BUF], zbuf[BUF];
 } job_t;
 
+static job_t *live;
+
+const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh) {
+    for (job_t *j = live; j; j = j->live_next)
+        if (!i--) {
+            *sh = j->owner;
+            return j->line_cwd;     // while make steps, the shell's own (swapped): in use too
+        }
+    return NULL;
+}
+
 #define SAY(...) files_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
 // --- the end -------------------------------------------------------------------------------------
@@ -104,12 +118,17 @@ static void close_in(job_t *j) {
 }
 
 static bool job_end(job_t *j) {
+    for (job_t **p = &live; *p; p = &(*p)->live_next)
+        if (*p == j) {
+            *p = j->live_next;
+            break;
+        }
     close_in(j);
     if (j->walking)
         walk_stop(&j->walk);
     if (j->made) {                              // never on another card: the name there is somebody's
         (void)fs_close(&j->out);
-        if (!files_card_changed(j->hold))
+        if (!files_card_changed(j->card))
             (void)fs_remove(j->who, j->part);
     }
     if (j->packing)
@@ -159,18 +178,21 @@ static bool begin_look(shell_t *sh, job_t *j) {
         return job_end(j);
     }
     j->big = shell_job_owner(sh);
+    j->hold = files_hold();
+    if (files_card_changed(j->card))
+        return give_up(sh, j, j->dir, FILES_CARD_CHANGED);
     j->walking = walk_start(&j->walk, j->who, j->dir);
     j->state = LOOK;
     return j->walking || give_up(sh, j, j->dir, "path too long");
 }
 
 static bool make(shell_t *sh, job_t *j) {
-    static const char line[] = "make";
+    char line[sizeof("make ") + PKG_NAME_MAX];  // by its name: the Makefile's first target may be another
+    snprintf(line, sizeof(line), "make %s", j->recipe.program);
     const char *bad = NULL;
     shell_sub_result_t r;
     if (!j->line_runs) {
-        SAY("make, in ", j->dir);
-        strcpy(j->line_cwd, j->dir);
+        SAY(line, ", in ", j->dir);
     }
     cwd_swap(sh, j);
     if (j->line_runs)
@@ -183,8 +205,10 @@ static bool make(shell_t *sh, job_t *j) {
     j->line_runs = r == SHELL_SUB_RUNS;
     if (j->line_runs)
         return true;
+    if (bad)
+        SAY(bad);
     if (r != SHELL_SUB_DONE)
-        return give_up(sh, j, "make", bad ? bad : "failed");
+        return give_up(sh, j, line, "failed");
     shell_job_ready(sh);
     return begin_look(sh, j);
 }
@@ -543,11 +567,15 @@ static bool write_files(shell_t *sh, job_t *j) {
 
 static bool pack_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
-    if (cancel || files_card_changed(j->hold)) {
+    if (cancel || files_card_changed(j->card)) {
         if (j->line_runs) {
+            const char *was = sh->stop_why;     // what make says it was stopped by
+            if (!cancel)
+                sh->stop_why = FILES_CARD_CHANGED;
             cwd_swap(sh, j);
             (void)shell_sub_step(sh, j->sub, true);
             cwd_swap(sh, j);
+            sh->stop_why = was;
         }
         SAY("stopped: ", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED, "; nothing packed");
         shell_job_failed(sh);
@@ -631,7 +659,8 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return true;
     }
-    j->hold = files_hold();
+    j->card = files_card();
+    j->owner = sh;
     j->who = files_cred(sh);
     j->force = force;
     const char *what, *why = prepare(sh, j, dir ? dir : ".", &what);
@@ -654,6 +683,9 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         return true;
     } else {
         j->state = MAKE;
+        strcpy(j->line_cwd, j->dir);
+        j->live_next = live;
+        live = j;
         j->sub->depth = shell_sub_depth(sh) + 1;        // make itself refuses to be too deep
     }
     shell_run_job(sh, pack_step, j);

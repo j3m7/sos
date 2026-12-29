@@ -14,4 +14,7 @@
 // pack|build [-f] [<directory>]: argv[0] is one of the two. False if the line isn't one of its forms (nothing is said).
 bool pkgpack_command(shell_t *sh, int argc, char **argv);
 
+// The directories running builds work in, as make_cwd_nth() (make/make.h).
+const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh);
+
 #endif
