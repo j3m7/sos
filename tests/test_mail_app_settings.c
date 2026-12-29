@@ -30,6 +30,28 @@ TEST(what_is_right) {
     CHECK(!strcmp(s.user, "a=b") && !strcmp(s.secret, "other"));
 }
 
+TEST(what_sends) {
+    CHECK(!parse("imap = a\nuser = b\n") && !s.smtp[0] && !s.from[0] && s.append);
+    CHECK(!parse("imap = a\nuser = me@example.com\nsmtp = Smtp.example.com\n"));
+    CHECK(!strcmp(s.smtp, "smtp.example.com") && s.smtp_port == 465 && !s.starttls && s.append);
+    CHECK(!strcmp(s.from, "me@example.com"));
+    CHECK(!parse("imap = a\nuser = me@example.com\nsmtp = b:587\n") && s.smtp_port == 587 && s.starttls);
+    CHECK(!parse("smtp-security = tls\nimap = a\nuser = me@example.com\nsmtp = b:587\n") && !s.starttls);
+    CHECK(!parse("imap = a\nuser = me@example.com\nsmtp = b\nsmtp-security = starttls\n") && s.smtp_port == 587 && s.starttls);
+    CHECK(!parse("smtp-security = starttls\nimap = a\nuser = me@example.com\nsmtp = b:465\n") && s.smtp_port == 465 && s.starttls);
+    CHECK(!parse("smtp-security = tls\nimap = a\nuser = me@example.com\nsmtp = b\n") && s.smtp_port == 465 && !s.starttls);
+    CHECK(!parse("imap = imap.gmail.com\nuser = me@example.com\nsmtp = b\n") && !s.append);
+    CHECK(!parse("sent = append\nimap = imap.gmail.com\nuser = me@example.com\nsmtp = b\n") && s.append);
+    CHECK(!parse("sent = server\nimap = a\nuser = b\nsmtp = b\nfrom = you@example.org\n") && !s.append);
+    CHECK(!strcmp(s.from, "you@example.org"));
+    wrong("imap = a\nuser = b\nsmtp = b\n", 0);      // whose mail would it be?
+    wrong("smtp = a b\n", 1);
+    wrong("smtp-security = none\n", 1);
+    wrong("sent = \n", 1);
+    wrong("from = me\n", 1);
+    wrong("from = Me <me@example.com>\n", 1);
+}
+
 TEST(what_is_wrong) {
     wrong("", 0);
     wrong("user = a\n", 0);
@@ -71,4 +93,4 @@ TEST(names) {
     CHECK(!settings_name_ok("..") && !settings_name_ok("a/b") && !settings_name_ok("Work"));
 }
 
-TEST_MAIN(RUN(what_is_right); RUN(what_is_wrong); RUN(names);)
+TEST_MAIN(RUN(what_is_right); RUN(what_sends); RUN(what_is_wrong); RUN(names);)

@@ -162,6 +162,78 @@ TEST(login_mechanism) {
     CHECK(all_zero(s.sasl, sizeof(s.sasl)));
 }
 
+// The caller hasn't the password: something else writes the credentials.
+static int login_says;
+static unsigned logins;
+static int login_hook(void *ctx, smtp_login_t what) {
+    const char *text = what == SMTP_LOGIN_PLAIN ? PLAIN_B64 : "c2VjcmV0IHB3";
+    CHECK(what != SMTP_LOGIN_NONE);
+    if (login_says > 0) {
+        mail_io_t io = fake_smtp_io(ctx);
+        size_t w = srv.wchunk;
+        logins++;
+        srv.wchunk = 0;
+        CHECK_EQ(io.write(io.ctx, (const uint8_t *)text, strlen(text)), (int)strlen(text));
+        srv.wchunk = w;
+    }
+    return login_says;
+}
+
+static bool login_by_hook(bool greeted) {
+    mail_io_t io = fake_smtp_io(&srv);
+    if (greeted)
+        srv.out_len = srv.out_pos = 0;
+    now = 1000;
+    logins = 0;
+    return smtp_start_login(&s, &io, USER, login_hook, "example.com", greeted, now);
+}
+
+TEST(a_login_by_someone_else) {
+    for (int plain = 0; plain < 2; plain++)
+        for (int greeted = 0; greeted < 2; greeted++)
+            for (size_t chunk = 0; chunk < 2; chunk++) {
+                fake_smtp_init(&srv);
+                srv.auth = plain ? FAKE_SMTP_PLAIN | FAKE_SMTP_LOGIN : FAKE_SMTP_LOGIN;
+                srv.chunk = srv.wchunk = chunk;
+                login_says = 0;                         // not now
+                CHECK(login_by_hook(greeted));
+                CHECK_EQ(run_until(settled, 500), SMTP_S_AUTH);
+                CHECK(smtp_sending(&s));
+                CHECK_EQ(logins, 0u);
+                login_says = 1;
+                CHECK_EQ(run_until(settled, 1000), SMTP_S_READY);
+                CHECK(!smtp_sending(&s));
+                CHECK_EQ(logins, 1u);
+                CHECK(!strcmp(srv.log, plain ? "EHLO [127.0.0.1]\nAUTH PLAIN " PLAIN_B64 "\n"
+                                             : "EHLO [127.0.0.1]\nAUTH LOGIN\nbWVAZXhhbXBsZS5jb20=\nc2VjcmV0IHB3\n"));
+                source("a message\r\n");
+                CHECK_EQ(send_msg(two, 2), SMTP_S_READY);
+                CHECK_EQ(smtp_outcome(&s), SMTP_SENT);
+                CHECK_EQ(logins, 1u);
+            }
+    fake_smtp_init(&srv);
+    login_says = -1;
+    CHECK(login_by_hook(false));
+    CHECK_EQ(run_until(settled, 1000), SMTP_S_FAILED);
+    CHECK(!strcmp(smtp_error(&s), "the login couldn't be sent"));
+    CHECK(!smtp_sending(&s));
+    fake_smtp_init(&srv);                               // an answer while it is still to be sent
+    login_says = 0;
+    CHECK(login_by_hook(false));
+    CHECK_EQ(run_until(settled, 100), SMTP_S_AUTH);
+    memcpy(srv.out, "235 in\r\n", 8);
+    srv.out_pos = 0;
+    srv.out_len = 8;
+    CHECK_EQ(run_until(settled, 100), SMTP_S_FAILED);
+    CHECK(!strcmp(smtp_error(&s), "the server answered before the command had been sent"));
+    fake_smtp_init(&srv);                               // what can't be sent
+    mail_io_t io = fake_smtp_io(&srv);
+    CHECK(!smtp_start_login(&s, &io, "", login_hook, "example.com", false, now));
+    CHECK(!smtp_start_login(&s, &io, USER, login_hook, "a b", false, now));
+    CHECK_EQ(s.st, SMTP_S_FAILED);
+    CHECK_EQ(srv.log_len, 0u);
+}
+
 TEST(a_refused_literal_then_the_domain) {
     fake_smtp_init(&srv);
     srv.refuse_literal = true;
@@ -498,7 +570,7 @@ TEST_MAIN(
     RUN(a_dripping_reply_meets_its_deadline);
     RUN(plain_login_and_a_message);
     RUN(the_envelope_can_be_on_the_callers_stack);
-    RUN(login_mechanism);
+    RUN(login_mechanism); RUN(a_login_by_someone_else);
     RUN(a_refused_literal_then_the_domain);
     RUN(a_wrong_password);
     RUN(a_refused_recipient_sends_nothing);

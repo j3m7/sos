@@ -667,7 +667,8 @@ add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/prog
 target_include_directories(test_progconn PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
-add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
+add_executable(test_native_host test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
+    ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
@@ -675,15 +676,6 @@ add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_ho
 target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_host COMMAND test_native_host)
-# The same as a test build has it, with the calls on connections.
-add_executable(test_native_host_net test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
-target_include_directories(test_native_host_net PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
-target_compile_definitions(test_native_host_net PRIVATE SOS_TEST_COMMANDS=1 NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
-add_test(NAME native_host_net COMMAND test_native_host_net)
 
 # src/make/: `make`. Its runs over directories of this PC beside GNU make's over the same.
 find_program(GNU_MAKE NAMES gmake make REQUIRED)
@@ -2623,7 +2615,12 @@ add_executable(test_mail_app_box test_mail_app_box.c ${SOS_ROOT}/apps/mail/box.c
 target_include_directories(test_mail_app_box PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 target_link_options(test_mail_app_box PRIVATE -Wl,--wrap=rename)
 add_test(NAME mail_app_box COMMAND test_mail_app_box)
-add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c)
+add_executable(test_mail_app_drafts test_mail_app_drafts.c ${SOS_ROOT}/apps/mail/drafts.c ${SOS_ROOT}/apps/mail/render.c
+    ${SOS_ROOT}/apps/mail/store.c ${MAIL_REPLY_SOURCES} ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/mail/mime_text.c
+    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c)
+target_include_directories(test_mail_app_drafts PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
+add_test(NAME mail_app_drafts COMMAND test_mail_app_drafts)
+add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_app_settings PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 add_test(NAME mail_app_settings COMMAND test_mail_app_settings)
 # The time limits against a server that never completes a command: the same sources.
@@ -3347,6 +3344,13 @@ sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/sr
     ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_MEM_SRC})
 sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+# The mail program's: its state and requests, and its sync against the same server, over files of the PC's (tmpfs).
+sos_fuzz(mail_app_state ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/src/mail/maildir.c)
+sos_fuzz_use(mail_app_state INCLUDE ${SOS_ROOT}/apps/mail)
+sos_fuzz(mail_app_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
+    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
+    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+sos_fuzz_use(mail_app_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/apps/mail)
 # src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step, pushed
 # against a hostile server; on the same card (on ext4 itself, test_mail_change's twin).
 sos_fuzz(mail_push ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/change.c

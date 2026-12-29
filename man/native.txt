@@ -48,6 +48,10 @@ DESCRIPTION
     isn't shown; if it then fails, the last 256 bytes are, once the screen is
     back. The calls are in src/edit/taskscreen_abi.h.
 
+    A program may open two connections at once, over TLS or plain, to any
+    server the board reaches, and have a stored password sent on one ('man
+    secret'). It can't listen for others.
+
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
     after it ('native -m 4M ./sort big.txt'), from 16K to 8M. Without it a
     program gets 2 MB, or more if its file asks for a larger heap (the
@@ -64,4 +68,4 @@ DESCRIPTION
     /sys/bin/native' ('man group'). 'man lua' tells more of such gates.
 
 SEE ALSO
-    intro, core1, make, lua, which, chmod, group
+    intro, core1, make, secret, lua, which, chmod, group

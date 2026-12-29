@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A program's calls on connections (progconn.h, docs/design/program-net.md §2). PROVISIONAL: in test builds
-// only, until two programs have used each call; then they are a promise as the others are (native/abi.h).
+// A program's calls on connections (progconn.h, docs/design/program-net.md §2). The numbers and structures
+// are a promise, as the others are (native/abi.h): a structure begins with its size and grows only at its end,
+// and then the size it has today must still be taken.
 // No SOS header is needed, since the programs' own library has a copy of this file.
 
 #ifndef SOS_PROGCONN_ABI_H
@@ -13,7 +14,7 @@
 
 enum {
     SOS_CALL_CONNECT = 41,              // from, bytes (sos_connect_t): a handle, at once; the opening goes on
-    SOS_CALL_START_TLS = 42,            // handle, after SOS_CONN_CLEAR_FIRST: 0; the handshake goes on
+    SOS_CALL_START_TLS = 42,            // handle, 0, 0, after SOS_CONN_CLEAR_FIRST: 0; the handshake goes on
     SOS_CALL_CONN_INFO = 43,            // handle, to, bytes (sos_conn_info_t): how many
     SOS_CALL_POLL = 44,                 // list, how many, ms at most: how many are ready, 0 when the time is over
     SOS_CALL_SECRET_SEND = 45,          // from, bytes (sos_secret_send_t): 0 once taken, and sent as a write is

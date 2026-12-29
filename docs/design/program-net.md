@@ -1,7 +1,7 @@
 # Connections and secrets for programs: design note
 
-Status (2026-12-27): **steps 1 to 3 of §10 are done, in test images only** (`net/progconn.c`, `core/secrets.c`; the
-structures are in `net/progconn_abi.h`), and **step 4** (`apps/irc/irc.c`); all four have run on a board. It gives native programs
+Status (2026-12-28): **steps 1 to 4 and 6 of §10 are done; the calls are in every image for the Pico Plus 2 W** (`net/progconn.c`, `core/secrets.c`; the
+structures are in `net/progconn_abi.h`; the clients are `apps/irc` and `apps/mail`). Left: cron (§6). It gives native programs
 ([native.md](native.md)) what a network client needs, with no call that knows a protocol. The first
 users are a small IRC client and the mail program ([mail-program.md](mail-program.md)). §11 has the
 user's answers, §12 what is not verified.
@@ -26,15 +26,15 @@ step 2), not assumed.
 | Number | Call | Words | Answer |
 |---|---|---|---|
 | 41 | `CONNECT` | `sos_connect_t`, its bytes | a handle, at once; the opening goes on |
-| 42 | `START_TLS` | handle | 0; the handshake goes on |
+| 42 | `START_TLS` | handle, 0, 0 | 0; the handshake goes on |
 | 43 | `CONN_INFO` | handle, to, bytes | how many bytes |
 | 44 | `POLL` | list, how many, ms | how many are ready, 0 when the time is over |
 | 45 | `SECRET_SEND` | `sos_secret_send_t`, its bytes | 0 once it is taken; `POLL` says when it is out |
 | 46 | `RANDOM` | to, bytes (256 at most) | how many |
 
-`READ`, `WRITE` and `CLOSE` are the ones there are. The numbers follow the screen's (37 to 40) and are
-**provisional**: they are in test builds only until two different programs have used each call
-(§10). Structures begin with their size and grow at the end, as `sos_stat_t` does.
+`READ`, `WRITE` and `CLOSE` are the ones there are. The numbers follow the screen's (37 to 40). They were
+provisional, in test builds only, until the IRC client and the mail program were written over them (`START_TLS` only the
+latter); now they are a promise. Structures begin with their size and grow at the end, as `sos_stat_t` does.
 
 ### 2.1 Connections
 
@@ -212,7 +212,8 @@ Since then an entry has its user (permissions.md §8.1), so the reason is weaker
 
 No new numbers. `EAGAIN` not now, `EACCES` a server that isn't the secret's or a connection without TLS,
 `ENOENT` no such secret, `EIO` one that doesn't open any more, `EBUSY` the secret was sent on this connection already, `ENOMEM` no memory for the connection, `EINVAL`
-the wrong kind or state, `EFAULT` a span outside the program. A connection that isn't admitted (memory, the board's two) is opened and has failed
+the wrong kind or state, or a flag or word that isn't known, `EFAULT` a span outside the program, `EBADF` a handle that is closed or never was,
+`EMFILE` a third connection of one program. A connection that isn't admitted (memory, the board's two) is opened and has failed
 at once, so that `CONN_INFO` can say why.
 
 ## 9. Several programs later
@@ -229,12 +230,12 @@ takes care not to stand in its way:
 
 | # | What | Judged by |
 |---|---|---|
-| 1 | `progconn.c`, calls 41 to 44 and 46; test builds only | Host tests with a scripted server. Hostile programs, one per call: spans outside, handles of others and closed ones, a connection left open, no pause |
+| 1 | `progconn.c`, calls 41 to 44 and 46 | Host tests with a scripted server. Hostile programs, one per call: spans outside, handles of others and closed ones, a connection left open, no pause |
 | 2 | **A board run:** a program that fetches a file over TLS and drops it | Its rate, and core 0's time in `load`, against `fetch`. *Stop if* core 0 works over 1.5 times as long as for `fetch`, and find out why |
 | 3 | `secret`, call 45 | Host tests: each rule of §3 broken once; a file edited, renamed, moved |
 | 4 | **A small IRC client** in `apps/`, over the calls, with SASL | The interface: whatever it needs and can't have changes the calls now |
 | 5 | Cron (§6) | Host tests of the skip, the limit, the user |
-| 6 | The mail program's sync ([mail-program.md](mail-program.md)) uses the calls | Then the numbers are final and go into normal builds |
+| 6 | The mail program's sync ([mail-program.md](mail-program.md)) uses the calls | Done. The numbers are final and in normal builds |
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 

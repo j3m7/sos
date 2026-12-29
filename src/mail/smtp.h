@@ -23,7 +23,8 @@
 // no dot, and the message is not sent.
 //
 // The password goes in once, at smtp_start(), encoded at once; the copies are wiped as soon as
-// they have gone out, or when the session ends. Server texts kept are printable ASCII.
+// they have gone out, or when the session ends. A program never has it: there core 0 sends it, by
+// smtp_start_login()'s hook. Server texts kept are printable ASCII.
 
 #ifndef SOS_MAIL_SMTP_H
 #define SOS_MAIL_SMTP_H
@@ -97,6 +98,13 @@ typedef struct {
     uint32_t size;                      // the message's bytes, for SIZE
 } smtp_envelope_t;
 
+// Which credentials smtp_start_login()'s hook is to write.
+typedef enum {
+    SMTP_LOGIN_NONE,
+    SMTP_LOGIN_PLAIN,                   // base64("\0user\0password")
+    SMTP_LOGIN_PASSWORD,                // base64(password)
+} smtp_login_t;
+
 typedef struct {
     smtp_reply_t r;
     mail_io_t io;
@@ -113,6 +121,8 @@ typedef struct {
     char login_user[176];               // LOGIN: base64(user)
     char sasl2[176];                    // LOGIN: base64(password)
     size_t sasl2_len;
+    int (*login)(void *ctx, smtp_login_t what);     // sends the credentials instead of sasl and sasl2
+    smtp_login_t login_due;             // login() is to be called with this, until it has taken them
     uint8_t out[SMTP_OUT_MAX];
     size_t out_len, out_pos;
     // The message under way.
@@ -144,6 +154,16 @@ bool smtp_start(smtp_t *s, const mail_io_t *io, const char *user, const char *pa
 // that alone.
 bool smtp_start_greeted(smtp_t *s, const mail_io_t *io, const char *user, const char *password,
                         size_t n, const char *domain, uint32_t now_ms);
+
+// The same two (`greeted`: the second) for a caller that doesn't have the password. login (with io's
+// ctx) writes what it is asked for to the connection, and no more, behind what io->write() took: 1
+// once it has taken it, 0 for not now, < 0 failed. It is asked again until it has, and at most once
+// for a session after that.
+bool smtp_start_login(smtp_t *s, const mail_io_t *io, const char *user,
+                      int (*login)(void *ctx, smtp_login_t what), const char *domain, bool greeted,
+                      uint32_t now_ms);
+// Is there something for the connection to take?
+bool smtp_sending(const smtp_t *s);
 
 smtp_state_t smtp_step(smtp_t *s, uint32_t now_ms);
 
