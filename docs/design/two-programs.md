@@ -1,7 +1,7 @@
 # Two programs on core 1, taking turns when one waits
 
 Status (2026-12-29): **a design, nothing of it is built.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
-of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once; they are worked in. §9 has the user's answers and one open question, §10 says what is not verified.
+of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers and one open question, §10 says what is not verified.
 
 ## 1. What it gives, and what not
 
@@ -26,12 +26,18 @@ Two native programs run at once. While one waits for a key, a file, the network 
 **To `core1.c` it stays one task.** The kind `native` holds core 1 as long as any program runs, and has two *places* for programs. Scripts, card jobs and parking
 keep the rules they have. A second program is put into the free place of the running task; `core1_start()` isn't called for it.
 
-**Each place has a small stack for the runner,** 2 KB, out of the 32 KB core 1 has already. The code that serves a program's calls (`run_core1.c`) stays as it is, with its waits as
-loops. Only what a wait does changes: instead of putting core 1 to sleep, it hands over to the other place. Both stack pointers and their limits change hands, and nothing else of the
-runner's. (The first draft turned every wait into a state; this is less new code for the same.)
+**Each place has a small stack for the runner,** 2 KB, out of the 32 KB core 1 has already. The code that serves a program's calls (`run_core1.c`) keeps its shape, with its waits as
+loops. A wait hands over to the other place instead of putting core 1 to sleep. (The first draft turned every wait into a state; this is less new code for the same.)
 
-- **After every call the other place gets its turn first,** also after a call the runner answers itself, like the clock. So a program gives way at each call, not only when it has to wait.
-- **Nothing to do:** core 1 sleeps until core 0 wakes it or the earliest sleeper's time comes. One alarm is enough.
+- **What the hand-over saves:** r4 to r11, lr, s16 to s31, the stack pointer and its limit. The limit is lifted first, then the pointer moves, then the new limit is set: an interrupt in between would fault otherwise.
+- **The loop that started the task stays on core 1's own stack,** and only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
+- **How deep they get** is measured for each by itself. `core1_stack_peak()` looks from the bottom up and would take a small stack down there for 32 KB in use, so it has to know them.
+
+**When a program gives way:** at a call that has to wait, and at any other call once it has had core 1 for 10 ms. Not at each call: a program that asks for the clock would hand core 1 to one that
+computes, and nothing would bring it back.
+
+**Nothing to do:** when both places wait, and only then, core 1 sleeps, until core 0 wakes it or the earliest sleeper's time comes. That idle wait alone owns the tick and its alarm. Today `nap()` turns them on and off for its program, and with
+two the end of one nap would take the other's alarm away.
 
 **Before going into a program,** if the last one was the other:
 
@@ -48,13 +54,14 @@ runner's. (The first draft turned every wait into a state; this is less new code
 | How long it has ignored a stop, whether it was rung for, and why | `core1.c` |
 | Memory: the block and the arena. Core 1's runner gives out one, and only while it is idle | `core1.c` |
 | The MPU's table | `core1.c` |
+| The heartbeat: what it waits for, and its progress. With one, a program that waits would make the other's computing count as idle | `core1_pulse` |
 | The time on core 1, for `time` | `meter.c` |
 
-For native programs all of these move to the place. `core1_stop()` still means the whole task, and stops both: the commands that wipe the board need that, and they wait without the main
-loop, so the task has to be able to end without it.
+For native programs all of these move to the place. `core1_stop()` still means the whole task, and marks both: the commands that wipe the board need that. They call nothing but
+`core1_poll()` while they wait, so the stop rule, the ring and the end of the task have to run from there, not from `native_poll()`.
 
-**The end of the task.** Only core 0 ends it, once both places are empty. From then until core 1 has returned, the task is *ending*: a new program waits for that, a moment, and isn't put into a
-place nobody looks at any more.
+**The end of the task.** Only core 0 ends it, once both places are empty. From then until core 1 has returned and core 0 has collected it, the task is *ending*, and so it is after a stop
+for all of it. A new program waits for that, a moment, and isn't put into a place nobody looks at any more.
 
 ## 3. Ending one of the two
 
@@ -63,11 +70,15 @@ go into A would be used up, and nobody would look at B again. So:
 
 - Core 0 writes a mark in the place, and rings. The mark lies outside what the start of a program fills in, which would wipe it.
 - If a program runs, the handler saves it where it stands, as at a call, and goes back to the runner. It decides nothing.
-- If the runner runs, the ring is counted. The way into a program compares the count with that of the runner's last look, and turns back if there was a ring since.
-- The runner looks at both marks. A marked program is over; the other one goes on exactly where it was.
+- If the runner runs, the ring is counted. The runner reads the count first and then the marks. The way into a program compares the count with the one read, and turns back if there was a ring since.
+- After a ring the runner hands over to a place that is marked. That place's own stack leaves whatever wait it stands in, and says that its program is over. Every wait looks at its own place's mark and stop flag.
+- The other program goes on exactly where it was.
 
-Only the runner ever says that a program is over, and it does so while it isn't in the middle of anything of that program's. So core 0 can free the memory. This works too while the other
-program computes. A start clears its own place's mark and never the bell.
+**Only a place's own stack says that its program is over,** as the last thing it does, and touches nothing of it afterwards. So core 0 can free the memory. Nobody else can say it: the other stack could be used for a new program while the old one's
+loop still stands on it. This works too while the other program computes. A start clears its own place's mark and never the bell.
+
+**"Interrupted" isn't a call.** `box_go()` gets one more answer for it. Whoever gets it goes back into the program untouched: no look at its registers as if it had asked for something, and no answer written into them. That
+goes for the start-up routine that fixes a program's addresses, and for **scripts**: they use the same bell, and `core1_user.c` ends a script today at any answer it doesn't know. A script goes on unless it is marked.
 
 **What is new in it:** a program is interrupted at any instruction and goes on later. Its registers are complete then: the hardware has put one half on its stack, floating point included, and the way back to the
 runner saves the other. Step 3's timer needs the same.
@@ -176,8 +187,8 @@ The user, 2026-12-29, all as recommended:
 
 Open:
 
-5. **May core 0's answer interrupt a program that computes?** With §3 a ring can do that at any time. Core 0 would ring when it has something for a program that waits, a key for the mail reader say, and that one would have
-   its turn at once while a calculation in the other place stands still for a moment. Recommended: yes, as a sixth pull request, once the five work. Then only two programs that *both* compute need step 3's timer.
+5. **May core 0's answer interrupt a program that computes?** With §3 a ring can do that at any time. Core 0 would ring when it has something for a program that waits: an answer, a key, room for its output, a piece of its file.
+   That one would have its turn at once while a calculation in the other place stands still for a moment. A sleep that ends isn't core 0's doing, so for that the alarm has to interrupt too. Recommended: yes, as a sixth pull request after the five of §7. Then only two programs that *both* compute need step 3's timer.
    The price: a program is interrupted more often, and how much that slows it has to be measured.
 
 ## 10. Not verified
