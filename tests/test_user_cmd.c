@@ -716,8 +716,18 @@ TEST(key_may_sudo) {
     CHECK(said("  alice,root,+sudo  laptop"));
     run("key", "del 1 alice");                      // the last user other than root: the mark too
     CHECK(said("key 1 is no longer listed for alice,+sudo\n"));
+    CHECK(strstr(logged, "trusted key not listed for alice,+sudo (SHA256:fp"));
     CHECK_EQ(config.keys[0].uid_count, 1);
     CHECK_EQ(config.keys[0].uids[0], 0);
+    // Root, all seven users and the mark: one too many, refused and not cut.
+    static const char *const more[] = {"add b", "add c", "add d", "add e", "add f", "add g"};
+    for (unsigned i = 0; i < 6; i++)
+        run("user", more[i]);
+    run("key", "del 1");
+    run("key", "add root,alice,b,c,d,e,f,g,+sudo " KEY_A);
+    CHECK_EQ(failed, 1);
+    CHECK(said("no room for +sudo"));
+    CHECK_EQ(config.key_count, 0);
 }
 
 TEST(key_trusted_twice_gains_the_users) {
