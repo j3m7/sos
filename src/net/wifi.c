@@ -25,6 +25,7 @@
 #include "net/dns_servers.h"
 #include "net/wifi_addrask.h"
 #include "net/wifi_ap.h"
+#include "net/wifi_events.h"
 #include "net/wifi_keywait.h"
 #include "net/wifi_pick.h"
 #include "net/wifi_psk.h"
@@ -502,11 +503,13 @@ static bool relogin;
 static uint32_t relogin_ms;
 static volatile bool sent_away;         // by the access point, or the test command: the chip won't log in by itself
 
+_Static_assert(WIFI_EVENT_LINK == CYW43_EV_LINK && WIFI_EVENT_OF_AP == CYW43_ITF_AP, "the driver's numbers");
 #define REASSOC_IND     10u                 // the chip's event: a client has associated again
 void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
-    __real_cyw43_cb_process_async_event(data, ev);
+    if (wifi_event_for_driver(ev->interface, ev->event_type))
+        __real_cyw43_cb_process_async_event(data, ev);
     if (ev->interface == CYW43_ITF_STA &&
         (ev->event_type == CYW43_EV_DEAUTH_IND || ev->event_type == CYW43_EV_DISASSOC_IND))
         sent_away = true;
@@ -888,7 +891,7 @@ static void begin_attempt(void) {
         net_count = 0;
         cyw43_arch_lwip_end();
         state = W_OFF;
-        if (!wifi_ap_on())
+        if (!wifi_ap_alone())
             return;
     }
     attempt++;
@@ -905,7 +908,7 @@ static void begin_attempt(void) {
         }
         wifi_apply_power();             // enabling sets the SDK's default power mode again
     }
-    if (wifi_ap_on()) {                 // on the same radio: a join or a scan would drop its clients
+    if (wifi_ap_alone()) {              // on the same radio: a join or a scan would drop its clients
         be_quiet();
         return;
     }
@@ -1070,18 +1073,19 @@ void wifi_stop(void) {
 }
 
 bool wifi_leave_for_restart(void) {
-    if (wifi_ap_stop())                 // its clients look for it again at once
-        return true;
+    bool stopped = wifi_ap_stop();      // its clients look for it again at once
+    if (stopped)
+        wdog_feed();                    // a chip that doesn't answer took its time once already
     // Only with something to leave: a join under way or done. Before wifi_start(), with no saved
     // network, between attempts or while scanning the chip is on no network, and it is not asked.
     if (!board_radio_ok() || !sta_up() ||
         (state != W_CONNECTING && state != W_VERIFY && state != W_UP))
-        return false;
+        return stopped;
     // One request to the chip. The driver's waits are limited: up to 1 s until the chip lets it
     // send (cyw43_ll.c, the stall loop) and up to 1 s for the answer (CYW43_IOCTL_TIMEOUT_US, as
     // the SDK's cyw43_configport.h sets it). A chip that doesn't take it is no reason not to
     // restart.
-    return cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA) == 0;
+    return cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA) == 0 || stopped;
 }
 
 void wifi_apply_power(void) {
@@ -1173,7 +1177,7 @@ void wifi_start(void) {
     wifi_apply_power();
     attempt = 0;
     begin_attempt();
-    if (state == W_OFF && !wifi_ap_on())
+    if (state == W_OFF && !wifi_ap_alone())
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
                 "wifi: no network configured (use 'setup' or 'wifi set' on the console)");
 }
@@ -1195,7 +1199,7 @@ void wifi_reconnect(void) {
 void wifi_names_start(void) {
     if (!board_radio_ok())          // the chip's driver didn't start (#546)
         return;
-    if (!started || wifi_ap_on())
+    if (!started || wifi_ap_alone())
         return;
     if (!names) {
         wifi_name_t *n = heap_zalloc(HEAP_WIFI, WIFI_NAMES_MAX * sizeof(*n));
@@ -1252,7 +1256,7 @@ void wifi_names_stop(void) {
 const char *wifi_scan_start(void) {
     if (!board_radio_ok() || !started)  // the chip's driver didn't start (#546), or Wi-Fi is off
         return "Wi-Fi isn't running";
-    if (wifi_ap_on())
+    if (wifi_ap_alone())
         return "the board runs its own network, and a scan would drop its clients ('wifi ap')";
     if (stations)
         return "another scan is running";
@@ -1538,7 +1542,7 @@ bool wifi_wpa3_missing(const char *ssid) {
 
 const char *wifi_state(void) {
     switch (state) {
-    case W_OFF:        return wifi_ap_on() ? "off: the board runs its own network" : settings()->wifi[0].ssid[0] ? "stopped" : "not configured";
+    case W_OFF:        return wifi_ap_alone() ? "off: the board runs its own network" : settings()->wifi[0].ssid[0] ? "stopped" : "not configured";
     case W_SCANNING:   return "scanning";
     case W_VERIFY:     return "connecting";
     case W_CONNECTING: return "connecting";
@@ -1550,7 +1554,7 @@ const char *wifi_state(void) {
 
 void wifi_counts(wifi_counts_t *out) {
     *out = (wifi_counts_t){
-        .configured = settings()->wifi[0].ssid[0] != '\0' && !wifi_ap_on(),
+        .configured = settings()->wifi[0].ssid[0] != '\0' && !wifi_ap_alone(),
         .running = state != W_OFF,
         .up = state == W_UP,
         .down_since_s = down_since_s,

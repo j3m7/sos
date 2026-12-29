@@ -21,6 +21,7 @@
 #include "net/ap_dhcp.h"
 #include "net/ap_dns.h"
 #include "net/fw_in.h"
+#include "net/wifi.h"
 #include "netif/ethernet.h"
 #include "test.h"
 
@@ -290,6 +291,9 @@ static void asks(uint8_t to) {
     frame_len = 42 + n;
 }
 
+static bool joined;
+bool wifi_up(void) { return joined; }
+
 TEST(names) {
     start();
     uint32_t is;
@@ -317,6 +321,12 @@ TEST(names) {
     CHECK(own("a", &is) == ERR_OK && is == 0xc0a8040au);
     CHECK(own("SOS.home.arpa.", &is) == ERR_OK && is == 0xc0a80401u);
     CHECK_EQ(own("b", &is), ERR_VAL);
+    joined = true;                                      // a bare name is that network's to answer
+    CHECK_EQ(own("a", &is), ERR_VAL);
+    CHECK_EQ(own("sos", &is), ERR_VAL);
+    CHECK(own("a.home.arpa", &is) == ERR_OK && is == 0xc0a8040au);
+    joined = false;                                     // lost: its address is still there
+    CHECK(own("a", &is) == ERR_OK && is == 0xc0a8040au);
     allow_dhcp(true);                                   // no rule for dns now
     asks(1);
     arrives(&ap);

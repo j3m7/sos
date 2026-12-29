@@ -25,7 +25,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (n > DNSD_ANSWER || (n && (n < 12 || memcmp(m, out, 2) || !(out[2] & 0x80))) ||
         (size >= 12 && !(m[2] & 0x80)) != (n != 0))
         abort();
-    dnsd_lookup(&d, 1, (const char *)m, size);
+    dnsd_lookup(&d, 1, (const char *)m, size, true);
+    dnsd_lookup(&d, 1, (const char *)m, size, false);
     free(m);
     free(out);
     return 0;

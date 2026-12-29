@@ -658,7 +658,7 @@ void wifi_command(shell_t *sh, char *args) {
         if (wifi_up() && strcmp(wifi_ssid(), settings()->wifi[0].ssid))
             shell_eprintf(sh, "takes effect on the next Wi-Fi connect ('wifi connect')\n");
     } else if (!strcmp(args, "connect")) {
-        if (shell_require_root(sh) && wifi_ap_on()) {
+        if (shell_require_root(sh) && wifi_ap_alone()) {
             shell_eprintf(sh, "wifi connect: the board runs its own network ('wifi ap off' ends it)\n");
             shell_job_failed(sh);
         } else if (shell_is_root(sh)) {

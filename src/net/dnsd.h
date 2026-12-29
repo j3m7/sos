@@ -8,6 +8,7 @@
 #ifndef SOS_DNSD_H
 #define SOS_DNSD_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -21,7 +22,7 @@
 // The answer to m, all of a datagram to port 53. Returns its length; 0: none.
 size_t dnsd_answer(const dhcpd_t *d, uint32_t now_s, const uint8_t *m, size_t len, uint8_t out[DNSD_ANSWER]);
 
-// The address of `name`, n bytes: NAME or NAME.home.arpa. 0: not a name of this network.
-uint32_t dnsd_lookup(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n);
+// The address of `name`, n bytes: NAME.home.arpa, and with bare also NAME. 0: not a name of this network.
+uint32_t dnsd_lookup(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n, bool bare);
 
 #endif

@@ -11,16 +11,19 @@
 #include "net/dns_local.h"
 #include "net/dnsd.h"
 #include "net/fw_in.h"
+#include "net/wifi.h"
 
 #define PORT 53u
 
 static struct udp_pcb *pcb;                 // NULL: closed
 static struct netif *on;
 
+// A client picks its own name. With a network joined, a bare one is that network's to answer, or a
+// client could take the place of a host there (docs/design/ap-and-station.md §7).
 static uint32_t own_lookup(const char *name, size_t n) {
     uint32_t now;
     const dhcpd_t *d = ap_dhcp_table(&now);
-    return d ? dnsd_lookup(d, now, name, n) : 0;
+    return d ? dnsd_lookup(d, now, name, n, !wifi_up()) : 0;
 }
 
 static void received(void *arg, struct udp_pcb *u, struct pbuf *p, const ip_addr_t *from, u16_t port) {
