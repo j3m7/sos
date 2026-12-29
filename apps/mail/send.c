@@ -52,7 +52,7 @@ static bool failed(const char *what, const char *text) {
 }
 
 static void say(const account_ui_t *ui, const char *format, ...) {
-    static char line[1024];
+    static char line[3 * SHOWN_BYTES + 512];
     va_list a;
     va_start(a, format);
     vsnprintf(line, sizeof line, format, a);
@@ -177,6 +177,27 @@ static bool marked(char *path, size_t cap) {
     return stat(path, &st) == 0;
 }
 
+// A line of the body: plain() takes some 200 bytes at a time, and nothing may be missing from what is shown.
+static void say_body(const account_ui_t *ui, const char *at, size_t n) {
+    static char all[3 * SHOWN_BYTES + 64];
+    size_t to = 0;
+    all[0] = '\0';
+    while (n) {
+        char piece[129];
+        size_t k = n < sizeof piece ? n : sizeof piece - 1;
+        while (k < n && k > 1 && ((unsigned char)at[k] & 0xC0) == 0x80)
+            k--;                                // a character isn't cut
+        memcpy(piece, at, k);
+        piece[k] = '\0';
+        to += (size_t)snprintf(all + to, sizeof all - to, "%s", plain(piece));
+        if (to >= sizeof all)
+            to = sizeof all - 1;
+        at += k;
+        n -= k;
+    }
+    say(ui, "%s", all);
+}
+
 void send_show(const account_ui_t *ui) {
     static const char *const names[] = { [DRAFT_TO] = "To:", [DRAFT_CC] = "Cc:", [DRAFT_BCC] = "Bcc:" };
     char path[STORE_PATH + 8];
@@ -192,7 +213,6 @@ void send_show(const account_ui_t *ui) {
     const char *at = job.text, *end = job.text + job.text_n;
     bool body = false;
     for (unsigned n = 0, bytes = 0; at < end;) {
-        char line[SHOWN_BYTES + 1];
         const char *nl = memchr(at, '\n', (size_t)(end - at));
         size_t len = (size_t)((nl ? nl : end) - at);
         const char *next = nl ? nl + 1 : end;
@@ -210,9 +230,7 @@ void send_show(const account_ui_t *ui) {
                 next = at + len;
                 bytes = SHOWN_BYTES;
             }
-            memcpy(line, at, len);
-            line[len] = '\0';
-            say(ui, "%s", plain(line));
+            say_body(ui, at, len);
             bytes += (unsigned)len;
         }
         body = body || !len;
@@ -344,29 +362,61 @@ static void remove_draft(const char *maybe, const account_ui_t *ui) {
         unlink(maybe);
 }
 
-static void settle_sent(const char *maybe, const account_ui_t *ui) {
-    char path[STORE_PATH];
-    bool kept = job.s.append && keep(path, sizeof path);
-    int e = errno;
-    remove_draft(maybe, ui);
-    if (!job.s.append)
-        return;
+// The files, at once: Ctrl-C may end the program in any wait after this. True: the copy in Sent is still to be made.
+static bool settle_sent(const char *maybe, char *path, size_t cap, bool *kept, const account_ui_t *ui) {
+    *kept = job.s.append && keep(path, cap);
+    if (job.s.append && !*kept)         // then the draft is all there is of it, until the server has the copy
+        say(ui, "Its copy can't be kept here: %s", strerror(errno));
+    else
+        remove_draft(maybe, ui);
+    return job.s.append;
+}
+
+static void copy_to_sent(const char *maybe, const char *path, bool kept, const account_ui_t *ui) {
     account_copy_t copy = { .text = job.message, .n = job.size };
     if (account_keep_sent(job.home, job.account, &job.s, &copy, ui)) {
         if (kept)
             unlink(path);
+        else
+            remove_draft(maybe, ui);
         return;
     }
     say(ui, "Its copy isn't in the server's Sent: %s", account_error());
     if (kept)
         say(ui, "The copy is here: %s", path);
     else
-        say(ui, "And it can't be kept here: %s", strerror(e));
+        say(ui, "The draft stays, marked as sent maybe");
+}
+
+// Open until it is over: another program's send of the account can't open it then. Below 0: conn_why.
+static int lock(void) {
+    char path[STORE_PATH];
+    snprintf(path, sizeof path, "%s/_out/%s", job.home, job.account);
+    int fd = -1;
+    if (store_make_dirs(path)) {
+        snprintf(path, sizeof path, "%s/_out/%s/send.lock", job.home, job.account);
+        fd = open(path, O_WRONLY | O_CREAT, 0600);
+    }
+    if (fd < 0)
+        snprintf(conn_why, sizeof conn_why, "%s", errno == EBUSY ? "the account is sending already" : strerror(errno));
+    return fd;
+}
+
+// Is the draft still what was shown? Another one may have sent it, or somebody written on.
+static bool unchanged(void) {
+    size_t n;
+    char *now = read_draft(job.draft, &n);
+    bool same = now && n == job.text_n && !memcmp(now, job.text, n);
+    free(now);
+    if (!same)
+        snprintf(conn_why, sizeof conn_why, "the draft isn't what was shown any more");
+    return same;
 }
 
 send_result_t send_go(const account_ui_t *ui) {
     static const char *to[DRAFT_RCPT_MAX];
-    char maybe[STORE_PATH + 8];
+    char maybe[STORE_PATH + 8], path[STORE_PATH];
+    bool kept = false, copy_due = false;
     bool before = marked(maybe, sizeof maybe);
     why[0] = '\0';
     conn_begin(ui);
@@ -375,7 +425,9 @@ send_result_t send_go(const account_ui_t *ui) {
     smtp_envelope_t envelope = { .from = job.s.from, .rcpt = to, .nrcpt = job.d.nrcpt, .size = (uint32_t)job.size };
     smtp_body_t body = { .read = read_message };
     job.at = 0;
-    bool ok = connect_and_log_in();
+    memset(&smtp, 0, sizeof smtp);
+    int locked = lock();
+    bool ok = locked >= 0 && unchanged() && connect_and_log_in();
     if (ok && !before && !mark(maybe)) {
         snprintf(conn_why, sizeof conn_why, "the draft can't be marked: %s", strerror(errno));
         ok = false;
@@ -391,10 +443,13 @@ send_result_t send_go(const account_ui_t *ui) {
         failed("", conn_why);
     } else {
         say(ui, "Sent to %u. The server says: %s", job.d.nrcpt, plain(smtp_text(&smtp)));
+        copy_due = settle_sent(maybe, path, sizeof path, &kept, ui);
     }
     log_out();
-    if (outcome == SMTP_SENT)
-        settle_sent(maybe, ui);
+    if (copy_due)
+        copy_to_sent(maybe, path, kept, ui);
+    if (locked >= 0)
+        close(locked);
     send_drop();
     return outcome == SMTP_SENT ? SEND_DONE : outcome == SMTP_MAYBE_SENT ? SEND_MAYBE : SEND_NOT;
 }

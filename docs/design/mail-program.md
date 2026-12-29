@@ -342,6 +342,10 @@ it, with the firmware's code for the draft, the message, SMTP and STARTTLS (emai
   of what it hasn't been asked for yet.
 - **The settings** got `smtp`, `smtp-security`, `from` and `sent` (`settings.h`). Without `smtp` an account only reads.
 - **Ctrl-C** ends the program at once. The draft's mark ("may have been sent") is on the card before the message goes, so it stays then.
+  Once the server has the message, the files are settled before anything else is waited for.
+- **If the card can't keep the copy** for Sent, the draft stays until the server has it.
+- **The draft is read once more after the yes** and has to be what was shown. With `send.lock` (§6) two programs can't send it twice. The
+  firmware's own `mail send` knows neither, so the two shouldn't send for one account at the same moment while both exist.
 
 *Not run against a real server yet.* A sent reply doesn't mark the original as answered yet: that comes with replies.
 

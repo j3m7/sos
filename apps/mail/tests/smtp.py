@@ -10,7 +10,8 @@
 #   <port file>.login      AUTH LOGIN alone
 #   <port file>.refuse     it takes no mail for the address in there
 #   <port file>.hangup     it closes instead of answering a message
-#   <port file>.mark       at DATA it logs whether the file named in there is there
+#   <port file>.mark       at DATA and at QUIT it logs whether the file named in there is there
+#   <port file>.full       at DATA the directory named in there takes no more files
 #   <port file>.change     at DATA it adds a line to the file named in there
 #   <port file>.no         it refuses the message itself
 # For send.sh: the stricter server is tests/smtp_fake_server.c.
@@ -71,6 +72,8 @@ def serve(f):
             inside = given == base64.b64decode(login)
             say("235 in" if inside else "535 wrong")
         elif word == "QUIT":
+            if told("mark"):
+                print("marked at the end" if os.path.exists(open(port + ".mark").read().strip()) else "settled", file=log, flush=True)
             say("221 bye")
             return
         elif not inside:
@@ -80,6 +83,8 @@ def serve(f):
         elif word == "DATA":
             if told("mark"):
                 print("marked" if os.path.exists(open(port + ".mark").read().strip()) else "not marked", file=log, flush=True)
+            if told("full"):                # no directory to keep a copy in any more
+                os.chmod(open(port + ".full").read().strip(), 0o500)
             if told("change"):
                 with open(open(port + ".change").read().strip(), "a") as d:
                     d.write("One more line.\n")

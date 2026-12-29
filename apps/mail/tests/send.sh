@@ -28,13 +28,14 @@ one() (
     for _ in $(seq 100); do [ -e "$at/imap" ] && [ -e "$at/smtp" ] && break; sleep 0.05; done
     # pmail <status> <words...>: what it says is in $at/out; $answer is typed
     answer=yes
+    typed() { echo "$answer"; }
     pmail() {
         local wanted=$1 status=0
         shift
         : > "$at/smtp.log"
         : > "$at/imap.log"
         NET="$(cat "$at/imap") 465=$(cat "$at/smtp") 587=$(cat "$at/smtp") 25=1" SECRETS="work=s3cret other=wrong" MEM=$((5 << 19)) \
-            ZONE=PST8PDT,M3.2.0,M11.1.0 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail-send$level" "$@" > "$at/out" 2>&1 <<< "$answer" || status=$?
+            ZONE=PST8PDT,M3.2.0,M11.1.0 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail-send$level" "$@" > "$at/out" 2>&1 < <(typed) || status=$?
         [ "$status" = "$wanted" ] || { echo "$level: pmail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
         if grep -aqrF -e s3cret -e czNjcmV0 -e "$login" "$at/root" "$at/out"; then echo "$level: the password is there"; return 1; fi
     }
@@ -83,6 +84,7 @@ one() (
     sent "RCPT TO:<carl@example.org>"
     sent "QUIT"
     [ "$(grep marked "$at/smtp.log")" = marked ]                        # before it went: a cut then leaves the mark
+    sent settled                                                        # and gone before anything else is waited for
     rm "$at/smtp.mark"
     has "Subject: =?UTF-8?" smtp.1
     has $'..and two\r' smtp.1
@@ -92,7 +94,7 @@ one() (
     pmail 0 sync work Sent
     says "Sent: 2 on the server, 2 new"
     cmp "$at/smtp.1" "$mail/work/.Sent/cur/2.77.sos:2,S"
-    [ -z "$(ls -A "$mail/_out/work")" ]
+    [ "$(ls -A "$mail/_out/work")" = send.lock ]
 
     write Copy "The copy can't be put into Sent."
     touch "$at/imap.full"
@@ -102,11 +104,43 @@ one() (
     says "The copy is here: /var/mail/$(id -u)/_out/work/"
     gone
     cmp "$at/smtp.2" "$mail/_out/work/"*.eml
+    rm "$mail/_out/work/"*.eml
+
+    echo "$mail/_out/work" > "$at/smtp.full"                            # nor can the card keep it: then the draft does
+    write Full "No room for the copy."
+    touch "$at/imap.full"
+    pmail 0 send work a
+    chmod 700 "$mail/_out/work"
+    rm "$at/imap.full"
+    says "Its copy can't be kept here: "
+    says "The draft stays, marked as sent maybe"
+    [ -e "$draft" ] && [ -e "$draft.maybe" ]
+    pmail 0 send work a                                                 # it goes once the server has the copy
+    chmod 700 "$mail/_out/work"
+    rm "$at/smtp.full"
+    gone
+
     account "smtp = mail.example" "sent = server"
     write Nocopy "The server does it."
     pmail 0 send work a
     gone
     [ ! -s "$at/imap.log" ]
+
+    long=$(printf 'Grüße und %d ' $(seq 26))                            # one line: all of it is shown, or that there is more
+    write Line "$long"
+    pmail 0 send work a
+    says "$long"
+    write Line "$long$long"
+    pmail 0 send work a
+    says "$long"
+    says "... (more)"
+    write Between "What is shown"
+    typed() { until grep -q "Send?" "$at/out"; do sleep 0.05; done; echo "and what isn't" >> "$draft"; echo yes; }
+    pmail 1 send work a
+    says "not sent: the draft isn't what was shown any more"
+    typed() { echo "$answer"; }
+    kept
+    [ ! -s "$at/smtp.log" ]
 
     write Edited "Somebody writes on while it goes."
     echo "$draft" > "$at/smtp.change"
@@ -114,7 +148,7 @@ one() (
     rm "$at/smtp.change"
     says "The draft was changed meanwhile"
     [ "$(tail -1 "$draft")" = "One more line." ] && [ -e "$draft.maybe" ]
-    if grep -q "One more" "$at/smtp.4"; then echo "$level: that isn't what was shown"; return 1; fi
+    if grep -q "One more" "$at/smtp.8"; then echo "$level: that isn't what was shown"; return 1; fi
     rm "$draft.maybe"
 
     write Refused "One of them isn't there."
@@ -130,7 +164,7 @@ one() (
     rm "$at/smtp.no"
     says "the server refused the message: 554 it looks like spam"
     kept
-    [ ! -e "$at/smtp.5" ]
+    [ ! -e "$at/smtp.9" ]
 
     touch "$at/smtp.hangup"                                             # it went, and no answer came
     pmail 1 send work a
@@ -154,7 +188,7 @@ one() (
     gone
     "${PYTHON:-python3}" -I -c 'import email, sys
 m = email.message_from_binary_file(open(sys.argv[1], "rb"))
-assert m.get_payload(decode=True).decode().replace("\r\n", "\n") == "Übergröße = 1\n" * 3000' "$at/smtp.7"
+assert m.get_payload(decode=True).decode().replace("\r\n", "\n") == "Übergröße = 1\n" * 3000' "$at/smtp.11"
 
     write Login "In two lines."
     touch "$at/smtp.login"
