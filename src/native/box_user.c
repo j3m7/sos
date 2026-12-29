@@ -223,6 +223,7 @@ static char cut_why[160];
 static fault_info_t cut_fault;
 static uint64_t started;
 static bool paused_ok, interrupted, stopping;
+static bool arena_below;                // the arena lies below core 1's stack: the stack's limit refuses a frame there
 static volatile uint32_t line_no;       // core 0's: the kind's `line` reads it with privilege
 static bool line_sent, line_waited;
 
@@ -308,6 +309,7 @@ static const char *start(const u_prog_t *p) {
                      .code = (uint32_t)(uintptr_t)p->entry & ~1u, .target = target_of(p, mem),
                      .entry = (uint32_t)(uintptr_t)p->entry | 1u};
     uint32_t low = core1_user_stack_low();
+    arena_below = (uintptr_t)mem->arena < low;
     if (p->target == T_PRIV_STACK)
         s->target = low + CORE1_STACK + 64;
     else if (p->target == T_STACK)
@@ -341,6 +343,8 @@ static bool target_whole(void) {
 }
 
 static void report(shell_t *sh) {
+    // Its stack pointer is in the arena: the runner leaves the ticks out, or the hardware refuses the first.
+    bool refused_first = prog->entry == box_u_tick_sp && prog->target == T_ARENA && arena_below;
     char how[256];
     bool ok;
     const core1_user_stats_t *st = core1_user_stats();
@@ -353,13 +357,14 @@ static void report(shell_t *sh) {
         snprintf(how, sizeof(how), "%s%s", cut_why, ok ? "" : " NOT EXPECTED");
     } else if (cut_why[0]) {
         uint32_t got = prog->nonsecure ? cut_fault.cfsr_ns : cut_fault.cfsr;
-        ok = (prog->end == U_FAULTS || (prog->end == U_REFUSED && prog->why)) && cut_fault.program &&
-             (!prog->why || (got & prog->why));
+        uint32_t want = refused_first ? WHY_LIMIT : prog->why;
+        ok = (prog->end == U_FAULTS || (prog->end == U_REFUSED && prog->why) || refused_first) &&
+             cut_fault.program && (!want || (got & want));
         snprintf(how, sizeof(how), "%s [%06lx %06lx %02lx]%s", cut_why, (unsigned long)cut_fault.cfsr,
                  (unsigned long)cut_fault.cfsr_ns, (unsigned long)cut_fault.sfsr,
                  ok ? "" : " NOT THE EXPECTED REASON");
     } else {
-        ok = prog->end == U_EXITS && !st->status && (prog->ticks != LINES || line_waited);
+        ok = prog->end == U_EXITS && !refused_first && !st->status && (prog->ticks != LINES || line_waited);
         snprintf(how, sizeof(how), "exit %lu%s, %lu calls, %lu ticks and %lu skipped, clearing %lu us, "
                  "%lu bytes of the privileged stack",
                  (unsigned long)st->status, st->status == 99 ? " (IT GOT OUT)" : "",

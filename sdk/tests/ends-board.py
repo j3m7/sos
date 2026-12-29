@@ -179,19 +179,21 @@ def scripts():
         good = re.search(rf"^OK +{re.escape(name)}:", out, re.M) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
         say(good, f"in the box, {name}: {line[-120:]!r}")
     for name, line, want in (("an error", "lua -e \"error('no')\"", r"^lua: .*no"),
-                             ("a loop", 'lua -e "while true do end"', r"^lua: .*stopped"),
-                             ("a sleep", 'lua -e "sos.sleep(100000)"', r"^lua: .*stopped"),
+                             ("a loop", 'lua -e "while true do end"', r"^lua: .*interrupted"),
+                             ("a sleep", 'lua -e "sos.sleep(100000)"', r"^lua: .*interrupted"),
                              ("no memory", "lua -e \"local t={} for i=1,1e9 do t[i]=('x'):rep(9999)..i end\"", r"^lua: .*memory")):
         out = p.run(line, 60) if name in ("an error", "no memory") else stopped_by_other(line)
         good = re.search("(?m)" + want, out) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
         say(good, f"a script with {name}: {out.strip()[-110:]!r}")
         fine(f"a script with {name}")
-    for how in ("bss", "block", "stack", "arena", "code", "overflow", "panic", "assert", "canary", "undefined"):
+    for how in ("bss", "block", "stack", "arena", "code", "overflow", "panic", "assert", "canary", "undefined",
+                "irq"):                 # the last in a tick
         out = lines(p, [f"lua -e \"print(sos.fault('{how}'))\"", GOOD[0]])
         say(re.search(r"^lua: .*stopped: ", out, re.M) and exact(GOOD[1], out) == 1,
             f"Lua, its C code at fault, {how}: {' '.join(re.findall('^lua: .*', out, re.M))[-120:]!r}")
-    for how in ("hang", "irq"):         # in C code, or in a tick, that never looks: cut off 10 s after the stop
-        out = stopped_by_other(f"lua -e \"sos.fault('{how}')\"")
+    # In C code that never looks: cut off 10 s after the stop. The second is a pattern that takes for ever.
+    for how, code in (("hang", "sos.fault('hang')"), ("a long call", "print(('a'):rep(9999):find(('.-'):rep(9)..'b'))")):
+        out = stopped_by_other(f'lua -e "{code}"')
         good = "it was cut off" in out and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
         say(good, f"Lua, cut off, {how}: {out.strip()[-120:]!r}")
         fine(f"a cut script, {how}")

@@ -6,7 +6,7 @@ What only a processor can show: exceptions, stacks, privilege. `run.sh` builds t
 for a script, with its runner (`src/core/core1_user.c`) and ticks that come at any instruction. About 10 s in all.
 
 `run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
-to fail. A minute; run it when the test or one of the two files changes.
+to fail. A minute; run it when the test or one of the files changes.
 
 - Needs `qemu-system-arm` and `arm-none-eabi-gcc`. `just pr-ready` runs `run.sh` when a change touches what it builds; CI doesn't.
 - Core 0 is the SysTick interrupt, and the doorbell a timer whose interrupt also stays up until it is cleared.
