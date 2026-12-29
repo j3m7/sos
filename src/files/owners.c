@@ -206,7 +206,7 @@ static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *
 }
 
 // A user's home, mail directory (/var/mail/<uid>, permissions.md §9) and staging directory; root's
-// two with uid 0 and no home. The first failure.
+// two with uid 0: its home, /root, is the layout's (repair_layout()). The first failure.
 static fs_err_t user_dirs(work_t *w, uint16_t uid, const char *name, stage_say_fn fn, void *arg) {
     fs_err_t home = FS_OK;
     if (uid) {

@@ -280,6 +280,7 @@ fs_err_t stage_commit_new(stage_t *s) {
 static const stage_layout_t layout[] = {
     { "/", 0755, false },
     { CARD_HOME, 0755, true },
+    { CARD_ROOT_HOME, 0700, true },
     { CARD_SYS, 0755, true },
     { CARD_SYS_BIN, 0755, true },
     { CARD_LOG_DIR, 0700, true },
@@ -307,7 +308,7 @@ static const stage_layout_t layout[] = {
     { CARD_LOST_FOUND, 0700, false },
 };
 #define FITS(d) _Static_assert(sizeof(d) <= STAGE_WHERE_MAX, d " is longer than STAGE_WHERE_MAX")
-FITS(CARD_HOME); FITS(CARD_SYS_BIN); FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
+FITS(CARD_HOME); FITS(CARD_ROOT_HOME); FITS(CARD_SYS_BIN); FITS(CARD_LOG_DIR); FITS(CARD_MAN_DIR); FITS(CARD_TZ_DIR); FITS(CARD_SYS_TMP);
 FITS(CARD_TLS_DIR); FITS(CARD_MAIL_ACCOUNTS); FITS(CARD_CONF_TMP);
 FITS(CARD_BIN); FITS(CARD_APPS); FITS(CARD_WWW); FITS(CARD_LUA_LIB); FITS(CARD_USER_MAN); FITS(CARD_INBOX); FITS(CARD_VAR_TMP);
 FITS(CARD_LOST_FOUND); FITS(CARD_PYTHON_LIB);

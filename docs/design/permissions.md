@@ -271,6 +271,7 @@ Unix's, cut down to what the board has.
 | `/` | root | 0755 | An ordinary user can no longer make files at the top of the card |
 | `/home` | root | 0755 | New |
 | `/home/<name>` | the user | 0700 | New: made for each user |
+| `/root` | root | 0700 | Root's home (since 2026-12-29). Not in `/home`, whose entries `sd adopt` holds against the users table |
 | `/sys`, `/sys/man`, `/sys/tz` | root | 0755 | |
 | `/sys/bin` | root | 0755 | New: the runtimes' gates (groups.md §5) |
 | `/sys/bin/lua` | root | 0755 | New: an empty file whose owner, group and mode say who may start Lua; open as made, root's to narrow (`chown root:<group>`, `chmod 0750`). A new runtime's gate is made 0700 |
@@ -306,8 +307,9 @@ Unix's, cut down to what the board has.
   makes them for every user who has none. Neither touches a card that isn't adopted (§6).
   The mail directory is the third only from step 6 of §15: until then mail keeps one tree
   for the board, where a directory named by a uid could be an account's. A shell and an
-  SFTP session start in the user's home (`/` when there is no card, and for root, as
-  today), and `cd` alone goes there. `scp file alice@sos:` lands in alice's home.
+  SFTP session start in the user's home (`/root` for root; `/` when there is no card or
+  it isn't adopted), and `cd` alone goes there. The console starts at `/`.
+  `scp file alice@sos:` lands in alice's home.
 - **A home whose owner is someone else is left alone**, and the log says so; the same for
   the mail and staging directories. That is the
   case of `user del alice` followed by `user add alice`: the new alice has a new uid (uids

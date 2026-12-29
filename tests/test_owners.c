@@ -93,6 +93,7 @@ TEST(the_layout_after_a_format) {
             CHECK(is_dir(l[i].path, l[i].mode, 0));
     CHECK(is_dir("/", 0755, 0));
     CHECK(is_dir("/home", 0755, 0));
+    CHECK(is_dir("/root", 0700, 0));
     CHECK(is_dir("/sys/log", 0700, 0));
     CHECK(is_dir("/sys/tmp", 0700, 0));
     CHECK(is_dir("/var/conf/tmp", 0700, 0));
@@ -200,6 +201,7 @@ TEST(the_repair_at_mount) {
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/inbox", 0755), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/var/man"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/var/apps"), FS_OK);        // a card made before it was
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/root"), FS_OK);            // the same
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
     CHECK_EQ(mount(), FS_OWNERS_OURS);
     CHECK(is_dir("/var/tmp", 0755, 0));
@@ -207,7 +209,9 @@ TEST(the_repair_at_mount) {
     CHECK(is_dir("/var/inbox", 01777, 0));
     CHECK(is_dir("/var/man", 0755, 0));
     CHECK(is_dir("/var/apps", 0755, 0));
+    CHECK(is_dir("/root", 0700, 0));
     CHECK(is_dir("/", 0755, 0));
+    CHECK(strstr(said, "owners: /root was missing: made, root's, 0700\n") != NULL);
     CHECK(strstr(said, "owners: /var/apps was missing: made, root's, 0755\n") != NULL);
     CHECK(strstr(said, "owners: /var/tmp put right: root's, 0755\n") != NULL);
     CHECK(strstr(said, "owners: /sys/log put right: root's, 0700\n") != NULL);

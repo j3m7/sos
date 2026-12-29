@@ -6,11 +6,12 @@ SYNOPSIS
 
 DESCRIPTION
     Changes this shell's working directory; without an argument, to the
-    user's home, /home/<name>, and to '/' for root, with no card, or on a card
-    that isn't adopted ('man sd', OWNERS). Each shell (the console, every SSH
-    session) has its own, and a user's SSH shell and SFTP session start in
-    the home ('scp file alice@<device-ip>:' lands there); paths given to the
-    file commands are relative to it unless they start with '/'.
+    user's home, /home/<name> (/root for root), and to '/' with no card, or on
+    a card that isn't adopted ('man sd', OWNERS). Each shell (the console,
+    every SSH session) has its own. An SSH shell and an SFTP session start in
+    the home ('scp file alice@<device-ip>:' lands there); the console starts
+    at '/'. Paths given to the file commands are relative to the working
+    directory unless they start with '/'.
 
 SEE ALSO
     pwd, ls
