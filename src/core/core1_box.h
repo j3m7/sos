@@ -55,6 +55,7 @@ uint32_t box_rings(void);               // core 1: how often it was rung for
 // Core 0, after it has written what core 1 is to see. Core 1 leaves the program it is in; a wait of the
 // runner's (__wfe()) ends. A ring too many does no harm.
 void box_ring(void);
+void box_ring_own(void);                // core 1 for itself, in an interrupt: its timer's
 void box_ring_init(void);               // core 0, at boot
 void box_ring_listen(void);             // core 1, each time it is launched
 // For exception handlers written in assembly: out of the program that runs, `back` is box_go()'s answer.

@@ -45,8 +45,6 @@
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program asks for more
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
-#define START_MOST_US 28000000u         // ... and then waits this long, if nobody is there to end it
-#define START_SAY_US 2000000u           // one that has to wait for core 1 this long says so
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `core1 stop`
 
 // All core 0 knows of one program.
@@ -65,8 +63,6 @@ typedef struct {
     meter_id_t meter;                   // `time`'s of its line: core 0's work for it counts there
     uint32_t gen;                       // the job's argument: which program it is of
     const void *line;                   // the pipeline it is part of, only to compare; NULL: none
-    bool wait_said;
-    uint64_t say_wait_at;               // that it waits for core 1 to begin is said then; 0: it was, or needn't be
     bool stop_elsewhere;                // `core1 stop` was asked
     uint64_t stop_free_at;
     uint16_t starter_uid;
@@ -416,8 +412,6 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->starter_uid = sh->uid;
         snprintf(p->starter_name, sizeof p->starter_name, "%s", sh->user);
         snprintf(p->desc, sizeof p->desc, "%s", path);
-        p->say_wait_at = time_us_64() + START_SAY_US;
-        p->wait_said = false;
         p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
@@ -503,7 +497,7 @@ static bool load_part(prog_t *p) {
     p->args = NULL;
     __dmb();
     p->task->stage = NATIVE_LOADED;
-    __sev();
+    core1_place_news(p->place);
     return false;
 }
 
@@ -573,7 +567,7 @@ static void answered(prog_t *p, int32_t value, uint32_t len) {
     p->serving = false;
     __dmb();
     p->task->mail = NATIVE_ANSWERED;
-    __sev();
+    core1_place_news(p->place);
 }
 
 static bool reads_input(prog_t *p) {
@@ -737,7 +731,7 @@ static void serve_now(prog_t *p) {
     p->serving = false;
     __dmb();
     p->task->mail = NATIVE_ANSWERED;
-    __sev();
+    core1_place_news(p->place);
 }
 
 // The program's call, if it has made one. It waits meanwhile, so `data` is core 0's.
@@ -801,7 +795,7 @@ static void poll_task(prog_t *p) {
         serve_if_asked(p);
         if (!p->owner) {
             p->task->tail = p->task->head;    // nobody to show it to
-            __sev();
+            core1_place_news(p->place);
         }
         return;
     }
@@ -883,7 +877,7 @@ static void drain(prog_t *p, shell_t *sh) {
         __dmb();
         p->task->tail += n;
         left -= n;
-        __sev();                        // core 1 may wait for room
+        core1_place_news(p->place);                        // core 1 may wait for room
     }
     if (out_waiting(p))
         loop_due_now();
@@ -940,7 +934,7 @@ static uint32_t screen_drop_output(void *job) {
     if (n) {
         __dmb();
         p->task->tail += n;
-        __sev();                        // core 1 may wait for room
+        core1_place_news(p->place);                        // core 1 may wait for room
     }
     return n;
 }
@@ -1124,39 +1118,6 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, job_step, job_of(p));
 }
 
-// It can't begin while the other one computes: once it has waited for core 1 for a while its shell says so, once.
-// Where nobody could end the wait with a Ctrl-C (cron, whose other entries would wait behind it) it has an end of its
-// own: true.
-static bool waits_too_long(prog_t *p, shell_t *sh) {
-    if (!p->say_wait_at)
-        return false;
-    if (!runs(p) || p->task->begun) {
-        p->say_wait_at = 0;
-        return false;
-    }
-    uint64_t now = time_us_64();
-    if (p->task->stage == NATIVE_READY) // it waits for core 0, which loads it
-        p->say_wait_at = now + START_SAY_US;
-    if (now >= p->say_wait_at) {
-        if (p->wait_said) {
-            shell_eprintf(sh, "native: core 1 had no time for it in %u s: not started\n", (START_SAY_US + START_MOST_US) / 1000000u);
-            return true;
-        }
-        p->say_wait_at = now + START_SAY_US;
-        for (const prog_t *q = progs; q < progs + PROGS; q++)
-            if (q != p && q->task && runs(q)) {
-                shell_eprintf(sh, "native: waiting for core 1: %s is computing\n",
-                              script_may_control(sh, q->starter_uid) ? q->desc : "another program");
-                p->wait_said = true;
-                p->say_wait_at = shell_session_terminal(sh) ? 0 : now + START_MOST_US;
-                break;
-            }
-    }
-    if (p->say_wait_at)
-        loop_due(p->say_wait_at);
-    return false;
-}
-
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
@@ -1166,10 +1127,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         }
         return false;
     }
-    bool gives_up = !cancel && waits_too_long(p, sh);
-    if (gives_up)
-        shell_job_failed(sh);
-    if (cancel || gives_up) {           // Ctrl-C, or the session ended: native_poll() finishes up
+    if (cancel) {                       // Ctrl-C, or the session ended: native_poll() finishes up
         p->owner = NULL;
         stop(p);
         return false;
