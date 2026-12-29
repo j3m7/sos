@@ -247,6 +247,31 @@ TEST(top_blocks_leave_the_pool_whole) {
     CHECK(psheap_check());
 }
 
+// One that is given back leaves a hole for the next of its size, also when nothing larger is free: the mail reader
+// opened first and IRC second, then the reader closed and opened again.
+TEST(top_blocks_find_their_own_hole) {
+    for (size_t n = 1000; n < POOL / 2; n = n * 9 / 8 + 24) {
+        fresh(POOL);
+        void *first = psheap_alloc_top(n);
+        void *second = psheap_alloc_top(n / 3 + 40);
+        CHECK(first && second);
+        while (psheap_largest_free() >= n / 2)          // nothing else is large enough
+            CHECK(psheap_alloc(psheap_largest_free() >= n ? n / 2 : psheap_largest_free()) != NULL);
+        CHECK(!psheap_top_fits(n) && psheap_alloc_top(n) == NULL);
+        for (int again = 0; again < 3; again++) {
+            psheap_free(first);
+            CHECK(psheap_top_fits(n));
+            void *p = psheap_alloc_top(n);
+            CHECK(p == first && aligned(p) && psheap_usable(p) >= n);
+            CHECK(psheap_check());
+            if (!p)
+                break;
+        }
+        CHECK(!psheap_top_fits(n));
+    }
+    CHECK(!psheap_top_fits(0) && !psheap_top_fits(SIZE_MAX) && !psheap_top_fits(POOL));
+}
+
 TEST(foreign_pointers_are_ignored) {
     fresh(POOL);
     void *m = malloc(32);
@@ -286,7 +311,10 @@ TEST(random_use_keeps_contents_and_figures) {
             blk[i] = NULL;
             continue;
         }
+        bool fits = psheap_top_fits(n);
         blk[i] = seed & 0x1000000 ? psheap_alloc_top(n) : psheap_alloc(n);
+        if (seed & 0x1000000 ? fits != !!blk[i] : blk[i] && !fits)
+            CHECK(!"psheap_top_fits() was wrong");
         if (!blk[i])
             continue;
         CHECK(aligned(blk[i]));
@@ -318,6 +346,7 @@ TEST_MAIN(
     RUN(huge_requests_are_refused);
     RUN(resize_in_place);
     RUN(top_blocks_leave_the_pool_whole);
+    RUN(top_blocks_find_their_own_hole);
     RUN(foreign_pointers_are_ignored);
     RUN(random_use_keeps_contents_and_figures);
 )

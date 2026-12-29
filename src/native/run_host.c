@@ -18,6 +18,7 @@
 #include "core/config.h"
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
+#include "core/core1_mem.h"
 #include "core/core1_places.h"
 #include "core/core1_tick.h"
 #include "core/heap.h"
@@ -337,9 +338,9 @@ static const char *size_said(size_t n, char *to, size_t cap) {
 static const char *no_memory(size_t arena) {
     static char why[128];
     char is[16], wants[16];
-    size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
-    if (most >= arena)                  // it is SRAM that lacks
+    if (heap_psram_top_fits(core1_mem_piece(arena)))    // it is SRAM that lacks
         return "not enough memory";
+    size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
     snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s (native -m <size> asks for less)",
              size_said(most, is, sizeof is), size_said(arena, wants, sizeof wants));
     return why;
