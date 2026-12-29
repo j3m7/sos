@@ -826,6 +826,11 @@ int sos_rng_seed(unsigned char *output, unsigned int sz);
     // #define NO_CERTS
     // #define NO_SIG_WRAPPER
 
+/* Either would put secp256k1 in TLS's hello, and let a certificate bring curve parameters of its own. */
+#if defined(WOLFSSL_CUSTOM_CURVES) || defined(HAVE_ECC_KOBLITZ)
+#error "secp256k1 comes from SOS's patch alone (docs/design/signing.md section 4)"
+#endif
+
 #ifdef __cplusplus
 }
 #endif

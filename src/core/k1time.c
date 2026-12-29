@@ -35,11 +35,16 @@ typedef struct {
     uint8_t priv[K1KEY_PRIVATE], pub[K1KEY_PUBLIC], again[K1KEY_PUBLIC], hash[32], sig[64];
 } job_t;
 
-// wolfCrypt's memory, and with it our own blocks' (HEAP_FILES), seen at each of wolfCrypt's requests.
+// The memory in use, seen after each of wolfCrypt's requests: its own and k256.c's block are HEAP_NET,
+// k1key.c's HEAP_FILES.
+static int64_t in_use(void) {
+    return (int64_t)heap_tag_used(HEAP_NET) + (int64_t)heap_tag_used(HEAP_FILES);
+}
 static int64_t most;
-static void note(int64_t in_use, size_t block) {
+static void note(int64_t wolfcrypts, size_t block) {
+    (void)wolfcrypts;
     (void)block;
-    int64_t now = in_use + (int64_t)heap_tag_used(HEAP_FILES);
+    int64_t now = in_use();
     if (now > most)
         most = now;
 }
@@ -75,7 +80,7 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
                          (unsigned)j->heap[i], (unsigned)j->stack[i]);
         return end(j);
     }
-    int64_t before = cryptoheap_in_use() + (int64_t)heap_tag_used(HEAP_FILES);
+    int64_t before = in_use();
     most = before;
     cryptoheap_watch_fn theirs = cryptoheap_watch(note);
     stackmon_repaint();
