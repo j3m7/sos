@@ -524,10 +524,10 @@ TEST(an_attempt_saves_the_other_count_from_a_full_track) {
     for (unsigned i = 0; i < FAILCOUNT_SUDO_CAPACITY - 4; i++)
         CHECK(failcount_sudo_attempt());
     CHECK(failcount_sudo_clear());
-    silent_program = true;
+    silent_program = fail_erase = true;        // the marker stays
     for (unsigned i = 0; i < 9; i++)
         CHECK(!failcount_sudo_attempt());
-    silent_program = false;
+    silent_program = fail_erase = false;
     CHECK(failcount_attempt());
     reboot();
     CHECK_EQ(failcount_sudo_get(), 9);
