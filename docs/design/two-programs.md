@@ -30,7 +30,7 @@ keep the rules they have. A second program is put into the free place of the run
 loops. A wait hands over to the other place instead of putting core 1 to sleep. (The first draft turned every wait into a state; this is less new code for the same.)
 
 - **What the hand-over saves:** r4 to r11, lr, s16 to s31, the stack pointer and its limit. The limit is lifted first, then the pointer moves, then the new limit is set: an interrupt in between would fault otherwise.
-- **The loop that started the task stays on core 1's own stack,** and only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
+- **The loop that started the task stays on core 1's own stack:** it gives the turns, so a hand-over goes through it. Only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
 - **How deep they get** is measured for each by itself. `core1_stack_peak()` looks from the bottom up and would take a small stack down there for 32 KB in use, so it has to know them.
 
 **When a program gives way:** at a call that has to wait, and at any other call once it has had core 1 for 10 ms. Not at each call: a program that asks for the clock would hand core 1 to one that
@@ -55,7 +55,7 @@ two the end of one nap would take the other's alarm away.
 | Memory: the block and the arena. Core 1's runner gives out one, and only while it is idle | `core1.c` |
 | The MPU's table | `core1.c` |
 | The heartbeat: what it waits for, and its progress. With one, a program that waits would make the other's computing count as idle | `core1_pulse` |
-| The time on core 1, for `time` | `meter.c` |
+| The time on core 1, for `time`: the runner says whose it is, and the sampler counts it for that line | `meter.c` |
 
 For native programs all of these move to the place. `core1_stop()` still means the whole task, and marks both: the commands that wipe the board need that. They call nothing but
 `core1_poll()` while they wait, so the stop rule, the ring and the end of the task have to run from there, not from `native_poll()`.
@@ -103,7 +103,7 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
 | Full screen (`taskscreen.c`) | one on the board | one for each program, in different sessions |
 | The question at the terminal, standard input, the output's end | one | one each |
 | The number by which a shell's job knows its program | one | the same kind, looked up in both places |
-| Core 1's time for `time` | sampled, for one line | the runner adds up each program's own |
+| Core 1's time for `time` | sampled, for one line | sampled as before, for the line the runner names |
 
 **Who asks** follows from the place, never from anything the program says.
 
@@ -113,7 +113,7 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
   question too, and that program is then stopped as if its shell had gone. The question has to be looked up by its job as well.
 - **The one full screen has no owner.** A program that ends unseen forgets the screen, also when it is the other's; while one has it, the other's read of its input gets `EBUSY`, its wait on connections
   looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` has to ask whether *this* program has the screen.
-- **`core1` shows the age of the task,** which isn't the program's once there are two.
+- `core1` showed the age of the task and not the program's: done in step 3.
 
 **Fair turns.** In each pass of its loop core 0 serves one request of each program at most, and starts with a different one each time. That is enough for two: nobody waits for
 more than one request of the other's. A budget by time, as multitasking.md §3 has it, comes with four programs, or earlier if a measurement asks for it.
