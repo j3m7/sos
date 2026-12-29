@@ -264,9 +264,10 @@ joined the LAN with its own network up, the chip left one request of the driver 
 16): timeout`); it was connected 2 s later.
 
 WPA3 on both networks at once, the same day with three boards: a Pico Plus 2 W joined one Pico 2 W's network with
-WPA3 and had the other as a WPA3 client on its own. All three got into each other's SSH where they should, also
-after the client joined anew, after the board joined anew, and after its restart (the client was back in 10 s).
-A host in the LAN reached for a client that was there: no answer.
+WPA3 and had the other as a WPA3 client on its own. The board got as far as the login of the network it had
+joined, and the client as far as the board's, also after the client joined anew, after the board joined anew, and
+after its restart. A host in the LAN that reaches for a client that is there, with forwarding off, gets no answer
+([forwarding.md](forwarding.md) §9).
 
 Not run: a router that changes its channel;
 phones and laptops.

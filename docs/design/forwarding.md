@@ -154,11 +154,13 @@ else is said:
 | Names from outside; a name that isn't there | found; "failed" at once |
 | Restart of the board | the rules and the setting are back, and so is the client |
 | Own network with WPA3, the LAN with WPA2 | the client reaches the host |
-| 4 MB from the host's web server to the client, on the Pico 2 W | 107 to 119 KB/s through the board, 146 to 158 straight over the LAN, 3 and 4 times; all bytes there, no pool ran short |
-| Core 0's stack | 4.9 of 8 KB at most |
+| 4 MB from the host's web server to the client, on the Pico 2 W | 107 to 119 KB/s through the board (4 times), 146 to 158 straight over the LAN (3 times); as many bytes as were sent, no pool ran short |
+| Core 0's stack | 4.8 of 8 KB at most |
 
-With WPA3 on the board's own network 2 of the first 20 pings through it were lost, none of the next 40: the client's
-Wi-Fi link had dropped 26 s after it joined, and was back 4 s later.
+With WPA3 on the own network of the Pico 2 W, pings through it were lost in two runs: 5 of 10 in one, and in the
+other 2 of the first 20, none of the next 40. In the second the client's Wi-Fi link dropped at about that time, 26 s
+after it had joined, and was back 4 s later. The first run didn't keep the client's log. The Pico Plus 2 W lost none
+of 10.
 
 Not run: UDP other than DNS, "time exceeded", the tunnel beside it, and a change of rules under load (host tests have
 those); clients on the internet, which takes a route in the router; phones and laptops; speed with the Pico Plus 2 W
