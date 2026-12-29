@@ -1,8 +1,8 @@
 # Signing firmware on the board: design note
 
-Status (2026-12-29): **proposed, nothing is built.** The user asked for a board that makes a signing key, signs a
+Status (2026-12-29): **agreed, nothing is built yet.** The user asked for a board that makes a signing key, signs a
 `sos.bin` with it and checks signatures, in the standard image, with wolfSSL patched so that the curve stays out of
-TLS, and with keys and images that the PC's tools take and make too. The rest of §2 is recommended and open. The wolfSSL
+TLS, and with keys and images that the PC's tools take and make too. The rest of §2 was recommended here, and taken with the user's go-ahead to build it. The wolfSSL
 patch (§4), the key file (§5) and the sealing (§6) were tried on a PC; nothing has run on a board. It
 builds on [ota.md](ota.md) §8 and changes what that section says about wolfCrypt's curve.
 
@@ -39,10 +39,10 @@ both, and an image signed on either side is accepted by both. One limit: on the 
 | 2 | The curve's code | **Taken:** wolfCrypt's, patched so that TLS and certificates can't use it (§4) |
 | 3 | The files | **Taken:** those of the PC's tools: a PEM key, and the image as `picotool` signs it |
 | 4 | Protecting the key | *Follows from 3:* the file's mode, and the card's encryption. `picotool` can't open a key with a password, so the file has none (§5) |
-| 5 | Who may sign | *Recommended:* whoever can read the key file, as on a PC. A console-only rule would protect nothing: who can read the file can copy it and sign elsewhere |
-| 6 | What checks a signature | *Recommended:* `k256.c`, as today, also straight after signing. It shares no curve code with the signer |
-| 7 | A key this board trusts | *Recommended:* allowed, and `sign` and `signkey` warn each time the key is the running image's or in a valid boot key slot (§8) |
-| 8 | An image with a second block, from `picotool seal` on a `.bin` | *Recommended:* refused, with a message of its own (§6.1) |
+| 5 | Who may sign | **Taken:** whoever can read the key file, as on a PC. A console-only rule would protect nothing: who can read the file can copy it and sign elsewhere |
+| 6 | What checks a signature | **Taken:** `k256.c`, as today, also straight after signing. It shares no curve code with the signer |
+| 7 | A key this board trusts | **Taken:** allowed, and `sign` and `signkey` warn each time the key is the running image's or in a valid boot key slot (§8) |
+| 8 | An image with a second block, from `picotool seal` on a `.bin` | **Taken:** refused, with a message of its own (§6.1) |
 
 ## 3. The commands
 
@@ -224,7 +224,7 @@ Every SOS `.bin` is sealed with a hash already. `picotool seal` doesn't replace 
 
 The same happens without a signature: `picotool seal --hash` on a `.bin` appends an unsigned block.
 
-*Recommended:* that stays so. `update install` takes one shape because the boot ROM acts on items that no hash covers (ota.md §8), and
+That stays so (decision 8). `update install` takes one shape because the boot ROM acts on items that no hash covers (ota.md §8), and
 a chain of blocks is what that rule is for. `sign` and `verify` recognise the case and say what to do:
 "sealed again by picotool: seal sos.unsealed.elf instead, or use 'sign' on the original".
 
@@ -341,7 +341,6 @@ Step 2 is useful by itself: it needs no key made on a board.
 
 ## 12. Open
 
-1. The rows of §2 marked *Recommended*.
-2. Whether a production key may be made on a board of its own that no agent's machine is ever connected to (§8).
-3. Whether `bootkey add`'s proof and approval should be made on a board too. The text they sign isn't an image, so it would be
+1. Whether a production key may be made on a board of its own that no agent's machine is ever connected to (§8).
+2. Whether `bootkey add`'s proof and approval should be made on a board too. The text they sign isn't an image, so it would be
    a command of its own. With the PEM file, `openssl` on a PC does it today.
