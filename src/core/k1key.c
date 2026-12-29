@@ -14,10 +14,6 @@
 
 #include "core/heaptag.h"
 
-// Either would put the curve in TLS's hello, and let a certificate bring curve parameters of its own.
-#if defined(WOLFSSL_CUSTOM_CURVES) || defined(HAVE_ECC_KOBLITZ)
-#error "secp256k1 comes from SOS's patch alone (docs/design/signing.md §4)"
-#endif
 #ifndef SOS_ECC_SECP256K1
 #error "k1key.c needs SOS_ECC_SECP256K1 (config/user_settings.h)"
 #endif

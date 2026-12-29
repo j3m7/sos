@@ -3,7 +3,8 @@
 //
 // src/core/k1key.c with the firmware's wolfSSL (tests/wolfssh_host): keys and signatures against
 // k256.c and OpenSSL, and what keeps the curve out of TLS (docs/design/signing.md §4): no OID, no
-// encoded key and no certificate reaches it. The hello's groups are test_tls_yield.c's.
+// encoded key and no certificate reaches it. TLS's client names its
+// groups itself (src/tls/tls.c), so its hello can't show it.
 
 #include "core/k1key.h"
 
@@ -135,6 +136,18 @@ TEST(without_memory) {
             CHECK(r == K1KEY_FAILED ? !memcmp(out, none, 64) : r == K1KEY_OK && allocs < at);
         }
     }
+    allocs = fail_at = 0;
+    CHECK_EQ(k1key_make(priv, pub), K1KEY_OK);
+    for (long at = 1, all = allocs; at <= all; at++) {
+        if (at > 40 && at <= all - 40 && at % 97)
+            continue;
+        fail_at = at;
+        allocs = 0;
+        k1key_result_t r = k1key_make(priv, pub);
+        CHECK(r == K1KEY_FAILED ? !memcmp(priv, none, 32) && !memcmp(pub, none, 64)
+                                : r == K1KEY_OK && allocs < at);
+    }
+    fail_at = 0;
     CHECK_EQ(wolfSSL_SetAllocators(NULL, NULL, NULL), 0);
 }
 

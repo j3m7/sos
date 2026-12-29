@@ -109,7 +109,7 @@ configuration of its own:
 by name (`wc_ecc_get_curve_idx_from_name()`) does find the curve. In TLS only the OpenSSL-style curve list uses that, which SOS doesn't build.
 
 **These stay as tests:** those two rules, the lookups and refusals above on the host, a TLS handshake whose ClientHello doesn't list group 22,
-and a lint that neither option is defined.
+and an `#error` in `user_settings.h`, which every file that uses wolfSSL reads, if either option is defined.
 
 **Timing.** The generic code is built with `ECC_TIMING_RESISTANT`: a ladder for the multiplication, and a blinded inverse for the
 nonce. That is wolfCrypt's claim, not measured here. `k256.c` takes no such care, so it never sees a secret.
