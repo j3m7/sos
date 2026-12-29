@@ -63,11 +63,11 @@
 #include "core/loopwake.h"
 #include "core/dmaguard.h"
 #include "core/memguard.h"
+#include "core/secrets.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/memhold.h"
 #include "core/memlimit.h"
 #include "core/polltime.h"
-#include "core/secrets.h"
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
@@ -3446,9 +3446,7 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
 #endif
 #if SOS_HAVE_NATIVE
                                                       make_commands,
-#ifdef SOS_TEST_COMMANDS                // as the calls it is for (docs/design/program-net.md)
                                                       secret_commands,
-#endif
 #endif
 #if SOS_HAVE_IRC
                                                       irc_commands,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A program's calls on connections (progconn.h, docs/design/program-net.md §2). PROVISIONAL: in test builds
-// only, until two programs have used each call; then they are a promise as the others are (native/abi.h).
+// A program's calls on connections (progconn.h, docs/design/program-net.md §2). The numbers and structures
+// are a promise, as the others are (native/abi.h): a structure begins with its size and grows only at its end.
 // No SOS header is needed, since the programs' own library has a copy of this file.
 
 #ifndef SOS_PROGCONN_ABI_H
