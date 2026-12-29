@@ -1,9 +1,8 @@
 # Signing firmware on the board: design note
 
-Status (2026-12-29): **agreed, nothing is built yet.** The user asked for a board that makes a signing key, signs a
+Status (2026-12-29): **built,** but for the last board runs (§11). The user asked for a board that makes a signing key, signs a
 `sos.bin` with it and checks signatures, in the standard image, with wolfSSL patched so that the curve stays out of
-TLS, and with keys and images that the PC's tools take and make too. The rest of §2 was recommended here, and taken with the user's go-ahead to build it. The wolfSSL
-patch (§4), the key file (§5) and the sealing (§6) were tried on a PC; nothing has run on a board. It
+TLS, and with keys and images that the PC's tools take and make too. The rest of §2 was recommended here, and taken with the user's go-ahead to build it. It
 builds on [ota.md](ota.md) §8 and changes what that section says about wolfCrypt's curve.
 
 ## 1. The problem
@@ -294,9 +293,10 @@ board that only you ever connect to could meet it. Whether it may is a decision 
 
 | | |
 |---|---|
-| Image, Plus 2 W | 1,080 B for the curve. The commands and the sealing: to be measured |
-| Image, standard Pico 2 W | to be measured, and more: `updimg.c`, `updrules.c` and `k256.c` are built today only with slots and a card, so this build gains them as well. They move to every build with a card |
-| Static RAM | none for the curve |
+| Image, Plus 2 W | 20.2 KB for all of it |
+| Image, standard Pico 2 W | 23.6 KB: `updimg.c`, `updrules.c` and `k256.c`, built before only with slots and a card, are now in every build with a card |
+| Image, `pico2w-ota` | 16.9 KB |
+| Static RAM | none |
 | Heap while signing | about 6.5 KB at most on a 64-bit PC, and 4.3 KB for each key structure. On the board: to be measured |
 | Stack, and time for one signature | **to be measured first** (§11, step 1) |
 
@@ -306,7 +306,7 @@ board that only you ever connect to could meet it. Whether it may is a decision 
   allocates nothing there ([card-jobs.md](card-jobs.md) §4) and wolfCrypt allocates throughout, the random generator answers only on core 0, and
   `sign` would be refused while a script runs.
 - **The stack** is core 0's 8 KB, shared with interrupts. This generic code is probably new to the board: P-256 and P-384 have their own.
-- **The smallest room** is the `pico2w-ota` build's: 1,925 KB of 2,016 on 2026-12-27.
+- **The smallest room** is the `pico2w-ota` build's: 1,936 KB of 2,016 with this, on 2026-12-29.
 
 ## 10. Tests
 
