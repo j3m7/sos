@@ -445,9 +445,10 @@ int tests(void) {
     doing = "one that computes is asked to stop";
     start(0, p_counts);
     start(1, p_counts);
-    core0_in(1000, STOP, 1);
+    core0_in(2000000, STOP, 1);         // after some turns: both have begun
     run_for(6000);
-    CHECK(data[0][0] > data[1][0] / 2);
+    say("  beside %s: %lu rounds, and %lu\n", doing, (unsigned long)data[0][0], (unsigned long)data[1][0]);
+    CHECK(data[1][0] > 1000 && data[0][0] > data[1][0] / 2);
     fine = false;
 
     doing = "faults";
