@@ -242,19 +242,25 @@ Done on 2026-12-29 with two Pico 2 Ws, one with both networks and one as its cli
 | Case | Result |
 |---|---|
 | SSH from the LAN and from the client | both get in |
-| The client, with a route to the LAN through the board | no answer from the board's LAN address or the router; `fw` counts 6 packets dropped |
+| The client, with a route to the LAN through the board | no answer from the board's LAN address or the router; `fw` counts 6 packets dropped on `ap` |
+| A host in the LAN, with a route to the board's network through the board | no answer to pings or SSH from the board's own address there, nor from a client's; `fw` counts 9 packets dropped on `wifi` |
 | The board joins its LAN again; `wifi scan` | the client gets 19 of 20 and 8 of 8 replies |
 | The saved network isn't there, for a minute | the client gets 60 of 60 replies |
 | The LAN comes later: channel 6 to 4 | 23 of 25 replies, never 2 lost in a row |
 | Restart with the LAN there | the board's network is up 0.3 s after the join in the first run; a WPA2 client is back in about 3 s, a WPA3 client in about 12 s |
 | Restart without the LAN | the board's network is up 33 s after power-on |
-| A board with the defaults joins another's network | its own moves to 172.22.4.1, with the old passphrase still while a new one waits |
+| A board with the defaults joins another's network | its own moves to 172.22.4.1; after a restart both are back, with that address |
+| A new passphrase waits, and a route makes the address move | the client gets back in with the old passphrase, and has an address of the new network |
 | The same with an address that root set | its own stays off and `wifi ap` says why; the join stays |
 | `join off` while both run | from the next `wifi ap on`; then the board has no address or route on the LAN |
 
 A board that joined with WPA3 doesn't come back when the network is set to WPA2 only: that is how a client
-is meant to act ([README.md](../../src/net/README.md), "WPA2 or WPA3"). One attempt in that last case got an
-SSH answer from the LAN right after the board had left it; 36 more, the same steps among them, got none.
+is meant to act ([README.md](../../src/net/README.md), "WPA2 or WPA3").
+
+Two things were seen once each and not explained. In the `join off` case, one SSH attempt from the LAN was
+answered right after the board had left it; 36 more, the same steps among them, were not. And while the board
+joined the LAN with its own network up, the chip left one request of the driver unanswered (`do_ioctl(2, 263,
+16): timeout`); it was connected 2 s later.
 
 Not run: WPA3 on both networks at once, which takes a third board; a router that changes its channel;
 phones and laptops.
