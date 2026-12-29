@@ -56,8 +56,8 @@ regions are needed. Its registers are kept whole during a call. The connection c
   `jobs`, `fg` and `kill` are the place for it.
 
 **In two stages.** First a switch only when a program waits: enough for a mail reader beside an IRC client. Then a
-timer, so that a program that only computes can't keep the others out. SysTick marks the end of a turn, and the switch is made in PendSV, at the lowest
-priority: SysTick's own is the highest unless set, and it would cut into the pause for a flash write.
+timer, so that a program that only computes can't keep the others out. Built as core 1's own timer alarm, which rings the bell that core 0 uses to take a program out
+([two-programs.md](two-programs.md) §2): one way out of a program, and no SysTick or PendSV.
 
 **Not in it:** programs that start one another, threads, shared libraries, swapping to the card, the
 Pico 2 W (it has no PSRAM and no native programs).

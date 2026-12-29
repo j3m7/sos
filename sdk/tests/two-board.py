@@ -176,8 +176,11 @@ def waits():
     with Beside("native loop", 1.0):
         began = time.monotonic()
         out = lines(p, ["native hello"] * 10)
-        say(exact("hello", out) == 10, f"ten start beside one that computes: {(time.monotonic() - began) * 100:.0f} ms each")
+        took = (time.monotonic() - began) * 100
         stop("loop")
+    began = time.monotonic()
+    out += lines(p, ["native hello"] * 10)
+    say(exact("hello", out) == 20, f"ten start beside one that computes: {took:.0f} ms each, alone {(time.monotonic() - began) * 100:.0f}")
     with Beside("native loop", 1.0):            # both compute: each has its turns
         t = threading.Thread(target=lambda: p.run("native loop", 60))
         t.start()
@@ -289,12 +292,12 @@ def turns():
 
     alone = sorted(spins() for _ in range(3))[1]
     say(alone > 1000, f"computes alone: {alone} ms")
-    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 6),
+    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.5),
                              ("native loop", "one that computes too", 2.2)):
         with Beside(line):
             took = spins()
             stop(line.split()[1])
-        say(0 < took < alone * most, f"beside {name}: {took} ms, {took / alone * 100 - 100:+.1f} %")
+        say((1.7 if "loop" in line else 0.98) * alone < took < alone * most, f"beside {name}: {took} ms, {took / alone * 100 - 100:+.1f} %")
     global q
     q.close()
     a = shell(args.user, "-tt")

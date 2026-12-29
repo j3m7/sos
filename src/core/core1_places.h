@@ -25,6 +25,8 @@
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
 #define CORE1_TURN_US      10000u       // a program gives way after so long, if the other has something to do
 
+#define CORE1_LEAST_US     100u         // ... and has at least so long before one whose wait is over has it back
+
 typedef struct {                        // code that stands still: its other registers are on its stack
     uint32_t limit, sp;
 } core1_stand_t;
@@ -47,6 +49,8 @@ struct core1_place {
     volatile uint32_t waits, beats;
     bool idle;                          // the turn it has just given up is one of a wait
     uint64_t until;                     // ... for that time, or something core 0 does
+    uint64_t had;                       // microseconds of core 1, to compare with the other's
+    bool owes;                          // it had much more than the other, which comes first until they are even
     core1_stand_t stand;
 };
 

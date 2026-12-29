@@ -92,19 +92,38 @@ static bool has_program(const core1_place_t *q) {
     return st == CORE1_START || st == CORE1_RUNNING;
 }
 
-// Whether the other place is to have its turn before `p` goes on. One that begins, that core 0 wants to end, or whose
-// wait is over has it at once; one that was going on when it gave way, after `p` has had its time.
-static bool other_is_due(const core1_place_t *p) {
-    uint64_t now = time_us_64();
-    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
-        if (q == p || !has_program(q))
-            continue;
-        if (q->state == CORE1_START || core1_place_leaves(q))
-            return true;
-        if (q->idle ? q->news || now >= q->until : now - turn_from >= CORE1_TURN_US)
-            return true;
+// When `q`, the other place, is to have its turn although `p` could go on. One that begins, or that waits and is to end,
+// has it at once. So has one whose wait is over, but for two things that keep many short waits from taking all of core 1:
+// `p` has a moment first, and once `q` has had a turn's length more than `p`, `p` catches up before.
+static uint64_t due(const core1_place_t *p, core1_place_t *q) {
+    if (!has_program(q))
+        return UINT64_MAX;
+    if (q->state == CORE1_START || (q->idle && core1_place_leaves(q)))
+        return 0;
+    if (!q->idle)
+        return turn_from + CORE1_TURN_US;
+    uint64_t at = q->news ? 0 : q->until;
+    if (at == UINT64_MAX)
+        return at;
+    uint64_t more = q->had > p->had ? q->had - p->had : 0;
+    if (more > CORE1_TURN_US)
+        q->owes = true;
+    uint64_t first = turn_from + (q->owes && more > CORE1_LEAST_US ? more : CORE1_LEAST_US);
+    return at > first ? at : first;
+}
+
+static uint64_t other_due(const core1_place_t *p) {
+    uint64_t at = UINT64_MAX;
+    for (core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
+        uint64_t t = q == p ? UINT64_MAX : due(p, q);
+        if (t < at)
+            at = t;
     }
-    return false;
+    return at;
+}
+
+static bool other_is_due(const core1_place_t *p) {
+    return time_us_64() >= other_due(p);
 }
 
 static void alarm_off(void) {
@@ -115,14 +134,7 @@ static void alarm_off(void) {
 
 // The timer takes the program out when the other one's sleep ends or its turn comes, just as core 0's bell does.
 static void set_turns_end(const core1_place_t *p) {
-    uint64_t at = UINT64_MAX;
-    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
-        if (q == p || !has_program(q))
-            continue;
-        uint64_t due = q->idle ? q->until : turn_from + CORE1_TURN_US;
-        if (due < at)
-            at = due;
-    }
+    uint64_t at = other_due(p);
     if (at == UINT64_MAX) {
         alarm_off();
         return;
@@ -172,6 +184,10 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
     p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
     p->idle = false;
+    p->had = 0;                         // even with the other one
+    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
+        if (q != p && q->state == CORE1_RUNNING)
+            p->had = q->had;
     __dmb();
     p->state = CORE1_RUNNING;
 }
@@ -190,6 +206,16 @@ static void idle(uint8_t waiting, uint64_t until) {
     alarm = FOR_IDLE;
     core1_pulse.beats++;
     core1_sleep(until);
+}
+
+// One that waited for long may not take as much now: two turns' length at most. (With one, no debt would ever be large
+// enough for due().)
+static void turn_begins(core1_place_t *p) {
+    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
+        if (q != p && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
+            p->had = q->had - 2 * CORE1_TURN_US;
+    p->owes = false;
+    turn_from = time_us_64();
 }
 
 void core1_places_run(void *stack) {
@@ -216,8 +242,9 @@ void core1_places_run(void *stack) {
             core1_turns += turn != p;
 #endif
             turn = p;
-            turn_from = time_us_64();
+            turn_begins(p);
             core1_turn(&loop, &p->stand);
+            p->had += time_us_64() - turn_from;
             if (p->state != CORE1_RUNNING || !p->idle) {
                 busy = true;
                 continue;
