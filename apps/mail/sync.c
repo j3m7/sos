@@ -20,6 +20,7 @@
 #define FLAGS (IMAP_FLAG_SEEN | IMAP_FLAG_ANSWERED | IMAP_FLAG_FLAGGED | IMAP_FLAG_DRAFT)     // what both sides have
 #define SET_MAX 1000                    // characters of a UID set
 #define BODY_MAX (SYNC_SIZE_CAP + SYNC_SLACK)
+#define PIECE_MAX 4096                  // written to the card at once: what one call takes
 
 typedef enum { ACT_NONE, ACT_DELETE, ACT_PURGE, ACT_MOVE } act_t;
 
@@ -63,10 +64,14 @@ struct sync {
     uint32_t body_seq;
     size_t body_n;
     bool body_on, body_done, body_over, card_failed;
+    int part;                           // <maildir>/tmp/sync.part, open while a message comes in; or -1
+    int part_error;                     // errno: the card didn't take all of it; 0: it did
+    size_t piece_n;
+    uint8_t piece[PIECE_MAX];           // of the message, not written yet
     char set[SET_MAX + 16];
     union {
-        uint8_t body[BODY_MAX];
-        uint8_t file[STATE_FILE_MAX];
+        uint8_t head[MAIL_HDR_WINDOW];  // the message's first bytes, for its summary
+        uint8_t file[STATE_FILE_MAX];   // never while a message comes in
     };
 };
 
@@ -107,6 +112,58 @@ static void on_status(void *arg, const char *tag, imap_status_t st, const char *
     imap_code_number(code, "UIDNEXT", &y->uidnext);
 }
 
+// The message goes to the card as it comes, into tmp/; only a whole one gets a name in cur/.
+static bool part_path(const sync_t *y, char out[STORE_PATH + 16]) {
+    return snprintf(out, STORE_PATH + 16, "%s/tmp/sync.part", y->o->maildir) < STORE_PATH + 16;
+}
+
+static void part_flush(sync_t *y) {
+    for (size_t at = 0; !y->part_error && at < y->piece_n;) {
+        ssize_t k = write(y->part, y->piece + at, y->piece_n - at);
+        if (k <= 0)
+            y->part_error = k ? errno : ENOSPC;
+        else
+            at += (size_t)k;
+    }
+    y->piece_n = 0;
+}
+
+static void part_drop(sync_t *y) {
+    char path[STORE_PATH + 16];
+    if (y->part < 0)
+        return;
+    close(y->part);
+    y->part = -1;
+    if (part_path(y, path))
+        unlink(path);                   // or the next sync does
+}
+
+static void part_begin(sync_t *y) {
+    char path[STORE_PATH + 16];
+    part_drop(y);
+    y->piece_n = 0;
+    y->part_error = y->card_failed ? EIO : ENAMETOOLONG;
+    if (!y->card_failed && part_path(y, path)) {
+        y->part = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        y->part_error = y->part < 0 ? errno : 0;
+    }
+}
+
+static void part_add(sync_t *y, const uint8_t *b, size_t n) {
+    if (y->body_n < sizeof y->head)
+        memcpy(y->head + y->body_n, b, n < sizeof y->head - y->body_n ? n : sizeof y->head - y->body_n);
+    y->body_n += n;
+    while (n && !y->part_error) {
+        size_t k = sizeof y->piece - y->piece_n < n ? sizeof y->piece - y->piece_n : n;
+        memcpy(y->piece + y->piece_n, b, k);
+        y->piece_n += k;
+        b += k;
+        n -= k;
+        if (y->piece_n == sizeof y->piece)
+            part_flush(y);
+    }
+}
+
 static void on_body(void *arg, uint32_t seq, const char *section, const uint8_t *b, size_t n, bool done) {
     sync_t *y = arg;
     if (y->take != TAKE_BODY || strcmp(section, y->headers ? "BODY[HEADER]" : "BODY[]"))
@@ -118,6 +175,7 @@ static void on_body(void *arg, uint32_t seq, const char *section, const uint8_t 
         y->body_seq = seq;
         y->body_n = 0;
         y->body_done = y->body_over = false;
+        part_begin(y);
     }
     if (y->body_done)
         return;
@@ -125,8 +183,7 @@ static void on_body(void *arg, uint32_t seq, const char *section, const uint8_t 
     if (y->body_over || n > BODY_MAX - y->body_n) {
         y->body_over = true;
     } else if (n) {
-        memcpy(y->body + y->body_n, b, n);
-        y->body_n += n;
+        part_add(y, b, n);
     }
     y->body_done = done;
 }
@@ -143,6 +200,7 @@ static void on_fetch(void *arg, const imap_fetch_t *f) {
     } else if (y->take == TAKE_BODY) {
         if (y->body_on && y->body_done && f->has_uid && f->seq == y->body_seq)
             take_message(y, f->uid);
+        part_drop(y);                   // if it wasn't taken
         y->body_on = false;
     }
 }
@@ -729,34 +787,22 @@ static bool drop_gone(sync_t *y) {
 
 // --- downloading ---------------------------------------------------------------------------------------
 
-static bool write_message(sync_t *y, uint32_t uid, unsigned flags) {
+// The message that has come, from tmp/ to its name in cur/. False: errno, and nothing of it stays.
+static bool keep_message(sync_t *y, uint32_t uid, unsigned flags) {
     char tmp[STORE_PATH + 16], path[STORE_PATH + 64];
-    if (snprintf(tmp, sizeof tmp, "%s/tmp/sync.part", y->o->maildir) >= (int)sizeof tmp || !file_path(y, path, uid, flags)) {
-        errno = ENAMETOOLONG;
-        return false;
-    }
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0)
-        return false;
-    bool ok = true;
-    for (size_t at = 0; ok && at < y->body_n;) {
-        ssize_t k = write(fd, y->body + at, y->body_n - at);
-        if (k <= 0) {
-            ok = false;
-            errno = k ? errno : ENOSPC;
-        } else {
-            at += (size_t)k;
-        }
-    }
-    int e = errno;
-    if (close(fd) < 0 && ok) {
-        ok = false;
+    part_flush(y);
+    int e = y->part_error;
+    if (!e && (!part_path(y, tmp) || !file_path(y, path, uid, flags)))
+        e = ENAMETOOLONG;
+    if (!e) {
+        int fd = y->part;
+        y->part = -1;
+        if (close(fd) == 0 && rename(tmp, path) == 0)
+            return true;
         e = errno;
+        unlink(tmp);
     }
-    if (ok && rename(tmp, path) == 0)
-        return true;
-    e = ok ? errno : e;
-    unlink(tmp);
+    part_drop(y);
     errno = e;
     return false;
 }
@@ -782,7 +828,7 @@ static void take_message(sync_t *y, uint32_t uid) {
         y->unsaved++;
         return;
     }
-    if (!write_message(y, uid, r->flags)) {
+    if (!keep_message(y, uid, r->flags)) {
         card(y, "a message can't be written");
         y->card_failed = true;
         store_remove(&y->state, uid);
@@ -790,7 +836,7 @@ static void take_message(sync_t *y, uint32_t uid) {
     }
     r->state = (uint8_t)(STORE_HERE | (y->headers ? STORE_HEADER | (r->state & STORE_OVERSIZED) : 0));
     w->has_file = true;
-    index_put(&y->index, uid, y->headers, y->body, y->body_n);
+    index_put(&y->index, uid, y->headers, y->head, y->body_n < sizeof y->head ? y->body_n : sizeof y->head);
     if (y->headers)
         y->st->headers++;
     else
@@ -848,6 +894,7 @@ static bool download(sync_t *y, int kind) {
         }
         bool ok = run(y, c);
         y->take = TAKE_NOTHING;
+        part_drop(y);                   // one that was cut short
         if (y->unsaved && (!ok || y->card_failed || y->unsaved >= SYNC_SAVE_EVERY) && !save(y))
             return false;
         if (!ok || y->card_failed)
@@ -880,12 +927,12 @@ static void summaries(sync_t *y, bool ok) {
             continue;                   // renamed since
         size_t at = 0;
         ssize_t k = 0;
-        while (at < MAIL_HDR_WINDOW && (k = read(fd, y->body + at, MAIL_HDR_WINDOW - at)) > 0)
+        while (at < MAIL_HDR_WINDOW && (k = read(fd, y->head + at, MAIL_HDR_WINDOW - at)) > 0)
             at += (size_t)k;
         close(fd);
         if (k < 0)
             continue;
-        index_put(&y->index, r->uid, r->state & STORE_HEADER, y->body, at);
+        index_put(&y->index, r->uid, r->state & STORE_HEADER, y->head, at);
         y->st->summarized++;
     }
     if (y->index.changed && !index_save(y->index_path, y->uidvalidity, &y->index))
@@ -973,6 +1020,7 @@ bool sync_folder(sync_t *y, const sync_opts_t *o, sync_stats_t *stats) {
     y->rows = y->reqs = y->unsaved = y->nbatch = 0;
     y->take = TAKE_NOTHING;
     y->card_failed = y->body_on = false;
+    y->part = -1;
     y->files.n = 0;
     mail_session_handler(y->s, &handler, y);
     y->index_path[0] = '\0';

@@ -126,6 +126,8 @@ void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n);
 void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n);
 // From PSRAM only, from the end of the free block found (psheap_alloc_top()): a script's arena.
 void *heap_alloc_psram_top(heap_tag_t tag, size_t n);
+// Whether it would serve n bytes now (psheap_top_fits()).
+bool heap_psram_top_fits(size_t n);
 
 // The pool a block is in, by the PSRAM pool's bounds as set up at boot (§4.2): heap_release(),
 // heap_realloc() and the counters use it, so those take no class. A block stays in its pool: a
