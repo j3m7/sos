@@ -181,6 +181,7 @@ def scripts():
     for name, line, want in (("an error", "lua -e \"error('no')\"", r"^lua: .*no"),
                              ("a loop", 'lua -e "while true do end"', r"^lua: .*interrupted"),
                              ("a sleep", 'lua -e "sos.sleep(100000)"', r"^lua: .*interrupted"),
+                             ("a long call", "lua -e \"print(('a'):rep(9999):find(('.-'):rep(9)..'b'))\"", r"^lua: .*interrupted"),
                              ("no memory", "lua -e \"local t={} for i=1,1e9 do t[i]=('x'):rep(9999)..i end\"", r"^lua: .*memory")):
         out = p.run(line, 60) if name in ("an error", "no memory") else stopped_by_other(line)
         good = re.search("(?m)" + want, out) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
@@ -191,12 +192,9 @@ def scripts():
         out = lines(p, [f"lua -e \"print(sos.fault('{how}'))\"", GOOD[0]])
         say(re.search(r"^lua: .*stopped: ", out, re.M) and exact(GOOD[1], out) == 1,
             f"Lua, its C code at fault, {how}: {' '.join(re.findall('^lua: .*', out, re.M))[-120:]!r}")
-    # In C code that never looks: cut off 10 s after the stop. The second is a pattern that takes for ever.
-    for how, code in (("hang", "sos.fault('hang')"), ("a long call", "print(('a'):rep(9999):find(('.-'):rep(9)..'b'))")):
-        out = stopped_by_other(f'lua -e "{code}"')
-        good = "it was cut off" in out and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
-        say(good, f"Lua, cut off, {how}: {out.strip()[-120:]!r}")
-        fine(f"a cut script, {how}")
+    out = stopped_by_other("lua -e \"sos.fault('hang')\"")   # in C code that never looks: cut off 10 s after the stop
+    say("it was cut off" in out and exact(GOOD[1], lines(p, [GOOD[0]])) == 1, f"Lua, cut off: {out.strip()[-120:]!r}")
+    fine("a cut script")
     out = lines(p, [GOOD[0], "native -m 64K hello", "native -m 64K read_sram"] * 100, 300)
     n = exact(GOOD[1], out), exact("hello", out), len(re.findall(r"^native: .*stopped: ", out, re.M))
     say(n == (100, 100, 100), f"scripts and programs in turn: {n} of 100 each")

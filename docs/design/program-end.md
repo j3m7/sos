@@ -142,7 +142,7 @@ back, and an interrupt that comes again until it does.
 - a flash write (a setting is changed) while a program faults, and right after a ring;
 - a fault and a cut with the program's screen open, and while core 0 serves a call of its;
 - a script, a card job and the compiler straight after a program that faulted and one that was cut;
-- for scripts: every program of `core1 user list`, Lua's own faults (`sos.fault`), two scripts that are cut, each followed by a good one, and scripts and programs in turn;
+- for scripts: every program of `core1 user list`, Lua's own faults (`sos.fault`), a script that is cut, each followed by a good one, and scripts and programs in turn;
 - free memory before and after, and the time of a start and an end against main.
 
 The run of 1,000 takes a few minutes. No soak.
