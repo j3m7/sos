@@ -91,11 +91,15 @@ void core1_sleep(uint64_t until_us) { (void)until_us; __wfe(); }
 
 // --- core 0 -------------------------------------------------------------------------------------------
 
+static bool core0_marks = true;         // the script is to be left; else the bell alone, which ends nothing
 static void core0(void) {
     REG(TIMER1) = 0;
     REG(TIMER1 + 12) = 1;
     __dsb();
-    box_cut(core1_user_regs());
+    if (core0_marks)
+        core1_user_leave();
+    else
+        box_ring();
 }
 static void core0_in(uint32_t instructions) {
     REG(TIMER1 + 8) = 0;
@@ -156,6 +160,7 @@ static core1_user_end_t __attribute__((naked, noinline)) on_its_stack(uint32_t *
 }
 
 #define LIMIT 0x100u
+// core1_user_forget() comes before it, as core 0's start has it, and before core 0's timer is set.
 static core1_user_end_t run(void (*entry)(void *), bool ticks) {
     const core1_kind_t k = {.name = "s", .entry = entry, .boxed = true, .user = true, .tick = ticks ? tick_fn : NULL,
                             .line = line_of};
@@ -163,7 +168,6 @@ static core1_user_end_t run(void (*entry)(void *), bool ticks) {
     uint32_t before, after, lim, control;
     memset((void *)&data, 0, sizeof data);
     memset(arena, 0xa5, sizeof arena);
-    core1_user_forget();
     __asm volatile("mrs %0, msp" : "=r"(before));
     __asm volatile("msr msplim, %0" : : "r"(LIMIT));     // what core 1 has from its launch
     core1_user_end_t e = on_its_stack(stack_priv + 256);
@@ -179,7 +183,7 @@ static uint32_t right;
 
 static void good_runs(void) {
     core0_off();
-    box_cut_clear();
+    core1_user_forget();
     CHECK(run(s_good, true) == CORE1_USER_FINE);
     CHECK(data.result == right);
     CHECK(data.ticks > 0 && data.tick_sum == data.ticks * (data.ticks + 1) / 2);
@@ -205,7 +209,7 @@ static void cuts(const char *name, void (*fn)(void *), uint32_t first, uint32_t 
     doing_m = 0;
     for (doing_n = first; inside < after && doing_n < 20000; doing_n += inside ? 1 : 23) {
         tick_every = 700 + doing_n % 61;        // nowhere in step with the ring
-        box_cut_clear();
+        core1_user_forget();
         core0_in(doing_n);
         CHECK(run(fn, true) == CORE1_USER_CUT);
         early += !data.entered;
@@ -214,6 +218,23 @@ static void cuts(const char *name, void (*fn)(void *), uint32_t first, uint32_t 
     }
     CHECK(early && inside == after);
     say("  %s: cut %lu times before it began, %lu in it\n", name, (unsigned long)early, (unsigned long)inside);
+}
+
+// Rung for, and not marked: at any instruction it goes on as it was, its ticks too.
+static void looks(void) {
+    doing = "a ring that isn't for it";
+    doing_m = 0;
+    core0_marks = false;
+    for (doing_n = 1; doing_n < 9000; doing_n += 7) {
+        tick_every = 700 + doing_n % 61;
+        core1_user_forget();
+        core0_in(doing_n);
+        CHECK(run(s_good, true) == CORE1_USER_FINE);
+        CHECK(data.result == right);
+        CHECK(data.ticks > 0 && data.tick_sum == data.ticks * (data.ticks + 1) / 2);
+        core0_off();
+    }
+    core0_marks = true;
 }
 
 int tests(void) {
@@ -230,10 +251,11 @@ int tests(void) {
     irq_set_exclusive_handler(TIMER1_IRQ, core0);
     irq_set_enabled(TIMER1_IRQ, true);
     ((volatile uint8_t *)0xe000e400)[TIMER1_IRQ] = 0;   // core 0 waits for nobody
-    box_cut_init();
-    box_cut_listen();
+    box_ring_init();
+    box_ring_listen();
 
     doing = "without a tick";
+    core1_user_forget();
     CHECK(run(s_good, false) == CORE1_USER_FINE);
     right = data.result;
     CHECK(right > 5 && !data.ticks);
@@ -241,11 +263,13 @@ int tests(void) {
     for (doing_n = 0; doing_n < 4; doing_n++)
         for (doing_m = 0; doing_m < 150; doing_m += 5) {
             tick_every = 700 + doing_m;
+            core1_user_forget();
             CHECK(run(ENDS[doing_n].fn, true) == ENDS[doing_n].end);
             if (ENDS[doing_n].end == CORE1_USER_FAULTED)
                 CHECK(fault_taken().program && fault_taken().cfsr);
             good_runs();
         }
+    looks();
     cuts("a script that computes", s_busy, 1, 850);         // over a tick
     cuts("one that sleeps", s_sleeps, 9, 150);
     cuts("one at its prompt", s_prompt, 17, 150);

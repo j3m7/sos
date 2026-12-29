@@ -44,6 +44,9 @@ if it is the program's (`fault_containable()`), puts them back and leaves. A fau
 **Who leaves.** Native programs (their kind's mark, `leaves`) and every task without privilege, which is each script on the Plus 2 W. A test image's boxes with privilege of their
 own don't: for them the handler waits for the reset as before.
 
+> **Changed by [two-programs.md](two-programs.md) §3:** the bell only says "look" now, and `box_go()` answers `BOX_LOOK`. Which program is to go is written in its place
+> (`core/core1_places.h`) or by a script's runner, and `leaves` is gone. The text below is how it was built first.
+
 **A cut.** Core 0 writes *which* program is to go, by the address of its registers, and rings a doorbell: an interrupt from one core to the other that neither SOS nor the parts of
 the SDK it uses take.
 

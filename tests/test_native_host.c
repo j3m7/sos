@@ -13,6 +13,7 @@
 
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
+#include "core/core1_places.h"
 #include "core/heap.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
@@ -44,8 +45,9 @@ static shell_t sh, other;
 
 // --- core 1 ------------------------------------------------------------------------------------------
 
-core1_task_t core1_task;
+static core1_place_t place;              // the one there is
 static core1_mem_t memory;
+static core1_place_job_t job_of_place;
 static native_task_t *t;                // what core 1 was given, while it has it
 static const core1_kind_t *kind;
 static bool stack_taken, no_stack, no_memory, no_start;
@@ -53,7 +55,8 @@ static unsigned ends;                   // how often core 1 was given back
 static size_t asked;
 
 bool core1_stack_take(void) { return stack_taken = !no_stack; }
-const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
+void core1_memory_give(void) { stack_taken = false; }
+core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     asked = want->arena;
     if (no_memory || memory.block || want->arena > MOST)
         return NULL;
@@ -61,56 +64,64 @@ const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
                             .arena_len = want->arena };
     memset(memory.block, 0xa5, want->block);
     memset(arena, 0xa5, want->arena);   // what the last user left
+    return &place;
+}
+const core1_mem_t *core1_place_memory(const core1_place_t *p) {
+    CHECK(p == &place);
     return &memory;
 }
-void core1_memory_give(void) {
+const char *core1_start(const core1_kind_t *k, void *arg) {
+    (void)k, (void)arg;
+    CHECK(kind);                        // asked only for whose core 1 is
+    return "core 1 is running something";
+}
+const char *core1_place_start(const core1_kind_t *k, core1_place_t *p, const core1_place_job_t *j) {
+    CHECK(p == &place && !kind);
+    if (no_start)
+        return "core 1 didn't start";
+    const core1_regions_t *r = &p->table;
+    CHECK(k->places && !k->boxed && j->patience_s == 1 && p->entry == native_entry);
+    CHECK_EQ(r->n, 2);
+    CHECK_EQ(r->at[0].start, BASE);
+    CHECK_EQ(r->at[0].end, r->at[1].start);
+    CHECK_EQ(r->at[1].end, BASE + memory.arena_len);
+    CHECK_EQ(r->may[0], CORE1_MAY_USER | CORE1_MAY_RUN);
+    CHECK_EQ(r->may[1], CORE1_MAY_USER | CORE1_MAY_WRITE);
+    CHECK(p->frames.start == r->at[1].start && p->frames.end == r->at[1].end);
+    kind = k;
+    t = p->arg;
+    job_of_place = *j;
+    p->stop = false;
+    p->state = CORE1_RUNNING;
+    return NULL;
+}
+void core1_place_give(core1_place_t *p) {
+    CHECK(p == &place && p->state != CORE1_RUNNING);
+    ends += p->state == CORE1_DONE;
+    kind = NULL;
+    t = NULL;
+    p->state = CORE1_IDLE;
     free(memory.block);
     memory = (core1_mem_t){ 0 };
     stack_taken = false;
 }
-const char *core1_start(const core1_kind_t *k, void *arg) {
-    if (kind)
-        return "core 1 is running something";
-    if (no_start)
-        return "core 1 didn't start";
-    core1_regions_t r;
-    CHECK(k->boxed && k->patience_s == 1 && k->plan(&r, &memory));
-    CHECK_EQ(r.n, 2);
-    CHECK_EQ(r.at[0].start, BASE);
-    CHECK_EQ(r.at[0].end, r.at[1].start);
-    CHECK_EQ(r.at[1].end, BASE + memory.arena_len);
-    CHECK_EQ(r.may[0], CORE1_MAY_USER | CORE1_MAY_RUN);
-    CHECK_EQ(r.may[1], CORE1_MAY_USER | CORE1_MAY_WRITE);
-    kind = k;
-    t = arg;
-    core1_task = (core1_task_t){ .state = CORE1_RUNNING };
-    return NULL;
-}
-void core1_end(void) {
-    CHECK_EQ(core1_task.state, CORE1_DONE);
-    ends++;
-    kind = NULL;
-    t = NULL;
-    core1_task.state = CORE1_IDLE;
-    core1_memory_give();
-}
 const core1_kind_t *core1_kind(void) { return kind; }
-bool core1_running(void) { return core1_task.state == CORE1_RUNNING; }
-uint32_t core1_task_seconds(void) { return 5; }
+bool core1_place_running(const core1_place_t *p) { return p->state == CORE1_RUNNING; }
+uint32_t core1_place_seconds(const core1_place_t *p) { CHECK(p == &place); return 5; }
 static unsigned told;                   // how often core 0 asked for the words
-void core1_fault_text(const fault_info_t *f, char *why, size_t cap) {
-    CHECK(!core1_running() && kind);    // over, and its memory still there
+void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap) {
+    CHECK(p->state == CORE1_DONE);      // over, and its memory still there
     told++;
     snprintf(why, cap, "/prog stopped: read of 0x%08x", (unsigned)f->addr);
 }
-void core1_cut_text(char *why, size_t cap) {
-    CHECK(!core1_running() && kind);
+void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap) {
+    CHECK(p->state == CORE1_DONE);
     told++;
     snprintf(why, cap, "/prog: stopped");
 }
-void core1_stop(void) {
-    if (kind)
-        core1_task.stop = true;
+void core1_place_stop(core1_place_t *p) {
+    CHECK(kind);
+    p->stop = true;
 }
 
 static void core1_clears(void) {
@@ -120,15 +131,17 @@ static void core1_clears(void) {
 static void core1_ends(native_end_t end, int status) {
     t->end = end;
     t->status = status;
-    core1_task.state = CORE1_DONE;
+    place.state = CORE1_DONE;
 }
 static void core1_prints(const char *s) {
     for (; *s; s++)
         t->out[t->head++ % NATIVE_OUT] = *s;
 }
 
-void native_entry(void *task) { (void)task; }     // never called: the test is core 1
-void native_tick(void) {}
+void native_entry(core1_place_t *p) { (void)p; }  // never called: the test is core 1
+void core1_places_run(void *stack) { (void)stack; }
+void core1_tick_nothing(void);
+void core1_tick_nothing(void) {}
 
 // The made-up routine: room for more than one step of the clearing, of which little is written.
 #define FIX 24u
@@ -649,17 +662,16 @@ TEST(how_it_ends) {
     fresh();                            // stopped without having made a call: as any other stop
     native("native /prog");
     loaded();
-    CHECK(kind->stops_by_cut && kind->patience_s == 1);
-    kind->cut("/prog: stopped");
-    core1_task.state = CORE1_DONE;
+    job_of_place.cut(job_of_place.of, "/prog: stopped");
+    place.state = CORE1_DONE;
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog: stopped\n"));
     nothing_held();
     fresh();                            // cut off by a fault
     native("native /prog");
     loaded();
-    kind->cut("/prog stopped: read of 0x20000000");
-    core1_task.state = CORE1_DONE;
+    job_of_place.cut(job_of_place.of, "/prog stopped: read of 0x20000000");
+    place.state = CORE1_DONE;
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog stopped: read of 0x20000000\n"));
     nothing_held();
@@ -668,7 +680,6 @@ TEST(how_it_ends) {
         fresh();
         native("native /prog");
         loaded();
-        CHECK(kind->leaves && kind->leaves() == &t->regs);
         t->fault = (fault_info_t){ .addr = 0x20000000, .program = true };
         core1_prints("before\n");
         told = 0;
@@ -751,7 +762,7 @@ TEST(a_read_that_fails) {
     core1_clears();
     fs_mem_fail_from(FS_MEM_READ, 1, FS_IO);
     polls(1000);
-    CHECK(core1_stop_asked());
+    CHECK(place.stop);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK(t->stage != NATIVE_LOADED);
     core1_ends(NATIVE_STOPPED, 0);
@@ -780,7 +791,7 @@ TEST(ctrl_c) {
             loaded();
         }
         CHECK(!step(true));
-        CHECK(core1_stop_asked());
+        CHECK(place.stop);
         polls(50);
         CHECK(when == 2 || t->stage != NATIVE_LOADED);  // nothing is loaded for a stopped one
         core1_prints("lost");
@@ -795,9 +806,9 @@ TEST(ctrl_c) {
     native("native /prog");
     loaded();
     native_forget(&other);
-    CHECK(!core1_stop_asked());
+    CHECK(!place.stop);
     native_forget(&sh);
-    CHECK(core1_stop_asked());
+    CHECK(place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
     CHECK_EQ(ends, 1);
@@ -815,14 +826,14 @@ TEST(stopped_from_elsewhere) {
     core1_prints("stuck");
     CHECK(step(false));
     kind->stop(&other);                 // another user's
-    CHECK(failed && !core1_stop_asked());
+    CHECK(failed && !place.stop);
     kind->show(&other);
     CHECK(strstr(said, "a native program is running, started by ann") && !strstr(said, "/prog"));
     said[0] = '\0';
     kind->show(&sh);
     CHECK(strstr(said, "/prog: started by ann, running, for 5 s, 2 MB of memory"));
     kind->stop(&sh);
-    CHECK(core1_stop_asked());
+    CHECK(place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(step(false));                 // its output still waits
     polls(3);
@@ -843,7 +854,7 @@ TEST(stopped_from_elsewhere) {
     CHECK(strstr(said, "the program was stopped"));
     CHECK(t && ends == 1);
     CHECK(!old(&sh, old_arg, true));
-    CHECK(t && !core1_stop_asked());
+    CHECK(t && !place.stop);
     core1_prints("late");               // ended by itself: it waits for its shell as long as it takes
     core1_ends(NATIVE_EXITED, 0);
     CHECK(step(false));
@@ -876,8 +887,8 @@ TEST(user_del_and_a_second_start) {
     native("native /prog");
     CHECK(failed && strstr(said, "core 1 is running"));
     CHECK(t && job == first && fs_mem_open_files() == 1);
-    CHECK(!native_stop_user(1001) && !core1_stop_asked());
-    CHECK(native_stop_user(1000) && core1_stop_asked());
+    CHECK(!native_stop_user(1001) && !place.stop);
+    CHECK(native_stop_user(1000) && place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
     nothing_held();
@@ -885,7 +896,7 @@ TEST(user_del_and_a_second_start) {
     sh.uid = 0;
     strcpy(sh.user, "root");
     native("native /prog");
-    CHECK(t && !native_stop_user(0) && !core1_stop_asked());
+    CHECK(t && !native_stop_user(0) && !place.stop);
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
@@ -893,7 +904,7 @@ TEST(user_del_and_a_second_start) {
     fresh();                            // nor is one that nobody started
     sh.uid = SHELL_UID_NOBODY;
     native("native /prog");
-    CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !core1_stop_asked());
+    CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !place.stop);
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
@@ -1227,7 +1238,7 @@ TEST(stops_at_a_question) {
     reads(9);
     step(false);
     person(NULL);
-    CHECK(core1_stop_asked() && !job);
+    CHECK(place.stop && !job);
     core1_ends(NATIVE_STOPPED, 0);
     polls(2);
     CHECK_EQ(ends, 1);
@@ -1242,7 +1253,7 @@ TEST(stops_at_a_question) {
         reads(9);
         step(false);
         if (cut)
-            kind->cut("core 1 was reset");
+            job_of_place.cut(job_of_place.of, "core 1 was reset");
         else
             kind->stop(&sh);
         said[0] = '\0';
@@ -1263,7 +1274,7 @@ TEST(stops_at_a_question) {
         if (gone)
             native_forget(&sh);
         polls(1);
-        CHECK(core1_stop_asked());
+        CHECK(place.stop);
         core1_ends(NATIVE_STOPPED, 0);
         polls(2);
         CHECK_EQ(ends, 1);
@@ -1285,7 +1296,7 @@ TEST(stops_at_a_question) {
     loaded();
     reads(9);
     step(false);
-    core1_stop();
+    core1_place_stop(&place);
     person("late");
     CHECK_EQ(t->mail, NATIVE_ASKED);
     core1_ends(NATIVE_STOPPED, 0);
@@ -1301,11 +1312,11 @@ TEST(stops_at_a_question) {
     reads(9);
     step(false);
     person(shell_eof);
-    CHECK(got("") && !core1_stop_asked());
+    CHECK(got("") && !place.stop);
     reads(9);
     step(false);
     person(shell_eof);
-    CHECK(core1_stop_asked() && failed && strstr(said, "asked again"));
+    CHECK(place.stop && failed && strstr(said, "asked again"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(2);
     nothing_held();
@@ -1314,7 +1325,7 @@ TEST(stops_at_a_question) {
     reads(9);
     step(false);
     person(shell_eof);
-    CHECK(got("") && !core1_stop_asked());
+    CHECK(got("") && !place.stop);
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
@@ -1595,7 +1606,7 @@ TEST(last_words) {
     while ((*from & 0xc0) == 0x80)
         from++;
     snprintf(want, sizeof want, "%s\n", from);
-    kind->cut("core 1 was reset");
+    job_of_place.cut(job_of_place.of, "core 1 was reset");
     core1_ends(NATIVE_RUNS, 0);
     CHECK(!view());
     CHECK(!strcmp(out, want));
@@ -1674,9 +1685,9 @@ TEST(a_forgotten_screen_and_the_next) {
     typeof(fs) second = fs;
     fs = first;
     screen_ends(false);                 // says that it was stopped, and leaves the Ctrl-C alone
-    CHECK(!core1_task.stop);
+    CHECK(!place.stop);
     fs = second;
-    CHECK(!view() && core1_task.stop && strstr(said, "^C"));
+    CHECK(!view() && place.stop && strstr(said, "^C"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -1693,7 +1704,7 @@ TEST(screen_stops) {
     key(0x03);
     native_poll();
     CHECK(waits() && !view() && !job);
-    CHECK(core1_task.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
+    CHECK(place.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -1725,7 +1736,7 @@ TEST(screen_stops) {
     fresh();
     screen_open();
     screen_ends(true);
-    CHECK(core1_task.stop && !job);
+    CHECK(place.stop && !job);
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();

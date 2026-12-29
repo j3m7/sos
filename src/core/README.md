@@ -155,6 +155,20 @@ reset only while idle in the runner's loop, or in a task whose kind says `resett
 no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (§3.1). The
 `core1` health check's reads are here too.
 
+## Programs that take turns (`core1_places.h`)
+
+Native programs are one task to `core1.c`, with two *places* in it (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). SOS still starts one program at a time.
+
+- **Core 1, `core1_turns.c`:** a loop on core 1's own stack gives each place its turn. The privileged code that serves a program's calls (`native/run_core1.c`)
+  runs on a stack of 2 KB for each place, at the bottom of core 1's. Where it waits it calls `core1_place_wait()`, which is a turn for the other place; core 1
+  sleeps when both wait. `core1_place_go()` is the only way into a program: it loads the place's protection table if the last program was the other's, and gives way
+  first when the other place is due (10 ms are over, or core 0 wants the other program to end).
+- **Core 0, `core1_places.c`:** each place's memory, its stop rule and its end. All of it goes on from `core1_poll()`. `core1_places_leave()` lets the loop return once the last program is collected.
+- **The bell only says "look"** (`box_ring()`, `core1_box.h`): what core 0 wants is written beside it first, in the place or for a script in `core1_user.c`. A ring takes core 1
+  out of any program that runs, and that program goes on if nothing says otherwise.
+
+The turns are tested with the real switch and fault handler in QEMU (`tests/qemu/test_two_programs.c`).
+
 ## Crypto heap (`cryptoheap.c`)
 
 Every allocation wolfSSL, wolfCrypt and wolfSSH make goes through counting allocators

@@ -785,6 +785,8 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
         src/core/core1_box_frame.c
         src/core/core1_box_sau.c
         src/core/core1_user.c
+        src/core/core1_places.c
+        src/core/core1_turns.c
         src/core/core1_user_plan.c)
 endif()
 # The commit being built (src/core/version.h), shown in the shell greeting and by `version`.

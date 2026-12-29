@@ -33,6 +33,7 @@ CORE1_PRIV static volatile uint32_t ended;
 CORE1_PRIV static core1_user_stats_t stats;
 CORE1_PRIV static core1_span_t priv_at;     // the privileged part of the stack while such a task has it
 CORE1_PRIV static box_regs_t regs;          // the task's, while it stands still
+CORE1_PRIV static volatile bool marked;     // core 0: the task is to be left
 
 // The tick of a task without privilege (docs/design/script-box.md §3.1), and its wait for a line.
 // The runner's and the alarm handler's, both on core 1; core 0 reads `in_line` and, with core 1
@@ -64,12 +65,14 @@ void core1_user_say(core1_user_end_t e) {
     core1_wake();
 }
 
-const box_regs_t *core1_user_regs(void) {
-    return &regs;
+void core1_user_leave(void) {
+    marked = true;
+    box_ring();
 }
 
 void core1_user_forget(void) {
     ended = CORE1_USER_FINE;
+    marked = false;
     tk.on = tk.in_line = false;         // a task that was cut off left them as they were
     priv_at = (core1_span_t){0};        // ... and one that core 0 reset without a cut, this
 }
@@ -241,6 +244,11 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
         core1_tick_start(k->tick);      // its first tick comes at once, and is noted
     core1_user_end_t end = CORE1_USER_FINE;
     while (end == CORE1_USER_FINE) {
+        uint32_t rings = box_rings();                   // before the look at the mark
+        if (marked) {
+            end = CORE1_USER_CUT;
+            break;
+        }
         // A tick that came while this code had the core: the task runs its function first.
         if (tk.noted && !tk.busy) {
             tk.noted = false;
@@ -250,9 +258,11 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
                 regs.exc_return = BOX_EXC_BASIC;
             }
         }
-        box_back_t back = box_go(&regs);
-        if (back != BOX_CALL) {
-            end = back == BOX_FAULT ? CORE1_USER_FAULTED : CORE1_USER_CUT;
+        box_back_t back = box_go(&regs, rings);
+        if (back == BOX_LOOK)           // it has asked for nothing: on it goes, unless it is marked
+            continue;
+        if (back == BOX_FAULT) {
+            end = CORE1_USER_FAULTED;
             break;
         }
         // Its stack pointer is its own to set: the frame is read only once it is known to lie in
@@ -303,7 +313,7 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
                     tk.line = line;
                     break;
                 }
-                if (box_cut_asked(&regs))       // the ring woke this core; box_go() says it
+                if (marked)                     // the ring woke this core; seen above
                     break;
                 __wfe();
             }
