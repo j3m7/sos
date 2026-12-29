@@ -19,6 +19,7 @@
 #include "core/core1_mem.h"
 #include "core/core1_mpu.h"
 #include "core/core1_regions.h"
+#include "core/meter.h"
 
 #define CORE1_PLACES       2u
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
@@ -35,6 +36,7 @@ struct core1_place {
     void *arg;
     core1_regions_t table;              // the MPU's, while it is its turn
     core1_span_t frames;                // where its program's stack may be, for the fault handler
+    meter_id_t line;                    // whose time it is (core/meter.h)
     // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest, DONE by the place's own code as the last thing it does.
     volatile int state;
     volatile bool stop;                 // core 0 asks it to stop
@@ -59,6 +61,9 @@ void core1_place_wait(core1_place_t *p, uint64_t until);
 // Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
+
+// It has long work of its own to do: the other place has its turn first if that is due.
+void core1_place_pause(core1_place_t *p);
 
 static inline bool core1_place_leaves(const core1_place_t *p) {
     return p->stop || p->mark;
@@ -93,9 +98,13 @@ void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap);
 
 // For core/core1.c.
 bool core1_places_running(void);        // any of them
+bool core1_places_stopping(void);       // one runs, and all that do were asked to stop
 void core1_places_stop(void);           // all: the task is to end
-void core1_places_poll(void);           // the stop rule for each, and the end of the task
+// The stop rule for each, and the end of the task. Not NULL: core 1 has to be reset, over the one with this name. Then
+// core1_places_cut() for all.
+const char *core1_places_poll(void);
+void core1_places_cut(const char *why);
 void core1_places_leave(bool leave);    // core 1: the task may end now, or (false) not any more
-size_t core1_places_deepest(const uint32_t *stack);     // the most any place has used of its stack
+size_t core1_places_deepest(const uint32_t *stack, uint32_t pattern);   // the most a place has used of its stack
 
 #endif

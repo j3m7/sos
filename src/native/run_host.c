@@ -18,6 +18,8 @@
 #include "core/config.h"
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
+#include "core/core1_places.h"
+#include "core/core1_tick.h"
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -48,6 +50,7 @@
 // All core 0 knows of one program.
 typedef struct {
     native_task_t *task;                // NULL: none
+    core1_place_t *place;               // on core 1, while there is a task
     fs_file_t file;                     // open while it is loaded
     bool file_open;
     unsigned piece;                     // the one being read, and how much of it is in
@@ -104,20 +107,16 @@ static void *job_of(const prog_t *p) {
     return (void *)(uintptr_t)p->gen;
 }
 
-// Whether core 1 still has it, whether it has been asked to end, and asking it to: core 1's one task until step 3.
 static bool runs(const prog_t *p) {
-    (void)p;
-    return core1_running();
+    return core1_place_running(p->place);
 }
 
 static bool stopping(const prog_t *p) {
-    (void)p;
-    return core1_stop_asked();
+    return p->place->stop;
 }
 
 static void stop(prog_t *p) {
-    (void)p;
-    core1_stop();
+    core1_place_stop(p->place);
 }
 
 static uint32_t out_waiting(const prog_t *p) {
@@ -147,36 +146,30 @@ static void finish(prog_t *p) {
     p->task = NULL;
     p->stop_elsewhere = false;
     p->stop_free_at = 0;
-    __dmb();
-    core1_end();
+    core1_place_give(p->place);         // its memory, and core 1 when it was the last
+    p->place = NULL;
 }
 
 // --- the kind ----------------------------------------------------------------------------------------
 
-// core1.c asks after its task, which is one program until step 3.
-static prog_t *const only = &progs[0];
-
-static bool native_plan(core1_regions_t *t, const core1_mem_t *mem) {
-    const prog_t *p = only;
-    return p->task && mem->arena && box_regions(t, &p->task->at.mem);
-}
-
-static void native_cut(const char *why) {
-    prog_t *p = only;
+static void native_cut(void *of, const char *why) {
+    prog_t *p = of;
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
 static const char *native_detail(void) {
-    return only->desc;
+    for (const prog_t *p = progs; p < progs + PROGS; p++)
+        if (p->task)
+            return p->desc;
+    return "a program";
 }
 
 static const char *starter_text(const prog_t *p) {
     return p->starter_name[0] ? p->starter_name : shell_user_is_root(p->starter_uid) ? "root" : "nobody";
 }
 
-static void native_show(shell_t *sh) {
-    const prog_t *p = only;
-    unsigned long s = core1_task_seconds();
+static void show_one(shell_t *sh, const prog_t *p) {
+    unsigned long s = core1_place_seconds(p->place);
     if (!script_may_control(sh, p->starter_uid)) {
         shell_printf(sh, "a native program is running, started by %s, for %lu s\n", starter_text(p), s);
         return;
@@ -187,8 +180,13 @@ static void native_show(shell_t *sh) {
                  script_opts_size_text(p->task->at.mem.data.end - p->task->at.mem.code.start, size, sizeof size));
 }
 
-static void native_stop(shell_t *sh) {
-    prog_t *p = only;
+static void native_show(shell_t *sh) {
+    for (const prog_t *p = progs; p < progs + PROGS; p++)
+        if (p->task)
+            show_one(sh, p);
+}
+
+static void stop_one(shell_t *sh, prog_t *p) {
     if (!script_may_control(sh, p->starter_uid)) {
         shell_eprintf(sh, "core1 stop: the program was started by %s: only they and root may stop it\n",
                       starter_text(p));
@@ -200,16 +198,16 @@ static void native_stop(shell_t *sh) {
     stop(p);
 }
 
-// Its registers, by which core 0 has it cut off.
-static const box_regs_t *native_regs(void) {
-    return &only->task->regs;
+static void native_stop(shell_t *sh) {
+    for (prog_t *p = progs; p < progs + PROGS; p++)
+        if (p->task)
+            stop_one(sh, p);
 }
 
+#define PATIENCE_S 1                    // a program that never calls can't see a stop
 static const core1_kind_t native_kind = {
-    .name = "native", .entry = native_entry, .stack = 2048, .detail = native_detail, .boxed = true,
-    .patience_s = 1, .stops_by_cut = true, .tick = native_tick, .plan = native_plan,
-    .leaves = native_regs, .cut = native_cut,
-    .show = native_show, .stop = native_stop,
+    .name = "native", .entry = core1_places_run, .stack = (CORE1_PLACES + 1) * CORE1_PLACE_STACK, .places = true,
+    .detail = native_detail, .tick = core1_tick_nothing, .show = native_show, .stop = native_stop,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -327,9 +325,12 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     core1_mem_want_t want = { .tag = HEAP_NATIVE, .block = sizeof(native_task_t),
                               .arena = limit ? limit : own_size(head), .pool = HEAP_POOL_PSRAM };
     const core1_mem_t *mem = NULL;
-    if (!core1_stack_take() || !(mem = core1_memory_take(&want)))
+    core1_place_t *place = core1_stack_take() ? core1_place_take(&want) : NULL;
+    if (!place)
         why = "not enough memory (native -m <size> asks for less)";
     if (!why) {
+        p->place = place;
+        mem = core1_place_memory(place);
         p->task = (native_task_t *)(void *)mem->block;
         memset(p->task, 0, sizeof *p->task);
         why = prepare(p, sh, cred, mem, head, argc, argv);
@@ -362,7 +363,14 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         if (!++last_gen)
             ++last_gen;
         p->gen = last_gen;
-        why = core1_start(&native_kind, p->task);
+        place->entry = native_entry;
+        place->arg = p->task;
+        place->frames = p->task->at.mem.data;
+        place->table = (core1_regions_t){0};
+        why = box_regions(&place->table, &p->task->at.mem)
+                  ? core1_place_start(&native_kind, place, &(core1_place_job_t){ .name = p->desc, .cut = native_cut,
+                                                                                .of = p, .patience_s = PATIENCE_S })
+                  : "its memory can't be protected (a bug)";
     }
     if (why) {
         file_done(p);
@@ -372,7 +380,11 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->calls = NULL;
         p->owner = NULL;
         p->task = NULL;
-        core1_memory_give();
+        p->place = NULL;
+        if (place)
+            core1_place_give(place);
+        else
+            core1_memory_give();        // core 1's stack, if it was taken for this
     }
     return why;
 }
@@ -387,9 +399,9 @@ static void note_end(prog_t *p) {
     if (p->cut_why[0])                  // core 1 had to be reset (native_cut())
         return;
     if (p->task->end == NATIVE_FAULTED)
-        core1_fault_text(&p->task->fault, p->cut_why, sizeof p->cut_why);
+        core1_place_fault_text(p->place, &p->task->fault, p->cut_why, sizeof p->cut_why);
     else if (p->task->end == NATIVE_CUT)
-        core1_cut_text(p->cut_why, sizeof p->cut_why);
+        core1_place_cut_text(p->place, p->cut_why, sizeof p->cut_why);
 }
 
 // --- while it runs -----------------------------------------------------------------------------------

@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "core/core1_box.h"
+#include "core/core1_places.h"
 #include "core/fault_rule.h"
 #include "files/openfiles.h"
 #include "native/abi.h"
@@ -96,8 +96,7 @@ typedef struct {
     char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
 } native_task_t;
 
-void native_entry(void *task);          // core 1
-void native_tick(void);                 // its interrupt while the program sleeps: nothing to do in it
+void native_entry(core1_place_t *p);    // core 1, in the program's place; `arg` is its native_task_t
 
 // The bytes of code load_layout() has to leave room for, and those bytes put at `to` (core 0).
 uint32_t native_fix_size(void);

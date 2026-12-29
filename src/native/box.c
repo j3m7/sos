@@ -94,7 +94,8 @@ static void box_entry(void *arg) {
     __isb();                            // the code was written as data
     t = time_us_64();
     while (!b->ended) {
-        box_go(&b->regs);
+        while (box_go(&b->regs, box_rings()) == BOX_LOOK)
+            ;                           // a ring that isn't for it
         if (!box_frame(b->mem.data, b->regs.psp, b->regs.exc_return)) {
             b->bad = "a call from a stack that isn't its own";
             break;

@@ -44,6 +44,7 @@ core1_pulse_t core1_pulse;
 static volatile uint32_t clock_us;
 static uint32_t naps;
 void loop_wake(uint32_t classes) { (void)classes; }
+void meter_core1_is(meter_id_t line) { (void)line; }
 uint64_t time_us_64(void) { return clock_us; }
 void core1_tick_stop(void) {}
 void core1_tick_resume(void) {}

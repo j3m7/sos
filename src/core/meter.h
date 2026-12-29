@@ -42,7 +42,11 @@ bool meter_read(meter_id_t id, uint64_t now_us, meter_figures_t *out);
 unsigned meter_in_use(void);
 
 // Core 1's runner (core/core1.c): a task starts, for the meter entered now if any; and is over.
+// meter_core1_start() for a program that may take turns with another (core/core1_places.h) in two: core 0 says that the
+// line has something on core 1, and gets its number; core 1 says whose time it is from now on.
 void meter_core1_start(void);
+meter_id_t meter_core1_line(void);
+void meter_core1_is(meter_id_t line);
 void meter_core1_end(void);
 // The sampler (main.c): core 1 has been busy for `us` more.
 void meter_core1_sample(uint32_t us);

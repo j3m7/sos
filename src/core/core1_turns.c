@@ -92,6 +92,11 @@ static bool other_is_due(const core1_place_t *p) {
     return false;
 }
 
+void core1_place_pause(core1_place_t *p) {
+    if (other_is_due(p))
+        to_loop(p, false);
+}
+
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
     for (;;) {
         uint32_t rings = box_rings();   // before the looks at what they are for
@@ -108,6 +113,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         if (ready != p) {
             fault_contain((const void *)(uintptr_t)p->frames.start, p->frames.end - p->frames.start, true, true);
             core1_mpu_box(&p->table);
+            meter_core1_is(p->line);
             ready = p;
         }
         core1_pulse.waiting = CORE1_WAIT_NONE;
@@ -124,7 +130,7 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
     memset(sp, 0, STAND_WORDS * sizeof *sp);
     sp[STAND_WORDS - 1] = (uint32_t)(uintptr_t)first | 1u;
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
-    p->waiting = CORE1_WAIT_NONE;
+    p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
     p->idle = false;
     if (ready == p)                     // the table is a new one
         ready = NULL;
