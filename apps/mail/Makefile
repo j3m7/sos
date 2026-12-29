@@ -4,8 +4,6 @@
 # Builds pmail on a board, with its `make` and `cc`: README.md. (On a PC: build.sh, which has the same files.)
 #
 # The options are in files because a line of SOS's shell has 256 bytes; a new source file goes into OBJS and link.opts.
-# `native -m`: the largest files need more memory than cc takes by itself. A cc of your own: make "CC=native -m 6M <path>/bin/cc"
-CC = native -m 6M /var/bin/cc
 
 OBJS = \
   ../../sdk/view/view.o \

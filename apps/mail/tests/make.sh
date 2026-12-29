@@ -44,7 +44,7 @@ sed 's/\.o$/.c/' link.opts >> "$work/once.opts"
 cmp "$work/once/pmail" "$work/want/pmail"
 objs=$(make -r -n -B CC=cc | sed -n 's/.* -c .* -o //p' | sort)
 [ "$objs" = "$(grep '\.o$' link.opts | sort)" ] || { echo "OBJS and link.opts differ"; exit 1; }
-long=$(make -r -n -B CC="native -m 6M /var/bin/cc" | awk 'length > 255 || NF > 32')
+long=$(make -r -n -B CC=cc | awk 'length > 255 || NF > 32')
 [ -z "$long" ] || { echo "too long for SOS's shell: $long"; exit 1; }
 [ -z "$(make -r -n CC="$work/cc" pmail | grep -v 'up to date' || true)" ] || { echo "made again though nothing changed"; exit 1; }
 echo "the mail program's Makefile: passed"
