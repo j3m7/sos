@@ -27,7 +27,7 @@ static void lease(unsigned i, const char *name) {
 }
 
 static void network(void) {
-    dhcpd_start(&d, SELF, 24, 10, "sos");
+    dhcpd_start(&d, SELF, 24, 10, "sos", "home.arpa");
     lease(0, "Dev-1");                      // 192.168.4.10
     lease(1, "");
     lease(2, "abcdefghijklmnopqrstuvwxyz-12345");
@@ -116,6 +116,31 @@ TEST(a_byte_that_no_name_has) {
     CHECK(dnsd_answer(&d, now, m, len, out) == len && (out[3] & 15) == REFUSED);
 }
 
+// Another domain: its names are here and those of the default are nobody's; nor does it take what only ends
+// in the same letters.
+TEST(another_domain) {
+    static const char longest[] = "a2345678.b2345678.c2345678.lan";
+    static const char *const zones[] = {"lan", "bench.lan", "board1.home.arpa", longest};
+    for (unsigned i = 0; i < sizeof(zones) / sizeof(zones[0]); i++) {
+        network();
+        snprintf(d.zone, sizeof(d.zone), "%s", zones[i]);
+        char name[80];
+        snprintf(name, sizeof(name), "dev-1.%s", zones[i]);
+        CHECK(ask(name, A) == OK && got == len + 16);
+        CHECK_EQ(dnsd_lookup(&d, now, name, strlen(name), false), SELF + 9);
+        snprintf(name, sizeof(name), "dev-2.%s", zones[i]);
+        CHECK_EQ(ask(name, A), NXDOMAIN);
+        snprintf(name, sizeof(name), "dev-1.x%s", zones[i]);
+        CHECK_EQ(ask(name, A), REFUSED);
+        CHECK_EQ(ask("dev-1.home.arpa", A), REFUSED);
+        CHECK_EQ(dnsd_lookup(&d, now, "dev-1.home.arpa", 15, false), 0);
+        CHECK(ask("dev-1", A) == OK && ask(zones[i], A) == OK);
+        // The longest name of a client, in full.
+        CHECK(ask("12.4.168.192.in-addr.arpa", PTR) == OK && got == len + 12 + 33 + strlen(zones[i]) + 2);
+        CHECK(!memcmp(out + got - 5, "\3lan", 5) || i == 2);
+    }
+}
+
 TEST(from_address_to_name) {
     network();
     CHECK_EQ(ask("10.4.168.192.in-addr.arpa", PTR), OK);
@@ -178,5 +203,5 @@ TEST(the_longest_name) {
     CHECK(dnsd_answer(&d, now, m, len + 1, out) == 12);
 }
 
-TEST_MAIN(RUN(names); RUN(names_it_does_not_have); RUN(a_byte_that_no_name_has); RUN(from_address_to_name);
+TEST_MAIN(RUN(names); RUN(names_it_does_not_have); RUN(a_byte_that_no_name_has); RUN(from_address_to_name); RUN(another_domain);
           RUN(what_is_no_question); RUN(the_longest_name);)

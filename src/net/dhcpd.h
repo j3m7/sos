@@ -23,7 +23,7 @@
 #define DHCPD_DECLINED_S    300u            // an address that a client found in use
 #define DHCPD_GONE_S        60u             // a client the chip no longer has
 #define DHCPD_ANSWER        300u            // every answer's length: the least that BOOTP had
-#define DHCPD_ZONE          "home.arpa"     // RFC 8375
+#define DHCPD_ZONE_MAX      30u             // so that every option fits in DHCPD_ANSWER
 
 typedef struct {
     uint32_t address;                       // 0: no such place
@@ -39,11 +39,14 @@ typedef struct {
     uint32_t self;                          // the board's address there
     uint8_t prefix;
     char own_name[DHCPD_NAME_MAX + 1];
+    char zone[DHCPD_ZONE_MAX + 1];          // what the names end in: "home.arpa"
     dhcpd_lease_t lease[DHCPD_LEASES];
 } dhcpd_t;
 
-// address/prefix: the board's (ap_conf_address()). clients: at most as many addresses.
-void dhcpd_start(dhcpd_t *d, uint32_t address, uint8_t prefix, unsigned clients, const char *own_name);
+// address/prefix: the board's (ap_conf_address()). clients: at most as many addresses. zone: a valid one
+// (ap_conf_domain()).
+void dhcpd_start(dhcpd_t *d, uint32_t address, uint8_t prefix, unsigned clients, const char *own_name,
+                 const char *zone);
 
 typedef enum {
     DHCPD_NOTHING,                          // no answer, nothing changed that is worth a line

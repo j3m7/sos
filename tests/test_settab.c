@@ -292,6 +292,7 @@ TEST(everything_at_its_longest) {
     memcpy(n->ap_addr, "\x0a\1\2\3", 4);
     n->ap_prefix = 28;
     n->ap_join = 1;
+    memset(n->ap_domain, 'd', sizeof(n->ap_domain) - 1);
     CHECK(comes_back(&settings_network_table, true));
     CHECK_EQ(len, NETWORK_LONGEST - 2 * (NET_POLICIES - FW_INTERFACES));   // three interfaces so far
 }
@@ -516,11 +517,13 @@ TEST(the_own_network_as_saved) {
     memcpy(n->ap_addr, "\xc0\xa8\4\1", 4);
     n->ap_prefix = 24;
     n->ap_join = 1;
+    strcpy(n->ap_domain, "lan");
     CHECK(encode(&settings_network_table, true));
     static const uint8_t want[] = {15, 0x80, 1, 0, 1, 16, 0x80, 3, 0, 's', 'o', 's',
                                    17, 0x80, 8, 0, '1', '2', '3', '4', '5', '6', '7', '8',
                                    18, 0x80, 1, 0, 1, 19, 0x80, 1, 0, 11,
-                                   20, 0x80, 4, 0, 192, 168, 4, 1, 21, 0x80, 1, 0, 24, 22, 0x80, 1, 0, 1};
+                                   20, 0x80, 4, 0, 192, 168, 4, 1, 21, 0x80, 1, 0, 24, 22, 0x80, 1, 0, 1,
+                                   23, 0x80, 3, 0, 'l', 'a', 'n'};
     CHECK(len == sizeof(want) && !memcmp(list, want, len));
     CHECK_EQ(one(&settings_network_table, 18 | SETREC_TAG_OPTIONAL, "\3", 1, true), SETTAB_OK);
     CHECK_EQ(one(&settings_network_table, 18 | SETREC_TAG_OPTIONAL, "\4", 1, true), SETTAB_NEWER);

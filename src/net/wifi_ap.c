@@ -69,6 +69,7 @@ static absolute_time_t next_said;
 // For the driver's hook, which runs inside cyw43_wifi_set_up(). lwIP keeps the hostname's pointer.
 static ip4_addr_t address, mask;
 static char hostname[sizeof(((sos_config_t *)0)->hostname)];
+static char domain[NET_DOMAIN_MAX + 1];
 
 bool wifi_ap_on(void) {
     return !settings_unread(SETREC_NETWORK) && settings_network()->ap_on;
@@ -93,7 +94,7 @@ void sos_cyw43_ap_added(struct netif *n) {
     static const ip4_addr_t none;
     netif_set_addr(n, &address, &mask, &none);
     netif_set_hostname(n, hostname);
-    serving = ap_dhcp_open(n, max_clients > 0 ? (unsigned)max_clients : CLIENTS, hostname);
+    serving = ap_dhcp_open(n, max_clients > 0 ? (unsigned)max_clients : CLIENTS, hostname, domain);
     naming = ap_dns_open(n);
 }
 
@@ -416,6 +417,7 @@ static void start(bool joined) {
     on_prefix = prefix;
     on_set = ap_conf_address(settings_network(), &a, &prefix);
     snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
+    snprintf(domain, sizeof(domain), "%s", ap_conf_domain(settings_network()));
     unsigned channel = joined ? read_channel() : ap_conf_channel(settings_network(), settings()->wifi_country);
     if (!channel) {
         later("the Wi-Fi chip didn't tell the joined network's channel");
@@ -560,7 +562,7 @@ void wifi_ap_poll(void) {
 void wifi_ap_status(wifi_ap_status_t *out) {
     *out = (wifi_ap_status_t){.up = state == A_UP, .state = why,
                               .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
-                              .name = name, .channel = on_channel,
+                              .name = name, .domain = domain, .channel = on_channel,
                               .channel_joined = state == A_UP && wifi_up(), .security = security,
                               .address = lwip_ntohl(address.addr), .prefix = on_prefix,
                               .old_key = old_key};

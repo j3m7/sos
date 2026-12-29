@@ -20,7 +20,7 @@ typedef struct {
     const char *state;                      // "running", "starting", or why it isn't
     unsigned max_clients;                   // the chip's; 0: not read
     // While it is up, what it started with: `wifi ap set` and `key new` count from the next start.
-    const char *name;
+    const char *name, *domain;
     unsigned channel;
     bool channel_joined;                    // it is the joined network's
     unsigned security;                      // AP_WPA2 and so on (net/ap_conf.h)
