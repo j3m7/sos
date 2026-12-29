@@ -81,9 +81,8 @@ static bool backwards(const char *t, size_t n, uint32_t *address) {
     return at == n;
 }
 
-uint32_t dnsd_lookup(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n) {
-    ends_in(name, &n, DHCPD_ZONE);
-    return dhcpd_address(d, now_s, name, n);
+uint32_t dnsd_lookup(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n, bool bare) {
+    return ends_in(name, &n, DHCPD_ZONE) || bare ? dhcpd_address(d, now_s, name, n) : 0;
 }
 
 static size_t only_header(const uint8_t *m, unsigned code, uint8_t *out) {

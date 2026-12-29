@@ -67,6 +67,10 @@ bool wifi_ap_on(void) {
     return !settings_unread(SETREC_NETWORK) && settings_network()->ap_on;
 }
 
+bool wifi_ap_alone(void) {
+    return wifi_ap_on();
+}
+
 bool wifi_ap_up(void) {
     return state == A_UP;
 }
@@ -256,21 +260,21 @@ bool wifi_ap_stop(void) {
     return was;
 }
 
+const char *wifi_ap_place(uint32_t *a, uint8_t *prefix) {
+    return ap_conf_place(settings_network(), NULL, a, prefix);     // it runs alone: no network is joined
+}
+
 // Worked out here and not left to the chip, which with the passphrase lets nobody in
 // (docs/design/access-point.md §3.1).
 static void begin(void) {
     const settings_network_t *net = settings_network();
     uint32_t a;
     uint8_t prefix;
-    ap_conf_address(net, &a, &prefix);
+    const char *taken = wifi_ap_place(&a, &prefix);
     on_prefix = prefix;
-    if (net->wg_prefix) {
-        const uint8_t *w = net->wg_addr;
-        uint32_t tunnel = (uint32_t)w[0] << 24 | (uint32_t)w[1] << 16 | (uint32_t)w[2] << 8 | w[3];
-        if (ap_conf_overlaps(a, prefix, tunnel, net->wg_prefix)) {
-            later("the tunnel has these addresses: 'wifi ap set address'");
-            return;
-        }
+    if (taken) {
+        later(taken);
+        return;
     }
     security = ap_conf_security(net);
     if (!ap_conf_security_name(security)) {

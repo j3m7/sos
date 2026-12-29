@@ -33,8 +33,23 @@ unsigned ap_conf_channel(const settings_network_t *net, const char *country);
 unsigned ap_conf_security(const settings_network_t *net);
 // "WPA2", "WPA3", "WPA3 and WPA2"; NULL: not one of this firmware's.
 const char *ap_conf_security_name(unsigned security);
-// The board's address there; the default if none is set, or one that can't be used.
-void ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix);
+// The board's address there; the default if none is set, or one that can't be used. False: the default.
+bool ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix);
+
+// The network the board has joined, beside its own.
+#define AP_DNS_MAX          3u
+typedef struct {
+    uint32_t address;                       // ours in it; 0: none
+    uint8_t prefix;
+    uint32_t dns[AP_DNS_MAX];               // the servers in use, in it or not; 0: none
+} ap_joined_t;
+
+// The address to start with (docs/design/ap-and-station.md §6): NULL, or why there is none, and then
+// *address is the first choice. One that is set stays, and must be free of the joined network and the
+// tunnel. With none set it is the first of three, one in each private range, that is also free of what the
+// routes and the tunnel lead to. joined NULL: no network.
+const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *joined, uint32_t *address,
+                          uint8_t *prefix);
 
 // Take a setting from the words of a command: NULL, or why not. "default" goes back to the default.
 const char *ap_conf_set_name(settings_network_t *net, const char *text);

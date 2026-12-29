@@ -135,7 +135,8 @@ DESCRIPTION
         name        up to 32 bytes; else 'sos-' and the board's hostname
         channel     1 to 11, or 13 where the country allows it; else 6
         address     the board's own there, in a private network of /24 to
-                    /28; else 192.168.4.1/24
+                    /28; else 192.168.4.1/24, or 172.22.4.1/24 or
+                    10.214.4.1/24 where the tunnel or a route has that one
         security    wpa2, which every device knows and the default; wpa3,
                     which keeps what was sent before from someone who
                     learns the passphrase later; or wpa3-wpa2, where each

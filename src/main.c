@@ -563,7 +563,7 @@ int main(void) {
         POLL_MARK("timesync-start");
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0' &&
-                                  !wifi_ap_on());
+                                  !wifi_ap_alone());
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
         POLL_MARK("sensors");

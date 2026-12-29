@@ -1,8 +1,9 @@
 # The board's own network and a joined one at once: design note
 
-Status (2026-12-29): a design, nothing built (#1810). The chip was tried the same day and does both at once
-(§2). It is stage 2 of [access-point.md](access-point.md) §13, and builds on what that note describes. The
-user's decisions are in §10.
+Status (2026-12-29): a design (#1810); of the steps in §9 the first two are done, and the board doesn't run
+both networks yet. The chip was tried the same day and does both at once (§2). It is stage 2 of
+[access-point.md](access-point.md) §13, and builds on what that note describes. The user's decisions are in
+§10.
 
 ## 1. What it is for
 
@@ -161,7 +162,8 @@ defaults. The joined network's address comes from outside and can't be chosen; t
   next start. None free: the access point doesn't start, and says why. Free means that it overlaps none of:
   - the joined network's subnet, and the tunnel's;
   - a static route other than the default, or a network the tunnel's peer is allowed (`wg_allowed`),
-    prefixes of /1 and shorter aside: the connected `/24` would win over a wider route and take its traffic;
+    prefixes of /1 and shorter aside: the connected `/24` would win over a wider route and take its traffic.
+    An `unreachable` route has none to lose and doesn't count;
   - the DNS servers in use, which may be outside the joined network's subnet.
 - **Address set by root:** it isn't changed behind root's back. The access point doesn't start while it
   overlaps the joined network's or the tunnel's subnet, and says so with the remedy (`wifi ap set address`),
@@ -224,7 +226,7 @@ not whether a network is saved, and if it was, the trial waits for `wifi_up()`.
 | | Step | Tests |
 |---|---|---|
 | 1 | The trial of §2: done, 2026-12-29 | the results are in §2; §4 follows them |
-| 2 | Groundwork, useful without the rest: events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), full names (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
+| 2 | Groundwork, useful without the rest (done, 2026-12-29): events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), full names (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
 | 3 | `wifi ap set join`, the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
 
 Board run for step 3, minutes not hours: SSH from the LAN and from a client at the same time; nothing passes

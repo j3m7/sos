@@ -290,8 +290,16 @@ static void asks(uint8_t to) {
     frame_len = 42 + n;
 }
 
+// The station joins a network, or has left it.
+static void joins(bool yes) {
+    ip4_addr_t a;
+    IP4_ADDR(&a, 10, 0, 0, 1);
+    netif_set_ipaddr(&wifi, yes ? &a : IP4_ADDR_ANY4);
+}
+
 TEST(names) {
     start();
+    joins(false);
     uint32_t is;
     CHECK_EQ(own("sos", &is), ERR_VAL);                 // no server, and nobody else knows
     CHECK(ap_dns_open(&ap));
@@ -317,12 +325,22 @@ TEST(names) {
     CHECK(own("a", &is) == ERR_OK && is == 0xc0a8040au);
     CHECK(own("SOS.home.arpa.", &is) == ERR_OK && is == 0xc0a80401u);
     CHECK_EQ(own("b", &is), ERR_VAL);
+    joins(true);                                        // a bare name is that network's to answer
+    CHECK_EQ(own("a", &is), ERR_VAL);
+    CHECK_EQ(own("sos", &is), ERR_VAL);
+    CHECK(own("a.home.arpa", &is) == ERR_OK && is == 0xc0a8040au);
+    netif_set_link_down(&wifi);                         // it logs in again
+    CHECK_EQ(own("a", &is), ERR_VAL);
+    netif_set_link_up(&wifi);
+    joins(false);
+    CHECK(own("a", &is) == ERR_OK && is == 0xc0a8040au);
     allow_dhcp(true);                                   // no rule for dns now
     asks(1);
     arrives(&ap);
     CHECK_EQ(sent_n, 1);
     ap_dns_close();
     CHECK_EQ(own("a", &is), ERR_VAL);
+    joins(true);
 }
 
 TEST(nothing_is_left_over) {

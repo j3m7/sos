@@ -152,4 +152,106 @@ TEST(overlaps) {
     CHECK(!ap_conf_overlaps(0xc0a80401, 28, 0xc0a80411, 28));
 }
 
-TEST_MAIN(RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)
+#define A1 0xc0a80401u
+#define A2 0xac160401u
+#define A3 0x0ad60401u
+
+static uint32_t place(const ap_joined_t *joined) {      // 0: none
+    uint32_t a = 0;
+    uint8_t prefix = 0;
+    const char *why = ap_conf_place(&net, joined, &a, &prefix);
+    CHECK(a && prefix >= AP_PREFIX_MIN && prefix <= AP_PREFIX_MAX);    // `wifi ap` shows it either way
+    return why ? 0 : a;
+}
+
+static void tunnel(uint32_t a, uint8_t prefix) {
+    const uint8_t b[4] = {(uint8_t)(a >> 24), (uint8_t)(a >> 16), (uint8_t)(a >> 8), (uint8_t)a};
+    memcpy(net.wg_addr, b, 4);
+    net.wg_prefix = prefix;
+}
+
+static void route(unsigned i, uint32_t to, uint8_t prefix, uint8_t how) {
+    const uint8_t r[10] = {(uint8_t)(to >> 24), (uint8_t)(to >> 16), (uint8_t)(to >> 8), (uint8_t)to, prefix, how};
+    memcpy(net.route[i], r, sizeof(r));
+    if (net.routes <= i)
+        net.routes = (uint8_t)(i + 1);
+}
+
+TEST(place_by_default) {
+    memset(&net, 0, sizeof(net));
+    CHECK_EQ(place(NULL), A1);
+    CHECK_EQ(place(&(ap_joined_t){0}), A1);
+    // One network, however wide, takes one of the three. With a second one the last is left.
+    static const uint32_t in[] = {A1, A2, A3};
+    static const unsigned widest[] = {16, 12, 8};
+    for (unsigned k = 0; k < 3; k++) {
+        for (unsigned prefix = widest[k]; prefix <= 30; prefix++) {
+            for (int far = 0; far < 2; far++) {         // the same subnet, or the one beside it
+                uint32_t a = far ? in[k] ^ 1u << (32 - prefix) : in[k] + 1;
+                bool hit = !far || prefix > 24;         // in one /24 with it all the same
+                uint32_t want = hit && k == 0 ? A2 : A1;
+                CHECK_EQ(place(&(ap_joined_t){.address = a, .prefix = (uint8_t)prefix}), want);
+                tunnel(a, (uint8_t)prefix);
+                CHECK_EQ(place(NULL), want);
+                uint32_t two = place(&(ap_joined_t){.address = A1 + 1, .prefix = 24});
+                CHECK_EQ(two, hit && k == 1 ? A3 : A2);
+                tunnel(0, 0);
+            }
+        }
+    }
+    tunnel(A1 + 5, 32);                                 // a tunnel of one address
+    CHECK_EQ(place(NULL), A2);
+}
+
+TEST(place_beside_routes) {
+    memset(&net, 0, sizeof(net));
+    route(0, 0, 0, NET_ROUTE_WG);                       // everything, in one or in two halves
+    route(1, 0x80000000u, 1, NET_ROUTE_WG);
+    route(2, 0xc0a80000u, 16, NET_ROUTE_UNREACHABLE);
+    CHECK_EQ(place(NULL), A1);
+    route(3, 0xc0a80000u, 16, NET_ROUTE_WIFI);
+    CHECK_EQ(place(NULL), A2);
+    route(4, A2 + 7, 32, NET_ROUTE_WG);                 // one host in it
+    CHECK_EQ(place(NULL), A3);
+    route(5, 0x0a000000u, 8, NET_ROUTE_WG);
+    CHECK_EQ(place(NULL), 0);
+
+    memset(&net, 0, sizeof(net));
+    memcpy(net.wg_allowed[0], "\0\0\0\0\0", 5);
+    memcpy(net.wg_allowed[1], "\xc0\xa8\0\0\x10", 5);
+    net.wg_allowed_count = 2;
+    CHECK_EQ(place(NULL), A1);                          // there is no tunnel
+    tunnel(0x0a090001u, 24);
+    CHECK_EQ(place(NULL), A2);
+    memcpy(net.wg_dns[0], "\xac\x16\x04\x35", 4);
+    net.wg_dns_count = 1;
+    CHECK_EQ(place(NULL), A3);
+}
+
+TEST(place_beside_dns_servers) {
+    memset(&net, 0, sizeof(net));
+    ap_joined_t lan = {.address = 0x0a000005u, .prefix = 24, .dns = {0x01010101u, 0, A1 + 52}};
+    CHECK_EQ(place(&lan), A2);
+    lan.dns[2] = A1 + 256;
+    CHECK_EQ(place(&lan), A1);
+}
+
+TEST(place_that_root_set) {
+    memset(&net, 0, sizeof(net));
+    CHECK(!ap_conf_set_address(&net, "192.168.7.1/26"));
+    CHECK_EQ(place(NULL), 0xc0a80701u);
+    route(0, 0xc0a80000u, 16, NET_ROUTE_WG);            // root's word against root's
+    ap_joined_t lan = {.address = 0xc0a80741u, .prefix = 26, .dns = {0xc0a80702u}};
+    CHECK_EQ(place(&lan), 0xc0a80701u);
+    lan.prefix = 24;                                    // it doesn't move
+    CHECK_EQ(place(&lan), 0);
+    tunnel(0xc0a80020u, 16);
+    CHECK_EQ(place(NULL), 0);
+    CHECK(!ap_conf_set_address(&net, "192.168.4.1/24"));    // set, though it is the default's too
+    CHECK_EQ(place(NULL), 0);
+    CHECK(!ap_conf_set_address(&net, "default"));
+    CHECK_EQ(place(NULL), A2);
+}
+
+TEST_MAIN(RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
+          RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)
