@@ -964,6 +964,19 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 | `share` | its part of all passes' work time |
 | `longest` | its part of the longest pass: the row that is large there is the poll that made it |
 
+With a program on core 1 (`native`) a second table follows, one row for each kind of call it made. This time is part of the
+sections above: `native`, or the shell's for a screen and a pipe.
+
+| Column | What it is |
+|---|---|
+| `answered` | calls that got their answer |
+| `looks` | tries at serving one. A call that has to wait, for the network or a large gap in a file, takes one in each pass |
+| `avg us`, `max us` | the time of a look: that is how long a call holds the loop |
+| `slow` | looks of 1 ms or more |
+| `total ms` | of all looks |
+
+A wait for a key on a full screen is counted only when it is answered, and what the terminal's driver takes to send a drawn row isn't in it.
+
 The timing itself costs one `time_us_64()` read per section, a few microseconds per pass, and
 1.1 KB of RAM. The `sleeps` counters are kept in every build (a few words); only test builds show
 them. Interrupt time is counted in whichever section it lands in, as `load` counts it.

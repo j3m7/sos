@@ -33,6 +33,18 @@ typedef struct {
     uint64_t total_us;
 } polltime_card_t;
 
+// The calls of a program on core 1 (docs/design/two-programs.md §4), by kind. A look is one try at serving one: that
+// is what holds the loop. A call that has to wait takes several, in as many passes.
+#define POLLTIME_CALLS 40               // kinds; later ones go to "other"
+typedef struct {
+    const char *name;                   // as a section's
+    uint32_t looks;
+    uint32_t answered;                  // looks that ended with the answer
+    uint32_t slow;                      // looks of POLLTIME_SLOW_US or more
+    uint32_t max_us;                    // the longest look
+    uint64_t total_us;
+} polltime_call_t;
+
 typedef struct {
     polltime_section_t sec[POLLTIME_SECTIONS];
     unsigned count;                     // sections named so far
@@ -47,6 +59,8 @@ typedef struct {
     uint32_t sleeps;                    // gaps between a pass's end and the next one's start
     uint64_t sleep_us;
     uint32_t sleep_max_us;
+    polltime_call_t call[POLLTIME_CALLS];
+    unsigned calls;                     // kinds named so far
     // The pass in progress.
     bool in_pass;
     int cur;                            // the section running, -1 before the first mark
@@ -68,6 +82,8 @@ void polltime_mark(polltime_t *p, const char *name, uint64_t now_us);
 // A call into the card's driver took `us`, inside the section running. Outside a pass (the boot)
 // it is ignored. Core 0 only.
 void polltime_card(polltime_t *p, uint64_t us);
+// A look at a program's call of the kind `name` took `us`; `answered`: it has its answer. `name` as in polltime_mark().
+void polltime_call(polltime_t *p, const char *name, uint64_t us, bool answered);
 // The pass's work ends now (just before the sleep).
 void polltime_pass_end(polltime_t *p, uint64_t now_us);
 

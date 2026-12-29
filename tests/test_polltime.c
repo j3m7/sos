@@ -50,6 +50,50 @@ TEST(sections_add_up_to_the_pass) {
     CHECK_EQ(p.sleep_max_us, 5000u);
 }
 
+static const polltime_call_t *call(const polltime_t *p, const char *name) {
+    for (unsigned i = 0; i < p->calls; i++)
+        if (strcmp(p->call[i].name, name) == 0)
+            return &p->call[i];
+    return NULL;
+}
+
+TEST(calls_are_counted_by_kind) {
+    static polltime_t p;
+    polltime_reset(&p, 0);
+    polltime_call(&p, "read", 100, true);
+    polltime_call(&p, "write", 999, false);      // it has to wait: another look later
+    polltime_call(&p, "write", 1000, true);
+    char same[] = "read";                        // by its text, not its address
+    polltime_call(&p, same, 300, true);
+    CHECK_EQ(p.calls, 2u);
+    CHECK_EQ(call(&p, "read")->looks, 2u);
+    CHECK_EQ(call(&p, "read")->answered, 2u);
+    CHECK_EQ(call(&p, "read")->total_us, 400u);
+    CHECK_EQ(call(&p, "read")->max_us, 300u);
+    CHECK_EQ(call(&p, "read")->slow, 0u);
+    CHECK_EQ(call(&p, "write")->looks, 2u);
+    CHECK_EQ(call(&p, "write")->answered, 1u);
+    CHECK_EQ(call(&p, "write")->slow, 1u);
+    polltime_reset(&p, 5);
+    CHECK_EQ(p.calls, 2u);
+    CHECK_EQ(call(&p, "write")->looks, 0u);
+    CHECK_EQ(call(&p, "write")->total_us, 0u);
+    CHECK_EQ(call(&p, "write")->max_us, 0u);
+}
+
+TEST(too_many_kinds_of_calls_go_to_other) {
+    static polltime_t p;
+    static char names[POLLTIME_CALLS + 5][8];
+    polltime_reset(&p, 0);
+    for (unsigned i = 0; i < POLLTIME_CALLS + 5; i++) {
+        snprintf(names[i], sizeof names[i], "c%u", i);
+        polltime_call(&p, names[i], 1, true);
+    }
+    CHECK_EQ(p.calls, (unsigned)POLLTIME_CALLS);
+    CHECK_EQ(call(&p, "other")->looks, 6u);
+    CHECK_EQ(call(&p, "c0")->looks, 1u);
+}
+
 TEST(the_longest_pass_is_kept_section_by_section) {
     static polltime_t p;
     polltime_reset(&p, 0);
@@ -263,6 +307,8 @@ TEST(card_calls_are_kept_for_all_passes_and_for_the_longest) {
 
 TEST_MAIN(
     RUN(sections_add_up_to_the_pass);
+    RUN(calls_are_counted_by_kind);
+    RUN(too_many_kinds_of_calls_go_to_other);
     RUN(the_longest_pass_is_kept_section_by_section);
     RUN(a_name_marked_twice_in_a_pass_adds_up);
     RUN(a_name_is_found_by_its_text_too);
