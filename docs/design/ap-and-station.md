@@ -263,7 +263,12 @@ answered right after the board had left it; 36 more, the same steps among them, 
 joined the LAN with its own network up, the chip left one request of the driver unanswered (`do_ioctl(2, 263,
 16): timeout`); it was connected 2 s later.
 
-Not run: WPA3 on both networks at once, which takes a third board; a router that changes its channel;
+WPA3 on both networks at once, the same day with three boards: a Pico Plus 2 W joined one Pico 2 W's network with
+WPA3 and had the other as a WPA3 client on its own. All three got into each other's SSH where they should, also
+after the client joined anew, after the board joined anew, and after its restart (the client was back in 10 s).
+A host in the LAN reached for a client that was there: no answer.
+
+Not run: a router that changes its channel;
 phones and laptops.
 
 No soak is planned.

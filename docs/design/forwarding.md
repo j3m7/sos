@@ -138,7 +138,31 @@ Host tests: the judge alone (`test_fw_pass.c`) and with a fuzzer that keeps a ta
 way through real lwIP, both directions, everything that must not pass, and the checksums (`test_fw_in.c`); the
 router option, DNS and packets that wait for an address (`test_ap_dhcp.c`); rules and settings.
 
-On boards: not run yet.
+On boards, 2026-12-29, three of them: one forwards, one is its client (a Pico 2 W), one is a host in the LAN that
+has the route back itself. First a Pico Plus 2 W forwarded, then a Pico 2 W, with the same results where nothing
+else is said:
+
+| Case | Result |
+|---|---|
+| Forwarding off, both ends with a route through the board | no ping or SSH passes, in neither direction |
+| Client to the host | 10 of 10 pings, SSH |
+| Host to the client, without a rule | no ping, no SSH |
+| `allow tcp 22 from HOST to CLIENT on wifi`; then `allow ping to any on wifi` | SSH and still no ping; then pings too |
+| `drop`, `reject tcp 22 to any on ap` | the client's SSH gives up after 6 s; is refused at once |
+| Client to the board's LAN address, host to its address on `ap` | nothing |
+| Client to the LAN's router, which has no route back | no answer |
+| Names from outside; a name that isn't there | found; "failed" at once |
+| Restart of the board | the rules and the setting are back, and so is the client |
+| Own network with WPA3, the LAN with WPA2 | the client reaches the host |
+| 4 MB from the host's web server to the client, on the Pico 2 W | 107 to 119 KB/s through the board, 146 to 158 straight over the LAN, 3 and 4 times; all bytes there, no pool ran short |
+| Core 0's stack | 4.9 of 8 KB at most |
+
+With WPA3 on the board's own network 2 of the first 20 pings through it were lost, none of the next 40: the client's
+Wi-Fi link had dropped 26 s after it joined, and was back 4 s later.
+
+Not run: UDP other than DNS, "time exceeded", the tunnel beside it, and a change of rules under load (host tests have
+those); clients on the internet, which takes a route in the router; phones and laptops; speed with the Pico Plus 2 W
+forwarding.
 
 ## 10. Choices
 
