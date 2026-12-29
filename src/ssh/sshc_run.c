@@ -179,7 +179,7 @@ void sshc_run_end(shell_t *sh) {
         return;
     }
     char at[16];
-    bool same = shell_uid(sh) == run->uid;
+    bool same = shell_login_uid(sh) == shell_login_uid(own);     // the same person
     if (!run->by[0]) {                  // else it is on its way already: the first one ended it
         where(sh, at, sizeof(at));
         snprintf(run->by, sizeof(run->by), "%s%s%s%s", shell_login_user(sh), at[0] ? " (" : "", at,
