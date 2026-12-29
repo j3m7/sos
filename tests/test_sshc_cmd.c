@@ -853,7 +853,16 @@ TEST(a_question_nobody_answers_ends_it) {
     CHECK_EQ(rig_open, 0);
     SAYS("ssh: closed: nothing typed here for 30 minutes");
     LOGGED("closed: its question was idle for 30 minutes");
+    CHECK_EQ(record_as, 1000);
     alice.last_input_us = 0;
+    // One a root line of hers opened is recorded as root's, though her shell isn't any more.
+    alice.job.elevated = true;
+    type(&alice, "ssh nas.example.org true");
+    alice.job.elevated = false;
+    CHECK(asked(&alice));
+    minutes(SSHC_IDLE_MIN + 1);
+    CHECK(!asked(&alice));
+    CHECK_EQ(record_as, SHELL_UID_ROOT);
     // `attach` gives it the time anew.
     static const shell_io_t detached_io = {.name = "ssh (detached)", .detached = true};
     SERVER();

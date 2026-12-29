@@ -685,13 +685,14 @@ TEST(a_view_file_for_each_user_a_shell_acts_as) {
 // (it used to take the next slot round, possibly one whose pager still had the file open); a
 // shell that ends gives its slot back (and its file goes), and the next shell gets that one.
 TEST(view_slots_are_given_back_not_taken) {
+    enum { MANY = 2 * SHELL_MAX_SHELLS + 1 };
     card();
-    static shell_t shells[9];
-    char path[9][MIME_VIEW_PATH_MAX];
+    static shell_t shells[MANY];
+    char path[MANY][MIME_VIEW_PATH_MAX];
     unsigned got = 0;
-    while (got < 9 && mime_view_path(&shells[got], path[got]))
+    while (got < MANY && mime_view_path(&shells[got], path[got]))
         got++;
-    CHECK(got >= 2 && got < 9);                         // others' slots (earlier tests) count
+    CHECK(got >= 2 && got < MANY);                         // others' slots (earlier tests) count
     CHECK(!path[got][0]);                               // refused: nothing to write to
     put_file(path[1], "another session's view", 22);
     fs_file_t open_view;

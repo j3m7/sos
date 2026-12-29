@@ -332,12 +332,12 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
     return true;
 }
 
-// --- one view file per shell ------------------------------------------------------------------------
+// --- one view file per shell and user --------------------------------------------------------------
 
 // Slots are held by live shells and given back when one ends (mime_view_forget(), from sshd's
-// teardown). Handing a ninth shell the next slot round (as before #530) could take one from a
+// teardown). Handing one more the next slot round (as before #530) could take one from a
 // live shell whose pager still had its view open (refused, busy) or overwrite its text.
-#define SLOTS 8
+#define SLOTS (2 * SHELL_MAX_SHELLS)            // every shell, as its login and as root
 // A slot is a shell's and one user's: what a line of root's put there is never the login's next line's
 // (docs/design/sudo.md §5.1).
 static struct {
