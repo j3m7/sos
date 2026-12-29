@@ -324,6 +324,12 @@ uint32_t core1_user_stack_low(void) {
 #define user_plan() false
 #endif
 
+void core1_boot(void) {
+#ifdef CORE1_USER
+    box_cut_init();
+#endif
+}
+
 const char *core1_start(const core1_kind_t *k, void *arg) {
     const char *no = core1_ready(k);
     if (no)

@@ -164,11 +164,11 @@ box_back_t __attribute__((naked, noinline, no_instrument_function)) box_go(box_r
 // A doorbell, the chip's interrupt from one core to the other. It has the priority of all others, so it never
 // comes in the middle of one, and what it finds is the program or the runner.
 
-static uint bell;
+static int bell = -1;                   // box_cut_init()'s
 
 // Whether to leave the program. The bell rings until it is taken back, whoever it was for.
 static uint32_t __attribute__((used)) rung(uint32_t exc_return) {
-    multicore_doorbell_clear_current_core(bell);
+    multicore_doorbell_clear_current_core((uint)bell);
     __dsb();
     return (exc_return & EXC_RETURN_THREAD) && fault_of_program(exc_return) && current && current == cut;
 }
@@ -188,24 +188,26 @@ static void __attribute__((naked, no_instrument_function)) ring_entry(void) {
 }
 
 void box_cut_init(void) {
-    bell = (uint)multicore_doorbell_claim_unused(1u << 1, true);
-    irq_set_exclusive_handler(multicore_doorbell_irq_num(bell), ring_entry);
+    bell = multicore_doorbell_claim_unused(1u << 1, true);
+    irq_set_exclusive_handler(multicore_doorbell_irq_num((uint)bell), ring_entry);
 }
 
 void box_cut_listen(void) {
-    multicore_doorbell_clear_current_core(bell);
-    irq_set_enabled(multicore_doorbell_irq_num(bell), true);
+    if (bell < 0)                       // the first ring would reset the chip, with nothing said
+        panic("box_cut_init() wasn't called");
+    multicore_doorbell_clear_current_core((uint)bell);
+    irq_set_enabled(multicore_doorbell_irq_num((uint)bell), true);
 }
 
 void box_cut(const box_regs_t *regs) {
     cut = regs;
     __dmb();
-    multicore_doorbell_set_other_core(bell);
+    multicore_doorbell_set_other_core((uint)bell);
 }
 
 void box_cut_clear(void) {
     cut = NULL;
-    multicore_doorbell_clear_other_core(bell);
+    multicore_doorbell_clear_other_core((uint)bell);
 }
 
 void box_switch_init(bool doubles) {

@@ -10,4 +10,4 @@ to fail. A minute; run it when the test or one of the two files changes.
 - Needs `qemu-system-arm` and `arm-none-eabi-gcc`. `just pr-ready` runs `run.sh` when a change touches what it builds; CI doesn't.
 - Core 0 is the SysTick interrupt, and the doorbell a timer whose interrupt also stays up until it is cleared.
 - `-icount` makes an instruction a tick: each run is the same, and an interrupt can come at every instruction.
-- Not in it: the real doorbell, the real second core, flash writes, timing. A board shows those.
+- Not in it: a fault in the Non-secure state itself (its own status is cleared too, but no test shows it), the real doorbell, the real second core, flash writes, timing. A board shows those.

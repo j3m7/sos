@@ -40,10 +40,13 @@ bool core1_mpu_boxed(void) { return true; }
 
 static const box_regs_t *rings_for;     // NULL: SysTick does nothing
 static uint32_t agent_runs;
+static bool agent_floats;               // and leaves values in s0 to s15
 
 void agent(void) {
     REG(0xe000e010) = 0;
     agent_runs++;
+    if (agent_floats)
+        __asm volatile("vmov s0, %0\n vmov s7, %0\n vmov s15, %0" : : "r"(0x5ec4e7) : "s0", "s7", "s15");
     if (rings_for)
         box_cut(rings_for);
 }
@@ -207,6 +210,10 @@ NAKED p_busy(void) {
         "b 1b\n"
         ".ltorg\n");
 }
+// Uses no floating point until an interrupt has come and gone.
+NAKED p_looks(void) {
+    __asm volatile("mov r2, #400\n 1: subs r2, #1\n bne 1b\n vstmia r0, {s0-s15}\n movs r0, #1\n svc #0\n b .\n");
+}
 NAKED p_loop(void) { __asm volatile("b .\n"); }
 NAKED p_exit(void) { __asm volatile("movs r0, #1\n svc #0\n b .\n"); }
 // Faults, all with floating point in use and a rounding of their own.
@@ -265,6 +272,7 @@ static void one_fault(uint32_t i) {
     CHECK(to_the_end() == BOX_FAULT);
     fault_info_t f = fault_taken();
     CHECK(f.program);
+    CHECK(!f.sfsr == !!FAULTS[i].bits); // the Security extension's own, and not the last one's
     CHECK(!FAULTS[i].bits || (f.cfsr & FAULTS[i].bits));
     CHECK(!FAULTS[i].bits || !(f.cfsr & ~(FAULTS[i].bits | 0x80u)));   // and nothing of the last one's
     CHECK(!FAULTS[i].where || (f.pc && (i == 2 || (f.pc >= (NUM(FAULTS[i].fn) & ~1u) && f.pc < NUM(FAULTS[i].fn) + 40))));
@@ -304,6 +312,21 @@ static void cuts(const char *name, void (*fn)(void), uint32_t upto, bool may_fau
     say("  %s: %lu cut, %lu of them before the entry, %lu faulted\n", name, (unsigned long)cut_n,
         (unsigned long)early_n, (unsigned long)fault_n);
     CHECK(cut_n > 0 || may_fault);
+}
+
+static void an_interrupts_floats(void) {
+    doing = "an interrupt that uses floating point";
+    doing_n = 0;
+    box_cut_clear();
+    start(p_looks, &regs);
+    agent_floats = true;
+    agent_in(500, NULL);
+    CHECK(to_the_end() == BOX_CALL);
+    CHECK(agent_runs == 1);
+    for (int i = 0; i < 16; i++)
+        CHECK(!data[i]);
+    agent_floats = false;
+    agent_off();
 }
 
 static void late_rings(void) {
@@ -371,6 +394,7 @@ int tests(void) {
     cuts("one that faults", p_reads, 400, true);
     cuts("one with its stack outside", p_waits_outside, 400, true);
     cuts("one whose call can't be stacked", p_svc_outside, 400, true);
+    an_interrupts_floats();
     late_rings();
     many();
     say("%d checks, %d failed\n", checks, failed);

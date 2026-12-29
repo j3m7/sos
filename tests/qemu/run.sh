@@ -37,12 +37,14 @@ for name, old, new in zip(*[iter(rest)] * 3):
         sys.exit(f"{old!r}: {text.count(old)} times in {path}")
     open(path, "w").write(text.replace(old, new))
 PY
-    if build_and_run "$dir" "$1" > "$dir/log" 2>&1; then
+    local status=0
+    build_and_run "$dir" "$1" > "$dir/log" 2>&1 || status=$?
+    if [ $status = 0 ]; then
         echo "NOT NOTICED: $1"
         return 1
     fi
-    if ! grep -q FAILED "$dir/log" && ! [ -e "$out/$1.elf" ]; then
-        echo "DIDN'T BUILD: $1"; head -5 "$dir/log"
+    if ! grep -q FAILED "$dir/log" && [ $status != 124 ]; then      # timeout's
+        echo "DIDN'T BUILD OR RUN: $1"; head -5 "$dir/log"
         return 1
     fi
     local how
@@ -62,6 +64,8 @@ repairs)
     # Two things see to this one, and each is enough.
     w the-waiting-call fault.c 'm33_hw->shcsr &= ~M33_SHCSR_SVCALLPENDED_BITS;' '' core1_box.c $'"beq 8f\\n"' ''
     w the-causes fault.c 'm33_hw->cfsr = cfsr;' '(void)cfsr;'
+    w the-security-faults-status fault.c 'SFSR = SFSR;' ''
+    w the-interrupts-floats core1_box.c ' | M33_FPCCR_CLRONRET_BITS' ''
     w the-hard-fault-status fault.c 'm33_hw->hfsr = m33_hw->hfsr;' ''
     w the-main-stack fault.c '"msr msp, r2\n"' ''
     w the-main-stacks-limit fault.c '"msr msplim, r3\n"' ''
@@ -69,7 +73,7 @@ repairs)
     w the-answer core1_box.c $'"mrs r1, msp\\n"\n        "str r0, [r1]\\n"\n        "msr psplim, r3\\n"' '"msr psplim, r3\n"'
     w the-name core1_box.c '&& current && current == cut' '&& current'
     w the-look-on-the-way-in core1_box.c $'"beq 7f\\n"' ''
-    w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core(bell);' 'uint32_t exc_return) {'
+    w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
     w the-clear-at-a-start core1_box.c $'cut = NULL;' ''
     }
     bad=0

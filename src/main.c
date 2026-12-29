@@ -440,9 +440,7 @@ int main(void) {
     clocks_boot();                      // the system clock it says, before anything else is started
     console_uart_boot();                // the console on the UART's pins too, if it was turned on
     core1_tick_init();                  // core 1's timer alarm, before anything starts a task on it
-#ifdef CORE1_USER
-    box_cut_init();                     // and the ring that takes it out of a program
-#endif
+    core1_boot();                       // and the ring that takes it out of a program
     tzshow_source(saved_tz_rule);       // times on screen in the saved zone (#672)
     sensors_init();                     // a temperature, kept from before the detector is armed
     glitchdet_start(config_glitch_mode(settings()->glitch_detector));   // armed unless set otherwise

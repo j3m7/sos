@@ -201,6 +201,9 @@ bool core1_collect_fault(void);
 void core1_fault_text(const fault_info_t *f, char *why, size_t cap);
 void core1_cut_text(char *why, size_t cap);
 
+// Core 0, once at boot, before the first task.
+void core1_boot(void);
+
 #ifdef SOS_TEST_COMMANDS
 unsigned core1_resets(void);            // of core 1 since boot, those that parked it left out (`core1 resets`)
 #endif
