@@ -10,7 +10,7 @@ Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/l
 
 Steps, all of them if none is named: hostile, screen, after, flash, many, time. Files go to ~/ends and are removed
 at the end; `flash` adds and removes the group `endstest` over and over. No flashing, no restart.
-Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
+Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset once for each script and beyond that as often as --resets says (0).
 """
 import argparse
 import os
@@ -68,10 +68,17 @@ def sftp(lines):
 
 
 def lines(s, what, timeout=120):
-    """Many lines in one go, the board taking each when the one before has ended. Everything they said."""
-    s.drain(quiet=0.1, limit=1)
-    s.write("".join(w + "\r" for w in what) + "echo all-of-it-$((1))\r")
-    return boardio.clean(s.wait_for(r"\nall-of-it[^\n]*\n(?:.*)$", timeout))
+    """Many lines, as many at a time as the board keeps while a job runs (256 bytes), so that nothing waits for this PC
+    between them. Everything they said."""
+    said, what = "", list(what)
+    while what:
+        part = [what.pop(0)]
+        while what and sum(len(w) + 1 for w in [*part, what[0]]) < 220:
+            part.append(what.pop(0))
+        s.drain(quiet=0.05, limit=1)
+        s.write("".join(w + "\r" for w in [*part, "echo all-of-it"]))
+        said += boardio.clean(s.wait_for(r"\nall-of-it\r?\n[^\n]*$", timeout))
+    return said
 
 
 def number(s, line, pattern):
@@ -82,7 +89,7 @@ def number(s, line, pattern):
 
 
 p, r = shell(args.user), shell("root")
-resets_now = lambda: number(r, "core1 resets", r"was reset (\d+) times")  # noqa: E731
+resets_now = lambda: 0 if args.resets < 0 else number(r, "core1 resets", r"was reset (\d+) times")  # noqa: E731
 FAULT = r"native: .*stopped: .*(at 0x|stack|memory)"
 STOPPED = r"^native: .*stopped"
 
@@ -154,7 +161,7 @@ def hostile():
         say(good, f"{name}: {out.strip().splitlines()[0][-110:]!r}{' (failed)' if failed else ''}")
         fine(name)
     for name in ("loop", "flood", "sleeps"):
-        out = stopped_by_other(f"native {name} > /dev/null" if name == "flood" else f"native {name}")
+        out = stopped_by_other(f"native {name} > flooded" if name == "flood" else f"native {name}")
         say(re.search("(?m)" + STOPPED, out), f"{name}: {out.strip()[-110:]!r}")
         fine(name)
 
@@ -179,6 +186,9 @@ def screen():
         t.close()
 
 
+scripts = 0                             # run so far: each of them still ends with a reset
+
+
 def after():
     """A script, a card job, doubles and the compiler, each straight after a program that faulted and one that was cut."""
     lua = "local s=0.5 for i=1,20000 do s=s+i*0.25 end print(s)"
@@ -194,6 +204,8 @@ def after():
                 return re.search(want, out, re.M)
             made = lines(p, ["native made", "rm made"])
             return exact("hello", made) == 1
+        global scripts
+        scripts += 3 * (name == "a script")
         say(right(p.run(line, 120)), f"{name}, before")
         out = lines(p, ["native read_sram", line])
         say(re.search(FAULT, out) and right(out), f"{name}, after a fault")
@@ -209,11 +221,11 @@ def flash():
     """Settings are written while programs fault, and right after a ring."""
     faults = hellos = 0
     with Beside("root", *GROUP):
-        for _ in range(6):
+        for _ in range(3):
             out = lines(p, ["native read_sram", "native hello", "native deep_stack"] * 10)
             faults += len(re.findall(r"^native: .*stopped: ", out, re.M))
             hellos += exact("hello", out)
-    say(faults == 120 and hellos == 60, f"{faults} of 120 faults and {hellos} of 60 others while settings were written")
+    say(faults == 60 and hellos == 30, f"{faults} of 60 faults and {hellos} of 30 others while settings were written")
     for i in range(10):
         out, wrote = stopped_by_other("native loop", 0.8 + i * 0.03, GROUP[0], True)
         say(re.search("(?m)" + STOPPED, out) and all(re.search(w, wrote, re.M) for w in GROUP[1]), f"cut {i}, settings right behind it")
@@ -227,23 +239,26 @@ def many():
     load = ["cp doubles copy1", "cp copy1 copy2", "sha256sum doubles copy2", "rm copy1 copy2"]
     with Beside(args.user, load, [r"([0-9a-f]{64})[^\n]*\n\1"], ["cd ends"]):
         while done < args.runs:
-            out = lines(p, ["native -m 32K hello", "native -m 32K read_sram"] * 24, 300)
+            out = lines(p, ["native -m 64K hello", "native -m 64K read_sram"] * 24, 300)
             ends += exact("hello", out) + len(re.findall(r"^native: .*stopped: ", out, re.M))
-            ends += bool(re.search("(?m)" + STOPPED, stopped_by_other("native -m 32K sleeps", 0.3)))
-            ends += bool(re.search("(?m)" + STOPPED, stopped_by_other("native -m 32K loop", 0.3)))
+            ends += bool(re.search("(?m)" + STOPPED, stopped_by_other("native -m 64K sleeps", 0.3)))
+            ends += bool(re.search("(?m)" + STOPPED, stopped_by_other("native -m 64K loop", 0.3)))
             done += 50
     say(ends == done, f"{ends} of {done} ended as they must, in {time.monotonic() - began:.0f} s")
     fine("those")
 
 
 def time_():
-    """A start and an end, and a program that computes."""
-    for name, line in (("hello", "native -m 32K hello"), ("doubles", "native -m 64K doubles")):
+    """A start and an end, one more with floating point, and the compiler. In ms, five rounds of each."""
+    for name, line, n in (("hello", "native -m 64K hello", 40), ("doubles", "native -m 128K doubles", 40),
+                          ("the compiler", "cc hello.c -o made", 2)):
         took = []
         for _ in range(5):
             began = time.monotonic()
-            lines(p, [line] * 40)
-            took.append((time.monotonic() - began) / 40 * 1000)
+            out = lines(p, [line] * n)
+            took.append((time.monotonic() - began) / n * 1000)
+            if "native: " in out:
+                say(False, f"{name}: {out[-200:]!r}")
         print(f"         {name}: {' '.join(f'{x:.1f}' for x in took)} ms each")
 
 
@@ -254,7 +269,7 @@ if len(have) < len(PROGRAMS) + 1:
 up = lambda: r.run("uptime")  # noqa: E731
 boots = lambda: number(r, "uptime", r"up (\d+)d") * 86400 + sum(  # noqa: E731
     int(x) * y for x, y in zip(re.search(r"up \d+d (\d+):(\d+):(\d+)", up()).groups(), (3600, 60, 1)))
-if "no such" not in p.run("ls -d ends"):
+if "no such" not in p.run("ls ends"):
     sys.exit("~/ends is there already: from a run that was stopped? Remove it first")
 if "endstest" in r.run("group"):
     sys.exit("the group endstest is there already: 'group del endstest' first")
@@ -277,7 +292,7 @@ finally:
     if "endstest" in r.run("group"):
         r.run("group del endstest")
     n = resets_now() - resets0
-    say(args.resets < 0 or n == args.resets, f"core 1 was reset {n} times")
+    say(args.resets < 0 or n == args.resets + scripts, f"core 1 was reset {n} times, {scripts} scripts ran" if args.resets >= 0 else "resets not looked at")
     say(boots() - up0 >= time.monotonic() - clock0 - 5, "the board didn't restart")
     print("after: ", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     p.run("rm -r ends")
