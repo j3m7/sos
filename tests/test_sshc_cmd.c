@@ -96,7 +96,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     text[text_len += len] = '\0';
 }
 void shell_ahead_drop(shell_t *sh) { memset(&sh->ahead, 0, sizeof(sh->ahead)); }
-void shell_who(const shell_t *sh, char *o, size_t cap) { snprintf(o, cap, "%s/1", sh->user); }
+void shell_who(const shell_t *sh, char *o, size_t cap) { snprintf(o, cap, "%s/1", sh->login_user); }
 void shell_job_failed(shell_t *sh) { (void)sh; failed = true; }
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     wiped = !sh->ahead.len && !sh->ahead.lost;
@@ -229,7 +229,7 @@ void log_msg(int pri, const char *fmt, ...) { (void)pri; (void)fmt; }
 
 static const fs_cred_t cred_alice = {.uid = 1000, .gid = 1000}, cred_bob = {.uid = 1001, .gid = 1001};
 const fs_cred_t *files_cred(const shell_t *sh) {
-    return sh->uid == 0 ? &FS_ROOT : sh->uid == 1000 ? &cred_alice : &cred_bob;
+    return sh->login_uid == 0 ? &FS_ROOT : sh->login_uid == 1000 ? &cred_alice : &cred_bob;
 }
 void files_home_dir(uint16_t uid, const char *name, char *o, size_t cap) {
     snprintf(o, cap, uid && have_home ? "/home/%s" : "/", name);
@@ -287,10 +287,10 @@ static const shell_io_t ssh_io = {.name = "ssh0", .write = screen_write, .column
                                   .rows = screen_rows},
                         console_io = {.name = "console", .console = true, .write = screen_write},
                         cron_io = {.name = "cron", .unattended = true};
-static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
-static shell_t bob = {.io = &ssh_io, .uid = 1001, .user = "bob"};
-static shell_t root = {.io = &console_io, .uid = 0, .user = "root"};
-static shell_t cron = {.io = &cron_io, .uid = 1000, .user = "alice"};
+static shell_t alice = {.io = &ssh_io, .login_uid = 1000, .login_user = "alice"};
+static shell_t bob = {.io = &ssh_io, .login_uid = 1001, .login_user = "bob"};
+static shell_t root = {.io = &console_io, .login_uid = 0, .login_user = "root"};
+static shell_t cron = {.io = &cron_io, .login_uid = 1000, .login_user = "alice"};
 
 static void (*each_step)(void);             // the test's own, between the steps
 
@@ -808,7 +808,7 @@ TEST(its_user_and_root_can_end_it) {
     alice.slot = 0;
 
     // Root's own is named as root's alone; a shell without a user ends nobody's.
-    shell_t nobody = {.io = &cron_io, .uid = SHELL_UID_NOBODY};
+    shell_t nobody = {.io = &cron_io, .login_uid = SHELL_UID_NOBODY};
     SERVER();
     start_only(&root);
     other(&nobody, "-O", "exit");
@@ -1454,7 +1454,7 @@ TEST(a_session_has_a_terminal) {
     CHECK_EQ(rig_open, 0);
 
     // The console: its terminal is asked for the size, and is put back when it is stopped.
-    snprintf(root.user, sizeof(root.user), "%s", rig_user());
+    snprintf(root.login_user, sizeof(root.login_user), "%s", rig_user());
     type(&root, "ssh-keygen");
     CHECK(!sshc_place(&root, &p, &said) && !sshc_key_load(&p, &k, &there) && there);
     rig_authorize(k.pub);
@@ -1468,7 +1468,7 @@ TEST(a_session_has_a_terminal) {
     CHECK(!job(&root, job_arg, true));
     job = NULL;
     CHECK(strstr(screen, "\x1b[?25h") != NULL);
-    snprintf(root.user, sizeof(root.user), "root");
+    snprintf(root.login_user, sizeof(root.login_user), "root");
     CHECK_EQ(rig_open, 0);
     rig_sshd_stop();
 }

@@ -56,8 +56,8 @@ regions are needed. Its registers are kept whole during a call. The connection c
   `jobs`, `fg` and `kill` are the place for it.
 
 **In two stages.** First a switch only when a program waits: enough for a mail reader beside an IRC client. Then a
-timer, so that a program that only computes can't keep the others out. SysTick marks the end of a turn, and the switch is made in PendSV, at the lowest
-priority: SysTick's own is the highest unless set, and it would cut into the pause for a flash write.
+timer, so that a program that only computes can't keep the others out. Built as core 1's own timer alarm, which rings the bell that core 0 uses to take a program out
+([two-programs.md](two-programs.md) §2): one way out of a program, and no SysTick or PendSV.
 
 **Not in it:** programs that start one another, threads, shared libraries, swapping to the card, the
 Pico 2 W (it has no PSRAM and no native programs).
@@ -146,7 +146,7 @@ All on the Plus 2 W.
 |---|---|---|
 | 1 | Ending a program without a reset of core 1, one at a time as now ([program-end.md](program-end.md)) | The hostile programs, one after the other, with no reset; nothing of one is left for the next. **If this fails, the work stops** |
 | 2 | Two programs, switching when one waits, each with its own memory and files; fair turns on core 0 ([two-programs.md](two-programs.md)) | A mail reader left open beside an IRC client. Neither reaches the other's memory; one ends and the other goes on |
-| 3 | The timer; a script beside programs | A program that only computes beside one that is used |
+| 3 | A script beside programs. (The timer came with step 2, [two-programs.md](two-programs.md) §7) | A program that only computes beside one that is used |
 | 4 | `ps` and `kill`, up to four programs, pipes from program to program | A compile in the background, a pipe of two programs, and a third in front |
 
 - **Beside step 2:** the time of each kind of call on core 0 (§3), measured while someone types over SSH. If some hold the loop too long, they are split first.

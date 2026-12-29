@@ -430,6 +430,8 @@ set(SOS_SOURCES
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dns_local.c>
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dnsd.c>
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap.c>
+    $<$<BOOL:${SOS_FEATURE_FORWARD}>:src/net/fw_pass.c>
+    $<$<BOOL:${SOS_FEATURE_FORWARD}>:src/net/dns_relay.c>
     $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap_cmd.c>
     src/net/wifi.c
     src/net/wifi_cmd.c

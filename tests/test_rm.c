@@ -335,7 +335,7 @@ static void card(void) {
     fs_init(&layer_backend);
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
     cancel_at = 0;
     cancel_ends = false;
@@ -498,7 +498,7 @@ TEST(rm_r_refusals_delete_nothing) {
     CHECK_OUT("rm: .: is the current directory or above it\n");
     strcpy(sh.cwd, "/");
     sh.io = &io_ssh;
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     run("rm -r /sys");
     CHECK_OUT("rm: /sys/f: permission denied\nrm: /sys: 0 directories, 0 files deleted, 2 left\n");
     run("rm -r /var");
@@ -512,7 +512,7 @@ TEST(rm_r_refusals_delete_nothing) {
     run("rm -r /var/mail");                 // root's too: refused for the user, whatever its name
     CHECK_OUT("rm: /var/mail/m: permission denied\nrm: /var/mail: 0 directories, 0 files deleted, 2 left\n");
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     run("rm -r /var/mail");
     CHECK_OUT("rm: /var/mail: 1 directory, 1 file deleted\n");
     run("rm -r /nosuch");
@@ -533,7 +533,7 @@ TEST(rm_deletes_as_its_shell) {
     put("/sys/d/f");
     put("/sys/g");
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     run("rm /sys/g");
     CHECK_OUT("");
     CHECK(!exists("/sys/g"));
@@ -915,7 +915,7 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     static shell_t other;
     memset(&other, 0, sizeof(other));
     other.io = &io_ssh;
-    other.uid = 1000;
+    other.login_uid = 1000;
     strcpy(other.cwd, "/t/d0/d1");
     others[0] = &other;
     run("rm -r /t");
@@ -1004,7 +1004,7 @@ TEST(rm_r_refuses_a_tree_another_rm_r_is_deleting) {
     deep(4);
     memset(&second, 0, sizeof(second));
     second.io = &io_ssh;
-    second.uid = 1000;
+    second.login_uid = 1000;
     strcpy(second.cwd, "/");
     hook = overlapping;
     run("rm -r /t/d0");
@@ -1103,11 +1103,11 @@ TEST(rm_refuses_path_by_path) {
     static shell_t other;
     memset(&other, 0, sizeof(other));
     other.io = &io_ssh;
-    other.uid = 1000;
+    other.login_uid = 1000;
     strcpy(other.cwd, "/u");
     others[0] = &other;
     sh.io = &io_ssh;                        // protected paths: from SSH
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     run("rm -r /u /var/conf /z");
     CHECK_HAS("rm: /u: another shell's working directory is in it (ssh)\n");
     CHECK_HAS("rm: /var/conf: permission denied\n");
@@ -1115,7 +1115,7 @@ TEST(rm_refuses_path_by_path) {
     CHECK(exists("/u/f") && exists("/var/conf") && !exists("/z"));
     others[0] = NULL;
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     card_end();
 }
 
@@ -1344,7 +1344,7 @@ TEST(rm_an_empty_directory_someone_is_in) {
     static shell_t other;
     memset(&other, 0, sizeof(other));
     other.io = &io_ssh;
-    other.uid = 1000;
+    other.login_uid = 1000;
     strcpy(other.cwd, "/e");
     others[0] = &other;
     run("rm /e /f");
@@ -1381,7 +1381,7 @@ TEST(mv_refuses_a_working_directory) {
     static shell_t other;
     memset(&other, 0, sizeof(other));
     other.io = &io_ssh;
-    other.uid = 1000;
+    other.login_uid = 1000;
     strcpy(other.cwd, "/m");
     others[0] = &other;
     run("mv /m /x");

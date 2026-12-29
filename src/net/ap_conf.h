@@ -60,11 +60,16 @@ const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *join
 const char *ap_conf_clash(const settings_network_t *net, const ap_joined_t *joined, uint32_t address,
                           uint8_t prefix, bool set);
 
+// Is the board to pass packets on between its own network and the joined one? Only with an address that root
+// chose: the default is the same on every board, and no router can have a route to it.
+bool ap_conf_forward(const settings_network_t *net);
+
 // Take a setting from the words of a command: NULL, or why not. "default" goes back to the default.
 const char *ap_conf_set_name(settings_network_t *net, const char *text);
 const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country);
 const char *ap_conf_set_address(settings_network_t *net, const char *text);
 const char *ap_conf_set_join(settings_network_t *net, const char *text);    // on, off
+const char *ap_conf_set_forward(settings_network_t *net, const char *text); // the same
 // A client picks its own name, and has NAME.domain then in the board's own lookups. So one word alone is
 // only for what isn't on the internet: lan, home, internal.
 const char *ap_conf_set_domain(settings_network_t *net, const char *text);

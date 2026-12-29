@@ -26,6 +26,7 @@ typedef struct {
     unsigned security;                      // AP_WPA2 and so on (net/ap_conf.h)
     uint32_t address;
     uint8_t prefix;
+    bool forwards;                          // between it and the joined network
     bool old_key;                           // `key new` since
 } wifi_ap_status_t;
 

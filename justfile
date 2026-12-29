@@ -28,15 +28,17 @@ build preset="debug":
     cmake --build --preset {{ quote(preset) }}
 
 # Configure and build in another directory: `just build-in build-unsigned -DSOS_SIGN_KEY=none`
+[positional-arguments]
 build-in dir *cmake_args:
     tools/build-dir.sh {{ quote(dir) }}
-    cmake --preset debug -B {{ quote(dir) }} {{ cmake_args }}
+    cmake --preset debug -B {{ quote(dir) }} "${@:2}"
     cmake --build {{ quote(dir) }}
 
 # Docs: docs/design/build-features.md §8; `just features no-lua plus2w` builds only those two.
 # Build every feature combination (build-features/<name>) and show sizes; a warning fails
+[positional-arguments]
 features *names:
-    tools/features.sh {{ names }}
+    tools/features.sh "$@"
 
 # Eight feature combinations for a check before a PR: everything on, Lua off, mail off, the
 # Pico Plus 2 W, everything with the test commands (code only they compile, as `health fault`),
@@ -94,8 +96,9 @@ new-worktree branch base="origin/main":
     tools/worktree.sh new {{ quote(branch) }} {{ quote(base) }}
 
 # After a merge: the branch's worktree, builds and local branch (--force if not merged)
+[positional-arguments]
 drop-worktree branch *force:
-    tools/worktree.sh drop {{ quote(branch) }} {{ force }}
+    tools/worktree.sh drop {{ quote(branch) }} "${@:2}"
 
 # Copy the Pico SDK to the local disk again, and make the submodule libraries' trees for this checkout's pins (a build makes its own when one is missing)
 sync-deps:
@@ -103,8 +106,9 @@ sync-deps:
 
 # Checks before a broad or risky PR, once, after its review (docs/testing.md): main merged, the host tests the
 # change needs, lint, tidy, and the builds whose warnings fail CI
+[positional-arguments]
 pr-ready *opts:
-    tools/pr-ready.sh {{ opts }}
+    tools/pr-ready.sh "$@"
 
 # shellcheck on the shell scripts, tests that are never run, messages printed as output
 lint:
@@ -120,8 +124,9 @@ lint:
     tools/lint-script-core1.sh
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
+[positional-arguments]
 tidy *files:
-    tools/tidy.sh {{ files }}
+    tools/tidy.sh "$@"
 
 # libFuzzer on a parser (clang): any tests/fuzz/fuzz_<target>.c, e.g. http, config, sftp, mail_sync (docs/development.md)
 fuzz target seconds="60":
@@ -135,8 +140,9 @@ fuzz target seconds="60":
         {{ quote("build-fuzz/corpus/" + target) }} "${seeds[@]}"
 
 # A firmware signing key (secp256k1, outside the repository, mode 600), its hash for boards.conf, and the local.cmake line
+[positional-arguments]
 make-sign-key *file:
-    tools/make-sign-key.sh {{ file }}
+    tools/make-sign-key.sh "$@"
 
 # Which key a build's image is signed with, and the flash guard's verdict; flashes nothing
 flash-check preset="debug":
@@ -218,16 +224,18 @@ provision-all preset="debug" serial="" file="" host="":
     tools/board/provision-board.py all "${args[@]}"
 
 # Bring a running board's card up to this checkout: roots, manual pages, time zones; sends what differs (`--check`: only compares)
+[positional-arguments]
 provision-files host *opts:
-    tools/board/provision-board.py files {{ opts }} {{ quote(host) }}
+    tools/board/provision-board.py files "${@:2}" {{ quote(host) }}
 
 # The boards on USB: serial, running or BOOTSEL, name in boards.conf, console device; touches no board
 show-connected-boards:
     tools/board/connected.sh
 
 # Add, change or remove a board in this machine's boards.conf by answering questions (boards on USB are offered)
+[positional-arguments]
 setup-boards *board:
-    tools/setup-boards.sh {{ board }}
+    tools/setup-boards.sh "$@"
 
 # Ninja's own clean, not CMake's `clean` target: that one runs CMake first when a CMake file
 # changed, so a build whose configuration no longer passes couldn't be cleaned.

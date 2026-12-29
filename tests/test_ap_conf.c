@@ -286,6 +286,26 @@ TEST(join) {
     CHECK(!ap_conf_set_join(&net, "on") && !ap_conf_set_join(&net, "default") && !net.ap_join);
 }
 
+TEST(forward) {
+    memset(&net, 0, sizeof(net));
+    CHECK(ap_conf_set_forward(&net, "on") && !net.ap_forward);      // the address is every board's
+    net.ap_forward = 1;                                             // saved by something else
+    CHECK(!ap_conf_forward(&net));
+    net.ap_forward = 0;
+    CHECK(!ap_conf_set_address(&net, "192.168.7.1/24") && !ap_conf_forward(&net));
+    CHECK(ap_conf_set_forward(&net, "yes") && !net.ap_forward);
+    CHECK(!ap_conf_set_forward(&net, "on") && ap_conf_forward(&net));
+    CHECK(ap_conf_set_address(&net, "default") && ap_conf_forward(&net));
+    CHECK(!ap_conf_set_address(&net, "192.168.8.1/24") && ap_conf_forward(&net));
+    static const char *const taken[] = {"192.168.4.1/24", "192.168.4.65/26", "172.22.4.9/24", "10.214.4.1/28"};
+    for (unsigned i = 0; i < 4; i++) {              // some board's default, typed in
+        settings_network_t n = {0};
+        CHECK(ap_conf_set_address(&net, taken[i]) && ap_conf_forward(&net));
+        CHECK(!ap_conf_set_address(&n, taken[i]) && ap_conf_set_forward(&n, "on") && !n.ap_forward);
+    }
+    CHECK(!ap_conf_set_forward(&net, "off") && !ap_conf_forward(&net) && !ap_conf_set_address(&net, "default"));
+}
+
 TEST(domain) {
     static const char *const good[] = {"lan", "Home", "internal", "bench.lan", "lab.example.org", "home.arpa",
         "board1.HOME.arpa", "a-b.c1.2.x9", "my.lan1", "a2345678.b2345678.c2345678.lan"};
@@ -309,5 +329,5 @@ TEST(domain) {
     CHECK(!ap_conf_set_domain(&net, "default") && !net.ap_domain[0]);
 }
 
-TEST_MAIN(RUN(domain); RUN(clash_while_it_runs); RUN(join); RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
+TEST_MAIN(RUN(domain); RUN(forward); RUN(clash_while_it_runs); RUN(join); RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
           RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)

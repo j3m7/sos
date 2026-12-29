@@ -49,6 +49,9 @@ typedef struct {
     uint8_t ap_addr[4], ap_prefix;                  // the board's address there
     uint8_t ap_join;                                // join the saved networks too
     char ap_domain[NET_DOMAIN_MAX + 1];             // what the names there end in
+    // Between the two (docs/design/forwarding.md): the rules (fw_pass_save()), in their order, and is it on?
+    uint8_t passes, pass[FW_PASS_RULES][FW_PASS_LEN];
+    uint8_t ap_forward;
 } settings_network_t;
 
 extern const settab_t settings_network_table;
@@ -59,7 +62,7 @@ bool net_policy_chosen(const settings_network_t *net, unsigned interface);
 bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix);
 
 // The longest list, checked against the table by tests/test_settab.c.
-#define NETWORK_LONGEST 703u
+#define NETWORK_LONGEST 848u
 _Static_assert(NETWORK_LONGEST + SETTAB_ROOM <= SETREC_MAX, "room for newer firmware");
 
 #endif

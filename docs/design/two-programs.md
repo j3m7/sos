@@ -1,19 +1,17 @@
-# Two programs on core 1, taking turns when one waits
+# Two programs on core 1, taking turns
 
 Status (2026-12-29): **being built: §7 says what is done.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
 of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers, §10 says what is not verified.
 
 ## 1. What it gives, and what not
 
-Two native programs run at once. While one waits for a key, a file, the network or a time, the other has core 1.
+Two native programs run at once. While one waits for a key, a file, the network or a time, the other has core 1. If both compute, each has half of it.
 
 - A mail reader stays open in one SSH session, and in another you use the IRC client, or compile.
-- A scheduled `mail sync` runs beside an open mail reader. Today cron skips it.
+- A scheduled `mail sync` runs beside an open mail reader.
 
 **What stays as it is:**
 
-- **A program that computes keeps core 1** until its next call. The other one waits, however long that is. A compiler calls often, a program that only calculates doesn't.
-  The sixth pull request (§7) ends most of this, and the timer of step 3 the rest.
 - **Two connections for the whole board** (`TLS_MAX_USER_CONNS`), whoever opens them: programs, `fetch`, `http`. The IRC client holds one all the time and a mail sync takes one while it runs. A
   third is refused, a scheduled sync's too. A connection needs 64 KB of free SRAM to start, so more than two isn't planned.
 - **A script or a card job needs core 1 alone.** With a mail reader open, `lua` is refused as today, and so is `sd check`. A script beside programs is step 3.
@@ -33,8 +31,17 @@ loops. A wait hands over to the other place instead of putting core 1 to sleep. 
 - **The loop that started the task stays on core 1's own stack:** it gives the turns, so a hand-over goes through it. Only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
 - **How deep they get** is measured for each by itself. `core1_stack_peak()` looks from the bottom up and would take a small stack down there for 32 KB in use, so it has to know them.
 
-**When a program gives way:** at a call that has to wait, and at any other call once it has had core 1 for 10 ms. Not at each call: a program that asks for the clock would hand core 1 to one that
-computes, and nothing would bring it back.
+**When a program gives way:** at a call that has to wait; when the other one begins, is to end, or gets what it waited for; and after 10 ms, if the other one has something to do. Not at each call. Core 0 rings for what it has
+(`core1_place_news()`), and core 1's own timer rings the same bell for the end of a sleep and of the 10 ms, so a program that never makes a call is taken out as well (step 6). While the other place is empty, or waits for core 0,
+the timer is off: a program alone loses nothing.
+
+**Its part for each.** "At once" has two limits, or a program that sleeps for a microsecond again and again would take all of core 1 (found in the review of step 6):
+
+- One that was given core 1 keeps it for 0.1 ms at least before the other's wait can end its turn.
+- The time each has had is counted. One that is 10 ms ahead comes back only when the other has caught up. A new program begins even with the other, and one that waited for long is owed 20 ms at most.
+
+**A program needs room on its stack** for what the chip puts there when it is taken out: 104 bytes. One that has less left at that moment ends with "stack overflow". A ring could do that before too, but now it can happen at any time while another
+program runs.
 
 **Nothing to do:** when both places wait, and only then, core 1 sleeps, until core 0 wakes it or the earliest sleeper's time comes. That idle wait alone owns the tick and its alarm. Today `nap()` turns them on and off for its program, and with
 two the end of one nap would take the other's alarm away.
@@ -156,12 +163,11 @@ lock ([mail-program.md](mail-program.md) §6).
 ## 5. What the user sees
 
 - **Starting:** `native prog` as today. A third is refused: `core 1 has two programs already ('core1')`.
-- **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait. Of one started with `&` the line waits with its other output, for `fg` or `jobs -o`.
+- **While the other one computes,** a new program begins all the same, and both have half of core 1 as long as both compute.
 - **Ctrl-C** stops the program of that shell and no other.
 - **`core1`** lists both, numbered. `core1 stop` stops the only one; with two it asks for the number: `core1 stop 2`. Who may stop what doesn't change.
 - **cron** starts a program when a place is free, and skips it otherwise. While a program that was stopped hasn't ended yet, which takes a second or two, cron waits for it even
-  if the other place is free: its memory may be what the next one needs. One that can't begin for 30 s, because the other computes, is given up and logged as failed: cron's other entries wait behind it. The same goes
-  for one started over `ssh -T`, where nobody could press Ctrl-C. A scheduled program can take the memory a compile needs.
+  if the other place is free: its memory may be what the next one needs. A scheduled program can take the memory a compile needs.
 - **`user del`, `poweroff`, taking the card out:** each goes over both.
 - **`health` and `load`:** core 1 is busy while either runs. Two programs that wait are no reason for a warning.
 
@@ -184,8 +190,8 @@ Each a pull request of its own, with a review:
 | 2, done | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
 | 3, done | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
 | 4, done | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
-| 5, in this change | Two full screens; cron | the rest of §8 |
-| 6 | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5) | a key is answered while the other one computes; how much slower that one gets |
+| 5, done | Two full screens; cron | the rest of §8 |
+| 6, in this change | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5). And the alarm after 10 ms, for two that both compute: planned for step 3 of [multitasking.md](multitasking.md), but one that begins needs it, or a program that computes would keep it out | a key is answered while the other one computes; how much slower that one gets |
 
 In 2 and 3 nothing changes for the user, so a mistake in them shows before two programs can hide it.
 
@@ -217,7 +223,7 @@ All as recommended:
 4. **First come, first served,** no priorities, also for `&` and cron.
 5. **What core 0 has for a waiting program may interrupt one that computes,** as a sixth pull request after the other five. With §3 a ring can do that at any time. Core 0 rings for an answer, a key, room for the output, a piece
    of the file. The waiting program has its turn at once, while a calculation in the other place stands still for a moment. A sleep that ends isn't core 0's doing, so for that the alarm has to interrupt too. Then only
-   two programs that *both* compute need step 3's timer. The price: a program is interrupted more often, and how much that slows it is measured.
+   two programs that *both* compute need step 3's timer. (It came with this pull request after all: §7.) The price: a program is interrupted more often, and how much that slows it is measured.
 
 ## 10. Not verified
 

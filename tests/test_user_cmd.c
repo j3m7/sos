@@ -134,8 +134,8 @@ static int refusals(void) {
 #define admin_refusals refusals()
 
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
-    sh->uid = uid;
-    snprintf(sh->user, sizeof(sh->user), "%s", name);
+    sh->login_uid = uid;
+    snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 // The card's part of `user add` (files/sdcard.h): the user it was asked for, and the answer.
@@ -676,7 +676,7 @@ TEST(a_shell_is_named_by_who_holds_it) {
     ssh_user_sh.slot = 0;
     shell_who(&ssh_user_sh, who, sizeof(who));
     CHECK(!strcmp(who, "alice"));
-    ssh_user_sh.user[0] = '\0';
+    ssh_user_sh.login_user[0] = '\0';
     shell_who(&ssh_user_sh, who, sizeof(who));
     CHECK(!strcmp(who, "a script"));
     char tiny[4];
@@ -691,6 +691,52 @@ TEST(a_shell_is_named_by_who_holds_it) {
     shell_who(shell_question_holder(&fn, 1), who, sizeof(who));
     CHECK(!strcmp(who, "root/3"));
     ssh_root_sh.ask.fn = NULL;
+}
+
+// `+sudo` in the place of a user's name (docs/design/sudo.md §4.2).
+TEST(key_may_sudo) {
+    fresh(true);
+    run("user", "add alice");
+    run("key", "add root,+sudo " KEY_A);            // needs a user other than root
+    CHECK_EQ(failed, 1);
+    CHECK_EQ(config.key_count, 0);
+    run("key", "add +sudo,alice " KEY_A);
+    CHECK_EQ(failed, 0);
+    CHECK(said("  alice,+sudo  laptop"));
+    CHECK(strstr(logged, "trusted key added for alice,+sudo (SHA256:fp"));
+    run("key", "del 1 +sudo");
+    CHECK_EQ(failed, 0);
+    CHECK(said("key 1 is no longer listed for +sudo\n"));
+    CHECK_EQ(config.keys[0].uid_count, 1);
+    run("key", "del 1 +sudo");
+    CHECK_EQ(failed, 1);
+    run("key", "add root,+sudo " KEY_A);            // alice is listed already: only what is new
+    CHECK_EQ(failed, 0);
+    CHECK(strstr(logged, "trusted key also listed for root,+sudo (SHA256:fp"));
+    CHECK(said("  alice,root,+sudo  laptop"));
+    run("key", "del 1 alice");                      // the last user other than root: the mark too
+    CHECK(said("key 1 is no longer listed for alice,+sudo\n"));
+    CHECK(strstr(logged, "trusted key not listed for alice,+sudo (SHA256:fp"));
+    CHECK_EQ(config.keys[0].uid_count, 1);
+    CHECK_EQ(config.keys[0].uids[0], 0);
+    // Root, all seven users and the mark: one too many, refused and not cut.
+    static const char *const more[] = {"add b", "add c", "add d", "add e", "add f", "add g"};
+    for (unsigned i = 0; i < 6; i++)
+        run("user", more[i]);
+    run("key", "del 1");
+    run("key", "add root,alice,b,c,d,e,f,g,+sudo " KEY_A);
+    CHECK_EQ(failed, 1);
+    CHECK(said("no room for +sudo"));
+    CHECK_EQ(config.key_count, 0);
+    // The same when the mark comes to a key that is listed for all of them already.
+    run("key", "add root,alice,b,c,d,e,f,g " KEY_A);
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.keys[0].uid_count, CONFIG_KEY_USERS_MAX);
+    const sos_config_t before = config;
+    run("key", "add alice,+sudo " KEY_A);
+    CHECK_EQ(failed, 1);
+    CHECK(said(CONFIG_KEY_USERS_FULL));
+    CHECK_MEM(&config, &before, sizeof(config));
 }
 
 TEST(key_trusted_twice_gains_the_users) {
@@ -892,7 +938,7 @@ TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
         CHECK(strcmp(before, after) == 0);
         // And an ordinary user on the console's channel is no better off.
         gate_state();
-        console2_sh.uid = 1000;
+        console2_sh.login_uid = 1000;
         run_as(&console2_sh, gated[i].cmd, gated[i].args);
         CHECK_EQ(refusals(), 1);
         CHECK_EQ(saves, 0);
@@ -953,7 +999,7 @@ TEST(a_shell_is_root_by_its_user_and_the_console_by_its_channel) {
     CHECK(shell_require_root(&ssh_root_sh) && !shell_require_console(&ssh_root_sh));
     CHECK(strstr(errs, "this works only on the serial console (not over SSH, root or not)"));
     // A console shell that isn't root would not pass the root gate, but is on the console.
-    console_sh.uid = 1000;
+    console_sh.login_uid = 1000;
     CHECK(!shell_is_root(&console_sh) && shell_is_console(&console_sh));
     CHECK_EQ(shell_rights(&console_sh), SHELL_CONSOLE);
     CHECK(!shell_require_root(&console_sh) && shell_require_console(&console_sh));
@@ -1271,10 +1317,10 @@ TEST(id_shows_the_uid_the_gid_and_the_groups) {
     CHECK_EQ(failed, 0);
     CHECK_EQ(refusals(), 0);
     // A shell with no user is "nobody", with no groups; one whose user is gone shows the numbers.
-    ssh_user_sh.uid = SHELL_UID_NOBODY;
+    ssh_user_sh.login_uid = SHELL_UID_NOBODY;
     run_as(&ssh_user_sh, "id", "");
     CHECK_TEXT(out, "uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)\n");
-    ssh_user_sh.uid = 1234;
+    ssh_user_sh.login_uid = 1234;
     run_as(&ssh_user_sh, "id", "");
     CHECK_TEXT(out, "uid=1234 gid=1234 groups=1234\n");
     run_as(&ssh_user_sh, "id", "nobody");
@@ -1309,6 +1355,7 @@ TEST_MAIN(
     RUN(key_add_without_a_line_asks_for_it);
     RUN(a_second_key_add_is_refused_while_the_first_is_asking);
     RUN(a_shell_is_named_by_who_holds_it);
+    RUN(key_may_sudo);
     RUN(key_trusted_twice_gains_the_users);
     RUN(key_limits);
     RUN(key_del_removes_a_key);

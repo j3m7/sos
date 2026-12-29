@@ -46,9 +46,21 @@ static volatile uint32_t clock_us;
 static uint32_t naps;
 void loop_wake(uint32_t classes) { (void)classes; }
 void meter_core1_is(meter_id_t line) { (void)line; }
-uint64_t time_us_64(void) { return clock_us; }
-void core1_tick_stop(void) {}
-void core1_tick_resume(void) {}
+static bool fine;                       // time goes by with every instruction: 50 of them, a microsecond
+uint64_t time_us_64(void) {
+    static uint32_t last;
+    if (!fine)
+        return last = clock_us;
+    uint32_t at = clock_us + (599 - (REG(0xe000e018) & 0xffffff)) / 50;
+    return last = at > last ? at : last;    // SysTick has begun again, and agent() hasn't run yet
+}
+// The timer: agent() looks whether it is due.
+static uint64_t alarm_at;               // 0: off
+static void (*alarm_fn)(void);
+void core1_tick_nothing(void) {}
+void core1_tick_stop(void) { alarm_at = 0; }
+void core1_tick_start(void (*fn)(void)) { alarm_at = 1; alarm_fn = fn; }
+void core1_tick_at(uint64_t at, void (*fn)(void)) { alarm_at = at ? at : 1; alarm_fn = fn; }
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
 static const core1_regions_t *loaded;   // whose table the MPU has
 void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
@@ -87,8 +99,19 @@ NAKED p_work(void) {
 }
 #define RESULT 41u
 NAKED p_loop(void) { __asm volatile("movs r1, #1\n str r1, [r0]\n b .\n"); }
+NAKED p_counts(void) { __asm volatile("movs r1, #0\n 1: adds r1, #1\n str r1, [r0]\n b 1b\n"); }      // never calls
 NAKED p_waits(void) { __asm volatile("movs r0, #4\n svc #0\n b .\n"); }     // for ever
 NAKED p_sleeps(void) { __asm volatile("movs r0, #3\n svc #0\n movs r0, #1\n svc #0\n b .\n"); }
+NAKED p_naps(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n"); }   // 1 us, again and again
+NAKED p_works_and_naps(void) {          // most of a turn's length, then a nap
+    __asm volatile("mov r2, r0\n mov r4, #0\n 1: ldr r3, =100000\n 2: subs r3, #1\n bne 2b\n adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
+}
+NAKED p_long_then_naps(void) {          // 100 ms of work, then naps
+    __asm volatile("ldr r3, =2500000\n 2: subs r3, #1\n bne 2b\n 1: movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
+}
+NAKED p_sleeps_then_counts(void) {      // four sleeps of 20 ms, then work
+    __asm volatile("mov r2, r0\n movs r4, #4\n 1: movs r0, #3\n svc #0\n subs r4, #1\n bne 1b\n 2: adds r4, #1\n str r4, [r2]\n b 2b\n");
+}
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
 NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
 NAKED p_deep(void) { __asm volatile("1: push {r0-r7}\n b 1b\n"); }
@@ -103,6 +126,7 @@ static struct {
     bool answers;                       // core 0 does
 } job[CORE1_PLACES];
 static fault_info_t fault;
+static uint32_t late;                   // the longest that one had to wait after its nap was over
 
 // The runner's own floating point registers are the place's: the compiler may keep something in them.
 static void turn_away(core1_place_t *p, unsigned i, uint64_t until) {
@@ -141,11 +165,16 @@ static end_t serve(core1_place_t *p, unsigned i) {
             p->waiting = CORE1_WAIT_NONE;
             f[0] = 0x55;
             break;
+        case 5:
+            until = time_us_64() + 1;
+            // fall through
         case 3:
             p->waiting = CORE1_WAIT_SLEEP;
             while (time_us_64() < until && !core1_place_leaves(p))
                 turn_away(p, i, until);
             p->waiting = CORE1_WAIT_NONE;
+            if (f[0] == 5 && time_us_64() - until > late && !core1_place_leaves(p))
+                late = (uint32_t)(time_us_64() - until);
             break;
         default:
             break;
@@ -167,6 +196,7 @@ static act_t act;
 static unsigned act_on, live;           // which place; how many are to end before the loop may
 static bool again;                      // place 0 gets a new program each time it is over
 static uint32_t agains;
+static uint32_t both_end_at;            // two that only compute are left then
 static bool then_ends_other;            // once place 0 is over, place 1's program is left: it would go on for ever
 
 static void start(unsigned i, void (*fn)(void)) {
@@ -200,16 +230,27 @@ static uint32_t right[RESULT], ticks;
 static bool is_right(unsigned i) { return !memcmp(data[i], right, sizeof right); }
 
 void agent(void) {
-    clock_us += 3000;
+    clock_us += fine ? 12 : 3000;
     if (++ticks > 20000) {
         say("FAILED: %s, %lu %lu: it never ends\n", doing, (unsigned long)doing_n, (unsigned long)doing_m);
         leave(6);
+    }
+    if (alarm_at && clock_us >= alarm_at) {
+        alarm_at = clock_us + CORE1_TICK_US;
+        alarm_fn();
+    }
+    if (both_end_at && ticks == both_end_at) {
+        both_end_at = 0;
+        core1_place[0].mark = core1_place[1].mark = true;
+        box_ring();
     }
     unsigned running = 0;
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         if (job[i].asked) {
             job[i].asked = false;
             job[i].answered = true;
+            core1_place[i].news = true;     // core1_place_news()
+            box_ring();
         }
         if (again && i == 0 && core1_place[0].state == CORE1_DONE) {
             CHECK(job[0].end == EXITED && is_right(0));
@@ -291,6 +332,12 @@ static uint32_t deepest(void) {
     return most;
 }
 
+// Until both are left, after so many of core 0's looks.
+static void run_for(uint32_t looks) {
+    both_end_at = looks;
+    run();
+}
+
 // --- the tests ----------------------------------------------------------------------------------------
 
 // One thing done to place `who` at each of many instructions, while place 1 works or waits.
@@ -352,7 +399,7 @@ int tests(void) {
     at_any("one that calls is left", p_chats, MARK, 0, CUT, 6000, 17);
 
     doing = "one that waits is stopped while the other computes";
-    for (doing_n = 1; doing_n < 3000; doing_n += 13) {
+    for (doing_n = 1; doing_n < 12000; doing_n += 47) {
         start(0, p_waits);
         start(1, p_loop);
         core0_in(doing_n, STOP, 0);
@@ -360,6 +407,66 @@ int tests(void) {
         run();
         CHECK(job[0].end == STOPPED && job[1].end == CUT);
     }
+
+    // One that never calls: the other one's answers, its sleep's end and its turn come all the same.
+    doing = "one that works beside one that computes";
+    core1_turns = 0;
+    fine = true;
+    for (doing_n = 0; doing_n < 20; doing_n++) {
+        start(0, p_work);
+        start(1, p_counts);
+        then_ends_other = true;
+        run();
+        CHECK(job[0].end == EXITED && is_right(0) && ticks < 1200);     // of 12 us: one whole turn, when the other began, and not one for each call
+        CHECK(job[1].end == CUT && data[1][0]);
+    }
+    fine = false;
+    doing = "one that sleeps beside one that computes";
+    start(0, p_sleeps);
+    start(1, p_counts);
+    then_ends_other = true;
+    run();
+    CHECK(job[0].end == EXITED && ticks < 20 && job[1].end == CUT);
+    doing = "two that compute";
+    start(0, p_counts);
+    start(1, p_counts);
+    both_end_at = 400;
+    core1_turns = 0;
+    run();
+    CHECK(job[0].end == CUT && job[1].end == CUT);
+    say("  two that compute: %lu and %lu rounds, %lu turns\n", (unsigned long)data[0][0], (unsigned long)data[1][0], (unsigned long)core1_turns);
+    CHECK(data[0][0] > data[1][0] / 2 && data[1][0] > data[0][0] / 2 && core1_turns > 60 && core1_turns < 140);
+
+    // Many short waits, or short waits after long work: the other one has its part all the same.
+    fine = true;
+    for (int i = 0; i < 2; i++) {
+        doing = i ? "one that works and naps" : "one that naps all the time";
+        start(0, p_counts);
+        run_for(6000);
+        uint32_t alone = data[0][0];
+        start(0, p_counts);
+        start(1, i ? p_works_and_naps : p_naps);
+        run_for(6000);
+        say("  beside %s: %lu of %lu rounds, and %lu\n", doing, (unsigned long)data[0][0], (unsigned long)alone, (unsigned long)data[1][0]);
+        CHECK(data[0][0] > alone / 20 * 8 && data[1][0] > 5);
+    }
+    // One worked for long while the other slept, and naps now: it doesn't pay for all of that.
+    doing = "one that worked for long";
+    late = 0;
+    start(0, p_long_then_naps);
+    start(1, p_sleeps_then_counts);
+    run_for(15000);
+    say("  %s waits for %lu us at most\n", doing, (unsigned long)late);
+    CHECK(data[1][0] > 1000 && late > CORE1_TURN_US && late < 2 * CORE1_TURN_US + 1000);
+    // One of two that compute was asked to stop, and isn't left yet: the other has its turns.
+    doing = "one that computes is asked to stop";
+    start(0, p_counts);
+    start(1, p_counts);
+    core0_in(2000000, STOP, 1);         // after some turns: both have begun
+    run_for(6000);
+    say("  beside %s: %lu rounds, and %lu\n", doing, (unsigned long)data[0][0], (unsigned long)data[1][0]);
+    CHECK(data[1][0] > 1000 && data[0][0] > data[1][0] / 2);
+    fine = false;
 
     doing = "faults";
     for (doing_n = 0; doing_n < 40; doing_n++) {

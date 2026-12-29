@@ -2016,10 +2016,10 @@ static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l
 // /home/<name> of the user it runs as, only when it is theirs (files_home_dir(), as `cd` and the
 // search of `bin` ask). Empty for root's scripts and "nobody"'s (the boot script, root's schedule,
 // a shell with no channel), and for a user with no home of their own. A shell's start is its user's
-// (sh->user); a task's is the entry's (bg_name). Its own frame: the card's answer.
+// (shell_user(sh)); a task's is the entry's (bg_name). Its own frame: the card's answer.
 static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
     uint16_t uid = sh ? script_uid(sh) : script_uid_of(bg_uid);
-    const char *name = sh ? sh->user : bg_name;
+    const char *name = sh ? shell_user(sh) : bg_name;
     char home[SCRIPT_HOME_MAX];
     out[0] = '\0';
     if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
@@ -2137,8 +2137,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     script_job.mem = mem;
     owner = bg ? NULL : sh;
     background = bg;
-    starter_uid = sh ? sh->uid : bg_uid;
-    snprintf(starter_name, sizeof(starter_name), "%s", sh ? sh->user : bg_name);
+    starter_uid = sh ? shell_uid(sh) : bg_uid;
+    snprintf(starter_name, sizeof(starter_name), "%s", sh ? shell_user(sh) : bg_name);
     sched_started = sh ? script_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
 #if SOS_HAVE_FILES
     script_cred = cred;

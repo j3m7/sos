@@ -135,6 +135,8 @@ void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap) {
     told++;
     snprintf(why, cap, "/prog: stopped");
 }
+static unsigned news[CORE1_PLACES];     // how often core 0 has told each program's side
+void core1_place_news(core1_place_t *p) { news[no(p)]++; }
 void core1_place_stop(core1_place_t *p) {
     CHECK(kind);
     p->stop = true;
@@ -383,9 +385,9 @@ void log_msg(int pri, const char *fmt, ...) {
     va_end(ap);
 }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
-bool script_may_control(const shell_t *s, uint16_t starter) { return !s->uid || s->uid == starter; }
-uint16_t script_uid(const shell_t *s) { return s->uid ? s->uid : SHELL_UID_NOBODY; }
-uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->uid; }
+bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
+uint16_t script_uid(const shell_t *s) { return s->login_uid ? s->login_uid : SHELL_UID_NOBODY; }
+uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->login_uid; }
 const fs_cred_t *files_cred_own(uint16_t uid) {
     static fs_cred_t own;
     own = uid ? FS_USER : FS_ROOT;
@@ -407,7 +409,7 @@ static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
 bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
     (void)g;
-    CHECK_EQ(who->uid, sh.uid);         // asked for who typed it, not for whom it runs as
+    CHECK_EQ(who->uid, sh.login_uid);         // asked for who typed it, not for whom it runs as
     *why = FS_OK;
     return !gate_shut;
 }
@@ -460,10 +462,10 @@ static void fresh(void) {
     memset(&other, 0, sizeof other);
     static const shell_io_t person;
     sh.io = &person;
-    sh.uid = 1000;
-    strcpy(sh.user, "ann");
+    sh.login_uid = 1000;
+    strcpy(sh.login_user, "ann");
     strcpy(sh.cwd, "/");
-    other.uid = 1001;
+    other.login_uid = 1001;
     no_stack = no_memory = no_start = gate_shut = chip_open = no_cred = failed = false;
     said[0] = out[0] = '\0';
     refusal = NULL;
@@ -515,7 +517,6 @@ static void loaded(void) {
         native_poll();
     tick = 0;
     CHECK(t->stage == NATIVE_LOADED);
-    t->begun = true;
     CHECK_EQ(t->mail, NATIVE_NO_MAIL);  // nothing is answered that this one didn't ask
 }
 
@@ -768,8 +769,8 @@ TEST(refusals) {
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
         if (root) {
-            sh.uid = 0;
-            strcpy(sh.user, "root");
+            sh.login_uid = 0;
+            strcpy(sh.login_user, "root");
         }
         native("native /prog");
         CHECK(failed && !job && strstr(said, fs_strerror(FS_ACCES)));
@@ -930,8 +931,8 @@ TEST(user_del_and_a_second_start) {
     CHECK(!step(false));
     nothing_held();
     fresh();                            // root's isn't any user's
-    sh.uid = 0;
-    strcpy(sh.user, "root");
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
     native("native /prog");
     CHECK(t && !native_stop_user(0) && !place.stop);
     CHECK(!step(true));
@@ -939,7 +940,7 @@ TEST(user_del_and_a_second_start) {
     polls(1);
     nothing_held();
     fresh();                            // nor is one that nobody started
-    sh.uid = SHELL_UID_NOBODY;
+    sh.login_uid = SHELL_UID_NOBODY;
     native("native /prog");
     CHECK(t && !native_stop_user(SHELL_UID_NOBODY) && !place.stop);
     CHECK(!step(true));
@@ -2145,7 +2146,9 @@ TEST(two_at_once) {
         memcpy(t->data, names[i], 1);
         t->mail = NATIVE_ASKED;
     }
+    memset(news, 0, sizeof news);
     native_poll();
+    CHECK(news[0] == 1 && news[1] == 1);
     for (unsigned i = 0; i < 2; i++) {
         look_at(i);
         CHECK(t->mail == NATIVE_ANSWERED && t->ans.value == 3);
@@ -2409,91 +2412,6 @@ TEST(one_is_still_ending) {
     nothing_held();
 }
 
-TEST(waits_for_core_1) {
-    for (int mine = 0; mine < 2; mine++) {
-        fresh();
-        native("native /prog");
-        loaded();
-        if (!mine)
-            sh.uid = 1002;              // someone else's isn't named
-        native("native /prog");
-        place.state = CORE1_START;
-        CHECK(step(false) && !said[0]);
-        now += 2000000;
-        CHECK(step(false));
-        CHECK(!strcmp(said, mine ? "native: waiting for core 1: /prog is computing\n"
-                                 : "native: waiting for core 1: another program is computing\n"));
-        said[0] = '\0';
-        now += 9000000;
-        CHECK(step(false) && !said[0]); // once
-        CHECK(!step(true));
-        CHECK(place.stop);
-        core1_ends(NATIVE_STOPPED, 0);
-        polls(1);
-        both_over();
-        sh.uid = 1000;
-    }
-    // It had a turn and cleared its memory, was loaded, and then the other one computes.
-    fresh();
-    native("native /prog");
-    loaded();
-    native("native /prog");
-    loaded();
-    t->begun = false;
-    said[0] = '\0';
-    t->stage = NATIVE_READY;            // while core 0 loads it nothing is said
-    now += 9000000;
-    CHECK(step(false) && !said[0]);
-    t->stage = NATIVE_LOADED;
-    now += 1000000;
-    CHECK(step(false) && !said[0]);
-    now += 1000000;
-    CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
-    both_over();
-    // The first of two waits as well; one that is alone never says so.
-    fresh();
-    native("native /prog");
-    now += 9000000;
-    CHECK(step(false) && !said[0]);
-    native("native /prog");
-    loaded();
-    look_at(0);
-    tick = 0;
-    now += 2000000;
-    CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
-    both_over();
-    // Nobody is there to press Ctrl-C: given up after 30 s in all.
-    for (int begins = 0; begins < 2; begins++) {
-        fresh();
-        native("native /prog");
-        loaded();
-        native("native /prog");
-        loaded();
-        t->begun = false;
-        session_terminal = false;
-        now += 2000000;
-        CHECK(step(false) && strstr(said, "waiting for core 1"));
-        now += 27000000;
-        CHECK(step(false) && !place.stop && !failed);
-        t->begun = begins;
-        now += 1000000;
-        if (begins) {
-            CHECK(step(false) && !failed);
-        } else {
-            CHECK(!step(false) && failed && place.stop && !places[0].stop && strstr(said, "no time for it in 30 s"));
-            CHECK(native_stopping());
-            core1_ends(NATIVE_STOPPED, 0);
-            polls(1);
-        }
-        session_terminal = true;
-        both_over();
-    }
-    two();                              // one that begins in time says nothing
-    now += 9000000;
-    CHECK(step(false) && !said[0]);
-    both_over();
-}
-
 TEST_MAIN(
     map_arena();
 #ifdef SOS_TEST_COMMANDS
@@ -2541,5 +2459,4 @@ TEST_MAIN(
     RUN(room_for_another);
     RUN(no_pipe_between_two);
     RUN(one_is_still_ending);
-    RUN(waits_for_core_1);
 )

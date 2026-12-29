@@ -27,8 +27,9 @@ DESCRIPTION
 
     It works on the card's files as the user who started it, and what it
     writes is that user's. One that root starts works as "nobody" (uid
-    65534): it never has root's rights. It may have 6 files and 2 directories
-    open at once.
+    65534): it never has root's rights, and it doesn't start from /root, which
+    only root may enter: keep root's programs in /var/bin. A program may have
+    6 files and 2 directories open at once.
 
     Ctrl-C stops it, as 'core1 stop' does from another shell ('man core1').
     Its output can go to a file or a pipe, and after a '|' it reads what the
@@ -41,11 +42,10 @@ DESCRIPTION
 
     TWO AT ONCE. A second program can start while one runs: from another
     session, or after the first was started with '&'. While one waits for a
-    key, a file, the network or a time, the other works. One that computes
-    without asking SOS for anything keeps the core until it does ask, and the
-    other waits that long; one that can't begin for 2 seconds says so. A third
-    is refused, and so is one the memory has no room for: two compilers at
-    once don't fit. A script or a card job still needs the core alone.
+    key, a file, the network or a time, the other works; if both compute, each
+    has half of the core. A third is refused, and so is one the memory has no
+    room for: two compilers at once don't fit. A script or a card job still
+    needs the core alone.
 
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;

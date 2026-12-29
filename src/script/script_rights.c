@@ -19,7 +19,7 @@ bool script_started_by_schedule_or_boot(const shell_t *sh) {
 }
 
 bool script_may_control(const shell_t *sh, uint16_t starter) {
-    return shell_is_root(sh) || (sh && sh->io && sh->uid == starter);
+    return shell_is_root(sh) || (sh && sh->io && shell_uid(sh) == starter);
 }
 
 uint16_t script_uid_of(uint16_t uid) {
@@ -29,11 +29,11 @@ uint16_t script_uid_of(uint16_t uid) {
 uint16_t script_uid(const shell_t *sh) {
     if (!sh || !sh->io)
         return SHELL_UID_NOBODY;
-    return script_uid_of(sh->uid);
+    return script_uid_of(shell_uid(sh));
 }
 
 uint16_t script_gate_uid(const shell_t *sh, uint16_t bg_uid) {
     if (sh)
-        return sh->io ? sh->uid : SHELL_UID_NOBODY;
+        return sh->io ? shell_uid(sh) : SHELL_UID_NOBODY;
     return bg_uid == SHELL_UID_NOBODY ? SHELL_UID_ROOT : bg_uid;
 }

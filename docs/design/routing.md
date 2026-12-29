@@ -17,7 +17,8 @@ Which interface a packet leaves through, and what happens when that one isn't th
 - a network behind another router on the LAN;
 - later interfaces: Ethernet, USB networking, a second tunnel.
 
-Not wanted: forwarding between interfaces. The board stays an end point (`IP_FORWARD` is 0).
+Forwarding between interfaces isn't part of this: the board is an end point. The one exception, between its own
+Wi-Fi network and the joined one, is an option ([forwarding.md](forwarding.md)); the tunnel has no part in it.
 
 ## 2. What there is today
 

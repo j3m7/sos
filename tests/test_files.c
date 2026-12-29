@@ -439,7 +439,7 @@ static void setup(void) {
     room = (longtree_room_t){0};
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
     card_add("/my file", false, "hello\n");
     card_add("/plain", false, "plain\n");
@@ -642,7 +642,7 @@ TEST(cp_into_a_directory_with_a_space) {
 }
 
 // A user's shell starts in their home, and `cd` alone goes there (permissions.md §5): a home that
-// is theirs, else "/"; root's is "/". On a card that isn't adopted the user reaches no path, so "/".
+// is theirs, else "/"; root's is /root. On a card that isn't adopted the user reaches no path, so "/".
 TEST(cd_alone_goes_home) {
     setup();
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
@@ -656,10 +656,17 @@ TEST(cd_alone_goes_home) {
     CHECK(!strcmp(home, "/"));
     files_home_dir(1002, "carol", home, sizeof(home));            // none yet
     CHECK(!strcmp(home, "/"));
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));   // none yet
+    CHECK(!strcmp(home, "/"));
+    CHECK_EQ(fs_mkdir_flags(&FS_SYSTEM, "/root", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/root", 1000, 1000), FS_OK);     // not root's
     files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
     CHECK(!strcmp(home, "/"));
-    sh.uid = 1000;
-    strcpy(sh.user, "alice");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/root", 0, 0), FS_OK);
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
+    CHECK(!strcmp(home, "/root"));
+    sh.login_uid = 1000;
+    strcpy(sh.login_user, "alice");
     run("cd /home");
     run("cd");
     CHECK_OUT("");
@@ -667,11 +674,13 @@ TEST(cd_alone_goes_home) {
     fs_set_card_owners(FS_OWNERS_NONE);                             // not adopted: "/"
     files_home_dir(1000, "alice", home, sizeof(home));
     CHECK(!strcmp(home, "/"));
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
+    CHECK(!strcmp(home, "/"));
     fs_set_card_owners(FS_OWNERS_OURS);
-    sh.uid = SHELL_UID_ROOT;
-    strcpy(sh.user, "root");
+    sh.login_uid = SHELL_UID_ROOT;
+    strcpy(sh.login_user, "root");
     run("cd");
-    CHECK(!strcmp(sh.cwd, "/"));
+    CHECK(!strcmp(sh.cwd, "/root"));
 }
 
 TEST(cd_takes_one_word) {
@@ -682,7 +691,7 @@ TEST(cd_takes_one_word) {
     run("cd 'new dir'");
     CHECK_OUT("");
     CHECK(!strcmp(sh.cwd, "/new dir"));
-    run("cd");                      // no word: the root
+    run("cd");                      // no word: home, and there is no /root here
     CHECK(!strcmp(sh.cwd, "/"));
     run("cd new dir");
     CHECK_OUT("usage: cd [dir]\n");
@@ -716,11 +725,11 @@ TEST(mkdir_makes_each_directory) {
     CHECK_EQ(failed_calls, 1);
     failed_calls = 0;
     sh.io = &io_ssh_files;
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     card_add("/sys", true, NULL);               // root's 0755
     run("mkdir j /sys/x k");                    // a root's directory among them, from SSH
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     CHECK(strstr(out, "mkdir: /sys/x: permission denied\n") != NULL);
     CHECK(card_has("/j") && card_has("/k") && !card_has("/sys/x"));
     CHECK_EQ(failed_calls, 1);
@@ -790,13 +799,13 @@ TEST(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out
     card_add("/sys", true, NULL);
     logged_all[0] = '\0';
     sh.io = &io_ssh_files;                      // root over SSH: recorded, with its own tail
-    snprintf(sh.user, sizeof(sh.user), "root");
+    snprintf(sh.login_user, sizeof(sh.login_user), "root");
     run("mkdir /sys/s1");
     CHECK(strstr(logged_all, "files: mkdir: changing /sys/s1, by root\n") != NULL);
     CHECK(card_dir("/sys/s1"));
     logged_all[0] = '\0';
-    sh.uid = 1000;                              // an ordinary user over SSH: refused, nothing logged
-    snprintf(sh.user, sizeof(sh.user), "alice");
+    sh.login_uid = 1000;                              // an ordinary user over SSH: refused, nothing logged
+    snprintf(sh.login_user, sizeof(sh.login_user), "alice");
     run("mkdir /sys/s2");
     run("echo hi > /var/conf/s");
     run("rm /sys/s1");
@@ -807,12 +816,12 @@ TEST(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out
     CHECK_EQ(record_lines(), 0);
     files_note_change(&sh, "/sys/s5");          // asked directly: an ordinary user's shell records nothing
     CHECK_EQ(record_lines(), 0);
-    sh.uid = SHELL_UID_NOBODY;                  // cron's runner: no user, nothing recorded
-    sh.user[0] = '\0';
+    sh.login_uid = SHELL_UID_NOBODY;                  // cron's runner: no user, nothing recorded
+    sh.login_user[0] = '\0';
     run("mkdir /sys/s4");
     CHECK_EQ(record_lines(), 0);
-    sh.uid = SHELL_UID_ROOT;
-    snprintf(sh.user, sizeof(sh.user), "root");
+    sh.login_uid = SHELL_UID_ROOT;
+    snprintf(sh.login_user, sizeof(sh.login_user), "root");
     files_note_change(NULL, "/sys/x");          // Lua's writes have no shell: nothing
     CHECK_EQ(record_lines(), 0);
 }
@@ -1244,7 +1253,7 @@ TEST(ls_long_shows_mode_owner_and_group) {
     CHECK_OUT(want);
     // A file a user makes is theirs, 0644; a directory 0755 (in a directory that lets them).
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/d", 0777), FS_OK);
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     sh.io = &io_ssh_files;
     run("mkdir /d/mine");
     CHECK_EQ(stat_at("/d/mine").uid, 1000);
@@ -1304,7 +1313,7 @@ TEST(chmod_changes_modes_for_the_owner_and_root) {
     CHECK_EQ(stat_at("/d/f").mode, 0644);
     CHECK_EQ(failed_calls, 4);
     // A user: their own file, not root's.
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     sh.io = &io_ssh_files;
     run("echo x > /d/sub/mine");
     failed_calls = 0;
@@ -1347,7 +1356,7 @@ TEST(a_change_of_a_gate_is_recorded) {
     run("chmod 0600 /sys/other /sys/binx");
     CHECK(!strstr(logged_all, "files: chmod 0600"));
     // A user's refusal is no change, so none is recorded.
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     sh.io = &io_ssh_files;
     logged_all[0] = '\0';
     run("chmod 0777 /sys/bin/lua");
@@ -1425,7 +1434,7 @@ TEST(chown_is_roots_and_refuses_an_open_file) {
     CHECK_EQ(stat_at("/d/sub/x").uid, 1001);
     CHECK_EQ(fs_close(&f), FS_OK);
     // Not for users, their own files included.
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     sh.io = &io_ssh_files;
     failed_calls = 0;
     run("chown bob /d");
@@ -1788,7 +1797,7 @@ TEST(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones) {
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/run.lua", 1000, 1000), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/text", 0600), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/text", 1000, 1000), FS_OK);
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     sh.io = &io_ssh_files;
     run("cp /wide /home/w");
     CHECK_EQ(stat_at("/home/w").mode, 0755);    // 0777 under 022
@@ -1797,7 +1806,7 @@ TEST(cp_gives_a_new_copy_the_sources_mode_and_keeps_a_replaced_ones) {
     CHECK(!strcmp(card_data("/run.lua"), "new"));
     CHECK_EQ(stat_at("/run.lua").mode, 0755);
     CHECK_EQ(stat_at("/run.lua").uid, 1000);
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     sh.io = &io_console;
     run("cp /wide /run.lua");                   // root's over a user's: still the user's
     CHECK(!strcmp(card_data("/run.lua"), "w"));
@@ -1926,7 +1935,7 @@ TEST(install_refuses_without_replace_or_onto_a_directory) {
         CHECK_EQ(fs_set_mode(&FS_ROOT, "/tmp", 01777), FS_OK);
         CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f", 1001, 1001), FS_OK);
         CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f.part", 1000, 1000), FS_OK);
-        sh.uid = 1000;
+        sh.login_uid = 1000;
         sh.io = &io_ssh_files;
         CHECK_EQ(install_at("/tmp/f", replace, &why), FILES_NOT_INSTALLED);
         CHECK(!strcmp(why, "is a directory"));
@@ -2003,7 +2012,7 @@ TEST(install_keeps_the_part_when_the_old_file_is_someone_elses) {
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/tmp", 01777), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f", 1001, 1001), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/tmp/f.part", 1000, 1000), FS_OK);
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     sh.io = &io_ssh_files;
     CHECK_EQ(install_at("/tmp/f", true, &why), FILES_KEPT);
     CHECK(!strcmp(why, "not replaced"));
@@ -2273,18 +2282,18 @@ TEST(files_cred_follows_the_write_rule) {
     CHECK(files_cred(&sh) == &FS_ROOT);
     other.io = &io_ssh_files;               // root over SSH: uid 0, root's credential
     CHECK(files_cred(&other) == &FS_ROOT);
-    other.uid = 1000;                       // an ordinary user over SSH
+    other.login_uid = 1000;                       // an ordinary user over SSH
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     other.io = &io_console;                 // and on the console's channel: the channel gives nothing
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
-    other.uid = SHELL_UID_NOBODY;           // cron's runner and Lua's shell
+    other.login_uid = SHELL_UID_NOBODY;           // cron's runner and Lua's shell
     other.io = &io_ssh_files;
     CHECK(files_cred(&other) == &FS_USER);
     other.io = NULL;                        // never bound: nobody, whatever uid its memory holds
-    other.uid = SHELL_UID_ROOT;
+    other.login_uid = SHELL_UID_ROOT;
     CHECK(files_cred(&other) == &FS_USER);
     other.io = &io_none;
-    other.uid = 1000;
+    other.login_uid = 1000;
     CHECK(!(files_cred(&other)->flags & FS_CRED_ROOT));
     CHECK(files_cred(NULL) == &FS_USER);
 }
@@ -2392,13 +2401,13 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     CHECK(!card_has("/g") || !*card_data("/g"));
     messages = failed_calls = 0;
     sh.io = &io_ssh_files;
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     card_add("/sys", true, NULL);
     run("mkdir /sys/x");                  // in a directory of root's, from SSH
     CHECK(strstr(out, "mkdir: /sys/x: permission denied\n") != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
 }
 
 // ls of something missing: a message and a failed command; a `>` file gets no error text and

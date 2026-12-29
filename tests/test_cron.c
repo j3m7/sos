@@ -221,7 +221,7 @@ const fs_cred_t *cron_port_cred(uint16_t uid) {
     return uid >= 1000 && uid < 1004 ? &creds[uid - 1000] : NULL;
 }
 void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
-    snprintf(out, cap, "%s%s", uid ? "/home/" : "/", uid ? name : "");
+    snprintf(out, cap, "%s%s", uid ? "/home/" : "/root", uid ? name : "");
 }
 const char *cron_port_untrusted(uint16_t uid, const char *path) {
     snprintf(untrusted_asked, sizeof(untrusted_asked), "%u %s", (unsigned)uid, path);
@@ -593,7 +593,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "whoru")) {            // who a task's line runs as, and from where
-        shell_printf(s, "uid=%u user=%s cwd=%s\n", (unsigned)s->uid, s->user, s->cwd);
+        shell_printf(s, "uid=%u user=%s cwd=%s\n", (unsigned)s->login_uid, s->login_user, s->cwd);
         return true;
     }
     if (!strcmp(argv[0], "logchg")) {           // a change to the board, as the record names it
@@ -935,7 +935,7 @@ TEST(a_due_entry_runs_with_its_output_in_the_log) {
     log_clear();
     pass(55);                                           // to 10:01:00
     CHECK(in_log("cron: entry 1 'pwdx' started"));
-    CHECK(in_log("cron 1: cwd / admin 0"));
+    CHECK(in_log("cron 1: cwd /root admin 0"));
     CHECK(in_log("cron: entry 1 'pwdx' ended: ok after 0 s"));
     CHECK(!cron_task_running());
     CHECK_EQ(shells_gone, 1);
@@ -2265,7 +2265,7 @@ TEST(a_task_short_of_the_reserve_is_refused) {
     CHECK(says(&con, &con_chan, "cron", "refused after 0 s"));
     log_clear();
     CHECK(run_now(1));
-    CHECK(in_log("cron 1: cwd / admin 0"));
+    CHECK(in_log("cron 1: cwd /root admin 0"));
     CHECK(in_log("cron: entry 1 'pwdx' ended: ok after 0 s"));
     cron_reset();
 }
@@ -2391,7 +2391,7 @@ TEST(a_task_runs_as_its_entrys_user) {
     CHECK(as_says(0, "cron add -u bob every 1h -- whoru", "entry 3 added"));
     log_clear();
     CHECK(run_now(1));
-    CHECK(in_log("cron 1: uid=0 user=root cwd=/\n"));
+    CHECK(in_log("cron 1: uid=0 user=root cwd=/root\n"));
     CHECK(in_log("cron: entry 1 'whoru' ended: ok"));                    // root's: no "of"
     CHECK(as_says(1000, "cron run 2", "queued"));
     cron_poll();
@@ -2415,7 +2415,7 @@ TEST(a_task_runs_as_its_entrys_user) {
     reboot();
     log_clear();
     CHECK(run_now(1));
-    CHECK(in_log("cron 1: uid=0 user=root cwd=/\n"));
+    CHECK(in_log("cron 1: uid=0 user=root cwd=/root\n"));
     CHECK(lists(0, "1 every 1h on whoru"));
     CHECK(!lists(1000, "1 every 1h"));                                   // not hers
     CHECK(lists(1000, "2 every 1h on whoru"));
@@ -2676,6 +2676,12 @@ TEST(a_lua_task_is_its_users) {
     cron_poll();
     CHECK_EQ(lua_uid, 0);
     CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    CHECK(as_says(0, "cron add every 1h -- lua t.lua", "entry 4 added"));
+    CHECK(as_says(0, "cron run 4", "queued"));                           // relative: from /root
+    cron_poll();
+    CHECK(!strcmp(lua_path, "/root/t.lua"));
     lua_state = CRON_LUA_OK;
     pass(1);
     cron_reset();
