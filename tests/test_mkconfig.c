@@ -363,6 +363,21 @@ TEST(ssh_key_users_make_the_users_in_file_order) {
     CHECK_MEM(&back, &cfg, sizeof(cfg));
 }
 
+// "+sudo" beside a user marks the key (docs/design/sudo.md §4.2): no user is made for it.
+TEST(ssh_key_may_sudo) {
+    sos_config_t cfg, back;
+    CHECK(!parse("ssh_key = alice,+sudo " KEY "\n", &cfg));
+    CHECK_EQ(cfg.user_count, 1);
+    CHECK_EQ(cfg.keys[0].uid_count, 2);
+    CHECK(config_key_has_user(&cfg.keys[0], CONFIG_UID_SUDO));
+    CHECK(!config_key_has_user(&cfg.keys[0], CONFIG_UID_ROOT));
+    CHECK(load_back(&cfg, &back));
+    CHECK_MEM(&back, &cfg, sizeof(cfg));
+    CHECK(parse("ssh_key = +sudo " KEY "\n", &cfg) != NULL);
+    CHECK(parse("ssh_key = root,+sudo " KEY "\n", &cfg) != NULL);
+    CHECK(parse("ssh_key = alice,+root " KEY "\n", &cfg) != NULL);
+}
+
 TEST(ssh_key_for_root_alone_makes_no_user) {
     sos_config_t cfg;
     CHECK(!parse("ssh_key = root " KEY "\n", &cfg));
@@ -586,6 +601,7 @@ TEST_MAIN(
     RUN(errors_name_the_line);
     RUN(record_file_is_private);
     RUN(ssh_key_users_make_the_users_in_file_order);
+    RUN(ssh_key_may_sudo);
     RUN(ssh_key_for_root_alone_makes_no_user);
     RUN(ssh_key_twice_is_merged);
     RUN(ssh_key_without_users_says_how_to_write_it);

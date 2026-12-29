@@ -32,22 +32,33 @@
 // --- users ---------------------------------------------------------------------------------------
 
 // The names of a key's users, as `key add` takes them: root and the others, comma-separated, in
-// the order the key lists them. Cut at buflen (a key holds at most 8: 8 x 17 bytes fit).
+// the order the key lists them, and "+sudo" last if it may use `sudo`. Cut at buflen (a key holds at
+// most 8: 8 x 17 bytes fit).
+#define SUDO_MARK "+sudo"
 static void users_text(const sos_config_t *c, const config_key_t *k, char *buf, size_t buflen) {
     size_t n = 0;
     buf[0] = '\0';
     for (unsigned i = 0; i < k->uid_count && n + 1 < buflen; i++) {
+        if (k->uids[i] == CONFIG_UID_SUDO)
+            continue;
         const char *name = config_user_name(c, k->uids[i]);
-        n += (size_t)snprintf(buf + n, buflen - n, "%s%s", i ? "," : "", name ? name : "?");
+        n += (size_t)snprintf(buf + n, buflen - n, "%s%s", n ? "," : "", name ? name : "?");
         if (n >= buflen)
             n = buflen - 1;
     }
+    if (config_key_has_user(k, CONFIG_UID_SUDO))
+        snprintf(buf + n, buflen - n, "%s" SUDO_MARK, n ? "," : "");
 }
 
 // Room for the names of every user a key can list.
 #define USERS_TEXT_MAX (CONFIG_KEY_USERS_MAX * (CONFIG_USER_NAME_MAX + 1) + 1)
 
-// The uids of a comma-separated list of names ("root,alice") into uids[CONFIG_KEY_USERS_MAX], each
+// The uid a word in a key's list of users stands for: a user's, or the "may sudo" entry. -1: none.
+static int key_uid(const sos_config_t *c, const char *word) {
+    return strcmp(word, SUDO_MARK) ? config_user_find(c, word) : CONFIG_UID_SUDO;
+}
+
+// The uids of a comma-separated list of names ("root,alice,+sudo") into uids[CONFIG_KEY_USERS_MAX], each
 // once: *n of them. NULL, or why not (an unknown name, an empty one).
 static const char *parse_users(const sos_config_t *c, const char *list, uint16_t *uids,
                                unsigned *n, char *why, size_t whylen) {
@@ -64,7 +75,7 @@ static const char *parse_users(const sos_config_t *c, const char *list, uint16_t
         if (len <= CONFIG_USER_NAME_MAX) {
             memcpy(name, list, len);
             name[len] = '\0';
-            uid = config_user_find(c, name);
+            uid = key_uid(c, name);
         }
         if (uid < 0) {
             snprintf(why, whylen, "no user %.*s (make one with 'user add')",
@@ -74,7 +85,9 @@ static const char *parse_users(const sos_config_t *c, const char *list, uint16_t
         bool seen = false;
         for (unsigned i = 0; i < *n; i++)
             seen = seen || uids[i] == uid;
-        if (!seen && *n < CONFIG_KEY_USERS_MAX)
+        if (!seen && *n >= CONFIG_KEY_USERS_MAX)    // root, all 7 users and +sudo
+            return CONFIG_KEY_USERS_FULL;
+        if (!seen)
             uids[(*n)++] = (uint16_t)uid;
         list += len;
         if (*list == ',') {
@@ -430,7 +443,7 @@ static void key_del(shell_t *sh, char *rest) {
     long n = num ? strtol(num, &end, 10) : 0;
     bool extra = user && strtok(NULL, " ");
     if (!num || *end || n < 1 || n > settings()->key_count || extra) {
-        shell_eprintf(sh, "usage: key del <n> [<user>], n as shown by 'key list'\n");
+        shell_eprintf(sh, "usage: key del <n> [<user>|+sudo], n as shown by 'key list'\n");
         shell_job_failed(sh);
         return;
     }
@@ -449,7 +462,8 @@ static void key_del(shell_t *sh, char *rest) {
         shell_log_change(sh, "config: trusted key removed, it was for %s (%s)", names, kname);
         shell_eprintf(sh, "removed key %ld\n", n);
     } else {
-        del.uid = config_user_find(c, user);
+        del.uid = key_uid(c, user);
+        bool sudo = config_key_has_user(&c->keys[index], CONFIG_UID_SUDO);
         if (del.uid < 0 || !config_key_has_user(&c->keys[index], (uint16_t)del.uid)) {
             shell_eprintf(sh, "key %ld is not listed for %s\n", n, user);
             shell_job_failed(sh);
@@ -459,9 +473,13 @@ static void key_del(shell_t *sh, char *rest) {
         if (!shell_taken_away(sh, why, held))
             return;
         bool gone = del.gone;
-        shell_log_change(sh, "config: trusted key not listed for %s%s (%s)", user,
+        // "+sudo" that went with the last user other than root.
+        const char *too = sudo && !gone && del.uid != CONFIG_UID_SUDO &&
+                          !config_key_has_user(&settings()->keys[index], CONFIG_UID_SUDO)
+                              ? "," SUDO_MARK : "";
+        shell_log_change(sh, "config: trusted key not listed for %s%s%s (%s)", user, too,
                          gone ? ", and removed" : "", kname);
-        shell_eprintf(sh, "key %ld is no longer listed for %s%s\n", n, user,
+        shell_eprintf(sh, "key %ld is no longer listed for %s%s%s\n", n, user, too,
                       gone ? ", and was removed (no user was left)" : "");
         if (!gone)
             return;
@@ -484,7 +502,7 @@ void key_command(shell_t *sh, char *args) {
             return;
         key_del(sh, rest);
     } else {
-        shell_eprintf(sh, "usage: key [list] | key add <users> [line] | key del <n> [user]\n");
+        shell_eprintf(sh, "usage: key [list] | key add <users> [line] | key del <n> [user|+sudo]\n");
         shell_job_failed(sh);
     }
 }

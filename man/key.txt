@@ -7,6 +7,7 @@ SYNOPSIS
     key add <users> [<line>]    (root)
     key del <n>                 (root)
     key del <n> <user>          (root)
+    key del <n> +sudo           (root)
 
 DESCRIPTION
     'key list' numbers the trusted keys and shows, for each, its type, its
@@ -37,6 +38,20 @@ DESCRIPTION
     Changes apply at once: a new key works for the next login. The log (facility
     auth) records each change and the users it concerned.
 
+    '+sudo' in the place of a user's name marks a key as one that may use
+    'sudo': 'key add alice,+sudo'. It has no effect yet: this firmware has
+    no 'sudo'. It isn't a user, and lets nobody log in as root. The key must
+    be listed for a user other than root too, and the mark goes with the
+    last of them. 'key del <n> +sudo' takes it off, and 'key list' shows it
+    after the users.
+
+    Before going back to firmware from before '+sudo', take it off every
+    key. Older firmware refuses all the saved settings while a key has it:
+    no users, keys or Wi-Fi. If that happened, flash the newer firmware
+    again over USB and everything is back. Don't run 'config reset', though
+    the older firmware's message offers it: it erases the settings for good,
+    with the secret that opens an encrypted card.
+
     The users come first, so that a key's type is never read as a user: 'key
     add ssh-ed25519 AAAA...' as it was written before users is refused, with
     a line showing how to write it. When the last key goes the command says
@@ -56,6 +71,7 @@ EXAMPLES
     key add root,alice ssh-ed25519 AAAAC3Nza... laptop
     key add alice          (asks for the line)
     key del 2 alice
+    key add alice,+sudo ssh-ed25519 AAAAC3Nza... laptop
 
 SEE ALSO
     user, ssh, setup, who, config

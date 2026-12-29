@@ -105,7 +105,7 @@ New fields, at the next free tags when this is built:
 |---|---|
 | a user (repeated, at most 7) | uid (u16), name (1..16 bytes, no NUL) |
 | the next uid | u16 |
-| a trusted key (repeated, at most 8) | blob length (u8), blob, comment length (u8), comment, then its uids (u16 each, one at least) |
+| a trusted key (repeated, at most 8) | blob length (u8), blob, comment length (u8), comment, then its uids (u16 each, one at least; 65535 among them: "may sudo", [sudo.md](sudo.md) §4.3) |
 
 Tag 5, today's trusted key, is retired: no reader uses it (§4.4). A bad entry is dropped by
 itself and the boot log says so, as [config-format.md](config-format.md) §4.1 does for every

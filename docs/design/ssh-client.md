@@ -58,8 +58,8 @@ up to 63 characters, as for `fetch`.
 
 ### 4.1 The file
 
-`~/.ssh/known_hosts` for a user with a home; `/var/conf/ssh/known_hosts` for root, whose home is
-the top of the card. The directory is made 0700 and the file 0600, the user's. A file or directory
+`~/.ssh/known_hosts` for a user with a home; `/var/conf/ssh/known_hosts` for root, whose
+settings are the board's. The directory is made 0700 and the file 0600, the user's. A file or directory
 that belongs to someone else, or that others may write, isn't used and the connection is refused.
 Since the format is OpenSSH's, a file copied from a computer works:
 

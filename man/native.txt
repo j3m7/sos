@@ -27,8 +27,9 @@ DESCRIPTION
 
     It works on the card's files as the user who started it, and what it
     writes is that user's. One that root starts works as "nobody" (uid
-    65534): it never has root's rights. It may have 6 files and 2 directories
-    open at once.
+    65534): it never has root's rights, and it doesn't start from /root, which
+    only root may enter: keep root's programs in /var/bin. A program may have
+    6 files and 2 directories open at once.
 
     Ctrl-C stops it, as 'core1 stop' does from another shell ('man core1').
     Its output can go to a file or a pipe, and after a '|' it reads what the
