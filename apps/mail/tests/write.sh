@@ -28,7 +28,7 @@ one() (
     for _ in $(seq 100); do [ -e "$at/imap" ] && [ -e "$at/smtp" ] && break; sleep 0.05; done
     printf '%s\n' "imap = mail.example" "smtp = mail.example" "sent = server" "user = ann@example.com" > "$mail/_accounts/work"
     pmail() {
-        NET="${NET-$(cat "$at/imap") 465=$(cat "$at/smtp")}" SECRETS="work=s3cret" MEM=$((6 << 19)) ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
+        NET="${NET-$(cat "$at/imap") 465=$(cat "$at/smtp")}" SECRETS="work=s3cret" MEM=$((2 << 20)) ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
             "$sos" "$at/root" "out/pmail-write$level" "$@" > "$at/out" 2>&1
     }
     # keys <status> <keys>: what is shown is in $at/out

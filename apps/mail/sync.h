@@ -68,7 +68,7 @@ typedef struct {
 
 typedef struct sync sync_t;
 
-// About 1.6 MB; NULL: no memory. It can sync any number of folders over s, one after the other.
+// About 0.5 MB; NULL: no memory. It can sync any number of folders over s, one after the other.
 sync_t *sync_new(mail_session_t *s, const sync_env_t *env);
 void sync_free(sync_t *y);
 
