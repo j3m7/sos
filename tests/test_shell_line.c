@@ -918,7 +918,7 @@ static const byname_card_t bn_card_ops = {bn_is_file, bn_head, bn_resolve, bn_li
                                           bn_gate};
 
 static const char *bn_user(const shell_t *s) {
-    return !shell_user_is_root(s->uid) && s->uid != SHELL_UID_NOBODY && s->user[0] ? s->user : NULL;
+    return !shell_user_is_root(s->login_uid) && s->login_uid != SHELL_UID_NOBODY && s->login_user[0] ? s->login_user : NULL;
 }
 
 byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path, size_t psize,
@@ -9601,15 +9601,15 @@ static void script_as(const shell_io_t *io, uint16_t uid, const char *user, cons
 TEST(a_shell_knows_its_user_and_where_it_is) {
     char p[SHELL_PROMPT_MAX];
     start(&io_admin);
-    CHECK_EQ(sh.uid, SHELL_UID_ROOT);               // the console is root
-    CHECK(!strcmp(sh.user, "root"));
+    CHECK_EQ(sh.login_uid, SHELL_UID_ROOT);               // the console is root
+    CHECK(!strcmp(sh.login_user, "root"));
     CHECK(shell_is_root(&sh) && shell_is_console(&sh));
     CHECK_EQ(shell_rights(&sh), SHELL_ROOT | SHELL_CONSOLE);
     CHECK(!strcmp(shell_prompt(&sh, p), "root@sos# "));
     shell_end(&sh);
     start(&io_noterm);                              // any other channel: nobody, until told
-    CHECK_EQ(sh.uid, SHELL_UID_NOBODY);
-    CHECK(sh.user[0] == '\0');
+    CHECK_EQ(sh.login_uid, SHELL_UID_NOBODY);
+    CHECK(sh.login_user[0] == '\0');
     CHECK(!shell_is_root(&sh) && !shell_is_console(&sh) && shell_rights(&sh) == 0);
     CHECK(!strcmp(shell_prompt(&sh, p), "sos> "));
     shell_end(&sh);
@@ -9628,7 +9628,7 @@ TEST(a_shell_knows_its_user_and_where_it_is) {
     CHECK(!strcmp(shell_prompt(&sh, p), "alice@sos> "));
     shell_end(&sh);
     start_as(&io_noterm, 1000, "a-name-that-is-far-too-long-for-the-field");
-    CHECK_EQ(strlen(sh.user), SHELL_USER_MAX);      // cut, terminated
+    CHECK_EQ(strlen(sh.login_user), SHELL_USER_MAX);      // cut, terminated
     shell_end(&sh);
 }
 

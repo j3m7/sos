@@ -206,7 +206,8 @@ default (`MAIL` and `NATIVE` on the Pico Plus 2 W with a card only):
 One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
 `python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
 `SOS_FEATURE_AP`, the board's own Wi-Fi network ([design/access-point.md](design/access-point.md)), is
-off by default on both boards while it is being built.
+off by default on both boards while it is being built. So is `SOS_FEATURE_FORWARD`, which passes packets
+between that network and the joined one ([design/forwarding.md](design/forwarding.md)) and needs it.
 
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again, and a Pico 2 W's from

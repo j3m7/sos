@@ -12,7 +12,8 @@
 
 struct netif;
 
-bool ap_dns_open(struct netif *n);          // false: no socket
+// asks: what it doesn't know it asks the joined network's servers (net/dns_relay.h). False: no socket.
+bool ap_dns_open(struct netif *n, bool asks);
 void ap_dns_close(void);                    // before n is removed
 
 #endif

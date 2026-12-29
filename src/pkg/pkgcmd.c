@@ -1629,7 +1629,7 @@ static bool own_area(shell_t *sh, job_t *j) {
         pkgarea_system(&j->area, j->who);
         return true;
     }
-    files_home_dir(j->who->uid, sh->user, home, sizeof(home));
+    files_home_dir(j->who->uid, shell_user(sh), home, sizeof(home));
     if (!strcmp(home, "/") || !pkgarea_home(&j->area, j->who, home)) {
         if (!changes(j)) {                      // there is the system's to look at
             pkgarea_system(&j->area, j->who);

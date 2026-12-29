@@ -9,6 +9,7 @@
 
 #include "net/ap_dhcp.h"
 #include "net/dns_local.h"
+#include "net/dns_relay.h"
 #include "net/dnsd.h"
 #include "net/fw_in.h"
 #include "net/wifi.h"
@@ -17,6 +18,9 @@
 
 static struct udp_pcb *pcb;                 // NULL: closed
 static struct netif *on;
+#if SOS_HAVE_FORWARD
+static bool relays;
+#endif
 
 // A client picks its own name. With a network joined, a bare one is that network's to answer, or a
 // client could take the place of a host there (docs/design/ap-and-station.md §7).
@@ -38,6 +42,10 @@ static void received(void *arg, struct udp_pcb *u, struct pbuf *p, const ip_addr
     if (d && !p->next && ip_current_input_netif() == on &&
         ip4_addr_eq(ip4_current_dest_addr(), netif_ip4_addr(on)))
         n = dnsd_answer(d, now, p->payload, p->len, out);
+#if SOS_HAVE_FORWARD
+    if (n && relays && dnsd_refused(out) && dns_relay_ask(p, from, port, u, on))
+        n = 0;
+#endif
     ip_addr_t to = *from;
     pbuf_free(p);
     struct pbuf *a = n ? pbuf_alloc(PBUF_TRANSPORT, (u16_t)n, PBUF_RAM) : NULL;
@@ -50,13 +58,17 @@ static void received(void *arg, struct udp_pcb *u, struct pbuf *p, const ip_addr
 
 void ap_dns_close(void) {
     dns_local_ask(NULL);
+#if SOS_HAVE_FORWARD
+    dns_relay_close();
+    relays = false;
+#endif
     if (pcb)
         udp_remove(pcb);
     pcb = NULL;
     on = NULL;
 }
 
-bool ap_dns_open(struct netif *n) {
+bool ap_dns_open(struct netif *n, bool asks) {
     ap_dns_close();
     dns_local_ask(own_lookup);              // these need no socket
     pcb = udp_new();
@@ -68,6 +80,11 @@ bool ap_dns_open(struct netif *n) {
         return false;
     }
     on = n;
+#if SOS_HAVE_FORWARD
+    relays = asks;
+#else
+    (void)asks;
+#endif
     udp_bind_netif(pcb, n);
     fw_in_serves(pcb);
     udp_recv(pcb, received, NULL);

@@ -75,9 +75,9 @@ static bool root_secret(void *ctx, uint8_t o[KEYPROV_ROOT_LEN]) {
     return true;
 }
 
-static shell_t alice = {.uid = 1000, .user = "alice"};
-static shell_t bob = {.uid = 1001, .user = "bob"};
-static shell_t root = {.uid = 0, .user = "root"};
+static shell_t alice = {.login_uid = 1000, .login_user = "alice"};
+static shell_t bob = {.login_uid = 1001, .login_user = "bob"};
+static shell_t root = {.login_uid = 0, .login_user = "root"};
 
 static void reset(void) {
     fs_mem_reset();
@@ -283,7 +283,7 @@ TEST(how_many) {
     }
     CHECK(says(&alice, "secret add more a:1", "pw", "32 secrets"));
     // Two sessions asked at the same time, for the last place and for one name.
-    static shell_t twice = {.uid = 1000, .user = "alice"};
+    static shell_t twice = {.login_uid = 1000, .login_user = "alice"};
     for (int same = 0; same < 2; same++) {
         run(&alice, "secret remove s31", NULL);
         char cmd[] = "secret", sub[] = "add", s31[] = "s31", x[] = "x", at[] = "a:1";

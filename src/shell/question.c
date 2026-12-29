@@ -21,10 +21,10 @@
 void shell_who(const shell_t *sh, char *out, size_t len) {
     if (sh->io && sh->io->console)
         snprintf(out, len, "console");
-    else if (sh->user[0] && sh->slot)
-        snprintf(out, len, "%s/%u", sh->user, (unsigned)sh->slot);
-    else if (sh->user[0])
-        snprintf(out, len, "%s", sh->user);
+    else if (shell_login_user(sh)[0] && sh->slot)
+        snprintf(out, len, "%s/%u", shell_login_user(sh), (unsigned)sh->slot);
+    else if (shell_login_user(sh)[0])
+        snprintf(out, len, "%s", shell_login_user(sh));
     else
         snprintf(out, len, "a script");
 }

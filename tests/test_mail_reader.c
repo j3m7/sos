@@ -517,7 +517,7 @@ static void fresh(void) {
     reader_net_open_fails = false;
     reader_net_write_max = 0;
     shell_init(&sh, &io_ssh, &fake);
-    sh.uid = OWNER;
+    sh.login_uid = OWNER;
     fake.out_len = 0;
     fake.out[0] = '\0';
 }
@@ -2029,7 +2029,7 @@ static void another_shell_syncs_for(const char *report) {
     memset(&other, 0, sizeof(other));
     memset(&term, 0, sizeof(term));
     shell_init(&other, &io_ssh, &term);
-    other.uid = OWNER;
+    other.login_uid = OWNER;
     uint32_t before = mail_sync_count();
     term.in = line;
     term.in_len = sizeof(line) - 1;
@@ -4422,7 +4422,7 @@ TEST(the_pager_takes_what_its_need_says) {
 #else
     CHECK_EQ(window, 16 * 1024);
 #endif
-    sh.uid = 0;
+    sh.login_uid = 0;
     edit_view_file(&sh, "/long.txt", "more");
     CHECK(shell_raw_mode(&sh));
     size_t took = heap_tag_used_in(HEAP_EDIT, HEAP_POOL_SRAM);     // (the allocator rounds up)

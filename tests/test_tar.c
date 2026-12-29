@@ -725,7 +725,7 @@ static void setup(void) {
     log_first[0] = log_last[0] = '\0';
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     strcpy(sh.cwd, "/");
 }
 
@@ -1074,12 +1074,12 @@ TEST(xf_safety_rules) {
     card_put("/e.tar", "tar/evil.tar");
     card_add("/sys", true, "", 0);
     sh.io = &io_ssh;
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     run("tar xf e.tar -C /sys");
     CHECK_HAS("tar: certs/evil.pem: permission denied\n");
     CHECK(!card_has("/sys/certs"));
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     run("tar xf e.tar -C /sys -f");         // the console may
     CHECK(card_text("/sys/certs/evil.pem", "not a certificate\n"));
     check_released();
@@ -2233,12 +2233,12 @@ TEST(cf_stops) {
     CHECK_HAS("busy: gzip is running in another shell\n");
     bigjob_end(NULL);
     sh.io = &io_ssh;
-    sh.uid = 1000;
+    sh.login_uid = 1000;
     card_add("/sys", true, "", 0);          // root's 0755
     run("tar cf /sys/x.tar t");
     CHECK_HAS("tar: x.tar.part: permission denied\n");   // the part file, in root's /sys
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     run("tar cf b.tar -C /nowhere t");
     CHECK_HAS("tar: /nowhere: no such directory\n");
     run("tar cf t t");
@@ -3717,7 +3717,7 @@ TEST(tar_keeps_modes_and_gives_files_to_the_extractor) {
     CHECK(card_mk("/out", true, "", 0));
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/out", 1001, 1001), FS_OK);
     sh.io = &io_ssh;
-    sh.uid = 1001;
+    sh.login_uid = 1001;
     run("tar xf /a.tar -C /out");
     CHECK_HAS("4 files, 2 directories, 0 skipped: ");
     static const struct { const char *path; unsigned mode; } want[] = {
@@ -3733,7 +3733,7 @@ TEST(tar_keeps_modes_and_gives_files_to_the_extractor) {
             fprintf(stderr, "  %s: %o %u\n", want[i].path, st.mode, st.uid);
     }
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     check_released();
 }
 
@@ -4043,7 +4043,7 @@ static void as_user(void) {
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/a.tar", 0644), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, "/out", 1001, 1001), FS_OK);
     sh.io = &io_ssh;
-    sh.uid = 1001;
+    sh.login_uid = 1001;
 }
 
 #define OTHER_LINE "tar: a directory is no longer the one this run made: its date and mode are " \
@@ -4203,7 +4203,7 @@ TEST(xf_takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity) {
         failed_calls = 0;
         run("tar xf /a.tar -C /out");
         sh.io = &io_console;
-        sh.uid = SHELL_UID_ROOT;
+        sh.login_uid = SHELL_UID_ROOT;
         CHECK_HAS("1 files, 2 directories, 0 skipped: ");
         CHECK(!gone_when);
         CHECK_EQ(failed_calls, 0);
@@ -4317,7 +4317,7 @@ TEST(xf_says_nothing_of_a_directory_it_may_not_look_at) {
         tick = 20000;
         run("tar xf /a.tar -C /out");
         sh.io = &io_console;
-        sh.uid = SHELL_UID_ROOT;
+        sh.login_uid = SHELL_UID_ROOT;
         CHECK_EQ(log_lines, 1);             // the summary
         CHECK(!strstr(log_first, "no longer"));
         CHECK_EQ(mode_of("/out/par0").mode, 0000);
@@ -5218,7 +5218,7 @@ TEST(xf_sets_a_files_mode_as_it_closes_it) {
             CHECK_EQ(st.uid, user ? 1001 : 0);
             CHECK(!card_has_part());
             sh.io = &io_console;
-            sh.uid = SHELL_UID_ROOT;
+            sh.login_uid = SHELL_UID_ROOT;
             check_released();
         }
     }
@@ -5258,7 +5258,7 @@ TEST(xf_skips_a_file_whose_close_with_its_mode_fails) {
                 reached = fs_mem_calls(ops[o]) - before >= nth;
                 fs_mem_fail(ops[o], 0, FS_OK);
                 sh.io = &io_console;
-                sh.uid = SHELL_UID_ROOT;
+                sh.login_uid = SHELL_UID_ROOT;
                 CHECK(!card_has_part());
                 check_released();
                 if (!strstr(out, said))
@@ -5462,12 +5462,12 @@ TEST(xf_a_deep_file_needs_a_target_directory_it_can_write_in) {
     CHECK_EQ(fs_set_owner(&FS_ROOT, in_out(d.a), 1001, 1001), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_ROOT, in_out(d.b), 1001, 1001), FS_OK);
     sh.io = &io_ssh;
-    sh.uid = 1001;
+    sh.login_uid = 1001;
     snprintf(want, sizeof(want), "tar: %s: can't make its temporary %s: permission denied\n",
              d.file, far_next("tar", "/out"));
     run("tar xf /a.tar -C /out");
     sh.io = &io_console;
-    sh.uid = SHELL_UID_ROOT;
+    sh.login_uid = SHELL_UID_ROOT;
     CHECK_HAS(want);
     CHECK_HAS("1 files, 0 directories, 1 skipped: ");
     CHECK(!card_has(in_out(d.file)));

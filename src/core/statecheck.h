@@ -133,6 +133,7 @@ typedef struct {
     bool usable;                        // failflash_usable()
     failcount_info_t info;              // failcount_inspect() of the sector
     unsigned count;                     // failflash_count(): what the console uses, RAM included
+    unsigned sudo_count;                // failflash_sudo_count(), the same for `sudo`
 } statecheck_failcount_t;
 
 void statecheck_judge_failcount(const statecheck_failcount_t *f, health_result_t *out);
