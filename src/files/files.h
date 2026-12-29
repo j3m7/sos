@@ -88,8 +88,9 @@ void files_cred_groups_changed(void);
 unsigned files_user_groups(uint16_t uid, uint16_t *gids);
 
 // Where a user's shell and SFTP session start, and `cd` alone goes (docs/design/permissions.md
-// §5): /home/<name> when it is a directory of theirs the user's credential can reach, else "/"
-// (root, no card, a card that isn't adopted, no home yet). Into `out` (`cap` bytes).
+// §5): /home/<name>, or /root for root (whatever `name` is), when it is a directory of theirs the
+// user's credential can reach, else "/" (no card, a card that isn't adopted, no home yet). Into
+// `out` (`cap` bytes).
 void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap);
 
 // The name of the user with `uid` for `ls -l` ("root" for 0), or NULL if none has it: the users

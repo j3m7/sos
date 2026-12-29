@@ -64,7 +64,7 @@ TEST(as_picotool_signs_it) {
             SAYS(out, "in.bin: SOS v9.8.7-test, for a Pico 2 W with an Adalogger");
             SAYS(out, was ? ": that signature is replaced" : ", not signed");
             SAYS(out, "out.bin: signed with ");
-            SAYS(logged, "sign: ... with the key ");
+            SAYS(logged, "sign: key ");
             build(16384 + 4 * loads, &a, loads, PICO);
             is_as_built(&a);
             CHECK(!there("/out.bin.part"));
@@ -188,6 +188,21 @@ TEST(stopped_and_failing) {
                 CHECK(ops[i] == FS_MEM_CLOSE && fs_remove(&FS_ROOT, "/out.bin") == FS_OK);
             CHECK(!there("/out.bin"));
         }
+    // Another card, seen by the job or only by a stop: a file with the .part's name there stays.
+    int kept = 0;
+    for (swap_at = 1; swap_at <= all; swap_at++)
+        for (int stop = 0; stop < 2; stop++) {
+            cancel_at = stop ? swap_at : 0;
+            CHECK(!sign("sign in.bin out.bin a.pem"));
+            SAYS(err, stop ? "stopped" : FILES_CARD_CHANGED);
+            CHECK(!there("/out.bin") && !logged[0]);
+            if (there("/out.bin.part")) {
+                kept++;
+                CHECK_EQ(fs_remove(&FS_ROOT, "/out.bin.part"), FS_OK);
+            }
+        }
+    CHECK(kept > 2 && kept % 2 == 0);
+    cancel_at = swap_at = 0;
     // Full, wherever it gets full.
     size_t in_len = 16384 + 92, key_len = KEYFILE_PRIVATE_LEN;
     for (size_t room = 0; room < 16384 + 244; room += 4000) {

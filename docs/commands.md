@@ -209,7 +209,7 @@ pasted are left out.
 | `user`<br>`user list`<br>`user add <name>` *(root)*<br>`user del <name>` *(root)* | any (marked forms: root) | the users of the board, and their uids ([page](../man/user.txt)) |
 | `group`<br>`group list`<br>`group add <name>` *(root)*<br>`group del <name>` *(root)*<br>`group join <group> <user>...` *(root)*<br>`group leave <group> <user>...` *(root)* | any (marked forms: root) | the groups of the board, and who is in them ([page](../man/group.txt)) |
 | `id [<user>]` | any | the uid, gid and groups of a user ([page](../man/id.txt)) |
-| `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
+| `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)*<br>`key del <n> +sudo` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
 | `secret add <name> <host>:<port> [<host>:<port>...]`<br>`secret list`<br>`secret remove <name>` | any | passwords and tokens that programs log in with (Pico Plus 2 W) ([page](../man/secret.txt)) |
 
 ## Wi-Fi

@@ -70,7 +70,7 @@ static bool end(shell_t *sh, sign_job_t *j) {
         fs_close(&j->in);
     if (j->part_open)
         fs_close(&j->part);
-    if (j->part_made)
+    if (j->part_made && !files_card_changed(j->hold))   // on another card nothing is ours
         fs_remove(files_cred(sh), j->part_path);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
@@ -290,8 +290,9 @@ static bool install(shell_t *sh, sign_job_t *j) {
     files_say(sh, 0, j->out_name, ": signed with ", j->key_hex, ", and checked", NULL);
     char image[UPDTRUST_HEX];
     updtrust_hex(j->hash, image);
-    shell_log_change(sh, "sign: signed SOS %s, image %s", j->version, image);
-    shell_log_change(sh, "sign: ... with the key %s", j->key_hex);
+    // The hashes first, a line each: a long line's end gives way to who did it (shell/record.h).
+    shell_log_change(sh, "sign: image %s, SOS %s", image, j->version);
+    shell_log_change(sh, "sign: key %s", j->key_hex);
     return end(sh, j);
 }
 
@@ -303,10 +304,8 @@ static bool sign_step(shell_t *sh, void *arg, bool cancel) {
         shell_job_failed(sh);
         return end(sh, j);
     }
-    if (files_card_changed(j->hold)) {
-        j->part_made = false;           // another card: nothing on it is ours
+    if (files_card_changed(j->hold))
         return failed(sh, j, j->names, FILES_CARD_CHANGED);
-    }
     switch (j->state) {
     case READ:       return read_through(sh, j, j->names, KEY);
     case KEY:        return check_key(sh, j);

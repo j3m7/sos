@@ -581,7 +581,7 @@ static void cmd_help(shell_t *sh) {
         shell_printf(sh, "group add|del <name>  add a group / remove it (its files keep the gid)\n");
         shell_printf(sh, "group join|leave <group> <user>...  add users to a group / take them out\n");
         shell_printf(sh, "key add <users> [line]  trust a public key for users (root,alice)\n");
-        shell_printf(sh, "key del <n> [user]  stop trusting key n, or only for one user\n");
+        shell_printf(sh, "key del <n> [user]  stop trusting key n, or only for one user (+sudo: its mark)\n");
         shell_printf(sh, "hostname <name>   set the hostname\n");
         shell_printf(sh, "timectl auto <h>|off sync the clock from NTS every h hours (default off)\n");
         shell_printf(sh, "timectl server <name>|default  set the NTS server\n");

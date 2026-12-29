@@ -153,6 +153,8 @@ def settab():
           f(9, b"board") + f(10, b"\1\1\1\1\0\0\0\0") + f(11, b"\x0a\0\0\5") + f(12, b"\x18") +
           f(13, b"\x0a\0\0\1") + f(14, b"\6" * 32) + f(15, b"UTC") + f(16, b"UTC0") +
           f(17, b"time.example") + f(18, b"\x18\0") + f(19, b"\xfb"))
+    write("settab", "system-may-sudo", bytes([1]) + user + f(2, b"\xe9\3") +
+          f(4, b"\3key\6laptop\xe8\3\xff\xff") + f(9, b"board"))
     write("settab", "system-switches", bytes([1]) + f(20, b"\1") + f(21, b"\1") + f(22, b"\1") +
           f(23, b"\7\0") + f(24, b"\x5a\0") + f(25, b"\x11") + f(26, b"\xee\2") + f(27, b"\1") +
           f(28, b"\x40\0") + f(29, b"\xe8\3") + f(30, b"\x08") + f(31, b"\x21") + f(32, b"\x40") +
