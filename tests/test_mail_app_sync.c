@@ -241,7 +241,7 @@ static void forget_log(void) { srv.log_len = 0; srv.log[0] = '\0'; }
 
 // The file holds what the server has: the whole message, or its header.
 static bool same_text(uint32_t uid) {
-    static char want[8000], got[8000];
+    static char want[40000], got[40000];
     char path[200];
     size_t n = 0, k = 0;
     const store_file_t *f = file_of(uid);
@@ -951,6 +951,56 @@ TEST(large_ones) {
     end();
 }
 
+static bool part_left(void) {
+    char path[200];
+    struct stat s;
+    snprintf(path, sizeof path, "%s/tmp/sync.part", maildir);
+    return stat(path, &s) == 0;
+}
+
+// Messages are written as they come, in blocks: sizes around a block's, then every step of one cut or refused by the card,
+// and a connection that drops.
+TEST(in_blocks) {
+    begin();
+    opts.size_cap = 30000;
+    static const uint32_t size[] = { 4095, 4096, 4097, 8192, 16383, 16384, 16385, 20000 };
+    for (uint32_t i = 0; i < sizeof size / sizeof *size; i++)
+        fake_imap_add_sized(&srv, i + 1, 0, size[i]);
+    CHECK(clean());
+    CHECK_EQ(st.downloaded, 8u);
+    CHECK(!part_left());
+    CHECK(agree());
+    uint32_t uid = 9;
+    for (int how = 0; how < 3; how++) {
+        then = how == 0 ? CUT : how == 1 ? FULL : STAYS_FULL;
+        for (unsigned k = 1; k < 200; k++, uid++) {
+            fake_imap_drop(&srv, uid - 1);
+            fake_imap_add_sized(&srv, uid, 0, 20000);
+            at_step = k;
+            (void)go();
+            bool over = steps < k;      // it had fewer steps
+            at_step = 0;
+            CHECK(how != 1 || !part_left());
+            CHECK(clean());
+            CHECK(!part_left());
+            CHECK(agree());
+            if (over)
+                break;
+            CHECK(k < 199);
+        }
+        uid++;
+    }
+    fake_imap_drop(&srv, uid - 1);
+    fake_imap_add_sized(&srv, uid, 0, 20000);
+    srv.out_max = 9000;                 // the connection drops in the middle of it
+    CHECK_EQ(go(), 0);
+    CHECK(!part_left() && !file_of(uid));
+    srv.out_max = 0;
+    CHECK(clean());
+    CHECK(agree());
+    end();
+}
+
 TEST(a_new_numbering) {
     five();
     CHECK(mark(20, T, 0));
@@ -1265,6 +1315,7 @@ TEST_MAIN(RUN(first_sync);
           RUN(another_target_at_the_last_moment);
           RUN(in_portions);
           RUN(large_ones);
+          RUN(in_blocks);
           RUN(a_new_numbering);
           RUN(a_lost_state);
           RUN(two_files_of_one);

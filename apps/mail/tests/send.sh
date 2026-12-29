@@ -34,7 +34,7 @@ one() (
         shift
         : > "$at/smtp.log"
         : > "$at/imap.log"
-        NET="$(cat "$at/imap") 465=$(cat "$at/smtp") 587=$(cat "$at/smtp") 25=1" SECRETS="work=s3cret other=wrong" MEM=$((5 << 19)) \
+        NET="$(cat "$at/imap") 465=$(cat "$at/smtp") 587=$(cat "$at/smtp") 25=1" SECRETS="work=s3cret other=wrong" MEM=$((2 << 20)) \
             ZONE=PST8PDT,M3.2.0,M11.1.0 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail-send$level" "$@" > "$at/out" 2>&1 < <(typed) || status=$?
         [ "$status" = "$wanted" ] || { echo "$level: pmail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
         if grep -aqrF -e s3cret -e czNjcmV0 -e "$login" "$at/root" "$at/out"; then echo "$level: the password is there"; return 1; fi
