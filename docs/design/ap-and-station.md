@@ -1,7 +1,7 @@
 # The board's own network and a joined one at once: design note
 
-Status (2026-12-29): a design (#1810); of the steps in §9 the first two are done, and the board doesn't run
-both networks yet. The chip was tried the same day and does both at once (§2). It is stage 2 of
+Status (2026-12-29): built (#1810), all three steps of §9, with the board run's results. The chip was tried
+the same day and does both at once (§2). It is stage 2 of
 [access-point.md](access-point.md) §13, and builds on what that note describes. The user's decisions are in
 §10.
 
@@ -94,8 +94,7 @@ takes the access point along, and its clients stay (§2). SOS restarts nothing f
 **The station goes first at boot,** so that the usual start costs nobody even that gap:
 
 1. At boot, and after `wifi ap on`, the access point waits until the station is connected (about 5 s as a
-   rule), or its first round of saved networks has failed. After 40 s it waits only for a scan or a join
-   under way to end.
+   rule), or its first round of saved networks has failed. After 25 s it waits only for a scan or a join under way to end (so about 33 s from power-on with one saved network that isn't there, as a try for it takes 30 s), and for a scan 60 s at most: the driver takes one that the chip never took for running for ever.
 2. Connected: it starts on the joined network's channel, read from the chip (`WLC_GET_CHANNEL`).
 3. Not connected: it starts on its own channel (`wifi ap set channel`), as today, and the station goes on
    looking.
@@ -168,12 +167,13 @@ defaults. The joined network's address comes from outside and can't be chosen; t
 - **Address set by root:** it isn't changed behind root's back. The access point doesn't start while it
   overlaps the joined network's or the tunnel's subnet, and says so with the remedy (`wifi ap set address`),
   as with the tunnel today.
-- **Checked** when the access point starts and whenever the station's address or netmask changes: a new
-  lease, another network, `net ip`; and whenever the tunnel's address, the routes or the DNS servers change.
-  The tunnel goes off today when it overlaps `ap` (`place()`, `src/net/wg_if.c`); with an address left at
-  the default `ap` moves instead. If they overlap then, the board's network stops at once and starts again
-  by the rules above, its clients with new addresses. The joined network never yields: it may be how root is
-  connected.
+- **Checked** when the access point starts and, with `join on`, whenever the station's address or netmask
+  changes: a new lease, another network, `net ip`; and whenever the tunnel's address, the routes or the DNS
+  servers change. If they overlap then, the board's network stops at once and starts again by the rules
+  above, its clients with new addresses. The joined network never yields: it may be how root is connected.
+  The tunnel is off while it overlaps `ap` (`place()`, `src/net/wg_if.c`), and comes up when `ap` has moved.
+  With `join off` a running network stays as it is, and the tunnel off: root may be connected through it,
+  and has no other way in.
 - Until the main loop gets there both interfaces have the subnet. No packet crosses over: an answer leaves
   by the interface that has its source address, and a source is taken only from where its route leads
   (`route_source_ok()`).
@@ -227,7 +227,7 @@ not whether a network is saved, and if it was, the trial waits for `wifi_up()`.
 |---|---|---|
 | 1 | The trial of §2: done, 2026-12-29 | the results are in §2; §4 follows them |
 | 2 | Groundwork, useful without the rest (done, 2026-12-29): events kept apart (§5), a restart leaves both, `wifi_ap_alone()`, choosing an address (§6), full names (§7) | host tests: every event type for both interfaces; the choice of an address against networks and tunnels of every width; names with a network joined and without |
-| 3 | `wifi ap set join`, the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial, full names also during the second scan after a join (`W_VERIFY`, where `wifi_up()` is false) | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
+| 3 | `wifi ap set join` (done, 2026-12-29), the order and the channel (§4), the check on addresses while running, DNS servers, the update's trial, full names also during the second scan after a join (`W_VERIFY`, where `wifi_up()` is false) | host tests: the order as pure code with a clock and a chip of its own (joined in time, late, never, lost); filter and routes with both live, nothing from one side reaching the other's address; the trial's cases. On a board: below |
 
 Board run for step 3, minutes not hours: SSH from the LAN and from a client at the same time; nothing passes
 between the networks (a client and a LAN host each get a route to the other's subnet through the board, or
@@ -236,6 +236,34 @@ a client that stays through it; the board joined to a WPA3 network with a WPA3 c
 boards); a saved network that isn't there, for a minute, with a client; a board that joins another board's
 network with the defaults on both, and a new passphrase waiting: the old one still gets in after the address
 has moved; restart, and both are back.
+
+Done on 2026-12-29 with two Pico 2 Ws, one with both networks and one as its client:
+
+| Case | Result |
+|---|---|
+| SSH from the LAN and from the client | both get in |
+| The client, with a route to the LAN through the board | no answer from the board's LAN address or the router; `fw` counts 6 packets dropped on `ap` |
+| A host in the LAN, with a route to the board's network through the board | no answer to pings or SSH from the board's own address there (no client was in it: that takes a third board); `fw` counts 9 packets dropped on `wifi` |
+| The board joins its LAN again; `wifi scan` | the client gets 19 of 20 and 8 of 8 replies |
+| The saved network isn't there, for a minute | the client gets 60 of 60 replies |
+| The LAN comes later: channel 6 to 4 | 23 of 25 replies, never 2 lost in a row |
+| Restart with the LAN there | the board's network is up 0.3 s after the join in the first run; a WPA2 client is back in about 3 s, a WPA3 client in about 12 s |
+| Restart without the LAN | the board's network is up 33 s after power-on |
+| A board with the defaults joins another's network | its own moves to 172.22.4.1; after a restart both are back, with that address |
+| A new passphrase waits, and a route makes the address move | the client gets back in with the old passphrase, and has an address of the new network |
+| The same with an address that root set | its own stays off and `wifi ap` says why; the join stays |
+| `join off` while both run | from the next `wifi ap on`; then the board has no address or route on the LAN |
+
+A board that joined with WPA3 doesn't come back when the network is set to WPA2 only: that is how a client
+is meant to act ([README.md](../../src/net/README.md), "WPA2 or WPA3").
+
+Two things were seen once each and not explained. In the `join off` case, one SSH attempt from the LAN was
+answered right after the board had left it; 36 more, the same steps among them, were not. And while the board
+joined the LAN with its own network up, the chip left one request of the driver unanswered (`do_ioctl(2, 263,
+16): timeout`); it was connected 2 s later.
+
+Not run: WPA3 on both networks at once, which takes a third board; a router that changes its channel;
+phones and laptops.
 
 No soak is planned.
 

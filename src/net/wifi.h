@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "core/config.h"
+#include "net/ap_order.h"
 #include "net/wifi_names.h"
 
 // The saved country as the driver's code, for cyw43_arch_init_with_country().
@@ -99,6 +100,14 @@ int wifi_iovar_set(const char *name, uint32_t value);
 
 // True while associated and holding an IP address.
 bool wifi_up(void);
+
+// Connected, or that and looking once more for a stronger access point: names are the network's to answer.
+bool wifi_joined(void);
+// What the station is doing, for the start of the board's own network (net/ap_order.h).
+ap_station_t wifi_station(void);
+// Our address in the network, from when there is one, which is before wifi_up(). False: none, or one left
+// from a network that is gone.
+bool wifi_subnet(uint32_t *address, uint8_t *prefix);
 
 // Is there a network at all: one joined, or the board's own (docs/design/access-point.md §6)? What only
 // serves or reaches others asks this: SSH, an update's trial, the LED, `ping`. What needs the way out,

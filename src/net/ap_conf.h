@@ -28,6 +28,8 @@ enum { AP_WPA2 = 1, AP_WPA3 = 2, AP_WPA3_WPA2 = 3 };
 
 // The network's name: the one set, or "sos-" and the hostname, cut to fit.
 void ap_conf_name(const settings_network_t *net, const char *hostname, char out[AP_NAME_MAX + 1]);
+// May a network be on this channel in the country?
+bool ap_conf_allowed(unsigned channel, const char *country);
 // The default too when the country (two letters, or "" for none) doesn't have the one set.
 unsigned ap_conf_channel(const settings_network_t *net, const char *country);
 unsigned ap_conf_security(const settings_network_t *net);
@@ -37,7 +39,7 @@ const char *ap_conf_security_name(unsigned security);
 bool ap_conf_address(const settings_network_t *net, uint32_t *address, uint8_t *prefix);
 
 // The network the board has joined, beside its own.
-#define AP_DNS_MAX          3u
+#define AP_DNS_MAX          2u
 typedef struct {
     uint32_t address;                       // ours in it; 0: none
     uint8_t prefix;
@@ -50,11 +52,15 @@ typedef struct {
 // routes and the tunnel lead to. joined NULL: no network.
 const char *ap_conf_place(const settings_network_t *net, const ap_joined_t *joined, uint32_t *address,
                           uint8_t *prefix);
+// And while it runs with that address: NULL, or who has it now. set: root chose it.
+const char *ap_conf_clash(const settings_network_t *net, const ap_joined_t *joined, uint32_t address,
+                          uint8_t prefix, bool set);
 
 // Take a setting from the words of a command: NULL, or why not. "default" goes back to the default.
 const char *ap_conf_set_name(settings_network_t *net, const char *text);
 const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country);
 const char *ap_conf_set_address(settings_network_t *net, const char *text);
+const char *ap_conf_set_join(settings_network_t *net, const char *text);    // on, off
 const char *ap_conf_set_security(settings_network_t *net, const char *text);
 
 // A passphrase from this many random bytes: letters and digits that aren't mistaken for others.

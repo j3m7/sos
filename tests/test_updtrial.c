@@ -41,6 +41,21 @@ TEST(every_state) {
     }
 }
 
+TEST(two_networks) {
+    for (unsigned b = 0; b < 64; b++) {
+        bool both = b & 1, had = b & 2, saved = b & 4, own = b & 8, joined = b & 16, any = joined || b & 32;
+        updtrial_state_t s = healthy(UPDTRIAL_KEEP_MS);
+        updtrial_wifi(&s, both, had, saved, own, joined, any);
+        bool keep = !(had || saved || own) ? true : both && had ? joined : any;
+        CHECK_EQ(updtrial_judge(&s), keep ? UPDTRIAL_KEEP : UPDTRIAL_WAIT);
+    }
+    updtrial_state_t s = healthy(UPDTRIAL_DEADLINE_MS);
+    updtrial_wifi(&s, true, true, true, true, false, true);     // it was joined, and has only its own now
+    CHECK_EQ(updtrial_judge(&s), UPDTRIAL_GIVE_UP);
+    updtrial_wifi(&s, true, false, true, true, false, true);    // in the field
+    CHECK_EQ(updtrial_judge(&s), UPDTRIAL_KEEP);
+}
+
 TEST(the_record) {
     updtrial_record_t r = {.outcome = UPDTRIAL_GIVEN_UP, .slot = 1}, back;
     uint8_t b[UPDTRIAL_RECORD_LEN], blank[UPDTRIAL_RECORD_LEN];
@@ -79,4 +94,4 @@ TEST(who_reports) {
         }
 }
 
-TEST_MAIN(RUN(a_healthy_image); RUN(every_state); RUN(the_record); RUN(who_reports);)
+TEST_MAIN(RUN(a_healthy_image); RUN(every_state); RUN(two_networks); RUN(the_record); RUN(who_reports);)

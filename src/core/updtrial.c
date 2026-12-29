@@ -15,6 +15,11 @@ const char *updtrial_waits_for(const updtrial_state_t *s) {
          : s->wifi_wanted && s->ssh_wanted && !s->ssh_listening ? "the SSH server" : NULL;
 }
 
+void updtrial_wifi(updtrial_state_t *s, bool both, bool had, bool saved, bool own, bool joined, bool any) {
+    s->wifi_wanted = saved || own || had;
+    s->wifi_joined = both && had ? joined : any;
+}
+
 updtrial_verdict_t updtrial_judge(const updtrial_state_t *s) {
     if (!updtrial_waits_for(s) && s->up_ms >= UPDTRIAL_KEEP_MS)
         return UPDTRIAL_KEEP;           // also at the deadline: a healthy image isn't thrown away

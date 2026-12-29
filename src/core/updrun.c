@@ -282,11 +282,11 @@ static updtrial_state_t state(void) {
         .health_ok = true,
         .config_ok = settings_readable() && !lost_config(),
         .network_ok = !lost_network(),
-        .wifi_wanted = c->wifi[0].ssid[0] || wifi_ap_on() || (had & UPDTRIAL_HAD_WIFI),
-        .wifi_joined = wifi_network(),
         .ssh_wanted = c->key_count || (had & UPDTRIAL_HAD_SSH),
         .ssh_listening = sshd_running(),
     };
+    updtrial_wifi(&s, wifi_ap_on() && !wifi_ap_alone(), had & UPDTRIAL_HAD_WIFI, c->wifi[0].ssid[0] != '\0',
+                  wifi_ap_on(), wifi_up(), wifi_network());
     for (unsigned i = 0; i < health_count(); i++) {
         const health_entry_t *e = health_entry(i);
         if (e->check->tier == HEALTH_BOOT && e->result.status == HEALTH_FAIL)
@@ -337,8 +337,10 @@ void updrun_poll(void) {
 void updrun_start(slot_id_t slot, const char *version) {
     updtrial_record_t r = {.outcome = UPDTRIAL_STARTED, .slot = slot == SLOT_B};
     const sos_config_t *c = settings();
+    // Also while `wifi ap set join on` still waits for this restart.
+    bool joined = wifi_ap_on() ? wifi_up() : c->wifi[0].ssid[0] != '\0';
     r.had = (uint8_t)((settings_has_owner_secret() ? UPDTRIAL_HAD_CONFIG : 0u) |
-                      (c->wifi[0].ssid[0] ? UPDTRIAL_HAD_WIFI : 0u) |
+                      (joined ? UPDTRIAL_HAD_WIFI : 0u) |
                       (c->key_count ? UPDTRIAL_HAD_SSH : 0u) |
                       (settings_record(SETREC_NETWORK, NULL) == SETREC_OK ? UPDTRIAL_HAD_NETWORK
                                                                           : 0u));

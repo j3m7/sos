@@ -292,7 +292,7 @@ static void asks(uint8_t to) {
 }
 
 static bool joined;
-bool wifi_up(void) { return joined; }
+bool wifi_joined(void) { return joined; }
 
 TEST(names) {
     start();

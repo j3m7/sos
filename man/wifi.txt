@@ -14,6 +14,7 @@ SYNOPSIS
     wifi ap set name <name> | channel <n>                  (root)
     wifi ap set address <address>/<length>                 (root)
     wifi ap set security wpa2 | wpa3 | wpa3-wpa2           (root)
+    wifi ap set join on | off                              (root)
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -120,11 +121,12 @@ DESCRIPTION
     'wifi ap' is about a Wi-Fi network of the board's own, in firmware built
     with it ('version' lists AP). 'wifi ap on' starts it, now and at every
     boot, and shows its name and passphrase, which is made the first time.
-    The board then joins no other network and doesn't scan: 'wifi ap off'
-    goes back to the saved ones. Both are for the USB console, as they end
-    every session over the network. 'wifi ap key' shows the passphrase, and
-    'wifi ap key new' makes another, which every client must be told. With
-    WPA3 it takes a 'reboot' too: the Wi-Fi chip keeps the old one until then.
+    The board then joins no other network and doesn't scan, unless 'join' is
+    on (below): 'wifi ap off' goes back to the saved ones. Both are for the
+    USB console, as they end sessions over the network. 'wifi ap key' shows
+    the passphrase, and 'wifi ap key new' makes another, which every client
+    must be told. With WPA3 it takes a 'reboot' too: the Wi-Fi chip keeps
+    the old one until then.
 
     Clients aren't told when it stops: they wait, and are back some seconds
     after it is. After 'wifi ap off', use 'wifi connect' on a client that is
@@ -136,12 +138,28 @@ DESCRIPTION
         channel     1 to 11, or 13 where the country allows it; else 6
         address     the board's own there, in a private network of /24 to
                     /28; else 192.168.4.1/24, or 172.22.4.1/24 or
-                    10.214.4.1/24 where the tunnel or a route has that one
+                    10.214.4.1/24 where another network or a route has it
         security    wpa2, which every device knows and the default; wpa3,
                     which keeps what was sent before from someone who
                     learns the passphrase later; or wpa3-wpa2, where each
                     device takes the one it knows. SOS boards before
                     December 2026 know WPA2 only
+        join        on: the board joins a saved network too, and is on both.
+                    off, the default, is right where no saved network is in
+                    reach: looking for one costs the clients some 0.2 s each
+                    time
+
+    With 'join on' the board joins first, and starts its own network when it
+    has, or when it has looked for all the saved ones. There is one radio: its
+    own network is on the joined one's channel, and moves with it, in 1 to 2
+    seconds and without losing its clients. Nothing passes from one network
+    to the other. An address left at the default changes when the joined
+    network has the same ones, and the clients get new ones; one that you set
+    doesn't: the board's network stops, and 'wifi ap' says why. While a
+    network is joined the board itself looks clients up by their full names,
+    NAME.home.arpa, only: a bare name is the joined network's to answer. Two
+    boards can't each join the other's network.
+
     The board gives each client an address (DHCP) and shows it with the name
     the client gave, if no other has that name. An address set by hand on a
     client also works: take one below .10, as the board gives out those from
