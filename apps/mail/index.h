@@ -20,7 +20,7 @@
 
 #define INDEX_FILE_MAX (MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * STORE_MAX)
 #define INDEX_BLOCK    23               // records read or kept at once: what fits in 4 KB
-#define INDEX_BLOCKS   4                // of the index in memory: a screen of rows
+#define INDEX_BLOCKS   4                // in memory: a screen of rows, or what a sync's end reads from side by side
 
 typedef struct {
     uint32_t uid;
@@ -31,6 +31,8 @@ typedef struct {
 
 typedef struct {
     int at;                             // which block of its file; below 0: none
+    bool made;                          // of <index>.new
+    unsigned used;                      // when, as index_t's `clock`
     uint8_t b[INDEX_BLOCK * MAIL_INDEX_RECORD];
 } index_block_t;
 
@@ -42,7 +44,8 @@ typedef struct {
     uint32_t uidvalidity;
     char path[STORE_PATH];              // "": no file
     index_entry_t e[STORE_MAX];
-    index_block_t block[INDEX_BLOCKS], spilt;   // spilt: of <index>.new
+    unsigned clock;
+    index_block_t block[INDEX_BLOCKS];
     uint8_t fresh[INDEX_BLOCK * MAIL_INDEX_RECORD];
 } index_t;                              // about 40 KB
 

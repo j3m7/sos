@@ -328,7 +328,8 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 `server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
-memory together, 1 MB with the program, so the default of 2 MB is enough.
+memory together, 1 MB with the program, so the default of 2 MB is enough. A text longer than what is left of it is shown without its
+end, and the pager says so.
 
 *Cron* starts it: `cron add every 15m -- native bin/pmail sync work`.
 

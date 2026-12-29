@@ -67,6 +67,8 @@ int __wrap_rename(const char *a, const char *b);
 int __wrap_unlink(const char *path);
 int __wrap_mkdir(const char *path, mode_t mode);
 ssize_t __wrap_write(int fd, const void *b, size_t n);
+ssize_t __real_read(int fd, void *b, size_t n);
+ssize_t __wrap_read(int fd, void *b, size_t n);
 DIR *__wrap_opendir(const char *path);
 int __real_close(int fd);
 int __real_rename(const char *a, const char *b);
@@ -75,13 +77,25 @@ int __real_mkdir(const char *path, mode_t mode);
 ssize_t __real_write(int fd, const void *b, size_t n);
 DIR *__real_opendir(const char *path);
 
+static unsigned opened;                 // files opened to be read
+static unsigned bad_read;               // so many reads and opens for reading later one fails, and all after it; 0: none
+static bool reads(void) {
+    if (!bad_read || --bad_read)
+        return true;
+    bad_read = 1;
+    errno = EIO;
+    return false;
+}
+ssize_t __wrap_read(int fd, void *b, size_t n) { return reads() ? __real_read(fd, b, n) : -1; }
+
 int __wrap_open(const char *path, int flags, ...) {
     va_list ap;
     va_start(ap, flags);
     int mode = flags & O_CREAT ? va_arg(ap, int) : 0;
     va_end(ap);
-    if ((flags & O_CREAT) && !step())
+    if (flags & O_CREAT ? !step() : !reads())
         return -1;
+    opened += !(flags & O_CREAT);
     int fd = __real_open(path, flags, mode);
     if (fd >= 0 && !inside)
         fds[nfds++] = fd;
@@ -828,6 +842,11 @@ TEST(the_index_in_blocks) {
     end();
 }
 
+static void forget_blocks(index_t *x) {
+    for (int i = 0; i < INDEX_BLOCKS; i++)
+        x->block[i].at = -1;
+}
+
 // The reader has it while a sync puts another in its place: each message keeps its own text, or has none.
 TEST(another_index_meanwhile) {
     static index_t reader;
@@ -856,12 +875,87 @@ TEST(another_index_meanwhile) {
     index_load(path, 5, &ix);
     put_some(1, 3, "a");
     CHECK(index_save(path, 5, &ix));
-    for (int i = 0; i < INDEX_BLOCKS; i++)
-        reader.block[i].at = -1;                // what it still had in memory was right too
+    forget_blocks(&reader);                         // what it still had in memory was right too
     CHECK(!index_get(&reader, 60, &r, &header) && index_get(&reader, 2, &r, &header));
     CHECK(unlink(path) == 0);
-    reader.block[0].at = -1;
+    forget_blocks(&reader);
     CHECK(!index_get(&reader, 2, &r, &header));
+    // The server numbered the folder anew: the same numbers are other messages.
+    index_load(path, 5, &ix);
+    put_some(1, 100, "a");
+    CHECK(index_save(path, 5, &ix));
+    index_load(path, 5, &reader);
+    index_load(path, 6, &ix);
+    CHECK_EQ(ix.n, 0u);
+    put_some(1, 100, "b");
+    CHECK(index_save(path, 6, &ix));
+    for (uint32_t uid = 100; uid > 0; uid--)        // what it has in memory is still the old one's
+        CHECK(!index_get(&reader, uid, &r, &header) || r.s.subject[0] == 'a');
+    CHECK(!index_get(&reader, 1, &r, &header) && !reader.n);
+    end();
+}
+
+// An error of the card's isn't an index that has gone, and a save that can't read leaves the old one.
+TEST(an_index_that_cant_be_read) {
+    static uint8_t was[INDEX_FILE_MAX], is[INDEX_FILE_MAX];
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    index_load(path, 5, &ix);
+    put_some(1, 200, "a");
+    CHECK(index_save(path, 5, &ix));
+    size_t n = whole(path, was, sizeof was);
+    for (unsigned k = 1; k <= 3; k++) {             // its opening, its header, the block
+        forget_blocks(&ix);
+        bad_read = k;
+        CHECK(!index_get(&ix, 7, &r, &header));
+        bad_read = 0;
+        CHECK_EQ(ix.n, 200u);
+        CHECK(index_get(&ix, 7, &r, &header) && !strcmp(r.s.subject, "a 7"));
+    }
+    bool saved = false;
+    for (unsigned k = 1; k < 200 && !saved; k++) {
+        index_load(path, 5, &ix);
+        put_some(150, 260, "b");
+        forget_blocks(&ix);
+        bad_read = k;
+        saved = index_save(path, 5, &ix);
+        bad_read = 0;
+        CHECK(!is_there(path, ".new") && !is_there(path, ".part"));
+        CHECK(saved ? all_right(260, 150, "a", "b") : whole(path, is, sizeof is) == n && !memcmp(was, is, n));
+        CHECK(!saved || k > 10);
+    }
+    CHECK(saved);
+    end();
+}
+
+// How often the card is read: rows side by side come from memory, and the end of a sync takes each block about once.
+TEST(the_cards_reads) {
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    index_load(path, 5, &ix);
+    for (uint32_t uid = 1000; uid; uid -= 2)        // messages first, then those of which there is the header only
+        put(uid, "x");
+    for (uint32_t uid = 999; uid; uid = uid > 1 ? uid - 2 : 0)
+        put(uid, "x");
+    opened = 0;
+    CHECK(index_save(path, 5, &ix));
+    CHECK(opened <= 1000 / INDEX_BLOCK + 2);
+    index_load(path, 5, &ix);
+    opened = 0;
+    for (int again = 0; again < 5; again++)
+        for (uint32_t uid = 1000; uid > 940; uid--)
+            CHECK(index_get(&ix, uid, &r, &header));
+    CHECK_EQ(opened, 0u);
+    for (int again = 0; again < 5; again++)
+        for (uint32_t uid = 500; uid > 440; uid--)
+            CHECK(index_get(&ix, uid, &r, &header));
+    CHECK(opened <= 4);
     end();
 }
 
@@ -1465,6 +1559,8 @@ TEST_MAIN(RUN(first_sync);
           RUN(the_index_itself);
           RUN(the_index_in_blocks);
           RUN(another_index_meanwhile);
+          RUN(an_index_that_cant_be_read);
+          RUN(the_cards_reads);
           RUN(many_at_once);
           RUN(a_full_state);
           RUN(another_target_at_the_last_moment);
