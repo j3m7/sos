@@ -35,18 +35,27 @@ DESCRIPTION
     command before writes. With nothing piped into it, one whose output goes
     to a file or a pipe finds the end of its input at once, and so does one
     in an 'sh' script: nobody is there to ask. With '&' it runs in the
-    background; a question it asks there waits for 'fg'. One task runs on
-    core 1 at a time, so a program can't be piped into another, or into a
-    Lua script. An exit status other than 0 fails the command.
+    background; a question it asks there waits for 'fg'. A program can't be
+    piped into another, or into a Lua script. An exit status other than 0
+    fails the command.
+
+    TWO AT ONCE. A second program can start while one runs: from another
+    session, or after the first was started with '&'. While one waits for a
+    key, a file, the network or a time, the other works. One that computes
+    without asking SOS for anything keeps the core until it does ask, and the
+    other waits that long; one that can't begin for 2 seconds says so. A third
+    is refused, and so is one the memory has no room for: two compilers at
+    once don't fit. A script or a card job still needs the core alone.
 
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;
     colours and attributes are SOS's to write, and any other escape shows as
     '?'. Ctrl-C ends it and gives the screen back, and so does every other
-    end; Ctrl-L draws the screen again. There is no such screen for one in a
-    pipe, an 'sh' script or the background. What a program prints meanwhile
-    isn't shown; if it then fails, the last 256 bytes are, once the screen is
-    back. The calls are in src/edit/taskscreen_abi.h.
+    end; Ctrl-L draws the screen again. Only one of two programs can have
+    such a screen. There is none for one in a pipe, an 'sh' script or the
+    background. What a program prints meanwhile isn't shown; if it then
+    fails, the last 256 bytes are, once the screen is back. The calls are in
+    src/edit/taskscreen_abi.h.
 
     A program may open two connections at once, over TLS or plain, to any
     server the board reaches, and have a stored password sent on one ('man

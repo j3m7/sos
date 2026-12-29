@@ -45,6 +45,7 @@
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program asks for more
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
+#define START_SAY_US 2000000u           // one that has to wait for core 1 this long says so
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `core1 stop`
 
 // All core 0 knows of one program.
@@ -62,6 +63,8 @@ typedef struct {
     shell_t *owner;                     // whose job it is; NULL once that has gone
     meter_id_t meter;                   // `time`'s of its line: core 0's work for it counts there
     uint32_t gen;                       // the job's argument: which program it is of
+    const void *line;                   // the pipeline it is part of, only to compare; NULL: none
+    uint64_t say_wait_at;               // that it waits for core 1 to begin is said then; 0: it was, or needn't be
     bool stop_elsewhere;                // `core1 stop` was asked
     uint64_t stop_free_at;
     uint16_t starter_uid;
@@ -91,7 +94,7 @@ typedef struct {
 #endif
 } prog_t;
 
-#define PROGS 1                         // docs/design/two-programs.md: there will be two
+#define PROGS CORE1_PLACES              // docs/design/two-programs.md
 static prog_t progs[PROGS];
 static uint32_t last_gen;               // the last one's: never 0, and never one a job may still have
 
@@ -136,7 +139,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg);
 static void finish(prog_t *p) {
     file_done(p);
     if (p->asking && p->owner)          // every way here ends the question first: a guard
-        shell_question_drop(p->owner, input_answer);
+        shell_question_drop_by(p->owner, input_answer, job_of(p));
     p->asking = false;
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
@@ -157,7 +160,20 @@ static void native_cut(void *of, const char *why) {
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
+static unsigned number_of(const prog_t *p) {
+    return (unsigned)(p - progs) + 1;
+}
+
+static unsigned taken(void) {
+    unsigned n = 0;
+    for (const prog_t *p = progs; p < progs + PROGS; p++)
+        n += p->task != NULL;
+    return n;
+}
+
 static const char *native_detail(void) {
+    if (taken() > 1)
+        return "two programs";
     for (const prog_t *p = progs; p < progs + PROGS; p++)
         if (p->task)
             return p->desc;
@@ -170,6 +186,8 @@ static const char *starter_text(const prog_t *p) {
 
 static void show_one(shell_t *sh, const prog_t *p) {
     unsigned long s = core1_place_seconds(p->place);
+    if (taken() > 1)                    // for `core1 stop <number>`
+        shell_printf(sh, "%u: ", number_of(p));
     if (!script_may_control(sh, p->starter_uid)) {
         shell_printf(sh, "a native program is running, started by %s, for %lu s\n", starter_text(p), s);
         return;
@@ -199,15 +217,30 @@ static void stop_one(shell_t *sh, prog_t *p) {
 }
 
 static void native_stop(shell_t *sh) {
+    if (taken() > 1) {
+        shell_eprintf(sh, "core1 stop: which one? 'core1 stop <number>' ('core1' lists them)\n");
+        shell_job_failed(sh);
+        return;
+    }
     for (prog_t *p = progs; p < progs + PROGS; p++)
         if (p->task)
             stop_one(sh, p);
+}
+
+static void native_stop_nth(shell_t *sh, unsigned n) {
+    if (n <= PROGS && progs[n - 1].task) {
+        stop_one(sh, &progs[n - 1]);
+        return;
+    }
+    shell_eprintf(sh, "core1 stop: there is no program %u ('core1' lists them)\n", n);
+    shell_job_failed(sh);
 }
 
 #define PATIENCE_S 1                    // a program that never calls can't see a stop
 static const core1_kind_t native_kind = {
     .name = "native", .entry = core1_places_run, .stack = (CORE1_PLACES + 1) * CORE1_PLACE_STACK, .places = true,
     .detail = native_detail, .tick = core1_tick_nothing, .show = native_show, .stop = native_stop,
+    .stop_nth = native_stop_nth,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -295,6 +328,25 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     return why;
 }
 
+static const char *size_said(size_t n, char *to, size_t cap) {
+    if (n >= 1024 * 1024)
+        snprintf(to, cap, "%u.%u MB", (unsigned)(n >> 20), (unsigned)((n & 0xfffff) * 10 >> 20));
+    else
+        snprintf(to, cap, "%u KB", (unsigned)(n >> 10));
+    return to;
+}
+
+static const char *no_memory(size_t arena) {
+    static char why[128];
+    char is[16], wants[16];
+    size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
+    if (most >= arena)                  // it is SRAM that lacks
+        return "not enough memory";
+    snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s (native -m <size> asks for less)",
+             size_said(most, is, sizeof is), size_said(arena, wants, sizeof wants));
+    return why;
+}
+
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
 static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
     static char why_not[64];
@@ -303,8 +355,12 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         return why;
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP";
-    if (core1_kind())                   // says whose
-        return core1_start(&native_kind, NULL);
+    for (const prog_t *q = progs; q < progs + PROGS; q++)
+        if (q->task && q->owner == sh && sh->job.chain && q->line == sh->job.chain)
+            return "a program can't be piped into another";
+    why = core1_places_refusal(&native_kind);
+    if (why)
+        return why;
     const fs_cred_t *cred = files_cred_own(script_uid(sh));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
@@ -327,7 +383,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     const core1_mem_t *mem = NULL;
     core1_place_t *place = core1_stack_take() ? core1_place_take(&want) : NULL;
     if (!place)
-        why = "not enough memory (native -m <size> asks for less)";
+        why = core1_places_ending() ? "core 1 is still stopping a program: try again in a second" : no_memory(want.arena);
     if (!why) {
         p->place = place;
         mem = core1_place_memory(place);
@@ -358,6 +414,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->starter_uid = sh->uid;
         snprintf(p->starter_name, sizeof p->starter_name, "%s", sh->user);
         snprintf(p->desc, sizeof p->desc, "%s", path);
+        p->say_wait_at = time_us_64() + START_SAY_US;
+        p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
         if (!++last_gen)
@@ -540,8 +598,12 @@ static bool asks_screen(prog_t *p) {
 }
 
 static void serve_screen(prog_t *p) {
-    if (taskscreen_is_open())
+    if (taskscreen_is_of(job_of(p)))
         return;
+    if (taskscreen_is_open() && p->req.number == SOS_CALL_SCREEN_OPEN) {        // the other program's: one at a time so far
+        answered(p, -SOS_EBUSY, 0);
+        return;
+    }
     if (p->req.number == SOS_CALL_SCREEN_CLOSE)
         answered(p, 0, 0);
     else if (p->req.number != SOS_CALL_SCREEN_OPEN || p->req.arg[0] < 2 * sizeof(uint16_t))
@@ -583,7 +645,7 @@ static bool serve_conns(prog_t *p) {
         answered(p, p->req.number == SOS_CALL_CONNECT || p->req.number == SOS_CALL_POLL ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;
     }
-    p->conns->keys = !taskscreen_is_open() ? PROGCONN_NO_SCREEN : taskscreen_has_keys() ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
+    p->conns->keys = !taskscreen_is_of(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys() ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
     if (progconn_serve(p->conns, &p->req, p->task->data, time_us_64(), &ans, &due))
@@ -606,7 +668,7 @@ static bool serve_own(prog_t *p) {
     case SOS_CALL_READ:
         if (!reads_input(p))
             return false;
-        if (taskscreen_is_open())
+        if (taskscreen_is_of(job_of(p)))
             answered(p, -SOS_EBUSY, 0);    // its question would be under the screen
         else if (!p->req.arg[1])
             answered(p, 0, 0);
@@ -706,7 +768,7 @@ static bool files_closed(prog_t *p) {
 static void finish_unseen(prog_t *p) {
     if (p->close_error[0])
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", p->desc, p->close_error);
-    taskscreen_forget();                // its shell closes it when it goes on
+    taskscreen_forget(job_of(p));                // its shell closes it when it goes on
     finish(p);
 }
 
@@ -717,7 +779,7 @@ static void serve_if_asked(prog_t *p) {
 
 static void poll_task(prog_t *p) {
     // Its question went away with the shell's line or session: nobody will answer.
-    if (p->asking && p->owner && !shell_question_pending(p->owner, input_answer)) {
+    if (p->asking && p->owner && !shell_question_pending_by(p->owner, input_answer, job_of(p))) {
         p->asking = false;
         p->owner = NULL;
         stop(p);
@@ -751,7 +813,7 @@ static void poll_task(prog_t *p) {
     if (p->asking && p->owner) {
         shell_t *sh = p->owner;
         shell_hide_input(sh);
-        shell_question_drop(sh, input_answer);
+        shell_question_drop_by(sh, input_answer, job_of(p));
         p->asking = false;
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->cut_why[0] ? p->cut_why : "stopped ('core1 stop')");
         if (p->close_error[0])
@@ -775,8 +837,12 @@ static void poll_task(prog_t *p) {
     }
 }
 
+// One request of each in a pass, and each time another one is first.
 void native_poll(void) {
-    for (prog_t *p = progs; p < progs + PROGS; p++) {
+    static unsigned first;
+    first = (first + 1) % PROGS;
+    for (unsigned i = 0; i < PROGS; i++) {
+        prog_t *p = &progs[(first + i) % PROGS];
         if (!p->task)
             continue;
         meter_id_t was = meter_enter(p->meter, time_us_64());
@@ -1059,6 +1125,30 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, job_step, job_of(p));
 }
 
+// It can't begin while the other one computes: once it has waited for core 1 for a while its shell says so, once.
+static void say_wait(prog_t *p, shell_t *sh) {
+    if (!p->say_wait_at)
+        return;
+    if (!runs(p) || p->task->begun) {
+        p->say_wait_at = 0;
+        return;
+    }
+    uint64_t now = time_us_64();
+    if (p->task->stage == NATIVE_READY) // it waits for core 0, which loads it
+        p->say_wait_at = now + START_SAY_US;
+    if (now >= p->say_wait_at) {
+        p->say_wait_at = now + START_SAY_US;
+        for (const prog_t *q = progs; q < progs + PROGS; q++)
+            if (q != p && q->task && runs(q)) {
+                shell_eprintf(sh, "native: waiting for core 1: %s is computing\n",
+                              script_may_control(sh, q->starter_uid) ? q->desc : "another program");
+                p->say_wait_at = 0;
+                return;
+            }
+    }
+    loop_due(p->say_wait_at);
+}
+
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
@@ -1073,6 +1163,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         stop(p);
         return false;
     }
+    say_wait(p, sh);
     drain(p, sh);
     if (screen_step(p, sh))
         return true;
@@ -1118,7 +1209,9 @@ bool native_stop_user(uint16_t uid) {
 }
 
 void native_command(shell_t *sh, int argc, char **argv) {
-    prog_t *p = &progs[0];
+    prog_t *p = progs;
+    while (p < progs + PROGS - 1 && p->task)
+        p++;                            // with none free start() says so
     int at = 1;
     uint32_t limit = 0;
     const char *why = NULL;
