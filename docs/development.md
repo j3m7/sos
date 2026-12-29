@@ -1047,6 +1047,14 @@ times, while you use the list (a search goes on over them, Enter waits, Ctrl-C s
 in `help`. The code is the short example
 of a list's client (`src/edit/listdemo.c`).
 
+## Test command: what a firmware signature costs
+
+An image with a card configured with `-DSOS_TEST_COMMANDS=ON` has `k1time [<times>]`, root's
+([design/signing.md](design/signing.md) §9). It makes a throwaway signing key, works out its public
+half, signs with it and checks the signature, and prints for each the longest time core 0 was held,
+the most heap taken, and the deepest core 0's stack was, interrupts included. The key is wiped, and
+nothing is written. Without a number it does each 5 times.
+
 ## Test commands: SD card write faults
 
 The same test image has `sd fault`, for testing failed card writes on a board

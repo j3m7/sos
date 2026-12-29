@@ -2157,6 +2157,16 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_link_libraries(test_selftest PRIVATE wolfssl_host)
     add_test(NAME selftest COMMAND test_selftest)
 
+    # src/core/k1key.c: firmware signing keys, against k256.c and OpenSSL, and that TLS, encoded keys
+    # and certificates don't reach the curve (docs/design/signing.md §4).
+    if (OpenSSL_FOUND)
+        add_executable(test_k1key test_k1key.c ${SOS_ROOT}/src/core/k1key.c ${SOS_ROOT}/src/core/k256.c
+            ${SOS_ROOT}/src/core/heaptag.c)
+        target_include_directories(test_k1key PRIVATE ${SOS_ROOT}/src)
+        target_link_libraries(test_k1key PRIVATE wolfssl_host OpenSSL::Crypto)
+        add_test(NAME k1key COMMAND test_k1key)
+    endif()
+
     # The TLS handshake's per-certificate yield (#219, WOLFSSL_ASYNC_CERT_YIELD in
     # config/user_settings.h): the firmware's wolfSSL client against an OpenSSL server over
     # memory, with a fresh chain of letsencrypt.org's shape; the verdicts must not change.

@@ -1228,8 +1228,9 @@ endif()
 # on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
 # `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host,
 # `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment,
-# `load polls`, the main loop's time per section (core/polltime.h), and `listdemo`, the list
-# view on made-up rows (edit/listdemo.c, #966).
+# `load polls`, the main loop's time per section (core/polltime.h), `listdemo`, the list
+# view on made-up rows (edit/listdemo.c, #966), and `k1time`, what a firmware signature costs
+# (core/k1time.c).
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, mem limit, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
@@ -1252,9 +1253,10 @@ if (SOS_TEST_COMMANDS)
             "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_BOX_TEST=1)
     endif()
-    if (SOS_HAVE_FILES)         # `sd fault`
-        target_sources(sos PRIVATE src/files/sdfault.c)
-        set_source_files_properties(src/files/sdfault.c PROPERTIES COMPILE_OPTIONS
+    if (SOS_HAVE_FILES)         # `sd fault`, and `k1time` (docs/design/signing.md §9)
+        set(FILES_TEST_SOURCES src/files/sdfault.c src/core/k1time.c src/core/k1key.c src/core/k256.c)
+        target_sources(sos PRIVATE ${FILES_TEST_SOURCES})
+        set_source_files_properties(${FILES_TEST_SOURCES} PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")
     endif()
     # `psram` (docs/design/psram.md §8, phase 0), with -DSOS_PSRAM_TEST=ON: the measurements, in

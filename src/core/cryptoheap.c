@@ -93,6 +93,8 @@ int64_t cryptoheap_in_use(void) {
     return heap_now;
 }
 
-void cryptoheap_watch(cryptoheap_watch_fn fn) {
+cryptoheap_watch_fn cryptoheap_watch(cryptoheap_watch_fn fn) {
+    cryptoheap_watch_fn before = watcher;
     watcher = fn;
+    return before;
 }
