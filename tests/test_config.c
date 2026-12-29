@@ -557,6 +557,73 @@ TEST(key_remove_user_removes_the_key_with_its_last) {
     CHECK(all_zero(&c.keys[0], sizeof(c.keys[0])));
 }
 
+// The "may sudo" entry (docs/design/sudo.md §4.3): kept in the key's list beside a user other than
+// root, going with the last of them, and never a login.
+TEST(key_may_sudo) {
+    sos_config_t c, before;
+    config_defaults(&c);
+    uint16_t uid[7];
+    static const char *const names[7] = {"alice", "bob", "c", "d", "e", "f", "g"};
+    for (unsigned i = 0; i < 7; i++)
+        CHECK(config_user_add(&c, names[i], &uid[i]) == NULL);
+    config_key_t k, other;
+    CHECK(config_key_parse(ED25519_LINE, &k) == NULL);
+    CHECK(config_key_parse(ECDSA_LINE, &other) == NULL);
+    before = c;
+    k.uid_count = 1;
+    k.uids[0] = CONFIG_UID_SUDO;
+    CHECK(config_key_add(&c, &k) != NULL);                                  // nobody beside it
+    k.uid_count = 2;
+    k.uids[1] = CONFIG_UID_ROOT;
+    CHECK(config_key_add(&c, &k) != NULL);                                  // root isn't enough
+    CHECK_MEM(&c, &before, sizeof(c));
+    k.uids[1] = uid[0];
+    CHECK(config_key_add(&c, &k) == NULL);
+    CHECK(config_lists_valid(&c));
+    CHECK(config_key_has_user(&c.keys[0], CONFIG_UID_SUDO));
+    CHECK(!config_key_listed(&c, k.blob, k.len, CONFIG_UID_ROOT));
+    CHECK(config_user_name(&c, CONFIG_UID_SUDO) == NULL);
+    CHECK_EQ(config_user_find(&c, "+sudo"), -1);
+    // A second key after it: taking the first away takes that one only.
+    CHECK(key_add_root(&c, &other) == NULL);
+    bool gone = false;
+    before = c;
+    CHECK(config_key_remove_user(&c, 0, uid[0], &gone));                    // its last user
+    CHECK(gone);
+    CHECK_EQ(c.key_count, 1);
+    CHECK_EQ(c.keys[0].len, other.len);
+    c = before;
+    CHECK(config_key_remove_user(&c, 0, CONFIG_UID_SUDO, &gone));
+    CHECK(!gone);
+    CHECK_EQ(c.keys[0].uid_count, 1);
+    CHECK_EQ(c.keys[0].uids[0], uid[0]);
+    // Root stays when the last other user goes, without the mark; `user del` does the same.
+    c = before;
+    k.uid_count = 1;
+    k.uids[0] = CONFIG_UID_ROOT;
+    CHECK(config_key_add(&c, &k) == NULL);
+    CHECK_EQ(c.keys[0].uid_count, 3);
+    unsigned removed = 9;
+    CHECK(config_user_remove(&c, "alice", &removed) == NULL);
+    CHECK_EQ(removed, 0);
+    CHECK_EQ(c.keys[0].uid_count, 1);
+    CHECK_EQ(c.keys[0].uids[0], CONFIG_UID_ROOT);
+    CHECK_EQ(c.keys[0].uids[1], 0);
+    CHECK(config_lists_valid(&c));
+    // Seven users and the mark fill the list: root is one too many, and nothing changes.
+    c = before;
+    k.uid_count = 7;
+    memcpy(k.uids, uid, sizeof(uid));
+    CHECK(config_key_add(&c, &k) == NULL);
+    CHECK_EQ(c.keys[0].uid_count, 8);
+    CHECK(config_lists_valid(&c));
+    before = c;
+    k.uid_count = 1;
+    k.uids[0] = CONFIG_UID_ROOT;
+    CHECK(config_key_add(&c, &k) != NULL);
+    CHECK_MEM(&c, &before, sizeof(c));
+}
+
 // Removing a user takes them off every key, and removes the keys they were the only user of;
 // a key shared with someone else stays, listed for the other.
 TEST(user_remove_with_a_shared_key) {
@@ -773,7 +840,7 @@ TEST(users_as_stored) {
     CHECK(config_user_add(&a, "alice", &alice) == NULL);
     CHECK(config_lists_valid(&a));
     static sos_config_t b;
-    for (int c = 0; c < 12; c++) {
+    for (int c = 0; c < 13; c++) {
         b = a;
         switch (c) {
         case 0: strcpy(b.users[0].name, "Alice"); break;
@@ -786,6 +853,10 @@ TEST(users_as_stored) {
         case 7: b.keys[0].uid_count = 0; break;                  // a key with no user
         case 8: b.keys[0].uids[0] = 4242; break;                 // a user that doesn't exist
         case 9: b.keys[0].uid_count = 2; b.keys[0].uids[1] = 0; break;   // root twice
+        case 11:                                                 // "may sudo" beside root alone
+            b.keys[0].uid_count = 2;
+            b.keys[0].uids[1] = CONFIG_UID_SUDO;
+            break;
         case 10: {                                               // two users with a name
             b.user_count = 2;
             b.users[1] = b.users[0];
@@ -1072,6 +1143,7 @@ TEST_MAIN(
     RUN(key_list_capacity);
     RUN(user_names_follow_the_rule);
     RUN(user_add_gives_stable_uids);
+    RUN(key_may_sudo);
     RUN(user_uid_is_never_reused);
     RUN(user_limits);
     RUN(key_listed_for_two_users);

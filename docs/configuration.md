@@ -57,7 +57,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `ping <host> [<count>]` | is a host reachable? ICMP echo requests, one a second (default 4), with round-trip times and loss |
 | `wifi keepalive on` / `wifi keepalive off` | address announcement (see below); off is for testing and lasts until reboot |
 | `user` / `user add <name>` / `user del <name>` | the users (root, and up to 7 others with uids from 1000), made and removed; a key is listed for one or more of them |
-| `key list` / `key add <users> [line]` / `key del <n> [user]` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8), each for one or more users (`root,alice`); `key del <n> <user>` takes a key from one user only, and the key goes with its last |
+| `key list` / `key add <users> [line]` / `key del <n> [user]` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8), each for one or more users (`root,alice`); `key del <n> <user>` takes a key from one user only, and the key goes with its last. `+sudo` among the users marks a key for the coming `sudo` (`man key`); it does nothing yet |
 | `hostname <name>` | hostname (in the prompt at once; on the network at the next Wi-Fi connect) |
 | `net dns <addr> [<addr>]` / `net dns auto` | static DNS servers instead of the DHCP lease's (in use within a second; `auto` at the next connect) |
 | `net ip <addr>/<prefix> <gateway>` / `net ip auto` | a static address, no DHCP (at the next Wi-Fi connect) |
@@ -312,7 +312,7 @@ trusted keys and the optional settings: `just setup-provision` asks for them and
 file, readable by you alone; `provision.conf.example` is the same by hand. A key's line starts
 with the users it is for, separated by commas: `ssh_key = root,alice ssh-ed25519 AAAA... laptop`.
 Each name other than `root` makes that user, in the file's order; the same key on two lines is
-one key for both lines' users; a line with no users is refused, with a message saying how to write
+one key for both lines' users; `+sudo` among them (`alice,+sudo`) marks the key as in `man key`; a line with no users is refused, with a message saying how to write
 it. The script builds the saved record on this
 machine, with the same code the device uses, and loads it over USB with `picotool`, like flashing: the board reboots into BOOTSEL and back. It replaces
 everything saved on the board, and with it the board's owner: it gets a new SSH host key
