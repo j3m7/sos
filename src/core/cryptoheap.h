@@ -22,9 +22,9 @@ int64_t cryptoheap_in_use(void);
 
 // One watcher, told the new total after each allocation or reallocation, and the usable size of
 // the block it made: TLS keeps each open connection's peak and largest block with it
-// (tls/tls.c). NULL: none.
+// (tls/tls.c). NULL: none. Returns the one it replaces.
 typedef void (*cryptoheap_watch_fn)(int64_t in_use, size_t block);
-void cryptoheap_watch(cryptoheap_watch_fn fn);
+cryptoheap_watch_fn cryptoheap_watch(cryptoheap_watch_fn fn);
 
 // Memory for one of an SFTP session's large buffers: a request or a reply with its file data, the
 // channel's receive window. From the PSRAM pool if the board has one with room, under HEAP_FILES;

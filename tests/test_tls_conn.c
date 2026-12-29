@@ -59,7 +59,7 @@ size_t heap_free(void) { return 300000; }
 size_t heap_largest_free(void) { return 200000; }
 void heap_reserve_opening(unsigned n) { opening = n; }
 int64_t cryptoheap_in_use(void) { return 0; }
-void cryptoheap_watch(cryptoheap_watch_fn fn) { (void)fn; }
+cryptoheap_watch_fn cryptoheap_watch(cryptoheap_watch_fn fn) { (void)fn; return NULL; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
