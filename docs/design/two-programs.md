@@ -94,7 +94,7 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
 
 ## 4. Core 0
 
-`run_host.c` keeps almost 40 variables for *the* program. All of it becomes one structure for each, and with it:
+`run_host.c` kept almost 40 variables for *the* program. All of it is one structure for each now (step 2), and with it:
 
 | | Today | With two |
 |---|---|---|
@@ -106,6 +106,14 @@ the whole task as today, core 1 would be reset 100 ms after every clean cut.
 | Core 1's time for `time` | sampled, for one line | the runner adds up each program's own |
 
 **Who asks** follows from the place, never from anything the program says.
+
+**Still shared after step 2,** found in its review, and due before a second program starts (step 4):
+
+- **A question belongs to a shell and a function, not to a job.** Two programs started with `&` from one shell can both wait for a line. When one ends, `shell_question_drop()` drops the other's
+  question too, and that program is then stopped as if its shell had gone. The question has to be looked up by its job as well.
+- **The one full screen has no owner.** A program that ends unseen forgets the screen, also when it is the other's; while one has it, the other's read of its input gets `EBUSY`, its wait on connections
+  looks at the other's keys, and its request to open a screen waits without an answer. `run_host.c` has to ask whether *this* program has the screen.
+- **`core1` shows the age of the task,** which isn't the program's once there are two.
 
 **Fair turns.** In each pass of its loop core 0 serves one request of each program at most, and starts with a different one each time. That is enough for two: nobody waits for
 more than one request of the other's. A budget by time, as multitasking.md §3 has it, comes with four programs, or earlier if a measurement asks for it.
