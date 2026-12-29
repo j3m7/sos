@@ -43,7 +43,8 @@ static bool list(box_t *b) {
 
 box_status_t box_load(box_t *b, const box_place_t *at) {
     b->at = *at;
-    b->n = b->index.n = b->index.sorted = 0;
+    b->n = 0;
+    index_none(&b->index);
     b->uidvalidity = 0;
     switch (store_state_load(at->state, &b->st, b->buf)) {
     case STATE_OK:     break;

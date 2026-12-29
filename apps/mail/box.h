@@ -46,7 +46,7 @@ typedef struct {
     store_files_t files;
 } box_t;
 
-// About 480 KB, so not on the stack. Anything but OK: no rows. Again after a sync, or to see what others changed.
+// About 160 KB, so not on the stack. Anything but OK: no rows. Again after a sync, or to see what others changed.
 box_status_t box_load(box_t *b, const box_place_t *at);
 // The row of message uid; b->n: it has gone.
 unsigned box_find(const box_t *b, uint32_t uid);
