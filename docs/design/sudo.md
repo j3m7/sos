@@ -1,9 +1,8 @@
 # sudo, one command as root: design note
 
-Status (2026-12-29): **proposed, nothing is built.** The user asked for a way to act as root from
-an ordinary user's SSH session with two factors, the key and the console password, and agreed to
-the "may sudo" list of §4 and to the limit on wrong passwords (decision 5). The rest of §2 is recommended
-and open. One independent review of the text against the code is folded in. It builds on
+Status (2026-12-29): **decided, being built;** §10 says what is in. The user asked for a way to act as
+root from an ordinary user's SSH session with two factors, the key and the console password, and has
+agreed to every answer in §2. One independent review of the text against the code is folded in. It builds on
 [users.md](users.md) and [permissions.md](permissions.md), and changes users.md §5.5's "There is no
 `su`".
 
@@ -24,12 +23,12 @@ isn't enough.
 |---|---|---|
 | 1 | The factors | **Taken:** the key this session logged in with, and the console password |
 | 2 | Which keys may | **Taken:** one listed for root, or one on a new "may sudo" list, which gives no root login (§4) |
-| 3 | What becomes root | *Recommended:* one command line, never the session (§5) |
-| 4 | How often the password is asked | *Recommended:* every time. A grace period can come later; it would weaken §7's third point |
+| 3 | What becomes root | **Taken:** one command line, never the session (§5) |
+| 4 | How often the password is asked | **Taken:** every time. A grace period can come later; it would weaken §7's third point |
 | 5 | Wrong passwords | **Taken:** a count of their own, kept in flash, with the console's delays; after 10 in a row `sudo` is off until someone logs in at the console (§6) |
-| 6 | How the list is edited | *Recommended:* `+sudo` in the place of a user's name: `key add alice,+sudo` (§4.2) |
-| 7 | Without a terminal (`ssh -T`), in scripts, in cron | *Recommended:* refused (§3) |
-| 8 | What stays on the console | *Recommended:* users.md §8.2's list, unchanged. `sudo` gives root's rights, not the console's |
+| 6 | How the list is edited | **Taken:** `+sudo` in the place of a user's name: `key add alice,+sudo` (§4.2) |
+| 7 | Without a terminal (`ssh -T`), in scripts, in cron | **Taken:** refused (§3) |
+| 8 | What stays on the console | **Taken:** users.md §8.2's list, unchanged. `sudo` gives root's rights, not the console's |
 
 ## 3. The command
 
@@ -291,14 +290,16 @@ The password is wiped as soon as the check has started.
 
 ## 10. Build plan
 
-Each step is a PR, and only the last gives anyone new rights.
+Each step is a PR, and only the last gives anyone new rights. Steps 1 to 3 don't depend on each other.
+No release between step 1 and step 4: going back to older firmware (§4.3) is a trap from step 1 on, and
+`sudo` is there only from step 4.
 
-1. **The list** (§4): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
+1. **The list** (§4; built): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
    and the page says so.
 2. **The two users** (§5.2): the fields renamed, every reader decided. No change in behaviour.
 3. **The password** (§6): the check with a job of its own, and the count, with host tests. Nothing calls
-   them yet.
-4. **`sudo`** (§3, §5), with its page, `man intro`, `commands.md`, `remote-access.md`, `SECURITY.md`,
+   them yet. The `failcount` health check looks at the new page too.
+4. **`sudo`** (§3, §5), Tab offering root's words after it, with its page, `man intro`, `commands.md`, `remote-access.md`, `SECURITY.md`,
    and users.md §5.5 and decision 3.
 
 ## 11. Left out

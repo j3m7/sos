@@ -11,7 +11,7 @@
 
 #include "shell/shell.h"
 
-// `key [list] | key add <users> [line] | key del <n> [user]`
+// `key [list] | key add <users> [line] | key del <n> [user|+sudo]`
 void key_command(shell_t *sh, char *args);
 // `user [list] | user add <name> | user del <name>`
 void user_command(shell_t *sh, char *args);

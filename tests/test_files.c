@@ -642,7 +642,7 @@ TEST(cp_into_a_directory_with_a_space) {
 }
 
 // A user's shell starts in their home, and `cd` alone goes there (permissions.md §5): a home that
-// is theirs, else "/"; root's is "/". On a card that isn't adopted the user reaches no path, so "/".
+// is theirs, else "/"; root's is /root. On a card that isn't adopted the user reaches no path, so "/".
 TEST(cd_alone_goes_home) {
     setup();
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
@@ -656,8 +656,15 @@ TEST(cd_alone_goes_home) {
     CHECK(!strcmp(home, "/"));
     files_home_dir(1002, "carol", home, sizeof(home));            // none yet
     CHECK(!strcmp(home, "/"));
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));   // none yet
+    CHECK(!strcmp(home, "/"));
+    CHECK_EQ(fs_mkdir_flags(&FS_SYSTEM, "/root", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/root", 1000, 1000), FS_OK);     // not root's
     files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
     CHECK(!strcmp(home, "/"));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/root", 0, 0), FS_OK);
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
+    CHECK(!strcmp(home, "/root"));
     sh.login_uid = 1000;
     strcpy(sh.login_user, "alice");
     run("cd /home");
@@ -667,11 +674,13 @@ TEST(cd_alone_goes_home) {
     fs_set_card_owners(FS_OWNERS_NONE);                             // not adopted: "/"
     files_home_dir(1000, "alice", home, sizeof(home));
     CHECK(!strcmp(home, "/"));
+    files_home_dir(SHELL_UID_ROOT, "root", home, sizeof(home));
+    CHECK(!strcmp(home, "/"));
     fs_set_card_owners(FS_OWNERS_OURS);
     sh.login_uid = SHELL_UID_ROOT;
     strcpy(sh.login_user, "root");
     run("cd");
-    CHECK(!strcmp(sh.cwd, "/"));
+    CHECK(!strcmp(sh.cwd, "/root"));
 }
 
 TEST(cd_takes_one_word) {
@@ -682,7 +691,7 @@ TEST(cd_takes_one_word) {
     run("cd 'new dir'");
     CHECK_OUT("");
     CHECK(!strcmp(sh.cwd, "/new dir"));
-    run("cd");                      // no word: the root
+    run("cd");                      // no word: home, and there is no /root here
     CHECK(!strcmp(sh.cwd, "/"));
     run("cd new dir");
     CHECK_OUT("usage: cd [dir]\n");

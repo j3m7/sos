@@ -222,11 +222,18 @@ const fs_cred_t *files_cred(const shell_t *sh) {
 
 void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
     snprintf(out, cap, "/");
-    if (shell_user_is_root(uid) || uid == SHELL_UID_NOBODY || !name || !name[0])
+    bool root = shell_user_is_root(uid);
+    if (uid == SHELL_UID_NOBODY || (!root && (!name || !name[0])))
+        return;
+    // Root passes on a card that isn't adopted, but /root there is another configuration's.
+    if (root && fs_card_not_adopted())
         return;
     const fs_cred_t *who = files_cred_own(uid);
     char home[48];
-    snprintf(home, sizeof(home), "%s/%s", CARD_HOME, name);
+    if (root)
+        snprintf(home, sizeof(home), "%s", CARD_ROOT_HOME);
+    else
+        snprintf(home, sizeof(home), "%s/%s", CARD_HOME, name);
     // As the user: refused on a card that isn't adopted (fs.h), so "/" there. Only a home that is
     // theirs: one left to someone else (permissions.md §5) is root's to settle.
     fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
@@ -494,7 +501,7 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     assert(sh);
     char path[PATH_LEN];
     char home[SHELL_PATH_MAX];
-    if (!arg)                           // `cd` alone: the user's home ("/" for root, no card)
+    if (!arg)                           // `cd` alone: the user's home ("/" with none, or no card)
         files_home_dir(shell_uid(sh), shell_user(sh), home, sizeof(home));
     if (!resolve(sh, arg ? arg : home, path))
         return;

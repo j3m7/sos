@@ -323,7 +323,7 @@ static void sftp_step_cb(void *ctx, ssh_session_t *ss) {
                (session_ids[ss->index] != ss->session_id &&
                 admit(ss->auth_user, ss->index) == SSH_ADMIT_OK));
     // Once a session, before its first request is served: relative paths (`scp f alice@sos:`)
-    // start in the user's home (docs/design/permissions.md §5), "/" for root and with no card.
+    // start in the user's home (docs/design/permissions.md §5), "/" with no card.
     if (ok && ss->ssh && sftp_home_set[ss->index] != ss->session_id) {
         char home[64];
         const char *name = config_user_name(settings(), ss->auth_user);
@@ -778,7 +778,7 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     shell_bind(&s->sh, &session_io, ss);
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
 #if SOS_HAVE_FILES
-    // The user's home, or "/" (root, no card, a card that isn't adopted: files_home_dir()).
+    // The user's home, or "/" (no card, a card that isn't adopted: files_home_dir()).
     files_home_dir(shell_login_uid(&s->sh), shell_login_user(&s->sh), s->sh.cwd, sizeof(s->sh.cwd));
 #endif
     set_who(s, i);

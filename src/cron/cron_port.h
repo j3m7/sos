@@ -49,7 +49,7 @@ int cron_port_uid(const char *name);
 // uid's credential for a task (files_cred_own()): root's for 0, NULL for a user the credential
 // table has no record for (§8): the run is then refused.
 const fs_cred_t *cron_port_cred(uint16_t uid);
-// Where that user's task starts (files_home_dir()): their home, "/" for root or with no home.
+// Where that user's task starts (files_home_dir()): their home (root's is /root), "/" with none.
 void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap);
 // Whether the file at `path` (resolved) can be changed by someone but root and uid: NULL, or why
 // (files_untrusted_why()). For the warning at `cron add` and at each run of a root entry.

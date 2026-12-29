@@ -183,6 +183,7 @@ static const char *apply_wifi(wifi_list_t *w, const char *name, const char *valu
 // in as, separated by commas ("root", or a name that makes the user), then the key's line. A
 // name other than root makes the user if an earlier line hasn't, so users are made in the
 // order the file names them. The same key on two lines is one key listed for both lines' users.
+// "+sudo" among them marks the key as one that may use `sudo` (docs/design/sudo.md §4.2).
 // A line with no users (its first word is the key's type) is refused, saying how to write it.
 static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, size_t msglen) {
     static const char how[] = "write the users first, comma-separated: ssh_key = root,alice "
@@ -221,7 +222,7 @@ static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, si
             snprintf(msg, msglen, "an empty name in the list of users: %s", how);
             return msg;
         }
-        err = strcmp(p, "root") ? config_check_username(p) : NULL;
+        err = strcmp(p, "root") && strcmp(p, "+sudo") ? config_check_username(p) : NULL;
         if (err) {
             snprintf(msg, msglen, "user %s: %s", p, err);
             return msg;
@@ -232,7 +233,7 @@ static const char *apply_key(sos_config_t *cfg, const char *value, char *msg, si
         p = comma + 1;
     }
     for (unsigned i = 0; i < n; i++) {
-        int uid = config_user_find(cfg, names[i]);
+        int uid = strcmp(names[i], "+sudo") ? config_user_find(cfg, names[i]) : CONFIG_UID_SUDO;
         if (uid < 0) {
             uint16_t made;
             if ((err = config_user_add(cfg, names[i], &made)))
