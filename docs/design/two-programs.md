@@ -72,10 +72,11 @@ go into A would be used up, and nobody would look at B again. So:
 - If a program runs, the handler saves it where it stands, as at a call, and goes back to the runner. It decides nothing.
 - If the runner runs, the ring is counted. The runner reads the count first and then the marks. The way into a program compares the count with the one read, and turns back if there was a ring since.
 - After a ring the runner hands over to a place that is marked. That place's own stack leaves whatever wait it stands in, and says that its program is over. Every wait looks at its own place's mark and stop flag.
+- A stop rings too when the other place is taken: a program that waits would see its flag only in its next turn, and the other may compute for long.
 - The other program goes on exactly where it was.
 
 **Only a place's own stack says that its program is over,** as the last thing it does, and touches nothing of it afterwards. So core 0 can free the memory. Nobody else can say it: the other stack could be used for a new program while the old one's
-loop still stands on it. This works too while the other program computes. A start clears its own place's mark and never the bell.
+loop still stands on it. Before it says so, it takes its protection table out of the MPU: what was the program's code is read-only for the runner as well, and may be the next program's data. This works too while the other program computes. A start clears its own place's mark and never the bell.
 
 **"Interrupted" isn't a call.** `box_go()` gets one more answer for it. Whoever gets it goes back into the program untouched: no look at its registers as if it had asked for something, and no answer written into them. That
 goes for the start-up routine that fixes a program's addresses, and for **scripts**: they use the same bell, and `core1_user.c` ends a script today at any answer it doesn't know. A script goes on unless it is marked.
