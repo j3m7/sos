@@ -113,6 +113,24 @@ more than one request of the other's. A budget by time, as multitasking.md §3 h
 **Measure first.** `load polls` has one row for all of `native`. The time for each kind of call is added to it: how many, average, longest. If one kind holds the loop too long, it is split up before
 the second program comes.
 
+Measured on dev-3 on 2026-12-29 (encrypted card, a program that makes every call about files, someone typing over SSH):
+
+| Call | Average | Longest |
+|---|---|---|
+| `rename` onto a file that is there | about 200 ms | 219 ms |
+| `unlink` of a file of 2 MB | one call | 181 ms |
+| `mkdir` | 74 ms | 84 ms |
+| `fsync` | 70 ms | 86 ms |
+| `write` of 4 KB | 6 ms | 84 ms, when it commits what came before |
+| `read` of 4 KB | 4 ms | 11 ms |
+| others about files | under 6 ms | 18 ms; `open` once 42 ms, in the compiler |
+
+These are with the card's encryption in a fixed place in flash (code-placement.md); without it one build in two took two to three times as long. While the compiler runs, a typed character waits 27 to 30 ms, as with nothing
+running (22 to 25 ms); under the program that does nothing but these calls, one in ten waits 115 ms or more.
+
+**Nothing is split up before the second program.** With one request of each program in a pass, the worst pass gets longer only when both make one of the long calls at once, and programs seldom do. To cut a commit of ext4 into steps is a large
+change to the file system, for the four programs' step if it is needed then. Connections and the mail reader's screens aren't measured yet: that is owed before the second program with a connection.
+
 **Memory:**
 
 - **PSRAM.** The pool is a little under 8 MiB. A program gets 2 MiB, or more if its file asks for it, as today. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all.
