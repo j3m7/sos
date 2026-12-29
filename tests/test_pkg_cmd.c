@@ -52,6 +52,43 @@ void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
     net_waits++;
 }
 
+// `pkg build`'s inner line: a `make` that takes make_steps steps, and calls make_does at the end.
+static int make_steps;
+static shell_sub_result_t make_ends;
+static void (*make_does)(void);
+static unsigned makes, makes_stopped;
+static char make_cwd[SHELL_PATH_MAX];
+
+const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
+    (void)s, (void)cwd_unsure;
+    CHECK(!strcmp(line, "make"));
+    snprintf(why, size, "make: unknown command");
+    return make_steps < 0 ? why : NULL;
+}
+
+shell_sub_result_t shell_sub_start(shell_t *s, shell_sub_t *sub, const char *line) {
+    (void)line;
+    CHECK_EQ(sub->depth, 1);
+    CHECK(!bigjob_running());                   // free for what the recipes run
+    snprintf(make_cwd, sizeof(make_cwd), "%s", s->cwd);
+    makes++;
+    return SHELL_SUB_RUNS;
+}
+
+shell_sub_result_t shell_sub_step(shell_t *s, shell_sub_t *sub, bool cancel) {
+    (void)sub;
+    CHECK(!strcmp(s->cwd, make_cwd));
+    if (cancel) {
+        makes_stopped++;
+        return SHELL_SUB_FAILED;
+    }
+    if (make_steps-- > 0)
+        return SHELL_SUB_RUNS;
+    if (make_does)
+        make_does();
+    return make_ends;
+}
+
 static shell_answer_fn ask_fn;
 static void *ask_arg;
 void shell_ask(shell_t *s, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
@@ -1563,6 +1600,96 @@ TEST(a_program_in_c_is_packed) {
     CHECK(released());
 }
 
+static void make_the_program(void) {
+    app_file("foil", "YAFF program");
+}
+
+static void setup_build(void) {
+    setup();
+    app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil sdk/out/foil\n");
+    as_alice();
+    makes = makes_stopped = 0;
+    make_steps = 3;
+    make_ends = SHELL_SUB_DONE;
+    make_does = make_the_program;
+}
+
+TEST(built_and_packed) {
+    static const shell_sub_result_t bad[] = {SHELL_SUB_FAILED, SHELL_SUB_ASKED, SHELL_SUB_SCREEN};
+    setup_build();
+    run("pkg build /p/foil");
+    CHECK_EQ(failed_calls, 0);
+    HAS("pkg: make, in /p/foil\n  bin/foil\npkg: made /home/alice/foil-1.0.tgz: ");
+    CHECK(!strcmp(make_cwd, "/p/foil") && !strcmp(sh.cwd, "/home/alice") && makes == 1);
+    CHECK(released() && heap_tag_used(HEAP_SHELL) == 0);
+    // There already: said before make runs, not after.
+    run("pkg build /p/foil");
+    HAS("already exists (-f replaces it)");
+    CHECK_EQ(makes, 1);
+    make_steps = 3;
+    run("pkg build -f /p/foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(makes, 2);
+    for (unsigned i = 0; i < 3; i++) {
+        setup_build();
+        make_ends = bad[i];
+        run("pkg build /p/foil");
+        HAS("pkg: make: failed\npkg: nothing packed\n");
+        CHECK(failed_calls == 1 && !there("/home/alice/foil-1.0.tgz") && released());
+    }
+    setup_build();
+    make_does = NULL;                           // a Makefile that makes something else
+    run("pkg build /p/foil");
+    HAS("/p/foil/foil: not built yet");
+    setup_build();
+    make_steps = -1;                            // a board without make
+    run("pkg build /p/foil");
+    HAS("make: unknown command");
+    CHECK(!there("/home/alice/foil-1.0.tgz") && released() && heap_tag_used(HEAP_SHELL) == 0);
+    // Root doesn't; a package without a program in C needs no make.
+    setup_build();
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg build /p/foil");
+    HAS("root doesn't build");
+    CHECK(failed_calls == 1 && makes == 0);
+    setup_app();
+    as_alice();
+    makes = 0;
+    run("pkg build /p/foil");
+    CHECK(failed_calls == 0 && makes == 0 && there("/home/alice/foil-1.0.tgz"));
+    // A directory the shell couldn't work in.
+    setup_build();
+    char dir[200], line[220];
+    snprintf(dir, sizeof(dir), "/p/%0140d", 0);
+    snprintf(line, sizeof(line), "%s/PKG.in", dir);
+    CHECK_EQ(fs_mem_put(line, "name: foil\nversion: 1\nbin: foil x\n", 34), FS_OK);
+    snprintf(line, sizeof(line), "pkg build %s", dir);
+    run(line);
+    HAS("path too long to work in");
+    CHECK(makes == 0 && released());
+}
+
+TEST(a_build_stopped_anywhere) {
+    unsigned in_make = 0;
+    for (unsigned way = 0; way < 2; way++)
+        for (int n = 1; n < 200; n++) {
+            setup_build();
+            tick = 30000;
+            cancel_after = way ? 0 : n;
+            swap_after = way ? n : 0;
+            run("pkg build /p/foil");
+            cancel_after = swap_after = 0;
+            CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_SHELL) == 0 && !bigjob_running());
+            CHECK(!strcmp(sh.cwd, "/home/alice"));
+            in_make += makes_stopped;
+            if (!way)
+                CHECK_EQ(there("/home/alice/foil-1.0.tgz"), !failed_calls);
+            if (steps < n)
+                break;
+        }
+    CHECK(in_make > 4);
+}
+
 static unsigned change_at;
 static void change_a_file(void) {
     if ((unsigned)steps == change_at)
@@ -1671,7 +1798,7 @@ TEST(the_apps_packed_here) {
     CHECK(apps > 5);
 }
 
-TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(packing_stopped_anywhere);
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere);
           RUN(packing_with_an_error); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);

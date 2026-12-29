@@ -1616,7 +1616,7 @@ static void usage(shell_t *sh) {
                       "       pkg list\n"
                       "       pkg info <name>|<archive>\n"
                       "       pkg key [add <file> | remove <name>]\n"
-                      "       pkg pack [-f] [<directory>]\n");
+                      "       pkg pack|build [-f] [<directory>]\n");
 }
 
 static void fail(shell_t *sh, const char *why) {
@@ -1753,7 +1753,7 @@ static void run_pkg(shell_t *sh, int argc, char **argv) {
             usage(sh);
         return;
     }
-    if (argc > 1 && !strcmp(argv[1], "pack")) {
+    if (argc > 1 && (!strcmp(argv[1], "pack") || !strcmp(argv[1], "build"))) {
         if (!pkgpack_command(sh, argc - 1, argv + 1))
             usage(sh);
         return;
@@ -1789,7 +1789,8 @@ static const shell_word_t key_words[] = {
 static const shell_word_t pack_words[] = {{"-f", NULL, SHELL_PATH}, {NULL, NULL, 0}};
 static const shell_word_t pkg_words[] = {
     {"install", install_words, SHELL_PATH}, W("update"), W("available"), W("remove"), W("list"),
-    {"info", NULL, SHELL_PATH}, {"key", key_words, 0}, {"pack", pack_words, SHELL_PATH}, {NULL, NULL, 0}};
+    {"info", NULL, SHELL_PATH}, {"key", key_words, 0}, {"pack", pack_words, SHELL_PATH},
+    {"build", pack_words, SHELL_PATH}, {NULL, NULL, 0}};
 
 const shell_cmd_t pkg_commands[] = {
     {"pkg", NULL, run_pkg, pkg_words, SHELL_GLOB},
@@ -1799,5 +1800,5 @@ const shell_cmd_t pkg_commands[] = {
 void pkg_help(shell_t *sh) {
     shell_printf(sh, "pkg install|update|remove <name>...  packages: apps with what they need\n");
     shell_printf(sh, "pkg list|available|info|key  what is installed, what there is, who is trusted\n");
-    shell_printf(sh, "pkg pack [<directory>]               a package made from an app's directory\n");
+    shell_printf(sh, "pkg pack|build [<directory>]         a package made from an app's directory\n");
 }

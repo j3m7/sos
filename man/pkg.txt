@@ -11,6 +11,7 @@ SYNOPSIS
     pkg info <name>|<archive>
     pkg key [add <file> | remove <name>]
     pkg pack [-f] [<directory>]
+    pkg build [-f] [<directory>]
 
 DESCRIPTION
     A package is an app in one signed file, a .tgz: its files, the programs
@@ -94,9 +95,14 @@ MAKING ONE
     may be left out. Files whose names start with a '.' are never taken.
 
     For a program in C, 'bin: <name> <file>' takes the program <name> beside
-    PKG.in: build it with 'make' first. <file> is where a computer's build
-    has it. 'tree: sdk/out/card/licences' adds the licences that have to go
-    with it, from the package cc, which has to be installed.
+    PKG.in: 'pkg build' runs 'make' in the directory first and then packs, on
+    a board that has 'make'. The Makefile there has to make <name> when no
+    target is given. <file> is where a computer's build has it.
+    'tree: sdk/out/card/licences' adds the licences that have to go with the
+    program, from the package cc, which has to be installed.
+
+    Root doesn't build: a Makefile runs commands. Build another's sources
+    only if you would run their program: 'make -n' shows the commands.
 
     The files taken are listed, and hello-1.0.0.tgz is in the working
     directory; -f replaces one that is there. It isn't signed:

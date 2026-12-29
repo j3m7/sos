@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `pkg pack` (pkgpack.h): one job.
+// `pkg pack` and `pkg build` (pkgpack.h): one job.
 //
+//   MAKE       `pkg build` of a program in C: `make` in the directory, as an inner line (shell.h, shell_sub_start())
 //   LOOK       every file below PKG.in's directory, and which of them it takes (pkgrecipe.h)
 //   LICENCES   for a program in C: the licences that go with it, from the package cc
 //   HASH       each file read once, for its SHA-256
@@ -48,7 +49,7 @@
 _Static_assert(PKG_TEXT_MAX / (FILE_LINE + sizeof("bin/a") - 1) < FILES_MAX, "file[] holds them");
 _Static_assert(BUF >= TARW_HEADER_MAX, "a header fits the buffer");
 
-typedef enum { LOOK, LICENCES, HASH, BEGIN, WRITE } state_t;
+typedef enum { MAKE, LOOK, LICENCES, HASH, BEGIN, WRITE } state_t;
 
 typedef struct {
     uint64_t size;
@@ -61,9 +62,11 @@ typedef struct {
 
 typedef struct {
     state_t state;
-    bool force, made, walking, dir_open, in_open, hashing, packing;
+    bool force, line_runs, made, walking, dir_open, in_open, hashing, packing;
     files_hold_t hold;
-    const void *big;                // bigjob_end()'s
+    const void *big;                // bigjob_end()'s; NULL while make runs, as its lines may want the turn
+    shell_sub_t *sub;               // MAKE: its line (HEAP_SHELL, as make's own and sh's), and the directory it runs in
+    char line_cwd[SHELL_PATH_MAX];
     const fs_cred_t *who;
     char *recipe_text;
     pkgrecipe_t recipe;
@@ -115,6 +118,7 @@ static bool job_end(job_t *j) {
         gzw_end(&j->gzw);
     for (unsigned i = 0; i < j->files; i++)
         heap_release(HEAP_FILES, j->file[i]);
+    heap_release(HEAP_SHELL, j->sub);
     heap_release(HEAP_FILES, j->text);
     heap_release(HEAP_FILES, j->recipe_text);
     if (j->hold)
@@ -130,6 +134,61 @@ static bool give_up(shell_t *sh, job_t *j, const char *what, const char *why) {
     SAY("nothing packed");
     shell_job_failed(sh);
     return job_end(j);
+}
+
+// --- building ------------------------------------------------------------------------------------
+
+static void cwd_swap(shell_t *sh, job_t *j) {
+    char tmp[SHELL_PATH_MAX];
+    memcpy(tmp, sh->cwd, sizeof(tmp));
+    memcpy(sh->cwd, j->line_cwd, sizeof(tmp));
+    memcpy(j->line_cwd, tmp, sizeof(tmp));
+}
+
+// The turn and the memory for packing, asked for only now, and the first look at the directory.
+static bool begin_look(shell_t *sh, job_t *j) {
+    size_t need = heap_bulk_sram(PKG_TEXT_MAX) + gzw_heap();
+    if (!heap_admits(need + KEEP)) {
+        shell_eprintf(sh, "pkg: not enough memory: needs %u KB more and keeps %u KB free; %u KB free\n",
+                      (unsigned)(need / 1024), KEEP / 1024, (unsigned)(heap_free() / 1024));
+        shell_job_failed(sh);
+        return job_end(j);
+    }
+    const char *other = bigjob_try_begin("pkg", shell_job_owner(sh));
+    if (other) {
+        shell_bigjob_busy(sh, "pkg: ", other);
+        shell_job_failed(sh);
+        return job_end(j);
+    }
+    j->big = shell_job_owner(sh);
+    j->walking = walk_start(&j->walk, j->who, j->dir);
+    j->state = LOOK;
+    return j->walking || give_up(sh, j, j->dir, "path too long");
+}
+
+static bool make(shell_t *sh, job_t *j) {
+    static const char line[] = "make";
+    const char *bad = NULL;
+    shell_sub_result_t r;
+    if (!j->line_runs) {
+        SAY("make, in ", j->dir);
+        strcpy(j->line_cwd, j->dir);
+    }
+    cwd_swap(sh, j);
+    if (j->line_runs)
+        r = shell_sub_step(sh, j->sub, false);
+    else if ((bad = shell_sub_check(sh, line, false, (char *)j->buf, BUF)))
+        r = SHELL_SUB_FAILED;
+    else
+        r = shell_sub_start(sh, j->sub, line);
+    cwd_swap(sh, j);
+    j->line_runs = r == SHELL_SUB_RUNS;
+    if (j->line_runs)
+        return true;
+    if (r != SHELL_SUB_DONE)
+        return give_up(sh, j, "make", bad ? bad : "failed");
+    shell_job_ready(sh);
+    return begin_look(sh, j);
 }
 
 // --- which files ---------------------------------------------------------------------------------
@@ -470,10 +529,17 @@ static bool write_files(shell_t *sh, job_t *j) {
 static bool pack_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
     if (cancel || files_card_changed(j->hold)) {
+        if (j->line_runs) {
+            cwd_swap(sh, j);
+            (void)shell_sub_step(sh, j->sub, true);
+            cwd_swap(sh, j);
+        }
         SAY("stopped: ", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED, "; nothing packed");
         shell_job_failed(sh);
         return job_end(j);
     }
+    if (j->state == MAKE)
+        return make(sh, j);                     // when it goes on is for its line to say
     static bool (*const steps[])(shell_t *, job_t *) = {
         [LOOK] = look, [LICENCES] = licences, [HASH] = hash, [BEGIN] = begin, [WRITE] = write_files};
     uint64_t t0 = time_us_64();
@@ -522,7 +588,7 @@ static const char *prepare(shell_t *sh, job_t *j, const char *dir, const char **
 
 bool pkgpack_command(shell_t *sh, int argc, char **argv) {
     const char *dir = NULL;
-    bool force = false;
+    bool force = false, build = !strcmp(argv[0], "build");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-f"))
             force = true;
@@ -531,39 +597,29 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         else
             dir = argv[i];
     }
-    if (!sdcard_mount(sh))
-        return true;
-    size_t need = heap_bulk_sram(sizeof(job_t) + PKG_TEXT_MAX) + gzw_heap();
-    if (!heap_admits(need + KEEP)) {
-        shell_eprintf(sh, "pkg: not enough memory: needs %u KB more and keeps %u KB free; %u KB free\n",
-                      (unsigned)(need / 1024), KEEP / 1024, (unsigned)(heap_free() / 1024));
+    if (build && shell_is_root(sh)) {           // cc runs as "nobody" for root, and could write nothing here
+        SAY("root doesn't build: a Makefile runs commands. Build as another user");
         shell_job_failed(sh);
         return true;
     }
-    const char *other = bigjob_try_begin("pkg", shell_job_owner(sh));
-    if (other) {
-        shell_bigjob_busy(sh, "pkg: ", other);
+    if (!sdcard_mount(sh))
+        return true;
+    if (!heap_admits(heap_bulk_sram(sizeof(job_t)) + KEEP)) {
+        SAY("not enough memory");
         shell_job_failed(sh);
         return true;
     }
     // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h)
     job_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
     if (!j) {
-        bigjob_end(shell_job_owner(sh));
         SAY("out of memory");
         shell_job_failed(sh);
         return true;
     }
-    j->big = shell_job_owner(sh);
     j->hold = files_hold();
     j->who = files_cred(sh);
     j->force = force;
     const char *what, *why = prepare(sh, j, dir ? dir : ".", &what);
-    if (!why) {
-        what = j->dir;
-        j->walking = walk_start(&j->walk, j->who, j->dir);
-        why = j->walking ? NULL : "path too long";
-    }
     if (why) {
         give_up(sh, j, what, why);
         return true;
@@ -572,6 +628,19 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         SAY("its source package isn't made here: apps/pack.py makes it, on a computer");
     files_note_change(sh, j->arc);
     j->text_len = PKGRECIPE_HEAD;               // at most, for its own lines
+    if (!build || !j->recipe.program[0]) {
+        if (!begin_look(sh, j))
+            return true;
+    } else if (strlen(j->dir) >= sizeof(j->line_cwd)) {
+        give_up(sh, j, j->dir, "path too long to work in");
+        return true;
+    } else if (!(j->sub = heap_zalloc(HEAP_SHELL, sizeof(*j->sub)))) {
+        give_up(sh, j, "make", "out of memory");
+        return true;
+    } else {
+        j->state = MAKE;
+        j->sub->depth = shell_sub_depth(sh) + 1;        // make itself refuses to be too deep
+    }
     shell_run_job(sh, pack_step, j);
     return true;
 }

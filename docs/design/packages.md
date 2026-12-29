@@ -95,6 +95,7 @@ pkg key                          the trusted keys: name and fingerprint
 pkg key add <file>               root: shows the fingerprint, asks for 'yes'
 pkg key remove <name>            root
 pkg pack [-f] [<directory>]      a package made from an app's directory (`PKG.in`), unsigned
+pkg build [-f] [<directory>]     the same, with `make` run there first for a program in C; not root
 ```
 
 **Install:**
