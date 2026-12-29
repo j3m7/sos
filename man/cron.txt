@@ -121,8 +121,9 @@ WHAT RUNS
     'man native'), beside one that runs already. While two programs, a
     script or a card job have core 1 the entry is skipped, and the log and
     your list say so; in an 'sh' script the 'native' line fails instead. One
-    the memory has no room for fails and says so. A program that reads what
-    is typed finds the end of its input at once.
+    the memory has no room for fails and says so, and so does one that can't
+    begin for 30 s because another program computes. A program that reads
+    what is typed finds the end of its input at once.
 
         cron add every 15m -- native bin/pmail sync work
 

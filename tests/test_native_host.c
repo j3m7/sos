@@ -2186,8 +2186,10 @@ TEST(core1_with_two) {
     failed = false;
     kind->stop_nth(&sh, 3);
     CHECK(failed && strstr(said, "no program 3"));
+    CHECK(!native_stopping());
     kind->stop_nth(&sh, 2);
     CHECK(!places[0].stop && places[1].stop);
+    CHECK(native_stopping());
     look_at(1);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
@@ -2460,6 +2462,32 @@ TEST(waits_for_core_1) {
     now += 2000000;
     CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
     both_over();
+    // Nobody is there to press Ctrl-C: given up after 30 s in all.
+    for (int begins = 0; begins < 2; begins++) {
+        fresh();
+        native("native /prog");
+        loaded();
+        native("native /prog");
+        loaded();
+        t->begun = false;
+        session_terminal = false;
+        now += 2000000;
+        CHECK(step(false) && strstr(said, "waiting for core 1"));
+        now += 27000000;
+        CHECK(step(false) && !place.stop && !failed);
+        t->begun = begins;
+        now += 1000000;
+        if (begins) {
+            CHECK(step(false) && !failed);
+        } else {
+            CHECK(!step(false) && failed && place.stop && !places[0].stop && strstr(said, "no time for it in 30 s"));
+            CHECK(native_stopping());
+            core1_ends(NATIVE_STOPPED, 0);
+            polls(1);
+        }
+        session_terminal = true;
+        both_over();
+    }
     two();                              // one that begins in time says nothing
     now += 9000000;
     CHECK(step(false) && !said[0]);

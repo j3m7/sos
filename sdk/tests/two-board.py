@@ -208,6 +208,8 @@ def questions():
 
 def screens():
     """Two full screens in two sessions: each has its own keys, and the end of one leaves the other's."""
+    global q
+    q.close()                                   # the board has four sessions
     a, b = shell(args.user, "-tt"), shell(args.user, "-tt")
     ends = {
         "q": (lambda s, name: s.write("q"), r"is done"),
@@ -221,7 +223,7 @@ def screens():
 
     def types(s, name, key, n):
         s.write(key)
-        return s.wait_for(rf"{name} got {key}, {n}|got {key}", 5)
+        return s.wait_for(rf"{name} got {key}, {n}(?!\d)", 5)
     try:
         for s in (a, b):
             s.run("cd two")
@@ -237,9 +239,9 @@ def screens():
             say("bob" not in saw[0] and "ann" not in saw[1] and not re.search(r"got [A-J]", saw[0]) and not re.search(r"got [a-j]", saw[1]),
                 "ten keys each, and each its own")
             end(b, "bob")
-            b.wait_for(boardio.PROMPT_RE + "$", 10)
+            said = b.wait_for(boardio.PROMPT_RE + "$", 10)
             out = b.run("echo the-shell-is-back")
-            say("the-shell-is-back" in out, f"bob's ended by {how}, and the shell is back")
+            say("the-shell-is-back" in out and re.search(words, said), f"bob's ended by {how}, and the shell is back")
             types(a, "ann", "k", 11)
             opens(b, "bob")                         # beside ann's again
             types(b, "bob", "z", 1)
@@ -268,6 +270,8 @@ def screens():
         a.close()
         b.close()
         time.sleep(2)
+        q = shell(args.user)
+        q.run("cd two")
     say("nothing" in r.run("core1"), "both are gone")
 
 
@@ -284,7 +288,7 @@ def cron():
             p.run(f"cron run {n}")
             time.sleep(4)
             out = p.run("cat /home/%s/cron.log" % args.user)
-            say(exact("hello", out) == 1 or "hello" in out, f"cron's beside keeps: {out.strip()[-120:]!r}")
+            say(exact(f"cron {n}: hello", out) == 1, f"cron's beside keeps: {out.strip()[-120:]!r}")
             t = threading.Thread(target=lambda: p.run("native sleeps for-ever", 60))
             t.start()
             time.sleep(1)
@@ -296,7 +300,14 @@ def cron():
             say("core 1" in out, f"skipped beside two: {out.strip()[-200:]!r}")
             p.run(f"cron run {n}")
             time.sleep(4)
-            say("core 1" not in p.run("cron"), "it runs again once a place is free")
+            out = p.run("cat /home/%s/cron.log" % args.user)
+            say("core 1" not in p.run("cron") and exact(f"cron {n}: hello", out) == 2, f"it runs again once a place is free: {out.strip()[-160:]!r}")
+        with Beside("native loop"):                 # it computes: the entry can't begin, and doesn't hold up cron for ever
+            p.run(f"cron run {n}")
+            time.sleep(34)
+            out = p.run("cat /home/%s/cron.log" % args.user)
+            say("no time for it in 30 s" in out and "running: nothing" in p.run("cron status"), f"given up beside one that computes: {out.strip()[-200:]!r}")
+            stop("loop")
     finally:
         p.run(f"cron del {n}")
         p.run("rm /home/%s/cron.log" % args.user)

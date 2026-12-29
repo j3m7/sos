@@ -159,8 +159,9 @@ lock ([mail-program.md](mail-program.md) §6).
 - **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait. Of one started with `&` the line waits with its other output, for `fg` or `jobs -o`.
 - **Ctrl-C** stops the program of that shell and no other.
 - **`core1`** lists both, numbered. `core1 stop` stops the only one; with two it asks for the number: `core1 stop 2`. Who may stop what doesn't change.
-- **cron** starts a program when a place is free, and skips it otherwise. While a program that was stopped hasn't ended yet, which takes a second or two, cron and `make` wait for it even
-  if the other place is free: its memory may be what the next one needs.
+- **cron** starts a program when a place is free, and skips it otherwise. While a program that was stopped hasn't ended yet, which takes a second or two, cron waits for it even
+  if the other place is free: its memory may be what the next one needs. One that can't begin for 30 s, because the other computes, is given up and logged as failed: cron's other entries wait behind it. The same goes
+  for one started over `ssh -T`, where nobody could press Ctrl-C. A scheduled program can take the memory a compile needs.
 - **`user del`, `poweroff`, taking the card out:** each goes over both.
 - **`health` and `load`:** core 1 is busy while either runs. Two programs that wait are no reason for a warning.
 
