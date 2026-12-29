@@ -114,7 +114,7 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   each pass, and the shell is freed, not detached. Taking one user off a key leaves the
   sessions of the key's other users alone.
   An SFTP session gets no shell: wolfSSH serves it directly. A shell session and an SFTP one
-  start in the user's home (`files_home_dir()`: `/home/<name>`, `/` for root and with no card;
+  start in the user's home (`files_home_dir()`: `/home/<name>`, `/root` for root, `/` with no card;
   for SFTP `wolfSSH_SFTP_SetDefaultPath()` once a session, in `sftp_step_cb()`), so
   `scp f alice@sos:` lands there. `user add` makes the home on a mounted adopted card, and
   `user del` says the files stay (docs/design/permissions.md §5).

@@ -139,7 +139,7 @@ WHAT RUNS
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
         cron: entry 4 of alice 'mail sync work' ended: ok after 12 s
 
-    Its working directory is its user's home ('/' for root's).
+    Its working directory is its user's home (/root for root's).
 
     A change a task makes to the board is recorded as the task's: "by root
     (scheduled entry 1)".

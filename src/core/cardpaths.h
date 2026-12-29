@@ -10,8 +10,8 @@
 //               accounts) is root's; /var/mail/<uid> is each user's own; /var/lua and /var/inbox are
 //               writable from any shell. `--from` installs take their file from /sys or /var/conf only.
 //
-// Everything else on the card is root's to hand out: each user has a home, /home/<name>
-// (docs/design/permissions.md §5). A protected component is matched by its bytes,
+// Everything else on the card is root's to hand out: each user has a home, /home/<name>,
+// and root has /root (docs/design/permissions.md §5). A protected component is matched by its bytes,
 // as ext4 names are (files/path.c): `/SYS` and `/sys.` are other names.
 
 #ifndef SOS_CARDPATHS_H
@@ -33,6 +33,7 @@
 
 // --- the top ----------------------------------------------------------------------------------
 #define CARD_HOME           "/home"                 // the users' homes: <this>/<name>
+#define CARD_ROOT_HOME      "/root"                 // root's own home, 0700: not in /home, whose entries are users'
 #define CARD_LOST_FOUND     "/lost+found"           // ext4's own (lwext4's format makes it)
 
 // --- /var -------------------------------------------------------------------------------------

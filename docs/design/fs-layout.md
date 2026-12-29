@@ -9,9 +9,9 @@
 Decision (the user, 2026-11-29): **data SOS keeps on the card moves into two trees. `/sys`
 holds system data, which SOS manages: logs, manual pages, the time zone bundle. `/var` holds the
 owner's settings and data: trusted roots, mail accounts, mail, Lua scripts.** Everything else on
-the card is root's to hand out (permissions.md §5): each user has a home, `/home/<name>`.
-Protection becomes three rules instead of a list of names. Each file is written in a staging
-directory with the same protection as its target, below `/var` the stager's own (one per user),
+the card is root's to hand out (permissions.md §5): each user has a home, `/home/<name>`,
+and root has `/root` (since 2026-12-29). Protection becomes three rules instead of a list of
+names. Each file is written in a staging directory with the same protection as its target, below `/var` the stager's own (one per user),
 then moved into place, and the staging directories are emptied at mount.
 
 The flash stores (configuration, host key, root secret, wrong-password count, history) are not
@@ -69,6 +69,7 @@ puts it right (`owners_mount()`, `src/files/owners.c`).
 /                            [0755]
 ├── home/                    [0755]
 │   └── <name>/              a user's home, theirs [0700]: made at `user add` and at mount
+├── root/                    root's home [0700]: made by the format and at mount
 ├── sys/                     system data: SOS manages it
 │   ├── owners               the configuration's id (permissions.md §6)
 │   ├── log/                 syslog, kern.log, auth.log, daemon.log, user.log (+ .1), .rotated [0700]
