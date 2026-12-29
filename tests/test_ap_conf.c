@@ -234,9 +234,9 @@ TEST(place_beside_routes) {
 
 TEST(place_beside_dns_servers) {
     memset(&net, 0, sizeof(net));
-    ap_joined_t lan = {.address = 0x0a000005u, .prefix = 24, .dns = {0x01010101u, 0, A1 + 52}};
+    ap_joined_t lan = {.address = 0x0a000005u, .prefix = 24, .dns = {0x01010101u, A1 + 52}};
     CHECK_EQ(place(&lan), A2);
-    lan.dns[2] = A1 + 256;
+    lan.dns[1] = A1 + 256;
     CHECK_EQ(place(&lan), A1);
 }
 
@@ -257,5 +257,34 @@ TEST(place_that_root_set) {
     CHECK_EQ(place(NULL), A2);
 }
 
-TEST_MAIN(RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
+// While it runs: with the address it has, whatever is saved for the next start.
+TEST(clash_while_it_runs) {
+    memset(&net, 0, sizeof(net));
+    ap_joined_t lan = {.address = A1 + 1, .prefix = 24};
+    CHECK(!ap_conf_clash(&net, NULL, A1, 24, false) && !ap_conf_clash(&net, &(ap_joined_t){0}, A1, 24, false));
+    CHECK(ap_conf_clash(&net, &lan, A1, 24, false) && ap_conf_clash(&net, &lan, A1, 24, true));
+    CHECK(!ap_conf_clash(&net, &lan, A2, 24, false));
+    CHECK(!ap_conf_set_address(&net, "192.168.4.1/24"));
+    CHECK(!ap_conf_clash(&net, &lan, A2, 24, false));
+    lan = (ap_joined_t){.address = 0x0a000005u, .prefix = 24, .dns = {A1 + 52}};
+    CHECK(ap_conf_clash(&net, &lan, A1, 24, false) && !ap_conf_clash(&net, &lan, A1, 24, true));
+    route(0, A2, 24, NET_ROUTE_WIFI);
+    CHECK(ap_conf_clash(&net, NULL, A2, 24, false) && !ap_conf_clash(&net, NULL, A2, 24, true));
+    tunnel(A2 + 9, 32);
+    CHECK(ap_conf_clash(&net, NULL, A2, 24, true));
+    // What it takes for the next start has no clash: it isn't stopped as soon as it is up.
+    CHECK(!ap_conf_set_address(&net, "default"));
+    uint32_t a = place(&lan);
+    CHECK(a == A3 && !ap_conf_clash(&net, &lan, a, 24, false));
+}
+
+TEST(join) {
+    memset(&net, 0, sizeof(net));
+    CHECK(!ap_conf_set_join(&net, "on") && net.ap_join == 1);
+    CHECK(ap_conf_set_join(&net, "yes") && ap_conf_set_join(&net, "") && ap_conf_set_join(&net, "on ") && net.ap_join == 1);
+    CHECK(!ap_conf_set_join(&net, "off") && !net.ap_join);
+    CHECK(!ap_conf_set_join(&net, "on") && !ap_conf_set_join(&net, "default") && !net.ap_join);
+}
+
+TEST_MAIN(RUN(clash_while_it_runs); RUN(join); RUN(place_by_default); RUN(place_beside_routes); RUN(place_beside_dns_servers); RUN(place_that_root_set);
           RUN(defaults); RUN(security); RUN(names); RUN(channels); RUN(addresses); RUN(passwords); RUN(rules); RUN(overlaps);)

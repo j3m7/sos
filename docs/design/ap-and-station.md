@@ -1,7 +1,6 @@
 # The board's own network and a joined one at once: design note
 
-Status (2026-12-29): a design (#1810); of the steps in §9 the first two are done, and the board doesn't run
-both networks yet. The chip was tried the same day and does both at once (§2). It is stage 2 of
+Status (2026-12-29): built (#1810), all three steps of §9; the board run is in §9 too. The chip was tried the same day and does both at once (§2). It is stage 2 of
 [access-point.md](access-point.md) §13, and builds on what that note describes. The user's decisions are in
 §10.
 
@@ -94,8 +93,7 @@ takes the access point along, and its clients stay (§2). SOS restarts nothing f
 **The station goes first at boot,** so that the usual start costs nobody even that gap:
 
 1. At boot, and after `wifi ap on`, the access point waits until the station is connected (about 5 s as a
-   rule), or its first round of saved networks has failed. After 40 s it waits only for a scan or a join
-   under way to end.
+   rule), or its first round of saved networks has failed. After 40 s it waits only for a scan or a join under way to end, and for a scan 60 s at most: the driver takes one that the chip never took for running for ever.
 2. Connected: it starts on the joined network's channel, read from the chip (`WLC_GET_CHANNEL`).
 3. Not connected: it starts on its own channel (`wifi ap set channel`), as today, and the station goes on
    looking.

@@ -134,6 +134,7 @@ static const settab_field_t network_fields[] = {
     {.tag = 19 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_channel), .max = 13},
     {.tag = 20 | SETREC_TAG_OPTIONAL, .kind = SETTAB_BYTES, .flags = SETTAB_NO_KEY, NET(ap_addr)},
     {.tag = 21 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_prefix), .max = 32},
+    {.tag = 22 | SETREC_TAG_OPTIONAL, .kind = SETTAB_U8, NET(ap_join), .max = 1},
 };
 
 const settab_t settings_network_table = {

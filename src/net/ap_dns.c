@@ -23,7 +23,7 @@ static struct netif *on;
 static uint32_t own_lookup(const char *name, size_t n) {
     uint32_t now;
     const dhcpd_t *d = ap_dhcp_table(&now);
-    return d ? dnsd_lookup(d, now, name, n, !wifi_up()) : 0;
+    return d ? dnsd_lookup(d, now, name, n, !wifi_joined()) : 0;
 }
 
 static void received(void *arg, struct udp_pcb *u, struct pbuf *p, const ip_addr_t *from, u16_t port) {

@@ -471,6 +471,11 @@ add_executable(test_wifi_keywait test_wifi_keywait.c ${SOS_ROOT}/src/net/wifi_ke
 target_include_directories(test_wifi_keywait PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_keywait COMMAND test_wifi_keywait)
 
+# src/net/ap_order.h: when the board's own network starts beside a joined one.
+add_executable(test_ap_order test_ap_order.c)
+target_include_directories(test_ap_order PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_order COMMAND test_ap_order)
+
 # src/net/wifi_events.h: which of the chip's events the driver gets.
 add_executable(test_wifi_events test_wifi_events.c)
 target_include_directories(test_wifi_events PRIVATE ${SOS_ROOT}/src)

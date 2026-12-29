@@ -24,6 +24,11 @@ typedef struct {
     bool ssh_wanted, ssh_listening;     // someone could log in over SSH; sshd listens
 } updtrial_state_t;
 
+// wifi_wanted and wifi_joined, from what there is. With the board's own network beside a joined one
+// (both) it must join again if it was joined before the update, or root may have lost their way to it;
+// a board that wasn't, one in the field, keeps the update with its own alone.
+void updtrial_wifi(updtrial_state_t *s, bool both, bool had, bool saved, bool own, bool joined, bool any);
+
 typedef enum {
     UPDTRIAL_WAIT,
     UPDTRIAL_KEEP,
@@ -42,7 +47,7 @@ typedef enum {
 } updtrial_outcome_t;
 
 #define UPDTRIAL_HAD_CONFIG 1u          // a configuration, stored
-#define UPDTRIAL_HAD_WIFI   2u          // a network in it
+#define UPDTRIAL_HAD_WIFI   2u          // a network in it; beside its own network: joined
 #define UPDTRIAL_HAD_SSH    4u          // someone who could log in
 #define UPDTRIAL_HAD_NETWORK 8u         // a network record that could be used: filter, tunnel
 

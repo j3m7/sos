@@ -22,6 +22,7 @@ typedef struct {
     // While it is up, what it started with: `wifi ap set` and `key new` count from the next start.
     const char *name;
     unsigned channel;
+    bool channel_joined;                    // it is the joined network's
     unsigned security;                      // AP_WPA2 and so on (net/ap_conf.h)
     uint32_t address;
     uint8_t prefix;
@@ -31,7 +32,8 @@ typedef struct {
 #if SOS_HAVE_AP
 // Is it to run (`wifi ap on`, saved)?
 bool wifi_ap_on(void);
-// Is the station to stay quiet for it, that is join nothing and scan nothing? Today whenever it is to run.
+// Is the station to stay quiet for it, that is join nothing and scan nothing? `wifi ap set join`, as it was
+// when the network was turned on, or at boot.
 bool wifi_ap_alone(void);
 // On the air.
 bool wifi_ap_up(void);

@@ -38,20 +38,27 @@
 #define GET_CLIENTS     (159u << 1)         // WLC_GET_ASSOCLIST, a number to get
 #define REASON_INVALID  2u                  // the authentication from before holds no longer
 
-typedef enum { A_OFF, A_KEY, A_UP, A_WAIT } ap_st_t;
+// A_READY: it has its key, and waits for its turn (net/ap_order.h).
+typedef enum { A_OFF, A_KEY, A_READY, A_UP, A_WAIT } ap_st_t;
 
 static ap_st_t state;
-static absolute_time_t next;                // A_OFF, A_WAIT: not before
+static absolute_time_t next;                // A_OFF, A_WAIT, A_READY: not before
+static absolute_time_t since;               // it was to start
+static bool chosen, with_station;           // wifi_ap_alone()
 static const char *why = "off", *logged;     // logged: the reason last said why it didn't start
 static wifi_psk_job_t *job;                 // A_KEY: heap, it holds secrets
 static char name[AP_NAME_MAX + 1];          // of the network that is starting or up
 static int max_clients;
 static unsigned on_channel, security;
-static char passphrase[sizeof(((settings_network_t *)0)->ap_password)];    // A_KEY only: for WPA3
-static char wpa2_key[WIFI_PSK_HEX_LEN + 1];    // start() only
+// Secrets, kept while it is up, as its name and security are: when it has to start again by itself it is the
+// same network, and what root has set since waits for a start that root asks for (ap-and-station.md §4).
+static char passphrase[sizeof(((settings_network_t *)0)->ap_password)];     // for WPA3
+static char wpa2_key[WIFI_PSK_HEX_LEN + 1];
 static bool key_failed;
 static char chip_has[sizeof(passphrase)];   // the WPA3 password the chip was given since it started
 static uint8_t on_prefix;
+static bool on_set;                         // root chose the address it is up with
+static bool dns_off, was_joined;
 static bool serving, naming;                // the DHCP and the DNS server have their sockets
 static absolute_time_t list_at, list_soon;
 static bool old_key;                        // up with the passphrase from before `key new`
@@ -67,8 +74,13 @@ bool wifi_ap_on(void) {
     return !settings_unread(SETREC_NETWORK) && settings_network()->ap_on;
 }
 
+// `wifi ap set join` counts from the next start on, so what it was at this one is kept.
 bool wifi_ap_alone(void) {
-    return wifi_ap_on();
+    bool on = wifi_ap_on();
+    if (on && !chosen)
+        with_station = settings_network()->ap_join;
+    chosen = on;
+    return on && !with_station;
 }
 
 bool wifi_ap_up(void) {
@@ -97,7 +109,6 @@ bool wifi_ap_needs_restart(void) {
 }
 
 static void drop_job(void) {
-    wifi_psk_wipe(passphrase, sizeof(passphrase));
     if (job) {
         wifi_psk_abort(job);
         heap_release(HEAP_WIFI, job);
@@ -105,11 +116,17 @@ static void drop_job(void) {
     }
 }
 
+static void forget(void) {
+    drop_job();
+    wifi_psk_wipe(passphrase, sizeof(passphrase));
+    wifi_psk_wipe(wpa2_key, sizeof(wpa2_key));
+}
+
 static void later(const char *reason) {
     if (reason != logged)                   // once, not at every try
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: not started: %s", reason);
     why = logged = reason;
-    drop_job();
+    forget();                               // the next try is with what is saved then
     state = A_WAIT;
     next = make_timeout_time_ms(RETRY_MS);
 }
@@ -188,7 +205,23 @@ static bool read_clients(int *n, uint8_t (*macs)[6]) {
     return true;
 }
 
-// Who is there, for the DHCP server: read here, as it takes a request to the chip.
+// The channel the chip is to be on. The one it is on right now is another during a scan. 0: no answer.
+static unsigned read_channel(void) {
+    uint32_t ch[3] = {0};                   // channel_info_t: hardware, target, scan channel
+    if (cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_CHANNEL, sizeof(ch), (uint8_t *)ch, CYW43_ITF_STA))
+        return 0;
+    return ch[1];
+}
+
+static bool allowed_here(unsigned channel) {
+    return ap_conf_allowed(channel, settings()->wifi_country);
+}
+
+static const char not_here[] = "the joined network's channel isn't for one of its own in this country "
+                               "('wifi country')";
+
+// Who is there, for the DHCP server, and on which channel, as the chip follows the joined network: read
+// here, as it takes requests to the chip.
 static void poll_clients(void) {
     cyw43_arch_lwip_begin();
     if (strcmp(hostname, settings()->hostname)) {       // `hostname`: or a client could take the new one
@@ -201,6 +234,9 @@ static void poll_clients(void) {
         uint8_t macs[WIFI_AP_CLIENTS_MAX][6];
         int n = WIFI_AP_CLIENTS_MAX;
         bool read = read_clients(&n, macs);
+        unsigned channel = read_channel();
+        if (channel)
+            on_channel = channel;
         list_at = make_timeout_time_ms(LIST_MS);
         list_soon = make_timeout_time_ms(LIST_SOON_MS);
         if (read) {                         // else nobody's lease ends, and what waits goes on waiting
@@ -238,9 +274,29 @@ static void take_down(void) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, cyw43_arch_get_country_code());
 }
 
+static void use_dns(bool off) {
+    dns_off = off;
+    cyw43_arch_lwip_begin();
+    dns_servers_off(off);
+    cyw43_arch_lwip_end();
+}
+
+// Off the air for now: the same network again at the next turn, with an address that is free then.
+static void start_again(void) {
+    take_down();
+    use_dns(false);
+    cyw43_arch_lwip_begin();
+    again_n = 0;
+    cyw43_arch_lwip_end();
+    state = A_READY;
+    why = "starting again";
+    since = get_absolute_time();
+    next = make_timeout_time_ms(SETTLE_MS);
+}
+
 bool wifi_ap_stop(void) {
     bool was = state == A_UP;
-    drop_job();
+    forget();
     if (was) {
         // The clients aren't told: one that knows goes to its next saved network, and isn't there when
         // this one is back after a restart (docs/design/access-point.md §3.2).
@@ -248,8 +304,8 @@ bool wifi_ap_stop(void) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' stopped", name);
     }
     if (state != A_OFF) {
+        use_dns(false);
         cyw43_arch_lwip_begin();
-        dns_servers_off(false);
         again_n = 0;
         cyw43_arch_lwip_end();
     }
@@ -260,8 +316,23 @@ bool wifi_ap_stop(void) {
     return was;
 }
 
+static ap_joined_t joined_network(void) {
+    ap_joined_t j = {0};
+    if (!wifi_subnet(&j.address, &j.prefix))
+        return (ap_joined_t){0};
+    ip4_addr_t dns[DNS_MAX_SERVERS];
+    _Static_assert(DNS_MAX_SERVERS <= AP_DNS_MAX, "all of them");
+    cyw43_arch_lwip_begin();
+    unsigned n = dns_servers_wifi(dns);
+    cyw43_arch_lwip_end();
+    for (unsigned i = 0; i < n; i++)
+        j.dns[i] = lwip_ntohl(dns[i].addr);
+    return j;
+}
+
 const char *wifi_ap_place(uint32_t *a, uint8_t *prefix) {
-    return ap_conf_place(settings_network(), NULL, a, prefix);     // it runs alone: no network is joined
+    ap_joined_t j = joined_network();
+    return ap_conf_place(settings_network(), &j, a, prefix);
 }
 
 // Worked out here and not left to the chip, which with the passphrase lets nobody in
@@ -271,8 +342,7 @@ static void begin(void) {
     uint32_t a;
     uint8_t prefix;
     const char *taken = wifi_ap_place(&a, &prefix);
-    on_prefix = prefix;
-    if (taken) {
+    if (taken) {                            // before the work on the key; start() looks again
         later(taken);
         return;
     }
@@ -281,10 +351,11 @@ static void begin(void) {
         later("its security isn't known to this firmware: 'wifi ap set security'");
         return;
     }
-    address.addr = lwip_htonl(a);
-    mask.addr = lwip_htonl(prefix_mask(prefix));
-    snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
-    ap_conf_name(net, hostname, name);
+    if (wifi_up() && !allowed_here(read_channel())) {
+        later(not_here);
+        return;
+    }
+    ap_conf_name(net, settings()->hostname, name);
     if (wifi_ap_needs_restart()) {          // it would let in who has the old one, nobody with the new
         later("the Wi-Fi chip takes a new passphrase for WPA3 only after a restart: 'reboot'");
         return;
@@ -316,24 +387,51 @@ static bool on_air(void) {
     return v == 1;
 }
 
-static void start(void) {
+static void key_done(void) {
     uint8_t key[WIFI_PSK_LEN];
-    char hex[WIFI_PSK_HEX_LEN + 1];
     bool ok = wifi_psk_finish(job, key);
+    drop_job();
     if (!ok) {
         later("working out its key failed");
         return;
     }
-    wifi_psk_hex(key, hex);
+    wifi_psk_hex(key, wpa2_key);
     wifi_psk_wipe(key, sizeof(key));
-    unsigned channel = ap_conf_channel(settings_network(), settings()->wifi_country);
-    if (settings_network()->ap_channel && settings_network()->ap_channel != channel)
+    state = A_READY;
+    loop_due_now();
+}
+
+// joined: on the channel of the network the station is on, which the chip keeps to.
+static void start(bool joined) {
+    char hex[WIFI_PSK_HEX_LEN + 1];
+    uint32_t a;
+    uint8_t prefix;
+    const char *taken = wifi_ap_place(&a, &prefix);
+    if (taken) {
+        later(taken);
+        return;
+    }
+    address.addr = lwip_htonl(a);
+    mask.addr = lwip_htonl(prefix_mask(prefix));
+    on_prefix = prefix;
+    on_set = ap_conf_address(settings_network(), &a, &prefix);
+    snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
+    unsigned channel = joined ? read_channel() : ap_conf_channel(settings_network(), settings()->wifi_country);
+    if (!channel) {
+        later("the Wi-Fi chip didn't tell the joined network's channel");
+        return;
+    }
+    if (!allowed_here(channel)) {
+        later(not_here);
+        return;
+    }
+    memcpy(hex, wpa2_key, sizeof(hex));
+    if (!joined && settings_network()->ap_channel && settings_network()->ap_channel != channel)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: channel %u isn't for this country ('wifi "
                 "country'): %u in its place", settings_network()->ap_channel, channel);
     cyw43_wifi_ap_set_ssid(&cyw43_state, strlen(name), (const uint8_t *)name);
     if (security != AP_WPA2) {
         memcpy(chip_has, passphrase, sizeof(chip_has));
-        memcpy(wpa2_key, hex, sizeof(wpa2_key));
         cyw43_wifi_ap_set_password(&cyw43_state, strlen(passphrase), (const uint8_t *)passphrase);
     } else {
         cyw43_wifi_ap_set_password(&cyw43_state, WIFI_PSK_HEX_LEN, (const uint8_t *)hex);
@@ -347,8 +445,6 @@ static void start(void) {
     memset(hex, '0', WIFI_PSK_HEX_LEN);     // the driver's copy: the chip has it now
     cyw43_wifi_ap_set_password(&cyw43_state, WIFI_PSK_HEX_LEN, (const uint8_t *)hex);
     wifi_psk_wipe(hex, sizeof(hex));
-    wifi_psk_wipe(wpa2_key, sizeof(wpa2_key));
-    drop_job();
     if (key_failed) {
         take_down();
         later("the Wi-Fi chip didn't answer when its WPA2 key was set");
@@ -360,17 +456,16 @@ static void start(void) {
         return;
     }
     // After the station was enabled, which gives lwIP a DNS server of the driver's.
-    cyw43_arch_lwip_begin();
-    dns_servers_off(true);
-    cyw43_arch_lwip_end();
+    use_dns(!wifi_joined());
+    was_joined = joined;
     on_channel = channel;
     max_clients = 0;
     cyw43_wifi_ap_get_max_stas(&cyw43_state, &max_clients);
-    uint32_t ch[3] = {0};                   // channel_info_t: hardware, target, scan channel
-    if (!cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_CHANNEL, sizeof(ch), (uint8_t *)ch, CYW43_ITF_STA) &&
-        ch[0] != channel)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: the chip is on channel %u, not %u",
-                (unsigned)ch[0], channel);
+    unsigned is = read_channel();
+    if (is && is != channel) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: the chip is on channel %u, not %u", is, channel);
+        on_channel = is;
+    }
     char ip[PREFIX_TEXT];
     prefix_text(lwip_ntohl(address.addr), 32, ip);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' is up with %s on channel %u, address "
@@ -386,7 +481,31 @@ static void start(void) {
     loop_wake(WAKE_NET);                    // what waits for a network
 }
 
+// Up: what changes around it.
+static void look_around(void) {
+    if (dns_off == wifi_joined())
+        use_dns(!dns_off);
+    bool joined = wifi_up();
+    if (joined && !was_joined)
+        list_at = get_absolute_time();      // on which channel?
+    was_joined = joined;
+    poll_clients();
+    if (joined && !allowed_here(on_channel)) {
+        take_down();
+        use_dns(false);
+        later(not_here);
+        return;
+    }
+    ap_joined_t j = joined_network();
+    const char *clash = ap_conf_clash(settings_network(), &j, lwip_ntohl(address.addr), on_prefix, on_set);
+    if (clash) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: stopped, to start with another address: %s", clash);
+        start_again();
+    }
+}
+
 void wifi_ap_poll(void) {
+    wifi_ap_alone();                        // off: the choice is made again
     if (!wifi_chip_up() || !wifi_ap_on()) {
         if (state != A_OFF)
             wifi_ap_stop();
@@ -395,27 +514,41 @@ void wifi_ap_poll(void) {
     switch (state) {
     case A_OFF:
     case A_WAIT:
-        if (time_reached(next))
+        if (time_reached(next)) {
+            if (state == A_OFF)
+                since = get_absolute_time();
             begin();
+        }
         break;
     case A_KEY:
         if (wifi_psk_step(job, PSK_SLICE))
-            start();
+            key_done();
+        break;
+    case A_READY:
+        if (time_reached(next)) {
+            ap_station_t s = wifi_station();
+            int64_t waited = absolute_time_diff_us(since, get_absolute_time()) / 1000;
+            ap_order_t order = ap_order(&s, wifi_ap_alone(), waited < UINT32_MAX ? (uint32_t)waited : UINT32_MAX);
+            if (order != AP_ORDER_WAIT)
+                start(order == AP_ORDER_JOINED_CHANNEL);
+            else if (!s.joined)
+                why = "waiting until the board has joined a network, or looked for one";
+        }
         break;
     case A_UP:
         // The driver takes its interfaces away by itself when it starts the chip again.
         if (!(cyw43_state.itf_state & (1u << CYW43_ITF_AP))) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: the driver took it down");
-            wifi_ap_stop();
+            start_again();
         } else {
             send_away_again();
-            poll_clients();
+            look_around();
         }
         break;
     }
     if (state == A_KEY)
         loop_due_now();
-    else if (state == A_UP)
+    else if (state == A_UP || (state == A_READY && time_reached(next)))     // the station's own times are sooner
         loop_due(time_us_64() + LOOK_US);
     else
         loop_due(to_us_since_boot(next));
@@ -424,7 +557,8 @@ void wifi_ap_poll(void) {
 void wifi_ap_status(wifi_ap_status_t *out) {
     *out = (wifi_ap_status_t){.up = state == A_UP, .state = why,
                               .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
-                              .name = name, .channel = on_channel, .security = security,
+                              .name = name, .channel = on_channel,
+                              .channel_joined = state == A_UP && wifi_up(), .security = security,
                               .address = lwip_ntohl(address.addr), .prefix = on_prefix,
                               .old_key = old_key};
 }
