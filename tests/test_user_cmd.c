@@ -728,6 +728,15 @@ TEST(key_may_sudo) {
     CHECK_EQ(failed, 1);
     CHECK(said("no room for +sudo"));
     CHECK_EQ(config.key_count, 0);
+    // The same when the mark comes to a key that is listed for all of them already.
+    run("key", "add root,alice,b,c,d,e,f,g " KEY_A);
+    CHECK_EQ(failed, 0);
+    CHECK_EQ(config.keys[0].uid_count, CONFIG_KEY_USERS_MAX);
+    const sos_config_t before = config;
+    run("key", "add alice,+sudo " KEY_A);
+    CHECK_EQ(failed, 1);
+    CHECK(said(CONFIG_KEY_USERS_FULL));
+    CHECK_MEM(&config, &before, sizeof(config));
 }
 
 TEST(key_trusted_twice_gains_the_users) {
