@@ -149,9 +149,8 @@ the MPU), and `core1_end()` frees it. Core 1 runs the entry from the runner's lo
 `CORE1_DONE` and core 0's loop is woken; the client collects it and calls `core1_end()`. One task
 at a time: `core1_start()` refuses with "core 1 is running <name>". The stop flag, the heartbeat
 and the wait marks are `core1_task`'s, shared by every kind. `core1_poll()`, from the main loop,
-parks core 1 (held in reset, the stack given back) 30 s after the last task ended; after a task
-without privilege or with a plan of its own (every script on the Plus 2 W, a native program)
-`core1_end()` does that at once. Core 1 is
+parks core 1 (held in reset, the stack given back) 30 s after the last task ended; after a
+test image's box with a plan of its own (`src/native/box.c`) `core1_end()` does that at once. Core 1 is
 reset only while idle in the runner's loop, or in a task whose kind says `resettable` (it holds
 no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (§3.1). The
 `core1` health check's reads are here too.

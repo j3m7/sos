@@ -369,7 +369,7 @@ objects, so it also holds core 0's code in those files to the rule.
   start as fast as today. Lua's allocator writes at the far end of its pool when it is set up,
   so the pool would have to be given in pieces; Python's heap is not looked at. A later step if
   wanted.
-- **Core 1 is reset after every script**, not 30 s after the last. The start after it costs
+- **Core 1 is reset after every script** (until 2026-12-28: [program-end.md](program-end.md)), not 30 s after the last. The start after it costs
   nothing that could be measured; that was measured for `-s` only. Its stack is freed at once.
 - **The stack:** as today for the script, 32 KB (decision 3).
 - **Speed:** a clock read costs 1.8 µs more. Nothing else moved.
@@ -403,9 +403,9 @@ each speed the two ways are 2 % apart at most. That spread is the flash cache's
 - **`box_switch_init()` gets a parameter**, whether the double coprocessor is open to what
   runs; closed for native programs.
 - **Every kind with a box has a plan** (`core1_kind_t.plan`), and a script kind's plan is §3's
-  table. A kind with a plan has core 1 reset after every task, as today. The reset is what
-  makes floating point registers saved late harmless, so it is not there to be dropped later
-  for a quicker start.
+  table. A kind with a plan had core 1 reset after every task, which also made floating point
+  registers saved late harmless. Since 2026-12-28 nothing is saved late and there is no reset
+  ([program-end.md](program-end.md)).
 - **What goes from the write guard** (lua-arena.md §5.5), with step 5: the read-only
   regions around the stack, the block and the arena; the form of the region table that says
   "everything read-only but these"; the cover of PSRAM's uncached address; and `.boxed`, whose

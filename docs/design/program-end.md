@@ -177,7 +177,7 @@ the others without a trace. "It happens rarely" doesn't change that.
 - Python, in an image of its own: an error, a recursion, out of memory, stopped in a loop, and a long calculation that was cut off;
 - no task began without its stack's limit, and 100 ends of all kinds left the memory in use the same to the byte.
 
-A short script takes 0.35 s with and without the change: clearing its memory is most of it, the reset never was.
+A short script takes 0.35 s with and without the change.
 
 ## 8. Answers (the user, 2026-12-28)
 
