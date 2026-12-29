@@ -39,7 +39,7 @@ make
 ./pmail accounts
 ```
 
-The first time takes some minutes; after a change `make` compiles only what the change touches. `make clean` removes what
+The first time takes 13 minutes; after a change `make` compiles only what the change touches. `make clean` removes what
 it made.
 
 ## Building it on a Linux PC
