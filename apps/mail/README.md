@@ -1,9 +1,9 @@
 # mail: pmail, mail as a program
 
-Reads, writes and sends mail, and syncs it with an IMAP server, on a Pico Plus 2 W. It runs without privilege on the second
-core and never has the password: SOS keeps that and sends it (`man secret`). The design is
-`docs/design/mail-program.md` in the repository. It is called `pmail` while the firmware has a `mail` of its own; the two don't share accounts, so an
-account that both use needs another name here.
+Reads, writes and sends mail, and syncs it with an IMAP server, on a Pico Plus 2 W. It runs without privilege on the
+second core and never has the password: SOS keeps that and sends it (`man secret`). The design is
+`docs/design/mail-program.md` in the repository. It is called `pmail` while the firmware has a `mail` of its own; the
+two don't share accounts, so an account that both use needs another name here.
 
 It needs a firmware with the command `secret`, and root has to open `/sys/bin/native` for the user (`man native`). Root has
 no mail.
