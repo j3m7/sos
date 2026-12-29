@@ -1,6 +1,6 @@
 # Signing firmware on the board: design note
 
-Status (2026-12-29): **agreed, nothing is built yet.** The user asked for a board that makes a signing key, signs a
+Status (2026-12-29): **agreed, being built in steps (§11).** The user asked for a board that makes a signing key, signs a
 `sos.bin` with it and checks signatures, in the standard image, with wolfSSL patched so that the curve stays out of
 TLS, and with keys and images that the PC's tools take and make too. The rest of §2 was recommended here, and taken with the user's go-ahead to build it. The wolfSSL
 patch (§4), the key file (§5) and the sealing (§6) were tried on a PC; nothing has run on a board. It
@@ -343,7 +343,7 @@ Each is a pull request that leaves `main` working.
 | # | What | Done when |
 |---|---|---|
 | 1 | The patch, its tests, and a test command that times a key and a signature | **Done:** both boards measured, and the multiplication needn't be split (§9) |
-| 2 | `verify`, with the reader of key files (which needs step 1's curve), §6's size table, and the sources moved to every build with a card | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
+| 2 | `verify`, with the reader of key files (which needs step 1's curve), §6's size table, and the sources moved to every build with a card | **Done:** it names each kind of key, and said what `update install` then did, in the host tests and on both boards |
 | 3 | `signkey` | `picotool` signs with a board's key, and `signkey` prints the same hash as `make-sign-key.sh` for a PC's |
 | 4 | `sign` | a Plus 2 W installs an image that a Pico 2 W signed, and the other way round |
 | 5 | man pages, a runbook, and the notes this changes: ota.md §8, "Signed builds" in development.md, `k256.h`'s comment | |
