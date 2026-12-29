@@ -570,6 +570,26 @@ TEST(failcount_warn_inconsistent) {
     CHECK_EQ(r.status, HEALTH_WARN);
 }
 
+// `sudo`'s count (docs/design/sudo.md §6), said when the console's has nothing to say.
+TEST(failcount_warn_sudo) {
+    statecheck_failcount_t f = fc(FAILCOUNT_SECTOR_MARKED, 37, 37, 0);
+    f.info.sudo_attempts = 12;
+    f.info.sudo_cleared = 2;
+    f.sudo_count = 10;
+    statecheck_judge_failcount(&f, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(!strcmp(r.text, "sudo: 10 wrong passwords since the last right one"));
+    f.sudo_count = 11;
+    statecheck_judge_failcount(&f, &r);
+    CHECK(says("sudo: 1 counted in RAM only"));
+    f.sudo_count = 0;
+    f.info.sudo_attempts = 2;
+    f.info.sudo_cleared = 3;
+    f.info.sudo_bad = true;
+    statecheck_judge_failcount(&f, &r);
+    CHECK(says("sudo's tracks inconsistent (attempts 2, cleared 3): read as 0"));
+}
+
 TEST(failcount_fail_unusable) {
     statecheck_failcount_t f = fc(FAILCOUNT_SECTOR_NONE, 0, 0, 2);
     f.usable = false;
@@ -773,6 +793,7 @@ TEST_MAIN(
     RUN(failcount_warn_ram_only);
     RUN(failcount_warn_no_marker);
     RUN(failcount_warn_inconsistent);
+    RUN(failcount_warn_sudo);
     RUN(failcount_fail_unusable);
     RUN(hostkey_paths);
     RUN(card_pass_dev1);

@@ -178,6 +178,7 @@ static void failcount_gather(statecheck_failcount_t *f) {
     f->usable = failflash_usable();
     failcount_inspect(failflash_sector(), &f->info);
     f->count = failflash_count();
+    f->sudo_count = failflash_sudo_count();
 }
 
 health_step_t statecheck_failcount_step(void **state, bool cancel, health_result_t *out) {
@@ -290,9 +291,11 @@ static void dump_failcount(health_print_fn print, void *arg) {
     failcount_gather(&f);
     static const char *const st[] = {"no sector", "erased", "marker", "other"};
     dump(print, arg, "failcount: usable %d, sector %s, attempts %u, cleared %u, stray %d, "
-         "cleared over %d; count (RAM included) %u of capacity %u", f.usable, st[f.info.state],
+         "cleared over %d; count (RAM included) %u of capacity %u; sudo: attempts %u, cleared %u, "
+         "bad %d, count %u", f.usable, st[f.info.state],
          f.info.attempts, f.info.cleared, f.info.stray, f.info.cleared_over, f.count,
-         (unsigned)FAILCOUNT_CAPACITY);
+         (unsigned)FAILCOUNT_CAPACITY, f.info.sudo_attempts, f.info.sudo_cleared, f.info.sudo_bad,
+         f.sudo_count);
 }
 
 

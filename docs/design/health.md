@@ -769,6 +769,7 @@ count; stray cleared bits after a track's count; cleared beyond attempts. And `f
 | WARN | the RAM count is higher than flash's (flash writes didn't take) | `2 counted in RAM only: flash writes failed` |
 | WARN | neither marker nor erased: reads as 0, and the next check writes a fresh sector | `no marker: counts as 0 until the next password check` |
 | WARN | a track has cleared bits past its count, or cleared beyond attempts | `tracks inconsistent (attempts 5, cleared 7): counts as 0` |
+| WARN | the same three of `sudo`'s count, when the console's has nothing to say ([sudo.md](sudo.md) §6) | `sudo: 3 wrong passwords since the last right one` |
 | FAIL | the firmware image overlaps the sector | `firmware overlaps the sector; wrong passwords counted in RAM only` |
 
 Garbage where the marker should be is a WARN, not the FAIL #233 suggested: the board's behaviour
