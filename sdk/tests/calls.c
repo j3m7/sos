@@ -73,7 +73,8 @@ int main(int argc, char **argv) {
         f = open(path, SOS_O_WRONLY | SOS_O_CREAT, 0644);
         if (f < 0 || write(f, path, 50) != 50 || sos_call(SOS_CALL_FSTAT, f, (int)&st, sizeof st, 0) < 0 || close(f) < 0)
             return bad("a second small file");
-        if (sos_call(SOS_CALL_ACCESS, (int)path, SOS_R_OK, 0, 0) < 0 || sos_call(SOS_CALL_CHMOD, (int)path, 0600, 0, 0) < 0)
+        int n = put(buf, path) - buf;
+        if (sos_call(SOS_CALL_ACCESS, (int)path, n, SOS_R_OK, 0) < 0 || sos_call(SOS_CALL_CHMOD, (int)path, n, 0600, 0) < 0)
             return bad("access, chmod");
         if (rename(path, other) < 0)
             return bad("rename onto a file");
