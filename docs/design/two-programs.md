@@ -156,10 +156,10 @@ lock ([mail-program.md](mail-program.md) §6).
 ## 5. What the user sees
 
 - **Starting:** `native prog` as today. A third is refused: `core 1 has two programs already ('core1')`.
-- **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait.
+- **While the other one computes,** a new program can't begin. After 2 s its shell says so: `native: waiting for core 1: /home/alice/primes is computing`. Ctrl-C ends the wait. Of one started with `&` the line waits with its other output, for `fg` or `jobs -o`.
 - **Ctrl-C** stops the program of that shell and no other.
 - **`core1`** lists both, numbered. `core1 stop` stops the only one; with two it asks for the number: `core1 stop 2`. Who may stop what doesn't change.
-- **cron** starts a program when a place is free, and skips it otherwise, as now. A program that has just been stopped doesn't hold up the other place.
+- **cron** (step 5; until then it skips a program while anything runs on core 1) starts a program when a place is free, and skips it otherwise. A program that has just been stopped doesn't hold up the other place.
 - **`user del`, `poweroff`, taking the card out:** each goes over both.
 - **`health` and `load`:** core 1 is busy while either runs. Two programs that wait are no reason for a warning.
 
@@ -178,10 +178,10 @@ Each a pull request of its own, with a review:
 
 | # | What | Judged by |
 |---|---|---|
-| 1 | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
-| 2 | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
-| 3 | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
-| 4 | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
+| 1, done | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
+| 2, done | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
+| 3, done | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
+| 4, in this change | The second program, without a full screen of its own beside another's: start, stop, `core1`, `&` | §8, without screens (`sdk/tests/two-board.py`) |
 | 5 | Two full screens; cron | the rest of §8 |
 | 6 | Core 0 rings when it has something for a program that waits, and the alarm when a sleep ends: that one has its turn at once (§9, 5) | a key is answered while the other one computes; how much slower that one gets |
 

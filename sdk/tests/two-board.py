@@ -138,20 +138,22 @@ def hostile():
 
 def many():
     """Starts and ends in one place while the other's program goes on."""
-    began, done, ends = time.monotonic(), 0, 0
+    began, done, ended = time.monotonic(), 0, [0, 0, 0]
     with Beside("native keeps 600") as beside:
         while done < args.runs:
             out = lines(p, ["native -m 64K hello", "native -m 128K read_sram", "native -m 128K doubles", "native -m 64K hello"] * 25, 300)
-            ends += exact("hello", out) + exact("good", out) + len(re.findall(r"^native: .*stopped: ", out, re.M))
+            for i, n in enumerate((exact("hello", out), exact("good", out), len(re.findall(r"^native: .*read_sram stopped: ", out, re.M)))):
+                ended[i] += n
             done += 100
         took = time.monotonic() - began
-        say(beside.thread.is_alive(), "keeps still runs")
+        say(beside.thread.is_alive(), "keeps still runs: it ends at once if it lost anything")
         stop("keeps")
-    say(ends == done, f"{ends} of {done} ended as they must beside keeps, in {took:.0f} s")
+    say(ended == [done // 2, done // 4, done // 4], f"{ended} of {done} ended as they must beside keeps, in {took:.0f} s")
     say(re.search("(?m)" + STOPPED, beside.out) and "LOST" not in beside.out, f"keeps: {beside.out!r}")
-    with Beside("native keeps 5"):              # short enough to say what it found, over the same places
+    with Beside("native keeps 5") as beside:
         out = lines(p, ["native hello", "native read_sram"] * 20)
     say(exact("hello", out) == 20, f"{exact('hello', out)} of 20 beside a second keeps")
+    say(exact("kept", beside.out) == 1, f"the second keeps: {beside.out!r}")
 
 
 def waits():
@@ -178,6 +180,8 @@ def waits():
         t.join()
     say("waiting for core 1:" in box[0] and "loop is computing" in box[0] and exact("hello", box[0]) == 1,
         f"one that has to wait to begin: {box[0]!r}")
+    out = p.run("native hello | native ask", 30)
+    say("can't be piped" in out and "[hello]" not in out and "nothing" in r.run("core1"), f"no pipe between two: {out!r}")
 
 
 def questions():

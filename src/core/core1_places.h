@@ -86,6 +86,8 @@ typedef struct {
 // or the task is stopping. core1_place_give() gives it back, whether its program ran (DONE) or never started.
 // Why core1_place_take() can't have one now, whatever the memory; NULL: it can.
 const char *core1_places_refusal(const core1_kind_t *kind);
+// Whether a program was told to stop and still has its place and memory.
+bool core1_places_ending(void);
 core1_place_t *core1_place_take(const core1_mem_want_t *want);
 const core1_mem_t *core1_place_memory(const core1_place_t *p);
 const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const core1_place_job_t *job);

@@ -32,7 +32,8 @@ DESCRIPTION
         memory
         2: /var/bin/cc: started by alice, running, for 3 s, 4708 KB of memory
 
-    'core1 stop' stops it, wherever it was started. Only its starter and root
+    With two, 'core1 stop' alone asks which. With one it stops that one,
+    wherever it was started. Only its starter and root
     may. A stopped script's last output has a second to reach its shell; if
     that shell's client isn't reading, it is lost. A card job stops where it
     safely can and says how far it got; 'sd health' may still finish. 'sd

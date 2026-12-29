@@ -326,6 +326,7 @@ TEST(one_of_two) {
     core1_place_stop(p);
     CHECK_EQ(rings, 1);                 // it may be waiting while the other one computes
     CHECK(!q->stop && !core1_places_stopping());
+    CHECK(core1_places_ending() && strstr(core1_places_refusal(&placed), "still stopping a program"));
     until_marked(p);
     CHECK(!q->mark);
     p->state = CORE1_DONE;
@@ -334,6 +335,7 @@ TEST(one_of_two) {
     core1_place_give(p);
     CHECK_EQ(gives, 1);
     CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    CHECK(!core1_places_ending() && !core1_places_refusal(&placed));
     p = begin_place("/three", cut_text);        // its place is free again
     CHECK(p && p != q);
     p->state = q->state = CORE1_DONE;

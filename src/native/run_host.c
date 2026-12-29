@@ -63,6 +63,7 @@ typedef struct {
     shell_t *owner;                     // whose job it is; NULL once that has gone
     meter_id_t meter;                   // `time`'s of its line: core 0's work for it counts there
     uint32_t gen;                       // the job's argument: which program it is of
+    const void *line;                   // the pipeline it is part of, only to compare; NULL: none
     uint64_t say_wait_at;               // that it waits for core 1 to begin is said then; 0: it was, or needn't be
     bool stop_elsewhere;                // `core1 stop` was asked
     uint64_t stop_free_at;
@@ -354,6 +355,9 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         return why;
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP";
+    for (const prog_t *q = progs; q < progs + PROGS; q++)
+        if (q->task && q->owner == sh && sh->job.chain && q->line == sh->job.chain)
+            return "a program can't be piped into another";
     why = core1_places_refusal(&native_kind);
     if (why)
         return why;
@@ -379,7 +383,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     const core1_mem_t *mem = NULL;
     core1_place_t *place = core1_stack_take() ? core1_place_take(&want) : NULL;
     if (!place)
-        why = no_memory(want.arena);
+        why = core1_places_ending() ? "core 1 is still stopping a program: try again in a second" : no_memory(want.arena);
     if (!why) {
         p->place = place;
         mem = core1_place_memory(place);
@@ -410,7 +414,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->starter_uid = sh->uid;
         snprintf(p->starter_name, sizeof p->starter_name, "%s", sh->user);
         snprintf(p->desc, sizeof p->desc, "%s", path);
-        p->say_wait_at = taken() > 1 ? time_us_64() + START_SAY_US : 0;
+        p->say_wait_at = time_us_64() + START_SAY_US;
+        p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
         if (!++last_gen)
@@ -1120,23 +1125,28 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, job_step, job_of(p));
 }
 
-// It can't begin while the other one computes: after a while its shell says so, once.
+// It can't begin while the other one computes: once it has waited for core 1 for a while its shell says so, once.
 static void say_wait(prog_t *p, shell_t *sh) {
     if (!p->say_wait_at)
         return;
-    if (p->place->state != CORE1_START) {
+    if (!runs(p) || p->task->begun) {
         p->say_wait_at = 0;
         return;
     }
-    if (time_us_64() < p->say_wait_at) {
-        loop_due(p->say_wait_at);
-        return;
+    uint64_t now = time_us_64();
+    if (p->task->stage == NATIVE_READY) // it waits for core 0, which loads it
+        p->say_wait_at = now + START_SAY_US;
+    if (now >= p->say_wait_at) {
+        p->say_wait_at = now + START_SAY_US;
+        for (const prog_t *q = progs; q < progs + PROGS; q++)
+            if (q != p && q->task && runs(q)) {
+                shell_eprintf(sh, "native: waiting for core 1: %s is computing\n",
+                              script_may_control(sh, q->starter_uid) ? q->desc : "another program");
+                p->say_wait_at = 0;
+                return;
+            }
     }
-    p->say_wait_at = 0;
-    for (const prog_t *q = progs; q < progs + PROGS; q++)
-        if (q != p && q->task && runs(q))
-            shell_eprintf(sh, "native: waiting for core 1: %s is computing\n",
-                          script_may_control(sh, q->starter_uid) ? q->desc : "another program");
+    loop_due(p->say_wait_at);
 }
 
 static bool job_step(shell_t *sh, void *arg, bool cancel) {

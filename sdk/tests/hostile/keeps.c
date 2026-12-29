@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // keeps <seconds>: not hostile itself, it runs beside those that are (tests/two-board.py). It looks at its own memory,
-// at numbers kept in registers over a call, and at each answer of core 0's, and says "kept" if all stayed right.
+// at numbers kept in registers over a call, and at each answer of core 0's, and says "kept" at the end if all stayed right,
+// "LOST" as soon as anything didn't.
 
 #include "sos.h"
 
@@ -12,6 +13,7 @@ static unsigned all[WORDS];
 
 int main(int argc, char **argv) {
     static char first[200], again[200];
+    volatile unsigned kept = 1;         // what the registers are compared with comes from memory
     unsigned key = 1, seconds = 0, bad = 0;
     long long from, us;
     for (const char *s = argc > 1 ? argv[1] : "5"; *s >= '0' && *s <= '9'; s++)
@@ -21,10 +23,12 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < WORDS; i++)
         all[i] = i * 2654435761u ^ key;
     do {
-        float a = (float)(key & 0xffff), b = 0.5f;
-        unsigned x = key * 3, y = key ^ 0x55aa55aa;
+        kept = key;
+        float a = (float)(kept & 0xffff), b = (float)(kept >> 4 & 0xff);
+        unsigned x = kept * 3, y = kept ^ 0x55aa55aa;
         sleep_us(key % 4 * 500);
-        bad += a != (float)(key & 0xffff) || b != 0.5f || x != key * 3 || y != (key ^ 0x55aa55aa);
+        bad += a != (float)(kept & 0xffff) || b != (float)(kept >> 4 & 0xff);
+        bad += x != kept * 3 || y != (kept ^ 0x55aa55aa) || key != kept;
         if (getcwd(again, sizeof again) != n)
             bad++;
         for (int i = 0; i < n; i++)
@@ -35,7 +39,7 @@ int main(int argc, char **argv) {
         }
         key++;
         clock_us(&us);
-    } while (us - from < (long long)seconds * 1000000);
+    } while (!bad && us - from < (long long)seconds * 1000000);
     write(1, bad ? "LOST\n" : "kept\n", 5);
     return bad != 0;
 }

@@ -58,6 +58,13 @@ bool core1_places_stopping(void) {
 
 // --- a program's memory and its start -------------------------------------------------------------------
 
+bool core1_places_ending(void) {
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        if (own[i].mem.block && core1_place[i].stop)
+            return true;
+    return false;
+}
+
 const char *core1_places_refusal(const core1_kind_t *kind) {
     const core1_kind_t *k = core1_kind();
     if (!k)
@@ -69,7 +76,8 @@ const char *core1_places_refusal(const core1_kind_t *kind) {
     for (unsigned i = 0; i < CORE1_PLACES; i++)
         if (!own[i].mem.block)
             return NULL;
-    return "core 1 has two programs already ('core1')";
+    return core1_places_ending() ? "core 1 is still stopping a program: try again in a second"
+                                 : "core 1 has two programs already ('core1')";
 }
 
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {

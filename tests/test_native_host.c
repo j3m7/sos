@@ -72,6 +72,8 @@ const char *core1_places_refusal(const core1_kind_t *k) {
     CHECK(k->places);
     return refusal ? refusal : memories[0].block && memories[1].block ? "core 1 has two programs already" : NULL;
 }
+static bool ending;
+bool core1_places_ending(void) { return ending; }
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     asked = want->arena;
     if (no_memory || want->arena > MOST)
@@ -182,6 +184,7 @@ static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const cha
 // --- the shell ---------------------------------------------------------------------------------------
 
 static char said[4096], out[8192];
+static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
 static shell_job_fn jobs[CORE1_PLACES];
 static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
@@ -463,6 +466,7 @@ static void fresh(void) {
     no_stack = no_memory = no_start = gate_shut = chip_open = no_cred = failed = false;
     said[0] = out[0] = '\0';
     refusal = NULL;
+    ending = false;
     cur = 0;
     ends = 0;
     space = 4096;
@@ -510,6 +514,7 @@ static void loaded(void) {
         native_poll();
     tick = 0;
     CHECK(t->stage == NATIVE_LOADED);
+    t->begun = true;
     CHECK_EQ(t->mail, NATIVE_NO_MAIL);  // nothing is answered that this one didn't ask
 }
 
@@ -2278,6 +2283,35 @@ TEST(a_screen_beside_another) {
     both_over();
 }
 
+// One pipeline can't have two; another line of the same shell can.
+TEST(no_pipe_between_two) {
+    static char line[2][8];
+    fresh();
+    in_pipeline(line[0]);
+    in_pipe = true;
+    native("native /prog");
+    CHECK(!failed);
+    loaded();
+    in_pipe = false;
+    out_pipe = true;
+    native("native /prog");
+    CHECK(failed && strstr(said, "can't be piped into another") && !tasks[1]);
+    in_pipeline(line[1]);
+    native("native /prog");
+    CHECK(!failed && tasks[1]);
+    loaded();
+    in_pipeline(NULL);
+    both_over();
+}
+
+TEST(one_is_still_ending) {
+    fresh();
+    ending = no_memory = true;
+    native("native /prog");
+    CHECK(failed && strstr(said, "try again in a second"));
+    nothing_held();
+}
+
 TEST(waits_for_core_1) {
     for (int mine = 0; mine < 2; mine++) {
         fresh();
@@ -2302,6 +2336,35 @@ TEST(waits_for_core_1) {
         both_over();
         sh.uid = 1000;
     }
+    // It had a turn and cleared its memory, was loaded, and then the other one computes.
+    fresh();
+    native("native /prog");
+    loaded();
+    native("native /prog");
+    loaded();
+    t->begun = false;
+    said[0] = '\0';
+    t->stage = NATIVE_READY;            // while core 0 loads it nothing is said
+    now += 9000000;
+    CHECK(step(false) && !said[0]);
+    t->stage = NATIVE_LOADED;
+    now += 1000000;
+    CHECK(step(false) && !said[0]);
+    now += 1000000;
+    CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
+    both_over();
+    // The first of two waits as well; one that is alone never says so.
+    fresh();
+    native("native /prog");
+    now += 9000000;
+    CHECK(step(false) && !said[0]);
+    native("native /prog");
+    loaded();
+    look_at(0);
+    tick = 0;
+    now += 2000000;
+    CHECK(step(false) && strstr(said, "waiting for core 1: /prog"));
+    both_over();
     two();                              // one that begins in time says nothing
     now += 9000000;
     CHECK(step(false) && !said[0]);
@@ -2351,5 +2414,7 @@ TEST_MAIN(
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);
     RUN(a_screen_beside_another);
+    RUN(no_pipe_between_two);
+    RUN(one_is_still_ending);
     RUN(waits_for_core_1);
 )
