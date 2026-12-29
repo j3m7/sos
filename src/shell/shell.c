@@ -112,6 +112,7 @@
 #include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
 #include "fs/fs.h"
+#include "files/signkey.h"
 #include "files/sums.h"
 #include "files/verify.h"
 #include "files/tail.h"
@@ -3455,7 +3456,7 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
                                                       sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,
-                                                      sums_commands, verify_commands,
+                                                      sums_commands, verify_commands, signkey_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
                                                       unzip_commands, pkg_commands,

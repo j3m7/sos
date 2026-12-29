@@ -2190,6 +2190,11 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         target_compile_definitions(test_verify PRIVATE SOS_UPDATE_INSTALL=1)
         target_link_libraries(test_verify PRIVATE wolfssl_host OpenSSL::Crypto)
         add_test(NAME verify COMMAND test_verify)
+        add_executable(test_signkey test_signkey.c ${SOS_ROOT}/src/files/signkey.c ${SIGN_SRC})
+        target_include_directories(test_signkey PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+        target_link_libraries(test_signkey PRIVATE wolfssl_host OpenSSL::Crypto)
+        add_test(NAME signkey COMMAND test_signkey)
     endif()
 
     # The TLS handshake's per-certificate yield (#219, WOLFSSL_ASYNC_CERT_YIELD in

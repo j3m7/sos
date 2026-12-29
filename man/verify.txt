@@ -44,4 +44,4 @@ EXAMPLES
     verify sos.bin release-key.pub.pem
 
 SEE ALSO
-    update, bootkey, version, sha256sum
+    signkey, update, bootkey, version, sha256sum

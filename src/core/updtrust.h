@@ -27,6 +27,10 @@ typedef struct {
 // be made. Slots that can't be read count as blank.
 bool updtrust_whose(const uint8_t pubkey[BOOTKEY_PUBKEY_LEN], uint8_t hash[BOOTKEY_HASH_LEN],
                     updtrust_t *out);
+// This board runs what the key signs: `sign` and `signkey` warn (docs/design/signing.md §8).
+bool updtrust_trusted(const updtrust_t *t);
+#define UPDTRUST_HEX (2 * BOOTKEY_HASH_LEN + 1)
+void updtrust_hex(const uint8_t hash[BOOTKEY_HASH_LEN], char hex[UPDTRUST_HEX]);
 #define UPDTRUST_TEXT 80u
 // "the running firmware's, in boot key slot 0".
 void updtrust_text(const updtrust_t *t, char out[UPDTRUST_TEXT]);

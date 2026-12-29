@@ -10,7 +10,9 @@
 #include <stdbool.h>
 
 #include "core/keyfile.h"
+#include "core/updtrust.h"
 #include "fs/fs.h"
+#include "shell/shell.h"
 
 typedef struct {
     keyfile_t key;
@@ -24,5 +26,9 @@ keyload_t *keyload_open(const fs_cred_t *who, const char *path, const char **why
 // file's. NULL, or why the key is no good. Nothing to do for a public key.
 const char *keyload_check(keyload_t *k);
 void keyload_free(keyload_t *k);        // NULL is fine
+
+// What `cmd` says, as messages, of a key it was given: a private one that others can read, one that
+// this board trusts, a public development key (docs/design/signing.md §8).
+void keyload_warn(shell_t *sh, const char *cmd, const char *name, const keyload_t *k, const updtrust_t *t);
 
 #endif

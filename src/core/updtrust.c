@@ -51,6 +51,15 @@ bool updtrust_whose(const uint8_t pubkey[BOOTKEY_PUBKEY_LEN], uint8_t hash[BOOTK
     return true;
 }
 
+bool updtrust_trusted(const updtrust_t *t) {
+    return t->running || t->in_slot == BOOTKEY_MATCH;
+}
+
+void updtrust_hex(const uint8_t hash[BOOTKEY_HASH_LEN], char hex[UPDTRUST_HEX]) {
+    for (unsigned i = 0; i < BOOTKEY_HASH_LEN; i++)
+        snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+}
+
 void updtrust_text(const updtrust_t *t, char out[UPDTRUST_TEXT]) {
     const char *state = t->in_slot == BOOTKEY_MATCH_INVALIDATED ? ", revoked"
                       : t->in_slot == BOOTKEY_MATCH_NOT_VALID ? ", not marked valid" : "";

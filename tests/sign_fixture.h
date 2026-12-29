@@ -25,6 +25,7 @@
 #include "pico/stdlib.h"
 
 #include "core/bootkey.h"
+#include "core/health.h"
 #include "core/k1key.h"
 #include "core/keyfile.h"
 #include "core/log.h"
@@ -78,12 +79,24 @@ void log_msg(int priority, const char *fmt, ...) {
     (void)fmt;
 }
 
+static const char *unhealthy;           // the health check that fails, for the keys' gate
+const char *health_keys_ready(uint32_t gates) {
+    CHECK_EQ(gates, HEALTH_GATE_KEYS);
+    return unhealthy;
+}
+static bool card_encrypted;
+void sdcard_health_state(sdcard_health_t *s) {
+    memset(s, 0, sizeof(*s));
+    s->mounted = true;
+    s->encrypted = card_encrypted;
+}
+
 static uint64_t now_us;
 uint64_t time_us_64(void) { return now_us += 3000; }
 
 // --- the shell -----------------------------------------------------------------------------------
 
-static char out[8192], err[2048];
+static char out[8192], err[2048], logged[1024];
 static int holders, steps, cancel_at, swap_at, fails;
 static void (*at_step)(int);
 static const shell_io_t io_console = {.name = "console", .console = true};
@@ -108,6 +121,13 @@ void shell_ewrite(shell_t *s, const char *p, size_t n) { (void)s; add(err, sizeo
     CHECK(strlen(b) < 256); add(to, sizeof(to), b, strlen(b)); }
 PRINTF(shell_printf, out)
 PRINTF(shell_eprintf, err)
+void shell_log_change(const shell_t *s, const char *fmt, ...) {
+    va_list ap;
+    (void)s;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof(logged), fmt, ap);
+    va_end(ap);
+}
 void files_say(shell_t *s, int is_err, ...) {
     va_list ap;
     va_start(ap, is_err);
@@ -139,7 +159,7 @@ static bool run_in(const shell_cmd_t *table, const char *line) {
     char buf[SHELL_LINE_MAX + 1];
     words_t w;
     snprintf(buf, sizeof(buf), "%s", line);
-    out[0] = err[0] = '\0';
+    out[0] = err[0] = logged[0] = '\0';
     fails = 0;
     sh.io = &io_console;
     strcpy(sh.cwd, "/");
@@ -197,7 +217,7 @@ static tkey_t make_key(void) {
 }
 
 // `of`'s private number with `with`'s public half.
-static EVP_PKEY *mixed_key(const tkey_t *of, const tkey_t *with) {
+__attribute__((unused)) static EVP_PKEY *mixed_key(const tkey_t *of, const tkey_t *with) {
     uint8_t point[65] = {4};
     memcpy(point + 1, with->pub, 64);
     BIGNUM *d = BN_bin2bn(of->priv, 32, NULL);
@@ -235,7 +255,7 @@ static void build(uint32_t at, const tkey_t *k, unsigned loads, const char *reco
     memcpy(p + 4, hash, 32);
 }
 
-static void put_image(const char *path) {
+__attribute__((unused)) static void put_image(const char *path) {
     CHECK_EQ(fs_mem_put(path, img, len), FS_OK);
 }
 
@@ -255,6 +275,8 @@ static void board_reset(void) {
     otp_unreadable = secure_boot = false;
     own_record = "SOS-UPDATE=" PLUS;
     cancel_at = swap_at = 0;
+    unhealthy = NULL;
+    card_encrypted = true;
     at_step = NULL;
 }
 
