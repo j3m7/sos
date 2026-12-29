@@ -15,6 +15,7 @@ SYNOPSIS
     wifi ap set address <address>/<length>                 (root)
     wifi ap set security wpa2 | wpa3 | wpa3-wpa2           (root)
     wifi ap set join on | off                              (root)
+    wifi ap set domain <domain>                            (root)
     wifi stats [chip]
     wifi iovar <name> [<value>]                            (root)
     wifi keepalive on | off                                (root)
@@ -148,6 +149,9 @@ DESCRIPTION
                     off, the default, is right where no saved network is in
                     reach: looking for one costs the clients some 0.2 s each
                     time
+        domain      what the names there end in, up to 30 characters; else
+                    home.arpa. Two words or more, like bench.lan, or one of
+                    lan, home and internal
 
     With 'join on' the board joins first, and starts its own network when it
     has, or when it has looked for all the saved ones. There is one radio: its
@@ -171,6 +175,12 @@ DESCRIPTION
     NAME.home.arpa where a bare name isn't looked up. The name is the one that
     'wifi ap' shows for a client, and the board's own hostname. Any client can
     take a free name: SSH's host key is what tells the right board.
+
+    'wifi ap set domain' puts another ending in place of home.arpa. With
+    'join on', take one that the joined network doesn't use, nor a real one
+    on the internet that isn't yours: a client that calls itself 'www' is
+    www.<domain> for the board. Names that end in 'local' are found another
+    way (mDNS), so that is refused.
 
     What clients may reach on the board is up to 'fw', where the network is
     'ap' and closed. 'wifi ap on' adds the rules that let in ssh, dns and

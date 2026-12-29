@@ -110,11 +110,13 @@ static void arrives(struct netif *n) {
 
 static const uint8_t clients[2][6] = {{2, 0, 0, 0, 0, 1}, {2, 0, 0, 0, 0, 2}};
 
+static const char *domain = "home.arpa";
+
 static void start(void) {
     ap_dhcp_close();
     sent_n = other_n = wakes = 0;
     allow_dhcp(true);
-    CHECK(ap_dhcp_open(&ap, 10, "sos"));
+    CHECK(ap_dhcp_open(&ap, 10, "sos", domain));
 }
 
 static uint32_t yours(void) {
@@ -291,6 +293,21 @@ static void asks(uint8_t to) {
     frame_len = 42 + n;
 }
 
+TEST(names_of_another_domain) {
+    domain = "bench.lan";
+    start();
+    domain = "home.arpa";
+    CHECK(ap_dns_open(&ap));
+    ap_dhcp_clients(clients, 1);
+    message(3, 1, 1, 0xc0a8040au);
+    arrives(&ap);
+    uint32_t is;
+    CHECK(own("a.bench.lan", &is) == ERR_OK && is == 0xc0a8040au);
+    CHECK(own("sos.Bench.lan", &is) == ERR_OK && is == 0xc0a80401u);
+    CHECK_EQ(own("a.home.arpa", &is), ERR_VAL);
+    ap_dns_close();
+}
+
 static bool joined;
 bool wifi_joined(void) { return joined; }
 
@@ -360,5 +377,5 @@ static void networks(void) {
 
 TEST_MAIN(networks(); RUN(a_known_client_is_answered_at_once); RUN(a_new_one_waits_for_the_list);
           RUN(who_gets_nothing); RUN(a_client_that_left); RUN(a_renewal_is_answered_to_the_client_alone);
-          RUN(the_log_is_not_flooded); RUN(names);
+          RUN(the_log_is_not_flooded); RUN(names); RUN(names_of_another_domain);
           RUN(nothing_is_left_over);)

@@ -319,7 +319,7 @@ fuzzed; `src/net/ap_dhcp.c` the socket; `src/net/wifi_ap.c` asks the chip who is
 - **Messages:** DISCOVER, REQUEST, DECLINE, RELEASE, INFORM in; OFFER, ACK, NAK out. Others are
   dropped.
 - **Options given:** subnet mask, lease time, server identifier, DNS server (the board's address),
-  domain name `home.arpa` (RFC 8375). No router while nothing is upstream: clients get no default
+  domain name `home.arpa` (RFC 8375) or the one set. No router while nothing is upstream: clients get no default
   route through the board.
 - **Pool:** worked out from the prefix: the subnet's addresses without the network, broadcast and
   board addresses, from `.10` where the subnet is big enough, else its upper end, at most as many as
@@ -366,6 +366,11 @@ lookups.
 
 - **Names:** each lease with a hostname, and the board's own name. Asked as `NAME` (lwIP's resolver
   has no search domain, so `ssh dev-1` asks for `dev-1`) or `NAME.home.arpa`. Case doesn't matter.
+- **The ending is a setting** (`wifi ap set domain`, #1879), `home.arpa` by default, and counts from the next
+  start. At most 30 characters, which the DHCP answer of 300 bytes has room for. A client picks its own
+  name, so with the ending `com` one that calls itself `example` would be `example.com` for the board: one
+  word alone is only for `lan`, `home` and `internal`, which aren't on the internet. Two or more are root's to
+  answer for. Refused: `local` (mDNS), `localhost`, `onion`, and `arpa` but for `home.arpa` and what ends in it.
 - **A valid name** follows the board's own hostname rule (`config_check_hostname()`,
   `src/core/config.c`): letters, digits and `-`, 1 to 32 characters, not starting or ending with
   `-`. A longer DNS label is valid elsewhere, but every SOS board's name fits, and the table's
@@ -379,12 +384,13 @@ lookups.
 |---|---|
 | A for a name it has | the address, TTL 60 s, authoritative |
 | another type for a name it has | no records (NOERROR) |
-| a name under `home.arpa` it doesn't have | NXDOMAIN |
+| a name under its ending (`home.arpa`) it doesn't have | NXDOMAIN |
 | PTR for an address of the subnet | the name, if the lease has one |
 | anything else | REFUSED |
 
-- **The zone is one value in the code,** used by both servers and the lookup hook: forwarding (§13,
-  stage 3) wants a zone of its own for each board, and milestone 1 has `home.arpa` on all.
+- **The zone is in the DHCP server's table** (`dhcpd_t`), which both servers and the lookup hook read. Forwarding
+  (§13, stage 3) wants one of its own for each board: `board1.home.arpa` can be set, and whether it is made from
+  the hostname then is for #1811.
 - **UDP only.** Every answer fits in 512 bytes; no TCP, no EDNS, no recursion.
 - **A name on this network proves nothing.** Anyone with the passphrase can claim a free one. SSH's
   host key check is what catches the wrong board, so clients must keep it on.

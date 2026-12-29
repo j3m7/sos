@@ -82,7 +82,7 @@ static bool backwards(const char *t, size_t n, uint32_t *address) {
 }
 
 uint32_t dnsd_lookup(const dhcpd_t *d, uint32_t now_s, const char *name, size_t n, bool bare) {
-    return ends_in(name, &n, DHCPD_ZONE) || bare ? dhcpd_address(d, now_s, name, n) : 0;
+    return ends_in(name, &n, d->zone) || bare ? dhcpd_address(d, now_s, name, n) : 0;
 }
 
 static size_t only_header(const uint8_t *m, unsigned code, uint8_t *out) {
@@ -111,7 +111,7 @@ size_t dnsd_answer(const dhcpd_t *d, uint32_t now_s, const uint8_t *m, size_t le
     uint32_t about;
     if (class != CLASS_IN) {
         // not a question about addresses
-    } else if (ends_in(name, &host_n, DHCPD_ZONE)) {
+    } else if (ends_in(name, &host_n, d->zone)) {
         address = host_n ? dhcpd_address(d, now_s, name, host_n) : 0;
         code = address || !host_n ? OK : NXDOMAIN;
     } else if ((address = dhcpd_address(d, now_s, name, n)) != 0) {
@@ -140,8 +140,8 @@ size_t dnsd_answer(const dhcpd_t *d, uint32_t now_s, const uint8_t *m, size_t le
             p = put16(p, address >> 16);
             p = put16(p, address & 0xffff);
         } else {
-            char full[DHCPD_NAME_MAX + sizeof("." DHCPD_ZONE)];
-            size_t all = (size_t)snprintf(full, sizeof(full), "%s." DHCPD_ZONE, host);
+            char full[DHCPD_NAME_MAX + 1 + DHCPD_ZONE_MAX + 1];
+            size_t all = (size_t)snprintf(full, sizeof(full), "%s.%s", host, d->zone);
             p = put16(p, (unsigned)all + 2);
             for (const char *l = full; *l;) {
                 size_t k = strcspn(l, ".");

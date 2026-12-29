@@ -5,7 +5,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
+#include "net/dhcpd.h"
 #include "net/prefix.h"
 #include "net/route.h"
 
@@ -118,6 +120,62 @@ const char *ap_conf_set_join(settings_network_t *net, const char *text) {
     if (!on && strcmp(text, "off") && !is_default(text))
         return "'on' or 'off'";
     net->ap_join = on;
+    return NULL;
+}
+
+_Static_assert(NET_DOMAIN_MAX == DHCPD_ZONE_MAX, "one that is set fits in the DHCP server's answers");
+
+// NULL, or why not.
+static const char *check_domain(const char *text) {
+    static const char bad[] = "a domain has 1 to 30 letters, digits, '-' and '.', like bench.lan; a part of it "
+                              "is never empty and has no '-' at an end";
+    static const char *const alone[] = {"lan", "home", "internal"};
+    size_t n = strlen(text);
+    if (!n || n > NET_DOMAIN_MAX)
+        return bad;
+    const char *last = text;
+    bool letters = false;                   // in the last part
+    for (size_t i = 0; i < n; i++) {
+        char c = text[i], next = text[i + 1];
+        bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'), at_end = !next || next == '.';
+        if (c == '.' || c == '-') {
+            if (&text[i] == last || at_end)
+                return bad;
+        } else if (!letter && (c < '0' || c > '9')) {
+            return bad;
+        }
+        letters |= letter;
+        if (c == '.') {
+            last = &text[i + 1];
+            letters = false;
+        }
+    }
+    if (!letters)
+        return "a domain doesn't end in a number";
+    if (!strcasecmp(last, "local") || !strcasecmp(last, "localhost") || !strcasecmp(last, "onion"))
+        return "names that end in local, localhost or onion are not for a DNS server";
+    static const char home[] = AP_DOMAIN_DEFAULT;
+    size_t h = sizeof(home) - 1;
+    if (!strcasecmp(last, "arpa") &&
+        (n < h || strcasecmp(text + n - h, home) || (n > h && text[n - h - 1] != '.')))
+        return "of arpa, only home.arpa is for a network of your own";
+    for (unsigned i = 0; last == text && i < sizeof(alone) / sizeof(alone[0]); i++)
+        if (!strcasecmp(text, alone[i]))
+            return NULL;
+    return last == text ? "one word alone can be lan, home or internal; else two or more, like bench.lan" : NULL;
+}
+
+const char *ap_conf_domain(const settings_network_t *net) {
+    return net->ap_domain[0] && !check_domain(net->ap_domain) ? net->ap_domain : AP_DOMAIN_DEFAULT;
+}
+
+const char *ap_conf_set_domain(settings_network_t *net, const char *text) {
+    const char *why = is_default(text) ? NULL : check_domain(text);
+    if (why)
+        return why;
+    memset(net->ap_domain, 0, sizeof(net->ap_domain));
+    if (!is_default(text))
+        memcpy(net->ap_domain, text, strlen(text));
     return NULL;
 }
 
