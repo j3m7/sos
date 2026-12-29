@@ -17,9 +17,10 @@ not part of this.
 
 ## 2. Why it can be small
 
-The board forwards nothing, so there are no other hosts' connections to follow, and lwIP already keeps
+What comes for the board itself is no other host's connection, and lwIP already keeps
 a list of the board's own sockets (its PCBs). **So the filter needs no table of its own.** It looks
-in lwIP's lists for what answers the board, and judges the rest by the rules:
+in lwIP's lists for what answers the board, and judges the rest by the rules. (What a board with forwarding
+passes between its two Wi-Fi networks has a judge and a small table of its own: [forwarding.md](forwarding.md) §4.)
 
 | What comes in | It answers the board if |
 |---|---|
@@ -44,8 +45,10 @@ judge what comes for them. An unmarked socket that isn't connected waits for an 
 
 ## 3. Rules
 
-    allow|drop|reject   WHAT   from ADDRESS[/LEN]|any   on INTERFACE|any
+    allow|drop|reject   WHAT   from ADDRESS[/LEN]|any   [to ADDRESS[/LEN]|any]   on INTERFACE|any
 
+- A rule with `to` is only about what the board passes on for others, one without only about the board
+  ([forwarding.md](forwarding.md) §4).
 - Read in order, and the first that fits decides. Up to 16.
 - If none fits, the interface's policy decides: `open` or `closed` (§3.3).
 - A refusal is counted per rule and per interface. The log gets at most one line a minute.

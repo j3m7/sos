@@ -11,7 +11,8 @@
 #                      sent takes (its comment).
 #   src/core/ipv4/dhcp.c lwip-dhcp-dns.patch: a lease's DNS servers go to SOS, which owns the list.
 #   src/core/ipv4/etharp.c lwip-etharp-length.patch: a length check from lwIP's master branch.
-#   src/core/ipv4/ip4.c lwip-ip4-length.patch: two length checks from lwIP's master branch.
+#   src/core/ipv4/ip4.c lwip-ip4-length.patch: two length checks from lwIP's master branch, and
+#                      the checksums of what is passed on.
 #
 # The patched copies are made in the build directory when CMake runs and replace the SDK's files
 # in pico_lwip_core's sources; tests/CMakeLists.txt makes the same copies for the host tests that
@@ -113,7 +114,8 @@ function(sos_lwip_patched_sources root out_dir init_var tcp_in_var tcp_out_var d
     sos_lwip_patch_file(${root} src/core/ipv4/ip4.c ${SOS_LWIP_IP4_PATCH}
         ${SOS_LWIP_IP4_UPSTREAM_SHA256} ${out_dir} ip4
         WANT "MIB2_STATS_INC\\(mib2.ipinreceives\\);\n\n  if \\(p->len < IP_HLEN\\) {"
-             "p->len >= \\(iphdr_hlen \\+ UDP_HLEN\\)")
+             "p->len >= \\(iphdr_hlen \\+ UDP_HLEN\\)" "if \\(!CHECKSUM_GEN_TCP\\) {"
+        GONE "CHECKSUM_GEN_TCP \\|\\|")
     set(${init_var} ${init} PARENT_SCOPE)
     set(${tcp_in_var} ${tcp_in} PARENT_SCOPE)
     set(${tcp_out_var} ${tcp_out} PARENT_SCOPE)

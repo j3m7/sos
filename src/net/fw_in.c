@@ -17,6 +17,7 @@
 #include "lwip/stats.h"
 #include "lwip/sys.h"
 #include "lwip/udp.h"
+#include "net/fw_pass.h"
 #include "net/route_out.h"
 
 #define IP_LEN              20u
@@ -232,6 +233,59 @@ unsigned fw_in_close(void) {
     return n;
 }
 
+// --- for other hosts ----------------------------------------------------------------------------
+
+#if SOS_HAVE_FORWARD
+static bool forward;
+static fw_flows_t flows;
+static const struct pbuf *passing;          // compared, never followed
+static uint32_t passed[FW_INTERFACES];
+
+void fw_in_forward(bool on) {
+    forward = on;
+    memset(&flows, 0, sizeof(flows));
+    passing = NULL;
+    route_out_pass(0, 0);
+}
+
+bool fw_in_passes(const struct pbuf *p) {
+    return p && p == passing;
+}
+
+uint32_t fw_in_passed(unsigned interface) {
+    return interface < FW_INTERFACES ? passed[interface] : 0;
+}
+
+// lwIP takes a packet for any address of the board's from any interface, and one for any of its networks'
+// broadcast addresses: those are never passed on, nor handed to it.
+static bool for_the_board(const ip4_addr_t *to) {
+    const struct netif *n;
+    NETIF_FOREACH(n) {
+        if (ip4_addr_eq(to, netif_ip4_addr(n)) || ip4_addr_isbroadcast(to, n))
+            return true;
+    }
+    return false;
+}
+
+// Is it from a host of one of the two networks to one behind the other?
+static bool between(const fw_packet_t *p, const struct pbuf *b, const ip4_addr_t *from, const ip4_addr_t *to,
+                    const struct netif *inp) {
+    if (!forward || (p->interface != FW_AP && p->interface != FW_WIFI) ||
+        (b->flags & (PBUF_FLAG_LLBCAST | PBUF_FLAG_LLMCAST)) || !source_ok(from, inp) ||
+        !route_out_source_ok(p->interface, p->from) || for_the_board(to))
+        return false;
+    // This network, loopback, multicast and what is above; and link-local, which stays on its link.
+    unsigned first = p->to >> 24;
+    if (!first || first == 127 || first >= 224 || p->to >> 16 == 0xa9fe || p->from >> 16 == 0xa9fe)
+        return false;
+    // DHCP is each network's own. lwIP would take what is for a client's port for the board's client.
+    if (p->protocol == FW_UDP && (p->to_port == FW_DHCP_PORT || p->to_port == FW_DHCP_CLIENT_PORT))
+        return false;
+    route_found_t way = route_out_find(p->to);
+    return way.state == ROUTE_OK && way.interface == (p->interface == FW_AP ? FW_WIFI : FW_AP);
+}
+#endif
+
 // --- all of it ----------------------------------------------------------------------------------
 
 static bool drop(struct pbuf *p) {
@@ -244,6 +298,10 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
     unsigned i = route_out_number(inp);
     if (i >= FW_INTERFACES)
         return drop(p);
+#if SOS_HAVE_FORWARD
+    passing = NULL;
+    route_out_pass(0, 0);
+#endif
     uint8_t head[FW_HEAD];
     fw_packet_t pkt;
     size_t have = pbuf_copy_partial(p, head, sizeof(head), 0);
@@ -266,13 +324,23 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
     bool from_ok = asks_for_address(&pkt, socket) ||
                    (source_ok(&from, inp) && (route_out_source_ok(i, pkt.from) ||
                                               (i != FW_AP && answers_tied(&pkt, inp))));
-    if (!from_ok ||
-        (!for_us && !ip4_addr_isbroadcast(&to, inp) && !ip4_addr_ismulticast(&to))) {
-        stats[i].dropped++;
-        return drop(p);
-    }
     int rule;
-    fw_action_t a = fw_decide(&set, &limits[i], &pkt, socket, for_us, sys_now(), &rule);
+    fw_action_t a = FW_SILENT;
+    if (for_us || ip4_addr_isbroadcast(&to, inp) || ip4_addr_ismulticast(&to)) {
+        if (from_ok)
+            a = fw_decide(&set, &limits[i], &pkt, socket, for_us, sys_now(), &rule);
+    }
+#if SOS_HAVE_FORWARD
+    else if (between(&pkt, p, &from, &to, inp)) {
+        pkt.passes = true;
+        a = fw_pass(&set, &flows, &limits[i], &pkt, sys_now(), &rule);
+        if (a == FW_TAKE) {
+            passing = p;
+            route_out_pass(pkt.from, pkt.to);
+            passed[i]++;
+        }
+    }
+#endif
     switch (a) {
     case FW_TAKE:
         return true;

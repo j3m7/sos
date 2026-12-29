@@ -24,9 +24,14 @@ void fw_live_put(const fw_set_t *s, settings_network_t *net) {
     const fw_set_t usual = fw_live_defaults();
     memset(net->rule, 0, sizeof(net->rule));
     memset(net->policy, 0, sizeof(net->policy));
-    net->rules = s->rules;
-    for (unsigned i = 0; i < s->rules; i++)
-        fw_rule_save(&s->rule[i], net->rule[i]);
+    memset(net->pass, 0, sizeof(net->pass));
+    net->rules = net->passes = 0;
+    for (unsigned i = 0; i < s->rules; i++) {
+        if (s->rule[i].passes)
+            fw_pass_save(&s->rule[i], net->pass[net->passes++]);
+        else
+            fw_rule_save(&s->rule[i], net->rule[net->rules++]);
+    }
     net->policies = 0;
     for (unsigned i = 0; i < FW_INTERFACES; i++) {
         if (!s->chosen[i] && s->open[i] == usual.open[i])
@@ -40,7 +45,8 @@ void fw_live_put(const fw_set_t *s, settings_network_t *net) {
 bool fw_live_load(const settings_network_t *net) {
     net_trial_end(NET_TRIAL_FW);
     live = fw_live_defaults();
-    if (net && fw_rules_load(&live, net->rule[0], net->rules * (size_t)FW_RULE_LEN)) {
+    if (net && fw_rules_load(&live, net->rule[0], net->rules * (size_t)FW_RULE_LEN) &&
+        fw_pass_load(&live, net->pass[0], net->passes * (size_t)FW_PASS_LEN)) {
         bool known = true;
         for (unsigned i = 0; i < net->policies; i++) {
             unsigned on = net->policy[i][0];

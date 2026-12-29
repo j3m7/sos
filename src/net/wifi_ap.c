@@ -19,6 +19,7 @@
 #include "net/ap_dhcp.h"
 #include "net/ap_dns.h"
 #include "net/dns_servers.h"
+#include "net/fw_in.h"
 #include "net/prefix.h"
 #include "net/wifi.h"
 #include "net/wifi_psk.h"
@@ -62,6 +63,7 @@ static bool dns_off, was_joined;
 static bool serving, naming;                // the DHCP and the DNS server have their sockets
 static absolute_time_t list_at, list_soon;
 static bool old_key;                        // up with the passphrase from before `key new`
+static bool forwards;                       // it passes packets on, with what it started with
 static uint8_t again[4][6];                 // clients to send away; under the driver's lock
 static unsigned again_n;
 static absolute_time_t next_said;
@@ -94,12 +96,18 @@ void sos_cyw43_ap_added(struct netif *n) {
     static const ip4_addr_t none;
     netif_set_addr(n, &address, &mask, &none);
     netif_set_hostname(n, hostname);
-    serving = ap_dhcp_open(n, max_clients > 0 ? (unsigned)max_clients : CLIENTS, hostname, domain);
-    naming = ap_dns_open(n);
+    serving = ap_dhcp_open(n, max_clients > 0 ? (unsigned)max_clients : CLIENTS, hostname, domain, forwards);
+    naming = ap_dns_open(n, forwards);
+#if SOS_HAVE_FORWARD
+    fw_in_forward(forwards);
+#endif
 }
 
 // Before the driver removes it.
 void sos_cyw43_ap_removed(void) {
+#if SOS_HAVE_FORWARD
+    fw_in_forward(false);
+#endif
     ap_dns_close();
     ap_dhcp_close();
 }
@@ -418,6 +426,7 @@ static void start(bool joined) {
     on_set = ap_conf_address(settings_network(), &a, &prefix);
     snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
     snprintf(domain, sizeof(domain), "%s", ap_conf_domain(settings_network()));
+    forwards = SOS_HAVE_FORWARD && ap_conf_forward(settings_network()) && !wifi_ap_alone();
     unsigned channel = joined ? read_channel() : ap_conf_channel(settings_network(), settings()->wifi_country);
     if (!channel) {
         later("the Wi-Fi chip didn't tell the joined network's channel");
@@ -472,6 +481,8 @@ static void start(bool joined) {
     prefix_text(lwip_ntohl(address.addr), 32, ip);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: '%s' is up with %s on channel %u, address "
             "%s, at most %d clients", name, ap_conf_security_name(security), channel, ip, max_clients);
+    if (forwards)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "wifi ap: its clients reach the joined network through the board");
     if (!serving)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "wifi ap: no DHCP server: no socket or memory for it");
     if (!naming)
@@ -565,7 +576,7 @@ void wifi_ap_status(wifi_ap_status_t *out) {
                               .name = name, .domain = domain, .channel = on_channel,
                               .channel_joined = state == A_UP && wifi_up(), .security = security,
                               .address = lwip_ntohl(address.addr), .prefix = on_prefix,
-                              .old_key = old_key};
+                              .forwards = state == A_UP && forwards, .old_key = old_key};
 }
 
 void wifi_ap_key_changed(void) {

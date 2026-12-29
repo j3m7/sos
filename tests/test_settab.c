@@ -291,7 +291,13 @@ TEST(everything_at_its_longest) {
     n->ap_channel = 13;
     memcpy(n->ap_addr, "\x0a\1\2\3", 4);
     n->ap_prefix = 28;
-    n->ap_join = 1;
+    n->ap_join = n->ap_forward = 1;
+    n->passes = FW_RULES;
+    for (unsigned i = 0; i < FW_RULES; i++) {
+        fw_rule_t r = {.verdict = FW_ALLOW, .what = FW_TCP_PORT, .number = (uint16_t)(i + 1), .passes = true,
+                       .to = 0xc0a80700u, .to_prefix = 24, .interface = FW_WIFI};
+        fw_pass_save(&r, n->pass[i]);
+    }
     memset(n->ap_domain, 'd', sizeof(n->ap_domain) - 1);
     CHECK(comes_back(&settings_network_table, true));
     CHECK_EQ(len, NETWORK_LONGEST - 2 * (NET_POLICIES - FW_INTERFACES));   // three interfaces so far

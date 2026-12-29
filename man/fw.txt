@@ -3,8 +3,9 @@ NAME
 
 SYNOPSIS
     fw
-    fw test <what> from <address> [on wifi|wg|ap]
-    fw allow|drop|reject <what> [from <address>] [on wifi|wg|ap] [at <n>] (root)
+    fw test <what> from <address> [to <address>] [on wifi|wg|ap]
+    fw allow|drop|reject <what> [from <address>] [to <address>]
+        [on wifi|wg|ap] [at <n>]                (root)
     fw del <n>                                  (root)
     fw policy wifi|wg|ap open|closed            (root)
     fw keep | close | reset                     (root)
@@ -61,6 +62,22 @@ RULES
     'fw test' says what would happen to a packet, and by which rule:
 
         fw test ssh from 10.1.2.3 on wg
+
+WHAT PASSES THROUGH
+    With 'wifi ap set forward on' the board passes packets on between its own
+    network and the one it has joined ('man wifi'). As delivered, what clients
+    of 'ap' begin gets through, and from 'wifi' only the answers to it.
+
+    A rule with 'to' is about that, and only that; a rule without it is only
+    about what is for the board itself:
+
+        fw allow tcp 22 from 192.168.1.5 to 192.168.7.12 on wifi
+        fw drop udp to any on ap
+
+    It can name tcp, udp, ping and any. 'on' is where the packet comes in.
+    These rules come after the others in the list. A new one doesn't end TCP
+    connections that already run through the board. Nothing ever passes to or
+    from the tunnel.
 
 NOT LOCKING YOURSELF OUT
     A change that would refuse a new SSH session like your own is on trial for

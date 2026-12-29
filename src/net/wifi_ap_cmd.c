@@ -85,6 +85,14 @@ static void show(shell_t *sh) {
                      : wifi_up() ? "on, and the board has joined one" : "on");
     if (joins != join)
         shell_printf(sh, "           %s from the next start on\n", join ? "on" : "off");
+    bool forward = ap_conf_forward(settings_network()), will = SOS_HAVE_FORWARD && forward && join;
+    shell_printf(sh, "forward:   %s\n", s.up ? s.forwards ? "on, clients reach the joined network" : "off"
+                     : !forward ? "off" : !SOS_HAVE_FORWARD ? "on, but this firmware can't"
+                     : join ? "on" : "on, but not without 'join on'");
+    if (s.up && s.forwards != will)
+        shell_printf(sh, "           %s from the next start on\n", will ? "on" : "off");
+    else if (s.up && forward && !will)
+        shell_printf(sh, "           it is set, but %s\n", SOS_HAVE_FORWARD ? "'join' is off" : "this firmware can't");
     if (!s.up)
         return;
     uint8_t mac[WIFI_AP_CLIENTS_MAX][6];
@@ -172,7 +180,7 @@ static void turn_on(shell_t *sh) {
     show_key(sh);
     for (unsigned i = 0; i < s.rules; i++) {
         char text[FW_RULE_TEXT];
-        if (s.rule[i].verdict != FW_ALLOW || s.rule[i].interface != FW_ANY_INTERFACE)
+        if (s.rule[i].verdict != FW_ALLOW || s.rule[i].passes || s.rule[i].interface != FW_ANY_INTERFACE)
             continue;
         fw_rule_text(&s.rule[i], text);
         shell_eprintf(sh, "note: rule %u is for this network too: %s\n", i + 1, text);
@@ -222,6 +230,8 @@ static const char *set_one(settings_network_t *net, void *arg) {
         return ap_conf_set_address(net, s->value);
     if (!strcmp(s->what, "join"))
         return ap_conf_set_join(net, s->value);
+    if (!strcmp(s->what, "forward"))
+        return ap_conf_set_forward(net, s->value);
     if (!strcmp(s->what, "domain"))
         return ap_conf_set_domain(net, s->value);
     return ap_conf_set_security(net, s->value);
@@ -243,15 +253,31 @@ static void set(shell_t *sh, char *args) {
         *value++ = '\0';
     if (!value || !*value || (strcmp(args, "name") && strcmp(args, "channel") &&
                               strcmp(args, "address") && strcmp(args, "security") &&
-                              strcmp(args, "join") && strcmp(args, "domain"))) {
+                              strcmp(args, "join") && strcmp(args, "domain") &&
+                              strcmp(args, "forward"))) {
         failed(sh, "usage: wifi ap set name <name> | channel <n> | address <address>/<length> | "
-                   "security wpa2 | wpa3 | wpa3-wpa2 | join on | off | domain <domain>");
+                   "security wpa2 | wpa3 | wpa3-wpa2 | join on | off | domain <domain> | forward on | off");
+        return;
+    }
+    bool forward = !strcmp(args, "forward") && !strcmp(value, "on");
+    if (forward && !SOS_HAVE_FORWARD) {
+        failed(sh, "this firmware can't: it is built without SOS_FEATURE_FORWARD");
         return;
     }
     set_t s = {args, value};
     if (shell_change_failed(sh, settings_network_change(set_one, &s)))
         return;
     shell_log_change(sh, "wifi ap: %s %s", args, value);
+    if (forward) {
+        uint32_t a;
+        uint8_t prefix;
+        char net[PREFIX_TEXT];
+        ap_conf_address(settings_network(), &a, &prefix);
+        prefix_text(a & prefix_mask(prefix), prefix, net);
+        shell_eprintf(sh, "note: answers find the way back only if the LAN's router has a route to %s\n"
+                          "through this board's address there, which has to stay the same%s\n", net,
+                      settings_network()->ap_join ? "" : ".\nIt also needs 'wifi ap set join on'");
+    }
     next_start(sh);
 }
 
@@ -301,7 +327,7 @@ void wifi_ap_command(shell_t *sh, char *args) {
         else
             failed(sh, "there is none yet: 'wifi ap on' makes one");
     } else {
-        failed(sh, "usage: wifi ap [on | off | key [new] | set name|channel|address|security|join|domain <value>]");
+        failed(sh, "usage: wifi ap [on | off | key [new] | set name|channel|address|security|join|domain|forward <value>]");
     }
 }
 
@@ -311,7 +337,8 @@ static const shell_word_t on_off[] = {{"on", NULL, 0}, {"off", NULL, 0}, {"defau
 static const shell_word_t or_default[] = {{"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t settable[] = {
     {"name", or_default, 0}, {"channel", or_default, 0}, {"address", or_default, 0},
-    {"security", security, 0}, {"join", on_off, 0}, {"domain", or_default, 0}, {NULL, NULL, 0}};
+    {"security", security, 0}, {"join", on_off, 0}, {"domain", or_default, 0},
+    {"forward", on_off, 0}, {NULL, NULL, 0}};
 static const shell_word_t renewal[] = {{"new", NULL, SHELL_CONSOLE}, {NULL, NULL, 0}};
 const shell_word_t wifi_ap_words[] = {
     {"on", NULL, SHELL_CONSOLE}, {"off", NULL, SHELL_CONSOLE}, {"key", renewal, SHELL_CONSOLE},

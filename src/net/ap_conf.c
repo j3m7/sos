@@ -92,6 +92,8 @@ const char *ap_conf_set_channel(settings_network_t *net, const char *text, const
 }
 
 const char *ap_conf_set_address(settings_network_t *net, const char *text) {
+    if (net->ap_forward && is_default(text))
+        return "with 'forward on' the network needs an address of its own";
     static const char bad[] = "an address and a length from /24 to /28 in a private network, "
                               "like 192.168.7.1/24";
     uint32_t address = 0;
@@ -120,6 +122,25 @@ const char *ap_conf_set_join(settings_network_t *net, const char *text) {
     if (!on && strcmp(text, "off") && !is_default(text))
         return "'on' or 'off'";
     net->ap_join = on;
+    return NULL;
+}
+
+bool ap_conf_forward(const settings_network_t *net) {
+    uint32_t address;
+    uint8_t prefix;
+    return net->ap_forward && ap_conf_address(net, &address, &prefix);
+}
+
+const char *ap_conf_set_forward(settings_network_t *net, const char *text) {
+    bool on = !strcmp(text, "on");
+    if (!on && strcmp(text, "off") && !is_default(text))
+        return "'on' or 'off'";
+    uint32_t address;
+    uint8_t prefix;
+    if (on && !ap_conf_address(net, &address, &prefix))
+        return "first give the network an address that no other has, on the LAN neither: 'wifi ap set address', "
+               "like 192.168.7.1/24";
+    net->ap_forward = on;
     return NULL;
 }
 

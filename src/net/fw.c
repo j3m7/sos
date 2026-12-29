@@ -37,13 +37,23 @@ static bool is_error(uint8_t icmp_type) {
 
 static void read_quote(fw_packet_t *p, const uint8_t *q, size_t len) {
     // Its header may have had options added on the way: only one without them is looked into.
-    if (len < IP_LEN + 8 || q[0] != 0x45 || q[9] != FW_ICMP || (get16(q + 6) & 0x1fff) ||
-        q[IP_LEN] != FW_ECHO)
+    if (len < IP_LEN + 8 || q[0] != 0x45 || (get16(q + 6) & 0x1fff))
         return;
-    p->quotes_echo = true;
+    const uint8_t *b = q + IP_LEN;
+    if (q[9] == FW_ICMP) {
+        if (b[0] != FW_ECHO && b[0] != FW_ECHO_REPLY)
+            return;
+        p->quotes_echo = b[0] == FW_ECHO;
+        p->quoted_id = get16(b + 4);
+    } else if (q[9] == FW_TCP || q[9] == FW_UDP) {
+        p->quoted_from_port = get16(b);
+        p->quoted_to_port = get16(b + 2);
+    } else {
+        return;
+    }
+    p->quoted_protocol = q[9];
     p->quoted_from = get32(q + 12);
     p->quoted_to = get32(q + 16);
-    p->quoted_id = get16(q + IP_LEN + 4);
 }
 
 bool fw_read(fw_packet_t *p, uint8_t interface, const uint8_t *head, size_t have, size_t total) {
@@ -56,6 +66,7 @@ bool fw_read(fw_packet_t *p, uint8_t interface, const uint8_t *head, size_t have
     if (have > len)
         have = len;
     p->interface = interface;
+    p->ttl = head[8];
     p->protocol = head[9];
     p->from = get32(head + 12);
     p->to = get32(head + 16);
@@ -96,8 +107,9 @@ static bool to_service(const fw_packet_t *p, uint16_t port) {
 }
 
 static bool fits(const fw_set_t *s, const fw_rule_t *r, const fw_packet_t *p) {
-    if ((r->interface != FW_ANY_INTERFACE && r->interface != p->interface) ||
-        ((p->from ^ r->from) & prefix_mask(r->prefix)))
+    if (r->passes != p->passes || (r->interface != FW_ANY_INTERFACE && r->interface != p->interface) ||
+        ((p->from ^ r->from) & prefix_mask(r->prefix)) ||
+        (r->passes && ((p->to ^ r->to) & prefix_mask(r->to_prefix))))
         return false;
     switch ((fw_what_t)r->what) {
     case FW_ANY:
@@ -138,6 +150,8 @@ fw_verdict_t fw_judge(const fw_set_t *s, const fw_packet_t *p, int *rule) {
         }
     }
     *rule = -1;
+    if (p->passes)
+        return p->interface == FW_AP ? FW_ALLOW : FW_DROP;
     return p->interface < FW_INTERFACES && s->open[p->interface] ? FW_ALLOW : FW_DROP;
 }
 
@@ -163,8 +177,12 @@ static bool within(fw_limit_t *l, bool echo, uint32_t now_ms) {
     return true;
 }
 
-// The refusal a packet draws: from lwIP if it gets it, and from `reject`. FW_SILENT: none.
-static fw_action_t refusal(const fw_packet_t *p) {
+bool fw_limit_refusal(fw_limit_t *l, uint32_t now_ms) {
+    return within(l, false, now_ms);
+}
+
+// From lwIP if it gets the packet, and from `reject`.
+fw_action_t fw_refusal(const fw_packet_t *p) {
     switch (p->protocol) {
     case FW_TCP:
         return p->tcp_flags & FW_TCP_RST ? FW_SILENT : FW_RESET;
@@ -185,7 +203,7 @@ fw_action_t fw_decide(const fw_set_t *s, fw_limit_t *l, const fw_packet_t *p, fw
     fw_verdict_t v = fw_judge(s, p, rule);
     if (v == FW_DROP)
         return FW_SILENT;
-    fw_action_t no = for_us ? refusal(p) : FW_SILENT;
+    fw_action_t no = for_us ? fw_refusal(p) : FW_SILENT;
     if (v == FW_REJECT)
         return no == FW_SILENT || within(l, false, now_ms) ? no : FW_LIMITED;
     // Allowed. lwIP answers what it has no socket for, and echo requests. A port that listens refuses
@@ -222,12 +240,12 @@ int fw_interface_number(const char *name) {
     return -1;
 }
 
-static bool parse_from(fw_rule_t *r, const char *s) {
-    return !strcmp(s, "any") || prefix_parse(s, &r->from, &r->prefix);
+static bool parse_address(const char *s, uint32_t *address, uint8_t *prefix) {
+    return !strcmp(s, "any") || prefix_parse(s, address, prefix);
 }
 
 static bool ends_what(const char *w) {
-    return !*w || !strcmp(w, "from") || !strcmp(w, "on");
+    return !*w || !strcmp(w, "from") || !strcmp(w, "to") || !strcmp(w, "on");
 }
 
 // What it is about, and its number if it has one. w: the word after `text`'s last, moved on.
@@ -271,6 +289,12 @@ static const char *parse_what(fw_rule_t *r, const char **text, char w[PREFIX_WOR
     return NULL;
 }
 
+// Is it about something that passes through at all (net/fw_pass.h)?
+static bool may_pass(const fw_rule_t *r) {
+    return r->what == FW_ANY || r->what == FW_TCP_ANY || r->what == FW_TCP_PORT || r->what == FW_UDP_ANY ||
+           r->what == FW_UDP_PORT || (r->what == FW_ICMP_TYPE && r->number == FW_ECHO);
+}
+
 const char *fw_rule_parse(fw_rule_t *r, const char *text) {
     char w[PREFIX_WORD];
     memset(r, 0, sizeof(*r));
@@ -288,8 +312,17 @@ const char *fw_rule_parse(fw_rule_t *r, const char *text) {
         return err;
     if (!strcmp(w, "from")) {
         prefix_word(&text, w);
-        if (!parse_from(r, w))
+        if (!parse_address(w, &r->from, &r->prefix))
             return "after 'from' comes an address, like 10.1.2.3 or 10.0.0.0/8, or any";
+        prefix_word(&text, w);
+    }
+    if (!strcmp(w, "to")) {
+        prefix_word(&text, w);
+        if (!parse_address(w, &r->to, &r->to_prefix))
+            return "after 'to' comes the address of another host, like 10.1.2.3 or 10.0.0.0/8, or any";
+        if (!may_pass(r))
+            return "only tcp, udp, ping or any pass through: with 'to', name a service by its port, like tcp 22";
+        r->passes = true;
         prefix_word(&text, w);
     }
     if (!strcmp(w, "on")) {
@@ -300,7 +333,7 @@ const char *fw_rule_parse(fw_rule_t *r, const char *text) {
         r->interface = i < 0 ? FW_ANY_INTERFACE : (uint8_t)i;
         prefix_word(&text, w);
     }
-    return *w ? "a rule is: allow|drop|reject WHAT from ADDRESS on INTERFACE" : NULL;
+    return *w ? "a rule is: allow|drop|reject WHAT from ADDRESS to ADDRESS on INTERFACE" : NULL;
 }
 
 static void what_text(const fw_rule_t *r, char *out, size_t cap) {
@@ -331,13 +364,15 @@ static void what_text(const fw_rule_t *r, char *out, size_t cap) {
 }
 
 void fw_rule_text(const fw_rule_t *r, char out[FW_RULE_TEXT]) {
-    char what[24], from[PREFIX_TEXT] = "any";
+    char what[24], from[PREFIX_TEXT] = "any", to[PREFIX_TEXT] = "any";
     const char *on = fw_interface_name(r->interface);
     what_text(r, what, sizeof(what));
     if (r->prefix)
         prefix_text(r->from, r->prefix, from);
-    snprintf(out, FW_RULE_TEXT, "%s %s from %s on %s",
-             r->verdict <= FW_ALLOW ? verdicts[r->verdict] : "?", what, from, on ? on : "any");
+    if (r->to_prefix)
+        prefix_text(r->to, r->to_prefix, to);
+    snprintf(out, FW_RULE_TEXT, "%s %s from %s%s%s on %s", r->verdict <= FW_ALLOW ? verdicts[r->verdict] : "?",
+             what, from, r->passes ? " to " : "", r->passes ? to : "", on ? on : "any");
 }
 
 // --- as saved -----------------------------------------------------------------------------------
@@ -378,4 +413,47 @@ bool fw_rules_load(fw_set_t *s, const uint8_t *in, size_t len) {
     }
     s->rules = (uint8_t)n;
     return true;
+}
+
+// As above, and to (as in a packet), its prefix.
+void fw_pass_save(const fw_rule_t *r, uint8_t out[FW_PASS_LEN]) {
+    fw_rule_save(r, out);
+    for (int i = 0; i < 4; i++)
+        out[FW_RULE_LEN + (unsigned)i] = (uint8_t)(r->to >> (24 - 8 * i));
+    out[FW_RULE_LEN + 4] = r->to_prefix;
+}
+
+bool fw_pass_load(fw_set_t *s, const uint8_t *in, size_t len) {
+    size_t n = len / FW_PASS_LEN, i = 0;
+    if (!(len % FW_PASS_LEN) && n + s->rules <= FW_RULES) {
+        for (fw_rule_t *r = &s->rule[s->rules]; i < n; i++, r++) {
+            const uint8_t *at = in + i * FW_PASS_LEN;
+            if (!load_rule(r, at) || !may_pass(r) || at[FW_RULE_LEN + 4] > 32)
+                break;
+            r->passes = true;
+            r->to = get32(at + FW_RULE_LEN);
+            r->to_prefix = at[FW_RULE_LEN + 4];
+            if (r->to & ~prefix_mask(r->to_prefix))
+                break;
+        }
+    }
+    if (i * FW_PASS_LEN != len) {
+        s->rules = 0;
+        memset(s->open, 0, sizeof(s->open));
+        return false;
+    }
+    s->rules = (uint8_t)(s->rules + n);
+    return true;
+}
+
+unsigned fw_rule_put(fw_set_t *s, const fw_rule_t *r, unsigned at) {
+    unsigned ours = 0;                      // how many are about the board itself
+    while (ours < s->rules && !s->rule[ours].passes)
+        ours++;
+    if (r->passes ? at < ours : at > ours)
+        at = ours;
+    memmove(&s->rule[at + 1], &s->rule[at], (s->rules - at) * sizeof(*r));
+    s->rule[at] = *r;
+    s->rules++;
+    return at;
 }
