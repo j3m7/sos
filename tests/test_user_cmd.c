@@ -693,6 +693,33 @@ TEST(a_shell_is_named_by_who_holds_it) {
     ssh_root_sh.ask.fn = NULL;
 }
 
+// `+sudo` in the place of a user's name (docs/design/sudo.md §4.2).
+TEST(key_may_sudo) {
+    fresh(true);
+    run("user", "add alice");
+    run("key", "add root,+sudo " KEY_A);            // needs a user other than root
+    CHECK_EQ(failed, 1);
+    CHECK_EQ(config.key_count, 0);
+    run("key", "add +sudo,alice " KEY_A);
+    CHECK_EQ(failed, 0);
+    CHECK(said("  alice,+sudo  laptop"));
+    CHECK(strstr(logged, "trusted key added for alice,+sudo (SHA256:fp"));
+    run("key", "del 1 +sudo");
+    CHECK_EQ(failed, 0);
+    CHECK(said("key 1 is no longer listed for +sudo\n"));
+    CHECK_EQ(config.keys[0].uid_count, 1);
+    run("key", "del 1 +sudo");
+    CHECK_EQ(failed, 1);
+    run("key", "add root,+sudo " KEY_A);            // alice is listed already: only what is new
+    CHECK_EQ(failed, 0);
+    CHECK(strstr(logged, "trusted key also listed for root,+sudo (SHA256:fp"));
+    CHECK(said("  alice,root,+sudo  laptop"));
+    run("key", "del 1 alice");                      // the last user other than root: the mark too
+    CHECK(said("key 1 is no longer listed for alice,+sudo\n"));
+    CHECK_EQ(config.keys[0].uid_count, 1);
+    CHECK_EQ(config.keys[0].uids[0], 0);
+}
+
 TEST(key_trusted_twice_gains_the_users) {
     fresh(true);
     run("user", "add alice");
@@ -1309,6 +1336,7 @@ TEST_MAIN(
     RUN(key_add_without_a_line_asks_for_it);
     RUN(a_second_key_add_is_refused_while_the_first_is_asking);
     RUN(a_shell_is_named_by_who_holds_it);
+    RUN(key_may_sudo);
     RUN(key_trusted_twice_gains_the_users);
     RUN(key_limits);
     RUN(key_del_removes_a_key);
