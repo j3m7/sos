@@ -78,7 +78,7 @@ curve, and make certificates with curve parameters of their own acceptable. So *
 `wolfcrypt/src/ecc.c`, adds the curve under a macro of ours, `SOS_ECC_SECP256K1`, in three places:
 
 1. **The curve's entry in `ecc_sets[]`,** after P-256's, so that P-256 stays the default for 32 bytes. Its OID is `NULL`, its OID
-   length and sum 0: only code that asks for `ECC_SECP256K1` by its number finds it.
+   length and sum 0: only code that asks for it by its number (`ECC_SECP256K1`) or its name finds it.
 2. **Doubling a point** (`_ecc_projective_dbl_point()`), which otherwise assumes that the curve's *a* is -3. Here it is 0.
 3. **The check that a point is on the curve,** for the same reason.
 
@@ -120,9 +120,9 @@ nonce. That is wolfCrypt's claim, not measured here. `k256.c` takes no such care
 with the label `EC PRIVATE KEY`, unencrypted, lines of 64 characters. The DER inside is always 118 bytes, and only the
 private number, X and Y vary. So it is written from a template.
 
-**wolfCrypt's own encoders and decoders are never used for these keys.** With no OID in the curve's table (§4) they go wrong without an error. Both were seen:
+**wolfCrypt's own encoders and decoders are never used for these keys.** They go wrong without an error. Both were seen:
 
-- `wc_EccKeyToDer()` succeeds and writes a key with an empty curve name, which nothing can read;
+- `wc_EccKeyToDer()`, with no OID in the curve's table (§4), succeeds and writes a key with an empty curve name, which nothing can read;
 - `wc_EccPrivateKeyDecode()` succeeds on a secp256k1 key in PKCS#8 and takes it for a P-256 key. It does that without the patch too.
 
 **What is read:**
@@ -137,7 +137,7 @@ private number, X and Y vary. So it is written from a template.
 
 The parser is our own and small, for these DER forms with this curve's name and nothing else. It works out the public key from the
 private one and refuses a file in which they don't match. A file without its public half, as `openssl ec -no_public` writes, is taken:
-nothing is missing. (`picotool` 2.3.1 crashes on one.) A compressed public half is refused, with the `openssl ec` command that rewrites it.
+nothing is missing. (`picotool` 2.3.1 crashes on one.) A compressed public half is refused, with the command that rewrites it: `openssl ec -in <key.pem> -conv_form uncompressed -out <new.pem>`.
 
 **Tried on 2026-12-29:** a key made by the patched wolfCrypt and written with the template. `openssl ec -check` calls it valid, and
 OpenSSL's own encoding of it is the same file, byte for byte. `picotool` signed with it, and with the other two private forms, and its signatures verify.
@@ -194,18 +194,24 @@ are there, so its offsets stay.
 6. Write the block, sync, then read the file back and check it as `verify` does. Only then rename it to `<out>`.
 
 `<out>` must not exist, which also keeps it from being `<in>`. Ctrl-C, a full card or a card that is taken out leaves no `<out>`.
-The temporary file is `<out>.part`, 0600. `sign` removes it when it fails. After a power cut or a pulled card it stays, holds no secret, and the
-next `sign` to the same `<out>` replaces it. `<out>` gets the mode of a new file at the rename.
+The temporary file is `<out>.part`, named by `partname.h` and made 0600. One that is there already is someone's file, as for `cp` and `fetch`
+([files.md](../files.md)): `sign` refuses with `exists (move or remove it)`. It removes its own when it fails. After a power cut or a pulled card that
+stays, and holds no secret. The file gets a new file's mode just before the rename (`fs_take_mode()`).
 
 **Whether it fits** can't come from `SLOT_SIZE`, which is this build's own slot. A small table has the boards by the name in the record, and a host test
-compares it with `slots_4mb.h` and `slots_16mb.h`:
+compares it with `slots_4mb.h`, `slots_16mb.h` and the stores' sectors:
 
 | The image's record | At most |
 |---|---|
 | `pimoroni_pico_plus2_w_rp2350/...` | 4,096 KB |
 | `pico2_w/...` | 2,016 KB |
-| none: the standard Pico 2 W's image | 4,056 KB, its flash below the stores; `sign` says that `update install` won't take it |
+| none: a standard Pico 2 W's image, or either board's from before 2026-12-23 | 4,056 KB, a Pico 2 W's flash below the stores |
 | another board's name | refused |
+
+`sign` and `verify` both parse with the largest limit, 4,096 KB, and compare with the table once they have found the record.
+
+For an image without a record `sign` says that it names no board and that `update install` won't take it. **Don't sign an old release with a key that a
+secured board trusts:** firmware from before the OTP locks gets around all of them ([keys-on-the-board.md](../security/keys-on-the-board.md) §3).
 
 **The nonce** comes from the random generator, inside `wc_ecc_sign_hash_ex()`. Two signatures with the same nonce give the key away,
 so `sign` too is refused if the generator's health checks have failed. wolfCrypt's deterministic nonces would need another option, which
@@ -216,9 +222,15 @@ changes `ecc_key` for all of TLS and SSH.
 Every SOS `.bin` is sealed with a hash already. `picotool seal` doesn't replace that block, it appends a second one (#333). Tried:
 `picotool` calls the result verified, and `updimg_parse()` refuses it (`UPDIMG_SHAPE`).
 
+The same happens without a signature: `picotool seal --hash` on a `.bin` appends an unsigned block.
+
 *Recommended:* that stays so. `update install` takes one shape because the boot ROM acts on items that no hash covers (ota.md §8), and
 a chain of blocks is what that rule is for. `sign` and `verify` recognise the case and say what to do:
-"signed by picotool from a .bin: seal sos.unsealed.elf instead, or use 'sign' on the original".
+"sealed again by picotool: seal sos.unsealed.elf instead, or use 'sign' on the original".
+
+`updimg_parse()` answers `UPDIMG_SHAPE` for every wrong shape, so this is a check of its own, after it: the block that the first one links to is well formed
+(`updimg_block_len()`), it ends before the file does, and another start marker follows directly. It reads from that block on, not the file's last 640 bytes: three
+seals made 824 bytes of blocks.
 
 ## 7. `verify`
 
@@ -300,7 +312,7 @@ board that only you ever connect to could meet it. Whether it may is a decision 
   - the block builder against images `picotool` signed, with one load map entry and two, unsigned and signed before;
   - a card error, a full card and Ctrl-C at every step: never an `<out>`;
   - a signature broken on purpose before step 5: nothing written;
-  - an image `picotool` sealed from a `.bin`: refused, with §6.1's message;
+  - an image `picotool` sealed from a `.bin`, once and three times, signed and with a hash only: refused, with §6.1's message; other wrong shapes: refused without it;
   - the size table: a `pico2w-ota` image just below and just above 2,016 KB, signed by the Plus 2 W's build, and an unknown board;
   - the key file: each form of §5, written by OpenSSL and read here, and ours read by OpenSSL; another curve's key, one with a password,
     one whose public half is another's, one cut short, one without its public half, one with it compressed, Windows line ends;
@@ -319,8 +331,8 @@ Each is a pull request that leaves `main` working.
 
 | # | What | Done when |
 |---|---|---|
-| 1 | The patch, its tests, and a test command that times a key and a signature | both boards measured; §9's question about core 1 answered |
-| 2 | `verify`, with the reader of key files (which needs step 1's curve) and the sources moved to every build with a card | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
+| 1 | The patch, its tests, and a test command that times a key and a signature | both boards measured; §9's question answered: does the multiplication have to be split |
+| 2 | `verify`, with the reader of key files (which needs step 1's curve), §6's size table, and the sources moved to every build with a card | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
 | 3 | `signkey` | `picotool` signs with a board's key, and `signkey` prints the same hash as `make-sign-key.sh` for a PC's |
 | 4 | `sign` | a Plus 2 W installs an image that a Pico 2 W signed, and the other way round |
 | 5 | man pages, a runbook, and the notes this changes: ota.md §8, "Signed builds" in development.md, `k256.h`'s comment | |
