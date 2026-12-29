@@ -3,7 +3,7 @@
  * build and not in the next. In place of the SDK's default_text_excludes.incl, whose own line is
  * the last one here.
  *
- * One function a line: its file's object, then its section, with the compiler's suffixes (.part.0,
+ * One function or table of constants a line: its file's object, then its section, with the compiler's suffixes (.part.0,
  * .isra.0). cmake/hot-code.cmake reads the list and checks every link against it. "shared": other
  * files have a function of that name too, so the check accepts copies elsewhere. Only functions
  * that run from flash: one that is in RAM must not be named here. */
@@ -92,7 +92,7 @@ sos_hot_lua_start = .;
     *libc_a-strchr*.o(.text .text.*)
 sos_hot_lua_end = .;
 
-/* Reading files and listing directories: the card, its cipher, ext4, ls */
+/* Reading and writing files, listing directories: the card, its cipher, ext4, ls */
 sos_hot_files_start = .;
     *thumb2-aes-asm_c.c.o(.text.AES_decrypt_block .text.AES_decrypt_block.*)
     *thumb2-aes-asm_c.c.o(.text.AES_ECB_decrypt .text.AES_ECB_decrypt.*)
@@ -144,6 +144,11 @@ sos_hot_files_start = .;
     *printf.c.o(.text._ntoa_format .text._ntoa_format.*)
     *ls.c.o(.text.long_text .text.long_text.*)
     *timeconv.c.o(.text.timeconv_to_cal .text.timeconv_to_cal.*)
+    /* Encrypting: last, so that the rest keeps its places, and clear of the AES block above in the cache */
+    *aes.c.o(.text.wc_AesXtsEncryptSector .text.wc_AesXtsEncryptSector.*)
+    *aes.c.o(.text.wc_AesXtsEncrypt .text.wc_AesXtsEncrypt.*)
+    *sdcrypt.c.o(.text.sdcrypt_encrypt .text.sdcrypt_encrypt.*)
+    *thumb2-aes-asm_c.c.o(.rodata.L_AES_Thumb2_te_data .rodata.L_AES_Thumb2_te_data.*)
 sos_hot_files_end = .;
 
 /* C's maths library goes to RAM (the next line, the SDK's). Not these files of it, which only Python uses

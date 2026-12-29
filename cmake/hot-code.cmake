@@ -53,15 +53,15 @@ foreach(line IN LISTS lines)
     elseif (line MATCHES "^sos_hot_[a-z]+_end = ")
         set(group "")
     else()
-        if (NOT line MATCHES "\\.o\\(" AND NOT line MATCHES "\\(\\.text")
+        if (NOT line MATCHES "\\.o\\(" AND NOT line MATCHES "\\(\\.(text|rodata)")
             continue()                      # a comment, an empty line, or the SDK's own last line
         endif()
         if (group STREQUAL "" AND line MATCHES "^\\*libm\\.a:")
             continue()                      # kept out of RAM, not hot: after the groups
         endif()
-        if (line MATCHES "\\(\\.text\\.([A-Za-z0-9_]+) \\.text\\.([A-Za-z0-9_]+)\\.\\*\\)"
-                AND CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_2)
-            set(name ${CMAKE_MATCH_1})
+        if (line MATCHES "\\(\\.(text|rodata)\\.([A-Za-z0-9_]+) \\.(text|rodata)\\.([A-Za-z0-9_]+)\\.\\*\\)"
+                AND CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_3 AND CMAKE_MATCH_2 STREQUAL CMAKE_MATCH_4)
+            set(name ${CMAKE_MATCH_2})
         elseif (line MATCHES "\\*libc_a-([a-z0-9]+)\\*\\.o\\(")
             set(name ${CMAKE_MATCH_1})
         else()
@@ -73,7 +73,7 @@ foreach(line IN LISTS lines)
         math(EXPR count "${count} + 1")
         # Every copy counts, the compiler's parts (.part.0, .isra.0) included: a stub in the group
         # with the function itself elsewhere is no use. (.cold parts stay with the cold code.)
-        string(REGEX MATCHALL "[0-9a-f]+ [TtWw] ${name}(\\.[a-z_]+\\.[0-9]+)*\n" copies "${symbols}")
+        string(REGEX MATCHALL "[0-9a-f]+ [TtWwRrDd] ${name}(\\.[a-z_]+\\.[0-9]+)*\n" copies "${symbols}")
         set(in 0)
         set(out 0)
         foreach(copy IN LISTS copies)

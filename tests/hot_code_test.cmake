@@ -77,11 +77,22 @@ expect("two at once" fail "luaV_execute (lua), memcpy (lua)"
        "${groups}10002000 T luaV_execute\n20000300 T memcpy\n${next}")
 expect("linked without the list" fail "no sos_hot_lua_start" "10001000 T main\n${lua}${copy}${next}")
 expect("no symbols" fail "can't be read" "")
+file(APPEND "${WORK}/list" "sos_hot_table_start = .;
+    *aes.c.o(.rodata.te_data .rodata.te_data.*)
+sos_hot_table_end = .;
+")
+set(table "10000500 T sos_hot_table_start\n10000600 T sos_hot_table_end\n")
+expect("a table of constants" pass "5 functions listed"
+       "${groups}${table}${lua}${copy}${next}10000500 t te_data\n")
+expect("a table elsewhere in flash" fail "outside its group: te_data (table)"
+       "${groups}${table}${lua}${copy}${next}10002000 r te_data\n")
+expect("a table in RAM" fail "outside its group: te_data (table)"
+       "${groups}${table}${lua}${copy}${next}20002000 d te_data\n")
 file(APPEND "${WORK}/list" "sos_hot_more_start = .;
 	*strange.o(.text*)
 ")
 expect("a line of another form" fail "a line that isn't understood"
-       "${groups}10000500 T sos_hot_more_start\n10000600 T sos_hot_more_end\n${lua}${copy}${next}")
+       "${groups}${table}10000600 T sos_hot_more_start\n10000700 T sos_hot_more_end\n${lua}${copy}${next}")
 file(REMOVE_RECURSE "${WORK}")
 if (failed)
     message(FATAL_ERROR "hot-code.cmake")
