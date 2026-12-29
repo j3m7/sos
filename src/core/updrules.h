@@ -53,4 +53,8 @@ updrules_key_t updrules_key(const updimg_t *img, bool secure_boot, const bootkey
                             const uint8_t hash[BOOTKEY_HASH_LEN], bootkey_image_t running,
                             const uint8_t *own);
 
+// Why an image is refused, for people. Not for the answers that take it.
+const char *updrules_kind_text(updrules_kind_t kind);
+const char *updrules_key_text(updrules_key_t key);
+
 #endif
