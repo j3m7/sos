@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// An app's PKG.in: what its package is and which files go into it, as apps/pack.py reads it on a computer (its first
+// lines have the format). Pure C, no allocation: tests/test_pkg.c, tests/fuzz/fuzz_pkg.c.
+//
+// Stricter than pack.py in two things: a pattern has only '*' and '?', and `tree` is the C library's licences or
+// refused, as any other tree is made by a build on a computer.
+
+#ifndef SOS_PKGRECIPE_H
+#define SOS_PKGRECIPE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "pkg/pkgfile.h"
+
+#define PKGRECIPE_MAX   4096        // a PKG.in at most
+#define PKGRECIPE_WORDS 64          // patterns in `files` and names in `not`, together
+#define PKGRECIPE_HEAD  1024        // pkgrecipe_head()'s room: a longer PKG.in is refused
+
+typedef enum {                      // PKG's own first, in the order they have there
+    RECIPE_NAME, RECIPE_VERSION, RECIPE_ABOUT, RECIPE_NEEDS, RECIPE_BOARD,
+    RECIPE_FILES, RECIPE_NOT, RECIPE_BIN, RECIPE_TREE, RECIPE_SOURCE, RECIPE_SOURCE_WITH, RECIPE_KEYS,
+} pkgrecipe_key_t;
+#define RECIPE_OWN RECIPE_FILES     // how many of them are PKG's
+
+typedef struct {
+    const char *value[RECIPE_KEYS]; // in the text, which has to stay; NULL if it isn't there
+    size_t len[RECIPE_KEYS];
+    pkg_t pkg;                      // what PKG will say; files is 0
+    char version[PKG_VERSION_TEXT]; // as it is written: the archive's name has it
+    char program[PKG_NAME_MAX + 1]; // `bin`: the name to type, and the built program beside PKG.in; "" for none
+    bool licences;                  // `tree`: the licences of what cc puts into a program
+    uint32_t met[(PKGRECIPE_WORDS + 31) / 32];  // pkgrecipe_takes(): the patterns that a file had
+} pkgrecipe_t;
+
+// Read the PKG.in `text`. NULL, or why it can't be used (static text), with *line the line it is in (0: none).
+const char *pkgrecipe_read(const char *text, size_t len, pkgrecipe_t *r, unsigned *line);
+
+// PKG's lines before its files, into out[PKGRECIPE_HEAD]: their length.
+size_t pkgrecipe_head(const pkgrecipe_t *r, char *out);
+
+// What becomes of the file `rel`, a path below PKG.in's directory. Call it for every one of them: it keeps count.
+typedef enum {
+    RECIPE_LEFT,                    // left out
+    RECIPE_APP,                     // goes to apps/<name>/<rel>
+    RECIPE_PLACE,                   // a launcher or a page: bin/ or man/, as it is
+} pkgrecipe_take_t;
+pkgrecipe_take_t pkgrecipe_takes(pkgrecipe_t *r, const char *rel);
+
+// After the last file: a pattern or name that no file had, in out[PKG_PATH_MAX + 1]. False if there is none.
+bool pkgrecipe_unmet(const pkgrecipe_t *r, char *out);
+
+#endif

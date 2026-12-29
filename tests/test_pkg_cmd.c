@@ -1422,7 +1422,258 @@ TEST(the_apps_as_packed) {
     psram = false;
 }
 
-TEST_MAIN(RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
+// --- making one ------------------------------------------------------------------------------------
+
+static void app_file(const char *rel, const char *text) {
+    char path[80];
+    snprintf(path, sizeof(path), "/p/foil/%s", rel);
+    CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
+}
+
+static void setup_app(void) {
+    setup();
+    app_file("PKG.in", "name: foil\nversion: 1.0\nabout: aerofoils\nfiles: *.lua lib/*\nnot: bench.lua\n");
+    app_file("foil.lua", "return 1\n");
+    app_file("bench.lua", "no\n");
+    app_file("notes.txt", "no\n");
+    app_file("lib/old.lua", "old\n");
+    app_file("bin/foil", "#!/sys/bin/lua\nfoil 1\n");
+    app_file("bin/foilold", "echo old\n");
+    app_file("man/foil.txt", "foil 1\n");
+    strcpy(sh.cwd, "/p");
+}
+
+// The archive's tar, in `tar`; false if it isn't there or isn't one.
+static bool open_made(const char *path) {
+    size_t n = 0;
+    if (fs_mem_get(path, (char *)tgz, sizeof(tgz), &n) != FS_OK)
+        return false;
+    z_stream z = {.zalloc = gz_zalloc, .zfree = gz_zfree, .next_in = tgz, .avail_in = (uInt)n,
+                  .next_out = tar, .avail_out = sizeof(tar)};
+    CHECK_EQ(inflateInit2(&z, 15 + 16), Z_OK);
+    int end = inflate(&z, Z_FINISH);
+    tar_len = sizeof(tar) - z.avail_out;
+    inflateEnd(&z);
+    return end == Z_STREAM_END && tar_len % 10240 == 0;
+}
+
+TEST(packed_and_installed) {
+    static char want[4096];
+    setup_app();
+    run("pkg pack foil");
+    CHECK_EQ(failed_calls, 0);
+    HAS("  apps/foil/foil.lua\n  apps/foil/lib/old.lua\n  bin/foil\n  bin/foilold\n  man/foil.txt\n"
+        "pkg: made /p/foil-1.0.tgz: 1 KB, 5 files, not signed\n");
+    CHECK(released() && !there("/p/foil-1.0.tgz.part"));
+    CHECK_EQ(mode_of("/p/foil-1.0.tgz", 0), 0644);
+    // PKG first, with what the test's own packer writes for the same files.
+    CHECK(open_made("/p/foil-1.0.tgz") && !strcmp((char *)tar, "apps/foil/PKG"));
+    pkg_text(want, sizeof(want), "foil", "1.0", "about: aerofoils\n", foil1);
+    CHECK(!memcmp(tar + 512, want, strlen(want)) && !tar[512 + strlen(want)]);
+    run("pkg install foil-1.0.tgz");
+    HAS("not signed (--unsigned takes it)");
+    run("pkg install --unsigned foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(foil_is_there());
+    clean("/var");
+    // It is there already.
+    run("pkg pack foil");
+    HAS("/p/foil-1.0.tgz: already exists (-f replaces it)");
+    CHECK_EQ(failed_calls, 1);
+    app_file("foil.lua", "return 2\n");
+    strcpy(sh.cwd, "/p/foil");
+    run("pkg pack");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/p/foil/foil-1.0.tgz"));
+    strcpy(sh.cwd, "/p");
+    run("pkg pack -f /p/foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(released());
+    run("pkg install -f --unsigned foil-1.0.tgz");
+    CHECK(holds("/var/apps/foil/foil.lua", "return 2\n"));
+    // A user packs their own; where they may not write, nothing is made.
+    as_alice();
+    run("pkg pack /p/foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(mode_of("/home/alice/foil-1.0.tgz", ALICE), 0644);
+    strcpy(sh.cwd, "/p");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil-1.0.tgz"), FS_OK);
+    run("pkg pack foil");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!there("/p/foil-1.0.tgz") && released());
+}
+
+static void not_packed(const char *line, const char *says) {
+    run(line);
+    HAS(says);
+    CHECK_EQ(failed_calls, 1);
+    CHECK(released());
+    CHECK(!there("/p/foil-1.0.tgz") && !there("/p/foil-1.0.tgz.part"));
+}
+
+TEST(not_packed_and_why) {
+    setup_app();
+    not_packed("pkg pack -x", "usage: ");
+    not_packed("pkg pack foil foil", "usage: ");
+    not_packed("pkg pack nothing", "/p/nothing/PKG.in: ");
+    not_packed("pkg pack foil/lib", "/p/foil/lib/PKG.in: ");
+    app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: *.lua\nwhat: x\n");
+    not_packed("pkg pack foil", "/p/foil/PKG.in: line 4: unknown line");
+    app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: *.lua *.json\n");
+    not_packed("pkg pack foil", "*.json: PKG.in names it, and there is no such file");
+    // What an install would refuse isn't made.
+    app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: *.lua\n");
+    app_file("man/Foil.txt", "x\n");
+    not_packed("pkg pack foil", "man/Foil.txt: not a manual page's name");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil/man/Foil.txt"), FS_OK);
+    fs_mem_put("/p/foil-1.0.tgz.part", "mine", 4);
+    run("pkg pack foil");
+    HAS("foil-1.0.tgz.part: exists (move or remove it)");
+    CHECK(holds("/p/foil-1.0.tgz.part", "mine") && released());
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil-1.0.tgz.part"), FS_OK);
+    heap_free_now = 60 * 1024;
+    not_packed("pkg pack foil", "not enough memory");
+    heap_free_now = 300 * 1024;
+    // Nothing but PKG.in.
+    fs_mem_put("/p/none/PKG.in", "name: foil\nversion: 1.0\n", 24);
+    not_packed("pkg pack none", "PKG.in: no files");
+}
+
+TEST(a_program_in_c_is_packed) {
+    static const char *const files[] = {"  apps/foil/COPYRIGHT.musl\n", "  apps/foil/LICENSE\n", "  bin/foil\n"};
+    setup();
+    strcpy(sh.cwd, "/p");
+    app_file("PKG.in", "name: foil\nversion: 1.0\nboard: psram\nbin: foil sdk/out/foil\ntree: sdk/out/card/licences\n"
+                       "source: apps/foil=.\n");
+    app_file("foil.c", "int main;\n");
+    not_packed("pkg pack foil", "/p/foil/foil: not built yet");
+    app_file("foil", "YAFF program");
+    not_packed("pkg pack foil", "they are in the package cc, which isn't installed");
+    fs_mem_put("/var/apps/cc/PKG", "x", 1);
+    fs_mem_put("/var/apps/cc/PKG.sig", "x", 1);
+    fs_mem_put("/var/apps/cc/LICENSE", "gpl", 3);
+    fs_mem_put("/var/apps/cc/COPYRIGHT.musl", "mit", 3);
+    fs_mem_put("/var/apps/cc/lib/sos.o", "o", 1);
+    run("pkg pack foil");
+    CHECK_EQ(failed_calls, 0);
+    HAS("its source package isn't made here");
+    for (unsigned i = 0; i < 3; i++)
+        HAS(files[i]);
+    HAS(" 3 files, not signed");
+    CHECK(released());
+}
+
+static unsigned change_at;
+static void change_a_file(void) {
+    if ((unsigned)steps == change_at)
+        app_file("lib/old.lua", steps & 1 ? "new\n" : "longer than it was\n");
+}
+
+// Stopped, on another card, or with a file changed under it, at any step: a whole archive or none.
+TEST(packing_stopped_anywhere) {
+    unsigned none = 0, changed = 0;
+    for (unsigned way = 0; way < 3; way++)
+        for (int n = 1; n < 400; n++) {
+            setup_app();
+            tick = 30000;                       // one piece of work a step
+            cancel_after = way == 0 ? n : 0;
+            swap_after = way == 1 ? n : 0;
+            change_at = (unsigned)n;
+            before_step = way == 2 ? change_a_file : NULL;
+            run("pkg pack foil");
+            before_step = NULL;
+            cancel_after = swap_after = 0;
+            CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_ZLIB) == 0 && !bigjob_running());
+            bool made = strstr(out, "pkg: made ") != NULL;
+            CHECK_EQ(made, !failed_calls);
+            changed += strstr(out, "changed while it was packed") != NULL;
+            if (way != 1) {
+                CHECK_EQ(there("/p/foil-1.0.tgz"), made);
+                CHECK(!there("/p/foil-1.0.tgz.part"));
+                CHECK(!made || open_made("/p/foil-1.0.tgz"));
+            }
+            none += !made;
+            if (steps < n)
+                break;
+        }
+    CHECK(none > 40 && changed > 5);
+}
+
+TEST(packing_with_an_error) {
+    static const fs_err_t with[] = {FS_IO, FS_NOSPC};
+    unsigned none = 0;
+    for (unsigned w = 0; w < 2; w++)
+        for (unsigned op = w ? FS_MEM_WRITE : 0; op < (w ? FS_MEM_WRITE + 1u : FS_MEM_OPS); op++)
+            for (unsigned nth = 1; nth < 100; nth++) {
+                setup_app();
+                unsigned before = fs_mem_calls((fs_mem_op_t)op);
+                fs_mem_fail((fs_mem_op_t)op, nth, with[w]);
+                run("pkg pack foil");
+                bool reached = fs_mem_calls((fs_mem_op_t)op) - before >= nth, made = !failed_calls;
+                fs_mem_fail((fs_mem_op_t)op, 0, FS_OK);
+                CHECK(released());
+                CHECK_EQ(there("/p/foil-1.0.tgz"), made);
+                CHECK(!made || open_made("/p/foil-1.0.tgz"));
+                none += !made;
+                if (!reached)
+                    break;
+            }
+    CHECK(none > 20);
+}
+
+// Each app's PKG made here is the one pack.py made (tests/pkg-packed.sh): <app>.files has its files' names.
+TEST(the_apps_packed_here) {
+    const char *dir = getenv("PKG_SOURCES");
+    if (!dir)
+        return;
+    static char list[1 << 16], buf[1 << 20], name[64], path[600];
+    unsigned apps = 0;
+    list[host_file(dir, "apps", list, sizeof(list) - 1)] = '\0';
+    char *names = strdup(list), *rest = NULL;
+    CHECK(names != NULL);
+    for (char *app = strtok_r(names, "\n", &rest); app; app = strtok_r(NULL, "\n", &rest)) {
+        setup();
+        strcpy(sh.cwd, "/p");
+        snprintf(name, sizeof(name), "%s.files", app);
+        list[host_file(dir, name, list, sizeof(list) - 1)] = '\0';
+        char *at = NULL;
+        for (char *f = strtok_r(list, "\n", &at); f; f = strtok_r(NULL, "\n", &at)) {
+            size_t n = host_file(dir, f, buf, sizeof(buf));
+            snprintf(path, sizeof(path), "/p/%s", f);
+            CHECK_EQ(fs_mem_put(path, buf, n), FS_OK);
+        }
+        snprintf(path, sizeof(path), "pkg pack %s", app);
+        run(path);
+        if (failed_calls)
+            printf("%s", out);
+        CHECK_EQ(failed_calls, 0);
+        char *made = strstr(out, "pkg: made ");
+        CHECK(made != NULL);
+        if (!made)
+            continue;
+        made += 10;
+        made[strcspn(made, ":")] = '\0';
+        size_t n = 0;
+        static uint8_t gz[1 << 20], first[1 << 16];
+        CHECK_EQ(fs_mem_get(made, (char *)gz, sizeof(gz), &n), FS_OK);
+        z_stream z = {.zalloc = gz_zalloc, .zfree = gz_zfree, .next_in = gz, .avail_in = (uInt)n,
+                      .next_out = first, .avail_out = sizeof(first)};
+        CHECK_EQ(inflateInit2(&z, 15 + 16), Z_OK);
+        (void)inflate(&z, Z_SYNC_FLUSH);
+        inflateEnd(&z);
+        snprintf(name, sizeof(name), "%s.PKG", app);
+        n = host_file(dir, name, buf, sizeof(buf));
+        CHECK_EQ(strtoul((char *)first + 124, NULL, 8), n);
+        CHECK(!memcmp(first + 512, buf, n));
+        apps++;
+    }
+    free(names);
+    CHECK(apps > 5);
+}
+
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(packing_stopped_anywhere);
+          RUN(packing_with_an_error); RUN(the_apps_packed_here);
+          RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);

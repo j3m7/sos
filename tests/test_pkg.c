@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Unit tests for src/pkg: the PKG file (pkgfile.c), what an install or removal may do and in what order
-// (pkgplan.c), and OpenSSH's signatures and the trusted keys (sshsig.c), over signatures that `ssh-keygen -Y
+// (pkgplan.c), an app's PKG.in (pkgrecipe.c), and OpenSSH's signatures and the trusted keys (sshsig.c), over signatures that `ssh-keygen -Y
 // sign` made with throwaway keys. docs/design/packages.md §3, §5, §7.
 
 #include <stdlib.h>
@@ -10,6 +10,7 @@
 
 #include "pkg/pkgfile.h"
 #include "pkg/pkgplan.h"
+#include "pkg/pkgrecipe.h"
 #include "pkg/sshsig.h"
 #include "test.h"
 
@@ -359,6 +360,80 @@ TEST(the_keys_file) {
     CHECK(!sshsig_next_key(keys, sizeof(keys) - 1, &at, &k));
 }
 
-TEST_MAIN(RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
+// --- PKG.in --------------------------------------------------------------------------------------
+
+static pkgrecipe_t recipe;
+
+static const char *recipe_why(const char *text) {
+    unsigned line;
+    const char *w = pkgrecipe_read(text, strlen(text), &recipe, &line);
+    return w ? w : "";
+}
+#define RECIPE(text, expected) CHECK(!strcmp(recipe_why(text), expected))
+
+TEST(a_recipe) {
+    char head[PKGRECIPE_HEAD], word[PKG_PATH_MAX + 1];
+    // PKG's own lines come out in PKG's order, whatever theirs is.
+    RECIPE("board: psram\nname: foil\nneeds: files, tui >= 1.2\nversion: 1.2\nabout: a: b\n"
+           "files: *.lua ex*/*.json   old/?.txt\nnot: bench.lua ex/no.json\n", "");
+    size_t n = pkgrecipe_head(&recipe, head);
+    static const char want[] = "name: foil\nversion: 1.2\nabout: a: b\nneeds: files, tui >= 1.2\nboard: psram\n";
+    CHECK(n == sizeof(want) - 1 && !memcmp(head, want, n));
+    CHECK(!strcmp(recipe.version, "1.2") && recipe.pkg.needs_n == 2 && !recipe.program[0] && !recipe.licences);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "a.lua"), RECIPE_APP);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "sub/a.lua"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "ex1/a.json"), RECIPE_APP);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "ex1/b/a.json"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "bin/foil"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "bin/.swp"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "bin/sub/foil"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "man/foil.txt"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "PKG.in"), RECIPE_LEFT);
+    CHECK(pkgrecipe_unmet(&recipe, word) && !strcmp(word, "old/?.txt"));
+    CHECK_EQ(pkgrecipe_takes(&recipe, "old/x.txt"), RECIPE_APP);
+    CHECK(pkgrecipe_unmet(&recipe, word) && !strcmp(word, "bench.lua"));
+    CHECK_EQ(pkgrecipe_takes(&recipe, "bench.lua"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "ex/no.json"), RECIPE_LEFT);
+    CHECK(!pkgrecipe_unmet(&recipe, word));
+    RECIPE("name: tetris\nversion: 1.0.0\nbin: tetris sdk/out/tetris\ntree: sdk/out/card/licences\n"
+           "source: apps/tetris=. LICENSE\nsource-with: cc", "");
+    CHECK(!strcmp(recipe.program, "tetris") && recipe.licences);
+}
+
+TEST(recipes_refused) {
+    RECIPE("", "no name or no version");
+    RECIPE("name: foil\n", "no name or no version");
+    RECIPE("name: Foil\nversion: 1\n", "bad name");
+    RECIPE("name: foil\nversion: 01\n", "bad version");
+    RECIPE("name: foil\nversion: 1\nneeds: foil\n", "needs itself");
+    RECIPE("name: foil\nversion: 1\nboard: big\n", "unknown board");
+    RECIPE("name: foil\nversion: 1\n\n", "unknown line");
+    RECIPE("name: foil\nversion: 1\nfile: a\n", "unknown line");
+    RECIPE("name: foil\nversion: 1\nfiles:a\n", "unknown line");
+    RECIPE("name: foil\nversion: 1\nfiles: \n", "nothing behind the key");
+    RECIPE("name: foil\nversion: 1\nfiles: a\nfiles: b\n", "a key given twice");
+    RECIPE("name: foil\nversion: 1\r\n", "control character");
+    RECIPE("name: foil\nversion: 1\nfiles: [ab].lua\n", "a pattern has only '*' and '?'");
+    RECIPE("name: foil\nversion: 1\nfiles: *\nnot: *.c\n", "'not' takes names, without wildcards");
+    RECIPE("name: foil\nversion: 1\nbin: -x a\n", "bin: not a name that can be typed");
+    RECIPE("name: foil\nversion: 1\nbin: x\n", "bin: not a name and a file");
+    RECIPE("name: foil\nversion: 1\nbin: x a b\n", "bin: not a name and a file");
+    RECIPE("name: foil\nversion: 1\ntree: sdk/out/card/var/cc\n",
+           "its tree is made by a build on a computer: pack it there");
+    char big[PKGRECIPE_MAX + 2];
+    memset(big, 'a', sizeof(big) - 1);
+    big[sizeof(big) - 1] = '\0';
+    RECIPE(big, "too long");
+    int n = snprintf(big, sizeof(big), "name: foil\nversion: 1\nfiles:");
+    for (unsigned i = 0; i <= PKGRECIPE_WORDS; i++)
+        n += snprintf(big + n, sizeof(big) - (size_t)n, " a");
+    RECIPE(big, "too many patterns");
+    n = snprintf(big, sizeof(big), "name: foil\nversion: 1\nfiles: ");
+    memset(big + n, 'a', PKG_PATH_MAX + 1);
+    big[n + PKG_PATH_MAX + 1] = '\0';
+    RECIPE(big, "a path too long");
+}
+
+TEST_MAIN(RUN(a_recipe); RUN(recipes_refused); RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
           RUN(what_is_needed_comes_first); RUN(needs_not_met); RUN(removals); RUN(circles_and_doubles);
           RUN(a_signature_of_openssh); RUN(signatures_refused); RUN(the_keys_file);)

@@ -8,10 +8,12 @@ Apps as signed tar files, installed with what they need ([design](../../docs/des
 | `pkgarea.c` | an area (the system's, a user's home), and putting a package in place there by renames |
 | `pkgkeys.c` | the trusted keys: what a signature is worth, and `pkg key` |
 | `pkgfile.c` | the `PKG` file (name, version, needs, every file with its SHA-256) and the repository's index |
+| `pkgpack.c` | `pkg pack`: a package made from an app's directory, one shell job |
+| `pkgrecipe.c` | an app's `PKG.in`: which files its package takes |
 | `pkgplan.c` | whether every need is met after an install or removal, and the order to install in |
 | `sshsig.c` | signatures made by `ssh-keygen -Y sign`, and the file of trusted keys |
 
-The last three are pure C.
+`pkgfile.c`, `pkgrecipe.c`, `pkgplan.c` and `sshsig.c` are pure C.
 
 - **The archive is read by `files/tarread.h`,** as `tar x` reads one, but its files are written here and not by
   `files/extract.h`: the only names that are ever made are those in the signed list.
@@ -23,4 +25,4 @@ The last three are pure C.
 
 Tests: `tests/test_pkg.c` (the pure parts), `tests/test_pkg_cmd.c` (the command, in memory and over ext4, stopped
 at every step, and with each call to the card failing once), `tests/pkg-packed.sh` (the apps' own packages, as `apps/pack.py` makes them),
-`tests/fuzz/fuzz_pkg.c`.
+`tests/fuzz/fuzz_pkg.c`. `pkg-packed.sh` also holds `pkg pack` to `pack.py`: the same `PKG` for each app.

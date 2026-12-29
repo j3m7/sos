@@ -3254,6 +3254,7 @@ sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_R
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
+        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
@@ -3265,6 +3266,7 @@ if (TARGET wolfcrypt_host)
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
+        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
@@ -3964,7 +3966,8 @@ if (TARGET test_pkg_cmd)
     sos_ext4_twin(test_pkg_cmd NO_TEST)
     sos_split_test(pkg_cmd_ext4 test_pkg_cmd_ext4 stops=stopped_anywhere_it_is_finished_or_undone
         more_stops=a_removal_stopped_anywhere,a_download_stopped,thrown_away_and_stopped
-        two_stops=thrown_away_by_the_next_run,a_removal_of_two_stopped ${PKG_ERRORS})
+        two_stops=thrown_away_by_the_next_run,a_removal_of_two_stopped
+        packing=packing_stopped_anywhere,packing_with_an_error ${PKG_ERRORS})
 endif()
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
