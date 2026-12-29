@@ -292,6 +292,9 @@ of the program's first sync and one of the firmware's, two to four of the others
 - At first the program took 11.1 and 1.1 s of core 0, and 37 s in all: the session reads 256 bytes at a time, each a call. It reads 4 KB ahead now,
   and doesn't wait for the connection while some of that is left (29 s before that).
 - 89 KB of the heap for the connection against 52 KB for the firmware's, and 2.1 MB of PSRAM against 0.08 MB, while it runs.
+- **Written as it comes** (dev-4, 2026-12-29, the same account and 20 messages of each folder; two runs each, alternating with the
+  program before): the first sync takes 21.2 and 22.2 s against 22.7 and 23.8 s, and core 0 7.6 and 7.9 s against 8.1 and 7.9 s; nothing new, 3.8 and
+  3.0 s against 3.2 and 3.1 s. The program takes 2,090 KB of PSRAM instead of 2,962 KB, the reader with its sync too.
 
 **The full-screen views (step 6, `sdk/view`):** the firmware's `src/edit/{list,pager,editor,prompt,screen}.c` build unchanged
 as a program's, but for the key that stops a search, whose name is a macro now. `view.c` turns what they write for a terminal into
