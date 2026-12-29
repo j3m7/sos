@@ -11,7 +11,8 @@ a space between: a character, `space`, `left` and the like, `.500` for 500 ms wi
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
 Ctrl-C comes. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
-With NET=<port> too, the calls on connections work: each goes to that port of this PC, SECRETS="name=secret ..." are the user's,
+With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
+their port 465 to the other, SECRETS="name=secret ..." are the user's,
 and `?some_words` among the keys waits until the screen shows "some words"."""
 import base64
 import ctypes as C
@@ -116,7 +117,9 @@ class Program:
         self.size = (24, 80)
         self.rows, self.clock, self.frames = None, 1_000_000_000_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
-        self.net, self.conns, self.began = net and int(net), {}, time.monotonic()
+        first, *others = (net or "0").split()
+        self.net, self.conns, self.began = int(first), {}, time.monotonic()
+        self.nets = {int(theirs): int(ours) for theirs, _, ours in (w.partition("=") for w in others)}
         self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
@@ -249,10 +252,11 @@ class Program:
             if not free:
                 return -24
             s = socket.socket()
-            failed = s.connect_ex(("127.0.0.1", self.net)) != 0
+            failed = s.connect_ex(("127.0.0.1", self.nets.get(port, self.net))) != 0
             s.setblocking(False)
-            # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once.
-            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True]
+            # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once, still to
+            # start TLS.
+            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True, flags == 2]
             return free[0]
         if n == 46:
             return self.put(a[0], os.urandom(min(a[1], 256)))
@@ -302,8 +306,16 @@ class Program:
         if a[0] not in self.conns:
             return -9
         s = self.conns[a[0]][0]
+        if n == 42:                         # as the firmware: nothing may be unread
+            c = self.conns[a[0]]
+            if not c[6] or c[3] or c[4]:
+                return -22
+            c[1], c[3], c[6] = True, 2, False
+            c[4] = bool(select.select([s], [], [], 0)[0])
+            return 0
         if n == 43:
-            state, error = (1, b"") if self.conns[a[0]][3] else (6, b"connection refused") if self.conns[a[0]][4] else (4, b"")
+            c = self.conns[a[0]]
+            state, error = (1, b"") if c[3] else (6, b"connection refused") if c[4] else (2 if c[6] else 4, b"")
             return self.put(a[1], struct.pack("<IHH128s192x", min(a[2], 328), state, 0, error)[:a[2]])
         if n == 2:
             self.conns.pop(a[0])[0].close()

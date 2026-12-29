@@ -64,6 +64,7 @@ test-sdk tcc="build-tcc":
     apps/tetris/tests/test.sh {{ quote(tcc) }}
     apps/mail/tests/test.sh {{ quote(tcc) }}
     apps/mail/tests/sync.sh {{ quote(tcc) }}
+    apps/mail/tests/send.sh {{ quote(tcc) }}
     apps/mail/tests/reader.sh {{ quote(tcc) }}
     apps/irc/tests/test.sh {{ quote(tcc) }}
 

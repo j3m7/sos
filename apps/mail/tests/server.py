@@ -4,7 +4,8 @@
 #
 # server.py <port file> <log> <base64 of the login> [<messages>]: an IMAP server for one client after the other, with the
 # folders INBOX, Sent, Trash and Work. What the client sends goes to the log. Its mail lasts as long as it runs.
-# While <port file>.old is there it has no SASL-IR; with <port file>.inbox it lists "Inbox"; with <port file>.drop it closes in the middle of a message.
+# While <port file>.old is there it has no SASL-IR; with <port file>.inbox it lists "Inbox"; with <port file>.drop it closes in the middle of a message;
+# with <port file>.full it takes no message.
 # It says of itself what a server with MOVE and UIDPLUS does. For test.sh: the stricter server is tests/mail_fake_server.c.
 import os
 import re
@@ -109,6 +110,16 @@ while True:
                 for u in uids(which, box):
                     say(f"* {sorted(box).index(u) + 1} EXPUNGE\r\n")
                     to[max(to, default=0) + 1] = box.pop(u)
+            elif word == "APPEND":
+                name, flags, n = re.match(r'"?([^" ]+)"? \((.*)\) \{(\d+)\}', rest).groups()
+                if os.path.exists(sys.argv[1] + ".full"):
+                    answer = "NO [OVERQUOTA] no room"
+                else:
+                    say("+ go on\r\n")
+                    f.flush()
+                    to = boxes[name]
+                    to[max(to, default=0) + 1] = [f.read(int(n)), set(flags.split())]
+                    f.readline()
             elif word == "LOGOUT":
                 say("* BYE see you\r\n")
             elif word not in ("CAPABILITY", "NOOP"):

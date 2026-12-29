@@ -20,7 +20,7 @@ trap '[ -z "$server" ] || kill "$server" 2> /dev/null || true; rm -rf "$work"' E
 reads() {
     local wanted=$1 status=0 keys=$2
     shift 2
-    MEM=$((5 << 19)) KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail$level" "$@" > "$at/out" 2>&1 || status=$?
+    MEM=$((5 << 19)) KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail-read$level" "$@" > "$at/out" 2>&1 || status=$?
     [ "$status" = "$wanted" ] || { echo "$level: pmail $*: ended with $status, not $wanted"; cat "$at/out"; exit 1; }
 }
 has() { grep -qF -- "$1" "$at/out" || { echo "$level: no '$1' in:"; cat "$at/out"; exit 1; }; }
@@ -32,7 +32,7 @@ for level in -O0 -O2; do
     mail=$at/root/var/mail/$(id -u)
     cur=$mail/work/cur
     mkdir -p "$mail/_accounts"
-    "$app/build.sh" "$tcc" "$level" "out/pmail$level"
+    "$app/build.sh" "$tcc" "$level" "out/pmail-read$level"
     reads 1 "q"
     has "there is no account"
     printf 'imap = mail.example\nuser = ann\n' > "$mail/_accounts/work"
@@ -40,7 +40,7 @@ for level in -O0 -O2; do
     has "not synced yet: $ syncs"
     python3 -I "$app/tests/server.py" "$at/port" "$at/log" AGFubgBzM2NyZXQ= 20 & server=$!
     for _ in $(seq 100); do [ -e "$at/port" ] && break; sleep 0.05; done
-    NET=$(cat "$at/port") SECRETS="work=s3cret" MEM=$((5 << 19)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail$level" sync work > /dev/null
+    NET=$(cat "$at/port") SECRETS="work=s3cret" MEM=$((5 << 19)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail-read$level" sync work > /dev/null
     kill "$server"
     wait "$server" 2> /dev/null || true
     server=
@@ -131,7 +131,7 @@ for level in -O0 -O2; do
     online() {
         local keys=$1 secret=$2 status=0
         NET=$(cat "$at/port2") SECRETS="work=$secret" MEM=$((5 << 19)) KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" \
-            "$at/root" "out/pmail$level" read work > "$at/out" 2>&1 || status=$?
+            "$at/root" "out/pmail-read$level" read work > "$at/out" 2>&1 || status=$?
         [ "$status" = 0 ] || { echo "$level: online: ended with $status"; cat "$at/out"; exit 1; }
     }
     online '80x8 $ ?INBOX:_22 show home $ ?INBOX:_22_on_the_server_( show q' s3cret
@@ -181,7 +181,7 @@ for level in -O0 -O2; do
     reads 1 "q" read nobody
     has "there is no such account"
     status=0
-    MEM=$((5 << 19)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail$level" read work > "$at/out" 2>&1 || status=$?
+    MEM=$((5 << 19)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/pmail-read$level" read work > "$at/out" 2>&1 || status=$?
     [ $status = 1 ] && has "pmail: work: "
     # Mail of the version before: left alone.
     printf 'SOSMST2\n' > "$mail/_state/work/INBOX.state"
