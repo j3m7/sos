@@ -2,8 +2,7 @@
 
 Status (2026-12-29): a design, nothing built (#1810). It is stage 2 of [access-point.md](access-point.md)
 §13, and builds on what that note describes. What the Wi-Fi chip does with both at once hasn't been tried on
-a board: §2 lists what the design needs to know, and §9 starts with that trial. The decisions in §10 wait
-for the user.
+a board: §2 lists what the design needs to know, and §9 starts with that trial. The user's decisions are in §10.
 
 ## 1. What it is for
 
@@ -243,12 +242,11 @@ No soak is planned.
 Left out: the station and the access point on different channels (the chip has one radio); joining 5 GHz
 networks (the radio has none); two boards that each join the other's network; forwarding (#1811).
 
-## 10. Decisions for the user
+## 10. Decisions
 
-1 to 4 are decided as proposed (user, 2026-12-29); for 4 the zone stays, and #1879 is to make it a setting.
-5 and 6 are open.
+All six are decided as proposed (user, 2026-12-29). For 4, #1879 is to make the zone a setting.
 
-| | Proposed | Instead |
+| | Decided | Not chosen |
 |---|---|---|
 | 1 | `join` is off by default: turning the access point on means that alone, as today | on by default: both whenever a network is saved |
 | 2 | clients drop for some seconds when the joined network has another channel | join only networks on the access point's channel, and mostly none |
