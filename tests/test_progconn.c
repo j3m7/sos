@@ -79,7 +79,8 @@ TEST(whose) {
 
 static char asked[200];
 static int32_t secret_err;
-static int32_t gives_secret(const char *name, const char *host, uint16_t port, char out[PROGCONN_SECRET]) {
+static int32_t gives_secret(void *of, const char *name, const char *host, uint16_t port, char out[PROGCONN_SECRET]) {
+    CHECK(of == &p);                    // whose program asks
     snprintf(asked, sizeof asked, "%s %s:%u", name, host, port);
     memset(out, 0, PROGCONN_SECRET);
     if (!secret_err)
@@ -99,6 +100,7 @@ static int32_t sends(const sos_secret_send_t *a) { return call(SOS_CALL_SECRET_S
 static int32_t secret_ready(uint16_t flags, tls_state_t state) {
     fresh();
     p.secret = gives_secret;
+    p.secret_of = &p;
     secret_err = 0;
     asked[0] = '\0';
     int32_t h = opens("Mail.example", flags);
@@ -154,6 +156,7 @@ TEST(a_secret_refused) {
     p.secret = NULL;
     CHECK_EQ(sends(&a), -SOS_ENOENT);
     p.secret = gives_secret;
+    p.secret_of = &p;
     secret_err = 0;
 #define WRONG(change, len, want) do { sos_secret_send_t x = a; change; \
         CHECK_EQ(call(SOS_CALL_SECRET_SEND, 0, 0, &x, len), want); } while (0)

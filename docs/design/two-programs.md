@@ -169,7 +169,7 @@ Each a pull request of its own, with a review:
 | # | What | Judged by |
 |---|---|---|
 | 1 | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
-| 2 | Core 0's side as a structure for each program: also its memory, its table, its stop, its end. Still one program | no change to be seen, the same times |
+| 2 | Core 0's side as a structure for each program, and one place each where it asks for a program's end and for its stop. Still one program. (Its memory and its table stay with `core1.c` until 3, where the places come) | no change to be seen, the same times |
 | 3 | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
 | 4 | The second program, without a full screen: start, stop, `core1`, `&` | §8, without screens |
 | 5 | Two full screens; cron | the rest of §8 |
