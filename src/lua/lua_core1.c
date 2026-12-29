@@ -1350,8 +1350,8 @@ static const luaL_Reg wifi_lib[] = {
 // sos.features(): what this image was built with (docs/design/build-features.md §7), as
 // {LUA=true, MAIL=false, ...}, and its features line as `line`. No request: it's the build's.
 // What is always built (the network, chat, the pager...) has no entry (build-targets.md §4);
-// FILES, the card's, comes from the carrier: false on a board with none, where io.open and the
-// other file functions answer nil, "no card on this board" (script_bridge.h, SCRIPT_NO_CARD).
+// FILES, the card's, comes from the carrier: false on a board with none, where `io` and `lfs`
+// aren't there (open_libs()).
 static int l_features(lua_State *L) {
     static const struct {
         const char *name;
