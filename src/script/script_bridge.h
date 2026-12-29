@@ -28,8 +28,8 @@
 
 #define SCRIPT_REQ_PATH_MAX   256
 #define SCRIPT_HOME_MAX   (sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX)   // "/home/<name>" and its NUL
-// What core 0 answers every file request with on a board with no card (SOS_HAVE_FILES 0): the
-// file functions stay, and fail as they do with the card taken out (script_host.c, serve_file()).
+// What core 0 answers every file request with on a board with no card (SOS_HAVE_FILES 0), as
+// from `require` and sos.hashfile (script_host.c, serve_file()).
 #define SCRIPT_NO_CARD    "no card on this board"
 #define SCRIPT_REQ_DATA   4096         // payload per request (file data, directory entries)
 #define SCRIPT_OUT_SIZE   2048         // output ring buffer

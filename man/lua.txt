@@ -187,10 +187,11 @@ DESCRIPTION
     started: any other script, root's by hand too, gets an error. There is
     no debug.
     Failures return nil and a message.
-    On a board with no card, sos.features().FILES is false: every file
-    function returns nil, "no card on this board", require raises that error,
-    and sos.http.download fails the same way when a response would be written
-    to its file (a non-2xx response is still returned).
+    On a board with no card, sos.features().FILES is false: io, lfs, sos.sd,
+    os.remove, os.rename and os.tmpname aren't there. sos.hashfile returns
+    nil, "no card on this board", require raises that error, and
+    sos.http.download fails the same way when a response would be written to
+    its file (a non-2xx response is still returned).
     A script's memory has a limit: 128 KB on a Pico 2 W; on a Pico Plus 2 W
     2 MB, in PSRAM. Beyond it the script gets "not enough memory". The
     heap's last 64 KB, which SSH and TLS need, are never a script's: it

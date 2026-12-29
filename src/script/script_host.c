@@ -714,9 +714,9 @@ static bool serve_file(void) {
     return true;
 }
 #else
-// No card on this board (build-targets.md §3): the file functions stay in the sos table, and
-// each answers nil, SCRIPT_NO_CARD, as they do with a card taken out, so a script that checks
-// runs unchanged. sos.features().FILES says so up front.
+// No card on this board (build-targets.md §3): Lua has no `io` or `lfs` there (open_libs()), but
+// `require`, sos.hashfile and a download's file still ask, as do Python's file functions. Each
+// request fails with SCRIPT_NO_CARD. sos.features().FILES says so up front.
 static void serve_hash_file(void) {
     script_hash_drop();
     req_error(SCRIPT_NO_CARD);
