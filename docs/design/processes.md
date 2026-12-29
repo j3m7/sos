@@ -1,6 +1,10 @@
-# A kernel and processes: design note
+# A kernel and processes: a study, on hold
 
-Status (2026-12-28): **a design, nothing of it is built.** It came out of a conversation with the user, who chose the direction:
+Status (2026-12-28): **on hold, and nothing of it is built.** The user put it aside the same day for its costs in memory and speed. What is built instead is
+several programs on core 1, with everything else left where it is: [multitasking.md](multitasking.md). This note stays for what it found out. Its §3.1, §3.3 and §7.1
+are of use there, and its questions (§10) are open. The rest is as it was written.
+
+It came out of a conversation with the user, who chose the direction:
 a traditional kernel that keeps the file system and the network, a proper process model, and everything else outside. §10 has the questions. It replaces the boxed
 calls of [multitasking.md](multitasking.md) §4 and builds on its §2 and §3. Read for it: main at 7df0d04ed. Two independent reviews are folded in (§12);
 they changed §3, §6, §7 and §8 most.
