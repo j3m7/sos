@@ -57,7 +57,7 @@ TEST(asks) {
         { SOS_CALL_CLOSEDIR, { 1 }, { 1 }, { { 0 } }, { 0 } },
         { SOS_CALL_CONNECT, { C, 76 }, { 0 }, { { C, 76 } }, { 0 } },
         { SOS_CALL_SECRET_SEND, { C, 560 }, { 0 }, { { C, 560 } }, { 0 } },
-        { SOS_CALL_START_TLS, { 64, 7, 7, 7 }, { 64 }, { { 0 } }, { 0 } },
+        { SOS_CALL_START_TLS, { 64, 0, 0, 7 }, { 64 }, { { 0 } }, { 0 } },
         { SOS_CALL_CONN_INFO, { 64, D, 9999 }, { 64, 4096 }, { { 0 } }, { D, 4096 } },
         { SOS_CALL_POLL, { END - 64, 8, 500 }, { 500 }, { { END - 64, 64 } }, { END - 64, 64 } },
         { SOS_CALL_RANDOM, { D, 9999 }, { 4096 }, { { 0 } }, { D, 4096 } },
@@ -87,6 +87,8 @@ TEST(a_list) {
     CHECK(answers(look(SOS_CALL_POLL, 0x11200000, 1, 0), -SOS_EFAULT));
     CHECK(answers(look(SOS_CALL_POLL, 0x11210000 - 15, 2, 0), -SOS_EFAULT));
     CHECK(answers(look(SOS_CALL_CONNECT, 0x11202000, SOS_IO_MAX + 1, 0), -SOS_EINVAL));
+    CHECK(answers(look(SOS_CALL_START_TLS, 64, 1, 0), -SOS_EINVAL));      // kept for later
+    CHECK(answers(look(SOS_CALL_START_TLS, 64, 0, 1), -SOS_EINVAL));
     CHECK(answers(look(SOS_CALL_SECRET_SEND, 0x11202000, SOS_IO_MAX + 1, 0), -SOS_EINVAL));
 }
 

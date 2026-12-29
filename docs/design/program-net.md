@@ -26,7 +26,7 @@ step 2), not assumed.
 | Number | Call | Words | Answer |
 |---|---|---|---|
 | 41 | `CONNECT` | `sos_connect_t`, its bytes | a handle, at once; the opening goes on |
-| 42 | `START_TLS` | handle | 0; the handshake goes on |
+| 42 | `START_TLS` | handle, 0, 0 | 0; the handshake goes on |
 | 43 | `CONN_INFO` | handle, to, bytes | how many bytes |
 | 44 | `POLL` | list, how many, ms | how many are ready, 0 when the time is over |
 | 45 | `SECRET_SEND` | `sos_secret_send_t`, its bytes | 0 once it is taken; `POLL` says when it is out |
@@ -212,7 +212,8 @@ Since then an entry has its user (permissions.md §8.1), so the reason is weaker
 
 No new numbers. `EAGAIN` not now, `EACCES` a server that isn't the secret's or a connection without TLS,
 `ENOENT` no such secret, `EIO` one that doesn't open any more, `EBUSY` the secret was sent on this connection already, `ENOMEM` no memory for the connection, `EINVAL`
-the wrong kind or state, `EFAULT` a span outside the program. A connection that isn't admitted (memory, the board's two) is opened and has failed
+the wrong kind or state, or a flag or word that isn't known, `EFAULT` a span outside the program, `EBADF` a handle that is closed or never was,
+`EMFILE` a third connection of one program. A connection that isn't admitted (memory, the board's two) is opened and has failed
 at once, so that `CONN_INFO` can say why.
 
 ## 9. Several programs later

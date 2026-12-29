@@ -314,7 +314,7 @@ class Program:
         s = self.conns[a[0]][0]
         if n == 42:                         # as the firmware: nothing may be unread
             c = self.conns[a[0]]
-            if not c[6] or c[3] or c[4]:
+            if a[1] or a[2] or not c[6] or c[3] or c[4]:
                 return -22
             c[1], c[3], c[6] = True, 2, False
             c[4] = bool(select.select([s], [], [], 0)[0])
