@@ -138,8 +138,8 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l.in[0] = (native_part_t){ a[0], a[1] };
         l.req.len = a[1];
         return l;
-    case SOS_CALL_START_TLS:
-        return by_number(number, a[0], 0);
+    case SOS_CALL_START_TLS:            // the other words are kept for a later version: 0 until then
+        return a[1] || a[2] ? answer(-SOS_EINVAL) : by_number(number, a[0], 0);
     case SOS_CALL_CONN_INFO:
         return into(mem, by_number(number, a[0], cut(a[2])), a[1], a[2]);
     case SOS_CALL_POLL:

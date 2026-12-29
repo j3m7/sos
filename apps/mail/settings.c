@@ -73,7 +73,6 @@ const char *settings_parse(const char *account, const char *text, size_t n, sett
     memset(s, 0, sizeof *s);
     s->imap_port = 993;
     s->cap = 500;
-    s->smtp_port = 465;
     *line = 0;
     if (n && memchr(text, '\0', n))
         return "it isn't a text";
@@ -130,6 +129,8 @@ const char *settings_parse(const char *account, const char *text, size_t n, sett
         strcpy(s->secret, account);
     if (!(seen & 1u << 5))
         s->starttls = s->smtp_port == 587;
+    if (!s->smtp_port)
+        s->smtp_port = s->starttls ? 587 : 465;
     if (!(seen & 1u << 7))
         s->append = strcmp(s->imap, "imap.gmail.com") != 0;
     if (!(seen & 1u << 6) && draft_addr_ok(s->user, strlen(s->user)))

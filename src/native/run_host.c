@@ -23,6 +23,8 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/meter.h"
+#include "core/random.h"
+#include "core/secrets.h"
 #include "core/settings.h"
 #include "cron/cron.h"
 #include "edit/taskscreen.h"
@@ -31,11 +33,7 @@
 #include "files/stage.h"
 #include "fs/fs.h"
 #include "native/run.h"
-#ifdef SOS_TEST_COMMANDS
-#include "core/random.h"
-#include "core/secrets.h"
 #include "net/progconn.h"
-#endif
 #include "script/script_opts.h"
 #include "script/script_rights.h"
 #include "time/timesync.h"
@@ -66,9 +64,7 @@ static uint32_t args_len;
 static openfiles_t *calls;              // the program's open files
 static openfiles_req_t req;             // the call being served, core 0's own copy
 static bool serving;
-#ifdef SOS_TEST_COMMANDS                   // provisional (docs/design/program-net.md §2)
-static progconn_t *conns;               // the program's connections; NULL until its first
-#endif
+static progconn_t *conns;               // the program's connections; NULL until its first (docs/design/program-net.md §2)
 static char close_error[64];            // of a file the program left open; "": none
 // Its standard input.
 static bool piped;                      // a pipe comes into its line
@@ -421,7 +417,6 @@ static void serve_screen(void) {
         answered(-SOS_ENOTTY, 0);
 }
 
-#ifdef SOS_TEST_COMMANDS
 static int32_t open_secret(const char *name, const char *host, uint16_t port, char out[PROGCONN_SECRET]) {
     _Static_assert(PROGCONN_SECRET == SECRET_LEN_MAX + 1, "one length");
     switch (secrets_open(calls->who->uid, name, host, port, out)) {
@@ -461,15 +456,12 @@ static bool serve_conns(void) {
         loop_due(due);                  // or the network wakes the loop
     return true;
 }
-#endif
 
 static void conns_end(void) {
-#ifdef SOS_TEST_COMMANDS
     if (conns)
         progconn_end(conns);
     heap_release(HEAP_NATIVE, conns);
     conns = NULL;
-#endif
 }
 
 // The calls that aren't about files. A read of the input that has to wait is left to job_step().
@@ -537,10 +529,8 @@ static void serve(void) {
         serve_screen();
         return;
     }
-#ifdef SOS_TEST_COMMANDS
     if (serve_conns())
         return;
-#endif
     openfiles_ans_t ans;
     if (!openfiles_serve(calls, &req, task->data, &ans)) {
         loop_due_now();                 // a write behind a gap: some of it per pass
@@ -591,10 +581,8 @@ static void poll_task(void) {
             if (task->stage == NATIVE_READY)
                 load_step();
         }
-#ifdef SOS_TEST_COMMANDS
         if (conns)
             progconn_tick(conns);
-#endif
         serve_if_asked();
         if (!owner) {
             task->tail = task->head;    // nobody to show it to
@@ -784,11 +772,7 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
 
 // A wait on connections and keys: poll_task() serves it in every pass, and a key's step here.
 static bool screen_waits(void) {
-#ifdef SOS_TEST_COMMANDS
     return serving && req.number == SOS_CALL_POLL;
-#else
-    return false;
-#endif
 }
 
 static const taskscreen_ops_t screen_ops = {

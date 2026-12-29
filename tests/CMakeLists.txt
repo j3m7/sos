@@ -660,7 +660,8 @@ add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/prog
 target_include_directories(test_progconn PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
-add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
+add_executable(test_native_host test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
+    ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
@@ -668,15 +669,6 @@ add_executable(test_native_host test_native_host.c ${SOS_ROOT}/src/native/run_ho
 target_include_directories(test_native_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_host PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_host COMMAND test_native_host)
-# The same as a test build has it, with the calls on connections.
-add_executable(test_native_host_net test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
-target_include_directories(test_native_host_net PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
-target_compile_definitions(test_native_host_net PRIVATE SOS_TEST_COMMANDS=1 NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
-add_test(NAME native_host_net COMMAND test_native_host_net)
 
 # src/make/: `make`. Its runs over directories of this PC beside GNU make's over the same.
 find_program(GNU_MAKE NAMES gmake make REQUIRED)

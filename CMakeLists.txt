@@ -727,6 +727,8 @@ set(SOS_SOURCES_NATIVE
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
+    src/net/progconn.c              # a program's connections (docs/design/program-net.md), and
+    src/core/secrets.c              # `secret`, whose secrets it may have sent on them
     src/make/makefile.c             # `make`, which starts the compiler
     src/make/make.c
     src/make/make_fs.c
@@ -737,7 +739,7 @@ set(SOS_SOURCES_PYTHON
     src/python/py_lang.c
 )
 if (NOT SOS_FEATURE_LUA)
-    list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c)
+    list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c src/script/script_codec.c)
 endif()
 if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script or a program
     list(APPEND SOS_SOURCES src/edit/taskscreen.c src/script/script_screen_view.c)
@@ -1241,10 +1243,6 @@ if (SOS_TEST_COMMANDS)
         set_source_files_properties(${BOX_SOURCES} PROPERTIES COMPILE_OPTIONS
             "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_BOX_TEST=1)
-    endif()
-    if (SOS_FEATURE_NATIVE)     # a program's connections, while their calls are provisional (program-net.md §2)
-        target_sources(sos PRIVATE src/net/progconn.c src/core/secrets.c src/script/script_codec.c)
-        set_source_files_properties(src/net/progconn.c src/core/secrets.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     endif()
     if (SOS_HAVE_FILES)         # `sd fault`
         target_sources(sos PRIVATE src/files/sdfault.c)

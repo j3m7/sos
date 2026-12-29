@@ -37,7 +37,9 @@ TEST(what_sends) {
     CHECK(!strcmp(s.from, "me@example.com"));
     CHECK(!parse("imap = a\nuser = me@example.com\nsmtp = b:587\n") && s.smtp_port == 587 && s.starttls);
     CHECK(!parse("smtp-security = tls\nimap = a\nuser = me@example.com\nsmtp = b:587\n") && !s.starttls);
-    CHECK(!parse("imap = a\nuser = me@example.com\nsmtp = b\nsmtp-security = starttls\n") && s.smtp_port == 465 && s.starttls);
+    CHECK(!parse("imap = a\nuser = me@example.com\nsmtp = b\nsmtp-security = starttls\n") && s.smtp_port == 587 && s.starttls);
+    CHECK(!parse("smtp-security = starttls\nimap = a\nuser = me@example.com\nsmtp = b:465\n") && s.smtp_port == 465 && s.starttls);
+    CHECK(!parse("smtp-security = tls\nimap = a\nuser = me@example.com\nsmtp = b\n") && s.smtp_port == 465 && !s.starttls);
     CHECK(!parse("imap = imap.gmail.com\nuser = me@example.com\nsmtp = b\n") && !s.append);
     CHECK(!parse("sent = append\nimap = imap.gmail.com\nuser = me@example.com\nsmtp = b\n") && s.append);
     CHECK(!parse("sent = server\nimap = a\nuser = b\nsmtp = b\nfrom = you@example.org\n") && !s.append);
