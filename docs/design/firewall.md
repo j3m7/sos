@@ -17,9 +17,10 @@ not part of this.
 
 ## 2. Why it can be small
 
-The board forwards nothing, so there are no other hosts' connections to follow, and lwIP already keeps
+What comes for the board itself is no other host's connection, and lwIP already keeps
 a list of the board's own sockets (its PCBs). **So the filter needs no table of its own.** It looks
-in lwIP's lists for what answers the board, and judges the rest by the rules:
+in lwIP's lists for what answers the board, and judges the rest by the rules. (What a board with forwarding
+passes between its two Wi-Fi networks has a judge and a small table of its own: [forwarding.md](forwarding.md) §4.)
 
 | What comes in | It answers the board if |
 |---|---|
@@ -44,9 +45,11 @@ judge what comes for them. An unmarked socket that isn't connected waits for an 
 
 ## 3. Rules
 
-    allow|drop|reject   WHAT   from ADDRESS[/LEN]|any   on INTERFACE|any
+    allow|drop|reject   WHAT   from ADDRESS[/LEN]|any   [to ADDRESS[/LEN]|any]   on INTERFACE|any
 
-- Read in order, and the first that fits decides. Up to 16.
+- A rule with `to` is only about what the board passes on for others, one without only about the board
+  ([forwarding.md](forwarding.md) §4).
+- Read in order, and the first that fits decides. Up to 16, and 8 more with `to`.
 - If none fits, the interface's policy decides: `open` or `closed` (§3.3).
 - A refusal is counted per rule and per interface. The log gets at most one line a minute.
 
@@ -186,7 +189,8 @@ be there to be locked out, or to type `fw keep`. `fw close` ends the connections
 that the rules in use wouldn't let in any more, and refuses if one's own is among them.
 
 Saved in the network record (settings-store.md §4): 16 rules of 12 bytes, and 2 bytes of policy for
-each of up to 4 interfaces; 208 bytes with the fields' headers.
+each of up to 4 interfaces; 208 bytes with the fields' headers. The 8 rules with `to` have a field of
+their own, 17 bytes each ([forwarding.md](forwarding.md) §4).
 
 ## 8. Decisions
 

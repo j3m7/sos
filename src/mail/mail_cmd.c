@@ -66,7 +66,7 @@ static void fail(shell_t *sh, const char *cmd, const char *what, const char *why
 // (permissions.md §8.1), so a scheduled mail command is that user's: their accounts, and no one
 // else's unless the entry is root's.
 uint16_t mail_caller_uid(const shell_t *sh) {
-    return sh->uid;
+    return shell_uid(sh);
 }
 
 // mail_old_store()'s words, and before them its scratch for the paths it looks at (so the

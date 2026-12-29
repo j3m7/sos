@@ -198,7 +198,7 @@ TEST(attach_takes_over_only_the_same_users_live_session) {
     sshd_poll();
     CHECK(stub_disconnected[0]);
     CHECK(slot_shell[0] == NULL && slot_shell[2] == bob1);
-    CHECK(!strcmp(bob1->sh.user, "bob"));
+    CHECK(!strcmp(bob1->sh.login_user, "bob"));
     CHECK(!strcmp(bob1->who, "bob/3"));
     CHECK(slot_shell[1] == root);
 }
@@ -266,7 +266,7 @@ TEST(an_attached_shell_keeps_its_user) {
     sshd_attach(&bob->sh, "d1");
     sshd_poll();
     CHECK(slot_shell[1] == d1);
-    CHECK(!strcmp(d1->sh.user, "bob") && d1->uid == bob_uid);
+    CHECK(!strcmp(d1->sh.login_user, "bob") && d1->uid == bob_uid);
     CHECK_EQ(detach_count(), 0);
 }
 

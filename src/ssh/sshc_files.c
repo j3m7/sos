@@ -20,7 +20,7 @@ const char *sshc_place(shell_t *sh, sshc_place_t *p, bool *said) {
     *said = false;
     memset(p, 0, sizeof(*p));
     p->who = files_cred(sh);
-    p->uid = sh->uid;
+    p->uid = shell_uid(sh);
     if (!sdcard_mount(sh)) {
         *said = true;
         return "no card";
@@ -29,7 +29,7 @@ const char *sshc_place(shell_t *sh, sshc_place_t *p, bool *said) {
         snprintf(p->dir, sizeof(p->dir), CARD_CONF "/ssh");
     else {
         char home[sizeof(p->dir) - 5];
-        files_home_dir(sh->uid, sh->user, home, sizeof(home));
+        files_home_dir(shell_uid(sh), shell_user(sh), home, sizeof(home));
         if (!strcmp(home, "/"))
             return "you have no home directory on this card to keep known hosts in";
         snprintf(p->dir, sizeof(p->dir), "%s/.ssh", home);

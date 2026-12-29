@@ -91,9 +91,9 @@ const char *httpd_reload(void) {
 }
 
 static const shell_io_t io = {.name = "ssh0"};
-static shell_t root = {.io = &io, .uid = 0, .user = "root"};
-static shell_t alice = {.io = &io, .uid = ALICE_UID, .user = "alice"};
-static shell_t nobody = {.io = &io, .uid = SHELL_UID_NOBODY, .user = ""};
+static shell_t root = {.io = &io, .login_uid = 0, .login_user = "root"};
+static shell_t alice = {.io = &io, .login_uid = ALICE_UID, .login_user = "alice"};
+static shell_t nobody = {.io = &io, .login_uid = SHELL_UID_NOBODY, .login_user = ""};
 
 static const char *type(shell_t *sh, const char *a, const char *b) {
     char w[3][64] = {"httpd"};

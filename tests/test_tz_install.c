@@ -579,7 +579,7 @@ TEST(from_is_roots_on_any_channel) {
     for (int who = 0; who < 3; who++) {
         start();
         sh.io = who == 0 ? &io_ssh : &io_console;
-        sh.uid = who == 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, root, an ordinary user
+        sh.login_uid = who == 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, root, an ordinary user
         if (who == 2)
             sh.io = &io_ssh;
         files_make_dirs(&FS_SYSTEM, CARD_CONF "/x", true);
@@ -957,7 +957,7 @@ TEST(setting_the_zone_is_roots_on_any_channel) {
         snprintf(config.tz_name, sizeof(config.tz_name), "Europe/Paris");
         snprintf(config.tz_rule, sizeof(config.tz_rule), "CET-1CEST,M3.5.0,M10.5.0/3");
         sh.io = who == 1 ? &io_console : &io_ssh;
-        sh.uid = who >= 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, the console, a user, a user
+        sh.login_uid = who >= 2 ? 1000 : SHELL_UID_ROOT;      // root over SSH, the console, a user, a user
         if (who == 3)
             sh.io = &io_console;                        // an ordinary user on the console's channel
         tz("Europe/Madrid");

@@ -49,6 +49,11 @@ bool route_out_source_ok(unsigned interface, uint32_t from);
 // The filter's and the table's number for an interface of lwIP's; FW_INTERFACES: neither knows it.
 unsigned route_out_number(const struct netif *n);
 
+// The packet that is being passed on (net/fw_in.h): it, and an error lwIP sends its sender in place of the
+// host it is for, leave by the route to where they go. Every other source has to be an address of the
+// board's. 0, 0: none.
+void route_out_pass(uint32_t from, uint32_t to);
+
 // lwIP's hooks, declared where it is given them (config/lwipopts.h): sos_ip4_route()
 // (LWIP_HOOK_IP4_ROUTE_SRC) never answers NULL, as lwIP would then choose itself. For what is to be
 // lost it names a sink, an interface that isn't in lwIP's list and answers ERR_RTE to every packet.

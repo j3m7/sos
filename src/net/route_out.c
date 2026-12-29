@@ -115,9 +115,21 @@ static struct netif *owner(const ip4_addr_t *address) {
     return found;
 }
 
+static uint32_t pass_from, pass_to;         // in network order
+
+void route_out_pass(uint32_t from, uint32_t to) {
+    pass_from = lwip_htonl(from);
+    pass_to = lwip_htonl(to);
+}
+
+static bool passes(const ip4_addr_t *src, const ip4_addr_t *dest) {
+    return pass_from && ((src->addr == pass_from && dest->addr == pass_to) ||
+                         (src->addr == pass_to && dest->addr == pass_from));
+}
+
 struct netif *sos_ip4_route(const ip4_addr_t *src, const ip4_addr_t *dest) {
     struct netif *n = NULL;
-    if (src && !ip4_addr_isany_val(*src)) {
+    if (src && !ip4_addr_isany_val(*src) && !passes(src, dest)) {
         n = owner(src);
     } else {
         route_found_t f = route_out_find(lwip_ntohl(dest->addr));

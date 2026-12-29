@@ -147,7 +147,7 @@ static unsigned entry_limit(const entry_t *e) {
 
 // Is entry e the caller's to see and change: root's every entry, a user's their own.
 static bool mine(const shell_t *sh, const entry_t *e) {
-    return shell_is_root(sh) || (sh && sh->io && sh->uid == e->uid);
+    return shell_is_root(sh) || (sh && sh->io && shell_uid(sh) == e->uid);
 }
 
 // --- the user's own notices and log (§8.1) ------------------------------------------------------
@@ -1553,7 +1553,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
 static void add(shell_t *sh, int argc, char **argv) {
     // Whose entry: the caller's, or for root with -u a user's (never from the line, §8.1).
     int first = 2;
-    uint16_t uid = sh->uid;
+    uint16_t uid = shell_uid(sh);
     char who[SHELL_USER_MAX + 1];
     if (argc > 2 && !strcmp(argv[2], "-u")) {
         if (!shell_is_root(sh)) {
@@ -1640,7 +1640,7 @@ static void add(shell_t *sh, int argc, char **argv) {
             }
         if (mine_n >= USER_ENTRIES) {
             shell_eprintf(sh, "cron: %s %d entries, the most a user has ('cron del' one)\n",
-                          uid == sh->uid ? "you have" : "that user has", USER_ENTRIES);
+                          uid == shell_uid(sh) ? "you have" : "that user has", USER_ENTRIES);
             return;
         }
         if (users_n >= USERS_ENTRIES) {
@@ -1702,7 +1702,7 @@ static void add(shell_t *sh, int argc, char **argv) {
     char when[64], shown[WHAT_SHOWN + 1];
     cron_sched_format(&tab[num - 1].sched, when, sizeof(when));
     what_shown(what, shown, sizeof(shown));
-    if (uid != sh->uid)
+    if (uid != shell_uid(sh))
         shell_log_change(sh, "cron: entry %u added for %s: %s '%s'", num, who, when, shown);
     else
         shell_log_change(sh, "cron: entry %u added: %s '%s'", num, when, shown);
@@ -1799,7 +1799,7 @@ static void del(shell_t *sh, int argc, char **argv) {
         cron_sched_format(&keep.sched, when, sizeof(when));
         what_shown(keep.what, shown, sizeof(shown));
         char of[SHELL_USER_MAX + 8] = "";
-        if (keep.uid != sh->uid && cron_port_user(keep.uid, of + 4, sizeof(of) - 4))
+        if (keep.uid != shell_uid(sh) && cron_port_user(keep.uid, of + 4, sizeof(of) - 4))
             memcpy(of, " of ", 4);
         else
             of[0] = 0;
@@ -1825,7 +1825,7 @@ static void del(shell_t *sh, int argc, char **argv) {
 static void cron_command(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : NULL;
     // The caller's own entries: a user, or root (§8.1). A shell with no user has none.
-    if (!shell_is_root(sh) && (!sh->io || sh->uid == SHELL_UID_NOBODY)) {
+    if (!shell_is_root(sh) && (!sh->io || shell_uid(sh) == SHELL_UID_NOBODY)) {
         shell_eprintf(sh, "cron: scheduled tasks are a user's\n");
         shell_job_failed(sh);
         return;

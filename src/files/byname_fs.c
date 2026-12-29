@@ -177,9 +177,9 @@ static __attribute__((noinline)) bool home_is_theirs(const fs_cred_t *who, uint1
 // whose home isn't theirs.
 static const char *search_user(const lookup_t *l) {
     const shell_t *sh = l->sh;
-    if (!shell_user_is_root(sh->uid) && sh->uid != SHELL_UID_NOBODY && sh->user[0] &&
-        home_is_theirs(l->who, sh->uid, sh->user))
-        return sh->user;
+    if (!shell_user_is_root(shell_uid(sh)) && shell_uid(sh) != SHELL_UID_NOBODY && shell_user(sh)[0] &&
+        home_is_theirs(l->who, shell_uid(sh), shell_user(sh)))
+        return shell_user(sh);
     return NULL;
 }
 

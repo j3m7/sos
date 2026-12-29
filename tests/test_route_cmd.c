@@ -122,13 +122,13 @@ const char *settings_network_change(settings_network_fn fn, void *arg) {
 }
 
 static const shell_io_t serial = {.name = "console", .console = true}, ssh_io = {.name = "ssh"};
-static shell_t console = {.io = &serial, .uid = 0, .user = "root"};
-static shell_t root = {.io = &ssh_io, .uid = 0, .user = "root"};        // from the LAN
-static shell_t later = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t far = {.io = &ssh_io, .uid = 0, .user = "root"};         // from behind the router
-static shell_t tunnel = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t script = {.io = &ssh_io, .uid = 0, .user = "root"};
-static shell_t alice = {.io = &ssh_io, .uid = 1000, .user = "alice"};
+static shell_t console = {.io = &serial, .login_uid = 0, .login_user = "root"};
+static shell_t root = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};        // from the LAN
+static shell_t later = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t far = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};         // from behind the router
+static shell_t tunnel = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t script = {.io = &ssh_io, .login_uid = 0, .login_user = "root"};
+static shell_t alice = {.io = &ssh_io, .login_uid = 1000, .login_user = "alice"};
 static int dns_used;
 void dns_servers_use(void) { dns_used++; }
 static uint64_t later_since, tunnel_since = 50 * S;

@@ -134,8 +134,8 @@ static int refusals(void) {
 #define admin_refusals refusals()
 
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
-    sh->uid = uid;
-    snprintf(sh->user, sizeof(sh->user), "%s", name);
+    sh->login_uid = uid;
+    snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 // The card's part of `user add` (files/sdcard.h): the user it was asked for, and the answer.
@@ -676,7 +676,7 @@ TEST(a_shell_is_named_by_who_holds_it) {
     ssh_user_sh.slot = 0;
     shell_who(&ssh_user_sh, who, sizeof(who));
     CHECK(!strcmp(who, "alice"));
-    ssh_user_sh.user[0] = '\0';
+    ssh_user_sh.login_user[0] = '\0';
     shell_who(&ssh_user_sh, who, sizeof(who));
     CHECK(!strcmp(who, "a script"));
     char tiny[4];
@@ -938,7 +938,7 @@ TEST(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused) {
         CHECK(strcmp(before, after) == 0);
         // And an ordinary user on the console's channel is no better off.
         gate_state();
-        console2_sh.uid = 1000;
+        console2_sh.login_uid = 1000;
         run_as(&console2_sh, gated[i].cmd, gated[i].args);
         CHECK_EQ(refusals(), 1);
         CHECK_EQ(saves, 0);
@@ -999,7 +999,7 @@ TEST(a_shell_is_root_by_its_user_and_the_console_by_its_channel) {
     CHECK(shell_require_root(&ssh_root_sh) && !shell_require_console(&ssh_root_sh));
     CHECK(strstr(errs, "this works only on the serial console (not over SSH, root or not)"));
     // A console shell that isn't root would not pass the root gate, but is on the console.
-    console_sh.uid = 1000;
+    console_sh.login_uid = 1000;
     CHECK(!shell_is_root(&console_sh) && shell_is_console(&console_sh));
     CHECK_EQ(shell_rights(&console_sh), SHELL_CONSOLE);
     CHECK(!shell_require_root(&console_sh) && shell_require_console(&console_sh));
@@ -1317,10 +1317,10 @@ TEST(id_shows_the_uid_the_gid_and_the_groups) {
     CHECK_EQ(failed, 0);
     CHECK_EQ(refusals(), 0);
     // A shell with no user is "nobody", with no groups; one whose user is gone shows the numbers.
-    ssh_user_sh.uid = SHELL_UID_NOBODY;
+    ssh_user_sh.login_uid = SHELL_UID_NOBODY;
     run_as(&ssh_user_sh, "id", "");
     CHECK_TEXT(out, "uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)\n");
-    ssh_user_sh.uid = 1234;
+    ssh_user_sh.login_uid = 1234;
     run_as(&ssh_user_sh, "id", "");
     CHECK_TEXT(out, "uid=1234 gid=1234 groups=1234\n");
     run_as(&ssh_user_sh, "id", "nobody");
