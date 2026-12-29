@@ -31,8 +31,8 @@ os.chdir(root)
 # layer, the read-ahead, the bus counters, `sd fault`, and the jobs of `sd scan` and `sd probe`. (card_job.c's core 1
 # part, the rings, logs nothing; its core 0 part calls log_msg() and isn't listed.)
 FILES = ["src/files/sdcard.c", "src/files/sdcrypt.c", "src/files/readahead.c",
-         "src/files/sdstat.c", "src/files/sdfault.c", "src/files/scan.c", "src/files/sd_scan.c",
-         "src/files/probe.c", "src/files/sd_probe.c"]
+         "src/files/sdstat.c", "src/files/sdfail.c", "src/files/sdfault.c", "src/files/scan.c",
+         "src/files/sd_scan.c", "src/files/probe.c", "src/files/sd_probe.c"]
 HELPER_FILE, HELPER, ALLOWED = "src/files/sdcard.c", "sd_log", "log_vmsg"
 LOG = re.compile(r"\blog_(?:msg|vmsg\w*)\b")
 STDIO = re.compile(r"\b(?:f?v?printf|f?puts|f?putc|putchar|fwrite|stdio_\w+)\s*\(")

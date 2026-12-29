@@ -388,8 +388,12 @@ SD_ERR_RE = re.compile(r"errors: since init (\d+) failed, (\d+) retried, (\d+) t
 
 
 def parse_sd_errors(out):
-    """The card's error counters since boot from `sd info`: (failed, retried, timeouts), or None."""
-    m = SD_ERR_RE.search(out)
+    """A mounted card's error counters since boot from `sd info`: (failed, retried, timeouts), or None.
+
+    `sd info` gives them for a card that isn't mounted, or that a card job has, too: None then, as its
+    callers take that for a card they can't use. Only a mounted one's volume line has its free space (a refused
+    one's says "not used")."""
+    m = SD_ERR_RE.search(out) if re.search(r"^volume: .* MB free", out, re.M) else None
     return tuple(int(x) for x in m.groups()[3:]) if m else None
 
 
