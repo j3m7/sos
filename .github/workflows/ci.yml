@@ -78,8 +78,11 @@ jobs:
                 apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/*) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
-                src/native/* | src/core/core1_regions.* | src/edit/taskscreen_abi.h | \
-                src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/mail/mime* | \
+                src/native/* | src/core/core1_regions.* | \
+                src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
+                src/shell/charwidth* | src/mail/* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
+                src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.h | src/core/memlimit.h | \
+                src/core/sealer.h | src/core/utf8cut.h | \
                 tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
               esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then

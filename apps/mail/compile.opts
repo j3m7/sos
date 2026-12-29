@@ -1,0 +1,7 @@
+-O2
+-MD
+-MP
+-I../../src
+-I../../sdk/view
+-DPROMPT_STOP_KEY=\"Ctrl-G\"
+-I.
