@@ -1,7 +1,7 @@
 # Two programs on core 1, taking turns when one waits
 
 Status (2026-12-29): **a design, nothing of it is built.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
-of core 1 ([program-end.md](program-end.md)), is in main. §9 has questions for the user, §10 says what is not verified.
+of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once; they are worked in. §9 has the user's answers and one open question, §10 says what is not verified.
 
 ## 1. What it gives, and what not
 
@@ -13,67 +13,69 @@ Two native programs run at once. While one waits for a key, a file, the network 
 **What stays as it is:**
 
 - **A program that computes keeps core 1** until its next call. The other one waits, however long that is. A compiler calls often, a program that only calculates doesn't.
-  The timer of step 3 ends this.
+  The timer of step 3 ends this, and question 5 has a way to end most of it sooner.
+- **Two connections for the whole board** (`TLS_MAX_USER_CONNS`), whoever opens them: programs, `fetch`, `http`. The IRC client holds one all the time and a mail sync takes one while it runs. A
+  third is refused, a scheduled sync's too. A connection needs 64 KB of free SRAM to start, so more than two isn't planned.
 - **A script or a card job needs core 1 alone.** With a mail reader open, `lua` is refused as today, and so is `sd check`. A script beside programs is step 3.
 - **One terminal shows one program.** A full-screen program can't be put aside with Ctrl-Z today, so two of them take two SSH sessions. A program without a full
   screen can run with `&`.
 - No pipes between two programs, no `ps` and `kill` (step 4).
 
-## 2. The runner becomes a small scheduler
+## 2. The runner takes turns
 
-**To `core1.c` it stays one task.** The kind `native` holds core 1 as long as any program runs, and its entry is a loop over two *places*. Scripts, card jobs and
-parking keep working by the rules they have. A second program is put into the free place of the running task; `core1_start()` isn't called for it.
+**To `core1.c` it stays one task.** The kind `native` holds core 1 as long as any program runs, and has two *places* for programs. Scripts, card jobs and parking
+keep the rules they have. A second program is put into the free place of the running task; `core1_start()` isn't called for it.
 
-Only core 0 ends the task: once both places are empty it tells the loop to return. If the loop decided that by itself, it could
-return just as core 0 fills a place.
+**Each place has a small stack for the runner,** 2 KB, out of the 32 KB core 1 has already. The code that serves a program's calls (`run_core1.c`) stays as it is, with its waits as
+loops. Only what a wait does changes: instead of putting core 1 to sleep, it hands over to the other place. Both stack pointers and their limits change hands, and nothing else of the
+runner's. (The first draft turned every wait into a state; this is less new code for the same.)
 
-**A place's life:**
-
-| State | Core 1 | Next |
-|---|---|---|
-| empty | leaves it alone | core 0 puts a program there |
-| clearing | clears its data memory, 64 KB at a time | loading |
-| loading | waits: core 0 reads the file | ready |
-| ready | goes into it when its turn comes | a call, a fault, the end |
-| asks | waits for core 0's answer | ready |
-| prints | waits for room in its output | ready |
-| sleeps | waits for its time | ready |
-| over | never touches it again | core 0 collects it: empty |
-
-- **After every call the other place is looked at first,** also after one the runner answers itself, like the clock. So a program gives way at each call, not
-  only when it has to wait.
+- **After every call the other place gets its turn first,** also after a call the runner answers itself, like the clock. So a program gives way at each call, not only when it has to wait.
 - **Nothing to do:** core 1 sleeps until core 0 wakes it or the earliest sleeper's time comes. One alarm is enough.
-- **One stack.** The waits are loops deep inside a call today (`print()`, `ask()`, `nap()`). Each becomes a state, so the runner never waits in the middle of
-  one program's call, and one stack does for both.
 
-**The switch itself** is small, because a program already stands still in `box_regs_t` at each call. What changes hands before going into the other one:
+**Before going into a program,** if the last one was the other:
 
 - the MPU's table (247 cycles, measured in multitasking.md §4.1);
 - the bounds the fault handler goes by (`fault_contain()`), set by core 1 now, together with the table;
 - which program the time counts for.
 
-If the same program goes on, none of it is needed.
+**What there is once today** and has to be there for each program:
+
+| | Where |
+|---|---|
+| The stop flag. Every wait on core 1 obeys it, so a Ctrl-C would stop both | `core1_task.stop` |
+| "Is it over?", which `run_host.c` asks as `core1_running()` | its files, its end, its shell's job, its screen |
+| How long it has ignored a stop, whether it was rung for, and why | `core1.c` |
+| Memory: the block and the arena. Core 1's runner gives out one, and only while it is idle | `core1.c` |
+| The MPU's table | `core1.c` |
+| The time on core 1, for `time` | `meter.c` |
+
+For native programs all of these move to the place. `core1_stop()` still means the whole task, and stops both: the commands that wipe the board need that, and they wait without the main
+loop, so the task has to be able to end without it.
+
+**The end of the task.** Only core 0 ends it, once both places are empty. From then until core 1 has returned, the task is *ending*: a new program waits for that, a moment, and isn't put into a
+place nobody looks at any more.
 
 ## 3. Ending one of the two
 
-**A mark in each program's registers.** Today one variable says which program is to be cut off (`cut` in `core1_box.c`). With two, a second cut could overwrite the
-first. So the mark moves into `box_regs_t`. The way in looks at it, and so does the doorbell's handler. Scripts use the same.
+**The bell only says "look".** Today the doorbell's handler decides itself whether the program is to be left. With two programs and one bell that goes wrong: a ring for B that comes while the runner is about to
+go into A would be used up, and nobody would look at B again. So:
 
-**One that isn't running.** Say B is to end while A computes. B's memory can't be freed until it is certain that the runner won't touch B again, and the runner can't say
-so: A has the core. The doorbell answers it. Its handler finds one of three things:
+- Core 0 writes a mark in the place, and rings. The mark lies outside what the start of a program fills in, which would wipe it.
+- If a program runs, the handler saves it where it stands, as at a call, and goes back to the runner. It decides nothing.
+- If the runner runs, the ring is counted. The way into a program compares the count with that of the runner's last look, and turns back if there was a ring since.
+- The runner looks at both marks. A marked program is over; the other one goes on exactly where it was.
 
-| It finds | It does |
-|---|---|
-| B running | leaves B, as today |
-| A running | the runner stands still in its call into A, so it isn't touching B. The handler marks B as over |
-| the runner itself | nothing. The runner sees the mark before it touches B again |
+Only the runner ever says that a program is over, and it does so while it isn't in the middle of anything of that program's. So core 0 can free the memory. This works too while the other
+program computes. A start clears its own place's mark and never the bell.
 
-For this the runner has to look at the places anew each time it comes back from a program, and keep no pointer to the other one across that.
+**What is new in it:** a program is interrupted at any instruction and goes on later. Its registers are complete then: the hardware has put one half on its stack, floating point included, and the way back to the
+runner saves the other. Step 3's timer needs the same.
 
-**Then as in step 1:** its files and connections are closed, its memory is freed, its shell says why. The other program goes on.
+**Then as in step 1:** its files and connections are closed, its memory is freed at once, also while the other one runs, and its shell says why.
 
-**The stop rule for each.** How long a stop may be ignored (`core1_stoprule.h`) is counted per program: 1 s for native ones. A program that waits because the other one
-computes hasn't ignored anything, but may be marked over all the same.
+**The stop rule for each.** How long a stop may be ignored (`core1_stoprule.h`) is counted per program: 1 s for native ones. The wait for the bell's effect ends with *that* program. Were it to wait for
+the whole task as today, core 1 would be reset 100 ms after every clean cut.
 
 **The last resort** resets core 1 and so ends both. Each shell is told. It hasn't come on a board yet.
 
@@ -86,7 +88,7 @@ computes hasn't ignored anything, but may be marked over all the same.
 | | Today | With two |
 |---|---|---|
 | Files | one table, 6 files | one each |
-| Connections | one table, 2 connections | one each |
+| Connections | one table, 2 connections | one each, but 2 open on the whole board (§1) |
 | Full screen (`taskscreen.c`) | one on the board | one for each program, in different sessions |
 | The question at the terminal, standard input, the output's end | one | one each |
 | The number by which a shell's job knows its program | one | the same kind, looked up in both places |
@@ -102,12 +104,12 @@ the second program comes.
 
 **Memory:**
 
-- **PSRAM.** A program gets 2 MB, or more if its file asks for it, as today. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all. Together 7.6 MB of the pool's
-  8.4 MB, of which the file system had 0.25 MB on dev-3. **It fits, but barely,** and only while the free memory is in one piece.
+- **PSRAM.** The pool is a little under 8 MiB. A program gets 2 MiB, or more if its file asks for it, as today. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all.
+  With what the file system holds, that is close to all there is. **It may fit, and may not:** the free memory also has to be in one piece. It is tried on dev-3 before anyone relies on it.
 - When there isn't enough: `native: not enough memory: 1.2 MB is free in one piece, it needs 2 MB`.
-- **SRAM.** About 7 KB more for the second one's mailbox and output, and its connections' TLS state when it has any.
+- **SRAM.** About 7 KB more for the second one's mailbox and output, a few KB for its table of files and its arguments, and what its connection takes when it has one.
 
-**Files.** The board has 16 open files, 12 of them for ordinary users. Two programs with 6 each could take all 12, and everybody else's file commands would then fail (question 3).
+**Files.** The board has 16 open files, 12 of them for ordinary users. Two programs with 6 each could take all 12, and everybody else's file commands would then fail. It stays so for now (§9).
 
 **Two programs on the same data** aren't new: cron and a shell can already work on one file. A file open for writing can't be opened for writing a second time, and the mail programs use that as their
 lock ([mail-program.md](mail-program.md) §6).
@@ -138,40 +140,50 @@ Each a pull request of its own, with a review:
 | # | What | Judged by |
 |---|---|---|
 | 1 | The time for each kind of call in `load polls` | figures from dev-3, while someone types over SSH |
-| 2 | Core 0's state as a structure, still with one program | no change to be seen, the same times |
-| 3 | The runner's waits as states, the mark in the registers, still with one place | step 1's tests; one program is as fast as before |
-| 4 | The second place: start, stop, `core1`, cron, screens | §8 |
+| 2 | Core 0's side as a structure for each program: also its memory, its table, its stop, its end. Still one program | no change to be seen, the same times |
+| 3 | The runner's stacks and turns, the bell that only says "look". SOS still starts one program; QEMU's and the PC's tests run two | step 1's tests on the board; two programs in QEMU; one is as fast as before |
+| 4 | The second program, without a full screen: start, stop, `core1`, `&` | §8, without screens |
+| 5 | Two full screens; cron | the rest of §8 |
 
-2 and 3 change how things are built and nothing else, so a mistake in them shows before two programs can hide it.
+In 2 and 3 nothing changes for the user, so a mistake in them shows before two programs can hide it.
 
 ## 8. Tests
 
-**In QEMU,** with the real switch and fault handler: two programs that call, sleep, fault and are cut, with the ring at any instruction, above all while the *other* one runs. After each switch
-every register is looked at. `run.sh repairs` gets the new rules.
+**In QEMU,** with the real switch and fault handler: two programs that call, sleep, fault and are cut, with the ring at any instruction: in the runner, on the way in, in the marked program and in the other one, which has to
+go on with every register as it was. `run.sh repairs` gets the new rules.
 
-**On the PC:** the order of turns, the states, and core 0's side with two programs, one ending while the other has a request open, a file open or a screen.
+**On the PC:** the order of turns, the states, and core 0's side with two programs, one ending while the other has a request open, a file open or a screen; a start while the task is ending.
 
 **On dev-3:**
 
 - every hostile program beside a good one, which has to finish with the right result;
 - 1,000 starts and ends in one place while a program in the other keeps checking its own memory;
 - two full screens in two sessions; one ends, the other goes on;
-- a mail sync from cron beside an open mail reader; a compile beside it;
+- a mail sync from cron beside an open mail reader; a compile beside it, if the memory is enough;
 - a program that computes for a minute beside one that is stopped: it is gone within 2 s;
 - a program alone, timed against main. **Not slower than the runs differ,** or the step isn't done.
 
 No soak without the user's word.
 
-## 9. Questions
+## 9. Answers and a question
 
-1. **May one user have both places?** Recommended: yes. Today one user can hold all of core 1. The price is that others then wait, until they or root look at `core1`.
-2. **Two full screens at once, in two sessions?** Recommended: yes. Without it a mail reader and an IRC client can't be open together, which is what this step is for.
-3. **Files:** two programs can use up what ordinary users have. Recommended: leave 6 each and see. The alternative is a larger table for the board, which costs memory all the time.
-4. **A program with `&` or from cron while someone wants the place:** recommended: first come, first served, no priorities.
+The user, 2026-12-29, all as recommended:
+
+1. **One user may have both places.** Others then wait, until they or root look at `core1`.
+2. **Two full screens at once,** in two sessions.
+3. **6 open files for each program,** though two can use up the 12 of ordinary users. A larger table would cost memory all the time.
+4. **First come, first served,** no priorities, also for `&` and cron.
+
+Open:
+
+5. **May core 0's answer interrupt a program that computes?** With §3 a ring can do that at any time. Core 0 would ring when it has something for a program that waits, a key for the mail reader say, and that one would have
+   its turn at once while a calculation in the other place stands still for a moment. Recommended: yes, as a sixth pull request, once the five work. Then only two programs that *both* compute need step 3's timer.
+   The price: a program is interrupted more often, and how much that slows it has to be measured.
 
 ## 10. Not verified
 
 - The time of a switch inside SOS, and what the shared cache costs when both run from PSRAM.
-- That the compiler and the mail reader fit together on a board in use. The figures above are added up, not tried.
+- That the compiler and the mail reader fit together on a board in use.
+- That 2 KB is enough for each of the runner's stacks, with an interrupt on top. It is measured, in step 3.
 - How much SRAM two programs with TLS connections take.
 - How long core 0's calls take, by kind (§7, 1).
