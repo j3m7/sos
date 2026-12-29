@@ -16,7 +16,6 @@
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"
-#include "script/script_rights.h"
 #include "shell/byname.h"
 #include "shell/words.h"
 
@@ -1536,7 +1535,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
             return why;
         }
         // A program of root's runs as "nobody" (native.md §5).
-        const fs_cred_t *as = program && probe ? cron_port_cred(script_uid_of(uid)) : who;
+        const fs_cred_t *as = program && probe ? cron_port_cred(shell_user_is_root(uid) ? SHELL_UID_NOBODY : uid) : who;
         const char *no = probe ? as ? cron_port_may_run(as, path) : "no credential record" : NULL;
         if (no) {
             snprintf(why, size, "%.64s: %s", w.v[at], no);
