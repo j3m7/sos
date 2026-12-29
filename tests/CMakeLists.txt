@@ -1133,6 +1133,12 @@ add_executable(test_updwrite test_updwrite.c ${SOS_ROOT}/src/core/updwrite.c
 target_include_directories(test_updwrite PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updwrite COMMAND test_updwrite)
 
+# src/core/updboard.c: the boards an image can be for, against the slots' and the stores' sizes.
+add_executable(test_updboard test_updboard.c ${SOS_ROOT}/src/core/updboard.c)
+target_include_directories(test_updboard PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_updboard PRIVATE FLASHLAYOUT_H="${SOS_ROOT}/src/core/flashlayout.h")
+add_test(NAME updboard COMMAND test_updboard)
+
 # src/core/updrules.c: which images `update install` takes.
 add_executable(test_updrules test_updrules.c ${SOS_ROOT}/src/core/updrules.c
     ${SOS_ROOT}/src/core/slot.c ${SOS_ROOT}/src/core/bootkey.c)
@@ -1828,6 +1834,12 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_include_directories(test_k256 PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_k256 PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
     add_test(NAME k256 COMMAND test_k256)
+
+    # src/core/keyfile.c: signing keys in PEM files, as OpenSSL writes them.
+    add_executable(test_keyfile test_keyfile.c ${SOS_ROOT}/src/core/keyfile.c)
+    target_include_directories(test_keyfile PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_keyfile PRIVATE OpenSSL::Crypto)
+    add_test(NAME keyfile COMMAND test_keyfile)
 
     # src/core/keyadd.c: the keys and signatures pasted for `bootkey add`, against OpenSSL's.
     add_executable(test_keyadd test_keyadd.c ${SOS_ROOT}/src/core/keyadd.c ${SOS_ROOT}/src/core/k256.c
@@ -3226,6 +3238,7 @@ if (TARGET wolfcrypt_sp_host)
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(keyadd LINK wolfcrypt_sp_host)
 endif()
+sos_fuzz(keyfile ${SOS_ROOT}/src/core/keyfile.c)    # a signing key's PEM file
 sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(http_req ${SOS_ROOT}/src/httpd/http_req.c ${SOS_ROOT}/src/httpd/httpd_path.c)
