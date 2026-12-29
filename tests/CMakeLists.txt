@@ -4212,6 +4212,8 @@ if (TARGET wolfcrypt_host)
         a_format_is_refused_when_the_erase_left_data
         a_format_with_erase_needs_an_erase_command
         a_format_says_where_the_card_stopped
+        a_format_names_the_write_that_ended_it
+        a_retry_keeps_the_first_failure
         failed_writes_are_said_together
         a_format_stops_when_an_erase_is_refused
         a_format_stops_when_an_erase_is_late

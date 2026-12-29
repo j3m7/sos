@@ -305,8 +305,9 @@ static __attribute__((noinline)) void say_failed_write(uint32_t sector, uint32_t
 
 static void failed_writes_end(void) {
     if (failed_writes.held)
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: %lu more writes failed, in sectors %lu to %lu "
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: %lu more write%s failed, in sectors %lu to %lu "
                "('sd info' keeps the first failure)", (unsigned long)failed_writes.held,
+               failed_writes.held == 1 ? "" : "s",
                (unsigned long)failed_writes.from, (unsigned long)failed_writes.to);
     memset(&failed_writes, 0, sizeof(failed_writes));
 }
@@ -624,7 +625,10 @@ static block_dev_err_t write_blocks_fed(sd_card_t *c, const uint8_t *buf, uint32
     if (r == SD_BLOCK_DEVICE_ERROR_NONE) {
         card_wait_progress();
         SDSTAT_COUNT(sectors_written, count);
-        sdfail_worked(&sdstat.failed, SDFAIL_WRITE);
+        // Not in a format: lwext4 lets go of its blocks after the write that ended it, and one of
+        // those may work.
+        if (!format_job)
+            sdfail_worked(&sdstat.failed, SDFAIL_WRITE);
         if (failed_writes.said)
             failed_writes_end();
     } else {
@@ -802,6 +806,8 @@ static block_dev_err_t read_blocks_layer(sd_card_t *c, uint8_t *buf, uint32_t se
                (unsigned long)sector);
         SDSTAT_COUNT(failed_reads, 1);
         sdstat.last_error = (int)SD_BLOCK_DEVICE_ERROR_CRC;
+        note_first(SDFAIL_READ, sector, count, SD_BLOCK_DEVICE_ERROR_CRC,
+                   spi_get_baudrate(spi.hw_inst) / 1000);
         clock_judge(c, bus_errors(), SD_BLOCK_DEVICE_ERROR_CRC);   // as the card's own would be
         return SD_BLOCK_DEVICE_ERROR_CRC;
     }
@@ -1049,10 +1055,8 @@ static DSTATUS init_layer(sd_card_t *c) {
         sdstat.last_init_failed = (st & STA_NOINIT) != 0;
         if (sdstat.last_init_failed)
             sdstat.init_fails++;
-        else {
+        else
             sdstat.ever_ok = true;
-            sdstat.failed.over = true;      // the card answers: what fails next is something new
-        }
     }
     if (st & STA_NOINIT) {
         crypt_off();
@@ -2010,6 +2014,9 @@ uint32_t sdcard_generation(void) {
 
 void sdcard_count_mount(void) {
     mount_generation++;
+    // What fails next is something new. A start alone doesn't say that: a card can answer it and give
+    // no data, and the retry of every minute would put that in place of what failed first.
+    sdstat.failed.over = true;
     memset(&reads_said, 0, sizeof(reads_said));     // it may be another card
 }
 
@@ -2989,8 +2996,10 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
         *sectors = hold_raw_sectors;
     }
     card_wait_end(NULL, true);
-    if (*sectors)
+    if (*sectors) {
+        sdstat.failed.over = true;              // what fails in the job is something new
         return true;
+    }
     snprintf(why, why_len, "%s", no);
     sdcard_hold_end();
     return false;
@@ -3796,6 +3805,7 @@ void sdcard_command(shell_t *sh, char *args) {
         char progress[CARD_JOB_LINE];
         if ((!sub || !strcmp(sub, "info")) && !arg && card_job_progress(progress, sizeof(progress))) {
             shell_printf(sh, "in use: %s\n", progress);
+            say_errors(sh);
             return;
         }
         shell_eprintf(sh, "%s\n", busy_msg());

@@ -68,7 +68,7 @@ TEST(texts) {
     fails(SDFAIL_WRITE, 234636856);
     first.who = NULL;
     sdfail_when(&first, 2039694000, text, sizeof(text));
-    CHECK(is("the first of 2 in a row, 7 min ago (uptime 1569 s), at 36.3 MHz, 1790 MB written "
+    CHECK(is("the first of 2 failures, 7 min ago (uptime 1569 s), at 36.3 MHz, 1790 MB written "
              "since the card was started"));
     first.op = SDFAIL_SYNC;
     sdfail_what(&first, text, sizeof(text));
@@ -79,7 +79,7 @@ TEST(texts) {
     first.count = 1;
     first.code = 32768;
     sdfail_what(&first, text, sizeof(text));
-    CHECK(is("reading 1 sector at 234636848: the card can't read them (32768)"));
+    CHECK(is("reading 1 sector at 234636848: the card can't read the data (32768)"));
 }
 
 // The longest texts fit what sdcard.c gives them (200, and 128 for a job's end).

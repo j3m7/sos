@@ -30,13 +30,13 @@ const char *sdfail_words(int code) {
         { 1 << 7, "the card didn't answer" },
         { 1 << 3, "the card isn't started" },
         { 1 << 5, "the card is write protected" },
-        { 1 << 15, "the card can't read them" },
+        { 1 << 15, "the card can't read the data" },
         { 1 << 8, "the data was damaged on the way (CRC)" },
         { 1 << 10, "the card failed the write" },
         { 1 << 12, "the card is still busy erasing" },
         { 1 << 11, "the erase took too long" },
         { 1 << 9, "the card failed the erase" },
-        { 1 << 2, "the card refused the address" },
+        { 1 << 2, "the address, or the card's state, was refused" },
         { 1 << 1, "the card doesn't know the command" },
     };
     for (unsigned i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
@@ -64,7 +64,7 @@ void sdfail_what(const sdfail_t *f, char *out, size_t cap) {
 void sdfail_when(const sdfail_t *f, uint64_t now_us, char *out, size_t cap) {
     char row[40] = "", ago[24];
     if (f->in_a_row > 1)
-        snprintf(row, sizeof(row), "the first of %lu in a row, ", (unsigned long)f->in_a_row);
+        snprintf(row, sizeof(row), "the first of %lu failures, ", (unsigned long)f->in_a_row);
     uint32_t s = now_us > f->at_us ? (uint32_t)((now_us - f->at_us) / 1000000) : 0;
     if (s < 120)
         snprintf(ago, sizeof(ago), "%lu s", (unsigned long)s);

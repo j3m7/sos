@@ -79,7 +79,8 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   sectors at 234636848 failed (128): the card didn't answer`), and then says how many more there
   were and where. `sd info` keeps the first of them (`failed: ...`: the sector, the reason, the
   time, the card job, the SPI clock, how much had been written), for an unmounted card too, until the board
-  restarts: read it before that. An `sd format` that the card ended says the same in its last line.
+  restarts: read it before that. An `sd format` that the card ended while the file system
+  was being made names that sector, the reason and the clock too.
 - A card can hang so that it answers nothing until its power is cut (seen once, in a test). A
   reset of the board, a flash or `sd mount` doesn't help, since the card keeps its power. The board
   runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.

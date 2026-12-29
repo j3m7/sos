@@ -714,8 +714,10 @@ the driver calls from inside itself counts and returns**: no formatting, no log,
 A card that stops answering fails every call after it, and the log in RAM (4 KB) is soon full of
 those. `sdstat.failed` keeps the first failure of the last run of them: what was asked, where,
 the driver's code, the time, the card job, the clock and the sectors written since the card was started.
-A write that works ends a run, and so does a start of the card that works; a read ends only a run that
-began with a read. The record stays until another run begins. `sd info` shows it, mounted or
+A write that works ends a run (not in a format, where lwext4 lets go of its blocks after the write
+that failed), and so do a mount that works and a card job that has the card; a read ends only a run
+that began with a read. A start of the card alone doesn't: the retry of every minute can start a
+card that then gives no data. The record stays until another run begins. `sd info` shows it, mounted or
 not, and `format_run()` words a failed format with it. Of a run's failed writes `sdcard.c` logs
 the first `SDFAIL_WRITES_SAID`, then one line for the others: when a write works, the card is
 started again, its job ends, or a second after the last (`sdcard_poll()`).

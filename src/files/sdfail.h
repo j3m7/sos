@@ -42,7 +42,8 @@ typedef struct {
 void sdfail_note(sdfail_t *first, const sdfail_t *now);
 
 // A read or a write that worked. It ends a run, but a read doesn't end one that began otherwise: a
-// card can go on reading and take no more writes.
+// card can go on reading and take no more writes. sdcard.c ends one too when a mount worked, or a card
+// job has the card, started; and lets no write end one in a format.
 void sdfail_worked(sdfail_t *first, sdfail_op_t op);
 
 // The driver's code in words: "the card didn't answer". Never NULL.
@@ -50,7 +51,7 @@ const char *sdfail_words(int code);
 
 // "writing 8 sectors at 234636848: the card didn't answer (128)"
 void sdfail_what(const sdfail_t *f, char *out, size_t cap);
-// "the first of 66 in a row, 8 min ago (uptime 1569 s), in sd format, at 36.3 MHz, 1790 MB written
+// "the first of 66 failures, 8 min ago (uptime 1569 s), in sd format, at 36.3 MHz, 1790 MB written
 // since the card was started"
 void sdfail_when(const sdfail_t *f, uint64_t now_us, char *out, size_t cap);
 // The end of a card job's own words: "the card didn't answer at sector 234636848, 1790 MB written,
