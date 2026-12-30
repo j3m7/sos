@@ -319,8 +319,9 @@ the hash at most, and anyone who can put a file in front of root could have it i
 The check is our own, `src/core/k256.c`, on wolfCrypt's big numbers. wolfCrypt has the curve too,
 for about 2 KB, but only with `WOLFSSL_CUSTOM_CURVES`: TLS would then offer secp256k1, and accept
 certificates that bring their own curve parameters, a known way to forge them. `k256.c` only checks,
-so it handles no secrets, and the host tests compare it with OpenSSL. Its time on the RP2350 is
-still to be measured. A second, Ed25519 signature beside the image would avoid it, but it is one
+so it handles no secrets, and the host tests compare it with OpenSSL. It takes at most 0.42 s on a Pico 2 W and
+0.2 s on a Plus 2 W ([signing.md](signing.md) §9). `sign`, which makes such signatures on a board, uses
+wolfCrypt's curve with a patch that keeps it out of TLS (§4 there), and `k256.c` checks what it made. A second, Ed25519 signature beside the image would avoid it, but it is one
 more file to make, copy and lose.
 
 **The signature must cover what runs.** It covers what the image's load map lists and the words of

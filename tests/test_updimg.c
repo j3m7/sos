@@ -54,6 +54,36 @@ TEST(what_our_build_makes) {
         }
 }
 
+// Signing an image gives, byte for byte, the one built signed.
+TEST(signed_anew) {
+    static uint8_t want[sizeof(img)];
+    static uint8_t pub[64], sig[64], hash[32];
+    for (int was = 0; was < 2; was++)
+        for (unsigned loads = 1; loads <= 2; loads++) {
+            build(true, loads);
+            uint32_t want_len = len;
+            memcpy(want, img, len);
+            for (int i = 0; i < 16; i++) {      // as make_image() puts them
+                memset(pub + 4 * i, i + 1, 4);
+                memset(sig + 4 * i, i + 17, 4);
+            }
+            CHECK_EQ(parse(), UPDIMG_OK);
+            memcpy(hash, out.hash, 32);
+            build(was, loads);
+            CHECK_EQ(parse(), UPDIMG_OK);
+            if (was)                            // another's signature
+                memset(img + out.hashed + 4, 0x77, 128);
+            updimg_signed_t s;
+            updimg_sign_start(img, img + def, &out, pub, &s);
+            CHECK_EQ(s.at, def);
+            updimg_sign_finish(&s, hash, sig);
+            CHECK_EQ(s.at + s.len, want_len);
+            CHECK_EQ(s.len - (len - def), was ? 0 : UPDIMG_SIGN_ADDS);
+            CHECK(s.len <= UPDIMG_BLOCK_MAX);
+            CHECK(!memcmp(s.block, want + def, s.len));
+        }
+}
+
 TEST(sizes) {
     build(true, 2);
     CHECK_EQ(updimg_parse(img, img + len - UPDIMG_TAIL, len, len, &out), UPDIMG_OK);
@@ -129,4 +159,4 @@ TEST(what_it_refuses) {
     }
 }
 
-TEST_MAIN(RUN(what_our_build_makes); RUN(sizes); RUN(any_bit_changed); RUN(what_it_refuses);)
+TEST_MAIN(RUN(what_our_build_makes); RUN(signed_anew); RUN(sizes); RUN(any_bit_changed); RUN(what_it_refuses);)
