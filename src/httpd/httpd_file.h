@@ -60,13 +60,15 @@ typedef struct {
 // Find what p names and see that it may be served and can be opened now. One name of the path is
 // looked at a call, since each look walks the card from its root and a path may have over a hundred:
 // HTTPD_FILE_MORE until it is known, and the next call (with the same p and f) goes on. f->step is 0
-// for the first; *f isn't open before or after any, but for the list of HTTPD_FILE_LIST. With `gzip`, the file's ".gz" copy is found in
-// its place when there is one that may be served too.
+// for the first. With `gzip`, the file's ".gz" copy is found in its place when there is one that may
+// be served too. With HTTPD_FILE_OK the file is left open, giving way (FS_O_YIELD), as the list of
+// HTTPD_FILE_LIST is: httpd_file_close() before *f goes, and after a look-up that is given up.
+// Before a first look-up *f is zeroed, or closed.
 httpd_file_result_t httpd_file_find(const httpd_path_t *p, const httpd_conf_t *conf, bool gzip,
                                     httpd_file_t *f);
 
-// Up to n bytes from `at`, into buf: HTTPD_FILE_OK with *got, 0 of them only at the end. Leaves
-// the file open until its end, or a failure; httpd_file_close() before *f goes.
+// Up to n bytes from `at`, into buf: HTTPD_FILE_OK with *got, 0 of them only at the end. Opens the
+// file again if someone took it, and closes it at its end or at a failure.
 httpd_file_result_t httpd_file_read(httpd_file_t *f, uint64_t at, void *buf, size_t n,
                                     size_t *got);
 void httpd_file_close(httpd_file_t *f);

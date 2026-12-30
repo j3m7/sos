@@ -188,7 +188,7 @@ would make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So the server op
 someone takes the file. For each chunk:
 
 1. wait until the transport has room for a chunk;
-2. read. If the handle was revoked, or isn't open yet: open the name, and compare the card
+2. read, from the handle the look-up opened (§5). If it was revoked: open the name again, and compare the card
    (`fs_card_id()`), identity, size and time with what was found (§5);
 3. write the chunk to the transport.
 
@@ -383,9 +383,9 @@ so whoever waits for room comes before the one that had it last.
 |---|---|
 | Static, when built | 7.7 KB (measured, Debug): `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots. Flash: 12 KB |
 | Heap, started and idle | the rules, 0.8 KB; none without a rules file |
-| Heap, per connection | 2.5 KB: the head's buffer, the path and the file's identity; and 2.9 KB more to receive with, until the head is in |
+| Heap, per connection | 2.5 KB while the request is looked up: the head's buffer (2 KB), the path and the file's handle; and 2.9 KB more to receive with, until the head is in. 0.5 KB once the response head is written, when the head's buffer is given back |
 | Heap, while any is open | the chunk buffer, 2.9 KB |
-| **Heap, 4 connections** | **13 KB sending, 24 KB at most** (all 4 heads still coming in) |
+| **Heap, 4 connections** | **5 KB sending, 24 KB at most** (all 4 heads still coming in) |
 
 So it fits both boards. A connection is taken only while the heap's 64 KB reserve stays free;
 otherwise it gets a 503 from static text.

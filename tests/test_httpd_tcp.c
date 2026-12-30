@@ -324,6 +324,21 @@ static httpd_status_t now_is(void) {
 
 // --- the tests ----------------------------------------------------------------------------------
 
+// The request's head is given back once the response head is written: a client that takes its time
+// holds the chunk buffer, shared, and the file's record only.
+TEST(the_requests_head_is_given_back) {
+    begin();
+    client_t *c = dial(0, 1460, 65535);
+    c->quiet = true;
+    passes(10);
+    int held = blocks;                  // among them the request's head and the receive buffer
+    say(c, GET_BIG);
+    passes(20);
+    CHECK(c->len > 0);
+    CHECK_EQ(blocks, held - 2);         // both given back
+    end();
+}
+
 TEST(a_download) {
     begin();
     client_t *c = dial(0, 1460, 65535);
@@ -830,6 +845,7 @@ static void net_up(void) {
 TEST_MAIN(
     net_up();
     RUN(a_download);
+    RUN(the_requests_head_is_given_back);
     RUN(a_refused_post);
     RUN(never_closing);
     RUN(more_than_there_are_places);
