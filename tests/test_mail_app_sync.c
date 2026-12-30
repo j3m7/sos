@@ -1002,7 +1002,7 @@ TEST(the_cards_reads) {
     index_let_go(&ix);
     CHECK_EQ(opened, 1u);
     CHECK_EQ(nfds, 0u);
-    index_hold(&ix);                                // another in its place meanwhile: this one is read to its end, or that one is
+    index_hold(&ix);                                // another in its place meanwhile, which SOS refuses and a PC doesn't: this one is read to its end, or that one is
     CHECK(unlink(path) == 0);
     index_load(path, 5, &other_one);
     for (uint32_t uid = 30; uid; uid--)

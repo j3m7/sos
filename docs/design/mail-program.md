@@ -51,8 +51,8 @@ index.
 header only. The pending flags, DELETE, MOVE and their targets go.
 
 **The index** gets a bit in each record for "header only", which the reader takes from the state today,
-and is version 2 by that: the firmware takes it for no index. There is no `.idx.new`: the sync has all summaries in memory and writes
-them once, at a folder's end.
+and is version 2 by that: the firmware takes it for no index. The sync writes it once, at a
+folder's end; until then the new summaries that don't fit in memory wait in `<folder>.idx.new`.
 
 ## 4. Flags
 

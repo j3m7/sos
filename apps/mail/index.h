@@ -9,8 +9,9 @@
 // takes it for no index. What a record says never changes while the message is here, so an old one is never wrong.
 //
 // The records stay on the card: in memory is which message has one and where, and a few blocks of them. The file is open only
-// while one is read, or all are looked through, so that a sync can put another in its place; a record that isn't where it was is looked for anew. Those that a sync
-// makes wait in a block of memory, and what doesn't fit there in <index>.new, until index_save() puts all of them together.
+// while one is read, or all are looked through: SOS doesn't let a sync put another in its place meanwhile, and that sync's
+// summaries are made by the next one. A record that isn't where it was is looked for anew. Those that a sync makes wait
+// in a block of memory, and what doesn't fit there in <index>.new, until index_save() puts all of them together.
 
 #ifndef MAIL_APP_INDEX_H
 #define MAIL_APP_INDEX_H
@@ -62,7 +63,8 @@ void index_tidy(const char *path);      // removes the <path>.new of a sync that
 // The message's record: false if there is none, or it can't be read. Only for what index_load(), index_save() or index_sort() left sorted.
 bool index_get(index_t *x, uint32_t uid, mail_index_rec_t *r, bool *header_only);
 
-// Around many index_get() in a row: the file stays open, or each block opens it. No more than that: without them all is the same.
+// Around many index_get() in a row, and nothing else of these: the file stays open, or each block opens it. For a moment only:
+// no sync can put another in its place until it is let go.
 void index_hold(index_t *x);
 void index_let_go(index_t *x);
 
