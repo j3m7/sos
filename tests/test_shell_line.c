@@ -255,6 +255,8 @@ static void fake_raw_key(shell_t *sh, int key, void *arg) {
     if (n_raw_keys < 64)
         raw_keys_got[n_raw_keys] = key;
     n_raw_keys++;
+    if (key == 'F')                     // this one took all a pass has
+        shell_raw_pass_full(sh);
     if (key == 0x11)
         raw_quit = true;
 }
@@ -2589,6 +2591,93 @@ TEST(pipe_to_more_leaves_a_full_screen_program_alone) {
     CHECK(!shell_job_running(&sh));
     CHECK_EQ(paged_calls, 0);
     CHECK_EQ(raw_keys_got[0], 'x');
+}
+
+// A key handler that says its pass is full gets the keys after that one in the next pass: all of
+// them, in order, those still in the channel behind them.
+TEST(a_full_raw_pass_keeps_the_keys_after_it_for_the_next) {
+    start(&io_plain);
+    type("raw\r");
+    char in[80];
+    for (int i = 0; i < 60; i++)
+        in[i] = (char)('a' + i % 26);
+    in[3] = in[40] = 'F';
+    fake.in = in;
+    fake.in_len = 60;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 4);
+    CHECK_EQ(fake.in_pos, 32);              // one read: the rest waits in the channel
+    shell_poll(&sh);                        // what was held, then the channel again
+    CHECK_EQ(n_raw_keys, 41);
+    shell_poll(&sh);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 60);
+    CHECK_EQ(sh.ahead.len, 0);
+    for (int i = 0; i < 60; i++)
+        CHECK_EQ(raw_keys_got[i], in[i]);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// The same for keys typed behind the command, and a key split over two passes.
+TEST(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole) {
+    start(&io_plain);
+    type("raw\raFb\x1b[AF\x1b[Bc");
+    type("");
+    CHECK_EQ(n_raw_keys, 2);
+    type("");
+    CHECK_EQ(n_raw_keys, 5);
+    type("");
+    CHECK_EQ(n_raw_keys, 7);
+    static const int want[] = {'a', 'F', 'b', KEY_UP, 'F', KEY_DOWN, 'c'};
+    for (int i = 0; i < 7; i++)
+        CHECK_EQ(raw_keys_got[i], want[i]);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// A command line that waits for the output before it, its program's keys behind it in the same
+// read: they are the program's, all of them and in order, whatever a pass leaves, none a command.
+TEST(keys_behind_a_line_that_waits_reach_its_program) {
+    start(&io_backlog);
+    fake_backlog = true;
+    char in[400] = "raw\r";
+    int at = (int)strlen(in);
+    for (int i = 0; i < 300; i++)
+        in[at + i] = (char)('a' + i % 26);
+    in[at + 3] = in[at + 200] = 'F';
+    in[at + 299] = '\x11';
+    fake.in = in;
+    fake.in_len = (size_t)at + 300;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    fake_backlog = false;
+    for (int i = 0; i < 40 && (i < 1 || shell_job_running(&sh)); i++)
+        shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_raw_keys, 300);
+    for (int i = 0; i < 64; i++)
+        CHECK_EQ(raw_keys_got[i], in[at + i]);
+    CHECK_EQ(n_executed, 1);
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK_EQ(sh.le.len, 0);
+}
+
+// Keys waiting for a full-screen program that is ended are not the prompt's.
+TEST(keys_held_for_an_ended_program_go_with_it) {
+    start(&io_plain);
+    type("raw\r");
+    type("Fecho hi\r");
+    CHECK(sh.ahead.len > 0);
+    sh.job.elevated = SHELL_ELEVATED_LEFT;
+    clear_out();
+    type("");
+    type("");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK(strstr(fake.out, "echo") == NULL);
 }
 
 TEST(pipe_to_more_drops_input_typed_during_the_job) {
@@ -13724,6 +13813,10 @@ TEST_MAIN(
     RUN(pipe_to_more_with_nothing_says_so);
     RUN(pipe_to_more_lets_a_question_through);
     RUN(pipe_to_more_leaves_a_full_screen_program_alone);
+    RUN(a_full_raw_pass_keeps_the_keys_after_it_for_the_next);
+    RUN(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole);
+    RUN(keys_behind_a_line_that_waits_reach_its_program);
+    RUN(keys_held_for_an_ended_program_go_with_it);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
     RUN(pipe_to_more_on_a_locked_console_runs_plain);
