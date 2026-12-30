@@ -686,7 +686,7 @@ Keep one SSH session open beside the console.
     You should see: `tar: ../review: unsafe path`, then `tar: nothing to archive; bad2.tar not
     made`; and `tar: nothing-here: no such file or directory`, then `tar: nothing to archive;
     none.tar not made`. Neither leaves a `.tar` or `.part` behind (`ls`). (A `..` or missing
-    path beside good ones is only skipped: the archive is made from the rest.)
+    path beside good ones is skipped: the archive is made from the rest, and the command fails.)
 21. **[host]** In `~/sos-review`: `sftp $B`, `get /review/back.tgz`, `bye`, then
     `tar tzvf back.tgz`
     You should see: the tree read by your computer's tar: files `-rw-r--r--`, directories

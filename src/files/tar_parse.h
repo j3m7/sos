@@ -10,7 +10,8 @@
 // What it reads: ustar (POSIX 1988) and GNU headers, and old v7 ones (no magic) by their checksum
 // alone. Each header's checksum is checked (the unsigned sum, or the signed one some old tars
 // wrote). Numbers in octal, or in GNU's base-256 when the top bit of the field is set. Long names
-// from GNU 'L' records and pax 'x' records (path, size, linkpath; other keys ignored); GNU 'K'
+// from GNU 'L' records and pax 'x' records (path, size, linkpath; an entry with GNU.sparse.* keys
+// comes `refused`, under the name GNU.sparse.name gives; other keys ignored); GNU 'K'
 // (a long link target) the same way; pax 'g' (global) records skipped whole, as GNU does with path
 // and size there; the ustar prefix joined to the name. Two zero blocks end the archive; one zero
 // block followed by a header is passed over, as GNU does, and one at the very end is taken as the
