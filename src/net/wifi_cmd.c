@@ -641,6 +641,8 @@ void wifi_command(shell_t *sh, char *args) {
             return;
         }
         shell_log_change(sh, "config: Wi-Fi network '%s' removed", net.ssid);
+        if (!used && board_radio_ok())
+            wifi_forget(net.ssid);
         wifi_psk_wipe(&net, sizeof(net));
         if (!config_wifi_count(settings()))
             shell_eprintf(sh, "warning: no Wi-Fi network left\n");

@@ -279,7 +279,19 @@ TEST(name_check) {
     CHECK(!strcmp(path_name_check(name), "too long"));
 }
 
+TEST(how_a_path_ends) {
+    static const char *const dirs[] = {"a/", "/", ".", "..", "a/.", "a/..", "a/./", "../"};
+    static const char *const names[] = {"a", "a/b", ".a", "..a", "a.", "a..", "...", ".../a", ""};
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+        CHECK(path_names_dir(dirs[i]));
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        CHECK(!path_names_dir(names[i]) && !path_ends_in_dots(names[i]));
+    CHECK(path_ends_in_dots(".") && path_ends_in_dots("..//") && path_ends_in_dots("a/b/.."));
+    CHECK(!path_ends_in_dots("a/") && !path_ends_in_dots("/") && !path_ends_in_dots("../a"));
+}
+
 TEST_MAIN(
+    RUN(how_a_path_ends);
     RUN(relative_and_absolute);
     RUN(dots_and_slashes);
     RUN(backslash_is_a_name_byte);

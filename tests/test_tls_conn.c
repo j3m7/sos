@@ -51,7 +51,10 @@ static bool no_roots;                   // the card has no approved roots (tls/t
 uint64_t time_us_64(void) { return now_us; }
 void cyw43_arch_lwip_begin(void) { lock++; }
 void cyw43_arch_lwip_end(void) { CHECK(lock > 0); lock--; }
-void loop_wake(uint32_t classes) { (void)classes; }
+static unsigned wakes;
+static uint32_t pass = 1;               // the main loop's
+uint32_t loop_pass_now(void) { return pass; }
+void loop_wake(uint32_t classes) { CHECK_EQ(classes, WAKE_NET); wakes++; }
 void loop_due(uint64_t at_us) { (void)at_us; }
 bool board_radio_ok(void) { return true; }
 static bool clock_set = true;
@@ -212,6 +215,7 @@ static void pump(void) {
 static tls_state_t handshake(tls_conn_t *c) {
     tls_state_t st = tls_poll(c);
     for (int i = 0; i < 200 && st == TLS_HANDSHAKE; i++) {
+        pass++;
         pump();
         st = tls_poll(c);
     }
@@ -246,7 +250,7 @@ static void works(tls_conn_t *c) {
     while ((n = yield_server_take(srv, rec, sizeof(rec))) > 0)
         arrive(rec, (size_t)n);
     n = 0;
-    for (int i = 0; i < 10 && n == 0; i++)
+    for (int i = 0; i < 10 && n == 0; i++, pass++)
         n = tls_read(c, buf, sizeof(buf));
     CHECK_EQ(n, 4);
     CHECK(!memcmp(buf, "pong", 4));
@@ -294,6 +298,117 @@ TEST(tls_from_the_start) {
     CHECK_EQ(tls_clear_write(c, "x", 1), -1);
     CHECK_EQ(tls_poll(c), TLS_READY);
     close_whole(c);
+}
+
+// The server's bytes so far, to the client.
+static void pass_on(void) {
+    static char rec[32768];
+    int n;
+    while ((n = yield_server_take(srv, rec, sizeof(rec))) > 0)
+        arrive(rec, (size_t)n);
+}
+
+// Records without data for the reader, then some: each read takes a few of them, says that nothing
+// is there yet and wakes the loop, and the data comes out whole in the end. Another read in the same
+// pass takes no more.
+TEST(a_read_takes_a_few_records) {
+    srv = yield_server_new(chain, 3, false);
+    tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+    CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+    tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+    CHECK_EQ(handshake(c), TLS_READY);
+    works(c);
+    char b[32];
+    CHECK_EQ(tls_read(c, b, sizeof(b)), 0);
+    const size_t open = tcp.pcb.rcv_wnd;                // the window with nothing waiting
+
+    enum { UPDATES = 60 };
+    for (int i = 0; i < UPDATES; i++)
+        CHECK(yield_server_key_update_quiet(srv));
+    CHECK_EQ(yield_server_send(srv, "pong"), 4);
+    pass_on();
+    size_t before = open - tcp.pcb.rcv_wnd, one = before / (UPDATES + 1);
+    int n, reads = 0;
+    for (;;) {
+        wakes = 0;
+        n = tls_read(c, b, sizeof(b));
+        size_t left = open - tcp.pcb.rcv_wnd, took = before - left;
+        CHECK(took > 0 && took <= 10 * one);            // never all of them at once
+        before = left;
+        reads++;
+        if (n)
+            break;
+        CHECK_EQ(wakes, 1);                             // nothing else brings the next read
+        CHECK_EQ(tls_read(c, b, sizeof(b)), 0);
+        CHECK(open - tcp.pcb.rcv_wnd == left && wakes == 2);
+        pass++;
+        CHECK_EQ(tls_state(c), TLS_READY);
+        CHECK(reads < UPDATES);
+    }
+    CHECK_EQ(n, 4);
+    CHECK(!memcmp(b, "pong", 4));
+    CHECK(reads >= UPDATES / 10);
+
+    wakes = 0;
+    CHECK_EQ(tls_read(c, b, sizeof(b)), 0);             // all taken: no wake of its own
+    CHECK_EQ(wakes, 0);
+    works(c);
+    close_whole(c);
+}
+
+// A caller that reads for as long as there is data gets a run of data records in one pass, but
+// records without data between them count as they do for one read.
+TEST(reads_in_a_row_share_a_pass) {
+    for (int updates = 0; updates < 2; updates++) {
+        srv = yield_server_new(chain, 3, false);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        CHECK_EQ(handshake(c), TLS_READY);
+        works(c);
+        char b[32];
+        CHECK_EQ(tls_read(c, b, sizeof(b)), 0);
+        pass++;
+        enum { PIECES = 60 };
+        for (int i = 0; i < PIECES; i++) {
+            if (updates)
+                CHECK(yield_server_key_update_quiet(srv));
+            CHECK_EQ(yield_server_send(srv, "x"), 1);
+        }
+        pass_on();
+        int got = 0, passes = 0;
+        for (; got < PIECES && passes < PIECES; passes++, pass++) {
+            int n, in_pass = 0;
+            while ((n = tls_read(c, b, sizeof(b))) > 0)
+                in_pass += n;
+            CHECK_EQ(n, 0);
+            CHECK(in_pass > 0 && (!updates || in_pass <= 8));
+            got += in_pass;
+        }
+        CHECK_EQ(got, PIECES);
+        CHECK(updates ? passes >= PIECES / 8 : passes == 1);
+        close_it(c);
+    }
+}
+
+// A KeyUpdate alone in its record is taken; one with another message behind it ends the connection
+// (RFC 8446, section 5.1; wolfssl-internal-key-update.patch).
+TEST(a_key_update_ends_its_record) {
+    for (int n = 1; n <= 3; n++) {
+        srv = yield_server_new_plain(chain, 3);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        CHECK_EQ(handshake(c), TLS_READY);
+        unsigned char rec[64];
+        int len = yield_server_packed_updates(srv, n, rec, sizeof(rec));
+        CHECK(len > 0);
+        arrive(rec, (size_t)len);
+        char b[8];
+        CHECK_EQ(tls_read(c, b, sizeof(b)), n == 1 ? 0 : -1);
+        CHECK_EQ(tls_state(c), n == 1 ? TLS_READY : TLS_FAILED);
+        close_it(c);
+    }
 }
 
 // The time sync's own connection: its dates count as unchecked while the clock isn't set and when it
@@ -565,6 +680,9 @@ TEST_MAIN(
     anchor = Y_ROOT;
     tls_init();
     RUN(tls_from_the_start);
+    RUN(a_read_takes_a_few_records);
+    RUN(reads_in_a_row_share_a_pass);
+    RUN(a_key_update_ends_its_record);
     RUN(waived_dates_count_as_unchecked);
     RUN(no_roots_refuses_every_server);
     RUN(an_unused_root_list_is_named);

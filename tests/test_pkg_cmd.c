@@ -61,6 +61,7 @@ static int make_steps;
 static shell_sub_result_t make_ends;
 static void (*make_does)(void);
 static unsigned makes, makes_stopped;
+static size_t held_at_make;
 static char make_cwd[SHELL_PATH_MAX];
 
 const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
@@ -80,6 +81,7 @@ shell_sub_result_t shell_sub_start(shell_t *s, shell_sub_t *sub, const char *lin
     CHECK(!bigjob_running());                   // free for what the recipes run
     snprintf(make_cwd, sizeof(make_cwd), "%s", s->cwd);
     makes++;
+    held_at_make = heap_tag_used(HEAP_FILES);
     return SHELL_SUB_RUNS;
 }
 
@@ -177,6 +179,8 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     size_t n = r->what->len - r->pos < len ? r->what->len - r->pos : len;
     if (!n)
         return -1;
+    if (n > 700)                        // in pieces, as from the network
+        n = 700;
     memcpy(buf, r->what->data + r->pos, n);
     r->pos += n;
     return (int)n;
@@ -384,7 +388,7 @@ static bool there(const char *path) {
 }
 
 static bool holds(const char *path, const char *text) {
-    char got[512];
+    static char got[1 << 15];
     size_t n = 0;
     return fs_mem_get(path, got, sizeof(got), &n) == FS_OK && n == strlen(text) && !memcmp(got, text, n);
 }
@@ -1244,6 +1248,42 @@ TEST(downloads) {
     clean("/var");
 }
 
+// A download goes to the card a whole block at a time, whatever the pieces it comes in.
+TEST(a_download_is_written_in_blocks) {
+    static char data[20001];
+    uint32_t x = 1;
+    for (unsigned i = 0; i < sizeof(data) - 1; i++) {   // hardly compresses
+        x = x * 1664525u + 1013904223u;
+        data[i] = (char)('!' + (x >> 24) % 90);
+    }
+    const entry_t noisy[] = {{"apps/foil/foil.lua", data}, {NULL, NULL}};
+    setup();
+    index_text[0] = '\0';
+    offer("foil", "1.0", "", noisy, &key_mine);
+    CHECK(tgz_len > 3 * 4096 && tgz_len % 4096);
+    unsigned blocks = (unsigned)(tgz_len + 4095) / 4096;
+    strcpy(strstr(index_text, "size: "), "size: 99999\n");      // refused at its end: nothing else is written
+    serve_index();
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("pkg install foil");
+    HAS("foil-1.0.tgz: shorter than the index says");
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, blocks);
+    for (unsigned nth = 1; nth <= blocks; nth++) {              // an error in any, the last one too, is told
+        fs_mem_fail(FS_MEM_WRITE, nth, FS_IO);
+        run("pkg install foil");
+        CHECK(!strstr(out, "shorter than") && strstr(out, "foil-1.0.tgz: "));
+        fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+        clean("/var");
+    }
+    unserve_last();
+    snprintf(strstr(index_text, "size: "), 20, "size: %u\n", (unsigned)tgz_len);
+    serve_index();
+    run("pkg install foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/apps/foil/foil.lua", data));
+    clean("/var");
+}
+
 TEST(a_repository_that_lies) {
     // An older package behind a newer number; a size that isn't so; no such file; not signed.
     setup_repository();
@@ -1922,6 +1962,11 @@ TEST(signed_here) {
     sign_with("pkg build -s k /p/foil", "a passphrase");
     CHECK(failed_calls == 0 && makes == 1 && released());
     HAS("signed by alice@sos");
+    // While make runs, an hour maybe, a signed build holds the open key and room for the signature, not more.
+    size_t signing = held_at_make;
+    make_steps = 3;
+    run("pkg build -f /p/foil");
+    CHECK(failed_calls == 0 && makes == 2 && signing > held_at_make && signing - held_at_make < 2048);
 }
 
 TEST(not_signed_and_why) {
@@ -2169,6 +2214,6 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
-          RUN(downloads); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
+          RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)

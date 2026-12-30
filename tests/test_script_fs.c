@@ -299,6 +299,8 @@ TEST(resolve_against_the_working_directory) {
     strcpy(sh.cwd, "/dir");
     CHECK(reader->resolve(&sh, "s.sh", path, sizeof(path)));
     CHECK(!strcmp(path, "/dir/s.sh"));
+    CHECK_EQ(fs_mem_put("/dir-s.sh", "x", 1), FS_OK);
+    CHECK(!reader->resolve(&sh, "/dir-s.sh/", path, sizeof(path)));    // sh: Not a directory
     said[0] = '\0';
     char tiny[8];
     CHECK(!reader->resolve(&sh, "long-name.sh", tiny, sizeof(tiny)));

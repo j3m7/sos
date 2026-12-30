@@ -21,7 +21,8 @@ typedef struct pkgsign pkgsign_t;           // in SRAM, wiped when it is freed
 pkgsign_t *pkgsign_open(const fs_cred_t *who, const char *path, const char **why);
 void pkgsign_free(pkgsign_t *s);            // NULL: nothing
 
-// The passphrase, as it was typed: wiped here. NULL, or why not.
+// The passphrase, as it was typed: wiped here. NULL, or why not. Once for a key, as the steps below:
+// a wrong one needs pkgsign_open() again.
 const char *pkgsign_passphrase(pkgsign_t *s, char *pass);
 
 // A few milliseconds of opening the key. True while there is more; then *why is NULL, or says why it isn't open.
