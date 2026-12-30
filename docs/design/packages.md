@@ -179,7 +179,8 @@ stays.
 - **No signed index, no key expiry, no revocation list:** removing a key is by hand.
 - **No upper version limits, alternatives, or removal of unused packages.**
 - **`pkg pack` makes a package on the board** from an app's `PKG.in`, with the same `PKG` as `apps/pack.py`; signed with `-s`.
-  Source packages, and the index of a repository, are `pack.py`'s alone.
+  Source packages, and the index of a repository, are `pack.py`'s alone. The package `cc` itself can be made on a
+  board, from a directory in its source package that has a `PKG.in` for that (`sdk/tools/card-source.sh`).
 
 ## 9. The apps there are
 

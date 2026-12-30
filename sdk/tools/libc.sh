@@ -4,6 +4,7 @@
 #
 # libc.sh <compiler's directory>: out/libc.a (the library) and out/sos.o (its startup code and system layer).
 set -euo pipefail
+export LC_ALL=C                             # the order of the files in the library
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mkdir -p out/libc
