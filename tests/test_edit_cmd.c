@@ -144,7 +144,8 @@ void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 
-bool sdcard_mount(shell_t *sh) { (void)sh; return true; }
+static bool mounted;
+bool sdcard_mount(shell_t *sh) { (void)sh; return mounted; }
 files_card_t files_card(void) { return 1; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
@@ -158,6 +159,14 @@ const fs_cred_t *files_cred(const shell_t *s) {
 }
 static size_t heap_free_now;                // what heap_free() says: reset() sets 512 KB
 size_t heap_free(void) { return heap_free_now; }
+// The editor's file side and its view come from heap_zalloc_in(), wrapped at link time
+// (tests/CMakeLists.txt): the `no_block`th one from now is refused (0: none).
+static int no_block;
+void *__real_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    return no_block && !--no_block ? NULL : __real_heap_zalloc_in(tag, cls, n);
+}
 
 // --- helpers ----------------------------------------------------------------------------------
 
@@ -172,6 +181,8 @@ static void reset(void) {
     cred = &FS_USER;
     cred_asked_by = NULL;
     heap_free_now = 512 * 1024;
+    mounted = true;
+    no_block = 0;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     fs_mem_set_time(CLOCK);
@@ -324,6 +335,70 @@ TEST(a_file_changed_since_open_is_not_overwritten_unasked) {
     CHECK(strstr(message(), "changed on the card") != NULL);
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
+    quit();
+}
+
+// A file that isn't there is made by the first save, in the shell's directory if the path is
+// relative; opening it makes nothing.
+TEST(a_new_file_is_made_by_the_first_save) {
+    reset();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/notes"), FS_OK);
+    strcpy(sh.cwd, "/notes");
+    CHECK(edit("new.txt"));
+    CHECK(strstr(message(), "new file") != NULL);
+    CHECK(!there("/notes/new.txt"));
+    key('h');
+    key('i');
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    CHECK(!strcmp(text_of("/notes/new.txt"), "hi"));
+    CHECK(!there("/notes/new.txt.~edit"));
+    quit();
+}
+
+// What can't be opened is said, the editor doesn't start, and nothing stays allocated.
+static void refused(const char *path, const char *words) {
+    size_t used = heap_tag_used(HEAP_EDIT);
+    CHECK(!edit(path));
+    CHECK(strstr(out, words) != NULL);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), used);
+}
+
+TEST(what_cannot_be_opened_is_refused) {
+    reset();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+    refused("/dir", "edit: /dir: is a directory\n");
+    refused("/none/x", "edit: /none/x: no such directory\n");  // a missing directory on the way
+    CHECK(!there("/none/x"));
+    char path[300];
+    memset(path, 'a', sizeof(path));
+    path[0] = '/';
+    path[280] = '\0';                                   // past what a path may be
+    refused(path, "path too long\n");
+    path[252] = '\0';                                   // a path, but .~edit doesn't fit after it
+    refused(path, "edit: path too long\n");
+    mounted = false;                                    // (sdcard_mount() says why itself)
+    refused("/x", "");
+}
+
+TEST(a_failed_read_or_no_memory_leaves_the_file_alone) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+    refused("/x", "edit: /x: ");
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    refused("/x", "edit: /x: ");
+    // The host, its row scratch, the file side, the view: each refused in turn.
+    for (int i = 1; i <= 4; i++) {
+        no_block = i;
+        refused("/x", "edit: out of memory\n");
+        CHECK_EQ(no_block, 0);
+    }
+    CHECK(!strcmp(text_of("/x"), "old\n"));
+    no_block = 5;                                       // there are no more than those four
+    CHECK(edit("/x"));
+    CHECK_EQ(no_block, 1);
+    no_block = 0;
     quit();
 }
 
@@ -659,6 +734,9 @@ TEST(the_mem_limit_raises_the_largest_file) {
 #endif
 
 TEST_MAIN(
+    RUN(a_new_file_is_made_by_the_first_save);
+    RUN(what_cannot_be_opened_is_refused);
+    RUN(a_failed_read_or_no_memory_leaves_the_file_alone);
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_newer_tilde_edit_is_a_finished_save);
     RUN(a_save_keeps_the_files_mode);

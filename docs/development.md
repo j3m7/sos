@@ -974,20 +974,6 @@ them: the box's own checks, and the ways out of it, `core1 box`'s where the two 
 provoke faults on core 1 on purpose too, each of which the `core1` health check counts until the next
 boot.
 
-An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
-(`src/edit/fslist.h`) on made-up items, 2000 without a number, up to 20,000. It runs on the
-console and over SSH and touches nothing on the board: no card, no settings. Use it to see a
-long list scroll and search on a real terminal, rows coming and going under the cursor, and
-views opened on top of one another. Besides the list's own keys (j, k, Space, b, g, G, a number
-then Enter, `/`, n, q): Enter (or the right arrow) opens an item's details on top, and Enter
-there opens them again until the host's stack is full; `d` in the details deletes the item and
-the left arrow goes back; `t` tags a row, `d` (or Delete) deletes it, `;d` deletes the tagged
-rows after a y/n question; Tab goes to the next bold row; `e` asks for a note in the bottom row
-and shows it back; `a` brings three new items in at the top; `s` adds two every 300 ms, ten
-times, while you use the list (a search goes on over them, Enter waits, Ctrl-C stops it). Not
-in `help`. The code is the short example
-of a list's client (`src/edit/listdemo.c`).
-
 ## Test command: what a firmware signature costs
 
 An image with a card configured with `-DSOS_TEST_COMMANDS=ON` has `k1time [<times>]`, root's
