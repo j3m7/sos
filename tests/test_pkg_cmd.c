@@ -859,10 +859,11 @@ TEST(a_removal_needs_no_room_for_archives) {
     pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
     run("pkg install /p/foil-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
-    heap_free_now = 95 * 1024;
+    heap_free_now = 112 * 1024;             // enough for gzip, not for the reader beside it
     run("pkg install -f /p/foil-1.0.tgz");
     HAS("not enough memory: needs ");
     CHECK(released());
+    heap_free_now = 95 * 1024;
     failed_calls = 0;
     run("pkg remove foil");
     CHECK_EQ(failed_calls, 0);
