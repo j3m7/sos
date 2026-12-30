@@ -8,7 +8,8 @@
 // The file is the firmware's (mail/index.h) with version 2, and bit 1 of a record's flags: only the header is here. The firmware
 // takes it for no index. What a record says never changes while the message is here, so an old one is never wrong.
 //
-// The records stay on the card: in memory is which message has one and where, and a few blocks of them. The file is open only
+// The records stay on the card: in memory is which message has one and where, and a few blocks of them, or all
+// for who asks for that (index_hold()). The file is open only
 // while it is read: SOS doesn't let a sync put another in its place meanwhile, and that sync's summaries are made by the
 // next one. A record that isn't where it was is looked for anew. Those that a sync makes wait
 // in a block of memory, and what doesn't fit there in <index>.new, until index_save() puts all of them together.

@@ -17,6 +17,7 @@ static const char gone[] = "that message is gone", twice[] = "that message has t
 
 // Its files and requests as they are now.
 static bool list(box_t *b) {
+    index_let_go(&b->index);            // many requests may need the memory
     b->n = 0;
     if (!store_list(b->at.maildir, b->uidvalidity, &b->files))
         return false;
