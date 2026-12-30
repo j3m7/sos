@@ -332,10 +332,9 @@ its own working directory (`shell_t.cwd`).
   `pkg build`, `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
   `.part` takes the input's mode, and for root its owner, also over an existing output.
 - **A `.part` is known by its identity, not only its name.** `files_open_new()` makes it and gives
-  its `fs_id_t`. A job takes many passes of the main loop, and a directory above the `.part` may be
-  renamed in between, so the name is looked up again in the same pass as each change made by it:
-  `files_install_part()` installs, and `files_remove_made()` removes, only while the name still
-  is that file. `sign` also reads it back by that test.
+  its `fs_id_t`. `files_install_part()` installs, and
+  `files_remove_made()` removes, only while the name is that file; else the command says that it is left, and why, or
+  that it is gone. On a changed card nothing is touched. `sign` also reads it back by that test.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls

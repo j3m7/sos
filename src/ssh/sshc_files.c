@@ -63,7 +63,7 @@ static fs_err_t open_own(const sshc_place_t *p, const char *path, fs_file_t *f, 
 }
 
 // The same for the known hosts, which are read whole at a time: *why, too, if there are too many.
-static const char too_large[] = "it is larger than 128 KB: take out hosts you don't need, with 'edit'";
+static const char too_large[] = "it is larger than 128 KB: take out hosts you don't need ('man ssh-keygen' says how)";
 static fs_err_t open_known(const sshc_place_t *p, fs_file_t *f, const char **why) {
     fs_err_t err = open_own(p, p->known, f, why);
     if (err == FS_OK && !*why && fs_size(f) > SSHC_KNOWN_FILE_MAX) {

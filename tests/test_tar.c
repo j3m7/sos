@@ -309,6 +309,7 @@ static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int appears_at;          // someone else makes /out/d/f before this step (0: never)
+static int dirs_move_after;     // /u/in is moved and /u/stash takes its name (0: never)
 static const char *appears_path;    // or this file in its place
 // Someone else removes this file, once it is there, and the directory it is in (NULL: nobody).
 static const char *vanish_file, *vanish_dir;
@@ -590,6 +591,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             return;
         }
         steps++;
+        if (dirs_move_after && steps == dirs_move_after) {
+            dirs_move_after = 0;
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/in", "/u/old", 0), FS_OK);
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/stash", "/u/in", 0), FS_OK);
+        }
         if (steps == appears_at)
             CHECK_EQ(fs_mem_put(appears_path ? appears_path : "/out/d/f", "theirs\n", 7), FS_OK);
         if (vanish_file && card_has(vanish_file)) {
@@ -1497,6 +1503,27 @@ TEST(cf_round_trip) {
 }
 
 // A .part already there is someone's file: refused, kept as it was, no archive (#556).
+TEST(cf_leaves_another_file_in_the_temporarys_place) {
+    static uint8_t data[64 << 10];
+    for (int stop = 0; stop < 2; stop++) {
+        setup();
+        card_add("/u", true, "", 0);
+        card_add("/u/in", true, "", 0);
+        card_add("/u/stash", true, "", 0);
+        card_add("/u/big", false, data, sizeof(data));
+        card_add("/u/stash/a.tar.part", false, "theirs", 6);
+        dirs_move_after = 2;
+        cancel_after = stop ? 3 : 0;
+        tick = 20000;                               // a piece of work a step
+        run("tar cf /u/in/a.tar -C /u big");
+        dirs_move_after = cancel_after = 0;
+        tick = 1000;
+        CHECK_HAS("tar: /u/in/a.tar.part is left: another file is in");
+        CHECK(card_text("/u/in/a.tar.part", "theirs") && !card_has("/u/in/a.tar"));
+        check_released();
+    }
+}
+
 TEST(cf_never_overwrites_a_part) {
     setup();
     static tt_entry_t e[32];
@@ -5862,6 +5889,7 @@ TEST_MAIN(
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_never_overwrites_a_part);
     RUN(cf_never_overwrites_a_part);
+    RUN(cf_leaves_another_file_in_the_temporarys_place);
     RUN(cf_f_replaces_an_archive_and_keeps_the_new_one_while_the_old_is_open);
     RUN(xf_v7_b256_signed_global);
     RUN(xf_an_unreadable_date_gets_the_extraction_time);
