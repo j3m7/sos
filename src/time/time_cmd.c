@@ -289,11 +289,13 @@ static void cmd_time_load(shell_t *sh, const char *value) {
 void timectl_command(shell_t *sh, char *args) {
     if (!args)
         timesync_status(sh);
-    else if (!strcmp(args, "sync"))
-        shell_eprintf(sh, timesync_request_nts()
-                      ? "nts: sync started; 'timectl' shows the result\n"
-                      : "nts: a sync is already running\n");
-    else if (!strcmp(args, "sync sntp")) {
+    else if (!strcmp(args, "sync")) {
+        const char *why = !shell_is_root(sh) ? timesync_request_nts_limited()
+                          : timesync_request_nts() ? NULL : "a sync is already running";
+        shell_eprintf(sh, "nts: %s\n", why ? why : "sync started; 'timectl' shows the result");
+        if (why)
+            shell_job_failed(sh);
+    } else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
         // against. So only root's, like the configuration.
         if (!shell_require_root(sh))
@@ -372,9 +374,12 @@ void nts_command(shell_t *sh, char *args) {
     }
     if (*host)                              // the board connects out to a host root named
         shell_log_change(sh, "nts: key exchange with %.100s asked", host);
-    shell_eprintf(sh, nts_ke_start(*host ? host : NULL)
-                  ? "nts: key exchange started; 'nts' shows the result\n"
-                  : "nts: a key exchange or query is already running\n");
+    const char *why = !shell_is_root(sh) ? timesync_nts_ke_limited()
+                      : nts_ke_start(*host ? host : NULL)
+                          ? NULL : "a key exchange or query is already running";
+    shell_eprintf(sh, "nts: %s\n", why ? why : "key exchange started; 'nts' shows the result");
+    if (why)
+        shell_job_failed(sh);
 }
 
 // NTS servers the board knows: the build's default and the one set with `timectl server`.
