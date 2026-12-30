@@ -62,6 +62,7 @@ poweroff_state_t poweroff_step(unsigned id, uint64_t now_us, char *text, size_t 
 #if SOS_HAVE_FILES
     if (!written) {
         logfile_flush();
+        wdog_feed();                    // that may have taken 2 s: the time from here is the commit's
         (void)sdcard_commit();          // looked at again, and reported, at the end
     }
 #endif
@@ -77,8 +78,8 @@ poweroff_state_t poweroff_step(unsigned id, uint64_t now_us, char *text, size_t 
         return POWEROFF_WAITING;
     running = 0;
 #if SOS_HAVE_FILES
-    wdog_feed();                        // after the same above, where this is the first step
     logfile_flush();
+    wdog_feed();
     const char *err = sdcard_commit();
     // A card that is read-only after an error takes nothing more: what it didn't commit is lost
     // whether power stays or not, so the card is unmounted all the same, and the loss said.
