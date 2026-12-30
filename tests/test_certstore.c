@@ -23,6 +23,7 @@
 #include <wolfssl/wolfcrypt/hash.h>
 
 #include "core/config.h"
+#include "core/cryptoheap.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #ifdef SOS_CERTS_PSRAM
@@ -276,16 +277,31 @@ static cert_t load(const char *name) {
     return c;
 }
 
+// wolfSSL's allocations; the fail_at-th from now fails (0: none), counted as core/cryptoheap.c does.
+static unsigned long fail_at, allocs;
+static uint32_t refused;
+uint32_t cryptoheap_refused(void) { return refused; }
+static bool fails(void) {
+    if (++allocs != fail_at)
+        return false;
+    refused++;
+    return true;
+}
+static void *f_malloc(size_t n) { return fails() ? NULL : malloc(n); }
+static void *f_realloc(void *p, size_t n) { return fails() ? NULL : realloc(p, n); }
+
 static cert_t root_a, inter_a, dev_n, evil_n, ku_n;
 
 static const char *unused;               // what the last certstore_load() said
+static bool undated;
 
 // wolfSSL's verdict on `cert` with the CAs certstore_load() put in a new context.
-static int verify_with_card(const cert_t *cert, unsigned *loaded) {
+static int verify_with_card(const cert_t *cert, int *loaded) {
     WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (!ctx)
         return -1;
-    *loaded = certstore_load(ctx, false, &unused);
+    undated = false;
+    *loaded = certstore_load(ctx, false, &unused, &undated);
     WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
     int r = wolfSSL_CertManagerVerifyBuffer(cm, cert->der, (long)cert->len, WOLFSSL_FILETYPE_ASN1);
     wolfSSL_CTX_free(ctx);
@@ -321,6 +337,68 @@ TEST(load_root_refuses_non_ca) {
     wolfSSL_CTX_free(ctx);
 }
 
+// Whichever of wolfSSL's allocations fails while the roots load, that's what the caller is told, not
+// a file with one root fewer; and nothing is said of the root itself.
+TEST(out_of_memory_while_the_roots_load) {
+    const char *names[] = {"root_a", "root_b", NULL};
+    cert_t root_b = load("root_b");
+    const cert_t *const roots[] = {&root_a, &root_b};
+    card_put(names);
+    uint8_t h[32];
+    wc_Sha256Hash(card_file, (word32)card_len, h);
+    CHECK(!certstore_pin(h));
+    CHECK_EQ(wolfSSL_SetAllocators(f_malloc, free, f_realloc), 0);
+    unsigned short_of = 0, unhashed = 0, whole = 0;
+    for (unsigned long k = 1; !whole; k++) {
+        WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+        CHECK(ctx != NULL);
+        size_t held = heap_tag_used(HEAP_CERTS);
+        allocs = 0;
+        fail_at = k;
+        int loaded = certstore_load(ctx, true, &unused, &undated);
+        bool failed = allocs >= k;
+        CHECK_EQ(heap_tag_used(HEAP_CERTS), held);
+        if (failed && !loaded) {                // the file's hash, before any root: it isn't used
+            CHECK(unused && !strcmp(unused, "out of memory"));
+            unhashed++;
+        } else if (failed) {                    // some failures wolfSSL can do without
+            CHECK(loaded == MEMORY_E || loaded == 2);
+            CHECK(unused == NULL);
+            short_of += loaded == MEMORY_E;
+        } else {
+            CHECK_EQ(loaded, 2);
+            CHECK(unused == NULL);
+            whole++;
+        }
+        allocs = 0;
+        fail_at = 0;
+        wolfSSL_CTX_free(ctx);
+
+        // The same from tls_trust_load(): both roots, or none and why.
+        ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+        const char *what = NULL;
+        allocs = 0;
+        fail_at = k;
+        int r = tls_trust_load(ctx, NULL, 0, true, &what, &unused, &undated);
+        fail_at = 0;
+        WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
+        unsigned have = 0;
+        for (int i = 0; i < 2; i++)
+            have += wolfSSL_CertManagerVerifyBuffer(cm, roots[i]->der, (long)roots[i]->len,
+                                                    WOLFSSL_FILETYPE_ASN1) == WOLFSSL_SUCCESS;
+        if (r != WOLFSSL_SUCCESS) {
+            CHECK_EQ(r, MEMORY_E);
+            CHECK(what && !strcmp(what, "loading the trusted roots"));
+        } else {
+            CHECK_EQ(have, unused ? 0 : 2);
+        }
+        wolfSSL_CTX_free(ctx);
+    }
+    CHECK(short_of > 20);
+    CHECK(unhashed > 0);
+    CHECK_EQ(wolfSSL_SetAllocators(malloc, free, realloc), 0);
+}
+
 TEST(approve_ca_file) {
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     const char *names[] = {"root_a", "root_b", NULL};
@@ -329,7 +407,7 @@ TEST(approve_ca_file) {
     CHECK(!job_failed);
     CHECK(strstr(out, "approved: TLS uses these roots") != NULL);
     CHECK(approved());
-    unsigned loaded = 0;
+    int loaded = 0;
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 2);
 }
@@ -469,7 +547,7 @@ TEST(approve_serial_zero_root) {
     CHECK(strstr(out, "TLS can't use this one") == NULL);
     CHECK(approved());
     logged[0] = '\0';
-    unsigned loaded = 0;
+    int loaded = 0;
     CHECK_EQ(verify_with_card(&leaf_z, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 2);
     CHECK(strstr(logged, "skipped") == NULL);
@@ -482,7 +560,7 @@ TEST(load_skips_device_cert_approved_before) {
     card_put(names);
     pin_as_is();
     logged[0] = '\0';
-    unsigned loaded = 0;
+    int loaded = 0;
     CHECK(verify_with_card(&evil_n, &loaded) != WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 1);
     CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " skipped (no. 2: not a CA certificate)") != NULL);
@@ -498,7 +576,7 @@ TEST(load_skips_device_cert_approved_before) {
 // fails for want of a root; one that is used, or none approved, says nothing.
 TEST(load_says_why_the_list_is_unused) {
     const char *names[] = {"root_a", "dev_n", NULL}, *none[] = {"dev_n", NULL};
-    unsigned loaded;
+    int loaded;
     memset(config.certs_hash, 0, sizeof(config.certs_hash));
     card_put(names);
     CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
@@ -554,11 +632,20 @@ TEST(load_skips_expired) {
     card_put(names);
     pin_as_is();
     logged[0] = '\0';
-    unsigned loaded = 0;
+    int loaded = 0;
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 1);
     CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " skipped (no. 2: expired)") !=
           NULL);
+    CHECK(undated);                             // told to the connection
+    // One that isn't a CA is no question of the clock, whichever comes last.
+    const char *others[][4] = {{"root_a", NULL}, {"root_a", "dev_n", NULL}, {"root_a", "expired_a", "dev_n", NULL}};
+    for (int i = 0; i < 3; i++) {
+        card_put(others[i]);
+        pin_as_is();
+        CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+        CHECK_EQ(undated, i == 2);
+    }
 }
 
 // sos.tls.roots() in a loop: the approved file is read, hashed and parsed once, until its size,
@@ -717,7 +804,7 @@ TEST(the_file_is_read_into_the_pool) {
     CHECK_EQ(card_reads, 1);
     CHECK(certs_in_pool >= card_len);
     reads_reset();
-    unsigned loaded = 0;
+    int loaded = 0;
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 2);
     CHECK(card_reads == 1 && certs_in_pool >= card_len);
@@ -738,7 +825,7 @@ TEST(a_full_pool_sends_the_file_to_sram) {
     CHECK_EQ(certstore_setup_cost(), card_len);
     size_t fb = heap_bulk_fallbacks();
     reads_reset();
-    unsigned loaded = 0;
+    int loaded = 0;
     CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 2);
     CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
@@ -759,7 +846,7 @@ TEST(a_full_pool_keeps_sram_reserve_for_the_file) {
     sram_free = heap_reserve() + card_len - 1;          // the file would cut into the reserve
     size_t fb = heap_bulk_fallbacks();
     reads_reset();
-    unsigned loaded = 99;
+    int loaded = 99;
     CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
     CHECK_EQ(loaded, 0);
     CHECK_EQ(card_reads, 0);
@@ -794,6 +881,7 @@ int main(void) {
     ku_n = load("ku_n");
     RUN(is_ca);
     RUN(load_root_refuses_non_ca);
+    RUN(out_of_memory_while_the_roots_load);
     RUN(approve_ca_file);
     RUN(a_second_approve_is_refused_while_the_first_is_asking);
     RUN(approve_and_forget_are_roots_on_any_channel);

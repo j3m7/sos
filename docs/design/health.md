@@ -1630,7 +1630,7 @@ the image is hashed by picotool on every build, signed or not.
 - **Steps of 10 ms or less** (§4), in the order of the table, after every boot and background
   check. One documented exception, accepted on review as `crypto-ssh`'s 60 ms steps were: the
   first step of `sd-check` opens the card as a mount does (below). The job's budget per call
-  stays `HEALTH_JOB_STEP_US` (20 ms), so one call may run two or three short steps back to back,
+  stays `STEP_US` (20 ms), so one call may run two or three short steps back to back,
   as it does for the other tiers.
 - **Read only, as in phases 3 and 4**, except the RAM test's writes into memory it owns (heap
   blocks it allocated, and SCRATCH_Y, which nothing uses; each SCRATCH_Y piece is put back
@@ -2749,6 +2749,29 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
 
 Measurements (Release, dev-1): see PR 2's description; the master's seed time is logged at boot
 ("rng: master seeded from the TRNG in N us").
+
+### 9.12 A main loop that is held
+
+Core 0 runs everything from one loop, a part after the other. A part that takes seconds holds up SSH,
+the console and the network, and at 8 s the watchdog resets the board. Before this, `load` showed the
+longest pass of a minute without a warning, and nothing said which part it was.
+
+- **The mark.** Each part begins with `POLL_MARK()` in `main.c`: one word to a register and
+  `loophold_mark()` (`core/loophold.c`), about 20 instructions with one reading of the timer.
+- **The line.** A pass over 2 s is logged as a warning with its length and the part that took most of
+  it. One line a part in 5 minutes; the next one says how many had none. It names the part of the loop,
+  never a command, a file or a user.
+- **The warning.** `load` is WARN for 10 minutes after such a pass, unless it already warns about
+  something else.
+- **On purpose.** Some work is one long step and feeds the watchdog itself. It calls
+  `loophold_expected()`, and its time doesn't count: a mount that succeeded (its recovery, the sweep
+  after it), the end of `sd format`, `sd adopt`, `sd test`, a new user's directories. When a call to the
+  card failed in the same part, or a mount used up its wait, it counts after all (`loophold_fault()`). Of the test builds' measuring commands only `sd test` is left out.
+- **Over a reset.** The word is in watchdog scratch register 7, which a watchdog reset keeps: the next
+  boot's line says where the loop was. The crash record has registers 0 to 3, the SDK's reboots 4, and 5
+  to 7 only for a reboot to an address, which SOS doesn't use. The word is a number that never changes
+  its meaning, as another image may read it after an update that failed its trial.
+- The watchdog itself is as it was.
 
 ## 10. Phases
 

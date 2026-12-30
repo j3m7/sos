@@ -32,11 +32,16 @@ int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
 // dates relaxed: tls_dates_waived()).
 int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok);
 
+// Both return MEMORY_E for a root that didn't load because an allocation failed, whatever wolfSSL
+// made of it.
+
 // Why tls_load_root() refused a root, for people: "expired", "not valid yet", "not a CA
 // certificate", "out of memory", the key too small (RSA under 2048 bits, ECC under 256), an
 // unsupported ECC curve, "can't be parsed as a certificate", or "unsupported key type or
 // size?" for anything else.
 const char *tls_root_error(int r);
+// Whether that error is about the root's own dates.
+bool tls_root_undated(int r);
 
 // Load a new connection's trust anchors into `ctx`: the approved card file (a missing or changed
 // file only logs) and `extra` (extra_len bytes of DER) if not NULL. With no root at all this
@@ -45,9 +50,12 @@ const char *tls_root_error(int r);
 // clock set) is skipped and logged once by name, and none at all is an error. `dates_ok`: every root's own dates are ignored, as while the clock isn't
 // set (the connection's dates are waived: tls_dates_waived()). Returns WOLFSSL_SUCCESS; or,
 // with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
-// ("loading root certificate"), or of the extra root ("loading the extra root"). *unused: why
-// none of an approved card file's roots were loaded, else NULL (certstore_load()).
+// ("loading root certificate"), or of the extra root ("loading the extra root"), or MEMORY_E if
+// memory ran out while the roots loaded ("loading the trusted roots"). *unused: why
+// none of an approved card file's roots were loaded, else NULL (certstore_load()). *undated: some root
+// was left out whose only fault is its own dates, so a clock that is wrong may be why a server isn't
+// trusted; never with `dates_ok`.
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
-                   const char **what, const char **unused);
+                   const char **what, const char **unused, bool *undated);
 
 #endif

@@ -117,12 +117,11 @@ static void put_name(shell_t *sh, bool msg, bool listed, const char *name) {
 
 // "[<cmd>: ]<name>: <text>\n", the name shown safely (escaped and marked with '\', as GNU does).
 // With `cmd` it is a message (an error, said with shell_ewrite()), and the command fails, as
-// coreutils exits 1; without, -c's result for a file, which is output (check_summary() fails the
+// coreutils exits 1 (say(), say_cut()); without, -c's result for a file, which is output (check_summary() fails the
 // command for those).
-static void say(shell_t *sh, const char *cmd, const char *name, const char *text) {
+static void say_line(shell_t *sh, const char *cmd, const char *name, const char *text) {
     bool msg = cmd != NULL;
     if (msg) {
-        shell_job_failed(sh);
         put(sh, msg, cmd, strlen(cmd));
         put(sh, msg, ": ", 2);
     }
@@ -132,6 +131,18 @@ static void say(shell_t *sh, const char *cmd, const char *name, const char *text
     put(sh, msg, ": ", 2);
     put(sh, msg, text, strlen(text));
     put(sh, msg, "\n", 1);
+}
+
+static void say(shell_t *sh, const char *cmd, const char *name, const char *text) {
+    if (cmd)
+        shell_job_failed_whole(sh);         // the files after it are hashed all the same
+    say_line(sh, cmd, name, text);
+}
+
+// ... and the command ends before the end of its output.
+static void say_cut(shell_t *sh, const char *cmd, const char *name, const char *text) {
+    shell_job_failed(sh);
+    say_line(sh, cmd, name, text);
 }
 
 // Room for a line of about `len` bytes (its "\n" becomes "\r\n").
@@ -302,7 +313,7 @@ static bool print_step(shell_t *sh, sums_job_t *j) {
         if (r == HASH_MORE)
             return true;
         if (r == HASH_ERROR) {
-            say(sh, j->alg->cmd, j->name, why);     // no hash of a cut stream (binary-pipes.md §6)
+            (j->from_pipe ? say_cut : say)(sh, j->alg->cmd, j->name, why);     // no hash of a cut stream (binary-pipes.md §6)
             continue;
         }
         if (!room_for(sh, 2 * j->alg->size + 3 + sums_name_len(j->name)))
@@ -360,7 +371,7 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
         size_t br;
         fs_err_t err = fs_read(&list->f, to, room, &br);
         if (err != FS_OK) {
-            say(sh, j->alg->cmd, j->list_name, fs_strerror(err));
+            say_cut(sh, j->alg->cmd, j->list_name, fs_strerror(err));
             return NEXT_END;
         }
         list->lines.len += br;
@@ -413,9 +424,9 @@ static void check_summary(shell_t *sh, sums_job_t *j) {
     // As coreutils: a listed file that didn't verify fails the command (and no file verified at
     // all); lines that aren't checksum lines, among others that are, don't.
     if (j->failed || j->missing || j->unreadable || j->unsafe)
-        shell_job_failed(sh);
+        shell_job_failed_whole(sh);
     if (j->list_failed) {               // a cut list never reads as all verified
-        say(sh, j->alg->cmd, j->list_name, "input failed: the list is incomplete");
+        say_cut(sh, j->alg->cmd, j->list_name, "input failed: the list is incomplete");
         if (none)
             return;
     }

@@ -128,6 +128,7 @@ static char executed[16][SHELL_LINE_MAX + 1];
 
 // The shell's clock (weak in shell_core.c): `time <line>` reads it (#1001).
 static uint64_t fake_now_us;
+static uint32_t line_takes_us, tab_takes_us;    // what a command and a Tab move it on by
 uint64_t shell_now_us(void) {
     return fake_now_us;
 }
@@ -465,7 +466,7 @@ static void fake_answer(shell_t *sh, char *answer, void *arg) {
 // "srcsay": writes "data1", a message, "data2"; "sync <n>": writes n bytes at once, not a job.
 static size_t src_left, src_made;
 static int src_steps, src_cancels;
-static bool src_fail, src_say;
+static bool src_fail, src_say, src_whole;    // whole: "srcbad", which fails with its 500 bytes written
 
 static char pattern_at(size_t i) {
     return (char)('a' + i % 26);
@@ -482,8 +483,11 @@ static bool fake_src(shell_t *s, void *arg, bool cancel) {
     if (src_say && src_steps == 1)
         shell_eprintf(s, "src: going\n");
     if (src_fail && src_steps == 2) {
-        shell_eprintf(s, "srcfail: broke\n");
-        shell_job_failed(s);
+        shell_eprintf(s, src_whole ? "srcbad: a bad result\n" : "srcfail: broke\n");
+        if (src_whole)
+            shell_job_failed_whole(s);
+        else
+            shell_job_failed(s);
         return false;
     }
     int space = shell_write_space(s);
@@ -528,7 +532,7 @@ static bool fake_rd(shell_t *s, void *arg, bool cancel) {
         }
         if (n == SHELL_IN_FAILED) {
             shell_eprintf(s, "rd: input failed\n");
-            shell_job_failed(s);
+            shell_job_failed_whole(s);      // cut all the same: its input was
             return false;
         }
         CHECK(rd_len + (size_t)n <= sizeof(rd_got));
@@ -630,8 +634,10 @@ static int nap_command(shell_t *s, const char *cmd) {
 static int chain_command(shell_t *s, const char *cmd) {
     if (nap_command(s, cmd))
         return 1;
-    if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strncmp(cmd, "srcmsg ", 7)) {
-        src_fail = !strcmp(cmd, "srcfail");
+    if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strcmp(cmd, "srcbad") ||
+        !strncmp(cmd, "srcmsg ", 7)) {
+        src_whole = !strcmp(cmd, "srcbad");
+        src_fail = src_whole || !strcmp(cmd, "srcfail");
         src_say = !strncmp(cmd, "srcmsg ", 7);
         src_left = src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
         src_made = 0;
@@ -651,6 +657,15 @@ static int chain_command(shell_t *s, const char *cmd) {
             char c = pattern_at(i);
             shell_write(s, &c, 1);
         }
+        return 1;
+    }
+    if (!strcmp(cmd, "syncno")) {           // ... and one with nothing to write
+        shell_job_failed_whole(s);
+        return 1;
+    }
+    if (!strcmp(cmd, "syncbad")) {          // not a job: some output, and a bad result
+        shell_write(s, "data\n", 5);
+        shell_job_failed_whole(s);
         return 1;
     }
     if (!strcmp(cmd, "srcno")) {            // a producer that refuses at its start
@@ -1039,6 +1054,7 @@ static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     char cmd[SHELL_LINE_MAX + 2];
+    fake_now_us += line_takes_us;
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
@@ -1438,7 +1454,9 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdslow", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
-    {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+    {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
@@ -1494,11 +1512,14 @@ static const struct {
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
 static bool no_card;
+static int n_listed;
 static char listed[SHELL_LINE_MAX + 1];     // the directory Tab last asked for, as typed
 
 complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn, void *arg) {
     char path[SHELL_PATH_MAX];
     snprintf(listed, sizeof(listed), "%s", dir);
+    fake_now_us += tab_takes_us;
+    n_listed++;
     if (no_card || !path_resolve(s->cwd, dir, path, sizeof(path)))
         return COMPLETE_DIR_NONE;
     for (size_t i = 0; i < sizeof(t_card) / sizeof(t_card[0]); i++) {
@@ -1604,7 +1625,7 @@ static bool fake_backlog;
 static bool fake_out_backlog(void *ctx) { (void)ctx; return fake_backlog; }
 static const shell_io_t io_backlog = {      // an SSH session whose output is still going out
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
-    .write_space = fake_write_space, .out_backlog = fake_out_backlog,
+    .write_space = fake_write_space, .out_backlog = fake_out_backlog, .line_waits = fake_out_backlog,
 };
 
 // A pipeline is set up: filters, or a capture for the pager.
@@ -7711,6 +7732,149 @@ TEST(a_paste_of_lines_runs_a_few_a_pass) {
     }
 }
 
+// A pass that has run 100 ms starts nothing more: one slow line a pass, in order, none lost or run
+// twice, and the loop is asked to come back at once.
+TEST(slow_lines_run_one_a_pass) {
+    start(&io_plain);
+    line_takes_us = 150000;
+    static const char paste[] = "l1\r\nl2\r\nl3\r\nl4 with some more words, past one read of 32 bytes\r\nl5\r\nl6";
+    (void)hurry_take();
+    feed(paste);
+    CHECK_EQ(n_executed, 1);
+    CHECK(hurry_take());
+    for (int n = 2; n <= 5; n++) {
+        shell_poll(&sh);
+        CHECK_EQ(n_executed, n);
+    }
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 5);
+    CHECK(line_is("l6"));                       // the last one has no Enter yet
+    CHECK(!strcmp(executed[0], "l1") && !strcmp(executed[4], "l5"));
+    CHECK(!strcmp(executed[3], "l4 with some more words, past one read of 32 bytes"));
+    line_takes_us = 40000;                      // three quick ones fit: the third starts at 80 ms
+    feed("\rm1\rm2\rm3\rm4\r");
+    CHECK_EQ(n_executed, 8);
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 10);
+    CHECK(!strcmp(executed[9], "m4"));
+    line_takes_us = 0;
+}
+
+// A Tab reads a directory: the same.
+TEST(slow_tabs_run_one_a_pass) {
+    start(&io_plain);
+    tab_takes_us = 150000;
+    n_listed = 0;
+    feed("cat /docs/\t /docs/\t /docs/\t\r");      // each completes to /docs/gui
+    CHECK_EQ(n_listed, 1);
+    shell_poll(&sh);
+    CHECK_EQ(n_listed, 2);
+    shell_poll(&sh);
+    CHECK_EQ(n_listed, 3);
+    CHECK_EQ(n_executed, 0);
+    shell_poll(&sh);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "cat /docs/gui /docs/gui /docs/gui"));
+    tab_takes_us = 0;
+}
+
+// What else can lie in a paste: a question's answer, a Ctrl-C, a job, a logout.
+TEST(a_pass_that_ends_keeps_the_meaning_of_what_follows) {
+    start(&io_plain);
+    line_takes_us = 150000;
+    feed("ask\ryes\rl2\rabc\x03l3\r");
+    for (int i = 0; i < 6; i++)
+        shell_poll(&sh);
+    CHECK(strstr(fake.out, "answered <yes>") != NULL);
+    CHECK(!strcmp(executed[n_executed - 2], "l2") && !strcmp(executed[n_executed - 1], "l3"));
+    start(&io_plain);                           // start() doesn't touch the time a line takes
+    job_steps = 3;
+    feed("l1\rjob\rl2\r");
+    CHECK_EQ(n_executed, 1);
+    idle(8);
+    CHECK(n_executed == 3 && !strcmp(executed[2], "l2"));
+    start(&io_plain);
+    feed("l1\rlogout\rl2\r");
+    idle(4);
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 1);
+    line_takes_us = 0;
+}
+
+// A channel with much still to send: no line starts, nothing typed is lost, and the loop isn't kept
+// awake for it (the room wakes it). Keys go on into the line.
+TEST(a_line_waits_for_the_output_before_it) {
+    start(&io_backlog);
+    fake_backlog = true;
+    fake_space = 4096;
+    (void)hurry_take();
+    feed("l1\r\nl2\r\n");
+    CHECK_EQ(n_executed, 0);
+    CHECK(line_is("l1"));
+    CHECK(!hurry_take());
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 0);
+    CHECK(!hurry_take());
+    CHECK(shell_busy(&sh));                     // the client's end of input waits for them
+    fake_backlog = false;
+    shell_poll(&sh);
+    CHECK(n_executed == 2 && !strcmp(executed[0], "l1") && !strcmp(executed[1], "l2"));
+    CHECK_EQ(sh.ahead.len, 0u);
+}
+
+// Ctrl-C behind a line that waits: neither it nor what was typed after it runs, at once; what follows does.
+// A paste longer than the type-ahead stays in the channel meanwhile, none of it lost.
+TEST(ctrl_c_drops_a_line_that_waits) {
+    start(&io_backlog);
+    fake_backlog = true;
+    feed("l1\rl2\r");
+    clear_out();
+    feed("l3\r\x03l4\r");
+    CHECK_OUT("^C\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    fake_backlog = false;
+    idle(3);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "l4"));
+    start(&io_backlog);
+    fake_backlog = true;
+    char many[1024] = "";
+    for (int i = 0; i < 100; i++)
+        snprintf(many + strlen(many), sizeof(many) - strlen(many), "l%d\r", i);
+    feed(many);
+    shell_poll(&sh);
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 0);
+    CHECK(!sh.ahead.lost);
+    fake_backlog = false;
+    for (int i = 0; i < 60; i++)
+        shell_poll(&sh);
+    CHECK(n_executed == 100);
+    CHECK(!strstr(fake.out, "lost"));
+}
+
+// A terminal's answer isn't cut in two by either: its Enter is no line's.
+TEST(a_pass_ends_before_or_after_a_string_answer_not_in_it) {
+    start(&io_backlog);
+    fake_space = 4096;
+    fake_backlog = true;
+    feed("\x1b]10;abc\rrm x\r\x1b\\l1\r");
+    fake_now_us += 3000000;
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 0);
+    CHECK(line_is("l1"));
+    fake_backlog = false;
+    shell_poll(&sh);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "l1"));
+    start(&io_plain);
+    line_takes_us = 150000;
+    feed("l1\r\x1b]10;a\rrm x\r\x1b\\l2\r");
+    for (int i = 0; i < 4; i++) {
+        fake_now_us += 3000000;
+        shell_poll(&sh);
+    }
+    CHECK(n_executed == 2 && !strcmp(executed[1], "l2"));
+    line_takes_us = 0;
+}
+
 // Without a terminal (ssh -T) Up and Down don't reach the history: the line stays as typed (F172).
 TEST(history_keys_need_a_terminal) {
     start(&io_noterm);
@@ -7949,6 +8113,106 @@ TEST(the_end_of_a_session_wipes_what_was_typed) {
 static void idle(int passes) {
     for (int i = 0; i < passes; i++)
         feed("");
+}
+
+// A command with a bad result that wrote all it had to: its file is whole, and nothing is said of it.
+// The line has failed all the same.
+TEST(a_failed_command_with_its_output_whole) {
+    start(&io_plain);
+    type("srcbad > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 500);
+    CHECK_OUT("srcbad > /f\nsrcbad: a bad result\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcbad | wc | tee /f\r");
+    run_out(10);
+    CHECK(sh.job.failed);
+    CHECK_HAS("srcbad: a bad result\n");
+    CHECK(!strstr(fake.out, "incomplete"));
+    clear_out();
+    type("syncbad > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 5);
+    CHECK_OUT("syncbad > /f\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("src 900 > /f\r");                 // the next line starts afresh
+    run_out(10);
+    CHECK_OUT("src 900 > /f\nsos> ");
+    CHECK(!sh.job.failed);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// What reads it gets a normal end, a job or not; a file before that reader is whole as well.
+TEST(a_failed_command_with_its_output_whole_before_a_reader) {
+    start(&io_plain);
+    type("srcbad | rd > /f\r");
+    run_out(10);
+    CHECK_EQ(rd_len, 500);
+    CHECK_OUT("srcbad | rd > /f\nsrcbad: a bad result\nsos> ");
+    CHECK_EQ(tee_len, 14);                  // "rd: 500 bytes\n"
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcbad | tee /f | rd\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 500);
+    CHECK_OUT("srcbad | tee /f | rd\nsrcbad: a bad result\nrd: 500 bytes\nsos> ");
+    clear_out();
+    type("syncbad | rd\r");
+    run_out(10);
+    CHECK_OUT("syncbad | rd\nrd: 5 bytes\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    tee_len = 0;                            // nothing written: it refused, and the file stays as it was
+    type("syncno | rd > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 0);
+    CHECK_OUT("syncno | rd > /f\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcfail | rdecho | rd\r");        // one that was cut is told on, through each reader
+    run_out(10);
+    CHECK_LACKS(" bytes");
+    clear_out();
+    type("srcfail | rdecho > /f\r");
+    run_out(10);
+    CHECK_HAS("rd: input failed\n/f: incomplete, ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A script's own `>` file: cut only if the line that failed was writing to it and was cut.
+TEST(a_failed_line_of_a_script_and_the_scripts_file) {
+    start(&io_plain);
+    ff_put("/x.sh", "src 900\nsrcbad\nsrc 5\n");
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_EQ(tee_len, 1400);
+    CHECK_HAS("sh: x.sh:2: srcbad failed; stopped\n");
+    CHECK(!strstr(fake.out, "incomplete"));
+    CHECK(sh.job.failed);
+    clear_out();
+    ff_put("/x.sh", "src 900\nsrcno\n");    // it wrote nothing: what the others wrote is whole
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcno failed; stopped\n");
+    CHECK(!strstr(fake.out, "incomplete"));
+    clear_out();
+    ff_put("/x.sh", "src 900\nsrcfail\n");
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcfail failed; stopped\n/f: incomplete, 1400 bytes written");
+    clear_out();
+    ff_put("/x.sh", "srcfail | wc\n");      // through a filter, and by a reader of a cut input
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcfail failed; stopped\n/f: incomplete, ");
+    clear_out();
+    ff_put("/x.sh", "srcfail | rdecho\n");
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcfail failed; stopped\n/f: incomplete, ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
 // A question refused in a chain (a_question_refused_in_a_chain_hears_cancel): what its callback
@@ -13251,6 +13515,9 @@ TEST_MAIN(
     RUN(chain_ctrl_c_stops_every_command);
     RUN(chain_pages_with_more);
     RUN(failed_line_says_its_file_is_incomplete);
+    RUN(a_failed_command_with_its_output_whole);
+    RUN(a_failed_command_with_its_output_whole_before_a_reader);
+    RUN(a_failed_line_of_a_script_and_the_scripts_file);
     RUN(head_after_tee_drains_into_the_file);
     RUN(a_failure_does_not_linger_into_the_next_line);
     RUN(write_space_into_a_file_and_the_ticks);
@@ -13344,6 +13611,12 @@ TEST_MAIN(
     RUN(line_refuses_characters_the_terminal_would_not_show);
     RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
     RUN(a_paste_of_lines_runs_a_few_a_pass);
+    RUN(slow_lines_run_one_a_pass);
+    RUN(slow_tabs_run_one_a_pass);
+    RUN(a_pass_that_ends_keeps_the_meaning_of_what_follows);
+    RUN(a_line_waits_for_the_output_before_it);
+    RUN(ctrl_c_drops_a_line_that_waits);
+    RUN(a_pass_ends_before_or_after_a_string_answer_not_in_it);
     RUN(history_keys_need_a_terminal);
     RUN(question_history_recalls_its_answers);
     RUN(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c);
