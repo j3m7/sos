@@ -1346,6 +1346,15 @@ TEST(an_output_that_cannot_take_the_mode_is_not_installed) {
     run("gzip /notes");
     fs_mem_fail(FS_MEM_SET_OWNER, 0, FS_OK);
     CHECK(card_has("/notes") && !card_has("/notes.gz") && !card_has("/notes.gz.part"));
+    // Over an output that is there: it stays as it was, and the new one is kept and said.
+    card_add("/notes.gz", false, "old", 3);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    run("gzip -f /notes");
+    fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/notes.gz", &st), FS_OK);
+    CHECK_EQ(st.size, 3);
+    CHECK(card_has("/notes") && card_has("/notes.gz.part"));
 }
 
 TEST_MAIN(
