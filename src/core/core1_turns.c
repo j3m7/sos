@@ -99,14 +99,14 @@ static bool may_go_on(const core1_place_t *q) {
     return q->idle && (q->news || q->until <= time_us_64());
 }
 
-// When `q`, another place, is to have its turn although `p` could go on. One that begins, is to be left, or waits and is
-// to end has it at once; one whose wait is over once `p` has had a moment, so that many short waits don't take all of
+// When `q`, another place, is to have its turn although `p` could go on. One that begins or is to be left
+// has it at once; one whose wait is over (a stop is news too) once `p` has had a moment, so that many short waits don't take all of
 // core 1. One that computes has it by what each has had (`had`), when `p` is half a turn's length ahead: that makes turns
 // of a whole one, and nobody comes too short, however the rest work and wait.
 static uint64_t due(const core1_place_t *p, const core1_place_t *q) {
     if (!has_program(q))
         return UINT64_MAX;
-    if (q->state == CORE1_START || q->mark || (q->idle && core1_place_leaves(q)))
+    if (q->state == CORE1_START || q->mark)
         return 0;
     if (!q->idle) {
         uint64_t to = q->had + CORE1_TURN_US / 2, more = to > p->had ? to - p->had : 0;
@@ -136,9 +136,17 @@ static void alarm_off(void) {
     alarm = OFF;
 }
 
-// The timer takes the program out when the other one's sleep ends or its turn comes, just as core 0's bell does.
+// Its own code wants core 1 back from what it runs.
+static bool own_look(const core1_place_t *p) {
+    return p->mark || (p->stays && p->stop && !p->stop_seen) || time_us_64() >= p->look_at;
+}
+
+// The timer takes the program out when the other one's sleep ends or its turn comes, just as core 0's bell does, and
+// when its own code is to look.
 static void set_turns_end(const core1_place_t *p) {
     uint64_t at = other_due(p);
+    if (p->look_at < at)
+        at = p->look_at;
     if (at == UINT64_MAX) {
         alarm_off();
         return;
@@ -158,7 +166,7 @@ void core1_place_pause(core1_place_t *p) {
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
     for (;;) {
         uint32_t rings = box_rings();   // before the looks at what they are for
-        if (p->mark)
+        if (own_look(p))
             return BOX_LOOK;
         if (other_is_due(p)) {
             to_loop(p, false);
@@ -168,6 +176,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         if (ready != p) {
             fault_contain((const void *)(uintptr_t)p->frames.start, p->frames.end - p->frames.start, true, true);
             core1_mpu_box(&p->table);
+            box_doubles(p->doubles);
             meter_core1_is(p->line);
             ready = p;
         }
@@ -187,7 +196,8 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
     sp[STAND_WORDS - 1] = (uint32_t)(uintptr_t)first | 1u;
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
     p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
-    p->idle = false;
+    p->idle = p->stop_seen = false;
+    p->look_at = UINT64_MAX;
     p->used = 0;
     p->had = 0;                         // even with the one that has had most
     for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
@@ -253,7 +263,7 @@ static core1_place_t *next(uint32_t low) {
         }
         if (p->state != CORE1_RUNNING)
             continue;
-        if (p->mark || (p->idle && p->stop))
+        if (p->mark)
             return p;
         if (!p->idle && (!works || p->had < works->had))
             works = p;

@@ -165,6 +165,8 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job) {
     if (core1_kind() && (!core1_places_on() || leaving || core1_stop_asked()))
         return "core 1 is still stopping what ran there: try again";    // asked since it was taken
     p->entry = job->kind->entry;
+    p->stays = job->kind->stays;
+    p->doubles = job->kind->doubles;
     p->stop = p->mark = p->news = false;    // the bell itself is never taken back: a ring too many does no harm
     own[i].job = *job;
     own[i].stopping = (core1_stop_t){0};
@@ -224,12 +226,26 @@ uint32_t core1_place_seconds(const core1_place_t *p) {
 
 // --- a program's stop ------------------------------------------------------------------------------------
 
-// One that waits looks at `stop` in its next turn, which the other may not give for long: then the ring.
+// Whether one that is asked to stop needs the ring: one that waits looks at `stop` in its next turn, which another may not
+// give for long; one that stays has to be told, also when it computes alone.
+static bool stop_rings(const core1_place_t *p) {
+    return running() > 1 || (p->stays && core1_place_running(p));
+}
+
 void core1_place_stop(core1_place_t *p) {
     p->stop = true;
+    __dmb();                            // it clears `news` and then looks at `stop`
+    p->news = true;
+    __dmb();
     __sev();
-    if (running() > 1)
+    if (stop_rings(p))
         box_ring();
+}
+
+// It has its next line, at a prompt: the stop was for the one before.
+void core1_place_stop_clear(core1_place_t *p) {
+    p->stop = false;
+    __dmb();
 }
 
 // Without the ring it would have to wait for the end of the other one's turn.
@@ -242,10 +258,15 @@ void core1_place_news(core1_place_t *p) {
 }
 
 void core1_places_stop(void) {
-    for (unsigned i = 0; i < CORE1_PLACES; i++)
+    bool rings = false;
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
         core1_place[i].stop = true;
+        __dmb();
+        core1_place[i].news = true;
+        rings |= stop_rings(&core1_place[i]);
+    }
     __dmb();
-    if (running() > 1)
+    if (rings)
         box_ring();
 }
 

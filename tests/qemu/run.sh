@@ -9,14 +9,17 @@ sdk=${PICO_SDK_PATH:-$HOME/sos-deps/pico-sdk}
 out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, two_programs or several_programs>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, two_programs, several_programs or one_that_stays>
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ]; then
         more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "-Wl,--wrap=box_switch_init")
     elif [ "$3" = two_programs ]; then
-        more=("$1/core1_turns.c")
+        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles")
     elif [ "$3" = several_programs ]; then
-        more=("$1/core1_turns.c" -DSEVERAL)
+        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles")
+        file=two_programs
+    elif [ "$3" = one_that_stays ]; then
+        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles")
         file=two_programs
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
@@ -64,16 +67,24 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end two_programs several_programs; do
+    for t in program_end script_end two_programs several_programs one_that_stays; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
-    cat "$out"/{program_end,script_end,two_programs,several_programs}.log
+    cat "$out"/{program_end,script_end,two_programs,several_programs,one_that_stays}.log
     exit $bad
     ;;
 repairs)
-    test=program_end limit=60
-    w() { without "$@" & jobs+=($!); }
+    limit=180
+    # As many at a time as there are cores: one that only came too late would count as noticed.
+    room() { while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done; }
+    w() { room; without "$@" & jobs+=($!); }
+    # First each image as it is, so that what follows says something.
+    for t in program_end script_end two_programs several_programs one_that_stays; do
+        room
+        build_and_run "$root/src/core" "whole-$t" $t > "$out/whole-$t.log" 2>&1 || { echo "FAILS AS IT IS: $t"; exit 1; } & jobs+=($!)
+    done
+    test=program_end
     # shellcheck disable=SC2016
     {
     # Two things see to this one, and each is enough.
@@ -102,11 +113,15 @@ repairs)
     w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
     w the-table-of-each core1_turns.c 'if (ready != p) {' 'if (!ready) {'
     w the-count-before-the-look core1_turns.c $'uint32_t rings = box_rings();   // before the looks at what they are for\n' '' core1_turns.c 'box_go(regs, rings)' 'box_go(regs, box_rings())'
-    w a-stop-for-one-that-waits core1_turns.c ' || (q->idle && core1_place_leaves(q))' ''
     test=several_programs
     w a-turn-after-a-time core1_turns.c 'return turn_from + (more > CORE1_LEAST_US ? more : CORE1_LEAST_US);' 'return UINT64_MAX - !more;'
     w the-least-first core1_turns.c 'p->had < works->had' '0'
     w the-longest-wait-first core1_turns.c 'p->left_at < woke->left_at' '0'
+    test=one_that_stays
+    w a-stop-is-news core1_turns.c $'if (p->mark)\n            return p;' $'if (p->mark || (p->idle && p->stop))\n            return p;'
+    w a-stop-its-own-code-sees core1_turns.c ' || (p->stays && p->stop && !p->stop_seen)' ''
+    w its-own-look core1_turns.c $'if (p->look_at < at)\n        at = p->look_at;' ''
+    w the-doubles-of-the-place core1_turns.c 'box_doubles(p->doubles);' ''
     test=two_programs
     w a-moment-between-two core1_turns.c '!(works && turn && turn->idle)' '1'
     w the-turns-end core1_turns.c 'core1_tick_at(at, box_ring_own);' ''
@@ -114,7 +129,7 @@ repairs)
     w a-sleep-that-is-over core1_turns.c 'q->news ? 0 : q->until' 'q->news ? 0 : UINT64_MAX'
     w the-most-it-owes core1_turns.c 'p->had = q->had - 2 * CORE1_TURN_US;' '(void)0;'
     w a-moment-for-the-other core1_turns.c 'return at > turn_from + CORE1_LEAST_US ? at : turn_from + CORE1_LEAST_US;' 'return at;'
-    w a-stop-for-one-that-computes core1_turns.c '(q->idle && core1_place_leaves(q))' 'core1_place_leaves(q)'
+    w a-stop-for-one-that-computes core1_turns.c '|| q->mark)' '|| q->mark || q->stop)'
     w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
     w the-turn-that-goes-on core1_turns.c 'return on ? used + (time_us_64() - since) : used;' 'return on && !since ? 0 : used;'
     w the-turns-that-are-over core1_turns.c 'p->used += us;' ''

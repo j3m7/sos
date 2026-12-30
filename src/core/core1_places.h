@@ -41,6 +41,8 @@ struct core1_place {
     core1_regions_t table;              // the MPU's, while it is its turn
     core1_span_t frames;                // where its program's stack may be, for the fault handler
     meter_id_t line;                    // whose time it is (core/meter.h)
+    bool stays;                         // a stop is news for it and no reason to leave: a script ends by its own code
+    bool doubles;                       // the double coprocessor is open to it, in its turns
     // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest, DONE by the place's own code as the last thing it does.
     volatile int state;
     volatile bool stop;                 // core 0 asks it to stop
@@ -50,6 +52,8 @@ struct core1_place {
     volatile uint8_t waiting;           // CORE1_WAIT_*
     volatile uint32_t waits, beats;
     bool idle;                          // the turn it has just given up is one of a wait
+    bool stop_seen;                     // its own code knows of the stop (`stays`)
+    uint64_t look_at;                   // its own code is to have core 1 back then, from what it runs; UINT64_MAX: never
     uint64_t until;                     // ... for that time, or something core 0 does
     uint64_t left_at;                   // when its last turn was over
     uint64_t had;                       // microseconds of core 1, to compare with the other's
@@ -66,7 +70,8 @@ void core1_places_run(void *stack);     // where core 1's stack starts
 // A place's own code. The others have their turns, and core 1 sleeps if they all wait too: call it in a loop that looks for what
 // it waits for, for `stop` and for `mark`.
 void core1_place_wait(core1_place_t *p, uint64_t until);
-// Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more. Gives the
+// Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more; or, with
+// `mark` not set, `look_at` has come or there is a stop its own code hasn't seen. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 
@@ -74,7 +79,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 void core1_place_pause(core1_place_t *p);
 
 static inline bool core1_place_leaves(const core1_place_t *p) {
-    return p->stop || p->mark;
+    return p->mark || (p->stop && !p->stays);
 }
 
 // Core 0: the microseconds it has had, with those of the turn it is having.
@@ -92,6 +97,7 @@ typedef struct {
     void (*entry)(core1_place_t *p);    // see core1_place_t
     uint8_t patience_s;                 // a stop may be ignored for so long
     bool program;                       // a fault is its own mistake; else the firmware's, which `health` counts
+    bool stays, doubles;                // see core1_place_t
     bool stops_by_cut;                  // it may never look at a stop: being cut off is how it ends then, nothing it did wrong
     void (*cut)(void *of, const char *why);     // it was ended by a reset of core 1; its memory is still there
     // `ps`: whose it is, its memory and what it is. The number, times and state are filled in; of the state it may
@@ -123,6 +129,7 @@ void core1_place_give(core1_place_t *p);
 
 bool core1_place_running(const core1_place_t *p);       // started, and not over
 void core1_place_stop(core1_place_t *p);
+void core1_place_stop_clear(core1_place_t *p);  // it was for something that is over
 void core1_place_news(core1_place_t *p);        // what it may be waiting for is there: it has its turn at once
 uint32_t core1_place_seconds(const core1_place_t *p);
 // Once it is over: why, in a line for whoever started it. Logged here.

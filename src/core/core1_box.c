@@ -240,6 +240,20 @@ uint32_t box_rings(void) {
     return n;
 }
 
+void box_doubles(bool open) {
+    uint32_t cp = m33_hw->cpacr & ~M33_CPACR_CP4_BITS;
+    m33_hw->cpacr = cp | (open ? M33_CPACR_CP4_BITS : 1u << M33_CPACR_CP4_LSB);
+    __dsb();
+    __isb();
+}
+
+// Three writes restore all of its state, the engaged flag too (datasheet 3.6.2): zeros.
+void box_doubles_new(void) {
+    __asm volatile("mcrr p4, #0, %0, %0, c0\n"
+                   "mcrr p4, #0, %0, %0, c1\n"
+                   "mcrr p4, #0, %0, %0, c2\n" : : "r"(0));
+}
+
 void box_switch_init(bool doubles) {
     current = going = NULL;
     // Both cores use one vector table; core 0 makes no supervisor call.
@@ -254,17 +268,10 @@ void box_switch_init(bool doubles) {
     cp &= ~(M33_CPACR_CP1_BITS | M33_CPACR_CP2_BITS | M33_CPACR_CP3_BITS | M33_CPACR_CP5_BITS |
             M33_CPACR_CP6_BITS);
     cp |= M33_CPACR_CP10_BITS | M33_CPACR_CP11_BITS;
-    if (doubles)
-        cp |= M33_CPACR_CP4_BITS;
     m33_hw->cpacr = cp;
-    if (doubles) {
-        // Three writes restore all of its state, the engaged flag too (datasheet 3.6.2): zeros.
-        __dsb();
-        __isb();
-        __asm volatile("mcrr p4, #0, %0, %0, c0\n"
-                       "mcrr p4, #0, %0, %0, c1\n"
-                       "mcrr p4, #0, %0, %0, c2\n" : : "r"(0));
-    }
+    box_doubles(doubles);
+    if (doubles)
+        box_doubles_new();
 
     // The floating point registers go into the frame at once: a late write could land in memory that
     // is no longer the program's. And cleared on the way back from an interrupt that used them, which the
