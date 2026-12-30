@@ -921,6 +921,20 @@ target_compile_definitions(sos PRIVATE
     CFG_TUD_CDC_TX_BUFSIZE=1024
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
+# How the flash is read (docs/design/clocks.md §10): as config/flash/boot2_plus2w.S sets it up, at boot and again
+# after every flash write: the system clock over 2, and no command byte before a read. Off, and on a Pico 2 W:
+# as the boot ROM left it, over 3 and with one.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    option(SOS_FAST_FLASH "Plus 2 W: read the flash at the system clock over 2, in continuous read mode" ON)
+endif()
+if (SOS_FAST_FLASH)
+    if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
+        message(FATAL_ERROR "SOS_FAST_FLASH is for the Plus 2 W (this is ${SOS_BOARD_FAMILY})")
+    endif()
+    pico_define_boot_stage2(sos_flash_setup ${CMAKE_CURRENT_SOURCE_DIR}/config/flash/boot2_plus2w.S)
+    pico_set_boot_stage2(sos sos_flash_setup)
+    target_compile_definitions(sos PRIVATE PICO_EMBED_XIP_SETUP=1)
+endif()
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
 # time zone code and the scanf it parses TZ with stay out of the image (about 10 KB). Their only
 # caller is SFTP: with no card, nothing calls them.

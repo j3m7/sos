@@ -4,6 +4,9 @@ Status (2026-12-24): **decided and built** for the Plus 2 W. The Pico 2 W's link
 no code moves to RAM for this (§5). The figures are from relinked test builds of 2026-12-24 on
 dev-1 (Pico 2 W, 150 MHz) and dev-3 (Pico Plus 2 W, 218 MHz, encrypted card).
 
+The times are from before the Plus 2 W read its flash faster (2026-12-29, [clocks.md](clocks.md) §10): a miss
+costs about half as much since, so don't compare new times with these.
+
 ## 1. The problem
 
 Code runs from flash through a 16 KB cache with 8-byte lines, two places for each address modulo

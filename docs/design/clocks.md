@@ -32,7 +32,7 @@ them, with one command to read and set them: `clocks`.
 | | 150 MHz | 200 MHz | 218 MHz |
 |---|---|---|---|
 | PSRAM | 75 MHz | 100 MHz | 109 MHz, its limit at 3.3 V |
-| Flash (the boot ROM's divider, 3) | 50 MHz | 66.7 MHz | 72.7 MHz |
+| Flash (the boot ROM's divider, 3; since 2026-12-29 the Plus 2 W has 2, §10) | 50 MHz | 66.7 MHz | 72.7 MHz |
 | Wi-Fi bus, divider | 37.5 MHz, 2 | 33.3 MHz, 3 | 36.3 MHz, 3 |
 | SD card, asked for 25 MHz | 25 MHz | 25 MHz | 21.8 MHz |
 | PSRAM pattern, 3 runs of 7 MB | ok | ok | ok |
@@ -57,7 +57,7 @@ An example, at 218 MHz (the values illustrate the layout):
 clock   asked    actual      limit    from
 sys     218      218.0 MHz   150      crystal, PLL
 psram   default  109.0 MHz   109      sys / 2
-flash   -        72.7 MHz    133      sys / 3
+flash   -        109.0 MHz   133      sys / 2
 sd      37       36.3 MHz    25       peri / 6     over the SD standard's limit
 wifi    default  36.3 MHz    50       sys / 6
 peri    -        218.0 MHz            sys
@@ -74,7 +74,7 @@ check does; the others are worked out from the divider in the hardware.
 - `psram` over 109 and `wifi` over 50 are refused: those are limits of parts every board has,
   and a wrong value loses memory or the network. Lower values are for testing.
 - Shown only: `usb` and `adc` must be 48 MHz; `ref` is the crystal; `peri` follows `sys`; `flash`
-  is set by the boot ROM, again after every flash write, and has margin at 218 MHz. `hstx` isn't
+  is set at boot and again after every flash write (§10), and has margin at 218 MHz. `hstx` isn't
   used.
 
 ## 5. Defaults
@@ -168,3 +168,47 @@ groups.
    `tools/board/card-bench.py`, the man pages, the health texts and the tests.
 3. **`sys`, `psram`, `wifi`**: the switch at boot and the way back, tested on dev-3 by making a trial
    boot fail on purpose. Then the soak.
+
+## 10. The flash's clock and read mode
+
+The boot ROM leaves the flash at the system clock over 3, with a command byte (8 clocks) before each read
+that doesn't follow the last. **A Plus 2 W image sets up its own mode at boot:** the system clock over 2, and no
+command byte ("continuous read"). At 218 MHz that is 109 MHz, of the chip's 133. The Pico 2 W keeps the boot ROM's.
+
+- **The code** is `config/flash/boot2_plus2w.S`: the SDK's `boot2_w25q080.S` with two changes, a longer rest between
+  reads and a more careful write of the chip's status register. `PICO_EMBED_XIP_SETUP` makes it run at start.
+- **The chip rests between two reads** for half a clock of its bus and two system clocks, 13.8 ns at 218 MHz. It
+  needs 10 (tSHSL1, Winbond W25Q128JV-DTR data sheet, revision C). The SDK's own setup gives it 4.6 there.
+- **At boot** the start-up code runs it from RAM, before `main()` and before the clocks are set. The divider is the same at
+  every system clock on the list, so the switch (§6) doesn't touch it.
+- **After every flash write** the SDK runs it again, from its copy in RAM (`boot2_copyout`, filled
+  before `memguard_boot()` protects it). The flash commands of the ROM work in the plain mode, which `flash_exit_xip()` goes
+  back to first. Confirming an update (ota.md §7) puts the registers back as well.
+- **A reset** needs nothing: the boot ROM takes the flash out of the mode before it reads.
+
+**Measured on 2026-12-29** (dev-4, one board, at room temperature; 218 MHz; main at 77d326623 with and
+without it, each in three link orders, the mean of the three medians):
+
+| | Boot ROM's mode | This one |
+|---|---|---|
+| Random read of 4 bytes, cached, the loop's own 130 ns included | 674 ns | 412 ns |
+| The same from PSRAM | 438 ns | 434 ns |
+| 1 MB in order | 29.6 MB/s | 41.7 MB/s |
+| `ls -l` of 1,000 files | 1.17 s | 0.85 s |
+| `ls` of them | 0.86 s | 0.68 s |
+| Lua, a string script | 1.19 s | 0.94 s |
+| Lua, a table script | 0.70 s | 0.55 s |
+| Lua, a float loop | 0.69 s | 0.61 s |
+| `sha256sum` of 2 MB | 1.61 s | 1.43 s |
+
+It was faster in every order. 2 MB of the image, read past the cache 48 times in each of the images,
+was the same every time. Times from before and after this can't be compared.
+
+**How much room the receive delay has** (`RXDELAY`, in half system clocks): 200,000 random reads with each value.
+0 to 3 read right at 150 MHz, 1 to 4 at 218. It is 2, which has a step on both sides at both.
+
+**With updates,** on the same board: `update install` from an image in the boot ROM's mode to one in this and
+between two in this, `update back` to the first, and one that never joined Wi-Fi and was given up. The mode, the reads,
+the settings and the card were right after each. Not tested: a start from power off, a hot or cold board, a second one.
+
+**To turn it off,** build with `-DSOS_FAST_FLASH=OFF`. `clocks` shows which one runs: `sys / 2` or `sys / 3`.

@@ -48,6 +48,7 @@ Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from A
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
+| `config/flash/boot2_plus2w.S` | `pico-sdk` 2.3.1 `src/rp2350/boot_stage2/boot2_w25q080.S` | Arm only; the flash is deselected for longer between reads; status register 2 written only if its quad enable bit is clear |
 | `config/ld/section_end.incl` | `pico-sdk` 2.3.1 `src/rp2_common/pico_standard_link/script_include/section_end.incl` | `__StackTop` points at the `STACK0` region (the scratch banks), and asserts keep the scratch banks to it (#787) |
 | `config/ld/section_default_data.incl` | `section_default_data.incl`, same folder | The code that runs from RAM in one piece at the start of `.data`, with marks at its edges |
 | `config/ld/section_ram_vector_table.incl` | `section_ram_vector_table.incl`, same folder | 32-byte edges and marks for the vector table |
