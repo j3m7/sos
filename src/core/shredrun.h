@@ -47,6 +47,7 @@ typedef struct {
     shred_card_t card;
     bool new_secret;                    // one was needed and is there
     bool locked_out;                    // one was needed and couldn't be written
+    bool again;                         // but a page is left for it: the next start tries again
     const char *lock_failed;            // `lock`: what didn't take
 } shred_report_t;
 
@@ -69,7 +70,8 @@ typedef struct {
 bool shredrun_begin(const shredrun_ops_t *ops, const uint8_t rec[SHREDREC_LEN]);
 
 // Steps 4 to 9. The caller then replaces the record with the report, or, for `lock` with no lock_failed,
-// erases the whole flash.
+// erases the whole flash. With lock_failed or `again` it leaves the record: the next start does all
+// of it once more.
 void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *report);
 
 // The writes that a new root secret needs.
