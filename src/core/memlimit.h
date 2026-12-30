@@ -150,15 +150,16 @@ static inline uint32_t memlimit_get(memlimit_t id) {
 // The limit on a board with or without a PSRAM pool (heap_pool_ready()): without one, the Pico 2 W's in
 // place of a default. Another set by hand (`mem limit`, test
 // builds) counts on both; the default's own value can't be told from none set.
+static inline uint32_t memlimit_default_for(memlimit_t id, bool psram) {
+    if (!psram && id == MEMLIMIT_EXT4_CACHE)
+        return MEMLIMIT_EXT4_CACHE_SMALL;
+    if (!psram && id == MEMLIMIT_EXT4_BUDGET)
+        return MEMLIMIT_EXT4_BUDGET_SMALL;
+    return memlimit_default(id);
+}
 static inline uint32_t memlimit_for(memlimit_t id, bool psram) {
     uint32_t v = memlimit_get(id);
-    if (psram || v != memlimit_default(id))
-        return v;
-    switch (id) {
-    case MEMLIMIT_EXT4_CACHE:  return MEMLIMIT_EXT4_CACHE_SMALL;
-    case MEMLIMIT_EXT4_BUDGET: return MEMLIMIT_EXT4_BUDGET_SMALL;
-    default:                   return v;
-    }
+    return v != memlimit_default(id) ? v : memlimit_default_for(id, psram);
 }
 
 #endif

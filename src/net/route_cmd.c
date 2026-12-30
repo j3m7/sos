@@ -31,7 +31,7 @@ static void failed(shell_t *sh, const char *why) {
     net_change_failed(sh, "route", why);
 }
 
-static route_table_t live, before;          // before: while a trial runs, what it goes back to
+static route_table_t live;
 static bool unread;                         // the saved settings can't be read
 
 // Hand the routes to lwIP's hooks.
@@ -94,7 +94,7 @@ void route_poll(void) {
         loop_due(now + left);
     if (!net_trial_over(NET_TRIAL_ROUTE, now))
         return;
-    live = before;
+    load();                                 // nothing on trial was saved
     use();
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "route: nobody kept the change on trial: it went back");
 }
@@ -309,7 +309,6 @@ static bool change(shell_t *sh, route_table_t *next, const char *what) {
             return false;
         }
     } else {
-        before = live;
         net_trial_begin(NET_TRIAL_ROUTE, time_us_64());
     }
     live = *next;

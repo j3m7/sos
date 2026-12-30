@@ -233,8 +233,10 @@ sdcard_erase_t sdcard_hold_erase_raw(uint64_t first, uint32_t count);
 // For `shred`: the card let go of by whatever has it, a card job on core 1 too (2 seconds at most), and
 // its key forgotten. False if core 1 didn't stop. The board must be restarted afterwards.
 bool sdcard_shred_take(void);
-// An erase never finished (see above): the card isn't initialized again until it is taken out
-// and put in, or the board is reset, so the card's own state is never reset under an erase.
+// An erase never finished (see above): the card isn't initialized again until card detect sees it
+// taken out or the board starts again, so its own state isn't reset under an erase. Without card detect
+// nothing tells that a card was out. A reset of the board leaves the card its power, and the erase may
+// go on: so people are told to power the board off. Said with SDCARD_ERASE_STUCK_WORDS (files/sdfail.h).
 bool sdcard_erase_stuck(void);
 // sdcard_owner_gone() ran during the hold: every read and write fails from then on, and the
 // task of kind `task` was asked to stop. Still true after _end(), until the next begin (even a

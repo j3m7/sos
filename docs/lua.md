@@ -15,7 +15,7 @@ lua -m 512K big.lua              # 512 KB for this run instead of the default (L
 ```
 
 Quote the code after `-e` with `'...'`: the shell splits a line into words and takes quotes,
-`|` and `>` for itself (QUOTING in `man intro`), so `lua -e print("hi")` would lose its quotes
+`|` and `>` for itself and refuses `;`, `<` and `&` (QUOTING in `man intro`), so `lua -e print("hi")` would lose its quotes
 and `lua -e print(2 > 1)` would write a file named `1)`. `lua -e 'print("hi")'` passes the
 code as typed.
 
@@ -286,7 +286,7 @@ for root either ("permission denied"): keep root's scripts where "nobody" can re
 | `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), or `nil` and why while the clock isn't set; seconds since boot |
 | `sos.time(table)`, `sos.zone()` | the time of a date in UTC, where `os.time` takes local time; the board's time zone (`timectl zone`), its name and rule (see [Dates and the clock](#dates-and-the-clock)) |
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
-| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
+| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script or a user other than root started one less than 5 minutes ago). `sos.clock()` shows the result |
 | `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT |
 | `sos.ssh.status()` | what `ssh` shows (`detached` is the number of detached shells, see `attach`): `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, detached=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
 | `sos.tls.roots()` | the roots TLS trusts, as `tls roots` shows them: `{file = {path=, state=, used=, count=, why=}}` (a build without a card has `{builtin = {names...}}` instead) |

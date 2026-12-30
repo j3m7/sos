@@ -198,10 +198,10 @@ void secure_board_plan(void (*line)(void *arg, const char *step, const char *sta
 
 // --- key mode -----------------------------------------------------------------------------------------------
 
-static char text[1400], serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
-static uint8_t spare_pub[BOOTKEY_PUBKEY_LEN];
+static char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+_Static_assert(BOOTKEY_PUBKEY_LEN <= KEYMODE_INPUTS, "the spare key, in key mode's memory");
 
-static const char *take(unsigned i, const char *line) {
+static const char *take(unsigned i, const char *line, uint8_t *spare_pub) {
     if (i == 0) {
         job.has_spare = false;
         (void)find_out();               // prepare() says it if something is wrong
@@ -209,7 +209,7 @@ static const char *take(unsigned i, const char *line) {
             return keymode_enough;
         if (!keyadd_pubkey(line, spare_pub))
             return "that isn't a secp256k1 public key in base64, nor `none`";
-        if (wc_Sha256Hash(spare_pub, sizeof(spare_pub), job.spare) != 0)
+        if (wc_Sha256Hash(spare_pub, BOOTKEY_PUBKEY_LEN, job.spare) != 0)
             return "no memory to hash it";
         if (!memcmp(job.spare, job.key, BOOTKEY_HASH_LEN))
             return "that is the running firmware's own key";
@@ -228,12 +228,13 @@ static const char *take(unsigned i, const char *line) {
     return NULL;
 }
 
-static void add(const char *a, const char *b, const char *c) {
+static void add(char *text, const char *a, const char *b, const char *c) {
     size_t n = strlen(text);
-    snprintf(text + n, sizeof(text) - n, "%s%s%s", a, b, c);
+    snprintf(text + n, KEYMODE_TEXT - n, "%s%s%s", a, b, c);
 }
 
-static const char *prepare(void) {
+static const char *prepare(char *text, const uint8_t *inputs) {
+    (void)inputs;
     const char *why = find_out();
     if (!why)
         why = secure_refused(&ops, &job);
@@ -245,24 +246,24 @@ static const char *prepare(void) {
     if (!job.on_already) {
         char hex[KEYADD_HEX];
         keyadd_hex(job.key, hex);
-        add("Compare these with the hashes written down where the keys were made. If one differs, stop.\n"
+        add(text, "Compare these with the hashes written down where the keys were made. If one differs, stop.\n"
             "  this firmware's key: ", hex, "\n");
         if (job.has_spare) {
             keyadd_hex(job.spare, hex);
-            add("  the spare key:       ", hex, "\n");
+            add(text, "  the spare key:       ", hex, "\n");
         } else {
-            add("NO SPARE KEY. If this one is lost, this board never gets new firmware. If it leaks, there "
+            add(text, "NO SPARE KEY. If this one is lost, this board never gets new firmware. If it leaks, there "
                 "is\nno other to change to.\n", "", "");
         }
-        if (settings_console_has_password() && !root_ok(NULL))
-            add("THIS BOARD IS SET UP. Its settings, its SSH host key and the cards it encrypted don't open "
+        if (settings_has_owner_secret() && !root_ok(NULL))
+            add(text, "THIS BOARD IS SET UP. Its settings, its SSH host key and the cards it encrypted don't open "
                 "afterwards.\n", "", "");
     }
-    add("This is written FOR GOOD:\n", "", "");
+    add(text, "This is written FOR GOOD:\n", "", "");
     for (unsigned s = 0; s < SECURE_STEPS; s++)
         if (secure_state(&ops, &job, (secure_step_t)s) == SECURE_TODO)
-            add("  - ", secure_step_text((secure_step_t)s), "\n");
-    add("Don't unplug the board until it says so. If it is cut short all the same, run `secure` again at "
+            add(text, "  - ", secure_step_text((secure_step_t)s), "\n");
+    add(text, "Don't unplug the board until it says so. If it is cut short all the same, run `secure` again at "
         "once.\n", "", "");
     return NULL;
 }
@@ -295,11 +296,11 @@ static const char *const prompts[] = { "Spare public key, or none: ", "Proof, si
 static const keymode_op_t full_op = {
     .title = "secure", .intro = "The spare key first: a line of base64 each, or the word none.\n",
     .prompts = prompts, .inputs = 2, .take = take, .prepare = prepare,
-    .text = text, .question = QUESTION, .answer = serial, .run = run,
+    .question = QUESTION, .answer = serial, .run = run,
 };
 static const keymode_op_t missing_op = {
     .title = "secure: what is missing", .prepare = prepare,
-    .text = text, .question = QUESTION, .answer = serial, .run = run,
+    .question = QUESTION, .answer = serial, .run = run,
 };
 
 const keymode_op_t *secure_board_op(void) {

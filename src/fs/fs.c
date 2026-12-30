@@ -354,9 +354,9 @@ static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }
 
-// The file's owner and kind from the backend for a call only its owner and root may make
-// (permissions.md §4); a static, as every call here runs whole on core 0, and 296 bytes there are
-// better not on the stack.
+// The layer's one stat buffer, 296 bytes off the stack, as every call here runs whole on core 0:
+// the file's owner and kind from the backend for a call only its owner and root may make
+// (permissions.md §4), and fs_take_mode()'s looks at its two names.
 static fs_stat_t owned_st;
 
 // Whether `who` is root or the owner of what owned_st was read from.
@@ -568,6 +568,13 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
     if (!new_only && fs_table_in_use() > 0) {
         fs_err_t err = backend->key_of(who, path, flags, &key);
         if (err == FS_OK) {
+            // Emptying a long file gives the name a new file (ext4.md §5.2), which needs an entry
+            // of its own while others still hold the old one's. With none to have, the open is
+            // refused here, before the content goes; a short file's too, as its length isn't known.
+            if ((flags & FS_O_TRUNC) && fs_table_in_use() >= within && fs_table_held(key) &&
+                !fs_table_written(key) &&
+                (!fs_table_busy(key) || may_take(who, path, key) == FS_OK))
+                return FS_NFILE;
             if (log && yields)
                 fs_table_yield(key, !append_only);
             err = table_open(key, flags, write, &ticket, within);
@@ -1043,25 +1050,26 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
 }
 
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone calls the layer
     // Only a regular file takes a mode or an owner here: nothing else is a `.part` or a `.new`.
-    fs_err_t made = fs_stat(who, path, &st);
+    // Nothing of this look is kept: the next one fills the buffer again.
+    fs_err_t made = fs_stat(who, path, &owned_st);
     if (made != FS_OK)
         return made;
-    if (st.kind != FS_KIND_FILE)
-        return st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
+    if (owned_st.kind != FS_KIND_FILE)
+        return owned_st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
     // A new name only when the look says there is none (the name, or a directory on the way to
     // it). Any other answer is the caller's: nothing was changed, and it doesn't go on.
-    fs_err_t look = fs_stat(who, dest, &st);
+    fs_err_t look = fs_stat(who, dest, &owned_st);
     if (look != FS_OK && !not_found(look))
         return look;
-    bool over = look == FS_OK && st.kind == FS_KIND_FILE;
-    unsigned mode = over ? st.mode & 0777u : fresh & 0777u & ~FS_UMASK;
+    bool over = look == FS_OK && owned_st.kind == FS_KIND_FILE;
+    unsigned mode = over ? owned_st.mode & 0777u : fresh & 0777u & ~FS_UMASK;
     // Root's save or copy over somebody's file leaves it theirs. The firmware's own files
     // (FS_SYSTEM) are never made anybody's. The owner first, then the mode: a failure of either
     // is returned, and the file is private still.
-    if (over && (who->flags & FS_CRED_ROOT) && (st.uid || st.gid)) {
-        uint16_t uid = st.uid, gid = st.gid;
+    // What is used of the buffer is read before fs_set_owner() and fs_set_mode(), which fill it.
+    if (over && (who->flags & FS_CRED_ROOT) && (owned_st.uid || owned_st.gid)) {
+        uint16_t uid = owned_st.uid, gid = owned_st.gid;
         fs_err_t err = fs_set_owner(who, path, uid, gid);
         if (err != FS_OK)
             return err;

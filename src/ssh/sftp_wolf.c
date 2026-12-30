@@ -258,15 +258,15 @@ static int SFTP_Name_readdir(void *fs, WDIR *dir, WS_SFTPNAME *out) {
     return WS_SUCCESS;
 }
 
-// fs_stat() for the attributes. Its fs_stat_t (296 bytes) is one static, not on the stack nor a
-// heap block (which could fail where the FatFs port's stat couldn't): SFTP runs on core 0, one
-// request at a time, and nothing here is reentered.
+// fs_stat() for the attributes. Its fs_stat_t (296 bytes) is SFTP's one static (sftp_fs_scratch()),
+// not on the stack nor a heap block (which could fail where the FatFs port's stat couldn't): SFTP
+// runs on core 0, one request at a time, and nothing here is reentered.
 static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
-    static fs_stat_t st;
-    int err = sftp_fs_stat(path, &st);          // the session being served (sftp_fs.h)
+    fs_stat_t *st = sftp_fs_scratch();
+    int err = sftp_fs_stat(path, st);           // the session being served (sftp_fs.h)
     if (err != 0)
         return err == WS_PERMISSIONS ? WS_PERMISSIONS : WS_BAD_FILE_E;
-    sftp_attrs(&st, atr);
+    sftp_attrs(st, atr);
     return WS_SUCCESS;
 }
 
@@ -289,12 +289,12 @@ static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *
 // FSTAT: of the open file, not by the name it was opened with, which may be another file's by now.
 // atr is untouched on a failure (FSTAT's wolfSSH code says only "failure").
 static int SFTP_GetAttributes_Handle(WOLFSSH *ssh, WFD fd, char *name, WS_SFTP_FILEATRB *atr) {
-    static fs_stat_t st;                // as sftp_stat()'s
+    fs_stat_t *st = sftp_fs_scratch();
     (void)ssh;
     (void)name;
-    if (atr == NULL || sftp_fs_fstat(fd, &st) != 0)
+    if (atr == NULL || sftp_fs_fstat(fd, st) != 0)
         return WS_FATAL_ERROR;
-    sftp_attrs(&st, atr);
+    sftp_attrs(st, atr);
     return WS_SUCCESS;
 }
 

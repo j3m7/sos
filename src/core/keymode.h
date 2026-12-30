@@ -39,6 +39,8 @@
 #define KEYMODE_LET_GO_MS 60000u
 #define KEYMODE_TRIES   5u
 #define KEYMODE_LINE    160u            // the longest line
+#define KEYMODE_TEXT    1400u           // what an operation says it does, at most
+#define KEYMODE_INPUTS  256u            // what it keeps of the lines it took
 #define KEYMODE_PASSWORD 64u            // the longest password (shell/login.h)
 
 // --- the request -----------------------------------------------------------------------------------
@@ -69,6 +71,13 @@ const char *keymode_result_text(uint32_t word, unsigned *wrong, bool *serious);
 
 // --- the operation and the board ---------------------------------------------------------------------
 
+// Key mode's own memory, from the heap: a normal start doesn't hold it (keymode_board.c).
+typedef struct {
+    char line[KEYMODE_LINE + 1];
+    char text[KEYMODE_TEXT];
+    _Alignas(8) uint8_t inputs[KEYMODE_INPUTS];
+} keymode_work_t;
+
 typedef struct {
     const char *title;                  // "bootkey revoke 0"
     // Lines it needs first, `inputs` of them: `take` says what is wrong with one, and it is asked for
@@ -76,10 +85,10 @@ typedef struct {
     const char *intro;
     const char *const *prompts;
     unsigned inputs;
-    const char *(*take)(unsigned i, const char *line);
+    const char *(*take)(unsigned i, const char *line, uint8_t inputs[KEYMODE_INPUTS]);
     // Then, or first: why it can't be done, or NULL with text and answer filled in. May be NULL.
-    const char *(*prepare)(void);
-    const char *text;                   // what it does, whole lines
+    const char *(*prepare)(char text[KEYMODE_TEXT], const uint8_t inputs[KEYMODE_INPUTS]);
+    const char *text;                   // what it does, whole lines; NULL: what prepare() wrote
     const char *question;               // "Type 'yes' to go on: "
     const char *answer;                 // what must be typed, exactly
     // Does it, and says how it went. What it prints goes through `write`.
@@ -116,7 +125,8 @@ typedef enum {
 
 extern const char keymode_enough[];
 
-void keymode_start(const keymode_op_t *op, const keymode_io_t *io);
+// `work` is all zeros, and stays until the end.
+void keymode_start(const keymode_op_t *op, const keymode_io_t *io, keymode_work_t *work);
 
 // A bounded piece of work. Anything but KEYMODE_RUNNING: it is over and the board may restart.
 keymode_end_t keymode_step(void);
