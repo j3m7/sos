@@ -115,6 +115,8 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     fs_err_t err = stat_at(who, j->path, &dir, &size);
     if (err == FS_OK && dir)
         err = FS_ISDIR;
+    else if (err == FS_OK && path_names_dir(j->name))
+        err = FS_NOTDIR;
     size_t got = 0;
     uint64_t from = 0;
     if (err == FS_OK) {

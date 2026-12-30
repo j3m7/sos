@@ -105,8 +105,9 @@ bool wifi_up(void);
 bool wifi_joined(void);
 // What the station is doing, for the start of the board's own network (net/ap_order.h).
 ap_station_t wifi_station(void);
-// Our address in the network, from when there is one, which is before wifi_up(). False: none, or one left
-// from a network that is gone.
+// The station's address, from when there is one, which is before wifi_up(), and also while the network is
+// out of reach: it keeps its address then, one that is set too, and the routes and the packet filter count
+// with it. So the board's own network must not have the same addresses. False: none.
 bool wifi_subnet(uint32_t *address, uint8_t *prefix);
 
 // Is there a network at all: one joined, or the board's own (docs/design/access-point.md §6)? What only
@@ -148,6 +149,8 @@ void wifi_scan_stop(void);
 
 // The SSID of the network connected to, or NULL while not connected.
 const char *wifi_ssid(void);
+// Is this saved network in use, or looked for or being joined right now?
+bool wifi_uses(const char *ssid);
 // Connected: how, "WPA2", "WPA3" or "open"; else NULL.
 const char *wifi_security(void);
 // The saved network isn't joined as only less than WPA3 is on offer, with which it was joined before.

@@ -30,6 +30,7 @@
 #include "files/files.h"
 #include "files/holds.h"
 #include "files/modes.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -315,6 +316,8 @@ static __attribute__((noinline)) void ls_arg(shell_t *sh, ls_job_t *j) {
     } else if (st.kind == FS_KIND_DIR) {
         j->next++;
         return;
+    } else if (path_names_dir(arg)) {
+        failed(sh, j, fs_strerror(FS_NOTDIR));
     } else if (room_for(j, strlen(arg))) {
         keep(j, &st, arg);
     } else if (print_part(sh, j)) {
