@@ -10,6 +10,7 @@ tcc=$(cd "${1:?usage: sync.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/mail
 cd "$sos/sdk"
+mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -28,7 +29,7 @@ one() (
         local wanted=$1 status=0
         shift
         : > "$at/log"
-        NET=${NET-$(cat "$at/port")} SECRETS="work=s3cret other=wrong" MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" \
+        NET=${NET-$(cat "$at/port")} SECRETS="work=s3cret other=wrong" MEM=$mem "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" \
             "out/mail$level" "$@" > "$at/out" 2>&1 || status=$?
         [ "$status" = "$wanted" ] || { echo "$level: mail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
     }

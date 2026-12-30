@@ -18,6 +18,9 @@ It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once i
 for everyone. It needs a firmware with the command `secret` and without the built-in `irc` (with it, `pkg`
 refuses the package), and root has to open `/sys/bin/native` for the user (`man native`).
 
+**Memory:** it takes 180 KB, always the same: the last 32 KB of what was said, for all conversations together, are kept, and older
+lines go.
+
 ## Building it on the board
 
 With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/irc-<version>-source.tgz`; copy it to the

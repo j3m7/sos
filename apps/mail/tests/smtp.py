@@ -13,6 +13,7 @@
 #   <port file>.mark       at DATA and at QUIT it logs whether the file named in there is there
 #   <port file>.full       at DATA a file takes the place of the directory named in there
 #   <port file>.change     at DATA it adds a line to the file named in there
+#   <port file>.much       it takes 1 MB, not 100 KB
 #   <port file>.no         it refuses the message itself
 # For send.sh: the stricter server is tests/smtp_fake_server.c.
 import base64
@@ -53,7 +54,7 @@ def serve(f):
         if not line:
             return
         if word.startswith("EHLO"):
-            offers = ["STARTTLS"] * (not told("none")) if clear else ["AUTH LOGIN" if told("login") else "AUTH PLAIN LOGIN", "SIZE 100000"]
+            offers = ["STARTTLS"] * (not told("none")) if clear else ["AUTH LOGIN" if told("login") else "AUTH PLAIN LOGIN", "SIZE 1000000" if told("much") else "SIZE 100000"]
             say("\r\n".join(["250-mail.example", *("250-" + o for o in offers), "250 8BITMIME"]))
         elif word == "STARTTLS" and clear:
             # 128 bytes, as many as starttls.c reads at once: only who reads ahead of it can know of the rest.
