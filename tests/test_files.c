@@ -1008,6 +1008,10 @@ TEST(a_dotdot_after_what_is_no_directory_is_refused) {
     sh.login_uid = 1000;
     run("cat p/../a");
     CHECK(strstr(out, "cat: p/../a: permission denied") != NULL);
+    failed_calls = 0;
+    run("mkdir -p p/../never p/..");
+    CHECK_OUT("mkdir: p/../never: permission denied\nmkdir: p/..: permission denied\n");
+    CHECK(!card_has("/never") && failed_calls == 2);
     sh.login_uid = SHELL_UID_ROOT;
 }
 

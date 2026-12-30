@@ -705,10 +705,14 @@ static bool mkdir_parents(shell_t *sh, mkdir_job_t *j) {
     size_t from = j->made + strspn(arg + j->made, "/"), end = from + strcspn(arg + from, "/");
     if (path_resolve_n(j->dir, arg, end, path, sizeof(path))) {
         bool last = !arg[end + strspn(arg + end, "/")];
-        // What stands left of a "." or ".." is there by now.
+        // What stands left of a "." or ".." is there by now, but may not let the user through.
         bool dots = !strncmp(arg + from, "..", end - from) && end - from <= 2;
         int kind = dots ? FS_KIND_DIR : kind_at(who, path);
-        fs_err_t err = kind == FS_KIND_DIR ? FS_OK : kind < 0 ? FS_NOENT : last ? FS_EXIST : FS_NOTDIR;
+        fs_err_t err = dots && from          ? asdir_passes(who, j->dir, arg, from)
+                       : kind == FS_KIND_DIR ? FS_OK
+                       : kind < 0            ? FS_NOENT
+                       : last                ? FS_EXIST
+                                             : FS_NOTDIR;
         if (kind < 0) {
             files_note_change(sh, path);
             err = fs_mkdir(who, path);
