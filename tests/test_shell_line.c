@@ -253,6 +253,8 @@ static void fake_raw_key(shell_t *sh, int key, void *arg) {
     if (n_raw_keys < 64)
         raw_keys_got[n_raw_keys] = key;
     n_raw_keys++;
+    if (key == 'F')                     // this one took all a pass has
+        shell_raw_pass_full(sh);
     if (key == 0x11)
         raw_quit = true;
 }
@@ -2548,6 +2550,50 @@ TEST(pipe_to_more_leaves_a_full_screen_program_alone) {
     CHECK(!shell_job_running(&sh));
     CHECK_EQ(paged_calls, 0);
     CHECK_EQ(raw_keys_got[0], 'x');
+}
+
+// A key handler that says its pass is full gets the keys after that one in the next pass: all of
+// them, in order, those still in the channel behind them.
+TEST(a_full_raw_pass_keeps_the_keys_after_it_for_the_next) {
+    start(&io_plain);
+    type("raw\r");
+    char in[80];
+    for (int i = 0; i < 60; i++)
+        in[i] = (char)('a' + i % 26);
+    in[3] = in[40] = 'F';
+    fake.in = in;
+    fake.in_len = 60;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 4);
+    CHECK_EQ(fake.in_pos, 32);              // one read: the rest waits in the channel
+    shell_poll(&sh);                        // what was held, then the channel again
+    CHECK_EQ(n_raw_keys, 41);
+    shell_poll(&sh);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 60);
+    CHECK_EQ(sh.ahead.len, 0);
+    for (int i = 0; i < 60; i++)
+        CHECK_EQ(raw_keys_got[i], in[i]);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// The same for keys typed behind the command, and a key split over two passes.
+TEST(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole) {
+    start(&io_plain);
+    type("raw\raFb\x1b[AF\x1b[Bc");
+    type("");
+    CHECK_EQ(n_raw_keys, 2);
+    type("");
+    CHECK_EQ(n_raw_keys, 5);
+    type("");
+    CHECK_EQ(n_raw_keys, 7);
+    static const int want[] = {'a', 'F', 'b', KEY_UP, 'F', KEY_DOWN, 'c'};
+    for (int i = 0; i < 7; i++)
+        CHECK_EQ(raw_keys_got[i], want[i]);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
 }
 
 TEST(pipe_to_more_drops_input_typed_during_the_job) {
@@ -13045,6 +13091,8 @@ TEST_MAIN(
     RUN(pipe_to_more_with_nothing_says_so);
     RUN(pipe_to_more_lets_a_question_through);
     RUN(pipe_to_more_leaves_a_full_screen_program_alone);
+    RUN(a_full_raw_pass_keeps_the_keys_after_it_for_the_next);
+    RUN(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
     RUN(pipe_to_more_on_a_locked_console_runs_plain);

@@ -812,6 +812,53 @@ TEST(wide_characters_in_the_status_and_search) {
     editor_free(&ed);
 }
 
+// On a very long line, typing doesn't walk the line, and a key that does is counted: the editor
+// says when a pass has had its share. On ordinary lines it never does.
+TEST(a_pass_has_a_share_of_walking_on_a_long_line) {
+    static char text[100001];
+    memset(text, 'a', 100000);
+    open_text(text, 8, 40);
+    key(KEY_END);
+    CHECK(!editor_pass_full(&ed));
+    for (int i = 0; i < 4096; i++)
+        key('b');
+    CHECK_EQ(ed.walked, 0);
+    key(0x7f);
+    CHECK_EQ(ed.walked, 104096);            // the line, once
+    CHECK(!editor_pass_full(&ed));
+    key(0x7f);
+    CHECK(editor_pass_full(&ed));
+    CHECK_EQ(ed.walked, 0);
+    CHECK_EQ(editor_len(&ed), 104094);
+    editor_free(&ed);
+
+    text[200] = '\0';
+    open_text(text, 8, 40);
+    key(KEY_END);
+    for (int i = 0; i < 256; i++) {          // a pass of the keys that walk most
+        key(0x7f);
+        key('b');
+        key(KEY_LEFT);
+        key(KEY_RIGHT);
+    }
+    CHECK(!editor_pass_full(&ed));
+    editor_free(&ed);
+}
+
+// The column Up and Down aim for is where the last other key left the cursor, typing included.
+TEST(up_and_down_aim_for_the_column_after_typing) {
+    open_text("abcdefgh\nab\nabcdefgh", 8, 40);
+    key(KEY_DOWN);
+    keys("cdefg");                          // "cdefg|ab", column 5
+    key(KEY_UP);
+    keys("1");                              // at 5 of the first line, so aiming for 6 now
+    key(KEY_DOWN);
+    key(KEY_DOWN);
+    keys("2");
+    CHECK(!strcmp(saved(), "abcde1fgh\ncdefgab\nabcdef2gh"));
+    editor_free(&ed);
+}
+
 TEST(random_keys_keep_invariants) {
     srand(1234);
     open_text("start\n\tof\xc3\xa9 text\n", 8, 30);
@@ -1614,5 +1661,7 @@ TEST_MAIN(
     RUN(a_row_cut_short_by_a_restart_is_sent_again);
     RUN(a_big_terminal_is_used_whole);
     RUN(wide_characters_in_the_status_and_search);
+    RUN(a_pass_has_a_share_of_walking_on_a_long_line);
+    RUN(up_and_down_aim_for_the_column_after_typing);
     RUN(random_keys_keep_invariants);
 )

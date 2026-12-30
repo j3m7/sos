@@ -70,6 +70,7 @@ void shell_job_failed(shell_t *sh) {
 static shell_job_fn job;
 static shell_key_fn job_key;
 static void *job_arg;
+void shell_raw_pass_full(shell_t *sh) { (void)sh; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;

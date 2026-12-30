@@ -31,6 +31,9 @@ static void wipe(void *p, size_t n) {
         *v++ = 0;
 }
 
+// Columns walked along lines by the key being handled (editor_key() adds them up).
+static size_t walk;
+
 // --- gap buffer ----------------------------------------------------------------------------------
 
 size_t editor_len(const editor_t *ed) {
@@ -135,6 +138,7 @@ static size_t prev_pos(const editor_t *ed, size_t pos) {
     while (p < pos) {
         last = p;
         p = next_pos(ed, p);
+        walk++;
     }
     return last;
 }
@@ -158,6 +162,7 @@ static size_t col_of(const editor_t *ed, size_t pos) {
         unit_t u = unit_at(ed, p, col);
         col += u.width;
         p += u.len;
+        walk++;
     }
     return col;
 }
@@ -171,6 +176,7 @@ static size_t pos_at_col(const editor_t *ed, size_t start, size_t want) {
             break;
         col += u.width;
         p += u.len;
+        walk++;
     }
     return p;
 }
@@ -532,6 +538,15 @@ static bool movement(int key) {
 
 // --- keys ----------------------------------------------------------------------------------------
 
+// The column Up and Down aim for is the cursor's after the last key that wasn't one of them. It is
+// found when one of them needs it: finding it walks the line, too much to do for every key typed.
+static void want_now(editor_t *ed) {
+    if (ed->want_stale) {
+        ed->want_col = col_of(ed, ed->cursor);
+        ed->want_stale = false;
+    }
+}
+
 static void line_up(editor_t *ed) {
     size_t s = line_start(ed, ed->cursor);
     if (s > 0)
@@ -588,7 +603,7 @@ static void find_next(editor_t *ed) {
             i++;
         if (i == qn) {
             ed->cursor = p;
-            ed->want_col = col_of(ed, p);
+            ed->want_stale = true;
             editor_message(ed, p < start ? "search wrapped around" : "");
             return;
         }
@@ -643,7 +658,7 @@ static void rep_finish(editor_t *ed, const char *why) {
     sel_clear(ed);
     ed->replacing = EDITOR_REP_NONE;
     ed->cursor = ed->rep_done ? ed->rep_last : ed->rep_start_cursor;
-    ed->want_col = col_of(ed, ed->cursor);
+    ed->want_stale = true;
     char counts[48], m[PROMPT_MSG_MAX + 56];    // why, " (", counts, ")": whole
     if (!ed->rep_skipped)
         snprintf(counts, sizeof(counts), "replaced %u", ed->rep_done);
@@ -811,7 +826,7 @@ static editor_action_t replace_key(editor_t *ed, int key) {
     return EDITOR_NONE;
 }
 
-editor_action_t editor_key(editor_t *ed, int key) {
+static editor_action_t handle_key(editor_t *ed, int key) {
     changed(ed);
     if (ed->finding)
         return find_key(ed, key);
@@ -931,15 +946,18 @@ editor_action_t editor_key(editor_t *ed, int key) {
         ed->cursor = len;
         break;
     case KEY_UP:
+        want_now(ed);
         line_up(ed);
         keep_col = true;
         break;
     case KEY_DOWN:
+        want_now(ed);
         line_down(ed);
         keep_col = true;
         break;
     case KEY_PGUP:
     case KEY_PGDN:
+        want_now(ed);
         for (int i = 0; i < text_rows(ed) - 1; i++)
             key == KEY_PGUP ? line_up(ed) : line_down(ed);
         keep_col = true;
@@ -960,8 +978,22 @@ editor_action_t editor_key(editor_t *ed, int key) {
         break;
     }
     if (!keep_col)
-        ed->want_col = col_of(ed, ed->cursor);
+        ed->want_stale = true;
     return EDITOR_NONE;
+}
+
+editor_action_t editor_key(editor_t *ed, int key) {
+    walk = 0;
+    editor_action_t action = handle_key(ed, key);
+    ed->walked += walk;
+    return action;
+}
+
+bool editor_pass_full(editor_t *ed) {
+    if (ed->walked < EDITOR_PASS_WALK)
+        return false;
+    ed->walked = 0;
+    return true;
 }
 
 // --- screen --------------------------------------------------------------------------------------
