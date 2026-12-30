@@ -80,13 +80,13 @@ void countcheck_judge_wifi(const countcheck_wifi_t *in, health_result_t *out);
 
 typedef struct {
     bool on, up;                        // to run; on the air
+    bool radio;                         // the Wi-Fi chip is up
     const char *failed;                 // why its last start failed, or NULL
-    const char *state;                  // not up and not failed: what it does
     bool dhcp, dns;                     // up: its servers run
     unsigned channel;
 } countcheck_ap_t;
 
-// The board's own network. SKIP while it is off; WARN when it couldn't start, or runs without one of
+// The board's own network. SKIP while it is off; WARN when it can't start, or runs without one of
 // its servers; PASS otherwise, also while it starts.
 void countcheck_judge_ap(const countcheck_ap_t *in, health_result_t *out);
 

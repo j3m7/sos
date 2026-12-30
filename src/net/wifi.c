@@ -27,6 +27,7 @@
 #include "net/wifi_ap.h"
 #include "net/wifi_events.h"
 #include "net/wifi_keywait.h"
+#include "net/route_out.h"
 #include "net/wifi_pick.h"
 #include "net/wifi_psk.h"
 #include "net/wifi_sec.h"
@@ -868,8 +869,8 @@ static __attribute__((noinline)) bool take_networks(const sos_config_t *c, unsig
     return changed;
 }
 
-// While the board runs a network of its own the station has none: no address either, or the routes
-// and the tunnel would still count with it.
+// While the board runs a network of its own, or has none saved, the station has none: no address either,
+// or the routes, the tunnel and the board's own network would still count with it.
 static void be_quiet(void) {
     struct netif *n = sta();
     cyw43_arch_lwip_begin();
@@ -891,8 +892,10 @@ static void begin_attempt(void) {
         net_count = 0;
         cyw43_arch_lwip_end();
         state = W_OFF;
-        if (!wifi_ap_alone())
+        if (!wifi_ap_alone()) {
+            be_quiet();
             return;
+        }
     }
     attempt++;
     if (!sta_up()) {
@@ -1538,10 +1541,7 @@ ap_station_t wifi_station(void) {
 
 bool wifi_subnet(uint32_t *address, uint8_t *prefix) {
     cyw43_arch_lwip_begin();
-    const struct netif *n = sta();
-    bool there = !ip4_addr_isany(netif_ip4_addr(n));
-    *address = lwip_ntohl(netif_ip4_addr(n)->addr);
-    *prefix = (uint8_t)__builtin_popcount(netif_ip4_netmask(n)->addr);
+    bool there = route_out_subnet(sta(), address, prefix);
     cyw43_arch_lwip_end();
     return there;
 }
@@ -1551,8 +1551,8 @@ bool wifi_network(void) {
 }
 
 bool wifi_uses(const char *ssid) {
-    return state == W_SCANNING ||           // for any of them
-           ((state == W_CONNECTING || state == W_VERIFY || state == W_UP) && !strcmp(nets[cur].ssid, ssid));
+    bool on = state == W_CONNECTING || state == W_VERIFY || state == W_UP;
+    return wifi_pick_uses(state == W_SCANNING, on ? nets[cur].ssid : NULL, ssid);
 }
 
 const char *wifi_ssid(void) {

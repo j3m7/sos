@@ -108,14 +108,18 @@ TEST(wifi_pass) {
 }
 
 TEST(the_boards_own_network) {
-    countcheck_ap_t in = {.failed = "left over", .state = "off", .dhcp = true};
+    countcheck_ap_t in = {.failed = "left over", .dhcp = true};
     countcheck_judge_ap(&in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
     CHECK(is("off"));
-    in = (countcheck_ap_t){.on = true, .state = "starting"};
+    in = (countcheck_ap_t){.on = true};
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("not started: the Wi-Fi chip isn't up"));
+    in.radio = true;
     countcheck_judge_ap(&in, &r);
     CHECK_EQ(r.status, HEALTH_PASS);
-    CHECK(is("starting"));
+    CHECK(is("starting, or waiting for its turn"));
     in.failed = "no memory for its key";    // it tries again meanwhile: still a warning
     countcheck_judge_ap(&in, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
@@ -125,8 +129,8 @@ TEST(the_boards_own_network) {
     CHECK(is("not started: 1234567890123456789012345678901234567890123456789"));
     in.failed = "12345678901234567890123456789012345678901234567890";
     countcheck_judge_ap(&in, &r);
-    CHECK(is("not started: 'wifi ap' says why"));
-    in = (countcheck_ap_t){.on = true, .up = true, .state = "running", .channel = 6};
+    CHECK(is("not started: see dmesg"));
+    in = (countcheck_ap_t){.on = true, .up = true, .radio = true, .channel = 6};
     countcheck_judge_ap(&in, &r);
     CHECK_EQ(r.status, HEALTH_WARN);
     CHECK(is("running without its DHCP and DNS servers: see dmesg"));

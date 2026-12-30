@@ -129,12 +129,14 @@ static const char *plural(unsigned long n, const char *one, const char *many) {
 void countcheck_judge_ap(const countcheck_ap_t *in, health_result_t *out) {
     if (!in->on)
         set(out, HEALTH_SKIP, "off");
+    else if (!in->radio)
+        set(out, HEALTH_WARN, "not started: the Wi-Fi chip isn't up");
     else if (!in->up && in->failed)
         set(out, HEALTH_WARN, "not started: %s",
             strlen(in->failed) < sizeof(out->text) - sizeof("not started: ") ? in->failed
-            : "'wifi ap' says why");
+            : "see dmesg");
     else if (!in->up)
-        set(out, HEALTH_PASS, "%s", in->state);
+        set(out, HEALTH_PASS, "starting, or waiting for its turn");
     else if (!in->dhcp || !in->dns)
         set(out, HEALTH_WARN, "running without its %s: see dmesg", in->dhcp ? "DNS server"
             : in->dns ? "DHCP server" : "DHCP and DNS servers");

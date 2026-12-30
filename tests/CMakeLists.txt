@@ -267,7 +267,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
     add_test(NAME ap_dhcp COMMAND test_ap_dhcp)
     # src/net/route_out.c, the routes in place of lwIP's own choice.
-    add_executable(test_route_out test_route_out.c)
+    add_executable(test_route_out test_route_out.c ${SOS_ROOT}/src/net/ap_conf.c)
     target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_route_out PRIVATE lwip_host)
     add_test(NAME route_out COMMAND test_route_out)
