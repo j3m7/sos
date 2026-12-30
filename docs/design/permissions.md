@@ -391,8 +391,8 @@ recovery key.
   credential is refused on every path, with words that say why (`the card's owners aren't
   this configuration's: root runs 'sd adopt'`, or for a card without the file `the card was
   made before owners: root copies off and runs 'sd format'`). `sd info` shows the state. A file
-  that can't be read at a mount closes the card the same way until it is mounted again, and is
-  said as that, not as another configuration's: `sd adopt` reads the file again and changes
+  that can't be read at a mount closes the card the same way until it is mounted again; the
+  mount's log and `sd info` say so (a refused path still gets the other configuration's words): `sd adopt` reads the file again and changes
   nothing unless it names another.
 - **`sd adopt`** (root), on a card whose file names another configuration, shuts the former
   users' doors, then writes the id. A card without the file it refuses (below):

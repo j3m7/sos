@@ -185,30 +185,6 @@ static void drop_old_state(stage_say_fn fn, void *arg) {
     heap_release(HEAP_FILES, st);
 }
 
-// Where a user's directory is made before it has its owner: a root-only place, one name.
-#define NEW_DIR CARD_CONF_TMP "/new-dir"
-
-// A directory of `uid`'s at 0700 appears at `path`, or nothing does: it is made and given its
-// owner under NEW_DIR and renamed into place. Made in place it would be root's between the two,
-// and after a reset or a failure there, left so for good: one that is another's is never taken
-// (user_dir()), so that root's own can't be.
-static fs_err_t make_user_dir(const char *path, uint16_t uid) {
-    fs_err_t err = fs_mkdir_flags(&FS_SYSTEM, NEW_DIR, FS_O_PRIVATE);
-    if (err == FS_EXIST) {                      // left by a reset
-        err = fs_remove(&FS_SYSTEM, NEW_DIR);
-        if (err == FS_OK)
-            err = fs_mkdir_flags(&FS_SYSTEM, NEW_DIR, FS_O_PRIVATE);
-    }
-    if (err != FS_OK)
-        return err;
-    err = stage_put_right(&FS_SYSTEM, NEW_DIR, FS_MODE_DIR_PRIVATE, uid, NULL);
-    if (err == FS_OK)
-        err = fs_rename(&FS_SYSTEM, NEW_DIR, path, 0);
-    if (err != FS_OK)
-        fs_remove(&FS_SYSTEM, NEW_DIR);
-    return err;
-}
-
 // One of a user's directories (`what`: "home", "staging directory"), the user's at 0700: made if
 // missing, put right if it is the user's; another's is left alone. Said for each change.
 static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *who,
@@ -216,7 +192,7 @@ static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *
     fs_err_t err = fs_stat(&FS_SYSTEM, path, &w->st);
     if (missing(err)) {
         if (uid)
-            err = make_user_dir(path, uid);
+            err = stage_make_user_dir(path, uid, uid);
         else                                    // root's own are root's from the start
             err = fs_mkdir_flags(&FS_SYSTEM, path, FS_O_PRIVATE);
         if (err == FS_OK)

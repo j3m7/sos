@@ -1022,6 +1022,23 @@ TEST(whole_looks_into_the_logical_partitions) {
         CHECK(w.refuse);
         CHECK(strstr(w.why, "ext4") != NULL && strstr(w.why, "464") != NULL);
     }
+    // A GPT's entry past the sixteen that are listed.
+    blank_card();
+    mbr_entry(0, 0xEE, 1, 0xFFFFFFFF);
+    uint8_t *h = card + 512;
+    memcpy(h, "EFI PART", 8);
+    put64(h + 72, 2);
+    put32(h + 80, 128);
+    put32(h + 84, 128);
+    for (unsigned e = 0; e < 20; e++) {
+        uint8_t *ent = card + 2 * 512 + 128 * e;
+        ent[0] = 1;
+        put64(ent + 32, 100 + 20 * e);
+        put64(ent + 40, 100 + 20 * e + 10);
+    }
+    CHECK(look(&w) && !w.refuse);
+    put_superblock(100 + 20 * 19, true);
+    CHECK(look(&w) && w.refuse && strstr(w.why, "ext4") != NULL);
     // A chain that loops ends.
     blank_card();
     mbr_entry(0, 0x05, 100, 4000);

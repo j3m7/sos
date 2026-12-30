@@ -833,6 +833,10 @@ bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t 
                     if (!memcmp(ent, zero, 16))
                         continue;
                     uint64_t first = le64(ent + 32), last = le64(ent + 40);
+                    // Every entry is looked at, listed or not.
+                    if (last >= first && first < card_sectors && first + 3 < card_sectors &&
+                        !no_ext4_at(read, ctx, first, scratch, w, &ok))
+                        return ok;
                     if (np == WHOLE_PARTS) {
                         more++;
                         continue;
