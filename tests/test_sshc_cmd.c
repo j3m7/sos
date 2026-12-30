@@ -856,6 +856,7 @@ TEST(a_question_nobody_answers_ends_it) {
     CHECK_EQ(record_as, 1000);
     alice.last_input_us = 0;
     // One a root line of hers opened is recorded as root's, though her shell isn't any more.
+    SERVER();
     alice.job.elevated = true;
     type(&alice, "ssh nas.example.org true");
     alice.job.elevated = false;
