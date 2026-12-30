@@ -483,7 +483,10 @@ static void group_join(group_use_t use, size_t reserve) {
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        bool short_of = !room_for(reserve) || !heap_hold(call_needs());
+        // The budget only says here whether the group is committed first: a call that joins isn't
+        // refused by it. What the call may take is what the heap holds for it.
+        const size_t room = reserve == FS_EXT4_RESERVE_JOIN ? FS_EXT4_ROOM_JOIN : reserve;
+        bool short_of = !room_for(room) || !heap_hold(call_needs());
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of) {
