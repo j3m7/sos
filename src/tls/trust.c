@@ -10,6 +10,7 @@
 #include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
+#include "core/cryptoheap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "time/timesync.h"
@@ -65,20 +66,29 @@ bool tls_root_is_ca(const uint8_t *der, size_t len) {
     return ca_check(der, len) == 0;
 }
 
+// `r`, but MEMORY_E for a failure in which an allocation failed since cryptoheap_refused() said
+// `before`: wolfSSL returns a parse error, or one of the key, for some of those.
+static int memory_or(int r, uint32_t before) {
+    return r != WOLFSSL_SUCCESS && cryptoheap_refused() != before ? MEMORY_E : r;
+}
+
 // Add a root without the CA check (the built-in ones are known to be CAs). Its own dates are
 // ignored while the clock isn't set, or if `dates_ok`.
 static int load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok) {
     word32 flags = timesync_clock_set() && !dates_ok ? WOLFSSL_LOAD_VERIFY_DEFAULT_FLAGS
                                                      : WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY;
-    return wolfSSL_CTX_load_verify_buffer_ex(ctx, der, (long)len, WOLFSSL_FILETYPE_ASN1, 0, flags);
+    uint32_t before = cryptoheap_refused();
+    int r = wolfSSL_CTX_load_verify_buffer_ex(ctx, der, (long)len, WOLFSSL_FILETYPE_ASN1, 0, flags);
+    return memory_or(r, before);
 }
 
 int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok) {
     // wolfSSL adds these as WOLFSSL_USER_CA, which it doesn't check for CA:TRUE, and it never
     // looks at a signer's basicConstraints when building a path: a device certificate loaded
     // here would sign for any host name (audit F124, #489).
+    uint32_t before = cryptoheap_refused();
     int r = ca_check(der, len);
-    return r ? r : load_root(ctx, der, len, dates_ok);
+    return r ? memory_or(r, before) : load_root(ctx, der, len, dates_ok);
 }
 
 int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
@@ -128,6 +138,10 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
             logged &= ~bit;
             continue;
         }
+        if (r == MEMORY_E) {                    // not the root's fault: this connection fails
+            *what = "loading the trusted roots";
+            return r;
+        }
         last = r;
         if (!(logged & bit))
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "tls: built-in root %s not used: %s",
@@ -142,8 +156,13 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
 #if SOS_HAVE_FILES
     // The card's approved roots. None is not an error here: with no CA in its context the
     // handshake refuses every server (ASN_NO_SIGNER_E), which names the root to add, and gives
-    // `tls roots add` the chain it needs to add the first one (#1185).
-    (void)certstore_load(ctx, dates_ok, unused);
+    // `tls roots add` the chain it needs to add the first one (#1185). Out of memory halfway is:
+    // a handshake with some of the roots would name one as missing that the file has.
+    int n = certstore_load(ctx, dates_ok, unused);
+    if (n < 0) {
+        *what = "loading the trusted roots";
+        return n;
+    }
 #endif
     if (extra) {
         int r = tls_load_root_ex(ctx, extra, extra_len, dates_ok);

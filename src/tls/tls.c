@@ -831,6 +831,11 @@ static void handshake_step(tls_conn_t *c) {
                 group ? group : "?", (unsigned)c->stats.heap_peak,
                 (unsigned)c->stats.largest_block);
         c->state = TLS_READY;
+        // The roots, and what the server's chain added to them, have done their work: nothing
+        // checks a certificate after the handshake (no renegotiation, no resumption, no
+        // certificate request later: config/user_settings.h). About 11 KB for tools/root-bundle.sh's
+        // 24 roots, in SRAM on every board.
+        wolfSSL_CTX_UnloadCAs(c->ctx);
 #ifdef SOS_TLS_PROFILE
         prof_report(c, "done");
 #endif
