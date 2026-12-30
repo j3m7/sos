@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # test.sh <compiler's directory>: the client, at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
-# server.py on this PC: a login by a secret, a channel, what is said there, and leaving; then logins that fail.
+# server.py on this PC, in the memory a board gives it: a login by a secret, a channel, what is said there, and leaving; then logins that fail.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 tcc=$(cd "${1:?usage: test.sh <compiler\'s directory>}" && pwd)
@@ -21,7 +21,7 @@ session() {
     shift 4
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
-    NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" \
+    MEM=$((180 << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" \
         "out/irc$level" "$@" > "$at.out" 2>&1 || status=$?
     kill "$server" 2> /dev/null || true
     wait "$server" 2> /dev/null || true

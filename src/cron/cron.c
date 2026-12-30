@@ -63,7 +63,7 @@ static const char *const note_texts[] = {
     "refused: no credential record for the user: the board needs a restart",
     "refused: not enough memory",
     "refused: its Lua script didn't start (the log says why)",
-    "skipped: another program or script was running on core 1 ('core1')",
+    "skipped: another program or script was running on core 1 ('ps')",
     "its output couldn't be written to cron.log in the home",
 };
 
@@ -872,8 +872,7 @@ static void task_step(void) {
         // entries are refused while it does; core 1 isn't reset from here).
         if (run->stop[0] && shell_now_us() - run->stop_us >= CRON_LUA_GRACE_S * 1000000ull) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "cron: entry %u didn't stop within %d s: Lua is still running it ('core1', "
-                    "'core1 stop')", run->num, CRON_LUA_GRACE_S);
+                    "cron: entry %u didn't stop within %d s: Lua is still running it ('ps', 'kill')", run->num, CRON_LUA_GRACE_S);
             run->stop[0] = 0;       // failed, not stopped: it never did
             task_finish(LAST_FAILED, " (it didn't stop)");
         }
@@ -1006,7 +1005,7 @@ static void start_or_skip(unsigned n) {
         return;
     }
     note_set(&tab[n - 1], NOTE_CORE1);
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u skipped: core 1 is taken ('core1')", n);
+    log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u skipped: core 1 is taken ('ps')", n);
 }
 
 // The next of the waiting entries, while nothing runs: still there and on, cron still on.

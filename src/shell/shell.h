@@ -1019,9 +1019,11 @@ void shell_left(shell_t *sh);
 // Is anything in this shell elevated: a job, a question, a line about to run?
 bool shell_any_elevated(const shell_t *sh);
 
-// `jobs [-o [%]<n>]`, `kill [%]<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
+// `jobs [-o [%]<n>]`, `kill %<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
 // §3.4): the commands, for shell.c's table.
 void shell_jobs_command(shell_t *sh, int argc, char **argv);
+// The number `ps` gives what this job of `sh` runs on core 1; 0: nothing there.
+uint32_t shell_job_runid(const shell_t *sh, unsigned job);
 void shell_kill_command(shell_t *sh, int argc, char **argv);
 void shell_fg_command(shell_t *sh, int argc, char **argv);
 void shell_bg_command(shell_t *sh, int argc, char **argv);
@@ -1085,6 +1087,8 @@ static inline bool shell_in_background(const shell_t *sh) {
 // `fg`). The commands of one line share it; a background job and the foreground of one shell, or
 // two lines one after the other, are two owners.
 const void *shell_job_owner(shell_t *sh);
+// Which background job of the shell the line with that identity is; 0: none, as for the one in the foreground.
+unsigned shell_job_number(const shell_t *sh, const void *line);
 
 // The refusal of a big job (bigjob_try_begin() named `other`): "<prefix>busy: <other> is running
 // in job %n" when this shell's background job holds the slot, "... in the foreground" when its

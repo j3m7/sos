@@ -78,6 +78,8 @@ void chat_cmd_wall(shell_t *sh, char *args);
 void chat_cmd_chat(shell_t *sh, char *args);
 void chat_cmd_who(shell_t *sh, char *args);
 
+// The number `who` gives the shell; false if it isn't registered.
+bool chat_slot(const shell_t *sh, unsigned *slot);
 // The peer's display name, or NULL if not registered.
 const char *chat_name(const shell_t *sh);
 // The peer as messages show it: the name with its slot ("alice/2", docs/design/users.md §6.3);

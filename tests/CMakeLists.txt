@@ -545,10 +545,11 @@ add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS
 target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
-# `core1` and `core1 stop` over fake tasks
-add_executable(test_core1_cmd test_core1_cmd.c ${SOS_ROOT}/src/shell/core1_cmd.c)
-target_include_directories(test_core1_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-add_test(NAME core1_cmd COMMAND test_core1_cmd)
+# `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
+add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/script/script_opts.c)
+target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
+add_test(NAME ps_cmd COMMAND test_ps_cmd)
 # The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
 add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
@@ -655,7 +656,7 @@ if (ARM_GCC_EXE)
 endif()
 
 # src/core/core1.c as the Plus 2 W has it: how core 0 ends a task.
-add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_places.c ${SOS_ROOT}/src/core/core1_stoprule.c
+add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_places.c ${SOS_ROOT}/src/core/core1_stoprule.c
     ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_core1_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core1_runner/include ${SOS_ROOT}/src)
 target_compile_options(test_core1_runner PRIVATE -USOS_BOARD_PLUS2 -DSOS_BOARD_PLUS2=1)
@@ -860,7 +861,7 @@ add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_R
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
+target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 # And over a PSRAM pool, as the Plus 2 W has (psram.md §3.3, #1167): a plain file's text in the
 # pool, a protected file's in SRAM however spelled, the room from the pool, a full pool's fallback.
@@ -869,7 +870,7 @@ add_executable(test_edit_cmd_psram ${edit_cmd_srcs} ${SOS_PSHEAP_SRC})
 target_include_directories(test_edit_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1)
-target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release)
+target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME edit_cmd_psram COMMAND test_edit_cmd_psram)
 # And as a test build (SOS_TEST_COMMANDS: `mem limit edit`, psram.md phase 5): the cases above plus
 # a raised limit's larger file.
@@ -878,19 +879,8 @@ target_include_directories(test_edit_cmd_limit PRIVATE ${CMAKE_CURRENT_SOURCE_DI
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_limit PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1
     SOS_TEST_COMMANDS=1)
-target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release)
+target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME edit_cmd_limit COMMAND test_edit_cmd_limit)
-
-# src/edit/edit.c's edit_file_show(): the file editor opened on top of a list in the full-screen
-# host, over the file layer's card in memory: the file as saved, how the editor ended as the
-# list's result, a refusal to open as words, and the session ending with the editor open. The
-# editor's file side and view come from heap_zalloc_in(), wrapped to play a heap with no room.
-add_executable(test_edit_show test_edit_show.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_edit_show PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_edit_show PRIVATE -Wl,--wrap=heap_zalloc_in)
-add_test(NAME edit_show COMMAND test_edit_show)
 
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
 # text of its own: the save callback, how it ended, the caller's limit, the memory sizing, and the
@@ -919,36 +909,26 @@ add_executable(test_list test_list.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src
 target_include_directories(test_list PRIVATE ${SOS_ROOT}/src)
 add_test(NAME list COMMAND test_list)
 
-# src/edit/fslist.c: the list as a view of the full-screen host (#966): the real list and
-# host, the terminal in termemu.h.
-add_executable(test_fslist test_fslist.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/shell/charwidth.c)
-target_include_directories(test_fslist PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_fslist PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
-add_test(NAME fslist COMMAND test_fslist)
-
-# src/edit/view.c: the pager as a view on top of another view of the full-screen host (fspager.h),
-# with a client that sees the keys first; the real list, host and pager over a file on the card
-# in memory (src/fs/fs_mem.c), the terminal in termemu.h. And `more`, the same view with no client.
-add_executable(test_fspager test_fspager.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c
-    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/edit/screen.c
+# src/edit/view.c: `more <file>`, the pager as a view of the full-screen host: the real host and pager
+# over a file on the card in memory (src/fs/fs_mem.c), the terminal in termemu.h.
+add_executable(test_more test_more.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/fshost.c
+    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/edit/screen.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_fspager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_fspager PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in
+target_include_directories(test_more PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_link_options(test_more PRIVATE -Wl,--wrap=heap_zalloc_in
     -Wl,--wrap=heap_alloc_or_reclaim_in)
-add_test(NAME fspager COMMAND test_fspager)
+add_test(NAME more COMMAND test_more)
 # And over a PSRAM pool (psram.md §5, #1162, #1167): a file's window in the pool, the view in SRAM,
 # a full pool's fallback, and the pager's cases with their windows in the pool.
-get_target_property(fspager_srcs test_fspager SOURCES)
-add_executable(test_fspager_psram ${fspager_srcs} ${SOS_PSHEAP_SRC})
-target_include_directories(test_fspager_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
+get_target_property(more_srcs test_more SOURCES)
+add_executable(test_more_psram ${more_srcs} ${SOS_PSHEAP_SRC})
+target_include_directories(test_more_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
-target_compile_definitions(test_fspager_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_FSPAGER_PSRAM=1)
-target_link_options(test_fspager_psram PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in
+target_compile_definitions(test_more_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MORE_PSRAM=1)
+target_link_options(test_more_psram PRIVATE -Wl,--wrap=heap_zalloc_in
     -Wl,--wrap=heap_alloc_or_reclaim_in)
-add_test(NAME fspager_psram COMMAND test_fspager_psram)
+add_test(NAME more_psram COMMAND test_more_psram)
 
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
 # list may give.
@@ -3937,7 +3917,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c

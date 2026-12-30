@@ -50,6 +50,7 @@ struct core1_place {
     bool idle;                          // the turn it has just given up is one of a wait
     uint64_t until;                     // ... for that time, or something core 0 does
     uint64_t had;                       // microseconds of core 1, to compare with the other's
+    uint64_t used;                      // ... and all it has had, for `ps`: core1_place_used()
     bool owes;                          // it had much more than the other, which comes first until they are even
     core1_stand_t stand;
 };
@@ -73,6 +74,9 @@ void core1_place_pause(core1_place_t *p);
 static inline bool core1_place_leaves(const core1_place_t *p) {
     return p->stop || p->mark;
 }
+
+// Core 0: the microseconds it has had, with those of the turn it is having.
+uint64_t core1_place_used(const core1_place_t *p);
 
 #ifdef SOS_BOX_TEST
 extern volatile uint32_t core1_turns;   // how often one place has followed the other

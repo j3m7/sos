@@ -25,6 +25,8 @@ CORE1_PRIV static core1_stand_t loop;           // core1_places_run(), while a p
 CORE1_PRIV static core1_place_t *turn;          // whose it is
 CORE1_PRIV static core1_place_t *ready;         // whose table the MPU has, and the fault handler its bounds
 CORE1_PRIV static uint64_t turn_from;
+CORE1_PRIV static const core1_place_t *counts;  // whose turn is going on, for core 0; NULL: nobody's
+CORE1_PRIV static volatile uint32_t changes;    // of that and of `used`: odd while they are made
 CORE1_PRIV static enum { OFF, FOR_IDLE, FOR_TURN } alarm;       // what core 1's timer is on for
 CORE1_PRIV static uint64_t turn_ends;           // FOR_TURN: the program that runs is left then, for the other one
 CORE1_PRIV static volatile bool may_leave;      // core 0's
@@ -184,6 +186,7 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
     p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
     p->idle = false;
+    p->used = 0;
     p->had = 0;                         // even with the other one
     for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
         if (q != p && q->state == CORE1_RUNNING)
@@ -215,7 +218,42 @@ static void turn_begins(core1_place_t *p) {
         if (q != p && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
             p->had = q->had - 2 * CORE1_TURN_US;
     p->owes = false;
+    changes++;
+    __dmb();
     turn_from = time_us_64();
+    counts = p;
+    __dmb();
+    changes++;
+}
+
+static void turn_is_over(core1_place_t *p) {
+    uint64_t us = time_us_64() - turn_from;
+    p->had += us;
+    changes++;
+    __dmb();
+    p->used += us;
+    counts = NULL;
+    __dmb();
+    changes++;
+}
+
+// A turn has no end while its program computes alone, so the one that is going on counts too. Core 1 may change turns
+// meanwhile: then once more. A few times only, as it can have been reset in between: then without the turn.
+uint64_t core1_place_used(const core1_place_t *p) {
+    uint64_t used = 0;
+    if (p->state == CORE1_START)        // what is there is the last one's
+        return 0;
+    for (unsigned n = 0; n < 10; n++) {
+        uint32_t before = changes;
+        __dmb();
+        used = p->used;
+        uint64_t since = turn_from;
+        bool on = counts == p && p->state == CORE1_RUNNING;
+        __dmb();
+        if (before == changes && !(before & 1))
+            return on ? used + (time_us_64() - since) : used;
+    }
+    return used;
 }
 
 void core1_places_run(void *stack) {
@@ -223,6 +261,8 @@ void core1_places_run(void *stack) {
     core1_tick_stop();                  // core 1's loop has just started it
     box_switch_init(false);
     turn = ready = NULL;
+    counts = NULL;
+    changes = 0;
     alarm = OFF;
     __asm volatile("mrs %0, msplim" : "=r"(limit));     // the whole stack's, since core 1's launch
     __asm volatile("msr msplim, %0" : : "r"(low + CORE1_PLACES * CORE1_PLACE_STACK));
@@ -244,7 +284,7 @@ void core1_places_run(void *stack) {
             turn = p;
             turn_begins(p);
             core1_turn(&loop, &p->stand);
-            p->had += time_us_64() - turn_from;
+            turn_is_over(p);
             if (p->state != CORE1_RUNNING || !p->idle) {
                 busy = true;
                 continue;

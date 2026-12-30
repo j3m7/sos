@@ -935,23 +935,23 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 11. `lua -e 'print(os.date("!%Y-%m-%d %H:%M:%S"), os.date("%H:%M %Z"))'`
    You should see: UTC now, and local time in the board's zone.
 12. `echo 'sos.every(2, function() sos.log("tick") end)' > /review/tick.lua`, then
-   `lua -b /review/tick.lua`, then `core1`.
-   You should see: the script listed as running in the background.
+   `lua -b /review/tick.lua`, then `ps`.
+   You should see: the script listed, with `-` under WHERE: no session holds it.
 13. Wait 5 s, then `dmesg -f user | tail 3`.
    You should see: `tick` lines tagged with the script's path.
-14. **[ssh]** `core1 stop`; then **[console]** `core1`.
+14. **[ssh]** `kill <its ID>`; then **[console]** `ps`.
    You should see: stopped from another shell; nothing running, and its end in the log.
 15. `lua -e 'while true do end'`, then Ctrl-C.
    You should see: the script stops; the console stayed responsive meanwhile.
 15a. **[console]** `echo 'while true do end' > /review/busy.lua`, `lua -b /review/busy.lua`,
-   wait a minute, then `load` and `health run load`; then `core1 stop` and, after another minute,
+   wait a minute, then `load` and `health run load`; then `kill <its ID>` and, after another minute,
    `load`.
    You should see: `core 1:` climbing to about 60 % in the first column after a minute (the
    1-minute average answers a step in about 60 s; dev-1 showed 66 % at 65 s) with `(lua running)`,
    core 0 unchanged; the health row `load  PASS  <when>  core 0 N %, core 1 N %, pass max N ms`
    (a WARN only over 80 % on core 0; `health run` is root only, `health` over SSH shows the
    row updated within a minute); after the stop, core 1 falling back toward 0 (#655).
-15b. Right after 15a's `core1 stop`: `mem`; then wait 35 s and `mem` again.
+15b. Right after 15a's `kill`: `mem`; then wait 35 s and `mem` again.
    You should see: first `lua` at about 32 KB (32772: the stack plus the allocator's tag) with the line `lua:   N peak of 32768 bytes of core 1
    stack (last script)`; after the wait `lua` at 0 and the same line ending `(last script, parked:
    the stack is given back)`: core 1 is parked 30 s after the last script and its stack returns
@@ -978,8 +978,8 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see, tab-separated: `/review/a.lua`, `3`, `one`, `two words`, `3`: the words after
    the file are the script's (#1135).
    Then `lua -b /review/a.lua wait 'two words' 0123456789 0123456789 0123456789 0123456789 0123456789`,
-   `core1`, `core1 stop`, and `lua -x /review/a.lua`.
-   You should see: `core1` lists `/review/a.lua wait two words 0123456789 ...` with the words
+   `ps | grep wait`, `kill <its ID>`, and `lua -x /review/a.lua`.
+   You should see: `ps` lists `/review/a.lua wait two words 0123456789 ...` with the words
    cut after 60 characters and `...`; the last command prints the usage (an unknown option
    isn't run as a file).
 22. `echo 'return { where = "beside" }' > /review/side.lua`, then
@@ -992,20 +992,19 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: `name? ` as the prompt, then `more? `, then `hello`, `pico` and `nil`,
    tab-separated, and Up at `alice@sos>` afterwards offers the `lua` line, not `pico` (#1138).
    Then `lua /review/ask.lua` and Ctrl-C at the first question: the shell prompt comes back and
-   `core1` says nothing is running on core 1. Then `lua /review/ask.lua` on the **[console]** and,
-   type `ls` without Enter; while it waits, **[ssh]** `core1` and `core1 stop`.
-   You should see: `waiting for an answer`; then on the console `lua: the script was stopped
-   ('core1 stop')` and an empty shell prompt: the half-typed `ls` went with the question.
+   `ps` says that nothing runs. Then `lua /review/ask.lua` on the **[console]** and,
+   type `ls` without Enter; while it waits, **[ssh]** `ps` and `kill <its ID>`.
+   You should see: `asks` under STATE; then on the console `lua: the script was stopped
+   ('kill')` and an empty shell prompt: the half-typed `ls` went with the question.
 24. `lua -b /review/ask.lua`, then `dmesg -f user | tail 3`; then `lua /review/ask.lua | grep hello`.
    You should see: both run to the end without waiting: `hello`, `nil`, `nil` and `nobody to
    ask: ...` with the reason (in the log for the first): a script with nobody to ask gets
    `nil` and why at once.
 25. **[ssh]** `lua /review/ask.lua` and, at `name? `, drop the connection (Enter, then `~.`).
-   Log in again, then `core1`, `attach`, and `attach d1`; answer `pico`, then Ctrl-D.
-   You should see: the greeting lists the detached shell; `core1` says `waiting for an
-   answer`; `attach` lists `d1` with `lua /review/ask.lua` and `question open`; `attach d1`
+   Log in again, then `ps`, `attach`, and `attach d1`; answer `pico`, then Ctrl-D.
+   You should see: the greeting lists the detached shell; `ps` says `asks`; `attach` lists `d1` with `lua /review/ask.lua` and `question open`; `attach d1`
    shows `name? ` again, and the answers end the script as in step 23. (An SSH connection that
-   drops doesn't stop a script that waits for an answer; `core1 stop` does, and so does the
+   drops doesn't stop a script that waits for an answer; `kill` does, and so does the
    detached shell's release after 30 minutes.)
 26. `lua -e 'local a = {{4, 1, 1}, {1, 4, 1}, {1, 1, 4}} local b = {1, 2, 3} sos.la.solve(a, 3, sos.la.lu(a, 3), b) local f = sos.la.floats(2) f[1] = 0.1 print(string.format("%.6f %.6f %.6f", b[1], b[2], b[3]), #f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'`
    You should see: `0.000000 0.333333 0.666667` (the solution of the 3 by 3 system), then `2`,
@@ -1017,14 +1016,14 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
    You should see: the whole terminal taken, ` keys ` in reverse video with the size beside it,
    `n = ` counting in bold red, `last: up` for Up and `last: é` for `é`; a resize shows
    `last: resize` and the new size. `q` gives back the shell's screen as it was, with the prompt.
-   Then `lua /review/scr.lua` and Ctrl-C: `^C` and the prompt, and `core1` says nothing is
-   running on core 1. Then `lua /review/scr.lua | grep x`: `lua: /review/scr.lua:1: attempt to index a nil
+   Then `lua /review/scr.lua` and Ctrl-C: `^C` and the prompt, and `ps` says that
+   nothing runs. Then `lua /review/scr.lua | grep x`: `lua: /review/scr.lua:1: attempt to index a nil
    value (local 's')` (no screen in a pipe: `open` returned nil and why).
 29. **[host]** `echo "lua -e 'print(sos.input(\"name? \"))'" | ssh -T $B`, then
    `echo "lua -e 'while true do sos.input(\"again? \") end'" | ssh -T $B`, then
-   `printf 'lua\nprint(1)\n' | ssh -T $B`, and after each `echo 'core1' | ssh -T $B`.
+   `printf 'lua\nprint(1)\n' | ssh -T $B`, and after each `echo 'ps' | ssh -T $B`.
    You should see: `nil`; then `lua: the script was stopped (it asked again after the input
-   ended)`; then `1`. `core1` says nothing is running on core 1 each time, and `attach` lists no
+   ended)`; then `1`. `ps` says that nothing runs each time, and `attach` lists no
    detached shell: the end of piped input answers an open question (#1155).
 
 ## 16. SD card

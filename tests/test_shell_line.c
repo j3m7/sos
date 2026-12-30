@@ -1069,6 +1069,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_jobs_command(sh, argc, argv);
         return true;
     }
+    if (!strcmp(argv[0], "kill") && argc > 1 && argv[1][0] != '%') {    // shell/ps_cmd.c's
+        shell_printf(sh, "<kill %s>\n", argv[1]);
+        return true;
+    }
     if (!strcmp(argv[0], "kill")) {
         shell_kill_command(sh, argc, argv);
         return true;
@@ -1422,7 +1426,7 @@ static const shell_cmd_t t_files[] = {
     {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"fg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"bg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
-    {"kill", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
+    {"kill", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
@@ -4067,6 +4071,11 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     CHECK(strstr(why, "edit") != NULL);
     CHECK(capture("jobs -o %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
           !strcmp(why, "jobs -o can't be watched: it runs only at the prompt"));
+    CHECK(capture("kill %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
+          !strcmp(why, "kill %1 can't be watched: it runs only at the prompt"));
+    CHECK_EQ(capture("kill 104", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);    // no job of this shell's
+    CHECK(text && strstr(text, "<kill 104>") != NULL);
+    heap_release(HEAP_EDIT, text);
     // The plain list runs, and so does a filter on it.
     CHECK_EQ(capture("jobs", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     CHECK(text && strstr(text, "[1] running") != NULL);
@@ -8568,6 +8577,11 @@ TEST(sudo_is_refused_before_it_asks) {
         CHECK(!sh.ask.fn);
     }
     clear_out();
+    type("sudo kill 104\r");                    // by its number it is root's to stop
+    CHECK_LACKS("is the session's own");
+    CHECK(sh.ask.fn);
+    type("\x03");
+    clear_out();
     type("sudo\r");
     CHECK_HAS("usage: sudo <command line>");
     type("time sudo who\r");
@@ -9414,6 +9428,32 @@ TEST(a_background_big_job_refused_by_the_foreground_says_so) {
     shell_end(&sh);
 }
 
+// `ps`: which job a line is, wherever it goes. None while it is in front.
+TEST(a_line_knows_its_jobs_number) {
+    start(&io_plain);
+    job_steps = 200;
+    type("job &\r");
+    type("job\r");
+    const void *line = shell_job_owner(&sh);
+    CHECK(line && !shell_job_number(&sh, line) && !shell_job_number(&sh, NULL));
+    type("\x1a");
+    CHECK_HAS("[2] stopped: job");
+    CHECK_EQ(shell_job_number(&sh, line), 2);
+    type("bg %2\r");
+    idle(2);
+    CHECK_EQ(shell_job_number(&sh, line), 2);
+    type("fg %2\r");
+    for (int i = 0; i < 50 && sh.job.fn != fake_job; i++)
+        idle(1);                        // what it held is shown first
+    CHECK_EQ(shell_job_number(&sh, line), 0);
+    CHECK(sh.job.fn == fake_job && shell_job_owner(&sh) == line);
+    type("\x03");
+    type("kill %1\r");
+    idle(5);
+    CHECK_EQ(shell_job_number(&sh, line), 0);
+    shell_end(&sh);
+}
+
 // `cmd | more` stopped before its first output: `bg` would start the pager behind; refused.
 TEST(bg_refuses_a_line_ending_in_more) {
     start(&io_plain);
@@ -10028,6 +10068,21 @@ TEST(kill_stops_a_background_job) {
     clear_out();
     type("kill %2\r");
     CHECK_HAS("kill: no job %2 in this shell ('jobs')");
+    // In a script's line, however the word came about, and in the background: this shell's jobs aren't its own.
+    type("gen 100000 &\r");
+    clear_out();
+    type("kill %1 &\r");
+    CHECK_HAS("&: kill %<n> runs only in the foreground");
+    type("kill 104 &\r");
+    idle(20);
+    CHECK_HAS("<kill 104>");
+    static shell_sub_t sub;
+    CHECK_EQ(shell_sub_start(&sh, &sub, "kill %1"), SHELL_SUB_FAILED);      // without the look before it
+    CHECK_HAS("kill: a shell's jobs are its own: not in a script");
+    CHECK(gen_cancels == 1 && bg_used(&sh) == 1);
+    type("kill %1\r");
+    idle(20);
+    CHECK(gen_cancels == 2 && !bg_used(&sh));
     clear_out();
     type("kill\r");
     CHECK_HAS("usage: kill %<n>");
@@ -10281,6 +10336,11 @@ TEST(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch) {
     CHECK(shell_sub_check_as(false, "say a &", why, sizeof(why)) != NULL);
     CHECK(shell_sub_check_as(false, "say a &  ", why, sizeof(why)) != NULL);
     CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) == NULL);  // the word " &"
+    CHECK(shell_sub_check_as(false, "kill 104", why, sizeof(why)) == NULL);             // cron's look
+    CHECK(shell_sub_check_as(false, "kill '%1'", why, sizeof(why)) != NULL);
+    script_run(&io_plain, "kill 104\n");
+    CHECK_HAS("<kill 104>\n");
+    shell_end(&sh);
     script_run(&io_plain, "say '&'\nsay \\&\n");
     CHECK_HAS("<say &>\n<say &>\n");
     shell_end(&sh);
@@ -10312,6 +10372,7 @@ TEST(a_script_is_checked_before_anything_runs) {
         {"say a\nsay b | more\n", "sh: x.sh:2: more needs the screen: not in a script"},
         {"edit f\n", "sh: x.sh:1: edit runs only at the prompt: not in a script"},
         {"jobs\n", "sh: x.sh:1: jobs runs only at the prompt"},
+        {"kill %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
         {"say a\n-\n", "sh: x.sh:2: nothing after -; nothing ran"},
         {"say a\nsay \x1b[2J\n", "sh: x.sh:2: a control character in the line; nothing ran"},
         {"| grep x\n", "sh: x.sh:1: no command before the first | or >"},
@@ -12837,6 +12898,7 @@ TEST_MAIN(
     RUN(a_stopped_big_job_keeps_the_slot_from_the_next_line);
     RUN(a_big_job_brought_forward_and_back_keeps_its_owner);
     RUN(a_background_big_job_refused_by_the_foreground_says_so);
+    RUN(a_line_knows_its_jobs_number);
     RUN(bg_refuses_a_line_ending_in_more);
     RUN(ctrl_c_during_fg_replay_cancels_the_job);
     RUN(ctrl_z_with_a_question_marks_it_asking);

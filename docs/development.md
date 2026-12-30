@@ -974,20 +974,6 @@ them: the box's own checks, and the ways out of it, `core1 box`'s where the two 
 provoke faults on core 1 on purpose too, each of which the `core1` health check counts until the next
 boot.
 
-An image configured with `-DSOS_TEST_COMMANDS=ON` has `listdemo [<rows>]`: the list view
-(`src/edit/fslist.h`) on made-up items, 2000 without a number, up to 20,000. It runs on the
-console and over SSH and touches nothing on the board: no card, no settings. Use it to see a
-long list scroll and search on a real terminal, rows coming and going under the cursor, and
-views opened on top of one another. Besides the list's own keys (j, k, Space, b, g, G, a number
-then Enter, `/`, n, q): Enter (or the right arrow) opens an item's details on top, and Enter
-there opens them again until the host's stack is full; `d` in the details deletes the item and
-the left arrow goes back; `t` tags a row, `d` (or Delete) deletes it, `;d` deletes the tagged
-rows after a y/n question; Tab goes to the next bold row; `e` asks for a note in the bottom row
-and shows it back; `a` brings three new items in at the top; `s` adds two every 300 ms, ten
-times, while you use the list (a search goes on over them, Enter waits, Ctrl-C stops it). Not
-in `help`. The code is the short example
-of a list's client (`src/edit/listdemo.c`).
-
 ## Test command: what a firmware signature costs
 
 An image with a card configured with `-DSOS_TEST_COMMANDS=ON` has `k1time [<times>]`, root's
@@ -1236,7 +1222,7 @@ is on, so only the script ends (`lua: lua -e stopped: stack smashing detected at
   block, past core 1's stack, below and past the arena; `arena` needs one in PSRAM, not `lua -s`);
 - `code`: run data; `overflow`: use up core 1's stack; `panic`, `assert`, `canary`, `undefined`: what
   the names say;
-- `hang`: loop in C, so that Ctrl-C or `core1 stop` has to cut it off after 10 s;
+- `hang`: loop in C, so that Ctrl-C or `kill` has to cut it off after 10 s;
 - `irq`: fault in an interrupt handler, which **resets the board**;
 - `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
   within 20 s): the write must still succeed, about a second late (with no write in

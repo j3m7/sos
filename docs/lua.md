@@ -32,7 +32,7 @@ print(arg[0], #arg)                      -- /scripts/report.lua  2
 
 A quoted word arrives whole (`lua report.lua 'my file.csv'` gives one argument), and a pattern
 arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `lfs.dir`
-lists a directory). `lua -b <file>` takes arguments too, and `core1` shows them, up to 60
+lists a directory). `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
 characters. A script started without any has an `arg` with only `arg[0]`: so do
 `/var/lua/autorun.lua` and cron's scripts, which can't be given any. `lua -e` and the prompt
 have no `arg`.
@@ -75,7 +75,7 @@ line names this very file), a scheduled entry (tested as the entry's user, at ea
 boot script. The test uses the credential of whoever *starts* the script, not the one it runs
 as: a script root starts runs as "nobody", but root passes, as long as the gate has an
 execute bit set (`chmod 0600 /sys/bin/lua` keeps root out too). A change of membership counts
-at the next start; a script that is running goes on until it ends or `core1 stop`. Where there is no
+at the next start; a script that is running goes on until it ends or `kill`. Where there is no
 gate to read (no card, a card that isn't adopted, no such file, a read error, something that isn't
 a file) Lua is closed to everyone but root, and the refusal says why: on a board without a card,
 only root can use `lua -e` and the prompt. `sd adopt` puts the gate back to root:root 0755, since the group number it names may belong to
@@ -204,7 +204,7 @@ which plot ls nox y
 
 `lua -b <file>` runs a script with no shell: its output goes to
 the log, a line at a time (`dmesg`; INFO, so not on the console), and its end is logged
-(finished, stopped, or failed with the error). `core1` shows the running script (its path and arguments only to whoever started it, and to root), and `core1 stop`
+(finished, stopped, or failed with the error). `ps` shows the running script (its path and arguments only to whoever started it, and to root), and `kill`
 stops it, wherever it runs. What the script had printed has a second to reach its shell; if that
 shell's client has stopped reading, it is lost, and another script can start. At most 10 lines a second of a script's log lines (a background
 script's output and `sos.log`, together) reach the log; the rest are counted ("... N lines
@@ -493,7 +493,7 @@ if answer == "y" then print(os.remove("/var/log/" .. name)) end
   the question.
 - **An SSH connection that drops or closes** while the script waits doesn't stop it: the shell
   is kept detached with its question open, as with any open question. [`attach`](../man/attach.txt)
-  shows the question again, `core1 stop` from another shell stops the script, and a detached
+  shows the question again, `kill` from another shell stops the script, and a detached
   shell nobody attaches to is ended after 30 minutes, the script with it. Until then no other
   script can start.
 - **Piped input that runs out** before the script's questions do (`echo 'lua ask.lua' | ssh -T
@@ -518,7 +518,7 @@ if answer == "y" then print(os.remove("/var/log/" .. name)) end
   fetches in between.
 - What is typed at a question never goes into the shell's history, and there is no way to ask
   without echo: a script can't collect a password unseen.
-- While it waits, `core1` says `waiting for an answer`, and nothing else is held up: the
+- While it waits, `ps` says `asks`, and nothing else is held up: the
   script's timers don't run until the answer comes, like during any other call.
 
 
@@ -1143,7 +1143,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   the script's memory limit, and every `sos` call that does work runs on core 0 with its own limits.
   Should one ever not return, core 0, SSH and the watchdog keep running. On a Pico Plus 2 W the
   script is then cut off 10 s after the stop and the next one can start: `dmesg` says so, and after
-  `core1 stop` or at the prompt so does the script's shell (`lua: stopped: it ignored the stop, so
+  `kill` or at the prompt so does the script's shell (`lua: stopped: it ignored the stop, so
   it was cut off`). On a Pico 2 W no other script can start until the call
   returns.
 
@@ -1230,7 +1230,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
   the last script used.
 - **Speed** (release build, Pico 2 W, 2026-12-18): `for i = 1, 1500000 do s = s + i % 7 end`
-  takes 2.7 s (1.8 µs an iteration), and two million `x = x + i` (locals) 1.2 s. Ctrl-C and `core1 stop` cost
+  takes 2.7 s (1.8 µs an iteration), and two million `x = x + i` (locals) 1.2 s. Ctrl-C and `kill` cost
   nothing while a script runs: a 50 ms tick on core 1 checks for a stop (#1431; before, a hook
   checked every 1000 instructions and made every script about 1.7 times slower). A stop ends a
   script within about 50 ms of Lua code running.

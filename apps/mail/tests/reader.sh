@@ -11,6 +11,7 @@ tcc=$(cd "${1:?usage: reader.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/mail
 cd "$sos/sdk"
+mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 server=
@@ -20,7 +21,7 @@ trap '[ -z "$server" ] || kill "$server" 2> /dev/null || true; rm -rf "$work"' E
 reads() {
     local wanted=$1 status=0 keys=$2
     shift 2
-    MEM=$((2 << 20)) KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-read$level" "$@" > "$at/out" 2>&1 || status=$?
+    MEM=$mem KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-read$level" "$@" > "$at/out" 2>&1 || status=$?
     [ "$status" = "$wanted" ] || { echo "$level: mail $*: ended with $status, not $wanted"; cat "$at/out"; exit 1; }
 }
 has() { grep -qF -- "$1" "$at/out" || { echo "$level: no '$1' in:"; cat "$at/out"; exit 1; }; }
@@ -40,7 +41,7 @@ for level in -O0 -O2; do
     has "not synced yet: $ syncs"
     python3 -I "$app/tests/server.py" "$at/port" "$at/log" AGFubgBzM2NyZXQ= 20 & server=$!
     for _ in $(seq 100); do [ -e "$at/port" ] && break; sleep 0.05; done
-    NET=$(cat "$at/port") SECRETS="work=s3cret" MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-read$level" sync work > /dev/null
+    NET=$(cat "$at/port") SECRETS="work=s3cret" MEM=$mem "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-read$level" sync work > /dev/null
     kill "$server"
     wait "$server" 2> /dev/null || true
     server=
@@ -130,7 +131,7 @@ for level in -O0 -O2; do
     for _ in $(seq 100); do [ -e "$at/port2" ] && break; sleep 0.05; done
     online() {
         local keys=$1 secret=$2 status=0
-        NET=$(cat "$at/port2") SECRETS="work=$secret" MEM=$((2 << 20)) KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" \
+        NET=$(cat "$at/port2") SECRETS="work=$secret" MEM=$mem KEYS=$keys timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" \
             "$at/root" "out/mail-read$level" read work > "$at/out" 2>&1 || status=$?
         [ "$status" = 0 ] || { echo "$level: online: ended with $status"; cat "$at/out"; exit 1; }
     }
@@ -181,7 +182,7 @@ for level in -O0 -O2; do
     reads 1 "q" read nobody
     has "there is no such account"
     status=0
-    MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-read$level" read work > "$at/out" 2>&1 || status=$?
+    MEM=$mem "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-read$level" read work > "$at/out" 2>&1 || status=$?
     [ $status = 1 ] && has "mail: work: "
     # Mail of the version before: left alone.
     printf 'SOSMST2\n' > "$mail/_state/work/INBOX.state"

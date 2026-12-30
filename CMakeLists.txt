@@ -360,6 +360,7 @@ set(SOS_SOURCES
     src/core/bgcheck.c
     src/core/bgcheck_board.c
     src/core/core1.c
+    src/core/runid.c
     src/core/core1_tick.c
     src/core/core1_wait.c
     src/core/core1_regions.c
@@ -390,7 +391,8 @@ set(SOS_SOURCES
     src/shell/update_cmd.c
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
-    src/shell/core1_cmd.c
+    src/shell/ps_cmd.c
+    src/script/script_rights.c
     src/shell/pin_board.c
     src/shell/console_cmd.c
     src/shell/console_board.c
@@ -496,9 +498,7 @@ set(SOS_SOURCES
     src/ssh/sshc_term.c
     src/chat/chat.c
     src/edit/fshost.c
-    src/edit/fslist.c
     src/edit/fsterm.c
-    src/edit/list.c
     src/edit/pager.c
     src/edit/prompt.c
     src/edit/screen.c
@@ -625,7 +625,6 @@ set(SOS_SOURCES_FILES
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
     src/script/script_host.c
-    src/script/script_rights.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
     src/lua/lua_lang.c
@@ -704,7 +703,7 @@ set(SOS_SOURCES_PYTHON
     src/python/py_lang.c
 )
 if (NOT SOS_FEATURE_LUA)
-    list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c src/script/script_codec.c)
+    list(APPEND SOS_SOURCES_NATIVE src/script/script_codec.c)
 endif()
 if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script or a program
     list(APPEND SOS_SOURCES src/edit/taskscreen.c src/script/script_screen_view.c)
@@ -1180,16 +1179,15 @@ endif()
 # on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
 # `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host,
 # `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment,
-# `load polls`, the main loop's time per section (core/polltime.h), `listdemo`, the list
-# view on made-up rows (edit/listdemo.c, #966), and `k1time`, what a firmware signature costs
-# (core/k1time.c).
+# `load polls`, the main loop's time per section (core/polltime.h), and `k1time`,
+# what a firmware signature costs (core/k1time.c).
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, mem limit, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
     target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
-        src/core/polltime.c src/edit/listdemo.c)
+        src/core/polltime.c src/shell/core1_cmd.c)
     set_source_files_properties(src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
-        src/core/polltime.c src/edit/listdemo.c
+        src/core/polltime.c src/shell/core1_cmd.c
         PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     # `core1 box`: small unprivileged programs on core 1, and ways out of the box (docs/design/native.md

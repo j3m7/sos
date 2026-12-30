@@ -1,3 +1,4 @@
+-heap-size=16384
 irc.o
 irc_client.o
 irc_session.o

@@ -56,36 +56,7 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
-    bool stop = (argc == 2 || argc == 3) && !strcmp(argv[1], "stop");
-    unsigned nth = argc == 3 && argv[2][0] >= '1' && argv[2][0] <= '9' && !argv[2][1] ? (unsigned)(argv[2][0] - '0') : 0;
-    if ((argc > 1 && !stop) || (argc == 3 && !nth)) {
-        shell_eprintf(sh, "usage: core1 [stop [<number>]]\n");
-        shell_job_failed(sh);
-        return;
-    }
-    const core1_kind_t *kind = core1_kind();
-    if (!kind) {
-        if (stop) {
-            shell_eprintf(sh, "core1 stop: nothing is running on core 1\n");
-            shell_job_failed(sh);
-        } else {
-            shell_printf(sh, "nothing is running on core 1\n");
-        }
-    } else if (!stop) {
-        if (kind->show)
-            kind->show(sh);
-        else
-            shell_printf(sh, "%s: running for %lu s\n", kind->name,
-                         (unsigned long)core1_task_seconds());
-    } else if (nth && kind->stop_nth) {
-        kind->stop_nth(sh, nth);
-    } else if (nth > 1) {
-        shell_eprintf(sh, "core1 stop: core 1 runs one task, there is no number %u\n", nth);
-        shell_job_failed(sh);
-    } else if (kind->stop) {
-        kind->stop(sh);
-    } else {
-        shell_eprintf(sh, "core1 stop: %s can't be stopped\n", kind->name);
-        shell_job_failed(sh);
-    }
+    (void)argc, (void)argv;
+    shell_eprintf(sh, "usage: core1 resets|box|user  (testing; what runs: 'ps')\n");
+    shell_job_failed(sh);
 }

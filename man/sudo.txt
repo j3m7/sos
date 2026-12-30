@@ -37,9 +37,9 @@ WHAT IT REFUSES
     In a script, in cron and under 'watch' it is refused, as nobody is there
     to answer. 'sudo sh <file>' runs a script as root.
 
-    What is the session's own runs without it: attach, fg, bg, jobs, kill,
-    cd, exit, and logout without a number. What works only on the serial
-    console still does ('man intro').
+    What is the session's own runs without it: attach, fg, bg, jobs,
+    'kill %<n>', cd, exit, and logout without a number. What works only on
+    the serial console still does ('man intro').
 
     Lua and native programs run as "nobody" even so, as when root starts
     them, and can't reach your files. 'sudo' says so first.

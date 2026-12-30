@@ -7,7 +7,7 @@
 
 The user (--user, claude) must be allowed to run native programs, and `cc` be on the board. Build the programs first:
 `just test-sdk`, or sdk/tests/programs.sh. The screens need in_screen as well, which
-ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, cron, compile.
+ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, cron, compile, ps.
 Files go to ~/two and are removed at the end. No flashing, no restart.
 Exit status 0: every line was as it must be, and the board never restarted.
 """
@@ -31,7 +31,7 @@ ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "cron", "compile"]
+STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "cron", "compile", "ps"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -102,14 +102,34 @@ class Beside:
         self.thread.join(210)
 
 
+def rows(s):
+    """`ps` in that session: a dictionary for each row, by its number."""
+    out = s.run("ps")
+    head = re.search(r"^ *ID .*WHAT", out, re.M)
+    if not head:
+        return {}
+    found = {}
+    for line in out[head.end():].splitlines():
+        m = re.match(r" *(\d+)  (\S+) +(\S+(?: %\d)?) +(\w+) +(\S+) +(\S+) +(-|\d+ \w+)  (.*)", line)
+        if m:
+            found[int(m[1])] = dict(zip(("user", "where", "state", "age", "cpu", "memory", "what"), m.groups()[1:]))
+    return found
+
+
+def one(s, what):
+    return next(((n, x) for n, x in rows(s).items() if what in x["what"]), (0, {}))
+
+
 def stop(name, last=False):
-    """`core1 stop` for the program with this name, by its number if there are two; `last`: the later one of two."""
-    listed = r.run("core1")
-    found = re.findall(rf"^(?:(\d): )?\S*/{name}: started by", listed, re.M)
+    """`kill` for the program with this name; `last`: the later one of two."""
+    found = [n for n, x in rows(r).items() if x["what"].endswith("/" + name)]
     if not found:
-        return f"not listed: {listed!r}"
-    n = found[-1 if last else 0]
-    return r.run(f"core1 stop {n}" if n else "core1 stop")
+        return f"not listed: {rows(r)}"
+    return r.run(f"kill {found[-1 if last else 0]}")
+
+
+def free():
+    return "nothing runs" in r.run("ps")
 
 
 def hostile():
@@ -126,15 +146,15 @@ def hostile():
             t = threading.Thread(target=lambda: box.append(p.run(f"native {name}{' > flooded' if name == 'flood' else ''}", 60)))
             t.start()
             time.sleep(1.5)
-            both = r.run("core1")
-            say(len(re.findall(r"^[12]: ", both, re.M)) == 2, f"both are listed: {both!r}")
+            both = rows(r)
+            say(len(both) == 2, f"both are listed: {both}")
             began = time.monotonic()
             stop(name)
             t.join()
             say(re.search("(?m)" + STOPPED, box[0]) and time.monotonic() - began < 2.5,
                 f"beside keeps, {name} stopped after {time.monotonic() - began:.1f} s: {box[0].strip()[-80:]!r}")
-        out = r.run("core1")
-        say(beside.thread.is_alive() and "keeps" in out and not out.startswith("1:"), f"keeps is left: {out!r}")
+        out = rows(r)
+        say(beside.thread.is_alive() and "keeps" in str(out) and len(out) == 1, f"keeps is left: {out}")
     say(exact("kept", beside.out) == 1, f"keeps: {beside.out!r}")
 
 
@@ -170,7 +190,7 @@ def waits():
             beside.thread.join(20)
             took = time.monotonic() - began
         say(re.search("(?m)" + STOPPED, beside.out) and took < 2, f"one that waits, stopped beside one that computes: {took:.1f} s")
-        say("loop" in r.run("core1"), "the other one computes on")
+        say("loop" in str(rows(r)), "the other one computes on")
         stop("loop")
         t.join()
     with Beside("native loop", 1.0):
@@ -187,12 +207,12 @@ def waits():
         time.sleep(1.5)
         for n in (2, 1):
             began = time.monotonic()
-            r.run(f"core1 stop {n}" if n == 2 else "core1 stop")
+            stop("loop", n == 2)
             time.sleep(1.2)
         t.join()
-    say("nothing" in r.run("core1"), "two that compute are both stopped")
+    say(free(), "two that compute are both stopped")
     out = p.run("native hello | native ask", 30)
-    say("can't be piped" in out and "[hello]" not in out and "nothing" in r.run("core1"), f"no pipe between two: {out!r}")
+    say("can't be piped" in out and "[hello]" not in out and free(), f"no pipe between two: {out!r}")
 
 
 def questions():
@@ -200,19 +220,19 @@ def questions():
     p.write("native ask &\rnative ask &\r")
     time.sleep(2)
     p.drain(quiet=0.5, limit=4)
-    out = r.run("core1")
-    say(out.count("waiting for a line") == 2, f"two that ask: {out!r}")
-    r.run("core1 stop 1")
+    out = [x["state"] for x in rows(r).values()]
+    say(out == ["asks"] * 2, f"two that ask: {out}")
+    stop("ask")
     time.sleep(1.5)
-    out = r.run("core1")
-    say(out.count("waiting for a line") == 1, f"one was stopped, the other still asks: {out!r}")
+    out = [x["state"] for x in rows(r).values()]
+    say(out == ["asks"], f"one was stopped, the other still asks: {out}")
     jobs = boardio.clean(p.run("jobs"))
     m = re.search(r"\[(\d)\][^\n]*(?:question|stopped)[^\n]*ask", jobs)
     say(m, f"its shell's jobs: {jobs!r}")
-    r.run("core1 stop")
+    stop("ask")
     time.sleep(1.5)
     p.drain(quiet=0.5, limit=4)
-    say("nothing" in r.run("core1"), "both are gone")
+    say(free(), "both are gone")
 
 
 def screens():
@@ -223,7 +243,7 @@ def screens():
     ends = {
         "q": (lambda s, name: s.write("q"), r"is done"),
         "Ctrl-C": (lambda s, name: s.write("\x03"), r"stopped|\^C"),
-        "core1 stop": (lambda s, name: stop("in_screen", True), r"stopped"),
+        "kill": (lambda s, name: stop("in_screen", True), r"stopped"),
     }
 
     def opens(s, name):
@@ -239,8 +259,8 @@ def screens():
         for how, (end, words) in ends.items():
             opens(a, "ann")
             opens(b, "bob")
-            both = r.run("core1")
-            say(len(re.findall(r"^[12]: ", both, re.M)) == 2, f"two screens: {both!r}")
+            both = rows(r)
+            say(len(both) == 2, f"two screens: {both}")
             saw = ["", ""]
             for i in range(1, 11):
                 saw[0] += types(a, "ann", "abcdefghij"[i - 1], i)
@@ -281,7 +301,7 @@ def screens():
         time.sleep(2)
         q = shell(args.user)
         q.run("cd two")
-    say("nothing" in r.run("core1"), "both are gone")
+    say(free(), "both are gone")
 
 
 def turns():
@@ -292,7 +312,8 @@ def turns():
 
     alone = sorted(spins() for _ in range(3))[1]
     say(alone > 1000, f"computes alone: {alone} ms")
-    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.5),
+    # The second: 27 to 76 % for the same code, with where the linker puts it in flash (2026-12-29).
+    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.9),
                              ("native loop", "one that computes too", 2.2)):
         with Beside(line):
             took = spins()
@@ -385,6 +406,79 @@ def compile_():
 have = [n for n in PROGRAMS if os.path.exists(f"{OUT}/{n}-O2")]
 if len(have) < len(PROGRAMS):
     sys.exit(f"not built: {sorted(set(PROGRAMS) - set(have))} (this says how: --help)")
+def seconds(cpu):
+    return float(cpu[:-1]) if re.fullmatch(r"[\d.]+s", cpu or "") else -1
+
+
+def ps():
+    """`ps`: the states, the times, the numbers and who sees the path."""
+    say("nothing runs" in r.run("ps"), "ps with nothing")
+    with Beside("native loop"):                     # alone, it has one turn without an end
+        n, a = one(r, "/loop")
+        began = time.monotonic()
+        time.sleep(4)
+        m, b = one(r, "/loop")
+        took = time.monotonic() - began
+        say(n == m >= 100 and a["state"] == b["state"] == "runs" and abs(seconds(b["cpu"]) - seconds(a["cpu"]) - took) < 0.5,
+            f"computes alone: {a} and {took:.1f} s later {b}")
+        t = threading.Thread(target=lambda: p.run("native sleeps for-ever", 60))
+        t.start()
+        time.sleep(3)
+        all_ = rows(r)
+        k, w = one(r, "/sleeps")
+        say(len(all_) == 2 and k > n and w["state"] == "waits" and seconds(w["cpu"]) < 0.3, f"one that waits: {k} {w}")
+        say(w["user"] == args.user and w["where"].isdigit() and w["where"] != b["where"], f"each in its session: {all_}")
+        say(all_[n]["what"].endswith("/loop"), "root sees another's path")
+        stop("sleeps")
+        t.join()
+        t = threading.Thread(target=lambda: p.run("native ask", 60))
+        t.start()
+        time.sleep(1.5)
+        k2, w = one(r, "/ask")
+        say(k2 > k and w["state"] == "asks", f"one that asks: {k2} {w}")
+        stop("ask")
+        t.join()
+        stop("loop")
+    r.run("cd /home/%s/two" % args.user)
+    p.run("native loop &")                          # in the background
+    time.sleep(1)
+    n, a = one(p, "/loop")
+    say(re.fullmatch(r"\d+ %1", a.get("where", "")), f"a job: {n} {a}")
+    p.run("kill %1")
+    time.sleep(1.5)
+    box = []
+    t = threading.Thread(target=lambda: box.append(r.run("lua -e 'while true do end'", 60)))
+    t.start()                                       # root's, which others see but for its text
+    time.sleep(3)
+    mine = list(rows(p).values())
+    say(len(mine) == 1 and mine[0]["user"] == "root" and mine[0]["what"] == "-" and mine[0]["state"] == "runs" and
+        1.5 < seconds(mine[0]["cpu"]) < 4 and "while" not in str(mine), f"root's script, as {args.user} sees it: {mine}")
+    second = shell("root")
+    say("while true" in str(rows(second)), f"and root: {rows(second)}")
+    for n in rows(second):
+        second.run(f"kill {n}")
+    t.join()
+    t = threading.Thread(target=lambda: box.append(r.run("sd health", 60)))
+    t.start()                                       # a card job: it may be over before one sees it
+    seen = {str(x) for _ in range(8) for x in rows(second).values()}
+    t.join()
+    print("      a card job, if it was seen:", seen, flush=True)
+    second.close()
+    out = p.run("cron add every 6h -- native two/sleeps for-ever")
+    m = re.search(r"entry (\d+)", out)
+    if m:
+        p.run(f"cron run {m[1]}")
+        time.sleep(3)
+        n, a = one(p, "/sleeps")
+        say(a.get("where") == "cron", f"cron's: {n} {a}")
+        stop("sleeps")
+        time.sleep(1.5)
+        p.run(f"cron del {m[1]}")
+    else:
+        say(False, f"cron add: {out!r}")
+    say("nothing runs" in r.run("ps"), "ps with nothing, at the end")
+
+
 p, q, r = shell(args.user), shell(args.user), shell("root")
 if "no such" not in p.run("ls two"):
     sys.exit("~/two is there already: from a run that was stopped? Remove it first")
@@ -404,15 +498,15 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "cron": cron, "compile": compile_}[step]()
+        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "cron": cron, "compile": compile_, "ps": ps}[step]()
 finally:
     for s in (p, q, r):
         s.close()
     p, r = shell(args.user), shell("root")
-    for n in (2, 1):
-        r.run(f"core1 stop {n}")
+    for n in rows(r):
+        r.run(f"kill {n}")
     time.sleep(1.5)
-    say("nothing" in r.run("core1"), "core 1 is free")
+    say(free(), "core 1 is free")
     say(up() - up0 >= time.monotonic() - clock0 - 5, "the board didn't restart")
     print("after: ", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     p.run("rm -r two")

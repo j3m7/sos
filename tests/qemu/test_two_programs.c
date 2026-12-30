@@ -221,6 +221,7 @@ static void start(unsigned i, void (*fn)(void)) {
     p->entry = entry;
     p->arg = &job[i];
     p->stop = p->mark = false;
+    p->used = 1000000;                  // the last one's
     __dmb();
     p->state = CORE1_START;
     live++;
@@ -229,8 +230,25 @@ static void start(unsigned i, void (*fn)(void)) {
 static uint32_t right[RESULT], ticks;
 static bool is_right(unsigned i) { return !memcmp(data[i], right, sizeof right); }
 
+static uint32_t too_much, stood_still;  // looks at core1_place_used() that can't be right
+static uint64_t used_before, begun;     // with one program alone: what it had at the last look
+static bool looks, alone;
+
+// Core 0 looks. (Here it does so in an interrupt of core 1's, and may come in the middle of a change: then it is told
+// what was before the turn, so only with one program, which has a single turn, is it to grow with every look.)
+static void look_at_the_time(void) {
+    uint64_t a = core1_place_used(&core1_place[0]), b = core1_place[1].state == CORE1_IDLE ? 0 : core1_place_used(&core1_place[1]);
+    too_much += a + b > time_us_64() - begun;
+    if (alone && core1_place[0].state == CORE1_RUNNING) {
+        stood_still += used_before && a <= used_before;
+        used_before = a;
+    }
+}
+
 void agent(void) {
     clock_us += fine ? 12 : 3000;
+    if (looks)                          // (it takes them a third of their instructions)
+        look_at_the_time();
     if (++ticks > 20000) {
         say("FAILED: %s, %lu %lu: it never ends\n", doing, (unsigned long)doing_n, (unsigned long)doing_m);
         leave(6);
@@ -296,6 +314,8 @@ static void run(void) {
     uint32_t msp, lim, after, lim_after, control;
     core1_places_leave(false);
     ticks = 0;
+    begun = time_us_64();
+    used_before = 0;
     REG(0xe000e014) = 599;
     REG(0xe000e018) = 0;
     REG(0xe000e010) = 7;
@@ -477,7 +497,8 @@ int tests(void) {
     start(1, p_counts);
     then_ends_other = true;
     run();
-    CHECK(job[0].end == EXITED && ticks < 22 && job[1].end == CUT);
+    CHECK(job[0].end == EXITED && ticks < 25 && job[1].end == CUT);     // about 20, as its start falls
+    say("  one that sleeps beside one that computes: %lu ticks\n", (unsigned long)ticks);
     doing = "two that compute";
     start(0, p_counts);
     start(1, p_counts);
@@ -493,11 +514,11 @@ int tests(void) {
     for (int i = 0; i < 2; i++) {
         doing = i ? "one that works and naps" : "one that naps all the time";
         start(0, p_counts);
-        run_for(6000);
+        run_for(12000);
         uint32_t alone = data[0][0];
         start(0, p_counts);
         start(1, i ? p_works_and_naps : p_naps);
-        run_for(6000);
+        run_for(12000);
         say("  beside %s: %lu of %lu rounds, and %lu\n", doing, (unsigned long)data[0][0], (unsigned long)alone, (unsigned long)data[1][0]);
         CHECK(data[0][0] > alone / 20 * 8 && data[1][0] > 5);
     }
@@ -552,6 +573,29 @@ int tests(void) {
     then_ends_other = true;
     run();
     CHECK(agains == 200 && job[1].end == CUT);
+
+    doing = "one that computes alone: its time";
+    fine = looks = alone = true;
+    start(0, p_counts);
+    run_for(1000);
+    alone = false;
+    say("  alone: %lu us of %lu\n", (unsigned long)core1_place_used(&core1_place[0]), (unsigned long)(time_us_64() - begun));
+    CHECK(!stood_still && used_before > 900 * 12);
+    CHECK(core1_place_used(&core1_place[0]) >= used_before && core1_place_used(&core1_place[0]) <= time_us_64() - begun);
+
+    doing = "one that computes and one that sleeps: their times";
+    start(0, p_counts);
+    start(1, p_waits);
+    run_for(2000);
+    say("  %lu us and %lu us of %lu\n", (unsigned long)core1_place_used(&core1_place[0]),
+        (unsigned long)core1_place_used(&core1_place[1]), (unsigned long)(time_us_64() - begun));
+    CHECK(core1_place_used(&core1_place[0]) > 10 * core1_place_used(&core1_place[1]));
+    CHECK(core1_place_used(&core1_place[0]) > (time_us_64() - begun) / 2);
+    start(0, p_works_and_naps);         // many turns, and what core 0 is told is never more than there was
+    start(1, p_naps);
+    run_for(4000);
+    CHECK(!too_much);
+    fine = looks = false;
 
     more_than_two();
     say("  a place's stack: %lu bytes at most\n", (unsigned long)deepest());

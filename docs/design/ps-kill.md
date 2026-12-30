@@ -1,6 +1,6 @@
 # `ps` and `kill`
 
-Status (2026-12-29): **decided, nothing of it is built.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
+Status (2026-12-29): **decided; steps 1 (`ps`) and 2 (`kill`) are built, step 3 isn't.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
 program to program, are the rest of that step and not in this note. Read for it: main at ee703350e.
 
 ## 1. What is missing
@@ -13,7 +13,7 @@ neither covers everything:
 | `core1` | what core 1 runs, for the whole board | `core1 stop [<n>]` |
 | `jobs` | the background jobs of this shell | `kill %<n>`, for this shell only |
 
-- **`core1 stop 2` means a place, not a program.** If the second program ends and another starts between looking and typing, the new one is stopped.
+- **`core1 stop 2` meant a place, not a program.** If the second program ends and another starts between looking and typing, the new one is stopped.
 - **Nobody sees who uses the processor.** `core1` says how long a program has run, not how much it has computed. Only `time` knows, and only for its own line.
 - **A long command on core 0 can't be seen from outside.** A `tar` in the background of another session is in no list. "busy: tar is running in another shell" is all one learns.
 - **`core1` says where something runs.** What a user wants to know is what runs.
@@ -32,10 +32,10 @@ stopping 107 /var/bin/cc
 
 - **ID:** §3.
 - **WHERE:** the shell as `who` names it (0 is the console, `d1` a detached one), with `%1` if it is job 1 there; `cron`, also for a Lua task of its own; `-` for what has no shell: `lua -b`, the script at boot, or a program whose shell has gone.
-- **STATE:** `runs`, `waits`, `asks` (for a line from the person) or `stopping`; for a job of core 0 (step 3) `stopped` and `paused` as in `jobs`. One that is done isn't listed. `waits` is what the program's runner says about it, so a program that waits in a loop of its own `runs`. After Ctrl-Z a program computes on until it needs the terminal: only its shell's job stands still.
+- **STATE:** `runs`, `waits`, `asks` (for a line from the person), `stopping`, or `ends`: it is over, but holds its place and memory until its shell has taken the last output; for a job of core 0 (step 3) `stopped` and `paused` as in `jobs`. A job that is done isn't listed. `waits` is what the program's runner says about it, so a program that waits in a loop of its own `runs`. After Ctrl-Z a program computes on until it needs the terminal: only its shell's job stands still.
   `ps` shows what the program does, `jobs` that the job is stopped.
 - **CPU:** time on core 1 (§5).
-- **WHAT:** the path, and a script's arguments. `-` for another user's (§4).
+- **WHAT:** the path (its first 95 bytes), and a script's arguments; a control character in it shows as `?`. `-` for another user's (§4).
 
 The table fits 80 columns with short names, and each column is as wide as its longest entry (a user's name has 16 characters at most). WHAT comes last and is cut to the terminal's width. In a pipe it isn't cut, so `ps | grep cc` works.
 
@@ -45,14 +45,13 @@ that explanation. `kill` returns at once, and the program's own shell says that 
 **`kill %<n>`** stays, for this shell's jobs only. **The `%` is needed from step 2 on:** a plain number is always an ID, as on Linux. `kill 2` stops nothing and says so: "no program 2; for job 2 of this shell: kill %2". A job of another shell is stopped by its ID. `fg` and `bg` take
 only jobs, so the `%` stays optional there.
 
-**`jobs`** shows the ID as well, so both lists can be matched.
+**`jobs`** shows the ID as well, as `(ID 107)` behind the line, so both lists can be matched.
 
 ## 3. The number
 
 - **One count for the whole board,** from 100 upwards since the start of the board, in 32 bits. It never comes round, so a number is never used twice, and nothing has to look for a free one. A board that starts something every minute is at 10,000 after a week.
 - **From 100, because of old habit.** `kill 2` has meant job 2 until now, and a job's number has one digit. As no ID is below 100, typing it from habit can't stop somebody's program.
-- **A small module of its own counts.** `core1.c` can't: the second program doesn't pass through it (`core1_place_start()`), and step 3's jobs never touch core 1. All three ask the module. A program's `gen`, by which its shell's job finds it, could be the same number: to be
-  looked at in step 1.
+- **A small module of its own counts.** `core1.c` can't: the second program doesn't pass through it (`core1_place_start()`), and step 3's jobs never touch core 1. All three ask the module. A program's `gen`, by which its shell's job finds it, is the same number. Scripts and card jobs get theirs from `core1.c`.
 - **One row for each program,** also when several are in one line, as pipes between programs will make it. A job whose line is running a program or script isn't listed beside it: the row says `%1`. `kill <id>` ends that one only, and its line goes on as after `core1 stop` today: what
   reads from it gets the end of its input. `kill %<n>` ends the whole line.
 - **It isn't a right.** Whoever knows a number can do no more with it than without.
@@ -73,7 +72,7 @@ As `core1` has it today ([permissions.md](permissions.md) §8), by the same func
 - **A command line is more than a path** (step 3): it may hold a password. The user sees their own lines whole, root only the first word of others'.
 - **`sudo`.** [sudo.md](sudo.md) refuses `kill` as something of the session's own. That stays right for `%<n>`, but `sudo kill 109` is root's to do, as `sudo logout <n>` is. A job that runs under `sudo` counts as root's.
 - **In scripts, cron and `watch`** `kill %<n>` is refused. An ID has nothing to do with the session, so `kill <id>` and `ps` have to work there. Today
-  the shell refuses `kill` by its name (`SHELL_SCREEN`), before it sees the number: that check moves into the command. `watch ps` is then a simple `top`.
+  the shell refuses `kill` by its name (`SHELL_SCREEN`), before it sees the number: the check now looks at the word after it too. `watch ps` is then a simple `top`.
 
 ## 5. The time
 
@@ -122,7 +121,7 @@ Each is a pull request of its own.
 
 ## 8. Decisions (2026-12-29)
 
-1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`) stays there.
+1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`, `core1 user`) stays there.
 2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long.
 3. **Core 0's background jobs too (step 3).** Without them `ps` leaves out what most often runs for long: `tar`, `fetch`, `mail sync`. A person's commands in the foreground stay out: they have Ctrl-C, and their session is in `who`.
 4. **A plain number is always an ID, and a job needs the `%`,** as on Linux. The note had recommended to keep `kill 2` for job 2. Decided against: one number would have reached every shell and the other only one's own, with nothing to show the difference.

@@ -144,10 +144,22 @@ static const char *detail(void) { return "/prog"; }
 static const char *script_label(void) { return "x.lua"; }
 #define KIND .name = "native", .entry = entry, .boxed = true, .patience_s = 1, .plan = plan, .cut = was_cut, \
              .detail = detail, .stops_by_cut = true
-static const core1_kind_t placed = { .name = "native", .entry = core1_places_run, .places = true, .detail = detail };
+static bool two_rows(unsigned i, core1_row_t *r) {
+    if (i < 2)
+        r->id = 500 + i;
+    return i < 2;
+}
+static bool script_row(unsigned i, core1_row_t *r) {
+    CHECK(!i && r->id && !strcmp(r->what, "lua"));      // filled in before
+    r->uid = 1000;
+    return true;
+}
+static uint32_t killed;
+static const char *kill_(uint32_t id) { killed = id; return id == 7 ? "it goes on" : NULL; }
+static const core1_kind_t placed = { .name = "native", .entry = core1_places_run, .places = true, .detail = detail, .row = two_rows };
 static const core1_kind_t staying = { KIND };
 static const core1_kind_t script = { .name = "lua", .entry = entry, .boxed = true, .user = true, .patience_s = 10,
-                                     .cut = was_cut, .detail = script_label };
+                                     .cut = was_cut, .detail = script_label, .row = script_row, .kill = kill_ };
 
 static void begin(const core1_kind_t *k) {
     core1_mem_want_t want = {0};
@@ -218,7 +230,7 @@ TEST(an_end_needs_no_reset) {
     CHECK(core1_running());
     p->state = CORE1_DONE;
     CHECK(!core1_running());            // though core 1's loop goes on
-    CHECK_EQ(core1_place_seconds(p), 2);        // `core1` may still show it
+    CHECK_EQ(core1_place_seconds(p), 2);        // `ps` may still show it
     polls(100);
     CHECK_EQ(core1_task.state, CORE1_RUNNING);
     CHECK_EQ(gives, 0);                 // core 0 may still be at it
@@ -229,6 +241,46 @@ TEST(an_end_needs_no_reset) {
     begin(&staying);                    // the others keep theirs
     over();
     CHECK_EQ(resets, 1);
+}
+
+// `ps`: a task that is alone has its number, state and times from the runner; programs say all of it themselves.
+TEST(the_list_of_what_runs) {
+    core1_row_t r;
+    CHECK(!core1_row(0, &r) && core1_kill(100));
+    begin(&staying);
+    CHECK(core1_row(0, &r));
+    uint32_t first = r.id;
+    CHECK(first >= 100 && !r.uid && !r.shell && !r.cpu_us && r.state == CORE1_ROW_RUNS && !strcmp(r.what, "native"));
+    CHECK(!core1_row(1, &r));
+    CHECK(core1_kill(first) && !core1_task.stop);   // this kind has no way to stop
+    now += 3000000;
+    core1_sampled(10000);
+    core1_sampled(10000);
+    CHECK(core1_row(0, &r) && r.id == first && r.age_s == 3 && r.cpu_us == 20000);
+    core1_pulse.waiting = CORE1_WAIT_CORE0;
+    CHECK(core1_row(0, &r) && r.state == CORE1_ROW_WAITS);
+    core1_pulse.waiting = CORE1_WAIT_LINE;      // its own word: it has no prompt
+    CHECK(core1_row(0, &r) && r.state == CORE1_ROW_RUNS);
+    core1_pulse.waiting = CORE1_WAIT_NONE;
+    core1_task.stop = true;
+    CHECK(core1_row(0, &r) && r.state == CORE1_ROW_STOPPING);
+    core1_task.state = CORE1_DONE;
+    CHECK(core1_row(0, &r) && r.state == CORE1_ROW_ENDS);
+    over();
+    CHECK(!core1_row(0, &r));
+    begin(&script);                     // the next has another number, and none of the time
+    CHECK(core1_row(0, &r) && r.id == first + 1 && !r.cpu_us && r.uid == 1000);
+    CHECK(!core1_kill(r.id) && killed == r.id && !strcmp(core1_kill(7), "it goes on"));     // its kind's to do
+    CHECK(!core1_row(1, &r));
+    over();
+    core1_place_t *p = begin_place("/prog", cut_text);
+    CHECK(core1_row(0, &r) && r.id == 500 && !r.what[0]);
+    CHECK(core1_row(1, &r) && r.id == 501 && !core1_row(2, &r));
+    p->state = CORE1_DONE;
+    core1_place_give(p);
+    begin(&staying);                    // programs take theirs elsewhere
+    CHECK(core1_row(0, &r) && r.id == first + 2);
+    over();
 }
 
 TEST(a_stop_ignored_rings_once_and_the_program_is_named) {
@@ -322,7 +374,7 @@ TEST(a_reset_inside_a_lock_stops_the_board) {
 TEST(one_of_two) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
     CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // no third
-    CHECK(strstr(core1_places_refusal(&placed), "two programs already"));
+    CHECK(strstr(core1_places_refusal(&placed), "no place for another program"));
     CHECK_EQ(rings, 1);                 // the second one's start
     core1_place_news(p);
     CHECK(p->news && rings == 1);       // it waits for nothing
@@ -355,7 +407,7 @@ TEST(one_of_two) {
     CHECK_EQ(resets, 0);
 }
 
-// `core1 stop` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
+// `kill` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
 TEST(a_stop_for_the_whole_task) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
     rings = 0;
@@ -446,6 +498,7 @@ TEST_MAIN(
     RUN(a_script_ends_without_a_reset_however_it_ends);
     RUN(boot_readies_the_ring);
     RUN(an_end_needs_no_reset);
+    RUN(the_list_of_what_runs);
     RUN(a_stop_ignored_rings_once_and_the_program_is_named);
     RUN(a_ring_not_answered_ends_in_a_reset);
     RUN(a_long_pause_after_a_ring_is_no_reason);

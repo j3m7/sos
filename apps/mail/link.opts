@@ -1,3 +1,4 @@
+-heap-size=786432
 ../../sdk/view/view.o
 ../../src/edit/screen.o
 ../../src/edit/prompt.o

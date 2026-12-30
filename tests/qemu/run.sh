@@ -106,6 +106,11 @@ repairs)
     w a-moment-for-the-other core1_turns.c ': CORE1_LEAST_US);' ': 0);'
     w a-stop-for-one-that-computes core1_turns.c '(q->idle && core1_place_leaves(q))' 'core1_place_leaves(q)'
     w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
+    w the-turn-that-goes-on core1_turns.c 'return on ? used + (time_us_64() - since) : used;' 'return on && !since ? 0 : used;'
+    w the-turns-that-are-over core1_turns.c 'p->used += us;' ''
+    w a-turn-counted-once core1_turns.c $'    counts = NULL;\n    __dmb();\n    changes++;' $'    __dmb();\n    changes++;'
+    w the-time-before-the-start core1_turns.c 'if (p->state == CORE1_START)        //' 'if (0) //'
+    w the-time-from-nothing core1_turns.c $'p->used = 0;\n' ''
     w the-table-taken-back core1_turns.c $'core1_mpu_own();\n        ready = NULL;' ''
     w the-limit-lifted core1_turns.c $'"msr msplim, r0\\n"' ''
     }

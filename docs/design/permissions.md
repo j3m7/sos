@@ -495,9 +495,9 @@ mount).
 - **Who may start Lua at all** is the gate's (groups.md §5): `/sys/bin/lua` is tested with the
   *starter's* credential, in the one place every start goes through, before the script's
   own credential above is taken. Root starts a script that runs as "nobody" and passes.
-- **`core1 stop`** is for who started the script, and root. **`core1`** tells everyone that a
-  script is running and whose, since only one runs at a time on the board; its path and
-  arguments are for its starter and root.
+- **`kill <id>`** (`core1 stop` before) is for who started it, and root. **`ps`** (`core1` before) tells everyone
+  that something runs, whose it is and how busy it is; its path and arguments are for its starter and root
+  ([ps-kill.md](ps-kill.md) §4).
 - **`user del`**: the user's sessions end (as built) and their jobs with them; a Lua script
   and a mail session of theirs are stopped; their scheduled entries are removed; their
   home and their mail stay, under the uid's number (§5, §9); the credential record that
@@ -730,7 +730,7 @@ Gates that move (decisions 4 to 7):
 | Command | Today | Becomes |
 |---|---|---|
 | `reboot`, `poweroff` | anyone | root (a line of root's schedule runs as root) |
-| `core1 stop` | anyone, any script | the script's starter; root |
+| `core1 stop` (now `kill <id>`) | anyone, any script | the script's starter; root |
 | `cron` (the list), `cron status`, `cron stop` | anyone, every entry | the caller's own entries; root, all |
 | `cron add`, `del`, `enable`, `disable`, `run` | root | the caller's own entries; root, all |
 | `mail add`, `mail remove`, `mail sent` | root | the account's owner; root |

@@ -249,17 +249,14 @@ static void u_cut(const char *why) {
     cut_fault = fault_test_take();
 }
 
-static void u_show(shell_t *sh) {
-    shell_printf(sh, "the box without privilege: %s\n", prog ? prog->name : "?");
-}
-
-static void u_stop(shell_t *sh) {
-    (void)sh;
+static const char *u_kill(uint32_t id) {
+    (void)id;
     core1_stop();                       // none of them looks: it is cut off after its patience
+    return NULL;
 }
 
 #define U_KIND .name = "user box", .entry = u_entry, .stack = 2048, .patience_s = 1, .boxed = true, \
-               .user = true, .cut = u_cut, .show = u_show, .stop = u_stop
+               .user = true, .cut = u_cut, .kill = u_kill
 static const core1_kind_t u_kind = {U_KIND};
 static const core1_kind_t u_kind_ticks = {U_KIND, .tick = box_u_tick_fn};
 static const core1_kind_t u_kind_evil = {U_KIND, .tick = box_u_tick_evil};

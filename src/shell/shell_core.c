@@ -1213,6 +1213,12 @@ bool shell_line_amp(const char *text) {
 
 static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 
+// Does this command run only at the prompt? By its flag, and `kill %<n>`, which is about this shell's jobs: the rest of
+// `kill` isn't. `next`: the word after it, or NULL.
+static bool prompt_only(unsigned flags, const char *name, const char *next) {
+    return (flags & SHELL_SCREEN) || (!strcmp(name, "kill") && next && next[0] == '%');
+}
+
 const char *shell_capture_refused(shell_t *sh, const words_t *w) {
     (void)sh;
     static char why[64];
@@ -1221,13 +1227,13 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w) {
             continue;
         const char *name = w->v[i];
         // All the tables, whatever the console's lock: watch goes on behind it (#701).
-        if (!name || !(flags_in(shell_all_tables(), name) & SHELL_SCREEN))
+        if (!name || !prompt_only(flags_in(shell_all_tables(), name), name, w->v[i + 1]))
             continue;
         if (!strcmp(name, "more") || !strcmp(name, "man"))     // captured, they print the text
             continue;
         if (!strcmp(name, "jobs") && !w->v[i + 1])  // the plain list only reads the table
             continue;
-        bool jobs = !strcmp(name, "jobs");     // with an argument: `jobs -o %1`
+        bool jobs = !strcmp(name, "jobs") || !strcmp(name, "kill");    // with an argument: `jobs -o %1`, `kill %1`
         snprintf(why, sizeof(why), "%s%s%.12s can't be watched: it runs only at the prompt", name,
                  jobs ? " " : "", jobs ? w->v[i + 1] : "");
         return why;
@@ -2755,6 +2761,15 @@ const void *shell_job_owner(shell_t *sh) {
     return (const void *)(uintptr_t)sh->job.owner;
 }
 
+unsigned shell_job_number(const shell_t *sh, const void *line) {
+    for (int i = 0; line && i < SHELL_BG_MAX; i++) {
+        const shell_bg_t *b = sh->jobs.tab[i];  // (the one being stepped is the one that asks)
+        if (b && b != sh->jobs.cur && (const void *)(uintptr_t)b->job.owner == line)
+            return b->id;
+    }
+    return 0;
+}
+
 void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
     const void *holder = bigjob_holder();
     // Asked from a background job: the foreground's owner is set aside in sh->jobs.fg. (Asked from
@@ -3315,6 +3330,11 @@ static shell_bg_t *job_named(shell_t *sh, const char *cmd, const char *arg) {
 }
 
 static bool in_foreground(shell_t *sh, const char *cmd) {
+    if (sh->job.route) {                // a script's line, whatever shell it borrows
+        shell_eprintf(sh, "%s: a shell's jobs are its own: not in a script\n", cmd);
+        shell_job_failed(sh);
+        return false;
+    }
     if (sh->job.pipe.sink == PIPE_SINK_CAPTURE) {   // watch's line: the shell's context is watch's
         shell_eprintf(sh, "%s: not under watch\n", cmd);
         shell_job_failed(sh);
@@ -3335,6 +3355,12 @@ static void age_text(char *buf, size_t size, uint64_t us) {
         snprintf(buf, size, "%lu min", s / 60);
     else
         snprintf(buf, size, "%lu h", s / 3600);
+}
+
+// shell/ps_cmd.c's, where there is a core 1.
+__attribute__((weak)) uint32_t shell_job_runid(const shell_t *sh, unsigned job) {
+    (void)sh, (void)job;
+    return 0;
 }
 
 void shell_jobs_command(shell_t *sh, int argc, char **argv) {
@@ -3384,7 +3410,11 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
                                                            : "  (needs the screen)";
             else if (e->state == SHELL_BG_DONE && e->failed)
                 note = "  (failed)";
-            shell_printf(sh, "[%u] %-7s %7s  %s%s\n", e->id, state, age, e->line, note);
+            char number[20] = "";
+            uint32_t run = e->state == SHELL_BG_DONE ? 0 : shell_job_runid(sh, e->id);
+            if (run)
+                snprintf(number, sizeof(number), "  (ID %lu)", (unsigned long)run);
+            shell_printf(sh, "[%u] %-7s %7s  %s%s%s\n", e->id, state, age, e->line, number, note);
             if (e->held.len || e->held.dropped)
                 shell_printf(sh, "      %u bytes of output held\n", (unsigned)e->held.len);
         }
@@ -3806,8 +3836,8 @@ static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w
     const shell_cmd_t *c = cmd_find(name);
     if (!c)
         return sub_check_name(sh, w, i, first, cwd_unsure, why, size);
-    if (c->flags & SHELL_SCREEN) {
-        snprintf(why, size, "%.32s runs only at the prompt: not in a script", name);
+    if (prompt_only(c->flags, name, i + 1 < w->n ? w->v[i + 1] : NULL)) {
+        snprintf(why, size, "%.32s%s runs only at the prompt: not in a script", name, strcmp(name, "kill") ? "" : " %<n>");
         return why;
     }
     if (c->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted) {
@@ -4050,8 +4080,8 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
         if (i && w->kind[i - 1] != WORD_PIPE)
             continue;
         const char *name = w->v[i];
-        if (name && (!strcmp(name, "more") || (cmd_flags(sh, name) & SHELL_SCREEN))) {
-            shell_eprintf(sh, "&: %s runs only in the foreground\n", name);
+        if (name && (!strcmp(name, "more") || prompt_only(cmd_flags(sh, name), name, i + 1 < w->n ? w->v[i + 1] : NULL))) {
+            shell_eprintf(sh, "&: %s%s runs only in the foreground\n", name, strcmp(name, "kill") ? "" : " %<n>");
             return;
         }
     }

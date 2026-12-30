@@ -86,6 +86,29 @@ static char *read_draft(const char *path, size_t *n) {
     return text;
 }
 
+// Is the draft's file still what was read? If not, errno, or 0 if it was changed. A block at a time: a second copy
+// might not fit beside the message.
+static bool same_draft(void) {
+    static char block[4096];
+    size_t at = 0;
+    ssize_t k = -1;
+    int fd = open(job.draft, O_RDONLY);
+    if (fd < 0)
+        return false;
+    while ((k = read(fd, block, sizeof block)) > 0) {
+        if ((size_t)k > job.text_n - at || memcmp(block, job.text + at, (size_t)k)) {
+            k = 0;
+            break;
+        }
+        at += (size_t)k;
+    }
+    int e = k < 0 ? errno : 0;
+    bool same = !k && at == job.text_n;
+    close(fd);
+    errno = e;
+    return same;
+}
+
 static bool parse(draft_t *d, draft_rcpt_t *rcpt, draft_body_fn body, void *ctx) {
     draft_init(d, rcpt, DRAFT_RCPT_MAX, body, ctx);
     return draft_feed(d, job.text, job.text_n) && draft_end(d);
@@ -353,12 +376,7 @@ static bool keep(char *path, size_t cap) {
 
 // The draft goes, with what is beside it, unless it isn't what was sent any more.
 static void remove_draft(const account_ui_t *ui) {
-    size_t n;
-    char *now = read_draft(job.draft, &n);
-    bool same = now && n == job.text_n && !memcmp(now, job.text, n);
-    int e = errno;
-    free(now);
-    if (!same && (now || e != ENOENT))
+    if (!same_draft() && errno != ENOENT)
         say(ui, "The draft was changed meanwhile, or can't be read: it stays, marked as sent maybe");
     else if (!drafts_remove(job.draft))
         say(ui, "The draft can't be removed: %s. It stays, marked as sent maybe", strerror(errno));
@@ -409,13 +427,10 @@ static int lock(void) {
 
 // Is the draft still what was shown? Another one may have sent it, or somebody written on.
 static bool unchanged(void) {
-    size_t n;
-    char *now = read_draft(job.draft, &n);
-    bool same = now && n == job.text_n && !memcmp(now, job.text, n);
-    free(now);
-    if (!same)
-        snprintf(conn_why, sizeof conn_why, "the draft isn't what was shown any more");
-    return same;
+    if (same_draft())
+        return true;
+    snprintf(conn_why, sizeof conn_why, "the draft isn't what was shown any more");
+    return false;
 }
 
 send_result_t send_go(const account_ui_t *ui) {
