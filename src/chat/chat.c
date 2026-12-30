@@ -635,6 +635,15 @@ static void duration(char *buf, size_t len, uint64_t us) {
                  (unsigned long long)(s % 60));
 }
 
+bool chat_slot(const shell_t *sh, unsigned *slot) {
+    for (unsigned i = 0; sh && i < CHAT_MAX_PEERS; i++)
+        if (peers[i].sh == sh) {
+            *slot = peers[i].slot;
+            return true;
+        }
+    return false;
+}
+
 void chat_cmd_who(shell_t *sh, char *args) {
     (void)args;
     uint64_t now = now_us();

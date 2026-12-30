@@ -106,6 +106,8 @@ void script_host_cut(const char *why);
 // `core1` and `core1 stop` while a script runs: shown and stopped for its starter and root, and
 // that one runs, and whose, for everyone (script_rights.h).
 struct shell;
+struct core1_row;
+bool script_host_row(unsigned i, struct core1_row *r);   // its line in `ps`
 void script_host_show(struct shell *sh);
 void script_host_stop(struct shell *sh);
 // The kinds' at_prompt (core/core1.h): the owner's shell has the prompt's question open, so the

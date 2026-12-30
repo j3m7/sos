@@ -67,6 +67,8 @@ void sshd_attach_values(shell_t *sh, shell_value_fn fn, void *arg);
 void sshd_logout(shell_t *sh, const char *arg);
 // For `who`: one line per detached shell, by name.
 void sshd_who_detached(shell_t *sh);
+// The number it gives a detached shell (1 for "d1"); 0: it is none.
+unsigned sshd_detached_number(const shell_t *sh);
 
 // What `ssh` shows, as values (for Lua's sos.ssh.status()). False if the server isn't running.
 typedef struct {

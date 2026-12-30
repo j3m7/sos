@@ -270,7 +270,35 @@ TEST(a_questions_prompt_is_one_line) {
     collect();
 }
 
-TEST_MAIN(RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+// `ps`: a script's own part of its row.
+TEST(a_scripts_row) {
+    begin();
+    core1_row_t r = {.state = CORE1_ROW_RUNS};
+    CHECK(script_host_row(0, &r) && r.shell == &stub_sh && r.line && !r.cron && r.state == CORE1_ROW_RUNS);
+    CHECK(r.mem_bytes && !strcmp(r.what, "lua -e x"));
+    static const char prompt[] = "name: ";
+    fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
+    stub_shell_step();
+    CHECK(script_host_row(0, &r) && r.state == CORE1_ROW_ASKS);
+    r.state = CORE1_ROW_STOPPING;       // that comes first
+    CHECK(script_host_row(0, &r) && r.state == CORE1_ROW_STOPPING);
+    stub_shell_answer(SHELL_EOF);
+    collect();
+
+    uint32_t handle;                    // cron's: no shell
+    CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+    CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, 1000, "ann", &handle));
+    r = (core1_row_t){0};
+    CHECK(script_host_row(0, &r) && r.cron && !r.shell && !r.line && r.uid == 1000 && !strcmp(r.user, "ann"));
+    CHECK(!strcmp(r.what, "/f.lua"));
+    collect();
+    start();                            // the next one isn't cron's
+    CHECK(script_host_row(0, &r) && !r.cron && r.shell == &stub_sh);
+    collect();
+}
+
+TEST_MAIN(RUN(a_scripts_row); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

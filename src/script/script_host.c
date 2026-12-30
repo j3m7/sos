@@ -29,6 +29,7 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/settings.h"
+#include "core/utf8cut.h"
 #include "core/wdog.h"
 #include "edit/taskscreen.h"
 #include "files/path.h"
@@ -106,7 +107,7 @@ static char input_prompt[SCRIPT_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
 static const char *at_prompt(const char *what);
-static char job_desc[48];               // what's running, for `core1` and its start and end
+static char job_desc[96];               // what's running, for `core1` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
 static char job_tag[48];
@@ -172,6 +173,8 @@ static void script_log(int level, const char *text) {
     job_line(level, text);
 }
 static uint64_t job_start_us;
+static const void *owner_line;          // shell_job_owner() of the owner's line, for `ps`
+static bool by_cron;                    // script_host_start_bg()
 // Each job's number (script_host_start_bg()'s handle), and how the last background job ended.
 static uint32_t job_gen;
 // Read only by script_host_bg_state() (cron's, card-only): with no card, GCC drops both (#1097).
@@ -2065,7 +2068,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
             script_job.args_len = args_len;
         }
         snprintf(script_job.path, sizeof(script_job.path), "%s", path);
-        snprintf(job_desc, sizeof(job_desc), "%s", path);
+        utf8_copy(job_desc, sizeof(job_desc), path);
         snprintf(job_tag, sizeof(job_tag), "%s", tag ? tag : path);
     } else {
         script_job.repl = true;
@@ -2083,6 +2086,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     script_job.mem = mem;
     owner = bg ? NULL : sh;
     background = bg;
+    by_cron = false;
+    owner_line = owner ? shell_job_owner(sh) : NULL;
     starter_uid = sh ? shell_uid(sh) : bg_uid;
     snprintf(starter_name, sizeof(starter_name), "%s", sh ? shell_user(sh) : bg_name);
     sched_started = sh ? script_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
@@ -2218,6 +2223,7 @@ const char *script_host_start_bg(const script_lang_t *l, const char *path, const
         snprintf(job_file_home, sizeof(job_file_home), "%s", home);
     }
     *handle = job_gen;
+    by_cron = true;
     log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s: running %s in the background (%s)", lang->name, job_desc,
             job_tag);
     return NULL;
@@ -2274,12 +2280,10 @@ static const char *starter_text(void) {
 #define PS_ARGS_MAX 61                  // `core1` shows this much of a script's arguments: a
                                         // space and 60 characters
 
-void script_host_show(shell_t *sh) {
-    unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
-    const char *where = background ? "in the background" : owner ? owner->io->name : "stopping";
-    // The script's words after its name, single-spaced and cut to fit (#1135).
-    char words[PS_ARGS_MAX + 4] = "";
+// The script's words after its name, single-spaced and cut to fit (#1135).
+static void words_text(char words[PS_ARGS_MAX + 4]) {
     size_t n = 0;
+    words[0] = '\0';
     for (size_t at = 0; at < script_job.args_len && n <= PS_ARGS_MAX;
          at += strlen(owner_args + at) + 1)
         n = n == PS_ARGS_MAX ? n + 1            // full, and another word: cut
@@ -2287,6 +2291,29 @@ void script_host_show(shell_t *sh) {
                                                     owner_args + at);
     if (n > PS_ARGS_MAX)
         strcpy(words + PS_ARGS_MAX, "...");
+}
+
+bool script_host_row(unsigned i, core1_row_t *r) {
+    char words[PS_ARGS_MAX + 4];
+    (void)i;                            // there is only the one
+    words_text(words);
+    r->uid = starter_uid;
+    r->user = starter_name;
+    r->shell = owner;
+    r->line = owner_line;
+    r->cron = by_cron;
+    if (input_asked && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
+        r->state = CORE1_ROW_ASKS;
+    r->mem_bytes = script_job.mem_limit;
+    snprintf(r->what, sizeof r->what, "%s%s", job_desc, words);
+    return true;
+}
+
+void script_host_show(shell_t *sh) {
+    unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
+    const char *where = background ? "in the background" : owner ? owner->io->name : "stopping";
+    char words[PS_ARGS_MAX + 4];
+    words_text(words);
     char limit[24];
     const char *whose = starter_text();
     if (!script_may_control(sh, starter_uid)) {    // another user's: that one runs, and whose

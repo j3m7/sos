@@ -360,6 +360,7 @@ set(SOS_SOURCES
     src/core/bgcheck.c
     src/core/bgcheck_board.c
     src/core/core1.c
+    src/core/runid.c
     src/core/core1_tick.c
     src/core/core1_wait.c
     src/core/core1_regions.c
@@ -391,6 +392,8 @@ set(SOS_SOURCES
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/core1_cmd.c
+    src/shell/ps_cmd.c
+    src/script/script_rights.c
     src/shell/pin_board.c
     src/shell/console_cmd.c
     src/shell/console_board.c
@@ -625,7 +628,6 @@ set(SOS_SOURCES_FILES
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
     src/script/script_host.c
-    src/script/script_rights.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
     src/lua/lua_lang.c
@@ -704,7 +706,7 @@ set(SOS_SOURCES_PYTHON
     src/python/py_lang.c
 )
 if (NOT SOS_FEATURE_LUA)
-    list(APPEND SOS_SOURCES_NATIVE src/script/script_rights.c src/script/script_codec.c)
+    list(APPEND SOS_SOURCES_NATIVE src/script/script_codec.c)
 endif()
 if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script or a program
     list(APPEND SOS_SOURCES src/edit/taskscreen.c src/script/script_screen_view.c)

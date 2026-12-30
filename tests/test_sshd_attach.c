@@ -59,6 +59,7 @@ static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_
     ss->pty = with_pty;
     sshd_poll();
     CHECK(slot_shell[slot] != NULL);
+    CHECK_EQ(sshd_detached_number(&slot_shell[slot]->sh), 0);
     return slot_shell[slot];
 }
 
@@ -79,6 +80,8 @@ static void bob_detached(void) {
     drop(0);
     CHECK_EQ(detach_count(), 1);
     CHECK_EQ(detach_get(0)->uid, bob_uid);
+    CHECK_EQ(sshd_detached_number(&detach_get(0)->sh), 1);
+    CHECK_EQ(sshd_detached_number(NULL), 0);
     stub_last_command = "make all";
 }
 

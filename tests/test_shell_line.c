@@ -9414,6 +9414,32 @@ TEST(a_background_big_job_refused_by_the_foreground_says_so) {
     shell_end(&sh);
 }
 
+// `ps`: which job a line is, wherever it goes. None while it is in front.
+TEST(a_line_knows_its_jobs_number) {
+    start(&io_plain);
+    job_steps = 200;
+    type("job &\r");
+    type("job\r");
+    const void *line = shell_job_owner(&sh);
+    CHECK(line && !shell_job_number(&sh, line) && !shell_job_number(&sh, NULL));
+    type("\x1a");
+    CHECK_HAS("[2] stopped: job");
+    CHECK_EQ(shell_job_number(&sh, line), 2);
+    type("bg %2\r");
+    idle(2);
+    CHECK_EQ(shell_job_number(&sh, line), 2);
+    type("fg %2\r");
+    for (int i = 0; i < 50 && sh.job.fn != fake_job; i++)
+        idle(1);                        // what it held is shown first
+    CHECK_EQ(shell_job_number(&sh, line), 0);
+    CHECK(sh.job.fn == fake_job && shell_job_owner(&sh) == line);
+    type("\x03");
+    type("kill %1\r");
+    idle(5);
+    CHECK_EQ(shell_job_number(&sh, line), 0);
+    shell_end(&sh);
+}
+
 // `cmd | more` stopped before its first output: `bg` would start the pager behind; refused.
 TEST(bg_refuses_a_line_ending_in_more) {
     start(&io_plain);
@@ -12837,6 +12863,7 @@ TEST_MAIN(
     RUN(a_stopped_big_job_keeps_the_slot_from_the_next_line);
     RUN(a_big_job_brought_forward_and_back_keeps_its_owner);
     RUN(a_background_big_job_refused_by_the_foreground_says_so);
+    RUN(a_line_knows_its_jobs_number);
     RUN(bg_refuses_a_line_ending_in_more);
     RUN(ctrl_c_during_fg_replay_cancels_the_job);
     RUN(ctrl_z_with_a_question_marks_it_asking);

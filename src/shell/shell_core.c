@@ -2755,6 +2755,15 @@ const void *shell_job_owner(shell_t *sh) {
     return (const void *)(uintptr_t)sh->job.owner;
 }
 
+unsigned shell_job_number(const shell_t *sh, const void *line) {
+    for (int i = 0; line && i < SHELL_BG_MAX; i++) {
+        const shell_bg_t *b = sh->jobs.tab[i];  // (the one being stepped is the one that asks)
+        if (b && b != sh->jobs.cur && (const void *)(uintptr_t)b->job.owner == line)
+            return b->id;
+    }
+    return 0;
+}
+
 void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) {
     const void *holder = bigjob_holder();
     // Asked from a background job: the foreground's owner is set aside in sh->jobs.fg. (Asked from

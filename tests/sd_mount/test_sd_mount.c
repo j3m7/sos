@@ -294,6 +294,7 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
         cfg.silent = true;
     answer(sh, yes, arg);
 }
+const void *shell_job_owner(shell_t *sh) { return sh; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
     (void)sh; (void)cmd; (void)fns; (void)n;
@@ -1471,9 +1472,12 @@ static void cancelled_format(const char *words, format_end_t end) {
     CHECK(job != NULL);
     if (!job)
         return;
+    core1_row_t r;                      // `ps`
+    CHECK(core1_row(0, &r) && r.id >= 100 && !r.uid && r.shell == &format_sh && r.line && !strncmp(r.what, "sd format, ", 11));
     if (end == ENDED_ALREADY)
         format_on_core_1(job);
     CHECK(!job_step(&format_sh, NULL, true));
+    CHECK(end == ENDED_ALREADY || (core1_row(0, &r) && !r.shell && !r.line));   // let go of, and it goes on
     CHECK(strstr(told, "sd format can't be stopped part way") != NULL);
     card_job_poll();
     if (end != ENDED_ALREADY) {

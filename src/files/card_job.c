@@ -29,6 +29,7 @@ _Static_assert((CARD_JOB_RING & (CARD_JOB_RING - 1)) == 0, "the rings' size is a
 
 static card_job_t *job;                 // from card_job_begin() to finish()
 static shell_t *owner;                  // the shell that shows it, until it lets it go
+static const void *line_id;             // shell_job_owner() of its line, for `ps`
 static progline_t prog;
 static uint32_t prog_pass;              // the pass the progress line's rate is timed from
 static uint64_t pass_us;
@@ -435,6 +436,7 @@ void card_job_run(shell_t *sh, card_job_t *j) {
         return;
     }
     owner = sh;
+    line_id = shell_job_owner(sh);
     prog_pass = 0;
     pass_us = time_us_64();
     progline_start(&prog, sh, true);
@@ -448,6 +450,15 @@ void card_job_poll(void) {
     drain(NULL, j);
     if (ended(j))
         finish(NULL);
+}
+
+bool card_job_row(unsigned i, core1_row_t *r) {
+    (void)i;                            // root's, as every card job: uid 0
+    r->shell = owner;
+    r->line = owner ? line_id : NULL;
+    if (job)
+        card_job_progress(r->what, sizeof r->what);
+    return true;
 }
 
 void card_job_show(shell_t *sh) {

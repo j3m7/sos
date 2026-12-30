@@ -31,6 +31,7 @@
 #include "time/timesync.h"
 
 #include "core/random.h"
+#include "core/runid.h"
 #include "core/secrets.h"
 #include "fake_tls.h"
 #include "net/progconn_abi.h"
@@ -124,6 +125,9 @@ void core1_place_give(core1_place_t *p) {
 const core1_kind_t *core1_kind(void) { return kind; }
 bool core1_place_running(const core1_place_t *p) { return p->state == CORE1_RUNNING || p->state == CORE1_START; }
 uint32_t core1_place_seconds(const core1_place_t *p) { return 5 + no(p); }
+uint64_t core1_place_used(const core1_place_t *p) { return 7000 + no(p); }
+static uint32_t last_id = 99;
+uint32_t runid_next(void) { return ++last_id; }
 static unsigned told;                   // how often core 0 asked for the words
 void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap) {
     CHECK(p->state == CORE1_DONE);      // over, and its memory still there
@@ -223,6 +227,7 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
 }
 int shell_write_space(shell_t *s) { (void)s; return space; }
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
+const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
 
 // The shell's question, and a pipe into the line.
@@ -2208,6 +2213,35 @@ TEST(core1_with_two) {
     nothing_held();
 }
 
+// `ps`: one row for each, numbers that don't come back, and what each is at.
+TEST(the_rows_of_two) {
+    core1_row_t r = {0}, q = {0};       // as core1_row() hands them over
+    fresh();
+    two();
+    CHECK(kind->row(0, &r) && kind->row(1, &q) && !kind->row(2, &q) && kind->row(1, &q));
+    CHECK(r.id >= 100 && q.id == r.id + 1);
+    CHECK(r.uid == sh.login_uid && !strcmp(r.user, "ann") && r.shell == &sh && r.line == &sh.cwd && !r.cron);
+    CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == 2 * 1024 * 1024);
+    CHECK(!strcmp(r.what, "/prog"));
+    places[0].waiting = CORE1_WAIT_NONE;
+    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_RUNS);
+    places[0].waiting = CORE1_WAIT_SLEEP;
+    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_WAITS);
+    places[0].waiting = CORE1_WAIT_NONE;
+    kind->stop_nth(&sh, 1);
+    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_STOPPING);
+    uint32_t first = r.id;
+    look_at(0);
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_ENDS && r.id == first);
+    CHECK(!step(false));
+    CHECK(kind->row(0, &r) && r.id == q.id && !kind->row(1, &q));       // the other is the first now
+    native("native /prog");             // in the first one's place
+    CHECK(kind->row(0, &r) && r.id == first + 2 && kind->row(1, &q) && q.id == first + 1);
+    loaded();
+    both_over();
+}
+
 TEST(ctrl_c_and_user_del_with_two) {
     two();
     look_at(1);
@@ -2453,6 +2487,7 @@ TEST_MAIN(
     RUN(screen_stops);
     RUN(two_at_once);
     RUN(core1_with_two);
+    RUN(the_rows_of_two);
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);
     RUN(two_screens);
