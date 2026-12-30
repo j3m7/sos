@@ -686,7 +686,7 @@ TEST(cp_and_mv_take_two_words_with_spaces) {
     run("cp plain ''");
     CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
     run("mv 'my file'");
-    CHECK_OUT("usage: mv <from> <to>, mv <from>... <dir>\n");
+    CHECK_OUT("usage: mv [-fn] <from> <to>, mv [-fn] <from>... <dir>\n");
     run("cp a b c");                // several sources: c must be a directory (#987)
     CHECK_OUT("cp: c: not a directory (several sources go into one)\n");
     run("mv a b c");
@@ -772,6 +772,152 @@ TEST(a_trailing_slash_on_a_directory_is_taken) {
     CHECK(card_has("/new/notes"));
     run("cat new/e/f");
     CHECK_OUT("x");
+}
+
+// `mv` replaces a file, as GNU mv does. Each case is what coreutils 9.12 did with the same files on
+// a PC (2026-12-30); where this differs, the comment says so.
+static void mv_card(void) {
+    setup();
+    card_add("/a", false, "new");
+    card_add("/b", false, "old");
+    card_add("/d", true, NULL);
+    card_add("/d/f", false, "x");
+    card_add("/p", true, NULL);
+}
+
+static bool card_is(const char *path, const char *data) {
+    const char *got = card_data(path);
+    return got && !strcmp(got, data);
+}
+
+TEST(mv_replaces_a_file_unless_n) {
+    static const struct { const char *line; bool replaced; } rows[] = {
+        {"mv a b", true},
+        {"mv -f a b", true},
+        {"mv -- a b", true},
+        {"mv -n a b", false},               // silent, and no failure
+        {"mv -n -f a b", true},             // the last of -f and -n counts
+        {"mv -f -n a b", false},
+        {"mv -fn a b", false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        mv_card();
+        failed_calls = 0;
+        run(rows[i].line);
+        CHECK_OUT("");
+        CHECK_EQ(failed_calls, 0);
+        CHECK(card_is("/b", rows[i].replaced ? "new" : "old"));
+        CHECK(card_has("/a") == !rows[i].replaced);
+    }
+    mv_card();
+    run("mv -n a new");                     // a free name is taken with -n too
+    CHECK(card_is("/new", "new") && !card_has("/a"));
+    mv_card();
+    failed_calls = 0;
+    run("mv -n nosuch b");                  // a missing source is still an error
+    CHECK(strstr(out, "mv: nosuch") != NULL && failed_calls == 1);
+    run("mv -n a a");
+    CHECK_OUT("");
+    run("mv a a");                          // 'a' and 'a' are the same file
+    CHECK_OUT("mv: a: source and destination are the same\n");
+    CHECK(card_is("/a", "new"));
+    failed_calls = 0;
+    run("mv -x a b");
+    CHECK(strstr(out, "usage: mv") != NULL && failed_calls == 1);
+    CHECK(card_is("/a", "new") && card_is("/b", "old"));
+}
+
+TEST(mv_several_into_a_directory_replaces_the_names_there) {
+    mv_card();
+    card_add("/p/a", false, "there");
+    run("mv a b p");
+    CHECK_OUT("");
+    CHECK(card_is("/p/a", "new") && card_is("/p/b", "old") && !card_has("/a"));
+    mv_card();
+    card_add("/p/a", false, "there");
+    run("mv -n a b p");
+    CHECK(card_is("/p/a", "there") && card_is("/a", "new") && card_is("/p/b", "old"));
+    // cannot overwrite directory 'p/a' with non-directory: the rest still go.
+    mv_card();
+    card_add("/p/a", true, NULL);
+    failed_calls = 0;
+    run("mv a b p");
+    CHECK_OUT("mv: a to /p/a: is a directory\n");
+    CHECK(card_is("/a", "new") && card_is("/p/b", "old") && failed_calls == 1);
+}
+
+TEST(mv_replaces_no_directory_and_no_file_by_one) {
+    mv_card();
+    failed_calls = 0;
+    run("mv d b");                          // cannot overwrite non-directory with directory
+    CHECK_OUT("mv: d to /b: not a directory\n");
+    CHECK(card_is("/b", "old") && card_has("/d/f"));
+    // p/d not empty: "Directory not empty". Empty: GNU mv replaces it, this one doesn't.
+    for (int full = 0; full < 2; full++) {
+        mv_card();
+        card_add("/p/d", true, NULL);
+        if (full)
+            card_add("/p/d/g", false, "y");
+        run("mv d p");
+        CHECK_OUT("mv: d to /p/d: a directory is there, and mv replaces none\n");
+        CHECK(card_has("/d/f") && card_dir("/p/d") && card_has("/p/d/g") == (full != 0));
+        run("mv -n d p");
+        CHECK_OUT("");
+        CHECK(card_has("/d/f") && !card_has("/p/d/f"));
+    }
+}
+
+TEST(mv_that_fails_leaves_both_files) {
+    mv_card();
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    failed_calls = 0;
+    run("mv a b");
+    CHECK(strstr(out, "mv: a to /b: ") != NULL && failed_calls == 1);
+    CHECK(card_is("/a", "new") && card_is("/b", "old"));
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    // A file open to be written can't be replaced: "in use".
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/b", FS_O_WRITE), FS_OK);
+    run("mv a b");
+    CHECK_OUT("mv: a to /b: in use by another command\n");
+    CHECK(card_is("/a", "new"));
+    fs_close(&f);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/b", FS_O_READ), FS_OK);
+    run("mv a b");                          // Linux replaces one being read; here it is in use
+    CHECK_OUT("mv: a to /b: in use by another command\n");
+    CHECK(card_is("/a", "new") && card_is("/b", "old"));
+    fs_close(&f);
+    run("mv a b");
+    CHECK(card_is("/b", "new") && !card_has("/a"));
+}
+
+TEST(mv_replaces_by_the_directorys_permission) {
+    mv_card();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/own"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/own", 1000, 1000), FS_OK);
+    card_add("/own/a", false, "new");
+    card_add("/own/b", false, "old");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/own/a", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/own/b", 0400), FS_OK);     // root's, and nobody writes it
+    sh.login_uid = 1000;
+    run("mv /own/a /own/b");
+    CHECK_OUT("");
+    CHECK(card_is("/own/b", "new"));
+    // A directory of another's: "Permission denied".
+    failed_calls = 0;
+    run("mv /own/b /p/b");
+    CHECK(strstr(out, "permission denied") != NULL && failed_calls == 1);
+    // A sticky directory: another's file there is not replaced.
+    sh.login_uid = SHELL_UID_ROOT;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/shared"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/shared", 01777), FS_OK);
+    card_add("/shared/theirs", false, "theirs");
+    sh.login_uid = 1000;
+    failed_calls = 0;
+    run("mv /own/b /shared/theirs");
+    CHECK(strstr(out, "permission denied") != NULL && failed_calls == 1);
+    CHECK(card_is("/own/b", "new") && card_is("/shared/theirs", "theirs"));
+    sh.login_uid = SHELL_UID_ROOT;
 }
 
 TEST(cp_into_a_directory_with_a_space) {
@@ -2690,6 +2836,11 @@ TEST_MAIN(
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
+    RUN(mv_replaces_a_file_unless_n);
+    RUN(mv_several_into_a_directory_replaces_the_names_there);
+    RUN(mv_replaces_no_directory_and_no_file_by_one);
+    RUN(mv_that_fails_leaves_both_files);
+    RUN(mv_replaces_by_the_directorys_permission);
     RUN(cd_alone_goes_home);
     RUN(cd_takes_one_word);
     RUN(mkdir_makes_each_directory);

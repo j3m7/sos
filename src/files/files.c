@@ -678,9 +678,11 @@ typedef struct {
                                 // against it, never the shell's current one (jobs.md §3)
     int n, next;                // sources names[0 .. n), the destination names[n]
     files_hold_t hold;          // the files hold (files.h), given back at the end
+    bool keep;                  // -n: nothing that is there is replaced
 } mv_job_t;
 
-static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, bool many) {
+static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, bool many,
+                   bool keep) {
     char src[PATH_LEN], dst[PATH_LEN];
     if (!path_resolve(cwd, a, src, sizeof(src))) {
         files_say(sh, true, "mv: ", a, ": path too long", NULL);
@@ -699,6 +701,11 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     samepath_t same;
     samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
     if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss))
+        return;
+    // -n: a name that is taken is left, and that is no failure (as GNU mv). A missing source
+    // still is one, and so is a directory into itself.
+    if (keep && ss.found && (same == SAMEPATH_APART || same == SAMEPATH_SAME) &&
+        kind_at(files_cred(sh), dst) >= 0)
         return;
     files_note_change(sh, src);
     files_note_change(sh, dst);
@@ -722,11 +729,20 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
         shell_job_failed(sh);
         return;
     }
-    fs_err_t err = fs_rename(files_cred(sh), src, dst, 0);
+    // A file at dst is replaced by the one rename, so that a cut or a failure leaves the old file
+    // or the new one there. Nothing is asked, also for a file without write permission: it is the
+    // directory's permission that counts (GNU mv asks then, only at a terminal). With -n the
+    // rename itself refuses a name taken since the look above.
+    fs_err_t err = fs_rename(files_cred(sh), src, dst, keep ? 0 : FS_RENAME_REPLACE);
+    if (keep && err == FS_EXIST)
+        return;
     if (err != FS_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
         // resolved, so a move into a directory shows the name it would have taken.
-        files_say(sh, true, "mv: ", a, " to ", dst, ": ", fs_strerror(err), NULL);
+        // FS_EXIST: a directory onto a directory, empty or not: the layer replaces files only.
+        files_say(sh, true, "mv: ", a, " to ", dst, ": ",
+                  err == FS_EXIST ? "a directory is there, and mv replaces none" : fs_strerror(err),
+                  NULL);
         shell_job_failed(sh);
     }
 }
@@ -742,7 +758,7 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
         if (!shell_job_room(sh, 3 * PATH_LEN))
             return true;                    // wait for the client to read
         const char *a = j->names[j->next++];
-        mv_one(sh, j->dir, a, j->names[j->n], j->n > 1);
+        mv_one(sh, j->dir, a, j->names[j->n], j->n > 1, j->keep);
     }
     if (stop) {
         not_reached(sh, "mv", stop, j->n - j->next, "source", "sources");
@@ -756,7 +772,25 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void cmd_mv(shell_t *sh, int argc, char **argv) {
-    if (!path_args(sh, argc, argv, 2, argc - 1, "mv <from> <to>, mv <from>... <dir>") ||
+    static const char usage[] = "mv [-fn] <from> <to>, mv [-fn] <from>... <dir>";
+    bool keep = false;                      // of -f and -n the last one counts, as GNU mv's
+    int skip = 0;
+    while (skip + 1 < argc && argv[skip + 1][0] == '-' && argv[skip + 1][1]) {
+        const char *o = argv[++skip];
+        if (!strcmp(o, "--"))
+            break;
+        while (*++o) {
+            if (*o != 'f' && *o != 'n') {
+                shell_eprintf(sh, "usage: %s\n", usage);
+                shell_job_failed(sh);
+                return;
+            }
+            keep = *o == 'n';
+        }
+    }
+    argc -= skip;
+    argv += skip;                           // the paths start at argv[1] again
+    if (!path_args(sh, argc, argv, 2, argc - 1, usage) ||
         !sources_fit(sh, "mv", argc, argv))
         return;
     mv_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
@@ -769,6 +803,7 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - 2;
+    j->keep = keep;
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, mv_step, j, &j->hold);
 }
