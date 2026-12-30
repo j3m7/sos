@@ -95,6 +95,10 @@ int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len) {
     return tls_load_root_ex(ctx, der, len, false);
 }
 
+bool tls_root_undated(int r) {
+    return r == ASN_AFTER_DATE_E || r == ASN_BEFORE_DATE_E;
+}
+
 const char *tls_root_error(int r) {
     switch (r) {
     case ASN_AFTER_DATE_E:
@@ -121,8 +125,9 @@ const char *tls_root_error(int r) {
 }
 
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
-                   const char **what, const char **unused) {
+                   const char **what, const char **unused, bool *undated) {
     *unused = NULL;
+    *undated = false;
 #if TLS_BUILTIN_ROOTS
     // A built-in root that fails is skipped, logged once, and the others still load: ISRG Root
     // X1 expires in 2035 while the root NTS needs runs to 2041, and a clock set years ahead
@@ -143,6 +148,7 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
             return r;
         }
         last = r;
+        *undated |= tls_root_undated(r);
         if (!(logged & bit))
             log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "tls: built-in root %s not used: %s",
                     tls_roots[i].name, tls_root_error(r));
@@ -158,7 +164,7 @@ int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_l
     // handshake refuses every server (ASN_NO_SIGNER_E), which names the root to add, and gives
     // `tls roots add` the chain it needs to add the first one (#1185). Out of memory halfway is:
     // a handshake with some of the roots would name one as missing that the file has.
-    int n = certstore_load(ctx, dates_ok, unused);
+    int n = certstore_load(ctx, dates_ok, unused, undated);
     if (n < 0) {
         *what = "loading the trusted roots";
         return n;

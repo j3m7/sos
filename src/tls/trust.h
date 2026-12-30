@@ -40,6 +40,8 @@ int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bo
 // unsupported ECC curve, "can't be parsed as a certificate", or "unsupported key type or
 // size?" for anything else.
 const char *tls_root_error(int r);
+// Whether that error is about the root's own dates.
+bool tls_root_undated(int r);
 
 // Load a new connection's trust anchors into `ctx`: the approved card file (a missing or changed
 // file only logs) and `extra` (extra_len bytes of DER) if not NULL. With no root at all this
@@ -50,8 +52,10 @@ const char *tls_root_error(int r);
 // with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
 // ("loading root certificate"), or of the extra root ("loading the extra root"), or MEMORY_E if
 // memory ran out while the roots loaded ("loading the trusted roots"). *unused: why
-// none of an approved card file's roots were loaded, else NULL (certstore_load()).
+// none of an approved card file's roots were loaded, else NULL (certstore_load()). *undated: some root
+// was left out whose only fault is its own dates, so a clock that is wrong may be why a server isn't
+// trusted; never with `dates_ok`.
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
-                   const char **what, const char **unused);
+                   const char **what, const char **unused, bool *undated);
 
 #endif

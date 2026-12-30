@@ -38,7 +38,8 @@ void log_msg(int priority, const char *fmt, ...) {
 }
 
 uint32_t cryptoheap_refused(void) { return 0; }
-int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused, bool *undated) {
+    (void)undated;
     *unused = NULL;
     (void)ctx;
     (void)dates_ok;
