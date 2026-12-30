@@ -40,4 +40,12 @@ typedef enum {
 keyfile_result_t keyfile_parse(uint8_t *text, size_t len, keyfile_t *out);
 const char *keyfile_result_text(keyfile_result_t r);
 
+// The same bytes that `openssl ecparam -name secp256k1 -genkey -noout` and `openssl ec -pubout` write for
+// this key, made here from a template (wolfCrypt's encoder writes one that nothing can read). The
+// length; the text has no NUL.
+#define KEYFILE_PRIVATE_LEN 223u
+#define KEYFILE_PUBLIC_LEN  174u
+size_t keyfile_write_private(const uint8_t priv[32], const uint8_t pub[64], char out[KEYFILE_PRIVATE_LEN]);
+size_t keyfile_write_public(const uint8_t pub[64], char out[KEYFILE_PUBLIC_LEN]);
+
 #endif

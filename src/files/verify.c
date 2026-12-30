@@ -73,11 +73,10 @@ static bool say_signature(shell_t *sh, const verify_job_t *j) {
         return false;
     uint8_t hash[BOOTKEY_HASH_LEN];
     updtrust_t t;
-    char text[UPDTRUST_TEXT], hex[2 * BOOTKEY_HASH_LEN + 1] = "?";
+    char text[UPDTRUST_TEXT], hex[UPDTRUST_HEX];
     if (!updtrust_whose(img->pubkey, hash, &t))
         return false;
-    for (unsigned i = 0; i < sizeof(hash); i++)
-        snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+    updtrust_hex(hash, hex);
     updtrust_text(&t, text);
     shell_printf(sh, "key:        %s\n            %s\n", hex, text);
     if (t.dev)
