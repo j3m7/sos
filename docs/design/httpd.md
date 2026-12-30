@@ -327,8 +327,9 @@ that.
 
 **Receiving.** The accept callback holds the window to 2 segments (`tcpwnd_hold()`,
 [src/net/tcpwnd.h](../../src/net/tcpwnd.h)); lwIP would open it to 16. The head's buffer is heap, so
-the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP offers
-it again at its next tick, within 50 ms, as sshd does.
+the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP keeps
+it. With the buffer there the loop has lwIP offer it again at once: its own next tick may be 50 ms
+away, and nearly every request comes before the buffer does.
 
 A segment refused that way may hold **one** packet buffer; a waiting connection that offers more is
 reset.
