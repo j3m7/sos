@@ -131,6 +131,10 @@ void fshost_wake_on(fshost_t *h, uint32_t classes) {
     h->wake_on = classes;
 }
 
+void fshost_pass_full(fshost_t *h) {
+    shell_raw_pass_full(h->sh);
+}
+
 void fshost_ask_size(fshost_t *h) {
     fsterm_ask_size(&h->term);
 }

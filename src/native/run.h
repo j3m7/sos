@@ -21,7 +21,7 @@
 
 #define NATIVE_OUT      2048u           // the output's ring
 #define NATIVE_ARGS_MAX 4096u           // bytes of arguments and environment, their pointers included
-#define NATIVE_WORDS    32              // arguments at most
+#define NATIVE_WORDS    256             // arguments at most: a line's, its patterns expanded
 #define NATIVE_LINE     257u            // a line typed, with its newline
 #define NATIVE_LAST     256u            // bytes kept of what isn't shown while its screen is open
 

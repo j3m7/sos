@@ -184,10 +184,11 @@ first one (#1185).
   file invalid.
 - **`trust.c`** loads one connection's trust anchors into its own `WOLFSSL_CTX` (wolfSSL keeps
   CAs per context): the approved card file (or the built-in roots), and, through `tls_open_ex()`,
-  one extra root for that connection only. `tls.c` frees them all when the handshake is done
-  (`wolfSSL_CTX_UnloadCAs()`): nothing checks a certificate after it. A failed allocation while they
-  load fails the connection (`MEMORY_E`); wolfSSL returns other errors for some of those, so
-  `cryptoheap_refused()` is compared before and after. Any other root that fails to load (expired, with
+  one extra root for that connection only. `tls.c` frees them all when the handshake is done or
+  has failed (`wolfSSL_CTX_UnloadCAs()`): nothing checks a certificate after it. A failed allocation
+  while they load fails the connection (`MEMORY_E`), and a handshake that fails after one is told
+  as out of memory. wolfSSL returns other errors for some of those, so `cryptoheap_refused()` is
+  compared before and after. Any other root that fails to load (expired, with
   the clock set) is skipped and logged once (#487). `tls_root_error()` names a load failure for people. `tls_load_root()` lives here: it refuses a
   certificate that isn't a CA (CA:TRUE, keyCertSign if it has a key usage), which wolfSSL
   doesn't check for loaded roots (#489). Host tested (test_certchain, test_certstore).

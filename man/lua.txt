@@ -38,7 +38,7 @@ DESCRIPTION
     The words after <file> are the script's arguments: its '...', and the
     global table arg, with arg[1], arg[2], ... the words and arg[0] the
     script's own path (absolute). Always strings; a quoted word arrives
-    whole and a pattern as typed (lua count.lua *.csv gives '*.csv').
+    whole, and a pattern is the names it matches (lua count.lua *.csv).
     'ps' shows them, up to 60 characters. Without any, arg has only
     arg[0]; 'lua -e' and the prompt have no arg.
 
