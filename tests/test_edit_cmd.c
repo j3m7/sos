@@ -797,15 +797,23 @@ TEST(a_file_removed_for_room_keeps_its_mode) {
 enum { RETRY, FROM_COPY, TWO_FULL, AGAIN_RECOVERED, AGAIN_RETRY, AGAIN_NO_FILE, AGAIN_TWO_FULL,
        ROADS };
 
+#ifdef SOS_EXT4_TWIN_TEST
+enum { LOOKS = 0 };                         // slow there
+#else
+enum { LOOKS = 12 };
+#endif
+
 static void save_again(void) {
     key(CTRL_S);
     if (strstr(message(), "card changed") || strstr(message(), "changed on the card"))
         key(CTRL_S);
 }
 
+// And with a look at the card failing at any one place of the last save.
 TEST(the_mode_and_owner_stay_by_every_road) {
     for (int root = 0; root < 2; root++)
-        for (int road = 0; road < ROADS; road++) {
+        for (int road = 0; road < ROADS; road++)
+        for (unsigned look = 0; look <= LOOKS; look++) {
             reset();
             const char *first = road == FROM_COPY || road == AGAIN_RECOVERED ? "/x.~edit" : "/x";
             put(first, "old\n", DAY + 2 * HOUR);
@@ -835,6 +843,20 @@ TEST(the_mode_and_owner_stay_by_every_road) {
             }
             if (road >= AGAIN_RECOVERED)
                 card_now++;
+            if (look) {
+                if (road >= AGAIN_RECOVERED)
+                    key(CTRL_S);            // the card's warning
+                fs_mem_fail(FS_MEM_STAT, look, FS_IO);
+                save_again();
+                fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+                if (there("/x")) {
+                    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+                    CHECK_EQ(st.mode, 0600);
+                    CHECK_EQ(st.uid, was.uid);
+                }
+                key('M');
+                key(0x7f);                  // something to save again
+            }
             save_again();
             CHECK(!strncmp(message(), "saved", 5));
             CHECK(!strcmp(text_of("/x"), "Nold\n"));
@@ -848,17 +870,65 @@ TEST(the_mode_and_owner_stay_by_every_road) {
         }
 }
 
+// The file gone from under the editor, or a card without it put in: the next save makes it as
+// it was.
+TEST(a_file_that_went_comes_back_with_its_mode_and_owner) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    cred = &FS_ROOT;
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/x", 1000, 1001), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    card_now++;
+    save_again();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK_EQ(st.uid, 1000);
+    CHECK_EQ(st.gid, 1001);
+    quit();
+    card_now = 1;
+}
+
+// A .~save put where ours was is someone's: not removed, not moved, the card mounted again or not.
+TEST(another_tilde_save_in_ours_place_is_left_alone) {
+    for (int again = 0; again < 2; again++)
+        for (int gone = 0; gone < 2; gone++) {
+            reset();
+            put("/x", "old\n", DAY + 2 * HOUR);
+            CHECK(edit("/x"));
+            key('N');
+            fs_mem_fail_from(FS_MEM_RENAME, 1, FS_IO);
+            key(CTRL_S);
+            CHECK(strstr(message(), "only saved as x.~save:") != NULL);
+            fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+            CHECK_EQ(fs_remove(&FS_ROOT, "/x.~save"), FS_OK);
+            put("/x.~save", "Mold\n", DAY + 6 * HOUR);   // our size, another time
+            if (gone)
+                CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+            card_now += (unsigned)again;
+            save_again();
+            CHECK(!strncmp(message(), "saved", 5));
+            CHECK(!strcmp(text_of("/x.~save"), "Mold\n"));
+            CHECK(!strcmp(text_of("/x"), "Nold\n"));
+            quit();
+            card_now = 1;
+        }
+}
+
 // Mounted again with another file of that name there: it is someone's, and stays.
 TEST(another_tilde_edit_on_the_card_put_in_again_is_left_alone) {
     reset();
     put("/x.~edit", "old\n", DAY + 4 * HOUR);
     CHECK(edit("/x"));
     CHECK_EQ(fs_remove(&FS_ROOT, "/x.~edit"), FS_OK);
-    put("/x.~edit", "theirs\n", DAY + 6 * HOUR);
+    put("/x.~edit", "new\n", DAY + 6 * HOUR);      // the same size
     card_now++;
     save_again();
     CHECK(strstr(message(), "in the way") != NULL);
-    CHECK(!strcmp(text_of("/x.~edit"), "theirs\n"));
+    CHECK(!strcmp(text_of("/x.~edit"), "new\n"));
     quit();
     card_now = 1;
 }
@@ -1161,6 +1231,8 @@ TEST_MAIN(
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
     RUN(the_mode_and_owner_stay_by_every_road);
+    RUN(a_file_that_went_comes_back_with_its_mode_and_owner);
+    RUN(another_tilde_save_in_ours_place_is_left_alone);
     RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
@@ -1191,6 +1263,8 @@ TEST_MAIN(
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
     RUN(the_mode_and_owner_stay_by_every_road);
+    RUN(a_file_that_went_comes_back_with_its_mode_and_owner);
+    RUN(another_tilde_save_in_ours_place_is_left_alone);
     RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);

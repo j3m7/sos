@@ -303,10 +303,12 @@ save.
   replaced by a whole newer copy, never written in place or removed first. A card too full for a
   replacing rename has the old name removed first, while the new copy is whole under another. A
   `.~edit` the editor didn't write or recover is someone's and stays (#539).
-- **The card mounted again** (or another put in): the `.~edit`, or the only `.~save`, is still the
-  editor's if it has the size and time it had. So the save goes on, and the file gets its mode and
-  owner back. When neither the file nor `.~edit` is left, the `.~save` is renamed to `.~edit`
-  first.
+- **What is the editor's** is known by size and time: the `.~edit` before every save, the
+  `.~save` before it is removed. A look that fails says nothing: the save fails and may be tried
+  again. A file of either name with another size or time is someone's.
+- **Mode and owner** come from the file; with none there, from the editor's `.~edit`; with neither
+  (renames refused for want of room, another card), from what the editor last saw there, for a new
+  file the default. A failed look never means the default.
 
 ## `view.c`: the `more` command, `edit_view()`
 

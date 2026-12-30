@@ -34,6 +34,12 @@
 #define ALT_MAX         9
 #define TMP_LEN         (PATH_LEN + sizeof(ALT_SUFFIX) + 1)     // either, with the digit
 
+// What a file saved here is to have: its mode, and for root its owner and group.
+typedef struct {
+    bool known;                     // not for a new file
+    uint16_t mode, uid, gid;
+} perm_t;
+
 // The file side of one editor (the editor and its text are fsedit.c's).
 typedef struct {
     char path[PATH_LEN];
@@ -48,13 +54,14 @@ typedef struct {
     bool overwrite_ok;              // asked: Ctrl-S again saves over the change
     // <file>.~edit holds text that was saved, or recovered, and isn't under the file's own name:
     // ours to replace, but only by newer text in one step. Otherwise a file of that name is
-    // someone's, and stays (#539).
+    // someone's, and stays (#539). Ours while it has this size and time.
     bool kept;
-    unsigned char alt_left;         // the .~save name (1-9) that a failed save left its text in
-    // Of the .~edit (`kept`), else of that .~save: to know it again once the card has been
-    // mounted again.
-    uint64_t ours_size;
-    fs_time_t ours_mtime;
+    uint64_t kept_size;
+    fs_time_t kept_mtime;
+    unsigned char alt_left;         // the .~save name (1-9) that a failed save left its text in,
+    uint64_t alt_size;              // and what is ours there
+    fs_time_t alt_mtime;
+    perm_t perm;                    // as last seen, for a save that finds no file to take it from
     char alt[TMP_LEN];              // a save's second name, off the stack
 } edit_t;
 
@@ -151,12 +158,63 @@ static fs_err_t install(const fs_cred_t *who, const char *from, const char *to) 
     return err;
 }
 
-// The .~save that a failed save of ours left, older than what has just been written.
+// FS_OK while the file at `path` has this size and time; FS_NOENT when it has gone or another is
+// there; any other answer says nothing about it.
+static fs_err_t same_file(const fs_cred_t *who, const char *path, uint64_t size, fs_time_t mtime) {
+    uint64_t now_size = 0;
+    fs_time_t now_mtime = { 0 };
+    bool dir = false;
+    fs_err_t err = stat_at(who, path, &dir, &now_size, &now_mtime);
+    if (err == FS_OK && (dir || now_size != size || !fs_time_same(now_mtime, mtime)))
+        err = FS_NOENT;
+    return err;
+}
+
+// The mode and owner of the file at `path`. Not inlined: the fs_stat_t, as in stat_at().
+static __attribute__((noinline)) fs_err_t perm_of(const fs_cred_t *who, const char *path,
+                                                  perm_t *p) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, path, &st);
+    if (err == FS_OK) {
+        p->known = true;
+        p->mode = (uint16_t)(st.mode & 0777u);
+        p->uid = st.uid;
+        p->gid = st.gid;
+    }
+    return err;
+}
+
+// The copy at `alt` given what the saved file is to have: from the file; with none there, from the
+// .~edit that is ours; with neither, as last seen. A look that fails is an error, never a default.
+static fs_err_t give_perm(edit_t *e, const fs_cred_t *who, const char *alt, const char *tmp) {
+    const char *from = e->path;
+    fs_err_t err = perm_of(who, from, &e->perm);
+    if (err == FS_NOENT && e->kept) {
+        from = tmp;
+        err = perm_of(who, from, &e->perm);
+    }
+    if (err == FS_OK || (err == FS_NOENT && !e->perm.known))
+        return fs_take_mode(who, alt, err == FS_OK ? from : e->path, FS_MODE_FILE);
+    if (err != FS_NOENT)
+        return err;
+    // The owner first, then the mode, as fs_take_mode() does.
+    err = FS_OK;
+    if (fs_cred_is_root(who) && (e->perm.uid || e->perm.gid))
+        err = fs_set_owner(who, alt, e->perm.uid, e->perm.gid);
+    if (err == FS_OK && e->perm.mode != FS_MODE_FILE_PRIVATE)
+        err = fs_set_mode(who, alt, e->perm.mode);
+    return err;
+}
+
+// The .~save that a failed save of ours left, older than what has just been written: removed
+// while it is still that.
 static void drop_alt(edit_t *e, const fs_cred_t *who) {
     if (!e->alt_left)
         return;
     alt_name(e->alt, sizeof(e->alt), e->path, e->alt_left);
-    fs_err_t err = fs_remove(who, e->alt);
+    fs_err_t err = same_file(who, e->alt, e->alt_size, e->alt_mtime);
+    if (err == FS_OK)
+        err = fs_remove(who, e->alt);
     if (err == FS_OK || err == FS_NOENT)        // else after a later save
         e->alt_left = 0;
 }
@@ -199,38 +257,21 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     }
     const fs_cred_t *who = files_cred(sh);
     files_hold_t hold = files_hold();
-    // Nothing on another card is ours, nor is a name that has been emptied since.
+    // The .~edit is ours only while it is as we left it: a card mounted again, or another one,
+    // may hold anything under that name.
     uint64_t size;
     fs_time_t mtime;
     bool dir;
-    if (now != e->card) {
-        e->card = now;              // what this save leaves there is ours on the next one
-        // Mounted again, or another card: what was ours is so only if it is there as it was.
-        if (e->alt_left)
-            alt_name(e->alt, sizeof(e->alt), e->path, e->alt_left);
-        bool there = (e->kept || e->alt_left) &&
-                     file_now(who, e->kept ? tmp : e->alt, &size, &mtime) &&
-                     size == e->ours_size && fs_time_same(mtime, e->ours_mtime);
-        if (e->kept || !there)
-            e->alt_left = 0;
-        e->kept = e->kept && there;
-    } else if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
-        e->kept = false;
-    }
-    // Neither the file nor .~edit is there, after two renames refused for want of room: the copy
-    // in .~save goes back under .~edit first, so that its mode and owner are still to be had.
-    if (!e->kept && e->alt_left && stat_at(who, e->path, &dir, &size, &mtime) == FS_NOENT &&
-        stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
-        alt_name(e->alt, sizeof(e->alt), e->path, e->alt_left);
-        fs_err_t back = fs_rename(who, e->alt, tmp, 0);
-        if (back != FS_OK && back != FS_NOENT) {
+    if (e->kept) {
+        fs_err_t ours = same_file(who, tmp, e->kept_size, e->kept_mtime);
+        if (ours == FS_NOENT) {
+            e->kept = false;
+        } else if (ours != FS_OK) {
             files_release(hold);
-            snprintf(msg, sizeof(msg), "not saved: %s", fs_strerror(back));
+            snprintf(msg, sizeof(msg), "not saved: %s", fs_strerror(ours));
             fsedit_saved(v, false, msg);
             return;
         }
-        e->kept = back == FS_OK;
-        e->alt_left = 0;
     }
     fs_err_t err = FS_EXIST;
     int n = 0;
@@ -242,10 +283,13 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     files_note_change(sh, written);
     if (err == FS_OK && e->alt_left == n)    // that one had gone: its name is this save's
         e->alt_left = 0;
-    uint64_t new_size = UINT64_MAX;             // the copy just written, to know it again
+    uint64_t new_size = 0;                      // the copy just written, to know it again
     fs_time_t new_mtime = { 0 };
-    if (err == FS_OK && !file_now(who, written, &new_size, &new_mtime))
-        new_size = UINT64_MAX;
+    if (err == FS_OK) {
+        err = stat_at(who, written, &dir, &new_size, &new_mtime);
+        if (err != FS_OK)
+            fs_remove(who, written);            // never to be known as ours
+    }
     if (err == FS_EXIST) {
         files_release(hold);
         snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
@@ -254,10 +298,9 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
         return;
     }
     if (err == FS_OK) {
-        // The file is replaced only when its mode (and for root its owner) was read and given
-        // to the new one: failing that, it stays. With no file there, a kept .~edit has them.
-        bool gone = e->kept && stat_at(who, e->path, &dir, &size, &mtime) == FS_NOENT;
-        err = fs_take_mode(who, written, gone ? tmp : e->path, FS_MODE_FILE);
+        // The file is replaced only when the copy has its mode (and for root its owner):
+        // failing that, it stays.
+        err = give_perm(e, who, written, tmp);
         if (err == FS_OK) {
             err = e->kept ? install(who, e->alt, tmp) : fs_rename(who, e->alt, tmp, 0);
             if (err == FS_EXIST) {              // someone's .~edit
@@ -278,20 +321,18 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
             // Ctrl-S tries again.
             if (written == tmp) {
                 e->kept = true;
-                e->ours_size = new_size;
-                e->ours_mtime = new_mtime;
+                e->kept_size = new_size;
+                e->kept_mtime = new_mtime;
                 drop_alt(e, who);
             } else {
                 drop_alt(e, who);                   // an older one of ours; it writes e->alt
                 e->alt_left = (unsigned char)n;
+                e->alt_size = new_size;
+                e->alt_mtime = new_mtime;
                 alt_name(e->alt, sizeof(e->alt), e->path, n);
                 // .~edit may have gone to make room for the copy that then didn't get its name.
                 if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT)
                     e->kept = false;
-                if (!e->kept) {
-                    e->ours_size = new_size;
-                    e->ours_mtime = new_mtime;
-                }
             }
             files_release(hold);
             snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(written),
@@ -305,6 +346,7 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     files_release(hold);
     if (err == FS_OK) {
         e->card = now;                  // the file is on this card now
+        (void)perm_of(who, e->path, &e->perm);
         remember(sh, e);                // the next save compares with this one
         snprintf(msg, sizeof(msg), "saved, %lu bytes", (unsigned long)editor_saved_len(ed));
     } else {
@@ -453,9 +495,12 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     if (recovered) {
         ed->modified = true;                // saving puts it under the real name
         e->kept = true;                     // the leftover holds the text until then
-        e->ours_size = tsize;
-        e->ours_mtime = tmtime;
+        e->kept_size = tsize;
+        e->kept_mtime = tmtime;
     }
+    // What a save gives the file, should it find none then. Private if the look fails.
+    if (!is_new && perm_of(who, exists ? e->path : tmp, &e->perm) != FS_OK)
+        e->perm = (perm_t){ .known = true, .mode = FS_MODE_FILE_PRIVATE };
     // A .~save newer than what opened: a save that never got its name. It stays; say so.
     bool newer_save = false;
     for (int n = 1; n <= ALT_MAX && !newer_save; n++) {
