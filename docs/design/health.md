@@ -1630,7 +1630,7 @@ the image is hashed by picotool on every build, signed or not.
 - **Steps of 10 ms or less** (§4), in the order of the table, after every boot and background
   check. One documented exception, accepted on review as `crypto-ssh`'s 60 ms steps were: the
   first step of `sd-check` opens the card as a mount does (below). The job's budget per call
-  stays `HEALTH_JOB_STEP_US` (20 ms), so one call may run two or three short steps back to back,
+  stays `STEP_US` (20 ms), so one call may run two or three short steps back to back,
   as it does for the other tiers.
 - **Read only, as in phases 3 and 4**, except the RAM test's writes into memory it owns (heap
   blocks it allocated, and SCRATCH_Y, which nothing uses; each SCRATCH_Y piece is put back
