@@ -55,7 +55,11 @@ SCHEDULES
     The words after '--' are the command line. Pipes and '>' must be
     quoted, or the prompt takes them for 'cron' itself: give the line as
     one quoted word: -- 'ls /sys/man | wc'. Several words are joined with
-    spaces.
+    spaces, each quoted again where it was. A '~' or a pattern typed bare
+    ('man intro') is kept as it is and looked up at each run: the '~' is the
+    home of the entry's user, also when root adds the entry with '-u', and
+    root's when it is added with 'sudo'. With no home the run fails, and its
+    output says so.
 
 WHAT RUNS
     One task at a time on the whole board. An entry that comes due while a

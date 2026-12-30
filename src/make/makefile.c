@@ -962,7 +962,7 @@ const char *mk_shell_line(char *text) {
             if (c == '>' && digits)
                 return "a number before > isn't in SOS's shell";
             if (start && (c == '#' || c == '~'))
-                return "# and ~ at a word's start aren't special in SOS's shell: quote them";
+                return "a # or ~ at a word's start isn't taken in a rule: quote it";
             if (first && !start && c == '=')
                 return "NAME=value before a command isn't in SOS's shell";
             digits = c >= '0' && c <= '9' && (start || digits);

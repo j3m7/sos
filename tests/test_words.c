@@ -166,6 +166,59 @@ TEST(wildcards_are_marked) {
     }
 }
 
+// WORD_HOME: a bare ~ that is the whole word or has a bare / after it, and no other. The text keeps
+// its ~, and Tab's view of a last word (words_at()) says the same.
+TEST(the_home_is_marked) {
+    static const struct {
+        const char *line, *word;
+        bool home;
+    } cases[] = {
+        {"~", "~", true},
+        {"~/", "~/", true},
+        {"~/a b", "~/a", true},
+        {"~/'a b'", "~/a b", true},         // quotes after the / don't matter
+        {"~/*.txt", "~/*.txt", true},
+        {"~|wc", "~", true},
+        {"~>f", "~", true},
+        {"'~'", "~", false},
+        {"\"~/x\"", "~/x", false},
+        {"\\~/x", "~/x", false},
+        {"~\"/x\"", "~/x", false},           // as in sh: the / is quoted
+        {"~\\/x", "~/x", false},
+        {"~''", "~", false},
+        {"''~", "~", false},
+        {"./~", "./~", false},
+        {"a~", "a~", false},
+        {"x/~", "x/~", false},
+        {"~bob/x", "~bob/x", false},
+        {"~~", "~~", false},
+        {"~5", "~5", false},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char buf[64], text[64];
+        snprintf(buf, sizeof(buf), "%s", cases[i].line);
+        words_t w;
+        CHECK(words_split(buf, &w) == NULL);
+        if (!!(w.kind[0] & WORD_HOME) != cases[i].home)
+            printf("  %s\n", cases[i].line);
+        CHECK(!!(w.kind[0] & WORD_HOME) == cases[i].home);
+        CHECK(word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], cases[i].word));
+        if (strpbrk(cases[i].line, "|>") || w.n != 1)
+            continue;
+        word_at_t at;
+        words_at(cases[i].line, strlen(cases[i].line), text, &at);
+        CHECK(at.home == cases[i].home && !strcmp(text, cases[i].word));
+    }
+    char buf[] = "cp ~/a ~ > ~/b", text[32];    // every word of the line
+    words_t w;
+    CHECK(words_split(buf, &w) == NULL && w.n == 5);
+    CHECK(!(w.kind[0] & WORD_HOME) && (w.kind[1] & WORD_HOME) && (w.kind[2] & WORD_HOME));
+    CHECK(w.kind[3] == WORD_REDIRECT && (w.kind[4] & WORD_HOME));
+    word_at_t at;
+    words_at("ls ~ ", 5, text, &at);            // after the space: a new, empty word
+    CHECK(!at.home);
+}
+
 // words_split() gives the words its own storage, and room for SHELL_WORDS_MAX of them.
 TEST(storage_and_capacity) {
     char line[] = "a b | c";
@@ -313,6 +366,7 @@ TEST_MAIN(
     RUN(splits_every_rule);
     RUN(thirty_two_words_and_no_more);
     RUN(wildcards_are_marked);
+    RUN(the_home_is_marked);
     RUN(storage_and_capacity);
     RUN(splits_in_place);
     RUN(join_gives_the_arguments_single_spaced);
