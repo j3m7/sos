@@ -476,9 +476,58 @@ static int by_req(const void *a, const void *b) {
     return x->uid != y->uid ? (x->uid < y->uid ? -1 : 1) : rank(x) - rank(y);
 }
 
+// The targets while the requests are read: each once, as thousands may go to the same folder.
+typedef struct name {
+    struct name *next;
+    char text[];
+} name_t;
+
+static const char *name_of(name_t **names, const char *text) {
+    for (const name_t *m = *names; m; m = m->next)
+        if (!strcmp(m->text, text))
+            return m->text;
+    size_t len = strlen(text) + 1;
+    name_t *m = malloc(sizeof *m + len);
+    if (!m)
+        return NULL;
+    memcpy(m->text, text, len);
+    m->next = *names;
+    *names = m;
+    return m->text;
+}
+
+static void names_free(name_t *m) {
+    while (m) {
+        name_t *next = m->next;
+        free(m);
+        m = next;
+    }
+}
+
+// The names go behind the n requests, so that one free() is for all. NULL: no memory, and the requests are as they were.
+static store_req_t *with_names(store_req_t *all, unsigned n, const name_t *names) {
+    size_t size = n * sizeof *all;
+    for (const name_t *m = names; m; m = m->next)
+        size += strlen(m->text) + 1;
+    all = realloc(all, size);
+    if (!all)
+        return NULL;
+    char *at = (char *)(all + n);
+    for (const name_t *m = names; m; m = m->next) {
+        size_t len = strlen(m->text) + 1;
+        memcpy(at, m->text, len);
+        for (unsigned i = 0; i < n; i++)
+            if (all[i].target == m->text)
+                all[i].target = at;
+        at += len;
+    }
+    return all;
+}
+
 bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, store_req_t **to, unsigned *n,
                     unsigned *old, unsigned *bad) {
     store_req_t *all = NULL;
+    name_t *names = NULL;
     unsigned room = 0;
     uint32_t mine = hash(folder), gone[16][2];
     kind_t gone_kind[16];
@@ -527,12 +576,22 @@ bool store_requests(const char *dir, const char *folder, uint32_t uidvalidity, s
             }
             all = more;
         }
-        all[*n] = (store_req_t){ .uid = uid, .purge = kind == PURGE, .copied = kind == COPIED };
-        if (t)
-            strcpy(all[*n].target, t);
-        ++*n;
+        const char *target = t ? name_of(&names, t) : "";
+        if (!target) {
+            e = ENOMEM;
+            break;
+        }
+        all[(*n)++] = (store_req_t){ .uid = uid, .purge = kind == PURGE, .copied = kind == COPIED, .target = target };
     }
     closedir(d);
+    if (!e && names) {
+        store_req_t *whole = with_names(all, *n, names);
+        if (whole)
+            all = whole;
+        else
+            e = ENOMEM;
+    }
+    names_free(names);
     if (e) {
         free(all);
         *n = 0;
