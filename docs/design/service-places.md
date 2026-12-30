@@ -11,7 +11,7 @@ Status (2026-12-29): **a design for the user to approve. No code before that,** 
 
 **What users see:** the same commands with the same results and messages. `time` shows the decoding under core 1, and `ps` has a row for it. A file that breaks the decoder gives `damaged` as before.
 
-**What it costs:** about 13 KB more SRAM while a file is unpacked, core 1's own stack if nothing else runs there, a few KB of flash, and perhaps some time (§6).
+**What it costs:** about 17 KB more SRAM while a file is unpacked, core 1's own stack if nothing else runs there, a few KB of flash, and time if the two cores slow each other much (§6).
 
 **Not in it:** the priority for services and card jobs that give way (step 2), the parsers for tar and zip (§9, question 1), compression (`gzip`, `tar c`), which reads the user's own files.
 
@@ -28,25 +28,30 @@ Status (2026-12-29): **a design for the user to approve. No code before that,** 
 
 **The one new thing for callers: "not yet".** `unz_feed()` may take nothing and make nothing, and says so (`UNZ_WAIT`). The caller comes back in a later pass. Meanwhile:
 
-- **`unz_pending()` is true** as long as an answer is owed, or output is there that the caller hasn't had. So nobody takes the input's end for the data's end.
+- **`unz_pending()` is true** as long as an answer is owed, input is given but not used up, output is there that the caller hasn't had, or zlib holds more. So nobody takes the input's end for the data's end.
+- **The caller's input counts as taken** when core 0 has copied it into the block.
+- **An end or an error shows last.** `unz_t`'s state and reason change, and `unz_feed()` fails, only once the caller has had all output from before it, as with `gz.c`.
 - **`unz_finish()`** answers "not yet" as well while `unz_pending()` is true.
-- **`unz_reset()`** may be called at any time. An answer that comes for the exchange before it is dropped: each has a number.
+- **`unz_reset()`** may be called at any time. Answers to what came before are dropped: each has a number. New input goes into the block only once the service waits again.
 - **What callers read** from `gz_t` today they read from `unz_t`: totals, state, reason, "zeros at the end". Core 0 keeps all of these.
 
 **On the Pico 2 W** the same functions call `gz.c` directly and never say "not yet". The callers are the same for both. `unz_init_raw()`, for zip, is there in both forms too.
 
 ### 2.1 One exchange
 
-1. Core 0 copies up to 4 KB of input into the service's block, writes how much it is and the exchange's number, and says that there is news.
-2. The service decodes until the input is used up or its 4 KB of output are full. It writes what it took, what it made, whether zlib holds more, and how it stands. Then it wakes core 0 and waits.
-3. Core 0 finds the answer in the next `unz_feed()`, checks it (§4), and copies the output to the caller, in several calls if the caller takes less. Only when all of it is taken does the next exchange begin.
+**Two output buffers of 4 KB, one for input.** So the service decodes the next piece while core 0 writes the last one.
 
-So an exchange carries up to 4 KB of output even for `man` and `http`, which take 1 KB at a time.
+1. Core 0 copies up to 4 KB of input into the service's block, writes how much it is, and says that there is news.
+2. The service decodes until the input is used up or an output buffer is full. It writes what it took, what it made, whether zlib holds more, how it stands, and the answer's number. Then it wakes core 0.
+3. It goes on with the other buffer if that is free and there is input left. Otherwise it waits for core 0's word on the older answer.
+4. Core 0 takes the answers in order in `unz_feed()`: it checks each (§4) and copies the output to the caller, in several calls if the caller takes less. Then it gives the buffer back, with new input if the last was used up.
 
-The service has one request at a time and calls nothing but "my answer is there" and "wait for the next". It has no files, no network, no clock and no random numbers. **Whether there is an answer** core 0 learns from the runner's
-count, not from a word the service writes. **A service that waits without having answered** is ended: nothing would ever wake it.
+So an answer carries up to 4 KB of output even for `man` and `http`, which take 1 KB at a time.
 
-**Later, if §8 asks for it:** a second output buffer, so that the service goes on decoding while core 0 writes the card. The calls allow it, since telling and waiting are two of them.
+The service calls nothing but "my answer is there" and "wait for number n". It has no files, no network, no clock and no random numbers. **Whether there is an answer** core 0 learns from the runner's count, not from a word the service writes.
+**A service that waits while core 0 owes it nothing** is ended: nothing would ever wake it.
+
+**It runs on while core 0 reads its answer,** unlike a service that waits for its call (services.md §2). So core 0 copies an answer's few words once and checks the copy, and copies the output once. If the service changes the output meanwhile, it only changes its own wrong output.
 
 ### 2.2 The callers
 
@@ -56,7 +61,7 @@ count, not from a word the service writes. **A service that waits without having
 | `tar` (`tarread.c`) | one piece in a pass; knows `TARREAD_WAIT`, for a pipe | the same answer, with core 1's wake |
 | `pkg` (over `tarread.c`) | takes `TARREAD_WAIT` for "go on" | waits as `tar` does |
 | `unzip.c` | one piece in a pass; "its data ends early" if there is no input left | waits, and asks `unz_pending()` first |
-| `http.c`, for scripts that ask for gzip | up to 16 pieces in a call; input left with no output is "damaged" | "not yet" is "no data yet"; the body isn't over, and the time limits don't run, while `unz_pending()` |
+| `http.c`, for scripts that ask for gzip | up to 16 pieces in a call; input left with no output is "damaged" | "not yet" is "no data yet"; the body isn't over while `unz_pending()`. The limit for silence waits while an answer is owed; the least speed of 4 KB a minute goes on, as it stops padding without end |
 | `man install` (`man.c`) | one piece in a step | waits |
 | time zones (`tzzone.c`) | a loop over the whole bundle, for a download and for `--from` | both become jobs in steps |
 
@@ -92,10 +97,10 @@ chain of decoders, or `timectl zone install` beside all of these.
 | | KB | Where |
 |---|---|---|
 | zlib's state | 7 | SRAM, as today |
-| input 4, output 4 | 8 | SRAM |
+| input 4, output twice 4 | 12 | SRAM |
 | the service's stack | 1.5 | SRAM; 0.3 used (*emulator*) |
 | the runner's stack, record, answers, request | 3 | SRAM |
-| **together** | **about 20** (*estimated*) | |
+| **together** | **about 24** (*estimated*) | |
 | zlib's window | 32 | PSRAM; in SRAM if PSRAM is full, as today |
 
 Today it is 7 and 32. Core 1's own 12 KB (36 before "Scripts beside programs", PR 3) come on top while nothing else runs there. The start check asks for all of it and leaves `heap_reserve()` free, as for a program. Memory of a service that is just ending
@@ -107,12 +112,12 @@ counts as not there yet: a command that starts another one waits for it, up to 0
 
 ## 4. What core 0 checks
 
-The service's answer is a stranger's word. Core 0 copies it once, while the service waits, and looks at the copy:
+The service's answer is a stranger's word. Core 0 copies it once and looks at the copy:
 
 - it took no more than it was given, and made no more than was asked for;
 - it got on: it took something, made something, or says that it failed or is at the end. One empty answer is allowed after a full one, since zlib can't know that nothing is left when input and room run out together;
-- the end is believed only once core 0 has sent all of the input and the file has no more;
-- not more than 1,032 times the input came out, which is as much as the format can give;
+- for gzip, `unz_finish()` says "whole" only if core 0 has sent all input the caller gave and the service has used it. For zip's data the end comes before the input's, as today, and `unzip` compares size and CRC;
+- in all since the last reset, not more than 1,032 times the input came out, which is as much as the format can give;
 - **a reason is a number,** and core 0 has the text for it. An unknown one is "corrupt data".
 
 Core 0 counts input and output itself. The limits (1 MB for man pages, the size in a zip's directory), the CRC of a zip's entry, and every hash of a package or a download stay with the callers, on core 0, as they are.
@@ -136,20 +141,24 @@ content into it anyway. Nothing else is within its reach.
 
 ## 6. Time
 
-An exchange waits for a pass of the main loop, 0.46 ms on an idle board (*board*). *Worked out* for 208 KB that become 567, about 190 exchanges, on an idle board and if nothing overlaps:
+With two buffers both cores work at once, so the slower side sets the time. For 208 KB that become 567 there are about 139 pieces of output, and 51 times the service waits for new input, 0.46 ms each on an idle board (*board*). *Worked out*, and what is unknown
+is how much the two cores slow each other:
 
-| | Today (*board*, dev-4, main c4d9f77bd) | With the service |
-|---|---|---|
-| `gunzip` to a file | 1.10 s | 1.18 s, 8 % |
-| `tar xf`, 30 files | 1.40 s | 1.49 s, 6 % |
-| `gunzip -c` into `wc` | 0.54 s | 0.63 s, 16 % |
+| | Today (*board*, dev-4, main c4d9f77bd) | Neither slows the other | Both 1.5 times slower | Both 2 times | Both 3 times | 10 % over today at |
+|---|---|---|---|---|---|---|
+| `gunzip -c` into `wc` | 0.54 s | 0.31 s | 0.45 s | 0.59 s | 0.87 s | 2.0 times |
+| `gunzip` to a file | 1.10 s | 0.85 s | 0.99 s | 1.13 s | 1.41 s | 2.3 times |
+| `tar xf`, 30 files | 1.40 s | 1.15 s | 1.29 s | 1.43 s | 1.71 s | 2.4 times |
 
-Core 0's own time falls by up to 0.28 s in each. If the last row comes out like this, the second output buffer is the remedy.
+"Slower" holds only while the service runs. **Expected: 1.5 times,** so all three somewhat faster than today. That is a guess. A hash on core 0 took 3.4 times as long beside a computing script (*board*, 2026-12-08, in the slower flash mode), so it can also come out worse
+than the limit. PR 3 measures it before anything else.
+
+**With one buffer** `gunzip -c` into `wc` would be 16 % slower even if nobody slowed the other. So the second one is there from the start.
 
 **Not in these figures:** the copies, a busy main loop (each exchange then waits longer), the start, and how much both cores slow each other through the flash's cache. Main has a faster flash mode since, so today's column is measured again first. Web answers and `man
 install` have no estimate; both are measured.
 
-**A start** clears 20 KB of SRAM and 32 of PSRAM: about 3 ms (*worked out*). Launching core 1 when it is parked comes on top and isn't measured. A command with many small files starts one service for all of them (`unz_reset()`).
+**A start** clears 24 KB of SRAM and 32 of PSRAM: about 3 ms (*worked out*). Launching core 1 when it is parked comes on top and isn't measured. A command with many small files starts one service for all of them (`unz_reset()`).
 
 ## 7. Pull requests
 
@@ -168,7 +177,7 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 |---|---|
 | PC | `test_gz` through the exchange, every size of piece; the same output and the same error as `gz.c` for each damaged file in the corpus. A fuzzer that plays the service and answers anything at any time: core 0 never reads or writes outside, and never waits for ever |
 | QEMU | the real switch: a service that reads and writes a neighbour, core 0, its own record; one that waits without an answer; one ended at every instruction; a reset with one at work |
-| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
+| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; a reset with answers owed; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
 
 **Each protection is taken out once** to see its test fail.
 
@@ -176,11 +185,10 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 
 | Measured on dev-4 | Expected | Stop and ask at |
 |---|---|---|
-| `gunzip` to a file and `tar xf`, alone | up to 8 % slower | more than 10 % |
-| `gunzip -c` into `wc` | up to 16 % slower with one buffer | more than 10 % once it has the second one |
+| `gunzip` to a file, `gunzip -c` into `wc`, `tar xf`, each alone | not slower | more than 10 % slower, any of them |
 | A script's web answer over gzip; `man install` | not known | more than 10 % |
 | The start of a service, core 1 parked | under 5 ms | more than 10 ms |
-| SRAM for one | 20 KB | more than 24 KB |
+| SRAM for one | 24 KB | more than 28 KB |
 | Flash for all of it | 6 KB (*estimated*) | more than 12 KB |
 | A program alone against main, after PR 2 | the same | more than 2 % slower, beyond the spread between runs |
 
@@ -191,7 +199,7 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 ## 9. Questions for the user
 
 1. **The parsers for tar and zip stay on core 0 for now?** *Recommended.* They are small, our own, without a heap, and fuzzed. Moving them means a second kind of exchange for every file in an archive. They can follow at any time.
-2. **Up to 10 % slower is acceptable** for unpacking, for what §1 gives? *Recommended.* Above that the work stops and you hear about it.
+2. **Up to 10 % slower is acceptable** for every kind of unpacking, for what §1 gives? *Recommended.* Above that the work stops and you hear about it.
 3. **Approve the design,** with code from the day a script runs beside programs? *Recommended.*
 
 ## 10. Not verified
@@ -204,4 +212,5 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 ## 11. The review
 
 2026-12-29, by an agent that hadn't seen the reasoning; its main points were checked against the code. **It changed:** what "not yet" means for each caller (§2), since several would have taken it for the end or for damage; good data that the first checks would have refused;
-what a wrong service can still do; a reset of core 1; a service that waits for ever; `gunzip` with many files; three decoders, which weren't enough.
+what a wrong service can still do; a reset of core 1; a service that waits for ever; `gunzip` with many files; three decoders, which weren't enough. A second look at the corrected note changed when an end and an error show, and which of `http`'s limits wait. The second
+output buffer came after a question about the first figures, which broke this note's own limit.

@@ -37,7 +37,7 @@ knows who asks from the place, never from the request.
 **Rules for core 0:**
 
 - What a service says is input to be checked, or is trusted for that one connection only.
-- The service stands still while its call is served. Core 0 copies what it checks, and checks the copy.
+- The service stands still while its call is served; the decoder may go on, since nothing it can change meanwhile is relied on (service-places.md §2.1). Core 0 copies what it checks, and checks the copy.
 - An address in a call lies in the service's own block, or it is refused.
 - A check that vouches for something (a signature, a hash, a login) stays on core 0.
 - A service's memory is cleared before it starts and when it ends.
@@ -76,12 +76,12 @@ If they can't be made to, SSH doesn't move.
 |---|---|---|
 | SSH session with its shell | 30 KB (*board*) | about 54 KB (*estimated*) |
 | TLS connection | up to 47 KB while it opens (*board*) | about 59 KB while it is open (*estimated*) |
-| Decompression | 7 KB, and 32 in PSRAM | about 20 KB, and 32 in PSRAM (*estimated*) |
+| Decompression | 7 KB, and 32 in PSRAM | about 24 KB, and 32 in PSRAM (*estimated*) |
 | Web server | small | about 20 KB (*estimated*) |
 
 About 312 KB are there when core 1 is up (*worked out*), of which the firmware keeps 64 free for logins and TLS. Six SSH sessions, as today, don't fit then. How many do is open (§9).
 
-**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: 6 to 8 % of an unpack to files, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
+**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: 6 to 8 % of an unpack to files with one buffer, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
 work at once, some of it may come back.
 
 ## 5. The steps
