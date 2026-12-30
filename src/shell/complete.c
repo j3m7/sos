@@ -94,9 +94,30 @@ static void take_entry(const char *name, bool is_dir, void *arg) {
     e->count++;
 }
 
-// Complete the path text[0..len) (de-quoted): the entries of the directory it names up to its
+// The word `text`, which starts with a bare ~, with the home in its place (n bytes of it are taken).
+// False with no home, or when it is too long.
+static bool with_home(const complete_src_t *src, const char *text, size_t n, char *out, size_t cap) {
+    if (!src->home || !src->home(src->sh, out, cap))
+        return false;
+    size_t at = strlen(out);
+    if (at + n > cap)                           // n counts the ~: that byte is the NUL's
+        return false;
+    memcpy(out + at, text + 1, n - 1);
+    out[at + n - 1] = '\0';
+    return true;
+}
+
+// Is the word an app by its name or path (complete_is_app_fn)? `home`: it starts with a bare ~.
+static __attribute__((noinline)) bool names_app(const complete_src_t *src, const char *word, bool home) {
+    char full[SHELL_LINE_MAX + 1];
+    if (!src->is_app || (home && !with_home(src, word, strlen(word), full, sizeof(full))))
+        return false;
+    return src->is_app(src->sh, home ? full : word);
+}
+
+// Complete the path text[0..len) (de-quoted; `home`: it starts with a bare ~): the entries of the directory it names up to its
 // last '/' that start with what follows, which at->typed counts.
-static size_t complete_path(const complete_src_t *src, const char *text, size_t len,
+static size_t complete_path(const complete_src_t *src, const char *text, size_t len, bool home,
                             bool dirs_only, complete_at_t *at, complete_fn fn, void *arg,
                             bool *partial) {
     if (!src->list_dir)
@@ -105,8 +126,17 @@ static size_t complete_path(const complete_src_t *src, const char *text, size_t 
     while (slash > 0 && text[slash - 1] != '/')
         slash--;
     char dir[SHELL_LINE_MAX + 1];
-    memcpy(dir, text, slash);
-    dir[slash] = '\0';
+    if (home && src->home) {
+        if (!with_home(src, text, slash ? slash : 1, dir, sizeof(dir)))
+            return 0;
+        if (!slash) {                           // ~ alone
+            fn("~", '/', NULL, arg);
+            return 1;
+        }
+    } else {
+        memcpy(dir, text, slash);
+        dir[slash] = '\0';
+    }
     entries_t e = {text + slash, len - slash, dirs_only, fn, arg, 0};
     complete_dir_t r = src->list_dir(src->sh, dir, take_entry, &e);
     at->typed = len - slash;
@@ -203,7 +233,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
     at->quote = cur.quote;
     at->escape = cur.escape;
     if (cur.after == WORD_AFTER_REDIRECT)       // the shell's redirect, on any command: a path
-        return complete_path(src, text, cur.len, false, at, fn, arg, partial);
+        return complete_path(src, text, cur.len, cur.home, false, at, fn, arg, partial);
 
     // The words before it, de-quoted too: those of its segment (after the last '|') pick what it
     // can be. After a '|' they are a stage's, from pipe_stage_table.
@@ -238,7 +268,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
                         found = c;
                         break;
                     }
-            if (!found && src->is_app && src->is_app(src->sh, word)) {
+            if (!found && names_app(src, word, ws.kind[i] & WORD_HOME)) {
                 words = NULL;           // an app by name: file names follow, as after `lua`
                 at_command = false;
                 paths = true;
@@ -311,7 +341,7 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
         return count;
     // With a '/' in the path, at->typed shrinks to what follows it, but then no word matched
     // (words have none).
-    return count + complete_path(src, text, plen, dirs_only, at, fn, arg, partial);
+    return count + complete_path(src, text, plen, cur.home, dirs_only, at, fn, arg, partial);
 }
 
 typedef struct {

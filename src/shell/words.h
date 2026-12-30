@@ -20,7 +20,10 @@
 // - * and ? are copied as they are, but a plain word with an unquoted, unescaped one is marked
 //   WORD_GLOB: a pattern, which the shell may expand into the names that match
 //   (docs/design/globbing.md). One from inside quotes or after \ is marked WORD_GLOB_QUOTED.
-// - Nothing else is special: no variables, ~, #, ;, &, <, backquotes or $(...).
+// - A ~ that starts a word and is all of it, or has an unquoted / after it, is copied as it is and
+//   the word is marked WORD_HOME. Quoted, escaped (\~, '~', ~"/x") or anywhere else (a~, x/~,
+//   ~bob), it is an ordinary character.
+// - Nothing else is special: no variables, #, ;, &, <, backquotes or $(...).
 // - An unmatched quote, a line ending in an unescaped backslash, or a 33rd word is an error.
 
 #include <stdbool.h>
@@ -34,6 +37,7 @@ typedef enum { WORD_PLAIN, WORD_PIPE, WORD_REDIRECT, WORD_APPEND } word_kind_t;
 // with == WORD_PLAIN. Operators never carry them.
 #define WORD_GLOB        0x10   // an unquoted, unescaped * or ?: a pattern
 #define WORD_GLOB_QUOTED 0x20   // a * or ? inside quotes or after \: a literal one
+#define WORD_HOME        0x40   // starts with a bare ~ or ~/: the home
 #define WORD_KIND_MASK   0x0f
 
 typedef struct {
@@ -41,7 +45,7 @@ typedef struct {
     // (the plain words between two operators) is a NULL-terminated slice of v that can be
     // passed as argv without copying. v has room for cap words and the NULL after them.
     char **v;
-    unsigned char *kind;                        // word_kind_t, with the WORD_GLOB marks
+    unsigned char *kind;                        // word_kind_t, with the marks above
     int n;                                      // words, operators included
     int cap;                                    // most words v and kind hold
     // words_split()'s storage, which v and kind point at until something gives them a bigger
@@ -51,7 +55,7 @@ typedef struct {
     unsigned char own_kind[SHELL_WORDS_MAX];
 } words_t;
 
-// Word i's kind without the WORD_GLOB marks.
+// Word i's kind without its marks.
 static inline word_kind_t word_kind(const words_t *w, int i) {
     return (word_kind_t)(w->kind[i] & WORD_KIND_MASK);
 }
@@ -88,6 +92,7 @@ typedef struct {
     size_t len;                 // bytes of its de-quoted text
     char quote;                 // the quote open at the cursor: '\0', '\'' or '"'
     bool escape;                // the cursor follows an unquoted, unescaped backslash
+    bool home;                  // it starts with a bare ~ or ~/ (WORD_HOME)
     unsigned char after;        // word_after_t
 } word_at_t;
 

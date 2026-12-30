@@ -3413,7 +3413,7 @@ static const shell_cmd_t commands[] = {
     // the entry is for Tab. Not in `help` (the user's decision, 2026-12-06).
     {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
-    {"watch", NULL, watch_command, NULL, SHELL_SCREEN},
+    {"watch", NULL, watch_command, NULL, SHELL_SCREEN | SHELL_KEEPS},
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
 #endif

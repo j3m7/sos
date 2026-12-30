@@ -45,6 +45,8 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 typedef size_t (*complete_apps_fn)(shell_t *sh, const char *prefix, size_t limit,
                                    byname_name_fn fn, void *arg, bool *more);
 typedef bool (*complete_is_app_fn)(shell_t *sh, const char *word);
+// The home a bare ~ on the line means, in out; false for none.
+typedef bool (*complete_home_fn)(shell_t *sh, char *out, size_t cap);
 
 typedef struct {
     const shell_cmd_t *const *tables;   // NULL-terminated (shell_command_tables())
@@ -53,6 +55,7 @@ typedef struct {
     shell_t *sh;                // passed to list_dir, list_apps and is_app
     complete_apps_fn list_apps; // names of scripts to offer with the commands; NULL for none
     complete_is_app_fn is_app;      // NULL: no first word but a command's has words to complete
+    complete_home_fn home;      // NULL: ~ is an ordinary character
 } complete_src_t;
 
 // Where the text Tab completes is on the line, and how it is spelt there.
@@ -76,6 +79,9 @@ typedef struct {
 // shell's redirect, on any command) the word is a path; after that path, nothing. Words that
 // come from a function (SHELL_VALUES_OF, shell.h) are offered like the others, when they pass
 // the same check as file names.
+//
+// A path that starts with a bare ~/ is looked up in the home, and stays on the line as typed; a ~
+// alone, where a path goes, gets its '/'.
 //
 // The first word is also a script: the names of list_apps (only apps after a '|'), except those
 // of a command, which comes first (docs/design/run-by-name.md §3). One that is_app says is an app

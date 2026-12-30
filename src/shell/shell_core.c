@@ -41,6 +41,10 @@ static void route_out(shell_t *sh, const char *buf, size_t len, bool msg);
 static void sub_enter(shell_t *sh, shell_sub_t *s);
 static void sub_leave(shell_t *sh, shell_sub_t *s);
 static unsigned cmd_flags(shell_t *sh, const char *name);
+#if SOS_HAVE_FILES
+static const shell_cmd_t *cmd_find(const char *name);
+#endif
+static void glob_release(void **block);
 
 // --- globbing: `cat *.log` (docs/design/globbing.md) -------------------------------------------
 
@@ -52,27 +56,139 @@ static unsigned glob_what(void *ctx, const char *name, bool after_pipe) {
 }
 #endif
 
-// The split line's patterns expanded (§4.3), before the file-form rewrite: `grep x *.log` must
-// reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
+// --- the home: `cat ~/notes.txt` (#1771) ----------------------------------------------------------
+
+__attribute__((weak)) const char *shell_home(shell_t *sh, uint16_t uid, const char *user, bool mount,
+                                             char *out, size_t cap) {
+    (void)sh, (void)uid, (void)user, (void)mount, (void)out, (void)cap;
+    return "~: you have no home directory";
+}
+
+// Does the command w->v[i], or the word of its table that follows it, take paths? `tee` is a stage.
+static bool takes_paths(shell_t *sh, const words_t *w, int i) {
+#if SOS_HAVE_FILES
+    if (cmd_flags(sh, w->v[i]) & (SHELL_PATH | SHELL_GLOB) || !strcmp(w->v[i], "tee"))
+        return true;
+    const shell_cmd_t *c = w->v[i + 1] ? cmd_find(w->v[i]) : NULL;
+    for (const shell_word_t *x = c ? c->words : NULL; x && x->name; x++)
+        if (!strcmp(x->name, w->v[i + 1]))
+            return x->flags & SHELL_PATH;
+#else
+    (void)sh, (void)w, (void)i;
+#endif
+    return false;
+}
+
+// Whose home a ~ is: on a line someone typed, theirs, `sudo` in front or not (sudo.md §3); on a
+// script's, cron's or make's line, that of the user it runs as.
+static const char *line_home(shell_t *sh, bool mount, char *out, size_t cap) {
+    return sh->job.route ? shell_home(sh, shell_uid(sh), shell_user(sh), mount, out, cap)
+                         : shell_home(sh, shell_login_uid(sh), shell_login_user(sh), mount, out, cap);
+}
+
+// The words whose ~ is replaced, a bit each: all that are marked, but for those of a command that
+// keeps its line for later (SHELL_KEEPS). *mount: one of them is where a path is expected.
+static uint32_t home_words(shell_t *sh, const words_t *w, bool *mount) {
+    _Static_assert(SHELL_WORDS_MAX <= 32, "a bit for each word");
+    uint32_t bits = 0;
+    int first = 0;                              // of the command, stage or redirect i is in
+    for (int i = 0; i < w->n; i++) {
+        if (!w->v[i]) {
+            first = i + 1;
+            continue;
+        }
+        if (!(w->kind[i] & WORD_HOME))
+            continue;
+        const word_kind_t before = first ? word_kind(w, first - 1) : WORD_PLAIN;
+        const bool redirect = before == WORD_REDIRECT || before == WORD_APPEND;
+        if (!redirect && cmd_flags(sh, w->v[first]) & SHELL_KEEPS)
+            continue;
+        bits |= 1u << i;
+        *mount = *mount || redirect || takes_paths(sh, w, first);
+    }
+    return bits;
+}
+
+// A block of a line's words. As every block of them, it starts with the one under it, if any.
+typedef struct {
+    void *under;
+    char text[];
+} line_block_t;
+
+// The words marked WORD_HOME with the home in place of their ~, before the patterns, so that
+// a pattern may follow it. All the line's words move to a new block, *block, in line order, so
+// words_join() works on them as on typed ones. The line may not get longer than one that can be
+// typed: whatever a command expects of a line still holds. NULL, or why the line can't run.
+static __attribute__((noinline)) const char *home_expand(shell_t *sh, words_t *w, void **block) {
+    bool mount = false;
+    const uint32_t bits = home_words(sh, w, &mount);
+    if (!bits)
+        return NULL;
+    char home[SHELL_PATH_MAX];
+    const char *why = line_home(sh, mount, home, sizeof(home));
+    if (why)
+        return why;
+    const size_t hlen = strlen(home);
+    size_t need = 0;
+    for (int i = 0; i < w->n; i++)
+        if (w->v[i])
+            need += strlen(w->v[i]) + 1 + (bits >> i & 1 ? hlen - 1 : 0);
+    if (need > SHELL_LINE_MAX + 1)
+        return "the line is too long with the home in place of ~";
+    line_block_t *b = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, sizeof(*b) + need);
+    if (!b)
+        return "not enough free memory to put the home in place of ~";
+    b->under = NULL;
+    char *out = b->text;
+    for (int i = 0; i < w->n; i++) {
+        const char *from = w->v[i];
+        if (!from)
+            continue;
+        w->v[i] = out;
+        if (bits >> i & 1) {
+            memcpy(out, home, hlen);
+            out += hlen;
+            from++;                             // past its ~
+            w->kind[i] &= (unsigned char)~WORD_HOME;
+        }
+        const size_t n = strlen(from) + 1;
+        memcpy(out, from, n);
+        out += n;
+    }
+    *block = b;
+    return NULL;
+}
+
+// The split line's ~ and patterns expanded (globbing.md §4.3), before the file-form rewrite:
+// `grep x *.log` must reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
 // already); *argc is recounted. *block gets the expansion, for glob_release() once the line's
-// words are done with; it stays NULL for a line with no pattern where one expands, which reads
-// nothing and allocates nothing.
+// words are done with; it stays NULL for a line with no ~ and no pattern where one expands, which
+// reads nothing and allocates nothing.
 static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block) {
     *block = NULL;
+    const char *why = home_expand(sh, w, block);
 #if !SOS_HAVE_FILES
-    (void)sh, (void)w, (void)argc;      // no card: no names to match, a pattern stays as typed
-    return NULL;
+    (void)argc;                         // no card: no names to match, a pattern stays as typed
+    return why;
 #else
+    if (why)
+        return why;
     unsigned char role[SHELL_WORDS_MAX];    // a split line has SHELL_WORDS_MAX words at most
     globexp_roles(w, glob_what, sh, role);
     if (!globexp_any(w, role))
         return NULL;
-    const char *why;
     glob_fs_t *fs = glob_fs_begin(sh, &why);
-    if (!fs)
-        return why;
-    why = globexp_run(w, role, fs, block);
-    glob_fs_end(fs);
+    void *names = NULL;
+    if (fs) {
+        why = globexp_run(w, role, fs, &names);
+        glob_fs_end(fs);
+    }
+    if (names) {                        // on top of the home's: both hold words of the line
+        *(void **)names = *block;
+        *block = names;
+    } else if (why) {
+        glob_release(block);
+    }
     for (*argc = 0; !why && *argc < w->n && w->v[*argc];)
         ++*argc;
     return why;
@@ -95,9 +211,15 @@ bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size)
         const char *a = argv[i];
         unsigned char k = arg_kind(sh, argv, i);
         bool bare = (k & WORD_GLOB) && !(k & WORD_GLOB_QUOTED);     // its wildcards were bare
-        bool quote = !*a || strpbrk(a, " '\"\\|>") || (!bare && strpbrk(a, "*?"));
         if (i && n + 1 < size)
             out[n++] = ' ';
+        const bool tilde = a[0] == '~' && (!a[1] || a[1] == '/');
+        const bool home = tilde && (k & WORD_HOME);
+        for (int skip = home ? a[1] ? 2 : 1 : 0; skip > 0 && n + 1 < size; skip--)
+            out[n++] = *a++;                    // its ~ or ~/ was bare, and stays so
+        const bool rest = !*a && !home;         // an empty word
+        bool quote = rest || strpbrk(a, " '\"\\|>&\t") || (!bare && strpbrk(a, "*?")) ||
+                     (tilde && !home);
         if (quote && n + 1 < size)
             out[n++] = '\'';
         for (const char *c = a; *c; c++) {
@@ -122,8 +244,11 @@ bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size)
 }
 
 static void glob_release(void **block) {
-    heap_release(HEAP_EDIT, *block);
-    *block = NULL;
+    while (*block) {
+        void *under = *(void **)*block;         // each starts with the one under it
+        heap_release(HEAP_EDIT, *block);
+        *block = under;
+    }
 }
 
 #define WIDTH_FALLBACK  80      // columns assumed when the terminal's width isn't known
@@ -834,9 +959,10 @@ void shell_logout(shell_t *sh) {
         return;
     if (jobs)
         shell_end_background(sh, "the session ended");
-    if (sh->io->logout)
+    if (sh->io->logout) {
+        shell_sudo_forget(sh);              // now: lines typed ahead may still run in this pass
         sh->io->logout(sh->ctx);
-    else {
+    } else {
         shell_eprintf(sh, "logout: the %s session can't be ended\n", sh->io->name);
         shell_job_failed(sh);
     }
@@ -1430,7 +1556,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     glob_release(&sh->glob_capture);
     why = line_expand(sh, &w, &argc, &sh->glob_capture);
     if (why)
-        return *why ? why : "its patterns can't be expanded";
+        return *why ? why : "its ~ or patterns need the card";
     // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
     // takes the '&' off first: else `grep x a &` would read '&' as a second file.
     fileform_rewrite(&w, &argc);
@@ -2321,11 +2447,13 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    shell_sudo_forget(sh);
     sh->login_uid = uid;
     snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
+    shell_sudo_forget(sh);      // whoever attaches has shown only the key
     sh->io = io;
     sh->ctx = ctx;
     // The old channel may have gone in the middle of an escape sequence or a CR LF pair: its
@@ -2587,6 +2715,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     sh->end_why = NULL;
     time_off(&sh->job);         // a timed line the session ended: nothing to say
     not_elevated(sh);
+    shell_sudo_forget(sh);
     root_line_drop(sh);
     sh->in.fresh = false;
     sh->ask = (shell_question_t){0};
@@ -3794,15 +3923,25 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     const char *name = w->v[i];
     // A relative path in a script after a `cd`: where it leads isn't known until the line starts
     // (script.c), which looks again. Passed here, so that the line's check there decides.
-    if (cwd_unsure && strchr(name, '/') && name[0] != '/')
+    if (cwd_unsure && strchr(name, '/') && name[0] != '/' && !(w->kind[i] & WORD_HOME))
         return NULL;
     // After a `|` a filter (grep, head, ...) comes first, as in pipe_find_commands()
     if (sh && (first || !pipe_is_stage(name))) {
         int nwords = 0;
         while (i + 1 + nwords < w->n && w->v[i + 1 + nwords])
             nwords++;
-        char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
-        switch (shell_byname(sh, name, nwords, path, sizeof(path), NULL, msg, sizeof(msg))) {
+        char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX], full[SHELL_LINE_MAX + 1];
+        const char *file = name;        // the message keeps the name as typed
+        if (w->kind[i] & WORD_HOME) {   // ~/bin/plot: of the user the script runs as
+            const char *no = shell_home(sh, shell_uid(sh), shell_user(sh), false, full, sizeof(full));
+            if (no)
+                return no;
+            const size_t at = strlen(full);
+            if ((size_t)snprintf(full + at, sizeof(full) - at, "%s", name + 1) >= sizeof(full) - at)
+                return "the line is too long with the home in place of ~";
+            file = full;
+        }
+        switch (shell_byname(sh, file, nwords, path, sizeof(path), NULL, msg, sizeof(msg))) {
         case BYNAME_LUA:
         case BYNAME_NATIVE:
             return NULL;
@@ -4564,6 +4703,13 @@ static void tab_print(const char *word, char end, const char *note, void *arg) {
     }
 }
 
+#if SOS_HAVE_FILES
+// The home a ~ on the line being typed means; false for none. Never mounts a card, as Tab doesn't.
+static bool tab_home(shell_t *sh, char *out, size_t cap) {
+    return !shell_home(sh, shell_login_uid(sh), shell_login_user(sh), false, out, cap);
+}
+#endif
+
 // The matches for what's typed: the answer to a question that has a completer (never a secret
 // one), or a command line. False if Tab has nothing to complete from here. An answer is taken
 // as typed (no quoting: at->quote and at->escape stay clear).
@@ -4584,9 +4730,9 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
         return false;
 #if SOS_HAVE_FILES
     complete_src_t src = {tables, shell_rights(sh), shell_list_dir, sh, shell_byname_names,
-                          shell_byname_app};
+                          shell_byname_app, tab_home};
 #else
-    complete_src_t src = {tables, shell_rights(sh), NULL, sh, NULL, NULL};     // no card: no paths to offer
+    complete_src_t src = {tables, shell_rights(sh), NULL, sh, NULL, NULL, NULL};     // no card: no paths to offer
 #endif
     *n = complete_words(&src, sh->le.text, sh->le.cursor, at, fn, arg, partial);
     return true;
@@ -4595,9 +4741,10 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
 // Spell text[0..n) for the command line after what `at` says is typed, at out[0..room): outside
 // quotes, a space, quote, backslash, '|' or '>' gets a backslash (not the first byte when the
 // line already ends in one); inside '...' each byte as it is but a "'", which closes the quote,
-// escapes it and opens it again ('\''); inside "..." each as it is but '"' and '\', escaped.
+// escapes it and opens it again ('\''); a ~ that starts the word (`first`: nothing of it is typed
+// yet) gets one too, as it is a name's and not the home; inside "..." each as it is but '"' and '\', escaped.
 // The quote stays open. Returns the bytes, or SIZE_MAX when they don't fit.
-static size_t tab_spell(const complete_at_t *at, const char *text, size_t n, char *out,
+static size_t tab_spell(const complete_at_t *at, bool first, const char *text, size_t n, char *out,
                         size_t room) {
     size_t len = 0;
     for (size_t i = 0; i < n; i++) {
@@ -4609,7 +4756,8 @@ static size_t tab_spell(const complete_at_t *at, const char *text, size_t n, cha
         } else if (at->quote == '"') {
             if (c == '"' || c == '\\')
                 pre = "\\";
-        } else if (!(at->escape && i == 0) && strchr(" '\"\\|>", c)) {
+        } else if (!(at->escape && i == 0) &&
+                   (strchr(" '\"\\|>", c) || (c == '~' && first && i == 0))) {
             pre = "\\";
         }
         size_t p = strlen(pre);
@@ -4650,7 +4798,8 @@ static void line_tab(shell_t *sh, bool again) {
         char out[LINEEDIT_MAX];             // inserted at the cursor (docs/design/line-editing.md §5)
         size_t room = LINEEDIT_MAX - sh->le.len;
         size_t add = sh->ask.fn ? m.common - typed
-                                : tab_spell(&at, m.first + typed, m.common - typed, out, room);
+                                : tab_spell(&at, at.start == sh->le.cursor, m.first + typed,
+                                            m.common - typed, out, room);
         if (add == SIZE_MAX || add + (end != '\0') > room) {
             shell_term_ctl(sh, "\a");
             return;
@@ -5373,6 +5522,7 @@ static void left_end(shell_t *sh) {
 }
 
 void shell_left(shell_t *sh) {
+    shell_sudo_forget(sh);
     if (shell_user_is_root(shell_login_uid(sh)))    // root's own `sudo`: the key alone is root anyway
         return;
     root_line_drop(sh);

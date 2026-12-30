@@ -109,6 +109,9 @@ typedef struct {
                                // Not for a word that also shows, or that only saves: it is refused
                                // by settings_change() (tests/test_gates.c lists those)
 
+#define SHELL_KEEPS    0x2000  // its words are a command line it runs later (watch, cron add): a bare ~
+                               // stays as typed (shell_args_line()), and is looked up at each run
+
 // A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
 // with an entry whose name is NULL.
@@ -384,7 +387,7 @@ struct shell {
     lineedit_t le;
     char line[SHELL_LINE_MAX + 1];
     // The expanded words of the line typed last (docs/design/globbing.md §4.4), when it had a
-    // pattern: kept as long as `line` holds its words, until the next line (released at once
+    // pattern or a ~: kept as long as `line` holds its words, until the next line (released at once
     // when the line left no job), and the same for watch's captured line. NULL: none.
     void *glob_line;
     void *glob_capture;
@@ -423,6 +426,10 @@ struct shell {
     // with the shell when it moves to another channel (shell_rebind()). Read through shell_uid() or
     // shell_login_uid(), and shell_user() or shell_login_user(), never here: they say which is meant.
     uint16_t login_uid;
+    // The console password was right here: until when `sudo` doesn't ask again (shell_now_us()), and
+    // sudocheck_stamp() then (sudo.c). In no job or question, so nothing that runs has it.
+    uint64_t sudo_until_us;             // 0: it asks
+    uint64_t sudo_stamp;
     char login_user[SHELL_USER_MAX + 1];
     // The SSH session slot it is served on, from 1 (set by sshd.c); 0 on the console, for a
     // detached shell and for shells that aren't sessions. Only for naming it (shell_who()).
@@ -586,6 +593,13 @@ bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
 // file names after it, as after `lua`. Same implementation and default.
 bool shell_byname_app(shell_t *sh, const char *word);
 
+// The home a bare ~ on the shell's line means (#1771): that of the user `uid`, `user`, in `out`.
+// NULL, or why there is none, for the line that is refused then; "" when that was said already.
+// With `mount`, a card that isn't mounted is mounted first. files/files.c; the default (a build with
+// no card) knows no home.
+const char *shell_home(shell_t *sh, uint16_t uid, const char *user, bool mount, char *out,
+                       size_t cap);
+
 // The names this shell's user may run, from its `bin` and /var/bin, that start with `prefix`
 // (byname_names(): Tab and `help`); `fn` gets each; `limit` the most names looked at in all (0: the
 // most of a directory, BYNAME_TAB_MAX). *more: some limit cut the list short. Same implementation and
@@ -674,9 +688,9 @@ void shell_words_alias(words_t *w);
 
 // The arguments argv[0 .. argc) of the command now starting, as one line that splits back into
 // the same words (watch's line, #970): a word is put in '...' if it is empty or holds a space, a
-// quote, '\', '|' or '>', or a * or ? that wasn't typed bare (quoted, escaped, or a word the
-// shell can't place). A * or ? typed bare stays bare, so a pattern is a pattern again when the
-// line is run. Only during a handler's synchronous start, from its argv: never from a job's later
+// quote, '\', '|', '>', '&' or a tab, or a * or ? that wasn't typed bare (quoted, escaped, or a word the
+// shell can't place), or starts with a ~ or ~/ that wasn't. A *, ? or ~ typed bare stays bare, so a
+// pattern is a pattern again when the line is run, and a ~ is the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never from a job's later
 // step, when the line's words are gone (every word is then taken as quoted). False if the line
 // doesn't fit in `size`.
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size);
@@ -1016,6 +1030,8 @@ void shell_input_fresh(shell_t *sh);
 // programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
 // they ask or want the screen later (§5.3).
 void shell_left(shell_t *sh);
+// The next `sudo` asks for the password again (sudo.c).
+static inline void shell_sudo_forget(shell_t *sh) { sh->sudo_until_us = sh->sudo_stamp = 0; }
 // Is anything in this shell elevated: a job, a question, a line about to run?
 bool shell_any_elevated(const shell_t *sh);
 

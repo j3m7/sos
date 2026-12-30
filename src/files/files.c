@@ -246,6 +246,18 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
         heap_release(HEAP_FILES, st);
 }
 
+const char *shell_home(shell_t *sh, uint16_t uid, const char *user, bool mount, char *out,
+                       size_t cap) {
+    if (!sdcard_mounted()) {
+        if (!mount)
+            return "~: the card isn't mounted";
+        if (!sdcard_mount(sh))
+            return "";                          // said why
+    }
+    files_home_dir(uid, user, out, cap);
+    return strcmp(out, "/") ? NULL : "~: you have no home directory";
+}
+
 // --- helpers ---------------------------------------------------------------------------------
 
 void files_put_name(shell_t *sh, int err, const char *name) {

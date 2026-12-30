@@ -11,7 +11,8 @@ DESCRIPTION
     every SSH session) has its own. An SSH shell and an SFTP session start in
     the home ('scp file alice@<device-ip>:' lands there); the console starts
     at '/'. Paths given to the file commands are relative to the working
-    directory unless they start with '/'.
+    directory unless they start with '/', or with '~/', which is your home
+    ('man intro', HOME). 'cd ~' says so when you have none.
 
 SEE ALSO
     pwd, ls
