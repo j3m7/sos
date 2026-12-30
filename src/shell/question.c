@@ -60,7 +60,7 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
     // Another shell's question whose 5 minutes are over (QUESTION_US): taken over. The holder's
     // callback hears NULL (as at Ctrl-C), its terminal is told in one line, and this
     // command goes on to ask its own (not the console's idle lock: that is a different clock).
-    const bool roots = shell_is_root(held);
+    const bool roots = shell_question_is_root(held, which);
     // A command of a pipeline's, a script's or `watch`'s can't ask: it leaves another's question
     // alone.
     const bool can_ask = !sh->io->unattended && !sh->job.chain && !sh->job.route &&

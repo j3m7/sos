@@ -565,7 +565,13 @@ const char *shell_prompt(const shell_t *sh, char buf[SHELL_PROMPT_MAX]) {
     return buf;
 }
 
-static void prompt(shell_t *sh) {
+// Nothing of the foreground's line is left: what comes next is the login's. While a background job is
+// stepped, sh->job is that job's, which keeps its flag.
+static void not_elevated(shell_t *sh) {
+    (sh->jobs.fg ? sh->jobs.fg : &sh->job)->elevated = false;
+}
+
+static void prompt_draw(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
     char own[SHELL_PROMPT_MAX];
@@ -595,6 +601,13 @@ static void prompt(shell_t *sh) {
         sh->shown.row = (sh->shown.prompt_cols - 1) / sh->shown.width;
 }
 
+// The line has ended, or left only a question (which has its own flag): the prompt. A message that
+// draws it again while a command starts isn't the line's end: shell_show_input() only draws.
+static void prompt(shell_t *sh) {
+    not_elevated(sh);
+    prompt_draw(sh);
+}
+
 // The question the calls after shell_ask() refine: a background job's, kept in its entry for
 // `fg`, or the foreground's.
 static shell_question_t *asked(shell_t *sh) {
@@ -603,8 +616,12 @@ static shell_question_t *asked(shell_t *sh) {
 
 void shell_ask(shell_t *sh, const char *ask_prompt, bool secret, shell_answer_fn answer, void *arg) {
     // A background job asks: kept in its entry for `fg`, never the foreground's (jobs.md §3.4).
-    shell_question_t *q = sh->jobs.cur && !sh->jobs.msg_aside ? &sh->jobs.cur->ask : &sh->ask;
+    bool bg = sh->jobs.cur && !sh->jobs.msg_aside;
+    shell_question_t *q = bg ? &sh->jobs.cur->ask : &sh->ask;
+    // Whose line asks: the one in place, or the foreground's, set aside.
+    const shell_job_t *by = !bg && sh->jobs.fg ? sh->jobs.fg : &sh->job;
     *q = (shell_question_t){.fn = answer, .arg = arg, .prompt = ask_prompt, .secret = secret,
+                              .elevated = by->elevated,
                               .started_us = sh->answering_us ? sh->answering_us : shell_now_us()};
     sh->last_input_us = shell_now_us();     // a question just posed has not been idle yet
 }
@@ -707,18 +724,30 @@ void shell_cancel_question(shell_t *sh) {
     sh->ask = (shell_question_t){0};
 }
 
+// Hand question `q`, taken from where it waited, its answer. The callback acts as whoever asked, not as
+// the line in place now (a stopped job's question is cancelled while the foreground's line runs): the
+// line's flag comes back after it, unless the callback started a job, which is the question's.
+static void answer_give(shell_t *sh, const shell_question_t *q, char *answer) {
+    const shell_job_fn job = sh->job.fn;
+    void *const job_arg = sh->job.arg;
+    const bool was = sh->job.elevated;
+    sh->job.elevated = q->elevated;
+    sh->answering_us = q->started_us;
+    q->fn(sh, answer, q->arg);
+    sh->answering_us = 0;
+    if (!sh->job.fn || (sh->job.fn == job && sh->job.arg == job_arg))
+        sh->job.elevated = was;
+}
+
 // Take the pending question, if any, and hand it the answer (NULL = cancelled).
 static bool answer_question(shell_t *sh, char *answer) {
-    shell_answer_fn fn = sh->ask.fn;
-    if (!fn)
+    const shell_question_t q = sh->ask;
+    if (!q.fn)
         return false;
-    void *arg = sh->ask.arg;
-    sh->answering_us = sh->ask.started_us;
     sh->ask = (shell_question_t){0};    // cleared first: the callback may ask the next question
     meter_id_t was = meter_enter(sh->job.meter, shell_now_us());
-    fn(sh, answer, arg);
+    answer_give(sh, &q, answer);
     meter_leave(was, shell_now_us());
-    sh->answering_us = 0;
     return true;
 }
 
@@ -766,7 +795,7 @@ void shell_show_input(shell_t *sh) {
     // No prompt while a job runs, or Ctrl-L waits (drawn below the message when it ends). During
     // a background step the prompt and line are drawn before the job's own routing comes back.
     if (!fg_job(sh) && !sh->term.redraw_held) {
-        prompt(sh);
+        prompt_draw(sh);
         shell_term_flush(sh);
         edit_draw(sh, raw_emit);                // the line, the cursor where it was
     }
@@ -1212,6 +1241,7 @@ static void unask_aside(shell_t *sh) {
     shell_job_fn job = sh->job.fn;
     void *arg = sh->job.arg;
     shell_key_fn key = sh->job.key;
+    const bool elevated = sh->job.elevated;
     sh->job.fn = NULL;
     sh->job.arg = NULL;
     sh->job.key = NULL;
@@ -1227,6 +1257,7 @@ static void unask_aside(shell_t *sh) {
     sh->job.fn = job;
     sh->job.arg = arg;
     sh->job.key = key;
+    sh->job.elevated = elevated;
 }
 
 // The captured line asked a question: unask_aside(), with what the callback says going to the
@@ -1259,11 +1290,13 @@ typedef struct {
     void *arg;
     shell_key_fn key;
     bool failed;
+    bool elevated;                      // the capture's command is the same line's
     shell_wait_t wait;
 } host_job_t;
 
 static host_job_t host_aside(shell_t *sh) {
-    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.wait};
+    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.elevated,
+                    sh->job.wait};
     sh->job.fn = NULL;
     sh->job.arg = NULL;
     sh->job.key = NULL;
@@ -1276,6 +1309,7 @@ static void host_back(shell_t *sh, host_job_t h) {
     sh->job.arg = h.arg;
     sh->job.key = h.key;
     sh->job.failed = h.failed;
+    sh->job.elevated = h.elevated;
     sh->job.wait = h.wait;
 }
 
@@ -2027,7 +2061,8 @@ static bool time_prefix(shell_t *sh, bool typed, words_t *w) {
     return true;
 }
 
-static void run_line(shell_t *sh, char *cmd) {
+static void run_line(shell_t *sh, char *cmd, bool elevated) {
+    not_elevated(sh);
     glob_release(&sh->glob_line);           // the last line's words: `line` is the new one's
     // Leading spaces, and zero-width characters (a mark typed after a space): the history keeps
     // the line editor's rule that a line never starts with one (#495).
@@ -2056,7 +2091,9 @@ static void run_line(shell_t *sh, char *cmd) {
         wipe(cmd, strlen(cmd));             // kept nowhere: not in the history, nor below
         return;
     }
-    history_add(sh, cmd);
+    if (!elevated)                          // `sudo`'s own line is there already
+        history_add(sh, cmd);
+    sh->job.elevated = elevated;            // from here: its patterns are expanded as root too
     pipeline_t *p = &sh->job.pipe;
     snprintf(p->name, sizeof(p->name), "%.*s", (int)sizeof(p->name) - 1, cmd);  // cut to fit
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
@@ -2125,6 +2162,14 @@ static void run_line(shell_t *sh, char *cmd) {
 // commands. False when nothing ran (an unknown command, a stage that doesn't parse, a chain
 // refused before it started), after saying why.
 static bool run_words_in(shell_t *sh, words_t *w, int argc);
+
+void shell_run_elevated(shell_t *sh, char *line) {
+    if (sh->job.fn || sh->ask.fn || sh->jobs.cur || sh->job.route)
+        return;                             // not at a prompt: a guard
+    run_line(sh, line, true);
+    if (!sh->job.fn)
+        prompt(sh);
+}
 
 // The words are known to shell_args_line() while the handlers start, and only then: put back
 // as they were after (a handler may run a line of its own, as watch's capture does).
@@ -2215,6 +2260,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->job.fn = NULL;             // a job of an earlier session was cancelled by shell_end()
     sh->job.arg = NULL;
     sh->job.key = NULL;
+    sh->job.elevated = false;
     pipe_drop(sh);
     sh->ahead.len = 0;
     sh->ahead.lost = false;
@@ -2494,6 +2540,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     sh->ending = false;
     sh->end_why = NULL;
     time_off(&sh->job);         // a timed line the session ended: nothing to say
+    not_elevated(sh);
     sh->ask = (shell_question_t){0};
     shell_clear_history(sh);    // the session's commands don't wait in RAM for the next one
     // Nor what was typed: the line being edited, the last line entered (an answer, a password
@@ -2730,9 +2777,7 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
     for (int i = 0; i < 4 && e->ask.fn; i++) {
         shell_question_t q = e->ask;
         memset(&e->ask, 0, sizeof(e->ask));
-        sh->answering_us = q.started_us;
-        q.fn(sh, NULL, q.arg);
-        sh->answering_us = 0;
+        answer_give(sh, &q, NULL);
     }
     memset(&e->ask, 0, sizeof(e->ask));
 }
@@ -2825,6 +2870,12 @@ bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
 
 bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg) {
     return pending(sh, fn, &arg);
+}
+
+bool shell_question_is_root(const shell_t *sh, shell_answer_fn fn) {
+    const shell_bg_t *e = sh->ask.fn == fn ? NULL : bg_asking(sh, fn, NULL);
+    const shell_question_t *q = e ? &e->ask : &sh->ask;
+    return fn && q->fn == fn && sh->io && (q->elevated || shell_user_is_root(shell_login_uid(sh)));
 }
 
 uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
@@ -3858,6 +3909,7 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     memset(&s->inner, 0, sizeof(s->inner));
     pipe_reset(&s->inner.pipe);
     s->inner.route = s;
+    s->inner.elevated = sh->job.elevated;   // the script's, as every line of it
     // The script's lines hold what they take board-wide (bigjob) as the script's own line: one
     // owner, moved with it (`fg`, `bg`), so a refusal names the script's job. They run one at a
     // time, so one never waits on another.
@@ -3956,6 +4008,8 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
     shell_printf(sh, "[%u] %s\n", e->id, e->line);
     shell_job_t fg;
     bg_enter(sh, e, &fg);
+    sh->job.elevated = fg.elevated;             // the line's: it goes with it, and leaves the
+    fg.elevated = false;                        // foreground
     sh->job.owner = 0;                          // a new line: a new owner (shell_job_owner())
     memcpy(sh->job.pipe.name, e->line, sizeof(e->line));
     sh->job.timed = timed;                      // the job's context: it goes with the entry
@@ -4270,7 +4324,7 @@ static void edit_flush(shell_t *sh) {
             sh->term.redraw_held = true;
             return;
         }
-        prompt(sh);
+        prompt_draw(sh);
         edit_draw(sh, edit_emit);
         return;
     }
@@ -4278,7 +4332,7 @@ static void edit_flush(shell_t *sh) {
         if (sh->term.width_query == WQ_ASKED)
             return;                             // still waiting (shell_poll counts the passes)
         sh->term.redraw_held = false;
-        prompt(sh);
+        prompt_draw(sh);
         edit_draw(sh, edit_emit);
         return;
     }
@@ -4292,13 +4346,13 @@ static void edit_flush(shell_t *sh) {
     unsigned width = edit_width(sh);
     if (width != sh->shown.width && (sh->shown.len || sh->le.len)) {
         edit_erase(sh, edit_emit);
-        prompt(sh);
+        prompt_draw(sh);
         edit_draw(sh, edit_emit);
         return;
     }
     if (sh->hist.search.dirty) {            // a new search prompt: drawn again, once a batch
         edit_erase(sh, edit_emit);
-        prompt(sh);
+        prompt_draw(sh);
         edit_draw(sh, edit_emit);
         return;
     }
@@ -4722,7 +4776,7 @@ static void redraw_now(shell_t *sh) {
         edit_flush(sh);
     if (sh->term.redraw_held) {
         sh->term.redraw_held = false;
-        prompt(sh);
+        prompt_draw(sh);
         edit_draw(sh, edit_emit);
     }
 }
@@ -4858,7 +4912,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 hist_add(&h, sh->line);
             }
             if (!answer_question(sh, sh->line))
-                run_line(sh, sh->line);
+                run_line(sh, sh->line, false);
             if (sh->job.fn) {  // the command started a job: keep the rest for afterwards, unless
                 if (!sh->job.pipe.paging)       // the pager has the screen (not keys for it)
                     stash(sh, buf + i + 1, n - (i + 1));

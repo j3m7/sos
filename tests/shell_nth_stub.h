@@ -56,6 +56,11 @@ uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
     return sh->ask.started_us;
 }
 
+bool shell_question_is_root(const shell_t *sh, shell_answer_fn fn) {
+    (void)fn;
+    return sh->io && (sh->ask.elevated || shell_user_is_root(shell_login_uid(sh)));
+}
+
 #ifndef NTH_OWN_PENDING
 bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
     return sh->ask.fn == fn;
