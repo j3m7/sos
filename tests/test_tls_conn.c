@@ -627,13 +627,16 @@ TEST(a_failed_handshake_holds_no_roots) {
     }
 }
 
-// One of wolfSSL's allocations fails in the handshake, every 17th in turn: that is what the error says, and
-// nothing is said about the certificate, which wasn't looked at to the end.
-static void short_of_memory(const yield_cert_t *certs, int n, bool trusted) {
-    unsigned k = 1, ready = 0, failed = 0;
-    for (bool more = true; more; k += 17) {
+// One of wolfSSL's allocations fails in the handshake, every 17th in turn (every third with a server
+// that is refused): that is what the error says, and nothing is said about the certificate, which may
+// not have been looked at to the end.
+// `undated`: the root is left out for its dates, so that the refusal is one on dates too.
+static void short_of_memory(const yield_cert_t *certs, int n, bool trusted, bool undated) {
+    roots_undated = undated;
+    unsigned k = 1, ready = 0, failed = 0, step = trusted ? 17 : 3;
+    for (bool more = true; more; k += step) {
         srv = yield_server_new(certs, n, false);
-        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_SYSTEM);
         CHECK_EQ(tls_poll(c), TLS_CONNECTING);
         tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
         allocs = 0;
@@ -647,24 +650,27 @@ static void short_of_memory(const yield_cert_t *certs, int n, bool trusted) {
         } else {
             CHECK_EQ(st, TLS_FAILED);
             bool memory = strstr(tls_error(c), "out of memory") != NULL;
-            if (more ? !memory && trusted : memory || trusted) {
+            if (memory != more || (!more && trusted)) {
                 printf("  allocation %u: %s\n", k, tls_error(c));
                 CHECK(false);
             }
-            CHECK(!memory || (!tls_stats(c)->untrusted && !tls_stats(c)->dates_refused));
+            CHECK_EQ(tls_stats(c)->no_memory, memory);
+            CHECK_EQ(tls_stats(c)->untrusted, !memory);
+            CHECK_EQ(tls_stats(c)->dates_refused, !memory && undated);
             failed++;
         }
         close_it(c);
     }
-    printf("  about %u allocations: %u handshakes done, %u failed\n", k - 17, ready, failed);
+    printf("  about %u allocations: %u handshakes done, %u failed\n", k - step, ready, failed);
     CHECK(failed > 3);
+    roots_undated = no_roots = false;
 }
 TEST(out_of_memory_in_the_handshake) {
     static const yield_cert_t untrusted[] = {Y_LEAF_IMP, Y_IMP};
     for (int v12 = 0; v12 < 2; v12++) {
         CHECK(yield_server_versions(v12 ? Y_V12 : Y_V13, false));
-        short_of_memory(chain, 3, true);
-        short_of_memory(untrusted, 2, false);
+        short_of_memory(chain, 3, true, false);
+        short_of_memory(untrusted, 2, false, v12);
     }
     CHECK(yield_server_versions(Y_V13, false));
 }

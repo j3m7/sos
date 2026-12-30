@@ -256,7 +256,7 @@ static void ke_poll(void) {
             char why[sizeof(ke.host) + 96];
             bool clock = ts->dates_refused && !timesync_clock_verified();
             snprintf(why, sizeof(why), "no trusted root%s run 'tls roots add %s:%u' as root",
-                     clock ? "; one is out of date: check the clock, then" : " (see 'tls roots'):",
+                     clock ? "; one is out of date: check the clock and" : " (see 'tls roots'):",
                      ke.host, NTS_KE_PORT);
             fail(why);
             return;

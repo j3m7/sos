@@ -864,8 +864,9 @@ static void handshake_step(tls_conn_t *c) {
         return;
     if (cryptoheap_refused() != refused) {
         // wolfSSL has other errors for some of these, a bad certificate among them. The certificate
-        // wasn't checked to the end, so nothing is said about it.
+        // may not have been checked to the end, so nothing is said about it.
         err = MEMORY_E;
+        c->stats.no_memory = true;
         c->stats.untrusted = false;
         c->stats.dates_refused = false;
     }
