@@ -19,11 +19,11 @@
 #include "core/heaptag.h"
 #include "core/k256.h"
 #include "core/log.h"
-#include "core/otpread.h"
 #include "core/slot.h"
 #include "core/updback.h"
 #include "core/updrules.h"
 #include "core/updrun.h"
+#include "core/updtrust.h"
 #include "core/updwrite.h"
 #include "cron/cron.h"
 #include "files/files.h"
@@ -140,16 +140,7 @@ static bool hash_end(void *ctx, uint8_t hash[32]) {
 
 static bool key(void *ctx, const updimg_t *img) {
     job_t *j = ctx;
-    otpread_status_t st;
-    bootkey_otp_t otp;
-    uint8_t hash[BOOTKEY_HASH_LEN];
-    size_t len;
-    const uint8_t *own = NULL, *image = slot_running_image(XIP_BASE, &len);
-    bootkey_image_t running = bootkey_image_pubkey(image, len, &own);
-    otpread_status(&st);
-    bool keys = otpread_bootkeys(&otp) &&
-                wc_Sha256Hash(img->pubkey, sizeof(img->pubkey), hash) == 0;
-    j->key = updrules_key(img, st.secure_boot, keys ? &otp : NULL, hash, running, own);
+    j->key = updtrust_key(img);
     return j->key == UPDRULES_KEY_OK || j->key == UPDRULES_KEY_NONE;
 }
 
@@ -192,12 +183,9 @@ static const char *why(const job_t *j, updwrite_result_t r) {
              : j->w.why == UPDIMG_ON_TRIAL ? "a copy of a slot, not a build's sos.bin"
              : j->w.why == UPDIMG_SHAPE ? "an image, but not one of SOS's builds" : "not an image";
     case UPDWRITE_KEY:
-        return j->key == UPDRULES_KEY_UNSIGNED ? "it isn't signed, and this board's firmware is"
-             : j->key == UPDRULES_KEY_OTHER ? "it is signed with a key this board doesn't accept"
-                                            : "can't tell which key this board accepts";
+        return updrules_key_text(j->key);
     case UPDWRITE_KIND:
-        return j->kind == UPDRULES_KIND_OTHER ? "it is for another board or carrier"
-                                              : "it is for a Pico 2 W, or too old for this: use USB";
+        return updrules_kind_text(j->kind);
     case UPDWRITE_HASH:
         return "damaged: its hash is wrong";
     case UPDWRITE_SIGNATURE:
