@@ -943,6 +943,24 @@ static void end_asked(void) {
     }
 }
 
+bool sshd_end_all(const char *why) {
+    if (!server)
+        return false;
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        ssh_session_t *ss = ssh_server_session(server, i);
+        const ssh_shell_t *s = slot_shell[i];
+        if (ss->cstate == CS_CONNECT)
+            session_dismiss(ss, s ? &s->sh : NULL, why);
+    }
+    ssh_server_service(server);
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        int state = ssh_server_session(server, i)->cstate;
+        if (state == CS_CLOSING || state == CS_CONNECT)
+            return true;
+    }
+    return false;
+}
+
 void sshd_poll(void) {
     if (!server)
         return;
