@@ -489,6 +489,14 @@ TEST(two_cuts_around_the_new_secret) {
         }
 }
 
+TEST(waiting_says_for_what) {
+    char text[SHREDRUN_WAITING_MAX];
+    shredrun_waiting(text, "crypto-ssh");
+    CHECK(strstr(text, "waits for a new root secret") && strstr(text, "need: crypto-ssh."));
+    shredrun_waiting(text, NULL);
+    CHECK(strstr(text, "didn't take."));
+}
+
 // What the console says at the end is what the board can do then.
 TEST(the_ending_is_true) {
     shred_report_t rep;
@@ -575,6 +583,7 @@ TEST(a_cut_with_a_spent_page) {
 TEST_MAIN(
     RUN(no_new_secret_the_first_time);
     RUN(two_cuts_around_the_new_secret);
+    RUN(waiting_says_for_what);
     RUN(the_ending_is_true);
     RUN(a_cut_with_a_spent_page);
     RUN(from_start_to_end);

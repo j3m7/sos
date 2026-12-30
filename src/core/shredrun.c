@@ -5,6 +5,7 @@
 
 #include "core/shredrun.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "core/secureburn.h"
@@ -118,6 +119,12 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
                  : "FAILED: this board's console stays locked\n");
     }
     rep->no_keys = !usable_secret(ops);
+}
+
+void shredrun_waiting(char out[SHREDRUN_WAITING_MAX], const char *check) {
+    snprintf(out, SHREDRUN_WAITING_MAX, "The data is gone. This board waits for a new root secret, and can't be used without: "
+             "%s%s.", check ? "the\nself-check failed that new keys need: " : "a write to\nthe chip didn't take",
+             check ? check : "");
 }
 
 const char *shredrun_ending(const shred_report_t *rep) {

@@ -75,6 +75,11 @@ bool shredrun_begin(const shredrun_ops_t *ops, const uint8_t rec[SHREDREC_LEN]);
 // of it once more.
 void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *report);
 
+// What the console says, again and again, when `again` is set. `check`: the self-check that allows no
+// new keys (health_gate()), or NULL: a write to the chip didn't take.
+#define SHREDRUN_WAITING_MAX 200u
+void shredrun_waiting(char out[SHREDRUN_WAITING_MAX], const char *check);
+
 // The last words on the console before the restart, for a `shred` without `lock` or `again`.
 const char *shredrun_ending(const shred_report_t *report);
 
