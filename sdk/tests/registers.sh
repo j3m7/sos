@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# registers.sh <compiler's directory>: what the compiler does when it runs out of registers (registers.c, high-half.c), by
-# what the PC's compiler makes of the same: at every level, and again with TCC_BORROW (patches/borrowed-registers.patch), which
-# makes it borrow every register: 1, saved in the frame while there is room; 2, always pushed. Then our programs are
-# looked through for a value that is loaded and lost (lost.py). $PYTHON has the `unicorn` package.
+# registers.sh <compiler's directory>: what the compiler does when it runs out of registers (registers.c, high-half.c), and
+# with what it keeps across setjmp() (setjmp.c), by what the PC's compiler makes of the same: at every level, and again with
+# TCC_BORROW (patches/borrowed-registers.patch), which makes it borrow every register: 1, saved in the frame while there is
+# room; 2, always pushed. Then our programs are looked through for a value that is loaded and lost (lost.py). $PYTHON has
+# the `unicorn` package.
 set -euo pipefail
 tcc=$(cd "${1:?usage: registers.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -16,7 +17,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 failed=
 programs=()
-for test in registers high-half; do
+for test in registers high-half setjmp; do
     if [ $test = registers ]; then how=(-Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover); else how=(-w); fi
     gcc "${how[@]}" -funsigned-char -O1 tests/$test.c -o "$work/pc"
     "$work/pc" > "$work/want"
