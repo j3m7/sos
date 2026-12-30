@@ -10,6 +10,7 @@
 
 #include "files/files.h"
 #include "files/samepath.h"
+#include "pkg/pkgpack.h"
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
@@ -17,6 +18,13 @@
 #include "make/make.h"
 #endif
 #include "shell/script.h"
+
+// pkgpack.c's; for a program that doesn't have it.
+__attribute__((weak)) const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh) {
+    (void)i;
+    (void)sh;
+    return NULL;
+}
 
 // Is `path` `top` itself or below it, as the card names them (samepath.h)? A path too long to
 // compare counts as inside.
@@ -60,6 +68,16 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
         }
     }
 #endif
+    for (unsigned i = 0;; i++) {            // a `pkg build`'s, or its shell's own while make steps
+        const shell_t *owner;
+        const char *cwd = pkgpack_cwd_nth(i, &owner);
+        if (!cwd)
+            break;
+        if (rm_cwd_within(files_cred(sh), path, cwd)) {
+            *who = owner && owner->io ? owner->io->name : "?";
+            return "a running pkg build's working directory is in it";
+        }
+    }
 #if SOS_HAVE_LUA
     const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
     const char *lua_cwd = script_host_cwd(&lua_owner);
