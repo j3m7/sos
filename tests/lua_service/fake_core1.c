@@ -60,7 +60,7 @@ static void check_start(void) {
 #if SCRIPT_IN_PIECE
     assert(*me_at == script_me);
     // The script reads its own memory and no more of core 0's: what it is pointed at must lie there.
-    assert(core1_mem_owns(&memory, script_job.mem, sizeof(*script_job.mem)) && script_job.mem->arena == memory.arena);
+    assert(script_job.mem == &script_me->mem && script_job.mem->arena == memory.arena);
     assert(!script_job.args_len || core1_mem_owns(&memory, script_job.args, script_job.args_len));
     assert(!script_job.code_len || core1_mem_owns(&memory, script_job.code, script_job.code_len));
 #endif
