@@ -34,7 +34,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   question or a full-screen program stops it, and so does the time limit or `cron stop`, through
   the job's cancel with `stop_why` set, so the command prints why.
   `cron_is_runner()` says whether a shell is the runner. It is its entry's user's (permissions.md
-  §8.1): `shell_set_user()` after the bind, the user's home as its working directory, the
+  §8.1): `shell_set_user()` after the bind, the user's home as its working directory and as its `~`, the
   user's credential from `files_cred()`; a root entry's runner is root's (never the console's:
   `io->unattended`, so it never takes another shell's idle question, and records name it
   "scheduled entry N"). Nothing in cron treats the runner as "nobody" any more;

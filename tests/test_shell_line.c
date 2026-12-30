@@ -1442,7 +1442,7 @@ static const shell_cmd_t t_script[] = {
     H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
-    H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
+    {"rejoin", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_KEEPS}, {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
     H("rawnap"),
     {"time", NULL, NULL, NULL, SHELL_PREFIX | SHELL_HIDDEN},
@@ -1483,6 +1483,8 @@ static const struct {
     {"/case", {"README.TXT", "ReadMe.md", "x.Bin", "\xc3\x96l.txt", "Docs/"}},
     // Look like something they aren't: U+202E (right-to-left override), U+200B (zero-width
     // space), U+00A0 and U+3000 (spaces that don't separate words), U+FEFF; then a plain one.
+    {"/home/alice", {"notes.txt", "docs/"}},
+    {"/tilde", {"~odd"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -1509,6 +1511,21 @@ complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn,
         return strcmp(path, "/big") ? COMPLETE_DIR_ALL : COMPLETE_DIR_PART;
     }
     return COMPLETE_DIR_NONE;
+}
+
+// The home a ~ means (files.c's): /home/<name>, /root; none for bob. home_mounts counts the calls
+// that would mount a card, home_card false is a card that isn't mounted.
+static int home_mounts;
+static bool home_card = true;
+const char *shell_home(shell_t *s, uint16_t uid, const char *user, bool mount, char *out, size_t cap) {
+    (void)s;
+    home_mounts += mount;
+    if (!home_card && !mount)
+        return "~: the card isn't mounted";
+    if (!strcmp(user, "bob") || uid == SHELL_UID_NOBODY)
+        return "~: you have no home directory";
+    snprintf(out, cap, "%s%s", uid ? "/home/" : "/root", uid ? user : "");
+    return NULL;
 }
 
 // --- helpers ---------------------------------------------------------------------------------
@@ -8511,6 +8528,194 @@ TEST(sudo_runs_one_line_after_the_password) {
     CHECK_HAS("only on the serial console");
 }
 
+// --- the home: ~ (#1771) ---------------------------------------------------------------------------
+
+static void home_is(const char *line, const char *want) {
+    n_executed = 0;
+    clear_out();
+    feed(line);
+    type("\r");
+    idle(6);
+    if (n_executed < 1 || strcmp(executed[0], want))
+        fprintf(stderr, "  %s: ran '%s'\n", line, n_executed ? executed[0] : "nothing");
+    CHECK(n_executed >= 1 && !strcmp(executed[0], want));
+}
+
+TEST(home_in_every_bare_word) {
+    start_alice();
+    home_is("echo ~", "echo /home/alice");
+    home_is("echo ~/", "echo /home/alice/");
+    home_is("echo a ~/x ~ b", "echo a /home/alice/x /home/alice b");
+    home_is("echo ~/'a  b'", "echo /home/alice/a  b");
+    home_is("cp ~/a ~/b", "cp /home/alice/a /home/alice/b");
+    home_is("echo '~' \"~/x\" \\~ a~ x/~ ~bob ./~ ~~", "echo ~ ~/x ~ a~ x/~ ~bob ./~ ~~");
+    CHECK(!strcmp(shell_last_command(&sh), "echo '~' \"~/x\" \\~ a~ x/~ ~bob ./~ ~~"));
+    CHECK(!sh.glob_line);                       // the block went with the line
+    home_is("echo hi > ~/f", "echo hi");
+    CHECK(!strcmp(tee_path, "/home/alice/f"));
+    home_is("echo hi | tee ~/g", "echo hi");
+    CHECK(!strcmp(tee_path, "/home/alice/g"));
+    // A program by its path.
+    bn_ran_n = 0;
+    type("~/tools/bn-x ~/data\r");
+    CHECK(bn_ran_n == 1 && !strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|/home/alice/data"));
+}
+
+TEST(home_before_the_patterns) {
+    static const char *const card[] = {"/home/", "/home/alice/", "/home/alice/a.txt",
+                                       "/home/alice/b.txt", NULL};
+    start_alice();
+    stub_glob_fs_set(card);
+    home_is("rm ~/*.txt", "rm /home/alice/a.txt /home/alice/b.txt");
+    CHECK(!sh.glob_line);
+    home_is("rm ~/x ~/*.none", "rm /home/alice/x /home/alice/*.none");
+    clear_out();
+    n_executed = 0;
+    stub_glob_fs_fail(true);
+    type("rm ~/*.txt\r");                       // the pattern refused: the home's block goes too
+    CHECK(!n_executed && !sh.glob_line);
+    stub_glob_fs_fail(false);
+}
+
+TEST(home_none_refuses_the_line) {
+    start_alice();
+    shell_set_user(&sh, 1001, "bob");
+    static const char *const lines[] = {"rm ~/x", "echo ~", "who > ~/f", "cat /x | tee ~/f", "~/plot"};
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        n_executed = 0;
+        clear_out();
+        feed(lines[i]);
+        type("\r");
+        CHECK(!n_executed);
+        CHECK_HAS("\n~: you have no home directory\n");
+    }
+    home_is("echo '~'", "echo ~");
+}
+
+// Only a line that takes a path there mounts a card for it.
+TEST(home_mounts_only_for_a_path) {
+    static const struct { const char *line; bool mounts; } t[] = {
+        {"cp ~/a /b", true}, {"cd ~", true}, {"who > ~/f", true}, {"who | tee ~/f", true},
+        {"echo ~", false}, {"who ~", false}, {"echo ~ > /f", false},
+    };
+    start_alice();
+    home_card = false;
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        home_mounts = 0;
+        clear_out();
+        feed(t[i].line);
+        type("\r");
+        CHECK_EQ(home_mounts, t[i].mounts);
+        if (!t[i].mounts)
+            CHECK_HAS("~: the card isn't mounted\n");
+    }
+    home_card = true;
+}
+
+// A line is never longer than one that can be typed.
+TEST(home_keeps_the_lines_limit) {
+    start_alice();
+    char line[SHELL_LINE_MAX + 1] = "echo ", want[2 * SHELL_LINE_MAX] = "echo";
+    for (int i = 0; i < 20; i++) {
+        strcat(line, i ? " ~" : "~");
+        strcat(want, " /home/alice");
+    }
+    home_is(line, want);                        // 4 + 20 * 12 bytes
+    n_executed = 0;
+    clear_out();
+    strcat(line, " ~ ~");
+    feed(line);
+    type("\r");
+    CHECK(!n_executed);
+    CHECK_HAS("the line is too long with the home in place of ~\n");
+}
+
+// A line kept for later keeps its bare ~, quoted ones stay quoted (watch, cron add).
+TEST(home_stays_in_a_line_kept_for_later) {
+    start_alice();
+    clear_out();
+    type("rejoin ls ~ ~/x ~/'a b' '~' '~/y' ~bob 'a&b'\r");
+    CHECK_HAS("\n[ls ~ ~/x ~/'a b' '~' '~/y' ~bob 'a&b']\n");
+    type("rejoin ls > ~/f\r");                  // the redirect is this line's own
+    CHECK(!strcmp(tee_path, "/home/alice/f"));
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    n_executed = 0;                             // and each run of it looks the home up
+    CHECK_EQ(capture("echo ~/x", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "echo /home/alice/x"));
+    heap_release(HEAP_EDIT, text);
+    CHECK(!sh.glob_capture);
+}
+
+// `sudo`: the home of whoever typed the line (sudo.md §3); a script's lines, of whom it runs as.
+TEST(home_with_sudo_and_in_a_script) {
+    start_sudo(&io_sudo);
+    n_executed = 0;
+    type("sudo cp ~/a /b\r");
+    type("right\r");
+    idle(6);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "cp /home/alice/a /b"));
+    start_sudo(&io_sudo);
+    ff_reset();
+    ff_put("/s", "cp ~/a /b\n~/tools/bn-x\n");
+    n_executed = 0;
+    type("sh /s\r");
+    idle(10);
+    bool hers = false, roots = false;
+    for (int i = 0; i < n_executed && i < 16; i++)
+        hers |= !strcmp(executed[i], "cp /home/alice/a /b");
+    CHECK(hers);
+    start_sudo(&io_sudo);
+    ff_reset();
+    ff_put("/s", "cp ~/a /b\n");
+    n_executed = 0;
+    type("sudo sh /s\r");
+    type("right\r");
+    idle(12);
+    for (int i = 0; i < n_executed && i < 16; i++)
+        roots |= !strcmp(executed[i], "cp /root/a /b");
+    CHECK(roots);
+    char why[120];
+    CHECK(shell_sub_check(&sh, "~/tools/bn-x a", true, why, sizeof(why)) == NULL);
+    const char *no = shell_sub_check(&sh, "~/tools/nosuch", false, why, sizeof(why));
+    CHECK(no && strstr(no, "unknown command"));
+    shell_set_user(&sh, 1001, "bob");
+    no = shell_sub_check(&sh, "~/tools/bn-x", false, why, sizeof(why));
+    CHECK(no && !strcmp(no, "~: you have no home directory"));
+}
+
+// Tab after ~/ looks in the home and leaves the ~; a name that starts with one is escaped.
+TEST(home_tab) {
+    start_alice();
+    type("cat ~\t");
+    CHECK(line_is("cat ~/"));
+    type("no\t");
+    CHECK(!strcmp(listed, "/home/alice/"));
+    CHECK(line_is("cat ~/notes.txt "));
+    start_alice();
+    type("who > ~/no\t");
+    CHECK(line_is("who > ~/notes.txt "));
+    start_alice();
+    type("cat '~/no\t");                        // quoted: a directory called ~
+    CHECK(!strcmp(listed, "~/"));
+    start_alice();
+    type("cat /tilde/\t");
+    CHECK(line_is("cat /tilde/~odd "));
+    start_alice();
+    snprintf(sh.cwd, sizeof(sh.cwd), "/tilde");
+    type("cat \t");
+    CHECK(line_is("cat \\~odd "));
+    start_alice();
+    bn_tab = true;                              // an app by its path: file names follow
+    type("~/tools/bn-x ~/no\t");
+    CHECK(line_is("~/tools/bn-x ~/notes.txt "));
+    shell_set_user(&sh, 1001, "bob");
+    type("\x15" "cat ~/no\t");
+    CHECK(line_is("cat ~/no"));
+}
+
 // Wrong, Ctrl-C at the question, nothing typed, Ctrl-C during the check, the session's end: no root.
 TEST(sudo_without_the_right_password_runs_nothing) {
     static const struct { const char *keys; int begun, aborts; const char *says; } t[] = {
@@ -12877,6 +13082,14 @@ TEST_MAIN(
     RUN(a_root_scripts_lines_are_roots);
     RUN(a_root_capture_is_roots);
     RUN(a_root_line_is_not_in_the_history);
+    RUN(home_in_every_bare_word);
+    RUN(home_before_the_patterns);
+    RUN(home_none_refuses_the_line);
+    RUN(home_mounts_only_for_a_path);
+    RUN(home_keeps_the_lines_limit);
+    RUN(home_stays_in_a_line_kept_for_later);
+    RUN(home_with_sudo_and_in_a_script);
+    RUN(home_tab);
     RUN(sudo_runs_one_line_after_the_password);
     RUN(sudo_without_the_right_password_runs_nothing);
     RUN(sudo_is_refused_before_it_asks);

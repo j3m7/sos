@@ -76,6 +76,10 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
   starting with the home (#1771). Quoted, escaped (`~"/x"` too, as in sh) or anywhere else it is an
   ordinary character. So is the one in `~bob`, a file name for now: another user's home is wanted
   later (#1947), and the mark leaves the word's text as typed so that it can be added.
+  `line_expand()` puts the home in its place, before the patterns, in every word of the line, as sh
+  does; without a home the line is refused. It is the home of whoever typed the line, with `sudo`
+  too, and in a script's, cron's or make's line of the user it runs as. `watch` and `cron add`
+  (`SHELL_KEEPS`) get it as typed, and it is looked up at each run.
 - No variables, `#` comments, `;`, `&`, `<`, `2>`, backquotes or `$(...)`. Those
   characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
   word as a pattern, which the shell expands where a path is expected

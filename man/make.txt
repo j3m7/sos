@@ -57,7 +57,7 @@ THE MAKEFILE
     a.c from a.y) needs a rule of its own for the file between them. There
     are no functions, conditions, plain 'include', '+=' or '?=', no rules
     built in, no rule for the Makefile itself or a file it includes, and no
-    '*' in a rule's names.
+    '*' or '~' in a rule's names. A '~' in a rule's lines is quoted.
 
 HEADERS
     A header is a file like any other: a rule that doesn't name it doesn't
