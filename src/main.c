@@ -695,7 +695,7 @@ int main(void) {
                 .clock_ok = timesync_clock_checked(),
             };
 #if SOS_HAVE_LUA
-            st.lua_running = script_host_runs(&lua_lang);
+            st.lua_running = script_host_runs(&lua_lang) && core1_running();
 #endif
             ledpat_t was = led_player.pat;
             uint32_t ms = ledpat_step(&led_player, &st, &on);

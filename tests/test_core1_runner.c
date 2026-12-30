@@ -590,13 +590,14 @@ TEST(a_script_that_stops_in_its_own_time) {
     until_marked_within(p, 12000);
     uint32_t beats = 0;                 // alone, it is judged by its own count
     const char *beat = NULL;
-    CHECK(core1_places_one(&beats, &beat) && beats == own_beats && !strcmp(beat, "hooks"));
+    uint32_t run_s = 0;
+    CHECK(core1_places_one(&beats, &beat, &run_s) && beats == own_beats && !strcmp(beat, "hooks") && run_s > 15);
     core1_place_t *q = begin_place("/prog", cut_text2);
-    CHECK(!core1_places_one(&beats, &beat));
+    CHECK(!core1_places_one(&beats, &beat, &run_s));
     q->state = CORE1_DONE;
     core1_place_give(q);
     p->state = CORE1_DONE;
-    CHECK(!core1_places_one(&beats, &beat));
+    CHECK(!core1_places_one(&beats, &beat, &run_s));
     core1_place_give(p);
     CHECK_EQ(resets, 0);
 }

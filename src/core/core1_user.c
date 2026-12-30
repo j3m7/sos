@@ -272,6 +272,7 @@ static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
     u->stats.clear_us = (uint32_t)(time_us_64() - t0);
     for (uint32_t *w = (uint32_t *)(uintptr_t)stack.start; w < (uint32_t *)(uintptr_t)stack.end; w++)
         *w = STACK_PATTERN;             // (what was there is gone with it)
+    u->painted = true;
     fault_says_nothing();
     if (p->doubles)
         box_doubles_new();

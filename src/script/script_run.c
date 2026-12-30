@@ -151,8 +151,8 @@ void script_run_news(script_run_t *r) {
 
 size_t script_run_stack_peak(const script_run_t *r, size_t *size) {
     *size = 0;
-    if (!r->kind || r->place->state == CORE1_START)     // (it is painted when the script begins)
-        return 0;
+    if (!r->kind || !((const core1_user_t *)r->place->arg)->painted)
+        return 0;                       // it hasn't begun
     const core1_mem_t *mem = core1_place_memory(r->place);
     *size = mem->stack_len;
     return core1_user_stack_peak(mem);

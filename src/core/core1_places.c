@@ -113,13 +113,14 @@ static bool places_at_prompt(void) {
     return p && !held(1) && p->waiting == CORE1_WAIT_LINE;
 }
 
-bool core1_places_one(uint32_t *beats, const char **beat) {
+bool core1_places_one(uint32_t *beats, const char **beat, uint32_t *run_s) {
     const core1_place_t *p = held(0);
     if (!p || held(1) || !own[no(p)].job.kind->beats || !core1_place_running(p))
         return false;
     const core1_place_job_t *job = &own[no(p)].job;
     *beats = p->beats + job->kind->beats(job->of);
     *beat = job->kind->beat;
+    *run_s = core1_place_seconds(p);
     return true;
 }
 

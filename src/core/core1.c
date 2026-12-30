@@ -671,7 +671,7 @@ static void gather(bgcheck_core1_in_t *in) {
     };
 #ifdef CORE1_MPU
     // A script alone is judged by its own count, as on the Pico 2 W: a long call of its library is worth a word.
-    if (has_places(k) && core1_places_one(&in->beats, &in->beat))
+    if (has_places(k) && core1_places_one(&in->beats, &in->beat, &in->run_s))
         in->program = false;
 #endif
 }

@@ -66,7 +66,7 @@ typedef struct {
     char tz_rule[CONFIG_TZ_RULE_MAX + 1];
     uint32_t mem_limit;             // bytes the script may allocate
     bool psram;                     // its state in the PSRAM pool (psram.md §6), else SRAM
-    const core1_mem_t *mem;         // the block and the arena, the runner's (lua_mem_begin())
+    const core1_mem_t *mem;         // the block and the arena (lua_mem_begin())
     uint8_t *data;                  // the requests' payload, SCRIPT_REQ_DATA bytes, and the output
     char *out;                      // ring, SCRIPT_OUT_SIZE: in the block, written by both cores
     bool repl;                      // interactive prompt (`lua` alone) instead of code or path
@@ -310,6 +310,7 @@ typedef struct {
     volatile uint32_t out_tail;
     volatile bool stop;             // the script is asked to stop (SCRIPT_IN_PIECE; else core1_stop_asked())
     script_own_t *own;
+    core1_mem_t mem;                // where its memory is, for `job.mem`: core 0's own record of it is closed to the script
 } script_told_t;
 
 // On the Plus 2 W, and in the host's tests, both parts are in the piece of memory the runner takes for the

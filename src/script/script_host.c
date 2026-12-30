@@ -2206,7 +2206,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     snprintf(j->job->tz_rule, sizeof(j->job->tz_rule), "%s", settings()->tz_rule);
     j->job->mem_limit = limit;
     j->job->psram = psram;
-    j->job->mem = mem;
+    j->told->mem = *mem;
+    j->job->mem = &j->told->mem;
     j->owner = bg ? NULL : sh;
     j->background = bg;
     j->by_cron = false;

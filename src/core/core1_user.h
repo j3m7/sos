@@ -120,6 +120,7 @@ typedef struct {
     core1_user_stats_t stats;
     box_regs_t regs;                    // while it stands still
     uint32_t line_told;                 // the last line it was told of
+    volatile bool painted;              // its stack is filled with a pattern: how deep it goes can be seen
     bool busy;                          // its tick's function runs: one at a time
     uint32_t psp, exc_return;           // what the tick interrupted: where, and the frame's kind
     uint32_t was[BOX_FRAME_BASIC / 4];  // ... and that frame's own words, as the hardware wrote them

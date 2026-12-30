@@ -158,8 +158,9 @@ bool core1_place_part(unsigned i, unsigned n, core1_part_t *part);
 #endif
 
 // For core/core1.c.
-// The `core1` health check's: only one runs, and it counts its own progress. Its count and what that is, or false.
-bool core1_places_one(uint32_t *beats, const char **beat);
+// The `core1` health check's: only one runs, and it counts its own progress. Its count, what that is and how long it has
+// run, or false.
+bool core1_places_one(uint32_t *beats, const char **beat, uint32_t *run_s);
 const char *core1_places_name(void);    // of the sort that runs
 bool core1_places_running(void);        // any of them
 bool core1_places_stopping(void);       // one runs, and all that do were asked to stop

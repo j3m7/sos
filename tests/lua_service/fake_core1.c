@@ -59,6 +59,10 @@ unsigned fake_core1_news;
 static void check_start(void) {
 #if SCRIPT_IN_PIECE
     assert(*me_at == script_me);
+    // The script reads its own memory and no more of core 0's: what it is pointed at must lie there.
+    assert(core1_mem_owns(&memory, script_job.mem, sizeof(*script_job.mem)) && script_job.mem->arena == memory.arena);
+    assert(!script_job.args_len || core1_mem_owns(&memory, script_job.args, script_job.args_len));
+    assert(!script_job.code_len || core1_mem_owns(&memory, script_job.code, script_job.code_len));
 #endif
     assert(script_me->own == &script_mine[0] && !script_req.seq && !script_ans.path[0]);
     for (const char *p = __core1_script_start; p < __core1_script_end; p++)
