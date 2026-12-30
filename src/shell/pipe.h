@@ -88,6 +88,7 @@ struct pipeline {
     bool discard;               // ... and has shut: what comes is dropped, the line goes on
     bool drain;                 // q left the pager over a file stage: the producer runs on to
                                 // its end as the shell's job (shell_core.c), nothing shown
+    bool file_form;             // `head <file>`: the first stage and the producer are one command
     bool file_skip;             // the first stage has what it wants of the file being read
                                 // (head in a file form): the producer goes on to the next
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`

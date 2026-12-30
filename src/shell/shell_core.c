@@ -417,7 +417,7 @@ static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
     p->cut = p->oom = p->pending = p->done = p->aside = p->failed = p->broken = p->stopped = false;
-    p->file_before = p->discard = p->drain = p->file_skip = false;
+    p->file_before = p->discard = p->drain = p->file_skip = p->file_form = false;
     p->paging = p->capturing = p->released = p->page_later = p->call = false;
     p->prod = NULL;
     p->prod_arg = NULL;
@@ -2699,6 +2699,7 @@ static bool run_words_in(shell_t *sh, words_t *w, int argc) {
         return run_chain(sh, w, argc, at, more_cmds + 1);
     if (!line_pipe_open(sh, w, argc))       // a stage doesn't parse: why, and nothing runs
         return false;
+    sh->job.pipe.file_form = !strcmp(w->v[0], FILEFORM_CAT);
     if (!execute(sh, argc, w->v)) {         // no such command: no stage runs (a redirect's file
         pipe_drop(sh);                      // isn't made), and the message is the terminal's
         no_command(sh, w->v[0]);

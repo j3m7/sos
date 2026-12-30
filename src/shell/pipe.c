@@ -637,7 +637,8 @@ static void tee_tick(pipe_stage_t *st);
 bool pipe_filters(const pipeline_t *p) {
     if (p->sink == PIPE_SINK_PAGER)
         return true;
-    for (const pipe_stage_t *s = p->first; s; s = s->next)
+    const pipe_stage_t *s = p->first;
+    for (s = s && p->file_form ? s->next : s; s; s = s->next)
         if (!IS_TEE(s) || !((const tee_t *)s)->quiet)
             return true;
     return false;

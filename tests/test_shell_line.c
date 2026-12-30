@@ -1188,6 +1188,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
             strcpy(executed[n_executed], cmd);
         n_executed++;
         for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "/gone")) {
+                shell_eprintf(sh, "%s: %s: no such file\n", argv[1], argv[i]);
+                shell_job_failed(sh);
+                continue;
+            }
             shell_file_mark(sh, argv[i], argc > 3);
             shell_write(sh, "one\ntwo\nthree\nfour\n", 19);
             shell_file_mark(sh, NULL, argc > 3);
@@ -11604,6 +11609,12 @@ TEST(a_list_runs_the_parts_sh_would) {
         {"job;job;say c", "job|job|say c", 0},
         {"say 'a && b' && say \"c;\" \\; d", "say a && b|say c; ; d", 0},
         {"fails | wc && say b", "fails|say b", 0},              // a pipe's status is its last command's
+        {"head -n 1 /gone && say b", "cat-files head /gone", 1},   // the filter's own file
+        {"wc /a.txt /gone && say b", "cat-files wc /a.txt /gone", 1},
+        {"wc /gone > /f && say b", "cat-files wc /gone", 1},
+        {"wc /gone || say b", "cat-files wc /gone|say b", 0},
+        {"wc /gone | wc && say b", "cat-files wc /gone|say b", 0},
+        {"wc /a.txt && say b", "cat-files wc /a.txt|say b", 0},
         {"fails > /f && say b", "fails", 1},                    // a > is none
         {"say a # b; say c", "say a", 0},
         {"say a;# b", "say a", 0},
