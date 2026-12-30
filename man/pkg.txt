@@ -85,6 +85,8 @@ SIGNATURES
       alice@sos> pkg pack -s pack.key hello
 
     Other boards take the package once root there has added pack.key.pub.
+    A script or cron can't sign: somebody has to type the passphrase. A
+    private key among the files to pack is refused.
 
     The key is a file as ssh-keygen makes it (Ed25519, with a passphrase), so
     a computer's works here, and this one there: 'ssh-keygen -Y sign -n

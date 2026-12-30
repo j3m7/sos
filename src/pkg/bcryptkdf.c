@@ -8,6 +8,7 @@
 #include <wolfssl/wolfcrypt/settings.h>
 
 #include <wolfssl/wolfcrypt/hash.h>
+#include <wolfssl/wolfcrypt/memory.h>
 
 #include "pkg/blowfish_pi.h"
 
@@ -77,6 +78,7 @@ static void hash_end(const bcryptkdf_t *k, uint8_t out[32]) {
             encipher(k, &w[i], &w[i + 1]);
     for (unsigned i = 0; i < 32; i++)
         out[i] = (uint8_t)(w[i / 4] >> 8 * (i % 4));
+    wc_ForceZero(w, sizeof(w));
 }
 
 static bool block_begin(bcryptkdf_t *k) {
@@ -116,8 +118,11 @@ bool bcryptkdf_step(bcryptkdf_t *k, bool *failed) {
     hash_end(k, hash);
     for (unsigned i = 0; i < 32; i++)
         k->sum[i] ^= hash[i];
-    if (++k->round < k->rounds) {
+    bool more = ++k->round < k->rounds;
+    if (more)
         *failed = wc_Sha512Hash(hash, sizeof(hash), k->salt) != 0;
+    wc_ForceZero(hash, sizeof(hash));
+    if (more) {
         if (!*failed)
             hash_begin(k);
         return !*failed;

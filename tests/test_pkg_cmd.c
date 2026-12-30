@@ -99,9 +99,11 @@ shell_sub_result_t shell_sub_step(shell_t *s, shell_sub_t *sub, bool cancel) {
 }
 
 static shell_answer_fn ask_fn;
+static bool ask_secret;
 static void *ask_arg;
 void shell_ask(shell_t *s, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
-    (void)s, (void)prompt, (void)secret;
+    (void)s, (void)prompt;
+    ask_secret = secret;
     ask_fn = fn;
     ask_arg = arg;
 }
@@ -112,8 +114,12 @@ static void answer(const char *text) {
     shell_answer_fn fn = ask_fn;
     ask_fn = NULL;
     CHECK(fn != NULL);
+    size_t n = strlen(line);
+    bool secret = ask_secret;
     if (fn)
         fn(&sh, text ? line : NULL, ask_arg);
+    for (size_t i = 0; secret && text && i < n; i++)
+        CHECK_EQ(line[i], 0);                   // the shell doesn't wipe its line: who asked for a secret does
 }
 
 void sshd_fingerprint(const uint8_t *blob, uint32_t len, char *o, size_t cap) {
@@ -1809,6 +1815,15 @@ const char *shell_prompt(const shell_t *s, char buf[SHELL_PROMPT_MAX]) {
     return buf;
 }
 
+static size_t card_file(const char *path, uint8_t *to, size_t cap) {
+    fs_file_t f;
+    size_t n = 0;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, path, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_read(&f, to, cap, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    return n;
+}
+
 // `pkg key new <file>`, with the passphrase typed twice.
 static void new_key(const char *line, const char *pass, const char *again) {
     run(line);
@@ -1897,6 +1912,17 @@ TEST(not_signed_and_why) {
         if (!i)
             HAS("/home/alice/k: wrong passphrase\npkg: nothing packed\n");
     }
+    // The key made in the app's own directory, by a recipe that takes everything.
+    strcpy(sh.cwd, "/p/foil");
+    CHECK_EQ(fs_mem_put("/p/foil/PKG.in", "name: foil\nversion: 1.0\nfiles: *\n", 33), FS_OK);
+    uint8_t key[OPENSSHKEY_TEXT_MAX];
+    CHECK_EQ(fs_mem_put("/p/foil/k", key, card_file("/home/alice/k", key, sizeof(key))), FS_OK);
+    strcpy(sh.cwd, "/home/alice");
+    sign_with("pkg pack -s k /p/foil", "a passphrase");
+    HAS("/p/foil/k: a private key");
+    CHECK(failed_calls == 1 && released() && !there("/home/alice/foil-1.0.tgz"));
+    run("pkg pack /p/foil");
+    HAS("/p/foil/k: a private key");
     // New keys: too short, not the same twice, given up, no random numbers, the board not fit to make one.
     static const char *const pass[][3] = {{"short", NULL, "at least 8"}, {"a passphrase", "a passphrasE", "differ"},
                                           {NULL, NULL, "stopped"}, {"a passphrase", NULL, "stopped"}};
@@ -1974,15 +2000,6 @@ TEST(a_key_with_an_error) {
                 break;
         }
     CHECK(none > 5);
-}
-
-static size_t card_file(const char *path, uint8_t *to, size_t cap) {
-    fs_file_t f;
-    size_t n = 0;
-    CHECK_EQ(fs_open(&f, &FS_SYSTEM, path, FS_O_READ), FS_OK);
-    CHECK_EQ(fs_read(&f, to, cap, &n), FS_OK);
-    CHECK_EQ(fs_close(&f), FS_OK);
-    return n;
 }
 
 // A key and a package signed with it, for ssh-keygen to look at (tests/pkg-packed.sh).

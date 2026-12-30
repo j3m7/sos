@@ -5,6 +5,7 @@
 // (pkgplan.c), an app's PKG.in (pkgrecipe.c), and OpenSSH's signatures and the trusted keys (sshsig.c), over signatures that `ssh-keygen -Y
 // sign` made with throwaway keys. docs/design/packages.md §3, §5, §7.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -456,6 +457,21 @@ static size_t make_ssh_key(const char *name, char text[OPENSSHKEY_TEXT_MAX]) {
     return opensshkey_write(key_seed, key_pub, name, key_salt, 0x01020304, key_kdf, text);
 }
 
+static void armored(const uint8_t *blob, size_t n, char text[OPENSSHKEY_TEXT_MAX]) {
+    size_t at = (size_t)sprintf(text, "-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    word32 b64 = (word32)(OPENSSHKEY_TEXT_MAX - at - 40);
+    CHECK_EQ(Base64_Encode_NoNl(blob, (word32)n, (byte *)text + at, &b64), 0);
+    strcpy(text + at + b64, "\n-----END OPENSSH PRIVATE KEY-----\n");
+}
+
+static size_t unarmored(const char *text, size_t len, uint8_t blob[OPENSSHKEY_TEXT_MAX]) {
+    const char *from = memchr(text, '\n', len);
+    const char *to = memmem(text, len, "\n-----END", 9);
+    word32 n = OPENSSHKEY_TEXT_MAX;
+    CHECK(from && to && Base64_Decode((const byte *)from + 1, (word32)(to - from), blob, &n) == 0);
+    return n;
+}
+
 // bcrypt_pbkdf's published answer (OpenBSD's regress/lib/libutil/bcrypt_pbkdf), and that no byte is lost between blocks.
 TEST(the_key_of_a_passphrase) {
     static const uint8_t want[32] = {0x5b, 0xbf, 0x0c, 0xc2, 0x93, 0x58, 0x7f, 0x1c, 0x36, 0x35, 0x55,
@@ -522,13 +538,33 @@ TEST(an_openssh_key_that_is_refused) {
         if (!opensshkey_read(text, len, &bad) && !opensshkey_open(&bad, key_kdf, seed, name))
             CHECK(!memcmp(bad.pub, key_pub, 32));
     }
+    // Other keys and ciphers, and what a passphrase may cost: the same file with bytes of its blob changed.
+    static const struct {
+        const char *find, *put, *says;
+        size_t n;
+    } other[] = {
+        {"aes256-ctr", "aes256-cbc", "another way", 10}, {"bcrypt", "scrypt", "another way", 6},
+        {"ssh-ed25519", "ssh-ed25518", "not an Ed25519", 11}, {"\0\0\0\x20\0\0\0\1", "\0\0\3\xe9\0\0\0\1", "too many rounds", 8},
+        {"\0\0\0\x20\0\0\0\1", "\0\0\0\0\0\0\0\1", "not an OpenSSH", 8},
+        {"\0\0\0\x20\0\0\0\1", "\0\0\0\x20\0\0\0\2", "not an OpenSSH", 8},
+        {"\0\0\0\x20\0\0\0\1", "\0\0\3\xe8\0\0\0\1", NULL, 8},     // 1000 rounds: the most
+    };
+    for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+        uint8_t blob[OPENSSHKEY_TEXT_MAX];
+        size_t n = unarmored(key, len, blob);
+        uint8_t *at = memmem(blob, n, other[i].find, other[i].n);
+        CHECK(at != NULL);
+        if (!at)
+            continue;
+        memcpy(at, other[i].put, other[i].n);
+        armored(blob, n, text);
+        why = opensshkey_read(text, strlen(text), &bad);
+        CHECK(other[i].says ? why && strstr(why, other[i].says) : !why);
+    }
     // One without a passphrase, as far as that can be seen.
     static const uint8_t plain[] = "openssh-key-v1\0\0\0\0\4none\0\0\0\4none\0\0\0\0\0\0\0\1\0\0\0\x33"
                                    "\0\0\0\x0bssh-ed25519\0\0\0\x20" "0123456789abcdef0123456789abcdef" "\0\0\0\0";
-    size_t at = (size_t)sprintf(text, "-----BEGIN OPENSSH PRIVATE KEY-----\n");
-    word32 b64 = (word32)(sizeof(text) - at);
-    CHECK_EQ(Base64_Encode_NoNl(plain, sizeof(plain) - 1, (byte *)text + at, &b64), 0);
-    strcpy(text + at + b64, "\n-----END OPENSSH PRIVATE KEY-----\n");
+    armored(plain, sizeof(plain) - 1, text);
     why = opensshkey_read(text, strlen(text), &k);
     CHECK(why && strstr(why, "no passphrase"));
 }

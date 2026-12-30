@@ -59,12 +59,13 @@ void pkgsign_free(pkgsign_t *s) {
     heap_release(HEAP_FILES, s);
 }
 
-const char *pkgsign_passphrase(pkgsign_t *s, const char *pass) {
-    if (!pass[0])
+const char *pkgsign_passphrase(pkgsign_t *s, char *pass) {
+    size_t len = strlen(pass);
+    if (!len)
         return "no passphrase given";
-    return bcryptkdf_start(&s->kdf, pass, strlen(pass), s->key.salt, s->key.salt_len, s->key.rounds, OPENSSHKEY_KDF)
-               ? NULL
-               : "the hash failed";
+    bool ok = bcryptkdf_start(&s->kdf, pass, len, s->key.salt, s->key.salt_len, s->key.rounds, OPENSSHKEY_KDF);
+    wc_ForceZero(pass, len);        // the shell's line: it would stay there
+    return ok ? NULL : "the hash failed";
 }
 
 bool pkgsign_step(pkgsign_t *s, const char **why) {
@@ -133,6 +134,7 @@ static bool new_end(shell_t *sh, new_t *n, const char *what, const char *why) {
 static const char *write_new(shell_t *sh, const char *path, const char *text, size_t len, uint32_t how, bool *made) {
     fs_file_t f;
     size_t put = 0;
+    files_note_change(sh, path);
     fs_err_t err = fs_open(&f, files_cred(sh), path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | how);
     if (err != FS_OK)
         return err == FS_EXIST ? "exists; not replaced" : fs_strerror(err);
@@ -237,6 +239,8 @@ static void on_again(shell_t *sh, char *answer, void *arg) {
                           ? "the hash failed"
                           : NULL;
     wc_ForceZero(n->pass, sizeof(n->pass));
+    if (answer)
+        wc_ForceZero(answer, strlen(answer));   // the shell's line: it would stay there
     if (why) {
         new_end(sh, n, n->path, why);
         return;
@@ -252,11 +256,14 @@ static void on_first(shell_t *sh, char *answer, void *arg) {
                       : len < PASS_MIN          ? "a passphrase has at least 8 characters"
                       : len >= sizeof(n->pass)  ? "the passphrase is too long"
                                                 : NULL;
+    if (!why)
+        memcpy(n->pass, answer, len + 1);
+    if (answer)
+        wc_ForceZero(answer, len);
     if (why) {
         new_end(sh, n, n->path, why);
         return;
     }
-    memcpy(n->pass, answer, len + 1);
     shell_ask(sh, "The passphrase again: ", true, on_again, n);
 }
 

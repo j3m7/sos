@@ -394,6 +394,9 @@ static bool hash(shell_t *sh, job_t *j) {
     const char *why = j->in_open ? NULL : open_item(j, f);
     if (!why)
         why = read_item(j, &n);
+    static const char private[] = "-----BEGIN OPENSSH PRIVATE KEY-----";
+    if (!why && j->got == n && n >= sizeof(private) - 1 && !memcmp(j->buf, private, sizeof(private) - 1))
+        why = "a private key: whoever gets the package would have it";
     if (!why && n && j->got == n)               // the first piece
         f->program = !strncmp(f->path, "bin/", 4) || (n > 1 && !memcmp(j->buf, "#!", 2));
     if (!why && !n) {
