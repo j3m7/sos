@@ -387,7 +387,7 @@ static void comes(const char *name, void (*fn)(void *), act_t what, uint32_t res
             stop_at = told_after = 0;
         }
     // A stop, an answer or a line is there within a turn of the program's, and not at the end of anything.
-    CHECK(beside || (late < 30 && (what != STOP || measured > 100)));     // (a tick would come after 60)
+    CHECK(beside || (late < CORE1_USER_STOP_US && (what != STOP || measured > 100)));     // (the stop's tick comes after that)
     say("  %s%s: over after %lu us at most\n", name, beside ? ", beside a program" : "", (unsigned long)most * STEP / 50);
 }
 

@@ -73,6 +73,7 @@ case "${1:-}" in
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
+    [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
     cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays}.log
     exit $bad
     ;;

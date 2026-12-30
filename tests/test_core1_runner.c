@@ -211,11 +211,6 @@ static void polls(unsigned ms) {        // core 0's loop, every 10 ms
         core1_poll();
     }
 }
-static void until_rung(void) {
-    for (int i = 0; i < 200 && !rings; i++)
-        polls(10);
-    CHECK_EQ(rings, 1);
-}
 static void until_marked(const core1_place_t *p) {
     for (int i = 0; i < 200 && !p->mark; i++)
         polls(10);
