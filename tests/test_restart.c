@@ -26,13 +26,10 @@ void wdog_feed(void) {
         longest_unfed = now - fed_at;
     fed_at = now;
 }
-void sshd_end_all(const char *why) {
+bool sshd_end_all(const char *why) {
     CHECK(!strcmp(why, "the board is restarting"));
     CHECK_EQ(restarts, 0);
     ended++;
-}
-bool sshd_ending(void) {
-    CHECK_EQ(ended, 1);
     return now < closed_at;
 }
 
@@ -67,7 +64,6 @@ TEST(it_waits_for_the_clients_and_no_longer) {
     CHECK(restart_pending());
     CHECK_EQ(restarts, 0);              // not inside the command
     restart_poll(tunnel);
-    CHECK_EQ(ended, 1);
     CHECK_EQ(restarts, 1);
     CHECK(tunnel_polls > 10);
     CHECK(restarted_at >= closed_at && restarted_at < closed_at + 20000);

@@ -949,22 +949,21 @@ static void end_asked(void) {
     }
 }
 
-void sshd_end_all(const char *why) {
-    for (unsigned i = 0; server && i < server->max_sessions; i++) {
+bool sshd_end_all(const char *why) {
+    if (!server)
+        return false;
+    for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
         const ssh_shell_t *s = slot_shell[i];
         if (ss->cstate == CS_CONNECT)
             session_dismiss(ss, s ? &s->sh : NULL, why);
     }
-}
-
-bool sshd_ending(void) {
-    if (!server)
-        return false;
     ssh_server_service(server);
-    for (unsigned i = 0; i < server->max_sessions; i++)
-        if (ssh_server_session(server, i)->cstate == CS_CLOSING)
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        int state = ssh_server_session(server, i)->cstate;
+        if (state == CS_CLOSING || state == CS_CONNECT)
             return true;
+    }
     return false;
 }
 

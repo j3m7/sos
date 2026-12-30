@@ -30,8 +30,7 @@ void restart_poll(void (*tunnel)(void)) {
     if (!wanted)
         return;
     uint64_t until = time_us_64() + RESTART_CLOSE_US;
-    sshd_end_all("the board is restarting");
-    while (sshd_ending() && time_us_64() < until) {
+    while (sshd_end_all("the board is restarting") && time_us_64() < until) {
         wdog_feed();
         if (tunnel)
             tunnel();
