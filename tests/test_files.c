@@ -2670,7 +2670,7 @@ TEST(cp_installs_only_the_part_it_wrote) {
     CHECK(strstr(out, "another file is in the temporary file's place"));
     // Stopped: it isn't removed either.
     copy_while_moved("s", false, 0600, 5);
-    CHECK(strstr(out, "partial copy not found"));
+    CHECK(strstr(out, "partial copy not removed"));
 }
 
 TEST(a_temporary_is_installed_and_removed_only_as_itself) {

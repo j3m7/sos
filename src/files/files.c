@@ -518,6 +518,7 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
         *why = files_not_made(who, part, made);
         return FILES_NOT_INSTALLED;
     }
+    call_ahead();               // each look is a walk of the path
     if (err == FS_OK)
         err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
@@ -1213,7 +1214,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
             shell_eprintf(sh, "cp: %s\n", fs_strerror(err));
         shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy %s\n",
                      (unsigned long long)j->done, (unsigned long long)j->size,
-                     removed ? "removed" : "not found");
+                     removed ? "removed" : "not removed");
         shell_job_failed(sh);
     } else {
         const char *why;
