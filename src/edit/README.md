@@ -88,9 +88,7 @@ replace questions, and the pager's "Search: " all go through it.
   so paging forward never reads the whole file.
 - **Keys** (less-like): Space/b, j/k, d/u, g/G, Left/Right, `/` and `n`, q; Ctrl-F, Ctrl-Q, Ctrl-C
   and the arrows as in the editor. One status row: name, `lines a-b[/total]` and a percentage or
-  `END`; it shows the search prompt or a message instead. A program that opens the pager on top
-  of its own view (`view.c`, below) can take any of these keys for itself before the pager
-  sees them.
+  `END`; it shows the search prompt or a message instead.
 
 ## `list.c`: a list of rows (pure C, host tested, #966)
 
@@ -284,57 +282,6 @@ give back (`fsedit_discard()`), and `closed` isn't called.
 - The view's block and the text's are zeroed when given back; a command takes the host's memory
   first (`fshost_new()`), so the text is sized with it gone.
 
-## `fslist.c`: the list as a view (#966)
-
-The list (`list.c`) as a view of the host, for any program: keys go to the list, a search is
-stepped once a pass (the view asks to be stepped again at once while one runs), and what is the
-program's goes to its **client** (`fslist_client_t`, every callback optional):
-
-- **`open`**: Enter on a row. Typically the client opens a view on top (`fshost_open()`, the
-  pager, `fsedit_show()`).
-- **`key`**: one of the program's keys, with the cursor's row and whether `;` came before it.
-- **`answer`**: the program's question (`list_ask()`, `list_choose()`) was answered or
-  cancelled, with the cursor's row.
-- **`step`**: once a pass while the list is on top, for work without a key (a sync it follows,
-  then `list_spliced()` or `list_changed()`); it returns when it next has such work, as a
-  view's step does. The host steps only the top view: under a message being read, neither the
-  client's step nor a search runs.
-- **Work that must not pause** (decided with #1364): the host keeps
-  stepping only the top view. A program whose list step drives something the user watches (the
-  reader's sync, in the foreground) opens nothing on top while it runs: Enter and the keys that
-  would open a view say "syncing: wait, or Ctrl-C stops it", with Ctrl-C bound to stop it.
-  Work that must go on under a message being read (a sync in the background, out of scope for
-  #967) belongs to the view on top or outside the views; stepping covered views would be a
-  change to the host (#963), made when such a program needs it.
-- **`result`**: the view opened on top closed, with its result (a message was deleted from the
-  reader, a draft saved). The list is drawn again whole after it.
-- **`stop`**, once, as the view closes and its screen is still the terminal's, before it is
-  freed: end what the program runs for it (a capture it steps) and say what there is to say with
-  `fshost_say()` ("the card changed"). `cancel`: the session went away under it, so say nothing.
-- **`closed`**, once, after the view and its memory are gone: free the program's own state.
-  Called before the view under the list gets its result.
-
-A client makes the view (`fslist_new()`, with its source, title and keys) and shows it:
-`fslist_run()` as a command's first view, or `fslist_show()` over the view on top now. `q`
-closes it with result 0; the client can close it with another (`fshost_close()`), and changes it
-through `fslist_list()`. The view is one block of about 2 KB, zeroed when given back (it holds
-what was searched for and the last row read).
-
-**`listdemo [<rows>]`** (`listdemo.c`, test builds only: `-DSOS_TEST_COMMANDS=ON`) is a list of
-made-up items, 2000 without a number: the list on a board before a program uses it, and the
-short example of a client. Its items keep a number of their own, as messages keep their UID.
-Enter opens an item's details (a list on top; Enter there opens them once more, to fill the
-host's stack; `d` there deletes the item, the left arrow goes back), the right arrow opens them
-too, `t` tags, `d` or Delete deletes the row and `;d` the tagged rows (after a y/n question),
-Tab goes to the next "unread" (bold) row, `e` asks a question in the bottom row ("Note: ") and
-says the answer back, `a` brings three new items in at the top, `s` runs a "sync" that adds two
-every 300 ms while the list is used (a search goes on over them; Enter waits while it runs, and
-Ctrl-C stops it). `v` opens the pager on a made-up file in `/var/tmp` (`edit_view_file_show()`,
-below): `d` in it closes it and deletes the item, and the other keys are the pager's. `w` opens
-the file editor on top, on `listdemo.txt` in the current directory (`edit_file_show()`), and the
-list's message says how it ended. The demo claims `g` and `G` (a message says so; Home and End
-go to the ends). Arrivals and deletes are told with `list_spliced()`.
-
 ## `edit.c`: the `edit` command
 
 The file client of `fsedit.c`: the path, the read, what a leftover `<file>.~edit` means, and the
@@ -342,19 +289,6 @@ save.
 
 - Reads the file whole, straight into the editor's buffer (`fsedit_open()`, so there's never a
   second copy), then runs the editor as the host's first view (`fsedit_run()`).
-- **On top of another view:** `edit_file_show(h, path, why, cap)` opens the same file in the same
-  editor over the top view of a running host (`fsedit_show()`), from that view's key or step.
-  One function does the opening for both (`open_file()`: the path, the limits, the leftover,
-  the read), and the client's `save` and `closed` are the same, so the limits, the protected
-  paths and the save are exactly `edit`'s. What differs is where a refusal goes: `edit` prints
-  it, but over a view the shell's output is the screen, so it comes back in `why` (the same
-  sentence, no newline: too big, no memory, a directory, a missing directory on the way, a
-  read error, a full view stack, which is refused before the file is read) for the caller's
-  own bottom line, and nothing is left open. The one sentence that is not `edit`'s is "edit: no
-  card" for any card that won't mount (`edit` prints the mount's own message). A file that
-  isn't there is a new file, not a refusal. `path` is copied. How the editor ended is
-  the result the view under it gets (`fsedit.h`: `FSEDIT_SAVED`, `FSEDIT_DISCARDED`, 0 when
-  nothing was changed). The session ending with the editor open frees it as it does any view.
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
   (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
 - **Saving:** through the file layer's test of owner and mode (so `/sys` and `/var/conf` are root's), into `<file>.~edit`,
@@ -364,7 +298,7 @@ save.
   that, and says it may be incomplete (it is if the power went while a new file's first save was
   being written); if both exist it says the leftover is incomplete and will be replaced.
 
-## `view.c`: the `more` command, `edit_view()` and the pager on top (fspager.h)
+## `view.c`: the `more` command, `edit_view()`
 
 - `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
   can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
@@ -385,32 +319,6 @@ save.
 - `edit_view(sh, name, text, len)` copies the text to the heap and pages it: for any command with
   more to show than a screen (the manual pages, once there are some; nothing calls it yet).
   `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).
-- **On top of another view** (`edit_view_file_show()`, `fspager.h`), as `fsedit_show()` is to
-  `fsedit_run()`: a program that is already running a host (a list that shows one of its
-  rows) opens the pager on a file of the card over its current view, from that
-  view's key or step. It is the same view `more` runs, reading the file as the host's shell
-  does, with a **client** (`fspager_client_t`, both callbacks optional) that `more`, `man` and
-  the pipe pager don't have:
-  - **`key`**, tried before the pager's own: it returns true if it took the key, and the pager
-    never sees it (nor a key it closed the view with). This is how a program uses keys the pager
-    has a use for (`d`, `u`, `g`, `F`: delete, undelete, reply to all, ...), and the Left arrow
-    as "back" where the pager scrolls columns; the pager's Ctrl-D, Ctrl-U, Home and `<` still
-    scroll as those did. It is not asked while the pager has the keyboard for itself (a search
-    being typed, a scan running: Ctrl-C and q are the pager's then), and it arrives as the view
-    has it (Shift+Left as Left). The pager closes with result 0 when the user quits it (q, Q,
-    Ctrl-Q, Ctrl-X, Ctrl-C; a client that wants one of these takes it). The view holds no job
-    and no logic of its own: the client typically only calls `fshost_close(h, key)`, and the
-    list under it, the one view a job can drive, acts on the key in its `result`.
-  - **`closed`**, once, after the view and its memory (the file, the hold on the card) are gone
-    and before the view under it gets its `result`; `cancelled` when the session went away
-    under it. It runs while the host still counts the view on its stack, so it must not call
-    `fshost_message()`, `fshost_open()` or `fshost_close()`: only free what `arg` holds (the
-    view under it says and opens things in its `result`). `arg` must stay valid until that
-    `result` has run.
-  A file that can't be shown (not there, a directory, no card, no memory) or a full stack says
-  so on the current view's bottom line and returns false; `arg` is still the caller's and
-  `closed` is not called. The card must be mounted: the pager doesn't mount it under a full
-  screen.
 - **A command still running** (`edit_view_growing()`, from `shell_page_growing()`): the source
   is the shell's capture, marked growing before `pager_init()` (so the window is allocated
   whole). Each pass, after the keys, `view_step()` calls `shell_pipe_feed()` (one step of the
