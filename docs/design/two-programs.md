@@ -237,14 +237,16 @@ All as recommended:
 
 ## 11. Up to four (2026-12-29)
 
-The number is `CORE1_PLACES` (`src/core/core1_places.h`). Stops, the end of the task and `run_host.c` already went over all places. The turns needed one new rule.
+The number is `CORE1_PLACES` (`src/core/core1_places.h`). Stops, the end of the task and `run_host.c` already went over all places. The turns needed a new order.
 
-**Turns with more than two.** The loop goes around the places in order. A program whose wait is over doesn't go to the front: each one before it gives way after its 0.1 ms, so it waits 0.3 ms at most for
-the other three. The debt of §2 is counted against each of the others.
+**Whose turn is next** (`next()` in `core1_turns.c`). Going around the places in order, as with two, isn't fair with three: one that wakes every few milliseconds beside two that compute left one of those with 2 % of the
+core, as the turn always went on to the other, which gave it back at once. A first repair kept the turn for the one that had it, and failed for a program that works in bursts (both found in review, with QEMU). Now the
+order goes by the time each has had (`had`):
 
-**A turn is kept.** Of the programs that compute one holds the turn until it has had its 10 ms, also when one that waited comes in between; then the next one has it. Without that rule, one that wakes every few milliseconds
-beside two that compute left one of those with 2 % of the core: the turn always went on to the other one, which gave it back at once (found in the review, with QEMU). One that begins or wakes has up to 10 ms of its
-own before it joins them. So those that compute have equal parts, but for a turn or two.
+- Of those that compute, the one that has had least is next. It gives way once it is half a turn's length ahead of another, which makes turns of 10 ms. So those that compute have equal parts, however the others work and wait.
+- One whose wait is over comes before them, unless it has had 10 ms more than the one that runs (the debt of §2): then that one catches up first. Of several such, the one that had its last turn longest ago.
+- After the turn of one that waits again, one that computes has a moment (0.1 ms). A short wait is over 0.15 ms late at most beside others that compute, and 0.35 ms when a second one wakes as often (QEMU).
+- One that waited for long may be 20 ms behind at most: it can't save up time. One that computes keeps all it is short of.
 
 **Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places):
 
