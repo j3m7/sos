@@ -57,7 +57,8 @@ typedef const char *(*settings_change_fn)(sos_config_t *cfg, void *arg);
 // The one way to change a setting: settings_may_save(), then fn on a copy, then the bounds, then
 // flash, and only then the change is in use. NULL, or why nothing has changed, neither in flash nor
 // in use. The reason is ready to print, and good until the next call. Returns once flash is
-// written: a caller may restart the board right after.
+// written: a caller may restart the board right after. A change that changes nothing isn't written,
+// if both copies in flash are good.
 // A board without an owner secret gets one first (setrecords.h): at the first save of a new board and
 // after `config reset`.
 const char *settings_change(settings_change_fn fn, void *arg);
@@ -73,6 +74,8 @@ const char *settings_change(settings_change_fn fn, void *arg);
                        sizeof(((sos_config_t *)0)->field) + \
                        0 * sizeof(char[sizeof(from) == sizeof(((sos_config_t *)0)->field) ? 1 : -1]))
 const char *settings_set_bytes(size_t offset, const void *from, size_t len);
+// Write the settings as they are, for a test of the flash (`psram test`).
+const char *settings_save_again(void);
 
 // The same for what the board made itself, and for the network's settings, each a record of its own.
 // _replace: for `fw reset`, over a damaged record too (fn then gets the defaults).

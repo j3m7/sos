@@ -131,9 +131,10 @@ file instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
 Some commands also read a pipe: after a '|' they take what the command before writes, bytes and all
 ('cat f.bin | sha256sum', 'fetch <url> - | sha256sum'); up to three commands in a line. Their
-messages and errors go to the terminal, not down the pipe. When one fails, the one after it is told
-(sha256sum then prints no hash), and a '>' or tee file of the line says it is incomplete. 'man
-<command>' says which read a pipe.
+messages and errors go to the terminal, not down the pipe. When one stops before its output's end,
+the one after it is told (sha256sum then prints no hash), and a '>' or tee file of the line is said
+to be incomplete. Not so when it only had a bad result: 'sha256sum -c SUMS > report' with a file
+that differs writes the whole report, and the line fails. 'man <command>' says which read a pipe.
 
 What reaches the terminal is text, whatever the command: controls, escape sequences, invalid UTF-8
 and invisible or bidi characters show as '.'. A pipe or a '>' file gets the exact bytes. The line
@@ -255,7 +256,7 @@ pasted are left out.
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...` | any | print files ([page](../man/cat.txt)) |
 | `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
-| `mv <from> <to>`<br>`mv <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
+| `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |

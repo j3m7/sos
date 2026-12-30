@@ -106,7 +106,8 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
     (`tests/test_tls_yield.c`).
   - In one pass of the main loop the calls into wolfSSL that read (`tls_read()`, and `tls_poll()`
     in the handshake) take `TLS_PASS_TAKES` pieces from the receive buffer at most, two for a record
-    that has arrived whole; a record that brought the caller data doesn't count. Then `io_recv()`
+    that has arrived whole; records that bring the caller data get `TLS_PASS_DATA_TAKES` more, so 32
+    whole records in all at most, and never more than `TLS_PASS_BYTES` (64 KB). Then `io_recv()`
     says "nothing yet", wolfSSL keeps what it has, and the call wakes the main loop for the next
     pass.
 - **KeyUpdate:** it must be the last message of its record, as RFC 8446, section 5.1, has it

@@ -62,7 +62,7 @@ static enum {
     LEAVING,                            // over: waiting for the button to be up
 } state;
 static keymode_end_t end;
-static char line[KEYMODE_LINE + 1];
+static keymode_work_t *work;            // the line being typed is in it
 static size_t len;
 static bool too_long;
 static unsigned input;                  // which of them
@@ -76,8 +76,8 @@ static bool was_connected, said_let_go;
 const char keymode_enough[] = "";
 
 static void wipe_line(void) {
-    volatile char *v = line;
-    for (size_t i = 0; i < sizeof(line); i++)
+    volatile char *v = work->line;
+    for (size_t i = 0; i < sizeof(work->line); i++)
         v[i] = 0;
     len = 0;
     too_long = false;
@@ -105,7 +105,7 @@ static void ask(void) {
 }
 
 static void ask_confirm(void) {
-    const char *why = op->prepare ? op->prepare() : NULL;
+    const char *why = op->prepare ? op->prepare(work->text, work->inputs) : NULL;
     if (why) {
         io->write("\nNot done: ");
         io->write(why);
@@ -114,7 +114,7 @@ static void ask_confirm(void) {
     }
     state = CONFIRM;
     io->write("\n");
-    io->write(op->text);
+    io->write(op->text ? op->text : work->text);
     ask();
 }
 
@@ -160,9 +160,10 @@ static void begin(void) {
     ask_password();
 }
 
-void keymode_start(const keymode_op_t *the_op, const keymode_io_t *the_io) {
+void keymode_start(const keymode_op_t *the_op, const keymode_io_t *the_io, keymode_work_t *the_work) {
     op = the_op;
     io = the_io;
+    work = the_work;
     end = KEYMODE_RUNNING;
     wrong = 0;
     active = io->now_ms();
@@ -188,7 +189,7 @@ static void got_line(void) {
             return;
         }
         io->count_attempt();            // before the check: a restart in the middle has counted
-        bool started = !too_long && len <= KEYMODE_PASSWORD && io->check_begin(line);
+        bool started = !too_long && len <= KEYMODE_PASSWORD && io->check_begin(work->line);
         wipe_line();
         if (started)
             state = CHECKING;
@@ -197,7 +198,7 @@ static void got_line(void) {
         return;
     }
     if (state == INPUT) {
-        const char *why = too_long ? "that line is too long" : op->take(input, line);
+        const char *why = too_long ? "that line is too long" : op->take(input, work->line, work->inputs);
         if (why == keymode_enough) {
             input = op->inputs;
         } else if (why) {
@@ -209,7 +210,7 @@ static void got_line(void) {
         next_input();
         return;
     }
-    bool right = !too_long && !strcmp(line, op->answer);
+    bool right = !too_long && !strcmp(work->line, op->answer);
     if (!right) {
         stop("That isn't it.\n");
         return;
@@ -238,7 +239,7 @@ static void key(int c) {
         got_line();
     } else if (c == 0x7f || c == 0x08) {
         if (len) {
-            line[--len] = '\0';
+            work->line[--len] = '\0';
             if (state != PASSWORD)
                 io->write("\b \b");
         }
@@ -247,8 +248,8 @@ static void key(int c) {
             too_long = true;
             return;
         }
-        line[len++] = (char)c;
-        line[len] = '\0';
+        work->line[len++] = (char)c;
+        work->line[len] = '\0';
         if (state != PASSWORD) {
             char s[2] = { (char)c, '\0' };
             io->write(s);

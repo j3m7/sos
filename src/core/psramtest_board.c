@@ -666,7 +666,7 @@ static m3_rc_t m3_op(unsigned op, uint32_t *max_us, uint32_t *sum_us, uint32_t *
     flashop_set_pre_hook(m3_pre_op);
     bool ok = true, full = false;
     if (op == M3_CONFIG)
-        ok = !settings_set(wifi_powersave, settings()->wifi_powersave);    // the same again
+        ok = !settings_save_again();
     else
         ok = history_test_record(&full);
     flashop_set_pre_hook(NULL);
