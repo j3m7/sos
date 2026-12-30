@@ -29,6 +29,7 @@
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
@@ -164,10 +165,12 @@ static const char *start_hash(sums_job_t *j) {
 // Open `path` for hashing, as `who`. NULL on success, else why not (a directory, FS_ISDIR, is
 // said as such); *missing for no such file or directory, a file on the way included
 // (FS_NOTDIR).
-static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *path,
-                             bool *missing) {
+static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *typed,
+                             const char *path, bool *missing) {
     *missing = false;
-    fs_err_t err = fs_open(&j->f, who, path, FS_O_READ);
+    fs_err_t err = asdir_check(who, typed, path);
+    if (err == FS_OK)
+        err = fs_open(&j->f, who, path, FS_O_READ);
     if (err == FS_ISDIR)
         return "is a directory";
     if (err != FS_OK) {
@@ -277,7 +280,7 @@ static bool print_next(shell_t *sh, sums_job_t *j) {
         if (!path_resolve(j->dir, name, path, sizeof(path)))   // not a later `cd`'s
             why = "path too long";
         else
-            why = open_file(files_cred(sh), j, path, &missing);
+            why = open_file(files_cred(sh), j, name, path, &missing);
         if (!why)
             return true;
         say(sh, j->alg->cmd, name, why);
@@ -390,7 +393,7 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
         return NEXT_SAID;
     }
     bool missing;
-    const char *why = open_file(files_cred(sh), j, path, &missing);
+    const char *why = open_file(files_cred(sh), j, name, path, &missing);
     if (!why)
         return NEXT_OPENED;
     if (missing && j->ignore_missing) {
@@ -609,7 +612,10 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
             heap_release(HEAP_FILES, j);
             return;
         }
-        fs_err_t err = fs_open(&j->list->f, files_cred(sh), path, FS_O_READ);
+        const fs_cred_t *who = files_cred(sh);
+        fs_err_t err = asdir_check(who, j->list_name, path);
+        if (err == FS_OK)
+            err = fs_open(&j->list->f, who, path, FS_O_READ);
         if (err != FS_OK) {
             say(sh, alg->cmd, j->list_name, fs_strerror(err));
             heap_release(HEAP_FILES, j);
