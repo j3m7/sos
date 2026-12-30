@@ -62,8 +62,23 @@ static void move_gap(editor_t *ed, size_t pos) {
 // Room for n more bytes. The buffer is allocated at its limit when the editor opens, so it never
 // grows: a realloc would hold the old and the new block at once, twice the text, when the limit
 // (what the heap could spare, see edit.c) was set for one copy.
-static bool reserve(const editor_t *ed, size_t n) {
-    return ed->gap_end - ed->gap >= n;
+// The limit is on the text as saved, so that a file saved here opens here again: a CRLF file's
+// line ends take two bytes there, one in the buffer. How many more bytes fit:
+static size_t room(const editor_t *ed) {
+    size_t used = editor_len(ed) + (ed->crlf ? ed->newlines : 0);
+    return used < ed->limit ? ed->limit - used : 0;
+}
+
+static size_t newlines_in(const char *s, size_t n) {
+    size_t found = 0;
+    while (n--)
+        found += *s++ == '\n';
+    return found;
+}
+
+// Whether n more bytes, `lines` of them newlines, fit.
+static bool reserve(const editor_t *ed, size_t n, size_t lines) {
+    return n + (ed->crlf ? lines : 0) <= room(ed);
 }
 
 // The limit in words: whole KB once rounding down loses under a tenth, else bytes.
@@ -76,7 +91,8 @@ static const char *limit_words(const editor_t *ed, char *buf, size_t cap) {
 }
 
 static bool insert(editor_t *ed, const char *s, size_t n) {
-    if (!reserve(ed, n)) {
+    size_t lines = newlines_in(s, n);
+    if (!reserve(ed, n, lines)) {
         char m[80], l[24];
         snprintf(m, sizeof(m), "the text can't grow past %s", limit_words(ed, l, sizeof(l)));
         editor_message(ed, m);
@@ -86,12 +102,14 @@ static bool insert(editor_t *ed, const char *s, size_t n) {
     memcpy(ed->buf + ed->gap, s, n);
     ed->gap += n;
     ed->cursor += n;
+    ed->newlines += lines;
     ed->modified = true;
     return true;
 }
 
 static void delete(editor_t *ed, size_t pos, size_t n) {
     move_gap(ed, pos);
+    ed->newlines -= newlines_in(ed->buf + ed->gap_end, n);
     ed->gap_end += n;
     ed->modified = true;
 }
@@ -252,6 +270,7 @@ void editor_opened(editor_t *ed) {
             crlf += i > 0 && t[i - 1] == '\r';
         }
     ed->crlf = lf > 0 && crlf == lf;
+    ed->newlines = lf;
     if (ed->crlf) {
         size_t o = 0;
         for (size_t i = 0; i < len; i++)
@@ -461,7 +480,7 @@ static void undo_replace(editor_t *ed) {
     const char *put = ed->undo_done ? ed->undo_new : ed->undo_old;
     size_t wn = strlen(was), pn = strlen(put), pos = ed->undo_pos;
     sel_clear(ed);
-    if (pn > wn && !reserve(ed, pn - wn)) {
+    if (pn > wn && !reserve(ed, pn - wn, 0)) {   // what Ctrl-R asks for has no newline
         char w[24], l[24], m[96];
         snprintf(m, sizeof(m), "can't %s: %s more doesn't fit the editor's %s",
                  ed->undo_done ? "replace again" : "undo the replacement",
@@ -494,7 +513,7 @@ static void undo(editor_t *ed) {
     size_t pos = ed->undo_pos, n = ed->undo_len;
     sel_clear(ed);
     if (put_back) {
-        if (!reserve(ed, n)) {
+        if (!reserve(ed, n, newlines_in(ed->clip, ed->clip_len))) {   // the record's text
             char w[24], m[96];
             snprintf(m, sizeof(m), "can't %s: %s more doesn't fit the editor's %zu KB",
                      cut_rec ? "undo the cut" : "paste again", size_words(n, w, sizeof(w)),
@@ -680,7 +699,7 @@ static void rep_advance(editor_t *ed) {
 // Replace the match at rep_at. False, after saying why, if the text can't grow by the difference.
 static bool rep_one(editor_t *ed) {
     size_t qn = strlen(ed->last_find), wn = ed->with_len, p = ed->rep_at;
-    if (wn > qn && !reserve(ed, wn - qn)) {
+    if (wn > qn && !reserve(ed, wn - qn, 0)) {
         char m[80], l[24];
         snprintf(m, sizeof(m), "can't replace: no room past %s",
                  limit_words(ed, l, sizeof(l)));
@@ -769,7 +788,7 @@ static editor_action_t replace_key(editor_t *ed, int key) {
             rep_advance(ed);
         } else if (c == 'a') {
             size_t n = rep_count(ed), qn = strlen(ed->last_find), wn = ed->with_len;
-            if (wn > qn && n > (ed->gap_end - ed->gap) / (wn - qn)) {
+            if (wn > qn && n > room(ed) / (wn - qn)) {
                 char m[128], l[24];
                 snprintf(m, sizeof(m), "can't replace all %zu: no room past %s", n,
                          limit_words(ed, l, sizeof(l)));
@@ -972,6 +991,8 @@ static void scroll(editor_t *ed) {
     size_t cols = (size_t)ed->scr.cols;
     if (ed->top > editor_len(ed))
         ed->top = line_start(ed, editor_len(ed));
+    else if (ed->top > 0 && at(ed, ed->top - 1) != '\n')
+        ed->top = line_start(ed, ed->top);      // text above it changed length (replace, undo)
     if (ed->cursor < ed->top) {
         ed->top = line_start(ed, ed->cursor);
     } else {

@@ -32,7 +32,62 @@ static size_t take_operator(const char *in, words_t *w, int i) {
     return w->kind[i] == WORD_APPEND ? 2 : 1;
 }
 
+const char *words_unsupported(const char *line) {
+    char quote = '\0';
+    bool in_word = false, digits = false;   // digits: the word so far is a bare number
+    for (const char *p = line; *p; p++) {
+        char c = *p;
+        if (quote) {
+            if (c == quote)
+                quote = '\0';
+            else if (quote == '"' && dq_escape(p))
+                p++;
+            continue;
+        }
+        switch (c) {
+        case ';':
+            return "; isn't supported: one command a line, or quote it if it's text";
+        case '<':
+            return "< isn't supported: 'cat <file> | ...' instead, or quote it if it's text";
+        case '&':
+            if (p[1] == '&')
+                return "&& isn't supported: one command a line, or quote it if it's text";
+            if (in_word || p[1] || (p > line && p[-1] != ' '))
+                return "& works only at the end of a line, after a space; quote it if it's text";
+            break;
+        case '|':
+            if (p[1] == '|')
+                return "|| isn't supported: one command a line, or quote it if it's text";
+            in_word = false;
+            break;
+        case '>':
+            if (in_word && digits)
+                return "a number before > isn't supported (2>, 2>&1); quote it if it's text";
+            if (p[1] == '&')
+                return ">& isn't supported; quote it if it's text";
+            in_word = false;
+            break;
+        case ' ':
+            in_word = false;
+            break;
+        default:
+            digits = c >= '0' && c <= '9' && (digits || !in_word);
+            in_word = true;
+            if (c == '\'' || c == '"')
+                quote = c;
+            else if (c == '\\' && p[1])
+                p++;
+        }
+    }
+    return NULL;
+}
+
 const char *words_split(char *line, words_t *w) {
+    const char *no = words_unsupported(line);
+    return no ? no : words_split_any(line, w);
+}
+
+const char *words_split_any(char *line, words_t *w) {
     w->v = w->own_v;
     w->kind = w->own_kind;
     w->cap = SHELL_WORDS_MAX;

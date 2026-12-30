@@ -24,5 +24,9 @@ DESCRIPTION
     10 minutes: earlier, 'reboot' is refused, the task fails and the log
     says why. So an 'at boot' entry that reboots can't loop.
 
+    Refused, too, when keeping an update went wrong and left the firmware
+    in flash damaged: the board runs on, but might not start again. Flash it
+    over USB.
+
 SEE ALSO
     uptime, lua, cron, sync, poweroff

@@ -353,8 +353,7 @@ static void run(shell_t *sh, job_t *j) {
 
 void update_back(shell_t *sh) {
     static const char name[] = "the older firmware";
-    if (refused(sh, updrun_damaged() ? "the firmware in flash is damaged, and a restart might find "
-                                       "none: flash the board over USB" : NULL))
+    if (refused(sh, updrun_no_restart()))
         return;
     if (updrun_on_trial()) {
         shell_printf(sh, "restarting into the firmware from before\n");

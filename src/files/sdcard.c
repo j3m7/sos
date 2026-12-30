@@ -3179,8 +3179,6 @@ void sdcard_hold_pre_erase(uint32_t blocks) {
 }
 
 // `sd health`'s read (sdcard.h, files/vendor_read.h): the card's state and calls handed to it.
-static uint8_t vendor_probe[512] __attribute__((aligned(4)));
-
 static int vendor_driver_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
                               sdcard_unstick_t *unstick) {
     (void)ctx;
@@ -3204,9 +3202,9 @@ static void vendor_not_init(void *ctx) {
     card.state.sectors = 0;
 }
 
-static bool vendor_card_reads(void *ctx) {
+static bool vendor_card_reads(void *ctx, uint8_t *buf) {
     (void)ctx;
-    return lib_read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
+    return lib_read_blocks(&card, buf, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, bool unstick,
