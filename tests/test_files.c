@@ -2620,7 +2620,7 @@ static void tab_count(const char *name, bool is_dir, void *arg) {
 // The card reads `line` takes, with the directory's blocks pushed out of the cache first. A NULL
 // line is Tab in /d.
 static uint64_t reads_of(const char *line) {
-    run("ls /other");
+    run("ls -l /other");
     uint64_t before = fs_mem_ext4_reads();
     if (line) {
         run(line);
