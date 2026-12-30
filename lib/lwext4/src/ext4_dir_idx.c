@@ -545,6 +545,42 @@ static int ext4_dir_hinfo_init(struct ext4_hash_info *hinfo,
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether a block is one of the
+ * index nodes of a path, from the root to `last`. */
+static bool dx_path_has(const struct ext4_dir_idx_block *dx_blks,
+			const struct ext4_dir_idx_block *last, ext4_fsblk_t fblk)
+{
+	for (const struct ext4_dir_idx_block *it = dx_blks; it <= last; it++)
+		if (it->b.lb_id == fblk)
+			return true;
+	return false;
+}
+
+/* The entries an index node has room for: the root's, or a lower one's. */
+static uint32_t dx_node_space(struct ext4_sblock *sb, bool root)
+{
+	uint32_t space = ext4_sb_get_block_size(sb);
+
+	space -= root ? 2 * sizeof(struct ext4_dir_idx_dot_en) +
+			sizeof(struct ext4_dir_idx_rinfo)
+		      : sizeof(struct ext4_fake_dir_entry);
+	if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
+		space -= sizeof(struct ext4_dir_idx_tail);
+	return space / sizeof(struct ext4_dir_idx_entry);
+}
+
+/* Whether a node takes one more entry, after its position. */
+static bool dx_node_takes(struct ext4_sblock *sb,
+			  const struct ext4_dir_idx_block *node, bool root)
+{
+	const uint32_t count =
+		ext4_dir_dx_climit_get_count((void *)node->entries);
+
+	return count != 0 && count < dx_node_space(sb, root) &&
+	       node->position >= node->entries &&
+	       node->position < node->entries + count;
+}
+
 /**@brief Walk through index tree and load leaf with corresponding hash value.
  * @param hinfo      Initialized hash info structure
  * @param inode_ref  Current i-node
@@ -631,6 +667,9 @@ static int ext4_dir_dx_get_leaf(struct ext4_hash_info *hinfo,
 		r = ext4_fs_get_inode_dblk_idx(inode_ref, n_blk, &fblk, false);
 		if (r != EOK)
 			return r;
+		/* Changed by SOS: a node is in the path once. */
+		if (dx_path_has(dx_blocks, tmp_dx_blk, fblk))
+			return EXT4_ERR_BAD_DX_DIR;
 
 		r = ext4_trans_block_get(inode_ref->fs->bdev, &child_blk, fblk);
 		if (r != EOK)
@@ -713,6 +752,9 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 		r = ext4_fs_get_inode_dblk_idx(inode_ref, blk, &blk_adr, false);
 		if (r != EOK)
 			return r;
+		/* Changed by SOS: a node is in the path once. */
+		if (dx_path_has(dx_blocks, p, blk_adr))
+			return EXT4_ERR_BAD_DX_DIR;
 
 		struct ext4_block b;
 		r = ext4_trans_block_get(inode_ref->fs->bdev, &b, blk_adr);
@@ -813,7 +855,17 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 		return EXT4_ERR_BAD_DX_DIR;
 	}
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no more leaves than the
+	 * directory has blocks, as for a listing. */
+	uint64_t leaves = ext4_inode_get_size(&fs->sb, inode_ref->inode) /
+			  ext4_sb_get_block_size(&fs->sb);
+
 	do {
+		if (!leaves--) {
+			rc = EXT4_ERR_BAD_DX_DIR;
+			goto cleanup;
+		}
+
 		/* Load leaf block */
 		uint32_t leaf_blk_idx;
 		ext4_fsblk_t leaf_block_addr;
@@ -904,7 +956,8 @@ static int ext4_dir_dx_entry_comparator(const void *arg1, const void *arg2)
 }
 
 /**@brief  Insert new index entry to block.
- *         Note that space for new entry must be checked by caller.
+ *         Note that space for new entry must be checked by caller
+ *         (dx_node_takes()).
  * @param inode_ref   Directory i-node
  * @param index_block Block where to insert new entry
  * @param hash        Hash value covered by child node
@@ -959,8 +1012,6 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 {
 	struct ext4_sblock *sb = &ino_ref->fs->sb;
 	uint64_t size = ext4_inode_get_size(sb, ino_ref->inode);
-	struct ext4_dir_idx_block *it;
-	bool held = false;
 	ext4_fsblk_t fblk;
 	int r;
 
@@ -968,9 +1019,7 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 	if (r != EOK)
 		return r;
 
-	for (it = dx_blks; it <= dx_blk; it++)
-		held |= it->b.lb_id == fblk;
-	if (held || fblk == leaf) {
+	if (dx_path_has(dx_blks, dx_blk, fblk) || fblk == leaf) {
 		ext4_dbg(DEBUG_DIR_IDX, DBG_WARN "New block %" PRIu64
 			 " of i-node %" PRIu32 " is in use by its index\n",
 			 fblk, ino_ref->index);
@@ -1177,6 +1226,18 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 		return rc;
 	}
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the index entry has its
+	 * place, or nothing is moved. */
+	if (!dx_node_takes(sb, index_block, index_block == dx_blks)) {
+		ext4_block_set(inode_ref->fs->bdev, &new_data_block_tmp);
+		ext4_inode_set_size(inode_ref->inode,
+				    (uint64_t)new_iblock * block_size);
+		inode_ref->dirty = true;
+		ext4_free(sort);
+		ext4_free(entry_buffer);
+		return EIO;
+	}
+
 	split_fill(old_data_block->data, room, entry_buffer, sort, &added, at,
 		   0, mid);
 	split_fill(new_data_block_tmp.data, room, entry_buffer, sort, &added,
@@ -1268,6 +1329,15 @@ ext4_dir_dx_split_index(struct ext4_inode_ref *ino_ref,
 					     &new_iblk);
 		if (r != EOK)
 			return r;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the root has a
+		 * place for the new node, or nothing is moved. */
+		if (levels > 0 && !dx_node_takes(sb, dx_blks, true)) {
+			ext4_block_set(ino_ref->fs->bdev, &b);
+			ext4_inode_set_size(ino_ref->inode,
+					    (uint64_t)new_iblk * block_size);
+			ino_ref->dirty = true;
+			return EIO;
+		}
 
 		struct ext4_dir_idx_node *new_node = (void *)b.data;
 		struct ext4_dir_idx_entry *new_en = new_node->entries;
@@ -1462,6 +1532,13 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 						&leaf_block_addr, false);
 	if (r != EOK)
 		goto release_index;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a leaf is no node of the
+	 * index above it. */
+	if (dx_path_has(dx_blks, dx_blk, leaf_block_addr)) {
+		r = EIO;
+		goto release_index;
+	}
 
 	/*
 	 * Check if there is needed to split index node

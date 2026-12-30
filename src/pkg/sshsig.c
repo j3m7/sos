@@ -193,6 +193,10 @@ static void read_key(const char *line, size_t n, sshsig_key_t *k) {
     if (!space)
         return;
     size_t left = n - t - b - 1;
+    for (; left && space[1] == ' '; space++)            // spaces around a name aren't part of it
+        left--;
+    while (left && space[left] == ' ')
+        left--;
     if (left > SSHSIG_KEY_NAME_MAX)
         left = SSHSIG_KEY_NAME_MAX;
     for (size_t i = 0; i < left; i++)
@@ -205,7 +209,7 @@ bool sshsig_next_key(const char *text, size_t len, size_t *at, sshsig_key_t *k) 
         size_t n = nl ? (size_t)(nl - line) : len - *at;
         *at += n + (nl != NULL);
         *k = (sshsig_key_t){.line = k->line + 1};
-        if (n && line[n - 1] == '\r')
+        while (n && line[n - 1] == '\r')
             n--;
         if (!n || line[0] == '#')
             continue;

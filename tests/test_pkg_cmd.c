@@ -179,6 +179,8 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     size_t n = r->what->len - r->pos < len ? r->what->len - r->pos : len;
     if (!n)
         return -1;
+    if (n > 700)                        // in pieces, as from the network
+        n = 700;
     memcpy(buf, r->what->data + r->pos, n);
     r->pos += n;
     return (int)n;
@@ -386,7 +388,7 @@ static bool there(const char *path) {
 }
 
 static bool holds(const char *path, const char *text) {
-    char got[512];
+    static char got[1 << 15];
     size_t n = 0;
     return fs_mem_get(path, got, sizeof(got), &n) == FS_OK && n == strlen(text) && !memcmp(got, text, n);
 }
@@ -1246,6 +1248,42 @@ TEST(downloads) {
     clean("/var");
 }
 
+// A download goes to the card a whole block at a time, whatever the pieces it comes in.
+TEST(a_download_is_written_in_blocks) {
+    static char data[20001];
+    uint32_t x = 1;
+    for (unsigned i = 0; i < sizeof(data) - 1; i++) {   // hardly compresses
+        x = x * 1664525u + 1013904223u;
+        data[i] = (char)('!' + (x >> 24) % 90);
+    }
+    const entry_t noisy[] = {{"apps/foil/foil.lua", data}, {NULL, NULL}};
+    setup();
+    index_text[0] = '\0';
+    offer("foil", "1.0", "", noisy, &key_mine);
+    CHECK(tgz_len > 3 * 4096 && tgz_len % 4096);
+    unsigned blocks = (unsigned)(tgz_len + 4095) / 4096;
+    strcpy(strstr(index_text, "size: "), "size: 99999\n");      // refused at its end: nothing else is written
+    serve_index();
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("pkg install foil");
+    HAS("foil-1.0.tgz: shorter than the index says");
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, blocks);
+    for (unsigned nth = 1; nth <= blocks; nth++) {              // an error in any, the last one too, is told
+        fs_mem_fail(FS_MEM_WRITE, nth, FS_IO);
+        run("pkg install foil");
+        CHECK(!strstr(out, "shorter than") && strstr(out, "foil-1.0.tgz: "));
+        fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+        clean("/var");
+    }
+    unserve_last();
+    snprintf(strstr(index_text, "size: "), 20, "size: %u\n", (unsigned)tgz_len);
+    serve_index();
+    run("pkg install foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/apps/foil/foil.lua", data));
+    clean("/var");
+}
+
 TEST(a_repository_that_lies) {
     // An older package behind a newer number; a size that isn't so; no such file; not signed.
     setup_repository();
@@ -1419,8 +1457,60 @@ TEST(keys) {
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
     run("pkg key remove again");
     CHECK(holds(CARD_PKG_KEYS, pub_mine));
+    CHECK(strstr(out, "2 keys") == NULL);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove someone");              // by the first of its names as well
+    CHECK(holds(CARD_PKG_KEYS, pub_mine));
     run("pkg list");
     HAS("[signed by a key that isn't trusted]");
+    // Two keys under one name go together.
+    int bare = (int)(strlen(pub_other) - strlen(" someone\n"));
+    snprintf(twice, sizeof(twice), "%s%.*s julio's\n# end\n", pub_mine, bare, pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove julio's");
+    HAS("2 keys removed");
+    CHECK(holds(CARD_PKG_KEYS, "# end\n"));
+    run("pkg key");
+    HAS("no trusted keys");
+    // All of them or none, and nothing said to be removed, when the file can't be saved.
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    logged[0] = '\0';
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    run("pkg key remove julio's");
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(holds(CARD_PKG_KEYS, twice));
+    CHECK(strstr(out, "removed") == NULL && strstr(logged, "no longer trusted") == NULL);
+    // Spaces and line ends around a name aren't part of it.
+    snprintf(twice, sizeof(twice), "%.*s  julio's \r\r\n", bare, pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key");
+    HAS("  julio's\n");
+    run("pkg key remove julio's");
+    CHECK(holds(CARD_PKG_KEYS, ""));
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine));
+    fs_mem_put("/p/k.pub", twice, strlen(twice));
+    run("pkg key add /p/k.pub");
+    HAS("another key has this name");
+    snprintf(twice, sizeof(twice), "%.*s \r\r\n", bare, pub_other);
+    fs_mem_put("/p/k.pub", twice, strlen(twice));
+    run("pkg key add /p/k.pub");
+    HAS("the key has no name");
+    fs_mem_put("/p/k.pub", pub_other, strlen(pub_other));
+    // The list is looked at again when the question is answered.
+    fs_mem_put(CARD_PKG_KEYS, "", 0);
+    run("pkg key add /p/k.pub");
+    fs_mem_put(CARD_PKG_KEYS, pub_other, strlen(pub_other));
+    answer("yes");
+    HAS("trusted already");
+    CHECK(holds(CARD_PKG_KEYS, pub_other));
+    fs_mem_put(CARD_PKG_KEYS, "", 0);
+    run("pkg key add /p/k.pub");
+    snprintf(twice, sizeof(twice), "%.*s someone\n", (int)(strlen(pub_mine) - strlen(" julio's\n")), pub_mine);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    answer("yes");
+    HAS("another key has this name");
+    CHECK(holds(CARD_PKG_KEYS, twice));
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine));
     // What can't be added.
     fs_mem_put("/p/k.pub", "ssh-rsa AAAA me\n", 16);
     run("pkg key add /p/k.pub");
@@ -2176,6 +2266,6 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
-          RUN(downloads); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
+          RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)
