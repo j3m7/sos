@@ -9,6 +9,7 @@
 // (files_cred()), which refuses a mode to anyone but the file's owner and root, and an owner to
 // anyone but root (fs_set_mode(), fs_set_owner()).
 
+#include "files/asdir.h"
 #include "files/modes.h"
 
 #include <stdio.h>
@@ -194,6 +195,8 @@ typedef struct {
     uint16_t uid, gid;              // chown's
     bool set_uid, set_gid;          // which of them
     bool record;                    // the argument's walk made a change root's record keeps
+    bool early;                     // -R changed the directory the walk is entering before it did
+    shell_t *sh;
     files_hold_t hold;
     const fs_cred_t *who;           // the shell's (files_cred()): every change is made as it
 } modes_job_t;
@@ -229,12 +232,29 @@ static bool in_gates(const char *path) {
     return !strncmp(path, CARD_SYS_BIN, n) && (path[n] == '/' || path[n] == '\0');
 }
 
-// One entry changed; `st` its stat (kind and mode). Links and special files are passed over.
-static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_t *st) {
+// One entry changed; `st` its stat as the walk read it. Links and special files are passed over.
+// The change is made by path, and a directory above may have been renamed since the walk opened
+// the one it reads: so the path is looked up again here, in the same pass as the change, the change
+// is worked out from what is there now (left in `st`), and an entry that is no longer the one read
+// is left alone. "/" has no walked identity and can't be renamed.
+static void change(shell_t *sh, modes_job_t *j, const char *path, fs_stat_t *st) {
     if (st->kind != FS_KIND_FILE && st->kind != FS_KIND_DIR)
         return;
-    fs_err_t err;
-    if (j->chown) {
+    bool root = !strcmp(path, "/");
+    fs_id_t read = st->id;
+    fs_err_t err = fs_stat(j->who, path, st);
+    if (err != FS_OK && root) {
+        *st = (fs_stat_t){.kind = FS_KIND_DIR};     // as the walk gives it
+        err = FS_OK;
+    }
+    if (err == FS_OK && !root && (st->id.ino != read.ino || st->id.gen != read.gen)) {
+        say(sh, j, path, "changed meanwhile: left as it is");
+        j->failed = true;
+        return;
+    }
+    if (err != FS_OK) {
+        // (nothing to work it out from)
+    } else if (j->chown) {
         err = fs_set_owner(j->who, path, j->set_uid ? j->uid : st->uid,
                            j->set_gid ? j->gid : st->gid);
     } else {
@@ -246,6 +266,45 @@ static void change(shell_t *sh, modes_job_t *j, const char *path, const fs_stat_
     } else if (j->chown || (fs_cred_is_root(j->who) && st->uid != 0) || in_gates(path)) {
         j->record = true;           // a change of owner, root's of someone else's file, or a gate's
     }
+}
+
+// -R's: the walk can't open a directory it is about to enter. Its owner (or root) changes it now
+// and not after, as its new mode may be what lets it be read.
+static bool change_locked(void *ctx, const char *path, fs_stat_t *st) {
+    modes_job_t *j = ctx;
+    if (!fs_cred_is_root(j->who) && st->uid != j->who->uid)
+        return false;
+    if ((st->mode & 0500) == 0500)
+        return false;               // its owner may open it: what is shut is above it
+    change(j->sh, j, path, st);
+    j->early = true;
+    return true;
+}
+
+// Without -R the path alone: looked up and changed, never opened, so a directory its owner can't
+// read or enter is changed as a file is.
+static void change_named(shell_t *sh, modes_job_t *j, fs_stat_t *st) {
+    const char *path = j->path[j->cur];
+    fs_err_t err = FS_OK;
+    if (!strcmp(path, "/"))
+        *st = (fs_stat_t){.kind = FS_KIND_DIR};
+    else
+        err = fs_stat(j->who, path, st);
+    if (err == FS_OK && st->kind != FS_KIND_DIR && path_names_dir(j->arg[j->cur]))
+        err = FS_NOTDIR;
+    if (err != FS_OK) {
+        say(sh, j, j->arg[j->cur], fs_strerror(err));
+        j->failed = true;
+    } else {
+        change(sh, j, path, st);
+    }
+}
+
+// The walk of the argument at j->cur, begun.
+static void begin_walk(modes_job_t *j) {
+    walk_start(&j->walk, j->who, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
+    j->walk.locked = change_locked;
+    j->walk.locked_ctx = j;
 }
 
 // Root's changes are recorded (users.md §8.4): every chown, a chmod by root that changed a file
@@ -268,15 +327,6 @@ static void record(shell_t *sh, modes_job_t *j) {
                      what, j->path[j->cur]);
 }
 
-// The path an argument names, changed: its own stat (the walk gives the root none).
-static void change_top(shell_t *sh, modes_job_t *j, const fs_stat_t *walked) {
-    const char *path = j->path[j->cur];
-    fs_stat_t st = *walked;
-    if (!strcmp(path, "/") && fs_stat(j->who, path, &st) != FS_OK)
-        st = *walked;
-    change(sh, j, path, &st);
-}
-
 // Start the next argument's walk; false when there is none.
 static bool next_arg(shell_t *sh, modes_job_t *j) {
     record(sh, j);
@@ -284,7 +334,7 @@ static bool next_arg(shell_t *sh, modes_job_t *j) {
     if (++j->cur >= j->nargs)
         return false;
     memset(&j->walk, 0, sizeof(j->walk));
-    walk_start(&j->walk, j->who, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
+    begin_walk(j);
     return true;
 }
 
@@ -315,6 +365,12 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the client to read
         fs_stat_t st;
         int err;
+        if (!j->recursive) {
+            change_named(sh, j, &st);
+            if (!next_arg(sh, j))
+                return modes_end(sh, j, NULL);
+            continue;
+        }
         walk_event_t e = walk_next(&j->walk, &st, &err);
         int depth = walk_depth(&j->walk);
         bool top = (e == WALK_FILE && depth == 0) || (e == WALK_ENTER && depth == 1);
@@ -324,12 +380,9 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
             if (top && e == WALK_FILE && path_names_dir(j->arg[j->cur])) {
                 say(sh, j, j->arg[j->cur], fs_strerror(FS_NOTDIR));
                 j->failed = true;
-            } else if (top)
-                change_top(sh, j, &st);
-            else
-                change(sh, j, walk_path(&j->walk), &st);
-            if (top && e == WALK_ENTER && !j->recursive && !next_arg(sh, j))
-                return modes_end(sh, j, NULL);
+            } else if (!(e == WALK_ENTER && j->early))
+                change(sh, j, top ? j->path[j->cur] : walk_path(&j->walk), &st);
+            j->early = false;
             break;
         case WALK_ERROR:
             if (depth == 0)
@@ -339,6 +392,7 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
             else                                // (too deep: the directory, left as it was)
                 say(sh, j, walk_path(&j->walk), walk_strerror(err));
             j->failed = true;
+            j->early = false;
             break;
         case WALK_LEAVE:
         case WALK_MORE:
@@ -450,6 +504,7 @@ static void run(shell_t *sh, int argc, char **argv, bool chown) {
     j->chown = chown;
     j->recursive = recursive;
     j->who = who;
+    j->sh = sh;
     if (chown) {
         char owner[2 * 17 + 2];
         snprintf(owner, sizeof owner, "%s", spec);
@@ -480,12 +535,33 @@ static void run(shell_t *sh, int argc, char **argv, bool chown) {
         heap_release(HEAP_FILES, j);
         return;                             // (it said why, and failed the command)
     }
+    // An argument whose ".." can't be followed (asdir.h) is said and left out; the rest still go.
+    int n = 0;
+    for (int k = 0; k < j->nargs; k++) {
+        fs_err_t walk = asdir_dots(j->who, sh->cwd, j->arg[k]);
+        if (walk != FS_OK) {
+            say(sh, j, j->arg[k], fs_strerror(walk));
+            j->failed = true;
+            continue;
+        }
+        if (n != k) {
+            memcpy(j->path[n], j->path[k], PATH_LEN);
+            memcpy(j->arg[n], j->arg[k], PATH_LEN);
+        }
+        n++;
+    }
+    j->nargs = n;
+    if (!n) {
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
     // Root's changes to a protected path are recorded (files_note_change()); a refusal is said
     // by the walk, with the layer's answer.
     for (int k = 0; k < j->nargs; k++)
         files_note_change(sh, j->path[k]);
     j->cur = 0;
-    walk_start(&j->walk, j->who, j->path[0]);
+    begin_walk(j);
     j->hold = files_hold();
     shell_run_job(sh, modes_step, j);
 }

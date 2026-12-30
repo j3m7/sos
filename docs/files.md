@@ -25,7 +25,7 @@ shell, SSH included, and each shell has its own working directory:
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
 | `gunzip [-k] [-f] <file>...`, `zcat <file>` | decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
 | `gzip [-k] [-f] [-1..-9] <file>...` | compress `x` to `x.gz` ([below](#gzip-files)) |
-| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
+| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
 | `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
@@ -48,8 +48,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
   error or a full card removes the `.part` and leaves an existing `<to>` as it was.
-- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar` (`x` and
-  `c` with `-f`), `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
+- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar x`,
+  `tar c -f`, `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
   finished `.part` over the old file. The name always has the old file or the new one, whole,
   also when the power goes in between; no other name is used on the way. A reset can leave the
   `.part`.
@@ -311,11 +311,14 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   path would be over 511 bytes, paths over 32 directories deep (the target's counted, so
   `rm -r` reaches everything a run unpacked; the command fails at its end), links, devices and
   FIFOs are skipped with the reason, and the rest is extracted. A path you may not write (by its owner and
-  mode) is skipped with `permission denied`, as for `cp`.
-- **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
-  and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,
-  removing only the current `.part`. An existing file is skipped unless `-f` (which here means
-  overwrite, not "archive file" as on Unix). A file in a directory whose path is too long for a
+  mode) is skipped with `permission denied`, as for `cp`. A sparse file is refused by name.
+- **The command fails** when an entry that should be there isn't, and the rest is still extracted or
+  archived. A file that `-k` keeps is such an entry; links, devices, FIFOs and the archive itself
+  are not (`man tar`, RESULT).
+- **Nothing half-written:** each file is written to `<name>.part` and renamed at its end;
+  Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`, removing only the current
+  `.part`. An existing file is replaced, as on Linux, in one step, so the name has the old file or
+  the new one; `tar xkf` keeps it. A file in a directory whose path is too long for a
   `.part` beside it is written through the target directory (see "`tar x` and `unzip` write a
   deep file through the target directory" above).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file

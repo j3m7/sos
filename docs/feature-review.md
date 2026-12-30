@@ -663,9 +663,8 @@ Keep one SSH session open beside the console.
     You should see: `a.txt` with the date it has on your computer (the archive's time,
     set as each file is closed, #557 and #681), not the time of the extraction.
 15. The same `tar xvf` again.
-    You should see: each file, `README` and `readme` both, skipped with `exists (-f replaces
-    it)`. With `-f` added after the archive they are replaced (on this board `-f` means
-    overwrite; the archive is always the word after the mode).
+    You should see: each file, `README` and `readme` both, extracted again: they are replaced,
+    as on Linux. `tar xkvf` with the same words keeps them: `exists, kept (-k)` for each.
 16. `tar xf /review/bad.tar -C /review/out`
     You should see: the entry skipped as `unsafe path`, then `0 files, 0 directories, 1 skipped:
     0 bytes in ...` with its time and rate.
@@ -686,7 +685,7 @@ Keep one SSH session open beside the console.
     You should see: `tar: ../review: unsafe path`, then `tar: nothing to archive; bad2.tar not
     made`; and `tar: nothing-here: no such file or directory`, then `tar: nothing to archive;
     none.tar not made`. Neither leaves a `.tar` or `.part` behind (`ls`). (A `..` or missing
-    path beside good ones is only skipped: the archive is made from the rest.)
+    path beside good ones is skipped: the archive is made from the rest, and the command fails.)
 21. **[host]** In `~/sos-review`: `sftp $B`, `get /review/back.tgz`, `bye`, then
     `tar tzvf back.tgz`
     You should see: the tree read by your computer's tar: files `-rw-r--r--`, directories

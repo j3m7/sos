@@ -245,6 +245,8 @@ static void user_del(shell_t *sh, const char *name) {
         if (entries)
             shell_eprintf(sh, "removed %u scheduled entr%s of %s%s\n", entries,
                           entries == 1 ? "y" : "ies", name, stopped ? " and stopped its task" : "");
+        else if (stopped)
+            shell_eprintf(sh, "stopped %s's scheduled task\n", name);
         files_cred_removed((uint16_t)uid);
     }
     // Every other record's groups are read again: the user is in none now (groups.md §3.1).

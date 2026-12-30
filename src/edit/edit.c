@@ -463,6 +463,11 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     size_t size;
     if (!sdcard_mount(sh))
         return false;
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, file);
+    if (walk != FS_OK) {
+        shell_printf(sh, "edit: %s\n", fs_strerror(walk));
+        return false;
+    }
     if (!stat_file(sh, e->path, true, &exists, &size))
         return false;
     if (path_names_dir(file)) {             // `edit x/`: no file is opened or made by that name
@@ -560,6 +565,12 @@ static void session_drop(edit_t *e, fsedit_t *v) {
 void edit_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
         shell_printf(sh, "usage: edit <file>\n");
+        return;
+    }
+    // Before the screen is touched: a pipe's reader would end the editor with the terminal still its.
+    if (shell_output_piped(sh)) {
+        shell_eprintf(sh, "edit: it needs the whole screen: not in a pipe or a script\n");
+        shell_job_failed(sh);
         return;
     }
     // The host first: what the text may take (fsedit_open()) is counted with its memory gone.

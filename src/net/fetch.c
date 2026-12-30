@@ -314,8 +314,8 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         j->open = false;
     }
     if (how != END_DONE && j->created && !files_card_changed(j->hold))
-        files_remove_made(j->who, j->part, &j->part_id);  // a cut download never looks finished (unless
-                                                // the name is on another card now, #446)
+        // A cut download never looks finished (unless the name is on another card now, #446).
+        files_remove_made(sh, "fetch", j->who, j->part, &j->part_id);
     bool kept = j->kept;
 #else
     bool kept = false;
@@ -520,6 +520,11 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
         return false;
     // The shell's cred, kept for the job's steps: the same whatever becomes of the session.
     j->who = files_cred(sh);
+    fs_err_t walk = asdir_dots(j->who, sh->cwd, file ? file : "");
+    if (walk != FS_OK) {
+        shell_eprintf(sh, "fetch: %s: %s\n", file, fs_strerror(walk));
+        return false;
+    }
     uint8_t kind;
     bool dir = !strcmp(j->path, "/") || (kind_at(j->who, j->path, &kind) == FS_OK &&
                                          kind == FS_KIND_DIR);

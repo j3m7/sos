@@ -97,6 +97,7 @@
 #include <ext4_super.h>
 #include <ext4_types.h>
 
+#include "core/wdog.h"
 #include "fs/ext4_mem.h"
 #include "generated/ext4_config.h"      // ext4_user_calloc() and ext4_user_free()
 
@@ -148,6 +149,19 @@ static e4_dir_t *hdir(fs_dir_store_t *s) {
 
 static const e4_dir_t *chdir_(const fs_dir_store_t *s) {
     return (const e4_dir_t *)(const void *)s;
+}
+
+// The host tests that link no wdog.c feed nothing.
+#pragma weak wdog_feed
+
+// The most times one call goes on after lwext4's EAGAIN, 256 blocks without a name each: 32,768
+// blocks (128 MB of 4 KB ones) that held names once, a million and more of them. A card reads them in two minutes
+// or less; a directory with more isn't listed or removed.
+#define EMPTY_STEPS 128
+
+static void empty_step(void) {
+    if (wdog_feed)
+        wdog_feed();
 }
 
 // --- state ----------------------------------------------------------------------------------
@@ -1566,7 +1580,7 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
     fs_err_t err = dir_same(d);
     if (err != FS_OK || d->ended)
         return err;
-    for (;;) {
+    for (int steps = 0;;) {
         bool first = d->pos == 0;
         uint32_t major = first ? 0 : (uint32_t)((d->pos - 1) >> 32);
         uint32_t minor = first ? 0 : (uint32_t)(d->pos - 1);
@@ -1579,6 +1593,9 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
             d->ended = true;
             return call_end(EOK, false);        // the end, and it stays the end
         }
+        const bool on = r == EAGAIN && ++steps < EMPTY_STEPS;     // only empty blocks up to here
+        if (r == EAGAIN)
+            r = on ? EOK : EIO;
         err = call_end(r, false);
         if (err != FS_OK) {
             st->name[0] = 0;
@@ -1586,6 +1603,10 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
         }
         d->pos = ((uint64_t)major << 32 | minor) + 1;
         d->last_ino = ino;
+        if (on) {
+            empty_step();
+            continue;
+        }
         if (!strcmp(st->name, ".") || !strcmp(st->name, "..") || !fs_name_listable(st->name) ||
             (d->ino == ROOT_INO && !strcmp(st->name, RM_NAME)))
             continue;
@@ -1702,9 +1723,16 @@ static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
 // Whether directory `ino` has an entry besides "." and "..".
 static fs_err_t dir_empty(uint32_t ino) {
     bool empty = false;
-    call_start();
-    fs_err_t err = call_end(ext4_dir_is_empty(MP, ino, &empty), true);    // a call that writes
-    return err != FS_OK ? err : empty ? FS_OK : FS_NOTEMPTY;
+    uint64_t pos = 0;
+    for (int steps = 0; steps < EMPTY_STEPS; steps++) {
+        call_start();
+        const int r = ext4_dir_is_empty(MP, ino, &pos, &empty);
+        fs_err_t err = call_end(r == EAGAIN ? EOK : r, true);       // a call that writes
+        if (err != FS_OK || r == EOK)
+            return err != FS_OK ? err : empty ? FS_OK : FS_NOTEMPTY;
+        empty_step();
+    }
+    return FS_CORRUPT;                          // nothing was changed: the card stays writable
 }
 
 // --- the background removal (decision 29) ---------------------------------------------------
@@ -2118,9 +2146,9 @@ static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
 }
 
 // One step of file `ino`, which `path_a` names: cut as far as one transaction may, or `last` set
-// and nothing done when that is all it has left. Blocks more than a step past the file's size are
-// damage: lwext4 would free them in one transaction (a size under a step), or not at all (a size
-// of 0), so the card goes read-only (decision 34) rather than either.
+// and nothing done when that is all it has left. Its blocks may reach past its size (a file another
+// system preallocated). Blocks still there past where the step cut are damage no step frees, and
+// the card goes read-only (decision 34).
 static fs_err_t one_step(uint32_t ino, bool *last) {
     uint64_t mapped = 0, size = 0, step = 0;
     uint32_t links = 0;
@@ -2131,8 +2159,6 @@ static fs_err_t one_step(uint32_t ino, bool *last) {
     if (err != FS_OK)
         return err;
     call_start();
-    if (links == 1 && mapped > FS_EXT4_STEP && size <= mapped - FS_EXT4_STEP)
-        return call_end(EIO, true);
     if (links != 1 || !step) {
         *last = true;
         return call_end(EOK, false);
@@ -2146,7 +2172,13 @@ static fs_err_t one_step(uint32_t ino, bool *last) {
         if (r == EOK)
             r = c;
     }
-    return call_end(r, true);
+    err = call_end(r, true);
+    if (err != FS_OK)
+        return err;
+    const uint64_t cut = step;
+    call_start();
+    r = inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step);
+    return call_end(r == EOK && mapped > cut ? EIO : r, true);
 }
 
 // The steps of a cut of `f` to `to` but the last, each a call of its own: it asks for a step's

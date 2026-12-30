@@ -106,6 +106,11 @@ two sizes, holes included. With the changes:
   the new one, and the block map's release loop ran for about 4 billion blocks.
 A sparse file SOS made (none so far) is removed in fewer transactions the same way.
 
+A file's blocks may also reach past its size: another system preallocated them (`fallocate -n`). A
+truncation, an emptying open and a removal cut from where they end (`ext4_fs_cut_from()`), in the same
+steps; the size stays the smaller of the old and the new one. For a directory it is the size, as
+before. `tests/test_ext4_alloc.c`.
+
 ### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as an option.
@@ -209,8 +214,10 @@ inode 0 (the removal clears it in the cached block both share); otherwise `EIO`.
 
 SOS's rule (docs/design/ext4.md §5.2). `ext4_dir_rm()` returns `ENOTEMPTY`, before it changes
 anything, for a directory with an entry other than `.` and `..`; upstream's removes the tree under
-it. `ext4_dir_is_empty()` gives the same answer by inode number, for the file layer to ask first.
-The walk of the tree is left as it was, and no longer goes down.
+it. `ext4_dir_is_empty()` gives the same answer by inode number, for the file layer to ask first: 256
+blocks at a time, `EAGAIN` between them, so that its caller can do something in between.
+The walk of the tree is left as it was, and no longer goes down. The directory the name is taken from
+is the one the path led through, not what `..` says.
 
 ### `src/ext4_balloc.c`, `src/ext4_ialloc.c`: freeing what is free is EIO
 
@@ -751,6 +758,55 @@ The buffer in which a split sorts the names is one block, as the names' offsets 
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
 
+### `src/ext4_balloc.c`: the place to look for a block first is a hint
+
+SOS's fix, a candidate for upstream.
+
+`ext4_balloc_alloc_block()` takes a goal, most often the block after the file's last one. A goal past
+the volume's last group was `EIO`: on a volume that ends with a whole group (32,768 blocks of 4 KB),
+that is the goal once the volume's last block belongs to the file. So the card was taken for damaged
+and became read-only where it was only full, or not even that. A file with holes from another system
+can have such a goal anywhere. The search now starts at the first data block then, and
+`ext4_balloc_try_alloc_block()` answers that such a block isn't free.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: "never used" counts only with checksums
+
+SOS's fix, a candidate for upstream.
+
+`ext4_fs_get_block_group_ref()` makes a group's bitmap, or its inode table, new and empty when the
+group's descriptor has `BLOCK_UNINIT` or `INODE_UNINIT`. The flags belong to volumes whose descriptors
+have checksums (`uninit_bg`, `metadata_csum`), and Linux passes over them elsewhere. On a volume
+without checksums, as SOS makes them, such a flag comes from a damaged descriptor, and obeying it
+emptied structures that were in use, at the mount already. The flags are now obeyed on volumes with
+one of the two features and while `ext4_mkfs()` makes a volume (`fs->formatting`: they are its note to
+itself, see below).
+
+`tests/test_ext4_alloc.c`, with a volume of Linux's `mkfs.ext4 -O uninit_bg` for the first kind.
+
+### `src/ext4_ialloc.c`: reserved inodes aren't given out
+
+SOS's fix, a candidate for upstream.
+
+`ext4_ialloc_alloc_inode()` took the first inode the bitmap showed free, also one of the reserved ones
+below the superblock's `s_first_ino`: with a damaged bitmap a new file could become the root or the
+journal. The search in the first group now starts after them, except in a format, which makes them.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_mkfs.c`: the backup superblocks' places in 64 bits (`write_sblocks()`)
+
+SOS's fix, a candidate for upstream.
+
+The place was a product of 32-bit numbers. On a volume of more than 6 GB (4 KB blocks) the backups of
+the groups from 49 on were written low in the volume, before anything else was there, and were missing
+in their groups. The main superblock was right, and the first backups, but for the group
+number in one or two of them on a volume of more than 90 GB. A volume made before the change keeps
+its missing backups; nothing else is wrong with it.
+
+`tests/test_ext4_alloc.c`.
+
 ### `src/ext4_dir_idx.c`: a full leaf is divided with the new name counted (`ext4_dir_dx_split_data()`)
 
 SOS's fix, a candidate for upstream.
@@ -780,10 +836,11 @@ share.
 
 The way to a name leads from the index's root through at most one node below it to a leaf. The walk
 now takes a node only if it isn't on the way already (`dx_path_has()`), and an addition only a leaf
-that isn't. A node on the way twice is a damaged index, as a wrong limit is; a leaf that is one of the
-nodes is `EIO`. Before an entry is put into a node, its count is compared with the size of a block
-(`dx_node_takes()`), and nothing is moved when there is no place for it. A lookup looks at no more
-leaves than the directory has blocks, as a listing does.
+that isn't, and that isn't one of the root's nodes (`dx_root_names()`). A node on the way twice is a
+damaged index, as a wrong limit is; a leaf that is one of the nodes is `EIO`. Before an entry is put
+into a node, its count is compared with the size of a block (`dx_node_takes()`), and nothing is moved
+when there is no place for it. A lookup looks at no more leaves than the directory has blocks, as a
+listing does.
 
 `tests/test_ext4_dir_paths.c`; `tests/fuzz/corpus/ext4/seed-4k-clean-dir-node`.
 
@@ -795,6 +852,32 @@ SOS's fix, a candidate for upstream.
 mount to the next. When a larger card had got so many files that it was past the last group of a
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
+
+### `src/ext4_dir_idx.c`, `include/ext4.h`: how much of an index one call walks
+
+A look-up, and a step of a listing, go on to the next leaf while names of one hash may be there: at
+most `DX_CHAIN_MAX` (640) leaves. A directory takes no more names of a hash that has `DX_CHAIN_FULL`
+(512) leaves: `ext4_dir_dx_takes()` says so, `ENOSPC`, before a call changes anything. A listing
+expects the leaves in the order of their hashes, and passes at most `DX_STRAY_MAX` (8) whose names all
+belong before them. Past either the index counts as damaged, as elsewhere. Blocks whose names were all
+removed are ordinary: after `DX_EMPTY_STEP` (256) of them, leaves of a hash it has passed among them,
+`ext4_dir_entry_after()` answers `EAGAIN` with the key to go on from, so that its caller can do
+something in between; `fs_ext4.c` feeds the watchdog there.
+
+`tests/test_ext4_bounds.c`.
+
+### `src/ext4.c`: a write that stops keeps the blocks it wrote (`ext4_fwrite()`)
+
+When a block can't be had, the call keeps what it wrote and the file's new size. It does so once
+the data of those blocks is written; if that fails, the call ends with the error, as any other.
+
+`tests/test_ext4_bounds.c`.
+
+### `src/ext4_extent.c`: damage found while a file is cut is `EIO`
+
+`ext4_extent_remove_space()` returns it to the caller.
+
+`tests/test_ext4_bounds.c`.
 
 ### `src/ext4_dir_idx.c`: a read that fails isn't a damaged index
 

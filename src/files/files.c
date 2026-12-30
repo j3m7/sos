@@ -294,13 +294,20 @@ void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
 }
 
 // Resolve an argument against the shell's working directory and make sure the card is mounted.
-static bool resolve(shell_t *sh, const char *arg, char *out) {
+static bool resolve(shell_t *sh, const char *cmd, const char *arg, char *out) {
     if (!path_resolve(sh->cwd, arg ? arg : "", out, PATH_LEN)) {
         shell_eprintf(sh, "path too long\n");
         shell_job_failed(sh);
         return false;
     }
-    return sdcard_mount(sh);                // says why, and fails the command, if it can't
+    if (!sdcard_mount(sh))
+        return false;                       // (it said why, and failed the command)
+    fs_err_t err = asdir_dots(files_cred(sh), sh->cwd, arg ? arg : "");
+    if (err != FS_OK) {
+        files_say(sh, true, cmd, arg, ": ", fs_strerror(err), NULL);
+        shell_job_failed(sh);
+    }
+    return err == FS_OK;
 }
 
 // What is at `path`, looked up as `who`: its kind (fs_kind_t), or minus the lookup's error (no
@@ -459,12 +466,22 @@ const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t
                               : fs_strerror(err);
 }
 
-bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const char *path,
+                       const fs_id_t *made) {
     fs_err_t err;
     int at = made_at(who, path, made, &err);
-    if (at == MADE_SAME)
-        fs_remove(who, path);
-    return at == MADE_SAME || at == MADE_GONE;
+    if (at == MADE_SAME) {
+        err = fs_remove(who, path);
+        if (err == FS_OK || no_name(err))
+            return true;
+    }
+    if (at == MADE_GONE)
+        files_say(sh, true, cmd, ": ", path, ": the temporary file is gone", NULL);
+    else
+        files_say(sh, true, cmd, ": ", path, " is left: ",
+                  at == MADE_OTHER ? "another file is in the temporary file's place"
+                                   : fs_strerror(err), NULL);
+    return false;
 }
 
 // files_install_part_as()'s step before the rename: `part` is private until here. The owner
@@ -512,8 +529,7 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
                                     unsigned fresh, const files_perm_t *from, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    // Nothing is changed by the name `part` unless it is still the caller's file. From here to the
-    // rename no other work runs.
+    // `part` is changed and renamed only while it is the file `made`.
     // A look that fails, the .part gone among them, is answered as the rename's failure.
     fs_err_t err;
     if (made_at(who, part, made, &err) == MADE_OTHER) {
@@ -597,7 +613,7 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     char home[SHELL_PATH_MAX];
     if (!arg)                           // `cd` alone: the user's home ("/" with none, or no card)
         files_home_dir(shell_uid(sh), shell_user(sh), home, sizeof(home));
-    if (!resolve(sh, arg ? arg : home, path))
+    if (!resolve(sh, "cd: ", arg ? arg : home, path))
         return;
     if (strlen(path) >= sizeof(sh->cwd)) {
         shell_eprintf(sh, "cd: path too long (%u characters at most)\n",
@@ -644,10 +660,10 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    // "x/." and "x/.." are never a new name. ('..' is taken off as text: "nodir/.." says the
-    // directory exists, where Linux says there is no nodir. Nothing is made either way.)
-    fs_err_t err;
-    if (path_ends_in_dots(arg)) {
+    // "x/." and "x/.." are never a new name.
+    fs_err_t err = asdir_dots(files_cred(sh), dir, arg);
+    if (err != FS_OK) {
+    } else if (path_ends_in_dots(arg)) {
         err = kind_at(files_cred(sh), path) >= 0 || !strcmp(path, "/") ? FS_EXIST : FS_NOENT;
     } else {
         files_note_change(sh, path);
@@ -699,10 +715,16 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         shell_job_failed(sh);
         return false;
     }
+    const fs_cred_t *who = files_cred(sh);
+    fs_err_t walk = asdir_dots(who, cwd, to);
+    if (walk != FS_OK) {
+        files_say(sh, true, cmd, ": ", to, ": ", fs_strerror(walk), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
     if (!many) {
         // `cp f x/`: x must be a directory. Only a directory that moves may be named so while x
         // is still missing (`mv d new/`). A source that is missing is the call's to report.
-        const fs_cred_t *who = files_cred(sh);
         if (path_names_dir(to) && !is_dir(who, dst)) {
             int from = kind_at(who, src), at = kind_at(who, dst);
             // Any other failed lookup (permission) is the call's to report too.
@@ -738,6 +760,12 @@ static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
     const char *to = argv[argc - 1];
     if (!path_resolve(sh->cwd, to, dir, sizeof(dir))) {
         files_say(sh, true, cmd, ": ", to, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, to);
+    if (walk != FS_OK) {
+        files_say(sh, true, cmd, ": ", to, ": ", fs_strerror(walk), NULL);
         shell_job_failed(sh);
         return false;
     }
@@ -785,7 +813,7 @@ static bool mv_one(shell_t *sh, mv_job_t *j, int k) {
         return false;
     }
     // Nothing is moved by the name "." or "..": `mv d/typo/.. x` would move d.
-    fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), a, src);
+    fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), cwd, a, src);
     if (as_typed != FS_OK) {
         files_say(sh, true, "mv: ", a, ": ",
                   as_typed == FS_INVAL ? "'.' and '..' can't be moved" : fs_strerror(as_typed),
@@ -923,7 +951,7 @@ struct pipe_file {
 
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card) {
     char abs[PATH_LEN];
-    if (!resolve(sh, name, abs))
+    if (!resolve(sh, "", name, abs))
         return false;
     // `> x/` makes and writes no file, whatever is at x (Linux: "Is a directory").
     if (path_names_dir(name)) {
@@ -1053,7 +1081,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
     fs_err_t err = FS_INVAL;
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
-    else if ((err = asdir_check(files_cred(sh), arg, path)) != FS_OK ||
+    else if ((err = asdir_check(files_cred(sh), j->dir, arg, path)) != FS_OK ||
              (err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
         files_say(sh, true, j->who, ": ", arg, ": ", fs_strerror(err), NULL);
     if (err == FS_OK) {
@@ -1219,6 +1247,13 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
+    // The source's ".." first: what follows would speak of the path as resolved.
+    fs_err_t walk = asdir_dots(who, j->dir, a);
+    if (walk != FS_OK) {
+        files_say(sh, true, "cp: ", a, ": ", fs_strerror(walk), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
     samepath_t same;
     samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
     if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path, &same, &ss))
@@ -1250,7 +1285,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
-    fs_err_t err = asdir_check(who, a, src);
+    fs_err_t err = asdir_check(who, j->dir, a, src);
     if (err == FS_OK)
         err = fs_open(&j->src, who, src, FS_O_READ);
     if (err != FS_OK) {
@@ -1316,6 +1351,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         int at_part = made_at(files_cred(sh), j->part_path, &j->part_id, &gone_err);
         if (at_part == MADE_SAME)
             gone_err = fs_remove(files_cred(sh), j->part_path);
+        bool removed = gone_err == FS_OK || no_name(gone_err);
         if (!cancel && many)
             files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         else if (!cancel)
@@ -1323,12 +1359,14 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         char at[80];
         snprintf(at, sizeof(at), "cp: stopped after %llu of %llu bytes; partial copy ",
                  (unsigned long long)j->done, (unsigned long long)j->size);
-        if (at_part == MADE_OTHER)
-            files_say(sh, true, at, "not removed", NULL);
-        else if (at_part == MADE_GONE || gone_err == FS_OK || gone_err == FS_NOENT)
+        if (at_part == MADE_GONE)
+            files_say(sh, true, at, "not found: ", j->part_path, NULL);
+        else if (at_part != MADE_OTHER && removed)
             files_say(sh, true, at, "removed", NULL);
         else
-            files_say(sh, true, at, "left in ", j->part_path, ": ", fs_strerror(gone_err), NULL);
+            files_say(sh, true, at, "left in ", j->part_path, ": ",
+                      at_part == MADE_OTHER ? "another file is in the temporary file's place"
+                                            : fs_strerror(gone_err), NULL);
         shell_job_failed(sh);
     } else {
         const char *why;
@@ -1338,7 +1376,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
                                                j->dst_path, true, j->src_mode, &why);
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
-                files_remove_made(files_cred(sh), j->part_path, &j->part_id);
+                files_remove_made(sh, "cp", files_cred(sh), j->part_path, &j->part_id);
             files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
             return;

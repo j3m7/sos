@@ -447,7 +447,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
     shell_printf(sh, "timectl cal [ppm] RTC calibration: how fast the RTC runs\n");
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
-    shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
+    shell_printf(sh, "nts query         authenticated NTS time query; reports the offset (root)\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
 #else
@@ -1666,6 +1666,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
     } else if (!strcmp(sub, "trig") && !arg) {
         if (glitchdet_armed_sensitivity() < 0 && glitchdet_watching_sensitivity() < 0) {
             shell_eprintf(sh, "the detector is off, so nothing would be seen\n");
+            shell_job_failed(sh);
             return;
         }
         if (glitchdet_armed_sensitivity() >= 0) {
@@ -2564,8 +2565,60 @@ static void run_logout(shell_t *sh, char *args) {
 }
 
 // echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
-static void cmd_echo(shell_t *sh, char *args) {
-    shell_printf(sh, "%s\n", args ? args : "");
+// The words with a space between them, as far as the output has room: names in place of a pattern can
+// be more than a slow client takes in one go. The text is the job's own, as the line's words are gone once
+// the next line runs beside it (`&`, Ctrl-Z).
+typedef struct {
+    size_t len, at;
+    char text[];
+} echo_t;
+
+static bool echo_step(shell_t *sh, void *arg, bool cancel) {
+    echo_t *e = arg;
+    if (!cancel && e->at < e->len) {
+        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
+        if (space < 64) {
+            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
+            return true;
+        }
+        size_t n = e->len - e->at < (size_t)space ? e->len - e->at : (size_t)space;
+        shell_write(sh, e->text + e->at, n);
+        e->at += n;
+        if (e->at < e->len)
+            return true;
+    }
+    heap_release(HEAP_SHELL, e);
+    return false;
+}
+
+static void cmd_echo(shell_t *sh, int argc, char **argv) {
+    size_t len = 1;
+    for (int i = 1; i < argc; i++)
+        len += strlen(argv[i]) + (i > 1);
+    if (len <= SHELL_LINE_MAX + 1) {        // what can be typed: at once
+        for (int i = 1; i < argc; i++) {
+            if (i > 1)
+                shell_write(sh, " ", 1);
+            shell_write(sh, argv[i], strlen(argv[i]));
+        }
+        shell_write(sh, "\n", 1);
+        return;
+    }
+    echo_t *e = heap_alloc(HEAP_SHELL, sizeof(*e) + len);
+    if (!e) {
+        shell_eprintf(sh, "echo: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    *e = (echo_t){.len = len};
+    char *to = e->text;
+    for (int i = 1; i < argc; i++) {
+        size_t n = strlen(argv[i]);
+        memcpy(to, argv[i], n);
+        to[n] = i + 1 < argc ? ' ' : '\n';
+        to += n + 1;
+    }
+    shell_run_job(sh, echo_step, e);
 }
 
 static void run_hostname(shell_t *sh, char *args) {
@@ -2856,11 +2909,14 @@ static bool poweroff_job(shell_t *sh, void *arg, bool cancel) {
     if (!halt) {
         if (st == POWEROFF_READY_LOST)
             shell_job_failed(sh);
-        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' (root) or "
-                         "'reboot' brings the card back)\n");
+        shell_printf(sh, "%s", poweroff_warning()       // `reboot` is refused then
+                         ? "the card is unmounted ('sd mount' (root) brings it back)\n"
+                         : "the card is unmounted: safe to cut power ('sd mount' (root) or 'reboot' "
+                           "brings the card back)\n");
         return false;
     }
-    shell_printf(sh, "halted: safe to cut power (a reset or a power cycle starts the board)\n");
+    shell_printf(sh, "halted%s\n", poweroff_warning() ? ""
+                     : ": safe to cut power (a reset or a power cycle starts the board)");
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "halted");
     wifi_stop();
     sleep_ms(100);                      // the lines above reach the console, as reboot's do
@@ -2882,7 +2938,10 @@ static void run_poweroff(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (halt && shell_refused_on_trial(sh, "poweroff --halt"))    // the trial's end would never come
+    // With new firmware on trial the trial's end would never come. Damaged firmware is on trial for good:
+    // warned of, not refused.
+    const char *warning = poweroff_warning();
+    if (halt && !warning && shell_refused_on_trial(sh, "poweroff --halt"))
         return;
     unsigned id = poweroff_begin(halt, shell_now_us());
     if (!id) {
@@ -2895,6 +2954,8 @@ static void run_poweroff(shell_t *sh, char *args) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
             sh->io->name, who[0] && strcmp(who, sh->io->name) ? " " : "",
             who[0] && strcmp(who, sh->io->name) ? who : "");
+    if (warning)
+        shell_eprintf(sh, "poweroff: warning: %s\n", warning);
     char held[POWEROFF_TEXT_MAX];
     if (poweroff_waits_for(held, sizeof(held)))
         shell_eprintf(sh, "poweroff: waiting up to 10 s for %s (Ctrl-C stops)\n", held);
@@ -3408,7 +3469,7 @@ static const shell_cmd_t commands[] = {
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
-    {"echo", cmd_echo, NULL, NULL, 0},
+    {"echo", NULL, cmd_echo, NULL, 0},
 #if SOS_HAVE_FILES
     {"sync", run_sync, NULL, NULL, 0},
 #endif

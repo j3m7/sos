@@ -87,7 +87,7 @@ static void drop_file(xfer_t *x) {
     if (x->open)
         fs_close(&x->f);
     if (x->created && !files_card_changed(x->hold))
-        files_remove_made(x->who, x->part, &x->part_id);
+        files_remove_made(x->sh, x->cmd, x->who, x->part, &x->part_id);
     if (x->held)
         files_release(x->hold);
     x->open = x->created = x->held = false;
@@ -783,6 +783,25 @@ static void scp(shell_t *sh, int argc, char **argv) {
     x->count = (unsigned)(argc - i - 1);
     x->to_remote = up;
     x->force = force;
+    if (!up && x->count > 1) {          // said before anything is asked of the other machine
+        uint8_t kind;
+        fs_err_t err = FS_OK;
+        x->sh = sh;
+        bool card = sdcard_mount(sh);   // it says why not
+        if (!path_resolve(x->lcwd, x->target, x->part, sizeof(x->part)))
+            why = "path too long";
+        else if (card && !is_dir(x, x->part)) {
+            err = kind_of(x, x->part, &kind);
+            why = err == FS_OK || err == FS_NOENT ? "not a directory" : fs_strerror(err);
+        }
+        if (why || !card) {
+            if (why)
+                failed(x, x->target, why);
+            shell_job_failed(sh);
+            xfer_done(x);
+            return;
+        }
+    }
     run(sh, x, &to, port);
 }
 

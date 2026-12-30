@@ -100,6 +100,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
         out_len += (size_t)n;
 }
 
+void shell_raw_pass_full(shell_t *sh) { (void)sh; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;
@@ -142,7 +143,10 @@ void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
     shell_job_wait_until(sh, at_us);
 }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
-void shell_job_failed(shell_t *sh) { (void)sh; }
+static int job_fails;
+void shell_job_failed(shell_t *sh) { (void)sh; job_fails++; }
+static bool output_piped;
+bool shell_output_piped(const shell_t *sh) { (void)sh; return output_piped; }
 
 static bool mounted;
 bool sdcard_mount(shell_t *sh) { (void)sh; return mounted; }
@@ -1281,7 +1285,18 @@ TEST(the_mem_limit_raises_the_largest_file) {
 }
 #endif
 
+// In a pipe it is refused before anything is sent to the terminal: the pipe would end it there.
+TEST(in_a_pipe_it_never_starts) {
+    output_piped = true;
+    job_fails = 0;
+    CHECK(!edit("/piped"));
+    CHECK_EQ(job_fails, 1);
+    CHECK_EQ(out_len, 0);
+    output_piped = false;
+}
+
 TEST_MAIN(
+    RUN(in_a_pipe_it_never_starts);
     RUN(a_new_file_is_made_by_the_first_save);
     RUN(what_cannot_be_opened_is_refused);
     RUN(a_failed_read_or_no_memory_leaves_the_file_alone);

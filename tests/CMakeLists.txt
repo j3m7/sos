@@ -134,6 +134,9 @@ add_test(NAME hot_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 # cmake/ram-code.cmake: the build's check that the code in RAM is in one place.
 add_test(NAME ram_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ram_code -P ${CMAKE_CURRENT_SOURCE_DIR}/ram_code_test.cmake)
+# cmake/aes-place.cmake: the check that AES is in RAM on the Plus 2 W and in flash on a Pico 2 W.
+add_test(NAME aes_place COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/aes_place -P ${CMAKE_CURRENT_SOURCE_DIR}/aes_place_test.cmake)
 # cmake/no-box.cmake: the check that `core1 box` is in test builds only.
 add_test(NAME no_box COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_box -P ${CMAKE_CURRENT_SOURCE_DIR}/no_box_test.cmake)
@@ -737,6 +740,7 @@ add_test(NAME pwrbtn COMMAND test_pwrbtn)
 
 add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_poweroff PRIVATE SOS_UPDATE_INSTALL=1)
 add_test(NAME poweroff COMMAND test_poweroff)
 
 add_executable(test_restart test_restart.c ${SOS_ROOT}/src/core/restart.c)
@@ -838,6 +842,17 @@ add_executable(test_fetchline test_fetchline.c ${SOS_ROOT}/src/net/fetchline.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fetchline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fetchline COMMAND test_fetchline)
+
+# src/net/fetch.c: the temporary of a download (the request is the test's own).
+add_executable(test_fetch test_fetch.c ${SOS_ROOT}/src/net/fetch.c ${SOS_ROOT}/src/net/fetchline.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+target_include_directories(test_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/fetch
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_fetch PRIVATE SOS_HAVE_FILES=1)
+target_link_libraries(test_fetch PRIVATE wolfcrypt_host)
+add_test(NAME fetch COMMAND test_fetch)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -2698,6 +2713,7 @@ add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_RO
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_owners PRIVATE FS_MEM_ENTRIES=256)    # the staging tree of the adopt test
+target_link_options(test_owners PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for the owners file
 add_test(NAME owners COMMAND test_owners)
 
 # Started first on a first run (later runs use ctest's own timings).
@@ -3609,6 +3625,10 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Where blocks and inodes are given out, and a format's backup superblocks (test_ext4_alloc.c).
+add_executable(test_ext4_alloc test_ext4_alloc.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_alloc PRIVATE sos_ext4_host)
+add_test(NAME ext4_alloc COMMAND test_ext4_alloc)
 # Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
 add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
@@ -3633,6 +3653,12 @@ add_executable(test_ext4_dir_reads test_ext4_dir_reads.c ${FS_EXT4_TEST_SOURCES}
 target_link_libraries(test_ext4_dir_reads PRIVATE sos_ext4_host)
 target_link_options(test_ext4_dir_reads PRIVATE -Wl,--wrap=ext2_htree_hash)
 add_test(NAME ext4_dir_reads COMMAND test_ext4_dir_reads)
+# What one call does at most, and what a call that stops leaves (test_ext4_bounds.c).
+add_executable(test_ext4_bounds test_ext4_bounds.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_bounds PRIVATE sos_ext4_host)
+target_link_options(test_ext4_bounds PRIVATE -Wl,--wrap=ext4_trans_block_get
+                    -Wl,--wrap=ext4_balloc_alloc_block)
+add_test(NAME ext4_bounds COMMAND test_ext4_bounds)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
@@ -4015,6 +4041,7 @@ if (TARGET wolfcrypt_host)
         a_slow_card_mounts_within_ten_minutes
         sd_mount_by_hand_has_the_whole_time
         after_an_empty_socket_a_retry_has_the_whole_time
+        a_slow_card_taken_out_is_no_card
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card

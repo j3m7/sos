@@ -203,7 +203,9 @@ static const char *fault_armed(void) {
     sdfault_read_state(&read_at, &n);
     sdfault_cut_state(&cut_at, &n, &reset);
     sdfault_stop_state(&stop_at, &n);
-    if (sdfault_state()->armed != SDFAULT_OFF || read_at || cut_at || stop_at)
+    uint32_t every, spoiled;
+    sdfault_spoil_state(&every, &n, &spoiled);
+    if (sdfault_state()->armed != SDFAULT_OFF || read_at || cut_at || stop_at || every)
         return "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
 #endif
     return NULL;
@@ -279,6 +281,7 @@ static void answered(shell_t *sh, char *answer, void *arg) {
     if (!answer || strcmp(answer, "yes")) {
         heap_release(HEAP_FILES, a);
         shell_printf(sh, "%s\n", ask->not);
+        shell_job_failed(sh);                       // what follows on the line may count on it
         return;
     }
     card_job_t *j = ask->prepare(sh, a->how);       // the hold reads the card's CID again

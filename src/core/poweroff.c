@@ -10,6 +10,9 @@
 #include "core/clocks.h"
 #include "core/core1.h"
 #include "core/logfile.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/wdog.h"
 #if SOS_HAVE_FILES
 #include "files/holds.h"
@@ -19,6 +22,15 @@
 static unsigned running, last;           // the number of the one under way, or 0; the last given
 static bool to_halt, written;
 static uint64_t until_us;
+
+const char *poweroff_warning(void) {
+#ifdef SOS_UPDATE_INSTALL
+    if (updrun_damaged())
+        return "the firmware in flash is damaged, and the board might not start again: flash it over "
+               "USB before you cut the power";
+#endif
+    return NULL;
+}
 
 bool poweroff_waits_for(char *buf, size_t len) {
 #if SOS_HAVE_FILES

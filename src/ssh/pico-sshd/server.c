@@ -132,6 +132,7 @@
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "core/stackmon.h"
+#include "ssh/ssh_limits.h"
 #include "pico-sshd.h"
 #include "pico-sshd/log.h"
 
@@ -173,6 +174,10 @@
 #define SSH_WRITE_WAIT_US (500 * 1000)
 /* And all of one session's writes between two passes of ssh_server_service() together. */
 #define SSH_PASS_WAIT_US (1000 * 1000)
+#if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
+_Static_assert(SOS_SSH_MAX_SHELLS * (SSH_PASS_WAIT_US / 1000) <= SOS_WATCHDOG_MS / 2,
+	"every shell waiting in one pass takes at most half the watchdog's time");
+#endif
 /* A logged-in session takes no more input while wolfSSH holds more output than this, waiting for
    room in TCP (output_held()). Two channel packets: ordinary output leaves less than one behind,
    and a key exchange's packets beside it fit too, so what is typed (Ctrl-C), window adjusts and

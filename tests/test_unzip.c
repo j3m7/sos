@@ -436,6 +436,7 @@ TEST(what_is_skipped) {
         {.name = "ok", .data = "ok"},
     };
     extract(s, 5);
+    CHECK_EQ(failed_calls, 1);                  // encrypted and unknown methods aren't there
     CHECK_HAS("unzip: link: link skipped (SOS makes no links)\n");
     CHECK_HAS("unzip: secret: encrypted\n");
     CHECK_HAS("unzip: bz: bzip2 compression is not supported\n");
@@ -445,6 +446,19 @@ TEST(what_is_skipped) {
     CHECK_HAS("  link  (link skipped (SOS makes no links))\n");
     CHECK_HAS("  secret  (encrypted)\n");
     CHECK_HAS("  ok\n");
+}
+
+// A link, and an existing file without -o: said, and the line succeeds.
+TEST(a_skip_the_archive_or_the_user_chose_is_no_failure) {
+    zspec_t s[] = {
+        {.name = "link", .data = "/etc/passwd", .host = 3, .mode = 0120777},
+        {.name = "ok", .data = "ok"},
+    };
+    extract(s, 2);
+    CHECK_EQ(failed_calls, 0);
+    run("unzip /a.zip -d /out");
+    CHECK_HAS("exists (-o replaces it)");
+    CHECK_EQ(failed_calls, 0);
 }
 
 TEST(modes) {
@@ -1418,6 +1432,7 @@ TEST_MAIN(
     RUN(an_existing_file_needs_o);
     RUN(unsafe_names);
     RUN(what_is_skipped);
+    RUN(a_skip_the_archive_or_the_user_chose_is_no_failure);
     RUN(modes);
     RUN(a_files_mode_comes_with_its_close);
     RUN(dates);

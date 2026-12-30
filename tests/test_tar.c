@@ -44,6 +44,7 @@
 #include "longtree.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include "fs_mem_ext4.h"
+#include "ext4.h"
 #endif
 #include "test.h"
 #include "time/tzshow.h"
@@ -308,6 +309,7 @@ static char *out;
 static size_t out_len, out_cap;
 static int write_space;         // what shell_write_space() says
 static int appears_at;          // someone else makes /out/d/f before this step (0: never)
+static int dirs_move_after;     // /u/in is moved and /u/stash takes its name (0: never)
 static const char *appears_path;    // or this file in its place
 // Someone else removes this file, once it is there, and the directory it is in (NULL: nobody).
 static const char *vanish_file, *vanish_dir;
@@ -589,6 +591,11 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             return;
         }
         steps++;
+        if (dirs_move_after && steps == dirs_move_after) {
+            dirs_move_after = 0;
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/in", "/u/old", 0), FS_OK);
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/stash", "/u/in", 0), FS_OK);
+        }
         if (steps == appears_at)
             CHECK_EQ(fs_mem_put(appears_path ? appears_path : "/out/d/f", "theirs\n", 7), FS_OK);
         if (vanish_file && card_has(vanish_file)) {
@@ -1106,32 +1113,144 @@ TEST(xf_pax_and_long_names) {
     check_released();
 }
 
-TEST(existing_files_need_f) {
+// A header block of a ustar entry at `p`.
+static void raw_header(uint8_t *p, const char *name, char type, unsigned size) {
+    memset(p, 0, 512);
+    memcpy(p, name, strlen(name));
+    snprintf((char *)p + 100, 8, "%07o", 0644u);
+    snprintf((char *)p + 124, 12, "%011o", size);
+    snprintf((char *)p + 136, 12, "%011o", 1u);
+    p[156] = (uint8_t)type;
+    memcpy(p + 257, "ustar\0" "00", 8);
+    memset(p + 148, ' ', 8);
+    unsigned sum = 0;
+    for (int i = 0; i < 512; i++)
+        sum += p[i];
+    snprintf((char *)p + 148, 8, "%06o", sum);
+}
+
+// The line's result: an entry that should be there and isn't fails it, and the rest is extracted;
+// what the archive or the user chose to leave out doesn't.
+TEST(xf_fails_when_an_entry_is_missing_afterwards) {
+    setup();
+    // As bsdtar stores a file with holes, then a plain file.
+    static uint8_t a[512 * 8];
+    static const char recs[] = "22 GNU.sparse.major=1\n28 GNU.sparse.name=disk.img\n";
+    memset(a, 0, sizeof(a));
+    raw_header(a, "PaxHeader/disk.img", 'x', sizeof(recs) - 1);
+    memcpy(a + 512, recs, sizeof(recs) - 1);
+    raw_header(a + 1024, "GNUSparseFile.0/disk.img", '0', 3);
+    memcpy(a + 1536, "map", 3);
+    raw_header(a + 2048, "ok.txt", '0', 3);
+    memcpy(a + 2560, "ok\n", 3);
+    card_add("/s.tar", false, a, sizeof(a));
+    failed_calls = 0;
+    run("tar xf s.tar");
+    CHECK_HAS("tar: disk.img: sparse file (not supported)\n");
+    CHECK_HAS("1 files, 0 directories, 1 skipped");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(card_text("/ok.txt", "ok\n"));
+    CHECK(!card_has("/disk.img") && !card_has("/GNUSparseFile.0"));
+
+    // An existing file with -k fails the line; a link and a label are left out by choice.
+    memset(a, 0, sizeof(a));
+    raw_header(a, "ok.txt", '0', 3);
+    memcpy(a + 512, "no\n", 3);
+    raw_header(a + 1024, "l", '2', 0);
+    raw_header(a + 1536, "label", 'V', 0);
+    card_add("/b.tar", false, a, 512 * 6);
+    failed_calls = 0;
+    run("tar xkf b.tar");
+    CHECK_HAS("tar: ok.txt: exists, kept (-k)\n");
+    CHECK_HAS("3 skipped");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(card_text("/ok.txt", "ok\n"));
+    card_remove("/ok.txt");
+    card_add("/ok.txt", false, "ok\n", 3);
+    card_add("/e.tar", false, a + 1024, 512 * 4);
+    failed_calls = 0;
+    run("tar xf e.tar");
+    CHECK_HAS("2 skipped");
+    CHECK_EQ(failed_calls, 0);
+
+    // A file where a directory goes, and a type that isn't read: the line fails.
+    memset(a, 0, sizeof(a));
+    raw_header(a, "ok.txt/", '5', 0);
+    card_add("/c.tar", false, a, 512 * 3);
+    failed_calls = 0;
+    run("tar xkf c.tar");
+    CHECK_HAS("exists, kept (-k)");
+    CHECK_EQ(failed_calls, 0);
+    memset(a, 0, sizeof(a));
+    raw_header(a, "s", 'S', 0);
+    card_add("/d.tar", false, a, 512 * 3);
+    failed_calls = 0;
+    run("tar xf d.tar");
+    CHECK_HAS("tar: s: type 'S' skipped\n");
+    CHECK_EQ(failed_calls, 1);
+    check_released();
+}
+
+TEST(cf_fails_when_an_entry_is_missing_from_the_archive) {
+    setup();
+    card_add("/d", true, "", 0);
+    card_add("/d/a", false, "aaaa", 4);
+    failed_calls = 0;
+    run("tar cf g.tar d/a nope");
+    CHECK_HAS("tar: nope: no such file or directory\n");
+    CHECK_HAS("g.tar: 1 files, 0 directories, 1 skipped");
+    CHECK_EQ(failed_calls, 1);
+    size_t len;
+    CHECK(card_data("/g.tar", &len) && len);
+    failed_calls = 0;
+    fs_mem_fail(FS_MEM_READDIR, 1, FS_IO);
+    run("tar cf g.tar -f d/a d");
+    fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
+    CHECK_HAS("1 skipped");
+    CHECK(failed_calls > 0);
+    // The archive itself is left out, and that is no failure.
+    failed_calls = 0;
+    run("tar cf d/self.tar d");
+    CHECK_HAS("the archive itself, skipped");
+    CHECK_EQ(failed_calls, 0);
+    check_released();
+}
+
+TEST(existing_files_are_replaced_unless_k) {
     setup();
     card_put("/u.tar", "tar/ustar.tar");
     card_add("/dir", true, "", 0);
     card_add("/dir/lines.txt", false, "old", 3);
     card_add("/dir/random.bin", true, "", 0);           // a directory where a file goes
-    run("tar xf u.tar");
-    CHECK_HAS("tar: dir/lines.txt: exists (-f replaces it)\n");
+    run("tar xkf u.tar");
+    CHECK_HAS("tar: dir/lines.txt: exists, kept (-k)\n");
     CHECK_HAS("tar: dir/random.bin: is a directory\n");
     CHECK_HAS("2 files, 2 directories, 2 skipped: ");
     CHECK(card_text("/dir/lines.txt", "old"));
-    run("tar xf u.tar -f");
-    CHECK_HAS("3 files, 0 directories, 1 skipped: ");
+    failed_calls = 0;
+    run("tar xf u.tar");                                 // the empty directory gives way too
+    CHECK_HAS("4 files, 0 directories, 0 skipped: ");
+    CHECK_EQ(failed_calls, 0);
     size_t n;
     uint8_t *text = fixture("text.txt", &n);
     CHECK(card_holds("/dir/lines.txt", text, 10000));
-    CHECK(!card_has("/dir/lines.txt.old"));
-    // A file where a directory goes.
+    CHECK(!card_has("/dir/lines.txt.old") && !card_dir("/dir/random.bin"));
+    run("tar xf u.tar -f");                              // -f is taken, and changes nothing
+    CHECK_HAS("4 files, 0 directories, 0 skipped: ");
+    // A file where a directory goes: kept with -k, and what is under it can't go in.
     setup();
     card_put("/u.tar", "tar/ustar.tar");
     card_add("/dir", false, "file", 4);
-    run("tar xf u.tar -f");
-    CHECK_HAS("tar: dir/: a file is in the way\n");
+    run("tar xkf u.tar");
+    CHECK_HAS("tar: dir/: exists, kept (-k)\n");
     CHECK_HAS("tar: dir/lines.txt: a file is in the way of its directory\n");
     CHECK_HAS("0 files, 0 directories, 7 skipped: ");
     CHECK(card_text("/dir", "file"));
+    failed_calls = 0;
+    run("tar xf u.tar");                                 // the directory's entry takes its place
+    CHECK_HAS("4 files, 3 directories, 0 skipped: ");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(card_dir("/dir"));
     // The archive itself, among the entries.
     setup();
     card_add("/out", true, "", 0);
@@ -1384,6 +1503,27 @@ TEST(cf_round_trip) {
 }
 
 // A .part already there is someone's file: refused, kept as it was, no archive (#556).
+TEST(cf_leaves_another_file_in_the_temporarys_place) {
+    static uint8_t data[64 << 10];
+    for (int stop = 0; stop < 2; stop++) {
+        setup();
+        card_add("/u", true, "", 0);
+        card_add("/u/in", true, "", 0);
+        card_add("/u/stash", true, "", 0);
+        card_add("/u/big", false, data, sizeof(data));
+        card_add("/u/stash/a.tar.part", false, "theirs", 6);
+        dirs_move_after = 2;
+        cancel_after = stop ? 3 : 0;
+        tick = 20000;                               // a piece of work a step
+        run("tar cf /u/in/a.tar -C /u big");
+        dirs_move_after = cancel_after = 0;
+        tick = 1000;
+        CHECK_HAS("tar: /u/in/a.tar.part is left: another file is in");
+        CHECK(card_text("/u/in/a.tar.part", "theirs") && !card_has("/u/in/a.tar"));
+        check_released();
+    }
+}
+
 TEST(cf_never_overwrites_a_part) {
     setup();
     static tt_entry_t e[32];
@@ -2351,7 +2491,7 @@ TEST(x_from_a_pipe_usage_and_memory) {
     failed_calls = 0;                       // it is stopped, not fed an empty input
     run("tar q");
     CHECK_EQ(failed_calls, 1);
-    CHECK_HAS("       <command> | tar t|x [-C <dir>] [-f]\n");
+    CHECK_HAS("       <command> | tar t|x [-C <dir>] [-k]\n");
     run("tar c dir");
     CHECK_HAS("tar: an archive is not written to the terminal; use > <file>, | <command> or "
               "f <archive>\n");
@@ -2463,6 +2603,37 @@ TEST(c_to_the_output_stopped) {
     out_piped = msgs_apart = false;
     check_released();
 }
+
+// To the output a skipped path is said and the command succeeds: a failure would make the next
+// command drop the archive.
+TEST(c_to_the_output_past_a_skipped_path) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    out_piped = msgs_apart = true;
+    err_len = 0;
+    failed_calls = 0;
+    run("tar c t nothing-here");
+    CHECK(strstr(err, "nothing-here: no such file or directory") != NULL);
+    CHECK_EQ(failed_calls, 0);
+    out_piped = msgs_apart = false;
+    check_released();
+}
+
+#ifdef SOS_EXT4_TWIN_TEST
+// A card written elsewhere can have links: left out of an archive, and no failure.
+TEST(c_leaves_a_link_out) {
+    setup();
+    card_add("/d", true, NULL, 0);
+    card_add("/d/f", false, "x", 1);
+    CHECK_EQ(ext4_fsymlink("f", "/d/l"), 0);
+    failed_calls = 0;
+    run("tar cf a.tar d");
+    CHECK_HAS("tar: d/l: link or special file skipped");
+    CHECK_EQ(failed_calls, 0);
+    check_released();
+}
+#endif
 
 // --- progress, summary and log (#679) ----------------------------------------------------------
 
@@ -2709,7 +2880,7 @@ TEST(xf_takes_deep_names_a_directory_at_a_time) {
     run("tar xf /a.tar -C /out -f");        // all there: looked up only
     CHECK_HAS("1 files, 0 directories, 0 skipped: ");
     CHECK(steps > 30);
-    CHECK(step_lookups <= 4);               // replacing the file is one rename
+    CHECK(step_lookups <= 5);               // a look at the temporary, and one rename
     check_released();
 
     cancel_after = 20;
@@ -2943,10 +3114,10 @@ TEST(xf_stopped_at_any_piece_leaves_a_whole_file) {
         }
         CHECK(k > 5 && k < 100);
         CHECK_EQ(seen, end_over(which) ? 1 | 2 : which == TWICE ? 2 | 4 | 8 : 2 | 8);
-        // A file from the target directory gets its name and then its mode in one pass, after
-        // a look at its temporary: three more (the look, and the mode's two). Of the seven, three
-        // are of the temporary's own path, in the target directory.
-        CHECK(step_lookups <= (which == AWAY ? 7 : 4));
+        // A replacement looks at its temporary first. A file from the
+        // target directory gets its name and then its mode in one pass: of its seven, three are of
+        // the temporary's own path, in the target directory.
+        CHECK(step_lookups <= (which == AWAY ? 7 : 5));
     }
 }
 
@@ -2970,18 +3141,18 @@ TEST(xf_a_card_change_at_any_piece_leaves_a_whole_file) {
 }
 
 // Someone else makes the file while the run writes its own, in a directory the run made, so that
-// nothing was asked before: theirs stays without -f, and is replaced with it.
+// nothing was asked before: theirs stays with -k, and is replaced without it.
 TEST(xf_a_file_that_appears_meanwhile) {
     for (int force = 0; force < 2; force++) {
         unsigned kept = 0, replaced = 0;
         for (int k = 3; k < 12; k++) {
             end_setup(NEW);
             appears_at = k;
-            run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+            run(force ? "tar xf /a.tar -C /out" : "tar xkf /a.tar -C /out");
             appears_at = 0;
             bool theirs = card_text("/out/d/f", "theirs\n");
             CHECK(theirs || card_text("/out/d/f", end_new));
-            if (strstr(out, "exists (-f replaces it)")) {
+            if (strstr(out, "exists, kept (-k)")) {
                 CHECK(!force && theirs);
                 kept++;
             } else if (!theirs) {
@@ -3385,7 +3556,7 @@ static size_t many_files(uint8_t *a, size_t cap, unsigned files, const char *con
 }
 
 // Two names that a hash without a key may take for one: each is its own, so the file that was
-// there before the run stays without -f.
+// there before the run stays with -k.
 TEST(xf_tells_a_made_path_from_another) {
     setup();
     static uint8_t a[16 * 1024];
@@ -3401,8 +3572,8 @@ TEST(xf_tells_a_made_path_from_another) {
     size_t end = (size_t)tarw_end(n);
     memset(a + n, 0, end);
     card_add("/m.tar", false, a, n + end);
-    run("tar xf /m.tar -C /");
-    CHECK_HAS("notes.txt: exists (-f replaces it)\n");
+    run("tar xkf /m.tar -C /");
+    CHECK_HAS("notes.txt: exists, kept (-k)\n");
     CHECK(card_text("/notes.txt", "mine\n"));
     CHECK(card_text("/b4s4lyuaxl22c4", "x"));
 }
@@ -3440,7 +3611,7 @@ TEST(xf_remembers_at_most_the_boards_default) {
     setup();
     static uint8_t a[(CAP + 300) * 1024];
     // Paths 1 to CAP (d, f0000 ... f<CAP-2>) are remembered, f<CAP-1> on not.
-    char first[32], again[32], past[32], cap_said[96], counts[64];
+    char first[32], again[32], past[32], counts[64];
     snprintf(first, sizeof(first), "d/f%04u.txt", 10u);
     snprintf(again, sizeof(again), "d/F%04u.TXT", CAP - 96);
     snprintf(past, sizeof(past), "d/f%04u.txt", CAP + 2);
@@ -3449,14 +3620,8 @@ TEST(xf_remembers_at_most_the_boards_default) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    snprintf(cap_said, sizeof(cap_said), "tar: too many names to remember (%u): from here an "
-             "existing file is replaced only with -f\n", CAP);
-    CHECK_HAS(cap_said);
-    CHECK_NOT("tar: d/f0010.txt");                                          // remembered: replaced
-    char past_said[64];
-    snprintf(past_said, sizeof(past_said), "tar: %s: exists (-f replaces it)\n", past);
-    CHECK_HAS(past_said);                                                   // past the cap
-    snprintf(counts, sizeof(counts), "%u files, 1 directories, 1 skipped: ", CAP + 6);
+    CHECK_NOT("too many names");
+    snprintf(counts, sizeof(counts), "%u files, 1 directories, 0 skipped: ", CAP + 7);
     CHECK_HAS(counts);
     char again_path[48];
     snprintf(again_path, sizeof(again_path), "/out/%s", again);
@@ -3502,7 +3667,7 @@ TEST(xf_finds_a_directory_it_no_longer_remembers) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    CHECK_HAS("too many names to remember (512)");
+    CHECK_NOT("too many names");
     CHECK_HAS("tar: d/y.txt/z: a file is in the way of its directory\n");
     CHECK_HAS("514 files, 2 directories, 1 skipped: ");
     CHECK(card_text("/out/d/x/a.txt", "x"));
@@ -3510,8 +3675,8 @@ TEST(xf_finds_a_directory_it_no_longer_remembers) {
     check_released();
 }
 
-// On a busy heap a block that would leave less than HEAP_KEEP free isn't taken: the run says how
-// many paths it remembers, and goes on. Past that, an existing file is skipped without -f.
+// On a busy heap a block that would leave less than HEAP_KEEP free isn't taken: the run goes
+// on, and files past what it remembers are replaced as any other.
 TEST(xf_remembers_what_the_heap_allows) {
     setup();                                    // the job's own size, with one block of hashes
     static uint8_t a[1300 * 1024];
@@ -3533,30 +3698,10 @@ TEST(xf_remembers_what_the_heap_allows) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    CHECK_HAS("tar: too many names to remember (1024): from here an existing file is replaced "
-              "only with -f\n");
-    CHECK_NOT("tar: d/f0005.txt");              // remembered: the later one wins, as before
-    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");   // not remembered: the first wins
-    CHECK_HAS("1102 files, 1 directories, 1 skipped: ");
+    CHECK_NOT("too many names");                // tar replaces, remembered or not
+    CHECK_HAS("1103 files, 1 directories, 0 skipped: ");
     CHECK(card_text("/out/d/F1050.TXT", "x"));
     CHECK(files_most <= job + 2 * hash_block() + 512);    // two blocks, never a third
-    int said = said_at;
-    CHECK(said > 0);
-    check_released();
-
-    // Once said, tar doesn't start remembering again when the heap frees up: "from here" holds.
-    setup();
-    heap_counts = true;
-    heap_free_now = job + 64 * 1024 + 4096 + 4096 + 2048;
-    heap_more = 300 * 1024;
-    heap_more_at = said + 10;
-    card_add("/m.tar", false, a, n);
-    card_mk("/out", true, "", 0);
-    run("tar xf /m.tar -C /out");
-    heap_more_at = 0;
-    CHECK_HAS("too many names to remember (1024)");
-    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
-    CHECK(files_most <= job + 2 * hash_block() + 512);
     check_released();
 }
 
@@ -3603,9 +3748,8 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    CHECK_HAS("tar: too many names to remember (1024): ");
-    CHECK_NOT("tar: d/f0005.txt");
-    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
+    CHECK_NOT("too many names");                            // tar replaces, remembered or not
+    CHECK_HAS("1102 files, 1 directories, 0 skipped: ");
     CHECK(files_most <= job + 2 * hash_block() + 512);
     check_released();
     memlimit_reset();
@@ -3870,6 +4014,120 @@ static size_t put_end(uint8_t *a, size_t n) {
     size_t end = (size_t)tarw_end(n);
     memset(a + n, 0, end);
     return n + end;
+}
+
+// What GNU tar 1.35 does with what is there, run as a user on a PC, and SOS the same:
+//   a file over a file: the old one removed, a new one made (status 0); -k: kept, "Cannot
+//     open: File exists", status 2, the other entries extracted
+//   a directory that exists: merged, its contents kept, 0; with -k too, its mode left
+//   a directory over a file with -k: the file kept, 0
+//   a file over an empty directory: the file, 0. Over one with something in it: 2
+//   a directory over a file: the directory, 0
+//   a read-only file: replaced, with the archive's mode, 0
+//   in a directory one can't write: 2, the old file kept
+//   a name twice in the archive: the later one, 0; -k: the first, 2
+// Where SOS differs, on purpose: an existing directory's mode is only ever narrowed (GNU sets
+// the archive's); a file that a command has open stays ("in use"), where GNU leaves the reader
+// the old one; and -k with a file where a directory goes fails (GNU: 0, the file kept).
+TEST(x_over_what_is_there_as_gnu_tar) {
+    static uint8_t a[32 << 10];
+    size_t n = 0;
+    put_dir(a, &n, "x", T_ARC, 0750);
+    put_file(a, &n, "x/n", "n", T_ARC, 0644);
+    put_file(a, &n, "f", "new", T_ARC, 0640);
+    put_file(a, &n, "e", "file", T_ARC, 0644);
+    put_dir(a, &n, "d", T_ARC, 0755);
+    put_file(a, &n, "two", "one", T_ARC, 0644);
+    put_file(a, &n, "two", "second", T_ARC, 0644);
+    n = put_end(a, n);
+    for (int keep = 0; keep < 2; keep++) {
+        setup();
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        card_add("/out/x", true, "", 0);
+        card_add("/out/x/o", false, "o", 1);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/x", 0700), FS_OK);
+        card_add("/out/f", false, "old", 3);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/f", 0400), FS_OK);
+        card_add("/out/e", true, "", 0);
+        card_add("/out/d", false, "was", 3);
+        failed_calls = 0;
+        run(keep ? "tar xkf /a.tar -C /out" : "tar xf /a.tar -C /out");
+        CHECK(card_text("/out/x/o", "o") && card_text("/out/x/n", "n"));
+        CHECK_EQ(mode_of("/out/x").mode, 0700);
+        CHECK_EQ(failed_calls, keep);
+        CHECK(!card_has_part());
+        if (keep) {
+            CHECK_HAS("tar: f: exists, kept (-k)\n");
+            CHECK_HAS("tar: e: is a directory\n");
+            CHECK_HAS("tar: d/: exists, kept (-k)\n");
+            CHECK_HAS("tar: two: exists, kept (-k)\n");
+            CHECK(card_text("/out/f", "old") && card_dir("/out/e") && card_text("/out/d", "was"));
+            CHECK(card_text("/out/two", "one"));
+        } else {
+            CHECK(card_text("/out/f", "new") && card_text("/out/e", "file") && card_dir("/out/d"));
+            CHECK_EQ(mode_of("/out/f").mode, 0640);
+            CHECK(card_text("/out/two", "second"));
+        }
+        check_released();
+    }
+    // A directory with something in it stays, and so does a file where one may not be written.
+    setup();
+    card_add("/a.tar", false, a, n);
+    card_add("/out", true, "", 0);
+    card_add("/out/e", true, "", 0);
+    card_add("/out/e/k", false, "k", 1);
+    failed_calls = 0;
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("tar: e: directory not empty\n");
+    CHECK(card_text("/out/e/k", "k") && card_text("/out/f", "new"));
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!card_has_part());
+    check_released();
+    // An empty directory somebody works in stays, and a rename that fails for another reason
+    // removes nothing.
+    for (int io = 0; io < 2; io++) {
+        setup();
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        card_add("/out/e", true, "", 0);
+        if (io)
+            fs_mem_fail(FS_MEM_RENAME, 3, FS_IO);       // e's: after x/n's and f's
+        else
+            strcpy(sh.cwd, "/out/e");
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        strcpy(sh.cwd, "/");
+        CHECK(card_dir("/out/e"));
+        CHECK_EQ(failed_calls, 1);
+        CHECK(!card_has_part());
+        if (!io)
+            CHECK_HAS("tar: e: is the current directory or above it\n");
+        check_released();
+    }
+    // Another user's file, in a directory one may write: replaced, and one's own. In one that
+    // may not be written: kept.
+    for (int writable = 0; writable < 2; writable++) {
+        setup();
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        card_add("/out/f", false, "old", 3);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/a.tar", 0644), FS_OK);
+        if (writable)
+            CHECK_EQ(fs_set_owner(&FS_ROOT, "/out", 1000, 1000), FS_OK);
+        sh.io = &io_ssh;
+        sh.login_uid = 1000;
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        sh.io = &io_console;
+        sh.login_uid = SHELL_UID_ROOT;
+        CHECK(card_text("/out/f", writable ? "new" : "old"));
+        CHECK_EQ(mode_of("/out/f").uid, writable ? 1000 : 0);
+        CHECK_EQ(failed_calls, !writable);
+        CHECK(!card_has_part());
+        check_released();
+    }
 }
 
 // A stopped run is not stepped again: its last pass gives the first 16 directories that wait
@@ -4504,7 +4762,7 @@ TEST(xf_takes_a_directory_made_on_the_way_without_its_identity_as_one_that_was_t
 TEST(xf_remembers_a_directory_made_on_the_way_twice_and_one_from_an_entry_once) {
     enum { E = 50, P = 50, K = CAP - (E + 2 * P + P) - 1 };
     static uint8_t a[(CAP + 300) * 1024];
-    char name[48], last[32], said[128];
+    char name[48], last[32], said[64];
     size_t len = 0;
     for (unsigned k = 0; k < E; k++) {
         snprintf(name, sizeof(name), "e%02u", k);
@@ -4529,14 +4787,11 @@ TEST(xf_remembers_a_directory_made_on_the_way_twice_and_one_from_an_entry_once) 
     card_add("/a.tar", false, a, len);
     card_add("/out", true, "", 0);
     run("tar xf /a.tar -C /out");
-    snprintf(said, sizeof(said), "tar: too many names to remember (%u): from here an existing "
-             "file is replaced only with -f\n", CAP);
-    CHECK_HAS(said);
+    CHECK_NOT("too many names");
     snprintf(name, sizeof(name), "/out/%s", last);
-    CHECK(card_text(name, "y"));                            // the last one remembered: replaced
-    CHECK_HAS("tar: z/g: exists (-f replaces it)\n");       // past the limit
-    CHECK(card_text("/out/z/g", "x"));
-    snprintf(said, sizeof(said), "%u files, %u directories, 1 skipped: ", P + K + 2, E + P + 1);
+    CHECK(card_text(name, "y"));
+    CHECK(card_text("/out/z/g", "y"));                      // past the limit: replaced too
+    snprintf(said, sizeof(said), "%u files, %u directories, 0 skipped: ", P + K + 3, E + P + 1);
     CHECK_HAS(said);
     CHECK_EQ(mode_of("/out/z").mode, 0750);
     CHECK_EQ(card_mtime("/out/z"), T_NOW);
@@ -4546,7 +4801,7 @@ TEST(xf_remembers_a_directory_made_on_the_way_twice_and_one_from_an_entry_once) 
 
 // A deep file, written through the target directory, whose name gets a file while its data is
 // written: the rename finds it, and the look that follows decides as for any file. The
-// temporary is still the run's to move into place (with -f) or to remove: the look at the
+// temporary is still the run's to move into place (without -k) or to remove: the look at the
 // file's name leaves the temporary's identity as it is.
 TEST(xf_a_deep_file_whose_name_is_taken_meanwhile_is_still_moved_or_removed) {
     static deep_t d;
@@ -4570,12 +4825,12 @@ TEST(xf_a_deep_file_whose_name_is_taken_meanwhile_is_still_moved_or_removed) {
             appears_at = k;
             tick = 20000;                   // a piece of work a step
             unsigned opens = fs_mem_calls(FS_MEM_OPEN);
-            run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+            run(force ? "tar xf /a.tar -C /out" : "tar xkf /a.tar -C /out");
             appears_at = 0;
             appears_path = NULL;
             bool stays = card_text(path, "theirs\n");      // what the hook put there
             CHECK(stays || card_text(path, "deep\n"));
-            if (!force && strstr(out, "exists (-f replaces it)")) {
+            if (!force && strstr(out, "exists, kept (-k)")) {
                 CHECK(stays);
                 late[k] = fs_mem_calls(FS_MEM_OPEN) - opens == 2;   // the archive, the temporary
                 lates += late[k];
@@ -4971,7 +5226,7 @@ TEST(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way) {
     put_file(a, &n, d.file, "deep\n", T_ARC, 0640);
     put_file(a, &n, "after.txt", "after\n", T_ARC, 0644);
     n = put_end(a, n);
-    // A file there, not this run's: kept without -f, and nothing is written for it.
+    // A file there, not this run's: kept with -k, and nothing is written for it.
     setup();
     card_add("/a.tar", false, a, n);
     card_mk("/out", true, "", 0);
@@ -4979,14 +5234,14 @@ TEST(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way) {
     card_mk(in_out(d.b), true, "", 0);
     card_mk(in_out(d.file), false, "old\n", 4);
     unsigned opens = fs_mem_calls(FS_MEM_OPEN);
-    run("tar xf /a.tar -C /out");
-    snprintf(want, sizeof(want), "tar: %s: exists (-f replaces it)\n", d.file);
+    run("tar xkf /a.tar -C /out");
+    snprintf(want, sizeof(want), "tar: %s: exists, kept (-k)\n", d.file);
     CHECK_HAS(want);
     CHECK_HAS("1 files, 0 directories, 1 skipped: ");
     CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) - opens, 2);     // the archive and after.txt's temporary
     CHECK(card_text(in_out(d.file), "old\n"));
     CHECK(!card_has_part());
-    // With -f it is replaced, and has the archive's mode and date.
+    // Without -k it is replaced, and has the archive's mode and date.
     card_remove("/out/after.txt");
     run("tar xf /a.tar -C /out -f");
     CHECK_HAS("2 files, 0 directories, 0 skipped: ");
@@ -4995,7 +5250,7 @@ TEST(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way) {
     CHECK_EQ(card_mtime(in_out(d.file)), T_ARC);
     CHECK(!card_has_part());
     CHECK_EQ(card_count("/out"), 2);
-    // With -f while a running command has the old file open: it stays, the entry is skipped
+    // While a running command has the old file open: it stays, the entry is skipped
     // with the reason, the temporary is removed from the target, and the rest goes on.
     card_remove(in_out(d.file));
     card_mk(in_out(d.file), false, "old\n", 4);
@@ -5019,11 +5274,9 @@ TEST(xf_a_deep_file_through_the_target_directory_meets_what_is_in_its_way) {
     card_mk(in_out(d.a), true, "", 0);
     card_mk(in_out(d.b), true, "", 0);
     card_mk(in_out(d.file), true, "", 0);
-    run("tar xf /a.tar -C /out -f");
-    snprintf(want, sizeof(want), "tar: %s: is a directory\n", d.file);
-    CHECK_HAS(want);
-    CHECK_HAS("1 files, 0 directories, 1 skipped: ");
-    CHECK(card_dir(in_out(d.file)));
+    run("tar xf /a.tar -C /out");                   // an empty one gives way
+    CHECK_HAS("2 files, 0 directories, 0 skipped: ");
+    CHECK(card_text(in_out(d.file), "deep\n"));
     CHECK(!card_has_part());
     check_released();
     // A file under the name its temporary would have: it is someone's, so the entry is skipped,
@@ -5317,8 +5570,8 @@ TEST(xf_a_file_whose_cut_temporary_would_be_itself_comes_through_the_target) {
             card_mk(dir, true, "", 0);
             card_mk(dest, false, "old\n", 4);
             tick = 20000;
-            cancel_after = force ? k : 0;   // without -f: the one run, not stopped
-            run(force ? "tar xf /a.tar -C /out -f" : "tar xf /a.tar -C /out");
+            cancel_after = force ? k : 0;   // with -k: the one run, not stopped
+            run(force ? "tar xf /a.tar -C /out" : "tar xkf /a.tar -C /out");
             CHECK(card_text(dest, "old\n") || (force && card_text(dest, "new\n")));
             CHECK_EQ(card_count("/out"), 1);
             CHECK_EQ(card_count(dir), 1);
@@ -5329,7 +5582,7 @@ TEST(xf_a_file_whose_cut_temporary_would_be_itself_comes_through_the_target) {
         CHECK(force ? k > 2 && k < 100 : k == 1);
         CHECK(card_text(dest, force ? "new\n" : "old\n"));
         if (!force)
-            CHECK_HAS("x.part: exists (-f replaces it)\n");
+            CHECK_HAS("x.part: exists, kept (-k)\n");
     }
 }
 
@@ -5622,6 +5875,10 @@ TEST_MAIN(
     RUN(cv_to_the_output_keeps_the_names_out_of_the_archive);
     RUN(c_to_the_output_reads_back);
     RUN(c_to_the_output_stopped);
+    RUN(c_to_the_output_past_a_skipped_path);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(c_leaves_a_link_out);
+#endif
     RUN(x_and_t_from_a_pipe);
     RUN(x_from_a_pipe_keeps_the_safety_rules);
     RUN(x_from_a_failed_pipe_leaves_no_part);
@@ -5632,6 +5889,7 @@ TEST_MAIN(
     RUN(xf_stops_when_the_card_changes_and_deletes_nothing);
     RUN(xf_never_overwrites_a_part);
     RUN(cf_never_overwrites_a_part);
+    RUN(cf_leaves_another_file_in_the_temporarys_place);
     RUN(cf_f_replaces_an_archive_and_keeps_the_new_one_while_the_old_is_open);
     RUN(xf_v7_b256_signed_global);
     RUN(xf_an_unreadable_date_gets_the_extraction_time);
@@ -5648,7 +5906,10 @@ TEST_MAIN(
     RUN(xf_a_power_cut_at_any_write_leaves_a_whole_file);
 #endif
     RUN(xf_pax_and_long_names);
-    RUN(existing_files_need_f);
+    RUN(xf_fails_when_an_entry_is_missing_afterwards);
+    RUN(cf_fails_when_an_entry_is_missing_from_the_archive);
+    RUN(existing_files_are_replaced_unless_k);
+    RUN(x_over_what_is_there_as_gnu_tar);
     RUN(stops_leave_no_part);
     RUN(no_size_limit_on_the_card);
     RUN(usage_dirs_memory_one_at_a_time);

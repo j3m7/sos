@@ -15,17 +15,18 @@
 // opens it again and reads past the entries already taken. A directory changed meanwhile may then
 // have an entry missed or taken twice; GNU tar has the same race.
 //
-// Skipped with a note, the archive still made: the archive itself and its .part, a file being
+// Skipped with a note, the archive still made and the command failed (not for an archive to the
+// output, and not for the archive itself and its .part, which only get the note): a file being
 // written (busy because it is open for writing: the layer refuses a second open), anything that
 // can't be opened or read, entries whose own path on the card is past the layer's 511 bytes
 // (ABS_LEN; a directory moved deeper leaves such; so a stored name has at most 510, and "/<name>"
-// is a path the card takes when `tar x` restores it), directories deeper than LEVELS, paths
-// given that don't exist. A name over 100 bytes that has no ustar prefix split goes in a pax
-// record (tar_write.c), which `tar x`, GNU tar and bsdtar read. A file that shrinks while it is
-// read is padded with zeros to the size its header gave. The archive is written to
-// <archive>.part and put in place with files_install_part() at the end, replacing an existing
-// one only with -f. Ctrl-C, a write error or a full card deletes the .part; so does an archive
-// with nothing in it.
+// is a path the card takes when `tar x` restores it), directories deeper than LEVELS, paths given
+// that don't exist. A link or a special file is left out with a note and no failure. A name over
+// 100 bytes that has no ustar prefix split goes in a pax record (tar_write.c), which `tar x`, GNU
+// tar and bsdtar read. A file that shrinks while it is read is padded with zeros to the size its
+// header gave. The archive is written to <archive>.part and put in place with files_install_part()
+// at the end, replacing an existing one only with -f. Ctrl-C, a write error or a full card deletes
+// the .part; so does an archive with nothing in it.
 //
 // Progress (#679): as tar.c's: the summary's size (file data read), time and rate, a progress
 // line on a terminal without v, and one log line at the end, also when stopped.
@@ -160,9 +161,18 @@ static void say(shell_t *sh, tarc_t *j, const char *name, const char *why) {
         shell_write(sh, j->line, len);
 }
 
-static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
+static void pass(shell_t *sh, tarc_t *j, const char *name, const char *why) {
     say(sh, j, name, why);
     j->skipped++;
+}
+
+// An entry that was to go in and doesn't: the command fails, and the archive is still made. Not
+// for an archive that goes to the output: there a failure tells the next command that its input
+// failed, and it would drop an archive that is whole but for this entry.
+static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
+    pass(sh, j, name, why);
+    if (!j->to_out)
+        shell_job_failed(sh);
 }
 
 // Bytes for the .part, or (to the output) for the queue. False (j->stop set) on a write error
@@ -256,7 +266,7 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 // (docs/design/permissions.md §10).
 typedef struct {
     int64_t mtime;
-    bool dir;
+    bool dir, other;                // other: a link or a special file, which has nothing to read
     uint16_t mode, uid, gid;
 } entry_t;
 
@@ -319,7 +329,11 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
 // job must stop.
 static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
     if (!strcmp(j->abs, j->arc) || !strcmp(j->abs, j->part)) {
-        skip(sh, j, j->rel, "the archive itself, skipped");
+        pass(sh, j, j->rel, "the archive itself, skipped");
+        return true;
+    }
+    if (e->other) {
+        pass(sh, j, j->rel, "link or special file skipped");
         return true;
     }
     // Being written: open for writing, which the layer refuses to open a second time (FS_BUSY).
@@ -379,6 +393,7 @@ static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const
     if (err == FS_OK) {
         e->mtime = st.mtime.sec;
         e->dir = st.kind == FS_KIND_DIR;
+        e->other = !e->dir && st.kind != FS_KIND_FILE;
         e->mode = st.mode;
         e->uid = st.uid;
         e->gid = st.gid;
@@ -466,6 +481,7 @@ static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t
     memcpy(j->rel + l->rel_len + rel_sep, st.name, name_len + 1);
     e->mtime = st.mtime.sec;
     e->dir = st.kind == FS_KIND_DIR;
+    e->other = !e->dir && st.kind != FS_KIND_FILE;
     e->mode = st.mode;
     e->uid = st.uid;
     e->gid = st.gid;
@@ -550,7 +566,7 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
     } else {
         fs_close(&j->out);
         if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
-            files_remove_made(files_cred(sh), j->part, &j->part_id);
+            files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         shell_eprintf(sh, "stopped: %s; %s not made\n", why, j->arg);
     }
     shell_job_failed(sh);
@@ -563,7 +579,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     if (!j->files && !j->dirs) {
         if (!j->to_out) {
             fs_close(&j->out);
-            files_remove_made(files_cred(sh), j->part, &j->part_id);
+            files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         }
         shell_eprintf(sh, "tar: nothing to archive; %s not made\n", j->arg);
         shell_job_failed(sh);
@@ -586,7 +602,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     }
     fs_err_t err = fs_close(&j->out);
     if (err != FS_OK) {
-        files_remove_made(files_cred(sh), j->part, &j->part_id);
+        files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         summary(sh, j, 0, fs_strerror(err));
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, fs_strerror(err));
         shell_job_failed(sh);
@@ -597,7 +613,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
                                            j->force, FS_MODE_FILE, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            files_remove_made(files_cred(sh), j->part, &j->part_id);
+            files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         summary(sh, j, 0, why);
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, why);
         shell_job_failed(sh);

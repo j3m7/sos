@@ -3,10 +3,10 @@ NAME
 
 SYNOPSIS
     tar tf <archive>
-    tar xf <archive> [-C <dir>] [-f]
+    tar xf <archive> [-C <dir>] [-k]
     tar cf <archive> [-C <dir>] [-f] <path>...
     tar czf <archive> [-C <dir>] [-f] <path>...
-    <command> | tar t|x [-C <dir>] [-f]
+    <command> | tar t|x [-C <dir>] [-k]
     tar c|cz [-C <dir>] <path>... | <command>
 
 DESCRIPTION
@@ -36,25 +36,44 @@ DESCRIPTION
 SAFETY
     An archive comes from elsewhere, so every name is checked before
     anything is created; an entry that fails is skipped, said, and
-    counted, and extraction goes on:
+    counted, and extraction goes on (RESULT says what that makes of the
+    line):
     - a leading / is removed (said once): names stay under the target
     - a name with '..' in it: 'unsafe path'
     - a path over 511 bytes, the target directory's and the name
       together: 'name too long' (see LONG PATHS)
     - more than 32 directories in the entry's whole path, the target's
-      included: 'more than 32 directories deep'. Only that entry is
-      skipped, the rest of the archive is extracted, and the command
-      fails at its end (in a script or a pipeline, the line counts as
-      failed). So what tar unpacks, 'rm -r' can remove: it goes 128
-      directories deep
+      included: 'more than 32 directories deep'. So what tar unpacks,
+      'rm -r' can remove: it goes 128 directories deep
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written
       as files, never followed
+    - a file stored with its holes left out (bsdtar does that by
+      default, GNU tar with -S) is skipped: 'sparse file (not supported)'
+      or "type 'S' skipped" ('bad header', which stops the run, for a GNU
+      one with more than three pieces of data). Make the archive without -S, or
+      with 'bsdtar --no-read-sparse'
     - a path whose file or directories don't let you write it (their owner
       and mode, as for cp): 'permission denied'
     - the archive itself is never written over
     The names in long-name and pax records follow the same rules.
+
+RESULT
+    The command fails (in a script or a pipeline, the line counts as
+    failed) when an entry that should be there isn't, with the reason said:
+    'tar x' still extracts the rest, and 'tar cf' still makes the archive
+    (with -f, in place of the old one).
+
+    These are skipped and the command still succeeds: for 'tar x',
+    links, devices, FIFOs, a volume label, and the archive itself (of
+    what -k keeps, a file from a file entry makes it fail, as on Linux;
+    one from a directory entry doesn't); for 'tar cf', links, devices
+    and FIFOs (SOS archives none), the archive itself and its .part.
+
+    'tar c' to its output (a pipe or '>') succeeds with entries skipped:
+    failing would make the next command drop the archive. Read what it
+    says.
 
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an
@@ -96,34 +115,49 @@ WRITING
     open a private one, as a directory that is there is only narrowed:
     use 'chmod', or remove them first.
     A directory that was there
-    already, and is yours, is narrowed to the bits its entry allows; never
-    widened, and another's is left as it is.
+    already, and is yours, is narrowed to the bits its entry allows (not
+    with -k); never widened, and another's is left as it is.
     An entry whose date can't be read gets the time of extraction, and tar
     says so once: 'tar: an entry's date can't be read: such entries get
     the time of extraction'. 'tar tf' shows '(date unreadable)' for it.
     (A directory there was no room for, which the archive gives a second
     time with such a date, keeps the date its first entry gave.)
 
-    An existing file is not replaced: it is skipped with 'exists (-f
-    replaces it)'. Note that -f here means overwrite, unlike Unix tar,
-    where -f names the archive (here the archive is always the word after
-    the mode). With -f the new file takes the old one's place in one step,
-    once it is whole; one 'in use by another command' is kept, and the
-    entry skipped. An existing directory is merged into.
+WHAT IS THERE ALREADY
+    As GNU tar does:
+    - a file is replaced. The new file takes the old one's place in one
+      step, once it is whole, so an extraction that stops leaves the old
+      one. It gets the archive's mode and date, and you as its owner, also
+      when the old one was read-only or another user's: you need to be
+      allowed to write in its directory (and in a sticky directory,
+      another user's file stays)
+    - a file that a running command has open may be kept: 'in use by
+      another command' (GNU tar replaces it)
+    - an empty directory gives way to a file of its name; one with
+      something in it stays: 'directory not empty'. So does one that
+      'rm' would refuse as somebody's working directory
+    - a file gives way to a directory entry of its name. A file where
+      only a path needs a directory stays: 'a file is in the way of its
+      directory'
+    - a directory is merged into: what it holds stays, and if it is yours
+      its mode is narrowed to the bits its entry allows (GNU tar sets the
+      archive's mode)
+    With -k nothing that is there is replaced or changed. A file is
+    kept, 'exists, kept (-k)', also one this archive made earlier, and
+    makes the command fail. A file where a directory entry goes is kept
+    too, and a directory that is there keeps its mode: neither is a
+    failure. -f, which 'tar x' once needed to replace files, is still
+    taken and changes nothing ('unzip' still keeps existing files
+    without -o).
 
-    To tell its own files from ones already there (for the same-name rule
-    above), tar remembers each path it creates: up to 4096 on the
-    Pico 2 W and 16384 on the Pico Plus 2 W, fewer when memory is short,
-    512 at a time. A directory made on the way to a file, with no
-    entry of its own before it, counts twice, so an archive that lists
-    files without their directories gets there sooner. When it can't
-    remember more it says so once ('too many names to remember (<n>)').
-    From then on a file it made earlier looks like any existing file: a
-    name repeated later in the archive keeps its first copy, unless -f,
-    which replaces it. Nothing is written over without -f either way.
-    And a directory made on the way to a file from then on looks like
-    one that was there already: its own entry, later in the archive,
-    only narrows its mode, and it keeps the time it was extracted.
+    To know the directories it made itself from ones already there, tar
+    remembers each path it creates: up to 4096 on the Pico 2 W and 16384
+    on the Pico Plus 2 W, fewer when memory is short, 512 at a time. A
+    directory made on the way to a file, with no entry of its own before
+    it, counts twice. A directory made on the way to a file from then on
+    looks like one that was there already: its own entry, later in the
+    archive, only narrows its mode, and it keeps the time it was
+    extracted.
 
     At the end, the counts, the size written, the time and the rate:
       28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12

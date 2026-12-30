@@ -108,7 +108,8 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
 - `ssh` shows the longest single SSH work step (`longest ... ms`), a guide to how much margin
   the timeout has.
 - Set the timeout when configuring, e.g. `cmake --preset debug -DSOS_WATCHDOG_MS=12000`; the
-  RP2350 maximum is 16777 ms and `0` disables the watchdog. It pauses while a debugger halts
+  RP2350 maximum is 16777 ms and `0` disables the watchdog. Less than 8000 is refused in a build with a
+  card, which can hold up one pass for 7 s, and on a Pico Plus 2 W; 6000 is the least on a Pico 2 W without one. It pauses while a debugger halts
   the core.
 
 ## The LED
@@ -268,7 +269,9 @@ every link ([design/code-placement.md](design/code-placement.md)).
 
 All code that runs from RAM is in one piece at the start of `.data`, on both boards, and the build
 fails if any lies elsewhere in RAM (`config/ld/section_default_data.incl`, `cmake/ram-code.cmake`;
-[design/core0-mpu.md](design/core0-mpu.md) §4).
+[design/core0-mpu.md](design/core0-mpu.md) §4). On the Pico Plus 2 W AES is there too, 8.9 KB with its
+tables, so that a busy core 1 doesn't slow it (`cmake/aes-place.cmake`;
+[design/code-placement.md](design/code-placement.md) §2).
 
 The core 0 stack is placed in the two scratch banks by the linker script overrides in
 `config/ld/` (#787), so the heap runs to the end of main RAM, straight under the stack. MSPLIM

@@ -30,6 +30,10 @@ uint32_t cron_port_zone(void);
 
 // The mounted card's id (fs_card_id()); 0 with no card mounted.
 uint32_t cron_port_card(void);
+// Mounts the card that is in the socket (sdcard_mount_retry()), with none mounted now. NONE: there is none, or it is to stay
+// unmounted (`sd unmount`, a card job); FAILED: there is one, and it can't be mounted now.
+typedef enum { CRON_MOUNTED, CRON_MOUNT_NONE, CRON_MOUNT_FAILED } cron_mount_t;
+cron_mount_t cron_port_mount(void);
 // False on a card that isn't adopted (fs_card_not_adopted(), docs/design/permissions.md §6):
 // no entry starts.
 bool cron_port_card_adopted(void);

@@ -200,6 +200,10 @@ int ext4_dir_iterator_init(struct ext4_dir_iter *it,
  */
 int ext4_dir_iterator_next(struct ext4_dir_iter *it);
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): to the next record, an unused one
+ * too, so that a caller can stop on its way through blocks without a name. */
+int ext4_dir_iterator_step(struct ext4_dir_iter *it);
+
 /**@brief Uninitialize directory iterator.
  *        Release all allocated structures.
  * @param it Iterator to be finished

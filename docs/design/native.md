@@ -571,7 +571,7 @@ way to a DMA channel, so what was checked stays as it was.
   the same reserve for the rest of the system. A program can't take more while it runs.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.
-- **Arguments** are put on the program's stack: at most 32 words and 4 KB. Its environment is `USER` (the
+- **Arguments** are put on the program's stack: at most 256 words (a pattern's names count) and 4 KB. Its environment is `USER` (the
   user it runs as), `HOME` if that user has one, `PWD`, and `TZ`, the board's time zone as
   a POSIX rule (`PST8PDT,M3.2.0,M11.1.0`), if one is set: `localtime()` goes by it.
 - **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written

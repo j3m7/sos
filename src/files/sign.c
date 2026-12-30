@@ -73,7 +73,7 @@ static bool end(shell_t *sh, sign_job_t *j) {
     if (j->part_open)
         fs_close(&j->part);
     if (j->part_made && !files_card_changed(j->hold))   // on another card nothing is ours
-        files_remove_made(files_cred(sh), j->part_path, &j->part_id);
+        files_remove_made(sh, "sign", files_cred(sh), j->part_path, &j->part_id);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -284,9 +284,10 @@ static bool install(shell_t *sh, sign_job_t *j) {
         return true;
     fs_close(&j->in);
     j->in_open = false;
-    const char *why = files_not_made(who, j->part_path, &j->part_id);
-    if (why)
-        return failed(sh, j, j->part_path, why);
+    if (files_not_made(who, j->part_path, &j->part_id)) {
+        shell_job_failed(sh);
+        return end(sh, j);                  // which says that it is left, or gone
+    }
     fs_err_t err = fs_take_mode(who, j->part_path, j->out_path, FS_MODE_FILE);
     if (err == FS_OK)
         err = fs_rename(who, j->part_path, j->out_path, 0);
@@ -342,6 +343,9 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
     if (!path_resolve(sh->cwd, j->out_name, j->out_path, sizeof(j->out_path)) ||
         !part_name(j->part_path, sizeof(j->part_path), j->out_path))
         return refused(sh, j->out_name, "path too long");
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, j->out_name);
+    if (walk != FS_OK)
+        return refused(sh, j->out_name, fs_strerror(walk));
     if (fs_stat(files_cred(sh), j->out_path, &st) == FS_OK)
         return refused(sh, j->out_name, "exists; not replaced");
     if (path_names_dir(j->out_name))
@@ -349,15 +353,16 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
     j->key = path_resolve(sh->cwd, j->key_name, path, sizeof(path)) ? keyload_open(files_cred(sh), path, &why) : NULL;
     if (!j->key)
         return refused(sh, j->key_name, why ? why : "path too long");
-    if (asdir_check(files_cred(sh), j->key_name, path) != FS_OK)
-        return refused(sh, j->key_name, fs_strerror(FS_NOTDIR));
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, j->key_name, path);
+    if (err != FS_OK)
+        return refused(sh, j->key_name, fs_strerror(err));
     if (!j->key->key.has_private)
         return refused(sh, j->key_name, "only a public half: signing takes the private key");
     if (j->key->shared)
         return refused(sh, j->key_name, "others can read this private key: 'chmod 600' it first");
     if (!path_resolve(sh->cwd, j->names, path, sizeof(path)))
         return refused(sh, j->names, "path too long");
-    fs_err_t err = asdir_check(files_cred(sh), j->names, path);
+    err = asdir_check(files_cred(sh), sh->cwd, j->names, path);
     if (err == FS_OK)
         err = fs_open(&j->in, files_cred(sh), path, FS_O_READ);
     if (err != FS_OK)
