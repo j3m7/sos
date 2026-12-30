@@ -842,81 +842,6 @@ def sshd_tcp():
           service() + reset(0) + service(2))
 
 
-def mail_sync():
-    # fuzz_mail_sync's input, byte by byte: syncs (b%3+1), cap (b%24+1), size cap (256+64b),
-    # byte cap (1024+8b^2), UIDVALIDITY (1000+b), read piece (1+b%200); then per sync: how many
-    # new messages (b%20 first, b%6 later), each as uid step (255: UID 2^32-1), two size bytes
-    # (40 + b1*(b2%64+1)) and flags; after the first sync a change byte (bits 0-1 expunges,
-    # 2 new UIDVALIDITY, 3 state lost, 4 state damaged); a stop byte (0: never). The rest is
-    # read one byte per server answer: below 176 an honest answer, else a lie. A batch's UID
-    # FETCH (#439) takes one byte for the command, then one per message answered.
-    def msg(step, b1, b2, flags):
-        return bytes([step, b1, b2, flags])
-    honest = bytes([0, 2, 40, 200, 0, 96]) + bytes([5]) + b"".join(
-        msg(0, 20 * i, 1, i & 7) for i in range(5)) + bytes([0]) + bytes(64)
-    write("mail_sync", "honest-one-sync", honest)
-    # Between syncs, one honest byte per answer of the sync before: AUTHENTICATE, EXAMINE,
-    # FETCH, then the batch's UID FETCH (one) and its messages (one each).
-    two = (bytes([1, 3, 40, 200, 0, 96]) + bytes([4]) +
-           b"".join(msg(1, 30, 2, 0) for _ in range(4)) + bytes([0]) + bytes(3 + 1 + 4) +
-           bytes([3]) + b"".join(msg(0, 10, 3, 1) for _ in range(3)) + bytes([1, 0]) + bytes(96))
-    write("mail_sync", "new-mail-and-expunges", two)
-    lies = (bytes([0, 5, 40, 200, 0, 50]) + bytes([3]) +
-            b"".join(msg(0, 60, 2, 0) for _ in range(3)) + bytes([0]) + bytes([0, 0, 0]) +
-            bytes([180, 181, 182, 0, 186, 0]) + bytes(32))
-    write("mail_sync", "lying-bodies", lies)
-    # One batch of three whose answers lie each on their own: 180 % 9 = left out, 181: labelled
-    # with the next one's UID, 182: the UID after the body.
-    batch = (bytes([0, 5, 40, 200, 0, 50]) + bytes([3]) +
-             b"".join(msg(0, 60, 2, 0) for _ in range(3)) + bytes([0]) + bytes([0, 0, 0]) +
-             bytes([0, 180, 181, 182]) + bytes(32))
-    write("mail_sync", "lying-batch", batch)
-    header = (bytes([0, 4, 2, 255, 0, 120]) + bytes([3]) +
-              b"".join(msg(0, 250, 40, 0) for _ in range(3)) + bytes([0]) + bytes(48))
-    write("mail_sync", "header-only", header)
-    lost = (bytes([1, 3, 40, 200, 0, 96]) + bytes([3]) +
-            b"".join(msg(0, 30, 1, 0) for _ in range(3)) + bytes([0]) + bytes(3 + 1 + 3) +
-            bytes([1]) + msg(0, 30, 1, 0) + bytes([4 | 8, 0]) + bytes(96))
-    write("mail_sync", "lost-state-new-uidvalidity", lost)
-    # Sync 2's listing (its third answer) gets an EXPUNGE mid-answer (187 % 12 = FAKE_EXPUNGE's
-    # place): the sync must be unreliable and delete nothing.
-    first = (bytes([1, 7, 40, 200, 0, 96]) + bytes([4]) +
-             b"".join(msg(0, 30, 1, 0) for _ in range(4)) + bytes([0]) + bytes(3 + 1 + 4))
-    write("mail_sync", "expunge-mid-listing",
-          first + bytes([0, 0, 0]) + bytes([0, 0, 187]) + bytes(32))
-    # Between the syncs, a message's file renamed to other flags (adopted), or copied beside
-    # itself under other flags (cleaned).
-    write("mail_sync", "renamed-only-copy", first + bytes([0, 32, 0, 5, 0]) + bytes(32))
-    write("mail_sync", "duplicate-copy", first + bytes([0, 64, 1, 6, 0]) + bytes(32))
-
-
-def mail_push():
-    # fuzz_mail_push's input: a config byte (bits 0-1 caps: all, MOVE+UIDPLUS, UIDPLUS, none; 2
-    # no SPECIAL-USE; 3 a Trash, 4-5 its name; 6-7 other folders), cap (b%16+1), syncs (b%4+1),
-    # messages (b%12), each as uid step, flags, size; then one byte per server answer (honest
-    # below 192). Before each later sync: how many changes (b%5), each as record index, what (%3:
-    # flag, delete, move; flag: (b/3)%4 which, (b/12)&1 on), cut step (b%4, 0 never) and for a
-    # move the target's index; then other clients (bit 0 flags, 1 expunge; 2 sync as Trash).
-    def cfg(caps=0, special=True, trash=0, others=1):
-        b = caps | (0 if special else 4) | (8 | trash << 4 if trash is not None else 0) | others << 6
-        return b
-    def msgs(n):
-        return b"".join(bytes([0, 0, 20]) for _ in range(n))
-    def first(conf, n=4):
-        return bytes([conf, 9, 1, n]) + msgs(n) + bytes(3 + 1 + n)   # one batch (n <= 8)
-    honest = (first(cfg()) + bytes([4, 0, 12, 0, 1, 1, 0, 2, 2, 0, 1, 3, 15, 0]) + bytes([0]) +
-              bytes(64))
-    write("mail_push", "flag-delete-move", honest)
-    write("mail_push", "delete-in-trash",
-          first(cfg()) + bytes([2, 0, 1, 0, 1, 1, 0]) + bytes([4]) + bytes(64))
-    write("mail_push", "no-move-no-uidplus",
-          first(cfg(caps=3)) + bytes([2, 0, 1, 0, 1, 2, 0, 1]) + bytes([0]) + bytes(64))
-    write("mail_push", "cut-at-every-step",
-          first(cfg()) + bytes([4, 0, 12, 1, 1, 12, 2, 2, 1, 1, 3, 2, 1, 1]) + bytes([0]) +
-          bytes(64))
-    write("mail_push", "no-trash",
-          first(cfg(trash=None, others=0)) + bytes([1, 0, 1, 0]) + bytes([0]) + bytes(64))
-
 def mail_pick():
     # fuzz_mail_pick's input: [n] then per entry [attrs bits: 0 \Trash, 1 \Noselect, 2
     # \NonExistent, ...][kind: a name from the target's list (0 "Trash", 1 "[Gmail]/Trash", 7
@@ -1049,10 +974,6 @@ def lua_bridge():
     text, code, prompt, background, schedule, user, piped = (
         bytes([n]) for n in (0, 1, 2, 3, 5, 0x0b, 0x43))
     word, opened = raw(b"hello"), code + shell + screen(1) + shell * 2 + size + shell * 2
-    def move(n):                                    # two UIDs and a target: whole for n = 2
-        return (bytes([5, types.index("MAIL_MOVE"), paths["/f.lua"], n, 96]) + struct.pack("<I", 10) +
-                bytes([0, 0, 0]) + raw(struct.pack("<II", 11, 12) + b"x\0"))
-
     draw = raw(b"\3\1\0\2\0" b"\0\0\6\0\0\1\1hey" b"\1\0\3\0two")
     for name, data in {
         "screen": opened + screen(2, size=6, data=draw) + shell * 2 + key(97) + screen(3, arg=9) +
@@ -1103,16 +1024,6 @@ def lua_bridge():
                     b"".join(req(t) + poll * 2 for t in ("RESOLVE", "SCAN", "PING")) +
                     req("REBOOT") + poll,
         "user-schedule": user + req("REBOOT") + poll + req("INFO", off=2) + poll + out(9) + end + poll,
-        "mail": code + (req("MAIL_LIST") + poll) * 2 + move(2) +
-                poll * 4 + move(3) + poll + end + both,
-        "mail-ctrl-c": code + move(2) + both + ctrl_c + both + end + both,
-        "mail-ends-moving": code + move(2) + poll + end + both,
-        "mail-cut-moving": background + move(2) + poll + cut + poll,
-        "mail-user": user + req("MAIL_LIST") + poll + move(2) + poll * 4 + end + poll,
-        "mail-root": bytes([0x20 | 4]) + req("MAIL_LIST") + poll + move(2) + poll * 4 + end + both,
-        "mail-schedule": schedule + req("MAIL_LIST") + poll + move(2) + poll * 4 + end + poll,
-        "mail-replaced": code + move(2) + poll + move(3) + poll + req("TIME") + poll * 2 + move(2) + poll * 4 + end + both,
-        "mail-shell-gone": code + move(2) + both + gone + both + end + poll,
         "wall-time": text + req("WALL", data=word) + both + req("TIME") + both +
                      (req("TIMESYNC") + both) * 2 + end + both,
         "stop-output-stalled": code + shell + out(120) + no_room + lua_stop + end + late + poll * 2 +
@@ -1345,6 +1256,6 @@ def sftpc():
 
 for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_sync, mail_push, mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
+          mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
           sshc, sshc_known, sftpc, sshc_term):
     f()

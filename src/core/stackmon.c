@@ -49,18 +49,6 @@ size_t __attribute__((noinline)) stackmon_repaint(void) {
 #endif
     return before;
 }
-
-static bool armed;                          // `mem stack sync`: the next mail sync's request
-
-void stackmon_arm(void) {
-    armed = true;
-}
-
-bool stackmon_take_arm(void) {
-    bool was = armed;
-    armed = false;
-    return was;
-}
 #endif
 
 size_t stackmon_peak(void) {

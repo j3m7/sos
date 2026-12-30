@@ -43,7 +43,7 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   from all shells together, so sessions flooding it can't push a login out of the history
   before it's written.
 - Messages about SSH connections that aren't logged in, and each ordinary user's own changes (`cron`,
-  `mail`, `ssh-keygen`), have a limit too, so they don't push the logins and root's changes out of
+  `ssh-keygen`), have a limit too, so they don't push the logins and root's changes out of
   `auth.log`: 100 at once, then one every four minutes. The log says where it begins to leave some
   out, and how many they were (`sshd: 212 messages about connections without a login were left out
   before this`). Logins that succeed, their ends and root's changes are always written.
@@ -173,7 +173,7 @@ the results with `sos.health()`. See `man health` and the design,
 ([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but Lua
 as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_US`), which ends
 early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
-more work ready (`rm -r`, `tar` or `mail list` with a next item). Its load is the share of wall
+more work ready (`rm -r` or `tar` with a next item). Its load is the share of wall
 time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
 once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (or two programs that take turns), and is
 sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a prompt line,
@@ -308,11 +308,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | Each SSH session | a shell about 27 KB idle (82 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers; on a Pico Plus 2 W 23 KB while it transfers, with 48 KB in PSRAM, and idle less than 35 KB, not measured; all six of a Pico Plus 2 W, two of them transfers, leave 160 KB of SRAM free, and with work in every one at least 92 KB, in pieces as small as 14 KB (dev-2 and dev-3, 2026-12-19, the Plus 2 W on dev-3 2026-12-24; the shell from 31 KB measured on 2026-12-24, less the 4 KB saved since). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
 | An `ssh` to another machine | admitted only if 100 KB is free above the 64 KB reserve and 18 KB in one block; one at a time on the board ([ssh-client.md](design/ssh-client.md) §6) |
 | A big `tar x` of a gzipped archive | its job 24 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W the job, zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
-| A TLS connection (`http`, `fetch`, Lua `sos.http`, mail, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
-| `mail sync` | its own check: the sync's work state (13 KB), the larger of the folder list and the folders' block, which follow one another (#1374), 64 KB for its TLS connection and 32 KB kept free. That is 142 KB for an account that keeps up to about 600 messages per folder (the default is 500) and 203 KB for one that keeps 2,000, and on a Pico 2 W up to about 30 KB more for what the file system may still take while the sync writes (#1372), so about 170 and 230 KB there. The largest of its blocks must also fit in one free piece (#1369): 30 KB, 94 KB at a cap of 2,000. On a Pico Plus 2 W its blocks go to PSRAM while it has room, and the check asks SRAM for the connection and the 32 KB, 96 KB at any cap, and the file system's small blocks ([psram.md](design/psram.md) §5, #1161, #1166) |
-| The other mail commands | each its own check of its large blocks, before it takes the mail lock or connects (#1373). To log in, `mail check` and `mail add` 75 KB, `mail folders` 102 KB, `mail move` 103 KB (its change on the card, after the login, isn't counted: with the connection still open it wants the 64 KB free again and the folder's state beside them, about 60 KB more, or the move ends with "out of memory"). To show a message, `mail read` 92 KB, typed or in the reader (86 KB with `-r`): the pager's blocks come after the text is written and its block given back, and are smaller. To draft an answer, `mail reply` 125 KB. To build a message, `mail send` 93 KB, and to send it, once answered yes, 103 KB and what the file system may still take. `mail drafts` 72 KB; `mail compose`, `sent` and `owner` 66 KB. Each figure holds the 64 KB kept free or a connection's room. On a Pico Plus 2 W, while PSRAM has room for their blocks: `mail folders` and `mail move` 72 KB, `mail reply` 65 KB, `mail send`'s build 76 KB, `mail drafts` 66 KB, `mail read` 6 KB, the pager's state |
-| `mail list`, and any mail command that names a message by its number | the folder's state, taken only while 64 KB stays free: 20 KB at 500 messages, 67 KB at 2,000; on a Pico Plus 2 W in PSRAM while it has room. `mail list` holds it until the last line is shown, without the mail lock, so it doesn't wait for a sync (up to 15 minutes); a sync that then lacks its block after LIST ends there and says so |
-| An unanswered `mail send` question | 8 KB, until it is answered, given up or its session ends |
+| A TLS connection (`http`, `fetch`, Lua `sos.http`, a program's, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | The file system (ext4) | on a Pico 2 W about 33 KB with a card mounted (its cache), up to 64 KB while files are written; on a Pico Plus 2 W mostly in PSRAM |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a file handle (`fs_file_t`, 80 bytes) for the moment it reads each line |
 | Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 4.5 KB; taken only while 64 KB stays free, and on a Pico Plus 2 W in PSRAM while it has room, [psram.md](design/psram.md) §5) and what the command itself takes, as typed |
@@ -326,12 +322,13 @@ zlib's state in the heap, with its own job (24 KB), the 32 KB window and the rem
 SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 88 KB of SRAM before
 phase 2 and 28 KB after (its job was still in the heap then), with 60 KB in PSRAM, so the heap held 196 KB instead of 256 KB and the
 largest free block fell to 107 KB instead of 88 KB. A TLS request and a Lua `sos.http` script
-were admitted during it on both images, and `mail sync` on the second.
+were admitted during it on both images, and on the second a `mail sync` of the firmware's
+`mail`, which it no longer has.
 
 During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
 259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
-were refused up front ("not enough free memory for a TLS connection"), and so was `mail sync`
-("146 KB needed, 142 KB free"). Nothing failed halfway, and tar finished undisturbed. With only
+were refused up front ("not enough free memory for a TLS connection"), and so was the firmware's
+`mail sync` of then ("146 KB needed, 142 KB free"). Nothing failed halfway, and tar finished undisturbed. With only
 tar's session and the one running it, `mail sync` worked during the extraction. In another run
 (#687 part 2: tar, a monitor, each probe in a third session) `http head`, `timectl sync` and an SFTP
 upload worked while Lua `sos.http` and `mail sync` were refused: what fits depends on what the

@@ -54,9 +54,6 @@
 #include "lua/lua_fp.h"
 #include "lua/lua_input.h"
 #include "lua/lua_screen.h"
-#if SOS_HAVE_FILES && SOS_HAVE_MAIL
-#include "lua/lua_mail.h"
-#endif
 #include "lua/lua_mem.h"
 #include "lua/lua_os.h"
 #if SOS_HAVE_FILES
@@ -1316,28 +1313,6 @@ static int l_ping(lua_State *L) {
     return r == SCRIPT_TOO_LONG ? too_long_a_name(L) : push_table(L, r, data, len);
 }
 
-#if SOS_HAVE_FILES && SOS_HAVE_MAIL
-// sos.mail's requests (lua_mail.h).
-static const char *mail_page(lua_State *L, const char *path, uint32_t uidvalidity, uint32_t after,
-                             const uint8_t **data, uint32_t *len) {
-    check_cancel(L);
-    script_result_t r = script_mail_page(path, uidvalidity, after, data, len);
-    check_cancel(L);
-    return r == SCRIPT_OK ? NULL : script_error();
-}
-
-static const char *mail_move(lua_State *L, const char *path, uint32_t uidvalidity, uint32_t *uids,
-                             uint32_t n, const char *to, const uint8_t **data, uint32_t *len) {
-    check_cancel(L);
-    script_result_t r = script_mail_move_to(path, uidvalidity, uids, n, to, data, len);
-    if (r == SCRIPT_TOO_LONG)
-        return "not a request to move messages";
-    check_cancel(L);
-    return r == SCRIPT_OK ? NULL : script_error();
-}
-
-static const lua_mail_ops_t mail_ops = {mail_page, mail_move};
-#endif
 
 static const luaL_Reg net_lib[] = {
     {"resolve", l_net_resolve}, {NULL, NULL},
@@ -1348,7 +1323,7 @@ static const luaL_Reg wifi_lib[] = {
 };
 
 // sos.features(): what this image was built with (docs/design/build-features.md §7), as
-// {LUA=true, MAIL=false, ...}, and its features line as `line`. No request: it's the build's.
+// {LUA=true, HTTPD=false, ...}, and its features line as `line`. No request: it's the build's.
 // What is always built (the network, chat, the pager...) has no entry (build-targets.md §4);
 // FILES, the card's, comes from the carrier: false on a board with none, where `io` and `lfs`
 // aren't there (open_libs()).
@@ -1359,7 +1334,6 @@ static int l_features(lua_State *L) {
     } f[] = {
         {"FILES", SOS_HAVE_FILES},
         {"LUA", SOS_HAVE_LUA},
-        {"MAIL", SOS_HAVE_MAIL},
         {"HTTPD", SOS_HAVE_HTTPD},
         {"WIREGUARD", SOS_HAVE_WIREGUARD},
         {"NATIVE", SOS_HAVE_NATIVE},
@@ -1642,10 +1616,6 @@ static int open_sos(lua_State *L) {
 #if SOS_HAVE_FILES
     luaL_newlib(L, sd_lib);
     lua_setfield(L, -2, "sd");
-#if SOS_HAVE_MAIL
-    lua_mail_push(L, &mail_ops);
-    lua_setfield(L, -2, "mail");
-#endif
 #endif
     luaL_newlib(L, ssh_lib);
     lua_setfield(L, -2, "ssh");

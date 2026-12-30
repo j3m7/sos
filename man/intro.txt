@@ -109,7 +109,8 @@ DESCRIPTION
     password or any other question.
 
     A command that asks a question keeps one question open at a time (the
-    commands that change the configuration, 'key add', 'mail add', 'sd
+    commands that change the configuration, 'key add', 'user
+    add', 'sd
     format', ...): a second asker is refused with 'busy: <who> has a question
     open: try again when it is answered' and how long until the question
     may be taken over. A question with nothing typed for 5 minutes is taken

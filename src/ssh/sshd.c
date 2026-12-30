@@ -44,9 +44,6 @@
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
-#if SOS_HAVE_MAIL
-#include "mail/mime_view.h"
-#endif
 
 #define SSH_KEY_TYPE        "ssh-ed25519"     // the host key's type
 
@@ -650,9 +647,6 @@ static void free_shell(ssh_shell_t *s, const char *reason) {
     shell_end(&s->sh);
     shell_forget(&s->sh);                   // rm -r's check of other shells' cwd (#675)
     chat_unregister(&s->sh);
-#if SOS_HAVE_MAIL
-    mime_view_forget(&s->sh);               // its mail view slot and file (#530)
-#endif
 #if SOS_HAVE_LUA
     script_host_forget(&s->sh);                // a Lua prompt there ends
 #endif
@@ -947,6 +941,24 @@ static void end_asked(void) {
         if (session_ids[i] == id)
             session_end(i);
     }
+}
+
+bool sshd_end_all(const char *why) {
+    if (!server)
+        return false;
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        ssh_session_t *ss = ssh_server_session(server, i);
+        const ssh_shell_t *s = slot_shell[i];
+        if (ss->cstate == CS_CONNECT)
+            session_dismiss(ss, s ? &s->sh : NULL, why);
+    }
+    ssh_server_service(server);
+    for (unsigned i = 0; i < server->max_sessions; i++) {
+        int state = ssh_server_session(server, i)->cstate;
+        if (state == CS_CLOSING || state == CS_CONNECT)
+            return true;
+    }
+    return false;
 }
 
 void sshd_poll(void) {

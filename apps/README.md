@@ -8,7 +8,6 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 |---|---|
 | [`web/`](web/README.md) | a text browser |
 | [`geom/`](geom/DESIGN.md), [`foil/`](foil/DESIGN.md), [`vlm/`](vlm/DESIGN.md), [`airfoils/`](airfoils/DESIGN.md) | an aircraft's geometry, 2D airfoil analysis, vortex-lattice analysis, the airfoils they share |
-| [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | [`mail/`](mail/README.md) | mail as a program, `pmail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W |
@@ -34,7 +33,7 @@ scp out/files-1.0.0.tgz out/tui-1.0.0.tgz out/web-1.0.0.tgz <user>@<host>:
 pkg install --unsigned files-1.0.0.tgz tui-1.0.0.tgz web-1.0.0.tgz     # on the board: each unsigned one named
 ```
 
-Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `mailfilter`, `vpnconf`,
+Their programs are `geom`, `foil`, `foil-polars`, `vlm`, `airfoil-list`, `airfoil-import`, `airfoil-seed`, `vpnconf`,
 `web`, `tetris`, `pmail`, `irc` and `cc`. The airfoil database is the user's `~/airfoils`. **Installed before by `install.sh`?** The files
 in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to replace them.
 
@@ -86,7 +85,7 @@ half an hour more: `airfoil-import` without `--quick` on the same files does.
 them (sos #1765); on an older one each says so. On a workstation LuaFileSystem is used if it is
 installed, else the shell.
 
-**PSRAM:** all but `airfoil-list`, `airfoil-seed` and `mailfilter` keep their state in PSRAM: their launchers' first
+**PSRAM:** all but `airfoil-list` and `airfoil-seed` keep their state in PSRAM: their launchers' first
 line says so (`#!/sys/bin/lua -p -m 4M`), so the board must have it (a Pico Plus 2 W), and an SOS
 whose `#!` line takes `-p` and `-m`; an older one refuses them as an unknown interpreter.
 
@@ -161,17 +160,6 @@ lua vlm/tests/modes.lua                  # mass and run case files, eigenmodes, 
 lua vlm/tests/fromgeom.lua               # geom configurations as AVL input
 lua vlm/tests/cases.lua                  # run cases, results, polars
 vlm [<file>]                         # on the board
-```
-
-## mailfilter: mail into folders, by rules
-
-Moves the messages of an account's INBOX into folders by the rules in `~/mailrules.lua`; without
-`--apply` it only says what it would move. It needs an SOS with `sos.mail` (sos #1645): a Pico Plus 2 W's. [mailfilter/README.md](mailfilter/README.md) has the rules,
-[mailfilter/DESIGN.md](mailfilter/DESIGN.md) how it works with SOS.
-
-```
-lua mailfilter/tests/mailfilter.lua             # its tests
-mailfilter <account>                 # on the board
 ```
 
 ## web: a text browser

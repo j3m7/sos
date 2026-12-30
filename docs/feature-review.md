@@ -150,7 +150,7 @@ Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only j
 23. **[ssh]** `lua &`, then `bg`, then `fg`; at the Lua prompt `1+1`, then `exit`.
    You should see: `[1] stopped: lua (asks a question; 'fg %1')`; `bg` refuses (`asks a
    question: 'fg %1' answers it`); `fg` prints `lua` and the Lua prompt, `2`, and the prompt
-   back after `exit`. (#717's board text: the same with a `mail sync` that asks for a password.)
+   back after `exit`. (#717's board text: the same with a command that asks for a password.)
 24. **[ssh]** `edit /review/jobs.txt`, press Ctrl-Z, then leave the editor (Ctrl-Q).
    You should see: nothing stops: in a full-screen program Ctrl-Z is a key (the editor's undo:
    "nothing to undo").
@@ -765,7 +765,7 @@ Keep one SSH session open beside the console.
 
 12. **Local time on screen (#672).** Note the zone first (`timectl zone`). On the console
    `timectl zone Europe/Madrid`, then: `ls -l /`, `tar tf` of any archive on the card, `wall hi` (seen
-   in an SSH session), `uptime history`, `mail list <account>` if an account is set up, and
+   in an SSH session), `uptime history`, and
    `http get https://letsencrypt.org/ | head 1` (the `--- certificate: ... valid until` line
    comes after the body).
    You should see: every time in Madrid time and naming its zone (`14:03 CET`, or `CEST` in
@@ -790,13 +790,11 @@ Keep one SSH session open beside the console.
    refused with the clock unverified (...); retrying with dates unchecked`. Test builds can
    force it with `timectl rtc-set` (docs/time.md).
 
-## 14. TLS, HTTPS and mail accounts
+## 14. TLS and HTTPS
 
 The steps need an approved roots file that holds ISRG Root X1 (letsencrypt.org) but not the roots of
 example.com, github.com and www.python.org: on a board without one, `tls roots add letsencrypt.org`
 first ([docs/tls.md](tls.md#a-new-board-has-no-roots)).
-
-The steps with `mail` need a Pico Plus 2 W, or a Pico 2 W image built with `-DSOS_FEATURE_MAIL=ON`.
 
 What TLS deliberately doesn't do (no revocation checking, any destination for AIA downloads and
 redirects) and the minimum key sizes are recorded in
@@ -875,8 +873,8 @@ redirects) and the minimum key sizes are recorded in
    www.python.org`, and Ctrl-C while it's connecting: `stopped; nothing added`.
 14. **[console]** `tls roots add imap.gmail.com:993`
    You should see one of two things:
-   - `imap.gmail.com already verifies with the roots this board trusts` (a session working on
-     mail has added GTS Root R4): nothing added; skip to step 15.
+   - `imap.gmail.com already verifies with the roots this board trusts` (an earlier session
+     added GTS Root R4): nothing added; skip to step 15.
    - the certificates sent, the proof, and GlobalSign Root CA offered, then `Also: GTS Root R4,
      the highest certificate imap.gmail.com sent, is a root of its own (SHA-256 ...), sent as
      issued by GlobalSign Root CA. To trust GTS Root R4 instead, answer no and run`, with the
@@ -887,94 +885,6 @@ redirects) and the minimum key sizes are recorded in
    You should see: `fetching the certificate at http://i.pki.goog/r4.crt`, then `got GTS Root
    R4, a root: it issues WE2 (certificate 2 sent); the certificate(s) above that are left out`,
    the check that imap.gmail.com verifies with it, and the question. Answer `no`: `not added`.
-
-16. `mail accounts`
-   You should see: the mail accounts on the card, one per line (name, `server:port`, `user ...`,
-   `from ...`, `keep 500`), and never a password; or `no accounts (mail add <name> on the console)`.
-17. **[ssh]** `mail add review`
-   You should see: `mail add: needs root: log in as root (ssh root@<host>) or use the serial
-   console`.
-18. **[console]** `mail add review`, then answer `IMAP server:` with `imap.gmail.com`, `Port
-   [993]:`, `SMTP server [smtp.gmail.com]:`, `SMTP port [465]:` and `SMTP security, tls or starttls
-   [tls]:` with Enter, `User name:` with `nobody@example.com`, and `From address [...]` and
-   `Messages to keep per folder [500]:` with Enter.
-   You should see: `The app password is sealed for this board and kept on the card.` and
-   `App password:`. Press Ctrl-C.
-   You should see: `mail add: cancelled`, and `mail accounts` as in step 16.
-19. Only if step 16 listed an account: `mail check <name>`, then `mail folders <name>`.
-   You should see: `mail: logging in to <server>:993 as <user>...`, then `mail: <name>: logged in
-   to <server> as <user> and out again (<n> ms)`. A `login refused: ...` means the server turned
-   the app password down (revoked, or IMAP off for the account). For `mail folders`: a line
-   `<name> (<server>): <n> folder(s)`, then one line per folder with its messages and unseen
-   counts (INBOX first on most servers), special folders marked `(sent)`, `(trash)` and so on,
-   and `(holds only folders)` for a folder like Gmail's `[Gmail]`.
-20. `mail frob` (a subcommand there isn't: `mail` alone opens the reader).
-   You should see: the whole usage, 13 lines from `usage: mail | mail open ...` to the `mail send
-   ... | mail sent ...` line, and the prompt on a line of its own (#650: it was cut after three
-   lines, with the prompt on the cut line).
-
-Steps 21-31 need an account (step 16) and talk to its servers. `<name>` is the account's name
-and `<me>` its From address, both from `mail accounts`. Step 27 sends one message from the
-account to itself; steps 30-31 delete it again. Only delete the message you sent.
-
-21. `mail sync <name>`
-   You should see: `mail: logging in to <server>:993 as <user>...`, then one line per folder,
-   INBOX and the folder the server marks as sent mail: `<folder>: <n> new, <n> removed; <n>
-   kept of <m> on the server`, with notes when they apply (`(<n> as header only: over 1 MB)`,
-   `, <n> flag change(s) sent`, `, <n> moved to Trash`). The timing per message is a log line
-   (`dmesg`), not printed. A first sync of a full folder takes minutes (500 messages per folder
-   by default, up to 2000 as `mail add` was told); Ctrl-C stops it and the next sync goes on
-   from there.
-22. `mail list <name>`, then `mail list <name> | head 3`
-   You should see: the messages on the card, newest first, numbered from 1: `N` for new, `F`
-   flagged, `A` answered, the date in the board's zone, the sender, the subject (encoded words
-   decoded). The second shows three lines: the list reads the card only, and pipes work on it.
-23. `mail read <name> 1`
-   You should see: the pager with Date, From, To, Cc and Subject decoded, then the text; an
-   HTML-only message is marked `(HTML, shown as text)`; other parts (attachments) are listed at
-   the end with part numbers, names, types and sizes. `q` leaves. The message loses its `N`
-   in `mail list` (marked read at the next sync).
-24. `mail read <name> 1 | head 5`, the same again, then `mail read -r <name> 1 | head 5`
-   You should see: the first five decoded lines twice (the view's slot is given back each time,
-   #530), then the stored header, undecoded.
-25. Only if step 23 listed a part: `mail save <name> 1 <part>`
-   You should see: `mail save: part <part>, <size>, written to /var/mail/<uid>/_saved/<name>/<file>`, the
-   file named after the attachment made safe (no directories, none of the characters Windows and
-   FAT names refuse, no hidden characters, #529). The same again numbers the new file (`-2`) rather
-   than replacing it; `-f` replaces.
-26. `mail flag <name> 1 flagged`, `mail list <name> | head 1`, `mail flag <name> 1 unflagged`,
-   then `mail sync <name>`
-   You should see: `F` on the line after the first flag, gone after the second; the INBOX line
-   of the sync ends with `, <n> flag change(s) sent` (the read mark of step 23 and these two).
-27. `mail compose <name>`
-   You should see: the editor on a new draft (`/var/mail/<uid>/_drafts/<name>/draft-1`) with `To:`,
-   `Cc:`, `Bcc:`, `Subject:` lines and an empty line. Fill `To: <me>` and `Subject: review
-   <today>`, type a line of text below the empty line, Ctrl-S, Ctrl-Q. Then `mail drafts <name>`.
-   You should see: the draft with its size, first recipient and subject.
-28. `mail send <name> draft-1`
-   You should see: `mail send: connecting to <smtp>:465...`, then everything that goes out
-   (From, To, Subject, the size, the server, the text's first lines) and a `yes` question; type
-   `yes`. Then `mail send: sent to 1 recipient (<n> ms); the server says: ...`, and `mail drafts
-   <name>` lists nothing. (Anything but `yes`: `mail send: not sent`, draft kept.) A send needs
-   the clock set (section 13).
-29. `mail sync <name>`, then `mail list <name> | head 2`
-   You should see: your message in INBOX (Gmail delivers to self within seconds) as the newest
-   line, from `<me>` with the subject of step 27.
-30. `mail reply <name> 1`
-   You should see: the editor on a draft answering it: `To: <me>`, `Subject: Re: review ...`, the
-   text quoted with `> ` under an `On <date>, <name> wrote:` line. Ctrl-Q without saving sends
-   nothing; the draft stays: `mail drafts <name>` lists `draft-2`, and `rm
-   /var/mail/<uid>/_drafts/<name>/draft-2` removes it.
-31. Clean up: `mail delete <name> 1` (your own message, step 29), then `mail sync <name>`; then
-   `mail list <name> "<sent folder>"` (as `mail folders` names it; `"[Gmail]/Sent Mail"` on
-   Gmail, quoted for the space), `mail delete <name> <its number> "<sent folder>"`, `mail sync
-   <name>`.
-   You should see: each message gone from its list at once, and the folder's line of each sync
-   ending with `, 1 moved to Trash`: on the server they go to the Trash folder.
-32. `mail accounts`
-   You should see: the account's line ends with who keeps the copy of sent mail: the server for
-   a Gmail account, the board (append) for others. `mail sent <name> server|append` changes it,
-   as root only. Don't.
 
 Not covered: answering `yes` to `tls roots add`, and approving a bundle with `tls roots
 approve`. Both change the saved configuration; follow [docs/tls.md](tls.md#trusted-root-certificates)
@@ -1213,8 +1123,8 @@ If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks 
 
 ## 20. Build features
 
-Three parts of SOS can be left out of the image at build time: Lua, mail and the directory
-tables, each a plain CMake option `SOS_FEATURE_<NAME>`, `ON` (the default) or `OFF`
+Parts of SOS can be left out of the image at build time, Lua and the directory
+tables among them, each a plain CMake option `SOS_FEATURE_<NAME>`, `ON` (the default) or `OFF`
 ([docs/building.md](building.md#build-features)). Everything else is always built. This section
 builds images on this machine, then flashes a reduced one to the board and puts main back.
 Flashing leaves the configuration alone, so Wi-Fi, keys and the password are the same
@@ -1228,12 +1138,12 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 ```
 
 1. **[host]** `just features`
-   You should see: `cache ok: unknown boards and carriers, and MAIL or HTTPD with none, are
+   You should see: `cache ok: unknown boards and carriers, and HTTPD with none, are
    refused`, 21 combinations built into `build-features/<name>`, no warnings, and their sizes
    (2026-12-23): about 2.08 MB of code for the full image, 1.86 MB without Lua. It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
-   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_HTTPD=OFF
+   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_HTTPD=OFF
    -DSOS_FEATURE_WIREGUARD=OFF &&
    cmake --build build-reduced`, then
    `just flash-check build-reduced`
@@ -1246,8 +1156,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA MAIL HTTPD WIREGUARD NATIVE PYTHON AP)`.
-5. `lua`, `mail`, `httpd`, `wg`
+   You should see: `features: none (off: LUA HTTPD WIREGUARD NATIVE PYTHON AP)`.
+5. `lua`, `httpd`, `wg`
    You should see: each answers `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
    You should see: the card's files, the pager, the card mounted again, `sd check`'s report of
@@ -1256,7 +1166,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows
-   `features: LUA HTTPD WIREGUARD (off: MAIL NATIVE PYTHON AP)` (on a Pico 2 W, MAIL, NATIVE and PYTHON are off by default); `ssh $B` logs in.
+   `features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP)` (on a Pico 2 W, NATIVE and PYTHON are off by default); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 

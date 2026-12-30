@@ -34,7 +34,6 @@ typedef enum {
                     // behind its lock (shell/console_hold.h), and a running script's state
                     // (shell/script.h); the shells internal, the detached shells' output and
                     // cron's task runner bulk (docs/design/psram.md §4.5)
-    HEAP_MAIL,      // a mail command's session: the IMAP parser and buffers (src/mail/)
     HEAP_CHAT,      // wall and chat's message ring, while chat is in use (chat/chat.h)
     HEAP_CERTS,     // certificates, public data (docs/design/psram.md §4.5): the extra roots'
                     // file and its DER (tls/certstore.c, certbundle.c, certchain.c) and the

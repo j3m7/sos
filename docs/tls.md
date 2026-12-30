@@ -4,7 +4,7 @@
 
 TLS (used by NTS and the HTTPS client) trusts the roots in one file on the card,
 `/var/conf/tls/roots.pem`, and no others: the firmware brings none (since 2026-12-27, #1185). Until
-root has approved a file, every HTTPS and mail connection and every time sync is refused; see
+root has approved a file, every HTTPS connection, every connection of a program and every time sync is refused; see
 [A new board](#a-new-board-has-no-roots). The file is a PEM bundle (text between the certificates, as in system
 CA files, is fine) or DER certificates, up to 64 KB and 32 certificates. The file is used only
 while it's exactly the file approved by root.
@@ -165,12 +165,12 @@ File SHA-256: 15:71:A0:3B:4B:28:5E:28:10:62:93:CD:24:14:B2:18:72:4C:9C:68:DA:87:
    that issued it instead.
 
 - **Only root can change `/var/conf`**, which holds the settings kept on the card (the
-  roots file, mail accounts). Other users' shells and SFTP, Lua and cron can read it but not
+  roots file, saved secrets). Other users' shells and SFTP, Lua and cron can read it but not
   write, delete or rename anything in it, under any spelling the card accepts (`/var//conf`,
   `/x/../var/conf`; `/VAR/Conf` is another directory).
 - **A changed file isn't used** until it's approved again: TLS then logs a warning once and
   trusts no server. The same happens if the file or the card is missing: HTTPS and
-  mail stop at once. Time sync goes on with the keys it has from its last exchange, until the board
+  programs' connections stop at once. Time sync goes on with the keys it has from its last exchange, until the board
   restarts; then the RTC alone keeps the time until the file is back.
 - `tls roots` shows the file's state; `tls roots forget` (console) stops
   trusting it. A private key, or any PEM block other than a certificate, makes the file invalid.
@@ -212,8 +212,8 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
 Decided on 2026-12-16 (#1326). Until then SOS spoke TLS 1.3 only, and a server without it
 (cdn.kernel.org, for one) couldn't be reached at all.
 
-- **TLS 1.3, and TLS 1.2 for a server that has no 1.3.** `http`, `fetch`, mail (IMAP and
-  SMTP), Lua's `sos.http` and `tls roots add` all fall back. Nothing older than 1.2 is built.
+- **TLS 1.3, and TLS 1.2 for a server that has no 1.3.** `http`, `fetch`, programs' connections,
+  Lua's `sos.http` and `tls roots add` all fall back. Nothing older than 1.2 is built.
   There is no setting to turn TLS 1.2 off.
 - **Time sync (NTS) stays on TLS 1.3 alone.** Its standard requires it (RFC 8915, section 3:
   "Implementations MUST NOT negotiate TLS versions earlier than 1.3"). Its hello offers
@@ -276,7 +276,7 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   the usual 64 KB reserve (#763): a capture or a script growing meanwhile can't take the room
   the connection was let in on, so a script or a capture near the memory limit may be refused for
   that moment. The same holds for starting things (#914): a Lua script, gzip, gunzip, zcat and
-  tar keep the raised reserve, and a mail sync, a mail send and the RAM test (`health full`) keep
+  tar keep the raised reserve, and the RAM test (`health full`) keeps
   64 KB more on top of their own margin for each connection opening. Free memory that is all there but in pieces can still make a connection fail halfway,
   with "out of memory" for that connection alone.
 - **Long response headers (#1146):** 4 KB of a response's headers are kept. A header line that
@@ -293,9 +293,7 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   a body that trickles in at under 4 KB a minute is given up as well, so a server (or whoever
   sits on a plain-http path) can't hold a request with a byte every few seconds. That ends a
   live feed (an event stream that sends a line now and then) too, after a minute: "the server is
-  too slow: under 4 KB in 60 s". Mail sessions have the same kind of floor once logged in (IMAP:
-  1 KB in 2 minutes per answer, and 20 minutes in all for a command; SMTP: a reply gets no more
-  time in all than silence would).
+  too slow: under 4 KB in 60 s".
 
 See [man/http.txt](../man/http.txt) and [`src/net/`](../src/net/README.md).
 

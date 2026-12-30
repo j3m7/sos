@@ -190,14 +190,13 @@ Which number a release bumps:
 
 ### Build features
 
-Six parts of SOS can be left out of the image at compile time
+Four parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default (`MAIL` and `NATIVE` on the Pico Plus 2 W with a card only):
+default (`NATIVE` on the Pico Plus 2 W with a card only):
 
 | Option | What it is |
 |---|---|
 | `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` |
-| `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP): off by default on the Pico 2 W ([design/mail-program.md](design/mail-program.md) §11) |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
@@ -209,8 +208,7 @@ off by default on both boards while it is being built. So is `SOS_FEATURE_FORWAR
 between that network and the joined one ([design/forwarding.md](design/forwarding.md)) and needs it.
 
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
-`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again, and a Pico 2 W's from
-before 2026-12-27 still has mail (`-DSOS_FEATURE_MAIL=OFF`).
+`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
@@ -238,11 +236,11 @@ for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Ada
 FeatherWing). With no carrier there is no RTC: GP4/5 are free for `pin`, and the time comes from
 NTS. With no carrier there is no card either: the image leaves out the card code (files, logs
 on the card, cron, SFTP, `edit`, `man`, `tar` and the rest; build-targets.md §3.1), so
-MAIL and HTTPD are off and turning either on is a configure error. GP16-19 are free too.
+HTTPD is off and turning it on is a configure error. GP16-19 are free too.
 The presets build in their own directories. If you switch an existing build directory to
-`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_MAIL=ON`
-and `SOS_FEATURE_HTTPD=ON` from the Adalogger build, and configure refuses it. Use a fresh directory, or add
-`-DSOS_FEATURE_MAIL=OFF -DSOS_FEATURE_HTTPD=OFF`.
+`-DSOS_CARRIER=none`, its cache still holds `SOS_FEATURE_HTTPD=ON`
+from the Adalogger build, and configure refuses it. Use a fresh directory, or add
+`-DSOS_FEATURE_HTTPD=OFF`.
 `version` names the carrier: `board: serial ... (Pico 2 W, no carrier)`.
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
@@ -253,15 +251,15 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD (off: MAIL NATIVE PYTHON AP)` on a Pico 2 W), and
+On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP)` on a Pico 2 W), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
 `minsize` (those presets, everything on), the Plus 2 W's two presets, the burn image and the images with the
-permanent commands (built only). `just features-fast` builds eight of them (`full`, `no-lua`,
-`no-mail`, `plus2w`, `full-test` for the code only the test commands compile, and the optimised
+permanent commands (built only). `just features-fast` builds seven of them (`full`, `no-lua`,
+`plus2w`, `full-test` for the code only the test commands compile, and the optimised
 `release`, `minsize` and `plus2w-release`): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
 ([development](development.md#ci)).
 

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Benchmarks of a board, to compare one release of SOS with another: it times what a person
-# waits for (an SSH login, a keystroke's echo, an SFTP transfer, a download, a mail sync, file
+# waits for (an SSH login, a keystroke's echo, an SFTP transfer, a download, file
 # commands on the card, Lua, a boot), writes the figures to a JSON file and a markdown page, and
 # compares two such files. docs/development.md, "Board benchmark run"; the results kept per
 # release are in docs/benchmarks/.
@@ -29,9 +29,8 @@
 # Run the releases the same way: the same board, card, place and access point, the same
 # options, one after the other. The test data comes from a fixed seed, so every run gets the
 # same bytes. A run works in /bench on the card (removed at the end), restarts the board once
-# (`reboot`: the boot time, and every run then starts from the same state), and with the mail
-# group adds a mail account entry of its own on the console and removes it. It changes nothing
-# else: no settings, no clock, no flash, and nothing on the mail server. A shared board's slot
+# (`reboot`: the boot time, and every run then starts from the same state). It changes nothing
+# else: no settings, no clock and no flash. A shared board's slot
 # must be yours (tools/board/lock.sh). Exits 0 when every benchmark ran, 1 when one failed, 2
 # when it couldn't start.
 #
@@ -64,7 +63,7 @@ def cmd_run(a, mods):
               and not (a.skip and m.GROUP in a.skip.split(","))]
     if a.quick:
         a.repeat, a.size, a.text = 1, min(a.size, 512), min(a.text, 256)
-        a.files, a.messages = min(a.files, 100), min(a.messages, 20)
+        a.files = min(a.files, 100)
         wanted = [m for m in wanted if not getattr(m, "SLOW", False)]
     if a.no_reboot:
         wanted = [m for m in wanted if m.GROUP != "boot"]
@@ -190,8 +189,8 @@ def main():
                    "board)")
     r.add_argument("--host", help="the board's SSH address (default: its `host` in boards.conf)")
     r.add_argument("--user", help="SSH user: a user of the board, with the key listed for it (default: ssh's own choice)")
-    r.add_argument("--port", help="the console's serial port, for `sd test` and the mail "
-                   "account (default: the board's, by its serial in boards.conf)")
+    r.add_argument("--port", help="the console's serial port, for `sd test` "
+                   "(default: the board's, by its serial in boards.conf)")
     r.add_argument("--label", help="the run's name in a comparison (default: the image's "
                    "release, as `version` gives it)")
     r.add_argument("--board-label", help="what the result files call the board, e.g. 'Pico 2 W "
@@ -206,10 +205,8 @@ def main():
     r.add_argument("--files", type=int, default=1000, help="files in the big directory "
                    "(default 1000)")
     r.add_argument("--small", type=int, default=50, help="1 KB files sent by SFTP (default 50)")
-    r.add_argument("--messages", type=int, default=250, help="messages the mail group keeps of "
-                   "the INBOX (default 250)")
     r.add_argument("--quick", action="store_true", help="one sample, small files, no reboot, "
-                   "idle wait or mail")
+                   "idle wait")
     r.add_argument("--no-reboot", action="store_true", help="leave the boot group out")
     r.add_argument("--no-card", action="store_true", help="a board without a card: leave out "
                    "the groups that need it")

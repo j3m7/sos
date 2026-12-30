@@ -66,7 +66,7 @@ typedef struct {
 // Subject, In-Reply-To, References: within DRAFT_HEADER_MAX), the empty line, an empty line to
 // write on, and "On <date>, <who> wrote:" (or "<who> wrote:" without a date). The quote follows
 // it (mail_quote_*). Returns the length (out NUL-terminated), 0 if cap is too small or its
-// working space (about 16 KB, HEAP_MAIL, only during the call) can't be had: info->oom then.
+// working space (about 16 KB, only during the call) can't be had: info->oom then.
 //   To:  Reply-To's addresses, else From's; for a message the account sent itself (From is one
 //        of self, no Reply-To) the original's To.
 //   Cc:  with `all`, the original's To and Cc, without self and without those already in To.

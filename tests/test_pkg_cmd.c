@@ -1448,7 +1448,7 @@ TEST(the_apps_as_packed) {
         else if (!strncmp(line, "archive: ", 9))
             serve(line + 9, buf, host_file(dir, line + 9, buf, sizeof(buf)));
     free(names);
-    run("pkg install vlm web mailfilter");
+    run("pkg install vlm web");
     if (failed_calls)
         printf("%s", out);
     CHECK_EQ(failed_calls, 0);

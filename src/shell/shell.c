@@ -41,6 +41,7 @@
 #include "core/flashop.h"
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
+#include "core/restart.h"
 #include "core/clocks.h"
 #include "core/health.h"
 #include "core/rngkeys.h"
@@ -154,9 +155,6 @@
 #include "time/tzzone.h"
 #include "tls/certstore.h"
 #include "tls/tls_cmd.h"
-#if SOS_HAVE_MAIL
-#include "mail/mail_cmd.h"
-#endif
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd_cmd.h"
 #endif
@@ -492,9 +490,6 @@ static void cmd_help(shell_t *sh) {
     tar_help(sh);
     unzip_help(sh);
     pkg_help(sh);
-#endif
-#if SOS_HAVE_MAIL
-    mail_help(sh);
 #endif
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
@@ -1132,14 +1127,6 @@ static void cmd_mem_test(shell_t *sh, char *args) {
                      (unsigned)before, (unsigned)stackmon_size(), (unsigned)stackmon_peak());
         return;
     }
-    // The next mail sync's own peak, without its TLS login's (decision 27, mail_cmd.c).
-    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "sync") && !w3) {
-        stackmon_arm();
-        shell_printf(sh, "stack: the next mail sync counts its own peak from its login's end and "
-                         "says it at its end (peak so far %u of %u bytes)\n",
-                     (unsigned)stackmon_peak(), (unsigned)stackmon_size());
-        return;
-    }
 #ifdef SOS_STACK_TRACE
     if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "trace") && !w3) {
         mem_stack_trace(sh);
@@ -1207,8 +1194,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     }
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
                       "| mem hold psram <KB> | mem hold psram leave <KB>\n");
-    shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
-                      "| mem stack sync\n");
+    shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset\n");
     shell_eprintf(sh, "       mem limit [<name> <value> | <name> default | reset]\n");
 #ifdef SOS_STACK_TRACE
     shell_eprintf(sh, "       mem stack trace\n");
@@ -2770,6 +2756,19 @@ static bool restart_allowed(shell_t *sh, const char *what) {
 #endif
 }
 
+// Nothing to undo for Ctrl-C: the restart comes at the end of this pass.
+static bool restart_job(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel || !restart_pending())
+        return false;
+    shell_job_wait_until(sh, shell_now_us() + POWEROFF_POLL_US);
+    return true;
+}
+
+void shell_wait_restart(shell_t *sh) {
+    shell_run_job(sh, restart_job, NULL);
+}
+
 static void run_reboot(shell_t *sh, char *args) {
     (void)args;
     if (!restart_allowed(sh, "reboot"))
@@ -2791,7 +2790,8 @@ static void run_reboot(shell_t *sh, char *args) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,
             who[0] && strcmp(who, sh->io->name) ? " " : "",
             who[0] && strcmp(who, sh->io->name) ? who : "");
-    wdog_reboot();
+    restart_request(wdog_reboot);
+    shell_wait_restart(sh);
 }
 
 #if SOS_HAVE_FILES
@@ -3457,9 +3457,6 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
                                                       unzip_commands, pkg_commands,
-#endif
-#if SOS_HAVE_MAIL
-                                                      mail_commands,
 #endif
 #if SOS_HAVE_HTTPD
                                                       httpd_commands,

@@ -45,8 +45,7 @@ The keys and details are in the manual page [man/edit.txt](../man/edit.txt) and
 
 ### Opening the editor from a program
 
-For developers: a command or a full-screen view can open the editor on text of its own (a mail
-draft, a note) and get the text back, through `src/edit/fsedit.h`. The program supplies two
+For developers: a command or a full-screen view can open the editor on text of its own (a note) and get the text back, through `src/edit/fsedit.h`. The program supplies two
 callbacks and the editor does the rest: keys, the screen, the message line, search and replace,
 the clipboard.
 

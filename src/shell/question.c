@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // One question at a time (docs/design/users.md §8.1): the commands that keep one question's state
-// in one place (`mail add`, `tls roots add`, ...) ask whether another shell has a question of
+// in one place (`secret add`, `tls roots add`, ...) ask whether another shell has a question of
 // theirs open, and refuse, saying who has it. Pure C over the shells' own list (shell_nth()), so
 // the host tests run the same functions the commands call.
 

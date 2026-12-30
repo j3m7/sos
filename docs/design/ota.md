@@ -94,7 +94,8 @@ install, the restart included. Not run on a board with secure boot yet. One that
    a trial.
 5. It writes the first sector last, and reads it back; if it is wrong it is erased again. A power
    cut before this leaves the slot empty and the running image as it was.
-6. It writes the update record, does what `wdog_reboot()` does before a restart (the clock's mark,
+6. It lets go of the file and asks for the restart: the main loop closes the SSH sessions first
+   (`core/restart.h`). Then it writes the update record, does what `wdog_reboot()` does before a restart (the clock's mark,
    the log, `fs_sync_for_reset()`), and restarts with the ROM's `FLASH_UPDATE` boot type, naming
    the slot. The ROM starts the new image once, on trial.
 7. The new image confirms itself (§6). If it doesn't, the next reset, whatever caused it, starts

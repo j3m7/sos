@@ -89,7 +89,7 @@ const char *cron_port_crash(void);
 // A session's name for the log: "console", "ssh <key name>".
 const char *cron_port_session(const shell_t *sh);
 // The runner shell is about to be freed (after shell_end() and shell_forget()): whatever else
-// keeps a pointer to a shell lets go of it (Lua's prompt, mail's view).
+// keeps a pointer to a shell lets go of it (Lua's prompt).
 void cron_port_shell_gone(shell_t *sh);
 
 // A Lua task (`lua [-p | -s] [-m <size>] <file>`): started as `lua -b` starts a script, with the line's
