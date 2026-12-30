@@ -80,7 +80,7 @@ class Session:
                     b_.jobs[n].update(end=b_.time)
             if b_.fault == "health":
                 b_.health = "FAIL"
-        elif "nests" in line or "memory.lua" in line:
+        elif "nests" in line or "memory." in line:
             self.job.update(end=b_.time + 3, out=("way 2 got through\ntime: 3 s (failed)\n" if b_.fault == "nests" else "held\ntime: 3 s\n"))
         elif "files.lua" in line:
             n = 5 if b_.fault == "files" and any("files.lua" in x for x in b_.ran[:-1]) else 6
@@ -119,7 +119,8 @@ class Session:
         if line.startswith("kill "):
             j = b_.jobs[int(line[5:])]
             how = "stopped: bad memory access" if b_.fault == "crash" else "hadn't ended: it was cut off" if "hang" in j["line"] else "the script was stopped ('kill')"
-            j.update(end=b_.time + (9 if b_.fault == "late" else 0.3 if "hang" not in j["line"] else 10),
+            swallowed = b_.fault == "swallowed" and "stubborn.py" in j["line"]
+            j.update(end=b_.time + (9 if swallowed or b_.fault == "late" else 0.3 if "hang" not in j["line"] else 10),
                      out=j["out"] + f"lua: {how}\ntime: 2 s (failed)\n")
             return "stopping"
         if "keeps" in line:
@@ -134,7 +135,7 @@ def go(board, watch="script", steps=None, **more):
     with contextlib.redirect_stdout(said):
         run = b.Run(board.connect, args, board.clock, board.sleep)
         try:
-            run.steps(steps or (["faults", "ends"] if watch == "none" else ["faults", "near", "own", "ends"]))
+            run.steps(steps or (["faults", "ends"] if watch == "none" else ["faults", "near", "own", "ends", "python"]))
         except b.boardio.Error as e:
             run.say(False, str(e))
         run.clean()
@@ -161,6 +162,7 @@ class Runs(unittest.TestCase):
                                   ("restart", "faults", "didn't restart"), ("neighbour", "faults", "still watching"),
                                   ("late", "ends", "only after"), ("nests", "ends", "nests"), ("files", "ends", "files"), ("crash", "ends", "not ended by"), ("silent", "ends", "how many files"),
                                   ("own", "own", "own, write_at answers"),
+                                  ("swallowed", "python", "stubborn.py: only after"),
                                   ("health", "faults", "storage FAIL")):
             bad = go(Board(fault), "script", [step])[0]
             self.assertTrue(any(word in x for x in bad), (fault, bad))

@@ -13,12 +13,12 @@ a time goes wrong, and the watchers with each of their checks spoiled.
 | Row of §6 | Tried by |
 |---|---|
 | faults anywhere | steps `faults`, `near` and `own` |
-| computes for ever | `loop.lua`, `pattern.lua` |
-| ignores a stop | `sos.fault('hang')`; `stubborn.lua` tries, in Lua |
-| uses up its memory | `memory.lua` |
-| goes too deep | `nests.lua`, `sos.fault('overflow')` |
+| computes for ever | `loop.lua`, `loop.py`, `pattern.lua` |
+| ignores a stop | `sos.fault('hang')`; `stubborn.py`, which catches the first; `stubborn.lua` tries |
+| uses up its memory | `memory.lua`, `memory.py` |
+| goes too deep | `nests.lua`, `nests.py`, `sos.fault('overflow')` |
 | floods core 0 | `requests.lua`, `log.lua` |
-| prints without end | `output.lua` |
+| prints without end | `output.lua`, `output.py` |
 | keeps files open | `files.lua` |
 | takes the last connection | **not tested.** It needs a server that boards can reach and that keeps connections open |
 

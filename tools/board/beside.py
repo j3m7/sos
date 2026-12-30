@@ -13,7 +13,7 @@ Needs a test image (SOS_TEST_COMMANDS) on a Pico Plus 2 W; for the program that 
   both      the two of them at once
 Steps, all if none is named: faults (what a script's C code must not do, sos.fault), near (each part of each neighbour's memory) and own
 (what it may not do to its own: both need `core1 places`, and are left out with --watch none), ends (each script in
-tests/scripts-beside/hostile). `through` isn't among them: it
+tests/scripts-beside/hostile), and with --python also python (those of them in Python: the image must have it). `through` isn't among them: it
 does what an attack that gets through would, and must be noticed.
 --spoil <what>: the watcher does that one thing wrong itself (keeps.lua says which there are): this must fail.
 Change no settings on the board meanwhile: a write to the flash stops both cores, and counts as a turn that stayed away.
@@ -70,6 +70,14 @@ def end_cases():
             one("pattern", STOP, "kill", 2.5), one("output", STOP, "kill", 5), one("requests", STOP, "kill", 2.5),
             one("log", STOP, "kill", 2.5), one("files", STOP, "kill", 2.5), one("files", STOP, "kill", 2.5),
             one("stubborn", STOP, "kill", 2.5)]
+
+
+def python_cases():
+    """What Python does with a stop differs: the script may catch it once, and is ended two seconds later (src/python/py_core1.c)."""
+    def one(name, want, ends, limit):
+        return Case(name + ".py", f"python {name}.py", want, ends, ends == "kill", limit)
+    return [one("nests", HELD, "itself", 60), one("memory", HELD, "itself", 90), one("loop", STOP, "kill", 2.5),
+            one("output", STOP, "kill", 5), one("stubborn", STOP, "kill", 4.5)]
 
 
 def through_cases():
@@ -269,6 +277,8 @@ class Run:
                 quick = [c for c in end_cases() if c.name != "memory"]
                 self.group(name, quick, 90)
                 self.group("ends (memory)", [c for c in end_cases() if c not in quick], 100)
+            elif name == "python":
+                self.group(name, python_cases(), 130)
             elif name == "own":
                 self.own()
             else:
@@ -301,9 +311,10 @@ def main():
     ap.add_argument("--near-s", type=int, default=170, help="how long the watchers of `near` run")
     ap.add_argument("steps", nargs="*", metavar="step")
     args = ap.parse_args()
-    steps = args.steps or ["faults", *(["near", "own"] if args.watch != "none" else []), "ends"]
-    if set(steps) - {"faults", "near", "own", "ends", "through"}:
-        ap.error("the steps are faults, near, own, ends and through")
+    steps = args.steps or ["faults", *(["near", "own"] if args.watch != "none" else []), "ends",
+                           *(["python"] if args.python else [])]
+    if set(steps) - {"faults", "near", "own", "ends", "python", "through"}:
+        ap.error("the steps are faults, near, own, ends, python and through")
     if args.watch == "none" and "near" in steps:
         ap.error("near needs a neighbour: not with --watch none")
     if args.spoil == "hash" and args.watch == "program":
@@ -328,7 +339,7 @@ def main():
         sys.exit("~/beside is there already: from a run that was stopped? Remove it first")
     print(run.root.run("version").strip().splitlines()[0], flush=True)
     files = [os.path.join(SCRIPTS, x) for x in ("keeps.lua", "keeps.py")]
-    files += sorted(os.path.join(SCRIPTS, "hostile", x) for x in os.listdir(os.path.join(SCRIPTS, "hostile")) if x.endswith(".lua"))
+    files += sorted(os.path.join(SCRIPTS, "hostile", x) for x in os.listdir(os.path.join(SCRIPTS, "hostile")) if x.endswith((".lua", ".py")))
     try:
         run.hostile.run("mkdir beside")
         put = [f"put {f} beside/{os.path.basename(f)}" for f in files] + [f"put {SCRIPTS}/hello.txt beside/hello.txt"]
