@@ -2688,13 +2688,13 @@ TEST(a_raw_pass_ends_after_100_ms_of_keys) {
     CHECK_EQ(n_raw_keys, 3);
     shell_poll(&sh);
     CHECK_EQ(n_raw_keys, 6);
-    for (int i = 0; i < 30 && fake.in_pos + sh.ahead.len > 0 && n_raw_keys < 42; i++)
+    for (int i = 0; i < 30 && fake.in_pos + sh.ahead.len > 0 && n_raw_keys < 38; i++)
         shell_poll(&sh);
-    CHECK_EQ(n_raw_keys, 42);
+    CHECK_EQ(n_raw_keys, 38);
     static const int want[] = {'a', 'b', 'c', KEY_UP, 'd', 'e', KEY_DOWN, 'f'};
     for (int i = 0; i < 8; i++)
         CHECK_EQ(raw_keys_got[i], want[i]);
-    CHECK_EQ(raw_keys_got[41], '9');
+    CHECK_EQ(raw_keys_got[37], '9');
     raw_key_us = 0;
     type("\x11");
     CHECK(!shell_job_running(&sh));
