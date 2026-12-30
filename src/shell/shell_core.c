@@ -834,9 +834,10 @@ void shell_logout(shell_t *sh) {
         return;
     if (jobs)
         shell_end_background(sh, "the session ended");
-    if (sh->io->logout)
+    if (sh->io->logout) {
+        shell_sudo_forget(sh);              // now: lines typed ahead may still run in this pass
         sh->io->logout(sh->ctx);
-    else {
+    } else {
         shell_eprintf(sh, "logout: the %s session can't be ended\n", sh->io->name);
         shell_job_failed(sh);
     }

@@ -8815,14 +8815,14 @@ TEST(sudo_asks_nothing_for_a_minute_from_the_last_line) {
     fake_now_us += SUDO_MINUTE - 1;
     type("sudo cd /\r");
     CHECK_HAS("session's own");
-    type("sudo -x who\r");
-    CHECK_HAS("usage: sudo <command line>");
     fake_now_us += 1;
     CHECK(!runs_unasked());
     shell_end(&sh);
 }
 
 static void f_k(void) { type("sudo -k\r"); }
+static void f_k_and(void) { type("sudo -k &\r"); CHECK_HAS("usage: sudo <command line>"); }
+static void f_logout(void) { feed("logout\rwho\r"); CHECK_EQ(fake.logouts, 1); memset(acted, 0, sizeof(acted)); }
 static void f_password(void) { sc_stamp++; }
 static void f_left(void) { shell_left(&sh); }
 static void f_rebind(void) { shell_rebind(&sh, &io_sudo, &fake); }
@@ -8838,8 +8838,8 @@ static void f_key(void) { key_ok = false; type("sudo who\r"); key_ok = true; }
 static void f_off(void) { sc_off = "off"; type("sudo who\r"); CHECK_HAS("sudo: off\n"); sc_off = NULL; }
 
 TEST(each_way_the_remembered_password_is_forgotten) {
-    static void (*const ways[])(void) = {f_k, f_password, f_left, f_rebind, f_user, f_session, f_end,
-                                         f_bind, f_key, f_off};
+    static void (*const ways[])(void) = {f_k, f_k_and, f_logout, f_password, f_left,
+                                         f_rebind, f_user, f_session, f_end, f_bind, f_key, f_off};
     for (unsigned i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
         start_remembered();
         CHECK(runs_unasked());

@@ -190,6 +190,8 @@ TEST(the_stamp_changes_with_the_password_and_when_it_goes_off) {
     }
     CHECK(sudocheck_stamp() == was);
     CHECK(!sudocheck_begin("wrong", why));
+    CHECK(!sudocheck_off() && refused_for("another session's"));   // the tenth may be right
+    CHECK(sudocheck_stamp() == was);
     sudocheck_abort();                                          // the tenth, cut short
     CHECK(sudocheck_off() != NULL);
     CHECK(sudocheck_stamp() != was);

@@ -230,8 +230,8 @@ right is asked at every line.
 | What ends it | Where |
 |---|---|
 | the minute is over, by the time since the board started; no change of the date touches it | `sudo.c` |
-| `sudo -k` | `sudo.c` |
-| logout, the connection drops, another session begins or another user is set | `end_session()`, `shell_left()`, `shell_set_user()` |
+| `sudo -k`, and any other line of `sudo` that begins with `-`, though it is refused | `sudo.c` |
+| logout, for what was typed ahead too; the connection drops, another session begins or another user is set | `shell_logout()`, `end_session()`, `shell_left()`, `shell_set_user()` |
 | the session is detached, attached or taken over | `shell_rebind()` |
 | the key may no longer `sudo`: at the SSH server's next pass, so giving the right back doesn't revive it | `sshd_poll()`, `sudo_typed()` |
 | the console password is set, removed or reset: the stamp is made from its salt, new each time | `sudocheck_stamp()` |

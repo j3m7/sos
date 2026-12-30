@@ -32,9 +32,9 @@ THE NEXT MINUTE
     'sudo -k' ends the minute, and says nothing.
 
     It also ends when you log out, when the connection drops, when the
-    session is attached or taken over, when your key loses the right, and
-    when the console password changes. Another session of yours asks for
-    itself.
+    session is attached or taken over, when your key loses the right, when
+    the console password changes, and when too many wrong passwords turn
+    'sudo' off. Another session of yours asks for itself.
 
 WHO MAY
     A session whose key is listed for root, or is marked '+sudo'. Root marks

@@ -32,7 +32,8 @@ const char *sudocheck_off(void) {
                                                    : "no console password is set";
     if (!failflash_usable())
         return "the count of wrong passwords can't be kept";
-    if (failflash_sudo_count() >= SUDOCHECK_TRIES)
+    // One under way is counted already, but may be right.
+    if (failflash_sudo_count() >= SUDOCHECK_TRIES + (check ? 1 : 0))
         return "off after too many wrong passwords, until someone logs in at the console";
     return NULL;
 }

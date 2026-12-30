@@ -156,10 +156,10 @@ bool sudo_asking(const shell_t *sh) {
 
 bool sudo_typed(shell_t *sh, const char *rest) {
     char name[16], buf[SUDOCHECK_WHY_MAX];
-    if (!strcmp(rest, "-k")) {
+    if (*rest == '-')               // `-k`, and what may have been meant as it
         shell_sudo_forget(sh);
+    if (!strcmp(rest, "-k"))
         return false;
-    }
     if (!*rest || *rest == '-') {
         shell_eprintf(sh, "usage: sudo <command line>\n"
                           "       sudo -k                 ask for the password again from now on\n");
