@@ -104,13 +104,9 @@ typedef struct {
     // For core1_row(): what it says of the task `i`, from 0; false past the last. A task that is alone finds its number,
     // state and times filled in. NULL: `ps` shows the name.
     bool (*row)(unsigned i, core1_row_t *r);
-    // The `core1` command (shell/core1_cmd.c), on core 0 while the task holds core 1: say what runs,
-    // and stop it, each as far as the shell's user may (docs/design/permissions.md §8). NULL: a
-    // test's task, shown by its name only and not stopped.
-    void (*show)(struct shell *sh);
-    void (*stop)(struct shell *sh);
-    // One of several by the number `show` gave it: `core1 stop <n>`. NULL: there is only the one.
-    void (*stop_nth)(struct shell *sh, unsigned n);
+    // `kill` (shell/ps_cmd.c), which has looked the number up in the rows and checked the rights: ask that one to end.
+    // NULL, or why it goes on. Without it the task can't be stopped (a test's).
+    const char *(*kill)(uint32_t id);
 } core1_kind_t;
 
 enum { CORE1_IDLE, CORE1_START, CORE1_RUNNING, CORE1_DONE };
@@ -192,10 +188,12 @@ uint32_t core1_task_seconds(void);
 
 // What runs, one after the other from i = 0; false past the last.
 bool core1_row(unsigned i, core1_row_t *r);
+// Asks the one with this number to end: NULL, or why it goes on.
+const char *core1_kill(uint32_t id);
 // From a timer's interrupt on core 0: core 1 was seen at work, and counts as that for so long.
 void core1_sampled(uint32_t us);
 
-// Ask the task to stop (Ctrl-C, its shell gone, `core1 stop`). It stops at its next check.
+// Ask the task to stop (Ctrl-C, its shell gone, `kill`). It stops at its next check.
 void core1_stop(void);
 // The stop is over though the task goes on: Lua's prompt, where Ctrl-C stops a line, not the
 // prompt.

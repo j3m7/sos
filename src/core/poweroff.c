@@ -23,7 +23,7 @@ bool poweroff_waits_for(char *buf, size_t len) {
 #if SOS_HAVE_FILES
     if (sdcard_mounted() && files_busy()) {
         snprintf(buf, len, "%d holder%s of open files (a file command, an SFTP transfer, a "
-                 "script or program (core1 stop), mail or a write being saved)", files_holders(),
+                 "script or program (ps, kill), mail or a write being saved)", files_holders(),
                  files_holders() == 1 ? "" : "s");
         return true;
     }

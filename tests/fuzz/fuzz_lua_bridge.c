@@ -188,11 +188,11 @@ static void step(void) {
             stub_pass_us(b * 50000u);
         else if (b < 160)
             stub_card = b % 3;                      // 0: taken out
-        else if (b < 192 && script_host_running()) {    // `core1`, `core1 stop`, the user's removal
+        else if (b < 192 && script_host_running()) {    // `ps`, `kill`, the user's removal
             if (b & 1)
-                script_host_show(&stub_sh);
+                (void)script_host_row(0, &(core1_row_t){0});
             else if (b & 2)
-                script_host_stop(&stub_sh);
+                (void)script_host_kill(0);
             else
                 script_host_stop_user(stub_sh.login_uid);
         }
@@ -268,9 +268,7 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
     }
     must(stub_shell_question() && script_host_at_prompt(), "an open prompt isn't one");
     uint32_t line = script_job.repl_seq;
-    stub_sh.login_uid = SHELL_UID_ROOT;
-    script_host_stop(&stub_sh);
-    stub_sh.login_uid = 1000;
+    (void)script_host_kill(0);
     must(script_job.repl_quit && core1_task.stop && !script_host_at_prompt(), "a prompt to be left is still one");
     char typed[] = "print(1)";
     for (int i = 0; i < 6; i++) {

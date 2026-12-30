@@ -391,7 +391,6 @@ set(SOS_SOURCES
     src/shell/update_cmd.c
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
-    src/shell/core1_cmd.c
     src/shell/ps_cmd.c
     src/script/script_rights.c
     src/shell/pin_board.c
@@ -1200,9 +1199,9 @@ endif()
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, mem limit, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
     target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
-        src/core/polltime.c)
+        src/core/polltime.c src/shell/core1_cmd.c)
     set_source_files_properties(src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
-        src/core/polltime.c
+        src/core/polltime.c src/shell/core1_cmd.c
         PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     # `core1 box`: small unprivileged programs on core 1, and ways out of the box (docs/design/native.md

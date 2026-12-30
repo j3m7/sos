@@ -19,10 +19,12 @@ const char *sudo_rest(const char *line) {
 }
 
 bool sudo_session_word(int argc, char **argv) {
-    static const char *const own[] = {"sudo", "attach", "fg", "bg", "jobs", "kill", "cd", "exit"};
+    static const char *const own[] = {"sudo", "attach", "fg", "bg", "jobs", "cd", "exit"};
     for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); i++)
         if (!strcmp(argv[0], own[i]))
             return true;
+    if (!strcmp(argv[0], "kill"))               // a job of this shell; by its ID anything is root's to stop
+        return argc < 2 || argv[1][0] == '%';
     return !strcmp(argv[0], "logout") && argc < 2;
 }
 
@@ -36,7 +38,8 @@ static bool session_line(const char *rest, char name[16]) {
         return false;
     snprintf(name, 16, "%.*s", (int)n, rest);
     const char *next = rest + n + strspn(rest + n, " ");
-    char *argv[] = {name};
+    char first[2] = {*next, '\0'};              // enough of the word after it
+    char *argv[] = {name, first, NULL};
     return sudo_session_word(*next && !strchr("|>&", *next) ? 2 : 1, argv);
 }
 

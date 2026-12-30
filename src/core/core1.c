@@ -746,6 +746,11 @@ bool core1_row(unsigned i, core1_row_t *r) {
     return k->row ? k->row(i, r) : !has_places(k);
 }
 
+const char *core1_kill(uint32_t id) {
+    const core1_kind_t *k = core1_kind();
+    return k && k->kill ? k->kill(id) : "it can't be stopped";
+}
+
 bool core1_up(void) {
     return launched;
 }

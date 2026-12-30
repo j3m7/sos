@@ -71,7 +71,7 @@ void core1_memory_give(void) { stack_taken = false; }
 static const char *refusal;
 const char *core1_places_refusal(const core1_kind_t *k) {
     CHECK(k->places);
-    return refusal ? refusal : memories[0].block && memories[1].block ? "core 1 has two programs already" : NULL;
+    return refusal ? refusal : memories[0].block && memories[1].block ? "core 1 has no place for another program" : NULL;
 }
 static bool ending;
 bool core1_places_ending(void) { return ending; }
@@ -571,6 +571,19 @@ static void one_run(void) {
     nothing_held();
 }
 
+// `kill`, for the first or last program there is.
+static void kill_first(void) {
+    core1_row_t r;
+    CHECK(kind->row(0, &r) && !kind->kill(r.id));
+}
+static void kill_last(void) {
+    core1_row_t r;
+    unsigned n = 0;
+    while (kind->row(n, &r))
+        n++;
+    CHECK(n && kind->row(n - 1, &r) && !kind->kill(r.id));
+}
+
 TEST(a_run) {
     one_run();
     one_run();                          // and again: as clean as the first
@@ -859,7 +872,7 @@ TEST(ctrl_c) {
     job = NULL;
 }
 
-// `core1 stop` while its shell takes no output: freed after a second, and the old job, when it goes on,
+// `kill` while its shell takes no output: freed after a second, and the old job, when it goes on,
 // doesn't take the next program for its own.
 TEST(stopped_from_elsewhere) {
     fresh();
@@ -868,14 +881,7 @@ TEST(stopped_from_elsewhere) {
     space = 0;
     core1_prints("stuck");
     CHECK(step(false));
-    kind->stop(&other);                 // another user's
-    CHECK(failed && !place.stop);
-    kind->show(&other);
-    CHECK(strstr(said, "a native program is running, started by ann") && !strstr(said, "/prog"));
-    said[0] = '\0';
-    kind->show(&sh);
-    CHECK(strstr(said, "/prog: started by ann, running, for 5 s, 2 MB of memory"));
-    kind->stop(&sh);
+    kill_first();
     CHECK(place.stop);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(step(false));                 // its output still waits
@@ -912,7 +918,7 @@ TEST(stopped_from_elsewhere) {
     native("native /prog");             // a stop again: its own second
     space = 0;
     core1_prints("stuck");
-    kind->stop(&sh);
+    kill_first();
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     CHECK_EQ(ends, 2);
@@ -1066,7 +1072,7 @@ TEST(files_of_a_stopped_one) {
         if (stuck) {
             space = 0;
             core1_prints("stuck");
-            kind->stop(&sh);
+            kill_first();
         } else {
             CHECK(!step(true));
         }
@@ -1287,7 +1293,7 @@ TEST(stops_at_a_question) {
     polls(2);
     CHECK_EQ(ends, 1);
     nothing_held();
-    // `core1 stop` from another shell, a reset of core 1, and an open file with it.
+    // `kill` from another shell, a reset of core 1, and an open file with it.
     for (int cut = 0; cut < 2; cut++) {
         fresh();
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
@@ -1299,11 +1305,11 @@ TEST(stops_at_a_question) {
         if (cut)
             job_of_place.cut(job_of_place.of, "core 1 was reset");
         else
-            kind->stop(&sh);
+            kill_first();
         said[0] = '\0';
         core1_ends(NATIVE_STOPPED, 0);
         polls(3);
-        CHECK(strstr(said, cut ? "native: /prog: core 1 was reset\n" : "native: /prog: stopped ('core1 stop')\n"));
+        CHECK(strstr(said, cut ? "native: /prog: core 1 was reset\n" : "native: /prog: stopped ('kill')\n"));
         CHECK_EQ(ends, 1);
         nothing_held();
     }
@@ -1329,7 +1335,7 @@ TEST(stops_at_a_question) {
     native("native /prog");
     loaded();
     reads(9);
-    kind->stop(&sh);
+    kill_first();
     CHECK(step(false) && !question);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
@@ -1715,7 +1721,7 @@ TEST(last_words_and_the_line_before) {
 TEST(a_forgotten_screen_and_the_next) {
     fresh();
     screen_open();
-    kind->stop(&sh);
+    kill_first();
     core1_ends(NATIVE_STOPPED, 0);
     native_poll();
     now += 1000000;
@@ -1752,12 +1758,12 @@ TEST(screen_stops) {
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
-    // `core1 stop` while it waits for a key; its shell goes on.
+    // `kill` while it waits for a key; its shell goes on.
     fresh();
     screen_open();
     screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
     CHECK(view());
-    kind->stop(&sh);
+    kill_first();
     CHECK(view() && waits());
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!view() && job);
@@ -1768,7 +1774,7 @@ TEST(screen_stops) {
     // program may have a screen by then.
     fresh();
     screen_open();
-    kind->stop(&sh);
+    kill_first();
     core1_ends(NATIVE_STOPPED, 0);
     native_poll();
     now += 1000000;
@@ -1889,7 +1895,7 @@ TEST(a_secret) {
     nothing_held();
 }
 
-// However it ends: Ctrl-C, its session lost, `core1 stop`. Idle, waiting, or in a close that waits.
+// However it ends: Ctrl-C, its session lost, `kill`. Idle, waiting, or in a close that waits.
 TEST(connections_of_a_stopped_one) {
     for (int how = 0; how < 3; how++) {
         for (int at = 0; at < 3; at++) {
@@ -1911,7 +1917,7 @@ TEST(connections_of_a_stopped_one) {
             else if (how == 1)
                 native_forget(&sh);
             else
-                kind->stop(&sh);
+                kill_first();
             polls(1);
             CHECK_EQ(fake_tls_closed, 0);       // not under a program that core 1 still runs
             core1_ends(NATIVE_STOPPED, 0);
@@ -2141,7 +2147,7 @@ TEST(two_at_once) {
     two();
     CHECK(job_args[0] != job_args[1]);
     native("native /prog");             // no third
-    CHECK(failed && strstr(said, "two programs already"));
+    CHECK(failed && strstr(said, "no place for another program"));
     CHECK(tasks[0] && tasks[1]);
     // Each has its own files and output, and both are served in one pass.
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
@@ -2180,37 +2186,23 @@ TEST(two_at_once) {
     both_over();
 }
 
-TEST(core1_with_two) {
+TEST(kill_with_two) {
+    core1_row_t r;
     two();
-    said[0] = '\0';
-    kind->show(&sh);
-    CHECK(strstr(said, "1: /prog: started by ann, running, for 5 s") && strstr(said, "2: /prog: started by ann, running, for 6 s"));
-    CHECK(!strcmp(kind->detail(), "two programs"));
-    failed = false;
-    kind->stop(&sh);
-    CHECK(failed && strstr(said, "which one?") && !places[0].stop && !places[1].stop);
-    failed = false;
-    kind->stop_nth(&other, 2);          // not theirs
-    CHECK(failed && !places[1].stop);
-    failed = false;
-    kind->stop_nth(&sh, 3);
-    CHECK(failed && strstr(said, "no program 3"));
-    CHECK(!native_stopping());
-    kind->stop_nth(&sh, 2);
-    CHECK(!places[0].stop && places[1].stop);
-    CHECK(native_stopping());
+    CHECK(!strcmp(kind->detail(), "several programs"));
+    CHECK(kind->row(1, &r));
+    CHECK(kind->kill(r.id + 1) && kind->kill(2) && kind->kill(0));      // nobody's numbers
+    CHECK(!places[0].stop && !places[1].stop && !native_stopping());
+    CHECK(!kind->kill(r.id));
+    CHECK(!places[0].stop && places[1].stop && native_stopping());
     look_at(1);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
-    said[0] = '\0';
-    kind->show(&sh);
-    CHECK(!strstr(said, "1: "));        // alone it has no number
-    kind->stop(&sh);
-    CHECK(places[0].stop);
-    look_at(0);
-    core1_ends(NATIVE_STOPPED, 0);
-    CHECK(!step(false));
-    nothing_held();
+    native("native /prog");             // the next one has its place, not its number
+    CHECK(!failed && cur == 1 && t);
+    CHECK(kind->kill(r.id) && !places[0].stop && !places[1].stop);
+    loaded();
+    both_over();
 }
 
 // `ps`: one row for each, numbers that don't come back, and what each is at.
@@ -2228,7 +2220,7 @@ TEST(the_rows_of_two) {
     places[0].waiting = CORE1_WAIT_SLEEP;
     CHECK(kind->row(0, &r) && r.state == CORE1_ROW_WAITS);
     places[0].waiting = CORE1_WAIT_NONE;
-    kind->stop_nth(&sh, 1);
+    kill_first();
     CHECK(kind->row(0, &r) && r.state == CORE1_ROW_STOPPING);
     uint32_t first = r.id;
     look_at(0);
@@ -2279,7 +2271,7 @@ TEST(two_questions) {
         CHECK(!places[0].stop && !places[1].stop);
         look_at(0);
         if (stop) {
-            kind->stop_nth(&sh, 1);
+            kill_first();
             core1_ends(NATIVE_STOPPED, 0);
             polls(2);
         } else {
@@ -2378,7 +2370,7 @@ TEST(one_screen_ends) {
         void *first = fs.then_arg;
         look_at(1);
         if (unseen) {                   // its shell doesn't come to it
-            kind->stop_nth(&sh, 2);
+            kill_last();
             core1_ends(NATIVE_STOPPED, 0);
             native_poll();
             now += 1000000;
@@ -2486,7 +2478,7 @@ TEST_MAIN(
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
     RUN(two_at_once);
-    RUN(core1_with_two);
+    RUN(kill_with_two);
     RUN(the_rows_of_two);
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);

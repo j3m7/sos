@@ -261,7 +261,7 @@ for step in steps:
         if 'NATIVE' not in v.split('(off')[0]:
             stop('no native programs in this build')
         log(refused() or f'native programs start for {USER}')
-        print(s.run('who'), s.run('core1'), s.run('mem').split('\n  ')[0], s.run('ls -l /var/tmp'), sep='\n')
+        print(s.run('who'), s.run('ps'), s.run('mem').split('\n  ')[0], s.run('ls -l /var/tmp'), sep='\n')
         card()
     elif step == 'put':
         if 'no such' not in s.run(f'ls -l {DIR}'):

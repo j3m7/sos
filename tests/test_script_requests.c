@@ -298,7 +298,15 @@ TEST(a_scripts_row) {
     collect();
 }
 
-TEST_MAIN(RUN(a_scripts_row); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+// `kill`: the script is asked to stop, and its shell says who did it.
+TEST(a_killed_script) {
+    begin();
+    CHECK(!core1_task.stop && !script_host_kill(0) && core1_task.stop && !script_job.repl_quit);
+    collect();
+    CHECK(!script_host_running());
+}
+
+TEST_MAIN(RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

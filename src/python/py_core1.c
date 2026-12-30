@@ -163,8 +163,7 @@ const core1_kind_t py_kind = {
     .tick = core1_tick_nothing,         // the alarm, for its sleeps: nothing to do in a tick
     .patience_s = 10,                   // as Lua's
     .cut = script_host_cut,
-    .show = script_host_show,
     .row = script_host_row,
-    .stop = script_host_stop,
+    .kill = script_host_kill,
     .at_prompt = script_host_at_prompt,
 };

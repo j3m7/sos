@@ -1019,9 +1019,11 @@ void shell_left(shell_t *sh);
 // Is anything in this shell elevated: a job, a question, a line about to run?
 bool shell_any_elevated(const shell_t *sh);
 
-// `jobs [-o [%]<n>]`, `kill [%]<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
+// `jobs [-o [%]<n>]`, `kill %<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
 // §3.4): the commands, for shell.c's table.
 void shell_jobs_command(shell_t *sh, int argc, char **argv);
+// The number `ps` gives what this job of `sh` runs on core 1; 0: nothing there.
+uint32_t shell_job_runid(const shell_t *sh, unsigned job);
 void shell_kill_command(shell_t *sh, int argc, char **argv);
 void shell_fg_command(shell_t *sh, int argc, char **argv);
 void shell_bg_command(shell_t *sh, int argc, char **argv);

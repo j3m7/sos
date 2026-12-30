@@ -209,9 +209,9 @@ static const count_t expected[] = {
                                                    // -u and stop, the credential of the run); a root entry's program is
                                                    // looked at as nobody, whom it runs as; cron_restart_allowed():
                                                    // root (a root entry's runner is root's); its channel is not the console
-    {"script/script_host.c", 0, 0, 3, 0, 0},             // `core1` names a root-started script "root"; root's script runs as nobody;
+    {"script/script_host.c", 0, 0, 2, 0, 0},             // root's script runs as nobody;
                                                    // a user's cron task is theirs, a root one nobody's
-    {"native/run_host.c", 0, 0, 2, 0, 0},              // `core1` names a root-started program "root"; `user del` never stops root's
+    {"native/run_host.c", 0, 0, 1, 0, 0},              // `user del` never stops root's
     {"script/script_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
                                                    // only a root entry's runner is "root's schedule"
     {"files/sdcard.c", 4, 0, 13, 0, 0},
@@ -224,10 +224,9 @@ static const count_t expected[] = {
     // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
     // only a root shell's change of a protected path.
     {"files/files.c", 0, 0, 3, 0, 0},
-    {"files/card_job.c", 0, 0, 2, 0, 0},                 // `core1`: a card job's progress and its stop are root's
     {"files/untrusted.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
     {"files/byname_fs.c", 0, 0, 1, 0, 0},                // root's run-by-name search has no home bin, only /var/bin
-    {"shell/ps_cmd.c", 0, 0, 1, 0, 0},                   // whose a row is, in words; what is hidden is script_may_control()'s
+    {"shell/ps_cmd.c", 0, 0, 1, 0, 0},                   // whose a row is, in words; what is hidden, and who may `kill`, is script_may_control()'s
     {"ssh/sftp_fs.c", 0, 0, 2, 0, 0},              // a client's chown is root's (permissions.md §10); a root session's changes are recorded
     {"ssh/sshc_files.c", 0, 0, 1, 0, 0},           // the client's files: root's are in /var/conf/ssh, a user's at home
     // Channels: not the user.

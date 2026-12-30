@@ -1807,7 +1807,7 @@ static bool files_in_use(shell_t *sh) {
         return false;
     // The count shows a hold that is never given back (#849): it would stay above 0.
     shell_eprintf(sh, "files are open (%d holder%s: a file command, an SFTP transfer, a script "
-                      "or program (core1 stop), mail or a write being saved); wait for it to end\n", files_holders(),
+                      "or program (ps, kill), mail or a write being saved); wait for it to end\n", files_holders(),
                   files_holders() == 1 ? "" : "s");
     shell_job_failed(sh);
     return true;
