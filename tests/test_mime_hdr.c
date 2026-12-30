@@ -188,6 +188,19 @@ TEST(param_raw) {
     CHECK(!mime_hdr_param_raw("m/x; b=1", "b", raw, 0));
 }
 
+static char name[MIME_SAVE_NAME_MAX + 1];
+
+static const char *save(const char *raw, const char *part, const char *type) {
+    memset(name, 'Z', sizeof(name));
+    mime_save_name(raw, part, type, name);
+    CHECK(memchr(name, '\0', sizeof(name)) != NULL);
+    CHECK(strlen(name) <= MIME_SAVE_NAME_MAX);
+    CHECK(path_remote_name_check(name) == NULL);
+    CHECK(!strchr(name, '/') && !strchr(name, '\\'));
+    CHECK(name[0] != '.' && name[0] != ' ');
+    return name;
+}
+
 TEST(params_rfc2231) {
     // RFC 2231 §3, §4, §4.1.
     STR_EQ(par("message/external-body; access-type=URL;\r\n"
@@ -208,6 +221,13 @@ TEST(params_rfc2231) {
     for (int k = 0; k < 17; k++)
         snprintf(v + strlen(v), sizeof(v) - strlen(v), "; n*%d=%c", k, 'a' + k);
     STR_EQ(par(v, "n"), "abcdefghijklmnop");
+    // Each of the 16 can be encoded. What the name says of a place, a NUL or a hidden file is left out of the name to save.
+    static const char pieces[] = "a; n*0*=utf-8''a; n*1*=b; n*2*=c; n*3*=d; n*4*=e; n*5*=f; n*6*=g; n*7*=h; n*8*=%2E%2E; n*9*=%2Fetc;"
+                                 " n*10*=%00; n*11*=%2F%2E%2E; n*12*=%2Fpass; n*13*=w%64; n*14*=%2Et; n*15*=%78t";
+    STR_EQ(par(pieces, "n"), "abcdefgh../etc./../passwd.txt");
+    STR_EQ(save(par(pieces, "n"), "2", NULL), "passwd.txt");
+    STR_EQ(save(par("a; n*0*=utf-8''a; n*1=b; n*2=c; n*3=d; n*4=e; n*5=f; n*6=g; n*7=h; n*8*=%2F%2E%2E; n*9*=%2F%2E%2E%2F", "n"), "2", NULL),
+           "part-2.bin");
     // Charsets.
     STR_EQ(par("a; filename*=UTF-8''%E2%82%AC.pdf", "filename"), "\xe2\x82\xac.pdf");
     STR_EQ(par("a; filename*=iso-8859-1'fr'caf%E9", "filename"), "caf\xc3\xa9");
@@ -238,19 +258,6 @@ TEST(token) {
     STR_EQ(t, "text");
     CHECK_EQ(mime_hdr_token("te\x01xt", t, sizeof(t)), 2);
     CHECK_EQ(mime_hdr_token("te\xc3\xa9", t, sizeof(t)), 2);
-}
-
-static char name[MIME_SAVE_NAME_MAX + 1];
-
-static const char *save(const char *raw, const char *part, const char *type) {
-    memset(name, 'Z', sizeof(name));
-    mime_save_name(raw, part, type, name);
-    CHECK(memchr(name, '\0', sizeof(name)) != NULL);
-    CHECK(strlen(name) <= MIME_SAVE_NAME_MAX);
-    CHECK(path_remote_name_check(name) == NULL);
-    CHECK(!strchr(name, '/') && !strchr(name, '\\'));
-    CHECK(name[0] != '.' && name[0] != ' ');
-    return name;
 }
 
 TEST(save_names) {
