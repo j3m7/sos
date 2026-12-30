@@ -4174,6 +4174,14 @@ static bool sub_asked(const shell_t *sh) {
 // words up to the one that is flagged; the command's own check still runs when it is allowed.
 // One flagged SHELL_SAVES is refused too while the settings can't be saved.
 // False if there is no such command (run_line() says so).
+bool shell_redirect_open(shell_t *sh) {
+    const chain_t *c = sh->job.chain;
+    if ((c && c->starting && c->cur > 0) || pipe_redirect_open(&sh->job.pipe))
+        return true;
+    shell_job_failed_whole(sh);
+    return false;
+}
+
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv) {
     const char *cmd = argv[0];
     for (const shell_cmd_t *const *t = tables; t && *t; t++)
@@ -4230,6 +4238,8 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                     shell_refuse_root(sh, what);
                 return true;
             }
+            if (!shell_redirect_open(sh))
+                return true;
             if (c->runv)
                 c->runv(sh, argc, argv);
             else

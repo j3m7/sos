@@ -2668,6 +2668,16 @@ static void cmd_echo(shell_t *sh, int argc, char **argv) {
     shell_run_job(sh, echo_step, e);
 }
 
+// For lines such as `rm x || true`. They take any words, as elsewhere.
+static void cmd_true(shell_t *sh, int argc, char **argv) {
+    (void)sh, (void)argc, (void)argv;
+}
+
+static void cmd_false(shell_t *sh, int argc, char **argv) {
+    (void)argc, (void)argv;
+    shell_job_failed_whole(sh);
+}
+
 static void run_hostname(shell_t *sh, char *args) {
     if (!args || !*args) {
         shell_printf(sh, "hostname: %s\n", settings()->hostname);
@@ -3519,6 +3529,8 @@ static const shell_cmd_t commands[] = {
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
     {"echo", NULL, cmd_echo, NULL, 0},
+    {"true", NULL, cmd_true, NULL, 0},
+    {"false", NULL, cmd_false, NULL, 0},
 #if SOS_HAVE_FILES
     {"sync", run_sync, NULL, NULL, 0},
 #endif

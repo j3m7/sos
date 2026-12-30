@@ -1081,6 +1081,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
+    if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
+        return true;
     int file = 1;                           // past `lua`'s options, as lua_command() goes
     script_opts_t lo;
     if (!strcmp(argv[0], "lua"))
@@ -5883,16 +5885,17 @@ TEST(write_space_into_a_file_and_the_ticks) {
     job_steps = 3;
     tee_ticks = 0;
     type("job > /j\r");
-    type("");                               // step 1: the file opens on its output
+    CHECK(tee_open_now);                    // before the command starts
+    type("");                               // the tick, then step 1
     CHECK_EQ(job_space, SHELL_FILE_SPACE);
-    CHECK_EQ(tee_ticks, 0);
-    type("");                               // the tick, then step 2
     CHECK_EQ(tee_ticks, 1);
-    type("");                               // the tick, then step 3: the line ends
+    type("");                               // the tick, then step 2
     CHECK_EQ(tee_ticks, 2);
+    type("");                               // the tick, then step 3: the line ends
+    CHECK_EQ(tee_ticks, 3);
     CHECK(!tee_open_now);
     type("");
-    CHECK_EQ(tee_ticks, 2);                 // no more ticks
+    CHECK_EQ(tee_ticks, 3);                 // no more ticks
     job_calls = 0;
     type("job | tee /j\r");
     type("");
@@ -8655,6 +8658,8 @@ TEST(the_other_file_of_a_line_whose_file_cant_be_written) {
                 run_out(60);
                 CHECK_HAS(tee_says[how]);
                 bool said = strstr(fake.out, "/good: incomplete") != NULL;
+                if (!good_len && how == TEE_NO_OPEN)
+                    whole = 0;                  // the line's `> /f`: opened first, and nothing ran
                 if (said != (good_len < whole))
                     fprintf(stderr, "%s (%d): /good has %zu of %zu\n", l[i].line, how, good_len, whole);
                 CHECK_EQ(said, good_len < whole);
@@ -8734,9 +8739,9 @@ TEST(a_failed_line_of_a_script_and_the_scripts_file) {
 }
 
 // A question refused in a chain (a_question_refused_in_a_chain_hears_cancel): what its callback
-// says then goes to the terminal, not into the line's stages. A `>` or `>>` file of a line that
-// did nothing is never opened (#878: it was truncated to the callback's "answered
-// <(cancelled)>"), in the foreground, in the background and in a script's line, chain or not.
+// says then goes to the terminal, not into the line's stages. A `>` file is
+// empty then, as in sh, and a `>>` file as it was: neither gets the callback's "answered
+// <(cancelled)>" (#878), in the foreground, in the background and in a script's line, chain or not.
 TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     static const char *const lines[] = {"ask | rd > /keep.txt\r", "ask | rd >> /keep.txt\r",
                                         "ask | rd | rd > /keep.txt\r", "ask | rd > /keep.txt &\r"};
@@ -8750,8 +8755,8 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
         idle(3);
         CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
         CHECK_EQ(fake_answer_cancels, 1);
-        CHECK(tee_path[0] == '\0' && !tee_open_now);          // never opened
-        CHECK(!strcmp(tee_card, "PRECIOUS"));
+        CHECK(!tee_open_now);
+        CHECK_EQ(tee_len, strstr(lines[i], ">>") ? strlen("PRECIOUS") : 0);
         CHECK(strstr(fake.out, "incomplete") == NULL);
         if (i < 3)
             CHECK(strstr(fake.out, "answered <(cancelled)>") != NULL);   // said on the terminal
@@ -8772,7 +8777,7 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     type("sh x.sh\r");
     idle(60);
     CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
-    CHECK(tee_path[0] == '\0' && !strcmp(tee_card, "PRECIOUS"));
+    CHECK(!tee_open_now && tee_len == 0);
     shell_end(&sh);
     // A script's line that is the question alone (sub_settle()): what the command printed
     // before it asked is the file's, the cancelled callback's text is not.
@@ -11794,6 +11799,64 @@ TEST(sudo_in_a_list_is_its_parts) {
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
 }
 
+// The file of a `>` is opened just before its command starts: that doesn't run if it can't be. A line
+// that is wrong, or an unknown command, leaves the file as it was.
+TEST(a_redirects_file_is_opened_before_its_command) {
+    static const struct { const char *line; bool opens, ran; int status; } t[] = {
+        {"say a > /f\r", true, true, 0},     {"say a > /f && say b\r", true, true, 0},
+        {"say a > /f\r", false, false, 1},   {"say a > /f && say b\r", false, false, 1},
+        {"say a >> /f\r", false, false, 1},  {"say a | wc > /f\r", false, false, 1},
+        {"say a | rd > /f\r", false, false, 1}, {"job > /f\r", false, false, 1},
+        {"nosuch > /f\r", true, false, 127}, {"say a > /f; say 'b\r", true, false, 2},
+        {"say a | head x > /f\r", true, false, 2},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        strcpy(tee_card, "PRECIOUS");
+        tee_len = strlen(tee_card);
+        tee_no_open = t[i].opens ? NULL : "in use";
+        n_executed = 0;
+        job_steps = 1;
+        feed(t[i].line);
+        idle(20);
+        tee_no_open = NULL;
+        bool ran = false;                           // beside `rd`, the reader, which starts first
+        for (int k = 0; k < n_executed; k++)
+            ran |= strcmp(executed[k], "rd") != 0;
+        if (sh.job.status != t[i].status || ran != t[i].ran)
+            fprintf(stderr, "  %s: status %u, ran %d\n", t[i].line, sh.job.status, n_executed);
+        CHECK_EQ(sh.job.status, t[i].status);
+        CHECK_EQ(ran, t[i].ran);
+        CHECK_EQ(count_in_out("tee: /f: in use\n"), t[i].opens ? 0 : 1);
+        CHECK_EQ(!strcmp(tee_card, "PRECIOUS"), !t[i].ran);
+        CHECK(!tee_open_now && !sh.job.fn);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+    }
+    start(&io_plain);                               // `|| c` answers a file that can't be opened
+    tee_no_open = "in use";
+    type("say a > /f || say c\r");
+    idle(3);
+    tee_no_open = NULL;
+    CHECK_LACKS("<say a>");
+    CHECK_HAS("<say c>");
+    shell_end(&sh);
+}
+
+// Tab after an operator completes as at the start of a line.
+TEST(tab_completes_each_part_of_a_list) {
+    static const struct { const char *typed, *line; } t[] = {
+        {"say a && ti\t", "say a && timectl "}, {"say a;ti\t", "say a;timectl "}, {"nosuch x || ti\t", "nosuch x || timectl "},
+        {"say 'a && ti\t", "say 'a && ti"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        feed(t[i].typed);
+        CHECK(line_is(t[i].line));
+        shell_end(&sh);
+    }
+}
+
 // The end of the session takes the rest along: `logout` in the line, or the connection's end.
 TEST(a_list_ends_with_its_session) {
     start(&io_plain);
@@ -14622,6 +14685,8 @@ TEST_MAIN(
     RUN(a_part_of_a_list_may_ask);
     RUN(time_in_a_list_times_its_part);
     RUN(sudo_in_a_list_is_its_parts);
+    RUN(a_redirects_file_is_opened_before_its_command);
+    RUN(tab_completes_each_part_of_a_list);
     RUN(a_list_ends_with_its_session);
     RUN(a_line_with_an_operator_we_dont_have_runs_nothing);
     RUN(home_tab);

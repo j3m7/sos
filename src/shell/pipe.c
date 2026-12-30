@@ -674,8 +674,8 @@ static void tee_finish(tee_t *t, bool report) {
         tee_say(t, err);
 }
 
-// The file is opened on the first output (or at the end, for an empty output): a line that
-// doesn't parse, or a command that refuses to run, leaves it as it was.
+// tee's file is opened on the first output (or at the end, for an empty output), the shell's `> path`
+// by then (pipe_redirect_open()): a line that doesn't parse leaves it as it was.
 static const char *tee_put(tee_t *t, const char *buf, size_t len) {
     if (t->done)
         return NULL;
@@ -738,6 +738,22 @@ static void tee_close(pipe_stage_t *st) {
     if (!t->ended)                          // is said to be one
         tee_incomplete(t);
     stage_free(st);
+}
+
+bool pipe_redirect_open(pipeline_t *p) {
+    for (pipe_stage_t *s = p->first; s; s = s->next) {
+        tee_t *t = (tee_t *)s;
+        if (!IS_TEE(s) || !t->quiet || t->file || t->done)
+            continue;
+        const char *err = tee_put(t, "", 0);
+        if (err) {
+            tee_finish(t, false);
+            tee_say(t, err);
+            p->done = true;
+            return false;
+        }
+    }
+    return true;
 }
 
 static void tee_cut(pipe_stage_t *st) {

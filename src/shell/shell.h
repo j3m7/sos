@@ -594,6 +594,9 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 // its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
 // do. True if the command exists, whether it ran or was refused.
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
+// The command was found and may run: opens its line's `> file` first. False if that failed (said and
+// marked): it doesn't run. Of a chain, the first command's to do, which starts last.
+bool shell_redirect_open(shell_t *sh);
 
 // Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
 // word no command table knows, names for this shell: a script or a native program found in its user's

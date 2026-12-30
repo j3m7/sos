@@ -21,7 +21,9 @@ DESCRIPTION
     is written even when the command prints nothing (it is then empty; 'echo
     > /x.txt' gives it one empty line). The command's own messages (its
     usage, its errors) go into the file too; only an unknown command is said
-    on the screen, and then no file is made. The file is written only where
+    on the screen, and then no file is made. The file is opened before the
+    command starts: it doesn't run if that fails, and one that then refuses
+    leaves the file empty. The file is written only where
     its owner and mode, and its directory's, let you ('ls -l'): /sys and
     /var/conf are root's.
 

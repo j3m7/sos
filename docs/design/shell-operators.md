@@ -1,7 +1,7 @@
 # `&&`, `||`, `;` and `2>`: design note
 
-Status (2026-12-30): **approved, step 1 is being built.** Until step 2 a line with one of these is refused and
-nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
+Status (2026-12-30): **approved; steps 1 and 2 are built** (`grep`'s part of step 1 follows). Elsewhere than at the prompt a line
+with one of these is still refused and nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
 
 ## 1. What a line does
 
@@ -34,7 +34,7 @@ nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md))
 | `a 2>&1 > f` | messages to the screen, output to `f`: from left to right | same |
 | `echo 2 > f`, `echo a2>f` | the `2` is text, as it isn't right before the `>` or isn't a word of its own | same |
 | `echo a 2> /nosuch/f && b` | says why, `a` doesn't run, `b` doesn't either | same |
-| `a > /full/f && b` | the file is opened first: `a` doesn't run if that fails | same, from step 2 on. Until then the file is opened at the first output |
+| `a > /full/f && b` | the file is opened first: `a` doesn't run if that fails | same |
 | `a \| head -1 && b` | `b` runs: `head` had enough, and `a` was ended for it | same |
 | `echo $?` | the last status | 0 or 1 (decision 4) |
 | `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for`, `$(a)`, `[ -f x ]` | work | left out: a line that has one is refused whole |
@@ -80,7 +80,7 @@ the shell sees to and not each command.
 **A refusal for want of rights is a failure** and not wrong usage: after `||` the next part runs.
 
 **A status for each command.** Today the shell only knows that something in the line failed. Decisions 1 and 2 need more: the last
-command's own result, and a status for the filters (`grep`, `head`, `wc`, `tee`). Step 2 adds both.
+command's own result, and a status for the filters (`grep`, `head`, `wc`, `tee`). Step 2 added both (`job.status`: 0, 1, 2 for a line typed wrong, 127 for an unknown command).
 
 ## 3. How it runs
 
@@ -122,7 +122,7 @@ overwrite a file that Linux would refuse to.
 
 **The file of a `>`** is opened just before the command starts, once the whole line is known to be right. An unknown
 command or a wrong pipe still leaves the file as it was. A command that then refuses to run
-leaves it empty, as on Linux.
+leaves it empty, as on Linux; one refused for want of rights leaves it as it was.
 
 **The locked console** goes on seeing the raw line and refuses it whole.
 
