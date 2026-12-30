@@ -31,7 +31,6 @@
 #include "core/loopwake.h"
 #include "files/bigjob.h"
 #include "files/files.h"
-#include "files/gz.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
@@ -48,7 +47,7 @@
 #define PKG_REPOSITORY "https://raw.githubusercontent.com/j3m7/sos/packages/"
 
 #define STEP_US     20000           // work per job step before letting the main loop run
-#define NET_WAIT_US 500000          // for the network at most: a timeout of its own doesn't wake the job
+#define WAIT_US 500000              // for a wake at most: the network's own timeout doesn't wake the job
 #define ARGS_MAX    16              // names or archives in a line
 #define RUN_MAX     32              // packages in a run, those they need too
 #define INDEX_MAX   (64 * 1024)
@@ -487,7 +486,7 @@ static const char *check_index(job_t *j, unsigned *line) {
     return why;
 }
 
-static bool index_step(shell_t *sh, job_t *j, bool *wait) {
+static bool index_step(shell_t *sh, job_t *j, uint32_t *wait) {
     if (!j->req)
         return ask_for(sh, j, "index");
     int n = body(sh, j);
@@ -495,7 +494,7 @@ static bool index_step(shell_t *sh, job_t *j, bool *wait) {
         shell_job_failed(sh);
         return finish(j);
     }
-    *wait = n == 0;
+    *wait = n == 0 ? WAKE_NET : 0;
     if (n >= 0) {
         if (j->index_len + (size_t)n > INDEX_MAX)
             return give_up(sh, j, j->url, "too long for an index");
@@ -578,7 +577,7 @@ static fs_err_t get_write(job_t *j) {
 }
 
 // The download of the package being checked, into .get.
-static bool get_step(shell_t *sh, job_t *j, bool *wait) {
+static bool get_step(shell_t *sh, job_t *j, uint32_t *wait) {
     coming_t *c = j->coming[j->at];
     char rest[PKG_ARCHIVE_MAX + 6];
     snprintf(rest, sizeof(rest), ".get/%s", c->archive);
@@ -601,7 +600,7 @@ static bool get_step(shell_t *sh, job_t *j, bool *wait) {
         shell_job_failed(sh);
         return finish(j);
     }
-    *wait = n == 0;
+    *wait = n == 0 ? WAKE_NET : 0;
     if (n > 0) {
         if (j->got + (uint32_t)n > c->size)
             return give_up(sh, j, c->archive, "longer than the index says");
@@ -941,7 +940,7 @@ static bool header(shell_t *sh, job_t *j) {
     return true;
 }
 
-static bool read_archive(shell_t *sh, job_t *j) {
+static bool read_archive(shell_t *sh, job_t *j, uint32_t *wait) {
     coming_t *c = j->coming[j->at];
     j->arc->writing = false;
     switch (tarread_step(sh, j->arc)) {
@@ -954,6 +953,9 @@ static bool read_archive(shell_t *sh, job_t *j) {
                                                     : refuse_archive(sh, j, "not a package: it is empty");
     case TARREAD_FAILED:
         return refuse_archive(sh, j, j->arc->error);
+    case TARREAD_DECODING:
+        *wait = WAKE_CORE1;
+        return true;
     default:
         return true;
     }
@@ -1377,7 +1379,7 @@ static bool all_there(shell_t *sh, job_t *j) {
     return true;
 }
 
-static bool unpack(shell_t *sh, job_t *j) {
+static bool unpack(shell_t *sh, job_t *j, uint32_t *wait) {
     if (!j->arc_open)
         return begin_unpack(sh, j);
     const char *why = NULL, *name = j->file.path;
@@ -1405,6 +1407,9 @@ static bool unpack(shell_t *sh, job_t *j) {
     case TARREAD_FAILED:
         name = current(j)->path;
         why = j->arc->error;
+        break;
+    case TARREAD_DECODING:
+        *wait = WAKE_CORE1;
         break;
     default:
         break;
@@ -1557,7 +1562,7 @@ static bool offers(shell_t *sh, job_t *j) {
     return job_end(j);
 }
 
-static bool advance(shell_t *sh, job_t *j, bool *wait) {
+static bool advance(shell_t *sh, job_t *j, uint32_t *wait) {
     switch (j->state) {
     case RECOVER:
     case CLEAN:
@@ -1573,7 +1578,7 @@ static bool advance(shell_t *sh, job_t *j, bool *wait) {
     case GET:
         return get_step(sh, j, wait);
     case READ_ARCHIVE:
-        return read_archive(sh, j);
+        return read_archive(sh, j, wait);
     case NEEDS:
         return needs(sh, j);
     case BESIDE:
@@ -1581,7 +1586,7 @@ static bool advance(shell_t *sh, job_t *j, bool *wait) {
     case JUDGE:
         return judge(sh, j);
     case UNPACK:
-        return unpack(sh, j);
+        return unpack(sh, j, wait);
     case PLACE:
         return place(sh, j);
     case PROGRAMS:
@@ -1607,13 +1612,13 @@ static bool pkg_step(shell_t *sh, void *arg, bool cancel) {
     }
     uint64_t t0 = time_us_64();
     for (unsigned round = 0; loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
-        bool wait = false;
+        uint32_t wait = 0;                      // WAKE_*: what the step has to wait for
         if (!shell_job_room(sh, LINE_ROOM))
             return true;
         if (!advance(sh, j, &wait))
             return false;
         if (wait) {
-            shell_job_wait_event(sh, WAKE_NET, time_us_64() + NET_WAIT_US);
+            shell_job_wait_event(sh, wait, time_us_64() + WAIT_US);
             return true;
         }
     }
@@ -1722,7 +1727,7 @@ static bool take_turn(shell_t *sh, job_t *j) {
     if (j->what == DO_LIST || (j->what == DO_INFO && !is_archive(j->arg[0])))
         return true;
     bool archives = j->what == DO_INSTALL || j->what == DO_UPDATE || j->what == DO_INFO;
-    size_t need = archives ? heap_bulk_sram(sizeof(*j->arc)) + gz_heap_sram() : 0;
+    size_t need = archives ? heap_bulk_sram(sizeof(*j->arc)) + unz_heap_sram() : 0;
     if (!heap_admits(need + TARREAD_KEEP)) {
         shell_eprintf(sh, "pkg: not enough memory: needs %u KB more and keeps %u KB free; %u KB free\n",
                       (unsigned)(need / 1024), TARREAD_KEEP / 1024, (unsigned)(heap_free() / 1024));

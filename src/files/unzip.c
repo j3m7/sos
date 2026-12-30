@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // unzip -l and unzip (docs/design/archives.md §11): a .zip archive on the card, its records read
-// by files/zip_parse.h, its data stored or deflated (files/gz.h without gzip's header), as a shell
+// by files/zip_parse.h, its data stored or deflated (files/unz.h without gzip's header), as a shell
 // job. What an entry becomes on the card is files/extract.h's, as for `tar x`.
 //
 // The archive is read from its directory, which is at its end, so it must be a file. A run goes
@@ -32,9 +32,9 @@
 #include "files/bigjob.h"
 #include "files/extract.h"
 #include "files/files.h"
-#include "files/gz.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "files/unz.h"
 #include "files/zip_parse.h"
 #include "fs/fs.h"
 #include "shell/progline.h"
@@ -81,7 +81,8 @@ typedef struct {
                                     // but a file's last is a whole 4 KB at a block's edge
     size_t line_len;                // -l: a line in x.line waiting for room
     zip_entry_t e;
-    gz_t gzs;
+    unz_t unz;
+    bool waiting;                   // the decoder isn't that far yet: end the step
     uint8_t dir_buf[ZIP_WINDOW];
     uint8_t in_buf[BUF];
     uint8_t out_buf[BUF];
@@ -92,7 +93,7 @@ typedef struct {
 // --- the end ------------------------------------------------------------------------------------
 
 static bool job_end(zipjob_t *j) {
-    gz_end(&j->gzs);
+    unz_end(&j->unz);
     fs_close(&j->in);
     bigjob_end(j->big);
     files_release(j->x.hold);
@@ -368,8 +369,13 @@ static const char *placed(shell_t *sh, zipjob_t *j) {
         drop(sh, j, DAMAGED_SIZE);
         return NULL;
     }
-    if (e->method == ZIP_DEFLATED)
-        gz_reset(&j->gzs);
+    if (e->method == ZIP_DEFLATED && !unz_reset(&j->unz)) {     // it is gone: a new one
+        unz_end(&j->unz);
+        if (!heap_admits(unz_heap_sram() + HEAP_KEEP) || !unz_init_raw(&j->unz)) {
+            drop(sh, j, "not enough memory");
+            return NULL;
+        }
+    }
     fs_err_t err = fs_seek(&j->in, at + skip);  // the data is read from here in one go
     return err == FS_OK ? NULL : fs_strerror(err);
 }
@@ -396,7 +402,9 @@ static const char *start_entry(shell_t *sh, zipjob_t *j) {
 // All of the file's data is read or decoded: NULL if its size and CRC-32 are the directory's,
 // or what is wrong with it.
 static const char *file_wrong(const zipjob_t *j) {
-    if (j->made != j->e.size || j->left || j->in_pos < j->in_len)
+    // (Deflated: the decoder may have taken bytes that lie behind the data's end.)
+    if (j->made != j->e.size || j->left || j->in_pos < j->in_len ||
+        (j->e.method == ZIP_DEFLATED && j->unz.used != j->e.packed))
         return DAMAGED_SIZE;
     return j->crc == j->e.crc ? NULL : "CRC error: the data is corrupt";
 }
@@ -415,7 +423,7 @@ static void end_file(shell_t *sh, zipjob_t *j) {
 // A piece of the file's data: read, or decoded and written. NULL, or why the run must stop.
 static const char *file_data(shell_t *sh, zipjob_t *j) {
     bool stored = j->e.method == ZIP_STORED;
-    if (stored ? !j->left && j->in_pos == j->in_len : j->gzs.state == GZ_ENDED) {
+    if (stored ? !j->left && j->in_pos == j->in_len : j->unz.ended) {
         if (j->out_len && !file_wrong(j)) {     // what is left of a good file, less than 4 KB
             size_t n = j->out_len;
             j->out_len = 0;
@@ -424,7 +432,7 @@ static const char *file_data(shell_t *sh, zipjob_t *j) {
         end_file(sh, j);
         return NULL;
     }
-    if (j->in_pos == j->in_len && !(!stored && gz_pending(&j->gzs))) {
+    if (j->in_pos == j->in_len && !(!stored && unz_pending(&j->unz))) {
         if (!j->left) {
             drop(sh, j, "damaged: its data ends early");
             return NULL;
@@ -448,12 +456,16 @@ static const char *file_data(shell_t *sh, zipjob_t *j) {
         j->in_pos = j->in_len;
     } else {                                // behind what out_buf holds; it is never full here
         size_t in_left = n;
-        bool ok = gz_feed(&j->gzs, &data, &in_left, j->out_buf + j->out_len,
-                          sizeof(j->out_buf) - j->out_len, &n);
+        unz_result_t r = unz_feed(&j->unz, &data, &in_left, j->out_buf + j->out_len,
+                                  sizeof(j->out_buf) - j->out_len, &n);
+        if (r == UNZ_WAIT) {
+            j->waiting = true;
+            return NULL;
+        }
         j->in_pos = j->in_len - in_left;
         data = j->out_buf + j->out_len;
-        if (!ok) {
-            drop(sh, j, j->gzs.error);
+        if (r == UNZ_FAILED) {
+            drop(sh, j, j->unz.error);
             return NULL;
         }
     }
@@ -523,6 +535,12 @@ static bool unzip_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // -l: wait for the terminal
         if (!advance(sh, j))
             return false;
+        if (j->waiting) {
+            j->waiting = false;
+            extract_draw(sh, &j->x, j->packed, j->packed_all);
+            shell_job_wait_event(sh, WAKE_CORE1, shell_now_us() + SHELL_WAIT_MAX_US);
+            return true;
+        }
     } while (loop_step_more(t0, time_us_64(), STEP_US, 1));
     extract_draw(sh, &j->x, j->packed, j->packed_all);
     shell_job_ready(sh);                    // the step's time is up, work isn't: no sleep (#1079)
@@ -584,7 +602,7 @@ static void run_unzip(shell_t *sh, int argc, char **argv) {
         return;
     }
     // SRAM's part only, as tar (heap_bulk_sram()).
-    size_t need = heap_bulk_sram(sizeof(zipjob_t)) + (list ? 0 : gz_heap_sram());
+    size_t need = heap_bulk_sram(sizeof(zipjob_t)) + (list ? 0 : unz_heap_sram());
     bool room = heap_admits(need + HEAP_KEEP);
     size_t free_now = heap_free();
     if (!room) {
@@ -602,9 +620,9 @@ static void run_unzip(shell_t *sh, int argc, char **argv) {
     }
     // Holds file handles and their buffers: FS_HEAP_FILES (fs/fs.h; psram.md §7 phase 4)
     zipjob_t *j = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j));
-    if (!j || (!list && !gz_init_raw(&j->gzs))) {
+    if (!j || (!list && !unz_init_raw(&j->unz))) {
         if (j)
-            gz_end(&j->gzs);
+            unz_end(&j->unz);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
         shell_eprintf(sh, "unzip: out of memory\n");
@@ -614,7 +632,7 @@ static void run_unzip(shell_t *sh, int argc, char **argv) {
     fs_err_t err = fs_open(&j->in, who, arc, FS_O_READ);
     if (err != FS_OK) {
         failed(sh, name, fs_strerror(err));
-        gz_end(&j->gzs);
+        unz_end(&j->unz);
         heap_release(HEAP_FILES, j);
         bigjob_end(shell_job_owner(sh));
         return;
