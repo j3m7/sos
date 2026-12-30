@@ -29,6 +29,7 @@
 #include "lwip/udp.h"
 #include "pico/time.h"
 #include "time/nts.h"
+#include "time/timesync.h"
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
 #include "net/resolve.h"
@@ -205,6 +206,8 @@ static unsigned tls_opens;          // connections opened since the start
 static bool fake_dates_unchecked;   // what the next connection's stats will say
 static bool fake_refuse_dates;      // the next connection's handshake is refused on dates, unless
                                     // it asked for relax_dates
+static bool clock_verified;
+bool timesync_clock_verified(void) { return clock_verified; }
 static bool fake_untrusted;         // the next connection's handshake finds no trusted root
 static const char *fake_unused;     // ... because the approved root list wasn't used
 static bool last_relax_dates;       // what the last connection asked for
@@ -773,11 +776,17 @@ TEST(no_trusted_root_says_what_to_run) {
     CHECK_EQ(run_sync("u.example", &error), NTS_SYNC_FAILED);
     CHECK(error && !strstr(error, "tls roots add"));
     fake_unused = NULL;
-    // One was left out for its dates: the clock is asked about, no root to add.
+    // One was left out for its dates: the clock is named too, while nothing has confirmed it. The
+    // command stays, whole even with the longest name.
     fake_refuse_dates = true;
-    CHECK_EQ(run_sync("u.example", &error), NTS_SYNC_FAILED);
-    CHECK(error && strstr(error, "is the clock right?") && !strstr(error, "tls roots add"));
-    CHECK(sync_flags & NTS_SYNC_DATES_REFUSED);
+    for (int verified = 0; verified < 2; verified++) {
+        clock_verified = verified;
+        CHECK_EQ(run_sync(host, &error), NTS_SYNC_FAILED);
+        CHECK(error && strstr(error, "run 'tls roots add hhh") && strstr(error, "hhh:4460' as root"));
+        CHECK_EQ(error && strstr(error, "check the clock") != NULL, !verified);
+        CHECK(sync_flags & NTS_SYNC_DATES_REFUSED);
+    }
+    clock_verified = false;
     fake_refuse_dates = false;
     fake_untrusted = false;
 }
