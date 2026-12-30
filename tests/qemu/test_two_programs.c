@@ -378,7 +378,7 @@ static void look_at_the_time(void) {
     uint64_t a = started[0] ? core1_place_used(&PLACE(0)) : job[0].used, b = started[1] ? core1_place_used(&PLACE(1)) : job[1].used;
     too_much += a + b > time_us_64() - begun;
     if (alone && started[0] && PLACE(0).state == CORE1_RUNNING) {
-        stood_still += used_before && a <= used_before;
+        stood_still += ticks > 5 && ticks < 900 && a <= used_before;      // from its start until before it is left
         used_before = a;
     }
 }
