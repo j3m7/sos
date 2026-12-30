@@ -46,7 +46,7 @@ versions: wolfSSH's SFTP server calls them, and the library's own pulled in its 
   - once more right after a sync that set the clock with certificate dates unchecked (`WHY_DATES`,
     not retried): only a strict sync moves the floor;
   - on `timectl sync`: for everyone but root, and for scripts (`sos.clock_sync()`), at most one in
-    `TIMESYNC_GAP_S` (5 minutes) on the whole board (`timesync_request_nts_limited()`);
+    `TIMESYNC_GAP_S` (5 minutes) on the whole board (`timesync_request_nts_limited()`; `nts ke` without root shares it);
   - every N hours with `timectl auto` (off by default): N hours after the last accepted sync, or
     after boot if there was none. A boot with a valid RTC time doesn't sync, unless that time
     disagrees with the floor (below).

@@ -852,7 +852,16 @@ TEST(a_sync_without_root_has_a_gap) {
     CHECK(why && !strcmp(why, "a sync is already running"));
     run_until_idle();
     CHECK(timesync_request_nts_limited() == NULL);          // the refused one didn't count
+    CHECK(timesync_nts_ke_limited() != NULL);               // `nts ke` shares the interval
     run_until_idle();
+    boot_us += TIMESYNC_GAP_S * 1000000ull;
+    unsigned opens = tls_opens;
+    CHECK(timesync_nts_ke_limited() == NULL);
+    CHECK_EQ(tls_opens, opens + 1);
+    CHECK(timesync_request_nts_limited() != NULL);
+    for (int i = 0; i < 500; i++, boot_us += 1000)
+        nts_poll();
+    nts_forget_keys();
 }
 
 // Keys are kept for the next sync, but not past their certificate's end: then new ones are got.

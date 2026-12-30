@@ -374,9 +374,12 @@ void nts_command(shell_t *sh, char *args) {
     }
     if (*host)                              // the board connects out to a host root named
         shell_log_change(sh, "nts: key exchange with %.100s asked", host);
-    shell_eprintf(sh, nts_ke_start(*host ? host : NULL)
-                  ? "nts: key exchange started; 'nts' shows the result\n"
-                  : "nts: a key exchange or query is already running\n");
+    const char *why = !shell_is_root(sh) ? timesync_nts_ke_limited()
+                      : nts_ke_start(*host ? host : NULL)
+                          ? NULL : "a key exchange or query is already running";
+    shell_eprintf(sh, "nts: %s\n", why ? why : "key exchange started; 'nts' shows the result");
+    if (why)
+        shell_job_failed(sh);
 }
 
 // NTS servers the board knows: the build's default and the one set with `timectl server`.

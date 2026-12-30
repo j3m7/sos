@@ -35,10 +35,12 @@ void timesync_network_up(void);
 // progress). Returns false if another sync is running.
 bool timesync_request_nts(void);
 
-// The same for everyone but root, and for scripts: at most one sync started in TIMESYNC_GAP_S, whoever
+// The same for everyone but root, and for scripts: at most one started in TIMESYNC_GAP_S, whoever
 // of them asked. NULL if it was started, otherwise why not.
 #define TIMESYNC_GAP_S 300
 const char *timesync_request_nts_limited(void);
+// The same for `nts ke` with the default server, within the same interval.
+const char *timesync_nts_ke_limited(void);
 
 // `timectl sync sntp`: one unauthenticated SNTP sync now. NULL, or why not.
 const char *timesync_request_sntp(void);

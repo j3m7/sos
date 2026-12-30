@@ -683,19 +683,32 @@ bool timesync_request_nts(void) {
     return start_nts(WHY_MANUAL);
 }
 
-const char *timesync_request_nts_limited(void) {
+// `start`, unless one was started less than TIMESYNC_GAP_S ago. `busy`: why it wouldn't start.
+static const char *limited(bool (*start)(void), const char *busy) {
     static uint64_t last_us;                    // 0: none yet
     static char why[100];
     uint64_t now = time_us_64();
     if (last_us && now - last_us < (uint64_t)TIMESYNC_GAP_S * 1000000) {
-        snprintf(why, sizeof(why), "a sync was asked for %u s ago (at most one per %u s but for root's 'timectl sync')",
-                 (unsigned)((now - last_us) / 1000000), (unsigned)TIMESYNC_GAP_S);
+        snprintf(why, sizeof(why), "the server was asked %u s ago (without root, and for scripts, "
+                 "once in %u s at most)", (unsigned)((now - last_us) / 1000000), (unsigned)TIMESYNC_GAP_S);
         return why;
     }
-    if (!timesync_request_nts())
-        return "a sync is already running";
+    if (!start())
+        return busy;
     last_us = now;
     return NULL;
+}
+
+const char *timesync_request_nts_limited(void) {
+    return limited(timesync_request_nts, "a sync is already running");
+}
+
+static bool start_ke(void) {
+    return nts_ke_start(NULL);
+}
+
+const char *timesync_nts_ke_limited(void) {
+    return limited(start_ke, "a key exchange or query is already running");
 }
 
 static bool default_is_wifi(void) {
