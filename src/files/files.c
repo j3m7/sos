@@ -1253,7 +1253,7 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
     complete_dir_t r = COMPLETE_DIR_ALL;
     fs_stat_t st;
     for (unsigned n = 0;; n++) {
-        if (fs_readdir(&d, &st) != FS_OK || !st.name[0])
+        if (fs_readdir_name(&d, &st) != FS_OK || !st.name[0])     // no inode read: names only
             break;
         if (n == TAB_DIR_MAX) {
             r = COMPLETE_DIR_PART;

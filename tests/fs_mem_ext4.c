@@ -738,6 +738,11 @@ bool fs_mem_ext4_sound(void) {
     return status == 0;
 }
 
+// The blocks read from the RAM disk so far (test_files: what a listing costs).
+uint64_t fs_mem_ext4_reads(void) {
+    return rd.reads;
+}
+
 void fs_mem_reset(void) {
     record_drop();
     if (!started)
