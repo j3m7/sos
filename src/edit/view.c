@@ -290,14 +290,13 @@ void view_command(shell_t *sh, int argc, char **argv) {
         files_cat(sh, "more", file);
         return;
     }
-    if (path_names_dir(file)) {
-        if (!sdcard_mount(sh))
-            return;                         // said why and failed it
-        if (asdir_check(files_cred(sh), file, path) != FS_OK) {
-            shell_eprintf(sh, "more: %s: %s\n", file, fs_strerror(FS_NOTDIR));
-            shell_job_failed(sh);
-            return;
-        }
+    if (!sdcard_mount(sh))
+        return;                             // said why and failed it
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, file, path);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "more: %s: %s\n", file, fs_strerror(err));
+        shell_job_failed(sh);
+        return;
     }
     edit_view_file(sh, path, "more");
 }

@@ -373,6 +373,11 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     size_t size;
     if (!sdcard_mount(sh))
         return false;
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, file);
+    if (walk != FS_OK) {
+        shell_printf(sh, "edit: %s\n", fs_strerror(walk));
+        return false;
+    }
     if (!stat_file(sh, e->path, true, &exists, &size))
         return false;
     if (path_names_dir(file)) {             // `edit x/`: no file is opened or made by that name

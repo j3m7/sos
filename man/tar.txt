@@ -36,25 +36,43 @@ DESCRIPTION
 SAFETY
     An archive comes from elsewhere, so every name is checked before
     anything is created; an entry that fails is skipped, said, and
-    counted, and extraction goes on:
+    counted, and extraction goes on (RESULT says what that makes of the
+    line):
     - a leading / is removed (said once): names stay under the target
     - a name with '..' in it: 'unsafe path'
     - a path over 511 bytes, the target directory's and the name
       together: 'name too long' (see LONG PATHS)
     - more than 32 directories in the entry's whole path, the target's
-      included: 'more than 32 directories deep'. Only that entry is
-      skipped, the rest of the archive is extracted, and the command
-      fails at its end (in a script or a pipeline, the line counts as
-      failed). So what tar unpacks, 'rm -r' can remove: it goes 128
-      directories deep
+      included: 'more than 32 directories deep'. So what tar unpacks,
+      'rm -r' can remove: it goes 128 directories deep
     - a name is its bytes: one that differs only in case from another is
       another file. The same name twice: the later one wins, as on Unix
     - links (SOS makes none), devices and FIFOs are skipped, never written
       as files, never followed
+    - a file stored with its holes left out (bsdtar does that by
+      default, GNU tar with -S) is skipped: 'sparse file (not supported)'
+      or "type 'S' skipped" ('bad header', which stops the run, for a GNU
+      one with more than three pieces of data). Make the archive without -S, or
+      with 'bsdtar --no-read-sparse'
     - a path whose file or directories don't let you write it (their owner
       and mode, as for cp): 'permission denied'
     - the archive itself is never written over
     The names in long-name and pax records follow the same rules.
+
+RESULT
+    The command fails (in a script or a pipeline, the line counts as
+    failed) when an entry that should be there isn't, with the reason said:
+    'tar x' still extracts the rest, and 'tar cf' still makes the archive
+    (with -f, in place of the old one).
+
+    These are skipped and the command still succeeds: for 'tar x', an
+    existing file without -f, links, devices, FIFOs, a volume label, and
+    the archive itself; for 'tar cf', links, devices and FIFOs (SOS
+    archives none), the archive itself and its .part.
+
+    'tar c' to its output (a pipe or '>') succeeds with entries skipped:
+    failing would make the next command drop the archive. Read what it
+    says.
 
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an

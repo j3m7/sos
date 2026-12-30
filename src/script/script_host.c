@@ -2544,14 +2544,13 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
             shell_job_failed(sh);
             return;
         }
-        if (path_names_dir(file)) {             // `lua x.lua/`: x.lua is no directory
-            if (!sdcard_mount(sh))
-                return;                         // said why and failed it
-            if (asdir_check(files_cred_of(script_uid(sh)), file, path) != FS_OK) {
-                shell_eprintf(sh, "%s: %s: %s\n", l->name, file, fs_strerror(FS_NOTDIR));
-                shell_job_failed(sh);
-                return;
-            }
+        if (!sdcard_mount(sh))
+            return;                             // said why and failed it
+        fs_err_t walk = asdir_check(files_cred_of(script_uid(sh)), sh->cwd, file, path);
+        if (walk != FS_OK) {
+            shell_eprintf(sh, "%s: %s: %s\n", l->name, file, fs_strerror(walk));
+            shell_job_failed(sh);
+            return;
         }
 #endif
     }
