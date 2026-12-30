@@ -321,6 +321,9 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length);
 /* ssh_session_read() without its output flow control: for a shell that looks for a Ctrl-C while
    output is queued, and keeps the rest for later. */
 int ssh_session_read_now(ssh_session_t *ss, char *buf, int length);
+/* If `c` is in the input ssh_session_read() has ready: drop everything up to and including its last one
+   and return true. For a shell that looks for a Ctrl-C behind input it has no room for yet. */
+bool ssh_session_drop_to(ssh_session_t *ss, char c);
 
 /* Bytes ssh_session_write() takes now without waiting (0 if the client isn't reading). */
 int ssh_session_write_space(ssh_session_t *ss);

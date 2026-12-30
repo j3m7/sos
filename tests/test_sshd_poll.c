@@ -285,6 +285,25 @@ TEST(input_held_back_for_output_isnt_waiting) {
     (void)loop_pass_begin();
 }
 
+// A shell that has no room for what waits can have it dropped up to the last Ctrl-C.
+TEST(input_is_dropped_up_to_the_last_ctrl_c) {
+    ssh_session_t *ss = logged_in();
+    char buf[64];
+    while (ssh_session_read(ss, buf, sizeof(buf)) > 0)
+        ;
+    channel_data("ab\x03" "cd\x03" "ef");
+    deliver();
+    fake_irq();
+    ssh_server_service(sh_server());
+    CHECK(!ssh_session_drop_to(ss, 'z'));       // none: nothing goes
+    CHECK(ssh_session_drop_to(ss, 0x03));
+    CHECK_EQ(ssh_session_read(ss, buf, sizeof(buf)), 2);
+    CHECK(!memcmp(buf, "ef", 2));
+    CHECK(!ssh_session_drop_to(ss, 0x03));
+    end();
+    (void)loop_pass_begin();
+}
+
 // The client's EOF counts as the end of the input once the shell has read everything before it,
 // and `busy` (a question that hasn't heard it yet, #1155) keeps the session until then.
 TEST(input_ends_once_the_shell_has_read_it_all) {
@@ -780,6 +799,7 @@ TEST_MAIN(
     RUN(a_peer_not_logged_in_wakes_with_the_gapped_class);
     RUN(queued_packets_all_reach_the_shell_in_one_pass);
     RUN(input_held_back_for_output_isnt_waiting);
+    RUN(input_is_dropped_up_to_the_last_ctrl_c);
     RUN(input_ends_once_the_shell_has_read_it_all);
     RUN(a_shell_takes_no_more_input_while_much_output_is_held);
     RUN(sftp_takes_no_more_input_while_much_output_is_held);

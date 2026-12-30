@@ -236,6 +236,7 @@ static void lscr_free(void *self) {
 }
 
 static const fsview_ops_t lscr_ops = {
+    .ctrl_c_first = true,
     .key = lscr_key,
     .step = lscr_step,
     .resize = lscr_resize,

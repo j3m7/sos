@@ -299,6 +299,20 @@ CASE(i_no_links) { w16(ino(plain) + 0x1A, 0); }
 CASE(i_acl) { w32(ino(plain) + 0x68, 9000); }
 CASE(i_blocks) { w32(ino(plain) + 0x1C, r32(ino(plain) + 0x1C) + 8); }
 CASE(i_short) { w32(ino(plain) + 4, 4096); }
+static void size_of(uint32_t i, uint64_t size) {
+    w32(ino(i) + 4, (uint32_t)size);
+    w32(ino(i) + 0x6C, (uint32_t)(size >> 32));
+}
+// A file of one block, by a block map and not an extent.
+static void mapped(void) {
+    const uint32_t first = r32(EXT(spare) + 12 + 8);
+    w32(ino(spare) + 0x20, r32(ino(spare) + 0x20) & ~0x80000u);
+    for (unsigned i = 0; i < 15; i++)
+        w32(EXT(spare) + 4 * i, i ? 0 : first);
+}
+#define MAPPED_MOST ((12 + 1024ull + (1ull << 20) + (1ull << 30)) * 4096)
+CASE(i_size) { size_of(plain, 1ull << 44); }
+CASE(i_size_mapped) { mapped(); size_of(spare, MAPPED_MOST + 4096); }
 CASE(i_root_file) { w16(ino(2), 0100644); }
 CASE(i_kind_with_blocks) { w16(ino(plain), 0x1000 | 0644); }
 CASE(e_magic) { w16(EXT(plain), 0x1234); }
@@ -408,6 +422,8 @@ static const struct {
     C(i_acl, "extended attributes"),
     C(i_blocks, "sectors in its blocks"),
     C(i_short, "with data up to block"),
+    C(i_size, "more than a file can have"),
+    C(i_size_mapped, "more than a file can have"),
     C(i_root_file, "is not a directory"),
     C(i_kind_with_blocks, "its kind of file has none"),
     C(e_magic, "no header"),
@@ -464,6 +480,18 @@ TEST(sound) {
     CHECK_EQ(dirblk(indexed, 0)[0x1E], 0);      // an index of one level, and of two
     CHECK_EQ(dirblk(deep, 0)[0x1E], 1);
     CHECK(!(r32(ino(8) + 0x20) & 0x80000));     // the journal by a block map
+}
+
+// The largest size a file can have, all of it but its first blocks a hole.
+TEST(a_file_of_the_largest_size) {
+    for (int map = 0; map < 2; map++) {
+        if (map)
+            mapped();
+        size_of(spare, map ? MAPPED_MOST : (1ull << 44) - 4096);
+        CHECK_EQ(ramdisk_check(&rd, false, said, sizeof said), 0);
+        CHECK_EQ(ramdisk_e2fsck(&rd, judged, sizeof judged), 0);
+        mend();
+    }
 }
 
 static const struct {
@@ -834,6 +862,7 @@ int main(int argc, char **argv) {
     if (bad)
         return bad;
     RUN(sound);
+    RUN(a_file_of_the_largest_size);
     RUN(damaged);
     RUN(damaged_across);
     RUN(refused);
