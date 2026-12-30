@@ -2690,8 +2690,6 @@ TEST(plain_ls_of_a_directory_without_permission) {
 // A listing that shows names only reads no inode: a card read for nearly every entry, on the
 // card (#1335). The RAM disk under the ext4 twin counts them, with a Pico 2 W's 8 cache blocks.
 #ifdef SOS_EXT4_TWIN_TEST
-uint64_t fs_mem_ext4_reads(void);
-
 static void tab_count(const char *name, bool is_dir, void *arg) {
     (void)name;
     (void)is_dir;
