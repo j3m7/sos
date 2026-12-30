@@ -1206,6 +1206,10 @@ bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
 }
 
+bool sdcard_kept_unmounted(void) {
+    return unmounted_by_hand || checking;
+}
+
 // Why the card is read-only until the next mount (fs_ext4_read_only(); decisions 32 to 34): for
 // `sd check`, `sd info` and the log line.
 static const char *ro_words(fs_ext4_ro_t ro) {
@@ -1421,6 +1425,10 @@ static bool mount_in_time(shell_t *sh) {
 // A card that didn't mount and took longer than CARD_RETRY_WAIT_MS: when the quiet retry gives it
 // all of CARD_WAIT_MS again. 0: at the next one (no such card).
 static uint64_t full_try_at;
+
+bool sdcard_last_mount_slow(void) {
+    return full_try_at != 0;
+}
 
 // Mount the card if it isn't mounted, on core 0, in `ms` of waiting for it (CARD_WAIT_MS, but for
 // the quiet retry).

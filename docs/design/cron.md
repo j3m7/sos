@@ -41,7 +41,13 @@ At most `CRON_MAX` 16 entries, each numbered 1 to 16 (the smallest free number w
 number is never reused while its entry exists). They are kept in `/var/conf/cron.tab`. It is
 root's, 0600: users never open it, and `cron` writes it for whoever ran the command. Since
 permissions.md §8.1 each user adds and changes their own entries. It is read at boot,
-after the card is mounted, and again when the card changes (#446). Nothing is hand-edited: the
+after the card is mounted, and again when the card changes (#446). When an entry is to start
+and no card is mounted, the card that is in is mounted and its table read first. The entry starts
+only if that table has it too, with the same line, for the same user, and on (`cron run` starts one
+that is off); otherwise the log says that it wasn't started. If the card can't be mounted, entries
+wait, and it is tried again every minute. With no card in the socket, or one that is to stay
+unmounted (`sd unmount`, a card job), entries start from the table read last. On a board without
+card detect, a card that fails at once can't be told from none. Nothing is hand-edited: the
 file is written whole by `cron add`, `cron del`, `cron enable` and `cron disable` (and the crash
 rule, §8). In an order a crash at any step can't lose it in: `cron.tab.part` written, `cron.tab`
 renamed `cron.tab.old` (an `.old` an earlier save left is removed first, but only while
@@ -68,8 +74,8 @@ included). A line doesn't load when it doesn't parse, repeats a number, has a co
 against a file written some other way. The others load. A kept line never stops a save: when
 the entries leave no room for the kept lines in the file's budget (`CRON_TAB_MAX`), they are
 dropped, each logged as it was first. `cron del <n>` drops the kept lines numbered n with the
-entry (they would load as entry n once it is gone), logged the same way. Reading another card's
-table empties the list of entries waiting their turn (§6.1).
+entry (they would load as entry n once it is gone), logged the same way. When another card's
+table is read, only the entries it has too keep their turn (§6.1).
 
 In RAM each entry keeps its parsed schedule, number, limit, flags, last run (when, status) and a
 pointer to its line, copied at its own length onto the heap (`HEAP_SHELL`). The static part is

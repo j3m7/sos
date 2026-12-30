@@ -65,6 +65,13 @@ uint32_t cron_port_card(void) {
     return fs_card_id();                // 0 while none is mounted, as the port asks
 }
 
+cron_mount_t cron_port_mount(void) {
+    if (sdcard_mount_retry())
+        return CRON_MOUNTED;
+    bool none = sdcard_kept_unmounted() || (sdcard_last_mount_no_card() && !sdcard_last_mount_slow());
+    return none ? CRON_MOUNT_NONE : CRON_MOUNT_FAILED;
+}
+
 bool cron_port_card_adopted(void) {
     return !fs_card_not_adopted();
 }
