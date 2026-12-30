@@ -76,7 +76,7 @@ const char *script_run_start(script_run_t *r, const core1_kind_t *k, const char 
     core1_place_t *p = r->place;
     const core1_mem_t *mem = core1_place_memory(p);
     core1_user_t *u = (core1_user_t *)(void *)mem->priv;
-    if (!core1_user_table(&p->table, mem, k->vars))
+    if (!core1_user_table(&p->table, mem, (int)k->vars))
         return "its memory can't be protected (a bug)";
     *u = (core1_user_t){
         .entry = k->entry, .tick = k->tick, .mem = mem, .line = k->line, .answered = k->answered, .taken = k->taken,

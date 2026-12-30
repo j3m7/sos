@@ -90,7 +90,7 @@ void CORE1_FAST(core1_place_wait)(core1_place_t *p, uint64_t until) {
     to_loop(p, true);
 }
 
-static bool has_program(const core1_place_t *q) {
+static bool CORE1_FAST(has_program)(const core1_place_t *q) {
     int st = q->state;
     return st == CORE1_START || st == CORE1_RUNNING;
 }

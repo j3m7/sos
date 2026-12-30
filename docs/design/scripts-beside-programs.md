@@ -337,7 +337,7 @@ PR 4 on dev-4, against main (28b9715f7) with its hot code at the same positions,
 | `math.sin()` loop | 2,935 ms | 2,101 ms |
 | A start | 0.19 s | 0.19 s |
 
-A request is over 240 µs in both. With main of that morning (f77844aae), at other positions, it was 237 µs in main and 236 in PR 4.
+**A request is over the limit.** The user's limit for it is 240 µs. PR 4 takes 248.7 µs, main 252.2 µs at the same positions. The user accepted that for PR 4 on 2026-12-30. With main of that morning (f77844aae), at other positions, it was 237 µs in main and 236 in PR 4.
 
 Beside a program, a second SSH session open in every case, as it alone costs a request 7 %:
 
