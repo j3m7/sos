@@ -85,7 +85,7 @@ versions: wolfSSH's SFTP server calls them, and the library's own pulled in its 
     done. When the cookies run out, the server sends an NTSN Kiss-o'-Death, or the configured
     server changes, the next sync does a new key exchange.
   - `nts ke [host]` and `nts query` run the two steps by hand; they don't set the clock.
-    Naming another host is root only.
+    Naming another host and `nts query` are root only.
   - An NTS NAK is not authenticated, so it only counts if no valid reply follows before the
     query times out; then the keys are dropped and the sync does one new key exchange.
 
