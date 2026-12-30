@@ -81,6 +81,21 @@ TEST(a_task_reaches_what_is_listed_and_nothing_else) {
             CHECK_EQ(closed[i], 0);
 }
 
+// Wherever in the cache an arena starts (core1_mem.h), the task reaches its own from the first byte to the last, and none
+// of the memory in front of it, which the start's place leaves free, or behind it, which may be another's.
+TEST(an_arena_is_reached_from_its_start_to_its_end) {
+    for (uint32_t at = 0; at < CORE1_ARENA_WAY; at += CORE1_MEM_ALIGN) {
+        core1_user_mem_t m = mem();
+        core1_regions_t t;
+        m.arena = (core1_span_t){0x11200000 + at, 0x11400000 + at};
+        CHECK(core1_user_plan(&t, &m));
+        CHECK_EQ(may(&t, m.arena.start), READ | WRITE);
+        CHECK_EQ(may(&t, m.arena.end - 1), READ | WRITE);
+        CHECK_EQ(may(&t, m.arena.start - 1), NOTHING);
+        CHECK_EQ(may(&t, m.arena.end), NOTHING);
+    }
+}
+
 TEST(nothing_is_both_written_and_run) {
     core1_user_mem_t m = mem();
     core1_regions_t t;
@@ -204,6 +219,7 @@ TEST(a_table_that_can_not_be_exact_is_refused) {
 
 TEST_MAIN(
     RUN(a_task_reaches_what_is_listed_and_nothing_else);
+    RUN(an_arena_is_reached_from_its_start_to_its_end);
     RUN(nothing_is_both_written_and_run);
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
