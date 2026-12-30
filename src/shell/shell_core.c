@@ -960,8 +960,10 @@ void shell_logout(shell_t *sh) {
     if (jobs)
         shell_end_background(sh, "the session ended");
     if (sh->io->logout) {
-        shell_sudo_forget(sh);              // now: lines typed ahead may still run in this pass
+        shell_sudo_forget(sh);              // first of all: the console's lines go on
         sh->io->logout(sh->ctx);
+        if (!sh->io->console)           // the session is over: nothing typed or pasted behind it
+            shell_input_fresh(sh);      // runs. The console's goes on, to the lock's question
     } else {
         shell_eprintf(sh, "logout: the %s session can't be ended\n", sh->io->name);
         shell_job_failed(sh);
@@ -5211,6 +5213,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     }
                 }
                 prompt(sh);
+                if (sh->in.fresh)
+                    return;
             }
         } else if ((unsigned char)c >= 0x20 && c != 0x7f) {
             line_add(sh, (unsigned char)c);

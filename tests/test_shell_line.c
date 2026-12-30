@@ -2975,6 +2975,24 @@ TEST(wait_until_holds_a_foreground_job_until_its_time) {
     CHECK(!sh.job.fn);
 }
 
+// Nothing behind it in the same input runs, as nothing after `exit` does on Linux.
+TEST(no_line_runs_after_a_logout) {
+    start(&io_plain);
+    feed("logout\rsecond\rthird\r");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 0);                    // (`logout` itself isn't counted here)
+    start(&io_plain);
+    feed("\x04" "second\r");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 0);
+    start(&io_plain);                           // typed ahead of a job's end
+    job_steps = 2;
+    type("job\rlogout\rsecond\rthird\r");
+    idle(8);
+    CHECK_EQ(fake.logouts, 1);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "job"));
+}
+
 // Ctrl-C ends the wait at once, as input does; typeahead doesn't (the job doesn't read it).
 TEST(ctrl_c_ends_a_wait_and_typeahead_does_not) {
     start(&io_plain);
@@ -13033,6 +13051,7 @@ TEST_MAIN(
     RUN(backspace_on_empty_line_does_nothing);
     RUN(ctrl_c_discards_the_line);
     RUN(ctrl_d_on_empty_line_logs_out);
+    RUN(no_line_runs_after_a_logout);
     RUN(ctrl_d_with_text_is_ignored);
     RUN(ctrl_d_on_console_explains);
     RUN(logout_uses_channel);
