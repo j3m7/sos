@@ -219,6 +219,20 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
     return FS_OWNERS_OURS;
 }
 fs_err_t owners_unread(void) { return FS_OK; }
+owners_adopt_result_t owners_adopt_lost(const fs_cred_t *who, const uint8_t *ours,
+                                        const owners_user_t *users, unsigned n,
+                                        owners_cron_off_fn cron_off, stage_say_fn say, void *arg,
+                                        owners_adopt_report_t *rep) {
+    (void)who; (void)ours; (void)users; (void)n; (void)cron_off; (void)say; (void)arg; (void)rep;
+    return OWNERS_ADOPT_FAILED;
+}
+owners_adopt_result_t owners_adopt_lost_show(const fs_cred_t *who, const uint8_t *ours,
+                                             stage_say_fn say, void *arg) {
+    (void)who; (void)ours; (void)say; (void)arg;
+    return OWNERS_ADOPT_FAILED;
+}
+uint32_t files_card(void) { return 0; }
+bool files_card_changed(uint32_t card) { (void)card; return false; }
 bool files_busy(void) { return false; }
 int files_holders(void) { return 0; }
 const fs_cred_t FS_SYSTEM;

@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/cardpaths.h"
+#include "core/heaptag.h"
 #include "files/owners.h"
 #include "files/stage.h"
 #include "fs/fs.h"
@@ -32,6 +34,16 @@ static owners_user_t users[] = {
 #define NUSERS 2u
 
 static char said[8192];
+
+// The next `fail_alloc`th allocation of the code under test fails.
+static unsigned fail_alloc;
+void *__real_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
+void *__wrap_heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
+    if (fail_alloc && !--fail_alloc)
+        return NULL;
+    return __real_heap_alloc_in(tag, cls, n);
+}
 
 static void say(const char *line, void *arg) {
     (void)arg;
@@ -655,7 +667,7 @@ TEST(an_owners_file_that_cant_be_read_is_not_another_configurations) {
     CHECK_EQ(fs_card_owners(), FS_OWNERS_OTHER);
     CHECK(strstr(said, "owners: /sys/owners can't be read (") != NULL);
     CHECK(strstr(said, "'sd unmount', 'sd mount'") != NULL);
-    CHECK(strstr(said, "sd adopt") == NULL);
+    CHECK(strstr(said, "if it stays so, 'sd adopt lost'") != NULL);
     // `sd adopt`: the file reads as ours again, or not at all. Nothing is changed either way.
     unsigned before = changes(), asked = cron_asked;
     said[0] = '\0';
@@ -669,6 +681,81 @@ TEST(an_owners_file_that_cant_be_read_is_not_another_configurations) {
     CHECK_EQ(cron_asked, asked);
     CHECK_EQ(mount(), FS_OWNERS_OURS);
     CHECK_EQ(owners_unread(), FS_OK);
+}
+
+// `sd adopt` changes nothing when the file is gone since the mount or can't be read, and names
+// `sd adopt lost`, which takes just those cards.
+TEST(a_card_whose_owners_file_is_lost_is_taken_only_by_name) {
+    // A card with a file that reads as another's: `sd adopt`'s, not `lost`'s.
+    formatted(THEIRS);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    unsigned before = changes();
+    said[0] = '\0';
+    CHECK_EQ(owners_adopt_lost_show(&FS_ROOT, OURS, say, NULL), OWNERS_ADOPT_FAILED);
+    CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    CHECK(strstr(said, "'sd adopt' takes this card") != NULL);
+    CHECK_EQ(changes(), before);
+    // Gone since the mount.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_OWNERS), FS_OK);
+    before = changes();
+    said[0] = '\0';
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_NO_FILE);
+    CHECK(strstr(said, "gone since the mount") != NULL && strstr(said, "'sd adopt lost'") != NULL);
+    CHECK_EQ(changes(), before);
+    said[0] = '\0';
+    CHECK_EQ(owners_adopt_lost_show(&FS_ROOT, OURS, say, NULL), OWNERS_ADOPT_DONE);
+    CHECK(strstr(said, "adopt: /home/, uid 0's") != NULL);
+    CHECK_EQ(changes(), before);
+    CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_DONE);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    // A card the mount found no file on: neither takes it.
+    formatted(THEIRS);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_OWNERS), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_NONE);
+    before = changes();
+    CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_NO_FILE);
+    CHECK_EQ(changes(), before);
+}
+
+// No memory and a failed open leave the file unread too. No memory takes no card, by either name.
+TEST(no_memory_or_a_failed_open_of_the_owners_file) {
+    for (int oom = 0; oom < 2; oom++) {
+        formatted(THEIRS);
+        if (oom)
+            fail_alloc = 1;
+        else
+            fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+        said[0] = '\0';
+        CHECK_EQ(mount(), FS_OWNERS_OTHER);
+        CHECK_EQ(owners_unread(), oom ? FS_NOMEM : FS_IO);
+        CHECK(strstr(said, "/sys/owners can't be read (") != NULL);
+        unsigned before = changes(), asked = cron_asked;
+        if (oom)
+            fail_alloc = 1;
+        else
+            fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+        said[0] = '\0';
+        CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+                 OWNERS_ADOPT_FAILED);
+        CHECK(strstr(said, "nothing was changed") != NULL);
+        CHECK_EQ(changes(), before);
+        CHECK_EQ(cron_asked, asked);
+        if (oom) {
+            fail_alloc = 1;
+            CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+                     OWNERS_ADOPT_FAILED);
+            CHECK_EQ(changes(), before);
+        } else {
+            fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+            CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+                     OWNERS_ADOPT_DONE);
+        }
+        fs_mem_fail(FS_MEM_OPEN, 0, FS_OK);
+    }
 }
 
 // A failure while a user's directory is made leaves none, so the next try makes it whole.
@@ -1044,6 +1131,8 @@ TEST_MAIN(
     RUN(adopt_refuses_a_card_without_the_file);
     RUN(adopt_is_root_alone);
     RUN(an_owners_file_that_cant_be_read_is_not_another_configurations);
+    RUN(a_card_whose_owners_file_is_lost_is_taken_only_by_name);
+    RUN(no_memory_or_a_failed_open_of_the_owners_file);
     RUN(a_users_directory_is_the_users_or_not_there);
     RUN(the_layout_makes_the_gate);
     RUN(a_directory_in_the_gates_way_fails_the_layout);

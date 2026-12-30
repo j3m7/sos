@@ -397,7 +397,8 @@ recovery key.
   made before owners: root copies off and runs 'sd format'`). `sd info` shows the state. A file
   that can't be read at a mount closes the card the same way until it is mounted again; the
   mount's log and `sd info` say so (a refused path still gets the other configuration's words): `sd adopt` reads the file again and changes
-  nothing unless it names another.
+  nothing unless it names another. A card whose file is gone since the mount or can't be read is
+  taken by `sd adopt lost`, which shows the top of the card and `/home` and asks first.
 - **`sd adopt`** (root), on a card whose file names another configuration, shuts the former
   users' doors, then writes the id. A card without the file it refuses (below):
   - a home is kept only if a user of this configuration has both its name and its owner's

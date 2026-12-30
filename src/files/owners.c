@@ -298,7 +298,7 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
     fs_set_card_owners(o);
     if (unread != FS_OK) {
         say(fn, arg, "owners: %s can't be read (%s): root's alone until 'sd unmount', "
-                     "'sd mount'", CARD_OWNERS, fs_strerror(unread));
+                     "'sd mount'; if it stays so, 'sd adopt lost'", CARD_OWNERS, fs_strerror(unread));
         return o;
     }
     if (o != FS_OWNERS_OURS) {
@@ -625,14 +625,13 @@ static void adopt_loose(adopt_t *a, stage_say_fn fn, void *arg, owners_adopt_rep
     }
 }
 
-owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
-                                   const owners_user_t *users, unsigned n,
-                                   owners_cron_off_fn cron_off, stage_say_fn fn, void *arg,
-                                   owners_adopt_report_t *rep) {
-    owners_adopt_report_t none;
-    if (!rep)
-        rep = &none;
-    *rep = (owners_adopt_report_t){ 0 };
+// Why `sd adopt` (or, with `lost`, `sd adopt lost`) takes no card as this one is now, said, and
+// which result that is; OWNERS_ADOPT_DONE: it may go on. What the mount found may not be so any
+// more, so the file is read again: without `lost` a card is taken only when it reads as another
+// configuration's, with `lost` only when the mount found a file and it is now gone or can't be
+// read.
+static owners_adopt_result_t adopt_refusal(const fs_cred_t *who, const uint8_t *ours, bool lost,
+                                           stage_say_fn fn, void *arg) {
     if (!fs_cred_is_root(who)) {
         say(fn, arg, "adopt: root's alone");
         return OWNERS_ADOPT_NOT_ROOT;
@@ -656,19 +655,84 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
         say(fn, arg, "adopt: this board has no configuration id (owner secret) to write");
         return OWNERS_ADOPT_FAILED;
     }
-    // What the mount found may not be so: a card is taken only when its file reads, now, as
-    // another configuration's.
     fs_err_t unreadable;
     fs_owners_t now = read_owners(ours, &unreadable);
-    if (unreadable != FS_OK) {
-        say(fn, arg, "adopt: %s can't be read (%s): nothing was changed; 'sd unmount', 'sd mount' "
-                     "and look again", CARD_OWNERS, fs_strerror(unreadable));
+    // No memory says nothing about the file.
+    if (unreadable == FS_NOMEM) {
+        say(fn, arg, "adopt: out of memory; nothing was changed");
         return OWNERS_ADOPT_FAILED;
     }
-    if (now == FS_OWNERS_OURS) {
+    if (unreadable == FS_OK && now == FS_OWNERS_OURS) {
         say(fn, arg, "adopt: the card is this configuration's: 'sd unmount', 'sd mount'");
         return OWNERS_ADOPT_ALREADY;
     }
+    if (lost) {
+        if (unreadable != FS_OK || now == FS_OWNERS_NONE)
+            return OWNERS_ADOPT_DONE;
+        say(fn, arg, "adopt: %s can be read: nothing was changed; 'sd adopt' takes this card",
+            CARD_OWNERS);
+        return OWNERS_ADOPT_FAILED;
+    }
+    if (unreadable != FS_OK) {
+        say(fn, arg, "adopt: %s can't be read (%s): nothing was changed; 'sd unmount', 'sd mount' "
+                     "and look again; if it stays so, 'sd adopt lost' takes the card without it",
+            CARD_OWNERS, fs_strerror(unreadable));
+        return OWNERS_ADOPT_FAILED;
+    }
+    if (now == FS_OWNERS_NONE) {
+        say(fn, arg, "adopt: %s is gone since the mount: nothing was changed; 'sd adopt lost' takes "
+                     "the card without it", CARD_OWNERS);
+        return OWNERS_ADOPT_NO_FILE;
+    }
+    return OWNERS_ADOPT_DONE;
+}
+
+// What `sd adopt lost` shows before it asks: the homes and the top of the card, with whose each
+// entry is.
+static void show_dir(adopt_t *a, const char *dir, stage_say_fn fn, void *arg) {
+    uint64_t pos = 0;
+    fs_err_t err;
+    unsigned n = 0;
+    while ((err = next_entry(a, dir, &pos)) == FS_OK && a->ent.name[0]) {
+        if (n++ == ADOPT_ENTRIES_MAX) {
+            say(fn, arg, "adopt: %s has more entries: not all shown", dir);
+            return;
+        }
+        say(fn, arg, "adopt: %s%s%s%s, uid %u's", dir, dir[1] ? "/" : "", a->ent.name,
+            a->ent.kind == FS_KIND_DIR ? "/" : "", (unsigned)a->ent.uid);
+    }
+    if (err != FS_OK)
+        say(fn, arg, "adopt: %s can't be read: %s", dir, fs_strerror(err));
+}
+
+owners_adopt_result_t owners_adopt_lost_show(const fs_cred_t *who, const uint8_t *ours,
+                                             stage_say_fn fn, void *arg) {
+    owners_adopt_result_t r = adopt_refusal(who, ours, true, fn, arg);
+    if (r != OWNERS_ADOPT_DONE)
+        return r;
+    adopt_t *a = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*a));
+    if (!a) {
+        say(fn, arg, "adopt: out of memory; nothing was changed");
+        return OWNERS_ADOPT_FAILED;
+    }
+    say(fn, arg, "adopt: nothing says whose this card is. On it:");
+    show_dir(a, "/", fn, arg);
+    show_dir(a, CARD_HOME, fn, arg);
+    heap_release(HEAP_FILES, a);
+    return r;
+}
+
+static owners_adopt_result_t adopt(const fs_cred_t *who, const uint8_t *ours, bool lost,
+                                   const owners_user_t *users, unsigned n,
+                                   owners_cron_off_fn cron_off, stage_say_fn fn, void *arg,
+                                   owners_adopt_report_t *rep) {
+    owners_adopt_report_t none;
+    if (!rep)
+        rep = &none;
+    *rep = (owners_adopt_report_t){ 0 };
+    owners_adopt_result_t refused = adopt_refusal(who, ours, lost, fn, arg);
+    if (refused != OWNERS_ADOPT_DONE)
+        return refused;
     adopt_t *a = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*a));
     if (!a) {
         say(fn, arg, "adopt: out of memory; nothing was changed");
@@ -726,4 +790,18 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
         rep->entries_off == 1 ? "y" : "ies", rep->staging_emptied,
         rep->staging_emptied == 1 ? "y" : "ies", rep->loose, rep->loose == 1 ? "y" : "ies");
     return OWNERS_ADOPT_DONE;
+}
+
+owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
+                                   const owners_user_t *users, unsigned n,
+                                   owners_cron_off_fn cron_off, stage_say_fn fn, void *arg,
+                                   owners_adopt_report_t *rep) {
+    return adopt(who, ours, false, users, n, cron_off, fn, arg, rep);
+}
+
+owners_adopt_result_t owners_adopt_lost(const fs_cred_t *who, const uint8_t *ours,
+                                        const owners_user_t *users, unsigned n,
+                                        owners_cron_off_fn cron_off, stage_say_fn fn, void *arg,
+                                        owners_adopt_report_t *rep) {
+    return adopt(who, ours, true, users, n, cron_off, fn, arg, rep);
 }
