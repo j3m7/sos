@@ -330,7 +330,9 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
 memory together, 1 MB with the program, so the default of 2 MB is enough. A text longer than what is left of it is shown without its
-end, and the pager says so.
+end, and the pager says so. With 2,000 messages on dev-4 (2026-12-29, two
+runs) it is as fast as when all summaries always were in memory: the list in 1.5 s against 1.4 s, a limit by the subject 0.22 and 0.23 s against 0.24 and
+0.26 s; read from the card for each limit, that took 0.75 s.
 
 *Cron* starts it: `cron add every 15m -- native bin/pmail sync work`.
 
