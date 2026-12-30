@@ -806,6 +806,23 @@ TEST(flush_ends) {
     CHECK(now - from >= 2000000 && now - from < 2000000 + 4 * 700000);
     append_logs = 0;
     append_takes = 0;
+    // Paused for a while: the first round ends the pause, and the rest goes too.
+    reset();
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "paused");
+    logfile_poll();
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK(st.state == LOGFILE_STOPPED && st.temporary);
+    fail_writes = fail_temporary = false;
+    for (int i = 0; i < 25; i++)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "auth line number %d, long enough to fill the buffer more "
+                "than once", i);
+    logfile_flush();
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_WRITING);
+    CHECK_EQ(count(file("/sys/log/auth.log"), "auth line number"), 25);
+    CHECK(strstr(file("/sys/log/daemon.log"), "writing the files again"));
     // One that fails in the second round.
     reset();
     for (int i = 0; i < 40; i++)

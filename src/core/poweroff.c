@@ -10,6 +10,7 @@
 #include "core/clocks.h"
 #include "core/core1.h"
 #include "core/logfile.h"
+#include "core/wdog.h"
 #if SOS_HAVE_FILES
 #include "files/holds.h"
 #include "files/sdcard.h"
@@ -76,6 +77,7 @@ poweroff_state_t poweroff_step(unsigned id, uint64_t now_us, char *text, size_t 
         return POWEROFF_WAITING;
     running = 0;
 #if SOS_HAVE_FILES
+    wdog_feed();                        // after the same above, where this is the first step
     logfile_flush();
     const char *err = sdcard_commit();
     // A card that is read-only after an error takes nothing more: what it didn't commit is lost
