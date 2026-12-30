@@ -1001,6 +1001,9 @@ void sshd_poll(void) {
             ss->busy = false;
             continue;
         }
+        if (slot_shell[i] && slot_shell[i]->sh.sudo_until_us &&     // given back, it asks again
+            !ssh_login_may_sudo(settings(), ss->auth_key, ss->auth_key_len))
+            shell_sudo_forget(&slot_shell[i]->sh);
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
             if (session_ids[i] != ss->session_id) {
                 session_ids[i] = ss->session_id;

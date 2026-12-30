@@ -45,6 +45,8 @@ static int checks;                      // allocated now
 static unsigned counted_at_start;       // the count when the check first said anything
 bool settings_console_has_password(void) { return has_password; }
 bool settings_console_password_unknown(void) { return false; }
+static uint64_t password_id = 77;
+uint64_t settings_console_password_id(void) { return password_id; }
 settings_check_t *settings_check_new(const char *password) {
     settings_check_t *c = memory ? malloc(sizeof(*c)) : NULL;
     if (c) {
@@ -175,6 +177,32 @@ TEST(nothing_is_checked_that_cant_be_counted) {
     CHECK_EQ(failcount_sudo_get(), 0);              // nothing was tried
 }
 
+// What a right answer is remembered with: another password ends it, and `sudo` going off for good,
+// though the console clears the count. One wrong answer doesn't.
+TEST(the_stamp_changes_with_the_password_and_when_it_goes_off) {
+    fresh();
+    uint64_t was = sudocheck_stamp();
+    CHECK(!sudocheck_off());
+    for (unsigned i = 0; i < SUDOCHECK_TRIES - 1; i++) {
+        CHECK_EQ(answer("wrong"), -1);
+        CHECK(sudocheck_refused(why) && !sudocheck_off());      // the wait holds up only an answer
+        later(30000);
+    }
+    CHECK(sudocheck_stamp() == was);
+    CHECK(!sudocheck_begin("wrong", why));
+    sudocheck_abort();                                          // the tenth, cut short
+    CHECK(sudocheck_off() != NULL);
+    CHECK(sudocheck_stamp() != was);
+    failcount_sudo_clear();
+    CHECK(!sudocheck_off());
+    CHECK(sudocheck_stamp() != was);
+    was = sudocheck_stamp();
+    password_id = 78;
+    CHECK(sudocheck_stamp() != was);
+    has_password = false;
+    CHECK(sudocheck_off() != NULL);
+}
+
 TEST_MAIN(
     RUN(a_right_answer_clears_the_count);
     RUN(a_wrong_answer_makes_the_board_wait);
@@ -182,4 +210,5 @@ TEST_MAIN(
     RUN(the_limit_holds_when_the_answer_comes);
     RUN(one_check_at_a_time_and_a_dropped_one_counts);
     RUN(nothing_is_checked_that_cant_be_counted);
+    RUN(the_stamp_changes_with_the_password_and_when_it_goes_off);
 )

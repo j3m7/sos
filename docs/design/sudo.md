@@ -2,7 +2,7 @@
 
 Status (2026-12-29): **decided and built;** §10 lists the steps. The user asked for a way to act as
 root from an ordinary user's SSH session with two factors, the key and the console password, and has
-agreed to every answer in §2. One independent review of the text against the code is folded in. It builds on
+agreed to every answer in §2. Changed on 2026-12-30: the password is remembered for a minute (§5.5). One independent review of the text against the code is folded in. It builds on
 [users.md](users.md) and [permissions.md](permissions.md), and changes users.md §5.5's "There is no
 `su`".
 
@@ -24,7 +24,7 @@ isn't enough.
 | 1 | The factors | **Taken:** the key this session logged in with, and the console password |
 | 2 | Which keys may | **Taken:** one listed for root, or one on a new "may sudo" list, which gives no root login (§4) |
 | 3 | What becomes root | **Taken:** one command line, never the session (§5) |
-| 4 | How often the password is asked | **Taken:** every time. A grace period can come later; it would weaken §7's third point |
+| 4 | How often the password is asked | **Taken 2026-12-30:** not again for a minute, which each `sudo` begins again, as on Linux (§5.5). It was every time until then. It weakens §7's third point |
 | 5 | Wrong passwords | **Taken:** a count of their own, kept in flash, with the console's delays; after 10 in a row `sudo` is off until someone logs in at the console (§6) |
 | 6 | How the list is edited | **Taken:** `+sudo` in the place of a user's name: `key add alice,+sudo` (§4.2) |
 | 7 | Without a terminal (`ssh -T`), in scripts, in cron | **Taken:** refused (§3) |
@@ -215,6 +215,35 @@ typing.
 
 An answer of nothing cancels, uncounted.
 
+### 5.5 The password, remembered for a minute
+
+After a right password, `sudo` in the same session asks nothing for 60 seconds. Each line it accepts
+begins the minute again, from the line's **start**: after an hour in `sudo edit` the next one asks,
+so closing an editor somebody left open gives nothing. A line that then fails has begun it too; one
+that is refused hasn't.
+
+**It is kept in the shell** (`shell_t`: until when, and `sudocheck_stamp()` then), in no job and no
+question, so nothing that runs can inherit it. Only `sudo_typed()` reads it, for a line at a prompt.
+At a prompt the shell is still not elevated. What §3 refuses is refused as before, and the key's
+right is asked at every line.
+
+| What ends it | Where |
+|---|---|
+| the minute is over, by the time since the board started; no change of the date touches it | `sudo.c` |
+| `sudo -k` | `sudo.c` |
+| logout, the connection drops, another session begins or another user is set | `end_session()`, `shell_left()`, `shell_set_user()` |
+| the session is detached, attached or taken over | `shell_rebind()` |
+| the key may no longer `sudo`: at the SSH server's next pass, so giving the right back doesn't revive it | `sshd_poll()`, `sudo_typed()` |
+| the console password is set, removed or reset: the stamp is made from its salt, new each time | `sudocheck_stamp()` |
+| 10 wrong passwords turn `sudo` off, for every session, also once the console has turned it on again | `sudocheck_stamp()`, `sudocheck_off()` |
+
+A remembered password isn't checked again, so it neither adds to the count of wrong ones nor clears
+it, and doesn't wait after someone else's (§6). The log line of the elevation ends in
+`(password remembered)`.
+
+`sudo -k <command>` is refused: on Linux it asks for that one line, and nobody needs it here.
+In a root shell nothing is asked and nothing remembered.
+
 ## 6. The password
 
 **The check is its own.** `settings.c` has one check job, and `settings_console_check_begin()` gives up
@@ -255,8 +284,13 @@ The password is wiped as soon as the check has started.
 - **A stolen key on the list alone:** the thief is `alice`, not root, and gets 10 guesses, then
   as many again each time someone else's right answer clears the count.
 - **The console password alone:** worth nothing over SSH without such a key.
-- **An open session left unattended:** `alice`'s, as no password is remembered, unless a root program or
-  question is open in it (the editor, a stopped job).
+- **Not an open session left unattended within a minute of its last `sudo`:** whoever sits down at it
+  is root without the password, can keep that up by using it, and can make it last with `sudo key add
+  root ...`. After the minute it is `alice`'s, unless a root program or question is open in it (the
+  editor, a stopped job). `sudo -k` or logging out ends it at once.
+- **Not what is pasted within that minute:** pasted text can't be told from typing, so each `sudo` line
+  in it runs without a question. When the password is asked, the rest of a pasted block is dropped
+  (§5.4).
 - **Not a stolen root key** (§4.1).
 - **Not a computer someone else controls:** it sees the password typed. The console password is then
   known to them too. Today it is typed at the console, and elsewhere only for `shred` (special builds)
@@ -271,7 +305,7 @@ The password is wiped as soon as the check has started.
 ## 8. Cost
 
 - **Flash:** an estimate, 300 to 400 lines. Not measured.
-- **RAM:** a flag in each job and question, and nothing more in the configuration. During a check, one
+- **RAM:** a flag in each job and question, 16 bytes in each shell (§5.5), and nothing more in the configuration. During a check, one
   `pwv_job_t` and the kept line.
 
 ## 9. Tests
@@ -279,6 +313,9 @@ The password is wiped as soon as the check has started.
 - **Host, the leak table:** for each way a line ends (done, failed, Ctrl-C, killed, a question answered,
   cancelled, dropped or taken over, a refused start), the next line is not root's. The same with a
   background job of each kind beside it, in both directions.
+- **Host, the remembered minute:** a row for each way it ends (§5.5), after which `sudo` asks and nothing
+  has run; just before and just after the minute; and that a second session of the same user, a script,
+  a background job and a refused line don't have it.
 - **Host, the gates:** users.md §12's table of every gated command gets a fourth caller, `alice` with
   `sudo`: as root over SSH, console only still refused.
 - **Host, the rest:** the check beside a console login, each order; the count across a reset and an
@@ -307,8 +344,8 @@ All four are in. No release came between step 1 and step 4: going back to older 
 
 ## 11. Left out
 
-- A grace period (decision 4), and a root shell (`sudo -s`): both leave a session that is root with
-  nobody there.
+- A root shell (`sudo -s`): it leaves a session that is root with nobody there. A grace period was left
+  out for the same reason until 2026-12-30, when the user chose Linux's way (§5.5): it ends by itself.
 - A right for some commands only, as in `sudoers`. The board has 7 users at most.
 - A password for each user. It would keep the console's off other computers (§7), and is the change to
   make if that turns out to matter.

@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     sudo <command line>
+    sudo -k
 
 DESCRIPTION
     Runs one line as root from your own SSH session. It needs two things: a
@@ -12,15 +13,28 @@ DESCRIPTION
         Console password:
 
     The whole line is root's: its '|' stages, a '>' file, '&' and 'time'
-    ('sudo time ls /'). The next line is yours again. The password is asked
-    every time. It isn't shown as you type. What was pasted along with the
-    line isn't taken for it.
+    ('sudo time ls /'). The next line is yours again. The password isn't
+    shown as you type. What was pasted along with the line isn't taken for it.
 
     'sudo' is the line's first word, typed without quotes. Tab after it
     offers root's commands too.
 
     In a root shell 'sudo' asks nothing and runs the line, so written
     instructions work there too.
+
+THE NEXT MINUTE
+    After a right password 'sudo' doesn't ask again in this session for a
+    minute. Each 'sudo' line begins the minute again, from when it starts:
+    after a long one the next asks.
+
+    In that minute anyone at your terminal is root without the password, and
+    so is anything you paste: its 'sudo' lines run at once. Read it first.
+    'sudo -k' ends the minute, and says nothing.
+
+    It also ends when you log out, when the connection drops, when the
+    session is attached or taken over, when your key loses the right, and
+    when the console password changes. Another session of yours asks for
+    itself.
 
 WHO MAY
     A session whose key is listed for root, or is marked '+sudo'. Root marks
@@ -59,7 +73,8 @@ IF THE CONNECTION DROPS
 
 THE LOG
     Wrong passwords, refusals and each use go to /sys/log/auth.log, with the
-    first two words of the line. Changes read 'by alice as root'.
+    first two words of the line, and '(password remembered)' if it wasn't
+    asked for. Changes read 'by alice as root'.
 
 SEE ALSO
     key, passwd, intro, attach, log
