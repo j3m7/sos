@@ -233,7 +233,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `timectl`<br>`timectl sync`<br>`timectl sync sntp` *(root)*<br>`timectl set <YYYY-MM-DD HH:MM[:SS] \| unix-s>` *(root)*<br>`timectl floor`<br>`timectl floor reset` *(root)*<br>`timectl auto [<hours> \| off]` *(root to change)*<br>`timectl cal [<ppm> \| off]` *(root to change)*<br>`timectl server [<name> \| default]` *(root to change)*<br>`timectl zone [<name> \| utc]` *(root to change)*<br>`timectl zone list [<prefix>]`<br>`timectl zone install`<br>`timectl zone install --from <file>` *(root)* | any (marked forms: root) | the clock, the RTC and time sync over NTS ([page](../man/timectl.txt)) |
-| `nts`<br>`nts ke`<br>`nts ke <host>` *(root)*<br>`nts query` | any (marked forms: root) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
+| `nts`<br>`nts ke`<br>`nts ke <host>` *(root)*<br>`nts query` *(root)* | any (marked forms: root) | NTS state, and its two steps run by hand ([page](../man/nts.txt)) |
 | `tls roots`<br>`tls roots add <host>[:port] [<root-url>]` *(root)*<br>`tls roots approve` *(root)*<br>`tls roots forget` *(root)* | any (marked forms: root) | the root certificates TLS trusts ([page](../man/tls.txt)) |
 
 ## HTTPS
@@ -276,7 +276,7 @@ pasted are left out.
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
 | `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
 | `unzip -l <archive>`<br>`unzip [-o] <archive> [-d <dir>]` | any | list and extract .zip archives on the card ([page](../man/unzip.txt)) |
-| `sd`<br>`sd info`<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check [force]` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd health [--unstick] [<hex argument>]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [erase] [inodes <KB>]` *(root)*<br>`sd adopt` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, unmounting, check, scan, probe, trim, health, ([page](../man/sd.txt)) |
+| `sd`<br>`sd info`<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check [force]` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd health [--unstick] [<hex argument>]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [erase] [inodes <KB>]` *(root)*<br>`sd adopt [lost]` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, unmounting, check, scan, probe, trim, health, ([page](../man/sd.txt)) |
 
 ## Packages
 

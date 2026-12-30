@@ -316,6 +316,15 @@ int ext4_dir_iterator_init(struct ext4_dir_iter *it,
 	return r;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_dir.h. */
+int ext4_dir_iterator_step(struct ext4_dir_iter *it)
+{
+	if (!it->curr)
+		return EOK;
+	return ext4_dir_iterator_seek(it, it->curr_off +
+				      ext4_dir_en_get_entry_len(it->curr));
+}
+
 int ext4_dir_iterator_next(struct ext4_dir_iter *it)
 {
 	int r = EOK;
