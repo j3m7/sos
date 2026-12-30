@@ -269,8 +269,7 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command -------------------------------------------------------------------------------
 
 static void usage(shell_t *sh) {
-    shell_job_misused(sh);
-    shell_job_failed(sh);                   // nothing comes: a pipe after it isn't fed
+    shell_job_misused(sh);                   // nothing comes: a pipe after it isn't fed
     // One line a call: shell_eprintf() formats at most 255 bytes (#650).
     shell_eprintf(sh, "usage: tar tf <archive>\n");
     shell_eprintf(sh, "       tar xf <archive> [-C <dir>] [-k]\n");

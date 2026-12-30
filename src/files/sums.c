@@ -543,7 +543,6 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         } else {
             shell_eprintf(sh, "%s: unknown option %s\n", alg->cmd, argv[first]);
             usage(sh, alg);
-            shell_job_failed(sh);
             return;
         }
     }
@@ -585,7 +584,6 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         if (ignore_missing && !check)
             shell_eprintf(sh, "%s: --ignore-missing is for -c\n", alg->cmd);
         usage(sh, alg);
-        shell_job_failed(sh);               // #554: every refusal fails the command
         return;
     }
     if (!sdcard_mount(sh))
