@@ -173,6 +173,7 @@ typedef struct ssh_session_t {
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
 	bool sftp;                         /* the client asked for the sftp subsystem (no shell) */
 	bool busy;                         /* (app) still working on input: EOF waits for it */
+	uint32_t write_waited_us;          /* what this pass's writes have waited for room */
 	bool output_stalled;               /* client stopped reading: writes drop until rb_out drains */
 	volatile bool output_taken;        /* (irq) the client acknowledged output since the last look
 	                                      (the sent callback; CS_CLOSING's drain limit, #902) */
@@ -310,7 +311,8 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index);
    Read returns the number of bytes copied; 0 if none are waiting, or while more than half of
    the output buffer is still queued (flow control: input is held back until output drains).
    Write returns the number of bytes queued. If the output buffer is full it waits for room
-   (at most SSH_WRITE_WAIT_US, in server.c, and only with stack enough left under the caller to
+   (at most SSH_WRITE_WAIT_US, and all writes of a pass together SSH_PASS_WAIT_US, both in
+   server.c, and only with stack enough left under the caller to
    handle the client's messages meanwhile); only if the client isn't reading by then, or there
    isn't the stack to wait, is the rest dropped, and later writes drop without waiting until the
    buffer has drained. */
