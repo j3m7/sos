@@ -88,26 +88,28 @@ head -c 3000 /dev/zero | tr '\0' 'x' |
     record rekey "${ssh_to[@]}" -T -o RekeyLimit=1K "${ed25519[@]}" "$host"
 
 # SFTP: every request type OpenSSH's sftp sends, on the card in tests/fuzz/memcard.c, with
-# writes into the protected directories (refused). '-' keeps the batch going.
+# writes to the top and into the protected directories (refused). '-' keeps the batch going.
 printf 'hello\n' >"$tmp/up.txt"
 cat >"$tmp/batch" <<EOF
 -pwd
 -ls -la /
 -ls /var
--mkdir /new
--put $tmp/up.txt /up.txt
--get /up.txt $tmp/down.txt
--rename /up.txt /moved.txt
--chmod 644 /moved.txt
--ln -s /moved.txt /link
+-mkdir /home/me/new
+-put $tmp/up.txt /home/me/up.txt
+-get /home/me/up.txt $tmp/down.txt
+-rename /home/me/up.txt /home/me/moved.txt
+-chmod 644 /home/me/moved.txt
+-ln -s /home/me/moved.txt /home/me/link
 -df /
--rm /moved.txt
--rmdir /new
--put $tmp/up.txt /certs/up.txt
--put $tmp/up.txt /var/log/up.txt
--rm /var/log/sos.log
--rename /home/notes.txt /certs/notes.txt
--cd /certs
+-rm /home/me/moved.txt
+-rmdir /home/me/new
+-put $tmp/up.txt /up2.txt
+-rename /var /v
+-put $tmp/up.txt /var/conf/tls/up.txt
+-put $tmp/up.txt /sys/log/up.txt
+-rm /sys/log/syslog
+-rename /home/notes.txt /var/conf/tls/notes.txt
+-cd /var/conf/tls
 -lls $tmp
 EOF
 record batch sftp "${common[@]}" -P "$port" "${ed25519[@]}" -b "$tmp/batch" "$host"

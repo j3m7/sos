@@ -36,6 +36,7 @@ sdk/tools/cc.sh "$tcc" --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetr
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
+python3 -I sdk/tests/lost.py sdk/out/{tetris,mail,irc,tcc,cc}
 sdk/tools/card.sh "$tcc"
 sdk/tools/card-source.sh "$tcc"
 

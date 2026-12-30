@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // tar tf and tar xf (docs/design/archives.md §6): an archive on the card, plain or gzipped (known
-// by its first two bytes, decoded in the same pass by files/gz.h), read by files/tar_parse.h as a
+// by its first two bytes, decoded in the same pass by files/unz.h), read by files/tar_parse.h as a
 // shell job. The command's words are read here for tar cf and czf too, which tar_create.c runs.
 //
 // Each step does a bounded amount of work for STEP_US: a 4 KB read from the card, inflate into a
@@ -40,7 +40,6 @@
 #include "files/bigjob.h"
 #include "files/extract.h"
 #include "files/files.h"
-#include "files/gz.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
@@ -55,7 +54,7 @@ typedef struct {
     extract_t x;                    // xf: what the entries become (files/extract.h); tf: its counts
                                     // and its line
     bool list;
-    bool waiting;                   // from a pipe: nothing came this time, end the step
+    bool waiting;                   // the pipe or the decoder has nothing yet: end the step
     size_t line_len;                // tf: a line in x.line waiting for room
     tarread_t r;                    // the archive (files/tarread.h)
     const void *big;                // its bigjob owner (shell_job_owner() at its start)
@@ -217,6 +216,10 @@ static bool advance(shell_t *sh, tarjob_t *j) {
     switch (tarread_step(sh, &j->r)) {
     case TARREAD_MORE:
         return true;
+    case TARREAD_DECODING:
+        shell_job_wait_event(sh, WAKE_CORE1, shell_now_us() + SHELL_WAIT_MAX_US);
+        j->waiting = true;
+        return true;
     case TARREAD_WAIT:
         j->waiting = true;
         return true;
@@ -255,7 +258,7 @@ static bool tar_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // tf: wait for the terminal
         if (!advance(sh, j))
             return false;
-        if (j->waiting) {                   // a pipe with nothing in it yet
+        if (j->waiting) {                   // for the pipe or the decoder
             j->waiting = false;
             extract_draw(sh, &j->x, j->r.arc_read, j->r.arc_size);
             return true;
@@ -377,7 +380,7 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
     // that a line that can't fit fails before anything runs (binary-pipes.md §2).
     // The job's SRAM part only: none of it when the pool will hold it (FS_HEAP_FILES, as zlib's
     // window: heap_bulk_sram()).
-    size_t need = heap_bulk_sram(sizeof(tarjob_t)) + (from_pipe ? gz_heap_sram() : 0);
+    size_t need = heap_bulk_sram(sizeof(tarjob_t)) + (from_pipe ? unz_heap_sram() : 0);
     bool room = heap_admits(need + TARREAD_KEEP);
     size_t free_now = heap_free();
     if (!room) {

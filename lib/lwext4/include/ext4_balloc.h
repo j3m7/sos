@@ -78,6 +78,15 @@ void ext4_balloc_set_bitmap_csum(struct ext4_sblock *sb,
 				 struct ext4_bgroup *bg,
 				 void *bitmap);
 
+/**@brief   Whether a file's blocks can be there: inside the volume, and none of
+ *          them a superblock or a group descriptor (or a copy of one). Reads
+ *          nothing. Added by SOS (lib/lwext4/SOS-CHANGES.md).
+ * @param   sb superblock
+ * @param   first block address
+ * @param   count block count, 1 or more */
+bool ext4_balloc_can_be_files(struct ext4_sblock *sb, ext4_fsblk_t first,
+			      uint32_t count);
+
 /**@brief   Free block from inode.
  * @param   inode_ref inode reference
  * @param   baddr block address

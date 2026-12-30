@@ -111,6 +111,7 @@ static void attach(void) {
     fs_ext4_group_set(&group);
 }
 
+static bool small;      // the budget of a board without PSRAM, whatever the workload
 static bool mount_(void) {
     fs_why_t why = { 0 };
     const char *kind = "", *refusal = "";
@@ -625,6 +626,8 @@ int main(int argc, char **argv) {
             rewrites = true;
         } else if (!strcmp(a, "--soak")) {
             soak = true;
+        } else if (!strcmp(a, "--small")) {
+            small = true;
         } else if (!strcmp(a, "--mode") && v) {
             i++;
             if (!strcmp(v, "off")) group.mode = FS_EXT4_GROUP_OFF;
@@ -660,7 +663,7 @@ int main(int argc, char **argv) {
     rd.on_write = on_write;
     recording = true;                           // the mount's own writes are the card's too
     attach();
-    if (soak) ext4_mem_set_budget(SOAK_BUDGET);
+    if (soak || small) ext4_mem_set_budget(SOAK_BUDGET);
     if (!mount_()) return 2;
     if (!(appends ? appends_workload() : rewrites ? rewrites_workload() :
           soak ? soak_workload() : staged_workload()))
@@ -671,8 +674,11 @@ int main(int argc, char **argv) {
     recording = false;
     ext4_mem_set_budget(0);
     static const char *const modes[] = { "off", "closes commit", "closes don't commit" };
-    printf("%s, grouping %s, %u KB, %u blocks: %zu block-device writes (%zu before the unmount), "
+    ext4_mem_stats_t ms;
+    ext4_mem_stats(&ms);
+    printf("%speak %zu, refused %u; %s, grouping %s, %u KB, %u blocks: %zu block-device writes (%zu before the unmount), "
            "%u groups committed\n",
+           small ? "SMALL " : "", (size_t)ms.peak, (unsigned)ms.refused,
            appends ? "appends" : rewrites ? "rewrites in place" : soak ? "soak mix under 64 KB" :
            "staged files and deletes",
            modes[group.mode], (unsigned)group.kb, (unsigned)group.blocks, writes, before_unmount,
@@ -686,7 +692,7 @@ int main(int argc, char **argv) {
             memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
         attach();
         cuts++;
-        if (soak) ext4_mem_set_budget(SOAK_BUDGET);     // the recovery under the budget too
+        if (soak || small) ext4_mem_set_budget(SOAK_BUDGET);     // the recovery under the budget too
         if (!mount_()) {
             damage(k, "no mount");
             continue;
@@ -723,7 +729,8 @@ int main(int argc, char **argv) {
     return bad != 0;
 
 usage:
-    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites | --soak] [--mode off|close|sync] "
+    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites | --soak] [--small] "
+                    "[--mode off|close|sync] "
                     "[--kb N] [--blocks N] [--stride S --offset O]\n");
     return 2;
 }
