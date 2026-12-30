@@ -56,9 +56,10 @@ static int fake_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
     return m.err;
 }
 
-static bool fake_probe(void *ctx) {
+static bool fake_probe(void *ctx, uint8_t *buf) {
     (void)ctx;
     m.probes++;
+    memset(buf, 0x11, 512);                     // sector 0, into the caller's own buffer
     return m.card_reads;
 }
 
