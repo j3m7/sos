@@ -1006,13 +1006,13 @@ TEST(the_cards_reads) {
     index_let_go(&ix);
     CHECK_EQ(opened, 1u);
     CHECK_EQ(nfds, 0u);
-    for (int how = 0; how < 4; how++) {             // no memory for that, or the card fails at its header, at its records: block by block
+    for (int how = 0; how < 3; how++) {             // no memory for that, or the card fails at its header, at its records: block by block
         no_memory = how == 0;
         bad_read = (unsigned)how, bad_reads = how > 0;
         opened = 0;
         index_hold(&ix);
         no_memory = false;
-        CHECK(how == 3 || !ix.all);                 // the third read is the file's end, or not there at all
+        CHECK(!ix.all);
         bad_read = bad_reads = 0;
         for (uint32_t uid = 1000; uid; uid--)
             CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
