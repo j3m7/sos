@@ -193,6 +193,11 @@ byname_kind_t byname_find(const char *word, const char *user, int nwords, const 
         }
         return BYNAME_NOT;
     }
+    size_t len = strlen(word);              // (no path.c: this file's harnesses don't link it)
+    if (word[len - 1] == '/' || (len > 1 && !strcmp(word + len - 2, "/."))) {    // `./script/`
+        snprintf(msg, msize, "%.32s: not a directory", word);
+        return BYNAME_REFUSED;
+    }
     return classify(word, nwords, card, ctx, path, opts, msg, msize);
 }
 

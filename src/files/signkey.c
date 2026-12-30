@@ -18,6 +18,7 @@
 #include "core/updtrust.h"
 #include "files/files.h"
 #include "files/keyload.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 
@@ -79,6 +80,9 @@ static const char *write_new(shell_t *sh, signkey_job_t *j) {
 
 static const char *read_key(shell_t *sh, signkey_job_t *j) {
     const char *why = NULL;
+    fs_err_t err = asdir_check(files_cred(sh), j->name, j->path);
+    if (err != FS_OK)
+        return fs_strerror(err);
     j->key = keyload_open(files_cred(sh), j->path, &why);
     return j->key ? keyload_check(j->key) : why;
 }
@@ -118,7 +122,10 @@ static bool signkey_step(shell_t *sh, void *arg, bool cancel) {
         return end(sh, j, FILES_CARD_CHANGED);
     if (j->state == SAY)
         return shell_job_room(sh, OUT_ROOM) ? say(sh, j) : true;
-    const char *why = j->state == MAKE ? write_new(sh, j) : read_key(sh, j);
+    // `signkey new x/` writes no file, as `> x/` writes none.
+    const char *why = j->state != MAKE           ? read_key(sh, j)
+                      : path_names_dir(j->name) ? fs_strerror(FS_ISDIR)
+                                                : write_new(sh, j);
     if (why)
         return end(sh, j, why);
     j->state = j->state == MAKE ? READ : SAY;

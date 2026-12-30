@@ -481,7 +481,8 @@ TEST(open_in_two_steps_with_a_lower_limit) {
     CHECK_EQ(ed.cap, 2000);                 // allocated whole: no growth while typing
     for (int i = 0; i < 2100; i++)
         keys("x");
-    CHECK_EQ(editor_len(&ed), 2000);       // the limit holds where EDITOR_MAX_TEXT would not
+    CHECK_EQ(editor_saved_len(&ed), 2000);  // the limit holds where EDITOR_MAX_TEXT would not,
+    CHECK_EQ(editor_len(&ed), 1999);        // counting the CR that saving puts back
     CHECK(strstr(ed.prompt.msg, "2000 bytes") != NULL);
     editor_free(&ed);
 
@@ -829,6 +830,66 @@ TEST(the_screen_starts_at_a_line_after_the_text_above_changes) {
     draw();
     CHECK(ed.top == 0 || editor_at(&ed, ed.top - 1) == '\n');
     CHECK(strncmp(t_line(0), "x line ", 7) == 0);
+    editor_free(&ed);
+}
+
+// The limit is on the file as saved: a CRLF file's line ends count two bytes each, however they
+// got there (typed, pasted, a cut undone), and the CRs that are there when it opens.
+TEST(a_crlf_text_grows_no_further_than_it_saves) {
+    CHECK(editor_open(&ed, "t", 8, 16, false) != NULL);
+    memcpy(ed.buf, "ab\r\ncd\r\n", 8);
+    editor_opened(&ed);
+    scratch_for(&ed.scr, 80);
+    resize(8, 40);
+    keys("1234\r\r\r");                    // 4 and two line ends fit; the third doesn't
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    CHECK(strstr(ed.prompt.msg, "can't grow") != NULL);
+    key(0x0b);                              // Ctrl-K: the line, and its room back
+    size_t cut_to = editor_saved_len(&ed);
+    CHECK(cut_to < 16);
+    key(0x15);                              // pasted where it was
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    key(0x15);                              // and once more: refused
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    key(0x7f);                              // a line end less, two bytes more
+    keys("xy");
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    editor_free(&ed);
+}
+
+// The same under random edits, at the limit: the count of line ends stays right and the saved
+// size within the limit.
+TEST(random_edits_of_a_crlf_text_stay_within_the_limit) {
+    srand(77);
+    CHECK(editor_open(&ed, "t", 6, 64, false) != NULL);
+    memcpy(ed.buf, "a\r\nb\r\n", 6);
+    editor_opened(&ed);
+    scratch_for(&ed.scr, 80);
+    resize(8, 30);
+    static const int pool[] = {
+        'a', 'b', '\r', '\r', 0x7f, 0x04, 0x0b, 0x15, 0x1a, 0x03, 0x1e, 0x12, 'y', 'n',
+        KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_CTRL_HOME, KEY_CTRL_END,
+    };
+    for (int i = 0; i < 200000; i++) {
+        key(pool[rand() % (int)(sizeof(pool) / sizeof(pool[0]))]);
+        size_t lines = 0;
+        for (size_t p = 0; p < editor_len(&ed); p++)
+            lines += editor_at(&ed, p) == '\n';
+        CHECK_EQ(ed.newlines, lines);
+        CHECK(editor_saved_len(&ed) <= 64);
+    }
+    editor_free(&ed);
+}
+
+// No way is known to hold more than the limit; were there one, nothing more goes in.
+TEST(a_text_past_the_limit_takes_no_more) {
+    open_text("a\r\nb\r\n", 7, 40);
+    ed.limit = 3;                           // saved as it is: 6 bytes
+    keys("x\r");
+    CHECK_EQ(editor_len(&ed), 4);
+    keys("\x12" "a\rlonger\r");
+    keys("ay");
+    CHECK_EQ(editor_len(&ed), 4);
     editor_free(&ed);
 }
 
@@ -1635,5 +1696,8 @@ TEST_MAIN(
     RUN(a_big_terminal_is_used_whole);
     RUN(wide_characters_in_the_status_and_search);
     RUN(the_screen_starts_at_a_line_after_the_text_above_changes);
+    RUN(a_crlf_text_grows_no_further_than_it_saves);
+    RUN(random_edits_of_a_crlf_text_stay_within_the_limit);
+    RUN(a_text_past_the_limit_takes_no_more);
     RUN(random_keys_keep_invariants);
 )
