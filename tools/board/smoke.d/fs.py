@@ -128,7 +128,7 @@ STEPS = [
     ("old store paths gone", old_paths_gone),
     ("the prompt follows the user", prompt_follows_user),
     ("/sys refused over SSH (not for root)", conf_step("mkdir /sys/smoke-fs")),
-    ("/sys/log refused over SSH (not for root)", conf_step("rm /sys/log/syslog")),
+    ("/sys/log refused over SSH (not for root)", conf_step("rm /sys/log/kern.log")),
     ("/var itself refused (not for root)", conf_step("mv /var /var2")),
     ("/var/conf refused (root writes it)", only_for("conf", {
         "user": refused("mkdir /var/conf/smoke-fs"), "root": root_writes_conf})),

@@ -1491,6 +1491,7 @@ static const struct {
     // space), U+00A0 and U+3000 (spaces that don't separate words), U+FEFF; then a plain one.
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
+    {"/signs", {"a&b;c<d"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -3033,6 +3034,24 @@ TEST(wait_until_holds_a_foreground_job_until_its_time) {
     type("\x03");
     CHECK_EQ(nap_cancels, 1);
     CHECK(!sh.job.fn);
+}
+
+// Nothing behind it in the same input runs, as nothing after `exit` does on Linux.
+TEST(no_line_runs_after_a_logout) {
+    start(&io_plain);
+    feed("logout\rsecond\rthird\r");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 0);                    // (`logout` itself isn't counted here)
+    start(&io_plain);
+    feed("\x04" "second\r");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 0);
+    start(&io_plain);                           // typed ahead of a job's end
+    job_steps = 2;
+    type("job\rlogout\rsecond\rthird\r");
+    idle(8);
+    CHECK_EQ(fake.logouts, 1);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "job"));
 }
 
 // Ctrl-C ends the wait at once, as input does; typeahead doesn't (the job doesn't read it).
@@ -8093,17 +8112,19 @@ TEST(a_background_job_is_held_until_its_notice) {
     shell_end(&sh);
 }
 
-// `&` is a word of its own at the end, unquoted; anything else is the command's.
+// `&` is a word of its own at the end, unquoted. Any other bare one refuses the line (words.h).
 TEST(only_a_last_unquoted_word_and_sends_to_the_background) {
     start(&io_plain);
-    type("echo a& \r");                         // trailing spaces are trimmed: "echo a&"
-    CHECK_HAS("<echo a&>");
+    type("echo a& \r");
+    CHECK_HAS("& works only at the end of a line, after a space");
+    CHECK_LACKS("<echo");
     clear_out();
     type("echo '&'\r");
     CHECK_HAS("<echo &>");
     clear_out();
-    type("echo \\ &\r");                        // the word " &"
-    CHECK_HAS("<echo  &>");
+    type("echo \\ &\r");                        // the space is a word's, the & right after it
+    CHECK_HAS("& works only at the end of a line, after a space");
+    CHECK_LACKS("<echo");
     clear_out();
     type("&\r");
     CHECK_HAS("usage: <command>");
@@ -8808,6 +8829,9 @@ TEST(home_tab) {
     snprintf(sh.cwd, sizeof(sh.cwd), "/tilde");
     type("cat \t");
     CHECK(line_is("cat \\~odd "));
+    start_alice();
+    type("cat /signs/\t");                      // what the line would refuse goes in escaped
+    CHECK(line_is("cat /signs/a\\&b\\;c\\<d "));
     start_alice();
     bn_tab = true;                              // an app by its path: file names follow
     type("~/tools/bn-x ~/no\t");
@@ -10807,6 +10831,39 @@ TEST(a_chain_refused_before_it_starts_is_a_failed_line) {
     }
 }
 
+// An operator of sh's that isn't here: nothing of the line runs, wherever it would (words.h).
+TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
+    start_alice();
+    n_executed = 0;
+    type("cp a b && cp c d\r");
+    CHECK_HAS("&& isn't supported: one command a line");
+    type("cp a b; cp c d\rcp a b & cp c d\r");
+    type("cp a b 2>/dev/null\rcp < a\rcp a b || cp c d\r");
+    type("time cp a b; cp c d\r");
+    CHECK_EQ(n_executed, 0);
+    type("cp 'a;b' 'c&&d'\r");
+    CHECK(n_executed == 1 && !strcmp(executed[0], "cp a;b c&&d"));
+    clear_out();
+    type("rejoin say 'a;b' 'x<y' z\r");        // for watch and cron: quoted again
+    CHECK_HAS("\n[say 'a;b' 'x<y' z]\n");
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why = NULL;
+    CHECK_EQ(capture("cp a b; cp c d", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "; isn't supported"));
+    script_run(&io_plain, "say a\nsay b && say c\n");  // before the script's first line
+    CHECK_HAS("sh: x.sh:2: && isn't supported");
+    CHECK_LACKS("<say a>");
+    shell_end(&sh);
+    start_sudo(&io_sudo);                       // before the password
+    n_executed = 0;
+    type("sudo cp a b; cp c d\r");
+    CHECK_HAS("; isn't supported");
+    CHECK_LACKS("password");
+    CHECK_EQ(n_executed, 0);
+}
+
 // A line starting with '-' may fail; the script goes on, and doesn't fail for it.
 TEST(a_dash_line_may_fail) {
     script_run(&io_plain, "-fails\n  -  fails\nsay after\n");
@@ -10828,7 +10885,7 @@ TEST(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch) {
     CHECK(shell_sub_check_as(false, "say \"&\"  ", why, sizeof(why)) == NULL);
     CHECK(shell_sub_check_as(false, "say a &", why, sizeof(why)) != NULL);
     CHECK(shell_sub_check_as(false, "say a &  ", why, sizeof(why)) != NULL);
-    CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) == NULL);  // the word " &"
+    CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) != NULL);  // sh's operator
     CHECK(shell_sub_check_as(false, "kill 104", why, sizeof(why)) == NULL);             // cron's look
     CHECK(shell_sub_check_as(false, "kill '%1'", why, sizeof(why)) != NULL);
     script_run(&io_plain, "kill 104\n");
@@ -13055,6 +13112,7 @@ TEST_MAIN(
     RUN(backspace_on_empty_line_does_nothing);
     RUN(ctrl_c_discards_the_line);
     RUN(ctrl_d_on_empty_line_logs_out);
+    RUN(no_line_runs_after_a_logout);
     RUN(ctrl_d_with_text_is_ignored);
     RUN(ctrl_d_on_console_explains);
     RUN(logout_uses_channel);
@@ -13381,6 +13439,7 @@ TEST_MAIN(
     RUN(home_keeps_the_lines_limit);
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
+    RUN(a_line_with_an_operator_we_dont_have_runs_nothing);
     RUN(home_tab);
     RUN(sudo_runs_one_line_after_the_password);
     RUN(sudo_without_the_right_password_runs_nothing);

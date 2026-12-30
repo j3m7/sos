@@ -672,7 +672,7 @@ bool shell_captured_for_view(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
 // '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
-// word like any other. The split's last word must also be "&" (`\ &` is the word " &").
+// word like any other. A bare '&' anywhere else the split refuses (words_unsupported()).
 bool shell_line_amp(const char *text);
 
 // Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as
@@ -688,12 +688,11 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w);
 void shell_words_alias(words_t *w);
 
 // The arguments argv[0 .. argc) of the command now starting, as one line that splits back into
-// the same words (watch's line, #970): a word is put in '...' if it is empty or holds a space, a
-// quote, '\', '|', '>', '&' or a tab, or a * or ? that wasn't typed bare (quoted, escaped, or a word the
-// shell can't place), or starts with a ~ or ~/ that wasn't. A *, ? or ~ typed bare stays bare, so a
-// pattern is a pattern again when the line is run, and a ~ is the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never from a job's later
-// step, when the line's words are gone (every word is then taken as quoted). False if the line
-// doesn't fit in `size`.
+// the same words (watch's line, #970, and cron's): words_unsplit() on each, with how it was typed. A
+// *, ? or ~ typed bare stays bare, so a pattern is a pattern again when the line is run, and a ~ is
+// the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never
+// from a job's later step, when the line's words are gone (every word is then taken as quoted).
+// False if the line doesn't fit in `size`.
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size);
 
 typedef enum {

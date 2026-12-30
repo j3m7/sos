@@ -138,7 +138,7 @@ static struct {
     unsigned cmds, reads, writes;       // commands taken; CMD17s and CMD18s; CMD24s
 } sd = { .baud = 100000 };
 
-static const uint8_t card_cid[16] = { 0x03, 'S', 'D', 'M', 'N', 'T', 'A', 'U', 0x10, 1, 2, 3, 4,
+static uint8_t card_cid[16] = { 0x03, 'S', 'D', 'M', 'N', 'T', 'A', 'U', 0x10, 1, 2, 3, 4,
                                       0x01, 0x8c, 0x55 };
 static uint8_t card_csd[16];
 
