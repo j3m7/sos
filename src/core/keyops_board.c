@@ -68,9 +68,9 @@ const char *keyops_refused(keymode_req_t req) {
 
 // --- both --------------------------------------------------------------------------------------------------
 
-static char title[24], text[420], answer[9];
+static char title[24], answer[9];
 static uint8_t new_hash[BOOTKEY_HASH_LEN], own_hash[BOOTKEY_HASH_LEN];
-static keyadd_t given;
+_Static_assert(sizeof(keyadd_t) <= KEYMODE_INPUTS && _Alignof(keyadd_t) <= 8, "bootkey add's lines, in key mode's memory");
 #define QUESTION "Type the first 8 digits of that key's hash to go on: "
 
 static bool tell(void (*write)(const char *), keyburn_result_t r) {
@@ -99,7 +99,8 @@ static bool usb_loader_on(void) {
 }
 #endif
 
-static const char *revoke_prepare(void) {
+static const char *revoke_prepare(char *text, const uint8_t *inputs) {
+    (void)inputs;
     const char *why = keyops_refused((keymode_req_t){ KEYMODE_REVOKE, revoke_slot });
     bootkey_otp_t otp;
     if (why)
@@ -120,7 +121,7 @@ static const char *revoke_prepare(void) {
         other = "The firmware kept in the other update slot is signed with it and won't start either.\n";
     }
 #endif
-    snprintf(text, sizeof(text), "This revokes boot key slot %u FOR GOOD:\n  %s\n"
+    snprintf(text, KEYMODE_TEXT, "This revokes boot key slot %u FOR GOOD:\n  %s\n"
              "Firmware signed with that key never starts on this board again, and the slot can't be "
              "used again.\n%s", revoke_slot, hex, other);
     memcpy(answer, hex, 8);
@@ -137,7 +138,7 @@ static bool revoke_run(void (*write)(const char *)) {
 
 static const keymode_op_t revoke_op = {
     .title = title, .prepare = revoke_prepare,
-    .text = text, .question = QUESTION, .answer = answer, .run = revoke_run,
+    .question = QUESTION, .answer = answer, .run = revoke_run,
 };
 
 // --- bootkey add --------------------------------------------------------------------------------------------
@@ -147,15 +148,16 @@ static const char *const add_prompts[] = {
     "Approving public key: ", "Approval, signed with that key: ",
 };
 
-static const char *add_take(unsigned i, const char *line) {
-    bool ok = i == 0 ? keyadd_pubkey(line, given.key) : i == 1 ? keyadd_sig(line, given.proof)
-            : i == 2 ? keyadd_pubkey(line, given.approver) : keyadd_sig(line, given.approval);
+static const char *add_take(unsigned i, const char *line, uint8_t *inputs) {
+    keyadd_t *given = (keyadd_t *)inputs;
+    bool ok = i == 0 ? keyadd_pubkey(line, given->key) : i == 1 ? keyadd_sig(line, given->proof)
+            : i == 2 ? keyadd_pubkey(line, given->approver) : keyadd_sig(line, given->approval);
     return ok ? NULL : i % 2 ? "that isn't a signature in base64" : "that isn't a secp256k1 public key in base64";
 }
 
 static unsigned add_slot;
 
-static const char *add_prepare(void) {
+static const char *add_prepare(char *text, const uint8_t *inputs) {
     const char *why = keyops_refused((keymode_req_t){ KEYMODE_ADD, 0 });
     bootkey_otp_t otp;
     if (why)
@@ -164,7 +166,7 @@ static const char *add_prepare(void) {
         return keyburn_text(KEYBURN_UNREADABLE);
     char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
     pico_get_unique_board_id_string(serial, sizeof(serial));
-    keyadd_result_t a = keyadd_check(&given, serial, &otp, new_hash);
+    keyadd_result_t a = keyadd_check((const keyadd_t *)inputs, serial, &otp, new_hash);
     if (a != KEYADD_OK)
         return keyadd_result_text(a);
     if (statecheck_dev_key(new_hash))
@@ -174,7 +176,7 @@ static const char *add_prepare(void) {
         return keyburn_text(r);
     char hex[KEYADD_HEX];
     keyadd_hex(new_hash, hex);
-    snprintf(text, sizeof(text), "Both signatures are right. This puts the new key into boot key slot %u FOR GOOD:\n"
+    snprintf(text, KEYMODE_TEXT, "Both signatures are right. This puts the new key into boot key slot %u FOR GOOD:\n"
              "  %s\nCompare it with the hash written down where the key was made.\n", add_slot, hex);
     memcpy(answer, hex, 8);
     return NULL;
@@ -193,7 +195,7 @@ static const keymode_op_t add_op = {
     .title = title,
     .intro = "Paste each as one line of base64.\n",
     .prompts = add_prompts, .inputs = sizeof(add_prompts) / sizeof(add_prompts[0]), .take = add_take,
-    .prepare = add_prepare, .text = text, .question = QUESTION, .answer = answer, .run = add_run,
+    .prepare = add_prepare, .question = QUESTION, .answer = answer, .run = add_run,
 };
 
 // --- a try, in test builds --------------------------------------------------------------------------------------

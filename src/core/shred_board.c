@@ -23,6 +23,7 @@
 #include "core/flashlayout.h"
 #include "core/flashop.h"
 #include "core/flashslot.h"
+#include "core/health.h"
 #include "core/history.h"
 #include "core/keymode_board.h"
 #include "core/keyprov.h"
@@ -255,6 +256,21 @@ void shred_board_restart(void) {
         tight_loop_contents();
 }
 
+// Something didn't take that the next start may do: the record stays.
+// Said again every 10 s, for a terminal that comes later.
+static void __attribute__((noreturn)) wait_unplugged(const char *why, const char *text) {
+    for (unsigned n = 0;; n++) {
+        if (n % 1000 == 0) {
+            say(why);
+            say(text);
+            say(" Unplug it and plug it in to try again. That\nerases the card in the slot again: put no "
+                "other one in.\n");
+        }
+        wdog_feed();
+        sleep_ms(10);
+    }
+}
+
 void shred_board_finish(const shell_io_t *io) {
     shred_report_t r;
     console = io;
@@ -268,13 +284,10 @@ void shred_board_finish(const shell_io_t *io) {
             sleep_ms(200);              // for the line to go out
             erase_all();
         }
-        say(r.lock_failed);
-        say(".\nThe data is gone, but the board still starts. Unplug it and plug it in to try again.\n");
-        for (;;) {                      // the record stays
-            wdog_feed();
-            sleep_ms(10);
-        }
+        wait_unplugged(r.lock_failed, ".\nThe data is gone, but the board still starts.");
     }
+    if (r.again)
+        wait_unplugged("", "The data is gone, but without a new root secret this board can't be used.");
     report_save(&r);
     say(r.locked_out ? "Done, but without a root secret this board can't be used again.\n"
                      : "Done. Restarting: run `setup` to use the board again.\n");
@@ -315,6 +328,9 @@ const char *shred_board_refused(unsigned flags) {
     if (!(flags & SHRED_LOCK) && consoleonly() && !f.secret_stays && blank_pages() == 0)
         return "no OTP page is left for a new root secret, and without one the board is locked out: only "
                "`shred lock` runs";
+    if (!(flags & SHRED_LOCK) && consoleonly() && !f.secret_stays && health_gate(HEALTH_GATE_KEYS))
+        return "the board needs a new root secret afterwards, and can't make one: a self-check failed (see "
+               "`health`). Only `shred lock` runs";
     return NULL;
 }
 
