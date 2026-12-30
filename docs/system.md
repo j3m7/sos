@@ -14,8 +14,8 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   configuration change), `daemon` (Wi-Fi, SSH server, time, HTTPS, SD card, chat) or `user`
   (Lua scripts and `logger`).
 - **Log files on the SD card:** every message the history keeps is also written to the card, to
-  one file per facility: `/sys/log/kern.log`, `auth.log`, `daemon.log`, `user.log`, and `syslog`
-  for messages without a facility (the last resort). Lines read `2026-11-26T14:03:12.345Z notice
+  one file per facility: `/sys/log/kern.log`, `auth.log`, `daemon.log` and `user.log`.
+  Lines read `2026-11-26T14:03:12.345Z notice
   console: logged in` (UTC; `+12.345`, seconds since boot, while the clock isn't set), and each
   boot starts a file with a `--- boot: SOS <commit>, last reset: <why> ---` line. Warnings and
   errors are written at once, the rest within 5 s. The card is mounted for this at boot; without

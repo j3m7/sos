@@ -51,7 +51,8 @@ syslog ones (`SOS_LOG_ERR` … `SOS_LOG_DEBUG`), with separate thresholds for th
 ## Log files (`logfile.c`, `logfile_board.c`)
 
 The log's messages also go to the SD card, one file per facility in `/sys/log` (`kern.log`,
-`auth.log`, `daemon.log`, `user.log`, and `syslog` for facility 0), each message to one file.
+`auth.log`, `daemon.log`, `user.log`), each message to one file. Facility 0 has none, as nothing logs
+without a facility: such a line would go to `kern.log`.
 
 - **A third cursor:** `log.c` keeps `written` beside `start` and `printed`. `log_file_next()`
   hands the writer the next entry (priority, time since boot parsed back from the stored
