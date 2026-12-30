@@ -1203,6 +1203,8 @@ static int hist_count(const char *buf, size_t len) {
 
 // The entry `back` places before the newest (0 = the newest).
 static const char *hist_entry(const char *buf, size_t len, int back) {
+    if (!buf)                               // no history yet
+        return "";
     int index = hist_count(buf, len) - 1 - back;
     const char *p = buf;
     while (index-- > 0)
