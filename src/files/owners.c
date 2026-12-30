@@ -297,8 +297,9 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
     fs_owners_t o = read_owners(ours, &unread);
     fs_set_card_owners(o);
     if (unread != FS_OK) {
-        say(fn, arg, "owners: %s can't be read (%s): root's alone until 'sd unmount', "
-                     "'sd mount'; if it stays so, 'sd adopt lost'", CARD_OWNERS, fs_strerror(unread));
+        // (Short: say()'s line is 160 bytes.)
+        say(fn, arg, "owners: %s can't be read (%s): root's alone; 'sd unmount', 'sd mount', "
+                     "else 'sd adopt lost'", CARD_OWNERS, fs_strerror(unread));
         return o;
     }
     if (o != FS_OWNERS_OURS) {
@@ -674,9 +675,10 @@ static owners_adopt_result_t adopt_refusal(const fs_cred_t *who, const uint8_t *
         return OWNERS_ADOPT_FAILED;
     }
     if (unreadable != FS_OK) {
-        say(fn, arg, "adopt: %s can't be read (%s): nothing was changed; 'sd unmount', 'sd mount' "
-                     "and look again; if it stays so, 'sd adopt lost' takes the card without it",
-            CARD_OWNERS, fs_strerror(unreadable));
+        say(fn, arg, "adopt: %s can't be read (%s): nothing was changed", CARD_OWNERS,
+            fs_strerror(unreadable));
+        say(fn, arg, "adopt: 'sd unmount', 'sd mount' and look again; if it stays so, 'sd adopt "
+                     "lost' takes the card without it");
         return OWNERS_ADOPT_FAILED;
     }
     if (now == FS_OWNERS_NONE) {

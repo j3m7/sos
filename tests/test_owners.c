@@ -667,7 +667,7 @@ TEST(an_owners_file_that_cant_be_read_is_not_another_configurations) {
     CHECK_EQ(fs_card_owners(), FS_OWNERS_OTHER);
     CHECK(strstr(said, "owners: /sys/owners can't be read (") != NULL);
     CHECK(strstr(said, "'sd unmount', 'sd mount'") != NULL);
-    CHECK(strstr(said, "if it stays so, 'sd adopt lost'") != NULL);
+    CHECK(strstr(said, "else 'sd adopt lost'") != NULL);
     // `sd adopt`: the file reads as ours again, or not at all. Nothing is changed either way.
     unsigned before = changes(), asked = cron_asked;
     said[0] = '\0';
@@ -677,6 +677,7 @@ TEST(an_owners_file_that_cant_be_read_is_not_another_configurations) {
     CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
              OWNERS_ADOPT_FAILED);
     CHECK(strstr(said, "nothing was changed") != NULL);
+    CHECK(strstr(said, "'sd adopt lost' takes the card without it\n") != NULL);    // not cut
     CHECK_EQ(changes(), before);
     CHECK_EQ(cron_asked, asked);
     CHECK_EQ(mount(), FS_OWNERS_OURS);
