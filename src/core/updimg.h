@@ -60,4 +60,9 @@ uint32_t updimg_last_block(const uint8_t *head, uint32_t limit);
 // end within them. The image ends with it.
 uint32_t updimg_block_len(const uint8_t *block, uint32_t have);
 
+// Was a finished image sealed again (docs/design/signing.md §6.1)? `picotool seal` on a .bin appends a
+// block, where the one there should go, and updimg_parse() says UPDIMG_SHAPE. `block`: the file from
+// updimg_last_block(head, size + UPDIMG_TAIL) on, of which `have` bytes are given.
+bool updimg_sealed_again(const uint8_t *block, uint32_t have);
+
 #endif
