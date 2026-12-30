@@ -58,6 +58,8 @@ extern const settab_t settings_network_table;
 
 // Did root choose a policy for this interface?
 bool net_policy_chosen(const settings_network_t *net, unsigned interface);
+// Is the network to/prefix all in the one of an address and its prefix (0: none)?
+bool net_inside(uint32_t to, unsigned prefix, const uint8_t addr[4], unsigned of);
 // May the tunnel's peer send from all of this network: is it in the tunnel's own, or an allowed one?
 bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix);
 

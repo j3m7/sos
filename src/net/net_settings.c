@@ -37,8 +37,12 @@ static bool inside(uint32_t to, unsigned prefix, uint32_t net, unsigned of) {
     return prefix >= of && prefix_has(net, of, to);
 }
 
+bool net_inside(uint32_t to, unsigned prefix, const uint8_t addr[4], unsigned of) {
+    return of && inside(to, prefix, address(addr), of);
+}
+
 bool net_wg_allows(const settings_network_t *net, uint32_t to, unsigned prefix) {
-    if (net->wg_prefix && inside(to, prefix, address(net->wg_addr), net->wg_prefix))
+    if (net_inside(to, prefix, net->wg_addr, net->wg_prefix))
         return true;
     for (unsigned i = 0; i < net->wg_allowed_count; i++)
         if (inside(to, prefix, address(net->wg_allowed[i]), net->wg_allowed[i][4]))
