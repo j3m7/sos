@@ -61,6 +61,7 @@ void shell_job_failed(shell_t *sh) {
 }
 
 // files.c's rule: the console's cred for the console, else a user's.
+const fs_cred_t *files_cred_of(uint16_t uid) { return uid ? &FS_USER : &FS_ROOT; }
 const fs_cred_t *files_cred(const shell_t *sh) {
     return shell_is_root(sh) ? &FS_ROOT : &FS_USER;
 }
@@ -655,17 +656,43 @@ TEST(a_view_file_per_shell) {
     CHECK(!strncmp(pa, "/var/tmp/65534/mail-view-", 25));    // a shell of no user: nobody's
 }
 
+// A line that acted as root had its own file: neither user's next view is in the other's, and when the
+// session ends both go, each from where it was made (docs/design/sudo.md §5.1).
+TEST(a_view_file_for_each_user_a_shell_acts_as) {
+    card();
+    static const shell_io_t io = {.name = "ssh"};
+    static shell_t s;
+    s.io = &io;
+    s.login_uid = SHELL_UID_NOBODY;                     // the stand-in files_cred_of() knows two
+    char own[MIME_VIEW_PATH_MAX], roots[MIME_VIEW_PATH_MAX], again[MIME_VIEW_PATH_MAX];
+    CHECK(mime_view_path(&s, own));
+    s.job.elevated = true;
+    CHECK(mime_view_path(&s, roots));
+    CHECK(!strncmp(roots, "/var/tmp/0/mail-view-", 21));
+    CHECK(mime_view_path(&s, again) && !strcmp(again, roots));
+    s.job.elevated = false;
+    CHECK(mime_view_path(&s, again) && !strcmp(again, own));
+    fs_mkdir(&FS_SYSTEM, "/var/tmp/0");
+    put_file(roots, "root's mail", 11);
+    put_file(own, "own mail", 8);
+    mime_view_forget(&s);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, roots, &st), FS_NOENT);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, own, &st), FS_NOENT);
+}
+
 // #530 (F032): slots are held by live shells. When every one is taken, a new shell is refused
 // (it used to take the next slot round, possibly one whose pager still had the file open); a
 // shell that ends gives its slot back (and its file goes), and the next shell gets that one.
 TEST(view_slots_are_given_back_not_taken) {
+    enum { MANY = 2 * SHELL_MAX_SHELLS + 1 };
     card();
-    static shell_t shells[9];
-    char path[9][MIME_VIEW_PATH_MAX];
+    static shell_t shells[MANY];
+    char path[MANY][MIME_VIEW_PATH_MAX];
     unsigned got = 0;
-    while (got < 9 && mime_view_path(&shells[got], path[got]))
+    while (got < MANY && mime_view_path(&shells[got], path[got]))
         got++;
-    CHECK(got >= 2 && got < 9);                         // others' slots (earlier tests) count
+    CHECK(got >= 2 && got < MANY);                         // others' slots (earlier tests) count
     CHECK(!path[got][0]);                               // refused: nothing to write to
     put_file(path[1], "another session's view", 22);
     fs_file_t open_view;
@@ -801,6 +828,7 @@ TEST_MAIN(
     RUN(last_in_a_chain);
     RUN(output_cancelled);
     RUN(a_view_file_per_shell);
+    RUN(a_view_file_for_each_user_a_shell_acts_as);
     RUN(view_slots_are_given_back_not_taken);
     RUN(an_attached_multipart_is_not_the_text);
     RUN(the_view_file_goes_as_the_shell);

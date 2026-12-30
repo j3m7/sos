@@ -12,7 +12,7 @@
 #include "shell/record.h"
 #include "shell/shell.h"
 
-void shell_by(const shell_t *sh, char *out, size_t len) {
+void shell_by_as(const shell_t *sh, uint16_t uid, char *out, size_t len) {
     if (!sh || !sh->io) {
         snprintf(out, len, "a script");
         return;
@@ -25,19 +25,24 @@ void shell_by(const shell_t *sh, char *out, size_t len) {
     char detail[128] = "";
     if (sh->io->identity)
         sh->io->identity(sh, detail, sizeof(detail));
-    snprintf(out, len, "%s%s%s", user, detail[0] ? " " : "", detail);
+    const bool as_root = shell_user_is_root(uid) && !shell_user_is_root(shell_login_uid(sh));
+    snprintf(out, len, "%s%s%s%s", user, as_root ? " as root" : "", detail[0] ? " " : "", detail);
+}
+
+void shell_by(const shell_t *sh, char *out, size_t len) {
+    shell_by_as(sh, sh ? shell_uid(sh) : SHELL_UID_NOBODY, out, len);
 }
 
 // An ordinary user's own changes (cron, mail) have a limit for each user (log_spare_t), so that
 // they don't take the place of the others in the log's files. A user made after the table is full
 // gets the place of one that has used least of it. False: this one isn't written.
-static bool users_line(const shell_t *sh, const char *by) {
+static bool users_line(const shell_t *sh, uint16_t uid, const char *by) {
     static struct { uint16_t uid; log_spare_t spare; } users[CONFIG_MAX_USERS];
-    if (!sh || !sh->io || shell_user_is_root(shell_uid(sh)) || shell_uid(sh) == SHELL_UID_NOBODY)
+    if (!sh || !sh->io || shell_user_is_root(uid) || uid == SHELL_UID_NOBODY)
         return true;                        // NOBODY: root's schedule and scripts
     unsigned at = 0;
     for (unsigned i = 0; i < CONFIG_MAX_USERS; i++) {
-        if (users[i].uid == shell_uid(sh)) {
+        if (users[i].uid == uid) {
             at = i;
             break;
         }
@@ -45,8 +50,8 @@ static bool users_line(const shell_t *sh, const char *by) {
         if (users[at].uid && (!users[i].uid || users[i].spare.used < users[at].spare.used))
             at = i;
     }
-    if (users[at].uid != shell_uid(sh)) {
-        users[at].uid = shell_uid(sh);
+    if (users[at].uid != uid) {
+        users[at].uid = uid;
         memset(&users[at].spare, 0, sizeof(users[at].spare));
     }
     unsigned left_out;
@@ -60,13 +65,25 @@ static bool users_line(const shell_t *sh, const char *by) {
     return true;
 }
 
-void shell_log_change(const shell_t *sh, const char *fmt, ...) {
+static __attribute__((format(printf, 3, 0))) void log_change(const shell_t *sh, uint16_t uid,
+                                                             const char *fmt, va_list ap) {
     char body[LOG_LINE_MAX + 1], by[LOG_LINE_MAX];
+    vsnprintf(body, sizeof(body), fmt, ap);
+    shell_by_as(sh, uid, by, sizeof(by));
+    if (users_line(sh, uid, by))
+        record_change(by, "%s", body);
+}
+
+void shell_log_change(const shell_t *sh, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(body, sizeof(body), fmt, ap);
+    log_change(sh, sh ? shell_uid(sh) : SHELL_UID_NOBODY, fmt, ap);
     va_end(ap);
-    shell_by(sh, by, sizeof(by));
-    if (users_line(sh, by))
-        record_change(by, "%s", body);
+}
+
+void shell_log_change_as(const shell_t *sh, uint16_t uid, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    log_change(sh, uid, fmt, ap);
+    va_end(ap);
 }

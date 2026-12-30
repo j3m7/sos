@@ -208,7 +208,7 @@ static void end_now(shell_t *sh) {
         log[SSHC_USER_MAX + KNOWN_NAME_MAX + sizeof(run->by) + 32];
     snprintf(note, sizeof(note), "%s: closed: %s", run->s.cmd, run->ended);
     snprintf(log, sizeof(log), "ssh: to %s@%s: closed: ended by %s", run->user, run->name, run->by);
-    shell_log_change(sh, "%s", log);
+    shell_log_change_as(sh, run->uid, "%s", log);
     if (cancel_question(sh, note))
         return;
     sshc_close(run->c);
@@ -240,8 +240,9 @@ void sshc_run_poll(void) {
     snprintf(note, sizeof(note), "%s: closed: nothing typed here for %u minutes", run->s.cmd,
              SSHC_IDLE_MIN);
     snprintf(what, sizeof(what), "%s@%s", run->user, run->name);
+    const uint16_t uid = run->uid;
     if (cancel_question(sh, note))      // on_answer() has ended `run`
-        shell_log_change(sh, "ssh: to %s: closed: its question was idle for %u minutes", what,
+        shell_log_change_as(sh, uid, "ssh: to %s: closed: its question was idle for %u minutes", what,
                          SSHC_IDLE_MIN);
 }
 

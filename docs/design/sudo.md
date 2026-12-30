@@ -139,7 +139,7 @@ The flag has to be carried, or cleared, in these places (`shell_core.c`):
 
 | Where | What happens |
 |---|---|
-| A new line starts, the prompt is drawn, `shell_bind()` | cleared in the **foreground's** context. **At a prompt no shell is elevated.** A log message can draw the prompt while a background job is being stepped; `sh->job` is then that job's, which keeps its flag |
+| A new line starts, the prompt is drawn, `shell_bind()` | cleared in the **foreground's** context. **At a prompt no shell is elevated.** A log message can draw the prompt while a background job is being stepped; `sh->job` is then that job's, which keeps its flag. A prompt that is only drawn again (around a message, after Ctrl-L or a new width) clears nothing: a message can come while a line's command starts |
 | `sudo ... &` | `run_background()` starts from an empty context, so it sets the flag there, as it does for `time`, and the foreground's is cleared. The line's patterns are expanded before that, and as root |
 | Ctrl-Z, `fg`, `bg` | goes with the job, as it is |
 | A script's line (`shell_sub_start()`) | copied from the script's job: the inner context starts zeroed, so forgetting it fails closed |
@@ -147,7 +147,8 @@ The flag has to be carried, or cleared, in these places (`shell_core.c`):
 | An answer, or a cancelled question's NULL | the question's flag is set for the callback, and the one before is **put back** after it. `shell_question_cancel()` runs a background job's callback while `sh->job` is the foreground's: without that, the line `alice` is running would become root's. A job the callback starts in that context keeps the question's flag |
 | `unask_aside()`, `host_aside()` | they save named fields of the job: the flag is added |
 
-Pipelines, the pager and `watch`'s capture stay in one context and need nothing more.
+Pipelines, the pager and `watch`'s capture stay in one context and need nothing more. The pager of a
+root line is root's until it quits.
 
 The question matters because a command that asks has often **ended**: `pkg key add` returns, the
 prompt is the question, and the "yes" arrives as the next line. Without the copy the answer would be
@@ -179,10 +180,10 @@ answer would depend on which of its jobs is in place at that moment. What is ask
 shell, is stored when it starts: whose an outgoing `ssh` connection is (`sshc_run.c`), and whether a
 question is root's (`shell_question_taken()` asks the question's flag, not the holder's shell).
 
-Step 2 found these askers outside the running line. Step 4 gives each its stored answer: `shell_question_taken()`
+Step 2 found these askers outside the running line. Each has its stored answer since step 4's first part: `shell_question_taken()`
 as above; `mime_view_forget()`, called when a session ends (§5.1); and `users_line()` (`record.c`), which
 `sshc_run.c` reaches from the main loop when an idle or ended connection is logged, and which would charge
-the line to the wrong user's share of the log.
+the line to the wrong user's share of the log (`shell_log_change_as()`).
 
 ### 5.3 When the session changes
 

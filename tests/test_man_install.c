@@ -215,6 +215,7 @@ bool files_card_changed(files_hold_t hold) {
 // creds_as_user, the root shell too is a user's (a test that man.c asks as the shell where
 // it should, and as the system where it should).
 static bool creds_as_user;
+const fs_cred_t *files_cred_of(uint16_t uid) { return uid ? &FS_USER : &FS_ROOT; }
 const fs_cred_t *files_cred(const shell_t *sh) {
     return shell_is_root(sh) && !creds_as_user ? &FS_ROOT : &FS_USER;
 }
