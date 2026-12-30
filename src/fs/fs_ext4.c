@@ -365,10 +365,16 @@ static void dirs_forget(void) {
     memset(dirs, 0, sizeof dirs);
 }
 
-// What a lookup found, first in the list; the last goes. `o` is the owner and mode of `dir`. Its own
-// frame, so that no entry is on the stack while the card is read.
-static __attribute__((noinline)) void dirs_add(uint32_t dir, const own_t *o, const char *name,
-                                               size_t len, uint32_t ino) {
+// Entry `i` first in the list. Its own frame, so that no entry is on the stack while the card is
+// read.
+static __attribute__((noinline)) void dirs_to_front(unsigned i) {
+    const dir_kept_t d = dirs[i];
+    memmove(&dirs[1], &dirs[0], i * sizeof dirs[0]);
+    dirs[0] = d;
+}
+
+// What a lookup found, first in the list; the last goes. `o` is the owner and mode of `dir`.
+static void dirs_add(uint32_t dir, const own_t *o, const char *name, size_t len, uint32_t ino) {
     memmove(&dirs[1], &dirs[0], (DIRS_KEPT - 1) * sizeof dirs[0]);
     dir_kept_t *d = &dirs[0];
     memset(d, 0, sizeof *d);            // whole entries are compared in the host tests
@@ -386,11 +392,8 @@ static const dir_kept_t *dirs_find(uint32_t dir, const char *name, size_t len) {
         return NULL;
     for (unsigned i = 0; i < DIRS_KEPT && dirs[i].dir; i++) {
         if (dirs[i].dir == dir && dirs[i].len == len && !memcmp(dirs[i].name, name, len)) {
-            if (i) {
-                dir_kept_t d = dirs[i];
-                memmove(&dirs[1], &dirs[0], i * sizeof dirs[0]);
-                dirs[0] = d;
-            }
+            if (i)
+                dirs_to_front(i);
             return &dirs[0];
         }
     }
