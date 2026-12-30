@@ -47,10 +47,14 @@
 #define CORE1_READS __attribute__((section(".core1_reads")))
 #define CORE1_PRIV __attribute__((section(".core1_priv")))
 #define CORE1_HAS_PRIV 1
+// Code of core 1's that every call of a task goes through, in RAM: `ret CORE1_FAST(name)(args)`. In flash it
+// was out of the cache at each call, and core 0 waited while it was read (docs/design/scripts-beside-programs.md §10).
+#define CORE1_FAST(name) __attribute__((section(".time_critical." #name))) name
 extern char __core1_reads_start[], __core1_reads_end[];             // 32-byte aligned, RAM code first
 extern char __core1_reads_data[];       // Plus 2 W: where the code ends and the statics begin, 32-byte aligned
 extern char __core1_priv_start[];                                   // 32-byte aligned; ends where the statics start
 #else
+#define CORE1_FAST(name) name
 #define CORE1_READS
 #define CORE1_PRIV
 #endif
@@ -78,6 +82,7 @@ static inline void core1_statics_clear_scripts(void) {
 #define CORE1_STATIC_SCRIPT
 #define CORE1_STATIC_LUA
 #define CORE1_STATIC_PYTHON
+#define CORE1_FAST(name) name
 #define CORE1_PRIV
 #define CORE1_READS
 #endif

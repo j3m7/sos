@@ -224,7 +224,7 @@ static void wait_for(const volatile uint32_t *at, uint32_t n, bool room) {
         __wfe();
 }
 
-core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack,
+core1_user_end_t CORE1_FAST(core1_user_run)(const core1_kind_t *k, void *arg, core1_span_t stack,
                                 core1_span_t stack_priv, const core1_mem_t *mem) {
     void (*entry)(void *) = k->entry;
     stats = (core1_user_stats_t){0};
