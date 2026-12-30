@@ -106,7 +106,10 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 #define WCHOWN(fs, f, u, g)         sftp_fs_chown((f), (u), (g))
 #define WFCHOWN(fs, fd, u, g)       sftp_fs_fchown((fd), (u), (g))
 // Permissions: these stand in for wolfsftp.c's SFTP_SetMode() and SFTP_SetModeHandle(), which
-// call a chmod. wolfsftp.c gives the mode's bits of 0777 (WOLFSSH_SFTP_SAFE_MODE).
+// call a chmod. wolfsftp.c gives the mode's bits of 0777 (WOLFSSH_SFTP_SAFE_MODE), and here the
+// sticky bit too, as the shell's chmod takes it: the layer keeps it on directories alone.
+#undef WOLFSSH_SFTP_SAFE_MODE
+#define WOLFSSH_SFTP_SAFE_MODE(m) ((m) & 01777)
 #define WOLFSSH_SFTP_SETMODE
 #define WOLFSSH_SFTP_SETMODEHANDLE
 static int SFTP_SetMode(void *fs, char *name, word32 mode) {
