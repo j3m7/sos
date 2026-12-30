@@ -1457,8 +1457,60 @@ TEST(keys) {
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
     run("pkg key remove again");
     CHECK(holds(CARD_PKG_KEYS, pub_mine));
+    CHECK(strstr(out, "2 keys") == NULL);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove someone");              // by the first of its names as well
+    CHECK(holds(CARD_PKG_KEYS, pub_mine));
     run("pkg list");
     HAS("[signed by a key that isn't trusted]");
+    // Two keys under one name go together.
+    int bare = (int)(strlen(pub_other) - strlen(" someone\n"));
+    snprintf(twice, sizeof(twice), "%s%.*s julio's\n# end\n", pub_mine, bare, pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove julio's");
+    HAS("2 keys removed");
+    CHECK(holds(CARD_PKG_KEYS, "# end\n"));
+    run("pkg key");
+    HAS("no trusted keys");
+    // All of them or none, and nothing said to be removed, when the file can't be saved.
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    logged[0] = '\0';
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    run("pkg key remove julio's");
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(holds(CARD_PKG_KEYS, twice));
+    CHECK(strstr(out, "removed") == NULL && strstr(logged, "no longer trusted") == NULL);
+    // Spaces and line ends around a name aren't part of it.
+    snprintf(twice, sizeof(twice), "%.*s  julio's \r\r\n", bare, pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key");
+    HAS("  julio's\n");
+    run("pkg key remove julio's");
+    CHECK(holds(CARD_PKG_KEYS, ""));
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine));
+    fs_mem_put("/p/k.pub", twice, strlen(twice));
+    run("pkg key add /p/k.pub");
+    HAS("another key has this name");
+    snprintf(twice, sizeof(twice), "%.*s \r\r\n", bare, pub_other);
+    fs_mem_put("/p/k.pub", twice, strlen(twice));
+    run("pkg key add /p/k.pub");
+    HAS("the key has no name");
+    fs_mem_put("/p/k.pub", pub_other, strlen(pub_other));
+    // The list is looked at again when the question is answered.
+    fs_mem_put(CARD_PKG_KEYS, "", 0);
+    run("pkg key add /p/k.pub");
+    fs_mem_put(CARD_PKG_KEYS, pub_other, strlen(pub_other));
+    answer("yes");
+    HAS("trusted already");
+    CHECK(holds(CARD_PKG_KEYS, pub_other));
+    fs_mem_put(CARD_PKG_KEYS, "", 0);
+    run("pkg key add /p/k.pub");
+    snprintf(twice, sizeof(twice), "%.*s someone\n", (int)(strlen(pub_mine) - strlen(" julio's\n")), pub_mine);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    answer("yes");
+    HAS("another key has this name");
+    CHECK(holds(CARD_PKG_KEYS, twice));
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine));
     // What can't be added.
     fs_mem_put("/p/k.pub", "ssh-rsa AAAA me\n", 16);
     run("pkg key add /p/k.pub");

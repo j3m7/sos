@@ -2166,7 +2166,7 @@ static void setup_finish(shell_t *sh) {
     const sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
     settings_setup_begin();
-    const char *why = settings_change(setup_change, NULL);  // saves also if nothing was typed
+    const char *why = settings_change(setup_change, NULL);  // a first save also if nothing was typed
     settings_setup_end();
     memset(&setup_state, 0, sizeof(setup_state));
     if (shell_change_failed(sh, why))
