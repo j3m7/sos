@@ -1,0 +1,6 @@
+irc.o
+irc_client.o
+irc_session.o
+irc_msg.o
+../../src/shell/termtext.o
+../../src/shell/charwidth.o
