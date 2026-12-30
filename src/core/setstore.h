@@ -47,4 +47,8 @@ setrec_status_t setstore_check(const setstore_t *s, setrec_info_t *info, uint8_t
 // Erase it, whatever it holds.
 bool setstore_erase(setstore_t *s);
 
+// After an erase that failed: is no copy whole any more, so that nothing of it can come back? Then the
+// record is what its sectors say now, damaged or never saved, and stays `stuck`.
+bool setstore_gone(setstore_t *s, uint8_t *buf);
+
 #endif
