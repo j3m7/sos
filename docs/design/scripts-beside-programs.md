@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-29): **a design, nothing of it is built.** §12 has the questions for the user. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-29): **approved by the user, nothing of it is built yet.** §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -187,6 +187,7 @@ Core 1's own 12 KB come on top, once. dev-4 has 245 KB free with nothing running
 
 **SRAM or PSRAM: the board decides at the start.** In SRAM if 64 KB above the reserve are left afterwards, which is what one more TLS connection needs. Else in PSRAM. On an otherwise idle board that means the first script has a fast stack
 and the others a slower one. A model says 1.1 to 1.3 times slower for Lua and 1.0 to 1.4 for Python, not measured on a board. Programs have their stacks in PSRAM too. `-s` asks for fast memory, so there the stack is in SRAM, or the script is refused.
+`ps` shows when a script has the slower kind: `slow stack` beside its memory.
 
 **PSRAM:** 7.99 MB in one piece. A script has 2 MB by default, so three fit, and the fourth needs a smaller `-m`. The arena's size and the default don't change.
 
@@ -270,7 +271,7 @@ Each is a pull request of its own that leaves main working. None needs a soak.
 | 2 | The mailbox in the script's own piece, the region for answers, the waits and the wake as calls, the variables sorted (§3.1, §3.3). Still one script, alone | table, fuzzer, requests | both kinds: Lua and Python tests, times against main |
 | 3 | The places' task belongs to `src/core` and no longer to native programs: rows, `kill`, names and the kind of fault for each place. Core 1's stack of 12 KB | the programs' tests | dev-4: `two-board.py`, `ends-board.py`, `kill-board.py`; the stack's depth |
 | 4 | A script as a place, one at most; access to the coprocessor with the turn; the stop without the 50 ms tick; `core1_owns()` for a place | QEMU, PC | dev-4: hostile scripts beside the watcher program, times, the depth of the place's stack |
-| 5 | The stack in PSRAM when SRAM is short | who gets what | dev-4: times both ways |
+| 5 | The stack in PSRAM when SRAM is short, and `ps` saying so | who gets what | dev-4: times both ways |
 | **Step 2** | | | |
 | 6 | `loaded`: variables and coprocessor swapped; the limit of one goes; lookup and ping for each; several `lua -b`, `&`, cron; the manual pages | QEMU at every instruction, fuzzer with two | dev-4: all of §6.1, Python in a test build |
 
@@ -307,12 +308,14 @@ From the study, on the PC and in an emulator, with no board:
 
 A third way is one interpreter in flash that finds its data through a register ([processes.md](processes.md) §5). Nothing would have to be swapped then. It needs its own C library and the same new calls. This design doesn't stand in its way.
 
-## 12. For the user to decide
+## 12. Decisions (2026-12-29)
 
-1. **Four places for scripts and programs together?** Recommended: yes. Memory is the limit long before a fifth place would be.
-2. **May the board put a script's stack into slower PSRAM when SRAM is short?** Recommended: yes. The script may be up to a third slower, but it runs. Otherwise the second script would often be refused.
-3. **Keep 2 MB as a script's default memory?** Recommended: yes. Three such scripts fit. 1 MB would let four in, but break scripts that need more and don't say so.
-4. **Go on from step 1 to step 2 without asking again,** if no figure of §10 says stop? Recommended: yes.
+All as recommended:
+
+1. **Four places for scripts and programs together,** first come, first served. Memory is the limit long before a fifth place would be.
+2. **The board puts a script's stack into PSRAM when SRAM is short,** instead of refusing the script. It is in SRAM whenever there is room, and `ps` shows when it isn't.
+3. **2 MB stays a script's default memory.** Three such scripts fit. 1 MB would let four in, but break scripts that need more and don't say so.
+4. **Step 2 follows step 1 without another question,** if no figure of §10 says stop. The user hears when one script runs beside programs, to try it, and may say stop then.
 
 ## 13. Not verified
 
