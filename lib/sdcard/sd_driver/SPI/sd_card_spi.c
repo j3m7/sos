@@ -664,6 +664,34 @@ static int chk_CMD13_response(uint32_t response) {
     return status;
 }
 
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): the end of a read that failed.
+//
+// While `open_read` is set the card may be sending, or about to: it takes nothing but CMD12 then,
+// and its data can look like the answer to a command, or be taken for another read's. CMD12's own
+// answer may be such a byte too, so what counts is that nothing comes after it. A card that sends
+// blocks shows in SD_QUIET_BYTES, one block with its token and CRC16, unless it is slower with the
+// next one than they take.
+#define SD_QUIET_BYTES 520
+// NONE: no read is open, or the card took the stop. UNSUPPORTED: it says that there was nothing to
+// stop, or has another error, and is quiet. NO_RESPONSE: it doesn't answer; or it still sends or is
+// busy, and the read stays open. `owed`: that was so before, and this call's caller has not much
+// time.
+static block_dev_err_t stop_open_read(sd_card_t *sd_card_p, bool owed) {
+    bool *open = &sd_card_p->spi_if_p->state.open_read;
+    if (!*open) return SD_BLOCK_DEVICE_ERROR_NONE;
+    for (unsigned i = owed ? 1 : sd_timeouts.sd_command_retries; i; i--) {
+        const uint8_t r1 = sd_cmd_spi(sd_card_p, CMD12_STOP_TRANSMISSION, 0);
+        if (!sd_wait_ready(sd_card_p, owed ? SD_OWED_STOP_MS : sd_timeouts.sd_command)) break;
+        unsigned quiet = 0;
+        while (quiet < SD_QUIET_BYTES && 0xFF == sd_spi_read(sd_card_p)) quiet++;
+        if (SD_QUIET_BYTES != quiet) continue;
+        *open = false;
+        if (r1 & R1_RESPONSE_RECV) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+        return r1 ? SD_BLOCK_DEVICE_ERROR_UNSUPPORTED : SD_BLOCK_DEVICE_ERROR_NONE;
+    }
+    return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+}
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wswitch-enum"
 
@@ -694,6 +722,12 @@ static block_dev_err_t sd_cmd(sd_card_t *sd_card_p, const cmdSupported cmd, uint
 
     int32_t status = SD_BLOCK_DEVICE_ERROR_NONE;
     uint32_t response = 0;
+
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): a card that a read left sending is stopped first.
+    if (CMD12_STOP_TRANSMISSION != cmd && CMD0_GO_IDLE_STATE != cmd) {
+        (void)stop_open_read(sd_card_p, true);
+        if (sd_card_p->spi_if_p->state.open_read) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    }
 
     // No need to wait for card to be ready when sending the stop command
     if (CMD12_STOP_TRANSMISSION != cmd && CMD0_GO_IDLE_STATE != cmd) {
@@ -822,7 +856,7 @@ static block_dev_err_t sd_cmd8(sd_card_t *sd_card_p) {
     return status;
 }
 
-static block_dev_err_t read_bytes(sd_card_t *sd_card_p, uint8_t *buffer, uint32_t length);
+static block_dev_err_t read_answer(sd_card_t *sd_card_p, uint8_t *buffer, uint32_t length);
 
 /**
  * @brief Get the number of sectors on an SD card.
@@ -840,7 +874,7 @@ static uint32_t in_sd_spi_sectors(sd_card_t *sd_card_p) {
         DBG_PRINTF("Didn't get a response from the disk\n");
         return 0;
     }
-    if (read_bytes(sd_card_p, sd_card_p->state.CSD, 16) != 0) {
+    if (read_answer(sd_card_p, sd_card_p->state.CSD, 16) != 0) {
         DBG_PRINTF("Couldn't read CSD response from disk\n");
         return 0;
     }
@@ -960,6 +994,21 @@ static block_dev_err_t read_bytes(sd_card_t *sd_card_p, uint8_t *buffer, uint32_
     }
     return 0;
 }
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): read_bytes() for the data that a command answers with.
+// If they didn't come whole, the card may still send them.
+static block_dev_err_t read_answer(sd_card_t *sd_card_p, uint8_t *buffer, uint32_t length) {
+    const block_dev_err_t status = read_bytes(sd_card_p, buffer, length);
+    if (SD_BLOCK_DEVICE_ERROR_NONE != status && SD_BLOCK_DEVICE_ERROR_CRC != status) {
+        sd_card_p->spi_if_p->state.open_read = true;
+        (void)stop_open_read(sd_card_p, false);
+    }
+    return status;
+}
+
+// Changed by SOS (lib/sdcard/SOS-CHANGES.md): `sd fault spoil`, test builds only. Called with every
+// block of a read, before its CRC is checked. Weak: where nothing defines it (every release),
+// nothing is called.
+void sd_block_read_hook(uint8_t *block) __attribute__((weak));
 /**
  * @brief Read a block of data from the SD card.
  *
@@ -1001,6 +1050,9 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
         status = sd_cmd(sd_card_p, CMD17_READ_SINGLE_BLOCK, data_address, false, 0);
     else
         status = sd_cmd(sd_card_p, CMD18_READ_MULTIPLE_BLOCK, data_address, false, 0);
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): until the card has sent the block, or was stopped.
+    // After an error as well: the answer may have been misread.
+    sd_card_p->spi_if_p->state.open_read = true;
     if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
 
     /* Optimization:
@@ -1029,13 +1081,17 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
             if (!chk_crc16(prev_buffer_addr, sd_block_size, prev_block_crc)) {
                 DBG_PRINTF("%s: Invalid CRC received: 0x%" PRIx16 "\n", __func__,
                            prev_block_crc);
-                return SD_BLOCK_DEVICE_ERROR_CRC;
+                status = SD_BLOCK_DEVICE_ERROR_CRC;  // Changed by SOS: returned below
             }
         }
-        
+
         uint32_t timeout = calculate_transfer_time_ms(sd_card_p->spi_if_p->spi, sd_block_size);
         bool ok = sd_spi_transfer_wait_complete(sd_card_p, timeout);
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the previous block's error, only now that no
+        // transfer is running: the stop is sent next.
+        if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
         if (!ok) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+        if (sd_block_read_hook) sd_block_read_hook(buffer);
 
         // Read the CRC16 checksum for the data block
         prev_block_crc = sd_spi_read(sd_card_p) << 8;
@@ -1050,6 +1106,7 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
         status = sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0);
         if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
     }
+    sd_card_p->spi_if_p->state.open_read = false;  // Changed by SOS
     // Check final block's CRC:
     if (!chk_crc16(prev_buffer_addr, sd_block_size, prev_block_crc)) {
         DBG_PRINTF("%s: Invalid CRC received: 0x%" PRIx16 "\n", __func__, prev_block_crc);
@@ -1079,18 +1136,28 @@ static block_dev_err_t sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
     // Changed by SOS (lib/sdcard/SOS-CHANGES.md): an open write is stopped here, once and before any
     // try. A card still busy, and owed the stop: nothing is read.
     block_dev_err_t status = stop_open_write(sd_card_p);
+    // Nor from one that an earlier read left sending, and that still does.
+    if (SD_BLOCK_DEVICE_ERROR_NONE == status) {
+        (void)stop_open_read(sd_card_p, true);
+        if (sd_card_p->spi_if_p->state.open_read) status = SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
+    }
     if (SD_BLOCK_DEVICE_ERROR_NONE != status) {
         sd_release(sd_card_p);
         return status;
     }
     do {
         status = in_sd_read_blocks(sd_card_p, buffer, data_address, num_rd_blks);
-        if (status != SD_BLOCK_DEVICE_ERROR_NONE) {
-            if (SD_BLOCK_DEVICE_ERROR_NONE !=
-                    sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0))
-                break;
-        }
-    } while (--retries && status != SD_BLOCK_DEVICE_ERROR_NONE);
+        if (SD_BLOCK_DEVICE_ERROR_NONE == status) break;
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): CMD12 only if the card may be sending. Read
+        // again after data that came wrong (a bad CRC, a data error token), and after anything else
+        // if the card was in a read and took the stop.
+        const bool open = sd_card_p->spi_if_p->state.open_read;
+        const block_dev_err_t stopped = stop_open_read(sd_card_p, false);
+        if (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE == stopped) break;
+        if (SD_BLOCK_DEVICE_ERROR_CRC != status && SD_BLOCK_DEVICE_ERROR_READ != status &&
+            !(open && SD_BLOCK_DEVICE_ERROR_NONE == stopped))
+            break;
+    } while (--retries);
     sd_release(sd_card_p);
     return status;
 }
@@ -1121,7 +1188,7 @@ static block_dev_err_t get_num_wr_blocks(sd_card_t *sd_card_p, uint32_t *num_p) 
     }
     
     // Read the response from the SD card and store it in the num_p variable
-    err = read_bytes(sd_card_p, (uint8_t *)num_p, sizeof(uint32_t));
+    err = read_answer(sd_card_p, (uint8_t *)num_p, sizeof(uint32_t));
     *num_p = __builtin_bswap32(*num_p);
     
     // If there was an error reading the response, return the error code
@@ -1700,7 +1767,7 @@ static bool sd_erase_info_get(sd_card_t *sd_card_p, sd_erase_info_t *info) {
     uint8_t ssr[64];
     block_dev_err_t err = sd_cmd(sd_card_p, ACMD13_SD_STATUS, 0, true, NULL);
     if (SD_BLOCK_DEVICE_ERROR_NONE == err)
-        err = read_bytes(sd_card_p, ssr, sizeof(ssr));
+        err = read_answer(sd_card_p, ssr, sizeof(ssr));
     sd_release(sd_card_p);
     if (SD_BLOCK_DEVICE_ERROR_NONE == err)
         ssr_parse(ssr, info);
@@ -1933,6 +2000,7 @@ static uint32_t in_sd_go_idle_state(sd_card_t *sd_card_p) {
     sd_spi_go_low_frequency(sd_card_p);
     crc_card_on = false;  // Changed by SOS: a reset card has its CRC check off
     sd_card_p->spi_if_p->state.ongoing_mlt_blk_wrt = false;  // Changed by SOS: nor a write open
+    sd_card_p->spi_if_p->state.open_read = false;            // nor a read
     sd_card_p->spi_if_p->state.lost_write = SD_BLOCK_DEVICE_ERROR_NONE;     // nor an error to tell
     sd_card_p->spi_if_p->state.cont_sector_wrt = 0;
 
@@ -2275,7 +2343,7 @@ DSTATUS sd_card_spi_init(sd_card_t *sd_card_p) {
         sd_release(sd_card_p);
         return sd_card_p->state.m_Status;
     }
-    if (read_bytes(sd_card_p, (uint8_t *)&sd_card_p->state.CID, sizeof(CID_t)) != 0) {
+    if (read_answer(sd_card_p, (uint8_t *)&sd_card_p->state.CID, sizeof(CID_t)) != 0) {
         DBG_PRINTF("Couldn't read CID response from disk\n");
         sd_release(sd_card_p);
         return sd_card_p->state.m_Status;

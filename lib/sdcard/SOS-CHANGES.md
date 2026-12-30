@@ -219,6 +219,36 @@ three tries. It now returns at once, with `SD_BLOCK_DEVICE_ERROR_READ` (added); 
 The time until the token counts as a failed wait. The debug line is the same one, so it is counted
 as before (`timeout`, docs/design/health.md §9.9). Not reported upstream.
 
+### `sd_driver/SPI/sd_card_spi.c`, `sd_card.h`: a read that failed ends with the card idle
+
+Upstream checks a block's CRC16 while the DMA brings the next block, and on a mismatch returned
+at once, the DMA still running. The CMD12 sent next got in among the transfer's bytes, so the card
+passed over it and went on sending. What came after (the retry, or the next read, write or status
+command) was passed over too, and could take the card's data for its answer: a read could return
+other sectors as good. Also, `sd_read_blocks()` tried again only if the card answered CMD12 with no
+error. A card that isn't sending any more (after a CMD17, or a CMD18 stopped before its last
+block's CRC was checked) answers "illegal command", so one bad CRC there failed the read.
+
+- The mismatch is returned once the running transfer has ended.
+- `open_read` (`sd_spi_if_state_t`) says that the card may be sending: from CMD17 or CMD18 until the
+  block has come, or the stop was taken. CMD12 is sent only then, by `stop_open_read()`. Its
+  answer isn't trusted, since it may be a byte of the data: the card must then be quiet for
+  as long as one block takes (520 bytes, 0.2 ms at 25 MHz), or the stop is sent again, three times in
+  all. Only failed reads pay for this. (A stop that ends a good read is not checked so.)
+- A read is tried again, three times in all, after a bad CRC or a data error token. After any other
+  error it is, as before, only if the card took the stop: no more 2 s waits than there were.
+- A card that takes none of the stops is left marked. `sd_cmd()` then sends it one before anything
+  else, waits at most 250 ms (`SD_OWED_STOP_MS`), and sends nothing more if it is still sending. A
+  start of the card (CMD0) clears the mark.
+- `read_answer()`, for the data that a command answers with (CSD, CID, SD Status, ACMD22), stops a
+  card whose data didn't come in time, and that may still send them. The vendor read has its
+  own way (`sd_vendor_recover()`).
+
+`tests/test_sd_recover.c` spoils blocks, tokens, answers and stops in a card that sends until it is
+stopped, with a DMA that runs until it is waited for. `sd_block_read_hook()`, weak, is called with
+each block read before its CRC is checked: `sd fault spoil`, test builds only. Not reported
+upstream; remove this entry when a release has the same.
+
 ### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
 
 `send_block()` calls `sd_block_cut_hook()` once the block's DMA has started: true makes the wait
