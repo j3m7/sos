@@ -171,9 +171,9 @@ bool tls_start_tls(tls_conn_t *c);
 void tls_clear_fail(tls_conn_t *c, const char *why);
 
 // Read up to len bytes. Returns the number read, 0 if nothing is available yet, or -1 when the
-// connection is closed or failed (then see tls_poll()). In one pass of the main loop the calls take a
-// few TLS records without data at most (TLS_PASS_TAKES, tls.c); if more may have arrived, 0 comes with
-// a wake (WAKE_NET) for the next pass.
+// connection is closed or failed (then see tls_poll()). In one pass of the main loop the calls take
+// 32 whole TLS records at most, and fewer without data (TLS_PASS_TAKES, tls.c); if more may have
+// arrived, 0 comes with a wake (WAKE_NET) for the next pass.
 int tls_read(tls_conn_t *c, void *buf, size_t len);
 
 // Write len bytes. Returns the number accepted (may be fewer), 0 if it would block, -1 on error.

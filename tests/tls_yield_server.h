@@ -49,6 +49,8 @@ void yield_server_step(yield_server_t *s);                         // handshake 
 int yield_server_take(yield_server_t *s, char *buf, int sz);        // bytes for the client
 int yield_server_give(yield_server_t *s, const char *buf, int sz);  // bytes from the client
 int yield_server_send(yield_server_t *s, const char *text);         // application data
+int yield_server_send_n(yield_server_t *s, const void *data, int n);    // the same, a record per 16 KB
+void yield_server_pad(yield_server_t *s, int to);       // records padded to a multiple of this (TLS 1.3)
 int yield_server_recv(yield_server_t *s, char *buf, int sz);        // application data read
 // A KeyUpdate asking the client for one in return (tests/test_tls_keyupdate.c): 1, or 0 if
 // OpenSSL refused.
