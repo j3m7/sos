@@ -142,12 +142,12 @@ void shell_ask_history(shell_t *sh, char *buf, size_t size) {
     ask.hist = buf;
     ask.hist_size = size;
 }
-bool shell_question_pending(const shell_t *sh, shell_answer_fn fn) {
+bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg) {
     (void)sh;
-    return ask.fn && ask.fn == fn;
+    return ask.fn && ask.fn == fn && ask.arg == arg;
 }
-void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
-    if (shell_question_pending(sh, fn))
+void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg) {
+    if (shell_question_pending_by(sh, fn, arg))
         memset(&ask, 0, sizeof(ask));
 }
 

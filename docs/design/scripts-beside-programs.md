@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-29): **approved by the user, nothing of it is built yet.** §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-29): **approved by the user; PR 1 of §9 is built, the rest isn't.** §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -232,8 +232,8 @@ There are three kinds of hostile script. The programs in `sdk/tests/hostile` sta
 
 | Where | What |
 |---|---|
-| PC | the table for each case of §3.2, no region over another's or private memory; what core 0 does for two scripts, with requests and hashes in turn; an HTTP body in another's arena and in core 0's heap; `script_me` pointing anywhere while the script asks for a line; a script that says its line is done after Ctrl-C and runs on; a stop during a long sleep beside a program that computes; `fuzz_lua_bridge` with two scripts, one of which writes anything |
-| QEMU | a change of turns at every instruction of two scripts, variables and registers checked after each; stop, fault and end during it; a copy with a pause in the middle |
+| PC | the table for each case of §3.2, no region over another's or private memory; what core 0 does for two scripts, with requests and hashes in turn; an HTTP body in another's arena and in core 0's heap; `script_me` pointing anywhere while the script asks for a line; a script that says its line is done after Ctrl-C and runs on; `fuzz_lua_bridge` with two scripts, one of which writes anything |
+| QEMU | a change of turns at every instruction of two scripts, variables and registers checked after each; stop, fault and end during it; a stop during a long sleep beside a program that computes; a copy with a pause in the middle |
 | dev-4 | all of the above beside the watchers. The coprocessor, which QEMU doesn't have: two scripts compute doubles while a test build ends their turns after 1 to 200 cycles in the operation |
 
 **Each protection is taken out once** to see its test fail: the clearing, the copy, the coprocessor's state, the region with the answers, the check of the HTTP body, a hash for each script.

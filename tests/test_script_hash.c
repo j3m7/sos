@@ -23,6 +23,8 @@
 
 // --- one file and one directory on the layer's card in memory (fs_mem.c) ------------------------
 
+static script_hash_t running;      // the script's
+
 static const char *file_path = "/big.bin";
 static size_t file_len;
 static int holders;
@@ -49,13 +51,13 @@ static char hex[2 * SCRIPT_HASH_MAX + 1];
 static const char *run(unsigned arg, const char *key, const char *msg, size_t len, size_t piece) {
     uint8_t out[SCRIPT_HASH_MAX];
     size_t n = 0;
-    const char *err = script_hash_step(SCRIPT_HASH_BEGIN, arg, (const uint8_t *)key, strlen(key), out,
+    const char *err = script_hash_step(&running, SCRIPT_HASH_BEGIN, arg, (const uint8_t *)key, strlen(key), out,
                                     &n);
     for (size_t at = 0; !err && at < len; at += piece)
-        err = script_hash_step(SCRIPT_HASH_UPDATE, arg, (const uint8_t *)msg + at,
+        err = script_hash_step(&running, SCRIPT_HASH_UPDATE, arg, (const uint8_t *)msg + at,
                             len - at < piece ? len - at : piece, out, &n);
     if (!err)
-        err = script_hash_step(SCRIPT_HASH_FINAL, arg, NULL, 0, out, &n);
+        err = script_hash_step(&running, SCRIPT_HASH_FINAL, arg, NULL, 0, out, &n);
     if (err)
         return err;
     for (size_t i = 0; i < n; i++)
@@ -125,24 +127,46 @@ static void errors_and_memory(void) {
     uint8_t out[SCRIPT_HASH_MAX];
     size_t n;
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
-    CHECK(!strcmp(script_hash_step(SCRIPT_HASH_UPDATE, SCRIPT_HASH_SHA256, NULL, 0, out, &n),
+    CHECK(!strcmp(script_hash_step(&running, SCRIPT_HASH_UPDATE, SCRIPT_HASH_SHA256, NULL, 0, out, &n),
                   "no hash running"));
-    CHECK(!strcmp(script_hash_step(SCRIPT_HASH_FINAL, SCRIPT_HASH_SHA256, NULL, 0, out, &n),
+    CHECK(!strcmp(script_hash_step(&running, SCRIPT_HASH_FINAL, SCRIPT_HASH_SHA256, NULL, 0, out, &n),
                   "no hash running"));
-    CHECK(!strcmp(script_hash_step(SCRIPT_HASH_BEGIN, SCRIPT_HASH_ALGS, NULL, 0, out, &n),
+    CHECK(!strcmp(script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_ALGS, NULL, 0, out, &n),
                   "unknown hash"));
-    CHECK(!strcmp(script_hash_step(9, SCRIPT_HASH_SHA256, NULL, 0, out, &n), "unknown step"));
+    CHECK(!strcmp(script_hash_step(&running, 9, SCRIPT_HASH_SHA256, NULL, 0, out, &n), "unknown step"));
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
     // An unfinished hash holds its context until dropped, or until the next one begins.
-    CHECK(!script_hash_step(SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA512 | SCRIPT_HASH_HMAC, (const uint8_t *)"k", 1,
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA512 | SCRIPT_HASH_HMAC, (const uint8_t *)"k", 1,
                          out, &n));
     CHECK(heap_tag_used(HEAP_LUA) > 0);
     CHECK_HEX(hash(SCRIPT_HASH_SHA1, "abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
-    CHECK(!script_hash_step(SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, out, &n));
-    script_hash_drop();
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, out, &n));
+    script_hash_drop(&running);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
-    script_hash_drop();                            // nothing to drop: no harm
+    script_hash_drop(&running);             // nothing to drop: no harm
+}
+
+// Two scripts hash at once, a step of each in turn: neither's message or end is in the other's digest.
+static void two_at_once(void) {
+    script_hash_t other = {0};
+    uint8_t a[SCRIPT_HASH_MAX], b[SCRIPT_HASH_MAX];
+    size_t n;
+    char text[2 * SCRIPT_HASH_MAX + 1];
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, a, &n));
+    CHECK(!script_hash_step(&other, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA1, NULL, 0, b, &n));
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_UPDATE, SCRIPT_HASH_SHA256, (const uint8_t *)"a", 1, a, &n));
+    CHECK(!script_hash_step(&other, SCRIPT_HASH_UPDATE, SCRIPT_HASH_SHA1, (const uint8_t *)"abc", 3, b, &n));
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_UPDATE, SCRIPT_HASH_SHA256, (const uint8_t *)"bc", 2, a, &n));
+    CHECK(!script_hash_step(&other, SCRIPT_HASH_FINAL, SCRIPT_HASH_SHA1, NULL, 0, b, &n));
+    for (size_t i = 0; i < n; i++)
+        snprintf(text + 2 * i, 3, "%02x", b[i]);
+    CHECK_HEX(text, "a9993e364706816aba3e25717850c26c9cd0d89d");
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_FINAL, SCRIPT_HASH_SHA256, NULL, 0, a, &n));
+    for (size_t i = 0; i < n; i++)
+        snprintf(text + 2 * i, 3, "%02x", a[i]);
+    CHECK_HEX(text, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
 // sos.hashfile's requests as core 1 makes them: begin, file steps until one hashes nothing, final.
@@ -154,9 +178,9 @@ static const char *run_file(unsigned alg, const char *path, size_t cap, uint64_t
     size_t n = 0;
     uint64_t got, total = 0;
     *steps = 0;
-    const char *err = script_hash_step(SCRIPT_HASH_BEGIN, alg, NULL, 0, out, &n);
+    const char *err = script_hash_step(&running, SCRIPT_HASH_BEGIN, alg, NULL, 0, out, &n);
     while (!err) {
-        err = script_hash_file(&FS_USER, path, buf, cap, budget_us, &got);
+        err = script_hash_file(&running, &FS_USER, path, buf, cap, budget_us, &got);
         ++*steps;
         CHECK(holders == (int)fs_mem_open_files());     // held exactly while open
         CHECK_EQ(fs_mem_write_opens(), 0);              // opened to read only
@@ -166,7 +190,7 @@ static const char *run_file(unsigned alg, const char *path, size_t cap, uint64_t
     }
     if (!err) {
         CHECK_EQ(total, file_len);
-        err = script_hash_step(SCRIPT_HASH_FINAL, alg, NULL, 0, out, &n);
+        err = script_hash_step(&running, SCRIPT_HASH_FINAL, alg, NULL, 0, out, &n);
     }
     if (err)
         return err;
@@ -228,25 +252,25 @@ static void files(void) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
     uint8_t buf[16];
     uint64_t got;
-    CHECK(!strcmp(script_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got), "no hash running"));
+    CHECK(!strcmp(script_hash_file(&running, &FS_USER, file_path, buf, sizeof(buf), 1, &got), "no hash running"));
     uint8_t out[SCRIPT_HASH_MAX];
     size_t n;
-    CHECK(!script_hash_step(SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256 | SCRIPT_HASH_HMAC, (const uint8_t *)"k", 1,
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256 | SCRIPT_HASH_HMAC, (const uint8_t *)"k", 1,
                          out, &n));
-    CHECK(!strcmp(script_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got), "no hash running"));
+    CHECK(!strcmp(script_hash_file(&running, &FS_USER, file_path, buf, sizeof(buf), 1, &got), "no hash running"));
 
     // Stopped in the middle (Ctrl-C): the file stays open until the hash is dropped, or the next
     // one begins.
-    CHECK(!script_hash_step(SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, out, &n));
-    CHECK(!script_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got));
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, out, &n));
+    CHECK(!script_hash_file(&running, &FS_USER, file_path, buf, sizeof(buf), 1, &got));
     CHECK_EQ(got, sizeof(buf));
     CHECK_EQ(fs_mem_open_files(), 1);
     CHECK_EQ(holders, 1);
-    script_hash_drop();
+    script_hash_drop(&running);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
-    CHECK(!script_hash_step(SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, out, &n));
-    CHECK(!script_hash_file(&FS_USER, file_path, buf, sizeof(buf), 1, &got));
+    CHECK(!script_hash_step(&running, SCRIPT_HASH_BEGIN, SCRIPT_HASH_SHA256, NULL, 0, out, &n));
+    CHECK(!script_hash_file(&running, &FS_USER, file_path, buf, sizeof(buf), 1, &got));
     CHECK_HEX(run_file(SCRIPT_HASH_SHA256, file_path, 4096, 1, &steps), want);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holders, 0);
@@ -260,5 +284,6 @@ TEST_MAIN(
     RUN(million_as_in_any_pieces);
     RUN(hmacs);
     RUN(errors_and_memory);
+    RUN(two_at_once);
     RUN(files);
 )
