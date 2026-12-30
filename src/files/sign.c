@@ -48,6 +48,7 @@ typedef struct {
     wc_Sha256 sha;                      // of what was copied
     bool hashing;
     fs_file_t in, part;
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     bool in_open, part_open;
     bool part_made;                     // <out>.part is ours, to remove
     uint64_t synced_at;
@@ -71,7 +72,7 @@ static bool end(shell_t *sh, sign_job_t *j) {
     if (j->part_open)
         fs_close(&j->part);
     if (j->part_made && !files_card_changed(j->hold))   // on another card nothing is ours
-        fs_remove(files_cred(sh), j->part_path);
+        files_remove_made(files_cred(sh), j->part_path, &j->part_id);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -142,8 +143,7 @@ static bool say_in(shell_t *sh, sign_job_t *j) {
     if (!r->record.found)
         shell_eprintf(sh, "sign: WARNING: this image names no board: 'update install' won't take it\n");
     keyload_warn(sh, "sign", j->key_name, j->key, &t);
-    fs_err_t err = fs_open(&j->part, files_cred(sh), j->part_path,
-                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    fs_err_t err = files_open_new(&j->part, files_cred(sh), j->part_path, &j->part_id);
     if (err == FS_EXIST) {
         files_part_exists(sh, "sign", j->part_path);
         shell_job_failed(sh);
@@ -260,6 +260,9 @@ static bool write_block(shell_t *sh, sign_job_t *j) {
     if (err != FS_OK)
         return failed(sh, j, j->part_path, fs_strerror(err));
     j->in_open = true;
+    fs_id_t id;                             // what is read back is the file written
+    if (fs_file_id(&j->in, &id) != FS_OK || id.ino != j->part_id.ino || id.gen != j->part_id.gen)
+        return failed(sh, j, j->part_path, "another file is in the temporary file's place");
     imgread_start(&j->r, &j->in);
     return go(sh, j, READ_BACK);
 }
@@ -280,6 +283,9 @@ static bool install(shell_t *sh, sign_job_t *j) {
         return true;
     fs_close(&j->in);
     j->in_open = false;
+    const char *why = files_not_made(who, j->part_path, &j->part_id);
+    if (why)
+        return failed(sh, j, j->part_path, why);
     fs_err_t err = fs_take_mode(who, j->part_path, j->out_path, FS_MODE_FILE);
     if (err == FS_OK)
         err = fs_rename(who, j->part_path, j->out_path, 0);

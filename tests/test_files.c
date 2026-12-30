@@ -302,6 +302,7 @@ void shell_job_ready(shell_t *s) {
 }
 
 static int cancel_after;        // Ctrl-C comes after this many steps (0: never)
+static void (*between)(int);    // another session's turn, between two passes of the main loop
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     job_steps = 1;
@@ -315,6 +316,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!"the job never ended");
             return;
         }
+        if (between)
+            between(steps);
         if (swap_at_read && !swapped && fs_mem_calls(FS_MEM_READ) >= swap_at_read) {
             swapped = true;         // a card pulled and put back between steps
             fs_mem_card_change(true);
@@ -1931,11 +1934,22 @@ TEST(echo_and_pwd_still_get_the_joined_text) {
 
 // --- files_install_part(): a finished .part put in place --------------------------------------
 
+// The identity files_open_new() would have given for `part`.
+static const fs_id_t *id_of(const char *part) {
+    static fs_id_t id;
+    fs_stat_t st;
+    id = (fs_id_t){0};
+    if (fs_stat(&FS_ROOT, part, &st) == FS_OK)
+        id = st.id;
+    return &id;
+}
+
 static files_install_t install_at(const char *dest, bool replace, const char **why) {
     static char part[64];
     snprintf(part, sizeof(part), "%s.part", dest);
     out_clear();
-    return files_install_part(&sh, "cmd", "output", part, dest, replace, FS_MODE_FILE, why);
+    return files_install_part(&sh, "cmd", "output", part, id_of(part), dest, replace, FS_MODE_FILE,
+                              why);
 }
 
 static files_install_t install(bool replace, const char **why) {
@@ -2107,7 +2121,8 @@ TEST(install_takes_the_old_files_owner_and_mode_first) {
             CHECK(st.uid == 1000 && st.gid == 1001 && st.mode == 0640);
             break;
         }
-        fs_mem_fail(ops[o], 1, FS_IO);
+        // STAT's 4th look is the old file's: id_of()'s and two at the .part come first.
+        fs_mem_fail(ops[o], ops[o] == FS_MEM_STAT ? 4 : 1, FS_IO);
         CHECK_EQ(install(true, &why), FILES_KEPT);
         CHECK(why && !strcmp(why, "not replaced"));
         CHECK(strstr(out, "cmd: the output is in /f.part\n") != NULL);
@@ -2121,7 +2136,7 @@ TEST(install_takes_the_old_files_owner_and_mode_first) {
     // A new name whose look fails: no rename either, and the caller deletes the .part.
     setup();
     card_add("/f.part", false, "new");
-    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
+    fs_mem_fail(FS_MEM_STAT, 4, FS_IO);
     CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
     CHECK(why && !strcmp(why, fs_strerror(FS_IO)));
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
@@ -2131,8 +2146,8 @@ TEST(install_takes_the_old_files_owner_and_mode_first) {
     setup();
     card_add("/f.part", false, "new");
     out_clear();
-    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", "/none/f", true, FS_MODE_FILE,
-                                &why),
+    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", id_of("/f.part"), "/none/f", true,
+                                FS_MODE_FILE, &why),
              FILES_NOT_INSTALLED);
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 1);
     CHECK(!strcmp(card_data("/f.part"), "new"));
@@ -2590,7 +2605,110 @@ TEST(tab_lists_a_directory_through_the_layer) {
     CHECK_EQ(tab_n, 0);
 }
 
+// --- the .part is another file by the time it is done -------------------------------------------
+
+// Root copies into a user's directory. After a few pieces the user, with rights of their own
+// alone, renames the directories so that <to>.part leads to something of root's.
+static const fs_cred_t user_1000 = {.uid = 1000, .gid = 1000};
+static const char *moved_in;        // its name in /home/u/stash, moved to <to>.part
+static bool moved;
+
+static void move_dirs(int step) {
+    if (step != 3 || moved)
+        return;
+    moved = true;
+    char from[64];
+    snprintf(from, sizeof(from), "/home/u/stash/%s", moved_in);
+    CHECK_EQ(fs_rename(&user_1000, from, "/home/u/stash/x.part", 0), FS_OK);
+    CHECK_EQ(fs_rename(&user_1000, "/home/u/in", "/home/u/in.old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&user_1000, "/home/u/stash", "/home/u/in", 0), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &user_1000, "/home/u/in/x",
+                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+static void copy_while_moved(const char *name, bool dir, unsigned mode, int cancel) {
+    setup();
+    char data[201], path[64];
+    fill(data, 200);
+    card_add("/big", false, data);
+    card_add("/home", true, NULL);
+    card_add("/home/u", true, NULL);
+    card_add("/home/u/in", true, NULL);
+    card_add("/home/u/stash", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home/u/in", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home/u/stash", 1000, 1000), FS_OK);
+    snprintf(path, sizeof(path), "/home/u/stash/%s", name);
+    card_add(path, dir, dir ? NULL : "of root");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, path, mode), FS_OK);
+    fs_mem_read_max(1);
+    tick = 5000;
+    moved_in = name;
+    moved = false;
+    between = move_dirs;
+    cancel_after = cancel;
+    run("cp /big /home/u/in/x");
+    between = NULL;
+    cancel_after = 0;
+    fs_mem_read_max(0);
+    CHECK(moved);
+    // What was moved there is as it was, and still there.
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/home/u/in/x.part", &st), FS_OK);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(st.gid, 0);
+    CHECK_EQ(st.mode & 07777, mode);
+    CHECK_EQ(st.kind, dir ? FS_KIND_DIR : FS_KIND_FILE);
+}
+
+TEST(cp_installs_only_the_part_it_wrote) {
+    copy_while_moved("s", false, 0600, 0);
+    CHECK(strstr(out, "another file is in the temporary file's place"));
+    copy_while_moved("d", true, 0700, 0);
+    CHECK(strstr(out, "another file is in the temporary file's place"));
+    // Stopped: it isn't removed either.
+    copy_while_moved("s", false, 0600, 5);
+    CHECK(strstr(out, "partial copy not found"));
+}
+
+TEST(a_temporary_is_installed_and_removed_only_as_itself) {
+    setup();
+    fs_file_t f;
+    fs_id_t made;
+    const char *why = NULL;
+    CHECK_EQ(files_open_new(&f, &FS_ROOT, "/f.part", &made), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!files_not_made(&FS_ROOT, "/f.part", &made));
+    CHECK_EQ(files_open_new(&f, &FS_ROOT, "/f.part", &made), FS_EXIST);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/f.part", "/gone", 0), FS_OK);
+    // Nothing there; then a directory; then another file.
+    CHECK(files_not_made(&FS_ROOT, "/f.part", &made));
+    CHECK(files_remove_made(&FS_ROOT, "/f.part", &made));
+    card_add("/f.part", true, NULL);
+    CHECK(!files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/f.part", "/f", FS_MODE_FILE), FS_ISDIR);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, 0755);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/f.part"), FS_OK);
+    card_add("/f.part", false, "other");
+    card_add("/f", false, "old");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/f", 1000, 1000), FS_OK);
+    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", &made, "/f", true, FS_MODE_FILE,
+                                &why),
+             FILES_NOT_INSTALLED);
+    CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
+    CHECK_EQ(st.uid, 0);
+    CHECK(!strcmp(card_data("/f"), "old"));
+    CHECK(!files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(card_has("/f.part"));
+}
+
 TEST_MAIN(
+    RUN(cp_installs_only_the_part_it_wrote);
+    RUN(a_temporary_is_installed_and_removed_only_as_itself);
     RUN(the_commands_change_a_protected_path_as_the_console);
     RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(tab_lists_a_directory_through_the_layer);

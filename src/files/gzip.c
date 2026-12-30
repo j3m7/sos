@@ -69,6 +69,8 @@ typedef struct {
     bool from_pipe;                 // the input is the pipe (shell_read_in()), not a file
     const char *arg;                // as typed, for messages
     fs_id_t in_id;                  // the input file: only this one is deleted at the end
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
+    bool part_left;                 // close_file(): something else was at its name
     fs_file_t in, out;              // the input (not from a pipe), the output's .part
     char out_path[PATH_LEN], part_path[PATH_LEN], in_path[PATH_LEN];
     union {
@@ -109,9 +111,10 @@ static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     fs_err_t err = FS_OK;
     if (!j->to_out) {
         err = fs_close(&j->out);
-        if ((!keep_output || err != FS_OK) && !files_card_changed(j->hold))
-            fs_remove(files_cred(sh), j->part_path);    // (else the name is on another card
-                                                        // now, #446)
+        j->part_left = false;
+        if ((!keep_output || err != FS_OK) && !files_card_changed(j->hold))  // (else the name
+            j->part_left = !files_remove_made(files_cred(sh), j->part_path,  // is on another
+                                              &j->part_id);                  // card now, #446)
     }
     if (j->gzip)
         gzw_end(&j->gzw);
@@ -161,11 +164,11 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         return;
     }
     const char *why;
-    files_install_t r = files_install_part_as(sh, j->cmd, "output", j->part_path, j->out_path,
-                                              j->force, &perm, &why);
+    files_install_t r = files_install_part_as(sh, j->cmd, "output", j->part_path, &j->part_id,
+                                              j->out_path, j->force, &perm, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            fs_remove(files_cred(sh), j->part_path);
+            files_remove_made(files_cred(sh), j->part_path, &j->part_id);
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
         shell_job_failed(sh);
         return;                             // the input is kept
@@ -306,9 +309,8 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
         return false;
     }
     // A new .part only: one already there is someone's file (#556).
-    if (!j->to_out && (err = fs_open(&j->out, who, j->part_path,
-                                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL |
-                                         FS_O_PRIVATE)) != FS_OK) {
+    if (!j->to_out &&
+        (err = files_open_new(&j->out, who, j->part_path, &j->part_id)) != FS_OK) {
         if (err == FS_EXIST)
             files_part_exists(sh, j->cmd, path_basename(j->part_path));
         else
@@ -481,7 +483,8 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
             close_file(sh, j, false);
             if (!j->to_out)
                 shell_eprintf(sh, gone ? "%s: stopped; %s left (" FILES_CARD_CHANGED ")\n"
-                                       : "%s: stopped; %s removed\n", j->cmd,
+                              : j->part_left ? "%s: stopped; %s not found\n"
+                                             : "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }
         return job_end(sh, j);

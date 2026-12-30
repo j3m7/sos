@@ -1044,6 +1044,12 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
 
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
     static fs_stat_t st;            // 296 bytes off the stack; core 0 alone calls the layer
+    // Only a regular file takes a mode or an owner here: nothing else is a `.part` or a `.new`.
+    fs_err_t made = fs_stat(who, path, &st);
+    if (made != FS_OK)
+        return made;
+    if (st.kind != FS_KIND_FILE)
+        return st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
     // A new name only when the look says there is none (the name, or a directory on the way to
     // it). Any other answer is the caller's: nothing was changed, and it doesn't go on.
     fs_err_t look = fs_stat(who, dest, &st);

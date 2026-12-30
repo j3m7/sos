@@ -273,9 +273,19 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
 // The mode and the rename, and the real one's words. `install_keeps`: an old file that can't be replaced, as
 // the real one answers it (the two lines, "not replaced", the .part to stay).
 static bool install_keeps;
+fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made) {
+    fs_err_t err = fs_open(f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    return err == FS_OK ? fs_file_id(f, made) : err;
+}
+bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    (void)made;
+    fs_remove(who, path);
+    return true;
+}
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part,
-                                   const char *dest, bool replace, unsigned fresh,
-                                   const char **why) {
+                                   const fs_id_t *made, const char *dest, bool replace,
+                                   unsigned fresh, const char **why) {
+    (void)made;
     if (install_keeps && replace) {
         files_say(sh, true, cmd, ": ", dest, ": ", fs_strerror(FS_BUSY), NULL);
         files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);

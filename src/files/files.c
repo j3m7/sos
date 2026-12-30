@@ -427,6 +427,44 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
     return err == FS_OK ? (int)st.kind : no_name(err) ? DEST_NONE : DEST_UNKNOWN;
 }
 
+fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made) {
+    fs_err_t err = fs_open(f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    if (err == FS_OK && (err = fs_file_id(f, made)) != FS_OK) {
+        fs_close(f);
+        fs_remove(who, path);               // the same pass: the file just made
+    }
+    return err;
+}
+
+// What `path` is now against `made`. A frame of its own for the fs_stat_t, as kind_at().
+enum { MADE_SAME, MADE_GONE, MADE_OTHER, MADE_UNKNOWN };
+static __attribute__((noinline)) int made_at(const fs_cred_t *who, const char *path,
+                                             const fs_id_t *made, fs_err_t *err) {
+    fs_stat_t st;
+    *err = fs_stat(who, path, &st);
+    if (*err != FS_OK)
+        return no_name(*err) ? MADE_GONE : MADE_UNKNOWN;
+    return st.kind == FS_KIND_FILE && st.id.ino == made->ino && st.id.gen == made->gen
+               ? MADE_SAME : MADE_OTHER;
+}
+
+const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    fs_err_t err;
+    int at = made_at(who, path, made, &err);
+    return at == MADE_SAME    ? NULL
+           : at == MADE_GONE  ? "the temporary file is gone"
+           : at == MADE_OTHER ? "another file is in the temporary file's place"
+                              : fs_strerror(err);
+}
+
+bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    fs_err_t err;
+    int at = made_at(who, path, made, &err);
+    if (at == MADE_SAME)
+        fs_remove(who, path);
+    return at == MADE_SAME || at == MADE_GONE;
+}
+
 // files_install_part_as()'s step before the rename: `part` is private until here. The owner
 // first, then the mode, as fs_take_mode().
 static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_perm_t *from) {
@@ -467,11 +505,21 @@ static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_pe
 // it for what the caller does next.
 // `from` NULL: what `part` takes is the file at `dest`'s, or `fresh`.
 static files_install_t install_part(shell_t *sh, const char *cmd, const char *what,
-                                    const char *part, const char *dest, bool replace,
+                                    const char *part, const fs_id_t *made, const char *dest,
+                                    bool replace,
                                     unsigned fresh, const files_perm_t *from, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    fs_err_t err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
+    // Nothing is changed by the name `part` unless it is still the caller's file. From here to the
+    // rename no other work runs.
+    // A look that fails, the .part gone among them, is answered as the rename's failure.
+    fs_err_t err;
+    if (made_at(who, part, made, &err) == MADE_OTHER) {
+        *why = files_not_made(who, part, made);
+        return FILES_NOT_INSTALLED;
+    }
+    if (err == FS_OK)
+        err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
         call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
@@ -495,15 +543,15 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
 }
 
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
-                                   const char *part, const char *dest, bool replace,
-                                   unsigned fresh, const char **why) {
-    return install_part(sh, cmd, what, part, dest, replace, fresh, NULL, why);
+                                   const char *part, const fs_id_t *made, const char *dest,
+                                   bool replace, unsigned fresh, const char **why) {
+    return install_part(sh, cmd, what, part, made, dest, replace, fresh, NULL, why);
 }
 
 files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what,
-                                      const char *part, const char *dest, bool replace,
-                                      const files_perm_t *from, const char **why) {
-    return install_part(sh, cmd, what, part, dest, replace, 0, from, why);
+                                      const char *part, const fs_id_t *made, const char *dest,
+                                      bool replace, const files_perm_t *from, const char **why) {
+    return install_part(sh, cmd, what, part, made, dest, replace, 0, from, why);
 }
 
 // --- users and groups by name (without modes.c) ---------------------------------------------------
@@ -1018,6 +1066,7 @@ void files_cat(shell_t *sh, const char *who, const char *arg) {
 
 typedef struct {
     fs_file_t src, dst;
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     char dst_path[PATH_LEN];
     char part_path[PATH_LEN + 8];   // <to>.part: written, then installed over <to> (#556)
     uint16_t src_mode;              // the source's mode: a new <to>'s, under the mask
@@ -1120,8 +1169,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     }
     // A new file only: a <to>.part already there is someone's, not ours to overwrite. Private
     // while it is written (permissions.md §5); its mode comes before the rename (cp_close()).
-    err = fs_open(&j->dst, who, j->part_path,
-                  FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    err = files_open_new(&j->dst, who, j->part_path, &j->part_id);
     j->src_mode = ss.found ? ss.st.mode : FS_MODE_FILE;
     if (err != FS_OK) {
         if (err == FS_EXIST)
@@ -1157,23 +1205,25 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
     } else if (cancel || err != FS_OK) {
-        fs_remove(files_cred(sh), j->part_path);    // ours: the destination is untouched
+        // The destination is untouched.
+        bool removed = files_remove_made(files_cred(sh), j->part_path, &j->part_id);
         if (!cancel && many)
             files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         else if (!cancel)
             shell_eprintf(sh, "cp: %s\n", fs_strerror(err));
-        shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
-                     (unsigned long long)j->done, (unsigned long long)j->size);
+        shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy %s\n",
+                     (unsigned long long)j->done, (unsigned long long)j->size,
+                     removed ? "removed" : "not found");
         shell_job_failed(sh);
     } else {
         const char *why;
         // A new <to> gets the source's bits under the mask; a <to> that is there keeps its own
         // (cp onto a script leaves it marked to run).
-        files_install_t r = files_install_part(sh, "cp", "copy", j->part_path, j->dst_path,
-                                               true, j->src_mode, &why);
+        files_install_t r = files_install_part(sh, "cp", "copy", j->part_path, &j->part_id,
+                                               j->dst_path, true, j->src_mode, &why);
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
-                fs_remove(files_cred(sh), j->part_path);
+                files_remove_made(files_cred(sh), j->part_path, &j->part_id);
             files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
             return;
