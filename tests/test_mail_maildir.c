@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/maildir.c: message file names (email-sync.md §4, P2).
+// apps/mail/proto/maildir.c: message file names (email-sync.md §4, P2).
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/imap.h"
-#include "mail/maildir.h"
+#include "proto/imap.h"
+#include "proto/maildir.h"
 
 #include "test.h"
 

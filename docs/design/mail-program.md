@@ -192,13 +192,13 @@ from the same libraries:
   the password elsewhere, since the servers are bound to the secret. *Lost:* today `user=` and `from=` are bound
   too, so an edited file can't log in or send under another name; then only the mail server checks them.
 - **`mail owner` goes.** Root gives the files to another user, who adds the secret again.
-- **The name:** the shell looks for its own commands first, so while both exist the program is `pmail`. It
-  becomes `mail` when the firmware's goes.
+- **The name:** the shell looks for its own commands first, so while both existed the program was `pmail`. It
+  is `mail` now that the firmware's is gone.
 - **The screen:** the list, the pager and the editor are firmware (`src/edit`, 213 KB of source, plain C in
   large part) and become libraries in `sdk/`, over the screen's calls. Other programs get them too. This is
   the largest piece of work.
-- **The code moves** to `apps/mail` now that the firmware's mail is gone. Until then the program builds from
-  `src/mail`, as do the host's tests and fuzzers, which move with it.
+- **The code moved** from `src/mail` to `apps/mail/proto` when the firmware's mail was gone, and the host's tests
+  and fuzzers build it from there.
 - **Memory:** 2 MB of PSRAM, the default. No heap of core 0's but for the connection.
 
 **Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
@@ -263,13 +263,13 @@ the request, with its target, the one of a move. To ask anew or to take it back 
 that was meant for elsewhere. After a cut
 between the server's answer and that memory, or a lost answer, a second copy can still be made.
 **The index, as written** (`apps/mail/index.c`): a summary is made from the message as it comes, in memory, by the firmware's code
-(`src/mail/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
+(`apps/mail/proto/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
 at the next sync. An index that can't be read or written never fails a sync. The records stay on the card: in memory is which message has one and where
 (16 KB), and a few blocks of 4 KB. The file isn't kept open, so a sync can replace it while the reader shows it; a record that isn't where it was is
 looked for anew. The reader keeps all of them in memory too, up to 352 KB, while that much is free: it gives them back before it opens a message,
 syncs, sends or writes, and a limit on sender or subject takes them again. Without the memory it reads block by block. The new ones of a sync wait in one block, those beyond 23 in `<folder>.idx.new`, and all are merged at its end.
-**The program** (`apps/mail/pmail.c`, `build.sh`): `pmail sync <account> [<folder>]`, INBOX and the folder marked as Sent, or the one that
-is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`settings.h`). `pmail add` asks for them and says which `secret add` line
+**The program** (`apps/mail/mail.c`, `build.sh`): `mail sync <account> [<folder>]`, INBOX and the folder marked as Sent, or the one that
+is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`settings.h`). `mail add` asks for them and says which `secret add` line
 to type, `check` logs in, `accounts` lists them, and `remove` takes the settings away but leaves the mail, and says so. The firmware's
 session got a hook for a login that somebody else sends (`mail_session_start_login()`), so core 0 sends the secret between the
 command and its line's end. `tests/sync.sh` runs it in the emulator against a small server. It is 117 KB at `-O2`
@@ -309,7 +309,7 @@ after about 48 ms, against 28 ms.
 Ctrl-C always ends a program and never comes as a key (native.md §13), also in the editor, where it copies a selection in the firmware.
 The reader's editor saves the draft as it is typed instead.
 
-**The reader, its first part (step 7, `apps/mail/{box,reader}.c`):** `pmail`, or `pmail read <account>`, shows INBOX, a message in the
+**The reader, its first part (step 7, `apps/mail/{box,reader}.c`):** `mail`, or `mail read <account>`, shows INBOX, a message in the
 pager over it, and changes with `d u N F`. `box.c` is a folder as §3 has it: the names of the files, the requests and the index, and
 from the state the uidvalidity alone; a change is a rename or a request at once. It only looks at requests: those left over are the sync's to
 remove. Dates are in the zone that the environment's `TZ` names (`timectl zone`), or else in UTC. On dev-3, with made-up messages of a few
@@ -334,19 +334,19 @@ end, and the pager says so. With 2,000 messages on dev-4 (2026-12-29, two
 runs) it is as fast as when all summaries always were in memory: the list in 1.5 s against 1.4 s, a limit by the subject 0.22 and 0.23 s against 0.24 and
 0.26 s; read from the card for each limit, that took 0.75 s.
 
-*Cron* starts it: `cron add every 15m -- native bin/pmail sync work`.
+*Cron* starts it: `cron add every 15m -- native bin/mail sync work`.
 
 **Fuzzers:** `fuzz_mail_app_state` (the state's file and the requests) and `fuzz_mail_app_sync` (the sync against a hostile server). *A limit they
 showed:* if a server announces a size that is far too small, only the message's header is kept; if the state is lost after that, the sync takes that
 file for the whole message.
 
 **Tags and the limit in the reader:** `t T ;` and `l` as in the firmware's (mail-reader-2.md §4, §6), with its code for the limit's words
-(`src/mail/limit.c`). `;` with `d u s N F` changes the tagged messages one after another, each as the key alone does, so there is nothing
+(`apps/mail/proto/limit.c`). `;` with `d u s N F` changes the tagged messages one after another, each as the key alone does, so there is nothing
 to finish afterwards if it is stopped (`q`) or the card goes: those that are done are done. Both are kept by UID, and go with a change of folder.
 One with two files is left for a sync and the others are done. On dev-3, in a folder of 2,000: a limit by the subject 0.4 s; the 139 it showed
 deleted, undeleted, flagged and unflagged in 2.1 to 2.5 s each.
 
-**Sending (`apps/mail/{conn,send}.c`, 2026-12-28):** `pmail send <account> <draft>` shows everything that goes out, asks for `yes`, and sends
+**Sending (`apps/mail/{conn,send}.c`, 2026-12-28):** `mail send <account> <draft>` shows everything that goes out, asks for `yes`, and sends
 it, with the firmware's code for the draft, the message, SMTP and STARTTLS (email-send.md §3 to §5, email.md §10), over TLS from the start or after STARTTLS. Other than there:
 
 - **The message stays in memory** from the question to its last byte, up to 0.9 MB with the draft. So what goes out is what was shown, and
@@ -365,7 +365,7 @@ it, with the firmware's code for the draft, the message, SMTP and STARTTLS (emai
 
 **Writing in the reader (`apps/mail/{drafts,compose,render}.c`, 2026-12-28):** `m` lists the drafts with a new message first (with no draft it
 begins one), and `r g f` reply, reply to everyone and pass on, from the list and from a message. Each makes a draft and opens `sdk/view`'s editor on
-it. When the editor closes the message is made, and the bottom row asks `y e l d`: send, edit, later, discard. `pmail drafts <account>` lists them
+it. When the editor closes the message is made, and the bottom row asks `y e l d`: send, edit, later, discard. `mail drafts <account>` lists them
 for a script.
 
 - **Saved as it is typed:** a second after the last key, and every ten while keys come. Ctrl-C loses that much at most.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/starttls.c with anything as the server's side. Input: [read size][write size][mode]
+// apps/mail/proto/starttls.c with anything as the server's side. Input: [read size][write size][mode]
 // [bytes the server sends...]. mode: bit 0, every other read finds nothing yet; bit 1, every
 // other write would block. Checked, whatever the server says:
 //   - it ends in bounded steps;
@@ -15,7 +15,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "mail/starttls.h"
+#include "proto/starttls.h"
 
 #include "fuzz.h"
 

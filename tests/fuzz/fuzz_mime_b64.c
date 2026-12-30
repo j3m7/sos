@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_b64.c: base64 bodies from stored mail, which can hold anything. The input
+// apps/mail/proto/mime_b64.c: base64 bodies from stored mail, which can hold anything. The input
 // decoded in one piece and in pieces of the sizes its first four bytes give (an empty feed among
 // them) must come out the same and no longer than 3/4 of it; and the input taken as bytes,
 // base64-encoded in lines here, must decode back to itself.
@@ -10,7 +10,7 @@
 #include <string.h>
 
 #include "fuzz.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 // Checked in every build (NDEBUG or not).
 #define MUST(x) do { if (!(x)) abort(); } while (0)

@@ -70,11 +70,11 @@ test-sdk tcc="build-tcc":
     apps/mail/tests/send.sh {{ quote(tcc) }}
     apps/mail/tests/reader.sh {{ quote(tcc) }}
     apps/mail/tests/write.sh {{ quote(tcc) }}
-    apps/tests/make.sh {{ quote(tcc) }} mail pmail "no accounts" accounts
+    apps/tests/make.sh {{ quote(tcc) }} mail mail "no accounts" accounts
     apps/irc/tests/test.sh {{ quote(tcc) }}
     apps/tests/make.sh {{ quote(tcc) }} irc irc "usage: irc"
 
-# Every app's package, Tetris, pmail, irc and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
+# Every app's package, Tetris, mail, irc and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
     apps/packages.sh {{ if key + directory == "" { "" } else { quote(key) + " " + quote(directory) } }}
 

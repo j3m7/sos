@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/draft.c with any bytes as a draft (anything that can write /var/mail can write one:
+// apps/mail/proto/draft.c with any bytes as a draft (anything that can write /var/mail can write one:
 // docs/design/email-send.md §3, §7). Input: [piece size][the draft...]. Fed whole and in pieces;
 // checked:
 //   - the same outcome, error, recipients, subject, ids and body either way;
@@ -17,8 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/draft.h"
-#include "mail/message.h"
+#include "proto/draft.h"
+#include "proto/message.h"
 
 #include "fuzz.h"
 

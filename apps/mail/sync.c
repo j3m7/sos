@@ -13,7 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "mail/maildir.h"
+#include "proto/maildir.h"
 #include "index.h"
 #include "store.h"
 

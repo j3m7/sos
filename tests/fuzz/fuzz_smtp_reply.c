@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/smtp_reply.c with any bytes. Input: [piece size][bytes...]. The same bytes are fed
+// apps/mail/proto/smtp_reply.c with any bytes. Input: [piece size][bytes...]. The same bytes are fed
 // whole and in pieces of that size; checked: the same replies (codes and first-line texts) and
 // the same failure either way, the texts printable, and the parser never using bytes past a
 // completed reply or a failure.
@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/smtp_reply.h"
+#include "proto/smtp_reply.h"
 
 #include "fuzz.h"
 

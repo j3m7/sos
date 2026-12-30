@@ -10,7 +10,7 @@
 #include <time.h>
 
 #include "files/openfiles_abi.h"
-#include "mail/starttls.h"
+#include "proto/starttls.h"
 #include "native/abi.h"
 #include "net/progconn_abi.h"
 

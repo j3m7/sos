@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_cs.c: text parts in any charset, which can hold anything, through the charset
+// apps/mail/proto/mime_cs.c: text parts in any charset, which can hold anything, through the charset
 // step (the charset chosen by the first byte) and the safe step, as a view file gets them. Each
 // step, fed in one piece and in pieces of the sizes the next four bytes give (an empty feed
 // among them), must give the same output, at most 3 bytes per byte in. The charset step's output
@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include "fuzz.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 // Checked in every build (NDEBUG or not).
 #define MUST(x) do { if (!(x)) abort(); } while (0)

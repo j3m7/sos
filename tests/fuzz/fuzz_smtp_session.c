@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/smtp.c with anything as the server's side. Input: [read size][write size][mode]
+// apps/mail/proto/smtp.c with anything as the server's side. Input: [read size][write size][mode]
 // [bytes the server sends...]. Read size's bit 7: the greeting was had in the clear, the session
 // starts with EHLO (smtp_start_greeted()). mode: bit 0, every other read finds nothing yet; bit 1, every
 // other write would block; bit 2, the message's source refuses at its end (the hash check of
@@ -20,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/smtp.h"
+#include "proto/smtp.h"
 
 #include "fuzz.h"
 

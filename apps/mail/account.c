@@ -14,9 +14,9 @@
 #include <strings.h>
 #include <unistd.h>
 
-#include "mail/folder.h"
-#include "mail/folderlist.h"
-#include "mail/session.h"
+#include "proto/folder.h"
+#include "proto/folderlist.h"
+#include "proto/session.h"
 #include "shell/termtext.h"
 #include "store.h"
 #include "sync.h"

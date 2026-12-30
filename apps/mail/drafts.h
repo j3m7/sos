@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "mail/draft.h"
+#include "proto/draft.h"
 
 #define DRAFTS_MAX  99
 #define DRAFTS_NAME 33                  // with its zero

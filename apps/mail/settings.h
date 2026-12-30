@@ -24,7 +24,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mail/draft.h"
+#include "proto/draft.h"
 
 #define SETTINGS_FILE_MAX 2048
 #define SETTINGS_NAME_MAX 16            // an account's name: a-z, 0-9 and '-'

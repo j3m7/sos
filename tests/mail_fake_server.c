@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/imap.h"
+#include "proto/imap.h"
 
 uint32_t fake_fnv(uint32_t h, const void *data, size_t n) {
     const uint8_t *p = data;

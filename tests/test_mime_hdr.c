@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_hdr.c: RFC 2047 header values, parameters (RFC 2231) and save names.
+// apps/mail/proto/mime_hdr.c: RFC 2047 header values, parameters (RFC 2231) and save names.
 
 #include <string.h>
 
 #include "files/path.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "test.h"
 
