@@ -63,6 +63,7 @@ typedef struct {
 // for the first. With `gzip`, the file's ".gz" copy is found in its place when there is one that may
 // be served too. With HTTPD_FILE_OK the file is left open, giving way (FS_O_YIELD), as the list of
 // HTTPD_FILE_LIST is: httpd_file_close() before *f goes, and after a look-up that is given up.
+// (Not when the ".gz" copy is found but can't be opened just then: the first read opens.)
 // Before a first look-up *f is zeroed, or closed.
 httpd_file_result_t httpd_file_find(const httpd_path_t *p, const httpd_conf_t *conf, bool gzip,
                                     httpd_file_t *f);
