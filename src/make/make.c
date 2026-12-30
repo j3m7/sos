@@ -149,8 +149,10 @@ void make_poll(void) {
 // --- the end -----------------------------------------------------------------------------------
 
 static bool end(shell_t *sh, make_t *j, bool failed) {
-    if (failed)
+    if (failed && j->sub.cut)
         shell_job_failed(sh);
+    else if (failed)                            // all that it and its lines had to write is written
+        shell_job_failed_whole(sh);
     for (make_t **p = &live; *p; p = &(*p)->live_next)
         if (*p == j) {
             *p = j->live_next;
