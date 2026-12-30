@@ -198,6 +198,7 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     fs_time_t mtime;
     bool dir;
     if (now != e->card) {
+        e->card = now;              // what this save leaves there is ours on the next one
         e->kept = false;
         e->alt_left = 0;
     } else if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
@@ -215,6 +216,8 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
         }
         written = e->alt;
         files_note_change(sh, written);
+        if (err == FS_OK && e->alt_left == n)    // that one had gone: its name is this save's
+            e->alt_left = 0;
     }
     if (err == FS_EXIST) {
         files_release(hold);
@@ -225,8 +228,9 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     }
     if (err == FS_OK) {
         // The file is replaced only when its mode (and for root its owner) was read and given
-        // to the new one: failing that, it stays.
-        err = fs_take_mode(who, written, e->path, FS_MODE_FILE);
+        // to the new one: failing that, it stays. With no file there, a kept .~edit has them.
+        bool gone = e->kept && stat_at(who, e->path, &dir, &size, &mtime) == FS_NOENT;
+        err = fs_take_mode(who, written, gone ? tmp : e->path, FS_MODE_FILE);
         if (err == FS_OK && written == e->alt) {
             err = install(who, e->alt, tmp);
             if (err == FS_OK)

@@ -146,7 +146,8 @@ void shell_job_failed(shell_t *sh) { (void)sh; }
 
 static bool mounted;
 bool sdcard_mount(shell_t *sh) { (void)sh; return mounted; }
-files_card_t files_card(void) { return 1; }
+static files_card_t card_now = 1;
+files_card_t files_card(void) { return card_now; }
 files_hold_t files_hold(void) { return 1; }
 void files_release(files_hold_t hold) { (void)hold; }
 void files_note_change(shell_t *sh, const char *path) { (void)sh; (void)path; }
@@ -697,6 +698,67 @@ TEST(someone_elses_tilde_save_is_left_alone) {
     quit();
 }
 
+// A x.~save left by a failed save, removed since: the next failed save uses the name again, and
+// its text stays there.
+TEST(a_tilde_save_name_used_again_keeps_its_text) {
+    reset();
+    put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    CHECK(edit("/x"));
+    key('N');
+    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_IO);
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as x.~save:") != NULL);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x.~save"), FS_OK);
+    key('M');
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as x.~save:") != NULL);
+    CHECK(!strcmp(text_of("/x.~save"), "NMold\n"));
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    quit();
+}
+
+// Another card put in: what a failed save leaves there is the editor's own on the next one.
+TEST(a_failed_save_on_another_card_can_be_tried_again) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK(edit("/x"));
+    key('N');
+    card_now++;
+    key(CTRL_S);
+    CHECK(strstr(message(), "not saved") != NULL);
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as x.~edit") != NULL);
+    key(CTRL_S);
+    CHECK(!strncmp(message(), "saved", 5));
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    CHECK(!there("/x.~edit"));
+    quit();
+    card_now = 1;
+}
+
+// The old name removed for room and the rename failing too: the next save still has its mode.
+TEST(a_file_removed_for_room_keeps_its_mode) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOSPC);
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as x.~edit") != NULL);
+    CHECK(!there("/x"));
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    key(CTRL_S);
+    if (strstr(message(), "changed on the card"))
+        key(CTRL_S);
+    CHECK(!strncmp(message(), "saved", 5));
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    quit();
+}
+
 // A x.~edit that was ours and has gone: a file put there later is someone's.
 TEST(a_tilde_edit_made_after_ours_went_is_left_alone) {
     reset();
@@ -995,6 +1057,9 @@ TEST_MAIN(
     RUN(someone_elses_tilde_save_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
+    RUN(a_tilde_save_name_used_again_keeps_its_text);
+    RUN(a_failed_save_on_another_card_can_be_tried_again);
+    RUN(a_file_removed_for_room_keeps_its_mode);
     RUN(the_card_is_reached_as_the_shells_cred);
     RUN(the_root_is_an_invalid_name);
 #ifndef SOS_EDIT_PSRAM
@@ -1020,6 +1085,9 @@ TEST_MAIN(
     RUN(someone_elses_tilde_save_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
+    RUN(a_tilde_save_name_used_again_keeps_its_text);
+    RUN(a_failed_save_on_another_card_can_be_tried_again);
+    RUN(a_file_removed_for_room_keeps_its_mode);
     psheap_reset_for_test();
 #endif
 )
