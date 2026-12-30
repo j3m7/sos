@@ -171,7 +171,7 @@ TEST(the_roots_file_counts_at_setup) {
     CHECK(tls_admit_setup(0, true, big, 0, 0) == NULL);                 // plain: no setup
     CHECK(tls_admit_setup(0, false, small, TLS_HEAP_NEEDED, TLS_HEAP_NEEDED) == NULL);
     CHECK(tls_admit_setup(0, false, big, TLS_HEAP_NEEDED, TLS_HEAP_NEEDED) != NULL);
-    size_t need = big + TLS_SETUP_MARGIN;
+    size_t need = big + TLS_SETUP_BASE + TLS_ROOTS_HELD(big);
     CHECK(tls_admit_setup(0, false, big, need, need) == NULL);
     CHECK(tls_admit_setup(0, false, big, need - 1, need) != NULL);
     CHECK(tls_admit_setup(1, false, big, need, need) != NULL);          // one still opening
@@ -181,6 +181,8 @@ TEST(the_roots_file_counts_at_setup) {
     CHECK(why && !strcmp(why, TLS_NO_BLOCK));
     why = tls_admit_setup(0, false, big, need - 1, PLENTY);
     CHECK(why && strstr(why, "not enough free memory for a TLS connection"));
+    // The largest file, all RSA-4096: 25.4 KB beside it while its last root loads.
+    CHECK(TLS_SETUP_BASE + TLS_ROOTS_HELD(big) > 26 * 1024);
 }
 
 // The context is allocated first and may come out of the largest block,

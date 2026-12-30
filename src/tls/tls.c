@@ -124,6 +124,7 @@ struct tls_conn {
     bool relax_dates;               // tls_opts_t.relax_dates (honoured for TLS_SYSTEM only)
     bool tls13_only;                // tls_opts_t.tls13_only: no TLS 1.2 for this one (NTS-KE)
     bool over_wifi;                 // tls_opts_t.over_wifi
+    bool roots_undated;             // a root was left out for its own dates (tls_trust_load())
     bool refused_dates, refused_other;  // verify_cb() refused a certificate: on dates, otherwise
 
     WOLFSSL_CTX *ctx;
@@ -656,7 +657,10 @@ static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
         ok = 1;
     }
     if (!ok && verifying) {
-        if (date_error)
+        // For the system's connection, a server without a root while one was left out for its dates
+        // counts as refused on dates: the clock may be what is wrong. It is refused all the same.
+        if (date_error || (store->error == ASN_NO_SIGNER_E && verifying->use == TLS_SYSTEM &&
+                           verifying->roots_undated))
             verifying->refused_dates = true;
         else
             verifying->refused_other = true;
@@ -752,9 +756,12 @@ static bool setup_session(tls_conn_t *c) {
     bool waived = tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates);
     c->stats.dates_unchecked = waived;
     const char *unused;
-    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what, &unused);
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what, &unused,
+                           &c->roots_undated);
     c->stats.roots_unused = c->extra_root ? NULL : unused;
     if (r != WOLFSSL_SUCCESS) {
+        // No built-in root is in its dates (a build without a card).
+        c->stats.dates_refused = c->use == TLS_SYSTEM && c->roots_undated && tls_root_undated(r);
         wolf_error(c, what, r);
         return false;
     }
@@ -831,6 +838,11 @@ static void handshake_step(tls_conn_t *c) {
                 group ? group : "?", (unsigned)c->stats.heap_peak,
                 (unsigned)c->stats.largest_block);
         c->state = TLS_READY;
+        // The roots, and what the server's chain added to them, have done their work: nothing
+        // checks a certificate after the handshake (no renegotiation, no resumption, no
+        // certificate request later: config/user_settings.h). About 11 KB for tools/root-bundle.sh's
+        // 24 roots, in SRAM on every board.
+        wolfSSL_CTX_UnloadCAs(c->ctx);
 #ifdef SOS_TLS_PROFILE
         prof_report(c, "done");
 #endif
