@@ -262,7 +262,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     # The DHCP server's socket on the board's own network.
     add_executable(test_ap_dhcp test_ap_dhcp.c ${SOS_ROOT}/src/net/ap_dhcp.c ${SOS_ROOT}/src/net/dhcpd.c
         ${SOS_ROOT}/src/net/ap_dns.c ${SOS_ROOT}/src/net/dns_relay.c ${SOS_ROOT}/src/net/dnsd.c
-        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_ap_dhcp PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
     add_test(NAME ap_dhcp COMMAND test_ap_dhcp)
@@ -3425,6 +3425,10 @@ if (TARGET wolfssh_host)
     target_include_directories(test_sftp_readdir_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(test_sftp_readdir_wolfssh PRIVATE WOLFSSH_MAX_SFTP_READDIR=5)
     add_test(NAME sftp_readdir_wolfssh COMMAND test_sftp_readdir_wolfssh)
+    # A request there is no memory for (src/ssh/patches/wolfsftp-no-memory.patch).
+    add_executable(test_sftp_no_memory test_sftp_no_memory.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sftp_no_memory PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sftp_no_memory COMMAND test_sftp_no_memory)
     # Paths of 511 bytes in every SFTP request, and 512 or more refused with a status (#1427).
     add_executable(test_sftp_long_wolfssh test_sftp_long_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_long_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3459,7 +3463,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_wolfssh_psram
-             test_sftp_readdir_wolfssh test_sftp_long_wolfssh
+             test_sftp_readdir_wolfssh test_sftp_long_wolfssh test_sftp_no_memory
              test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
@@ -3708,7 +3712,7 @@ foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sftp_wolfssh_psram test_sshd_drain
-          test_sftp_long_wolfssh
+          test_sftp_long_wolfssh test_sftp_no_memory
           test_sshd_lifecycle test_sshd_rings test_sshd_poll)
     if (TARGET ${t})
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
@@ -3728,6 +3732,7 @@ target_sources(test_rm PRIVATE stub_shell_waits.c)
 target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_long_wolfssh PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_no_memory PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_readdir_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_setstat_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_authlog PRIVATE stub_shell_waits.c)

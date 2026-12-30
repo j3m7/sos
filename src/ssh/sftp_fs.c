@@ -554,7 +554,7 @@ int sftp_fs_chmod(const char *path, unsigned mode) {
         return -1;
     if (fs_set_mode(who, path, mode & 07777) != FS_OK)
         return -1;
-    if (st.uid != 0) {
+    if (st.uid != 0 || path_is_protected(path)) {   // as the shell's chmod (files/modes.c)
         char m[8];
         snprintf(m, sizeof m, "%o", mode & 07777);
         recorded("set the mode of", path, m);
