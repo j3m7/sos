@@ -22,6 +22,11 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# The libFuzzer programs (SOS_FUZZ, below) try several times as many inputs a second with -O1 as
+# without. The host tests' build stays without: there each seed runs with every check in place.
+if (SOS_FUZZ)
+    add_compile_options(-O1)
+endif()
 # MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
 # only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
 # that link the system's OpenSSL (not instrumented: every byte it writes would look
@@ -3611,6 +3616,11 @@ add_test(NAME ext4_checks COMMAND test_ext4_checks)
 add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
 add_test(NAME ext4_joins COMMAND test_ext4_joins)
+# And into long files, whose extents take a tree of two levels.
+add_executable(test_ext4_joins_deep test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_compile_definitions(test_ext4_joins_deep PRIVATE JOINS_DEEP)
+target_link_libraries(test_ext4_joins_deep PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins_deep COMMAND test_ext4_joins_deep)
 # One directory with names of every length coming and going: how a full block of its index is
 # divided (test_ext4_dir_names.c). It also cuts the names' hash short.
 add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
