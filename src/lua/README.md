@@ -130,7 +130,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
   (permissions.md §8): `files_cred_own(script_uid(sh))`, the starter's record with root's,
   a root entry's runner's and no shell's turned into "nobody" (a user's entry's runner is that user), and the start refused when the table has
   no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
-  goes back to `FS_USER` in `finish()`; `user del` stops a script of the removed user's
+  is taken back in `finish()`, after which `cred_of()` says "nobody"; `user del` stops a script of the removed user's
   (`script_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
   a prompt stopped while its shell waits for a line is closed from `script_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
@@ -289,11 +289,11 @@ directory if it is that one.
   out. After `kill` the main loop's `script_host_poll()` does it a second after core 1 is done if
   the job hasn't (`stop_release()`: the client stopped reading, or the job is paused), and that
   output is lost. The job carries the script's number and ends when it finds it gone
-  (`job_gone()`), so it never touches the next script (#1046).
-- **The question going away:** `script_host_poll()` watches it with `shell_question_pending()`.
+  (`job_of()`), so it never touches the next script (#1046).
+- **The question going away:** `script_host_poll()` watches it with `shell_question_pending_by()`.
   Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
   script is stopped. The script stopped from elsewhere (`kill`) while it waits: the question
-  is taken back (`shell_question_drop()`, with what was typed of an answer, so it can't become a
+  is taken back (`shell_question_drop_by()`, with what was typed of an answer, so it can't become a
   command line) and the shell says so. An SSH connection that drops doesn't end the shell: one
   with a question open is detached (`shell_worth_keeping()`), so the script waits for `attach`,
   `kill`, or the release of the detached shell after 30 minutes. `script_host_forget()` and `finish()` clear it

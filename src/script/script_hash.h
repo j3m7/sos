@@ -23,7 +23,7 @@ enum { SCRIPT_HASH_SHA1, SCRIPT_HASH_SHA256, SCRIPT_HASH_SHA384, SCRIPT_HASH_SHA
 #define SCRIPT_HASH_HMAC 0x100u
 #define SCRIPT_HASH_MAX 64                 // the longest digest (SHA-512)
 
-// A script's hash: from the heap, so all NULL at rest.
+// A script's hash. Its parts are from the heap: none at rest.
 typedef struct {
     struct script_hash_ctx *ctx;        // the one running, if any
     fs_file_t *file;                    // sos.hashfile's file, while it's being read, through the file
