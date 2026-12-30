@@ -175,7 +175,7 @@ as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_
 early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
 more work ready (`rm -r` or `tar` with a next item). Its load is the share of wall
 time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
-once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (or two programs that take turns), and is
+once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (or up to four programs that take turns), and is
 sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a prompt line,
 `sos.sleep` or a timer. Interrupt time (the Wi-Fi driver, lwIP, USB) counts as idle when it lands
 in the sleep and as busy when it lands in a pass. The `pass` line keeps the average and the

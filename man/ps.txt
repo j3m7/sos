@@ -8,7 +8,7 @@ DESCRIPTION
     The board has two cores. The first runs SOS itself: the shells, the
     network, the files. The second, core 1, runs a Lua script ('man lua'), a
     job on the SD card such as 'sd check', or compiled programs ('man
-    native'), up to two at once. While one kind runs, no other can start.
+    native'), up to four at once. While one kind runs, no other can start.
 
     'ps' lists what runs on core 1, whoever started it and in whichever
     session:
