@@ -118,7 +118,7 @@ counts as not there yet: a command that starts another one waits for it, up to 0
 The service's answer is a stranger's word. Core 0 copies it once and looks at the copy:
 
 - it took no more than it was given, and made no more than was asked for;
-- it got on: it took something, made something, or says that it failed or is at the end. One empty answer is allowed after a full one, since zlib can't know that nothing is left when input and room run out together;
+- it got on: it took something, made something, or says that it failed or is at the end. One empty answer is allowed after a full one, since zlib can't know that nothing is left when input and room run out together, and the answer to a reset, known by its number, is always empty;
 - for gzip, `unz_finish()` says "whole" only if core 0 has sent all input the caller gave and the service has used it. For zip's data the end comes before the input's, as today, and `unzip` compares size and CRC;
 - in all since the last reset, not more than 1,032 times the input came out, which is as much as the format can give;
 - **a reason is a number,** and core 0 has the text for it. An unknown one is "corrupt data".
