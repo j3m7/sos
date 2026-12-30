@@ -11,8 +11,8 @@
 // deleted first: "no such file") is reported, the rest still go, and the command fails.
 //
 // Refusals, checked for each path before anything of it is deleted: "/", the shell's working
-// directory and anything above it. What a caller may delete is the file layer's test of owner and
-// mode at each call (permissions.md §4): /sys, /var itself and /var/conf are root's, and a
+// directory, the caller's home (and, with sudo, root's), and anything above them. What a caller may
+// delete is the file layer's test of owner and mode at each call (permissions.md §4): /sys, /var itself and /var/conf are root's, and a
 // directory is emptied entry by entry, each tested on its way out.
 //
 // An entry that can't go (open by another command: FS_BUSY; read-only; a path over 511 bytes; a
@@ -35,6 +35,7 @@
 
 #include "pico/stdlib.h"
 
+#include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -213,6 +214,20 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
 
 // --- the command ---------------------------------------------------------------------------------
 
+// Is `path` the home of that user, or above it? By its name alone, whoever has it now: a lookup
+// that failed (files_home_dir()) must not let it go.
+static __attribute__((noinline)) bool is_home(shell_t *sh, const char *path, uint16_t uid,
+                                              const char *name) {
+    char home[SHELL_PATH_MAX];
+    if (shell_user_is_root(uid))
+        snprintf(home, sizeof(home), "%s", CARD_ROOT_HOME);
+    else if (uid == SHELL_UID_NOBODY || !name[0])
+        return false;
+    else
+        snprintf(home, sizeof(home), "%s/%s", CARD_HOME, name);
+    return rm_cwd_within(files_cred(sh), path, home);
+}
+
 // Why `path` (resolved; `dir`: a directory; `in_cwd`: samepath_move(path, sh->cwd)) may not
 // be deleted, or NULL. Checked before anything of it is. The working directories are the live
 // ones, this shell's included.
@@ -223,6 +238,12 @@ static const char *refusal(shell_t *sh, const char *path, bool recursive, bool d
         return "is the current directory or above it";
     if (!recursive && !dir)
         return NULL;                        // a file: no one works in it
+    // Not someone's home, though they aren't in it: `rm -r ~`, meant for a file called ~ (#1771)
+    if (dir && is_home(sh, path, shell_login_uid(sh), shell_login_user(sh)))
+        return "is your home directory or above it";
+    if (dir && shell_uid(sh) != shell_login_uid(sh) &&
+        is_home(sh, path, shell_uid(sh), shell_user(sh)))
+        return "is root's home directory or above it";
     // A directory, even an empty one without -r (`rm *` reaches every one): not one another
     // session or script works in, nor one another rm -r's walk has open.
     const char *why = rm_cwd_refusal(sh, path, who);

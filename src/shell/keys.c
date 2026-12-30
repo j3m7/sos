@@ -6,7 +6,13 @@
 
 #include "shell/keys.h"
 
-enum { ST_NONE, ST_ESC, ST_CSI, ST_SS3, ST_ALT_UTF8 };
+#include <string.h>
+
+// ST_TEXT: in a string's text, ST_TEXT_ESC after an ESC there. ST_STR + 0 to 3, the last: after "ESC ]",
+// "ESC P", "ESC ^" and "ESC _" (strings[]), with no byte of the text yet.
+enum { ST_NONE, ST_ESC, ST_CSI, ST_SS3, ST_ALT_UTF8, ST_TEXT, ST_TEXT_ESC, ST_STR };
+
+static const char strings[] = "]P^_";
 
 #define PARAM_MAX 9999
 
@@ -118,7 +124,38 @@ static int ss3_key(unsigned char c) {
     return KEYS_NONE;
 }
 
+// Does a terminal's answer begin with this? Colours and the clipboard "10;", "52;", titles "l" and
+// "L" ("]"); settings and names "1$r", "1+r", ">|", "!|", "@kitty" ("P"); graphics "G" ("_").
+static bool answer_begins(unsigned kind, unsigned char c) {
+    static const char *const first[] = {"lLI", ">!$@", "", "G"};
+    return (c >= '0' && c <= '9') || (c && strchr(first[kind], c));
+}
+
+void keys_time(keys_t *k, uint32_t now_ms) {
+    k->now_ms = now_ms;
+    uint32_t most = k->state >= ST_STR ? KEYS_STRING_START_MS : KEYS_STRING_MS;
+    if (k->state >= ST_TEXT && now_ms - k->since_ms > most)
+        k->state = ST_NONE;
+}
+
+// In a string's text: dropped, Enter too. An ESC in it that doesn't end it is dropped like the rest.
+static int text_byte(keys_t *k, unsigned char c) {
+    bool ends = c == 0x07 || c == 0x03 || (k->state == ST_TEXT_ESC && c == '\\');
+    k->state = ends || ++k->len >= KEYS_STRING_MAX ? ST_NONE : c == 0x1b ? ST_TEXT_ESC : ST_TEXT;
+    return c == 0x03 ? c : KEYS_NONE;
+}
+
 int keys_feed(keys_t *k, unsigned char c) {
+    if (k->state == ST_TEXT || k->state == ST_TEXT_ESC)
+        return text_byte(k, c);
+    if (k->state >= ST_STR) {
+        if (answer_begins(k->state - ST_STR, c)) {
+            k->state = ST_TEXT;
+            k->len = 1;
+            return KEYS_NONE;
+        }
+        k->state = ST_NONE;                     // Alt+key it was: this byte is the next key's
+    }
     if (c == 0x1b) {
         k->state = ST_ESC;
         return KEYS_NONE;
@@ -151,6 +188,9 @@ int keys_feed(keys_t *k, unsigned char c) {
         } else if (c >= 0xc2 && c <= 0xf4) {    // Alt + a UTF-8 character: drop all of it
             k->state = ST_ALT_UTF8;
             k->skip = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : 1;
+        } else if (strchr(strings, c)) {        // a string, or Alt+key
+            k->state = (unsigned char)(ST_STR + (strchr(strings, c) - strings));
+            k->since_ms = k->now_ms;
         } else {
             k->state = ST_NONE;                 // anything else: Alt+key, dropped
         }

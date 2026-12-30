@@ -15,8 +15,20 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t piece = (size_t)fuzz_byte(&data, &size) % 16 + 1;
 
     keys_t k = KEYS_INIT;
-    for (size_t i = 0; i < size; i++)
-        keys_feed(&k, data[i]);
+    uint32_t ms = 0;
+    for (size_t i = 0; i < size; i++) {
+        if (i % piece == 0)
+            keys_time(&k, ms += (uint32_t)piece * 40);      // a read, with a pause before it
+        int key = keys_feed(&k, data[i]);
+        if (key < KEYS_NONE || key >= KEYS_PAST_LAST || (data[i] == 0x03 && key != 0x03))
+            abort();                                        // Ctrl-C always gets through
+    }
+    // Whatever came, the keyboard is back: after the time, a sequence ends within a few bytes.
+    keys_time(&k, ms + KEYS_STRING_MS + 1);
+    for (int i = 0; i < 4; i++)
+        keys_feed(&k, 'x');
+    if (keys_feed(&k, 'x') != 'x')
+        abort();
 
     termtext_t t = {0};
     char out[16 + 3];                               // termtext_filter: len + 3

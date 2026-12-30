@@ -45,6 +45,9 @@ Console password:
 - **The whole line is root's:** its pipeline, its redirect, `&` and `time` too (`sudo time ...`).
   This differs from Unix, where `sudo a > f` opens `f` as the user. Here the line is one job with
   one identity, and `sudo log > /var/conf/x` does what it says.
+- **A `~` in it is the home of whoever typed it** (the user, 2026-12-30, #1771), as on Linux, and as a
+  relative path starts in their directory: `sudo cp ~/app.conf /var/conf/` copies `alice`'s file. In a
+  script run with `sudo sh <file>` a `~` is root's home, since the script runs as root.
 - **It is the line's first word.** `time sudo ...` and `... | sudo ...` are refused, saying so.
 - **At the prompt of a root shell** it runs the line and asks nothing, so written instructions work in
   both.

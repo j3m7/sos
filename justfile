@@ -73,7 +73,7 @@ test-sdk tcc="build-tcc":
     apps/mail/tests/write.sh {{ quote(tcc) }}
     apps/tests/make.sh {{ quote(tcc) }} mail mail "no accounts" accounts
     apps/irc/tests/test.sh {{ quote(tcc) }}
-    apps/tests/make.sh {{ quote(tcc) }} irc irc "usage: irc"
+    apps/tests/make.sh {{ quote(tcc) }} irc irc "usage: irc" --help
 
 # Every app's package, Tetris, mail, irc and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
