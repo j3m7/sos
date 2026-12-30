@@ -3586,6 +3586,10 @@ add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES}
 target_link_libraries(test_ext4_dir_names PRIVATE sos_ext4_host)
 target_link_options(test_ext4_dir_names PRIVATE -Wl,--wrap=ext2_htree_hash)
 add_test(NAME ext4_dir_names COMMAND test_ext4_dir_names)
+# The blocks an index of a directory leads through (test_ext4_dir_paths.c).
+add_executable(test_ext4_dir_paths test_ext4_dir_paths.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_paths PRIVATE sos_ext4_host)
+add_test(NAME ext4_dir_paths COMMAND test_ext4_dir_paths)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).

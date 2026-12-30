@@ -759,6 +759,17 @@ could happen in blocks of 1 KB. It now returns the first error, and gives all it
 of 4 KB and 1 KB, with the real hash (judged by `sd check` and `e2fsck`) and with one that many names
 share.
 
+### `src/ext4_dir_idx.c`: each block on the way through an index is there once
+
+The way to a name leads from the index's root through at most one node below it to a leaf. The walk
+now takes a node only if it isn't on the way already (`dx_path_has()`), and an addition only a leaf
+that isn't. A node on the way twice is a damaged index, as a wrong limit is; a leaf that is one of the
+nodes is `EIO`. Before an entry is put into a node, its count is compared with the size of a block
+(`dx_node_takes()`), and nothing is moved when there is no place for it. A lookup looks at no more
+leaves than the directory has blocks, as a listing does.
+
+`tests/test_ext4_dir_paths.c`; `tests/fuzz/corpus/ext4/seed-4k-clean-dir-node`.
+
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 
 SOS's fix, a candidate for upstream.
