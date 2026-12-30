@@ -761,7 +761,7 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   which parses them itself (pure C, tested with the host file layer's images). Each group's
   structures must lie inside it, clear of the superblock and descriptor copies, and be shown
   used in the bitmap; the bitmap's free count must equal the descriptor's. A group with
-  BLOCK_UNINIT is skipped (lwext4 clears the flag at every mount, so an SOS volume rarely has
+  BLOCK_UNINIT is skipped (a format clears the flag, so only a damaged SOS volume has
   one). The journal's blocks are allocated in the bitmap, so they are never erased; the header,
   its backup and the partition table lie outside the partition and are never in a range.
 - **Runs** of free blocks are made into sector ranges, aligned inward to the card's allocation
@@ -2337,8 +2337,9 @@ backends.
   replace there is `FS_NOSPC`, since both of its names need room. A file whose flags forbid
   cutting it (append-only, immutable: another system's) is never queued, and lwext4 refuses its
   removal as before; one that gets such a flag after it was queued is passed over, so one entry
-  can't hold up the rest. Any other step failure but memory, the card or room, and blocks more
-  than a step past a queued file's size, are damage: the card goes read-only (decision 34).
+  can't hold up the rest. Any other step failure but memory, the card or room, and blocks
+  still there past where a step cut, are damage: the card goes read-only (decision 34). Blocks past a
+  file's size, which another system preallocated, are cut like the others.
   A non-directory named `/.removing` is damage likewise (SOS formats its cards). A replace is
   `FS_OK` once its rename commits, whatever removing a short displaced file then meets.
   `fs_rename()`'s `FS_RENAME_REPLACE` replaces a file through `ext4_frename_replace()`, and the

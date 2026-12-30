@@ -143,7 +143,7 @@ static block_dev_err_t sd_cmd(sd_card_t *c, cmdSupported cmd, uint32_t arg, bool
     return SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
-static block_dev_err_t read_bytes(sd_card_t *c, uint8_t *buffer, uint32_t length) {
+static block_dev_err_t read_answer(sd_card_t *c, uint8_t *buffer, uint32_t length) {
     (void)c;
     memcpy(buffer, m.ssr, length);
     return SD_BLOCK_DEVICE_ERROR_NONE;
