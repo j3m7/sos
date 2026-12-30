@@ -80,7 +80,7 @@ int ilogbl(long double value) {
       fraction <<= 1;
       shift++;
     }
-    return -1022 - shift;
+    return -1023 - shift; /* SOS: was one off */
   }
 
   if (exponent == 0x7ff)

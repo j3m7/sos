@@ -5,8 +5,13 @@
 #define SCHAR_MIN (-127 - 1)
 #define SCHAR_MAX 127
 #define UCHAR_MAX 255u
+#ifdef __CHAR_UNSIGNED__ /* SOS: as the compiler has it */
+#define CHAR_MIN 0
+#define CHAR_MAX 255
+#else
 #define CHAR_MIN SCHAR_MIN
 #define CHAR_MAX SCHAR_MAX
+#endif
 #define MB_LEN_MAX 4
 
 #define SHRT_MIN (-32767 - 1)

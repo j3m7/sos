@@ -77,6 +77,12 @@ static void maths(void) {
         float y = (float)x, w, p = modff(y, &w);
         printf("  %g %g %g %g %g, %g %g\n", truncf(y), floorf(y), ceilf(y), roundf(y), fabsf(y), p, w);
     }
+    static const double S[] = {0x1p-1023, 0x1p-1074, 0x1.8p-1040, 0x1p-1022, 1.0};
+    for (unsigned i = 0; i < sizeof S / sizeof S[0]; i++) {
+        volatile double x = S[i];
+        printf("%d ", ilogb(x));
+    }
+    printf("\n");
     double inf = HUGE_VAL, nan = inf - inf;
     printf("%d%d%d %d%d%d %d%d%d %d%d\n", !!isnan(nan), !!isinf(nan), !!isfinite(nan), !!isnan(inf), !!isinf(-inf), !!isfinite(inf),
            !!isnan(1.0), !!isinf(1.0), !!isfinite(1.0), !!signbit(-0.0), !!signbit(0.0));
