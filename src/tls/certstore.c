@@ -108,8 +108,9 @@ static certs_state_t read_file(uint8_t **buf, size_t *len, const char **why) {
 // The approved file's SHA-256 is kept in the settings: the field must hold a whole digest.
 _Static_assert(CONFIG_CERTS_HASH_LEN == WC_SHA256_DIGEST_SIZE, "certs_hash holds a SHA-256");
 
-static void sha256(const uint8_t *data, size_t len, uint8_t out[WC_SHA256_DIGEST_SIZE]) {
-    wc_Sha256Hash(data, (word32)len, out);
+// False: not hashed, for want of memory (wolfCrypt keeps its working words in the heap).
+static bool sha256(const uint8_t *data, size_t len, uint8_t out[WC_SHA256_DIGEST_SIZE]) {
+    return wc_Sha256Hash(data, (word32)len, out) == 0;
 }
 
 // The file's size and modification time, or why not. The fs_stat_t (296 bytes) is this frame's
@@ -161,7 +162,12 @@ static certs_state_t read_checked(uint8_t **buf, size_t *len, const char **why) 
     if (st != ST_OK)
         return st;
     uint8_t h[WC_SHA256_DIGEST_SIZE];
-    sha256(*buf, *len, h);
+    if (!sha256(*buf, *len, h)) {
+        heap_release(HEAP_CERTS, *buf);
+        *buf = NULL;
+        *why = "out of memory";
+        return ST_UNREADABLE;
+    }
     if (memcmp(h, settings()->certs_hash, sizeof(h))) {
         heap_release(HEAP_CERTS, *buf);
         *buf = NULL;
@@ -210,7 +216,7 @@ static uint8_t *parse(uint8_t *file, size_t len, certbundle_cert_t *certs, size_
     return *count ? file : NULL;
 }
 
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
@@ -233,6 +239,9 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unu
         int r = tls_load_root_ex(ctx, der + certs[i].off, certs[i].len, dates_ok);
         if (r == WOLFSSL_SUCCESS) {
             loaded++;
+        } else if (r == MEMORY_E) {             // the board's state, not the file's: not noted
+            heap_release(HEAP_CERTS, file);
+            return r;
         } else if (!sk.count++) {
             sk.first = (unsigned)i + 1;
             sk.why = tls_root_error(r);
@@ -244,7 +253,7 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unu
     note(der ? ST_OK : ST_UNREADABLE, why, loaded, &sk);
     if (!loaded)
         *unused = der ? "no certificate in it can be used" : "its certificates can't be read";
-    return loaded;
+    return (int)loaded;
 }
 
 // --- shell ---------------------------------------------------------------------------------------
@@ -293,10 +302,13 @@ static bool describe(shell_t *sh, unsigned n, const uint8_t *der, size_t len) {
         shell_printf(sh, "\n");
     }
     uint8_t fp[WC_SHA256_DIGEST_SIZE];
-    sha256(der, len, fp);
-    shell_printf(sh, "    SHA-256 ");
-    print_hex(sh, fp, sizeof(fp));
-    shell_printf(sh, "\n");
+    if (sha256(der, len, fp)) {
+        shell_printf(sh, "    SHA-256 ");
+        print_hex(sh, fp, sizeof(fp));
+        shell_printf(sh, "\n");
+    } else {
+        shell_printf(sh, "    (out of memory for its SHA-256)\n");
+    }
     wc_FreeDecodedCert(dc);
     heap_release(HEAP_NET, dc);
     return ok;
@@ -372,8 +384,13 @@ static void cmd_approve(shell_t *sh) {
     }
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
     size_t count = 0;
-    sha256(file, len, pending_hash);            // exactly the bytes listed here (before the parse,
-    uint8_t *der = parse(file, len, certs, &count, &why);   // which writes over them)
+    if (!sha256(file, len, pending_hash)) {     // exactly the bytes listed here (before the parse,
+        heap_release(HEAP_CERTS, file);
+        shell_eprintf(sh, "%s: out of memory\n", CERTSTORE_FILE);
+        shell_job_failed(sh);
+        return;
+    }
+    uint8_t *der = parse(file, len, certs, &count, &why);       // which writes over them)
     if (!der) {
         heap_release(HEAP_CERTS, file);
         shell_eprintf(sh, "%s: %s\n", CERTSTORE_FILE, why);
