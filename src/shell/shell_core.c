@@ -5494,18 +5494,25 @@ static void poll_raw(shell_t *sh) {
 // dropped, but read all the same so that a Ctrl-C after a long paste still stops the job (#536).
 #define JOB_PASS_MAX 256
 
-static void poll_job(shell_t *sh) {
+// `stuck`: its output is still going out, so it isn't stepped. Its keys are looked at all the same, for a
+// Ctrl-C or Ctrl-Z, as far as the type-ahead has room (the rest stays in the channel, nothing is lost).
+static void poll_job(shell_t *sh, bool stuck) {
     char buf[32];
     int n;
     bool cancel = false, stop = false;
-    size_t total = 0;
-    while (!cancel && total < JOB_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+    size_t total = 0, max = stuck ? sizeof(sh->ahead.buf) - sh->ahead.len : JOB_PASS_MAX;
+    int (*read)(void *, char *, int) = stuck && sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+    while (!cancel && total < max &&
+           (n = read(sh->ctx, buf, (int)(max - total < sizeof(buf) ? max - total : sizeof(buf)))) > 0) {
         sh->last_input_us = shell_now_us();
         total += (size_t)n;
         for (int i = 0; i < n && !cancel; i++) {
-            if (buf[i] == 0x03)
-                cancel = true;
-            else if (buf[i] == 0x1a)        // Ctrl-Z: stop it (jobs.md §3.4)
+            if (buf[i] == 0x03) {
+                cancel = true;              // what was typed before it goes, what follows it stays
+                sh->ahead.len = 0;
+                sh->ahead.lost = false;
+                stash(sh, buf + i + 1, (size_t)(n - i - 1));
+            } else if (buf[i] == 0x1a)        // Ctrl-Z: stop it (jobs.md §3.4)
                 stop = true;
             else if (sh->ahead.len < sizeof(sh->ahead.buf))
                 stash(sh, &buf[i], 1);
@@ -5514,7 +5521,7 @@ static void poll_job(shell_t *sh) {
         }
     }
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
-    if (total >= JOB_PASS_MAX)
+    if (!stuck && total >= JOB_PASS_MAX)
         loop_due_now();                     // more may wait in the channel: the next pass reads it
     if (stop && !cancel) {
         if (fg_stop(sh)) {                  // the prompt is back; typed-ahead input waits
@@ -5526,8 +5533,6 @@ static void poll_job(shell_t *sh) {
         shell_ahead_drop(sh);
     }
     if (cancel) {
-        sh->ahead.len = 0;
-        sh->ahead.lost = false;
         sh->job.time_cancel = sh->job.timed;
         const char *mark = sh->term.at_line_start ? "^C\n" : "\n^C\n";
         if (sh->job.pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
@@ -5536,6 +5541,11 @@ static void poll_job(shell_t *sh) {
         } else {
             shell_printf(sh, "%s", mark);
         }
+    }
+    if (stuck && !cancel) {
+        if (job_held(&sh->job))             // its time still goes to loop_due(); the output's
+            loop_due(sh->job.wait.at);      // room wakes the loop as it goes out
+        return;                             // step it once that has
     }
     if (!cancel && !stop && job_held(&sh->job)) {
         job_due(&sh->job);
@@ -5626,10 +5636,11 @@ static void poll_fg(shell_t *sh) {
     for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
         pipe_tick(&sh->job.chain->seg[k]);
     if (sh->job.fn) {
-        if (sh->io->out_backlog && sh->io->out_backlog(sh->ctx)) {
-            if (job_held(&sh->job))     // its time still goes to loop_due(); the output's
-                loop_due(sh->job.wait.at);  // room wakes the loop as it goes out
-            return;             // its output is still going out: step it once that has
+        bool stuck = sh->io->out_backlog && sh->io->out_backlog(sh->ctx);
+        if (stuck && sh->job.key) {     // the keys are the program's: it reads them once it is stepped
+            if (job_held(&sh->job))
+                loop_due(sh->job.wait.at);
+            return;
         }
         // The whole of it is the line's (#1014): a `>` file is closed, and the filters write
         // their last lines, after the last step.
@@ -5637,7 +5648,7 @@ static void poll_fg(shell_t *sh) {
         if (sh->job.key)
             poll_raw(sh);
         else
-            poll_job(sh);
+            poll_job(sh, stuck);
         meter_leave(was, shell_now_us());
         if (!sh->job.fn && sh->ahead.len)
             loop_due_now();     // the job ended with input typed during it: the next pass

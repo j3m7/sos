@@ -131,7 +131,9 @@ SFTP's, which has no shell) both ask, so one body decides for both.
 - **Jobs:** a long command (`cat`, `cp`, `ls`, a Lua script) runs as a job,
   `shell_run_job(sh, step, arg)`. `step()` is called once per main-loop pass, does a bounded
   amount of work, and returns false when it has finished. Ctrl-C, or the session ending, calls
-  it with `cancel` so it can clean up. Input typed meanwhile is kept and run afterwards.
+  it with `cancel` so it can clean up. Input typed meanwhile is kept and run afterwards. A job whose
+  output is still going out (`out_backlog`) isn't stepped, but Ctrl-C and Ctrl-Z reach it, until the
+  type-ahead (256 bytes) is full; a full-screen program reads its keys once it is stepped again.
 - **Raw input:** `shell_run_raw(sh, step, key, arg)` runs a job in raw input mode, for
   full-screen programs: every key typed goes to `key()` as it arrives (decoded by `keys.c`)
   instead of being kept for afterwards, and Enter is always `'\r'`. Ctrl-C is an ordinary key
