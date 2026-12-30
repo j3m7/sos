@@ -260,7 +260,7 @@ static const char *read_line(pkg_t *p, span_t line, unsigned number, char last[P
     return NULL;
 }
 
-const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line) {
+const char *pkg_read_head(const char *text, size_t len, pkg_t *p, unsigned *line) {
     memset(p, 0, sizeof(*p));
     *line = 0;
     if (len > PKG_TEXT_MAX)
@@ -274,9 +274,12 @@ const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line) {
         if (why)
             return why;
     }
-    if (*line < 2)
-        return "PKG is cut short";
-    return p->files ? NULL : "no files";
+    return *line < 2 ? "PKG is cut short" : NULL;
+}
+
+const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line) {
+    const char *why = pkg_read_head(text, len, p, line);
+    return why || p->files ? why : "no files";
 }
 
 // --- the index ---------------------------------------------------------------------------------

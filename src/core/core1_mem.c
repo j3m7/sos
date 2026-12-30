@@ -49,10 +49,9 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
         }
     }
     if (want->arena && want->pool == HEAP_POOL_PSRAM) {
-        size_t largest = heap_pool_largest_free(HEAP_POOL_PSRAM);
-        if (largest < core1_mem_piece(want->arena)) {
+        if (!heap_psram_top_fits(core1_mem_piece(want->arena))) {
             if (most)
-                *most = arena_in(largest, 0);
+                *most = arena_in(heap_pool_largest_free(HEAP_POOL_PSRAM), 0);
             return CORE1_MEM_NO_PSRAM;
         }
     }

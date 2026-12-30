@@ -337,6 +337,28 @@ TEST(a_script_starts_again_after_blocks_that_stay) {
         heap_release(HEAP_HEALTH, stay[i]);
 }
 
+// Its own hole does for the next of its size, with nothing else as large: the check before must not refuse it.
+TEST(a_script_starts_again_in_its_own_hole) {
+    fresh();
+    const uint32_t size = 1100 * 1024;
+    begin(size, true);
+    void *beside = heap_alloc_psram_top(HEAP_HEALTH, 2000);     // the hole doesn't grow into what is free below it
+    CHECK(beside != NULL);
+    void *fill[64] = {0};
+    for (int i = 0; i < 64 && psheap_largest_free() >= size / 2; i++)
+        fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, size / 2);
+    CHECK(admit(size, true) != NULL);
+    end();
+    for (int i = 0; i < 3; i++) {
+        CHECK(admit(size, true) == NULL);
+        begin(size, true);
+        end();
+    }
+    for (int i = 0; i < 64; i++)
+        heap_release(HEAP_HEALTH, fill[i]);
+    heap_release(HEAP_HEALTH, beside);
+}
+
 TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     fresh();
     // dev-3 under load (docs/system.md) had 144 KB above the reserve and a largest piece of 88 KB;
@@ -409,6 +431,7 @@ TEST_MAIN(
     RUN(a_psram_start_asks_each_pool_for_its_part);
     RUN(a_psram_start_that_doesnt_fit_says_what_would);
     RUN(a_script_starts_again_after_blocks_that_stay);
+    RUN(a_script_starts_again_in_its_own_hole);
     RUN(an_sram_start_that_doesnt_fit_says_what_would);
     RUN(a_connection_opening_keeps_its_room);
     RUN(a_take_that_fails_holds_nothing);

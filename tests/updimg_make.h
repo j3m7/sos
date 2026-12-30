@@ -11,7 +11,10 @@
 
 #define FIRST 0x138u
 
-static uint8_t img[32768];
+#ifndef IMG_MAX
+#define IMG_MAX 32768
+#endif
+static _Alignas(4) uint8_t img[IMG_MAX];
 static uint32_t len, def;
 
 static void put(uint32_t v) {

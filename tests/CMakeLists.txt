@@ -1138,6 +1138,12 @@ add_executable(test_updwrite test_updwrite.c ${SOS_ROOT}/src/core/updwrite.c
 target_include_directories(test_updwrite PRIVATE ${SOS_ROOT}/src)
 add_test(NAME updwrite COMMAND test_updwrite)
 
+# src/core/updboard.c: the boards an image can be for, against the slots' and the stores' sizes.
+add_executable(test_updboard test_updboard.c ${SOS_ROOT}/src/core/updboard.c)
+target_include_directories(test_updboard PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_updboard PRIVATE FLASHLAYOUT_H="${SOS_ROOT}/src/core/flashlayout.h")
+add_test(NAME updboard COMMAND test_updboard)
+
 # src/core/updrules.c: which images `update install` takes.
 add_executable(test_updrules test_updrules.c ${SOS_ROOT}/src/core/updrules.c
     ${SOS_ROOT}/src/core/slot.c ${SOS_ROOT}/src/core/bootkey.c)
@@ -1834,6 +1840,12 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_k256 PRIVATE wolfcrypt_sp_host OpenSSL::Crypto)
     add_test(NAME k256 COMMAND test_k256)
 
+    # src/core/keyfile.c: signing keys in PEM files, as OpenSSL writes them.
+    add_executable(test_keyfile test_keyfile.c ${SOS_ROOT}/src/core/keyfile.c)
+    target_include_directories(test_keyfile PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_keyfile PRIVATE OpenSSL::Crypto)
+    add_test(NAME keyfile COMMAND test_keyfile)
+
     # src/core/keyadd.c: the keys and signatures pasted for `bootkey add`, against OpenSSL's.
     add_executable(test_keyadd test_keyadd.c ${SOS_ROOT}/src/core/keyadd.c ${SOS_ROOT}/src/core/k256.c
         ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c
@@ -2165,6 +2177,24 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         target_include_directories(test_k1key PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_k1key PRIVATE wolfssl_host OpenSSL::Crypto)
         add_test(NAME k1key COMMAND test_k1key)
+    endif()
+
+    # `verify` (docs/design/signing.md §7) over the card in memory, on images made and signed here.
+    if (TARGET OpenSSL::Crypto)
+        set(SIGN_SRC ${SOS_ROOT}/src/files/imgread.c ${SOS_ROOT}/src/files/keyload.c
+            ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/sha256hw.c fake_sha256.c
+            ${SOS_ROOT}/src/core/keyfile.c ${SOS_ROOT}/src/core/k1key.c ${SOS_ROOT}/src/core/k256.c
+            ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/updrules.c ${SOS_ROOT}/src/core/updboard.c
+            ${SOS_ROOT}/src/core/updtrust.c ${SOS_ROOT}/src/core/bootkey.c ${SOS_ROOT}/src/core/loopwake.c
+            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/progline.c
+            ${SOS_ROOT}/src/shell/charwidth.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/stub_shell_waits.c ${FS_MEM_SRC})
+        add_executable(test_verify test_verify.c ${SOS_ROOT}/src/files/verify.c ${SIGN_SRC})
+        target_include_directories(test_verify PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+        target_compile_definitions(test_verify PRIVATE SOS_UPDATE_INSTALL=1)
+        target_link_libraries(test_verify PRIVATE wolfssl_host OpenSSL::Crypto)
+        add_test(NAME verify COMMAND test_verify)
     endif()
 
     # The TLS handshake's per-certificate yield (#219, WOLFSSL_ASYNC_CERT_YIELD in
@@ -3231,6 +3261,7 @@ if (TARGET wolfcrypt_sp_host)
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/core/heaptag.c)
     sos_fuzz_use(keyadd LINK wolfcrypt_sp_host)
 endif()
+sos_fuzz(keyfile ${SOS_ROOT}/src/core/keyfile.c)    # a signing key's PEM file
 sos_fuzz(fw ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(fw_pass ${SOS_ROOT}/src/net/fw_pass.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
 sos_fuzz(route ${SOS_ROOT}/src/net/route.c ${SOS_ROOT}/src/net/fw.c ${SOS_ROOT}/src/net/prefix.c)
@@ -3264,6 +3295,7 @@ sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_R
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
+        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
@@ -3275,6 +3307,7 @@ if (TARGET wolfcrypt_host)
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
+        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
@@ -3974,7 +4007,8 @@ if (TARGET test_pkg_cmd)
     sos_ext4_twin(test_pkg_cmd NO_TEST)
     sos_split_test(pkg_cmd_ext4 test_pkg_cmd_ext4 stops=stopped_anywhere_it_is_finished_or_undone
         more_stops=a_removal_stopped_anywhere,a_download_stopped,thrown_away_and_stopped
-        two_stops=thrown_away_by_the_next_run,a_removal_of_two_stopped ${PKG_ERRORS})
+        two_stops=thrown_away_by_the_next_run,a_removal_of_two_stopped
+        packing=packing_stopped_anywhere,packing_with_an_error ${PKG_ERRORS})
 endif()
 sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)

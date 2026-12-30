@@ -96,6 +96,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             size_t big = psheap_largest_free();
             check(big <= psheap_largest_block());
             if (big) {
+                check(psheap_top_fits(big));
                 void *p = op & 1 ? psheap_alloc_top(big) : psheap_alloc(big);
                 check(p != NULL);
                 psheap_free(p);

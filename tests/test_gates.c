@@ -191,6 +191,7 @@ static const count_t expected[] = {
     {"net/wifi_cmd.c", 14, 0, 1, 0, 0},            // is_root: `wifi connect` with a network of the board's own
     {"net/wifi_ap_cmd.c", 1, 1, 0, 0, 0},          // `wifi ap`: root; on, off and key: at the console too
     {"pkg/pkgcmd.c", 0, 0, 1, 0, 0},     // the system's area for root, else the user's own home
+    {"pkg/pkgpack.c", 0, 0, 1, 0, 0},    // where the installed cc is looked for: root has no own packages
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
