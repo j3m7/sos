@@ -258,7 +258,7 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
     }
     char err[96];
     snprintf(err, sizeof(err), "%s", tls_error(j->conn));
-    bool untrusted = tls_stats(j->conn)->untrusted;
+    bool untrusted = tls_stats(j->conn)->untrusted, no_memory = tls_stats(j->conn)->no_memory;
     tls_close(j->conn);
     j->conn = NULL;
     if (j->chain_too_long)
@@ -266,6 +266,8 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
                     CHAIN_MAX_CERTS, CHAIN_MAX_BYTES / 1024);
     if (!j->chain_seen || j->chain_n == 0 || j->chain_n > CHAIN_MAX_CERTS)
         return fail(sh, j, "%s:%u: %s; no certificate received", j->host, j->port, err);
+    if (no_memory)
+        return fail(sh, j, "%s: %s", j->host, err);
     if (!untrusted)
         return fail(sh, j, "%s: %s; adding a root wouldn't change that", j->host, err);
     unsigned top = j->chain_n - 1;              // checked above: 1..CHAIN_MAX_CERTS certificates

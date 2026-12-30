@@ -74,7 +74,7 @@ unauthenticated. `timectl set` (root) sets it by hand, the last resort (see
   lists all three.
 - `nts` shows the NTS state (cookies, last key exchange and query). `nts ke [host]` and
   `nts query` run the two steps by hand, for diagnosis; they don't set the clock. Naming another
-  host is root only. Without root, `nts ke` counts as a `timectl sync` for the limit of one in 5
+  host and `nts query` are root only. Without root, `nts ke` counts as a `timectl sync` for the limit of one in 5
   minutes.
 
 ## Trusting the clock

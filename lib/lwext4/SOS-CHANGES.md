@@ -214,8 +214,10 @@ inode 0 (the removal clears it in the cached block both share); otherwise `EIO`.
 
 SOS's rule (docs/design/ext4.md §5.2). `ext4_dir_rm()` returns `ENOTEMPTY`, before it changes
 anything, for a directory with an entry other than `.` and `..`; upstream's removes the tree under
-it. `ext4_dir_is_empty()` gives the same answer by inode number, for the file layer to ask first.
-The walk of the tree is left as it was, and no longer goes down.
+it. `ext4_dir_is_empty()` gives the same answer by inode number, for the file layer to ask first: 256
+blocks at a time, `EAGAIN` between them, so that its caller can do something in between.
+The walk of the tree is left as it was, and no longer goes down. The directory the name is taken from
+is the one the path led through, not what `..` says.
 
 ### `src/ext4_balloc.c`, `src/ext4_ialloc.c`: freeing what is free is EIO
 
@@ -834,10 +836,11 @@ share.
 
 The way to a name leads from the index's root through at most one node below it to a leaf. The walk
 now takes a node only if it isn't on the way already (`dx_path_has()`), and an addition only a leaf
-that isn't. A node on the way twice is a damaged index, as a wrong limit is; a leaf that is one of the
-nodes is `EIO`. Before an entry is put into a node, its count is compared with the size of a block
-(`dx_node_takes()`), and nothing is moved when there is no place for it. A lookup looks at no more
-leaves than the directory has blocks, as a listing does.
+that isn't, and that isn't one of the root's nodes (`dx_root_names()`). A node on the way twice is a
+damaged index, as a wrong limit is; a leaf that is one of the nodes is `EIO`. Before an entry is put
+into a node, its count is compared with the size of a block (`dx_node_takes()`), and nothing is moved
+when there is no place for it. A lookup looks at no more leaves than the directory has blocks, as a
+listing does.
 
 `tests/test_ext4_dir_paths.c`; `tests/fuzz/corpus/ext4/seed-4k-clean-dir-node`.
 
@@ -849,6 +852,32 @@ SOS's fix, a candidate for upstream.
 mount to the next. When a larger card had got so many files that it was past the last group of a
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
+
+### `src/ext4_dir_idx.c`, `include/ext4.h`: how much of an index one call walks
+
+A look-up, and a step of a listing, go on to the next leaf while names of one hash may be there: at
+most `DX_CHAIN_MAX` (640) leaves. A directory takes no more names of a hash that has `DX_CHAIN_FULL`
+(512) leaves: `ext4_dir_dx_takes()` says so, `ENOSPC`, before a call changes anything. A listing
+expects the leaves in the order of their hashes, and passes at most `DX_STRAY_MAX` (8) whose names all
+belong before them. Past either the index counts as damaged, as elsewhere. Blocks whose names were all
+removed are ordinary: after `DX_EMPTY_STEP` (256) of them, leaves of a hash it has passed among them,
+`ext4_dir_entry_after()` answers `EAGAIN` with the key to go on from, so that its caller can do
+something in between; `fs_ext4.c` feeds the watchdog there.
+
+`tests/test_ext4_bounds.c`.
+
+### `src/ext4.c`: a write that stops keeps the blocks it wrote (`ext4_fwrite()`)
+
+When a block can't be had, the call keeps what it wrote and the file's new size. It does so once
+the data of those blocks is written; if that fails, the call ends with the error, as any other.
+
+`tests/test_ext4_bounds.c`.
+
+### `src/ext4_extent.c`: damage found while a file is cut is `EIO`
+
+`ext4_extent_remove_space()` returns it to the caller.
+
+`tests/test_ext4_bounds.c`.
 
 ### `src/ext4_dir_idx.c`: a read that fails isn't a damaged index
 
