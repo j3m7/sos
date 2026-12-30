@@ -16,6 +16,8 @@
 #      src/ssh/sftp_wolf.c sets WOLFSSH_MAX_FILENAME to 512 for wolfsftp.c alone): the client's
 #      saved offsets check a name against their own field, and a path too long is answered with
 #      FAILURE by every request.
+#   5. wolfsftp-no-memory.patch: SOS's own: a request there is no memory for ends the session, with
+#      WS_MEMORY_E as the reason.
 # src/internal.c (SOS_WOLFSSH_INTERNAL_C; it takes the place of upstream's in the wolfSSH sources
 # of the firmware, cmake/wolfssh_pico.cmake, and of the host tests):
 #   1. wolfssh-kex-key-init.patch: upstream commit 505df91 (the key exchange frees only the keys
@@ -53,7 +55,8 @@ function(sos_wolfsftp_patched root)
         ${SOS_WOLFSSH_PATCHES}/wolfsftp-dirs-full.patch
         ${SOS_WOLFSSH_PATCHES}/wolfsftp-readdir-bound.patch
         ${SOS_WOLFSSH_PATCHES}/wolfsftp-permission-denied.patch
-        ${SOS_WOLFSSH_PATCHES}/wolfsftp-long-paths.patch)
+        ${SOS_WOLFSSH_PATCHES}/wolfsftp-long-paths.patch
+        ${SOS_WOLFSSH_PATCHES}/wolfsftp-no-memory.patch)
     set(SOS_WOLFSFTP_C ${out} PARENT_SCOPE)
 endfunction()
 

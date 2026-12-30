@@ -70,6 +70,12 @@ typedef struct {
 } tls_prof_t;
 #endif
 
+// The most pieces of data that the calls into wolfSSL take from a connection in one pass of the main
+// loop (io_recv()), not counting those that brought the caller data: a record is two, its header and
+// the rest, or more if it is still arriving. Then they return with what there is, and the next pass
+// carries on where they stopped (step_begin(), step_end()).
+#define TLS_PASS_TAKES 16
+
 #define TLS_HOST_MAX  63
 #define TLS_ALPN_MAX  31
 
@@ -96,6 +102,10 @@ struct tls_conn {
     struct tcp_pcb *pcb;
     ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; rx_window bytes
     uint32_t rx_window;             // the TCP receive window (net/tcpwnd.h)
+    uint32_t takes_pass;            // the pass (loop_pass_now()) that takes_left is for
+    uint8_t takes_left;             // io_recv() calls that may still have data from it (TLS_PASS_TAKES)
+    uint8_t takes_were;             // takes_left as the running step began
+    bool took_all;                  // the running step asked for more than that
 
     // tls_open_ex()'s options: one extra trust anchor for this connection's context only (a
     // copy, freed with it), and who gets the server's chain.
@@ -275,6 +285,10 @@ static void tcp_err_cb(void *arg, err_t err) {
 static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     (void)ssl;
     tls_conn_t *c = ctx;
+    if (!c->takes_left) {
+        c->took_all = true;
+        return WOLFSSL_CBIO_ERR_WANT_READ;
+    }
     cyw43_arch_lwip_begin();
     size_t n = ssh_ringbuffer_used(&c->rx);
     if (n == 0) {
@@ -295,11 +309,34 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     if (c->pcb)
         tcp_recved(c->pcb, (u16_t)n);           // n <= rx size < 64K
     cyw43_arch_lwip_end();
+    c->takes_left--;
 #ifdef SOS_TLS_PROFILE
     c->prof.bytes += (uint32_t)n;
 #endif
     meter_net_in((uint32_t)n);
     return (int)n;
+}
+
+// Around each call into wolfSSL that reads: they take TLS_PASS_TAKES pieces at most in a pass. If one
+// wanted more, no event will come for what has arrived already, so the step wakes the loop itself.
+static void step_begin(tls_conn_t *c) {
+    uint32_t pass = loop_pass_now();
+    if (c->takes_pass != pass) {
+        c->takes_pass = pass;
+        c->takes_left = TLS_PASS_TAKES;
+    }
+    c->takes_were = c->takes_left;
+    c->took_all = false;
+}
+
+// `data`: the call gave its caller some. The record that it was in doesn't count, so a caller may read
+// as much as there is, but the records without data between do.
+static void step_end(tls_conn_t *c, bool data) {
+    unsigned took = (unsigned)(c->takes_were - c->takes_left);     // 0: it was in wolfSSL's buffer
+    if (data)
+        c->takes_left = (uint8_t)(c->takes_left + (took < 2 ? took : 2));
+    if (c->took_all)
+        loop_wake(WAKE_NET);
 }
 
 static int io_send(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
@@ -741,7 +778,9 @@ static void handshake_step(tls_conn_t *c) {
 #endif
     uint64_t t0 = time_us_64();
     verifying = c;
+    step_begin(c);
     int r = wolfSSL_connect(c->ssl);
+    step_end(c, false);
     verifying = NULL;
     uint32_t dt = (uint32_t)(time_us_64() - t0);
     if (dt > c->stats.longest_step_us)
@@ -837,6 +876,8 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     c->deadline_us = time_us_64() + (uint64_t)timeout_ms * 1000;
     c->heap_base = cryptoheap_in_use();
     c->state = TLS_RESOLVING;
+    c->takes_pass = loop_pass_now();
+    c->takes_left = TLS_PASS_TAKES;
     if (strlen(host) > TLS_HOST_MAX || (alpn && strlen(alpn) > TLS_ALPN_MAX)) {
         fail(c, "host name or ALPN too long");
         return c;
@@ -1092,7 +1133,9 @@ int tls_read(tls_conn_t *c, void *buf, size_t len) {
         return -1;
     if (c->plain)
         return plain_read(c, buf, len);
+    step_begin(c);
     int r = wolfSSL_read(c->ssl, buf, (int)len);
+    step_end(c, r > 0);
     if (r > 0)
         return r;
     int err = wolfSSL_get_error(c->ssl, r);

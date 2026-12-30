@@ -469,6 +469,7 @@ static bool work(tunnel_t *w, uint64_t now_ms) {
         w->stats.ever = true;
         w->stats.session_ms = now_ms;
         w->stats.tries = 0;
+        w->stats.bad_responses = 0;
         return true;                        // the keepalive that opens it
     case WG_STEP_BAD_RESPONSE:
         w->stats.bad_responses++;
