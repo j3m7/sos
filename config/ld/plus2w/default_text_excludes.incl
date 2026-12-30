@@ -94,6 +94,10 @@ sos_hot_lua_end = .;
 
 /* Reading and writing files, listing directories: the card, ext4, ls. (Its cipher is in RAM, see below.) */
 sos_hot_files_start = .;
+    /* AES was here, and at the end, until it went to RAM. The gaps keep its neighbours where they were in the cache, and
+     * the speeds measured for them (docs/design/code-placement.md §2). A function added to the group can take from a
+     * gap; when the groups are next laid out anew, the gaps can go. */
+    . = . + 3284;
     *sdcrypt.c.o(.text.sdcrypt_decrypt .text.sdcrypt_decrypt.*)
     *crc.c.o(.text.crc16ibm_3740_word .text.crc16ibm_3740_word.*)
     *timer.c.o(.text.time_us_64 .text.time_us_64.*)
@@ -137,7 +141,9 @@ sos_hot_files_start = .;
     *printf.c.o(.text._ntoa_format .text._ntoa_format.*)
     *ls.c.o(.text.long_text .text.long_text.*)
     *timeconv.c.o(.text.timeconv_to_cal .text.timeconv_to_cal.*)
+    . = . + 988;
     *sdcrypt.c.o(.text.sdcrypt_encrypt .text.sdcrypt_encrypt.*)
+    . = . + 1028;
 sos_hot_files_end = .;
 
 /* C's maths library goes to RAM (the next line, the SDK's). Not these files of it, which only Python uses

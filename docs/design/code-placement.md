@@ -122,7 +122,8 @@ flash and its cache. With GCM alone in RAM the download beside the streaming too
 How: the two lists in `config/ld/plus2w/` keep these functions and tables out of flash, and
 `config/ld/section_default_data.incl` puts them at the start of the code in RAM, which is write-protected (core0-mpu.md §4) and
 in front of what a script's task may read. `cmake/aes-place.cmake` checks every link, on both boards.
-The files group is 4 KB shorter for it, so its other functions have new places in the cache. Their speed wasn't measured again.
+In the files group gaps of the same size are left where AES was, 5.2 KB of flash: so every other function of both
+groups has the address it had, and the times above still hold for them.
 
 ## 3. Keeping the list
 
