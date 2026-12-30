@@ -2630,7 +2630,7 @@ TEST(keys_behind_a_line_that_waits_reach_its_program) {
     in[at + 3] = in[at + 200] = 'F';
     in[at + 299] = '\x11';
     fake.in = in;
-    fake.in_len = at + 300;
+    fake.in_len = (size_t)at + 300;
     fake.in_pos = 0;
     shell_poll(&sh);
     CHECK(!shell_job_running(&sh));
