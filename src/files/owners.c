@@ -25,6 +25,39 @@ typedef struct {
     uint32_t uids[UIDS_MAX];
 } work_t;
 
+// The bytes of the UTF-8 character at `p` that may be shown; 0 for a control character (C0, DEL,
+// C1) or a byte that is no UTF-8.
+static size_t shown(const unsigned char *p) {
+    if (*p < 0x80)
+        return *p >= 0x20 && *p != 0x7f;
+    size_t n = *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3
+             : *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
+    for (size_t i = 1; i < n; i++)
+        if ((p[i] & 0xc0) != 0x80)
+            return 0;
+    return n == 2 && *p == 0xc2 && p[1] < 0xa0 ? 0 : n;
+}
+
+// A name on a card may hold any byte but '/' and NUL: each that could end a line or steer a
+// terminal becomes '?', in place, so the person and the log get the same line.
+static void clean(char *line) {
+    char *to = line;
+    for (const unsigned char *p = (const unsigned char *)line; *p;) {
+        size_t n = shown(p);
+        if (n) {
+            memmove(to, p, n);
+            to += n;
+            p += n;
+        } else {
+            // Looked at before the '?' goes in: `to` may be where `p` is.
+            size_t skip = *p == 0xc2 && p[1] >= 0x80 && p[1] < 0xa0 ? 2 : 1;
+            *to++ = '?';
+            p += skip;
+        }
+    }
+    *to = '\0';
+}
+
 static void say(stage_say_fn fn, void *arg, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
@@ -35,6 +68,7 @@ static void say(stage_say_fn fn, void *arg, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
+    clean(line);
     fn(line, arg);
 }
 

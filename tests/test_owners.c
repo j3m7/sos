@@ -722,6 +722,40 @@ TEST(a_card_whose_owners_file_is_lost_is_taken_only_by_name) {
     CHECK_EQ(changes(), before);
 }
 
+// A name on a foreign card may hold any byte but '/' and NUL. What is said of it has no control
+// character, raw or as UTF-8, to forge or hide a line before the question.
+TEST(a_name_is_said_without_its_control_characters) {
+    static const char *const names[] = { "a\nb", "c\x1b[2J", "d\x9b" "1m", "e\xc2\x9b" "1m",
+                                         "f\x7f", "g\xc3\xa9" };
+    static const char *const said_as[] = { "a?b", "c?[2J", "d?1m", "e?1m", "f?", "g\xc3\xa9" };
+    formatted(THEIRS);
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/home/%s", names[i]);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+        snprintf(path, sizeof(path), "/%s", names[i]);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, 1000, 1000), FS_OK);
+    }
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_OWNERS), FS_OK);
+    for (int adopting = 0; adopting < 2; adopting++) {
+        said[0] = '\0';
+        if (adopting)
+            CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+                     OWNERS_ADOPT_DONE);
+        else
+            CHECK_EQ(owners_adopt_lost_show(&FS_ROOT, OURS, say, NULL), OWNERS_ADOPT_DONE);
+        for (unsigned i = 0; i < sizeof(said_as) / sizeof(said_as[0]); i++) {
+            char want[64];
+            snprintf(want, sizeof(want), "/home/%s", said_as[i]);
+            CHECK(strstr(said, want) != NULL);
+        }
+        CHECK(strstr(said, "a\nb") == NULL);
+        CHECK(!strpbrk(said, "\x1b\x7f\x9b"));
+    }
+}
+
 // A card with no file, unread at the mount for a passing reason: neither takes it, then or later.
 TEST(a_card_without_the_file_is_not_taken_for_one_unread_mount) {
     formatted(THEIRS);
@@ -1152,6 +1186,7 @@ TEST_MAIN(
     RUN(adopt_is_root_alone);
     RUN(an_owners_file_that_cant_be_read_is_not_another_configurations);
     RUN(a_card_whose_owners_file_is_lost_is_taken_only_by_name);
+    RUN(a_name_is_said_without_its_control_characters);
     RUN(a_card_without_the_file_is_not_taken_for_one_unread_mount);
     RUN(no_memory_or_a_failed_open_of_the_owners_file);
     RUN(a_users_directory_is_the_users_or_not_there);
