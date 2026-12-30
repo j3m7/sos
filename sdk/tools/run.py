@@ -12,7 +12,7 @@ a space between: a character, `space`, `left` and the like, `.500` for 500 ms wi
 `40x12` makes the terminal 40 columns by 12 rows. At its end
 Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
-their port 465 to the other, SECRETS="name=secret ..." are the user's,
+their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words"."""
 import base64
@@ -264,7 +264,7 @@ class Program:
             s.setblocking(False)
             # The socket, TLS, its secret sent, waits it takes to open, failed, whether the next write is refused once, still to
             # start TLS.
-            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True, flags == 2]
+            self.conns[free[0]] = [s, flags == 1, False, 2, failed, True, flags == 2, port]
             return free[0]
         if n == 46:
             return self.put(a[0], os.urandom(min(a[1], 256)))
@@ -302,11 +302,13 @@ class Program:
                 return -9
             s, tls, sent = self.conns[handle][:3]
             name = name.rstrip(b"\0").decode()
-            if not tls or sent or name not in self.secrets:
-                return -13 if not tls else -16 if sent else -2
+            mine = next((k for k in self.secrets if k.partition("@")[0] == name), None)
+            other = mine and "@" in mine and int(mine.partition("@")[2]) != self.conns[handle][7]
+            if not tls or sent or not mine or other:
+                return -13 if not tls or other else -16 if sent else -2
             if self.refuses(handle):
                 return -11
-            line = text[:before] + self.secrets[name].encode() + text[before:before + after]
+            line = text[:before] + self.secrets[mine].encode() + text[before:before + after]
             self.conns[handle][2] = True
             s.sendall(base64.b64encode(line) if form == 2 else line)
             return 0

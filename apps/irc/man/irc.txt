@@ -78,11 +78,11 @@ WHAT IT SHOWS
     terminal.
 
 THE SAVED SETTINGS
-    They are in irc.conf in your home directory, which only you can read, and
-    hold the secret's name, never a password. The irc that was part of the
-    firmware kept a sealed password there: that can't be carried over: irc
-    says how to store it. The rest of such a file is used,
-    unless the server's name is longer than 63 characters.
+    They are in irc.conf in your home directory, which only you can read. The
+    line 'secret=' there has the secret's name; a password is never in it.
+    The irc that was part of the firmware kept a sealed password there: that
+    can't be carried over, and irc says how to store it. The rest of such a
+    file is used, unless the server's name is longer than 63 characters.
 
     Without a home directory there is no place to save them: give the server
     and the nickname each time. Root's programs run as "nobody", so root has

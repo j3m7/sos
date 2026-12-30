@@ -327,7 +327,8 @@ int main(int argc, char **argv) {
         return setup_show();
     if (argc == 2 && !strcmp(argv[1], "forget"))
         return setup_forget();
-    if (argc == 1 && !setup_load(&conf))
+    bool old = false;
+    if (argc == 1 && !setup_load(&conf, &old))
         return 1;
     int bad = argc == 1 ? 0 : arguments(argc, argv);
     if (bad)
@@ -383,6 +384,8 @@ int main(int argc, char **argv) {
     view_close();
     if (why[0]) {
         fprintf(stderr, "irc: %s:%u: %s\n", conf.host, (unsigned)conf.port, why);
+        if (no_secret && old)
+            fprintf(stderr, SETUP_OLD_PASSWORD);
         if (no_secret)
             setup_how_to_add(stderr, &conf, other_secret);
         if (untrusted)

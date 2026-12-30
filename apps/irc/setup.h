@@ -10,8 +10,10 @@
 
 #include "irc_conf.h"
 
-// What `irc` alone connects with. False: there is none, and it has said why.
-bool setup_load(irc_conf_t *c);
+// What `irc` alone connects with. False: there is none, and it has said why. *old: the file is the
+// built-in client's, with a password that no program can open.
+bool setup_load(irc_conf_t *c, bool *old);
+#define SETUP_OLD_PASSWORD "irc: the password saved by the built-in irc can't be carried over\n"
 
 // How the account's password is stored, as `mail add` says it. `other`: there is a secret of that name for another server.
 void setup_how_to_add(FILE *to, const irc_conf_t *c, bool other);
