@@ -824,11 +824,14 @@ def sshd_tcp():
           ack(0) + service(2))       # no time passes: the adjust's recv wakes it, not the poll
     # SFTP replies that fill TCP's send buffer while the client ACKs nothing: the session
     # waits for the sent callback (WS_WANT_WRITE), then the ACKs let it finish.
+    # The size decides whether tcp-full still finds the session that never rests when
+    # sftp_stuck_sending() (server.c) always says no: check that after any change here.
+    size = 7984
     p8 = lambda s: ssh_str(s.encode())
     big = [fx(3, 1, p8("/home/me/big") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) + attrs()),
-           fx(6, 2, handle(0) + struct.pack(">Q", 0) + ssh_str(b"b" * 8000)), fx(4, 3, handle(0)),
+           fx(6, 2, handle(0) + struct.pack(">Q", 0) + ssh_str(b"b" * size)), fx(4, 3, handle(0)),
            fx(3, 4, p8("/home/me/big") + struct.pack(">I", FXF_READ) + attrs())]
-    big += [fx(5, 5 + i, handle(1) + struct.pack(">QI", 0, 8000)) for i in range(3)]
+    big += [fx(5, 5 + i, handle(1) + struct.pack(">QI", 0, size)) for i in range(3)]
     full = bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048))
     # The same with an end the fuzzer found.
     write("sshd_tcp", "sftp-stuck-write-found2",
