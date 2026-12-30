@@ -58,8 +58,8 @@ NOTES
     interrupted save never leaves half a file; after a power cut 'edit <file>'
     picks the text up from the copy and says so. If two people edit the same
     file, the last save wins. Text that is only in <file>.~edit (recovered,
-    or after "only saved as") stays there until a save through <file>.~save
-    is in place.
+    or after "only saved as") is replaced only by a whole newer copy. A
+    <file>.~save is a save that never got its name: look before removing it.
 
     Files with CRLF line ends keep them. Control characters, invalid UTF-8 and
     invisible or bidi characters show as '?' and are kept as they are. Wide

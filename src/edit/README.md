@@ -296,10 +296,11 @@ save.
   rename fails the text stays "modified", so quitting warns and Ctrl-S tries again. `edit <file>`
   opens `<file>.~edit` when the file isn't there, or is older: a finished save that wasn't renamed,
   or one cut short, which the message says may be incomplete.
-- **A `<file>.~edit` that alone holds text** (recovered, or left by a failed rename) is not written
-  again: the next save goes into `<file>.~save`, and `.~edit` is removed once that is in place. So
-  the last text saved is whole under one name or another, whatever fails. A `.~save` that a power
-  cut left is someone's file to the next session, which says it is in the way.
+- **A `<file>.~edit` that alone holds text** (recovered, or left by a failed rename) is never
+  written in place or removed: the next save goes into the first free of `<file>.~save`,
+  `.~save2` ... `.~save9`, is renamed over `.~edit`, and then over the file. So the last text saved
+  is whole under one name or another, whatever fails. A card too full for a replacing rename has
+  the old name removed first. `edit <file>` says when a `.~save` is newer than what it opened.
 
 ## `view.c`: the `more` command, `edit_view()`
 
