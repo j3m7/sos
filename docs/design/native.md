@@ -260,7 +260,7 @@ For either:
 - **If the fix-up touches code** (YAFF's doesn't), that code is writable and not executable until
   it is done, and a system call ("seal") then makes it read-only and executable, once. The code
   doing the fix-up is in a region of its own, read-only and executable from the start.
-- **Sizes:** the arena is 2 MB by default, as for a script, or larger if the file asks for more (§12.1); an
+- **Sizes:** the arena is what the file asks for, or 2 MB, as for a script, if it says nothing (§12.1); an
   option on the command line gives another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
   nothing asking to be both writable and executable, and a mark with the version of §5's calls.
