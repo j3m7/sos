@@ -1121,7 +1121,8 @@ below, on a plain card.
   caller's buffer allows. The `tar x` and SFTP paths have it already.
 - **Removal in steps** (E4).
 - **A directory past 64 blocks without an index is `EIO`** (the linear-walk patch), so the
-  layer reports it as `FS_CORRUPT`.
+  layer reports it as `FS_CORRUPT`. (Since 2026-12-30 SOS doesn't let one grow that far: a
+  directory gets its index with its second block, and one with 64 full plain blocks is `FS_NOSPC`.)
 - **After a failed commit, the mount is not trusted** (the commit patch): the card goes
   read-only until the next mount, as after an allocation failure inside a transaction
   (decision §12, 32; phase 1 said unmount, then remount).
@@ -2090,6 +2091,9 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
         others still fit in the reserve. A `mkdir` that splits nothing asks for 62 KB, 4 more than
         before; so does a create in a directory without an index, which another system can make, when
         its first four blocks are full.
+      - Such a directory of one block gets its index when that block is full. Measured the same way:
+        a `mkdir` that does it takes 83,624 bytes, a create 61,464 and a move 57,032. The calls hold
+        what they do for an index that grows.
       - The sort of a split asked for 5.5 KB in one piece on the host, which no held block could
         meet; it asks for one block now.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
