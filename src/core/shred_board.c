@@ -288,7 +288,7 @@ void shred_board_finish(const shell_io_t *io) {
     }
     if (r.again) {
         char text[SHREDRUN_WAITING_MAX];
-        shredrun_waiting(text, health_gate(HEALTH_GATE_KEYS));
+        shredrun_waiting(text, &r, health_gate(HEALTH_GATE_KEYS));
         wait_unplugged("", text);
     }
     report_save(&r);

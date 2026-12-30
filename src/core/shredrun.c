@@ -54,7 +54,7 @@ static bool usable_secret(const shredrun_ops_t *ops) {
 
 // A page that goes wrong is overwritten, and the next one tried: without a secret the board is
 // locked out, so there is nothing to keep the pages for.
-static bool new_secret(const shredrun_ops_t *ops, bool *in_the_way) {
+static bool new_secret(const shredrun_ops_t *ops, shred_report_t *report, bool *in_the_way) {
     *in_the_way = false;
     for (unsigned n = 0; n < ROOTOTP_PAGES; n++) {
         rootburn_report_t rep;
@@ -63,6 +63,7 @@ static bool new_secret(const shredrun_ops_t *ops, bool *in_the_way) {
         if (rep.result == ROOTBURN_OK || rep.result == ROOTBURN_RELOCKED || rep.result == ROOTBURN_HAS_SECRET)
             return true;
         *in_the_way = rep.result == ROOTBURN_EARLIER_LOCK;
+        report->no_random = rep.result == ROOTBURN_RANDOM;
         if (rep.nothing_landed || !rep.wrote)
             return false;
         shredotp_report_t again;
@@ -112,7 +113,7 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
     if (ops->console_only(ops->ctx) && !rep->otp.secret_left && find(ops) != ROOTOTP_FOUND) {
         ops->say("a new root secret... ");
         bool in_the_way;                // an earlier page that can't be locked: no start changes that
-        rep->new_secret = new_secret(ops, &in_the_way);
+        rep->new_secret = new_secret(ops, rep, &in_the_way);
         rep->locked_out = !rep->new_secret;
         rep->again = rep->locked_out && !in_the_way && find(ops) == ROOTOTP_NONE_YET;
         ops->say(rep->new_secret ? "done\n" : rep->again ? "FAILED\n"
@@ -121,10 +122,10 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
     rep->no_keys = !usable_secret(ops);
 }
 
-void shredrun_waiting(char out[SHREDRUN_WAITING_MAX], const char *check) {
-    snprintf(out, SHREDRUN_WAITING_MAX, "The data is gone. This board waits for a new root secret, and can't be used without: "
-             "%s%s.", check ? "the\nself-check failed that new keys need: " : "a write to\nthe chip didn't take",
-             check ? check : "");
+void shredrun_waiting(char out[SHREDRUN_WAITING_MAX], const shred_report_t *rep, const char *check) {
+    snprintf(out, SHREDRUN_WAITING_MAX, "The data is gone. This board waits for a new root secret, and can't be used until it "
+             "has one.\n%s%s.", check ? "A self-check that new keys need has failed: " : rep->no_random
+             ? "The chip gave no good random numbers for it" : "A write to the chip didn't take", check ? check : "");
 }
 
 const char *shredrun_ending(const shred_report_t *rep) {

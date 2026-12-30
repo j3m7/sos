@@ -491,10 +491,22 @@ TEST(two_cuts_around_the_new_secret) {
 
 TEST(waiting_says_for_what) {
     char text[SHREDRUN_WAITING_MAX];
-    shredrun_waiting(text, "crypto-ssh");
-    CHECK(strstr(text, "waits for a new root secret") && strstr(text, "need: crypto-ssh."));
-    shredrun_waiting(text, NULL);
-    CHECK(strstr(text, "didn't take."));
+    shred_report_t rep;
+    for (unsigned kind = 0; kind < 2; kind++) {
+        board(true, true);
+        begin(0);
+        if (kind == 0)
+            no_random = true;
+        else
+            refuse_row = ROOTOTP_ROW(1, 0);
+        CHECK(start(&rep) && rep.again);
+        no_random = false;
+        shredrun_waiting(text, &rep, NULL);
+        CHECK(strstr(text, "waits for a new root secret"));
+        CHECK(strstr(text, kind ? "A write to the chip didn't take." : "no good random numbers for it."));
+        shredrun_waiting(text, &rep, "crypto-ssh");
+        CHECK(strstr(text, "has failed: crypto-ssh."));
+    }
 }
 
 // What the console says at the end is what the board can do then.
