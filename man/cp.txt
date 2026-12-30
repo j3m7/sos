@@ -42,7 +42,8 @@ DESCRIPTION
     the exception), and the card can't be unmounted or formatted. A long
     copy is synced to the card about once a second, so 'ls -l' shows how far
     it has got. If the card fills during the copy, cp says 'the card is
-    full' and removes the .part. A new <to> takes the source's mode less
+    full' and removes the .part; when it can't remove it, it says where it is
+    left and why. A new <to> takes the source's mode less
     group and others' write, and is owned by whoever copies; a <to> that was
     there keeps its mode (a script stays one to run). The .part is private
     until it takes that mode.
