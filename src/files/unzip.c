@@ -79,7 +79,6 @@ typedef struct {
     size_t out_len;                 // deflated: out_buf[0..out_len) decoded, not yet written. It
                                     // is gathered until out_buf is full, so that every write
                                     // but a file's last is a whole 4 KB at a block's edge
-    unsigned bad;                   // entries whose data was bad
     size_t line_len;                // -l: a line in x.line waiting for room
     zip_entry_t e;
     gz_t gzs;
@@ -134,7 +133,7 @@ static bool end_step(shell_t *sh, zipjob_t *j, const char *why, bool now) {
         if (why)
             shell_eprintf(sh, "stopped: %s\n", why);
     }
-    if (why || j->bad || j->x.too_deep)
+    if (why || j->x.failed)
         shell_job_failed(sh);
     return job_end(j);
 }
@@ -334,7 +333,6 @@ static bool flush_line(shell_t *sh, zipjob_t *j) {
 // The current file's data is bad: its .part deleted, the run goes on.
 static void drop(shell_t *sh, zipjob_t *j, const char *why) {
     extract_file_drop(sh, &j->x, why);
-    j->bad++;
     j->packed += j->left;                   // what isn't read is behind, for the progress line
     j->left = 0;
     j->state = Z_ENTRY;
@@ -381,7 +379,11 @@ static const char *start_entry(shell_t *sh, zipjob_t *j) {
     const zip_entry_t *e = &j->e;
     const char *why = entry_refused(e);
     if (why) {
-        extract_skip(sh, &j->x, e->name, why);
+        // A link, device, FIFO or socket is not a file this could have made (as `tar x`).
+        if (e->refused)
+            extract_skip(sh, &j->x, e->name, why);
+        else
+            extract_pass(sh, &j->x, e->name, why);
         j->packed += e->packed;
         return NULL;
     }

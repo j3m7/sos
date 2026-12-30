@@ -38,6 +38,8 @@ uint64_t time_us_64(void) {
     return now_us += step_us;
 }
 
+bool sdcard_mounted(void) { return mount_ok; }
+bool sdcard_mount_retry(void) { return mount_ok; }
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
     return mount_ok;
@@ -68,7 +70,7 @@ static const char *expand(const char *typed) {
     for (int i = 0; i < w.n; i++)
         role[i] = i ? GLOB_ROLE_MANY : GLOB_ROLE_NONE;
     const char *why;
-    glob_fs_t *fs = glob_fs_begin(&sh, &why);
+    glob_fs_t *fs = glob_fs_begin(&sh, GLOB_CARD_NEEDED, &why);
     if (!fs) {
         snprintf(out, sizeof(out), "error: %s", why);
         return out;
