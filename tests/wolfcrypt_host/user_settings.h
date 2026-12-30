@@ -46,6 +46,7 @@
 #define WOLFSSL_USE_ALIGN       // also keeps GHASH's 64-bit loads aligned for UBSan
 #define WOLFSSL_SMALL_STACK
 #define WOLFSSL_AES_DIRECT
+#define WOLFSSL_AES_COUNTER     // OpenSSH's private key files (src/pkg/opensshkey.c)
 #define WOLFSSL_AES_XTS
 #define HAVE_AES_CBC
 #define HAVE_AESGCM

@@ -34,6 +34,21 @@ for app in files tui airfoils foil geom vlm mailfilter vpnconf web; do
 done
 PKG_SOURCES=$d/src "$test" the_apps_packed_here
 
+# A key and a signature of the board's are OpenSSH's own: ssh-keygen opens the one and holds the
+# other to it. And one of its own signs on the board.
+mkdir "$d/signed"
+ssh-keygen -q -t ed25519 -N 'from a PC' -C "a PC's key" -f "$d/signed/pc"
+PKG_SIGNED=$d/signed "$test" signed_for_a_pc
+chmod 600 "$d/signed/k"
+[[ $(ssh-keygen -y -P 'a passphrase' -f "$d/signed/k") == "$(cat "$d/signed/k.pub")" ]]
+if ssh-keygen -y -P 'another one' -f "$d/signed/k" > /dev/null 2>&1; then
+    echo "ssh-keygen opened the key with a wrong passphrase"
+    exit 1
+fi
+tar xzf "$d/signed/foil-1.0.tgz" -C "$d/signed"
+echo "board $(cat "$d/signed/k.pub")" > "$d/signers"
+ssh-keygen -q -Y verify -f "$d/signers" -I board -n sos-package -s "$d/signed/apps/foil/PKG.sig" < "$d/signed/apps/foil/PKG"
+
 # Another key's signature isn't taken for this one's.
 ssh-keygen -q -t ed25519 -N '' -C 'another' -f "$d/key2"
 if pack --key "$d/key2" tui > /dev/null 2> "$d/err"; then

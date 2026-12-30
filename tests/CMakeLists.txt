@@ -3294,10 +3294,13 @@ sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_R
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
-        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/shell/glob.c
+        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/pkg/opensshkey.c ${SOS_ROOT}/src/pkg/bcryptkdf.c
+        ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    # Slow by design, and the sanitizers make it ten times slower.
+    set_source_files_properties(${SOS_ROOT}/src/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)
     add_executable(test_pkg test_pkg.c ${PKG_SRC})
     target_include_directories(test_pkg PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_pkg PRIVATE wolfcrypt_host)
@@ -3306,7 +3309,7 @@ if (TARGET wolfcrypt_host)
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
-        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
+        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
@@ -3315,10 +3318,11 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
         stub_shell_waits.c stub_rm_cwd.c)
     target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400)
+    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
     set(PKG_ERRORS io_errors=an_update_with_an_io_error no_memory=an_update_short_of_memory
-        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error)
+        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error
+        signing=signed_here,not_signed_and_why,a_key_stopped_anywhere,a_key_with_an_error,signing_stopped_anywhere)
     sos_split_test(pkg_cmd test_pkg_cmd ${PKG_ERRORS})
     # The apps' own packages: made by apps/pack.py, signed by ssh-keygen, installed by the command.
     add_test(NAME pkg_packed COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/pkg-packed.sh $<TARGET_FILE:test_pkg_cmd>)
