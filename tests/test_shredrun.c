@@ -30,7 +30,8 @@ static unsigned stuck_row = ROWS;       // a cell of it never takes
 static uint32_t stuck_bit;
 static unsigned seed = 1;
 static bool no_random;                  // the self-checks allow no new keys
-static unsigned refuse_row = ROWS;      // its next write is refused, once
+static unsigned refuse_row = ROWS;      // its next writes are refused, `refusals` of them
+static unsigned refusals = 1;
 static bool (*fence)(unsigned row, uint32_t old, uint32_t bits);
 
 static uint32_t rnd(void) { seed = seed * 1103515245u + 12345u; return seed >> 8; }
@@ -50,7 +51,10 @@ static bool program(unsigned row, uint32_t bits) {
     if (!p)
         return true;
     if (row == refuse_row) {
-        refuse_row = ROWS;
+        if (!--refusals) {
+            refuse_row = ROWS;
+            refusals = 1;
+        }
         return false;
     }
     if ((otp[row] & ~bits) || !roototp_secure_can_write(otp[SECURE_LOCK1_ROW(page)]))
@@ -485,6 +489,26 @@ TEST(two_cuts_around_the_new_secret) {
         }
 }
 
+// What the console says at the end is what the board can do then.
+TEST(the_ending_is_true) {
+    shred_report_t rep;
+    uint8_t s[32];
+    for (unsigned secured = 0; secured < 2; secured++) {
+        board(secured, true);
+        begin(0);
+        CHECK(start(&rep));
+        CHECK(!rep.no_keys && strstr(shredrun_ending(&rep), "run `setup`"));
+    }
+    board(true, true);                      // the old secret's marker, refused twice
+    begin(0);
+    refuse_row = ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW);
+    refusals = 2;
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && rep.no_keys && !rep.again && !secret(s));
+    CHECK(!strstr(shredrun_ending(&rep), "Done") && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
+    destroyed();
+}
+
 // Page 4 spent (a `secure` cut short), the secret in page 5.
 static void board_with_spent_page(void) {
     rootburn_report_t rep;
@@ -536,6 +560,7 @@ TEST(a_cut_with_a_spent_page) {
 TEST_MAIN(
     RUN(no_new_secret_the_first_time);
     RUN(two_cuts_around_the_new_secret);
+    RUN(the_ending_is_true);
     RUN(a_cut_with_a_spent_page);
     RUN(from_start_to_end);
     RUN(a_cut_in_every_write);

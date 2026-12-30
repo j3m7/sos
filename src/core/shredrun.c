@@ -37,6 +37,16 @@ static roototp_find_t find(const shredrun_ops_t *ops) {
     return roototp_find(&ops->root->reader, &i);
 }
 
+static bool usable_secret(const shredrun_ops_t *ops) {
+    const roototp_reader_t *r = &ops->root->reader;
+    uint8_t s[ROOTOTP_SECRET_LEN];
+    unsigned i;
+    bool ok = roototp_find(r, &i) == ROOTOTP_FOUND && roototp_read(r, i, s) && roototp_locks_ok(r, i, NULL);
+    for (volatile uint8_t *v = s; v < s + sizeof(s); v++)
+        *v = 0;
+    return ok;
+}
+
 // A page that goes wrong is overwritten, and the next one tried: without a secret the board is
 // locked out, so there is nothing to keep the pages for.
 static bool new_secret(const shredrun_ops_t *ops, bool *in_the_way) {
@@ -103,4 +113,15 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
         ops->say(rep->new_secret ? "done\n" : rep->again ? "FAILED\n"
                  : "FAILED: this board's console stays locked\n");
     }
+    rep->no_keys = ops->console_only(ops->ctx) && !usable_secret(ops);
+}
+
+const char *shredrun_ending(const shred_report_t *rep) {
+    if (rep->no_keys && rep->otp.secret_left)
+        return "NOT ALL DONE: the chip refused writes over the old root secret, and what is left of it can't be\n"
+               "used or overwritten any more. This board can't be used again: its console stays locked. If what\n"
+               "it kept matters, destroy the chip, and the card too if that failed above.\n";
+    if (rep->no_keys)
+        return "Done, but without a root secret this board can't be used again.\n";
+    return "Done. Restarting: run `setup` to use the board again.\n";
 }

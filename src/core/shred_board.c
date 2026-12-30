@@ -289,8 +289,7 @@ void shred_board_finish(const shell_io_t *io) {
     if (r.again)
         wait_unplugged("", "The data is gone, but without a new root secret this board can't be used.");
     report_save(&r);
-    say(r.locked_out ? "Done, but without a root secret this board can't be used again.\n"
-                     : "Done. Restarting: run `setup` to use the board again.\n");
+    say(shredrun_ending(&r));
     sleep_ms(200);
     shred_board_restart();
 }
