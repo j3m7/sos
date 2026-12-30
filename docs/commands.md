@@ -150,6 +150,7 @@ pasted are left out.
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `time <command line>` | any | run a command line and say how long it took, and what it used ([page](../man/time.txt)) |
+| `ps` | any | what runs on the board, and whose it is ([page](../man/ps.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
 | `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |

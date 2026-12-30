@@ -1082,6 +1082,8 @@ static inline bool shell_in_background(const shell_t *sh) {
 // `fg`). The commands of one line share it; a background job and the foreground of one shell, or
 // two lines one after the other, are two owners.
 const void *shell_job_owner(shell_t *sh);
+// Which background job of the shell the line with that identity is; 0: none, as for the one in the foreground.
+unsigned shell_job_number(const shell_t *sh, const void *line);
 
 // The refusal of a big job (bigjob_try_begin() named `other`): "<prefix>busy: <other> is running
 // in job %n" when this shell's background job holds the slot, "... in the foreground" when its

@@ -1,0 +1,41 @@
+NAME
+    ps - what runs on the board, and whose it is
+
+SYNOPSIS
+    ps
+
+DESCRIPTION
+    Lists the scripts, programs and card jobs that run on core 1, whoever
+    started them and in whichever session:
+
+        alice$ ps
+         ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT
+        104  alice  1      waits  12m  3.1s  2920 KB  /var/bin/mail
+        107  alice  2 %1   runs    3s  2.8s  4708 KB  /var/bin/cc
+
+    ID      Its number. No other gets the same before the board restarts.
+    WHERE   The session, by its number in 'who': 0 is the console, d1 a
+            detached one. '%1' says that it is background job 1 there ('jobs').
+            'cron': cron started it. '-': no session, as for 'lua -b', or a
+            program whose session has ended.
+    STATE   'runs', 'waits' (for the card, the network, a key, a time), 'asks'
+            (for a line from the person), 'stopping', or 'ends': it is over,
+            but its last output hasn't been taken yet.
+    AGE     How long ago it started.
+    CPU     How long it has computed on core 1. What SOS does for it on the
+            first core isn't in it ('man time'). For a script or card job it is
+            sampled, so less exact.
+    MEMORY  What it has been given: for a script, its limit.
+    WHAT    The path and arguments, or how far a card job has got. Only its
+            user and root see this; for others it is '-'.
+
+    On a terminal each line is cut to its width, in a pipe it isn't:
+
+        alice$ ps | grep cc
+
+    'watch ps' repeats it. To stop what is in the list, use 'core1 stop'.
+    Commands that run on the first core, such as 'tar', aren't listed: 'jobs'
+    shows those of your own session.
+
+SEE ALSO
+    core1, jobs, kill, watch, who, time, load

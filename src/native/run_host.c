@@ -30,6 +30,7 @@
 #include "core/polltime.h"
 #endif
 #include "core/random.h"
+#include "core/runid.h"
 #include "core/secrets.h"
 #include "core/settings.h"
 #include "edit/taskscreen.h"
@@ -62,7 +63,8 @@ typedef struct {
     bool end_noted;                     // note_end() has looked
     shell_t *owner;                     // whose job it is; NULL once that has gone
     meter_id_t meter;                   // `time`'s of its line: core 0's work for it counts there
-    uint32_t gen;                       // the job's argument: which program it is of
+    uint32_t gen;                       // the job's argument, and `ps`'s number: which program it is of (core/runid.h)
+    const void *job_line;               // shell_job_owner() of its line, for `ps`
     const void *line;                   // the pipeline it is part of, only to compare; NULL: none
     bool stop_elsewhere;                // `core1 stop` was asked
     uint64_t stop_free_at;
@@ -95,7 +97,6 @@ typedef struct {
 
 #define PROGS CORE1_PLACES              // docs/design/two-programs.md
 static prog_t progs[PROGS];
-static uint32_t last_gen;               // the last one's: never 0, and never one a job may still have
 
 // The program a job is of; NULL when that has gone.
 static prog_t *prog_of(const void *job) {
@@ -203,6 +204,29 @@ static void native_show(shell_t *sh) {
             show_one(sh, p);
 }
 
+static bool native_row(unsigned i, core1_row_t *r) {
+    const prog_t *p = progs;
+    for (; p < progs + PROGS; p++)
+        if (p->task && !i--)
+            break;
+    if (p == progs + PROGS)
+        return false;
+    r->id = p->gen;
+    r->uid = p->starter_uid;
+    r->user = p->starter_name;
+    r->shell = p->owner;
+    r->line = p->job_line;
+    r->state = !runs(p)      ? CORE1_ROW_ENDS
+               : stopping(p) ? CORE1_ROW_STOPPING
+               : p->asking   ? CORE1_ROW_ASKS
+               : p->place->waiting != CORE1_WAIT_NONE ? CORE1_ROW_WAITS : CORE1_ROW_RUNS;
+    r->age_s = core1_place_seconds(p->place);
+    r->cpu_us = core1_place_used(p->place);
+    r->mem_bytes = p->task->at.mem.data.end - p->task->at.mem.code.start;
+    snprintf(r->what, sizeof r->what, "%s", p->desc);
+    return true;
+}
+
 static void stop_one(shell_t *sh, prog_t *p) {
     if (!script_may_control(sh, p->starter_uid)) {
         shell_eprintf(sh, "core1 stop: the program was started by %s: only they and root may stop it\n",
@@ -239,7 +263,7 @@ static void native_stop_nth(shell_t *sh, unsigned n) {
 static const core1_kind_t native_kind = {
     .name = "native", .entry = core1_places_run, .stack = (CORE1_PLACES + 1) * CORE1_PLACE_STACK, .places = true,
     .detail = native_detail, .tick = core1_tick_nothing, .show = native_show, .stop = native_stop,
-    .stop_nth = native_stop_nth,
+    .stop_nth = native_stop_nth, .row = native_row,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -416,9 +440,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
-        if (!++last_gen)
-            ++last_gen;
-        p->gen = last_gen;
+        p->gen = runid_next();
+        p->job_line = shell_job_owner(sh);
         place->entry = native_entry;
         place->arg = p->task;
         place->frames = p->task->at.mem.data;

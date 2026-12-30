@@ -294,6 +294,7 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
         cfg.silent = true;
     answer(sh, yes, arg);
 }
+const void *shell_job_owner(shell_t *sh) { return sh; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
     (void)sh; (void)cmd; (void)fns; (void)n;

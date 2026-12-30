@@ -359,6 +359,7 @@ set(SOS_SOURCES
     src/core/bgcheck.c
     src/core/bgcheck_board.c
     src/core/core1.c
+    src/core/runid.c
     src/core/core1_tick.c
     src/core/core1_wait.c
     src/core/core1_regions.c
@@ -390,6 +391,7 @@ set(SOS_SOURCES
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/core1_cmd.c
+    src/shell/ps_cmd.c
     src/shell/pin_board.c
     src/shell/console_cmd.c
     src/shell/console_board.c

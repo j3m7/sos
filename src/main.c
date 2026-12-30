@@ -277,6 +277,7 @@ static bool core1_sample(repeating_timer_t *t) {
     if (core1_task.state == CORE1_RUNNING && core1_pulse.waiting == CORE1_WAIT_NONE) {
         core1_busy_us += CORE1_SAMPLE_US;   // nothing interrupts this: the pass's take retries
         meter_core1_sample(CORE1_SAMPLE_US);
+        core1_sampled(CORE1_SAMPLE_US);
     }
     return true;
 }

@@ -547,6 +547,11 @@ add_test(NAME pin_cmd COMMAND test_pin_cmd)
 add_executable(test_core1_cmd test_core1_cmd.c ${SOS_ROOT}/src/shell/core1_cmd.c)
 target_include_directories(test_core1_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME core1_cmd COMMAND test_core1_cmd)
+# `ps`: the table, and what of it whom is shown (docs/design/ps-kill.md).
+add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/script/script_opts.c)
+target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
+add_test(NAME ps_cmd COMMAND test_ps_cmd)
 # The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
 add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
@@ -654,7 +659,7 @@ if (ARM_GCC_EXE)
 endif()
 
 # src/core/core1.c as the Plus 2 W has it: how core 0 ends a task.
-add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_places.c ${SOS_ROOT}/src/core/core1_stoprule.c
+add_executable(test_core1_runner test_core1_runner.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c ${SOS_ROOT}/src/core/core1_places.c ${SOS_ROOT}/src/core/core1_stoprule.c
     ${SOS_ROOT}/src/core/fault_rule.c)
 target_include_directories(test_core1_runner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core1_runner/include ${SOS_ROOT}/src)
 target_compile_options(test_core1_runner PRIVATE -USOS_BOARD_PLUS2 -DSOS_BOARD_PLUS2=1)
@@ -3932,7 +3937,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c

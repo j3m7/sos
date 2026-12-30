@@ -32,6 +32,7 @@
 #include "core/log.h"
 #include "core/meter.h"
 #include "core/psheap.h"
+#include "core/runid.h"
 
 _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
                (int)BGCHECK_WAIT_OUTPUT == (int)CORE1_WAIT_OUTPUT &&
@@ -45,6 +46,8 @@ CORE1_STATIC core1_pulse_t core1_pulse;
 
 // The task's (core 0's view: START until core1_end()). Core 1 reads it too, in core1_kind().
 CORE1_READS static const core1_kind_t *kind;
+static uint32_t task_id;               // `ps`'s
+static volatile uint32_t sampled_ms;    // its time on core 1, by the timer's looks
 static void *task_arg;
 static uint64_t started_us;             // when the task started
 static uint64_t idle_since_us;          // when the last task ended, or core 1 was launched
@@ -411,6 +414,9 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     painted = true;                     // core 1 paints the stack before the entry
     core1_pulse.waiting = CORE1_WAIT_NONE;
     started_us = time_us_64();
+    if (!has_places(k))                 // else each program has its own
+        task_id = runid_next();
+    sampled_ms = 0;
     meter_core1_start();                // before the task runs: its time is the line's that started it
     __dmb();
     core1_task.state = CORE1_START;
@@ -708,6 +714,36 @@ void core1_poll(void) {
     } else {
         loop_due(due);
     }
+}
+
+void core1_sampled(uint32_t us) {
+    sampled_ms = sampled_ms + us / 1000;
+}
+
+static uint8_t row_state(void) {
+    if (core1_task.state == CORE1_DONE)
+        return CORE1_ROW_ENDS;
+    if (core1_task.stop)
+        return CORE1_ROW_STOPPING;
+    uint8_t w = waiting_seen();
+    return w == CORE1_WAIT_NONE ? CORE1_ROW_RUNS : w == CORE1_WAIT_LINE ? CORE1_ROW_ASKS : CORE1_ROW_WAITS;
+}
+
+bool core1_row(unsigned i, core1_row_t *r) {
+    const core1_kind_t *k = core1_kind();
+    memset(r, 0, sizeof *r);
+    if (!k)
+        return false;
+    if (!has_places(k)) {
+        if (i)
+            return false;
+        r->id = task_id;
+        r->state = row_state();
+        r->age_s = core1_task_seconds();
+        r->cpu_us = (uint64_t)sampled_ms * 1000;
+        snprintf(r->what, sizeof r->what, "%s", k->name);
+    }
+    return k->row ? k->row(i, r) : !has_places(k);
 }
 
 bool core1_up(void) {

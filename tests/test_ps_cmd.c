@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// `ps` (src/shell/ps_cmd.c) over rows made up here: how a row looks, where it says a thing runs, and what of it whom is
+// shown (docs/design/ps-kill.md §2, §4).
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "chat/chat.h"
+#include "core/core1.h"
+#include "cron/cron.h"
+#include "script/script_rights.h"
+#include "shell/ps_cmd.h"
+#include "ssh/sshd.h"
+#include "test.h"
+
+static char out[2048], err[256];
+static int failed;
+static bool terminal, piped;
+static unsigned columns;
+static core1_row_t rows[3];
+static unsigned n_rows;
+static shell_t me, console, second, away, runner, unknown;
+
+static void put(char *buf, size_t cap, const char *fmt, va_list ap) {
+    size_t n = strlen(buf);
+    vsnprintf(buf + n, cap - n, fmt, ap);
+}
+void shell_printf(shell_t *sh, const char *fmt, ...) {
+    CHECK(sh == &me);
+    va_list ap;
+    va_start(ap, fmt);
+    put(out, sizeof out, fmt, ap);
+    va_end(ap);
+}
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    va_list ap;
+    va_start(ap, fmt);
+    put(err, sizeof err, fmt, ap);
+    va_end(ap);
+}
+void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
+bool shell_has_terminal(shell_t *sh) { (void)sh; return terminal; }
+bool shell_output_piped(const shell_t *sh) { (void)sh; return piped; }
+unsigned shell_width(shell_t *sh) { (void)sh; return columns; }
+
+bool core1_row(unsigned i, core1_row_t *r) {
+    if (i < n_rows)
+        *r = rows[i];
+    return i < n_rows;
+}
+bool script_may_control(const shell_t *sh, uint16_t starter) { return !sh->login_uid || sh->login_uid == starter; }
+bool chat_slot(const shell_t *sh, unsigned *slot) {
+    *slot = sh == &second ? 2 : 0;
+    return sh == &second || sh == &console;
+}
+unsigned sshd_detached_number(const shell_t *sh) { return sh == &away ? 3 : 0; }
+bool cron_is_runner(const shell_t *sh) { return sh == &runner; }
+unsigned shell_job_number(const shell_t *sh, const void *line) { return line == &rows ? (sh == &second ? 1 : 2) : 0; }
+
+enum { ALICE = 1000, BOB = 1001 };
+
+static void row(uint32_t id, uint16_t uid, const char *user, const char *what) {
+    core1_row_t *r = &rows[n_rows++];
+    *r = (core1_row_t){.id = id, .uid = uid, .user = user, .shell = &console, .age_s = 3, .cpu_us = 2849999,
+                       .mem_bytes = 2920 * 1024};
+    snprintf(r->what, sizeof r->what, "%s", what);
+}
+static void fresh(uint16_t uid) {
+    n_rows = 0;
+    terminal = piped = false;
+    columns = 80;
+    me.login_uid = uid;
+}
+static void ps(int argc) {
+    static char name[] = "ps", more[] = "aux", *argv[] = {name, more, NULL};
+    out[0] = err[0] = '\0';
+    failed = 0;
+    ps_command(&me, argc, argv);
+}
+
+TEST(the_list_as_the_note_has_it) {
+    fresh(ALICE);
+    row(104, ALICE, "alice", "/var/bin/mail");
+    rows[0].state = CORE1_ROW_WAITS;
+    rows[0].age_s = 12 * 60 + 59;
+    rows[0].cpu_us = 3199999;
+    row(107, ALICE, "alice", "/var/bin/cc -c x.c");
+    rows[1].shell = &second;
+    rows[1].line = &rows;
+    rows[1].mem_bytes = 2 * 1024 * 1024;
+    ps(1);
+    CHECK(!strcmp(out, " ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT\n"
+                       "104  alice  0      waits  12m  3.1s  2920 KB  /var/bin/mail\n"
+                       "107  alice  2 %1   runs    3s  2.8s     2 MB  /var/bin/cc -c x.c\n"));
+    CHECK(!failed && !err[0]);
+}
+
+TEST(nothing_runs_and_wrong_words) {
+    fresh(ALICE);
+    ps(1);
+    CHECK(!strncmp(out, "nothing runs", 12) && !failed);
+    ps(2);
+    CHECK(!out[0] && !strcmp(err, "usage: ps\n") && failed == 1);
+}
+
+// Everything but the last column is everybody's.
+TEST(who_sees_the_path) {
+    static const struct { uint16_t who, whose; bool seen; } S[] = {
+        {ALICE, ALICE, true}, {BOB, ALICE, false}, {0, ALICE, true}, {ALICE, 0, false}, {0, 0, true},
+        {ALICE, SHELL_UID_NOBODY, false},
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh(S[i].who);
+        row(104, S[i].whose, S[i].whose == ALICE ? "alice" : "", "/home/x secret");
+        ps(1);
+        CHECK(!strstr(out, "secret") == !S[i].seen);
+        CHECK(S[i].seen || strstr(out, "2920 KB  -\n"));
+        CHECK(strstr(out, S[i].whose == ALICE ? "104  alice  0" : S[i].whose ? "104  nobody  0" : "104  root  0"));
+        CHECK(strstr(out, "runs") && strstr(out, "3s") && strstr(out, "2.8s"));
+    }
+}
+
+TEST(where) {
+    static const struct { const shell_t *sh; bool cron, job; const char *is; } S[] = {
+        {&console, false, false, "  0  "},  {&second, false, false, "  2  "}, {&second, false, true, "  2 %1  "},
+        {&away, false, false, "  d3  "},    {&away, false, true, "  d3 %2  "}, {&runner, false, false, "  cron  "},
+        {NULL, true, false, "  cron  "},    {NULL, false, false, "  -  "},    {&unknown, false, false, "  -  "},
+        {NULL, false, true, "  -  "},
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh(0);
+        row(100, ALICE, "alice", "/x");
+        rows[0].shell = S[i].sh;
+        rows[0].cron = S[i].cron;
+        rows[0].line = S[i].job ? &rows : NULL;
+        ps(1);
+        const char *line = strstr(out, "100  alice");
+        CHECK(line && strlen(S[i].is) <= strlen(line));
+        char got[16] = "";
+        if (line)
+            snprintf(got, sizeof got, "%s", line + 10);
+        // The column is at least as wide as its name: compare without the blanks behind.
+        size_t n = strlen(S[i].is) - 2;
+        CHECK(!strncmp(got, S[i].is, n) && got[n] == ' ');
+    }
+}
+
+TEST(states_and_times) {
+    static const char *const state[] = {"runs", "waits", "asks", "stopping", "ends"};
+    for (unsigned i = 0; i < 5; i++) {
+        fresh(0);
+        row(100, 0, "", "x");
+        rows[0].state = (uint8_t)i;
+        ps(1);
+        CHECK(strstr(out, state[i]));
+    }
+    static const struct { uint32_t s; const char *age, *cpu; } T[] = {
+        {0, " 0s ", " 0.0s "}, {59, " 59s ", " 59.0s "}, {60, " 1m ", " 1m00s "}, {3599, " 59m ", " 59m59s "},
+        {3600, " 1h00m ", " 1h00m "}, {86399, " 23h59m ", " 23h59m "}, {86400, " 1d00h ", " 1d00h "},
+        {40 * 86400 + 7200, " 40d02h ", " 40d02h "},
+    };
+    for (unsigned i = 0; i < sizeof T / sizeof *T; i++) {
+        fresh(0);
+        row(100, 0, "", "x");
+        rows[0].age_s = T[i].s;
+        rows[0].cpu_us = 0;
+        ps(1);
+        CHECK(strstr(out, T[i].age));
+        rows[0].age_s = 5;
+        rows[0].cpu_us = T[i].s * 1000000ull;
+        ps(1);
+        CHECK(strstr(out, T[i].cpu));
+    }
+    fresh(0);
+    row(4294967295u, 0, "", "sd check, 1/2 blocks (50%)");
+    rows[0].mem_bytes = 0;
+    ps(1);
+    CHECK(strstr(out, "4294967295  root") && strstr(out, "  -  sd check, 1/2 blocks (50%)\n"));
+}
+
+static size_t longest(void) {
+    size_t most = 0;
+    for (const char *p = out; *p;) {
+        size_t n = strcspn(p, "\n");
+        most = n > most ? n : most;
+        p += n + (p[n] == '\n');
+    }
+    return most;
+}
+
+TEST(a_terminal_cuts_the_line_and_a_pipe_does_not) {
+    char path[170];
+    memset(path, 'p', sizeof path - 1);
+    path[sizeof path - 1] = '\0';
+    for (columns = 1; columns < 260; columns++) {
+        unsigned c = columns;
+        fresh(0);
+        columns = c;
+        row(104, ALICE, "a-name-that-is16", path);      // the longest there is
+        rows[0].shell = &away;
+        rows[0].line = &rows;
+        rows[0].state = CORE1_ROW_STOPPING;
+        ps(1);
+        CHECK(strstr(out, path));
+        size_t whole = longest();
+        terminal = true;
+        ps(1);
+        CHECK(columns < 72 || longest() < columns);
+        CHECK(columns <= whole || strstr(out, path));
+        CHECK(columns < 72 || columns > whole || longest() == columns - 1);
+        CHECK(strstr(out, "  p"));                      // never nothing of it
+        piped = true;
+        ps(1);
+        CHECK(strstr(out, path));
+    }
+    fresh(0);                           // not inside a character
+    row(104, ALICE, "alice", "/\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4");
+    terminal = true;
+    for (columns = 50; columns < 70; columns++) {
+        ps(1);
+        size_t n = strlen(out);
+        CHECK(n > 2 && (unsigned char)out[n - 2] != 0xc3);
+    }
+}
+
+TEST_MAIN(
+    RUN(the_list_as_the_note_has_it);
+    RUN(nothing_runs_and_wrong_words);
+    RUN(who_sees_the_path);
+    RUN(where);
+    RUN(states_and_times);
+    RUN(a_terminal_cuts_the_line_and_a_pipe_does_not);
+)
