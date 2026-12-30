@@ -1537,7 +1537,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // shell_execute() runs it
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
-    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -11839,7 +11839,125 @@ TEST(a_list_runs_the_parts_sh_would) {
         CHECK(list_ran(t[i].line, t[i].ran, t[i].status));
 }
 
-// A script stops at a `grep` that found nothing; `|| true` can't be there yet, a '-' in front can.
+// `text` run as a script: what ran, joined with '|', and whether the script failed.
+static bool script_ran(const char *text, const char *ran, bool failed) {
+    n_executed = 0;
+    job_partial = false;
+    job_ask_step = 0;
+    script_run(&io_plain, text);
+    idle(30);
+    char got[400];
+    what_ran(got, sizeof(got));
+    const bool ok = !strcmp(got, ran) && sh.job.failed == failed && !sh.job.fn;
+    if (!ok)
+        fprintf(stderr, "  %s  ran %s, failed %d\n  %s\n", text, got, sh.job.failed, fake.out);
+    shell_end(&sh);
+    return ok && !heap_tag_used(HEAP_SHELL);
+}
+
+// The same in a script's line, which stops at a failure before a ';' too (decision 3).
+TEST(a_list_in_a_script) {
+    static const struct { const char *text, *ran; bool failed; } t[] = {
+        {"say a && say b\nsay c\n", "say a|say b|say c", false},
+        {"fails && say b\nsay c\n", "fails", true},
+        {"fails || say b\nsay c\n", "fails|say b|say c", false},
+        {"say a || say b\nsay c\n", "say a|say c", false},
+        {"say a; say b;\nsay c\n", "say a|say b|say c", false},
+        {"fails; say b\nsay c\n", "fails", true},
+        {"fails && say a; say b\n", "fails", true},
+        {"fails || say a; say b\n", "fails|say a|say b", false},
+        {"say a || fails; say b\n", "say a|say b", false},
+        {"say a && fails || say b; say c\n", "say a|fails|say b|say c", false},
+        {"-fails; say b\nsay c\n", "fails|say b|say c", false},   // the '-' is for all of them
+        {"- say a && fails\nsay c\n", "say a|fails|say c", false},
+        {"job && job; say b\nsay c\n", "job|job|say b|say c", false},
+        {"fails | wc\nsay b\n", "fails", true},                   // any command of a pipe,
+        {"fails | wc; say b\n", "fails", true},
+        {"fails | wc && say b\n", "fails|say b", false},          // but not before && or ||
+        {"fails | wc || say b\nsay c\n", "fails|say c", false},
+        {"say a | grep zz || say none\nsay c\n", "say a|say none|say c", false},
+        {"wrong || say b\nsay c\n", "wrong", true},               // decision 7
+        {"-wrong || say b\nsay c\n", "wrong|say c", false},
+        {"say a # b; say c\nsay d # e\n", "say a|say d", false},
+        {"say 'a;b' \\&\\& c\n", "say a;b && c", false},
+        // Checked before the first line runs: every part.
+        {"say a\nsay b && nosuch\n", "", true},
+        {"say a\nsay b &&\n", "", true},
+        {"say a\nsay b; more\n", "", true},
+        {"say a\nsay b || { say c; }\n", "", true},
+        {"say a\nsay b && time say c\n", "", true},
+        {"say a\nsay b; say c &\n", "", true},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        CHECK(script_ran(t[i].text, t[i].ran, t[i].failed));
+    script_run(&io_plain, "say a && fails > /f; say b\n");
+    CHECK_HAS("sh: x.sh:1: fails failed; stopped\n");             // the part's name
+    clear_out();
+    type("sh x.sh &\r");
+    idle(20);
+    CHECK_HAS("[1] failed: sh x.sh\n");
+    shell_end(&sh);
+    script_run(&io_plain, "say a; wrong; say b\n");
+    CHECK_HAS("not run: say b\n");
+    shell_end(&sh);
+    // Its output goes where the script's goes.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "say one; say two && say three\n");
+    type("sh x.sh | wc\r");
+    idle(20);
+    CHECK_HAS("\n3 6 32\n");
+    shell_end(&sh);
+}
+
+// Ctrl-C, `kill`, a question and the screen end a script inside a list, whatever its operator.
+TEST(a_list_in_a_script_ends_with_it) {
+    static const char *const ops[] = {"&&", "||", ";"};
+    for (size_t i = 0; i < 3; i++) {
+        char text[64];
+        start(&io_plain);
+        ff_reset();
+        snprintf(text, sizeof(text), "-say a; job %s say b\nsay c\n", ops[i]);
+        ff_put("/x.sh", text);
+        job_steps = 1000;
+        type("sh x.sh\r");
+        idle(8);
+        CHECK(job_calls > 0);
+        type("\x03");
+        idle(5);
+        CHECK_HAS("sh: x.sh:1: stopped (Ctrl-C)\n");
+        CHECK_LACKS("<say b>");
+        CHECK_LACKS("<say c>");
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+        snprintf(text, sizeof(text), "-ask %s say b\nsay c\n", ops[i]);
+        ff_put("/x.sh", text);
+        clear_out();
+        type("sh x.sh\r");
+        idle(10);
+        CHECK_HAS("sh: x.sh:1: ask asks a question; stopped\n");
+        CHECK_LACKS("<say b>");
+        snprintf(text, sizeof(text), "say a; raw %s say b\nsay c\n", ops[i]);
+        ff_put("/x.sh", text);
+        clear_out();
+        type("sh x.sh\r");
+        idle(10);
+        CHECK_HAS("sh: x.sh:1: raw needs the screen; stopped\n");
+        CHECK_LACKS("<say b>");
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+    for (int passes = 1; passes < 9; passes++) {        // wherever it is: between two parts too
+        start(&io_plain);
+        ff_reset();
+        ff_put("/x.sh", "say a; say b; say c; say d; say e; say f; say g; say h\n");
+        type("sh x.sh\r");
+        idle(passes);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+}
+
+// A script stops at a `grep` that found nothing; `|| true` or a '-' in front allows it.
 TEST(a_script_stops_at_a_grep_without_a_match) {
     script_run(&io_plain, "say a | grep zz\nsay b\n");
     CHECK_LACKS("<say b>");
@@ -12186,8 +12304,8 @@ TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
     const char *why = NULL;
     CHECK_EQ(capture("cp a b; cp c d", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "; isn't supported"));
-    script_run(&io_plain, "say a\nsay b && say c\n");  // before the script's first line
-    CHECK_HAS("sh: x.sh:2: && isn't supported");
+    script_run(&io_plain, "say a\nsay b && say c < d\n");  // before the script's first line
+    CHECK_HAS("sh: x.sh:2: < isn't supported");
     CHECK_LACKS("<say a>");
     shell_end(&sh);
     start_sudo(&io_sudo);                       // before the password
@@ -14183,6 +14301,18 @@ TEST(a_relative_path_in_a_script_follows_its_cd) {
     CHECK_LACKS("unknown command");
     CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|4"));
     shell_end(&sh);
+    // The same behind a `cd` in its own line: it follows it, and is looked at when it starts.
+    bn_script("alice", 1000, "cd /home/alice/tools && ./bn-x 5; say b\n");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|5"));
+    CHECK_HAS("<say b>\n");
+    shell_end(&sh);
+    bn_script("alice", 1000, "say a; cd /home/alice/tools; ./bn-nope; say b\n");
+    CHECK_HAS("./bn-nope: unknown command\nsh: x.sh:1: ./bn-nope failed; stopped\n");
+    CHECK_HAS("<say a>\n");
+    CHECK_LACKS("<say b>");
+    CHECK_EQ(bn_ran_n, 0);
+    shell_end(&sh);
     // A path from the root, and a plain name, don't depend on the directory: checked in the first pass.
     bn_script("alice", 1000, "cd /home/alice/tools\n/var/bin/bn-nope\n");
     CHECK_HAS("sh: x.sh:2: /var/bin/bn-nope: unknown command; nothing ran\n");
@@ -14978,6 +15108,8 @@ TEST_MAIN(
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
     RUN(a_list_runs_the_parts_sh_would);
+    RUN(a_list_in_a_script);
+    RUN(a_list_in_a_script_ends_with_it);
     RUN(a_script_stops_at_a_grep_without_a_match);
     RUN(a_list_is_one_line);
     RUN(a_list_keeps_what_is_typed_behind_it);

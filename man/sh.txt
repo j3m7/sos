@@ -25,10 +25,10 @@ DESCRIPTION
 
     The check covers: the file's size (16 KB at most); each line's length
     (256 bytes, as typed lines); control characters; quotes; a line that
-    ends in '&'; what SOS's shell doesn't have ('&&', '||', ';', '<', '2>',
-    '>&' and any other '&'); unknown commands; commands that need the screen
-    (edit, more, man, chat, the job commands, logout); and, on a shell that
-    isn't root, commands and words that only root may run.
+    ends in '&'; what SOS's shell doesn't have ('<', '2>', '>&', brackets,
+    'if' and the like, and any other '&'); unknown commands; commands that
+    need the screen (edit, more, man, chat, the job commands, logout); and,
+    on a shell that isn't root, commands and words that only root may run.
 
     A script can be run by its name: a file with no '#!' line in
     /home/<you>/bin or /var/bin, marked to run ('chmod +x'), is run as
@@ -44,8 +44,9 @@ DESCRIPTION
     the script with nothing run.
 
     Blank lines are skipped, and so are lines whose first character other
-    than spaces is '#' (a first line '#!...' too). Tabs count as spaces,
-    and lines may end in CR LF.
+    than spaces is '#' (a first line '#!...' too). A '#' that starts a word
+    begins a comment as well. Tabs count as spaces, and lines may end in
+    CR LF.
 
     The script stops at the first line that fails, and says which:
 
@@ -54,6 +55,16 @@ DESCRIPTION
     'sh' itself then fails, which a pipe or a background job's notice
     shows ('[1] failed: sh refresh.sh'). A line that starts with '-' may
     fail without stopping the script (as in make): '-rm /tmp/old.log'.
+
+    A line may have several parts, as at the prompt (man intro): 'a && b'
+    runs b if a went well, 'a || b' if it failed. A part that fails before a
+    ';' stops the script, so 'cd /tmp/work; rm *' never deletes elsewhere;
+    '|| true' allows a failure, and so does a '-' in front of the line, for
+    all its parts:
+
+        cd /home/alice/log && rm old.log || echo nothing to delete
+
+    A command given a wrong option stops the script, after '||' too.
 
     A command that asks a question (a confirmation, a password, 'lua'
     without a file) stops the script: "asks a question; stopped". Nothing

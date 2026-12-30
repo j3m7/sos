@@ -390,9 +390,11 @@ static bool ready_line(shell_t *sh, make_t *j, const mk_line_t *l, const char **
     bool comment = *s == '#';
     if (*s == '+')
         why = "+ before a line isn't known here";
-    else if (!comment)
+    else if (!comment) {
         why = mk_shell_line(s);
-    else if (strstr(s, "\\\n"))        // /bin/sh runs the next line
+        if (!why)                       // `a || { b; }`: said before the first line runs
+            why = words_list_check(s);
+    } else if (strstr(s, "\\\n"))        // /bin/sh runs the next line
         why = "a comment doesn't go on in the next line: take the \\ at its end away";
     size_t n = strlen(s);
     while (n && s[n - 1] == ' ' && (n < 2 || s[n - 2] != '\\'))
@@ -589,6 +591,7 @@ static bool recipe_step(shell_t *sh, make_t *j) {
     memcpy(j->line_cwd, j->cwd, sizeof(j->cwd));
     cwd_swap(sh, j);
     const char *bad = shell_sub_check(sh, j->scratch, false, j->why, sizeof(j->why));
+    j->sub.goes_on = true;                      // the line's result counts, as with sh -c
     shell_sub_result_t r = bad ? SHELL_SUB_FAILED : shell_sub_start(sh, &j->sub, j->scratch);
     cwd_swap(sh, j);
     if (bad)

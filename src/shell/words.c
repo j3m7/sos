@@ -7,6 +7,7 @@
 #include "shell/words.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 // Does c end a word outside quotes: a space or an operator?
@@ -152,6 +153,22 @@ static bool sh_word(const char *p) {
         if (strlen(words[i]) == n && !strncmp(p, words[i], n))
             return true;
     return false;
+}
+
+bool words_next_part(const char *line, size_t *at, char *part, size_t size) {
+    const size_t all = strlen(line);
+    if (*at >= all)
+        return false;
+    const size_t len = words_comment(line), from = *at + strspn(line + *at, " ");
+    size_t end, next;
+    words_part(line, *at, &end, &next);
+    if (end > len)
+        end = next = len;                   // the operator is in the comment
+    snprintf(part, size, "%.*s", end > from ? (int)(end - from) : 0, line + from);
+    words_trim(part);
+    next += strspn(line + next, " ");
+    *at = next >= len ? all : next;
+    return true;
 }
 
 const char *words_list_check(const char *line) {
