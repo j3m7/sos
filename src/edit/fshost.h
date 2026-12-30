@@ -12,12 +12,13 @@
 #include "edit/screen.h"
 #include "shell/shell.h"
 
-// The full-screen host (#963): one raw-mode shell job (shell_run_raw) that holds a small stack of
-// views, so one full-screen program can open another (the pager on a message, the editor on a
-// draft) and get back to where it was. Keys go to the top view; when it closes, the view under
-// it gets its result and is redrawn whole. The host owns the terminal side (fsterm.c) and the one
-// row scratch every view's screen draws with (only the top view draws), sized to the terminal's
-// width (#1332). `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it.
+// The full-screen host (#963): one raw-mode shell job (shell_run_raw) that holds a small stack
+// of views, so one full-screen program can open another and get back to where it was (no command
+// does now: the firmware's mail reader did). Keys go to the top view; when it closes, the view
+// under it gets its result and is redrawn whole. The host owns the terminal side (fsterm.c) and
+// the one row scratch every view's screen draws with (only the top view draws), sized to the
+// terminal's width (#1332). `edit`, `more`, `man`, the pipe pager and `watch` are one-view users
+// of it.
 //
 // A view is the program's own state (`self`, its own memory), its screen, its bottom line
 // (prompt.h, where the host puts what it has to say), and these callbacks.
@@ -119,10 +120,10 @@ void fshost_run(fshost_t *h, shell_t *sh, const fsview_ops_t *ops, void *self, s
 void fshost_then(fshost_t *h, fshost_then_fn then, void *arg);
 // A host that won't run (the first view couldn't start): given back. NULL is ignored.
 void fshost_discard(fshost_t *h);
-// The most rows of the terminal the host's views use, every one of them (0: the terminal's, up to
-// SCREEN_ROWS_MAX as for any screen): for a program whose memory grows with its rows (the mail
-// reader's list keeps a summary a row). A taller terminal is used from its top, the rows below
-// left blank. It cuts the sizes that arrive after it is set, so set it before fshost_run().
+// The most rows of the terminal the host's views use, every one of them (0: the terminal's, up
+// to SCREEN_ROWS_MAX as for any screen): for a program whose memory grows with its rows. A
+// taller terminal is used from its top, the rows below left blank. It cuts the sizes that arrive
+// after it is set, so set it before fshost_run().
 void fshost_max_rows(fshost_t *h, int rows);
 
 // Open a view on top of the current one (from a view's key or step). False, with the reason in
