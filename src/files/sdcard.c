@@ -327,6 +327,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
+        if (get_core_num() == 0)
+            loophold_fault(&sos_loophold);
         note_first(SDFAIL_SYNC, 0, 0, r, khz);
         readahead_drop(&ra);
     }
@@ -2406,6 +2408,8 @@ static void format_after(shell_t *sh, bool failed) {
     loophold_expected(&sos_loophold);
     bool mounted = mount(sh);
     formatting = false;
+    if (!mounted)
+        loophold_fault(&sos_loophold);
     if (mounted) {
         // The layout's directories (docs/design/permissions.md §5): /home, /sys and /var with
         // the stores' places, the staging directories and the inbox, each root's at its mode,

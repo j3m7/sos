@@ -971,6 +971,25 @@ TEST(the_first_bad_read_of_a_pass_has_all_its_tries) {
     CHECK(!expired);
 }
 
+// A card's failed read and failed sync count as holding the main loop, also in work that may take long.
+TEST(what_fails_is_not_excused) {
+    mounted_card();
+    loophold_begin(&sos_loophold, 0);
+    CHECK(sdcard_volume_read(SB_SECTOR + 900, 8, io) && sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+    CHECK(sdcard_volume_sync());
+    CHECK(!sos_loophold.fault);
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = SB_SECTOR + 800;
+    CHECK(!sdcard_volume_read(SB_SECTOR + 800, 8, io));
+    CHECK(sos_loophold.fault);
+    loop_pass();
+    loophold_begin(&sos_loophold, 0);
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+    cfg.stop_busy_ms = 60000;
+    CHECK(!sdcard_volume_sync());
+    CHECK(sos_loophold.fault);
+}
+
 // A command that holds one pass and feeds the watchdog itself: a bad place, however often it is met,
 // doesn't cost the good ones their time.
 TEST(a_long_command_keeps_its_time) {
@@ -1687,6 +1706,7 @@ int main(int argc, char **argv) {
     RUN(a_pass_of_reads_without_data_late_in_the_pass);
     RUN(a_pass_on_a_card_busy_for_good);
     RUN(the_first_bad_read_of_a_pass_has_all_its_tries);
+    RUN(what_fails_is_not_excused);
     RUN(a_long_command_keeps_its_time);
     RUN(core_1_has_no_limit);
     RUN(a_long_command_on_a_card_that_stalls);
