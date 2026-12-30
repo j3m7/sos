@@ -116,8 +116,7 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   with seconds, time, date) and padded to a 6-character column on request. The saved rule comes
   from a getter `main.c` registers (`tzshow_source()`), parsed again only when its text changes,
   so `timectl zone`, `config reset` and provisioning show at once; with no getter (the host tests)
-  or no zone it is UTC, named `UTC`. Core 0 only. `mail list` and `mail send` (the `Date:`
-  header's offset) parse the saved rule themselves; Lua keeps the zone its script started with.
+  or no zone it is UTC, named `UTC`. Core 0 only. Lua keeps the zone its script started with.
 - **`tzzone.c`** is `timectl zone` (`tzzone_command()`) and the `local:` line of `timectl`
   (`tzzone_print_local()`):
   - `timectl zone <name>` (root) looks the name up in the card's bundle and saves its

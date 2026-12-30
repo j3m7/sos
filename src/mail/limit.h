@@ -9,7 +9,7 @@
 //   ~N ~F ~A ~D ~T    not seen, flagged, answered, deleted, tagged
 //
 // Text is looked for as the list's `/` does: case is ignored (ASCII only) unless the word has a
-// capital. Pure: no card, nothing allocated (tests/test_mailbox.c).
+// capital. Pure: no card, nothing allocated (tests/test_mail_limit.c).
 
 #ifndef SOS_MAIL_LIMIT_H
 #define SOS_MAIL_LIMIT_H

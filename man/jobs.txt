@@ -39,7 +39,7 @@ DESCRIPTION
         [1] running    41 s  fetch https://example.org/big.tgz /tmp/big.tgz
         [2] running     3 s  dmesg | grep wifi
               812 bytes of output held
-        [3] stopped     9 s  mail sync  (asks a question)
+        [3] stopped     9 s  rm -r old  (asks a question)
 
     'jobs -o %<n>' shows a running job's held output now, without waiting
     for its end, and empties it (the job goes on). For a finished job it
@@ -53,7 +53,7 @@ LIMITS
     other shells run.
 
     One big file job at a time on the whole board (fetch, tar, gzip,
-    gunzip, zcat, mail send): one started while another runs, in any shell
+    gunzip, zcat): one started while another runs, in any shell
     or job, is refused with "busy: tar is running in job 1" (in this
     shell's job 1), "... in the foreground", or "... in another shell".
 

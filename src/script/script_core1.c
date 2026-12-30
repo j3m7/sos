@@ -17,9 +17,6 @@
 #include "core/core1_wait.h"
 #include "script/script_hash.h"
 #include "script/script_http_ask.h"
-#if SOS_HAVE_FILES && SOS_HAVE_MAIL
-#include "script/script_mail_ask.h"
-#endif
 #include "edit/taskscreen_abi.h"
 
 CORE1_STATIC_SCRIPT script_left_t script_left;
@@ -476,27 +473,6 @@ script_result_t script_ping(const char *host, uint32_t count, const uint8_t **da
     return net_request(LR_PING, host, count, data, len);
 }
 
-#if SOS_HAVE_FILES && SOS_HAVE_MAIL
-script_result_t script_mail_page(const char *path, uint32_t uidvalidity, uint32_t after,
-                                 const uint8_t **data, uint32_t *len) {
-    set_path(path);
-    script_req.offset = after;
-    script_req.arg = uidvalidity;
-    return with_payload(request(LR_MAIL_LIST), data, len);
-}
-
-script_result_t script_mail_move_to(const char *path, uint32_t uidvalidity, uint32_t *uids, uint32_t n,
-                                    const char *to, const uint8_t **data, uint32_t *len) {
-    size_t size = script_mail_pack(script_job.data, SCRIPT_REQ_DATA, uids, n, to, &script_req.offset);
-    if (!size)
-        return SCRIPT_TOO_LONG;
-    set_path(path);
-    script_req.len = (uint32_t)size;
-    script_req.arg = uidvalidity;
-    return with_payload(request(LR_MAIL_MOVE), data, len);
-}
-_Static_assert(SCRIPT_MAIL_ASK_MAX <= SCRIPT_REQ_DATA, "a move must fit in a request");
-#endif
 
 script_result_t script_stdin(uint32_t most, const uint8_t **data, uint32_t *len) {
     script_req.offset = most;

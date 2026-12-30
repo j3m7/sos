@@ -3,8 +3,7 @@
 //
 // A stored message as text for reading (docs/design/email-mime.md §7): the header's main fields, the
 // part to show (D3) decoded, and a list of the other parts. Pure C over mime.h, with no file, shell or
-// SDK: the firmware's render job (mime_view.c) and the viewer that is a program (apps/mail) are both
-// built from it. The caller reads the message, twice:
+// SDK: the mail program and its viewer (apps/mail) are built from it. The caller reads the message, twice:
 //
 //   mime_text_init()
 //   mime_text_scan()      the whole message, in pieces of any size

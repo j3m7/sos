@@ -99,8 +99,6 @@ static void start(uint8_t how) {
         scheduled = how % 6 == 5 && !(how & 8);
         // A shell's script: its user's, but root's (how & 0x20) is "nobody"'s, as is root's schedule's.
         stub_sh.login_uid = how & 0x20 ? SHELL_UID_ROOT : 1000;
-        stub_mail_uid = how % 6 == 5 ? (how & 8 ? 1000 : SHELL_UID_NOBODY)
-                                     : how & 0x20 ? SHELL_UID_NOBODY : 1000;
     }
     if (how % 6 < 5) {
         command(lines[how % 6]);
@@ -210,7 +208,7 @@ static void step(void) {
         must(script_job.repl_seq == line, "a line for a script that isn't in its wait for one");
     // With no request waiting nothing of one is still worked on.
     if (what % 24 < 2 && fake_core1_quiet())
-        must(!stub_net_busy() && !stub_mail_moving() && !stub_http_connecting(), "a request nobody waits for goes on");
+        must(!stub_net_busy() && !stub_http_connecting(), "a request nobody waits for goes on");
     must(stub_holders <= OPENFILES_FILES + OPENFILES_DIRS + 2, "a script holds more files than it may");
     // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
     // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
@@ -261,7 +259,6 @@ static void no_gate_no_start(void) {
 // the stop stays asked (docs/design/script-box.md §3).
 static void a_stop_from_elsewhere_at_the_prompt(void) {
     stub_sh.login_uid = 1000;
-    stub_mail_uid = 1000;
     command("lua");
     if (!script_host_running())
         return;                         // (no room: the input's own start says more)

@@ -114,7 +114,7 @@ PASS  just lint
 PASS  clang-tidy (changed sources)
 PASS  Fortify build
 PASS  fuzz programs build (clang)
-PASS  features-fast (full no-lua no-mail plus2w full-test release minsize plus2w-release)
+PASS  features-fast (full no-lua plus2w full-test release minsize plus2w-release)
 
 pr-ready: ready
 ```
@@ -389,7 +389,7 @@ other way round. For a board with a `min-image`, `flash.sh` and `provision.sh` r
 an image that is too old, as always, and a new one as long as `min-image` is a commit from before the
 change. To change a board over, in one go:
 
-1. Look at what it will lose: `config`, `wg`, `mail`, `tls roots`, and `sd info` (an encrypted card
+1. Look at what it will lose: `config`, `wg`, saved secrets, `tls roots`, and `sd info` (an encrypted card
    can't be opened afterwards).
 2. Raise its `min-image` to the commit you are about to flash.
 3. `tools/flash.sh` with the new image, then `just provision-all`.
@@ -412,7 +412,7 @@ or `.uf2` given in place of the `.bin`. `provision.sh` takes the flash size from
 `boards.sh` refuse the `board` field: add it to a section only once every
 checkout that flashes that board has it.
 
-**The board's address.** The board scripts (`smoke.py`, `mail-test.py`, `echo-latency.py`, `card-bench.py`) take
+**The board's address.** The board scripts (`smoke.py`, `echo-latency.py`, `card-bench.py`) take
 the board as `--board` (default: the one shared board) and reach it over SSH at its `host`. A
 `--host` that differs from the board's own `host` is refused, so a run whose slot was checked on
 one board can't go to another. With no `host` the address is `sos`, but only when the file
@@ -545,8 +545,7 @@ SOS_CONSOLE_PASSWORD=... tools/board/smoke.py --who NAME
 tools/board/lock.sh release --who NAME
 ```
 
-`--who` must be the slot's holder exactly (`lock.sh holder`), as for `flash.sh`; `mail-test.py`
-checks the same, and refuses a test-account file others can read (chmod 600).
+`--who` must be the slot's holder exactly (`lock.sh holder`), as for `flash.sh`.
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
   `net`, `temp`, `clocks`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
@@ -629,7 +628,6 @@ changes from one to the next, are in [docs/benchmarks/](benchmarks/README.md).
 | `hash` | `sha256sum`, `sha1sum`, `sha512sum` of the big file | yes |
 | `pipes` | `cat` and `grep` of the text file into `wc` | yes |
 | `dir` | one directory of 1000 files: `tar xf` into it, `ls`, opening its last files, `du -s`, `tar cf`, `rm -r` | yes |
-| `mail` | an IMAP login (`mail check`), the first `mail sync` of the INBOX, a sync with nothing new, `mail list` | yes |
 
 **How it measures.** Every time is taken on the workstation, from the moment a line is sent to
 the moment its prompt is back: v0.1.0 has no `time <command line>`, and one clock for every
@@ -643,10 +641,8 @@ benchmark whose answer is wrong fails, it isn't timed. A step that passes its ti
 stopped with Ctrl-C and recorded as a timeout; nothing is tried a second time.
 
 **What it changes.** `/bench` on the card, made at the start and removed at the end; one
-`reboot` at the start, so that a run begins from the same state whatever ran before; and, with
-the mail group, a mail account entry of its own (`bench`, with its store `/var/mail/bench`),
-added on the console and removed at the end. No settings, no clock, no flash, and nothing on
-the mail server. A shared board's slot must be yours.
+`reboot` at the start, so that a run begins from the same state whatever ran before. No settings,
+no clock and no flash. A shared board's slot must be yours.
 
 **What it writes.** `<out>.json`, the record `compare` reads, and `<out>.md`, the same run as a
 page: the image, the board's type, how long the run and each group took, and every figure with
@@ -664,17 +660,7 @@ Adalogger'`); by default its type.
   workstation and leaves the two figures out when the board can't connect to it, as from a VM
   behind NAT; `--http-base http://<address>:8080` names a `tools/test/http-test-server.py`
   running on a machine of the board's network.
-- `sd test` and the mail account need the console: without `SOS_CONSOLE_PASSWORD` they are
-  left out.
-- The mail group uses [the mail board run](#mail-board-run)'s test account, through
-  `mail-test.py`, which reads the account file and types the app password at the console's
-  hidden prompt; `bench.py` never opens that file. The board must trust the mail server's root
-  (`tls roots add <server>:993` on the console, once per card; `mail.*` is left out with that
-  reason otherwise). It keeps the newest `--messages` (250) of the INBOX and only reads the
-  mailbox: `mail check`, `mail sync`, `mail list`, never `read`, `flag`, `move`, `delete` or
-  `send`. The first sync's rate is mostly the mail server's; the listing and the second sync
-  are the board's own work. Mail that arrives between two runs changes what they sync: the
-  result records how many messages each run synced.
+- `sd test` needs the console: without `SOS_CONSOLE_PASSWORD` it is left out.
 
 **Adding a benchmark.** The benchmarks are modules, one per feature area, in
 `tools/board/bench.d/` (`benchlib.py` says what a module holds: its group, its place in a run,
@@ -719,8 +705,7 @@ half: about 35 minutes for each run, and the builds, flashes and formats around 
 
 3. Optional, for figures that don't depend on what the card held before: format it on the
    console under each release, before that release's run (`sd format`, then `yes`). It erases
-   the card: its logs, manual pages, time zones, mail, and the extra TLS roots, so add the mail
-   server's root again for the mail group. An encrypted format shows the card's data key once:
+   the card: its logs, manual pages, time zones, mail, and the extra TLS roots. An encrypted format shows the card's data key once:
    keep it where the board's other secrets are, mode 600, never in a log.
 
 4. Run the benchmarks, always with this checkout's `bench.py`, whatever the board runs:
@@ -763,55 +748,9 @@ threshold. The percent is the figure's own change: for a time, `-20 %` is better
 `+20 %` is. A figure only the newer run has is `new`; one a run left out says which run has it
 and why the other doesn't. It notes runs made on different boards or with different options.
 
-`--quick` (one sample, small files, no reboot, idle wait or mail; about a minute) and `--only
+`--quick` (one sample, small files, no reboot, idle wait; about a minute) and `--only
 <groups>` are for a look while working on a change, not for a comparison.
 
-## Mail board run
-
-On a Pico Plus 2 W, or a Pico 2 W image built with `-DSOS_FEATURE_MAIL=ON`.
-
-`tools/board/mail-test.py` runs `mail` on a board with a dedicated test account (`--smtp-port 587`:
-sending with STARTTLS). It adds the
-account on the console, then checks `mail check`, `mail accounts`, the refusals over SSH (what needs
-root for an ordinary login, what stays on the console for `--user root`) and a wrong password. It also checks that the app password appears nowhere: not in any
-output, the account file, `dmesg` or `/sys/log`. At the end it removes the account. `--folders`
-adds `mail folders`; `--sync` adds a Ctrl-C mid-sync, `mail sync`, `mail list`, a second sync
-with nothing new, and `mail read`, keeping `--cap` messages per folder (30 by default, so a first
-sync of a large mailbox stays short). `--changes` with it tests phase 2d in a folder the owner
-agreed to (2026-11-29), `sos-test`, and `sos-test/moved` for moves. The script creates them over
-IMAP from the host if they're missing, then APPENDs three messages carrying a random run id. On
-the board it flags one, moves one, deletes one, and then deletes that one permanently in Trash;
-before each change it checks the run id is on that message, and it checks the server after each
-sync. At the end the host removes exactly the run's messages (to Trash, then expunged from Trash
-by UID). No other folder's mail is touched:
-
-```sh
-tools/board/lock.sh take --who NAME --expect 20m --pr N --note "mail"
-SOS_CONSOLE_PASSWORD=... tools/board/mail-test.py --who NAME --folders --sync
-tools/board/lock.sh release --who NAME
-```
-
-`--script --user <name>` tests `sos.mail` ([lua.md](lua.md#mail)): the console gives the account to that
-ordinary user (`mail owner`), whose Lua script lists three such messages in `sos-test` and moves two of
-them to `sos-test/moved`; the host checks the server after the sync. The account is then given back
-to root and removed as in any run. The user must be allowed to run `lua`.
-
-The account comes from `~/.config/sos/mail-test.env` (or `$MAIL_TEST_ENV`): three lines,
-`MAIL_TEST_HOST=`, `MAIL_TEST_USER=` and `MAIL_TEST_APP_PASSWORD=`, mode 600, outside any
-repository. Without the file the run is skipped. Only this script reads it. The password goes to
-the board only as console input typed at the hidden prompt: never printed, logged, put on a
-command line or given to CI. The leak checks say only whether a piece of it was found. A
-`login refused` may mean the app password was revoked; the script reports it and doesn't retry.
-A command the board refuses up front for want of memory (`not enough free memory for a sync (142
-KB needed, 130 KB free; ...)`, as under a big `tar x` with 3 SSH sessions) is neither a pass nor a fail:
-the script prints `REFUSED  mail sync: <reason>`, skips the steps that need it, runs the rest, and
-exits 3 when nothing failed (0 all passed, 1 a step failed, 2 it couldn't run) (#712).
-`--sync-stack` with `--sync`, on a `SOS_TEST_COMMANDS` image, gives the run's `mail sync` a
-`mem stack sync` first and reports that sync's own stack peak, from the end of its login. The 4 KB it
-compares with was decision 27's, retired 2026-12-14 ([ext4.md §9.4](design/ext4.md#94-how-a-stack-figure-is-taken-2026-12-14)): read
-the figure, don't hold it to that line.
-With `--sync` the account's mail stays in `/var/mail/t1` (`rm` isn't recursive), and the next run
-goes on from it.
 ## Card benchmark run
 
 `tools/board/card-bench.py` benchmarks one SD card on a board for each run, to calibrate several
@@ -906,7 +845,6 @@ adds a `held:` line.
 | `mem largest` | The largest free block as `mem` reads it from malloc's lists (`heap_largest_free()`, #687) and how long that took, beside the largest block a search with real `malloc` calls finds. The first must never be more than the second. |
 | `mem release first [<seconds>]` | Frees the block held first, now or that many seconds later: memory comes back while a command waits for an answer (the console can't take `mem release` then). |
 | `mem stack reset` | Not about the heap: paints core 0's unused stack again, as at boot, so `mem`'s `stack:` peak counts from now (#918: one peak per scenario, without a reboot). Prints the peak before. In a `-DSOS_STACK_TRACE=ON` image it clears the trace too. |
-| `mem stack sync` | Not about the heap: the next `mail sync` paints the stack again once its login is done, and prints `mail sync: stack: peak <n> of <size> bytes from its login's end` when its work ends: the sync's own peak, without the TLS login's (docs/design/ext4.md §12, decision 27, retired; `tools/board/mail-test.py --sync-stack`). One sync only; one stopped with Ctrl-C or whose connection drops prints nothing. |
 | `mem stack trace` | `-DSOS_STACK_TRACE=ON` images only: the chain of calls at the deepest point since the last reset, as addresses for `tools/stack-attrib.py` ([who reached the stack peak](#test-build-who-reached-the-stack-peak)). |
 | `mem limit [<name> <value> \| <name> default \| reset]` | Not a hold: the memory limits phase 2 of docs/design/psram.md raises by experiment (`core/memlimit.h`). Without arguments, lists them; `<value>` is a number with an optional `K` or `M`. In RAM only: never saved, back to the defaults at the next boot. |
 
@@ -1144,22 +1082,16 @@ Before you measure, check the board:
 
 - `/sys/man` holds the 77 pages. After `sd format` it is empty; run `man install` (the image's
   commit must be on GitHub), or `tar` archives nothing.
-- For the mail step, the image has mail (on a Pico 2 W, `-DSOS_FEATURE_MAIL=ON`), and the card trusts both Gmail roots, GTS Root R1 and R4:
-  `tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and `r4.crt`. Each only works
-  while the server serves that chain, so a run that fails on the certificate needs the other one.
 
 Measure the worst case once a phase, at its end, or when interrupt code (Wi-Fi, lwIP, the
 alarm pool) changes. It is held to 6 KB (6,144 bytes):
 
-The scenarios are `tools/board/stack-measure.py`'s and the mail step
-(`tools/board/mail-test.py --sync`).
+The scenarios are `tools/board/stack-measure.py`'s.
 
 1. Build Release with `-DSOS_TEST_COMMANDS=ON` and flash it.
 2. Take each scenario's floor: run it 5 times over SSH with no other traffic, with `mem stack
    reset` before each run and `mem` after it, and keep the minimum
-   (`stack-measure.py --user root --no-traffic`, five times). The mail step has no
-   form without traffic (its TLS sessions are the traffic): take the minimum of its normal
-   runs, each between a `mem stack reset` and a `mem` on the console.
+   (`stack-measure.py --user root --no-traffic`, five times).
 3. Flash the [stack-trace build](#test-build-who-reached-the-stack-peak) and run the scenarios
    10 times with full traffic (SFTP uploads and pings over SSH, as `stack-measure.py` runs
    them; `--trace-dir <dir>` keeps `mem stack trace` after each scenario). Add the deepest
@@ -1200,8 +1132,7 @@ To find what caused a peak:
    GCC's frame sizes:
    `just build-in build-release-su -DCMAKE_BUILD_TYPE=Release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_USAGE=ON`.
    You don't flash this one.
-3. On the console, `mem stack reset`: it clears both chains with the paint. `mem stack sync`
-   clears them too, so the next `mail sync`'s own peak can be traced.
+3. On the console, `mem stack reset`: it clears both chains with the paint.
 4. Run the scenario.
 5. `mem stack trace`, and save its output to a file.
 6. `tools/stack-attrib.py --release build-release-su build-trace/sos.elf < that-file`. For each
@@ -1855,41 +1786,6 @@ sessions recorded through `server.c` and the fake lwIP (`tests/fuzz/record-sshd.
 `sshd_tcp_record` tool), so the fresh state gets past the key exchange too. Each is named by how
 far it gets (`none`, `auth`, `login` or `sftp`), and ctest's `sshd_tcp_seeds` checks they still do;
 record them again when it fails. The `ssh` and `sftp` targets run on the same harness.
-
-`mail_sync` drives the mail sync engine (`src/mail/sync.c`) against a hostile IMAP server
-(`tests/mail_fake_server.c`, shared with `test_mail_sync`) through the file layer on its card in
-memory (`src/fs/fs_mem.c`, which answers as ext4 does; #430). The input chooses a folder (UIDs,
-sizes, flags, UIDVALIDITY), up to three syncs with changes in between (new mail, expunges, a new
-UIDVALIDITY, a lost or damaged state file, a stop part way), and one byte per server answer that
-makes it lie: bodies larger or shorter than announced, data for the wrong message or section, no
-EXISTS or UIDVALIDITY, expunges mid-answer, NO, junk lines, dropped connections. Between syncs it
-can also rename a message's file to other flags or copy it beside itself. After every sync it
-aborts unless the files in `cur/` are within their messages' limits, the sync's byte cap held,
-`tmp/` is empty after a finished sync, every stored record's file is there under its name, nothing
-was written outside the folder and its state, and the card kept room to spare (a full card is no
-lie of the server's). After a complete sync `cur/` must hold exactly the stored records' files
-(within the cap) and every listed message must keep its file; a listing that saw an EXPUNGE must
-mark the sync unreliable, and an unreliable sync deletes nothing. The file's header lists every
-check. `FMS_DEBUG=1` prints each sync and each lie, to read a crash. Its `seed-*` inputs come from
-`seeds.py`; the `crash-*` ones are engine issues it found (fixed by #436 and #438). The sync on a
-real ext4 volume, cut after every write, is `test_mail_sync`'s twin's (`mail_sync_ext4`): lwext4
-with an `e2fsck` at each reset is too slow to fuzz on.
-
-`mail_push` drives phase 2d's push (`src/mail/sync.c` with `src/mail/change.c`) on the same
-fake server and card in memory. The input picks the server's capabilities (MOVE, UIDPLUS,
-SPECIAL-USE), a Trash (marked `\Trash` or known only by name, or none), move targets (one a
-255-byte name of quotes and backslashes), and up to four syncs. Before each later sync it makes
-local changes through the real `mail_change_*()` calls (flags, deletes, permanent deletes with
-a current or stale UIDVALIDITY, moves, also to the folder itself), each cut at a chosen card
-step, and other clients change or expunge messages; a sync may be of Trash itself. After every
-sync it aborts unless: stored records keep their files; a pending flag change is cleared only
-once the server holds it; every folder name sent was in LIST, quoted, without CR or LF; no
-plain EXPUNGE is sent, and a UID EXPUNGE names only UIDs that connection flagged `\Deleted`;
-only messages the user deleted or moved leave the folder, permanently only by a confirmed
-delete in a marked Trash; nothing is moved or copied into the folder itself, and no such
-record survives a complete sync; COPY is used only without MOVE, once per message per sync;
-and no command outgrows the session's buffer. The file's header lists every check, and
-`FMS_DEBUG=1` prints each sync, change, lie and the commands sent.
 
 `mail_pick` checks `mail_folder_pick()` (`src/mail/folder.c`) against a model of its contract:
 the Trash and move targets chosen from a LIST whose names sit packed in one exactly sized

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mailkey.c: the keys that seal what clients keep on the card, from a made-up root secret. What is sealed
+// src/core/mailkey.c: the keys that seal what clients keep on the card, from a made-up root secret. What is sealed
 // under a key is on users' cards, so the keys themselves are pinned here: a change in how one is derived is a change
 // that no card survives.
 
@@ -11,8 +11,7 @@
 #include "core/log.h"
 #include "core/random.h"
 #include "core/settings.h"
-#include "mail/mailkey.h"
-#include "mail/mailseal.h"
+#include "core/mailkey.h"
 
 #include "test.h"
 
@@ -41,36 +40,27 @@ static void reset(void) {
     have_owner = true;
 }
 
-// Each use's key is its own, and none is the one mail seals its accounts' passwords with: an account sealed by
-// mailkey_seal() opens with that one.
+// Each use's key is its own.
 TEST(no_two_uses_share_a_key) {
     reset();
-    uint8_t base[KEYPROV_KEY_LEN], key[MAILKEY_USES + 1][MAIL_KEY_LEN];
-    CHECK(keyprov_derive(KEYPROV_MAIL_SEAL_BASE, base));
-    CHECK(mailseal_account_key(base, owner_secret, sizeof(owner_secret), key[MAILKEY_USES]));
-    mail_account_t a = {.owner = 1000, .name = "work", .host = "imap.example.org", .port = 993,
-                        .user = "me@example.org", .from = "me@example.org",
-                        .smtp = "smtp.example.org", .smtp_port = 465, .cap = MAIL_CAP_DEFAULT};
-    char pw[MAIL_PASSWORD_MAX + 1];
-    CHECK(!mailkey_seal(&a, "secret pw", 9));
-    CHECK(!mailseal_open(key[MAILKEY_USES], &a, pw, sizeof(pw)) && !strcmp(pw, "secret pw"));
+    uint8_t key[MAILKEY_USES][MAILKEY_LEN];
     for (unsigned i = 0; i < MAILKEY_USES; i++)
         CHECK(mailkey_derive((mailkey_use_t)i, key[i]));
-    for (unsigned i = 0; i <= MAILKEY_USES; i++)
+    for (unsigned i = 0; i < MAILKEY_USES; i++)
         for (unsigned k = 0; k < i; k++)
-            CHECK(memcmp(key[i], key[k], MAIL_KEY_LEN) != 0);
+            CHECK(memcmp(key[i], key[k], MAILKEY_LEN) != 0);
 }
 
 // The ssh keys' and `secret`'s, for this root secret and owner secret.
 TEST(the_keys_on_the_cards_are_unchanged) {
     reset();
-    static const uint8_t ssh[MAIL_KEY_LEN] = {
+    static const uint8_t ssh[MAILKEY_LEN] = {
         0x82, 0xd6, 0xd8, 0x01, 0x9d, 0x9b, 0xa6, 0xac, 0x52, 0x18, 0xe5, 0x75, 0x5b, 0xd8, 0x61, 0x22,
         0x65, 0x58, 0xca, 0x63, 0x85, 0x07, 0xc7, 0x75, 0x96, 0xe2, 0x61, 0x22, 0x53, 0x70, 0x8e, 0x47};
-    static const uint8_t secrets[MAIL_KEY_LEN] = {
+    static const uint8_t secrets[MAILKEY_LEN] = {
         0x53, 0xd4, 0x5c, 0x0d, 0x1e, 0x47, 0x78, 0xc6, 0x9c, 0x21, 0xce, 0xf8, 0x82, 0x6a, 0x02, 0x42,
         0x56, 0xab, 0x3a, 0xfc, 0x8a, 0x2d, 0xe0, 0x16, 0x05, 0x9e, 0x79, 0x76, 0x7a, 0x03, 0xfa, 0xc7};
-    uint8_t key[MAIL_KEY_LEN];
+    uint8_t key[MAILKEY_LEN];
     CHECK(mailkey_derive(MAILKEY_SSH_USER, key));
     CHECK(!memcmp(key, ssh, sizeof(key)));
     CHECK(mailkey_derive(MAILKEY_SECRETS, key));
@@ -79,8 +69,8 @@ TEST(the_keys_on_the_cards_are_unchanged) {
 
 TEST(no_key_without_one) {
     reset();
-    static const uint8_t none[MAIL_KEY_LEN];
-    uint8_t key[MAIL_KEY_LEN];
+    static const uint8_t none[MAILKEY_LEN];
+    uint8_t key[MAILKEY_LEN];
     CHECK(!mailkey_derive(MAILKEY_USES, key));
     CHECK(!memcmp(key, none, sizeof(none)));
     have_owner = false;

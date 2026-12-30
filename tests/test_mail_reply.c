@@ -10,8 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/heap.h"
-#include "core/heaptag.h"
 #include "mail/draft.h"
 #include "mail/reply.h"
 
@@ -71,10 +69,12 @@ TEST(address_lists) {
 static char head[MAIL_REPLY_HEAD_MAX];
 static mail_reply_info_t info;
 
-// The board's heap_free() (core/heap.c), for heap_alloc_reserved(): plenty, unless a test says.
-static size_t free_now = 256 * 1024;
-size_t heap_free(void) {
-    return free_now;
+// malloc() (the test is linked with --wrap=malloc): it works, unless a test says.
+static bool no_memory;
+void *__real_malloc(size_t size);
+void *__wrap_malloc(size_t size);
+void *__wrap_malloc(size_t size) {
+    return no_memory ? NULL : __real_malloc(size);
 }
 static draft_t d;
 static draft_rcpt_t rcpt[DRAFT_RCPT_MAX];
@@ -88,7 +88,6 @@ static const char *reply(const mail_reply_src_t *src) {
     size_t n = mail_reply_head(src, head, sizeof(head), &info);
     CHECK(n > 0);
     CHECK(!info.oom);
-    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);      // its working space is the call's only
     draft_init(&d, rcpt, DRAFT_RCPT_MAX, no_body, NULL);
     bool ok = draft_feed(&d, head, n) && draft_end(&d);
     if (!ok)
@@ -342,11 +341,10 @@ TEST(the_quote_cut) {
 TEST(the_head_without_memory) {
     mail_reply_src_t s = {.from = "Ann <ann@example.com>", .subject = "hi",
                           .message_id = "<m1@example.com>"};
-    free_now = HEAP_RESERVE + 1024;
+    no_memory = true;
     CHECK_EQ(mail_reply_head(&s, head, sizeof(head), &info), 0);
     CHECK(info.oom);
-    CHECK_EQ(heap_tag_used(HEAP_MAIL), 0);
-    free_now = 256 * 1024;
+    no_memory = false;
     CHECK(mail_reply_head(&s, head, sizeof(head), &info) > 0);
     CHECK(!info.oom);
 }

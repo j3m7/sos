@@ -577,8 +577,7 @@ set(SOS_SOURCES_FILES
     src/files/cardid.c
     src/tls/certstore.c
     src/tls/certadd.c
-    src/mail/mailkey.c                          # what seals users' SSH keys too
-    src/mail/mailseal.c
+    src/core/mailkey.c                          # what seals users' SSH keys and secrets
     src/ssh/sftp_fs.c
     src/ssh/sftpc.c
     src/ssh/sftpc_cmd.c
@@ -660,54 +659,6 @@ set(SOS_SOURCES_LUA
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     list(APPEND SOS_SOURCES_LUA src/lua/lua_fp.c src/lua/lua_fp_pool.c)
 endif()
-# MAIL: e-mail over IMAP (docs/design/email.md, email-sync.md).
-set(SOS_SOURCES_MAIL
-    src/mail/account.c
-    src/mail/answered.c
-    src/mail/change.c
-    src/mail/draft.c
-    src/mail/folder.c
-    src/mail/folderlist.c
-    src/mail/browse.c
-    src/mail/imap_cmd.c
-    src/mail/imap_parse.c
-    src/mail/header.c
-    src/mail/index.c
-    src/mail/mail_cmd.c
-    src/mail/mail_owner.c
-    src/mail/mail_read.c
-    src/mail/mail_save.c
-    src/mail/mail_send.c
-    src/mail/maildir.c
-    src/mail/message.c
-    src/mail/limit.c
-    src/mail/mailbox.c
-    src/mail/mailpath.c
-    src/mail/mutf7.c
-    src/mail/outbox.c
-    src/mail/reader.c
-    src/mail/reply.c
-    src/mail/reply_mark.c
-    src/mail/session.c
-    src/mail/mime_b64.c
-    src/mail/mime_cs.c
-    src/mail/mime_enc.c
-    src/mail/mime_hdr.c
-    src/mail/mime_html.c
-    src/mail/mime_parse.c
-    src/mail/mime_qp.c
-    src/mail/mime_text.c
-    src/mail/mime_view.c
-    src/mail/smtp.c
-    src/mail/mail_net.c
-    src/mail/smtp_conn.c
-    src/mail/smtp_reply.c
-    src/mail/starttls.c
-    src/mail/state.c
-    src/mail/store.c
-    src/mail/summary.c
-    src/mail/sync.c
-)
 # HTTPD: the web server (docs/design/httpd.md).
 set(SOS_SOURCES_HTTPD
     src/httpd/http_req.c
@@ -771,10 +722,6 @@ if (SOS_HAVE_FILES)
     endif()
     if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
-    endif()
-    if (SOS_FEATURE_LUA AND SOS_FEATURE_MAIL)
-        list(APPEND SOS_SOURCES src/script/script_mail.c src/script/script_mail_ask.c  # sos.mail
-            src/lua/lua_mail.c)
     endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
@@ -1328,40 +1275,6 @@ endif()
 option(SOS_STACK_USAGE "Write each function's frame size (.su files) beside the objects" OFF)
 if (SOS_STACK_USAGE OR SOS_STACK_TRACE)
     target_compile_options(sos PRIVATE $<$<COMPILE_LANGUAGE:C>:-fstack-usage>)
-endif()
-
-# Test builds only: -DSOS_TEST_MAIL_SYNC_LIMIT_S=<seconds> shortens `mail sync`'s time limit
-# (MAIL_SYNC_TIME_LIMIT_MS, 15 minutes), so a board run can see a sync stop on it. Allowed in
-# Release builds, which board runs use, but only with SOS_TEST_COMMANDS.
-set(SOS_TEST_MAIL_SYNC_LIMIT_S "" CACHE STRING "TEST ONLY: mail sync's time limit in seconds")
-if (SOS_TEST_MAIL_SYNC_LIMIT_S)
-    if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR
-            "SOS_TEST_MAIL_SYNC_LIMIT_S needs SOS_TEST_COMMANDS=ON (test builds only)")
-    endif()
-    if (NOT SOS_TEST_MAIL_SYNC_LIMIT_S MATCHES "^[1-9][0-9]*$" OR
-        SOS_TEST_MAIL_SYNC_LIMIT_S GREATER 3600)
-        message(FATAL_ERROR "SOS_TEST_MAIL_SYNC_LIMIT_S is seconds, 1 to 3600")
-    endif()
-    target_compile_definitions(sos PRIVATE
-        SOS_TEST_MAIL_SYNC_LIMIT_S=${SOS_TEST_MAIL_SYNC_LIMIT_S})
-    message(WARNING "SOS: TEST BUILD: mail sync's time limit is ${SOS_TEST_MAIL_SYNC_LIMIT_S} s")
-endif()
-# The same for `mail send`'s time limit (MAIL_SEND_TIME_LIMIT_MS, 10 minutes):
-# -DSOS_TEST_MAIL_SEND_LIMIT_S=<seconds>, with SOS_TEST_COMMANDS only.
-set(SOS_TEST_MAIL_SEND_LIMIT_S "" CACHE STRING "TEST ONLY: mail send's time limit in seconds")
-if (SOS_TEST_MAIL_SEND_LIMIT_S)
-    if (NOT SOS_TEST_COMMANDS)
-        message(FATAL_ERROR
-            "SOS_TEST_MAIL_SEND_LIMIT_S needs SOS_TEST_COMMANDS=ON (test builds only)")
-    endif()
-    if (NOT SOS_TEST_MAIL_SEND_LIMIT_S MATCHES "^[1-9][0-9]*$" OR
-        SOS_TEST_MAIL_SEND_LIMIT_S GREATER 3600)
-        message(FATAL_ERROR "SOS_TEST_MAIL_SEND_LIMIT_S is seconds, 1 to 3600")
-    endif()
-    target_compile_definitions(sos PRIVATE
-        SOS_TEST_MAIL_SEND_LIMIT_S=${SOS_TEST_MAIL_SEND_LIMIT_S})
-    message(WARNING "SOS: TEST BUILD: mail send's time limit is ${SOS_TEST_MAIL_SEND_LIMIT_S} s")
 endif()
 
 # TLS handshake profiling (issue #219): -DSOS_TLS_PROFILE=ON times wolfCrypt's slow operations

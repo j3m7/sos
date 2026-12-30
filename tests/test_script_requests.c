@@ -16,7 +16,6 @@
 #include "script/script_bridge.h"
 #include "script/script_host.h"
 #include "script/script_http_ask.h"
-#include "script/script_mail_ask.h"
 #include "test.h"
 
 static bool zeros(uint8_t *out, size_t n) {
@@ -32,7 +31,6 @@ static void start(void) {
 
 static void begin(void) {
     stub_reset();
-    stub_mail_uid = stub_sh.login_uid;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     fake_core1_reset(zeros);
@@ -54,7 +52,7 @@ static bool answered(void) { return script_ans.seq == script_req.seq; }
 
 // --- the requests that take a while -------------------------------------------------------------------
 
-static const uint8_t KINDS[] = {LR_MAIL_MOVE, LR_HTTP_REQUEST, LR_SCAN, LR_RESOLVE, LR_PING};
+static const uint8_t KINDS[] = {LR_HTTP_REQUEST, LR_SCAN, LR_RESOLVE, LR_PING};
 #define NKINDS (sizeof(KINDS) / sizeof(KINDS[0]))
 
 // One of them, not answered at once.
@@ -62,20 +60,17 @@ static void ask(uint8_t kind) {
     static uint8_t data[SCRIPT_REQ_DATA];
     size_t len = 0;
     uint32_t offset = 1;
-    if (kind == LR_MAIL_MOVE) {
-        uint32_t uids[] = {3, 5};
-        len = script_mail_pack(data, sizeof(data), uids, 2, "Archive", &offset);
-    } else if (kind == LR_HTTP_REQUEST) {
+    if (kind == LR_HTTP_REQUEST) {
         http_opts_t o = {.method = "GET", .url = "https://example.org/"};
         len = script_http_pack(data, sizeof(data), &o);
         stub_http_step = 0;             // connecting
     }
     stub_net_waits = true;
-    fake_core1_ask(kind, kind == LR_MAIL_MOVE ? "home" : "example.org", offset, 7, data, (uint32_t)len);
+    fake_core1_ask(kind, "example.org", offset, 7, data, (uint32_t)len);
 }
 
 static bool held(uint8_t kind) {
-    return kind == LR_MAIL_MOVE ? stub_mail_moving() : kind == LR_HTTP_REQUEST ? stub_http_open() : stub_net_busy();
+    return kind == LR_HTTP_REQUEST ? stub_http_open() : stub_net_busy();
 }
 
 static unsigned starts(uint8_t kind) {
@@ -115,25 +110,6 @@ TEST(one_with_another_in_its_place_is_let_go_of) {
             collect();
         }
     }
-}
-
-// The stub ends the program if a move goes on with another request's messages.
-TEST(a_move_with_another_move_in_its_place_starts_again) {
-    begin();
-    ask(LR_MAIL_MOVE);
-    script_host_poll(true);
-    CHECK(stub_mail_moving());
-    uint8_t data[64];
-    uint32_t uid = 9, count;
-    size_t len = script_mail_pack(data, sizeof(data), &uid, 1, "Archive", &count);
-    fake_core1_ask(LR_MAIL_MOVE, "home", count, 7, data, (uint32_t)len);
-    for (int i = 0; i < 2; i++) {
-        script_host_poll(true);
-        CHECK(stub_mail_moving() && !answered());
-    }
-    script_host_poll(true);             // its own three passes
-    CHECK(answered() && script_ans.result >= 0 && !stub_mail_moving());
-    collect();
 }
 
 TEST(one_of_a_script_that_is_over_is_let_go_of) {
@@ -295,7 +271,6 @@ TEST(a_questions_prompt_is_one_line) {
 }
 
 TEST_MAIN(RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
-          RUN(a_move_with_another_move_in_its_place_starts_again);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

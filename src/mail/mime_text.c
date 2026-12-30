@@ -323,8 +323,6 @@ static void part_list(mime_text_t *v) {
     }
     if (v->parts_cut)
         puts_(v, any ? "(more parts: not listed)\n" : "\n" RULE "(more parts: not listed)\n");
-    if (any)
-        puts_(v, "('mail save <account> <n> <part>' writes one to /var/mail/_saved/<account>/)\n");
 }
 
 // --- the calls ------------------------------------------------------------------------------------------

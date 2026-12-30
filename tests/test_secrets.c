@@ -18,7 +18,7 @@
 #include "core/settings.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
-#include "mail/mailkey.h"
+#include "core/mailkey.h"
 
 #include "test.h"
 

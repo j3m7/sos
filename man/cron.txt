@@ -14,7 +14,7 @@ SYNOPSIS
 DESCRIPTION
     Runs up to 16 entries on a schedule, unattended: housekeeping such as
     'man install' after a reflash, 'timectl zone install', a shell script, or
-    a user's 'mail sync'. Each entry is somebody's: its user's, who adds it
+    a user's 'pmail sync'. Each entry is somebody's: its user's, who adds it
     ('cron add' works for your own entries), or root's, which run as root.
 
         root@sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
@@ -96,7 +96,6 @@ WHAT RUNS
     private to its owner ('chmod go-w').
 
     A command that asks a question stops the task ("it asks a question").
-    So 'mail send', which always asks before sending, can't be scheduled.
 
     'lua [-p | -s] [-m <size>] <file>' runs a Lua script as 'lua -b' does,
     with a file marked to run: its output goes to the log tagged 'cron
@@ -136,7 +135,7 @@ WHAT RUNS
     with its user for a user's:
 
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
-        cron: entry 4 of alice 'mail sync work' ended: ok after 12 s
+        cron: entry 4 of alice 'native bin/pmail sync work' ended: ok after 12 s
 
     Its working directory is its user's home (/root for root's). A shell
     script of root's runs from there. A Lua script or a program doesn't:

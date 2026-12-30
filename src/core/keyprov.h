@@ -37,8 +37,8 @@ enum {
     KEYPROV_CONFIG_SEAL,        // "SOS v1 config seal": seals the settings' identity record
     KEYPROV_CONSOLE_PASSWORD,   // "SOS v1 console password": keys the password verifier
     KEYPROV_SD_WRAP_BASE,       // "SOS v1 sd card wrap base": with the owner secret, wraps cards
-    KEYPROV_MAIL_SEAL_BASE,     // "SOS v1 mail secret seal": with the owner secret, seals mail
-                                // account passwords (mail/mailkey.h)
+    KEYPROV_MAIL_SEAL_BASE,     // "SOS v1 mail secret seal": with the owner secret, seals users'
+                                // ssh keys and saved secrets (core/mailkey.h)
     KEYPROV_FEATURES_SEAL_BASE, // "SOS v1 feature settings": with the owner secret, seals the
                                 // system and the network record (core/settings.c)
     KEYPROV_SHRED,              // "SOS v1 shred record": a `shred` that goes on after a restart

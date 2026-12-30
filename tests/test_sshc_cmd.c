@@ -24,7 +24,7 @@
 #include "files/sdcard.h"
 #include "fs/fs_mem.h"
 #include "pico/stdlib.h"
-#include "mail/mailkey.h"
+#include "core/mailkey.h"
 #include "ssh/sftpc_cmd.h"
 #include "shell/console_hold.h"
 #include "shell/keys.h"

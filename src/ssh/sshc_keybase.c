@@ -7,11 +7,11 @@
 
 #include "core/keyprov.h"
 #include "core/random.h"
-#include "mail/mailkey.h"
+#include "core/mailkey.h"
 
 // The sealing key, wiped by the caller. NULL, or why there is none.
 static const char *sealing_key(uint8_t out[SSHC_KEY_LEN]) {
-    _Static_assert(SSHC_KEY_LEN == MAIL_KEY_LEN, "one length of key");
+    _Static_assert(SSHC_KEY_LEN == MAILKEY_LEN, "one length of key");
     const char *why = mailkey_unavailable();
     if (!why && !mailkey_derive(MAILKEY_SSH_USER, out))
         why = "deriving the sealing key failed";
