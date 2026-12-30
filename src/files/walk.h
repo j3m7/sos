@@ -104,6 +104,11 @@ typedef struct {
     walk_level_t level[WALK_LEVELS];
     int depth;              // levels being walked
     uint8_t state;          // (walk.c)
+    // NULL, or called when a directory about to be entered can't be opened for want of a right
+    // (FS_ACCES), with its path and fs_stat_t: true after changing what may let it be opened, and
+    // it is tried once more. Set after walk_start(). chmod -R's (modes.c).
+    bool (*locked)(void *ctx, const char *path, fs_stat_t *st);
+    void *locked_ctx;
 } walk_t;
 
 // Start at `path` (absolute, normalized: path_resolve()), as `who` (never NULL; files_cred() for
