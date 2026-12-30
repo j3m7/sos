@@ -25,7 +25,7 @@
 
 #define HEALTH_TEXT_MAX  64             // a result's text, with its terminator
 #define HEALTH_NAME_MAX  12             // a check's name: [a-z0-9-]{1,12}
-#define HEALTH_MAX       32             // checks in the registry, test-only ones included
+#define HEALTH_MAX (32 + SOS_HAVE_AP)   // checks in the registry, test-only ones included
 
 typedef enum {
     HEALTH_NONE,    // not run yet

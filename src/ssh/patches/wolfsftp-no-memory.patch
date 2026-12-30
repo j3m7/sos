@@ -1,0 +1,26 @@
+SOS's change to src/wolfsftp.c (wolfSSH 1.6.0), applied by cmake/wolfssh_patch.cmake after the
+others: a request there is no memory for sets ssh->error to WS_MEMORY_E and clears the request's
+state, as wolfSSH_SFTP_read() does when it has no memory for the state itself. SOS ends the session
+then (src/ssh/pico-sshd/server.c).
+
+--- src/wolfsftp.c
++++ src/wolfsftp.c
+@@ -1736,7 +1736,9 @@
+             }
+             if (wolfSSH_SFTP_buffer_create(ssh, &state->buffer, ret) !=
+                     WS_SUCCESS) {
+-                return WS_MEMORY_E;
++                ssh->error = WS_MEMORY_E;
++                wolfSSH_SFTP_ClearState(ssh, STATE_ID_RECV);
++                return WS_FATAL_ERROR;
+             }
+             ssh->reqId  = state->reqId;
+ 
+@@ -1873,6 +1875,7 @@
+                     if (maxSz > (int)wolfSSH_SFTP_buffer_size(&state->buffer)) {
+                         if (wolfSSH_SFTP_buffer_create(ssh, &state->buffer,
+                                     maxSz) != WS_SUCCESS) {
++                            ssh->error = WS_MEMORY_E;
+                             wolfSSH_SFTP_ClearState(ssh, STATE_ID_RECV);
+                             return WS_FATAL_ERROR;
+                         }

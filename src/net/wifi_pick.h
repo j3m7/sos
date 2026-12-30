@@ -45,4 +45,8 @@ bool wifi_pick_seen(const wifi_ap_t *aps, unsigned n, unsigned net);
 // The index (into aps) of network net's strongest access point, or -1 if the scan saw none.
 int wifi_pick_strongest(const wifi_ap_t *aps, unsigned n, unsigned net);
 
+// Has what the station does now to do with the saved network `ssid`? looking: it scans, for any of them.
+// on: the one it joins or has joined, NULL: none.
+bool wifi_pick_uses(bool looking, const char *on, const char *ssid);
+
 #endif

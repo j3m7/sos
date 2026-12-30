@@ -32,7 +32,8 @@ FILES
     else may be able to write them ('ls -l', 'chmod go-w'), or they aren't
     used. A known_hosts file copied from a computer works, with its hashed
     names, wildcards and @revoked lines. Certificates (@cert-authority)
-    aren't supported.
+    aren't supported. A file larger than 128 KB isn't used, by -F and -R
+    neither: take out hosts you don't need with 'edit'.
 
     The private half is sealed for this board and this owner. The file is of
     no use on another board or a computer, and there is no way to get the key

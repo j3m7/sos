@@ -3,6 +3,7 @@
 //
 // Unit tests for src/core/poweroff.c: when it is safe to cut the power, and what is said if not.
 #include "core/poweroff.h"
+#include "core/wdog.h"
 
 #include <string.h>
 
@@ -38,6 +39,7 @@ int files_holders(void) { return b.holders; }
 bool core1_running(void) { return b.core1; }
 const char *core1_task_name(void) { return b.task; }
 void logfile_flush(void) { did("F"); }
+void wdog_feed(void) {}
 void clocks_reboot(void) { did("R"); }
 
 static char text[POWEROFF_TEXT_MAX];

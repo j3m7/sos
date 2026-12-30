@@ -106,7 +106,10 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 #define WCHOWN(fs, f, u, g)         sftp_fs_chown((f), (u), (g))
 #define WFCHOWN(fs, fd, u, g)       sftp_fs_fchown((fd), (u), (g))
 // Permissions: these stand in for wolfsftp.c's SFTP_SetMode() and SFTP_SetModeHandle(), which
-// call a chmod. wolfsftp.c gives the mode's bits of 0777 (WOLFSSH_SFTP_SAFE_MODE).
+// call a chmod. wolfsftp.c gives the mode's bits of 0777 (WOLFSSH_SFTP_SAFE_MODE), and here the
+// sticky bit too, as the shell's chmod takes it: the layer keeps it on directories alone.
+#undef WOLFSSH_SFTP_SAFE_MODE
+#define WOLFSSH_SFTP_SAFE_MODE(m) ((m) & 01777)
 #define WOLFSSH_SFTP_SETMODE
 #define WOLFSSH_SFTP_SETMODEHANDLE
 static int SFTP_SetMode(void *fs, char *name, word32 mode) {
@@ -172,8 +175,7 @@ static int sftp_closedir(sftp_dir_t **d, const void *session) {
 
 // --- attributes: the file layer ----------------------------------------------------------------
 
-// An entry's attributes as the FatFs port gave them: the size's low 32 bits only (its high word
-// was always 0), permissions and the modification time, which is the access time too.
+// An entry's attributes: its size, permissions and modification time, which is the access time too.
 //
 // Changed on the user's decisions of 2026-12-12 and 2026-12-14 (ext4.md §8, SFTP), and for
 // permissions.md §10:
@@ -187,7 +189,7 @@ static void sftp_attrs(const fs_stat_t *st, WS_SFTP_FILEATRB *atr) {
     atr->flags = WOLFSSH_FILEATRB_SIZE | WOLFSSH_FILEATRB_PERM | WOLFSSH_FILEATRB_TIME |
                  WOLFSSH_FILEATRB_UIDGID;
     atr->sz[0] = (word32)st->size;
-    atr->sz[1] = 0;
+    atr->sz[1] = (word32)(st->size >> 32);
     word32 kind = st->kind == FS_KIND_DIR ? 040000 : st->kind == FS_KIND_LINK ? 0120000 : 0100000;
     atr->per = kind | (st->mode & 07777);
     atr->uid = st->uid;
@@ -268,17 +270,15 @@ static int sftp_stat(const char *path, WS_SFTP_FILEATRB *atr) {
     return WS_SUCCESS;
 }
 
-// STAT and LSTAT. As the FatFs port: "/" (any name under 3 characters that starts with '/', which
-// takes in a one-letter name at the root) is a directory with no size or time, unread. The port's
-// drives ("0:/") went with FatFs: a ':' is a name's byte.
+// STAT and LSTAT. As the FatFs port: "/" is a directory with no size or time, unread, so there
+// without a card too. The port's drives ("0:/") went with FatFs: a ':' is a name's byte.
 static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *atr,
                               byte noFollow, void *heap) {
-    int sz = (int)WSTRLEN(fileName);
     (void)fs;
     (void)noFollow;                     // the layer follows no link (ext4.md §4.7)
     (void)heap;
     WMEMSET(atr, 0, sizeof(WS_SFTP_FILEATRB));
-    if (sz < 3 && fileName[0] == WS_DELIM) {
+    if (fileName[0] == WS_DELIM && !fileName[1]) {
         atr->flags |= WOLFSSH_FILEATRB_PERM;
         atr->per |= 040000;
         return WS_SUCCESS;

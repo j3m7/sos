@@ -32,28 +32,30 @@ static uint32_t own_lookup(const char *name, size_t n) {
 
 static void received(void *arg, struct udp_pcb *u, struct pbuf *p, const ip_addr_t *from, u16_t port) {
     (void)arg;
-    static uint8_t out[DNSD_ANSWER];
     if (!p)
         return;
     uint32_t now;
     const dhcpd_t *d = ap_dhcp_table(&now);
     size_t n = 0;
+    struct pbuf *a = NULL;
     // To the board itself, not to everybody; in one piece, as the driver gives every frame.
     if (d && !p->next && ip_current_input_netif() == on &&
         ip4_addr_eq(ip4_current_dest_addr(), netif_ip4_addr(on)))
-        n = dnsd_answer(d, now, p->payload, p->len, out);
+        a = pbuf_alloc(PBUF_TRANSPORT, DNSD_ANSWER, PBUF_RAM);      // in one piece; none: it asks again
+    if (a)
+        n = dnsd_answer(d, now, p->payload, p->len, a->payload);
 #if SOS_HAVE_FORWARD
-    if (n && relays && dnsd_refused(out) && dns_relay_ask(p, from, port, u, on))
+    if (n && relays && dnsd_refused(a->payload) && dns_relay_ask(p, from, port, u, on))
         n = 0;
 #endif
     ip_addr_t to = *from;
     pbuf_free(p);
-    struct pbuf *a = n ? pbuf_alloc(PBUF_TRANSPORT, (u16_t)n, PBUF_RAM) : NULL;
-    if (!a)
-        return;                             // it asks again
-    pbuf_take(a, out, (u16_t)n);
-    udp_sendto_if(u, a, &to, port, on);
-    pbuf_free(a);
+    if (n) {
+        pbuf_realloc(a, (u16_t)n);
+        udp_sendto_if(u, a, &to, port, on);
+    }
+    if (a)
+        pbuf_free(a);
 }
 
 void ap_dns_close(void) {
