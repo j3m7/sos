@@ -784,6 +784,19 @@ mount to the next. When a larger card had got so many files that it was past the
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
 
+### `src/ext4_dir_idx.c`: a read that fails isn't a damaged index
+
+SOS's fix, a candidate for upstream.
+
+`ext4_dir_dx_find_entry()` and `ext4_dir_dx_add_entry()` answered `EXT4_ERR_BAD_DX_DIR` for any
+failure on the way to a leaf, a failed read or no memory too, and their callers then cleared the
+directory's index flag for good: a directory of more than 64 blocks could no longer be read. The
+error is now passed on and the directory left as it is. An index that names a block the directory
+hasn't got is still damage (`dx_named_block()`). A failure on the way from one leaf to the next, among
+names that share a hash, is an error too; it was "no such name".
+
+`tests/test_ext4_dir_reads.c`.
+
 ### `src/ext4.c`, `include/ext4.h`: a file opened by its inode (`ext4_fopen_inode()`)
 
 SOS's addition, #1331. The backend has walked the path itself, with the rights of who asks, when it
