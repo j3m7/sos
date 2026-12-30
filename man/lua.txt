@@ -30,10 +30,10 @@ DESCRIPTION
     One script runs at a time.
 
     Quote the code after -e with '...': the shell takes quotes, '|' and '>'
-    for itself (QUOTING in 'man intro'). So: lua -e 'print("hi")', and
-    lua -e 'print(2 > 1)'. Unquoted words after -e are joined with single
-    spaces (lua -e print(1 + 1) works too). A file name is one word, quoted
-    if it holds spaces: lua 'my script.lua'.
+    for itself and refuses a ';', '<' or '&' (QUOTING in 'man intro'). So:
+    lua -e 'print("hi")', and lua -e 'print(2 > 1)'. Unquoted words after -e
+    are joined with single spaces (lua -e print(1 + 1) works too). A file
+    name is one word, quoted if it holds spaces: lua 'my script.lua'.
 
     The words after <file> are the script's arguments: its '...', and the
     global table arg, with arg[1], arg[2], ... the words and arg[0] the

@@ -88,7 +88,7 @@ DESCRIPTION
     mkdir offer directories only. After a '|' it completes the stage names
     (grep, head, ...). Tab reads the line as the shell does (QUOTING): a '|'
     or '>' inside quotes is text, and quoted words count as what they spell.
-    A name with a space (or a quote, '\', '|', '>') is inserted escaped:
+    A name with a space (or a quote, or one of \ | > < & ;) goes in escaped:
     'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as
     it is and the quote is left open for you to close: "cat 'my f" Tab gives
     "cat 'my file.txt". Case counts, as on the card itself (a name is its
@@ -241,7 +241,16 @@ QUOTING
 
     Unquoted, 'wall don't' says "unmatched quote" and runs nothing, and a '>'
     in Lua code or an '->' in a message would write a file. Nothing else is
-    special but '~' (HOME) and wildcards (PATTERNS): no variables, ;, & or #.
+    special but '~' (HOME) and wildcards (PATTERNS): no variables, no #.
+
+    ';', '&&', '||', '<', '2>' and '>&' aren't supported. A line with one
+    outside quotes is refused and nothing of it runs: type one command a
+    line. As plain words they would be arguments, and 'rm a && cp b c' would
+    delete b and c. '&' works only as the last word of a line, after a space
+    ('man jobs'). In a text, a web address or Lua code, quote them:
+
+        http get 'https://example.com/?a=1&b=2'
+        lua -e 'x = 2; print(x < 3)'
 
 HOME
     A '~' that is a whole word, or starts one and has a '/' after it, is your

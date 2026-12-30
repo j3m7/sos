@@ -295,6 +295,7 @@ TEST(a_sector_that_takes_more_than_one_repair) {
         CHECK(!loop_until(1000));                           // never a restart into nothing
         CHECK_EQ(on_trial, n > 2);
         CHECK_EQ(whole(SLOT_B), n < 3);
+        CHECK_EQ(updrun_no_restart() != NULL, n > 2);       // `reboot`, `update back`
         CHECK_EQ(buys, 1);
         CHECK(wdog_on);
         if (n > 2) {

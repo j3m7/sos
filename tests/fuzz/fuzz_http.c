@@ -17,6 +17,7 @@
 #include "net/http_msg.h"
 
 static char text[HTTP_URL_MAX + 1];
+static http_redirect_t work;
 static char name[HTTP_PATH_MAX + 1];
 
 // Follow `loc` from `base` as http.c does; the result, when taken, must be a URL that parses
@@ -25,7 +26,7 @@ static void redirect(const http_url_t *base, const char *loc, bool plain, bool d
     http_url_t u = *base;
     if (http_url_resolve(base, loc, text, sizeof(text)) == NULL && strlen(text) > HTTP_URL_MAX)
         abort();
-    if (http_redirect_target(&u, loc, plain, downgrade, text, sizeof(text)) == NULL) {
+    if (http_redirect_target(&u, loc, plain, downgrade, text, sizeof(text), &work) == NULL) {
         http_url_t again;
         if (http_url_parse_any(text, &again, plain) || strcmp(again.host, u.host) ||
             strcmp(again.path, u.path) || again.port != u.port || again.plain != u.plain)

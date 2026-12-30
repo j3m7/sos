@@ -23,6 +23,12 @@ DESCRIPTION
     sizes, the time and the speed of the input:
     'x.gz: <n> bytes from <n> (<percent>%) in <ms> ms (<n> KB/s)'.
 
+    'x.gz' gets the mode of 'x', without write permission for group and
+    others, also when -f replaces a file. Run by root, it gets the owner
+    and group of 'x' too. For other users it is their own file, and if
+    the group of 'x' isn't their own (one they were added to doesn't
+    count), its group gets no more than others do.
+
     A job: Ctrl-C stops it and removes the .part, as does the session
     ending. A full card stops it with 'card full'. The .part is synced to
     the card about once a second, so 'ls -l' shows how far it has got.
