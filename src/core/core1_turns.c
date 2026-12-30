@@ -174,7 +174,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         }
         set_turns_end(p);
         if (ready != p) {
-            fault_contain((const void *)(uintptr_t)p->frames.start, p->frames.end - p->frames.start, true, true);
+            fault_contain((const void *)(uintptr_t)p->frames.start, p->frames.end - p->frames.start, true, true, p->stays);
             core1_mpu_box(&p->table);
             box_doubles(p->doubles);
             meter_core1_is(p->line);

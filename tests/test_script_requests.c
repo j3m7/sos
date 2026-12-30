@@ -138,7 +138,7 @@ TEST(a_stop_answers_one) {
         ask(KINDS[k]);
         script_host_poll(true);
         CHECK(held(KINDS[k]));
-        core1_stop();
+        fake_core1_stop(true);
         script_host_poll(true);
         CHECK(answered() && script_ans.result < 0 && !strcmp(script_ans.error, "interrupted"));
         CHECK(!held(KINDS[k]));
@@ -206,10 +206,10 @@ TEST(the_next_one_starts_at_once_after_an_answer_or_a_stop) {
         ask(KINDS[k]);
         script_host_poll(true);
         CHECK_EQ(starts(KINDS[k]), 2);
-        core1_stop();                   // Ctrl-C at the prompt, which goes on
+        fake_core1_stop(true);                   // Ctrl-C at the prompt, which goes on
         script_host_poll(true);
         CHECK(answered() && !held(KINDS[k]));
-        core1_stop_clear();
+        fake_core1_stop(false);
         ask(KINDS[k]);
         script_host_poll(true);
         CHECK_EQ(starts(KINDS[k]), 3);
@@ -301,7 +301,7 @@ TEST(a_scripts_row) {
 // `kill`: the script is asked to stop, and its shell says who did it.
 TEST(a_killed_script) {
     begin();
-    CHECK(!core1_task.stop && !script_host_kill(0) && core1_task.stop && !script_job.repl_quit);
+    CHECK(!fake_core1_stopping() && !script_host_kill(0) && fake_core1_stopping() && !script_job.repl_quit);
     collect();
     CHECK(!script_host_running());
 }

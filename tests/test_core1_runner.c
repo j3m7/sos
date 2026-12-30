@@ -38,7 +38,7 @@ char __end__, __HeapLimit, __flash_binary_end;
 
 static uint64_t now = 1000000;
 static unsigned resets, rings, gives, inits;
-static bool lock_held, faulted, leaves_told, script_marked;
+static bool lock_held, faulted, leaves_told;
 static bool loop_leaves = true;         // core 1's loop returns when it is told that it may
 static bool told_to_leave;
 static fault_info_t the_fault;
@@ -87,7 +87,8 @@ void core1_places_leave(bool leave) {
 }
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
 
-void fault_contain(const void *stack, size_t len, bool program, bool leaves) {
+void fault_contain(const void *stack, size_t len, bool program, bool leaves, bool says) {
+    (void)says;
     (void)stack, (void)len, (void)program;
     leaves_told = leaves;
 }
@@ -132,21 +133,7 @@ void core1_tick_nothing(void) {}
 void core1_tick_stop(void) {}
 void core1_tick_off(void) {}
 static char checked[HEALTH_TEXT_MAX];   // what the `core1` check says runs
-static core1_user_end_t user_end;
-void core1_user_forget(void) { user_end = CORE1_USER_FINE; script_marked = false; }
-void core1_user_leave(void) { script_marked = true; box_ring(); }
-void core1_user_say(core1_user_end_t e) { user_end = e; }
 fault_info_t fault_taken(void) { return the_fault; }
-void core1_user_cut(void) {}
-bool core1_user_in_line(void) { return false; }
-bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) { (void)t, (void)m; return true; }
-core1_user_end_t core1_user_ended(void) { return user_end; }
-const char *core1_user_end_text(core1_user_end_t e) { (void)e; return "it asked"; }
-core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t low, core1_span_t priv,
-                                const core1_mem_t *m) {
-    (void)k, (void)arg, (void)low, (void)priv, (void)m;
-    return CORE1_USER_FINE;
-}
 void bgcheck_judge_core1(bgcheck_core1_state_t *s, const bgcheck_core1_in_t *in, health_result_t *out) {
     (void)s, (void)out;
     snprintf(checked, sizeof checked, "%s", in->name ? in->name : "");
@@ -182,7 +169,7 @@ static const core1_place_kind_t placed = { .name = "native", .entry = place_entr
                                            .stops_by_cut = true, .cut = was_cut_of, .row = place_row, .kill = place_kill };
 static uint32_t next_id = 500;
 static const core1_kind_t staying = { KIND };
-static const core1_kind_t script = { .name = "lua", .entry = entry, .boxed = true, .user = true, .patience_s = 10,
+static const core1_kind_t script = { .name = "lua", .entry = entry, .patience_s = 10,
                                      .cut = was_cut, .detail = script_label, .row = script_row, .kill = kill_ };
 
 static void begin(const core1_kind_t *k) {
@@ -190,8 +177,7 @@ static void begin(const core1_kind_t *k) {
     CHECK(core1_stack_take() && core1_memory_take(&want));
     CHECK(!core1_start(k, NULL));
     CHECK_EQ(core1_task.state, CORE1_START);
-    CHECK_EQ(leaves_told, k->user);
-    CHECK(!script_marked);
+    CHECK(!leaves_told);                // only what is in a place leaves by its own code
     core1_task.state = CORE1_RUNNING;
     resets = rings = gives = 0;
     logged[0] = cut_text[0] = '\0';
@@ -232,6 +218,11 @@ static void until_rung(void) {
 }
 static void until_marked(const core1_place_t *p) {
     for (int i = 0; i < 200 && !p->mark; i++)
+        polls(10);
+    CHECK(p->mark);
+}
+static void until_marked_within(const core1_place_t *p, unsigned ms) {
+    for (unsigned i = 0; i < ms && !p->mark; i += 10)
         polls(10);
     CHECK(p->mark);
 }
@@ -534,36 +525,84 @@ TEST(a_fault_of_a_kind_that_waits) {
     CHECK_EQ(resets, 0);
 }
 
-// The runner has said how, core 1 is in its loop, and core 0 says it is over. Before that it "runs": whoever looks
-// first must not take it for a script that ended well.
+// A script's kind of place: it is told of a stop in its own memory too, and ends by its own code. The stop rule knows
+// its prompt from core 0 and adds the progress it has counted itself.
+static bool prompt_open;
+static uint32_t own_beats;
+static bool at_prompt_of(void *of) { CHECK(of == cut_text); return prompt_open; }
+static uint32_t beats_of(void *of) { CHECK(of == cut_text); return own_beats; }
+static const core1_place_kind_t stays = { .name = "lua", .entry = place_entry, .patience_s = 10, .stays = true, .doubles = true,
+                                          .cut = was_cut_of, .row = place_row, .at_prompt = at_prompt_of, .beats = beats_of,
+                                          .beat = "hooks" };
+
 TEST(a_script_ends_without_a_reset_however_it_ends) {
-    static const struct { core1_user_end_t e; const char *cut, *log; } S[] = {
-        { CORE1_USER_FINE, "", "" },
-        { CORE1_USER_FAULTED, "x.lua stopped: bad memory access", "CFSR 0x00000082 address 0x20000000; only the task was ended" },
-        { CORE1_USER_BAD_CALL, "x.lua stopped: it asked", "only the task was ended" },
-        { CORE1_USER_CUT, "stopped: it ignored the stop, so it was cut off", "ignored a stop for 10 s: it was cut off" },
-    };
-    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
-        begin(&script);
-        the_fault = (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true };
-        if (S[i].e == CORE1_USER_CUT) {
-            core1_stop();
+    char why[160];
+    volatile bool word = false;
+    the_fault = (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true };
+    for (int i = 0; i < 4; i++) {
+        core1_place_t *p = begin_kind(&stays, "x.lua", cut_text);
+        p->stop_word = &word;
+        why[0] = '\0';
+        if (i == 3) {
+            core1_place_stop(p);
+            CHECK(word && p->stop && rings == 1);       // told at once, though it is alone
             polls(9000);
-            CHECK_EQ(rings, 0);
-            until_rung();
-            CHECK(script_marked);
+            CHECK(!p->mark);
+            until_marked(p);
         }
-        if (S[i].e) {
-            core1_user_say(S[i].e);
-            CHECK(core1_running());
-            core1_poll();
-            CHECK_EQ(core1_task.state, CORE1_DONE);
+        p->state = CORE1_DONE;
+        polls(100);
+        if (i == 1) {
+            core1_place_fault_text(p, &the_fault, why, sizeof why);
+            CHECK(strstr(why, "x.lua stopped: bad memory access"));
+            CHECK(strstr(logged, "CFSR 0x00000082 address 0x20000000; only the task was ended"));
+        } else if (i == 2) {
+            core1_place_bad_text(p, "it asked", why, sizeof why);
+            CHECK(!strcmp(why, "x.lua stopped: it asked") && strstr(logged, "it asked; only the task was ended"));
+        } else if (i == 3) {
+            core1_place_cut_text(p, why, sizeof why);
+            CHECK(strstr(why, "it ignored the stop, so it was cut off"));
+            CHECK(strstr(logged, "x.lua ignored a stop for 10 s: it was cut off"));
         }
-        CHECK(!strncmp(cut_text, S[i].cut, strlen(S[i].cut)) && !cut_text[0] == !S[i].cut[0]);
-        CHECK(strstr(logged, S[i].log));
-        over();
-        CHECK_EQ(resets, 0);
+        core1_place_give(p);
+        CHECK(!p->stop_word && gives == 1 && !resets);
+        word = false;
     }
+}
+
+TEST(a_script_that_stops_in_its_own_time) {
+    volatile bool word = false;
+    core1_place_t *p = begin_kind(&stays, "x.lua", cut_text);
+    p->stop_word = &word;
+    prompt_open = true;                 // at its prompt it isn't late
+    p->waiting = CORE1_WAIT_LINE;
+    core1_place_stop(p);
+    polls(15000);
+    CHECK(!p->mark && word);
+    core1_place_stop_clear(p);          // the next line is not the one that was stopped
+    CHECK(!word && !p->stop);
+    p->waiting = CORE1_WAIT_NONE;
+    prompt_open = false;
+    core1_place_stop(p);
+    for (int i = 0; i < 20; i++) {      // it goes on by its own count: not cut off yet
+        own_beats++;
+        polls(1000);
+        if (p->mark)
+            break;
+    }
+    CHECK(!p->mark);
+    until_marked_within(p, 12000);
+    uint32_t beats = 0;                 // alone, it is judged by its own count
+    const char *beat = NULL;
+    CHECK(core1_places_one(&beats, &beat) && beats == own_beats && !strcmp(beat, "hooks"));
+    core1_place_t *q = begin_place("/prog", cut_text2);
+    CHECK(!core1_places_one(&beats, &beat));
+    q->state = CORE1_DONE;
+    core1_place_give(q);
+    p->state = CORE1_DONE;
+    CHECK(!core1_places_one(&beats, &beat));
+    core1_place_give(p);
+    CHECK_EQ(resets, 0);
 }
 
 // What is said of a fault and of being cut off goes by the kind of what is in the place.
@@ -603,7 +642,7 @@ TEST(a_kind_that_is_no_program) {
 
 // The places' stack is a smaller one: core 1 idle on the other's gets it, and gives it up again.
 TEST(two_sizes_of_stack) {
-    const size_t large = core1_mem_piece(CORE1_STACK + CORE1_STACK_PRIV), small = core1_mem_piece(CORE1_PLACES_STACK);
+    const size_t large = core1_mem_piece(CORE1_STACK), small = core1_mem_piece(CORE1_PLACES_STACK);
     begin(&script);
     over();
     begin(&script);                     // warm: the same
@@ -627,7 +666,7 @@ TEST(two_sizes_of_stack) {
     core1_place_give(p);
     begin(&script);
     CHECK(stack_asked == large && stack_gives == 2 && resets_at_give == before + 2);
-    CHECK_EQ(launched_with, CORE1_STACK + CORE1_STACK_PRIV);
+    CHECK_EQ(launched_with, CORE1_STACK);
     over();
 }
 
@@ -677,6 +716,7 @@ TEST_MAIN(
     RUN(how_deep_the_stack_is_used);
     RUN(a_stop_before_the_start);
     RUN(a_script_ends_without_a_reset_however_it_ends);
+    RUN(a_script_that_stops_in_its_own_time);
     RUN(boot_readies_the_ring);
     RUN(an_end_needs_no_reset);
     RUN(the_list_of_what_runs);

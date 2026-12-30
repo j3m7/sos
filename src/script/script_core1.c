@@ -42,13 +42,12 @@ void script_core1_told(script_told_t *told) {
 static script_result_t request(script_req_type_t type) {
     script_req.type = type;
     __dmb();
-    core1_pulse.waits++;
-    core1_pulse.waiting = CORE1_WAIT_CORE0;
+    script_waits(CORE1_WAIT_CORE0);
     script_req.seq++;
     // The number before the wake: core 0 sees it after its take. It ends core 0's sleep, not only its
     // __wfe() (wake-on-event.md §3.2).
     core1_ask(&script_ans.seq, script_req.seq);
-    core1_pulse.waiting = CORE1_WAIT_NONE;
+    script_waits(CORE1_WAIT_NONE);
     if (script_ans.result >= 0)
         return SCRIPT_OK;
     return script_ans.result == SCRIPT_REQ_NOT_FOUND ? SCRIPT_NOT_FOUND
@@ -95,15 +94,15 @@ void script_print(const char *s, size_t len) {
     while (s < end) {
         uint32_t tail = script_out_tail, used = script_out_head - tail;
         if (used == SCRIPT_OUT_SIZE) {             // full: core 0 drains (or discards) it
-            if (core1_stop_asked()) {
-                core1_pulse.waiting = CORE1_WAIT_NONE;
+            if (script_stop_asked()) {
+                script_waits(CORE1_WAIT_NONE);
                 return;
             }
-            core1_pulse.waiting = CORE1_WAIT_OUTPUT;
+            script_waits(CORE1_WAIT_OUTPUT);
             core1_room(&script_out_tail, tail);
             continue;
         }
-        core1_pulse.waiting = CORE1_WAIT_NONE;
+        script_waits(CORE1_WAIT_NONE);
         size_t n = SCRIPT_OUT_SIZE - used;
         if (n > (size_t)(end - s))
             n = (size_t)(end - s);
@@ -126,7 +125,18 @@ void script_print(const char *s, size_t len) {
 }
 
 script_result_t script_wait_until(uint64_t until) {
-    return core1_wait_until(until) ? SCRIPT_OK : SCRIPT_STOPPED;
+    script_result_t r = SCRIPT_OK;
+    script_waits(CORE1_WAIT_SLEEP);
+    while (core1_now_us() < until) {            // a tick's length at a time on the Pico 2 W, however long (#897)
+        if (script_stop_asked()) {
+            r = SCRIPT_STOPPED;
+            break;
+        }
+        script_beat();
+        core1_nap(until);
+    }
+    script_waits(CORE1_WAIT_NONE);
+    return r;
 }
 
 uint64_t script_now_us(void) {
@@ -232,7 +242,7 @@ script_result_t script_copy(const char *from, const char *to, uint64_t *size, sc
     if (same)
         return SCRIPT_SAME;
     for (;;) {
-        if (core1_stop_asked()) {
+        if (script_stop_asked()) {
             *size = done;
             return SCRIPT_STOPPED;
         }
@@ -310,7 +320,7 @@ script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a)
     if (!script_req.len)
         return SCRIPT_TOO_LONG;
     script_result_t r = request(LR_HTTP_REQUEST);
-    if (core1_stop_asked())
+    if (script_stop_asked())
         return SCRIPT_STOPPED;                  // before it counts as open
     if (r != SCRIPT_OK)
         return r;
@@ -326,7 +336,7 @@ script_result_t script_http_start(const http_opts_t *o, script_http_answer_t *a)
 script_result_t script_http_next(const uint8_t **data, uint32_t *len, uint64_t room) {
     script_req.offset = room < UINT32_MAX ? (uint32_t)room : UINT32_MAX;
     script_result_t r = with_payload(request(LR_HTTP_READ), data, len);
-    if (core1_stop_asked())
+    if (script_stop_asked())
         return SCRIPT_STOPPED;                  // still open: the caller closes it
     if (r != SCRIPT_OK || *len == 0)
         http_open = false;                      // core 0 has dropped it
@@ -595,7 +605,7 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
 }
 
 script_prompt_t script_prompt_next(void) {
-    core1_pulse.waiting = CORE1_WAIT_LINE;
+    script_waits(CORE1_WAIT_LINE);
     // Without privilege the wait is the runner's, which core 0 believes; it returns for each new
     // line and for the word to leave, and this side's own count of lines done decides as before.
     while (!script_repl_busy() && !script_job.repl_quit) {
@@ -605,7 +615,7 @@ script_prompt_t script_prompt_next(void) {
             __wfe();
     }
     __dmb();
-    core1_pulse.waiting = CORE1_WAIT_NONE;
+    script_waits(CORE1_WAIT_NONE);
     return script_job.repl_quit ? SCRIPT_PROMPT_QUIT
            : script_job.repl_complete ? SCRIPT_PROMPT_TAB : SCRIPT_PROMPT_LINE;
 }

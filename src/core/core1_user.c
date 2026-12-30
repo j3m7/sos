@@ -9,15 +9,15 @@
 
 #include <string.h>
 
+#include "hardware/regs/addressmap.h"
 #include "hardware/sync.h"
 #include "pico/time.h"
 
 #include "core/core1.h"
 #include "core/core1_box.h"
 #include "core/core1_statics.h"
-#include "core/core1_tick.h"
 
-#define STACK_PATTERN 0x5a5aa5a5u       // core1.c's
+#define STACK_PATTERN 0x5a5aa5a5u
 #define CLEAR_STEP (64 * 1024u)
 
 enum {
@@ -30,59 +30,6 @@ enum {
     CALL_ASK = CORE1_USER_CALL_ASK,
     CALL_ROOM = CORE1_USER_CALL_ROOM,
 };
-
-// The runner's own, on core 1: in no region of the task's.
-CORE1_PRIV static volatile uint32_t ended;
-CORE1_PRIV static core1_user_stats_t stats;
-CORE1_PRIV static core1_span_t priv_at;     // the privileged part of the stack while such a task has it
-CORE1_PRIV static box_regs_t regs;          // the task's, while it stands still
-CORE1_PRIV static volatile bool marked;     // core 0: the task is to be left
-
-// The tick of a task without privilege (docs/design/script-box.md §3.1), and its wait for a line.
-// The runner's and the alarm handler's, both on core 1; core 0 reads `in_line` and, with core 1
-// held, clears `on`.
-CORE1_PRIV static struct {
-    void (*fn)(void);                   // the kind's tick, which the task runs itself; NULL: it has none to run
-    core1_span_t stack;                 // the task's part of the stack
-    volatile bool on;                   // such a task runs: a tick that is due comes here
-    volatile bool busy;                 // its tick's function runs, or is about to: one at a time
-    volatile bool noted;                // a tick came while the runner had the core: before the task goes on
-    uint32_t psp, exc_return;           // what the tick interrupted: where, and the frame's kind
-    uint32_t was[BOX_FRAME_BASIC / 4];  // ... and that frame's own words, as the hardware wrote them
-    uint32_t line;                      // the last line the task was told of (the kind's `line`)
-    volatile bool in_line;
-} tk;
-
-const core1_user_stats_t *core1_user_stats(void) {
-    return &stats;
-}
-
-core1_user_end_t core1_user_ended(void) {
-    return (core1_user_end_t)ended;
-}
-
-void core1_user_say(core1_user_end_t e) {
-    __dmb();
-    ended = e;
-    __dsb();
-    core1_wake();
-}
-
-void core1_user_leave(void) {
-    marked = true;
-    box_ring();
-}
-
-void core1_user_forget(void) {
-    ended = CORE1_USER_FINE;
-    marked = false;
-    tk.on = tk.in_line = false;         // a task that was cut off left them as they were
-    priv_at = (core1_span_t){0};        // ... and one that core 0 reset without a cut, this
-}
-
-bool core1_user_in_line(void) {
-    return tk.in_line;
-}
 
 const char *core1_user_end_text(core1_user_end_t e) {
     switch (e) {
@@ -143,91 +90,172 @@ static void __attribute__((naked, noreturn, no_instrument_function)) leave(void)
                    : : [end] "i"(CALL_END));
 }
 
+// --- core 0 -------------------------------------------------------------------------------------------
+
+static core1_span_t span(const uint8_t *p, size_t len) {
+    uint32_t at = (uint32_t)(uintptr_t)p;
+    return p ? (core1_span_t){at, at + (uint32_t)len} : (core1_span_t){0};
+}
+
+// The image, the code in RAM, the statics a task reads, the statics core 1 writes, and its own memory's parts.
+bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
+    extern char __flash_binary_end;
+    const char *from = vars == CORE1_VARS_LUA ? __core1_common_start : __core1_statics_start;
+    const char *to = vars == CORE1_VARS_PYTHON ? __core1_common_end : __core1_statics_end;
+    core1_user_mem_t m = {
+        .image = {XIP_BASE, ((uint32_t)(uintptr_t)&__flash_binary_end + CORE1_REGION_STEP - 1) &
+                            ~(CORE1_REGION_STEP - 1)},
+        .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
+        .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
+        .statics = {(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to},
+        .stack = span(mem->stack, mem->stack_len),
+        .told = span(mem->told, mem->told_len),
+        .block = span(mem->block, mem->block_len),
+        .arena = span(mem->arena, mem->arena_len),
+        .priv = {(uint32_t)(uintptr_t)__core1_priv_start, (uint32_t)(uintptr_t)__core1_statics_start},
+        .mem_priv = span(mem->priv, mem->priv_len),
+    };
+    return core1_user_plan(t, &m);
+}
+
+#ifdef SOS_BOX_TEST
+CORE1_PRIV core1_user_stats_t core1_user_last;
+#endif
+
 // --- the runner --------------------------------------------------------------------------------------
 
-// The runner painted the stack from further up, for a task that has all of it: again from here, so
-// that the figure is what the privileged part is used for from now on. An interrupt meanwhile only
-// writes below this frame, which is painted over once it is over.
-static void __attribute__((noinline)) paint_below(core1_span_t s) {
-    uint32_t here;
-    uint32_t *limit = (uint32_t *)(((uintptr_t)&here - 64) & ~3u);
-    for (uint32_t *p = (uint32_t *)(uintptr_t)s.start; p < limit; p++)
-        *p = STACK_PATTERN;
-}
-
-static uint32_t deepest(core1_span_t s) {
-    const uint32_t *p = (const uint32_t *)(uintptr_t)s.start, *top = (const uint32_t *)(uintptr_t)s.end;
+size_t core1_user_stack_peak(const core1_mem_t *mem) {
+    const uint32_t *p = (const uint32_t *)(const void *)mem->stack, *top = p + mem->stack_len / 4;
     while (p < top && *p == STACK_PATTERN)
         p++;
-    return (uint32_t)((uintptr_t)top - (uintptr_t)p);
+    return (size_t)((uintptr_t)top - (uintptr_t)p);
 }
 
-// Core 0, with core 1 held or reset: the runner never got to the end. How
-// deep the privileged part went is still there to read: a fault's handler runs on it too.
-void core1_user_cut(void) {
-    if (priv_at.end)
-        stats.stack_priv = deepest(priv_at);
-    priv_at = (core1_span_t){0};
+static core1_span_t stack_of(const core1_user_t *u) {
+    uint32_t low = (uint32_t)(uintptr_t)u->mem->stack;
+    return (core1_span_t){low, low + (uint32_t)u->mem->stack_len};
 }
 
-// --- the tick (§3.1) -----------------------------------------------------------------------------------
-
-// The task runs the kind's tick next, on a frame of its own below the one at `psp`, and comes back by
-// tick_done's call. The handler, or the runner for a tick it noted. 0: skipped (rule 2), nothing is
-// changed. What was interrupted is kept here, not on the task's stack (rule 3): its frame's words are
+// The tick (docs/design/script-box.md §3.1): a function that the task runs itself, wherever it stands. When it is due and
+// at a stop core 1 comes back here from the task's code (core1_place_go()), and the function is what it goes on with, on a frame of its own below the
+// one at its stack pointer. It comes back by tick_done's call. Skipped when there is no room (rule 2). What
+// was interrupted is kept here, not on the task's stack (rule 3): its frame's words are
 // the task's to write while the function runs.
-static uint32_t tick_enter(uint32_t psp, uint32_t exc_return) {
-    uint32_t to = core1_user_tick_at(tk.stack, psp, exc_return);
+static void tick_enter(core1_user_t *u) {
+    uint32_t to = core1_user_tick_at(stack_of(u), u->regs.psp, u->regs.exc_return);
     if (!to) {
-        stats.ticks_skipped++;
-        return 0;
+        u->stats.ticks_skipped++;
+        return;
     }
-    tk.busy = true;
-    tk.psp = psp;
-    tk.exc_return = exc_return;
-    memcpy(tk.was, (const void *)(uintptr_t)psp, sizeof tk.was);
+    u->busy = true;
+    u->psp = u->regs.psp;
+    u->exc_return = u->regs.exc_return;
+    memcpy(u->was, (const void *)(uintptr_t)u->psp, sizeof u->was);
     uint32_t *frame = (uint32_t *)(uintptr_t)to;
     memset(frame, 0, BOX_FRAME_BASIC);
     frame[5] = (uint32_t)(uintptr_t)tick_done | 1u;     // lr
-    frame[6] = (uint32_t)(uintptr_t)tk.fn & ~1u;
+    frame[6] = (uint32_t)(uintptr_t)u->tick & ~1u;
     frame[7] = 1u << 24;                                // Thumb, and nothing else (rule 6)
-    stats.ticks++;
-    return to;
+    u->stats.ticks++;
+    u->regs.psp = to;
+    u->regs.exc_return = BOX_EXC_BASIC;                 // the new frame holds no floating point registers
 }
 
-bool core1_user_ticks(void) {
-    return tk.on;
+// Before the task goes on: is a tick due? A stop it hasn't been told of makes one, unless its last one still runs.
+static void tick_look(core1_place_t *p, core1_user_t *u) {
+    bool stop = p->stop;
+    if (!stop)
+        p->stop_seen = false;           // the last one was taken back (core1_place_stop_clear())
+    if (!u->tick) {
+        p->stop_seen = stop;            // it looks for itself
+        return;
+    }
+    uint64_t now = time_us_64();
+    if (now < p->look_at && stop == p->stop_seen)
+        return;
+    p->stop_seen = stop;
+    p->look_at = now + (stop ? CORE1_USER_STOP_US : CORE1_USER_TICK_US);
+    if (!u->busy)
+        tick_enter(u);
 }
 
-// From the alarm's handler, for a tick that is due. Only a tick that interrupted the task itself is
-// delivered from here (rule 1): thread mode on the process stack, by the handler's own return value,
-// which the hardware made. Anything else is the runner serving a call, or the switch between the two.
-uint32_t core1_user_tick(uint32_t exc_return) {
-    core1_user_tick_way_t way = core1_user_tick_way(tk.fn != NULL, tk.busy, exc_return);
-    if (way == CORE1_USER_TICK_NOTE)
-        tk.noted = true;
-    if (way != CORE1_USER_TICK_ENTER)
-        return exc_return;
-    uint32_t psp;
-    __asm volatile("mrs %0, psp" : "=r"(psp));
-    uint32_t to = tick_enter(psp, exc_return);
-    if (!to)
-        return exc_return;
-    __asm volatile("msr psp, %0" : : "r"(to));
-    return BOX_EXC_BASIC;               // the new frame holds no floating point registers
+static void waits(core1_place_t *p, uint8_t what) {
+    p->waits++;
+    __dmb();
+    p->waiting = what;
 }
 
-// The task waits for core 0: until `*at` is `n` (ASK), or isn't any more (ROOM, which a stop ends too). An
-// event left from before only makes it look once more.
-static void wait_for(const volatile uint32_t *at, uint32_t n, bool room) {
-    while (!marked && (*at == n) == room && !(room && core1_stop_asked()))
-        __wfe();
+// The task waits for core 0: until `*at` is `n` (ASK), or isn't any more (ROOM, which a stop ends too).
+static void wait_for(core1_place_t *p, const volatile uint32_t *at, uint32_t n, bool room) {
+    waits(p, room ? CORE1_WAIT_OUTPUT : CORE1_WAIT_CORE0);
+    __dmb();                            // the word that it waits, before the look: core 0 rings for one that waits
+    while (!p->mark && (*at == n) == room && !(room && p->stop))
+        core1_place_wait(p, UINT64_MAX);
+    p->waiting = CORE1_WAIT_NONE;
 }
 
-core1_user_end_t CORE1_FAST(core1_user_run)(const core1_kind_t *k, void *arg, core1_span_t stack,
-                                core1_span_t stack_priv, const core1_mem_t *mem) {
-    void (*entry)(void *) = k->entry;
-    stats = (core1_user_stats_t){0};
+// A stop ends the sleep, and one asked before it is looked for by the task.
+static void sleep_to(core1_place_t *p, uint64_t until) {
+    waits(p, CORE1_WAIT_SLEEP);
+    while (!p->mark && !p->stop && time_us_64() < until)
+        core1_place_wait(p, until);
+    p->waiting = CORE1_WAIT_NONE;
+}
+
+// The wait for a line is this code's, so core 0 can believe it (§3): the task runs nothing meanwhile. A stop doesn't end
+// it: at a prompt core 0 answers a stop with "leave".
+static void wait_for_line(core1_place_t *p, core1_user_t *u) {
+    waits(p, CORE1_WAIT_LINE);
+    core1_wake();                       // core 0 may hold a line back until it reads that
+    __dmb();
+    while (!p->mark) {
+        bool leave = false;
+        uint32_t line = u->line(u->mem, &leave);
+        if (line != u->line_told || leave) {
+            u->line_told = line;
+            break;
+        }
+        core1_place_wait(p, UINT64_MAX);
+    }
+    p->waiting = CORE1_WAIT_NONE;
+}
+
+// One call of the task's, whose frame has been checked.
+static core1_user_end_t serve(core1_place_t *p, core1_user_t *u, uint32_t *frame) {
+    uint32_t what = frame[4];                           // r12
+    if (what == CALL_NOW) {
+        uint64_t now = time_us_64();
+        frame[0] = (uint32_t)now;
+        frame[1] = (uint32_t)(now >> 32);
+    } else if (what == CALL_SLEEP) {
+        sleep_to(p, (uint64_t)frame[1] << 32 | frame[0]);
+    } else if (what == CALL_TICK_DONE && u->busy) {
+        // Back to what the tick interrupted, with the frame's words as the hardware left them
+        // (rule 4): the task could write them meanwhile, the program counter and the status word
+        // too. The registers a function keeps are the ones the call's way in has just saved.
+        memcpy((void *)(uintptr_t)u->psp, u->was, sizeof u->was);
+        u->regs.psp = u->psp;
+        u->regs.exc_return = u->exc_return;
+        u->busy = false;
+    } else if (what == CALL_LINE && u->line) {
+        wait_for_line(p, u);
+    } else if (what == CALL_WAKE) {
+        core1_wake();
+    } else if (what == CALL_ASK && u->answered) {
+        uint32_t n = frame[0];
+        core1_wake();
+        wait_for(p, u->answered(u->mem), n, false);
+    } else if (what == CALL_ROOM && u->taken) {
+        wait_for(p, u->taken(u->mem), frame[0], true);
+    } else {
+        return CORE1_USER_BAD_CALL;     // a tick's return with no tick among them (rule 5)
+    }
+    return CORE1_USER_FINE;
+}
+
+static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
+    const core1_mem_t *mem = u->mem;
+    core1_span_t stack = stack_of(u);
     if (!box_sau_ok(NULL))
         return CORE1_USER_BAD_CHIP;
 
@@ -236,129 +264,63 @@ core1_user_end_t CORE1_FAST(core1_user_run)(const core1_kind_t *k, void *arg, co
     for (size_t at = 0; at < mem->arena_len; at += CLEAR_STEP) {
         size_t n = mem->arena_len - at;
         memset(mem->arena + at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);
-        core1_pulse.beats++;
+        p->beats++;
+        if (p->mark)
+            return CORE1_USER_CUT;
+        core1_place_pause(p);
     }
-    stats.clear_us = (uint32_t)(time_us_64() - t0);
-
-    paint_below(stack_priv);
-    priv_at = stack_priv;
-    // This stack is the runner's and the handlers' from here on. Below its part is the task's, which
-    // privileged code may write: a limit, so that going too deep is a fault and not a write there.
-    uint32_t limit;                     // the whole stack's, since core 1's launch: for the next task again
-    __asm volatile("mrs %0, msplim" : "=r"(limit));
-    __asm volatile("msr msplim, %0" : : "r"(stack_priv.start));
-    box_switch_init(true);
+    u->stats.clear_us = (uint32_t)(time_us_64() - t0);
+    for (uint32_t *w = (uint32_t *)(uintptr_t)stack.start; w < (uint32_t *)(uintptr_t)stack.end; w++)
+        *w = STACK_PATTERN;             // (what was there is gone with it)
+    fault_says_nothing();
+    if (p->doubles)
+        box_doubles_new();
 
     // All of its registers start at zero but r0.
     uint32_t *frame = (uint32_t *)(uintptr_t)(stack.end - BOX_FRAME_BASIC);
     memset(frame, 0, BOX_FRAME_BASIC);
-    frame[0] = (uint32_t)(uintptr_t)arg;
+    frame[0] = (uint32_t)(uintptr_t)u->arg;
     frame[5] = (uint32_t)(uintptr_t)leave | 1u;         // lr
-    frame[6] = (uint32_t)(uintptr_t)entry & ~1u;
+    frame[6] = (uint32_t)(uintptr_t)u->entry & ~1u;
     frame[7] = 1u << 24;                                // Thumb
-    regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC, .psplim = stack.start};
-    tk.fn = k->tick == core1_tick_nothing ? NULL : k->tick;
-    tk.stack = stack;
-    tk.busy = tk.noted = tk.in_line = false;
-    tk.line = 0;
-    tk.on = true;
-    if (k->tick)
-        core1_tick_start(k->tick);      // its first tick comes at once, and is noted
-    core1_user_end_t end = CORE1_USER_FINE;
-    while (end == CORE1_USER_FINE) {
-        uint32_t rings = box_rings();                   // before the look at the mark
-        if (marked) {
-            end = CORE1_USER_CUT;
-            break;
-        }
-        // A tick that came while this code had the core: the task runs its function first.
-        if (tk.noted && !tk.busy) {
-            tk.noted = false;
-            uint32_t to = tick_enter(regs.psp, regs.exc_return);
-            if (to) {
-                regs.psp = to;
-                regs.exc_return = BOX_EXC_BASIC;
-            }
-        }
-        box_back_t back = box_go(&regs, rings);
-        if (back == BOX_LOOK)           // it has asked for nothing: on it goes, unless it is marked
+    u->regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC, .psplim = stack.start};
+    if (u->tick)
+        p->look_at = time_us_64() + CORE1_USER_TICK_US;
+    for (;;) {
+        tick_look(p, u);
+        switch (core1_place_go(p, &u->regs)) {
+        case BOX_LOOK:                  // it has asked for nothing: on it goes, unless it is marked
+            if (p->mark)
+                return CORE1_USER_CUT;
             continue;
-        if (back == BOX_FAULT) {
-            end = CORE1_USER_FAULTED;
+        case BOX_FAULT:
+            u->fault = fault_taken();   // before another place's turn
+            return CORE1_USER_FAULTED;
+        case BOX_CALL:
             break;
         }
         // Its stack pointer is its own to set: the frame is read only once it is known to lie in
-        // the stack part.
-        if (!box_frame(stack, regs.psp, regs.exc_return)) {
-            end = CORE1_USER_BAD_STACK;
-            break;
+        // the stack.
+        if (!box_frame(stack, u->regs.psp, u->regs.exc_return))
+            return CORE1_USER_BAD_STACK;
+        frame = (uint32_t *)(uintptr_t)u->regs.psp;
+        u->stats.calls++;
+        if (frame[4] == CALL_END) {
+            u->stats.status = frame[0];
+            return CORE1_USER_FINE;
         }
-        frame = (uint32_t *)(uintptr_t)regs.psp;
-        uint32_t what = frame[4];                       // r12
-        stats.calls++;
-        if (what == CALL_END) {
-            stats.status = frame[0];
-            break;
-        }
-        if (what == CALL_NOW) {
-            uint64_t now = time_us_64();
-            frame[0] = (uint32_t)now;
-            frame[1] = (uint32_t)(now >> 32);
-        } else if (what == CALL_SLEEP) {
-            // The call's own way in set this core's event register, which would end the wait at
-            // once: taken first. A wake that comes after it is kept, and a stop asked before it is
-            // looked for here.
-            uint64_t until = (uint64_t)frame[1] << 32 | frame[0];
-            __wfe();
-            if (!core1_stop_asked())
-                core1_sleep(until);
-        } else if (what == CALL_TICK_DONE && tk.busy) {
-            // Back to what the tick interrupted, with the frame's words as the hardware left them
-            // (rule 4): the task could write them meanwhile, the program counter and the status word
-            // too. The registers a function keeps are the ones the call's way in has just saved.
-            memcpy((void *)(uintptr_t)tk.psp, tk.was, sizeof tk.was);
-            regs.psp = tk.psp;
-            regs.exc_return = tk.exc_return;
-            tk.busy = false;
-        } else if (what == CALL_LINE && k->line) {
-            // The wait for a line is this code's, so core 0 can believe it (§3): the task runs
-            // nothing while `in_line` is set. The call's own event is taken first, as for a sleep;
-            // core 0 writes its word and then wakes this core, so the look after a wake sees it.
-            // A stop doesn't end it: at a prompt core 0 answers a stop with "leave", as it always did.
-            tk.in_line = true;
-            core1_wake();                       // core 0 may hold a line back until this is set
-            __wfe();
-            for (;;) {
-                bool leave = false;
-                uint32_t line = k->line(mem, &leave);
-                if (line != tk.line || leave) {
-                    tk.line = line;
-                    break;
-                }
-                if (marked)                     // the ring woke this core; seen above
-                    break;
-                __wfe();
-            }
-            tk.in_line = false;
-        } else if (what == CALL_WAKE) {
-            core1_wake();
-        } else if (what == CALL_ASK && k->answered) {
-            core1_wake();
-            wait_for(k->answered(mem), frame[0], false);
-        } else if (what == CALL_ROOM && k->taken) {
-            wait_for(k->taken(mem), frame[0], true);
-        } else {
-            end = CORE1_USER_BAD_CALL;          // a tick's return with no tick among them (rule 5)
-        }
+        core1_user_end_t end = serve(p, u, frame);
+        if (end != CORE1_USER_FINE)
+            return end;
     }
-    // However it ended.
-    if (k->tick)
-        core1_tick_stop();
-    tk.on = tk.in_line = false;
-    __asm volatile("msr msplim, %0" : : "r"(limit));
-    stats.stack_priv = deepest(stack_priv);
-    priv_at = (core1_span_t){0};
-    return end;
+}
+
+void core1_user_entry(core1_place_t *p) {
+    core1_user_t *u = p->arg;
+    u->end = run(p, u);
+#ifdef SOS_BOX_TEST
+    core1_user_last = u->stats;
+#endif
 }
 
 #endif

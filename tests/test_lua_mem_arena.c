@@ -285,7 +285,8 @@ TEST(a_lua_state_runs_in_the_arena) {
 // What `w` takes in SRAM, with `arena` more bytes of it: each part on a border of its own.
 static size_t sram_of(const core1_mem_want_t *w, size_t arena) {
     size_t step = CORE1_MEM_ALIGN - 1;
-    return core1_mem_piece(((w->told + step) & ~step) + ((w->block + step) & ~step) + arena);
+    return core1_mem_piece(((w->priv + step) & ~step) + ((w->told + step) & ~step) + ((w->stack + step) & ~step) +
+                           ((w->block + step) & ~step) + arena);
 }
 
 static const char *admit(uint32_t limit, bool psram) {
@@ -367,10 +368,9 @@ TEST(a_script_starts_again_in_its_own_hole) {
 
 TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     fresh();
-    // dev-3 under load (docs/system.md) had 144 KB above the reserve and a largest piece of 88 KB;
-    // core 1's stack is taken before this is asked, here from another piece.
-    sram_free = 112 * 1024 + HEAP_RESERVE;
-    sram_largest = 88 * 1024;
+    // The script's own stack is in the piece: 88 KB of it are left for the rest, and 112 KB free above the reserve.
+    sram_free = 112 * 1024 + CORE1_STACK + HEAP_RESERVE;
+    sram_largest = 88 * 1024 + CORE1_STACK;
     CHECK(admit(64 * 1024, false) == NULL);  // the default
     const char *why = admit(128 * 1024, false);
     CHECK(why != NULL && strstr(why, "not enough free memory for a script of 128 KB (-m "));
@@ -381,19 +381,19 @@ TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     // The size it names can be taken, at once.
     begin((uint32_t)kb * 1024, false);
     end();
-    // Here the stack came out of that piece: 56 KB of it are left, and the size says so.
-    sram_largest = 88 * 1024 - CORE1_STACK;
+    // A largest piece of 88 KB, as dev-3 had under load (docs/system.md): 56 KB are left, and the size says so.
+    sram_largest = 88 * 1024;
     why = admit(64 * 1024, false);
     kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 40 && kb < 56);
     CHECK(admit((uint32_t)kb * 1024, false) == NULL);
     // The free bytes decide, not the piece.
-    sram_free = HEAP_RESERVE + 50 * 1024;
+    sram_free = HEAP_RESERVE + 50 * 1024 + CORE1_STACK;
     why = admit(64 * 1024, false);
     kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 24 && kb < 50);
     CHECK(admit((uint32_t)kb * 1024, false) == NULL);
-    sram_free = HEAP_RESERVE + 20 * 1024;
+    sram_free = HEAP_RESERVE + 20 * 1024 + CORE1_STACK;
     CHECK(!strcmp(admit(64 * 1024, false), SCRIPT_START_REFUSED));
 }
 

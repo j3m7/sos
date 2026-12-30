@@ -41,8 +41,11 @@ bool fault_last_stack_smash(void);
 // box_go() returns BOX_FAULT (core/core1_box.h).
 
 // Core 0, before a task that may be contained starts: the stack it will run on (for a program: the
-// memory its stack is in), whether it runs a program, and whether that is left after a fault.
-void fault_contain(const void *stack, size_t len, bool program, bool leaves);
+// memory its stack is in), whether it runs a program, and whether that is left after a fault. `says`: the program is
+// the firmware's own code, a script's interpreter, and what it leaves of a panic of its is believed.
+void fault_contain(const void *stack, size_t len, bool program, bool leaves, bool says);
+// Core 1, before such code starts: nothing of an earlier one's.
+void fault_says_nothing(void);
 // Core 1's runner, after BOX_FAULT: what is known of it.
 fault_info_t fault_taken(void);
 // Core 0: core 1 has faulted and waits in the handler. `f` is what is known of it.

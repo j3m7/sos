@@ -176,9 +176,9 @@ void sos_lua_closing(lua_State *L) {
 CORE1_STATIC_LUA static int leave_status;
 CORE1_STATIC_LUA static uint64_t started_us;
 
-static bool ending(void) { return leaving || core1_stop_asked(); }
+static bool ending(void) { return leaving || script_stop_asked(); }
 
-// Stop the script: Ctrl-C, or its shell has gone (core1_stop_asked()). The error alone isn't
+// Stop the script: Ctrl-C, or its shell has gone (script_stop_asked()). The error alone isn't
 // enough, since a script's pcall can catch it and carry on. So from now on the hook runs before
 // every instruction, in this thread and the main one, and raises the error again: the script ends
 // as soon as it runs any code outside a pcall, and its main chunk is never inside one.
@@ -194,14 +194,14 @@ static int interrupt(lua_State *L) {
 // The pattern matcher's own check (lstrlib_sos.c, #483): a match that backtracks runs in C,
 // where the hook never fires; this lets Ctrl-C and `kill` end it as they end a loop.
 void sos_lua_match_tick(lua_State *L) {
-    core1_pulse.beats++;
+    script_beat();
     if (ending())
         interrupt(L);
 }
 
 static void hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
-    core1_pulse.beats++;                       // the `core1` health check's heartbeat
+    script_beat();                       // the `core1` health check's heartbeat
     if (ending())
         interrupt(L);
     else
@@ -284,7 +284,7 @@ static int l_reboot(lua_State *L) {
     size_t len = 0;
     const char *why = luaL_optlstring(L, 1, "", &len);
     script_reboot(why, len);
-    if (core1_stop_asked())
+    if (script_stop_asked())
         return interrupt(L);
     return fail(L);
 }
@@ -366,7 +366,7 @@ static volatile uint32_t *past_stack(void) {
     if (core1_is_user())
         for (;;)
             (void)*p++;
-    while (core1_owns((const void *)(uintptr_t)p, 4))
+    while (script_host_owns((const void *)(uintptr_t)p, 4))
         p++;
     return p;
 }
@@ -377,8 +377,8 @@ static volatile uint32_t *past_stack(void) {
 static void says_it_waits(void) {
     uint64_t until = script_now_us() + 40000000;
     while (script_now_us() < until)
-        core1_pulse.waiting = CORE1_WAIT_LINE;
-    core1_pulse.waiting = CORE1_WAIT_NONE;
+        script_waits(CORE1_WAIT_LINE);
+    script_waits(CORE1_WAIT_NONE);
 }
 
 // Fault while core 0 waits for this core before a flash write (core/flashop.c): with interrupts off
@@ -387,7 +387,7 @@ static void fault_in_flash_wait(void) {
     uint32_t irqs = save_and_disable_interrupts();
     uint64_t until = script_now_us() + 20000000;
     while (!multicore_fifo_rvalid() && script_now_us() < until)
-        core1_pulse.beats++;
+        script_beat();
     if (multicore_fifo_rvalid()) {
         busy_wait_us(100000);
         fault_test("fault");
@@ -400,11 +400,12 @@ static void fault_in_flash_wait(void) {
 // through returns false; everything else ends the script, "irq" resets the board. Without privilege
 // (docs/design/script-box.md) "read" ends the script too, "irq" ends only the script, since the tick's
 // function is then the script's own code, and "flash" is refused. "line" returns true, and the prompt
-// then runs for 40 s in place of its next wait, saying that it waits.
+// then runs for 40 s in place of its next wait, saying that it waits. "read_at", "write_at" and "run_at" take an
+// address, `core1 places` says whose: true when a read gets through, false for the other two.
 static int l_fault(lua_State *L) {
     static const char *const how[] = {"read", "bss", "block", "stack", "arena", "end", "code",
                                       "overflow", "panic", "assert", "canary", "undefined", "hang",
-                                      "irq", "flash", "line", NULL};
+                                      "irq", "flash", "line", "read_at", "write_at", "run_at", NULL};
     const core1_mem_t *m = script_job.mem;
     volatile uint32_t *p = NULL;
     switch (luaL_checkoption(L, 1, NULL, how)) {
@@ -439,10 +440,16 @@ static int l_fault(lua_State *L) {
             return luaL_error(L, "flash: a script without privilege can't turn the interrupts off");
         fault_in_flash_wait();
         break;
-    default:
+    case 15:
         fault_at_prompt = true;                     // run_repl(), once this line is over
         lua_pushboolean(L, true);
         return 1;
+    case 16:
+        (void)*(volatile uint32_t *)((uintptr_t)luaL_checkinteger(L, 2) & ~(uintptr_t)3);
+        lua_pushboolean(L, true);
+        return 1;
+    case 17: p = (volatile uint32_t *)((uintptr_t)luaL_checkinteger(L, 2) & ~(uintptr_t)3); break;
+    default: ((void (*)(void))((uintptr_t)luaL_checkinteger(L, 2) | 1))(); break;
     }
     if (p)
         *p = *p;                                    // the same value: harmless if it gets through
@@ -506,7 +513,7 @@ static int l_copy(lua_State *L) {
 
 // A request answered "interrupted" because the script is being stopped: stop now.
 static void check_cancel(lua_State *L) {
-    if (core1_stop_asked())
+    if (script_stop_asked())
         interrupt(L);
 }
 
@@ -1874,20 +1881,7 @@ static void lua_entry(void *arg) {
 #endif
 }
 
-// What the `core1` health check calls the task: the prompt, `lua -e`, or the script's file.
-static const char *lua_detail(void) {
-    const script_job_t *job = script_host_job();
-    if (!job)
-        return "lua";
-    if (job->repl)
-        return "lua prompt";
-    if (job->code)
-        return "lua -e";
-    const char *slash = strrchr(job->path, '/');
-    return slash ? slash + 1 : job->path;
-}
-
-// Core 1 was reset under the script; on core 0.
+// The script was ended from outside; on core 0.
 static void lua_cut(const char *why) {
 #if LUA_ARENA
     lua_fp_forget();
@@ -1900,11 +1894,10 @@ const core1_kind_t lua_kind = {
     .entry = lua_entry,
     .stack = CORE1_STACK,
     .resettable = false,                // it allocates and takes locks (core1.h)
-    .detail = lua_detail,
+    .detail = script_host_name,
     .beat = "hooks",
     .tick = lua_tick,
     .boxed = LUA_ARENA,
-    .user = true,                       // where the build runs scripts so (core/core1_user.h)
     .vars = CORE1_VARS_LUA,
     .line = script_line_sent,
     .answered = script_answered,

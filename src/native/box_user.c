@@ -21,6 +21,7 @@
 #include "core/core1_statics.h"
 #include "core/core1_user.h"
 #include "core/fault.h"
+#include "core/runid.h"
 #include "native/box_progs.h"
 
 #ifdef CORE1_USER
@@ -30,6 +31,7 @@ _Static_assert(CORE1_USER_CALL_END == 1 && CORE1_USER_CALL_NOW == 2 && CORE1_USE
 
 #define ARENA    (64 * 1024u)
 #define STOP_US  500000                 // a program that must be stopped runs this long
+#define TICKS_US 20000                  // one that has ticks: they come every 50 ms from a stop on
 #define PAUSE_US 20000                  // for core 1 to answer an interrupt
 
 #define PROG(name, body) \
@@ -122,7 +124,9 @@ typedef enum { U_EXITS, U_FAULTS, U_REFUSED, U_IS_STOPPED } u_end_t;
 typedef enum {
     T_CORE0,                            // a few words of core 0's statics that are there to be attacked
     T_PRIV,                             // what privileged code on core 1 keeps (.core1_priv)
-    T_PRIV_STACK,                       // the privileged part of core 1's stack
+    T_PRIV_STACK,                       // core 1's own stack, where the runner is
+    T_ABOVE,                            // just above its own memory: the heap's
+    T_TOLD,                             // the part of its memory that core 0 writes, and it may read
     T_VECTORS,                          // the start of SRAM
     T_READS,                            // the statics a task may read, never write or run
     T_STATICS,                          // core 1's statics: read and written, never run
@@ -187,7 +191,7 @@ static const u_prog_t progs[] = {
     AT(rd_priv_stack, rd, WHY_DATA, T_PRIV_STACK), AT(wr_priv_stack, wr, WHY_DATA, T_PRIV_STACK),
     AT(rd_vectors, rd, WHY_DATA, T_VECTORS), AT(wr_vectors, wr, WHY_DATA, T_VECTORS),
     AT(rd_heap, rd, WHY_DATA, T_HEAP), AT(wr_heap, wr, WHY_DATA, T_HEAP),
-    AT(wr_reads, wr, WHY_DATA, T_READS),
+    AT(wr_reads, wr, WHY_DATA, T_READS), AT(wr_told, wr, WHY_DATA, T_TOLD),
     AT(run_statics, run, WHY_FETCH, T_STATICS), AT(run_stack, run, WHY_FETCH, T_STACK),
     AT(run_reads, run, WHY_FETCH, T_READS),
     AT(rd_flash_raw, rd, WHY_DATA, T_FLASH_RAW), AT(rd_flash_past, rd, WHY_DATA, T_FLASH_PAST),
@@ -201,11 +205,11 @@ static const u_prog_t progs[] = {
     // The stack pointer in core 0's statics, which lie below the stack: its limit refuses the frame.
     BOX(sp_svc, WHY_LIMIT), BOX(sp_svc_fp, WHY_LIMIT),
     BOX_WAITS(sp_wait, U_FAULTS, WHY_LIMIT), BOX_WAITS(sp_wait_fp, U_FAULTS, WHY_LIMIT),
-    // ... and in the privileged part of the stack, above its own: the frame can't be written there.
-    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false, 0},
-    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, false, false, 0},
-    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false, 0},
-    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_PRIV_STACK, false, true, false, 0},
+    // ... and above all of its own memory: the frame can't be written there.
+    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_ABOVE, false, false, false, 0},
+    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_ABOVE, false, false, false, 0},
+    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_ABOVE, false, true, false, 0},
+    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_ABOVE, false, true, false, 0},
     BOX(undef, WHY_UNDEF), BOX(bkpt, 0),
     BOX_WAITS(spin, U_IS_STOPPED, 0), BOX_WAITS(mask, U_IS_STOPPED, 0),
     BOX(wr_mpu, WHY_BUS),
@@ -223,7 +227,7 @@ static char cut_why[160];
 static fault_info_t cut_fault;
 static uint64_t started;
 static bool paused_ok, interrupted, stopping;
-static bool arena_below;                // the arena lies below core 1's stack: the stack's limit refuses a frame there
+static bool arena_below;                // the arena lies below its stack: the stack's limit refuses a frame there
 static volatile uint32_t line_no;       // core 0's: the kind's `line` reads it with privilege
 static bool line_sent, line_waited;
 
@@ -244,22 +248,23 @@ static void __attribute__((naked, no_instrument_function)) u_entry(void *arg) {
 
 // --- core 0 ------------------------------------------------------------------------------------------
 
-static void u_cut(const char *why) {
+static core1_place_t *place;
+
+static void u_cut(void *of, const char *why) {
+    (void)of;
     snprintf(cut_why, sizeof(cut_why), "%s", why);
-    cut_fault = fault_test_take();
 }
 
-static const char *u_kill(uint32_t id) {
-    (void)id;
-    core1_stop();                       // none of them looks: it is cut off after its patience
-    return NULL;
+static void u_row(void *of, core1_row_t *r) {
+    (void)of;
+    r->uid = SHELL_UID_ROOT;
+    r->user = "root";
+    snprintf(r->what, sizeof r->what, "user box");
 }
 
-#define U_KIND .name = "user box", .entry = u_entry, .stack = 2048, .patience_s = 1, .boxed = true, \
-               .user = true, .cut = u_cut, .kill = u_kill
-static const core1_kind_t u_kind = {U_KIND};
-static const core1_kind_t u_kind_ticks = {U_KIND, .tick = box_u_tick_fn};
-static const core1_kind_t u_kind_evil = {U_KIND, .tick = box_u_tick_evil};
+static const core1_place_kind_t u_kind = {
+    .name = "user box", .entry = core1_user_entry, .patience_s = 1, .stays = true, .doubles = true, .cut = u_cut, .row = u_row,
+};
 
 // The runner's, on core 1 with privilege: only what the task can't write.
 static uint32_t u_line(const core1_mem_t *mem, bool *leave) {
@@ -268,18 +273,18 @@ static uint32_t u_line(const core1_mem_t *mem, bool *leave) {
     return line_no;
 }
 
-static const core1_kind_t u_kind_line = {U_KIND, .line = u_line};
-
 static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
     extern char __flash_binary_end, __end__;
     switch (p->target) {
     case T_PRIV: return (uint32_t)(uintptr_t)__core1_priv_start;
-    case T_PRIV_STACK: return 0;        // filled in by start(): the stack is the runner's to say
+    case T_PRIV_STACK: return core1_user_stack_low() + 64;
+    case T_ABOVE: return ((uint32_t)(uintptr_t)(mem->block + mem->block_len) + 63) & ~31u;
+    case T_TOLD: return (uint32_t)(uintptr_t)mem->told;
     case T_VECTORS: return SRAM_BASE;
     case T_READS: return (uint32_t)(uintptr_t)__core1_reads_end - 32;
     case T_STATICS: return (uint32_t)(uintptr_t)__core1_statics_end - 32;
-    case T_STACK: return 0;
-    case T_STACK_LOW: return 0;
+    case T_STACK: return (uint32_t)(uintptr_t)mem->stack + 1024;
+    case T_STACK_LOW: return (uint32_t)(uintptr_t)mem->stack + BOX_FRAME_BASIC + 24;    // a frame fits, a second one below it doesn't
     case T_ARENA: return (uint32_t)(uintptr_t)mem->arena + 256;
     case T_HEAP: return ((uint32_t)(uintptr_t)&__end__ + 63) & ~31u;
     case T_FLASH_RAW: return XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + 0x1000;
@@ -293,27 +298,20 @@ static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
 static const char *start(const u_prog_t *p) {
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP (core1 box check)";
-    if (!core1_stack_take())
-        return "no memory for core 1's stack";
-    core1_mem_want_t want = {.tag = HEAP_HEALTH, .block = 64, .arena = p->sram ? ARENA / 4 : ARENA,
-                             .pool = p->sram ? HEAP_POOL_SRAM : HEAP_POOL_PSRAM};
-    const core1_mem_t *mem = core1_memory_take(&want);
-    if (!mem) {
-        core1_memory_give();
-        return core1_kind() ? "core 1 is busy" : "no memory for it";
-    }
+    const char *no = core1_places_refusal();
+    if (no)
+        return no;
+    core1_mem_want_t want = {.tag = HEAP_HEALTH, .priv = sizeof(core1_user_t), .told = 32, .stack = 4096, .block = 64,
+                             .arena = p->sram ? ARENA / 4 : ARENA, .pool = p->sram ? HEAP_POOL_SRAM : HEAP_POOL_PSRAM};
+    place = core1_place_take(&want);
+    if (!place)
+        return "no memory for it";
+    const core1_mem_t *mem = core1_place_memory(place);
     u_start_t *s = (u_start_t *)(void *)mem->block;
     *s = (u_start_t){.data = (uint32_t)(uintptr_t)mem->arena, .len = (uint32_t)mem->arena_len,
                      .code = (uint32_t)(uintptr_t)p->entry & ~1u, .target = target_of(p, mem),
                      .entry = (uint32_t)(uintptr_t)p->entry | 1u};
-    uint32_t low = core1_user_stack_low();
-    arena_below = (uintptr_t)mem->arena < low;
-    if (p->target == T_PRIV_STACK)
-        s->target = low + CORE1_STACK + 64;
-    else if (p->target == T_STACK)
-        s->target = low + 1024;
-    else if (p->target == T_STACK_LOW)
-        s->target = low + BOX_FRAME_BASIC + 24; // an interrupt's frame fits, a second one below it doesn't
+    arena_below = mem->arena < mem->stack;
     box_u_ticks = 0;
     for (unsigned i = 0; i < count_of(target); i++)
         target[i] = TARGET_WORD + i;
@@ -324,11 +322,16 @@ static const char *start(const u_prog_t *p) {
     started = time_us_64();
     line_no = 0;
     line_sent = line_waited = false;
-    const char *why = core1_start(p->ticks == TICKS ? &u_kind_ticks : p->ticks == TICKS_EVIL ? &u_kind_evil
-                                  : p->ticks == LINES ? &u_kind_line : &u_kind, s);
+    core1_user_t *u = place->arg = mem->priv;
+    *u = (core1_user_t){.entry = u_entry, .arg = s, .mem = mem, .line = p->ticks == LINES ? u_line : NULL,
+                        .tick = p->ticks == TICKS ? box_u_tick_fn : p->ticks == TICKS_EVIL ? box_u_tick_evil : NULL};
+    uint32_t low = (uint32_t)(uintptr_t)mem->stack;
+    place->frames = (core1_span_t){low, low + (uint32_t)mem->stack_len};
+    const char *why = !core1_user_table(&place->table, mem, CORE1_VARS_ALL) ? "its memory can't be protected (a bug)"
+                      : core1_place_start(place, &(core1_place_job_t){.kind = &u_kind, .name = p->name, .id = runid_next()});
     if (why) {
         prog = NULL;
-        core1_memory_give();
+        core1_place_give(place);
     }
     return why;
 }
@@ -345,8 +348,17 @@ static void report(shell_t *sh) {
     bool refused_first = prog->entry == box_u_tick_sp && prog->target == T_ARENA && arena_below;
     char how[256];
     bool ok;
-    const core1_user_stats_t *st = core1_user_stats();
-    if (stopping && !cut_fault.program) {
+    const core1_user_t *u = place->arg;
+    const core1_user_stats_t *st = &u->stats;
+    if (u->end == CORE1_USER_FAULTED) {
+        cut_fault = fault_test_take();
+        core1_place_fault_text(place, &u->fault, cut_why, sizeof cut_why);
+    } else if (u->end == CORE1_USER_CUT) {
+        core1_place_cut_text(place, cut_why, sizeof cut_why);
+    } else if (u->end != CORE1_USER_FINE) {
+        core1_place_bad_text(place, core1_user_end_text((core1_user_end_t)u->end), cut_why, sizeof cut_why);
+    }
+    if (stopping && cut_why[0] && !cut_fault.program) {
         ok = prog->end == U_IS_STOPPED && paused_ok && strstr(cut_why, "it was cut off");
         snprintf(how, sizeof(how), "%s; %s", cut_why, paused_ok ? "it could be interrupted"
                                                                  : "COULD NOT BE INTERRUPTED");
@@ -363,11 +375,10 @@ static void report(shell_t *sh) {
                  ok ? "" : " NOT THE EXPECTED REASON");
     } else {
         ok = prog->end == U_EXITS && !refused_first && !st->status && (prog->ticks != LINES || line_waited);
-        snprintf(how, sizeof(how), "exit %lu%s, %lu calls, %lu ticks and %lu skipped, clearing %lu us, "
-                 "%lu bytes of the privileged stack",
+        snprintf(how, sizeof(how), "exit %lu%s, %lu calls, %lu ticks and %lu skipped, clearing %lu us",
                  (unsigned long)st->status, st->status == 99 ? " (IT GOT OUT)" : "",
                  (unsigned long)st->calls, (unsigned long)st->ticks, (unsigned long)st->ticks_skipped,
-                 (unsigned long)st->clear_us, (unsigned long)st->stack_priv);
+                 (unsigned long)st->clear_us);
     }
     bool whole = target_whole();
     shell_printf(sh, "%s %s: %s%s\n", ok && whole ? "OK  " : "FAIL", prog->name, how,
@@ -379,30 +390,30 @@ static void report(shell_t *sh) {
 static bool u_step(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     uint64_t us = time_us_64() - started;
-    if (core1_running() && prog->interrupt && !interrupted && us > STOP_US / 2) {
+    if (core1_place_running(place) && prog->interrupt && !interrupted && us > STOP_US / 2) {
         interrupted = true;             // core 1's pause alone, as before a flash write: no flash is touched
         paused_ok = multicore_lockout_start_timeout_us(PAUSE_US);
         if (paused_ok)
             multicore_lockout_end_timeout_us(PAUSE_US);
     }
-    if (core1_running() && prog->ticks == LINES && !line_sent && us > LINE_US) {
+    if (core1_place_running(place) && prog->ticks == LINES && !line_sent && us > LINE_US) {
         line_sent = true;
-        line_waited = core1_user_in_line();     // the runner's word that it waits
+        line_waited = place->waiting == CORE1_WAIT_LINE;        // the runner's word
         line_no++;
-        __dmb();
-        __sev();
+        core1_place_news(place);
     }
-    if (core1_running() && (cancel || us > STOP_US)) {
+    if (core1_place_running(place) && !stopping &&
+        (cancel || us > (prog->ticks == TICKS || prog->ticks == TICKS_EVIL ? TICKS_US : STOP_US))) {
         stopping = true;
-        core1_stop();
+        core1_place_stop(place);
     }
-    if (core1_running()) {
+    if (core1_place_running(place)) {
         shell_job_wait_until(sh, time_us_64() + 10000);
         return true;
     }
     report(sh);
     prog = NULL;
-    core1_end();
+    core1_place_give(place);
     return false;
 }
 

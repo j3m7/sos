@@ -42,7 +42,11 @@ _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
 #define LAUNCH_WAIT_US 100000           // for core 1 to accept flash lockouts after its launch
 
 CORE1_READS core1_task_t core1_task;
+#ifdef CORE1_HAS_PRIV
+CORE1_PRIV core1_pulse_t core1_pulse;   // a script counts in its own memory (script/script_bridge.h)
+#else
 CORE1_STATIC core1_pulse_t core1_pulse;
+#endif
 
 // The task's (core 0's view: START until core1_end()). Core 1 reads it too, in core1_kind().
 CORE1_READS static const core1_kind_t *kind;
@@ -59,7 +63,7 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 // With the part above the task's that stays privileged when a task runs without privilege
 // (core/core1_user.h): a script has CORE1_STACK of it on either board. A task whose entry is a
 // runner of its own (a native program's) has all of it.
-#define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
+#define STACK_ALL CORE1_STACK
 
 static uint32_t *stack;                 // `stack_all` bytes from the heap; grows down to here,
                                         // a boundary an MPU region can have
@@ -70,16 +74,6 @@ static const char *peak_kind;           // whose it is
 static bool peak_places;                // it has small stacks at the bottom (core/core1_places.h)
 static bool launched;                   // core 1 runs on it (not when only taken)
 static bool painted;                    // a task was handed to core 1 on this stack (painted)
-#ifdef CORE1_USER
-static bool task_user;                  // the task's entry runs without privilege; core 0's, set at its start
-#else
-#define task_user false
-#endif
-
-// What the task's own code has of the stack, from `stack` up.
-static size_t task_stack(void) {
-    return task_user ? CORE1_STACK : stack_all;
-}
 
 // Fill the unused part of the stack with a pattern, so core1_stack_use() can see how deep the
 // task goes. Leaves a margin below the current frame for this function and interrupts.
@@ -94,7 +88,7 @@ core1_stack_use_t core1_stack_use(void) {
     if (!stack || !painted)
         return last_use;
     core1_stack_use_t u = {.size = CORE1_STACK, .kind = peak_kind};
-    const uint32_t *p = stack, *top = stack + task_stack() / 4;
+    const uint32_t *p = stack, *top = stack + stack_all / 4;
 #ifdef CORE1_MPU
     if (peak_places) {
         u.place_peak = core1_places_deepest(stack, STACK_PATTERN);
@@ -114,10 +108,6 @@ core1_stack_use_t core1_stack_use(void) {
 #ifdef CORE1_MPU
 static core1_regions_t regions;         // a boxed task's, made by core 0 before its start
 static core1_stop_t stopping;           // what a task asked to stop has shown since
-#endif
-#ifdef CORE1_USER
-static core1_ring_t ring;               // core 1 was rung for, to leave its program
-static core1_stop_verdict_t rung_for;   // ... and why
 #endif
 
 static volatile bool unguarded;         // a task began without the table for SOS's own code
@@ -150,36 +140,20 @@ static void core1_main(void) {
 #endif
         if (!memguard_holds())
             unguarded = true;
-        if (kind->tick && !task_user)   // (a task without privilege: its runner starts it)
+        if (kind->tick)
             core1_tick_start(kind->tick);
 #ifdef CORE1_MPU
         if (kind->boxed)
             core1_mpu_box(&regions);
-#endif
-#ifdef CORE1_USER
-        core1_user_end_t end = CORE1_USER_FINE;
-        if (task_user) {
-            uint32_t low = (uint32_t)(uintptr_t)stack;
-            end = core1_user_run(kind, task_arg, (core1_span_t){low, low + CORE1_STACK},
-                                 (core1_span_t){low + CORE1_STACK, low + STACK_ALL}, &memory);
-        } else
 #endif
         kind->entry(task_arg);
 #ifdef CORE1_MPU
         if (kind->boxed)
             core1_mpu_own();
 #endif
-        if (kind->tick && !task_user)
+        if (kind->tick)
             core1_tick_stop();
         core1_pulse.waiting = CORE1_WAIT_NONE;
-#ifdef CORE1_USER
-        if (end != CORE1_USER_FINE) {   // core 0 says why, and then that it is over (collect_user())
-            core1_user_say(end);
-            while (core1_task.state == CORE1_RUNNING)
-                __wfe();
-            continue;
-        }
-#endif
         __dmb();
         core1_task.state = CORE1_DONE;
         core1_wake();                   // core 0 collects the task
@@ -288,12 +262,6 @@ const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
         return NULL;
     if (!core1_mem_take(want, &memory))
         return NULL;
-#ifdef CORE1_USER
-    // What the heap's last user left there: a task without privilege could read it. Before the client
-    // lays the block out. (The arena is core 1's to clear: core1_user_run().)
-    uint8_t *first = memory.priv ? memory.priv : memory.told ? memory.told : memory.block;
-    memset(first, 0, (size_t)(memory.block + memory.block_len - first));
-#endif
     return &memory;
 }
 
@@ -314,11 +282,11 @@ bool core1_owns(const void *ptr, size_t len) {
     uintptr_t p = (uintptr_t)ptr;
     if (!len)
         return true;
-    if (within(p, len, (uintptr_t)stack, stack ? task_stack() : 0) ||
+    if (within(p, len, (uintptr_t)stack, stack ? stack_all : 0) ||
         within(p, len, (uintptr_t)memory.block, memory.block ? memory.block_len : 0))
         return true;
-    if (memory.arena || task_user)      // without privilege: never "the heap" (no arena: nothing more)
-        return within(p, len, (uintptr_t)memory.arena, memory.arena ? memory.arena_len : 0);
+    if (memory.arena)
+        return within(p, len, (uintptr_t)memory.arena, memory.arena_len);
     return within(p, len, (uintptr_t)&__end__, (uintptr_t)&__HeapLimit - (uintptr_t)&__end__);
 }
 
@@ -327,18 +295,8 @@ static bool at_prompt(void) {
     return kind && kind->at_prompt && kind->at_prompt();
 }
 
-// What the task waits for, by the word core 0 goes by. Without privilege the wait for a line is the
-// runner's word, never the task's own in the heartbeat.
-static uint8_t waiting_word(void) {
-    uint8_t waiting = core1_pulse.waiting;
-    if (task_user)
-        waiting = core1_user_in_line() ? CORE1_WAIT_LINE
-                  : waiting == CORE1_WAIT_LINE ? CORE1_WAIT_NONE : waiting;
-    return waiting;
-}
-
 static uint8_t waiting_seen(void) {
-    return core1_wait_seen(waiting_word(), at_prompt());
+    return core1_wait_seen(core1_pulse.waiting, at_prompt());
 }
 
 const char *core1_ready(const core1_kind_t *k) {
@@ -375,41 +333,10 @@ const char *core1_ready(const core1_kind_t *k) {
     return NULL;
 }
 
-#ifdef CORE1_USER
-// The table of a task without privilege (docs/design/script-box.md §3): the image, the code in RAM,
-// the statics a task reads, the statics core 1 writes, and its own stack part, block and arena.
-static core1_span_t span(const uint8_t *p, size_t len) {
-    uint32_t at = (uint32_t)(uintptr_t)p;
-    return p ? (core1_span_t){at, at + (uint32_t)len} : (core1_span_t){0};
-}
-
-static bool user_plan(const core1_kind_t *k) {
-    extern char __flash_binary_end;
-    const char *from = k->vars == CORE1_VARS_LUA ? __core1_common_start : __core1_statics_start;
-    const char *to = k->vars == CORE1_VARS_PYTHON ? __core1_common_end : __core1_statics_end;
-    uint32_t low = (uint32_t)(uintptr_t)stack;
-    core1_user_mem_t m = {
-        .image = {XIP_BASE, ((uint32_t)(uintptr_t)&__flash_binary_end + CORE1_REGION_STEP - 1) &
-                            ~(CORE1_REGION_STEP - 1)},
-        .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
-        .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
-        .statics = {(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to},
-        .stack = {low, low + CORE1_STACK},
-        .told = span(memory.told, memory.told_len),
-        .block = span(memory.block, memory.block_len),
-        .arena = span(memory.arena, memory.arena_len),
-        .priv = {(uint32_t)(uintptr_t)__core1_priv_start, (uint32_t)(uintptr_t)__core1_statics_start},
-        .stack_priv = {low + CORE1_STACK, low + STACK_ALL},
-        .mem_priv = span(memory.priv, memory.priv_len),
-    };
-    return stack && core1_user_plan(&regions, &m);
-}
-
+#ifdef CORE1_MPU
 uint32_t core1_user_stack_low(void) {
     return (uint32_t)(uintptr_t)stack;
 }
-#else
-#define user_plan(k) false
 #endif
 
 void core1_boot(void) {
@@ -422,29 +349,13 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     const char *no = core1_ready(k);
     if (no)
         return no;
-#ifdef CORE1_USER
-    task_user = k->boxed && k->user && !k->plan;
-    // Code without privilege can go Non-secure, as a native program can: what keeps that from the
-    // flash and OTP is read before each start, for every kind.
-    if (task_user && !box_chip_ok(NULL)) {
-        task_user = false;
-        return "the chip's settings would let Non-secure code reach flash or OTP";
-    }
-    core1_user_forget();
-#endif
 #ifdef CORE1_MPU
-    // Every kind with a box runs its entry without privilege under a table of its own: a script's is
-    // user_plan(), a program's its kind's.
-    if (k->boxed && !(task_user ? user_plan(k) : k->plan && k->plan(&regions, &memory)))
+    // A box is a program's here, by its kind's table. A script's is its place's (core/core1_user.h).
+    if (k->boxed && !(k->plan && k->plan(&regions, &memory)))
         return "its memory can't be protected (a bug)";
-    if (task_user)                      // where its frames are: its part of the stack
-        fault_contain(stack, CORE1_STACK, true, true);
-    else if (k->plan)                   // a program's stack is in its memory
-        fault_contain(memory.arena, memory.arena_len, true, false);
+    if (k->plan)                        // a program's stack is in its memory
+        fault_contain(memory.arena, memory.arena_len, true, false, false);
     stopping = (core1_stop_t){0};
-#endif
-#ifdef CORE1_USER
-    ring = (core1_ring_t){0};           // (a mark on the last one is gone: core1_user_forget())
 #endif
     kind = k;
     task_arg = arg;
@@ -501,10 +412,6 @@ const char *core1_task_name(void) {
 
 uint32_t core1_task_seconds(void) {
     return core1_task.state == CORE1_IDLE ? 0 : (uint32_t)((time_us_64() - started_us) / 1000000);
-}
-
-bool core1_not_in_line_wait(void) {
-    return task_user && core1_running() && !core1_user_in_line();
 }
 
 void core1_stop(void) {
@@ -569,10 +476,6 @@ static void cut_off(const char *why) {
     if (lock_left())
         panic("core 1 was cut off inside a lock");
     core1_pulse.waiting = CORE1_WAIT_NONE;
-#ifdef CORE1_USER
-    if (task_user)
-        core1_user_cut();
-#endif
     if (kind->cut)
         kind->cut(why);
     __dmb();
@@ -633,56 +536,16 @@ void core1_say_cut(const char *name, bool by_cut, bool total, unsigned patience_
     snprintf(why, cap, "%s: stopped", name);
 }
 
-// A task without privilege that didn't end by its entry's return: core 1's loop has said so, and waits for this.
-static bool collect_user(void) {
-    core1_user_end_t e = core1_user_ended();
-    if (!core1_running() || !task_user || e == CORE1_USER_FINE)
-        return false;
-    __dmb();
-    core1_user_forget();
-    char why[160];
-    if (e == CORE1_USER_FAULTED || e == CORE1_USER_CUT) {
-        fault_info_t f = fault_taken();
-        if (e == CORE1_USER_FAULTED)
-            task_fault_text(&f, why, sizeof(why));
-        else
-            core1_say_cut(task_label(), kind->stops_by_cut, rung_for == CORE1_STOP_TOO_LONG, kind->patience_s, why,
-                          sizeof(why));
-        cut_off(why);
-        return true;
-    }
-    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s; only the task was ended", task_label(),
-            core1_user_end_text(e));
-    snprintf(last_fault, sizeof(last_fault), "%.18s: a bad call", task_label());
+void core1_say_bad(const char *name, const char *what, char *why, size_t cap) {
+    log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s: %s; only the task was ended", name, what);
+    snprintf(last_fault, sizeof(last_fault), "%.18s: a bad call", name);
     faults++;
-    snprintf(why, sizeof(why), "%.32s stopped: %s", task_label(), core1_user_end_text(e));
-    cut_off(why);
-    return true;
-}
-#else
-static bool collect_user(void) {
-    return false;
+    snprintf(why, cap, "%.32s stopped: %s", name, what);
 }
 #endif
 
 // A stop the task doesn't act on (core/core1_stoprule.h).
 static void stop_poll(void) {
-#ifdef CORE1_USER
-    if (ring.last_us && core1_running()) {      // core 1 is about to leave its program
-        if (!core1_ring_late(&ring, time_us_64())) {
-            loop_due(time_us_64() + CORE1_RING_LOOK_US);
-            return;
-        }
-        __dmb();
-        if (!core1_running())
-            return;
-        hold();
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "core 1: %.32s couldn't be taken off it: core 1 was reset",
-                task_label());
-        cut_off("stopped: core 1 had to be reset");
-        return;
-    }
-#endif
     if (has_places(kind)) {
         const char *name = core1_places_poll();
         if (!name)
@@ -700,7 +563,7 @@ static void stop_poll(void) {
     }
     core1_stop_look_t look = {
         .asked = core1_running() && core1_task.stop && will_cut(kind),
-        .waiting = waiting_word(),
+        .waiting = core1_pulse.waiting,
         .prompt = at_prompt(),
         .waits = core1_pulse.waits,
         .beats = core1_pulse.beats,
@@ -709,15 +572,6 @@ static void stop_poll(void) {
     core1_stop_verdict_t v = core1_stop_judge(&stopping, &look, look.asked ? kind->patience_s : 0);
     if (v == CORE1_STOP_GOES_ON)
         return;
-#ifdef CORE1_USER
-    if (task_user) {
-        rung_for = v;
-        core1_ring_late(&ring, time_us_64());
-        core1_user_leave();
-        loop_due(time_us_64() + CORE1_RING_LOOK_US);
-        return;
-    }
-#endif
     hold();
     if (v == CORE1_STOP_IGNORED && kind->stops_by_cut) {
         char why[128];
@@ -741,7 +595,7 @@ bool core1_collect_fault(void) {
 
 void core1_poll(void) {
 #ifdef CORE1_MPU
-    if (!core1_collect_fault() && !collect_user())
+    if (!core1_collect_fault())
         stop_poll();
 #endif
     if (core1_task.state != CORE1_IDLE || !stack)
@@ -815,6 +669,11 @@ static void gather(bgcheck_core1_in_t *in) {
         .beat = k ? k->beat : NULL,
         .program = k && (k->plan || k->places),
     };
+#ifdef CORE1_MPU
+    // A script alone is judged by its own count, as on the Pico 2 W: a long call of its library is worth a word.
+    if (has_places(k) && core1_places_one(&in->beats, &in->beat))
+        in->program = false;
+#endif
 }
 
 health_step_t core1_check_step(void **state, bool cancel, health_result_t *out) {

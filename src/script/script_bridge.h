@@ -108,6 +108,9 @@ const char *script_host_kill(uint32_t id);
 bool script_host_at_prompt(void);
 // What the script on core 1 was started with; NULL: none runs. For core 0, whose word it is (a kind's `detail`).
 const script_job_t *script_host_job(void);
+const char *script_host_name(void);     // the kinds' `detail`
+// All of these bytes are in the running script's own memory (script_run_owns()).
+bool script_host_owns(const void *p, size_t len);
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------
 
@@ -297,6 +300,7 @@ typedef struct {
     script_left_t left;
     script_req_t req;
     volatile uint32_t out_head;
+    volatile uint32_t beats;        // the script's progress, its own count: the Lua hook's calls, Python's steps
 } script_own_t;
 
 // What core 0 tells it: a part of its own, which it reads and can't write.
@@ -304,6 +308,7 @@ typedef struct {
     script_job_t job;
     script_ans_t ans;
     volatile uint32_t out_tail;
+    volatile bool stop;             // the script is asked to stop (SCRIPT_IN_PIECE; else core1_stop_asked())
     script_own_t *own;
 } script_told_t;
 
