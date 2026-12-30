@@ -931,9 +931,12 @@ target_compile_definitions(sos PRIVATE
     CFG_TUD_CDC_TX_BUFSIZE=1024
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
-# The flash as the SDK sets it up (boot2_w25q080.S), run at boot and after every flash write: the system
-# clock over 2, and no command byte before a read. Otherwise the boot ROM's own: over 3, with one.
-option(SOS_FAST_FLASH "Plus 2 W: read the flash at the system clock over 2, in continuous read mode" OFF)
+# How the flash is read (docs/design/clocks.md §10): as the SDK sets it up (boot2_w25q080.S), at boot and again
+# after every flash write: the system clock over 2, and no command byte before a read. Off, and on a Pico 2 W:
+# as the boot ROM left it, over 3 and with one.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    option(SOS_FAST_FLASH "Plus 2 W: read the flash at the system clock over 2, in continuous read mode" ON)
+endif()
 if (SOS_FAST_FLASH)
     if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
         message(FATAL_ERROR "SOS_FAST_FLASH is for the Plus 2 W (this is ${SOS_BOARD_FAMILY})")

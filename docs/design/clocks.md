@@ -32,7 +32,7 @@ them, with one command to read and set them: `clocks`.
 | | 150 MHz | 200 MHz | 218 MHz |
 |---|---|---|---|
 | PSRAM | 75 MHz | 100 MHz | 109 MHz, its limit at 3.3 V |
-| Flash (the boot ROM's divider, 3) | 50 MHz | 66.7 MHz | 72.7 MHz |
+| Flash (the boot ROM's divider, 3; since 2026-12-29 the Plus 2 W has 2, §10) | 50 MHz | 66.7 MHz | 72.7 MHz |
 | Wi-Fi bus, divider | 37.5 MHz, 2 | 33.3 MHz, 3 | 36.3 MHz, 3 |
 | SD card, asked for 25 MHz | 25 MHz | 25 MHz | 21.8 MHz |
 | PSRAM pattern, 3 runs of 7 MB | ok | ok | ok |
@@ -57,7 +57,7 @@ An example, at 218 MHz (the values illustrate the layout):
 clock   asked    actual      limit    from
 sys     218      218.0 MHz   150      crystal, PLL
 psram   default  109.0 MHz   109      sys / 2
-flash   -        72.7 MHz    133      sys / 3
+flash   -        109.0 MHz   133      sys / 2
 sd      37       36.3 MHz    25       peri / 6     over the SD standard's limit
 wifi    default  36.3 MHz    50       sys / 6
 peri    -        218.0 MHz            sys
@@ -74,7 +74,7 @@ check does; the others are worked out from the divider in the hardware.
 - `psram` over 109 and `wifi` over 50 are refused: those are limits of parts every board has,
   and a wrong value loses memory or the network. Lower values are for testing.
 - Shown only: `usb` and `adc` must be 48 MHz; `ref` is the crystal; `peri` follows `sys`; `flash`
-  is set by the boot ROM, again after every flash write, and has margin at 218 MHz. `hstx` isn't
+  is set at boot and again after every flash write (§10), and has margin at 218 MHz. `hstx` isn't
   used.
 
 ## 5. Defaults
@@ -168,3 +168,37 @@ groups.
    `tools/board/card-bench.py`, the man pages, the health texts and the tests.
 3. **`sys`, `psram`, `wifi`**: the switch at boot and the way back, tested on dev-3 by making a trial
    boot fail on purpose. Then the soak.
+
+## 10. The flash's clock and read mode
+
+The boot ROM leaves the flash at the system clock over 3, with a command byte (8 clocks) before each read
+that doesn't follow the last. **A Plus 2 W image sets up its own mode at boot,** the SDK's for this chip
+(`PICO_EMBED_XIP_SETUP`, `boot2_w25q080.S`): the system clock over 2, and no command byte ("continuous
+read"). At 218 MHz that is 109 MHz, of the chip's 133. The Pico 2 W keeps the boot ROM's.
+
+- **At boot** the start-up code runs it from RAM, at 150 MHz, before `main()`. The divider is the same at
+  every system clock on the list, so the switch (§6) doesn't touch it.
+- **After every flash write** the SDK runs it again, from its copy in RAM (`boot2_copyout`, filled by
+  `memguard_boot()`). The flash commands of the ROM work in the plain mode, which `flash_exit_xip()` goes
+  back to first. Confirming an update (ota.md §7) puts the registers back as well.
+- **A reset** needs nothing: the boot ROM takes the flash out of the mode before it reads.
+
+**Measured on 2026-12-29** (dev-4, one board, at room temperature; 218 MHz; main at 77d326623 with and
+without it, each in three link orders, the mean of the three medians):
+
+| | Boot ROM's mode | This one |
+|---|---|---|
+| Random read of 4 bytes, cached, the loop's own 130 ns included | 674 ns | 403 ns |
+| The same from PSRAM | 438 ns | 434 ns |
+| 1 MB in order | 29.6 MB/s | 41.7 MB/s |
+| `ls -l` of 1,000 files | 1.17 s | 0.87 s |
+| `ls` of them | 0.86 s | 0.70 s |
+| Lua, a string script | 1.19 s | 0.93 s |
+| Lua, a table script | 0.70 s | 0.54 s |
+| Lua, a float loop | 0.69 s | 0.61 s |
+| `sha256sum` of 2 MB | 1.61 s | 1.43 s |
+
+It was faster in every order. 2 MB of the image, read past the cache 48 times in each of the images,
+was the same every time. Times from before and after this can't be compared.
+
+**To turn it off,** build with `-DSOS_FAST_FLASH=OFF`. `clocks` shows which one runs: `sys / 2` or `sys / 3`.
