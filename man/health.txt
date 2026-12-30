@@ -169,7 +169,8 @@ DESCRIPTION
     warning, the way back to PASS at notice. A board that stays healthy logs
     one line per boot: the summary of the boot checks. A FAIL also refuses
     what depends on the check: making keys (the root secret, the owner secret,
-    the SSH host key, an encrypted card, a console password's salt) or
+    the SSH host key, 'ssh-keygen', the passphrase of 'wifi ap', an
+    encrypted card, a console password's salt) or
     encrypting new data (saving the configuration). The refusal names the
     check, and the latest run counts: a check that passes again lifts it
     ('health run'). A refused configuration change fails its command.

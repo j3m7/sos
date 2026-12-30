@@ -25,8 +25,8 @@ DESCRIPTION
     written; and the rotation: how often and when, the last and the next.
 
     Every message the history keeps is also written to the card, one file per
-    facility: /sys/log/kern.log, auth.log, daemon.log, user.log, and syslog
-    for messages without a facility. Lines read
+    facility: /sys/log/kern.log, auth.log, daemon.log and user.log. Lines
+    read
 
         2026-11-26T14:03:12.345Z notice console: logged in
 
