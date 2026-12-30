@@ -81,10 +81,12 @@ const char *pkgsign_passphrase(pkgsign_t *s, char *pass) {
         return "no passphrase given";
     if (!s->kdf)
         s->kdf = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*s->kdf));
-    const char *why = !s->kdf ? "out of memory"
-                      : bcryptkdf_start(s->kdf, pass, len, s->key->salt, s->key->salt_len, s->key->rounds, OPENSSHKEY_KDF)
-                          ? NULL
-                          : "the hash failed";
+    const char *why = NULL;
+    if (!s->kdf)
+        why = "out of memory";
+    else if (!bcryptkdf_start(s->kdf, pass, len, s->key->salt, s->key->salt_len, s->key->rounds,
+                              OPENSSHKEY_KDF))
+        why = "the hash failed";
     wc_ForceZero(pass, len);        // the shell's line: it would stay there
     return why;
 }

@@ -1663,7 +1663,6 @@ TEST(built_and_packed) {
     HAS("already exists (-f replaces it)");
     CHECK_EQ(makes, 1);
     make_steps = 3;
-    make_steps = 3;
     run("pkg build -f /p/foil");
     CHECK_EQ(failed_calls, 0);
     CHECK_EQ(makes, 2);

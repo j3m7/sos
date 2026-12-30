@@ -36,8 +36,8 @@ fw_set_t fw_live_defaults(void);
 
 // To and from the settings record (net/net_settings.h). A policy is in it if root chose it.
 void fw_live_put(const fw_set_t *s, settings_network_t *net);
-// At boot, and when a trial's time is up (fw_live_over()): use what is saved. NULL: it can't be read. False, and every interface is closed without a
-// rule, for that and for rules that don't load.
+// At boot, and when a trial's time is up (fw_live_over()): use what is saved. NULL: it can't be
+// read. False, and every interface is closed without a rule, for that and for rules that don't load.
 bool fw_live_load(const settings_network_t *net);
 
 // What is in use. Before fw_live_load(): every interface closed.
