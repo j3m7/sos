@@ -1528,8 +1528,8 @@ fails here fails locally too. Its jobs, side by side:
 
 - **apps** and **C programs:** `just test-apps` (the apps in Lua) and `just test-sdk` (`sdk/` and the apps in
   C), for a pull request that touches `apps/` or `sdk/` (and what of `src/` C programs or their emulator use). Files there start no
-  other job's work but lint. The compiler compiling itself (`sdk/tests/self.sh`, half an hour of processor
-  time) is run by hand.
+  other job's work but lint. The compiler compiling all of itself (`sdk/tests/self.sh`, or `ALL=1
+  sdk/tests/card-source.sh`: half an hour of processor time) is run by hand.
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,
@@ -1787,13 +1787,13 @@ sessions recorded through `server.c` and the fake lwIP (`tests/fuzz/record-sshd.
 far it gets (`none`, `auth`, `login` or `sftp`), and ctest's `sshd_tcp_seeds` checks they still do;
 record them again when it fails. The `ssh` and `sftp` targets run on the same harness.
 
-`mail_pick` checks `mail_folder_pick()` (`src/mail/folder.c`) against a model of its contract:
+`mail_pick` checks `mail_folder_pick()` (`apps/mail/proto/folder.c`) against a model of its contract:
 the Trash and move targets chosen from a LIST whose names sit packed in one exactly sized
 buffer, with near misses of every name (prefixes, case, CR, LF or NUL inside) and folders that
 hold only folders.
 
 `mime_roundtrip` holds what the board sends to what it reads with. Phase 4b's encoders
-(`src/mail/mime_enc.c`) run first, then phase 3a's decoders (`src/mail/mime_*.c`) in 1-7 byte
+(`apps/mail/proto/mime_enc.c`) run first, then phase 3a's decoders (`apps/mail/proto/mime_*.c`) in 1-7 byte
 pieces, and the text must come back:
 - base64 exactly;
 - quoted-printable with each LF as CRLF;

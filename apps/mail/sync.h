@@ -16,7 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 #define SYNC_SIZE_CAP   (1u << 20)      // a larger message is kept as its header
 #define SYNC_SLACK      (16u << 10)     // bytes a message may have over what the server said

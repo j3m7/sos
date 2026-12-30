@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/session.c with anything as the server's side. Input: [read size][write size][mode]
+// apps/mail/proto/session.c with anything as the server's side. Input: [read size][write size][mode]
 // [bytes the server sends...]. mode: bit 0, every other read finds nothing yet; bit 1, every
 // other write would block (backpressure, partial lines); bits 2-6, seconds the clock moves each
 // step (so the silence limit and the login deadline are reached); bit 7, the APPEND's source
@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 #include "fuzz.h"
 

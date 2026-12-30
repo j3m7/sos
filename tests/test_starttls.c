@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/starttls.c (docs/design/email.md §10): what goes out in the clear is two fixed lines
+// apps/mail/proto/starttls.c (docs/design/email.md §10): what goes out in the clear is two fixed lines
 // and nothing else, whatever the server says; it agrees only on the server's 220 to STARTTLS
 // with nothing behind it; every other answer ends it. Then smtp.c from after the greeting
 // (smtp_start_greeted()) against tests/smtp_fake_server.c.
@@ -9,8 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/smtp.h"
-#include "mail/starttls.h"
+#include "proto/smtp.h"
+#include "proto/starttls.h"
 #include "smtp_fake_server.h"
 
 #include "test.h"

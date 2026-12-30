@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/summary.c with any bytes as a message (anyone can send mail), cut into pieces the
+// apps/mail/proto/summary.c with any bytes as a message (anyone can send mail), cut into pieces the
 // input chooses. Checked: the streaming scan captures exactly what mail_header_field() finds in
 // the same window, whatever the cuts (`mail list` must show the same either way, #961); the
 // summary's fields end within their buffers, and its index record parses and writes back as the
@@ -10,9 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/header.h"
-#include "mail/index.h"
-#include "mail/summary.h"
+#include "proto/header.h"
+#include "proto/index.h"
+#include "proto/summary.h"
 
 #include "fuzz.h"
 

@@ -10,8 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/imap.h"
-#include "mail/maildir.h"
+#include "proto/imap.h"
+#include "proto/maildir.h"
 
 static const char gone[] = "that message is gone", twice[] = "that message has two files: a sync settles it";
 

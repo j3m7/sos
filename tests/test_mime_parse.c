@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_parse.c: the part structure of a stored message. Every message is walked whole,
+// apps/mail/proto/mime_parse.c: the part structure of a stored message. Every message is walked whole,
 // a byte at a time and in random pieces, and the three part lists must be the same.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "test.h"
 

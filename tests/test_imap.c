@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/imap_parse.c, imap_cmd.c and mutf7.c: IMAP responses as servers send them (forms
+// apps/mail/proto/imap_parse.c, imap_cmd.c and mutf7.c: IMAP responses as servers send them (forms
 // seen from Gmail, Fastmail, iCloud, Yahoo, Zoho, GMX and Posteo in email phase 0, #342), the
 // command builder and folder-name encoding (docs/design/email.md §3.1, §6; #374).
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/imap.h"
-#include "mail/mutf7.h"
+#include "proto/imap.h"
+#include "proto/mutf7.h"
 
 #include "test.h"
 

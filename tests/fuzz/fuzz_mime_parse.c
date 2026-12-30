@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_parse.c over any bytes as a stored message (anyone can send mail). The first
+// apps/mail/proto/mime_parse.c over any bytes as a stored message (anyone can send mail). The first
 // four bytes size the pieces, the rest is the message. It is walked whole and in those pieces
 // (cycling through 1 to 256 bytes): the two give the same parts, in the same order. For every
 // part: its strings are terminated in their fields, its body lies within the input and starts
@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "fuzz.h"
 

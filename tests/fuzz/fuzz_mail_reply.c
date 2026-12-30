@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/reply.c and reply_mark.c with any bytes as a stored message's header fields, its
+// apps/mail/proto/reply.c and reply_mark.c with any bytes as a stored message's header fields, its
 // rendered text and a reply mark (docs/design/email-send.md §8). Input: [flags][limit][piece]
 // then NUL-separated: From, Reply-To, To, Cc, Subject, Date, Message-ID, References, the quoted
 // text, a mark. Checked:
@@ -18,8 +18,8 @@
 #include <string.h>
 #include <strings.h>
 
-#include "mail/draft.h"
-#include "mail/reply.h"
+#include "proto/draft.h"
+#include "proto/reply.h"
 
 #include "fuzz.h"
 

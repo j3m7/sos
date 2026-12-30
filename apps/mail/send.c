@@ -17,8 +17,8 @@
 
 #include "account.h"
 #include "drafts.h"
-#include "mail/message.h"
-#include "mail/smtp.h"
+#include "proto/message.h"
+#include "proto/smtp.h"
 #include "store.h"
 #include "time/tzrule.h"
 

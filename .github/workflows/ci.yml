@@ -82,7 +82,7 @@ jobs:
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \
                 src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
-                src/shell/charwidth* | src/mail/* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
+                src/shell/charwidth* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
                 src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.h | src/core/memlimit.h | \
                 src/core/sealer.h | src/core/utf8cut.h | \
                 tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
@@ -184,8 +184,8 @@ jobs:
         run: just test-apps
 
   # The C library, the example programs (sdk/), Tetris and mail's viewer, compiled by the compiler that boards run
-  # and started in an emulated processor. The compiler compiling itself (sdk/tests/self.sh) takes
-  # half an hour of processor time and is run by hand.
+  # and started in an emulated processor. The compiler compiles a few of its own files there;
+  # all of them (sdk/tests/self.sh) take half an hour of processor time, by hand.
   sdk:
     name: C programs
     needs: changes

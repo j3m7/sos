@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/index.c with any bytes as an index file (the state directory is writable from any
+// apps/mail/proto/index.c with any bytes as an index file (the state directory is writable from any
 // shell, #961). Checked: a header that parses writes back byte for byte; so does a record (its
 // fields ending within their buffers, its text as mime_hdr_decode() writes it, its date one a
 // reader's zone offset can't overflow);
@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/index.h"
+#include "proto/index.h"
 
 #include "fuzz.h"
 

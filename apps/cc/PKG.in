@@ -1,7 +1,7 @@
 name: cc
-version: 1.0.1
+version: 1.0.2
 about: a C compiler that runs on the board
 board: psram
 bin: cc sdk/out/cc
 tree: sdk/out/card/var/cc
-source: apps/cc/README.md=README.md LICENSE sdk apps/cc/cc.c apps/cc/PKG.in apps/cc/examples src/native/abi.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h sdk/out/card/tinycc/=sdk/tinycc
+source: apps/cc/README.md=README.md LICENSE sdk apps/cc/cc.c apps/cc/PKG.in apps/cc/examples src/native/abi.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h src/time/tzrule.c src/time/tzrule.h src/time/timeconv.c src/time/timeconv.h sdk/out/card/tinycc/=sdk/tinycc sdk/out/card/board/=board

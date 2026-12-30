@@ -64,7 +64,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - routes of its own (`route`): through another router, or nowhere.
 - **Web server:** `httpd` serves pages from users' `~/public_html` and root's `/var/www`, over
   plain HTTP and to anyone on the network. It is off until root turns it on.
-- **E-mail (Pico Plus 2 W):** [`pmail`](apps/mail/README.md), a program the firmware doesn't
+- **E-mail (Pico Plus 2 W):** [`mail`](apps/mail/README.md), a program the firmware doesn't
   hold: build or install it on the board. It syncs IMAP accounts to the card over TLS, reads mail
   in a full-screen reader, and writes, replies to and sends it. The firmware keeps the password
   (`secret add`) and sends it itself, so the program never sees it.

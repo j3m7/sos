@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/session.c: an IMAP session against a scripted server (docs/design/email-sync.md §3):
+// apps/mail/proto/session.c: an IMAP session against a scripted server (docs/design/email-sync.md §3):
 // the exact bytes the client sends, the failures it reports, and that the credentials are gone
 // once sent.
 
@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 #include "test.h"
 

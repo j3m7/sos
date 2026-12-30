@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/folder.c: server folder names as Maildir++ directory names (email-sync.md §4).
+// apps/mail/proto/folder.c: server folder names as Maildir++ directory names (email-sync.md §4).
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/folder.h"
-#include "mail/imap.h"
+#include "proto/folder.h"
+#include "proto/imap.h"
 
 #include "test.h"
 

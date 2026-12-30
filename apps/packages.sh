@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# packages.sh [<key> <directory>]: builds the programs in C (Tetris, pmail, irc, cc) and makes every app's package (pack.py), then
+# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc) and makes every app's package (pack.py), then
 # says where the new ones are. `just packages`.
 #   without arguments: not signed, in apps/out, in place of the ones there: to try on a board
 #   <key> <directory>: signed, beside the ones there: to publish, a checkout of the branch `packages` (README.md)
@@ -29,14 +29,15 @@ fi
 tcc=${SOS_TCC-$top/build-tcc}
 
 cd "$top"
-echo "building Tetris, pmail, irc and cc"
+echo "building Tetris, mail, irc and cc"
 sdk/tools/build-tcc.sh "$tcc"
 sdk/tools/libc.sh "$tcc"
 sdk/tools/cc.sh "$tcc" --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
-apps/mail/build.sh "$tcc" -O2 sdk/out/pmail
+apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
 sdk/tools/card.sh "$tcc"
+sdk/tools/card-source.sh "$tcc"
 
 if ((!$#)); then                    # an app that changed has the same version: pack.py would refuse it
     for recipe in apps/*/PKG.in; do

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/message.c: the message mail send builds from a draft (docs/design/email-send.md §4):
+// apps/mail/proto/message.c: the message mail send builds from a draft (docs/design/email-send.md §4):
 // the exact bytes for a plain draft, quoted-printable for UTF-8 or long lines, encoded names and
 // subjects, folded address and id lists, no Bcc, and drafts that change between the two parses.
 
@@ -9,8 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/header.h"
-#include "mail/message.h"
+#include "proto/header.h"
+#include "proto/message.h"
 
 #include "test.h"
 

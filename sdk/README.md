@@ -15,13 +15,14 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `patches/` | changes to the compiler, put in when it is built |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `view/` | SOS's own full-screen list, pager and editor for a program: `view.h` says how, `tests/views.c` is an example |
-| `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network and an image with the test commands); `libc.sh` tests the library, `screen.sh` the screen calls, `views.sh` the full-screen views, `self.sh` the compiler compiling itself; `self-ref.sh` and `self-board.py` the same on a board; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs at once on a board, by hand |
+| `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network and an image with the test commands); `libc.sh` tests the library, `screen.sh` the screen calls, `views.sh` the full-screen views, `self.sh` the compiler compiling itself; `card-source.sh` its package made from the directory for a board; `self-ref.sh` and `self-board.py` the same on a board; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs at once on a board, by hand |
 | `tools/build-tcc.sh` | downloads the pinned compiler and builds it for this PC; in `cc`'s source package it takes the copy there |
 | `tools/cc.sh` | compiles a program with the options SOS needs; with `--libc`, with the library `tools/libc.sh` built |
 | `tools/apart.py` | takes a program file apart and checks it by the rules of the loader |
 | `tools/run.py` | runs a program on the PC, in an emulated processor |
 | `tools/build-self.sh` | builds the compiler itself as a program for SOS: `out/tcc`, and `out/cc` with the front end |
 | `tools/card.sh` | puts what a board's card needs for it into `out/card` |
+| `tools/card-source.sh` | puts what a board makes the package `cc` from into `out/card/board` |
 | `tools/root.sh` | puts the files that compiler needs into `out/root`, as they would lie on the card |
 
     cd sdk
@@ -79,6 +80,9 @@ The compiler made on the board then compiled two of those files and `hello.c` th
 
 Everything ran with `native -m 7600K`: 8 MB aren't free in one piece. `tests/self-ref.sh ~/sos-tcc` makes the PC's
 files and what the board needs, `tests/self-board.py` runs the board (by hand only; its head has the steps).
+**As a package, with `pkg build`:** `tools/card-source.sh` makes the directory `board` of `cc`'s source package, with the
+installed `cc` as the compiler ([apps/cc/README.md](../apps/cc/README.md)). `tests/card-source.sh` checks on the PC that it
+gives the package's `cc`; with `ALL=1` the emulator compiles every file.
 `self/Makefile` is the same build for SOS's `make` ('man make'), with one list of options for all files; `self-ref.sh`
 checks that it gives the same files on the PC. The
 compiler needs its library `libtcc1.a` (the PC's: `armv8m-libtcc1.a`) when it only compiles, too: without it the PC's
