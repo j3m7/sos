@@ -1552,7 +1552,18 @@ bool wifi_network(void) {
 
 bool wifi_uses(const char *ssid) {
     bool on = state == W_CONNECTING || state == W_VERIFY || state == W_UP;
-    return wifi_pick_uses(state == W_SCANNING, on ? nets[cur].ssid : NULL, ssid);
+    return wifi_pick_uses(state == W_SCANNING || state == W_WAIT, on ? nets[cur].ssid : NULL, ssid);
+}
+
+void wifi_forget(const char *ssid) {
+    cyw43_arch_lwip_begin();            // as take_networks()
+    for (unsigned i = 0; i < net_count; i++)
+        if (!strcmp(nets[i].ssid, ssid)) {
+            wifi_psk_wipe(nets[i].password, sizeof(nets[i].password));
+            wifi_psk_wipe(nets[i].psk, sizeof(nets[i].psk));
+            wifi_psk_wipe(nets[i].psk_check, sizeof(nets[i].psk_check));
+        }
+    cyw43_arch_lwip_end();
 }
 
 const char *wifi_ssid(void) {
