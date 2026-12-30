@@ -791,6 +791,78 @@ TEST(a_file_removed_for_room_keeps_its_mode) {
     quit();
 }
 
+// The saved file has the mode and owner it had, by whatever road the text got to it: a retry after
+// a failed rename, a recovery, two renames refused for want of room, the card mounted again; the
+// user's own file, and another user's saved by root.
+enum { RETRY, FROM_COPY, TWO_FULL, AGAIN_RECOVERED, AGAIN_RETRY, AGAIN_NO_FILE, AGAIN_TWO_FULL,
+       ROADS };
+
+static void save_again(void) {
+    key(CTRL_S);
+    if (strstr(message(), "card changed") || strstr(message(), "changed on the card"))
+        key(CTRL_S);
+}
+
+TEST(the_mode_and_owner_stay_by_every_road) {
+    for (int root = 0; root < 2; root++)
+        for (int road = 0; road < ROADS; road++) {
+            reset();
+            const char *first = road == FROM_COPY || road == AGAIN_RECOVERED ? "/x.~edit" : "/x";
+            put(first, "old\n", DAY + 2 * HOUR);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, first, 0600), FS_OK);
+            if (root) {
+                cred = &FS_ROOT;
+                CHECK_EQ(fs_set_owner(&FS_ROOT, first, 1000, 1001), FS_OK);
+            }
+            fs_stat_t was, st;
+            CHECK_EQ(fs_stat(&FS_ROOT, first, &was), FS_OK);
+            CHECK(edit("/x"));
+            key('N');
+            if (road == RETRY || road == AGAIN_RETRY) {
+                fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
+                key(CTRL_S);
+                CHECK(strstr(message(), "only saved as x.~edit") != NULL);
+            } else if (road == TWO_FULL || road == AGAIN_NO_FILE || road == AGAIN_TWO_FULL) {
+                fs_mem_fail_from(FS_MEM_RENAME, 2, FS_NOSPC);
+                key(CTRL_S);
+                CHECK(!there("/x"));
+                if (road == TWO_FULL || road == AGAIN_TWO_FULL) {
+                    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOSPC);
+                    key(CTRL_S);
+                    CHECK(!there("/x.~edit"));
+                }
+                fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+            }
+            if (road >= AGAIN_RECOVERED)
+                card_now++;
+            save_again();
+            CHECK(!strncmp(message(), "saved", 5));
+            CHECK(!strcmp(text_of("/x"), "Nold\n"));
+            CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+            CHECK_EQ(st.mode, 0600);
+            CHECK_EQ(st.uid, was.uid);
+            CHECK_EQ(st.gid, was.gid);
+            CHECK(!there("/x.~edit"));
+            quit();
+            card_now = 1;
+        }
+}
+
+// Mounted again with another file of that name there: it is someone's, and stays.
+TEST(another_tilde_edit_on_the_card_put_in_again_is_left_alone) {
+    reset();
+    put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    CHECK(edit("/x"));
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x.~edit"), FS_OK);
+    put("/x.~edit", "theirs\n", DAY + 6 * HOUR);
+    card_now++;
+    save_again();
+    CHECK(strstr(message(), "in the way") != NULL);
+    CHECK(!strcmp(text_of("/x.~edit"), "theirs\n"));
+    quit();
+    card_now = 1;
+}
+
 // A x.~edit that was ours and has gone: a file put there later is someone's.
 TEST(a_tilde_edit_made_after_ours_went_is_left_alone) {
     reset();
@@ -1088,6 +1160,8 @@ TEST_MAIN(
     RUN(a_save_cut_while_writing_is_not_taken_for_a_finished_one);
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
+    RUN(the_mode_and_owner_stay_by_every_road);
+    RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
     RUN(a_tilde_save_name_used_again_keeps_its_text);
@@ -1116,6 +1190,8 @@ TEST_MAIN(
     RUN(two_failed_saves_keep_a_whole_copy);
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
+    RUN(the_mode_and_owner_stay_by_every_road);
+    RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
     RUN(a_tilde_save_name_used_again_keeps_its_text);

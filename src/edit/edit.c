@@ -51,6 +51,10 @@ typedef struct {
     // someone's, and stays (#539).
     bool kept;
     unsigned char alt_left;         // the .~save name (1-9) that a failed save left its text in
+    // Of the .~edit (`kept`), else of that .~save: to know it again once the card has been
+    // mounted again.
+    uint64_t ours_size;
+    fs_time_t ours_mtime;
     char alt[TMP_LEN];              // a save's second name, off the stack
 } edit_t;
 
@@ -201,10 +205,32 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     bool dir;
     if (now != e->card) {
         e->card = now;              // what this save leaves there is ours on the next one
-        e->kept = false;
-        e->alt_left = 0;
+        // Mounted again, or another card: what was ours is so only if it is there as it was.
+        if (e->alt_left)
+            alt_name(e->alt, sizeof(e->alt), e->path, e->alt_left);
+        bool there = (e->kept || e->alt_left) &&
+                     file_now(who, e->kept ? tmp : e->alt, &size, &mtime) &&
+                     size == e->ours_size && fs_time_same(mtime, e->ours_mtime);
+        if (e->kept || !there)
+            e->alt_left = 0;
+        e->kept = e->kept && there;
     } else if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
         e->kept = false;
+    }
+    // Neither the file nor .~edit is there, after two renames refused for want of room: the copy
+    // in .~save goes back under .~edit first, so that its mode and owner are still to be had.
+    if (!e->kept && e->alt_left && stat_at(who, e->path, &dir, &size, &mtime) == FS_NOENT &&
+        stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
+        alt_name(e->alt, sizeof(e->alt), e->path, e->alt_left);
+        fs_err_t back = fs_rename(who, e->alt, tmp, 0);
+        if (back != FS_OK && back != FS_NOENT) {
+            files_release(hold);
+            snprintf(msg, sizeof(msg), "not saved: %s", fs_strerror(back));
+            fsedit_saved(v, false, msg);
+            return;
+        }
+        e->kept = back == FS_OK;
+        e->alt_left = 0;
     }
     fs_err_t err = FS_EXIST;
     int n = 0;
@@ -216,6 +242,10 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     files_note_change(sh, written);
     if (err == FS_OK && e->alt_left == n)    // that one had gone: its name is this save's
         e->alt_left = 0;
+    uint64_t new_size = UINT64_MAX;             // the copy just written, to know it again
+    fs_time_t new_mtime = { 0 };
+    if (err == FS_OK && !file_now(who, written, &new_size, &new_mtime))
+        new_size = UINT64_MAX;
     if (err == FS_EXIST) {
         files_release(hold);
         snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
@@ -248,11 +278,20 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
             // Ctrl-S tries again.
             if (written == tmp) {
                 e->kept = true;
+                e->ours_size = new_size;
+                e->ours_mtime = new_mtime;
                 drop_alt(e, who);
             } else {
                 drop_alt(e, who);                   // an older one of ours; it writes e->alt
                 e->alt_left = (unsigned char)n;
                 alt_name(e->alt, sizeof(e->alt), e->path, n);
+                // .~edit may have gone to make room for the copy that then didn't get its name.
+                if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT)
+                    e->kept = false;
+                if (!e->kept) {
+                    e->ours_size = new_size;
+                    e->ours_mtime = new_mtime;
+                }
             }
             files_release(hold);
             snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(written),
@@ -414,6 +453,8 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     if (recovered) {
         ed->modified = true;                // saving puts it under the real name
         e->kept = true;                     // the leftover holds the text until then
+        e->ours_size = tsize;
+        e->ours_mtime = tmtime;
     }
     // A .~save newer than what opened: a save that never got its name. It stays; say so.
     bool newer_save = false;

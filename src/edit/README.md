@@ -303,6 +303,10 @@ save.
   replaced by a whole newer copy, never written in place or removed first. A card too full for a
   replacing rename has the old name removed first, while the new copy is whole under another. A
   `.~edit` the editor didn't write or recover is someone's and stays (#539).
+- **The card mounted again** (or another put in): the `.~edit`, or the only `.~save`, is still the
+  editor's if it has the size and time it had. So the save goes on, and the file gets its mode and
+  owner back. When neither the file nor `.~edit` is left, the `.~save` is renamed to `.~edit`
+  first.
 
 ## `view.c`: the `more` command, `edit_view()`
 
