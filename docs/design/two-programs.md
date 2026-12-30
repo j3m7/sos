@@ -250,17 +250,19 @@ order goes by the time each has had (`had`):
 - The debt of §2 is gone: with this order it changed nothing.
 - One that waited for long may be 20 ms behind at most: it can't save up time. One that computes keeps all it is short of.
 
-**Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places, before the order above and the faster flash mode):
+**Cost, measured on dev-4.** The first five rows are from before the order above and the faster flash mode, the others from the image with both:
 
 | | |
 |---|---|
 | Fixed RAM | 1 KB for each place |
 | SRAM for each program that runs | 10 KB, its screen, files and connections not counted |
-| Computing beside one, two, three that wait | 2 % slower, for each number |
-| ... that sleep 50 us at a time | 35 %, 45 %, 60 % slower |
-| ... that compute | 2.1, 3.1, 4.1 times as long |
-| A key in a full screen, beside none to three that compute | 22 to 29 ms in the middle |
+| Computing beside two, three that wait | 2 % slower, for each number |
+| Computing beside three that compute | 4.1 times as long |
 | A typed character in a shell, beside none to four that only make calls about files | 27 to 33 ms in the middle, 234 ms at most |
+| Computing beside one that waits; that sleeps 50 us at a time; that computes | 0.2 %; 37 %; 102 % slower |
+| Two that compute beside one that wakes about every millisecond | 10.3 s and 10.4 s: equal parts |
+| A key in a full screen, alone and beside one that computes | 15 ms in the middle for both, 88 and 29 ms at most |
+| The mail reader, a mail sync, Tetris and the compiler, two connections, four shells | all four end well; 49 KB of SRAM in one piece left meanwhile, 0.3 MB of PSRAM |
 
 **What sets the limit in practice** isn't the number of places:
 

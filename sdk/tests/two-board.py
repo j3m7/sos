@@ -355,19 +355,21 @@ def turns():
 
 
 def four():
-    """As many as there are places: none disturbs another, a fifth is refused, and an end makes room."""
-    with Beside("native keeps 20"):
+    """As many as there are places: none disturbs another, a fifth is refused, and an end makes room.
+
+    Each says that it needs 256 KB: of those that say nothing, 2 MB each, only three fit."""
+    with Beside("native -m 256K keeps 20"):
         for i in range(3):
-            p.run(f"native keeps 12 > kept{i} &")
+            p.run(f"native -m 256K keeps 12 > kept{i} &")
         time.sleep(1)
         say(len(rows(r)) == 4, f"four run: {rows(r)}")
-        out = r.run("native /home/%s/two/hello" % args.user)
+        out = p.run("native -m 256K hello")
         say("no place for another program" in out, f"a fifth is refused: {out.strip()!r}")
         time.sleep(13)
         out = p.run("cat kept0 kept1 kept2")
         say(exact("kept", out) == 3, f"three keep: {out.strip()!r}")
         for i in range(3):
-            p.run(f"native loop > kept{i} &")
+            p.run(f"native -m 256K loop > kept{i} &")
         time.sleep(1)
         ids = [n for n, x in rows(r).items() if x["what"].endswith("/loop")]
         say(len(ids) == 3, f"three compute beside it: {ids}")
@@ -375,13 +377,13 @@ def four():
         time.sleep(1.5)
         left = [n for n, x in rows(r).items() if x["what"].endswith("/loop")]
         say(left == [ids[0], ids[2]], f"the middle one was stopped: {left}")
-        say(exact("hello", p.run("native hello", 20)) == 1, "and there is room for another")
+        say(exact("hello", p.run("native -m 256K hello", 20)) == 1, "and there is room for another")
         for n in left:
             r.run(f"kill {n}")
         time.sleep(1.5)
-    with Beside("native keeps 20"):                 # it wakes every millisecond or so
+    with Beside("native -m 256K keeps 20"):                 # it wakes every millisecond or so
         for i in range(2):
-            p.run(f"native spins 40 > kept{i} &")
+            p.run(f"native -m 256K spins 40 > kept{i} &")
         time.sleep(15)
         took = [int(x) for x in re.findall(r"^ms (\d+)", p.run("cat kept0 kept1"), re.M)]
         say(len(took) == 2 and max(took) < 1.25 * min(took), f"two compute beside one that wakes all the time, in equal parts: {took} ms")
@@ -390,21 +392,21 @@ def four():
 
 def cron():
     """An entry's program starts beside one that runs, and is skipped beside four."""
-    out = p.run("cron add every 6h -- native two/hello")
+    out = p.run("cron add every 6h -- native -m 256K two/hello")
     m = re.search(r"entry (\d+)", out)
     if not m:
         say(False, f"cron add: {out!r}")
         return
     n = m.group(1)
     try:
-        with Beside("native keeps 20"):
+        with Beside("native -m 256K keeps 20"):
             p.run(f"cron run {n}")
             time.sleep(4)
             out = p.run("cat /home/%s/cron.log" % args.user)
             say(exact(f"cron {n}: hello", out) == 1, f"cron's beside keeps: {out.strip()[-120:]!r}")
-            for _ in range(3):
-                p.run("native sleeps for-ever > slept &")
+            said = [p.run(f"native -m 256K sleeps for-ever > slept{i} &") for i in range(3)]
             time.sleep(1)
+            say(len(rows(r)) == 4, f"four run: {said}")
             r.run(f"cron run {n}")
             time.sleep(3)
             for _ in range(3):
