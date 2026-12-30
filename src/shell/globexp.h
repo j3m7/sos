@@ -64,8 +64,9 @@ typedef struct glob_fs {
 // Expand the patterns of w's words that role[] lets expand (§3.2-§3.4). On success w->v and
 // w->kind point into *block (or are untouched, *block NULL, when nothing matched anything), and
 // w->cap leaves the three words fileform_rewrite() needs. The block is heap_release()d
-// (HEAP_EDIT) when the line's words are done with. Returns NULL, or why the line can't run (a
-// static text, valid until the next call), with nothing allocated.
+// (HEAP_EDIT) when the line's words are done with. It starts with a pointer, NULL, that is the
+// line runner's: the block the words were in before, released with it. Returns NULL, or why the
+// line can't run (a static text, valid until the next call), with nothing allocated.
 const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, void **block);
 
 #endif

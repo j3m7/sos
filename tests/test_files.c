@@ -732,6 +732,10 @@ TEST(cd_alone_goes_home) {
     run("cd");
     CHECK_OUT("");
     CHECK(!strcmp(sh.cwd, "/home/alice"));
+    // What a ~ on the shell's line means (#1771)
+    CHECK(!shell_home(&sh, 1000, "alice", false, home, sizeof(home)) && !strcmp(home, "/home/alice"));
+    const char *no = shell_home(&sh, 1001, "bob", false, home, sizeof(home));
+    CHECK(no && !strcmp(no, "~: you have no home directory"));
     fs_set_card_owners(FS_OWNERS_NONE);                             // not adopted: "/"
     files_home_dir(1000, "alice", home, sizeof(home));
     CHECK(!strcmp(home, "/"));

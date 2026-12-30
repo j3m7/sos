@@ -669,6 +669,21 @@ static void task_end(shell_sub_result_t res) {
                                           : "");
 }
 
+// The path of the file a task's line names, w->v[at], from `cwd`, the home of the entry's user ("/":
+// they have none). A bare ~ is that home, as it is when the line runs. NULL, or why not.
+#define NO_HOME "~: the entry's user has no home directory"
+static const char *task_path(const char *cwd, const words_t *w, int at, char *path, size_t size) {
+    const char *file = w->v[at];
+    if (w->kind[at] & WORD_HOME) {
+        if (!strcmp(cwd, "/"))
+            return NO_HOME;
+        file += 1 + strspn(file + 1, "/");      // what follows it, from there
+        if (!*file)
+            file = ".";
+    }
+    return path_resolve(cwd, file, path, size) ? NULL : "path too long";
+}
+
 #define LUA_TASK_USE "a Lua task is 'lua " SCRIPT_OPTS_USE " <file>', nothing else"
 
 // `lua [-p | -s] [-m <size>] <file>` (the options as the lua command takes them, script_opts.h): NULL with
@@ -694,7 +709,8 @@ static const char *lua_line(const char *what, const char *cwd, char *path, size_
         return LUA_TASK_USE;
     if (file)
         snprintf(file, file_cap, "%s", w.v[at]);
-    return path_resolve(cwd, w.v[at], path, size) ? NULL : LUA_TASK_USE;
+    bad = task_path(cwd, &w, at, path, size);
+    return bad && strcmp(bad, NO_HOME) ? LUA_TASK_USE : bad;
 }
 
 // The crash marker as this boot found it, read once and cleared at once, card or not: a marker
@@ -1397,9 +1413,9 @@ static bool saved(shell_t *sh) {
 }
 
 // The words after `--` as one line: a single word as it is (`-- 'ls | grep x'`) but for leading
-// spaces; several joined with spaces, each with a space, an operator, a quote or a backslash in
-// it quoted again (inside '...' a backslash is literal, #774).
-static const char *what_join(char **argv, int argc, char *buf, size_t size) {
+// spaces; several joined with spaces, each quoted again where it must be to be the same word at the
+// run (shell_args_line()): a ~ or a pattern typed bare stays bare and is looked up at each run.
+static const char *what_join(shell_t *sh, char **argv, int argc, char *buf, size_t size) {
     if (argc == 1) {
         // Without the spaces before it, which a load skips (cron_line_parse()): the line in RAM
         // is then the one a reload gives, and the crash marker's hash of it matches (#890).
@@ -1407,18 +1423,7 @@ static const char *what_join(char **argv, int argc, char *buf, size_t size) {
         snprintf(buf, size, "%s", w);
         return strlen(w) < size ? NULL : "the line is too long";
     }
-    size_t n = 0;
-    for (int i = 0; i < argc; i++) {
-        bool quote = strpbrk(argv[i], " \t|>\"'&\\") != NULL || !*argv[i];
-        if (quote && strchr(argv[i], '\''))
-            return "a word with a ' in it: quote the whole line instead";
-        int k = snprintf(buf + n, size - n, "%s%s%s%s", i ? " " : "", quote ? "'" : "", argv[i],
-                         quote ? "'" : "");
-        if (k < 0 || (size_t)k >= size - n)
-            return "the line is too long";
-        n += (size_t)k;
-    }
-    return NULL;
+    return shell_args_line(sh, argc, argv, buf, size) ? NULL : "the line is too long";
 }
 
 // The scripts the last add_check() found that someone but the entry's user and root may change
@@ -1482,6 +1487,8 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
             char path[SHELL_PATH_MAX], file[65];
             script_opts_t o;
             const char *bad = lua_line(what, cwd, path, sizeof(path), &o, file, sizeof(file));
+            if (bad && !probe && !strcmp(bad, NO_HOME))
+                return NULL;                    // the run's to say: a load knows no home
             if (bad) {
                 snprintf(why, size, "%s", bad);
                 return why;
@@ -1529,8 +1536,12 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
             return why;
         }
         char path[SHELL_PATH_MAX];
-        if (!path_resolve(cwd, w.v[at], path, sizeof(path))) {
-            snprintf(why, size, "%.64s: path too long", w.v[at]);
+        const char *bad_path = task_path(cwd, &w, at, path, sizeof(path));
+        if (bad_path && !probe && !strcmp(bad_path, NO_HOME))
+            continue;
+        if (bad_path) {
+            snprintf(why, size, "%.64s%s%s", strcmp(bad_path, NO_HOME) ? w.v[at] : "",
+                     strcmp(bad_path, NO_HOME) ? ": " : "", bad_path);
             return why;
         }
         // A program of root's runs as "nobody" (native.md §5).
@@ -1615,7 +1626,7 @@ static void add(shell_t *sh, int argc, char **argv) {
         return;
     }
     char what[SHELL_LINE_MAX + 1];
-    const char *bad = what_join(argv + dash + 1, argc - dash - 1, what, sizeof(what));
+    const char *bad = what_join(sh, argv + dash + 1, argc - dash - 1, what, sizeof(what));
     // The table is root's file and a user's text goes into it: a control character would start
     // another line there (§8.1).
     for (const char *c = what; !bad && *c; c++)
@@ -1959,6 +1970,6 @@ static const shell_word_t cron_words[] = {
 };
 
 const shell_cmd_t cron_commands[] = {
-    {"cron", NULL, cron_command, cron_words, 0},
+    {"cron", NULL, cron_command, cron_words, SHELL_KEEPS},
     {0},
 };
