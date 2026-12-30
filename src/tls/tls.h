@@ -54,6 +54,7 @@ typedef struct {
     // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed. For a
     // TLS_SYSTEM connection also when no root was found while one was left out for its own dates.
     bool dates_refused;
+    bool no_memory;                 // the handshake failed for want of memory: nothing is known of the certificate
     // The server's own certificate (the chain's leaf), once the handshake accepted it. cert_known
     // is false if it couldn't be read; then the rest is empty.
     bool cert_known;
