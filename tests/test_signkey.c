@@ -35,6 +35,7 @@ TEST(a_new_key) {
     char pem[1024], hex[65];
     size_t n = 0;
     CHECK_EQ(fs_mem_get("/k.pem", pem, sizeof(pem), &n), FS_OK);
+    OPENSSL_BEGINS();
     BIO *b = BIO_new_mem_buf(pem, (int)n);
     tkey_t k = {.pkey = PEM_read_bio_PrivateKey(b, NULL, NULL, NULL)};
     BIO_free(b);
@@ -45,6 +46,7 @@ TEST(a_new_key) {
     uint8_t point[65];
     size_t got = 0;
     CHECK(EVP_PKEY_get_octet_string_param(k.pkey, OSSL_PKEY_PARAM_PUB_KEY, point, 65, &got) == 1);
+    OPENSSL_ENDS();
     OPENSSL_GAVE(point, 65);
     CHECK_EQ(wc_Sha256Hash(point + 1, 64, k.hash), 0);
     hex_of(k.hash, hex);
