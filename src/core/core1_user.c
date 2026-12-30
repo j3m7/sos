@@ -26,6 +26,9 @@ enum {
     CALL_SLEEP = CORE1_USER_CALL_SLEEP,
     CALL_TICK_DONE = CORE1_USER_CALL_TICK_DONE,
     CALL_LINE = CORE1_USER_CALL_LINE,
+    CALL_WAKE = CORE1_USER_CALL_WAKE,
+    CALL_ASK = CORE1_USER_CALL_ASK,
+    CALL_ROOM = CORE1_USER_CALL_ROOM,
 };
 
 // The runner's own, on core 1: in no region of the task's.
@@ -110,6 +113,18 @@ void core1_user_sleep(uint64_t until_us) {
 
 void core1_user_line(void) {
     call(0, 0, CALL_LINE);
+}
+
+void core1_user_wake(void) {
+    call(0, 0, CALL_WAKE);
+}
+
+void core1_user_ask(uint32_t number) {
+    call(number, 0, CALL_ASK);
+}
+
+void core1_user_room(uint32_t taken) {
+    call(taken, 0, CALL_ROOM);
 }
 
 // Where a tick's function returns to.
@@ -200,6 +215,13 @@ uint32_t core1_user_tick(uint32_t exc_return) {
         return exc_return;
     __asm volatile("msr psp, %0" : : "r"(to));
     return BOX_EXC_BASIC;               // the new frame holds no floating point registers
+}
+
+// The task waits for core 0: until `*at` is `n` (ASK), or isn't any more (ROOM, which a stop ends too). An
+// event left from before only makes it look once more.
+static void wait_for(const volatile uint32_t *at, uint32_t n, bool room) {
+    while (!marked && (*at == n) == room && !(room && core1_stop_asked()))
+        __wfe();
 }
 
 core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack,
@@ -318,6 +340,13 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
                 __wfe();
             }
             tk.in_line = false;
+        } else if (what == CALL_WAKE) {
+            core1_wake();
+        } else if (what == CALL_ASK && k->answered) {
+            core1_wake();
+            wait_for(k->answered(mem), frame[0], false);
+        } else if (what == CALL_ROOM && k->taken) {
+            wait_for(k->taken(mem), frame[0], true);
         } else {
             end = CORE1_USER_BAD_CALL;          // a tick's return with no tick among them (rule 5)
         }

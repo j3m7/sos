@@ -30,7 +30,7 @@ Today `core1_user_run()` ([script-box.md](script-box.md) §3) holds core 1 from 
 |---|---|---|
 | Waits for core 0's answer, or for room in its output | a loop with `wfe` in the script's own code | two calls to the runner (`ASK`, `ROOM`), so another has core 1 meanwhile |
 | Sleeps, waits for a line at the prompt | calls to the runner | the same calls |
-| Wakes core 0 | writes core 0's wake bits itself | the runner does it, in `ASK` and `ROOM` and in a call `WAKE` when output begins |
+| Wakes core 0 | writes core 0's wake bits itself | the runner does it, in `ASK` and in a call `WAKE` when output begins or passes half of its buffer |
 | Stop | one flag for core 1; a timer runs Lua's `lua_tick()` in the script every 50 ms, always | a flag for each script, in its answers (§3.1); the runner has `lua_tick()` run every 50 ms once a stop is asked, and once a second before that |
 | Its heartbeat and "waits for" | one record on core 1 for all | the place's for the wait, and the beats in the script's own memory, for the stop rule and `health` |
 

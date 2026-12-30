@@ -37,11 +37,9 @@ static script_result_t request(script_req_type_t type) {
     core1_pulse.waits++;
     core1_pulse.waiting = CORE1_WAIT_CORE0;
     script_req.seq++;
-    __dmb();                            // the number before the wake: core 0 sees it after its take
-    core1_wake();                       // ends core 0's sleep, not only its __wfe() (wake-on-event.md §3.2)
-    while (script_ans.seq != script_req.seq)
-        __wfe();
-    __dmb();
+    // The number before the wake: core 0 sees it after its take. It ends core 0's sleep, not only its
+    // __wfe() (wake-on-event.md §3.2).
+    core1_ask(&script_ans.seq, script_req.seq);
     core1_pulse.waiting = CORE1_WAIT_NONE;
     if (script_ans.result >= 0)
         return SCRIPT_OK;
@@ -87,14 +85,14 @@ static script_result_t with_payload(script_result_t r, const uint8_t **data, uin
 void script_print(const char *s, size_t len) {
     const char *end = s + len;
     while (s < end) {
-        uint32_t used = script_out_head - script_out_tail;
+        uint32_t tail = script_out_tail, used = script_out_head - tail;
         if (used == SCRIPT_OUT_SIZE) {             // full: core 0 drains (or discards) it
             if (core1_stop_asked()) {
                 core1_pulse.waiting = CORE1_WAIT_NONE;
                 return;
             }
             core1_pulse.waiting = CORE1_WAIT_OUTPUT;
-            __wfe();
+            core1_room(&script_out_tail, tail);
             continue;
         }
         core1_pulse.waiting = CORE1_WAIT_NONE;
@@ -112,7 +110,7 @@ void script_print(const char *s, size_t len) {
         // print. Core 0's drain stores tail, then reads head again (script_host.c), so with the
         // barriers either it sees these bytes or this sees its tail (wake-on-event.md §3.3).
         if (script_out_tail == was || (used <= SCRIPT_OUT_SIZE / 2 && used + n > SCRIPT_OUT_SIZE / 2))
-            core1_wake();
+            core1_say();
         else
             __sev();
         s += n;
@@ -613,7 +611,7 @@ char *script_prompt_names(size_t *cap) {
 static void prompt_done(void) {
     __dmb();
     script_left.repl_done = script_job.repl_seq;
-    core1_wake();
+    core1_say();
 }
 
 void script_prompt_done(bool incomplete) {

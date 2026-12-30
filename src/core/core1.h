@@ -85,6 +85,11 @@ typedef struct {
     // left. `mem` is the task's memory, the runner's record of it: of that it may read only `told`. NULL: the
     // kind has no prompt.
     uint32_t (*line)(const core1_mem_t *mem, bool *leave);
+    // Also for such a task, and read the same way: the number of the last request core 0 has answered, and how
+    // much of the output it has taken. What core1_ask() and core1_room() (core/core1_wait.h) wait for. NULL:
+    // the kind has none.
+    const volatile uint32_t *(*answered)(const core1_mem_t *mem);
+    const volatile uint32_t *(*taken)(const core1_mem_t *mem);
     // Core 0's own answer to "is this task at a prompt of mine, waiting for a line?", for the
     // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
     // (core/core1_stoprule.h). NULL: it never is.

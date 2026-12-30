@@ -14,3 +14,13 @@ uint32_t script_line_sent(const core1_mem_t *mem, bool *leave) {
     *leave = told->job.repl_quit;
     return told->job.repl_seq;
 }
+
+const volatile uint32_t *script_answered(const core1_mem_t *mem) {
+    const script_told_t *told = (const void *)mem->told;
+    return &told->ans.seq;
+}
+
+const volatile uint32_t *script_taken(const core1_mem_t *mem) {
+    const script_told_t *told = (const void *)mem->told;
+    return &told->out_tail;
+}

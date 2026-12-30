@@ -18,6 +18,7 @@
 #include "script/script_bridge.h"
 #include "script/script_core1.h"
 #include "script/script_host.h"
+#include "script/script_runner.h"
 
 // What a script may use of core 1's stack. The rest is for what runs below a check: the deepest C path
 // without one, a request to core 0, an interrupt.
@@ -165,6 +166,8 @@ const core1_kind_t py_kind = {
     .user = true,
     .tick = core1_tick_nothing,         // the alarm, for its sleeps: nothing to do in a tick
     .patience_s = 10,                   // as Lua's
+    .answered = script_answered,
+    .taken = script_taken,
     .cut = script_host_cut,
     .row = script_host_row,
     .kill = script_host_kill,

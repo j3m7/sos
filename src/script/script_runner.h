@@ -15,5 +15,8 @@
 // For a kind's `line` (core/core1.h): the number of the last line core 0 sent to the prompt, and
 // whether the prompt is to be left.
 uint32_t script_line_sent(const core1_mem_t *mem, bool *leave);
+// ... its `answered` and its `taken`.
+const volatile uint32_t *script_answered(const core1_mem_t *mem);
+const volatile uint32_t *script_taken(const core1_mem_t *mem);
 
 #endif

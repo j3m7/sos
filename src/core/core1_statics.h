@@ -46,6 +46,7 @@
 #if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
 #define CORE1_READS __attribute__((section(".core1_reads")))
 #define CORE1_PRIV __attribute__((section(".core1_priv")))
+#define CORE1_HAS_PRIV 1
 extern char __core1_reads_start[], __core1_reads_end[];             // 32-byte aligned, RAM code first
 extern char __core1_reads_data[];       // Plus 2 W: where the code ends and the statics begin, 32-byte aligned
 extern char __core1_priv_start[];                                   // 32-byte aligned; ends where the statics start
