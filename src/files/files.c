@@ -1658,6 +1658,9 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "chmod [-R] <mode> <path>...  change modes (the owner, root)\n");
     shell_printf(sh, "chown [-R] <user>[:<group>] <path>...  change owners (root)\n");
     shell_printf(sh, "du [-sh] [path]   sizes of directory trees: bytes, space on the card\n");
+    shell_printf(sh, "df [-h]           the card's size and free space\n");
+    shell_printf(sh, "rmdir <dir>...    delete empty directories\n");
+    shell_printf(sh, "cmp [-s] <a> <b>  do two files have the same bytes?\n");
     shell_printf(sh, "echo [-n] <text>  print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sh <file>         run a file of command lines (stops at a failed one)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");

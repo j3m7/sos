@@ -124,6 +124,9 @@ static void (*hook)(int ask);
 static int no_room_every;       // every n-th ask says no room (0: never)
 static bool no_room_now;        // set by the hook: this ask says no room, ending the step
 
+// progline.c's, linked for progline_human(): nothing is drawn.
+void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
+
 int shell_write_space(shell_t *sh) {
     (void)sh;
     asks++;
@@ -1709,6 +1712,34 @@ TEST(rm_f_says_nothing_of_a_dotdot_from_nowhere) {
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/kept", &st), FS_OK);
 }
 
+// rmdir is rm for directories alone, under the same guards.
+TEST(rmdir_removes_empty_directories_only) {
+    card();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/e"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/full"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/full/in"), FS_OK);
+    CHECK_EQ(fs_mem_put("/file", (const uint8_t *)"x", 1), FS_OK);
+    run("rmdir file full gone e");
+    CHECK_OUT("rmdir: file: not a directory\nrmdir: full: directory not empty (rm -r deletes it and what's in it)\n"
+              "rmdir: gone: no such file\n");
+    CHECK_EQ(failed_calls, 3);
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, "/file", &st) == FS_OK && fs_stat(&FS_SYSTEM, "/full/in", &st) == FS_OK);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/e", &st), FS_NOENT);
+    run("rmdir -r full");
+    CHECK_OUT("rmdir: -r: unknown option\nusage: rmdir [-v] <dir>...\n");
+    CHECK(sh.job.misused);
+    run("rmdir");
+    CHECK_OUT("usage: rmdir [-v] <dir>...\n");
+    run("rmdir /");
+    CHECK_OUT("rmdir: /: is the current directory or above it\n");
+    run("rmdir gone/../full/in");
+    CHECK_OUT("rmdir: gone/../full/in: no such file\n");
+    run("rmdir -v full/in/ full");
+    CHECK_OUT("deleted /full/in/\ndeleted /full/\n");
+    CHECK_EQ(failed_calls, 0);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(cp_to_a_254_character_name);
@@ -1756,4 +1787,5 @@ TEST_MAIN(
     RUN(rm_r_long_lines_are_whole);
     RUN(a_full_card_says_so);
     RUN(rm_f_says_nothing_of_a_dotdot_from_nowhere);
+    RUN(rmdir_removes_empty_directories_only);
 )
