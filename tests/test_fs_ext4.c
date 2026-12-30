@@ -6227,7 +6227,7 @@ TEST(remembered_directories_have_two_limits) {
 TEST(remembered_long_names_are_told_apart) {
     setup();
     fs_ext4_check_names = false;
-    char name[3][72], path[80];
+    char name[3][72], path[sizeof name + 16];
     for (int i = 0; i < 3; i++) {
         size_t len = i < 2 ? 64 : 65;
         name[i][0] = '/';
