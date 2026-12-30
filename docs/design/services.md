@@ -53,7 +53,7 @@ knows who asks from the place, never from the request.
 
 - **Decompression:** `gunzip`, `tar`, `unzip`, `pkg`, `man`, `http` and the time zones all call one decoder, which answers at once today. They have to be able to wait for it, and more than one can want it at a time.
 - **TLS:** `tls.c` keeps its functions, which can answer "not yet" already. Its users don't notice.
-- **SSH** is planned after [processes.md](processes.md) §6.1, with the limits named there: core 0 signs and core 0 checks the login. wolfSSH needs a patch for it. Its design note settles it (§6.1's question is still open).
+- **SSH** is planned after [processes.md](processes.md) §6.1, with the limits named there: core 0 signs and core 0 checks the login. wolfSSH needs a patch for it. Its design note settles it (question 8 in §10 there is still open).
 - **Web server:** one process for all of its connections, since it handles public pages only.
 
 ## 4. Places, turns, memory
@@ -81,7 +81,7 @@ If they can't be made to, SSH doesn't move.
 
 About 312 KB are there when core 1 is up (*worked out*), of which the firmware keeps 64 free for logins and TLS. Six SSH sessions, as today, don't fit then. How many do is open (§9).
 
-**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: up to 6 % of an unpack, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
+**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: 6 to 8 % of an unpack to files, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
 work at once, some of it may come back.
 
 ## 5. The steps
@@ -90,7 +90,7 @@ Each leaves main working, and the work can stop after any of them. One at a time
 
 | | What | Starts when |
 |---|---|---|
-| 1 | Places for services, and decompression as the first one | a script runs beside programs (its PR 4), and the user has approved the design |
+| 1 | Places for services, and decompression as the first one: [service-places.md](service-places.md) | a script runs beside programs (its PR 4), and the user has approved the design |
 | 2 | Services first, with their share; card jobs give way | after 1 |
 | 3 | TLS | the user decides with step 1's figures |
 | 4 | SSH: first the login's check on core 0, then shell sessions, then file transfer | after 3, and the open questions of §9 |
