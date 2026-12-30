@@ -1,9 +1,7 @@
 # `&&`, `||`, `;` and `2>`: design note
 
-Status (2026-12-30): **a proposal, nothing is built.** The user decided on 2026-12-30 that these work as on
-Linux, and sees this note before any code. Until then a line with one of them is refused and nothing of it
-runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the questions, each with a
-recommendation.
+Status (2026-12-30): **approved, step 1 is being built.** Until step 2 a line with one of these is refused and
+nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
 
 ## 1. What a line does
 
@@ -15,18 +13,18 @@ recommendation.
 | `a \|\| b` | `b` runs if `a` failed | same |
 | `a; b` and `a;` | `b` runs either way; a last `;` is fine | same |
 | `a && b \|\| c`, `a \|\| b && c` | from left to right, both of equal rank: `true \|\| echo a && echo b` prints `b` | same |
-| `a \| b && c` | the pipe is one part; its status is that of `b` | same (question 1) |
+| `a \| b && c` | the pipe is one part; its status is that of `b` | same (decision 1) |
 | `a && b &` | the whole of it goes to the background, as one job | same |
 | `a; b &` | `a` runs in front, only `b` in the background | same: `&` takes the last `&&`/`\|\|` chain before it |
 | `a & b` | `a` in the background, `b` in front | refused, as today: `&` stays the line's last word |
 | `nosuch && b` | "not found", `b` doesn't run | same |
-| `nosuch \|\| b`, `nosuch; b` | "not found", and `b` runs | `b` doesn't run (question 7) |
+| `nosuch \|\| b`, `nosuch; b` | "not found", and `b` runs | `b` doesn't run (decision 7) |
 | `a &&`, `&& a`, `; a`, `a ;; b` | a syntax error, and nothing runs. (At a prompt, `a &&` asks for more.) | refused, and nothing runs; `a &&` too, as a line can't go on in a second one |
 | `mkdir q && cd q && pwd` | each part sees what the one before did | same |
 | `touch z1 && echo z*` | prints `z1`: names are looked up as each part starts | same, `~` too |
 | Ctrl-C during `a; b` | at a prompt, the whole line ends | same |
 | Ctrl-Z during `a && b` | `a` is stopped and `b` never runs | same |
-| Ctrl-Z during `a; b` or `a \|\| b` | `a` is stopped and `b` runs at once | `b` never runs (question 5) |
+| Ctrl-Z during `a; b` or `a \|\| b` | `a` is stopped and `b` runs at once | `b` never runs (decision 5) |
 | `a && b &`, then `fg` and Ctrl-Z | the list is stopped as a whole, and goes on with `b` later | same |
 | `exit; b` | the shell ends, `b` doesn't run | same, `logout` too |
 | `a # b; c` | a `#` that starts a word begins a comment: only `a` runs | same (today `#` is an ordinary character at the prompt) |
@@ -36,7 +34,7 @@ recommendation.
 | `a 2>&1 > f` | messages to the screen, output to `f`: from left to right | same |
 | `echo 2 > f`, `echo a2>f` | the `2` is text, as it isn't right before the `>` or isn't a word of its own | same |
 | `echo a 2> /nosuch/f && b` | says why, `a` doesn't run, `b` doesn't either | same |
-| `echo $?` | the last status | question 4 |
+| `echo $?` | the last status | 0 or 1 (decision 4) |
 | `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for`, `$(a)`, `[ -f x ]` | work | left out: a line that has one is refused whole |
 | `$x`, backquotes | replaced | left out: ordinary characters, as today |
 
@@ -54,7 +52,7 @@ becomes something people rely on, so the commands that don't tell have to be rep
 
 - `ping` when nobody answered: succeeds today, fails on Linux.
 - `grep` when no line matched: succeeds today, fails on Linux. `grep x f && ...` is the usual reason to
-  write `&&` at all. In a script this will newly stop a line such as `dmesg | grep x` (question 2).
+  write `&&` at all. In a script this will newly stop a line such as `dmesg | grep x` (decision 2).
 - **A `>`, `>>` or `tee` file that can't be written to its end** (a full card): SOS says so, but the command
   counts as successful. `cat a b > all && rm a b` would delete both and leave half a copy. This one comes first.
 - `grep` takes any word for the text to look for, an option it doesn't have too: `grep -q x f || rm f` would look
@@ -91,7 +89,7 @@ that runs a script's line, while the background and `watch` have code of their o
 `watch` and `make` a question or a full-screen program ends the line, as today. A background job
 stops until `fg` and then goes on with its list.
 
-- A script stops at the first failure (question 3). That holds inside a list too: a part that fails before a `;`
+- A script stops at the first failure (decision 3). That holds inside a list too: a part that fails before a `;`
   stops it. If not, `cd /nosuch; rm *` would delete in the wrong directory. `||` allows a failure,
   and so does a `-` in front of the line, for all its parts.
 - A script is checked before its first line runs. After a `cd` in a list, as after one in an earlier line, a relative
@@ -136,42 +134,35 @@ A file for `2>` is written as one for `>` is, by the same code. A name may be a 
 A line without these operators costs nothing more. A list at the prompt keeps the rest of its text, at most
 256 bytes, in a heap block until it is done. In a script, cron or a background job it is the same block.
 `2> f` takes what `> f` takes: an open file and its buffer. Each job has one more pointer, for
-the rest of its line, and each session one byte for `$?` if question 4 is a yes. Without memory the line is refused before its first part starts.
+the rest of its line, and each session one byte for `$?`. Without memory the line is refused before its first part starts.
 
 ## 6. Steps, one PR each
 
-1. **Status:** files of `>` and `tee` that can't be written, `ping`, `grep` with `-q`, lines that can't start, wrong usage (question 7), and the search through the other commands. Useful without the rest,
+1. **Status:** files of `>` and `tee` that can't be written, `ping`, `grep` with `-q`, lines that can't start, wrong usage (decision 7), and the search through the other commands. Useful without the rest,
    as scripts and `time` go by it already.
 2. **`;`, `&&` and `||` at the prompt**, with `sudo`, questions, `logout`, `#`, `true` and `false`, the refused words, Ctrl-C and Ctrl-Z.
    Everywhere else they are still refused.
 3. **The same in the background, scripts, cron, `watch` and `make`**, in two or three PRs.
 4. **Messages on the right side** (§4), without any new operator.
 5. **`2>`, `2>>`, `2>&1` and `/dev/null`.**
-6. `$?`, if wanted: small, after step 2.
+6. `$?`: small, after step 2.
 
 `ssh board <command>` isn't part of this: SOS refuses it today. When it is built, the list's result is its exit
 status, and this note is what it needs first.
 
-## 7. Questions to the user
+## 7. Decisions (2026-12-30)
 
-1. **What is the status of a pipe?** Linux takes the last command's: `cat nosuch | wc -l && echo ok` prints
-   `ok`. SOS fails the line today if any command in it failed.
-   *Recommendation:* as on Linux for what `&&`, `||` and `$?` go by. A script still stops when any command of a pipe
-   fails that no `&&` or `||` follows, as today, so that no script gets quieter.
-2. **Should `grep` fail when nothing matched?** *Recommendation:* yes, as on Linux. A script line that ends in
-   `| grep x` then stops the script when nothing matches; `-` in front of the line, or `|| echo none`, allows it.
-3. **What stops a script?** On Linux a script goes on after a failed line unless it says `set -e`; SOS always
-   stops. *Recommendation:* keep that, also at a `;` inside a line. It isn't quite `sh -e`: when `a` fails in `a && b`, or in
-   `a && b; c`, the script stops here and goes on there. Whoever wants to go on writes `a && b || true`; for that,
-   `true` and `false` become commands (step 2).
-4. **`$?`, the last status, 0 or 1?** *Recommendation:* yes, `$?` alone and no other variable: `echo $?` is
-   how scripts and people see whether something worked. `echo '$?'` prints the characters.
-5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. *Recommendation:* don't start it. Whoever stops `a`
-   seldom wants `b`, and `b` may delete what `a` was still writing.
-6. **`a &&` at the end of a line:** at a Linux prompt it asks for the rest on a new line.
-   *Recommendation:* refuse it. Here a line is always one line.
-7. **What if a part names a command that SOS doesn't have, or gives one words it doesn't take?** On Linux that is a
-   failure like any other, so `b` runs in `nosuch || b` and `nosuch; b`. But SOS has fewer commands and options than
-   Linux, so a line copied from there would run its `||` part where Linux wouldn't: `cmp -s a b || rm b`.
-   *Recommendation:* such a mistake ends the whole line, with a message. A command that ran and failed is what `||` is for.
-   It takes one common call for the usage messages of all commands, which is part of step 1.
+1. **The status of a pipe** is its last command's for `&&`, `||` and `$?`, as on Linux. A script still stops when
+   any command of a pipe fails that no `&&` or `||` follows, so that no script gets quieter.
+2. **`grep` fails when nothing matched**, as on Linux. A script line that ends in `| grep x` then stops the script;
+   `-` in front of the line, or `|| echo none`, allows it.
+3. **A script stops at the first failure** (the user's decision), also at a `;` inside a line. On Linux it goes on
+   unless it says `set -e`, and even then goes on after `a && b` whose `a` failed. `|| true` allows a failure;
+   `true` and `false` become commands.
+4. **`$?` is the last status**, 0 or 1, and there is no other variable. `echo '$?'` prints the characters.
+5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Open; recommended: it doesn't start, as `b` may
+   delete what `a` was still writing.
+6. **`a &&` at the end of a line** is refused. A line is always one line.
+7. **A command, option or word that SOS doesn't have ends the whole line**, with a message (the user's decision). What comes after
+   `||` or `;` doesn't run: SOS has fewer commands and options than Linux, so `cmp -s a b || rm b` copied from there
+   would delete `b`. `||` is for a command that ran and failed. The commands say it with one call, `shell_job_misused()`.
