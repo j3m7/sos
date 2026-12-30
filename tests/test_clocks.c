@@ -134,6 +134,8 @@ TEST(sys_pll) {
         CHECK_EQ(vco / (d1 * d2), mhz[i] * 1000000u);
         CHECK(vco >= 750000000u && vco <= 1600000000u && vco % 12000000u == 0);
         CHECK(d1 >= d2 && d1 <= 7 && d2 >= 1);
+        // The Plus 2 W reads its flash at half of any of them (SOS_FAST_FLASH, docs/design/clocks.md §10).
+        CHECK(mhz[i] * 1000u / 2 <= CLOCKS_LIMIT_FLASH_KHZ);
     }
     uint32_t vco;
     unsigned d1, d2;

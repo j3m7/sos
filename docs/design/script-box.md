@@ -307,7 +307,7 @@ skipped.
   the script side: a section of theirs in RAM outside this span and core 1's statics, or a
   name they use there, fails the build. It found two statics of the script side outside:
   `sos.json`'s null marker, now among Lua's statics, and the padding Lua's `string.dump`
-  writes from, which the linker script puts in the span by name. The check sees only what
+  writes from, which is no longer in the image (`src/lua/lua_bytecode.c`). The check sees only what
   the script side's own objects name: what a function they call reads (§12) it can't see.
 
   The stack guard's value is among them, and both cores share it: a script can read the value

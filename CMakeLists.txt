@@ -137,31 +137,18 @@ if (NOT EXISTS "${LUA_ROOT}/lua.h")
         "Run 'git submodule update --init', or set SOS_DEPS_DIR in local.cmake "
         "(docs/development.md, \"Dependencies outside the repository\").")
 endif()
-# The core and the safe libraries only: no io, os, package (loadlib) or debug, and no linit.c
-# (src/lua/lua_core1.c opens the libraries itself).
-# lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
-# matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
-# the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
-set(SOS_LSTRLIB_UPSTREAM_SHA256 a8de67c6e3dfb773fdc0a599f887f559864a7061c1e633ec48a4e093fbd5dd72)
-function(sos_check_lstrlib root)
-    file(SHA256 ${root}/lstrlib.c have)
-    if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
-        message(FATAL_ERROR "${root}/lstrlib.c is not the one src/lua/lstrlib_sos.c was made "
-            "from (#483). Make the copy again: cp ${root}/lstrlib.c src/lua/lstrlib_sos.c, apply "
-            "src/lua/patches/lstrlib-tick.patch by hand (patch -p0 or an editor), regenerate the "
-            "patch with diff -u, and record the new SHA-256 (sha256sum ${root}/lstrlib.c) in "
-            "SOS_LSTRLIB_UPSTREAM_SHA256 in CMakeLists.txt and tests/CMakeLists.txt.")
-    endif()
-endfunction()
+# The core and the safe libraries only: no io, os or debug, and no linit.c (src/lua/lua_core1.c opens the
+# libraries itself). Three files are SOS's own: lstrlib.c is a copy with a stop check in the pattern
+# matcher (#483, src/lua/patches/lstrlib-tick.patch); src/lua/lua_package.c has what is used of loadlib.c;
+# and src/lua/lua_bytecode.c stands in for ldump.c and lundump.c, as SOS loads text only.
+include(cmake/lua-copies.cmake)
+sos_check_lua_copies()
 set(LUA_SOURCES)
-foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-          lstate lstring ltable ltm lundump lvm lzio
-          lauxlib lbaselib lcorolib lmathlib ltablib lutf8lib loadlib)
+foreach(f lapi lcode lctype ldebug ldo lfunc lgc llex lmem lobject lopcodes lparser
+          lstate lstring ltable ltm lvm lzio
+          lauxlib lbaselib lcorolib lmathlib ltablib lutf8lib)
     list(APPEND LUA_SOURCES ${LUA_ROOT}/${f}.c)
 endforeach()
-if (EXISTS ${LUA_ROOT}/lstrlib.c)
-    sos_check_lstrlib(${LUA_ROOT})
-endif()
 list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # Lua formats floats with snprintf("%.15g"), and "%.17g" when that doesn't read back as the same
 # number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
@@ -179,8 +166,10 @@ set_source_files_properties(${LUA_SOURCES} PROPERTIES
 # lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
 # stop check's tick (#1431, lua_port.h).
 set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
-# The loops of ltablib.c and loadlib.c check for a stop (src/lua/lua_libtick.h).
-set_property(SOURCE ${LUA_ROOT}/ltablib.c ${LUA_ROOT}/loadlib.c APPEND PROPERTY COMPILE_OPTIONS
+# lbaselib.c's dofile and loadfile, which lua_core1.c takes away, don't bring luaL_loadfilex() (lua_port.h).
+set_source_files_properties(${LUA_ROOT}/lbaselib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_BASELIB)
+# The loops of ltablib.c check for a stop (src/lua/lua_libtick.h).
+set_property(SOURCE ${LUA_ROOT}/ltablib.c APPEND PROPERTY COMPILE_OPTIONS
     "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_libtick.h")
 
 # zlib (lib/zlib by default; cmake/zlib.cmake): gunzip and zcat (src/files/gz.c), gzip
@@ -647,6 +636,8 @@ set(SOS_SOURCES_LUA
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
     src/lua/lua_libtick.c
+    src/lua/lua_package.c
+    src/lua/lua_bytecode.c
     src/lua/lua_script.c
     src/lua/lua_stdin.c
     src/lua/lua_headers.c
@@ -930,6 +921,20 @@ target_compile_definitions(sos PRIVATE
     CFG_TUD_CDC_TX_BUFSIZE=1024
 )
 pico_set_linker_script_var(sos SOS_CORE0_STACK_SIZE ${SOS_CORE0_STACK_SIZE})
+# How the flash is read (docs/design/clocks.md §10): as config/flash/boot2_plus2w.S sets it up, at boot and again
+# after every flash write: the system clock over 2, and no command byte before a read. Off, and on a Pico 2 W:
+# as the boot ROM left it, over 3 and with one.
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    option(SOS_FAST_FLASH "Plus 2 W: read the flash at the system clock over 2, in continuous read mode" ON)
+endif()
+if (SOS_FAST_FLASH)
+    if (NOT SOS_BOARD_FAMILY STREQUAL "plus2")
+        message(FATAL_ERROR "SOS_FAST_FLASH is for the Plus 2 W (this is ${SOS_BOARD_FAMILY})")
+    endif()
+    pico_define_boot_stage2(sos_flash_setup ${CMAKE_CURRENT_SOURCE_DIR}/config/flash/boot2_plus2w.S)
+    pico_set_boot_stage2(sos sos_flash_setup)
+    target_compile_definitions(sos PRIVATE PICO_EMBED_XIP_SETUP=1)
+endif()
 # The board keeps UTC: localtime_r() and mktime() go to src/time/utc_libc.c, so the C library's
 # time zone code and the scanf it parses TZ with stay out of the image (about 10 KB). Their only
 # caller is SFTP: with no card, nothing calls them.

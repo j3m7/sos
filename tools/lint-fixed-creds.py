@@ -33,6 +33,7 @@
 #   - an entry that matches nothing is stale.
 #   opens <file>:<function> | <token> | <reason>
 #   site <file>:<function> | <reason>
+#   site <file>:"<text>" | <reason>          outside any function (a #define), on a line with <text>
 #
 #   tools/lint-fixed-creds.py [<checkout>] [<list>] [<run list>]   (`just lint`, ctest
 #   lint_fixed_creds)
@@ -199,13 +200,16 @@ def load_run_list(path):
             parts = [x.strip() for x in line.split("|")]
             kind, _, where = parts[0].partition(" ")
             m = re.fullmatch(r"([^:\s]+):(\w+)", where.strip())
+            text = re.fullmatch(r'([^:\s]+):"(.+)"', where.strip())
             if kind == "opens" and m and len(parts) == 3 and parts[1] and parts[2]:
                 opens.append((m.group(1), m.group(2), parts[1], n))
             elif kind == "site" and m and len(parts) == 2 and parts[1]:
-                sites.append((m.group(1), m.group(2), n))
+                sites.append((m.group(1), m.group(2), None, n))
+            elif kind == "site" and text and len(parts) == 2 and parts[1]:
+                sites.append((text.group(1), None, text.group(2), n))
             else:
                 bad.append(f"{path}:{n}: not 'opens <file>:<function> | <token> | <reason>' or "
-                           "'site <file>:<function> | <reason>'")
+                           "'site <file>:<function> | <reason>' (or \"<text>\" for a function)")
     return opens, sites, bad
 
 
@@ -228,9 +232,10 @@ for path in sorted(glob.glob("src/**/*.[ch]", recursive=True)):
         if re.match(r"\s*(?:void|static)\b.*\bscript_command\s*\([^;]*$", line) or \
                 re.match(r"\s*void\s+script_command\b", line):
             continue
-        hit = [x for x in sites if x[0] == path and x[1] == func]
+        hit = [x for x in sites if x[0] == path and
+               (x[1] == func if func else x[2] and x[2] in line)]
         if hit:
-            used_sites.update(x[2] for x in hit)
+            used_sites.update(x[3] for x in hit)
         else:
             problems.append(f"{path}:{n}: a card file's text handed to an interpreter in "
                             f"{func or 'no function'}(), not a 'site' of {rel}: {line.strip()[:60]}")
@@ -247,9 +252,10 @@ for file, func, token, n in opens:
                         "file must open it to run")
     if n not in used_opens and token == "FS_O_EXEC":
         problems.append(f"{rel}:{n}: {file}:{func} matches no use of FS_O_EXEC: remove the entry")
-for file, func, n in sites:
+for file, func, text, n in sites:
     if n not in used_sites:
-        problems.append(f"{rel}:{n}: {file}:{func} matches no use: remove the entry")
+        name = func or f'"{text}"'
+        problems.append(f"{rel}:{n}: {file}:{name} matches no use: remove the entry")
 
 for p in problems:
     print(p)
