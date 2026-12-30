@@ -283,7 +283,8 @@ Another session works on the turns and the programs' runner. PR 3 changes its fi
 
 | Measured on dev-4 | Expected | Stop and ask at |
 |---|---|---|
-| A script alone against main, **with the hot code at the same positions in the flash cache** (below) | the same | more than 3 % slower, beyond the spread between runs |
+| A script alone against main, **with the hot code at the same positions in the flash cache** (below) | the same | more than 3 % slower, beyond the spread between runs. It counts for computing, a file lookup, a hash and the start |
+| One bare request to core 0 (`sos.time()`), 218 MHz, at the same positions too | 210 to 225 µs | more than 240 µs |
 | The start of a script, 2 MB | 0.23 s | more than 0.26 s |
 | A script beside one program that waits | 2 % slower | more than 5 % |
 | Two scripts that compute, each | 2.1 times as long, as programs | more than 2.4 times |
@@ -306,6 +307,18 @@ time went from 761 to 932 ms by linking it in another order. The Pico 2 W has no
 
 How a step is measured: both builds as linked, timed by the board. Within 3 %: done. Over it: compare the positions of the hot functions, and measure again with them equal
 ([code-placement.md](code-placement.md) §4). The PR states both figures, the one as linked too.
+
+**A bare request has a limit of its own** (the user, 2026-12-30): 240 µs on dev-4. The wait is a call into the runner now, about 4 µs of the 6 that 3 % would be. PR 2 on dev-4, medians of nine, timed by the board:
+
+| | Main, at main's positions | PR 2 there | Main, at PR 2's positions | PR 2 there |
+|---|---|---|---|---|
+| A bare request | 208 µs | 225 µs (+8.2 %) | 223 µs | 224 µs (+0.1 %) |
+| A file lookup (`lfs.attributes`) | 851 µs | 859 µs (+0.9 %) | 853 µs | 877 µs (+2.7 %) |
+| `sos.hash` of 4 KB | 2,609 µs | 2,631 µs (+0.8 %) | 2,627 µs | 2,625 µs (-0.1 %) |
+| A start | 0.19 s | 0.19 s | 0.19 s | 0.19 s |
+
+Before a repair PR 2 took 241 and 233 µs, against 214 and 215 on main. Core 0 never waits for the script: it answers two requests in a pass, and its pass had become longer, right after each answer, while core 1 read the
+runner's code from flash. So the runner's way in and out runs from RAM ([code-placement.md](code-placement.md) §5).
 
 **At once, whatever the figure:** a watcher finds a wrong value, core 1 has to be reset, or the board restarts. The work goes on only when the reason is known, repaired, and the whole test has passed again. "It happens
 rarely" is no reason.
@@ -338,3 +351,4 @@ All as recommended:
 - That the coprocessor's six instructions keep a half-done operation while another script uses it in between. The SDK relies on that for an interrupt. The test with 1 to 200 cycles is there for it.
 - That nothing else in the interpreters or the C library holds state for one script only. The check after the link sees names, not what a function keeps for itself; script-box.md §12 has what is known.
 - How long core 0's pass gets with four scripts that all ask.
+- Why a bare request still takes 17 µs longer at main's positions of the code, and no longer at PR 2's. The call into the runner is about 4 of them. The rest isn't explained.

@@ -1,7 +1,7 @@
 # Hot code in fixed places in flash (Plus 2 W): design note
 
 Status (2026-12-24): **decided and built** for the Plus 2 W. The Pico 2 W's link stays as it was, and
-no code moves to RAM for this (§5). The figures are from relinked test builds of 2026-12-24 on
+no code moves to RAM for this, with one exception since 2026-12-30 (§5). The figures are from relinked test builds of 2026-12-24 on
 dev-1 (Pico 2 W, 150 MHz) and dev-3 (Pico Plus 2 W, 218 MHz, encrypted card).
 
 The times are from before the Plus 2 W read its flash faster (2026-12-29, [clocks.md](clocks.md) §10): a miss
@@ -142,5 +142,11 @@ If the time follows the position, and the two builds are level at equal position
   about 10 % slower. (`ls -l` was about 4 % slower too, against builds from before #1610.)
 - **Code in RAM.** The 30 hottest functions of file work, 5.1 KB: on the Plus 2 W nothing beyond the
   difference between layouts, on the Pico 2 W 5 to 8 % for file work, measured in one layout.
+  **The exception: core 1's runner** (`CORE1_FAST`, core1_statics.h; Plus 2 W, 1.3 KB, 2026-12-30): the switch, the
+  runner's loop and the frame's check. Both cores share the flash and its cache, so **what core 1 runs from flash slows
+  core 0**, and code that runs once in a pass of core 0's is out of the cache each time. Stamps on core 0 showed it: with
+  the runner in a script's every request, its pass took 513 µs and not 462, all but 4 of it right after the answers. In
+  RAM a request took 225 µs and not 241 (main: 208 to 214). Whatever else gets a call on core 1 for each request has the
+  same cost to look at. A task may read and run that RAM, and never write it.
 - **A figure at build time.** An estimate of the misses from the profile ranked the layouts
   wrongly for the table script.
