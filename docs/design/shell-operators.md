@@ -34,6 +34,8 @@ nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md))
 | `a 2>&1 > f` | messages to the screen, output to `f`: from left to right | same |
 | `echo 2 > f`, `echo a2>f` | the `2` is text, as it isn't right before the `>` or isn't a word of its own | same |
 | `echo a 2> /nosuch/f && b` | says why, `a` doesn't run, `b` doesn't either | same |
+| `a > /full/f && b` | the file is opened first: `a` doesn't run if that fails | same, from step 2 on. Until then the file is opened at the first output |
+| `a \| head -1 && b` | `b` runs: `head` had enough, and `a` was ended for it | same |
 | `echo $?` | the last status | 0 or 1 (decision 4) |
 | `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for`, `$(a)`, `[ -f x ]` | work | left out: a line that has one is refused whole |
 | `$x`, backquotes | replaced | left out: ordinary characters, as today |
@@ -68,7 +70,17 @@ becomes something people rely on, so the commands that don't tell have to be rep
 Some things only start, and finish later: `wifi connect` succeeds when it has begun. `wifi connect && fetch ...`
 would run `fetch` too early. That is said in the page, not changed here.
 
-A command that is told to stop (Ctrl-C, `kill`) and one that loses its input have failed.
+A command that is told to stop (Ctrl-C, `kill`) and one that loses its input have failed. One that is ended
+because the reader behind it has enough (`tar cf - d | head -c 100`) hasn't, whatever it says while it ends.
+
+**A question answered "no" is a failure**: `sd format && cp ...` stops there. That goes for every question a
+command asks before it acts, and for an empty password at `sudo`. Ctrl-C at any question ends the whole line, which
+the shell sees to and not each command.
+
+**A refusal for want of rights is a failure** and not wrong usage: after `||` the next part runs.
+
+**A status for each command.** Today the shell only knows that something in the line failed. Decisions 1 and 2 need more: the last
+command's own result, and a status for the filters (`grep`, `head`, `wc`, `tee`). Step 2 adds both.
 
 ## 3. How it runs
 
@@ -77,7 +89,8 @@ A command that is told to stop (Ctrl-C, `kill`) and one that loses its input hav
 split, looked up and checked for rights **when the part starts**, as sh does it.
 
 **At the prompt** the parts run one after another as lines typed in a row do, without a prompt between them.
-So a question (`pkg update && pkg install x`) and a full-screen program (`make && edit log`) work in any
+They count as lines for what one pass of the main loop may run, a part waits for a slow client's output as a typed line does,
+and Ctrl-C is read between two parts. So a question (`pkg update && pkg install x`) and a full-screen program (`make && edit log`) work in any
 part. The history, `jobs` and `ps` show the line as typed. `fg` works only as a line's last part, as it takes the
 place of the line that runs.
 
@@ -87,7 +100,8 @@ before the question is dropped, as `sudo` does today: a `y` typed during `a` nev
 **Elsewhere** the list is one job, built in three places: scripts, cron, `make` and `pkg build` share the code
 that runs a script's line, while the background and `watch` have code of their own. In a script, cron,
 `watch` and `make` a question or a full-screen program ends the line, as today. A background job
-stops until `fg` and then goes on with its list.
+stops until `fg` and then goes on with its list. Each part starts with no failure noted, so
+`false || true &` ends as done and not as failed.
 
 - A script stops at the first failure (decision 3). That holds inside a list too: a part that fails before a `;`
   stops it. If not, `cd /nosuch; rm *` would delete in the wrong directory. `||` allows a failure,
@@ -105,6 +119,10 @@ happens when that part starts, so `a && sudo b` works. A wrong or empty password
 part: `|| b` and `; b` run, as on Linux; Ctrl-C at the question ends the whole line. For a list that is all root's: `sudo sh <file>`.
 One difference stays as it is today: the `|`, `>` and `2>` of a `sudo` part are root's too, so `sudo a > f` can
 overwrite a file that Linux would refuse to.
+
+**The file of a `>`** is opened just before the command starts, once the whole line is known to be right. An unknown
+command or a wrong pipe still leaves the file as it was. A command that then refuses to run
+leaves it empty, as on Linux.
 
 **The locked console** goes on seeing the raw line and refuses it whole.
 
@@ -126,6 +144,8 @@ A Lua script's `io.stderr` is the same as its output today, and it gets its own 
 
 `/dev/null` isn't a file on the card. The name is understood after `>`, `>>`, `2>` and `2>>`, and nowhere
 else: `cat /dev/null` says "no such file".
+
+When the file itself can't be written, that message goes to the terminal, and the line has failed.
 
 A file for `2>` is written as one for `>` is, by the same code. A name may be a pattern under the same rule: it must match one file.
 

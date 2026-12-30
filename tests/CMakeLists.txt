@@ -740,6 +740,7 @@ add_test(NAME pwrbtn COMMAND test_pwrbtn)
 
 add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_poweroff PRIVATE SOS_UPDATE_INSTALL=1)
 add_test(NAME poweroff COMMAND test_poweroff)
 
 add_executable(test_restart test_restart.c ${SOS_ROOT}/src/core/restart.c)
@@ -3641,6 +3642,12 @@ add_executable(test_ext4_dir_reads test_ext4_dir_reads.c ${FS_EXT4_TEST_SOURCES}
 target_link_libraries(test_ext4_dir_reads PRIVATE sos_ext4_host)
 target_link_options(test_ext4_dir_reads PRIVATE -Wl,--wrap=ext2_htree_hash)
 add_test(NAME ext4_dir_reads COMMAND test_ext4_dir_reads)
+# What one call does at most, and what a call that stops leaves (test_ext4_bounds.c).
+add_executable(test_ext4_bounds test_ext4_bounds.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_bounds PRIVATE sos_ext4_host)
+target_link_options(test_ext4_bounds PRIVATE -Wl,--wrap=ext4_trans_block_get
+                    -Wl,--wrap=ext4_balloc_alloc_block)
+add_test(NAME ext4_bounds COMMAND test_ext4_bounds)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
@@ -4023,6 +4030,7 @@ if (TARGET wolfcrypt_host)
         a_slow_card_mounts_within_ten_minutes
         sd_mount_by_hand_has_the_whole_time
         after_an_empty_socket_a_retry_has_the_whole_time
+        a_slow_card_taken_out_is_no_card
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card

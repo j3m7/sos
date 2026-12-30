@@ -447,7 +447,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
     shell_printf(sh, "timectl cal [ppm] RTC calibration: how fast the RTC runs\n");
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
-    shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
+    shell_printf(sh, "nts query         authenticated NTS time query; reports the offset (root)\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
 #else
@@ -1666,6 +1666,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
     } else if (!strcmp(sub, "trig") && !arg) {
         if (glitchdet_armed_sensitivity() < 0 && glitchdet_watching_sensitivity() < 0) {
             shell_eprintf(sh, "the detector is off, so nothing would be seen\n");
+            shell_job_failed(sh);
             return;
         }
         if (glitchdet_armed_sensitivity() >= 0) {
@@ -2908,11 +2909,14 @@ static bool poweroff_job(shell_t *sh, void *arg, bool cancel) {
     if (!halt) {
         if (st == POWEROFF_READY_LOST)
             shell_job_failed(sh);
-        shell_printf(sh, "the card is unmounted: safe to cut power ('sd mount' (root) or "
-                         "'reboot' brings the card back)\n");
+        shell_printf(sh, "%s", poweroff_warning()       // `reboot` is refused then
+                         ? "the card is unmounted ('sd mount' (root) brings it back)\n"
+                         : "the card is unmounted: safe to cut power ('sd mount' (root) or 'reboot' "
+                           "brings the card back)\n");
         return false;
     }
-    shell_printf(sh, "halted: safe to cut power (a reset or a power cycle starts the board)\n");
+    shell_printf(sh, "halted%s\n", poweroff_warning() ? ""
+                     : ": safe to cut power (a reset or a power cycle starts the board)");
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "halted");
     wifi_stop();
     sleep_ms(100);                      // the lines above reach the console, as reboot's do
@@ -2934,7 +2938,10 @@ static void run_poweroff(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    if (halt && shell_refused_on_trial(sh, "poweroff --halt"))    // the trial's end would never come
+    // With new firmware on trial the trial's end would never come. Damaged firmware is on trial for good:
+    // warned of, not refused.
+    const char *warning = poweroff_warning();
+    if (halt && !warning && shell_refused_on_trial(sh, "poweroff --halt"))
         return;
     unsigned id = poweroff_begin(halt, shell_now_us());
     if (!id) {
@@ -2947,6 +2954,8 @@ static void run_poweroff(shell_t *sh, char *args) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff%s (from %s%s%s)", halt ? " --halt" : "",
             sh->io->name, who[0] && strcmp(who, sh->io->name) ? " " : "",
             who[0] && strcmp(who, sh->io->name) ? who : "");
+    if (warning)
+        shell_eprintf(sh, "poweroff: warning: %s\n", warning);
     char held[POWEROFF_TEXT_MAX];
     if (poweroff_waits_for(held, sizeof(held)))
         shell_eprintf(sh, "poweroff: waiting up to 10 s for %s (Ctrl-C stops)\n", held);

@@ -96,6 +96,8 @@ unsigned poweroff_begin(bool halt, uint64_t now_us) {
     p.begun++;
     return p.busy ? 0 : 7;
 }
+static bool damaged;
+const char *poweroff_warning(void) { return damaged ? "the firmware is damaged" : NULL; }
 poweroff_state_t poweroff_step(unsigned id, uint64_t now_us, char *text, size_t len) {
     (void)now_us;
     CHECK_EQ(id, 7);
@@ -121,7 +123,7 @@ static bool trial;
 static void hold(void) {
     b = (pwrbtn_t){0};
     memset(&p, 0, sizeof(p));
-    trial = false;
+    trial = damaged = false;
     us = 5000000;
     bool on;
     CHECK_EQ(pwrbtn_step(&b, false, trial, us), PWRBTN_SLEEP);
@@ -194,6 +196,19 @@ TEST(every_refusal_shows_on_the_led_and_in_the_log) {
     CHECK(strstr(p.logged, "on trial") != NULL);
 }
 
+// Damaged firmware is on trial for good: the log has the warning, and it shuts down.
+TEST(damaged_firmware_is_warned_of_not_refused) {
+    hold();
+    trial = damaged = true;
+    p.next = POWEROFF_READY;
+    CHECK_EQ(pwrbtn_step(&b, true, trial, us), PWRBTN_AGAIN);
+    CHECK_EQ(pwrbtn_step(&b, true, trial, us), PWRBTN_HALT);
+    CHECK_EQ(p.begun, 1);
+    CHECK(strstr(p.logged, "shutdown button: the firmware is damaged") != NULL);
+    CHECK(strstr(p.logged, "refused") == NULL);
+    damaged = false;
+}
+
 TEST(after_a_refusal_it_takes_a_new_press) {
     hold();
     p.next = POWEROFF_REFUSED;
@@ -213,6 +228,7 @@ TEST_MAIN(
     RUN(it_waits_with_the_led_on_then_halts);
     RUN(lost_writes_are_said_before_it_halts);
     RUN(every_refusal_shows_on_the_led_and_in_the_log);
+    RUN(damaged_firmware_is_warned_of_not_refused);
     RUN(after_a_refusal_it_takes_a_new_press);
     RUN(a_hold_counts_once_at_three_seconds);
     RUN(shorter_presses_dont_count_or_add_up);

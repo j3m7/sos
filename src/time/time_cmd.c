@@ -181,12 +181,14 @@ static void on_floor_reset(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "kept\n");
+        shell_job_failed(sh);
         return;
     }
     char was[24];
     timeconv_format(timesync_floor(), was, sizeof(was));
     if (!timesync_floor_reset()) {
         shell_eprintf(sh, "not reset: writing to flash failed\n");
+        shell_job_failed(sh);
         return;
     }
     shell_log_change(sh, "config: the last verified time (%.10s UTC) forgotten", was);
@@ -339,7 +341,7 @@ void timectl_command(shell_t *sh, char *args) {
     }
 }
 
-// `nts` / `nts ke [host]` / `nts query`: NTS key exchange and authenticated time queries
+// `nts` / `nts ke [host]` / `nts query` (root): NTS key exchange and authenticated time queries
 // (development: queries report the offset but don't set the clock yet).
 void nts_command(shell_t *sh, char *args) {
     if (!args) {
@@ -347,6 +349,9 @@ void nts_command(shell_t *sh, char *args) {
         return;
     }
     if (!strcmp(args, "query")) {
+        // Each one asks the server: root's, as it is for development.
+        if (!shell_require_root(sh))
+            return;
         const char *err = nts_query_start();
         if (err) {
             shell_eprintf(sh, "nts: %s\n", err);
@@ -423,6 +428,6 @@ const shell_word_t timectl_words[] = {
     {"rtc-set", NULL, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
-const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, W("query"), END};
+const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, {"query", NULL, SHELL_ROOT}, END};
 #undef W
 #undef END

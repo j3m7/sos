@@ -103,6 +103,13 @@ uint64_t sdcard_last_mount_us(void);
 // empty), rather than a card that failed? For callers that stay quiet without a card (autorun).
 bool sdcard_last_mount_no_card(void);
 
+// Did the last mount attempt end only after a wait? Then a card may be in, a slow or a failing one, whatever
+// sdcard_last_mount_no_card() says: with no card nothing is waited for.
+bool sdcard_last_mount_slow(void);
+
+// Nothing but a command mounts the card now: after `sd unmount` or a card job, and during one.
+bool sdcard_kept_unmounted(void);
+
 // What `sd info` shows, as values (for Lua's sos.sd.info()). Mounts the card if it can; false
 // (and *info zeroed) if there's no card or it won't mount. total and free are the volume's bytes;
 // free_ok is false if counting the free space failed.

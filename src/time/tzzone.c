@@ -266,8 +266,10 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the client to read
         bool too_long;
         if (!tzbundle_next_line(&j->lines, j->line, &too_long)) {
-            if (!j->shown)
+            if (!j->shown) {
                 shell_eprintf(sh, "no zone starts with %s\n", j->prefix);
+                shell_job_failed_whole(sh);
+            }
             return list_end(j);
         }
         char *name, *rule;
@@ -283,6 +285,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
 static void list(shell_t *sh, const char *prefix) {
     if (strlen(prefix) > TZBUNDLE_NAME_MAX) {
         shell_eprintf(sh, "no zone starts with that\n");
+        shell_job_failed_whole(sh);
         return;
     }
     if (!sdcard_mount(sh))

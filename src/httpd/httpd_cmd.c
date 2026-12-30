@@ -185,6 +185,7 @@ static void at_boot(shell_t *sh, bool on) {
 static void reload(shell_t *sh) {
     if (!httpd_running()) {
         shell_eprintf(sh, "httpd: not running: it reads the rules when it starts\n");
+        shell_job_failed(sh);
         return;
     }
     const char *why = httpd_reload();
