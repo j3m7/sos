@@ -30,15 +30,7 @@ if (SOS_HAVE_FILES)
 else()
     set(sos_files_default OFF)
 endif()
-# MAIL needs the card too, and is on by default on the Pico Plus 2 W alone: the Pico 2 W has no mail since 2026-12-27
-# (docs/design/mail-program.md §11). A build directory configured before that keeps it on.
-if (SOS_HAVE_FILES AND PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
-    set(sos_mail_default ON)
-else()
-    set(sos_mail_default OFF)
-endif()
 sos_feature(LUA      "Lua scripts on core 1: lua" ON)
-sos_feature(MAIL     "Mail over IMAP: mail" ${sos_mail_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 # Programs compiled from C (docs/design/native.md): on by default where they can run, on the board whose
@@ -69,7 +61,7 @@ sos_feature(FORWARD  "Forwarding between the board's own Wi-Fi network and the j
 if (SOS_FEATURE_FORWARD AND NOT SOS_FEATURE_AP)
     message(FATAL_ERROR "SOS_FEATURE_FORWARD=ON needs SOS_FEATURE_AP=ON (docs/design/forwarding.md §8)")
 endif()
-foreach(f MAIL HTTPD NATIVE PYTHON)
+foreach(f HTTPD NATIVE PYTHON)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FEATURE_${f}=OFF (docs/design/build-targets.md §4)")

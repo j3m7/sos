@@ -694,10 +694,10 @@ typedef enum {
 // Also returns DONE at once for a command that finished in shell_capture_start() or
 // shell_capture_call().
 //
-// A job may start a second job (`mail reply`: render, then a quote step, then the editor; `mail
-// send`: build, a question, the send): whenever sh->job.fn is set after a step, whatever the step
+// A job may start a second job (render, then a quote step, then an editor; build, a question,
+// then a send): whenever sh->job.fn is set after a step, whatever the step
 // returned, that job is the captured one and is stepped from the next pass (a step that replaced
-// itself returns true, as mime_view.h's rule has it: it is not called again). The caller sees
+// itself returns true, as the rule is: it is not called again). The caller sees
 // MORE all the while, and its own job (sh->job: step, key, failed, wait) is put aside around
 // every step and never replaced. A job's failure (shell_job_failed()) is *failed of the capture,
 // never the host's. A raw-mode job or a question started at any step of any job is refused as at

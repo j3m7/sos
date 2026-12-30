@@ -52,7 +52,7 @@ and dates checked, because only such a sync moves the *floor* (see
 verified (see [Trusting the clock](#trusting-the-clock)).
 
 That exception is NTS's alone. Everything else that uses TLS (`fetch`, `http`, Lua's
-`sos.http`, mail, `tls roots add`) is refused while the clock isn't set, with `the clock isn't
+`sos.http`, a program's connections, `tls roots add`) is refused while the clock isn't set, with `the clock isn't
 set, so certificates can't be checked; run 'timectl sync'`. Plain `http://` isn't affected.
 
 There is no automatic fallback to plain, unauthenticated NTP: if the NTS server can't be
@@ -104,7 +104,7 @@ nts: large correction (-134077265 s); the RTC was off
 ```
 
 The keys from that exchange serve that one sync and are then dropped, as after a first sync with
-no time. Only the system's own connection can relax dates: `fetch`, `http`, `sos.http`, mail and
+no time. Only the system's own connection can relax dates: `fetch`, `http`, `sos.http`, programs and
 `tls roots add` always check them once the clock is set.
 
 **The floor.** No NTS sync may take the clock more than a day before the *floor*: the
@@ -260,13 +260,11 @@ Shown in the zone:
 | `chat` and `wall` stamps | `[14:03 CET] ana/1: hello` |
 | `ls -l` | `-rw-r--r-- ana ana 6 Nov 27 18:42 CET notes.txt` (`Nov 27  2025 CET` for a date over six months old or to come) |
 | `tar tf` | `-        10000  2026-03-04 06:06 CET     dir/lines.txt` |
-| `mail list` | `   1 N    Nov 30 11:01 CET     Ana Example           Lunch` |
 | `fetch`/`http` certificate line, `tls roots`, `certadd` | `valid until 2027-03-01 CET` |
 | `sd test` | `test file dated 2026-11-27 18:42 CET` |
 | `uptime history` | `   41  2026-11-27 18:42:05 CET     power-on  …` |
-| the `Date:` of mail SOS sends | `Mon, 30 Nov 2026 14:03:00 +0100` (the same instant, as Linux mail programs write it) |
 
-The columns of `tar tf`, `mail list` and `uptime history` leave room for a 6-character
+The columns of `tar tf` and `uptime history` leave room for a 6-character
 abbreviation (`CET`, `ChST`, `+0530`); a longer one moves the rest of its line along.
 
 Old times are shown with the zone's rule of today: the board keeps a zone's current rule, not

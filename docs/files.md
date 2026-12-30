@@ -135,15 +135,13 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   writer's try every minute), so the log files go on by themselves (#191). Run `sd unmount`
   before taking a card out anyway: nothing is cut mid-write.
 - **After `sd unmount`** the card stays unmounted until `sd mount` (root, #766):
-  nothing else mounts it, not a file command, SSH or SFTP, Lua, mail, a TLS connection or the
+  nothing else mounts it, not a file command, SSH or SFTP, Lua, a TLS connection or the
   log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' as
   root mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
   and mounts the card it formatted. `sd unmount` (and `sd format`) refuses while
   anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
   is reading (for up to 2 s after its last read) or a file being saved through the staging
-  directory (a man page, the time zone bundle, a mail file), and mail's open files: a message
-  being read, shown, saved from or replied to, a draft being sent, a sync's download or folder
-  walk. The refusal says how many holders there are. `tail -f` opens the file only for each
+  directory (a man page, the time zone bundle). The refusal says how many holders there are. `tail -f` opens the file only for each
   look, so it holds nothing: after the unmount it ends.
 - **Card detect:** the PiCowbell's socket switch reaches GP15 only with solder jumper SJ1 closed
   (open from the factory; closed on dev-1). The board can't tell, so it's a per-board setting:
@@ -168,8 +166,8 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/sys/tmp/` | `sd test`'s file, `sd-test` |
 | `/var/conf/motd` | a message shown at every shell login, if root writes one ([Remote access](remote-access.md#a-message-at-login)) |
 | `/var/conf/tls/roots.pem` | the trusted TLS roots ([TLS](tls.md#trusted-root-certificates)) |
-| `/var/conf/mail/<uid>/<name>` | mail accounts, per user (root's closed directory, the user's file) |
-| `/var/mail/<uid>/<account>/` | mail (Maildir++), in the user's own directory; sync state in `/var/mail/<uid>/_state/<account>/` |
+| `/var/conf/mail/` | root's: the accounts of the firmware's `mail`, which is gone, stay here with their sealed passwords until root removes them |
+| `/var/mail/<uid>/` | the mail program's ([`pmail`](../apps/mail/README.md)): accounts, mail (Maildir++), drafts, in the user's own directory |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
 | `/var/python/lib/` | Python modules, root's; only an image built with Python makes it ([design](design/micropython.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
@@ -177,7 +175,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/www/` | root's pages for the web server; a user's own go in `~/public_html` (`man httpd`) |
 | `/var/conf/httpd.conf` | the web server's rules, if you want any: types, headers, names, `.gz` copies (`man httpd`) |
 | `/var/man/` | manual pages root adds (`man man`) |
-| `/var/tmp/<uid>/` | a user's staging directory (0700): what a command writes before it has its name, and the mail reader's view |
+| `/var/tmp/<uid>/` | a user's staging directory (0700): what a command writes before it has its name |
 | `/var/inbox/` | the one shared place (1777): any user leaves a file there, and only its owner (or root) removes it |
 
 `sd format` makes these directories, and every mount puts their owners and modes right (a
@@ -191,7 +189,7 @@ SFTP and Lua scripts all go through the same test: the caller's user against the
 and mode, and against each directory on the way. Root passes every test but "run a file that
 has no execute bit". So:
 - `/`, `/sys`, `/var` and `/var/conf`, and what root puts in them, are root's, and readable by all
-  but the log (`/sys/log`), the schedule (`/var/conf/cron.tab`), the mail accounts' files and
+  but the log (`/sys/log`), the schedule (`/var/conf/cron.tab`) and
   the staging directories;
 - a user's home, mail and staging directory are theirs alone, and `/root` is root's;
 - `/var/inbox` is the shared place.

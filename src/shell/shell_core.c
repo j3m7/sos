@@ -1503,7 +1503,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
         raw = false;
     }
     if (next)                               // a step that replaced itself says "go on"
-        more = false;                       // (mime_view.h): its job is the capture's now
+        more = false;                       // (shell.h): its job is the capture's now
     if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
         capture_end(sh, step, arg);
         more = false;

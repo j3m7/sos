@@ -251,7 +251,7 @@ def main():
     with tempfile.TemporaryDirectory() as card, tempfile.TemporaryDirectory() as tmp:
         shell = Shell(card)
         a = argparse.Namespace(user=None, no_card=False, repeat=2, size=64, text=32, files=30,
-                               small=5, messages=250, quick=False, image=None, port=None,
+                               small=5, quick=False, image=None, port=None,
                                http_base=None)
         board = {"serial": SERIAL, "name": NAME, "shared": False, "board": "pico2_w"}
         b = benchlib.Bench(a, board, HOST, benchlib.catalog(mods.values()),

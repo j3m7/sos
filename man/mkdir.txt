@@ -11,7 +11,7 @@ DESCRIPTION
     an old directory in each directory. A directory is made only where
     the parent's owner and mode let you write ('permission denied'): /sys
     (system data: logs, manual pages, zones), /var and /var/conf
-    (settings: the extra TLS root certificates, mail accounts) are root's.
+    (settings: the extra TLS root certificates, saved secrets) are root's.
     A new directory is yours, 0755.
 
     A refusal says why: 'already exists' or 'the card is full' (also when

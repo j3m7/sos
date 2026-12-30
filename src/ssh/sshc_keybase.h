@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The board's side of sealing the users' SSH keys (ssh/sshc_key.h), with a key of their own from
-// mail/mailkey.h's base and the owner secret.
+// core/mailkey.h's base and the owner secret.
 
 #ifndef SOS_SSHC_KEYBASE_H
 #define SOS_SSHC_KEYBASE_H

@@ -63,7 +63,7 @@ DESCRIPTION
     time a sync with dates checked verified (kept in flash; the firmware's
     build time until there is one). Nor may one give a time outside the dates
     of the server's certificates. Such a time is refused and logged. Other
-    TLS users (fetch, http, mail) never relax dates.
+    TLS users (fetch, http, programs) never relax dates.
 
     'timectl floor' shows that date. If it is wrong, NTS syncs are refused
     with 'more than a day before the last verified time': 'timectl floor
@@ -166,10 +166,10 @@ TIME ZONES
     it says root is needed and stops.
 
     Only what is shown changes, and each time shown names its zone: chat and
-    wall stamps, ls, tar tf, mail list, certificate dates, 'sd test' and
-    'uptime history' are local ('14:03 CET'), and mail sent has a Date: with
-    the zone's offset. Stored times stay UTC: the clock, the RTC, file times
-    on the card and over SFTP, log files and messages. 'timectl' keeps its UTC
+    wall stamps, ls, tar tf, certificate dates, 'sd test' and
+    'uptime history' are local ('14:03 CET'). Stored times stay UTC: the
+    clock, the RTC, file times on the card and over SFTP, log files and
+    messages. 'timectl' keeps its UTC
     line, 'rtc' shows what the chip holds (UTC), and log rotation takes and
     shows a UTC time ('log rotate at 00:00' is midnight UTC), so it doesn't
     move with daylight saving time.

@@ -27,22 +27,13 @@ fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
 # --- list: every module loads, and the figures of the first list are there ----------------------
 out=$(python3 -I "$bench" list) || fail "list: exit $?"
 for id in boot.ssh idle.heap ssh.login ssh.echo.p90 net.fetch.https.card lua.loop sftp.put \
-          fs.cp hash.sha512 pipes.grep dir.create dir.rm mail.sync.first mail.list end.heap; do
+          fs.cp hash.sha512 pipes.grep dir.create dir.rm end.heap; do
     [[ $out == *"  $id "* ]] || fail "list doesn't name $id"
 done
 for mod in "$root"/tools/board/bench.d/*.py; do
     group=$(basename "$mod" .py)
     grep -q "^$group (" <<<"$out" || fail "list has no group $group (bench.d/$group.py)"
 done
-
-# The mail module reads the account file only through mail-test.py, and changes no mailbox.
-mail=$root/tools/board/bench.d/mail.py
-grep -q 'mt.load_env(env)' "$mail" || fail "mail.py doesn't take the account from mail-test.py"
-# (The password is named twice: that the file has it, and as mail-test.py's add_account() argument.)
-[[ $(grep -c 'open(' "$mail") -eq 0 && $(grep -c 'MAIL_TEST_APP_PASSWORD' "$mail") -eq 2 ]] ||
-    fail "mail.py opens a file, or uses the password beyond handing it to mail-test.py"
-! grep -qE '"mail (read|flag|move|delete|send|reply|compose|save)' "$mail" ||
-    fail "mail.py runs a mail command that isn't check, sync or list"
 
 # --- compare ------------------------------------------------------------------------------------
 # result <file> <label> <board> <figures>: a result file; figures: "id v1,v2,...;id ...".
@@ -64,7 +55,7 @@ doc = {"schema": benchlib.SCHEMA, "label": label, "started": "2026-12-07 10:00 U
        "seconds": 1500, "board": {"name": board, "card": None},
        "image": {"version": "SOS " + label, "commit": "0123456789ab"},
        "options": {"repeat": 3, "size_kb": 4096, "text_kb": 1024, "files": 1000, "small": 50,
-                   "messages": 250, "quick": False, "groups": ["sftp", "ssh"]},
+                   "quick": False, "groups": ["sftp", "ssh"]},
        "group_seconds": {"sftp": 95.2, "ssh": 41.0},
        "results": results, "skipped": {"lua.loop": "this image has no Lua"}, "failed": {}}
 json.dump(doc, open(path, "w"))
@@ -72,12 +63,12 @@ EOF
 }
 # old: sftp.put 100 KB/s; new 150, apart: better. ssh.login 200 ms -> 300, apart: worse.
 # fs.cp 500 -> 560 with samples that overlap: noise. hash.sha256 +2 %: same. lua.loop: only the
-# old run has it (the new one says why). mail.list: only the new run has it, no reason: new.
+# old run has it (the new one says why). dir.create: only the new run has it, no reason: new.
 # boot.checks 25 -> 30 with one sample each: worse?, since nothing says how much it moves.
 result "$tmp/old.json" v1 "Pico 2 W" \
     "sftp.put 99,100,101;ssh.login 190,200,210;fs.cp 400,500,600;hash.sha256 500,500,500;lua.loop 900,900,900;boot.checks 25"
 result "$tmp/new.json" v2 "Pico 2 W" \
-    "sftp.put 149,150,151;ssh.login 290,300,310;fs.cp 450,560,650;hash.sha256 510,510,510;mail.list 800,810,820;boot.checks 30"
+    "sftp.put 149,150,151;ssh.login 290,300,310;fs.cp 450,560,650;hash.sha256 510,510,510;dir.create 800,810,820;boot.checks 30"
 out=$(python3 -I "$bench" compare "$tmp/old.json" "$tmp/new.json") || fail "compare: exit $?"
 row() { grep -E "^$1 " <<<"$out"; }
 [[ $(row sftp.put) == *"+50.0 %"*better ]] || fail "sftp.put row: $(row sftp.put)"
@@ -85,7 +76,7 @@ row() { grep -E "^$1 " <<<"$out"; }
 [[ $(row fs.cp) == *"+12.0 %"*noise ]] || fail "fs.cp row: $(row fs.cp)"
 [[ $(row hash.sha256) == *"+2.0 %" ]] || fail "hash.sha256 row: $(row hash.sha256)"
 [[ $(row lua.loop) == *"only v1: this image has no Lua"* ]] || fail "lua.loop row: $(row lua.loop)"
-[[ $(row mail.list) == *" new" ]] || fail "mail.list row: $(row mail.list)"
+[[ $(row dir.create) == *" new" ]] || fail "dir.create row: $(row dir.create)"
 [[ $(row boot.checks) == *"+20.0 %"*"worse?" ]] || fail "boot.checks row: $(row boot.checks)"
 [[ $out == *"1 better, 1 worse, 1 worse?, 1 noise, 1 same, 1 new, 1 one-sided"* ]] ||
     fail "summary: $(tail -3 <<<"$out")"

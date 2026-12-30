@@ -276,7 +276,7 @@ its own working directory (`shell_t.cwd`).
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
 - **Open files:** `files_hold()`/`files_release()` (`holds.h`) count the holders of open files:
   running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
-  held file (`script/script_held.c`), a program's open files (`openfiles.c`) and mail's open messages, drafts and downloads (`mail/`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
+  held file (`script/script_held.c`), a program's open files (`openfiles.c`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
   `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
   forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format` or
@@ -293,7 +293,7 @@ its own working directory (`shell_t.cwd`).
   the file commands, SFTP (`ssh/sftp_fs.c`) and Lua, is tested inside the file layer (`src/fs`)
   against the caller's credential, with each directory on the way needing search. `/sys` (system
   data: the log files, the manual pages, the time zone bundle), `/var/conf` (settings: TLS
-  roots, mail accounts) and `/var` itself are root's by owner and mode, not by path. The path rule is gone:
+  roots, saved secrets) and `/var` itself are root's by owner and mode, not by path. The path rule is gone:
   a root shell's `sh`, cron's scripts and the `--from` installs take a file from anywhere, as the file's
   mode lets them. The log writer, `man install` and `timectl zone install` write `/sys` as
   `FS_SYSTEM`, from any shell, since their sources are fixed (docs/design/fs-layout.md §3.1). The
@@ -319,8 +319,7 @@ its own working directory (`shell_t.cwd`).
   need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
   may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
   `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
-  `psram` (root commands) their shell's cred, and `mail add`'s account store
-  `FS_ROOT` (root's flagged credential).
+  `psram` (root commands) their shell's cred.
 - **`files_install_part()`** puts a finished `.part` in place by one rename through the layer,
   as the shell (`files_cred(sh)`): with `FS_RENAME_REPLACE` when the caller replaces (`cp`, `-f`),
   so the name has the old file or the new one whenever the power goes. After a failure one look
@@ -593,10 +592,7 @@ stage (docs/design/fs-layout.md §4):
   counter; `.new` is created only if new. The caller writes with `fs_write(&st.f, ...)`.
 - **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
   every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
-  install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`,
-  `mail compose`, `mail reply` and `mail save`, `FS_ROOT` for `mail sent` (the account file),
-  `FS_USER` for the rest of mail (`sync.c`, `change.c`, `outbox.c`, which have no shell and
-  write only under `/var/mail`). The sweep and `sd format`'s layout take `FS_SYSTEM`.
+  install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`. The sweep and `sd format`'s layout take `FS_SYSTEM`.
 - **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
   check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
   (`.new` is created only if new).
@@ -616,10 +612,7 @@ stage (docs/design/fs-layout.md §4):
   removes and never acts on. It logs only a directory it can't read, or no memory to sweep
   (`sd: staging: ...`).
 
-Callers: `man install` (each page), `timectl zone install` (download and `--from`), `tls roots add`,
-and mail (state, index, drafts, sent messages, saved parts, `mail sent`'s account file).
-`mail add` still writes an account beside its file inside `/var/conf/mail`; it can move to a stage
-later.
+Callers: `man install` (each page), `timectl zone install` (download and `--from`), and `tls roots add`.
 `tests/test_stage.c` runs on the layer's card in memory and, as `test_stage_ext4`, on an ext4 RAM
 disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
 the old file or the new one, whole, that the old file a replace displaced doesn't stay in the

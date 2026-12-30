@@ -156,14 +156,6 @@ script_result_t script_table(script_health_table_t which, uint32_t arg, const ui
 script_result_t script_scan(const uint8_t **data, uint32_t *len);
 script_result_t script_resolve(const char *host, const uint8_t **data, uint32_t *len);
 script_result_t script_ping(const char *host, uint32_t count, const uint8_t **data, uint32_t *len);
-#if SOS_HAVE_FILES && SOS_HAVE_MAIL
-// A page of a folder's messages after `after`, and a move (script_mail_ask.h; it sorts `uids`).
-// `path`: "<account>[/<folder>]", shorter than SCRIPT_REQ_PATH_MAX. SCRIPT_TOO_LONG: no such move.
-script_result_t script_mail_page(const char *path, uint32_t uidvalidity, uint32_t after,
-                                 const uint8_t **data, uint32_t *len);
-script_result_t script_mail_move_to(const char *path, uint32_t uidvalidity, uint32_t *uids, uint32_t n,
-                                    const char *to, const uint8_t **data, uint32_t *len);
-#endif
 
 // What waits for the person or the command before answers a stop as a failure, "interrupted".
 script_result_t script_stdin(uint32_t most, const uint8_t **data, uint32_t *len);     // *len 0: the end

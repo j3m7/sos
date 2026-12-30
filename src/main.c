@@ -69,7 +69,7 @@
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "fs/fs_ext4.h"
-#include "mail/mailkey.h"
+#include "core/mailkey.h"
 #endif
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd.h"

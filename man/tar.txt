@@ -231,7 +231,7 @@ MEMORY
     its whole run, so run it alone. Started at the console, it goes on when
     the console locks itself (see logout), with its summary shown after the
     next login. While it runs,
-    a TLS connection from Lua or 'mail sync' can be refused ('not enough
+    a TLS connection from Lua or a program can be refused ('not enough
     free memory'), and every other SSH session (about 27 KB each) leaves
     tar fewer paths to remember. Log out of the sessions you don't need
     first.

@@ -154,9 +154,8 @@ The question matters because a command that asks has often **ended**: `pkg key a
 prompt is the question, and the "yes" arrives as the next line. Without the copy the answer would be
 refused; with the flag left on the shell, the next command would be root's.
 
-**State kept for each shell, outside the core,** outlives the line. The mail view's file is found again
-by the shell's credential when the shell ends (`mime_view_forget()`): after `sudo mail read` that is
-`alice`'s, and root's mail stays in `/var/tmp/0`. `mail_read.c` keeps one question's state for a shell.
+**State kept for each shell, outside the core,** outlives the line, and would be found again by a line of
+another user: the built-in mail's view files and question state were such, until it left the firmware.
 So every table keyed by a `shell_t` stores the user it was made for, and state made by a line of one
 user is never used by a line of the other.
 
@@ -171,8 +170,8 @@ can't be stopped, take its first word. Both skip `sudo`, as the second skips `ti
   the checks of the key use it. The session still counts as an ordinary user's.
 
 19 files outside the shell's core read the shell's `uid` or `user` directly today. Under `sudo` most
-must get the effective one, or `sudo cron add` makes `alice`'s entry and `sudo mail` opens her
-accounts: cron, mail, secrets, irc, httpd, native, script, `ssh`. The fields are **renamed**, with an accessor for each of the two
+must get the effective one, or `sudo cron add` makes `alice`'s entry and `sudo secret list`
+shows her names: cron, secrets, httpd, native, script, `ssh`. The fields are **renamed**, with an accessor for each of the two
 questions, so that every reader fails to compile until someone has chosen.
 
 **The effective user is asked only from inside the shell's own running line.** For another shell the
@@ -181,7 +180,7 @@ shell, is stored when it starts: whose an outgoing `ssh` connection is (`sshc_ru
 question is root's (`shell_question_taken()` asks the question's flag, not the holder's shell).
 
 Step 2 found these askers outside the running line. Each has its stored answer since step 4's first part: `shell_question_taken()`
-as above; `mime_view_forget()`, called when a session ends (§5.1); and `users_line()` (`record.c`), which
+as above; and `users_line()` (`record.c`), which
 `sshc_run.c` reaches from the main loop when an idle or ended connection is logged, and which would charge
 the line to the wrong user's share of the log (`shell_log_change_as()`).
 

@@ -16,7 +16,7 @@
 # throughout.
 #
 #   SOS_CONSOLE_PASSWORD=... tools/board/stack-measure.py --who <name> [--board <name>]
-#       [--user root] [--no-traffic] [--mail <account>] [--cert-host <host>] [--only <n>,...]
+#       [--user root] [--no-traffic] [--cert-host <host>] [--only <n>,...]
 #       [--list]
 #
 # --no-traffic runs the scenarios with no uploads and no pings beside them: a scenario's floor
@@ -26,13 +26,9 @@
 # as: it must be one who may write in /, so root. With an ordinary user the run stops at its
 # setup.
 #
-# --mail names a mail account already on the board, its INBOX synced, whose message 1 the test
-# account sent itself (tools/board/mail-test.py's runs leave such messages): the send scenario
-# writes a reply's draft and sends it, to the test account itself.
-# Without --mail the mail scenarios are skipped. --cert-host names a host whose chain has RSA-4096
-# keys (www.microsoft.com), for `tls roots add` (answered "no": never added). Prints one
-# line per scenario and a table at the end; exits 1 when a scenario fails to run (its peak is not
-# reported then).
+# --cert-host names a host whose chain has RSA-4096 keys (www.microsoft.com), for `tls roots add`
+# (answered "no": never added). Prints one line per scenario and a table at the end; exits 1 when
+# a scenario fails to run (its peak is not reported then).
 
 import argparse
 import os
@@ -63,7 +59,7 @@ class Scenario:
         self.name = name
         self.lines = lines or []
         self.where = where          # "ssh" or "console"
-        self.needs = needs          # "mail" or "cert_host": skipped without that option
+        self.needs = needs          # "cert_host": skipped without that option
         self.keys = keys            # keys typed after the last line (Ctrl-Q leaves the editor)
         self.timeout = timeout
         self.expect = expect        # a regex the output must hold, or None
@@ -82,22 +78,13 @@ class Ctx:
 
 def prep_unmount(c):
     """The card's whole mount, measured from the console: init, the encrypted card's key, the
-    volume. Not a command that mounts the card inside it (`mail reply` and the like): after
+    volume. Not a command that mounts the card inside it (`cat` and the like): after
     `sd unmount` every command refuses to mount until `sd mount` (#766), and the boot mounts the
     card, so only a card taken out or failing gets there. That chain is estimated, not measured."""
     out = boardio.clean(c.con.run("sd unmount", timeout=30))
     if "unmount" not in out:
         raise boardio.Error("sd unmount: " + out.strip())
     return ["sd mount"]
-
-
-def prep_send(c):
-    """A reply's draft to send: to the test account itself (see the header)."""
-    out = boardio.clean(c.ssh.run(f"mail reply {c.a.mail} 1", timeout=60, keys="\x11"))
-    m = re.search(r"send it with: mail send (\S+) (\S+)", out)
-    if not m:
-        raise boardio.Error("mail reply wrote no draft: " + out.strip()[-300:])
-    return [f"mail send {m.group(1)} {m.group(2)}"]
 
 
 def prep_cron(c):
@@ -143,11 +130,6 @@ SCENARIOS = [
     Scenario("idle, traffic only (the baseline)", [20], timeout=40),
     Scenario("sd mount after sd unmount (the card's whole mount)", where="console",
              prep=prep_unmount, expect=r"(?m)^volume: +ext4,", card_quiet=True),
-    Scenario("mail send of a reply (\\Answered on the original)", needs="mail", prep=prep_send,
-             expect=r"mail send: sent to 1 recipient"),
-    Scenario("mail check (a TLS login)", needs="mail", timeout=90,
-             prep=lambda c: [f"mail check {c.a.mail}"]),
-    Scenario("mail sync", needs="mail", timeout=180, prep=lambda c: [f"mail sync {c.a.mail}"]),
     Scenario("tls roots add, an RSA-4096 chain (pending, then declined)", where="console",
              needs="cert_host", timeout=90, prep=prep_roots, post=post_roots,
              expect=r"not added"),
@@ -258,7 +240,6 @@ def main():
                    help="no uploads and no pings beside the scenarios: a run for the floors")
     p.add_argument("--trace-dir", help="on a -DSOS_STACK_TRACE=ON image: save `mem stack trace` "
                    "after each scenario as <dir>/<scenario>-<run>.txt, for tools/stack-attrib.py")
-    p.add_argument("--mail")
     p.add_argument("--cert-host")
     p.add_argument("--only", help="comma-separated scenario numbers (from --list)")
     p.add_argument("--list", action="store_true")

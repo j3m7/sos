@@ -55,7 +55,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)
+foreach(f LUA HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -92,7 +92,7 @@ function(sos_split_test name exe)
 endfunction()
 
 # The slow tests over the ext4 RAM disk: the sweeps (a workload cut after every write, or with
-# every allocation failed, or a mail sync or listing stopped at every step) and the three longest
+# every allocation failed) and the longest
 # suites, 20 s to 150 s of a core each and about 70% of the suite's CPU time. They get
 # the ctest label "sweep": tools/test-changed.py (pr-ready, CI on a pull request) leaves them out
 # when a change touches nothing they are built from; `just test`, main and the nightly run them.
@@ -582,16 +582,7 @@ add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
     ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
-add_executable(test_mail_account test_mail_account.c ${SOS_ROOT}/src/mail/account.c
-    ${SOS_ROOT}/src/mail/draft.c)
-target_include_directories(test_mail_account PRIVATE ${SOS_ROOT}/src)
-add_test(NAME mail_account COMMAND test_mail_account)
 # src/mail/mailpath.c: the resolver and the paths of a user's accounts (permissions.md §9).
-add_executable(test_mail_path test_mail_path.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c ${FS_MEM_SRC})
-target_include_directories(test_mail_path PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mail_path PRIVATE FS_MEM_ENTRIES=64)
-add_test(NAME mail_path COMMAND test_mail_path)
 # src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
 add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
@@ -759,10 +750,10 @@ add_test(NAME mail_draft COMMAND test_mail_draft)
 # src/mail/reply.c, reply_mark.c: mail reply's draft and mark (email-send.md §8).
 set(MAIL_REPLY_SOURCES ${SOS_ROOT}/src/mail/reply.c ${SOS_ROOT}/src/mail/reply_mark.c
     ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c)
+    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 add_executable(test_mail_reply test_mail_reply.c ${MAIL_REPLY_SOURCES})
 target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_mail_reply PRIVATE -Wl,--wrap=malloc)
 add_test(NAME mail_reply COMMAND test_mail_reply)
 # src/mail/message.c: the message mail send builds from a draft (email-send.md §4).
 add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/src/mail/message.c
@@ -782,9 +773,6 @@ add_executable(test_starttls test_starttls.c smtp_fake_server.c ${SOS_ROOT}/src/
     ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
 target_include_directories(test_starttls PRIVATE ${SOS_ROOT}/src)
 add_test(NAME starttls COMMAND test_starttls)
-add_executable(test_mail_state test_mail_state.c ${SOS_ROOT}/src/mail/state.c)
-target_include_directories(test_mail_state PRIVATE ${SOS_ROOT}/src)
-add_test(NAME mail_state COMMAND test_mail_state)
 add_executable(test_mail_maildir test_mail_maildir.c ${SOS_ROOT}/src/mail/maildir.c)
 target_include_directories(test_mail_maildir PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_maildir COMMAND test_mail_maildir)
@@ -817,6 +805,17 @@ add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse
 target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_parse COMMAND test_mime_parse)
+# src/mail/mime_text.c: a stored message as text for reading (email-mime.md §7).
+add_executable(test_mime_text test_mime_text.c ${SOS_ROOT}/src/mail/mime_text.c ${SOS_ROOT}/src/mail/mime_parse.c
+    ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mime_text PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mime_text PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
+add_test(NAME mime_text COMMAND test_mime_text)
+# src/mail/limit.c: the words of the mail reader's limit (mail-reader-2.md §6).
+add_executable(test_mail_limit test_mail_limit.c ${SOS_ROOT}/src/mail/limit.c)
+target_include_directories(test_mail_limit PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_limit COMMAND test_mail_limit)
 
 # src/shell/progline.c: the progress line of tar and fetch (#679, #677).
 add_executable(test_progline test_progline.c ${SOS_ROOT}/src/shell/progline.c
@@ -1247,8 +1246,7 @@ if (BASH_EXE)
     add_test(NAME seal_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/seal-check-test.sh)
     # tools/board/lock.sh: who has a test board (docs/development.md, "Boards and board slots").
     add_test(NAME board_lock COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-lock-test.sh)
-    # tools/board/boardio.py and mail-test.py: the slot check by exact name, the account
-    # file's mode (#550).
+    # tools/board/boardio.py: the slot check by exact name (#550).
     add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
     # tools/board/provision-board.py against a board in memory: what it sends, refuses and trusts.
     add_test(NAME provision_board COMMAND python3 ${SOS_ROOT}/tools/test/provision-board-test.py)
@@ -1889,17 +1887,8 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_compile_options(test_settings PRIVATE -O2)
     add_test(NAME settings COMMAND test_settings)
 
-    # src/mail/mailseal.c: mail account passwords sealed under the account key.
-    add_executable(test_mailseal test_mailseal.c ${SOS_ROOT}/src/mail/mailseal.c
-        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c
-        ${SOS_ROOT}/src/core/rootsecret.c)
-    target_include_directories(test_mailseal PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
-    add_test(NAME mailseal COMMAND test_mailseal)
-
-    # src/mail/mailkey.c: the keys that seal the users' ssh keys and secrets.
-    add_executable(test_mailkey test_mailkey.c ${SOS_ROOT}/src/mail/mailkey.c
-        ${SOS_ROOT}/src/mail/mailseal.c ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+    # src/core/mailkey.c: the keys that seal the users' ssh keys and secrets.
+    add_executable(test_mailkey test_mailkey.c ${SOS_ROOT}/src/core/mailkey.c
         ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/rootsecret.c
         ${SOS_ROOT}/src/files/path.c)
     target_include_directories(test_mailkey PRIVATE ${SOS_ROOT}/src)
@@ -1907,8 +1896,7 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     add_test(NAME mailkey COMMAND test_mailkey)
 
     # `secret` (src/core/secrets.c): the users' secrets for servers, sealed as mail's passwords are.
-    add_executable(test_secrets test_secrets.c ${SOS_ROOT}/src/core/secrets.c ${SOS_ROOT}/src/mail/mailkey.c
-        ${SOS_ROOT}/src/mail/mailseal.c ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+    add_executable(test_secrets test_secrets.c ${SOS_ROOT}/src/core/secrets.c ${SOS_ROOT}/src/core/mailkey.c
         ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/rootsecret.c
         ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
     target_include_directories(test_secrets PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
@@ -2023,8 +2011,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     add_executable(test_sshc_cmd test_sshc_cmd.c ${SOS_ROOT}/src/ssh/sshc.c
         ${SOS_ROOT}/src/ssh/sshc_cmd.c ${SOS_ROOT}/src/ssh/sshc_run.c
         ${SOS_ROOT}/src/ssh/sshc_files.c ${SOS_ROOT}/src/ssh/sshc_keybase.c
-        ${SOS_ROOT}/src/mail/mailkey.c ${SOS_ROOT}/src/mail/mailseal.c
-        ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
+        ${SOS_ROOT}/src/core/mailkey.c
         ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c
         ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/ssh/sftpc_cmd.c ${SOS_ROOT}/src/shell/words.c
@@ -2420,14 +2407,14 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
         ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/core/core1_wait.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
-        ${SOS_ROOT}/src/script/script_mail_ask.c
+        
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
         ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
     target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
         ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_lua_core1 PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
-        SOS_HAVE_MAIL=1 SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
+        SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
         RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
     target_link_libraries(test_lua_core1 PRIVATE m)
     add_test(NAME lua_core1 COMMAND test_lua_core1)
@@ -2658,19 +2645,6 @@ add_test(NAME mail_folder COMMAND test_mail_folder)
 add_executable(test_mail_folderlist test_mail_folderlist.c ${SOS_ROOT}/src/mail/folderlist.c)
 target_include_directories(test_mail_folderlist PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folderlist COMMAND test_mail_folderlist)
-# src/mail/sync.c: a folder synced end to end, a small IMAP server (mail_fake_server.c) and a
-# card through the file layer: its card in memory (FS_MEM_SRC, room for 1024 entries), and over
-# ext4 as its twin, which also cuts the power after each write the card takes
-# (tests/fs_mem_ext4.h).
-set(MAIL_SYNC_SOURCES test_mail_sync.c mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
-    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES})
-add_executable(test_mail_sync ${MAIL_SYNC_SOURCES} ${FS_MEM_SRC})
-target_include_directories(test_mail_sync PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mail_sync PRIVATE FS_MEM_ENTRIES=1024)
-add_test(NAME mail_sync COMMAND test_mail_sync)
 # apps/mail/store.c and sync.c, the mail program's: over the PC's files, with every call that changes one wrapped, so that
 # a sync can be cut before it or another program can come between.
 add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
@@ -2693,185 +2667,10 @@ add_test(NAME mail_app_drafts COMMAND test_mail_app_drafts)
 add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c ${SOS_ROOT}/src/mail/draft.c)
 target_include_directories(test_mail_app_settings PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 add_test(NAME mail_app_settings COMMAND test_mail_app_settings)
-# The time limits against a server that never completes a command: the same sources.
-set(MAIL_LIMITS_SOURCES ${MAIL_SYNC_SOURCES})
-list(REMOVE_ITEM MAIL_LIMITS_SOURCES test_mail_sync.c)
-add_executable(test_mail_limits test_mail_limits.c ${MAIL_LIMITS_SOURCES} ${FS_MEM_SRC})
-target_include_directories(test_mail_limits PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mail_limits PRIVATE FS_MEM_ENTRIES=1024)
-add_test(NAME mail_limits COMMAND test_mail_limits)
-# src/mail/change.c and sync.c's push (2d): local changes, a cut before each card step, and
-# what the next sync sends, against the fake server; through the file layer over its card in
-# memory (over ext4 as its twin).
-add_executable(test_mail_change test_mail_change.c mail_fake_server.c
-    ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c
-    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES}
-    ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
-target_include_directories(test_mail_change PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mail_change PRIVATE FS_MEM_ENTRIES=1024)   # many moves
-add_test(NAME mail_change COMMAND test_mail_change)
-# src/mail/mailbox.c: the mail reader's rows, windows of summaries and row text (#967), over a
-# RAM card (and ext4 as its twin), with change.c making the changes it reloads.
-add_executable(test_mailbox test_mailbox.c
-    ${SOS_ROOT}/src/mail/mailbox.c ${SOS_ROOT}/src/mail/limit.c
-    ${SOS_ROOT}/src/mail/change.c ${SOS_ROOT}/src/mail/state.c
-    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/files/stage.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/core/heaptag.c
-    ${MAIL_SUMMARY_SOURCES}
-    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
-    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
-target_include_directories(test_mailbox PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mailbox PRIVATE FS_MEM_ENTRIES=1024)
-add_test(NAME mailbox COMMAND test_mailbox)
-# src/mail/reader.c: the mail reader's list, a message read in the pager, the keys that change a
-# message, and the reply, compose and send (docs/design/mail-reader.md, #967), over a card in
-# memory (and ext4 as its twin). The host, the list, the pager, the file editor, the mailbox,
-# change.c, the render, the capture (shell_core.c, in a shell the test steps) and the commands' own
-# sync, move, reply and send (mail_cmd.c, mail_send.c and the sync engine, behind the fake IMAP and
-# SMTP servers and a stand-in for TLS, mail_reader_net.c) are the real ones; the terminal side
-# (fsterm.c) is the tiny terminal of termemu.h, and the accounts' store is the test's own.
-set(MAIL_READER_SOURCES stub_sudo.c test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
-    ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c
-    ${SOS_ROOT}/src/mail/limit.c ${SOS_ROOT}/src/mail/change.c
-    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
-    ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/browse.c
-    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/mail/mail_read.c ${SOS_ROOT}/src/mail/mime_view.c ${SOS_ROOT}/src/mail/mime_text.c
-    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c ${MAIL_SUMMARY_SOURCES}
-    ${SOS_ROOT}/src/files/stage.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c
-    ${SOS_ROOT}/src/edit/fslist.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/list.c
-    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/view.c
-    ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/editor.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${CMAKE_CURRENT_SOURCE_DIR}/smtp_fake_server.c
-    ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c
-    ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c
-    ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c
-    ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
-    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/fileform.c
-    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/core/log.c ${FS_MEM_SRC}
-    mail_reader_net.c mail_fake_server.c ${SOS_ROOT}/src/mail/mail_cmd.c
-    ${SOS_ROOT}/src/mail/mail_send.c ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/session.c
-    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/mail_save.c
-    ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/mailpath.c ${SOS_ROOT}/src/mail/mail_owner.c
-    ${SOS_ROOT}/src/mail/answered.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
-    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/reply.c
-    ${SOS_ROOT}/src/mail/reply_mark.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
-    ${SOS_ROOT}/src/mail/mail_net.c ${SOS_ROOT}/src/mail/smtp_conn.c ${SOS_ROOT}/src/mail/starttls.c)
-add_executable(test_mail_reader ${MAIL_READER_SOURCES})
-target_include_directories(test_mail_reader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
-    ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test_mail_reader PRIVATE wolfcrypt_host)
-target_link_options(test_mail_reader PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
-target_compile_definitions(test_mail_reader PRIVATE FS_MEM_ENTRIES=1024)
-add_test(NAME mail_reader COMMAND test_mail_reader)
-# And over a PSRAM pool, as the Plus 2 W builds it (ext4, HEAP_BULK file buffers in the pool).
-add_executable(test_mail_reader_psram ${MAIL_READER_SOURCES} ${SOS_PSHEAP_SRC})
-target_include_directories(test_mail_reader_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
-    ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test_mail_reader_psram PRIVATE wolfcrypt_host)
-target_link_options(test_mail_reader_psram PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for a lookup
-target_compile_definitions(test_mail_reader_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=1024)
-set_target_properties(test_mail_reader_psram PROPERTIES SOS_BOARD_PLUS2 ON)
-add_test(NAME mail_reader_psram COMMAND test_mail_reader_psram)
-# src/mail/outbox.c: mail send's build, send and settle on a RAM card, with the fake SMTP
-# server (docs/design/email-send.md §4, §5.2, §7).
-add_executable(test_mail_outbox test_mail_outbox.c smtp_fake_server.c
-    ${SOS_ROOT}/src/mail/outbox.c ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
-    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
-    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
-target_include_directories(test_mail_outbox PRIVATE ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test_mail_outbox PRIVATE wolfcrypt_host)
-add_test(NAME mail_outbox COMMAND test_mail_outbox)
-
-# src/mail/mail_cmd.c, mail_send.c, mail_read.c: the mail commands' jobs, with a stub shell
-# and the fake servers (#516).
-set(MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/mail_cmd.c ${SOS_ROOT}/src/mail/mail_send.c
-    ${SOS_ROOT}/src/mail/mail_read.c)
-foreach(f account answered change draft folder folderlist header imap_cmd imap_parse maildir mail_net mail_owner mailpath mail_save
-        message mime_b64 mime_cs mime_enc mime_hdr mime_html mime_parse mime_qp
-        mime_text mime_view mutf7 outbox reply reply_mark session smtp smtp_conn smtp_reply starttls state store summary sync
-        index)
-    list(APPEND MAIL_ALL_SOURCES ${SOS_ROOT}/src/mail/${f}.c)
-endforeach()
-add_executable(test_mail_cmd test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
-    mail_fake_server.c
-    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
-    ${SOS_ROOT}/src/files/stage.c
-    ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-    ${FS_MEM_SRC})
-target_include_directories(test_mail_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail ${SOS_ROOT}/src
-    ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(test_mail_cmd PRIVATE FS_MEM_ENTRIES=4096)
-target_link_libraries(test_mail_cmd PRIVATE wolfcrypt_host)
-add_test(NAME mail_cmd COMMAND test_mail_cmd)
-# And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1161): the same
-# cases with the mail commands' HEAP_BULK blocks in the pool, then which blocks those are, a
-# full pool's fallback and the sync's admission counting SRAM's part only.
-add_executable(test_mail_cmd_psram test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
-    mail_fake_server.c
-    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
-    ${SOS_ROOT}/src/files/stage.c
-    ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC}
-    ${FS_MEM_SRC})
-target_include_directories(test_mail_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
-    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(test_mail_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096)
-set_target_properties(test_mail_cmd_psram PROPERTIES SOS_BOARD_PLUS2 ON)
-target_link_libraries(test_mail_cmd_psram PRIVATE wolfcrypt_host)
-add_test(NAME mail_cmd_psram COMMAND test_mail_cmd_psram)
-# The same as the Pico 2 W's build makes it (ext4, no SOS_BOARD_PLUS2): the blocks that hold file
-# handles (FS_HEAP_FILES, #1166) stay HEAP_INTERNAL, so the reserve a fallback keeps doesn't apply.
-add_executable(test_mail_cmd_psram_pico2 test_mail_cmd.c mail_cmd_stubs.c smtp_fake_server.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
-    mail_fake_server.c
-    ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
-    ${SOS_ROOT}/src/files/stage.c
-    ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC}
-    ${FS_MEM_SRC})
-target_include_directories(test_mail_cmd_psram_pico2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
-    ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(test_mail_cmd_psram_pico2 PRIVATE SOS_PSHEAP_RESET=1 SOS_MAIL_PSRAM=1
-    FS_MEM_ENTRIES=4096)
-target_link_libraries(test_mail_cmd_psram_pico2 PRIVATE wolfcrypt_host)
-add_test(NAME mail_cmd_psram_pico2 COMMAND test_mail_cmd_psram_pico2)
-
-# tests/mail_fake_server.c itself: what phase 2d's tests and fuzzer lean on.
+# tests/mail_fake_server.c itself: what the sync's tests and fuzzer lean on.
 add_executable(test_mail_fake_server test_mail_fake_server.c mail_fake_server.c)
 target_include_directories(test_mail_fake_server PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_fake_server COMMAND test_mail_fake_server)
-# src/mail/mime_view.c: the render job, through the file layer over its card in memory
-# (FS_MEM_SRC; over ext4 as its twin), with the MIME fixtures.
-add_executable(test_mime_view test_mime_view.c ${SOS_ROOT}/src/mail/mime_view.c ${SOS_ROOT}/src/mail/mime_text.c
-    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/mail/mime_html.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${FS_MEM_SRC})
-target_include_directories(test_mime_view PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mime_view PRIVATE
-    MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
-add_test(NAME mime_view COMMAND test_mime_view)
-# src/mail/mail_save.c: `mail save` over the layer's card in memory (over ext4 as its twin), with
-# the real staging helper.
-add_executable(test_mail_save test_mail_save.c ${SOS_ROOT}/src/mail/mail_save.c ${SOS_ROOT}/src/mail/mailpath.c
-    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/stage.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${FS_MEM_SRC})
-target_include_directories(test_mail_save PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_mail_save PRIVATE FS_MEM_ENTRIES=512)   # every number taken
-add_test(NAME mail_save COMMAND test_mail_save)
 # src/files/stage.c: staged writes, one rename over the target, and the sweep that empties the
 # staging directories (docs/design/fs-layout.md §4); its ext4 twin cuts the power after every
 # write of a commit and of a sweep.
@@ -3366,7 +3165,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
-            ${SOS_ROOT}/src/script/script_mail_ask.c
+            
             ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
@@ -3385,8 +3184,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         add_test(NAME script_requests COMMAND test_script_requests)
         foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1
-                    SOS_HAVE_MAIL=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
             endif()
         endforeach()
     endif()
@@ -3407,23 +3205,13 @@ sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
-sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
 sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(mail_state ${SOS_ROOT}/src/mail/state.c)
 sos_fuzz(mail_folderlist ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/folder.c
     ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
-# src/mail/sync.c against a hostile server (mail_fake_server.c, #430), through the file layer on
-# its card in memory (FS_MEM_SRC, room for 256 entries); on ext4 itself, test_mail_sync's twin.
-sos_fuzz(mail_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/sync.c
-    ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-    ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_MEM_SRC})
-sos_fuzz_use(mail_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 # The mail program's: its state and requests, and its sync against the same server, over files of the PC's (tmpfs).
 sos_fuzz(mail_app_state ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/src/mail/maildir.c)
 sos_fuzz_use(mail_app_state INCLUDE ${SOS_ROOT}/apps/mail)
@@ -3431,20 +3219,6 @@ sos_fuzz(mail_app_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT
     ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
     ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 sos_fuzz_use(mail_app_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/apps/mail)
-# src/mail/change.c and sync.c's push (phase 2d): local changes cut at every card step, pushed
-# against a hostile server; on the same card (on ext4 itself, test_mail_change's twin).
-sos_fuzz(mail_push ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/src/mail/change.c
-    ${SOS_ROOT}/src/mail/sync.c ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c
-    ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
-    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/files/stage.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
-    ${SOS_ROOT}/src/core/heaptag.c ${MAIL_SUMMARY_SOURCES} ${FS_MEM_SRC})
-sos_fuzz_use(mail_push INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
-foreach (t mail_sync mail_push)
-    target_compile_definitions(replay_${t} PRIVATE FS_MEM_ENTRIES=256)
-    if (SOS_FUZZ)
-        target_compile_definitions(fuzz_${t} PRIVATE FS_MEM_ENTRIES=256)
-    endif()
-endforeach()
 sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.
 sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
@@ -3911,7 +3685,7 @@ foreach(t ${sos_test_targets})
     endif()
     get_target_property(srcs ${t} SOURCES)
     foreach(s ${srcs})
-        if(s MATCHES "/src/(files/files|files/ls|files/tar|tls/certstore|tls/certadd|net/http|files/sdcard|shell/shell|mail/mail_read|mail/mail_send)\\.c$")
+        if(s MATCHES "/src/(files/files|files/ls|files/tar|tls/certstore|tls/certadd|net/http|files/sdcard|shell/shell)\\.c$")
             target_link_libraries(${t} PRIVATE tzshow_host)
             break()
         endif()
@@ -3943,11 +3717,7 @@ target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_gzip_psram PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
-target_sources(test_mail_cmd_psram PRIVATE stub_shell_waits.c)
-target_sources(test_mail_cmd_psram_pico2 PRIVATE stub_shell_waits.c)
-target_sources(test_mail_cmd PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
-target_sources(test_mime_view PRIVATE stub_shell_waits.c)
 target_sources(test_rm PRIVATE stub_shell_waits.c)
 target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
@@ -4023,7 +3793,7 @@ sos_ext4_twin(test_tar_limits xf_remembers_what_mem_limit_tar_sets)
 sos_ext4_twin(test_files)
 # These two run with the RAM disk's check of itself (SOS_RAMDISK_VERIFY, ext4_ramdisk.h): what
 # it puts back at a reset, goes back to at a power cut and gives e2fsck to read is held to whole
-# copies. test_files changes cards, test_mail_outbox cuts the power.
+# copies. test_files changes cards.
 set_tests_properties(files_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
 sos_ext4_twin(test_rm)
 sos_ext4_twin(test_sftp_fs)
@@ -4147,50 +3917,6 @@ if (TARGET test_tz_install)
     sos_ext4_twin(test_man_install)
 endif()
 sos_ext4_twin(test_script_held)
-sos_ext4_twin(test_mime_view)
-sos_ext4_twin(test_mail_save)
-if (TARGET test_mail_outbox)
-    sos_ext4_twin(test_mail_outbox)
-    set_tests_properties(mail_outbox_ext4 PROPERTIES ENVIRONMENT SOS_RAMDISK_VERIFY=1)
-endif()
-# The case that cuts every change at every step and stops the sync after it at every point
-# (425 rounds, about 33 s) is a sweep beside the rest (about 12 s).
-sos_ext4_twin(test_mail_change NO_TEST)
-sos_split_test(mail_change_ext4 test_mail_change_ext4
-    every_stop=every_change_of_many_cut_then_a_stopped_sync_then_a_complete_one)
-sos_ext4_twin(test_mailbox)
-# The listing of a folder of 300 stopped at every pass, five ways (60 rounds, about 33 s): a sweep
-# beside the rest (about 40 s).
-sos_ext4_twin(test_mail_reader NO_TEST)
-sos_split_test(mail_reader_ext4 test_mail_reader_ext4
-    every_pass=a_limit_stopped_at_any_pass_shows_every_message)
-if (TARGET test_mail_cmd)
-    sos_ext4_twin(test_mail_cmd)
-endif()
-# src/script/script_mail.c: sos.mail on core 0, over the mail commands' world; its answers read
-# into a Lua table, as a script gets them.
-if (TARGET test_mail_cmd AND TARGET lua_host)
-    add_executable(test_script_mail test_script_mail.c mail_cmd_stubs.c smtp_fake_server.c
-        mail_fake_server.c ${SOS_ROOT}/src/script/script_mail.c ${SOS_ROOT}/src/script/script_mail_ask.c
-        ${SOS_ROOT}/src/lua/lua_info.c ${SOS_ROOT}/src/lua/lua_mail.c ${SOS_ROOT}/src/script/script_info.c
-        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${MAIL_ALL_SOURCES} ${SOS_ROOT}/src/time/tzrule.c
-        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/shell/termtext.c stub_shell_waits.c ${FS_MEM_SRC})
-    target_include_directories(test_script_mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs_mail
-        ${SOS_ROOT}/src ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(test_script_mail PRIVATE FS_MEM_ENTRIES=4096)
-    target_link_libraries(test_script_mail PRIVATE wolfcrypt_host lua_host tzshow_host)
-    add_test(NAME script_mail COMMAND test_script_mail)
-    sos_ext4_twin(test_script_mail)
-endif()
-# Each power-cut sweep (one sync's writes, 30 s to 110 s) is its own case, the first sync's in
-# two (its even and odd cuts), beside the rest.
-sos_ext4_twin(test_mail_sync NO_TEST)
-sos_split_test(mail_sync_ext4 test_mail_sync_ext4
-    cuts_first_even=the_index_through_power_cuts_even
-    cuts_first_odd=the_index_through_power_cuts_odd
-    cuts_backfill=the_index_through_power_cuts_in_a_backfill
-    cuts_old_new=the_index_through_power_cuts_past_an_old_idx_new)
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)
 sos_ext4_twin(test_owners)
@@ -4327,9 +4053,8 @@ endif()
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
-    "^fs_ext4_cuts_(appends|rewrites|soak)" "^mail_sync_ext4_cuts_" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^fs_ext4_(grouped_)?failures$" "^mail_sync_ext4$" "^stage_ext4$"
-    "^mail_change_ext4_every_stop$" "^mail_reader_ext4_every_pass$")
+    "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
+    "^fs_ext4$" "^fs_ext4_(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved
 # their trees from (cmake/deps.cmake).

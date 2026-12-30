@@ -352,7 +352,7 @@ configuration and the files its card needs.
 
 1. Write the provisioning file: `just setup-provision`. This needs a Wi-Fi network, a key for
    `root` and a console password. The board trusts no root certificates
-   until it has a roots file, and HTTPS, mail and time sync need one: run `just bundle-root-certs`
+   until it has a roots file, and HTTPS, programs' connections and time sync need one: run `just bundle-root-certs`
    and add `roots_file = roots.pem`.
 2. Run `just provision-all <preset>` (then a serial, a file and an SSH host, each optional). It
    shows what it would write and asks. It waits for the board to join the network, compares the

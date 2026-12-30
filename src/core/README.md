@@ -224,7 +224,7 @@ Two layers:
     from the end of flash (`SETREC_SECTOR_FROM_END()`, `setrecords.h`).
   - **Nothing saved** (a new board, or after `config reset`): `config_defaults()`, with no network
     and no trusted keys. The firmware carries no configuration of its own.
-  - **The owner secret** ties encrypted cards (`files/cardkey.h`), saved mail passwords and the two
+  - **The owner secret** ties encrypted cards (`files/cardkey.h`), saved secrets and the two
     other records to this identity. It is made with the identity: at the first save, or when a
     provisioned record is taken over. What an earlier owner left is erased just before that. `config
     reset` destroys it.
