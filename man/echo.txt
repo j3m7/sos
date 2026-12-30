@@ -8,7 +8,8 @@ DESCRIPTION
     Prints the text and a newline, with -n only the text. The words are
     printed with single spaces between them; quote the text to keep its spaces
     or to print an apostrophe or one of | > < & ;: echo "a   b", echo "it's"
-    (QUOTING in 'man intro').
+    (QUOTING in 'man intro'). 'echo *' prints the names in the directory
+    (PATTERNS there).
 
     -n counts in front of the text only, any other word with a '-' is text
     ('echo -x' prints it). -e, for \n and the like in the text, isn't here and

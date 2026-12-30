@@ -97,8 +97,9 @@ typedef struct {
 #define SHELL_SCREEN   0x80    // runs only in the foreground: a full-screen program (edit, more,
                                // man), chat, logout, attach, the job commands. Refused with `&`,
                                // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
-#define SHELL_GLOB     0x100   // its argument words are paths: a pattern in one is expanded into
-                               // the names that match (docs/design/globbing.md §3.1)
+#define SHELL_GLOB     0x100   // its argument words are paths: a pattern that can't be looked up
+                               // refuses the line. In any other command it stays as typed then
+                               // (docs/design/globbing.md §3.1)
 #define SHELL_GLOB_DEST 0x200  // with SHELL_GLOB: its last path word is a destination that must
                                // match one name: cp and mv (globbing.md §3.1)
 #define SHELL_PREFIX   0x400   // a word in front of a command line, not a command: `time` (#1001).
@@ -404,6 +405,7 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
+    bool raw_full;              // shell_raw_pass_full() was called in this pass
     shell_ahead_t ahead;        // input typed while a job ran
     shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
@@ -965,6 +967,9 @@ int shell_read_bytes(shell_t *sh, void *buf, size_t len);
 // A job is running or typed-ahead input is waiting to run: the foreground's, or a background job
 // that can go on (not one paused at its held-output limit). What keeps a detached shell alive.
 bool shell_busy(const shell_t *sh);
+// From a full-screen program's key handler: it has done a pass's work. The keys not yet given to it
+// wait for the next pass, which comes at once, in the order typed.
+void shell_raw_pass_full(shell_t *sh);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
 // KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
 void shell_raw_key(shell_t *sh, int key);
