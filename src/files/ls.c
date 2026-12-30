@@ -308,6 +308,8 @@ static __attribute__((noinline)) void ls_arg(shell_t *sh, ls_job_t *j) {
     fs_err_t err;
     if (!path_resolve(j->cwd, arg, path, PATH_LEN)) {
         failed(sh, j, "path too long");
+    } else if ((err = asdir_dots(files_cred(sh), j->cwd, arg)) != FS_OK) {
+        failed(sh, j, fs_strerror(err));
     } else if (!strcmp(path, "/")) {
         j->next++;
         return;

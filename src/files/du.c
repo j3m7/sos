@@ -12,6 +12,7 @@
 // directory's own space isn't counted. The walk reads the card through the
 // file layer as the shell (files_cred()).
 
+#include "files/asdir.h"
 #include "files/du.h"
 
 #include <stdio.h>
@@ -339,6 +340,23 @@ static void run_du(shell_t *sh, int argc, char **argv) {
     j->cluster = vol.unit;
     j->cur = 0;
     j->who = files_cred(sh);
+    // A path whose ".." can't be followed (asdir.h) is said and left out; the rest are walked.
+    int n = 0;
+    for (int k = 0; k < j->nargs; k++) {
+        fs_err_t walk = asdir_dots(j->who, j->cwd, j->arg[k]);
+        if (walk == FS_OK) {
+            j->arg[n++] = j->arg[k];
+        } else {
+            files_say(sh, true, "du: ", j->arg[k], ": ", fs_strerror(walk), NULL);
+            shell_job_failed(sh);
+        }
+    }
+    j->nargs = n;
+    if (!n) {
+        heap_release(HEAP_FILES, (void *)names);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
     start_walk(j);
     j->hold = files_hold();
     shell_run_job(sh, du_step, j);

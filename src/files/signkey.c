@@ -80,7 +80,7 @@ static const char *write_new(shell_t *sh, signkey_job_t *j) {
 
 static const char *read_key(shell_t *sh, signkey_job_t *j) {
     const char *why = NULL;
-    fs_err_t err = asdir_check(files_cred(sh), j->name, j->path);
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, j->name, j->path);
     if (err != FS_OK)
         return fs_strerror(err);
     j->key = keyload_open(files_cred(sh), j->path, &why);

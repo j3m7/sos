@@ -294,13 +294,20 @@ void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
 }
 
 // Resolve an argument against the shell's working directory and make sure the card is mounted.
-static bool resolve(shell_t *sh, const char *arg, char *out) {
+static bool resolve(shell_t *sh, const char *cmd, const char *arg, char *out) {
     if (!path_resolve(sh->cwd, arg ? arg : "", out, PATH_LEN)) {
         shell_eprintf(sh, "path too long\n");
         shell_job_failed(sh);
         return false;
     }
-    return sdcard_mount(sh);                // says why, and fails the command, if it can't
+    if (!sdcard_mount(sh))
+        return false;                       // (it said why, and failed the command)
+    fs_err_t err = asdir_dots(files_cred(sh), sh->cwd, arg ? arg : "");
+    if (err != FS_OK) {
+        files_say(sh, true, cmd, arg, ": ", fs_strerror(err), NULL);
+        shell_job_failed(sh);
+    }
+    return err == FS_OK;
 }
 
 // What is at `path`, looked up as `who`: its kind (fs_kind_t), or minus the lookup's error (no
@@ -548,7 +555,7 @@ static void cmd_cd(shell_t *sh, const char *arg) {
     char home[SHELL_PATH_MAX];
     if (!arg)                           // `cd` alone: the user's home ("/" with none, or no card)
         files_home_dir(shell_uid(sh), shell_user(sh), home, sizeof(home));
-    if (!resolve(sh, arg ? arg : home, path))
+    if (!resolve(sh, "cd: ", arg ? arg : home, path))
         return;
     if (strlen(path) >= sizeof(sh->cwd)) {
         shell_eprintf(sh, "cd: path too long (%u characters at most)\n",
@@ -597,8 +604,9 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
     }
     // "x/." and "x/.." are never a new name. ('..' is taken off as text: "nodir/.." says the
     // directory exists, where Linux says there is no nodir. Nothing is made either way.)
-    fs_err_t err;
-    if (path_ends_in_dots(arg)) {
+    fs_err_t err = asdir_dots(files_cred(sh), dir, arg);
+    if (err != FS_OK) {
+    } else if (path_ends_in_dots(arg)) {
         err = kind_at(files_cred(sh), path) >= 0 || !strcmp(path, "/") ? FS_EXIST : FS_NOENT;
     } else {
         files_note_change(sh, path);
@@ -650,10 +658,16 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         shell_job_failed(sh);
         return false;
     }
+    const fs_cred_t *who = files_cred(sh);
+    fs_err_t walk = asdir_dots(who, cwd, to);
+    if (walk != FS_OK) {
+        files_say(sh, true, cmd, ": ", to, ": ", fs_strerror(walk), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
     if (!many) {
         // `cp f x/`: x must be a directory. Only a directory that moves may be named so while x
         // is still missing (`mv d new/`). A source that is missing is the call's to report.
-        const fs_cred_t *who = files_cred(sh);
         if (path_names_dir(to) && !is_dir(who, dst)) {
             int from = kind_at(who, src), at = kind_at(who, dst);
             // Any other failed lookup (permission) is the call's to report too.
@@ -692,7 +706,7 @@ static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
         shell_job_failed(sh);
         return false;
     }
-    if (!is_dir(files_cred(sh), dir)) {
+    if (asdir_dots(files_cred(sh), sh->cwd, to) != FS_OK || !is_dir(files_cred(sh), dir)) {
         files_say(sh, true, cmd, ": ", to, ": not a directory (several sources go into one)",
                   NULL);
         shell_job_failed(sh);
@@ -736,7 +750,7 @@ static bool mv_one(shell_t *sh, mv_job_t *j, int k) {
         return false;
     }
     // Nothing is moved by the name "." or "..": `mv d/typo/.. x` would move d.
-    fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), a, src);
+    fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), cwd, a, src);
     if (as_typed != FS_OK) {
         files_say(sh, true, "mv: ", a, ": ",
                   as_typed == FS_INVAL ? "'.' and '..' can't be moved" : fs_strerror(as_typed),
@@ -874,7 +888,7 @@ struct pipe_file {
 
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card) {
     char abs[PATH_LEN];
-    if (!resolve(sh, name, abs))
+    if (!resolve(sh, "", name, abs))
         return false;
     // `> x/` makes and writes no file, whatever is at x (Linux: "Is a directory").
     if (path_names_dir(name)) {
@@ -1004,7 +1018,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
     fs_err_t err = FS_INVAL;
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
-    else if ((err = asdir_check(files_cred(sh), arg, path)) != FS_OK ||
+    else if ((err = asdir_check(files_cred(sh), j->dir, arg, path)) != FS_OK ||
              (err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
         files_say(sh, true, j->who, ": ", arg, ": ", fs_strerror(err), NULL);
     if (err == FS_OK) {
@@ -1200,7 +1214,7 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
-    fs_err_t err = asdir_check(who, a, src);
+    fs_err_t err = asdir_check(who, j->dir, a, src);
     if (err == FS_OK)
         err = fs_open(&j->src, who, src, FS_O_READ);
     if (err != FS_OK) {

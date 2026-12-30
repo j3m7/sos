@@ -3,6 +3,7 @@
 //
 // See glob_fs.h.
 
+#include "files/asdir.h"
 #include "files/glob_fs.h"
 
 #include <string.h>
@@ -62,6 +63,8 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
         return GLOB_OPEN_NONE;              // too long to be a name anything could open
     if (too_slow(r))
         return GLOB_OPEN_FAILED;
+    if (asdir_dots(files_cred(r->sh), r->sh->cwd, path) != FS_OK)
+        return GLOB_OPEN_NONE;              // "nosuch/../*" matches nothing
     // Read as the shell: the cred says whose handle it is (§4.6 rule 4); reading needs no right.
     fs_err_t err = fs_opendir(&r->dir, files_cred(r->sh), r->path);
     r->open = err == FS_OK;

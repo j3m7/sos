@@ -4,6 +4,7 @@
 // See tail.h. The card is read through the file layer as the shell (files_cred()); results are
 // worded by fs_strerror().
 
+#include "files/asdir.h"
 #include "files/tail.h"
 
 #include <stddef.h>
@@ -112,7 +113,9 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     const fs_cred_t *who = files_cred(sh);
     bool dir = false;
     uint64_t size = 0;
-    fs_err_t err = stat_at(who, j->path, &dir, &size);
+    fs_err_t err = asdir_dots(who, sh->cwd, j->name);
+    if (err == FS_OK)
+        err = stat_at(who, j->path, &dir, &size);
     if (err == FS_OK && dir)
         err = FS_ISDIR;
     else if (err == FS_OK && path_names_dir(j->name))

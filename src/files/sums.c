@@ -168,7 +168,7 @@ static const char *start_hash(sums_job_t *j) {
 static const char *open_file(const fs_cred_t *who, sums_job_t *j, const char *typed,
                              const char *path, bool *missing) {
     *missing = false;
-    fs_err_t err = asdir_check(who, typed, path);
+    fs_err_t err = asdir_check(who, j->dir, typed, path);
     if (err == FS_OK)
         err = fs_open(&j->f, who, path, FS_O_READ);
     if (err == FS_ISDIR)
@@ -613,7 +613,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
             return;
         }
         const fs_cred_t *who = files_cred(sh);
-        fs_err_t err = asdir_check(who, j->list_name, path);
+        fs_err_t err = asdir_check(who, sh->cwd, j->list_name, path);
         if (err == FS_OK)
             err = fs_open(&j->list->f, who, path, FS_O_READ);
         if (err != FS_OK) {

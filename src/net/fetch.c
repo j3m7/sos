@@ -520,6 +520,11 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
         return false;
     // The shell's cred, kept for the job's steps: the same whatever becomes of the session.
     j->who = files_cred(sh);
+    fs_err_t walk = asdir_dots(j->who, sh->cwd, file ? file : "");
+    if (walk != FS_OK) {
+        shell_eprintf(sh, "fetch: %s: %s\n", file, fs_strerror(walk));
+        return false;
+    }
     uint8_t kind;
     bool dir = !strcmp(j->path, "/") || (kind_at(j->who, j->path, &kind) == FS_OK &&
                                          kind == FS_KIND_DIR);
