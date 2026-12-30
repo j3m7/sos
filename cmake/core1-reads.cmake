@@ -37,8 +37,8 @@ set(side "${side}|/src/script/script_(core1|codec|http_ask)\\.c\\.o$")
 # Names the script side holds without reading what is there:
 #   __sf         the C library's three streams: lua_fp.c stores their addresses in its own state,
 #                whose conversions never use a stream;
-#   _impure_ptr  Lua's luaL_loadfilex(), for standard input in place of a file: SOS's loadfile and
-#                dofile are its own (lua_core1.c) and never ask for it.
+#   _impure_ptr  Lua's luaL_loadfilex(), for standard input in place of a file: nothing calls it, so
+#                the linker leaves it out, but its object still names this.
 set(named_only "^(__sf|_impure_ptr)$")
 
 execute_process(COMMAND "${NM}" "${ELF}" OUTPUT_VARIABLE symbols ERROR_VARIABLE error

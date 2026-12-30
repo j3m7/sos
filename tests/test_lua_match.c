@@ -14,6 +14,7 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "lua/lua_package.h"
 #include "test.h"
 
 static unsigned ticks;
@@ -169,7 +170,7 @@ TEST_MAIN(
     luaL_requiref(L, "string", luaopen_string, 1);
     luaL_requiref(L, "table", luaopen_table, 1);
     luaL_requiref(L, "math", luaopen_math, 1);
-    luaL_requiref(L, "package", luaopen_package, 1);
+    luaL_requiref(L, "package", lua_package_open, 1);
     lua_pop(L, 5);
     RUN(a_backtracking_match_is_stopped);
     RUN(a_long_match_nobody_stops_is_unaffected);

@@ -34,13 +34,6 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 #include "lua/lua_seed.h"
 #define time(t)                         sos_lua_time(t)
 
-// The environment: a board has none, and the C library's getenv() reads its own state in core 0's
-// memory, which a script without privilege may not (docs/design/script-box.md §4). loadlib.c asks
-// for LUA_PATH and LUA_CPATH when a state opens: the defaults below are the answer. <stdlib.h>
-// first, so its prototype keeps the real name. (os.getenv is SOS's own, lua_os.c.)
-#include <stdlib.h>
-#define getenv(name)                    ((void)(name), (char *)NULL)
-
 // Nested C calls: each pcall, callback from C (string.gsub, table.sort, load), metamethod,
 // coroutine and parser nesting level uses core 1's C stack (32 KB, CORE1_STACK). Plain
 // Lua-to-Lua calls don't count. Measured per level on the board (`mem` after a script):
@@ -88,6 +81,13 @@ void sos_lua_resuming(struct lua_State *co);
 #ifdef SOS_LUA_COROLIB
 #define lua_resume(co, from, n, r)      sos_lua_resume((co), (from), (n), (r))
 #define lua_closethread(co, from)       sos_lua_closethread((co), (from))
+#endif
+
+// lbaselib.c's dofile and loadfile read files with C stdio, which isn't the SD card: lua_core1.c takes both
+// away, and here they don't bring luaL_loadfilex() with them (SOS_LUA_BASELIB is defined for that file only,
+// in CMakeLists.txt). lauxlib.h declares it with its name in parentheses.
+#ifdef SOS_LUA_BASELIB
+#define luaL_loadfilex(L, name, mode)   ((void)(name), (void)(mode), lua_pushliteral((L), "no files"), LUA_ERRFILE)
 #endif
 
 // lua_close() calls this after its last Lua code and before it frees the state: the tick stops

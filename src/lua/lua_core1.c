@@ -56,6 +56,7 @@
 #include "lua/lua_screen.h"
 #include "lua/lua_mem.h"
 #include "lua/lua_os.h"
+#include "lua/lua_package.h"
 #if SOS_HAVE_FILES
 #include "lua/lua_file.h"
 #include "lua/lua_lfs.h"
@@ -1424,7 +1425,7 @@ static int l_xpcall(lua_State *L) {
 
 // --- require: modules from the SD card --------------------------------------------------------
 //
-// The standard package library, with its file searchers replaced: package.searchers is
+// The package library (lua_package.h) with a searcher of the card: package.searchers is
 // {preload, sd}. The sd searcher tries each template of package.path in turn ('?' replaced by the
 // module name, '.' in the name by '/'), reading files through core 0. Text only:
 // no precompiled chunks, and no C modules (no package.loadlib, empty cpath).
@@ -1501,21 +1502,16 @@ static int l_searchpath(lua_State *L) {
     return 2;
 }
 
+// The two that read files. (No loadlib: no C modules.)
 static void setup_package(lua_State *L) {
     lua_getglobal(L, LUA_LOADLIBNAME);
-    lua_pushnil(L);
-    lua_setfield(L, -2, "loadlib");                     // no C modules
     lua_pushcfunction(L, l_searchpath);
     lua_setfield(L, -2, "searchpath");
     lua_getfield(L, -1, "searchers");
-    lua_createtable(L, 2, 0);
-    lua_rawgeti(L, -2, 1);                              // keep package.preload's searcher
-    lua_rawseti(L, -2, 1);
-    lua_pushvalue(L, -3);
+    lua_pushvalue(L, -2);
     lua_pushcclosure(L, searcher_sd, 1);
-    lua_rawseti(L, -2, 2);
-    lua_setfield(L, -3, "searchers");
-    lua_pop(L, 2);                                      // old searchers, package
+    lua_rawseti(L, -2, 2);                              // after package.preload's
+    lua_pop(L, 2);                                      // searchers, package
 }
 
 // --- sos.stdin: what is piped into the script (#336) -----------------------------------------
@@ -1643,7 +1639,7 @@ static void open_libs(lua_State *L) {
         {LUA_GNAME, luaopen_base},          {LUA_COLIBNAME, luaopen_coroutine},
         {LUA_TABLIBNAME, luaopen_table},    {LUA_STRLIBNAME, luaopen_string},
         {LUA_MATHLIBNAME, luaopen_math},    {LUA_UTF8LIBNAME, luaopen_utf8},
-        {LUA_LOADLIBNAME, luaopen_package}, {"sos", open_sos},
+        {LUA_LOADLIBNAME, lua_package_open}, {"sos", open_sos},
         {LUA_OSLIBNAME, open_os},
 #if SOS_HAVE_FILES
         {LUA_IOLIBNAME, open_io},

@@ -2270,29 +2270,17 @@ endif()
 # src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
 # firmware (cmake/deps.cmake, included above).
 if (EXISTS ${LUA_ROOT}/lua.h)
-# lstrlib.c is compiled from src/lua/lstrlib_sos.c: Lua's, with a stop check in the pattern
-    # matcher (#483; the difference is src/lua/patches/lstrlib-tick.patch). The copy was made from
-    # the upstream file with this SHA-256; a Lua update that changes it must make the copy again.
-    set(SOS_LSTRLIB_UPSTREAM_SHA256 a8de67c6e3dfb773fdc0a599f887f559864a7061c1e633ec48a4e093fbd5dd72)
-    function(sos_check_lstrlib root)
-        file(SHA256 ${root}/lstrlib.c have)
-        if (NOT have STREQUAL SOS_LSTRLIB_UPSTREAM_SHA256)
-            message(FATAL_ERROR "${root}/lstrlib.c is not the one src/lua/lstrlib_sos.c was made "
-                "from (#483). Make the copy again: cp ${root}/lstrlib.c src/lua/lstrlib_sos.c, apply "
-                "src/lua/patches/lstrlib-tick.patch by hand (patch -p0 or an editor), regenerate the "
-                "patch with diff -u, and record the new SHA-256 (sha256sum ${root}/lstrlib.c) in "
-                "SOS_LSTRLIB_UPSTREAM_SHA256 in CMakeLists.txt and tests/CMakeLists.txt.")
-        endif()
-    endfunction()
-    sos_check_lstrlib(${LUA_ROOT})
+    include(${SOS_ROOT}/cmake/lua-copies.cmake)
+    sos_check_lua_copies()
     set(LUA_HOST_SOURCES)
     foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib loadlib)
+              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
         list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
     endforeach()
-    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_libtick.c)
-    # The loops of ltablib.c and loadlib.c check for a stop, as in the firmware (src/lua/lua_libtick.h).
-    set_source_files_properties(${LUA_ROOT}/ltablib.c ${LUA_ROOT}/loadlib.c PROPERTIES COMPILE_OPTIONS
+    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_libtick.c
+        ${SOS_ROOT}/src/lua/lua_package.c)
+    # The loops of ltablib.c check for a stop, as in the firmware (src/lua/lua_libtick.h).
+    set_source_files_properties(${LUA_ROOT}/ltablib.c PROPERTIES COMPILE_OPTIONS
         "-include;${SOS_ROOT}/src/lua/lua_libtick.h")
     add_library(lua_host STATIC ${LUA_HOST_SOURCES})
     target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
@@ -2362,9 +2350,9 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # fixed and the cache of strings, which goes by addresses, has one place, so that tables and memory
     # are the same in every run.
     set(LUA_CORE1_VM)
-    foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lmathlib ltablib
-              lutf8lib loadlib)
+    foreach(f lapi lcode lctype ldebug ldo lfunc lgc llex lmem lobject lopcodes lparser
+              lstate lstring ltable ltm lvm lzio lauxlib lbaselib lmathlib ltablib
+              lutf8lib)
         list(APPEND LUA_CORE1_VM ${LUA_ROOT}/${f}.c)
     endforeach()
     # core/core1_statics.h with sections, as on the board: a start clears Lua's.
@@ -2375,8 +2363,9 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         ${SOS_ROOT}/src)
     target_compile_definitions(lua_core1_vm PRIVATE STRCACHE_N=1 STRCACHE_M=1)
     target_compile_options(lua_core1_vm PRIVATE -w "-Dluai_makeseed()=1u" "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
-    # Not the source files' own properties: lua_host compiles ltablib.c and loadlib.c too, with
-    # the same loops that check for a stop (above).
+    # Not the source files' own properties: lua_host compiles ltablib.c too, with the same loops that
+    # check for a stop (above). SOS_LUA_BASELIB means something with lua_port.h only.
+    set_source_files_properties(${LUA_ROOT}/lbaselib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_BASELIB)
     add_library(lua_core1_coro OBJECT ${LUA_ROOT}/lcorolib.c)
     target_include_directories(lua_core1_coro PRIVATE ${LUA_CORE1_INCLUDE}
         ${LUA_ROOT} ${SOS_ROOT}/src)
