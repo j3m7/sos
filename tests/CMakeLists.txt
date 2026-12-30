@@ -730,6 +730,10 @@ add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
 add_test(NAME poweroff COMMAND test_poweroff)
 
+add_executable(test_restart test_restart.c ${SOS_ROOT}/src/core/restart.c)
+target_include_directories(test_restart PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME restart COMMAND test_restart)
+
 add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/apps/mail/proto/session.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c
     ${SOS_ROOT}/apps/mail/proto/imap_parse.c ${SOS_ROOT}/apps/mail/proto/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)

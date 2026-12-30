@@ -828,6 +828,9 @@ void shell_show_input(shell_t *sh);
 // typed meanwhile is kept and processed afterwards (like a terminal's type-ahead); Ctrl-C
 // cancels the job and drops it.
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
+// The end of a command that asked for a restart (core/restart.h): no prompt, and no further line of
+// this shell, before the board restarts.
+void shell_wait_restart(shell_t *sh);
 // What a step about to return true (more to do) may say about its next step
 // (docs/design/wake-on-event.md §3.4). Without a call, the job is stepped again within 5 ms in
 // the foreground, and its turn in the background comes as soon, as the loop's old sleep paced it. Several calls in one step combine: ready

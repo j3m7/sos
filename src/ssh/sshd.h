@@ -35,6 +35,11 @@ bool sshd_running(void);
 // more (the board's owner secret was destroyed).
 void sshd_stop(void);
 
+// Before a restart (core/restart.h), outside every shell's step, again and again: tells each session's
+// client `why` and starts closing it, as `logout` does, a login that has just finished included, and
+// serves the connections. True while a session is still to close. Shells stay until sshd_poll().
+bool sshd_end_all(const char *why);
+
 // The host key's fingerprint ("SHA256:..."), once started.
 const char *sshd_host_fingerprint(void);
 
