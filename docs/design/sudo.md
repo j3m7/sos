@@ -295,7 +295,7 @@ The password is wiped as soon as the check has started.
 ## 10. Build plan
 
 Each step is a PR, and only the last gives anyone new rights. Steps 1 to 3 don't depend on each other.
-No release between step 1 and step 4: going back to older firmware (§4.3) is a trap from step 1 on, and
+All four are in. No release came between step 1 and step 4: going back to older firmware (§4.3) is a trap from step 1 on, and
 `sudo` is there only from step 4.
 
 1. **The list** (§4; built): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
