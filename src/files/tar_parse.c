@@ -117,6 +117,7 @@ static void pax_name(tar_t *t, const char *v, size_t vlen, char *buf, bool *set)
 static bool pax_records(tar_t *t) {
     const char *b = t->meta_buf;
     size_t len = t->meta_len, p = 0;
+    bool sparse_named = false;          // GNU.sparse.name is the name; `path` then isn't
     while (p < len) {
         size_t rlen = 0, q = p;
         for (; q < len && b[q] >= '0' && b[q] <= '9'; q++) {
@@ -133,8 +134,17 @@ static bool pax_records(tar_t *t) {
             return false;
         size_t klen = (size_t)(eq - key), vlen = (size_t)(end - eq - 1);
         const char *v = eq + 1;
-        if (klen == 4 && !memcmp(key, "path", 4)) {
-            pax_name(t, v, vlen, t->next_name_buf, &t->next_name);
+        if (klen > 11 && !memcmp(key, "GNU.sparse.", 11)) {
+            // The data is a map of the holes and the pieces between them, not the file, and
+            // in one form the header's name is a stand-in too.
+            if (klen == 15 && !memcmp(key, "GNU.sparse.name", 15)) {
+                pax_name(t, v, vlen, t->next_name_buf, &t->next_name);
+                sparse_named = true;
+            }
+            t->next_refused = "sparse file (not supported)";
+        } else if (klen == 4 && !memcmp(key, "path", 4)) {
+            if (!sparse_named)
+                pax_name(t, v, vlen, t->next_name_buf, &t->next_name);
         } else if (klen == 8 && !memcmp(key, "linkpath", 8)) {
             pax_name(t, v, vlen, t->next_link_buf, &t->next_link);
         } else if (klen == 4 && !memcmp(key, "size", 4)) {

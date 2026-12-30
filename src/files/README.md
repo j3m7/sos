@@ -491,7 +491,7 @@ includes, no SOS warnings).
   size, its entries and their data out (`tar_feed()`: header, data pointing into the input, end,
   error). ustar (with its prefix), GNU (`L`/`K` long names, base-256 numbers), pax (`x`: path,
   size, linkpath; `g` skipped) and v7 headers; the checksum unsigned or signed; two zero blocks
-  end it. No allocation: long names and pax records go into fixed buffers (`TAR_NAME_MAX`,
+  end it. An entry with pax `GNU.sparse.*` keys comes `refused`. No allocation: long names and pax records go into fixed buffers (`TAR_NAME_MAX`,
   `TAR_PAX_MAX`), and an entry whose name doesn't fit comes with `refused` set rather than a
   cut name. `tar_name_clean()` is §6.3's name rules as a pure function (leading `/`, `..`, `.`
   and empty components, `path_name_check()` on each component). `tests/test_tar_parse.c` reads
@@ -507,7 +507,8 @@ includes, no SOS warnings).
   it or its data to `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
   over ext4.
 - **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
-  `tar x` and `unzip`. A file's data goes
+  `tar x` and `unzip`. `extract_skip()` (an entry that was to be extracted and isn't) makes the
+  command fail at its end; `extract_pass()` (an existing file, a link) doesn't. A file's data goes
   to its `<name>.part`; with no room for one beside the file within `partname.h`'s 253 bytes
   (`part_name()` says so: a directory path of about 247 bytes or more), to
   `<target>/<cmd>-<8 hex digits>.part` (#1427; archives.md §6.4), which stays private there
