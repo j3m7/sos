@@ -142,6 +142,10 @@ void fshost_close(fshost_t *h, int result);
 void fshost_say(fshost_t *h, bool failed, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 
+// From a view's key: it has done a pass's work, and the keys after this one wait for the next
+// pass (shell_raw_pass_full()).
+void fshost_pass_full(fshost_t *h);
+
 // Ask the terminal for its size again (Ctrl-L, a view's "resize").
 void fshost_ask_size(fshost_t *h);
 // From a view's step that has nothing to do now: a wake of these classes (core/loopwake.h) steps it before its time.

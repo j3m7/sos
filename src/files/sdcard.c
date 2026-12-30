@@ -1511,16 +1511,60 @@ static void adopt_say(const char *line, void *arg) {
 // configuration is taken for this one (files/owners.c, owners_adopt()). Not on a card without the
 // file, which is copied off and formatted (§2.2). Long: each change is a journal transaction, so
 // it runs as the mount's owners' step does.
+static void adopt_now(shell_t *sh, bool lost);
+
+// The answer to `sd adopt lost`'s question; `arg` is the card shown with it (files_card()).
+static void adopt_answered(shell_t *sh, char *answer, void *arg) {
+    if (!answer || strcmp(answer, "yes")) {
+        shell_printf(sh, "not adopted\n");
+        return;
+    }
+    if (files_card_changed((uint32_t)(uintptr_t)arg)) {
+        shell_eprintf(sh, "sd adopt: not done: the card has changed since the question: ask again\n");
+        shell_job_failed(sh);
+        return;
+    }
+    adopt_now(sh, true);
+}
+
 static void cmd_adopt(shell_t *sh, const char *extra) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd adopt");
         return;
     }
-    if (extra) {
-        shell_eprintf(sh, "usage: sd adopt\n");
+    if (extra && strcmp(extra, "lost")) {
+        shell_eprintf(sh, "usage: sd adopt [lost]\n");
         shell_job_failed(sh);
         return;
     }
+    if (!extra) {
+        adopt_now(sh, false);
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    if (!mount(sh)) {
+        shell_eprintf(sh, "sd adopt: no card is mounted\n");
+        shell_job_failed(sh);
+        return;
+    }
+    uint8_t id[CARDKEY_OWNERS_ID_LEN];
+    bool have = cardkey_owner_ready() && cardkey_owners_id(id);
+    bool was_long = long_call;
+    long_call = true;
+    loophold_expected(&sos_loophold);
+    owners_adopt_result_t r = owners_adopt_lost_show(files_cred(sh), have ? id : NULL, adopt_say, sh);
+    long_call = was_long;
+    if (r != OWNERS_ADOPT_DONE) {
+        shell_job_failed(sh);
+        return;
+    }
+    shell_ask(sh, "Take the card for this configuration? Type 'yes': ", false, adopt_answered,
+              (void *)(uintptr_t)files_card());
+}
+
+// Root's: cmd_adopt() asked, and the layer's rule is owners_adopt()'s own.
+static void adopt_now(shell_t *sh, bool lost) {
     if (files_in_use(sh))
         return;
     if (!mount(sh)) {
@@ -1536,8 +1580,8 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     bool was_long = long_call;
     long_call = true;
     loophold_expected(&sos_loophold);
-    owners_adopt_result_t r = owners_adopt(files_cred(sh), have ? id : NULL, users, n,
-                                           cron_switch_all_off, adopt_say, sh, &rep);
+    owners_adopt_result_t r = (lost ? owners_adopt_lost : owners_adopt)(
+        files_cred(sh), have ? id : NULL, users, n, cron_switch_all_off, adopt_say, sh, &rep);
     long_call = was_long;
     if (r == OWNERS_ADOPT_DONE) {
         shell_log_change(sh, "sd: adopt: %u home%s kept, %u given to root (and %u other entries of "
@@ -1658,7 +1702,8 @@ static void cmd_info(shell_t *sh) {
         shell_printf(sh, "owners: this configuration's (adopted)\n");
     else if (o == FS_OWNERS_OTHER && owners_unread() != FS_OK)
         shell_printf(sh, "owners: /sys/owners can't be read (%s): root's alone; 'sd unmount', "
-                         "'sd mount'\n", fs_strerror(owners_unread()));
+                         "'sd mount'; if it stays so, 'sd adopt lost'\n",
+                     fs_strerror(owners_unread()));
     else if (o == FS_OWNERS_NONE || o == FS_OWNERS_OTHER)
         shell_printf(sh, "owners: not adopted, root's alone, nothing runs from it: %s\n",
                      o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY);
@@ -3956,7 +4001,7 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|format [plain] [erase]|"
-                          "adopt|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
+                          "adopt [lost]|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
                           "trim [dry]|\n");
         shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"
                           "detect|group" SD_USAGE_FAULT "]\n");

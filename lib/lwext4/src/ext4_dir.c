@@ -160,8 +160,8 @@ void ext4_dir_set_csum(struct ext4_inode_ref *inode_ref,
  * @param en           Directory entry
  * @return true if the entry is valid
  */
-static bool ext4_dir_en_is_valid(struct ext4_sblock *sb, uint32_t block_size,
-				 uint32_t off_in_block, struct ext4_dir_en *en)
+bool ext4_dir_en_is_valid(struct ext4_sblock *sb, uint32_t block_size,
+			  uint32_t off_in_block, struct ext4_dir_en *en)
 {
 	const uint32_t min_len = sizeof(struct ext4_fake_dir_entry) + 4;
 
@@ -316,6 +316,15 @@ int ext4_dir_iterator_init(struct ext4_dir_iter *it,
 	return r;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_dir.h. */
+int ext4_dir_iterator_step(struct ext4_dir_iter *it)
+{
+	if (!it->curr)
+		return EOK;
+	return ext4_dir_iterator_seek(it, it->curr_off +
+				      ext4_dir_en_get_entry_len(it->curr));
+}
+
 int ext4_dir_iterator_next(struct ext4_dir_iter *it)
 {
 	int r = EOK;
@@ -388,13 +397,6 @@ void ext4_dir_write_entry(struct ext4_sblock *sb, struct ext4_dir_en *en,
 	/* Write name */
 	memcpy(en->name, name, name_len);
 }
-
-/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the most blocks a linear
- * search or insertion walks. A directory past one block has an index on the
- * volumes SOS mounts (lwext4 indexes every directory it makes, Linux the
- * moment one grows a second block), so a larger one without it is damage, or
- * an index found damaged; walking it would read every block in one call. */
-#define EXT4_DIR_LINEAR_MAX 64
 
 int ext4_dir_add_entry(struct ext4_inode_ref *parent, const char *name,
 		       uint32_t name_len, struct ext4_inode_ref *child)
@@ -473,6 +475,26 @@ int ext4_dir_add_entry(struct ext4_inode_ref *parent, const char *name,
 	}
 
 	/* No free block found - needed to allocate next data block */
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a directory that outgrows
+	 * its only block gets an index, as by Linux; and one without an index
+	 * gets no more blocks than are searched. */
+#if CONFIG_DIR_INDEX_ENABLE
+	if (inode_size == block_size && ext4_dir_dx_wanted(sb)) {
+		r = ext4_dir_dx_convert(parent);
+		if (r == EOK) {
+			r = ext4_dir_dx_add_entry(parent, child, name, name_len);
+			return r == EXT4_ERR_BAD_DX_DIR ? EIO : r;
+		}
+		if (r != ENOTSUP)
+			return r;
+	}
+#endif
+	if (total_blocks >= EXT4_DIR_LINEAR_MAX)
+		return ENOSPC;
+	/* A size of no whole blocks is damage: the append would leave a hole. */
+	if (inode_size % block_size)
+		return EIO;
 
 	iblock = 0;
 	fblock = 0;
@@ -682,6 +704,38 @@ bool ext4_dir_block_has_room(struct ext4_sblock *sb, struct ext4_block *blk,
 		off += len;
 	}
 	return false;
+}
+
+int ext4_dir_room_for(struct ext4_inode_ref *dir, const char *name,
+		      uint32_t name_len)
+{
+	struct ext4_sblock *sb = &dir->fs->sb;
+#if CONFIG_DIR_INDEX_ENABLE
+	if (ext4_sb_feature_com(sb, EXT4_FCOM_DIR_INDEX) &&
+	    ext4_inode_has_flag(dir->inode, EXT4_INODE_FLAG_INDEX))
+		return ext4_dir_dx_takes(dir, name, name_len);
+#endif
+	uint64_t blocks = ext4_inode_get_size(sb, dir->inode) /
+			  ext4_sb_get_block_size(sb);
+	if (blocks < EXT4_DIR_LINEAR_MAX)
+		return EOK;
+	for (uint32_t i = 0; i < EXT4_DIR_LINEAR_MAX; i++) {
+		struct ext4_block b;
+		ext4_fsblk_t addr;
+		int r = ext4_dir_get_dblk(dir, i, &addr);
+		if (r != EOK)
+			return r;
+		if (!addr)
+			continue;
+		r = ext4_trans_block_get(dir->fs->bdev, &b, addr);
+		if (r != EOK)
+			return r;
+		bool room = ext4_dir_block_has_room(sb, &b, name_len);
+		r = ext4_block_set(dir->fs->bdev, &b);
+		if (r != EOK || room)
+			return r;
+	}
+	return ENOSPC;
 }
 
 bool ext4_dir_plain_has_room(struct ext4_inode_ref *dir, uint32_t name_len)

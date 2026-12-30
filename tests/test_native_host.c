@@ -535,11 +535,11 @@ static sos_config_t conf;
 const sos_config_t *settings(void) { return &conf; }
 
 static void native(const char *line) {
-    static char words[256];
-    char *argv[40];
+    static char words[8192];
+    static char *argv[NATIVE_WORDS + 8];
     int argc = 0;
     snprintf(words, sizeof words, "%s", line);
-    for (char *w = strtok(words, " "); w && argc < 40; w = strtok(NULL, " "))
+    for (char *w = strtok(words, " "); w && argc < NATIVE_WORDS + 8; w = strtok(NULL, " "))
         argv[argc++] = w;
     said[0] = '\0';
     failed = false;
@@ -811,7 +811,6 @@ TEST(refusals) {
     }
     static const char *const lines[] = {
         "native", "native -m", "native -m 1 /prog", "native -x", "native /none", "native -m 16K /prog",
-        "native /prog 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32",
     };
     for (size_t i = 0; i < sizeof lines / sizeof *lines; i++) {
         fresh();
@@ -819,6 +818,26 @@ TEST(refusals) {
         CHECK(failed && !job && said[0]);
         nothing_held();
     }
+    // Too many words, or too many bytes of them (a pattern's names: up to NATIVE_WORDS with the program's own).
+    for (int bytes = 0; bytes < 2; bytes++)
+        for (int over = 0; over < 2; over++) {
+            char line[8192] = "native /prog";
+            int n = bytes ? (over ? 100 : 50) : NATIVE_WORDS - 1 + over;
+            for (int i = 0; i < n; i++)
+                strcat(line, bytes ? " 1234567890123456789012345678901234567890" : " a");
+            fresh();
+            native(line);
+            if (over) {
+                CHECK(failed && !job && strstr(said, "too many arguments"));
+                nothing_held();
+            } else {
+                CHECK(!failed && job);
+                loaded();
+                core1_ends(NATIVE_EXITED, 0);
+                CHECK(!step(false));
+                nothing_held();
+            }
+        }
     for (int root = 0; root < 2; root++) {      // someone else's, for them alone: root's runs as nobody
         fresh();
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);

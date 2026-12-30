@@ -724,8 +724,12 @@ int ext4_dir_rm(const char *path);
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether directory `dir_ino` has
  * no entry other than "." and "..", as ext4_dir_rm() finds it. The directory is
- * read up to the first other entry. ENOTDIR if the inode isn't a directory. */
-int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, bool *empty);
+ * read up to the first other entry, from *pos (0 at first), at most
+ * EXT4_DIR_EMPTY_BLOCKS blocks: EAGAIN when there are more, and *pos is where
+ * the next call goes on. ENOTDIR if the inode isn't a directory. */
+#define EXT4_DIR_EMPTY_BLOCKS 256
+int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, uint64_t *pos,
+		      bool *empty);
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): one step of shortening directory
  * `index`, which the caller knows to be empty, to the two blocks its removal
@@ -870,7 +874,8 @@ int ext4_dir_entry_at(const char *mount_point, uint32_t dir_ino, uint64_t *off,
  * @param   name         its name, NUL-terminated
  *
  * @return  Standard error code: ENOENT past the last entry, ENOTDIR if the
- *          inode isn't a directory.*/
+ *          inode isn't a directory; EAGAIN after many empty blocks: no entry
+ *          yet, and major, minor and ino are the cursor to go on from.*/
 int ext4_dir_entry_after(const char *mount_point, uint32_t dir_ino, bool first,
 			 uint32_t *major, uint32_t *minor, uint32_t *ino,
 			 uint8_t *type, char name[256]);

@@ -97,6 +97,10 @@ static void log_line(const shell_t *sh, const char *line, bool asked) {
                         line[n] || n > 60 ? " ..." : "", asked ? "" : " (password remembered)");
 }
 
+void sudo_log_name(const shell_t *sh, const char *name) {
+    shell_log_change_as(sh, SHELL_UID_ROOT, "sudo: the pattern in that name gave %.80s", name);
+}
+
 static bool check_step(shell_t *sh, void *arg, bool cancel) {
     char *line = arg;
     if (cancel && !stopped) {

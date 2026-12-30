@@ -15,6 +15,8 @@ sos_hot_files_start = .;
     *fs.c.o(.text.next_entry .text.next_entry.*) /* shared */
     *tlsf.c.o(.text.tlsf_free .text.tlsf_free.*)
 sos_hot_files_end = .;
+*aes.c.o(.text .text.[!w]*)
+*thumb2-aes-asm_c.c.o(.text .text.AES_CBC_*)
 ")
 set(groups "10000200 T sos_hot_lua_start
 10000300 T sos_hot_files_start
