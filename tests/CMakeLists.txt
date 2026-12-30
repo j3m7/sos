@@ -2731,7 +2731,7 @@ add_test(NAME mailbox COMMAND test_mailbox)
 # sync, move, reply and send (mail_cmd.c, mail_send.c and the sync engine, behind the fake IMAP and
 # SMTP servers and a stand-in for TLS, mail_reader_net.c) are the real ones; the terminal side
 # (fsterm.c) is the tiny terminal of termemu.h, and the accounts' store is the test's own.
-set(MAIL_READER_SOURCES test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
+set(MAIL_READER_SOURCES stub_sudo.c test_mail_reader.c stub_version.c ${SOS_ROOT}/src/core/version_text.c
     ${SOS_ROOT}/src/mail/reader.c ${SOS_ROOT}/src/mail/mailbox.c
     ${SOS_ROOT}/src/mail/limit.c ${SOS_ROOT}/src/mail/change.c
     ${SOS_ROOT}/src/mail/state.c ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/folder.c
