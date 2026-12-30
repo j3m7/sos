@@ -30,6 +30,7 @@
 #include "files/imgread.h"
 #include "files/keyload.h"
 #include "files/partname.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "shell/progline.h"
@@ -337,16 +338,22 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
         return refused(sh, j->out_name, "path too long");
     if (fs_stat(files_cred(sh), j->out_path, &st) == FS_OK)
         return refused(sh, j->out_name, "exists; not replaced");
+    if (path_names_dir(j->out_name))
+        return refused(sh, j->out_name, fs_strerror(FS_ISDIR));
     j->key = path_resolve(sh->cwd, j->key_name, path, sizeof(path)) ? keyload_open(files_cred(sh), path, &why) : NULL;
     if (!j->key)
         return refused(sh, j->key_name, why ? why : "path too long");
+    if (asdir_check(files_cred(sh), j->key_name, path) != FS_OK)
+        return refused(sh, j->key_name, fs_strerror(FS_NOTDIR));
     if (!j->key->key.has_private)
         return refused(sh, j->key_name, "only a public half: signing takes the private key");
     if (j->key->shared)
         return refused(sh, j->key_name, "others can read this private key: 'chmod 600' it first");
     if (!path_resolve(sh->cwd, j->names, path, sizeof(path)))
         return refused(sh, j->names, "path too long");
-    fs_err_t err = fs_open(&j->in, files_cred(sh), path, FS_O_READ);
+    fs_err_t err = asdir_check(files_cred(sh), j->names, path);
+    if (err == FS_OK)
+        err = fs_open(&j->in, files_cred(sh), path, FS_O_READ);
     if (err != FS_OK)
         return refused(sh, j->names, fs_strerror(err));
     j->in_open = true;

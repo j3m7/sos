@@ -124,6 +124,7 @@ lint:
     tools/lint-sd-log.py
     tools/lint-fixed-creds.py
     tools/lint-script-core1.sh
+    tools/lint-app-versions.py
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 [positional-arguments]
