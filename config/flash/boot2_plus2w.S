@@ -9,6 +9,16 @@
 //     the chip needs 10 (tSHSL1);
 //   - status register 2 is written only if its quad enable bit is clear, not if any other bit is set.
 //
+// The chip's limits, from its data sheet (W25Q128JV-DTR, revision C, 3.0 to 3.6 V), and what it gets here, which is
+// the same number of system clocks at any speed:
+//                                        limit      150 MHz   218 MHz
+//   clock (FR)                           133 MHz    75        109
+//   deselected between reads (tSHSL1)    10 ns      20.0      13.8     3 system clocks
+//   select to the first clock (tSLCH)    3 ns       6.7       4.6      1
+//   last clock to deselect (tCHSH)       3 ns       6.7       4.6      1 at least
+//   clock low to data (tCLQV)            6 ns       13.3      9.2      2, RXDELAY's 1 with them; the pads' delay
+//                                                                      comes off this
+//
 // It must not depend on where it is, uses the stack only, and has 252 bytes at most.
 
 #include "pico/asm_helper.S"
@@ -20,7 +30,7 @@
 #define CLKDIV 2
 // When a bit is taken, in half system clocks after SCK rises.
 #define RXDELAY 2
-// System clocks more than half an SCK clock: 13.8 ns in all at 218 MHz. The PSRAM's own is the same.
+// System clocks more than half an SCK clock (which is one).
 #define MIN_DESELECT 2
 
 #define CMD_READ 0xeb               // fast read, quad I/O
