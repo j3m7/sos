@@ -127,6 +127,18 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
                                    owners_cron_off_fn cron_off, stage_say_fn say, void *arg,
                                    owners_adopt_report_t *rep);
 
+// `sd adopt lost`: owners_adopt() for a card whose file the mount found and which is now gone or
+// can't be read. owners_adopt() refuses such a card and names this. A card the mount found no file
+// on is refused by both.
+owners_adopt_result_t owners_adopt_lost(const fs_cred_t *who, const uint8_t *ours,
+                                        const owners_user_t *users, unsigned n,
+                                        owners_cron_off_fn cron_off, stage_say_fn say, void *arg,
+                                        owners_adopt_report_t *rep);
+// Before the question: the refusal owners_adopt_lost() would give, said; else OWNERS_ADOPT_DONE,
+// with the homes and the top of the card said.
+owners_adopt_result_t owners_adopt_lost_show(const fs_cred_t *who, const uint8_t *ours,
+                                             stage_say_fn say, void *arg);
+
 // /home/<name> into `out` (`cap` bytes).
 void owners_home(const char *name, char *out, size_t cap);
 

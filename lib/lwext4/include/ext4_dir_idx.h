@@ -95,7 +95,9 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
  * @param ino    In: the cursor's inode; out: the entry's
  * @param type   Out: the entry's type (EXT4_DE_*)
  * @param name   Out: its name, NUL-terminated (256 bytes)
- * @return EOK, ENOENT past the last, EIO for damage, or another error
+ * @return EOK, ENOENT past the last, EIO for damage, EAGAIN when it passed many
+ *         empty blocks and the key to go on from is in major, minor and ino, or
+ *         another error
  */
 int ext4_dir_entry_after_key(struct ext4_inode_ref *dir, bool first,
 			     uint32_t *major, uint32_t *minor, uint32_t *ino,
@@ -111,6 +113,14 @@ void ext4_dir_idx_block_changed(struct ext4_blockdev *bdev, uint64_t lba);
 
 /**@brief The same for whatever a listing remembers (a mount). */
 void ext4_dir_idx_forget(void);
+
+/**@brief Whether an indexed directory takes one more name of `name`'s hash:
+ *        ENOSPC when as many leaves are full of them as are followed. Asked
+ *        before a call changes anything; EOK for a directory without an index,
+ *        or a damaged one. Added by SOS (lib/lwext4/SOS-CHANGES.md).
+ */
+int ext4_dir_dx_takes(struct ext4_inode_ref *dir, const char *name,
+		      uint32_t name_len);
 
 /**@brief Whether ext4_dir_dx_add_entry() of `name` would neither split the
  *        leaf nor grow the index. false also when that can't be told, or on an
