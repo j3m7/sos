@@ -3,7 +3,7 @@
 # in man/ must appear here exactly once, and every topic here must have a page.
 System: intro help which clear uptime load time jobs kill fg bg cron temp power clocks console core1 native make pin version mem health led net ssh ssh-keygen attach dmesg logger log logout sync poweroff reboot crash psram
 Messages: who wall chat
-Configuration: config glitch bootkey secure shred update rootsecret passwd setup hostname user group id key secret
+Configuration: config glitch bootkey secure shred update signkey verify rootsecret passwd setup hostname user group id key secret
 Wi-Fi: wifi ping route fw wg
 Time and TLS: timectl nts tls
 HTTPS: http fetch httpd
