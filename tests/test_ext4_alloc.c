@@ -7,6 +7,8 @@
 //     so a card whose last group is a whole one can be filled, and a file on it appended to;
 //   - "never used" in a group's descriptor counts only on a volume with checksums there;
 //   - a file never gets a reserved inode, the root's or the journal's, whatever the bitmap says;
+//   - blocks another system gave a file past its size are given back with the file, or when it is
+//     emptied;
 //   - on a volume of more than 6 GB every backup is in its group.
 
 #include <fcntl.h>
@@ -177,6 +179,47 @@ TEST(a_hint_outside_the_volume_is_no_error) {
     }
 }
 
+// The same through the file layer: 4 bytes far into a file with a hole before them, on a volume that
+// is shorter than the place it would like for the file's start.
+TEST(a_write_far_before_a_files_blocks) {
+    if (!ramdisk_have_e2fsck() || system("debugfs -V >/dev/null 2>&1") != 0)
+        return;
+    static const char image[] = "ext4-alloc-hole.img", host[] = "ext4-alloc-hole.host";
+    start(32 * MB);
+    fs_unmount();
+    FILE *f = fopen(host, "wb");
+    CHECK(f && fseek(f, 16 << 20, SEEK_SET) == 0 && fwrite("tail", 1, 4, f) == 4);
+    fclose(f);
+    f = fopen(image, "wb");
+    CHECK(f && fwrite(rd.image, 1, (size_t)rd.bytes, f) == rd.bytes);
+    fclose(f);
+    char cmd[200];
+    snprintf(cmd, sizeof(cmd), "debugfs -w -R 'write %s u' %s >/dev/null 2>&1", host, image);
+    CHECK_EQ(system(cmd), 0);
+    f = fopen(image, "rb");
+    CHECK(f && fread(rd.image, 1, (size_t)rd.bytes, f) == rd.bytes);
+    fclose(f);
+    unlink(image);
+    unlink(host);
+    mount_it();
+    fs_file_t h;
+    size_t n = 0;
+    char back[5] = "";
+    CHECK_EQ(fs_open(&h, &FS_ROOT, "/u", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_write(&h, "head", 4, &n), FS_OK);
+    CHECK_EQ(fs_seek(&h, 0), FS_OK);
+    CHECK_EQ(fs_read(&h, back, 4, &n), FS_OK);
+    CHECK(strcmp(back, "head") == 0);
+    CHECK_EQ(fs_seek(&h, 16 << 20), FS_OK);
+    CHECK_EQ(fs_read(&h, back, 4, &n), FS_OK);
+    CHECK(strcmp(back, "tail") == 0);
+    CHECK_EQ(fs_close(&h), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    sound();
+    ramdisk_close(&rd);
+}
+
 // The flags of a group's descriptor: 1 its inodes were never used, 2 its blocks, 4 its inode table
 // is made.
 TEST(a_group_in_use_that_says_never_used) {
@@ -273,6 +316,70 @@ TEST(a_file_never_gets_a_reserved_inode) {
     }
 }
 
+// A file with `past` preallocated blocks and `size` bytes, from e2fsprogs' debugfs; removed, emptied
+// by an open, or cut to one byte.
+TEST(blocks_past_the_size_come_back) {
+    if (!ramdisk_have_e2fsck() || system("debugfs -V >/dev/null 2>&1") != 0)
+        return;
+    static const unsigned pasts[] = { 4, 128, 512, 1500 }, sizes[] = { 0, 10, 5000 };
+    for (unsigned c = 0; c < 4 * 3 * 3; c++) {
+        const unsigned past = pasts[c % 4], size = sizes[c / 4 % 3], how = c / 12;
+        start(32 * MB);
+        if (size)
+            CHECK_EQ(write_file("/u", size, 'u'), FS_OK);
+        else
+            CHECK_EQ(write_file("/u", 0, 0), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        struct ext4_mount_stats before, after;
+        CHECK_EQ(ext4_mount_point_stats("/", &before), EOK);
+        fs_unmount();
+        static const char image[] = "ext4-alloc-past.img";
+        FILE *f = fopen(image, "wb");
+        CHECK(f && fwrite(rd.image, 1, (size_t)rd.bytes, f) == rd.bytes);
+        fclose(f);
+        char cmd[200];
+        const unsigned from = (size + 4095) / 4096;
+        snprintf(cmd, sizeof(cmd), "debugfs -w -R 'fallocate /u %u %u' %s >/dev/null 2>&1", from,
+                 from + past - 1, image);
+        CHECK_EQ(system(cmd), 0);
+        snprintf(cmd, sizeof(cmd), "debugfs -w -R 'set_inode_field /u size %u' %s >/dev/null 2>&1",
+                 size, image);
+        CHECK_EQ(system(cmd), 0);
+        f = fopen(image, "rb");
+        CHECK(f && fread(rd.image, 1, (size_t)rd.bytes, f) == rd.bytes);
+        fclose(f);
+        unlink(image);
+        sound();
+
+        mount_it();
+        fs_file_t h;
+        if (how == 0) {
+            CHECK_EQ(fs_remove(&FS_ROOT, "/u"), FS_OK);
+        } else if (how == 1) {
+            CHECK_EQ(fs_open(&h, &FS_ROOT, "/u", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+            CHECK_EQ(fs_close(&h), FS_OK);
+        } else if (size && past < 200) {        // a longer cut is refused, as elsewhere
+            CHECK_EQ(fs_open(&h, &FS_ROOT, "/u", FS_O_WRITE), FS_OK);
+            CHECK_EQ(fs_seek(&h, 1), FS_OK);
+            CHECK_EQ(fs_truncate(&h), FS_OK);
+            CHECK_EQ(fs_close(&h), FS_OK);
+            CHECK(holds("/u", 1, 'u'));
+        }
+        bool more = true;
+        for (int i = 0; more && i < 50; i++)
+            CHECK_EQ(fs_background(&more), FS_OK);
+        CHECK(!more);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(ext4_mount_point_stats("/", &after), EOK);
+        if (how < 2)                            // the removal directory takes two or three
+            CHECK(after.free_blocks_count + 3 >= before.free_blocks_count);
+        fs_unmount();
+        sound();
+        ramdisk_close(&rd);
+    }
+}
+
 // Backups are in groups 1 and the powers of 3, 5 and 7: here up to group 49, 6.1 GB into the
 // volume. The image is a file with holes in the build directory.
 TEST(every_backup_superblock_is_in_its_group) {
@@ -306,8 +413,10 @@ TEST_MAIN(
     fs_ext4_group_set(&group_off);
     RUN(a_card_is_filled_to_its_last_block);
     RUN(a_hint_outside_the_volume_is_no_error);
+    RUN(a_write_far_before_a_files_blocks);
     RUN(a_group_in_use_that_says_never_used);
     RUN(a_group_never_used_is_made_where_descriptors_have_checksums);
     RUN(a_file_never_gets_a_reserved_inode);
+    RUN(blocks_past_the_size_come_back);
     RUN(every_backup_superblock_is_in_its_group);
 )

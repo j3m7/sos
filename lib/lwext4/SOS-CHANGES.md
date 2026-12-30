@@ -106,6 +106,11 @@ two sizes, holes included. With the changes:
   the new one, and the block map's release loop ran for about 4 billion blocks.
 A sparse file SOS made (none so far) is removed in fewer transactions the same way.
 
+A file's blocks may also reach past its size: another system preallocated them (`fallocate -n`). A
+truncation, an emptying open and a removal cut from where they end (`ext4_fs_cut_from()`), in the same
+steps; the size stays the smaller of the old and the new one. For a directory it is the size, as
+before. `tests/test_ext4_alloc.c`.
+
 ### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as an option.
@@ -782,8 +787,9 @@ SOS's fix, a candidate for upstream.
 
 The place was a product of 32-bit numbers. On a volume of more than 6 GB (4 KB blocks) the backups of
 the groups from 49 on were written low in the volume, before anything else was there, and were missing
-in their groups. The main superblock and the first backups were right. A volume made before the
-change keeps its missing backups; nothing else is wrong with it.
+in their groups. The main superblock was right, and the first backups, but for the group
+number in one or two of them on a volume of more than 90 GB. A volume made before the change keeps
+its missing backups; nothing else is wrong with it.
 
 `tests/test_ext4_alloc.c`.
 

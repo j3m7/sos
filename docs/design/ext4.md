@@ -2335,8 +2335,9 @@ backends.
   replace there is `FS_NOSPC`, since both of its names need room. A file whose flags forbid
   cutting it (append-only, immutable: another system's) is never queued, and lwext4 refuses its
   removal as before; one that gets such a flag after it was queued is passed over, so one entry
-  can't hold up the rest. Any other step failure but memory, the card or room, and blocks more
-  than a step past a queued file's size, are damage: the card goes read-only (decision 34).
+  can't hold up the rest. Any other step failure but memory, the card or room, and blocks
+  still there past where a step cut, are damage: the card goes read-only (decision 34). Blocks past a
+  file's size, which another system preallocated, are cut like the others.
   A non-directory named `/.removing` is damage likewise (SOS formats its cards). A replace is
   `FS_OK` once its rename commits, whatever removing a short displaced file then meets.
   `fs_rename()`'s `FS_RENAME_REPLACE` replaces a file through `ext4_frename_replace()`, and the

@@ -531,8 +531,8 @@ from the volume's free blocks as the unmounted, held card's block bitmaps say (t
 be one `sd trim` accepts: shape, empty journal, consistent bitmaps). The region is the start of
 the free run that holds the most whole erase units (aligned inward to the card's unit, the
 unit assumed 4 MB when the card gives none), so an erase of it never reaches a neighbour; with no
-whole unit in any run it is the longest free run, and nothing is erased. Groups never used
-(BLOCK_UNINIT) are left alone, as in trim. Writes and reads go through the raw hold, on the
+whole unit in any run it is the longest free run, and nothing is erased. Groups marked as
+never used (BLOCK_UNINIT) are left alone, as in trim. Writes and reads go through the raw hold, on the
 card's own sectors (`sdcard_hold_write_raw()`, `_read_raw()`), so there is no decryption: it
 measures the card. The file system never sees the blocks: they are free before, during and
 after. On an encrypted card the test data is plain and the erased blocks read as garbage, which

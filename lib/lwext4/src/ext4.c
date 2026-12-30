@@ -1120,11 +1120,13 @@ static int ext4_trunc_inode(struct ext4_mountpoint *mp,
 	if (r != EOK)
 		return r;
 
-	inode_size = ext4_inode_get_size(&fs->sb, inode_ref.inode);
-	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): what one transaction
-	 * may cut, by the block groups the blocks lie in too. */
-	uint64_t step_to;
-	r = ext4_fs_truncate_step(&inode_ref, new_size, &step_to);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): from the last block, also
+	 * past the size; and what one transaction may cut, by the block groups
+	 * the blocks lie in too. */
+	uint64_t step_to = new_size;
+	r = ext4_fs_cut_from(&inode_ref, &inode_size);
+	if (r == EOK)
+		r = ext4_fs_truncate_step(&inode_ref, new_size, &step_to);
 	/* A directory's removal is one transaction, as it was: its caller has
 	 * unlinked it already. ext4_dir_cut() shortens a long one before. */
 	if (ext4_inode_is_type(&fs->sb, inode_ref.inode,
@@ -2291,10 +2293,12 @@ static int ext4_ftruncate_no_lock(ext4_file *file, uint64_t size)
 
 	/*Sync file size*/
 	file->fsize = ext4_inode_get_size(&file->mp->fs.sb, ref.inode);
-	if (file->fsize <= size) {
-		r = EOK;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): blocks past the size are
+	 * cut too. */
+	uint64_t from;
+	r = ext4_fs_cut_from(&ref, &from);
+	if (r != EOK || from <= size)
 		goto Finish;
-	}
 
 	/*Start write back cache mode.*/
 	r = ext4_block_cache_write_back(file->mp->fs.bdev, 1);
@@ -2303,7 +2307,8 @@ static int ext4_ftruncate_no_lock(ext4_file *file, uint64_t size)
 
 	r = ext4_trunc_inode(file->mp, ref.index, size);
 	if (r == EOK) {
-		file->fsize = size;
+		if (file->fsize > size)
+			file->fsize = size;
 		if (file->fpos > size)
 			file->fpos = size;
 	}
