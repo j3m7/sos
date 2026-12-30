@@ -316,9 +316,9 @@ TEST(grep_text_is_one_word_and_may_start_with_a_dash) {
     CHECK_STR(run("grep 'a|b'", "a|b\nab\n"), "a|b\n");             // a quoted '|' is text
     // More than one word (sh would take the rest for files): the usage, nothing opened.
     CHECK(!open_stages("grep last fox"));
-    CHECK_STR(said, "usage: <command> | grep [-v] [-i] [-n] <text>\n");
+    CHECK_STR(said, "usage: <command> | grep [-vinq] <text>\n");
     CHECK(!open_stages("grep ''"));                                 // an empty text
-    CHECK_STR(said, "usage: <command> | grep [-v] [-i] [-n] <text>\n");
+    CHECK_STR(said, "usage: <command> | grep [-vinq] <text>\n");
 }
 
 TEST(grep_cuts_long_lines_into_pieces) {
@@ -566,7 +566,7 @@ TEST(stages_that_do_not_parse_say_why) {
     static const struct {
         const char *stages, *says;
     } bad[] = {
-        {"grep", "usage: <command> | grep [-v] [-i] [-n] <text>\n"},
+        {"grep", "usage: <command> | grep [-vinq] <text>\n"},
         {"grep -v -n", "usage: <command> | grep"},
         {"grep 01234567890123456789012345678901234567890123456789012345678901234",
          "grep: the text is longer than 64 bytes\n"},

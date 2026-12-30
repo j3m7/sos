@@ -510,7 +510,7 @@ static void cmd_help(shell_t *sh) {
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
     shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
-    shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
+    shell_printf(sh, "<command> | grep [-vinq] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [-n <n>]  the first / last n lines (10); | wc counts\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "grep|head|tail|wc ... <file>...  the same over files (tail reads only ends)\n");
@@ -2438,7 +2438,7 @@ static void run_filter(shell_t *sh, int argc, char **argv, const char *form) {
 #endif
     shell_job_misused(sh);
 }
-// head's and wc's options first: an unknown one is said, as the filter would.
+// The filter's options first: an unknown one is said, as the filter would.
 static void run_counter(shell_t *sh, int argc, char **argv, const char *known, const char *form) {
     options_t o;
     options_begin(&o, argc, argv, known);
@@ -2450,7 +2450,7 @@ static void run_counter(shell_t *sh, int argc, char **argv, const char *known, c
     run_filter(sh, argc, argv, form);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {
-    run_filter(sh, argc, argv, "grep [-v] [-i] [-n] <text>");
+    run_counter(sh, argc, argv, GREP_OPTIONS, "grep [-vinq] <text>");
 }
 static void run_head(shell_t *sh, int argc, char **argv) {
     run_counter(sh, argc, argv, HEAD_OPTIONS, "head [-n <lines>]");

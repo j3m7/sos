@@ -4079,7 +4079,7 @@ TEST(pipe_stage_that_does_not_parse_runs_nothing) {
     start(&io_plain);
     type("x | grep\r");
     CHECK_EQ(n_executed, 0);
-    CHECK_OUT("x | grep\nusage: <command> | grep [-v] [-i] [-n] <text>\nsos> ");
+    CHECK_OUT("x | grep\nusage: <command> | grep [-vinq] <text>\nsos> ");
     clear_out();
     type("job | head x | more\r");
     CHECK_EQ(n_executed, 0);
