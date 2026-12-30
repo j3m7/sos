@@ -3125,11 +3125,12 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         // What its callback says of its line isn't the foreground's, which may be running.
         shell_job_t *j = &sh->job;
         chain_t *const chain = j->chain;
-        const bool failed = j->failed, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
+        const bool failed = j->failed, misused = j->misused, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
         j->chain = NULL;
         bg_unask(sh, e);
         j->chain = chain;
         j->failed = failed;
+        j->misused = misused;
         j->cut = cut;
         j->pipe.failed = pfailed;
         j->pipe.broken = broken;
