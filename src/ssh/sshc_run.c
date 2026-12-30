@@ -419,8 +419,11 @@ static bool step(shell_t *sh, void *arg, bool cancel) {
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
     run_t *r = arg;
-    if (r != run)
+    if (r != run) {
+        if (answer)
+            keyprov_wipe(answer, strlen(answer));
         return;
+    }
     if (!answer) {                      // Ctrl-C, the session's end, or another shell took over
         if (!r->aside)
             shell_job_failed(sh);
@@ -434,15 +437,20 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
             finish(r);
             return;
         }
-    } else if (sshc_poll(r->c) == SSHC_PASSWORD)
-        sshc_password(r->c, answer);
-    else if (strcmp(answer, "yes")) {
-        shell_eprintf(sh, "Not trusted: nothing was sent to it.\n");
-        shell_job_failed(sh);
-        finish(r);
-        return;
-    } else if (!trust(sh, r))
-        return;
+    } else {
+        bool password = sshc_poll(r->c) == SSHC_PASSWORD, yes = !strcmp(answer, "yes");
+        if (password)
+            sshc_password(r->c, answer);
+        keyprov_wipe(answer, strlen(answer));   // the shell's line keeps no copy
+        if (!password && !yes) {
+            shell_eprintf(sh, "Not trusted: nothing was sent to it.\n");
+            shell_job_failed(sh);
+            finish(r);
+            return;
+        }
+        if (!password && !trust(sh, r))
+            return;
+    }
     shell_run_job(sh, step, r);
 }
 

@@ -25,6 +25,8 @@
 #define ROOM_ALL (3096 + 2048)
 #define ROOM_SEND (1952 + 2048)
 
+static uint32_t client_window = 0x200000;       // what logged_in()'s channel opens with
+
 static uint8_t msgs[4096];
 static size_t nmsgs;
 
@@ -75,7 +77,7 @@ static ssh_session_t *logged_in(void) {
     *p++ = 90;                                      // CHANNEL_OPEN "session"
     p = putstr(p, "session", 7);
     p = put32(p, 0);
-    p = put32(p, 0x200000);
+    p = put32(p, client_window);
     p = put32(p, 0x8000);
     msg(b, (size_t)(p - b));
     p = b;
@@ -285,7 +287,68 @@ TEST(a_paste_larger_than_the_input_buffer_arrives_whole) {
     end();
 }
 
+// A client that reads slowly: its window opens a little at a time.
+#define OPENED 256
+static uint64_t opens_next;
+static void opens_slowly(void) {
+    fake_all_ack();
+    if (time_us_64() < opens_next)
+        return;
+    opens_next = time_us_64() + 450 * 1000;
+    uint8_t b[16], *p = b;
+    *p++ = 93;                                      // CHANNEL_WINDOW_ADJUST
+    p = put32(p, 0);
+    p = put32(p, OPENED);
+    msg(b, (size_t)(p - b));
+    deliver();
+}
+
+// Many lines printed in one pass, each of which gets its room in time: together they wait no longer
+// than SSH_PASS_WAIT_US. The next pass has its whole wait again.
+TEST(the_writes_of_one_pass_wait_a_second_together) {
+    static char line[100];
+    memset(line, 'l', sizeof(line));
+    client_window = 0;
+    ssh_session_t *ss = logged_in();
+    sh_stack_room(ROOM_ALL);
+    opens_next = time_us_64() + 450 * 1000;
+    fake_sleep_hook = opens_slowly;
+    uint64_t t0 = time_us_64();
+    unsigned waited = 0, whole = 0;
+    for (int i = 0; i < 300; i++) {
+        fake_pass_begin();                          // the fake's limit on sleeps only: no server pass
+        uint64_t a = time_us_64();
+        whole += ssh_session_write(ss, line, sizeof(line)) == (int)sizeof(line);
+        waited += time_us_64() != a;
+    }
+    uint64_t took = time_us_64() - t0;
+    CHECK(waited >= 3 && whole > 80);               // some got their room, and then no more waiting
+    CHECK(took >= 1000 * 1000 && took < 1010 * 1000);
+    CHECK(ss->output_stalled);
+
+    fake_sleep_hook = NULL;                         // the client reads everything
+    uint8_t b[16], *p = b;
+    *p++ = 93;
+    p = put32(p, 0);
+    p = put32(p, 0x100000);
+    msg(b, (size_t)(p - b));
+    deliver();
+    for (int i = 0; i < 12 && ss->output_stalled; i++) {
+        fake_all_ack();
+        passes(2);
+    }
+    CHECK(!ss->output_stalled);
+    fill(ss);
+    passes(1);
+    CHECK_EQ(ssh_ringbuffer_free(&ss->rb_out), 0u);
+    took = write_one(ss);
+    CHECK(took >= 500 * 1000 && took < 510 * 1000);
+    client_window = 0x200000;
+    end();
+}
+
 TEST_MAIN(
+    RUN(the_writes_of_one_pass_wait_a_second_together);
     RUN(with_room_the_write_takes_input_in_while_it_waits);
     RUN(with_room_only_to_send_the_input_waits_for_the_main_loop);
     RUN(with_room_only_to_send_acks_make_room);

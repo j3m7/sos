@@ -171,6 +171,8 @@
    session moving for up to SSH_WRITE_WAIT_US before giving up on a client that isn't reading. */
 #define SSH_OUTPUT_RESERVE_DIV 2
 #define SSH_WRITE_WAIT_US (500 * 1000)
+/* And all of one session's writes between two passes of ssh_server_service() together. */
+#define SSH_PASS_WAIT_US (1000 * 1000)
 /* A logged-in session takes no more input while wolfSSH holds more output than this, waiting for
    room in TCP (output_held()). Two channel packets: ordinary output leaves less than one behind,
    and a key exchange's packets beside it fit too, so what is typed (Ctrl-C), window adjusts and
@@ -2385,6 +2387,7 @@ void ssh_server_service(ssh_server_t *st)
 	for (unsigned i = 0; i < st->max_sessions; i++) {
 		ssh_session_t *ss = &st->sessions[i];
 		session_progress_t before = session_progress(ss);
+		ss->write_waited_us = 0;
 		ssh_session_service(ss);
 		/* Work the service left for the next pass (more input to decrypt, a reply to send)
 		   has no event behind it: the next pass comes at once, but only after progress in
@@ -2643,7 +2646,8 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 		return -1;	/* an SFTP session: no shell output (ssh_session_login_buffers()) */
 
 	/* rb_out is only used in thread context; send_cb takes the lwIP lock itself. */
-	uint64_t deadline = 0;
+	uint64_t deadline = 0, wait_start = 0;
+	uint32_t allowed = 0;		/* what this write may wait */
 	size_t room = 0;		/* stack, measured once the ring is found full */
 	while (written < length && ss->cstate == CS_CONNECT) {
 		size_t len = ssh_ringbuffer_free(&ss->rb_out);
@@ -2654,7 +2658,12 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 			if (ss->output_stalled || ss->peer_closed)
 				break;	/* client not reading (or gone): drop without waiting */
 			if (!deadline) {
-				deadline = time_us_64() + SSH_WRITE_WAIT_US;
+				allowed = ss->write_waited_us < SSH_PASS_WAIT_US ?
+					SSH_PASS_WAIT_US - ss->write_waited_us : 0;
+				if (allowed > SSH_WRITE_WAIT_US)
+					allowed = SSH_WRITE_WAIT_US;
+				wait_start = time_us_64();
+				deadline = wait_start + allowed;
 				room = stackmon_room();
 			}
 			if (room < SSH_STACK_SEND + SSH_STACK_IRQ_RESERVE) {
@@ -2663,15 +2672,19 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 				ss->output_stalled = true;
 				break;
 			}
-			if (time_us_64() > deadline) {
+			if (time_us_64() >= deadline) {
 				/* Without taking input in, a window adjust from the client waits too: it
 				   may be reading after all. */
-				if (room >= SSH_STACK_INPUT + SSH_STACK_IRQ_RESERVE) {
-					LOG_MSG(LOG_NOTICE, "SSH session %u: client not reading, dropping "
-						"output", ss->index + 1);
-				} else {
+				if (room < SSH_STACK_INPUT + SSH_STACK_IRQ_RESERVE) {
 					LOG_MSG(LOG_NOTICE, "SSH session %u: output dropped (no room made "
 						"while the client's input waited)", ss->index + 1);
+				} else if (allowed < SSH_WRITE_WAIT_US) {
+					LOG_MSG(LOG_NOTICE, "SSH session %u: output dropped (waited %u ms "
+						"for the client already)", ss->index + 1,
+						(unsigned)(SSH_PASS_WAIT_US / 1000));
+				} else {
+					LOG_MSG(LOG_NOTICE, "SSH session %u: client not reading, dropping "
+						"output", ss->index + 1);
 				}
 				ss->output_stalled = true;
 				break;
@@ -2692,6 +2705,8 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 		ssh_ringbuffer_add(&ss->rb_out, buf + written, len, false);
 		written += (int)len;
 	}
+	if (deadline)
+		ss->write_waited_us += (uint32_t)(time_us_64() - wait_start);
 	/* Sent by ssh_session_send_output() after the shell has run (or above when rb_out fills):
 	   one write per piece of output would cost one encrypted packet each. */
 	return written;

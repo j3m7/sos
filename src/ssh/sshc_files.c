@@ -62,6 +62,17 @@ static fs_err_t open_own(const sshc_place_t *p, const char *path, fs_file_t *f, 
     return err;
 }
 
+// The same for the known hosts, which are read whole at a time: *why, too, if there are too many.
+static const char too_large[] = "it is larger than 128 KB: take out hosts you don't need, with 'edit'";
+static fs_err_t open_known(const sshc_place_t *p, fs_file_t *f, const char **why) {
+    fs_err_t err = open_own(p, p->known, f, why);
+    if (err == FS_OK && !*why && fs_size(f) > SSHC_KNOWN_FILE_MAX) {
+        fs_close(f);
+        *why = too_large;
+    }
+    return err;
+}
+
 // The directory, made private if it isn't there. NULL, or why it can't be used.
 static const char *make_dir(const sshc_place_t *p) {
     const char *why = NULL;
@@ -85,7 +96,7 @@ const char *sshc_known_look(const sshc_place_t *p, const char *host, uint16_t po
     if (!r)
         return "out of memory";
     const char *why;
-    fs_err_t err = open_own(p, p->known, &r->f, &why);
+    fs_err_t err = open_known(p, &r->f, &why);
     if (err == FS_OK && !why) {
         size_t got;
         while ((err = fs_read(&r->f, r->buf, sizeof(r->buf), &got)) == FS_OK && got)
@@ -114,11 +125,13 @@ const char *sshc_known_add(shell_t *sh, const sshc_place_t *p, const char *host,
         return "out of memory";
     // Does the last line end? An editor may have left it open, and this one would be lost in it.
     bool open_line = false;
-    fs_err_t err = open_own(p, p->known, f, &why);
+    fs_err_t err = open_known(p, f, &why);
     if (err == FS_OK && !why) {
         char last = '\n';
         size_t got;
         uint64_t size = fs_size(f);
+        if (size + 1 + n > SSHC_KNOWN_FILE_MAX)
+            why = too_large;            // it couldn't be read again
         if (size && (err = fs_seek(f, size - 1)) == FS_OK)
             err = fs_read(f, &last, 1, &got);
         open_line = last != '\n';
@@ -177,7 +190,34 @@ typedef struct {
     bool cut;                           // the line is longer than the buffer: never shown or dropped
     char buf[CHUNK];
     char line[KNOWN_LINE_MAX + 1];
+    char put[CHUNK];                    // what goes to `out` next, whole chunks at a time
+    size_t put_len;
 } edit_t;
+
+static fs_err_t put_out(edit_t *e) {
+    size_t did;
+    fs_err_t err = fs_write(&e->out, e->put, e->put_len, &did);
+    if (err == FS_OK && did != e->put_len)
+        err = FS_NOSPC;
+    e->put_len = 0;
+    return err;
+}
+
+static fs_err_t put_more(edit_t *e, const char *s, size_t n) {
+    fs_err_t err = FS_OK;
+    while (err == FS_OK && n) {
+        size_t k = sizeof(e->put) - e->put_len;
+        if (k > n)
+            k = n;
+        memcpy(e->put + e->put_len, s, k);
+        e->put_len += k;
+        s += k;
+        n -= k;
+        if (e->put_len == sizeof(e->put))
+            err = put_out(e);
+    }
+    return err;
+}
 
 const char *sshc_known_edit(shell_t *sh, const sshc_place_t *p, const char *name,
                             void (*show)(shell_t *sh, unsigned number, const char *line),
@@ -187,7 +227,7 @@ const char *sshc_known_edit(shell_t *sh, const sshc_place_t *p, const char *name
     if (!e)
         return "out of memory";
     const char *why;
-    fs_err_t err = open_own(p, p->known, &e->in, &why);
+    fs_err_t err = open_known(p, &e->in, &why);
     if (why || err != FS_OK) {
         heap_release(HEAP_FILES, e);
         return why ? why : err == FS_NOENT ? NULL : fs_strerror(err);
@@ -195,7 +235,7 @@ const char *sshc_known_edit(shell_t *sh, const sshc_place_t *p, const char *name
     if (!show)
         err = open_part(p, p->known, e->part, &e->out);
     bool writing = !show && err == FS_OK;
-    size_t got = 0, put;
+    size_t got = 0;
     unsigned number = 1;
     while (err == FS_OK) {
         err = fs_read(&e->in, e->buf, sizeof(e->buf), &got);
@@ -215,11 +255,9 @@ const char *sshc_known_edit(shell_t *sh, const sshc_place_t *p, const char *name
                 if (show)
                     show(sh, number, e->line);
             } else if (writing && (e->len || !end)) {
-                err = fs_write(&e->out, e->line, e->len, &put);
-                if (err == FS_OK && put == e->len && c == '\n')
-                    err = fs_write(&e->out, "\n", 1, &put);
-                else if (err == FS_OK && put != e->len)
-                    err = FS_NOSPC;
+                err = put_more(e, e->line, e->len);
+                if (err == FS_OK && c == '\n')
+                    err = put_more(e, "\n", 1);
             }
             e->len = 0;
             e->cut = c != '\n';
@@ -234,6 +272,8 @@ const char *sshc_known_edit(shell_t *sh, const sshc_place_t *p, const char *name
             break;
     }
     fs_close(&e->in);
+    if (writing && err == FS_OK && *lines && e->put_len)
+        err = put_out(e);
     if (writing) {
         if (*lines || err != FS_OK)
             err = put_in_place(sh, p, &e->out, e->part, p->known, err);

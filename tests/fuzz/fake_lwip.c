@@ -460,10 +460,14 @@ void cyw43_arch_lwip_end(void) {
         fake_irq();
 }
 
+void (*fake_sleep_hook)(void);
+
 void sleep_us(uint64_t us) {
     if (++sleeps > MAX_SLEEPS)
         die("a service pass keeps sleeping: a spin inside one call");
     now_us += us;
+    if (fake_sleep_hook)
+        fake_sleep_hook();
     fake_irq();
 }
 

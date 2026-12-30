@@ -16,8 +16,8 @@
 #define DNS_WIFI_TRIES  3u
 
 // As dns_gethostbyname(), but never ERR_OK: ERR_INPROGRESS, and `found` is called once, from lwIP's
-// context. ERR_MEM: too many wait. ERR_RTE: Wi-Fi is down or has no servers. ERR_ARG: not a name.
-// The caller holds lwIP's lock.
+// context. ERR_MEM: too many wait, the one whose `found` is running among them. ERR_RTE: Wi-Fi is down
+// or has no servers. ERR_ARG: not a name. The caller holds lwIP's lock.
 err_t dns_wifi_ask(const char *name, dns_found_callback found, void *arg);
 
 #endif

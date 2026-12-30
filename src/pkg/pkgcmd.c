@@ -118,7 +118,7 @@ typedef struct {
     size_t url_len;                 // of the repository's part
     uint32_t got;
     // READ_ARCHIVE and UNPACK.
-    tarread_t arc;
+    tarread_t *arc;                 // 16 KB: only for a run that opens archives (take_turn())
     bool arc_open;
     int reading;                    // READ_ARCHIVE: 0 nothing yet, 1 PKG, 2 PKG.sig
     size_t have;                    // of the text being read
@@ -166,7 +166,7 @@ static const char *kb(uint32_t size) {
 
 static void close_archive(job_t *j) {
     if (j->arc_open)
-        tarread_close(&j->arc);
+        tarread_close(j->arc);
     j->arc_open = false;
 }
 
@@ -201,6 +201,7 @@ static bool job_end(job_t *j) {
         heap_release(HEAP_FILES, j->coming[i]->text);
         heap_release(HEAP_FILES, j->coming[i]);
     }
+    heap_release(HEAP_FILES, j->arc);
     heap_release(HEAP_FILES, j->index);
     heap_release(HEAP_FILES, j->out_text);
     pkgkeys_free(&j->keys);
@@ -362,19 +363,19 @@ static bool scanned(shell_t *sh, job_t *j) {
 
 // One entry of the area's apps/.
 static bool scan(shell_t *sh, job_t *j) {
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone runs commands
+    fs_stat_t *st = &j->put.st;
     if (!j->dir_open)
         return scanned(sh, j);
-    fs_err_t err = fs_readdir(&j->dir, &st);
+    fs_err_t err = fs_readdir(&j->dir, st);
     if (err != FS_OK)
         return give_up(sh, j, "reading the packages", fs_strerror(err));
-    if (!st.name[0])
+    if (!st->name[0])
         return scanned(sh, j);
-    if (st.kind != FS_KIND_DIR || !pkg_name_ok(st.name) ||
-        (j->what == DO_INFO && !j->arg_at && strcmp(st.name, j->arg[0]) != 0))
+    if (st->kind != FS_KIND_DIR || !pkg_name_ok(st->name) ||
+        (j->what == DO_INFO && !j->arg_at && strcmp(st->name, j->arg[0]) != 0))
         return true;
     char name[PKG_NAME_MAX + 1];
-    strcpy(name, st.name);
+    strcpy(name, st->name);
     there_t *t = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*t));
     if (!t)
         return give_up(sh, j, "out of memory", NULL);
@@ -776,7 +777,7 @@ static void consider(job_t *j, const char *name) {
 
 // The directory of the archive that needs it, an entry a call.
 static bool beside(shell_t *sh, job_t *j) {
-    static fs_stat_t st;
+    fs_stat_t *st = &j->put.st;
     if (!j->dir_open) {
         const char *of = j->coming[j->at]->path;
         size_t n = (size_t)(strrchr(of, '/') - of);
@@ -788,9 +789,9 @@ static bool beside(shell_t *sh, job_t *j) {
             j->state = NEEDS;       // it can't be listed: the need stays unmet, and JUDGE says so
         return true;
     }
-    if (fs_readdir(&j->dir, &st) == FS_OK && st.name[0]) {
-        if (st.kind == FS_KIND_FILE)
-            consider(j, st.name);
+    if (fs_readdir(&j->dir, st) == FS_OK && st->name[0]) {
+        if (st->kind == FS_KIND_FILE)
+            consider(j, st->name);
         return true;
     }
     (void)fs_closedir(&j->dir);
@@ -811,8 +812,8 @@ static bool beside(shell_t *sh, job_t *j) {
 // --- checking an archive -------------------------------------------------------------------------
 
 static bool open_archive(shell_t *sh, job_t *j, const coming_t *c) {
-    memset(&j->arc, 0, sizeof(j->arc));
-    j->arc_open = tarread_open(sh, &j->arc, "pkg", j->who, c->path, c->path);
+    memset(j->arc, 0, sizeof(*j->arc));
+    j->arc_open = tarread_open(sh, j->arc, "pkg", j->who, c->path, c->path);
     if (j->arc_open)
         return true;
     shell_job_failed(sh);
@@ -881,11 +882,11 @@ static bool read_whole(shell_t *sh, job_t *j) {
 
 static bool data_piece(shell_t *sh, job_t *j) {
     coming_t *c = j->coming[j->at];
-    size_t n = j->arc.tar.data_len;
+    size_t n = j->arc->tar.data_len;
     if (j->reading == 1)
-        memcpy(c->text + j->have, j->arc.tar.data, n);
+        memcpy(c->text + j->have, j->arc->tar.data, n);
     else if (j->reading == 2)
-        memcpy(c->sig + j->have, j->arc.tar.data, n);
+        memcpy(c->sig + j->have, j->arc->tar.data, n);
     j->have += n;
     if (j->reading == 2 && j->have == c->sig_len)
         return read_whole(sh, j);
@@ -896,7 +897,7 @@ static bool data_piece(shell_t *sh, job_t *j) {
 // directories is passed over.
 static bool header(shell_t *sh, job_t *j) {
     coming_t *c = j->coming[j->at];
-    const tar_entry_t *e = &j->arc.tar.entry;
+    const tar_entry_t *e = &j->arc->tar.entry;
     char name[PKG_PATH_MAX + 1];
     bool stripped;
     if (!e->refused && e->kind == TAR_DIR)
@@ -932,8 +933,8 @@ static bool header(shell_t *sh, job_t *j) {
 
 static bool read_archive(shell_t *sh, job_t *j) {
     coming_t *c = j->coming[j->at];
-    j->arc.writing = false;
-    switch (tarread_step(sh, &j->arc)) {
+    j->arc->writing = false;
+    switch (tarread_step(sh, j->arc)) {
     case TARREAD_ENTRY:
         return header(sh, j);
     case TARREAD_DATA:
@@ -942,7 +943,7 @@ static bool read_archive(shell_t *sh, job_t *j) {
         return j->reading == 1 && j->have == c->len ? read_whole(sh, j)
                                                     : refuse_archive(sh, j, "not a package: it is empty");
     case TARREAD_FAILED:
-        return refuse_archive(sh, j, j->arc.error);
+        return refuse_archive(sh, j, j->arc->error);
     default:
         return true;
     }
@@ -1139,8 +1140,13 @@ static bool judge_one(shell_t *sh, job_t *j, const coming_t *c) {
     }
     if (c->pkg.psram && !pkg_board_has_psram())
         FAULT(c->pkg.name, ": only for a board with PSRAM");
-    if (!have && !j->force && is_there(j, pkgarea_path(&j->area, j->path, "apps/", c->pkg.name)) == FS_OK)
-        FAULT(c->pkg.name, ": ", j->path, " is there and no package's (-f replaces it)");
+    if (!have && !j->force) {
+        fs_err_t err = is_there(j, pkgarea_path(&j->area, j->path, "apps/", c->pkg.name));
+        if (err == FS_OK)
+            FAULT(c->pkg.name, ": ", j->path, " is there and no package's (-f replaces it)");
+        else if (err != FS_NOENT && err != FS_NOPATH)       // it may be there
+            FAULT(c->pkg.name, ": ", j->path, ": ", fs_strerror(err));
+    }
     return true;
 }
 
@@ -1300,7 +1306,7 @@ static const char *end_file(job_t *j) {
 // The next entry: one that PKG lists, not had yet.
 static const char *begin_file(job_t *j, const char **name) {
     const coming_t *c = current(j);
-    const tar_entry_t *e = &j->arc.tar.entry;
+    const tar_entry_t *e = &j->arc->tar.entry;
     bool stripped;
     static char clean[PKG_PATH_MAX + 1];
     *name = e->name;
@@ -1365,8 +1371,8 @@ static bool unpack(shell_t *sh, job_t *j) {
     if (!j->arc_open)
         return begin_unpack(sh, j);
     const char *why = NULL, *name = j->file.path;
-    j->arc.writing = j->out_open;
-    switch (tarread_step(sh, &j->arc)) {
+    j->arc->writing = j->out_open;
+    switch (tarread_step(sh, j->arc)) {
     case TARREAD_ENTRY:
         why = end_file(j);
         if (!why)
@@ -1374,9 +1380,9 @@ static bool unpack(shell_t *sh, job_t *j) {
         break;
     case TARREAD_DATA: {
         size_t put;
-        if (j->hashing && wc_Sha256Update(&j->sha, j->arc.tar.data, (word32)j->arc.tar.data_len) != 0)
+        if (j->hashing && wc_Sha256Update(&j->sha, j->arc->tar.data, (word32)j->arc->tar.data_len) != 0)
             why = "the hash failed";
-        fs_err_t err = j->out_open && !why ? fs_write(&j->out, j->arc.tar.data, j->arc.tar.data_len, &put) : FS_OK;
+        fs_err_t err = j->out_open && !why ? fs_write(&j->out, j->arc->tar.data, j->arc->tar.data_len, &put) : FS_OK;
         if (err != FS_OK)
             why = fs_strerror(err);
         break;
@@ -1388,7 +1394,7 @@ static bool unpack(shell_t *sh, job_t *j) {
         break;
     case TARREAD_FAILED:
         name = current(j)->path;
-        why = j->arc.error;
+        why = j->arc->error;
         break;
     default:
         break;
@@ -1699,11 +1705,14 @@ static bool parse(shell_t *sh, job_t *j, int argc, char **argv) {
     return true;
 }
 
-// What reads or writes archives, or the index, takes the board's one turn for such work, and leaves room.
+// What reads or writes archives, or the index, takes the board's one turn for such work, and leaves room:
+// for the archive's reader and gzip only if it opens archives. The reader is taken here, for the whole run,
+// so that none ends half-way for want of it.
 static bool take_turn(shell_t *sh, job_t *j) {
     if (j->what == DO_LIST || (j->what == DO_INFO && !is_archive(j->arg[0])))
         return true;
-    size_t need = gz_heap_sram();
+    bool archives = j->what == DO_INSTALL || j->what == DO_UPDATE || j->what == DO_INFO;
+    size_t need = archives ? heap_bulk_sram(sizeof(*j->arc)) + gz_heap_sram() : 0;
     if (!heap_admits(need + TARREAD_KEEP)) {
         shell_eprintf(sh, "pkg: not enough memory: needs %u KB more and keeps %u KB free; %u KB free\n",
                       (unsigned)(need / 1024), TARREAD_KEEP / 1024, (unsigned)(heap_free() / 1024));
@@ -1717,6 +1726,11 @@ static bool take_turn(shell_t *sh, job_t *j) {
         return false;
     }
     j->big = shell_job_owner(sh);
+    // Holds file handles and their buffers, as the job does
+    if (archives && !(j->arc = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j->arc)))) {
+        fail(sh, "out of memory");
+        return false;
+    }
     return true;
 }
 

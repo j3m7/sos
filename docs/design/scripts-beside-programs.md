@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-29): **approved by the user; PR 1 and PR 2 of §9 are built, the rest isn't.** (The heartbeat and the note about a failed check move with PR 4: until then one script runs at a time.) §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-29): **approved by the user; PR 1 to PR 3 of §9 are built, the rest isn't.** (The heartbeat and the note about a failed check move with PR 4: until then one script runs at a time.) §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -59,8 +59,8 @@ waits for longer or not at all, and nobody else notices.
 second in a script that computes, by the same alarm. `health` then looks at each script's beats and waits, and not at one record for all of core 1. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
 
 **Core 1's own stack gets smaller.** It is 36 KB, because scripts and card jobs run on it. In places mode the lowest 8 KB are the four places', and the loop above them needs little. A script brings its own stack (§5), so
-places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. How much the loop and its interrupts use
-isn't measured yet; `core1_stack_peak()` will say (§9, PR 3).
+places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. Measured on dev-4
+(2026-12-30, PR 3) after two and four programs, hostile ones and flash writes: the loop and its interrupts 344 bytes of their 4 KB, the deepest place 1,164 of its 2 KB.
 
 **The runner's stack for a script** goes from 4 KB to a place's 2 KB, with interrupts on top. For programs that is enough. For scripts it is measured in PR 4.
 
@@ -236,6 +236,10 @@ There are three kinds of hostile script. The programs in `sdk/tests/hostile` sta
 | QEMU | a change of turns at every instruction of two scripts, variables and registers checked after each; stop, fault and end during it; a stop during a long sleep beside a program that computes; a copy with a pause in the middle |
 | dev-4 | all of the above beside the watchers. The coprocessor, which QEMU doesn't have: two scripts compute doubles while a test build ends their turns after 1 to 200 cycles in the operation |
 
+The scripts, the watchers and what runs them on a board are in `tests/scripts-beside` and `tools/board/beside.py`. On main of 2026-12-30, one script at a time, every Lua script ended as it must on dev-4, and a watcher after each found nothing changed. Python's haven't run on a board yet: that takes a user in the group `python`.
+
+**Not tested: a script that takes the last connection.** It needs a server that boards can reach and that keeps connections open. The PC with the tests is behind an address translation, so that would be a small server on the internet or another board on the same network.
+
 **Each protection is taken out once** to see its test fail: the clearing, the copy, the coprocessor's state, the region with the answers, the check of the HTTP body, a hash for each script.
 
 ## 7. What users see
@@ -347,7 +351,6 @@ All as recommended:
 ## 13. Not verified
 
 - Every time and size marked as estimated, and all of §10's expectations for scripts: they come from programs' figures or from the model.
-- That the loop on core 1 needs no more than 4 KB above the four places.
 - That the coprocessor's six instructions keep a half-done operation while another script uses it in between. The SDK relies on that for an interrupt. The test with 1 to 200 cycles is there for it.
 - That nothing else in the interpreters or the C library holds state for one script only. The check after the link sees names, not what a function keeps for itself; script-box.md §12 has what is known.
 - How long core 0's pass gets with four scripts that all ask.

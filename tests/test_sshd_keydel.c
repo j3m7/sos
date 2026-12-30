@@ -326,6 +326,21 @@ TEST(a_key_without_its_mark_ends_the_session_that_runs_a_root_line) {
     sudo_teardown();
 }
 
+// A session that only remembers the password goes on without it, and doesn't get it back with the mark.
+TEST(a_key_without_its_mark_forgets_the_password) {
+    sudo_setup();
+    slot_shell[ALICE_A]->sh.job.elevated = 0;
+    slot_shell[ALICE_A]->sh.sudo_until_us = slot_shell[BOB_A]->sh.sudo_until_us = UINT64_MAX;
+    sshd_poll();
+    CHECK(slot_shell[ALICE_A]->sh.sudo_until_us);           // the key may
+    cfg.keys[0].uid_count--;
+    sshd_poll();
+    cfg.keys[0].uid_count++;
+    CHECK(!ended(ALICE_A) && slot_shell[ALICE_A] && !slot_shell[ALICE_A]->sh.sudo_until_us);
+    CHECK(slot_shell[BOB_A] && !slot_shell[BOB_A]->sh.sudo_until_us);
+    sudo_teardown();
+}
+
 TEST(a_dropped_session_with_a_root_line_is_told_with_its_key) {
     sudo_setup();
     sessions[ALICE_A].cstate = CS_CLOSING;
@@ -619,6 +634,7 @@ int main(void) {
     RUN(a_key_without_a_comment_is_greeted_by_its_number);
     RUN(trusted_sessions_untouched);
     RUN(a_key_without_its_mark_ends_the_session_that_runs_a_root_line);
+    RUN(a_key_without_its_mark_forgets_the_password);
     RUN(a_dropped_session_with_a_root_line_is_told_with_its_key);
     sshd_stop();
     printf("%d checks, %d failed\n", test_checks, test_failures);
