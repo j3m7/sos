@@ -11,7 +11,7 @@ script runs, and every request are the same code for all.
 | File | What it is |
 |---|---|
 | `script_lang.h` | what core 0 has to know about a language |
-| `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop |
+| `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop. What it knows of a script is one structure, `job_t` |
 | `script_bridge.h` | what the two cores share: the job, the request and its answer, the output ring |
 | `script_core1.c` | core 1's side: every request, output, waiting, web requests, a job's result, the prompt's hand-over |
 | `script_info.c` | the records a table crosses in (`sos.mem` and others): the writer |
