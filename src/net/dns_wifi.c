@@ -41,13 +41,11 @@ static void finish(const ip_addr_t *a) {
         udp_remove(now.pcb);
     now.pcb = NULL;
     now.tries = 0;
-    static ask_t done;                      // off the interrupt's stack
-    done = asks[0];
-    count--;
+    asks[0].found(asks[0].name, a, asks[0].arg);    // it still holds its place: one asked for from in
+    count--;                                        // there comes behind the others
     memmove(&asks[0], &asks[1], count * sizeof(asks[0]));
     if (count)                              // not from in here: it could fail at once, and so on
         sys_timeout(0, next_try, NULL);
-    done.found(done.name, a, done.arg);
 }
 
 static void got(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *from, u16_t port) {

@@ -18,6 +18,7 @@
 #include "lwip/sys.h"
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
+#include "net/ap_conf.h"
 #include "net/route_out.h"
 #include "fw_open.h"
 #include "test.h"
@@ -366,6 +367,30 @@ TEST(other_gateways) {
 
 // --- TCP ----------------------------------------------------------------------------------------
 
+// The station keeps its address when its network is out of reach. The board's own network must have others
+// then too: a client's packets would count as from the wrong side.
+TEST(an_address_without_a_link) {
+    static settings_network_t net;          // its address left to the board
+    setup();
+    wifi_has(0xc0a80414, 0xffffff00, 0xc0a80401);       // 192.168.4.20: where it would go
+    for (int link = 1; link >= 0; link--) {
+        if (!link)
+            netif_set_link_down(&wifi);
+        ap_joined_t j = {0};
+        CHECK(route_out_subnet(&wifi, &j.address, &j.prefix));
+        CHECK(j.address == 0xc0a80414 && j.prefix == 24);
+        uint32_t a = 0;
+        uint8_t prefix = 0;
+        CHECK(!ap_conf_place(&net, &j, &a, &prefix));
+        CHECK(a && a >> 8 != 0xc0a804);
+        CHECK(ap_conf_clash(&net, &j, 0xc0a80401, 24, false) != NULL);
+    }
+    wifi_has(0, 0, 0);
+    ap_joined_t j;
+    CHECK(!route_out_subnet(&wifi, &j.address, &j.prefix));
+    setup();
+}
+
 static int errors;
 static void on_error(void *arg, err_t e) {
     (void)arg;
@@ -618,6 +643,7 @@ int main(int argc, char **argv) {
     RUN(not_ours);
     RUN(lost_and_not_on_wifi);
     RUN(other_gateways);
+    RUN(an_address_without_a_link);
     RUN(connections_stay_where_they_are);
     RUN(no_route_for_a_connection);
     RUN(answers_go_back);
