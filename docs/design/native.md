@@ -566,8 +566,8 @@ way to a DMA channel, so what was checked stays as it was.
   Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
-- **Memory:** 2 MB of PSRAM, more if the file's header asks for a larger heap (`-heap-size=<bytes>` of the
-  compiler; its code, data and stack are added), or what `-m` gives, 16 KB to 8 MB, as for a script and with
+- **Memory:** what the file's header asks for in PSRAM (the heap, `-heap-size=<bytes>` of the compiler; its code,
+  data and stack are added), 2 MB if it doesn't say, or what `-m` gives, 16 KB to 8 MB, as for a script and with
   the same reserve for the rest of the system. A program can't take more while it runs.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.

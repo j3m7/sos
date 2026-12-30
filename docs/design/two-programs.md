@@ -150,7 +150,7 @@ change to the file system, for the four programs' step if it is needed then. Con
 
 **Memory:**
 
-- **PSRAM.** The pool is a little under 8 MiB. A program gets 2 MiB, or more if its file asks for it, as today. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all.
+- **PSRAM.** The pool is a little under 8 MiB. A program gets what its file asks for, or 2 MiB if it doesn't say. The compiler takes about 4.6 MB. The mail reader asks for 2.4 MB of heap, about 3 MB in all.
   With what the file system holds, that is close to all there is. **It may fit, and may not:** the free memory also has to be in one piece. It is tried on dev-3 before anyone relies on it.
 - When there isn't enough: `native: cc: not enough memory: 1.2 MB is free in one piece, it needs 4.6 MB (native -m <size> asks for less)`.
 - **SRAM.** About 7 KB more for the second one's mailbox and output, a few KB for its table of files and its arguments, and what its connection takes when it has one.

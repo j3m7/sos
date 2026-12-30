@@ -6,7 +6,7 @@
 OBJS = tetris.o rules.o
 
 tetris: $(OBJS)
-	cc $(OBJS) -o $@
+	cc -heap-size=16384 $(OBJS) -o $@
 
 %.o: %.c
 	cc -O2 -MD -MP -c $< -o $@

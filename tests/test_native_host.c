@@ -584,7 +584,8 @@ static void wish(uint32_t heap) {       // the header's field: `cc -heap-size=N`
 
 TEST(memory_a_program_asks_for) {
     static const struct { uint32_t heap; const char *line; uint32_t from, to; } S[] = {
-        { 3u << 20, "native /prog", 3u << 20, (3u << 20) + 100000 }, { 1000, "native /prog", 2u << 20, 2u << 20 },
+        { 3u << 20, "native /prog", 3u << 20, (3u << 20) + 100000 }, { 1000, "native /prog", 32 * 1024, 100000 },
+        { UINT32_MAX, "native /prog", 2u << 20, 2u << 20 },             // it doesn't say
         { 3u << 20, "native -m 256K /prog", 256 * 1024, 256 * 1024 },   // `-m` has the last word
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
