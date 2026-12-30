@@ -892,6 +892,79 @@ TEST(a_file_that_went_comes_back_with_its_mode_and_owner) {
     card_now = 1;
 }
 
+// A directory where the file was gives nothing: not to the file, not to a copy of the text.
+TEST(a_directory_in_the_files_place_gives_no_mode) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    cred = &FS_ROOT;
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/x", 1000, 1001), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/x"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0777), FS_OK);
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as x.~save") != NULL);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x.~save", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK(!there("/x.~edit"));
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    save_again();
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK_EQ(st.uid, 1000);
+    quit();
+}
+
+// The file on another card is not the one that was opened: its mode isn't remembered.
+TEST(another_cards_file_leaves_the_remembered_mode) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    card_now++;
+    put("/x", "other\n", DAY + 6 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0666), FS_OK);
+    key(CTRL_S);                            // the card's warning
+    key(CTRL_S);                            // and the file's
+    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_IO);
+    key(CTRL_S);
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    save_again();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    quit();
+    card_now = 1;
+}
+
+// A mode that couldn't be looked at when the file was opened: private, not the default.
+TEST(a_mode_not_seen_at_the_open_is_private) {
+    for (unsigned look = 1; look <= 12; look++) {
+        reset();
+        put("/x", "old\n", DAY + 2 * HOUR);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+        fs_mem_fail(FS_MEM_STAT, look, FS_IO);
+        bool opened = edit("/x");
+        fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+        if (!opened)
+            continue;
+        key('N');
+        CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+        save_again();
+        fs_stat_t st;
+        if (there("/x")) {
+            CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+            CHECK_EQ(st.mode, 0600);
+        }
+        quit();
+    }
+}
+
 // A .~save put where ours was is someone's: not removed, not moved, the card mounted again or not.
 TEST(another_tilde_save_in_ours_place_is_left_alone) {
     for (int again = 0; again < 2; again++)
@@ -1233,6 +1306,9 @@ TEST_MAIN(
     RUN(the_mode_and_owner_stay_by_every_road);
     RUN(a_file_that_went_comes_back_with_its_mode_and_owner);
     RUN(another_tilde_save_in_ours_place_is_left_alone);
+    RUN(a_directory_in_the_files_place_gives_no_mode);
+    RUN(another_cards_file_leaves_the_remembered_mode);
+    RUN(a_mode_not_seen_at_the_open_is_private);
     RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
@@ -1265,6 +1341,9 @@ TEST_MAIN(
     RUN(the_mode_and_owner_stay_by_every_road);
     RUN(a_file_that_went_comes_back_with_its_mode_and_owner);
     RUN(another_tilde_save_in_ours_place_is_left_alone);
+    RUN(a_directory_in_the_files_place_gives_no_mode);
+    RUN(another_cards_file_leaves_the_remembered_mode);
+    RUN(a_mode_not_seen_at_the_open_is_private);
     RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);

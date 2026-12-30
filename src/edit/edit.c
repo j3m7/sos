@@ -170,11 +170,14 @@ static fs_err_t same_file(const fs_cred_t *who, const char *path, uint64_t size,
     return err;
 }
 
-// The mode and owner of the file at `path`. Not inlined: the fs_stat_t, as in stat_at().
+// The mode and owner of the regular file at `path`; anything else there is no file to take them
+// from, and an error. Not inlined: the fs_stat_t, as in stat_at().
 static __attribute__((noinline)) fs_err_t perm_of(const fs_cred_t *who, const char *path,
                                                   perm_t *p) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
+    if (err == FS_OK && st.kind != FS_KIND_FILE)
+        err = st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
     if (err == FS_OK) {
         p->known = true;
         p->mode = (uint16_t)(st.mode & 0777u);
@@ -186,13 +189,19 @@ static __attribute__((noinline)) fs_err_t perm_of(const fs_cred_t *who, const ch
 
 // The copy at `alt` given what the saved file is to have: from the file; with none there, from the
 // .~edit that is ours; with neither, as last seen. A look that fails is an error, never a default.
-static fs_err_t give_perm(edit_t *e, const fs_cred_t *who, const char *alt, const char *tmp) {
+// What is seen is remembered only of our own: not of a file on another card (`here` false).
+static fs_err_t give_perm(edit_t *e, const fs_cred_t *who, const char *alt, const char *tmp,
+                          bool here) {
+    perm_t seen = { 0 };
     const char *from = e->path;
-    fs_err_t err = perm_of(who, from, &e->perm);
+    fs_err_t err = perm_of(who, from, &seen);
     if (err == FS_NOENT && e->kept) {
         from = tmp;
-        err = perm_of(who, from, &e->perm);
+        here = true;                // ours by its size and time (save())
+        err = perm_of(who, from, &seen);
     }
+    if (err == FS_OK && here)
+        e->perm = seen;
     if (err == FS_OK || (err == FS_NOENT && !e->perm.known))
         return fs_take_mode(who, alt, err == FS_OK ? from : e->path, FS_MODE_FILE);
     if (err != FS_NOENT)
@@ -300,7 +309,7 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     if (err == FS_OK) {
         // The file is replaced only when the copy has its mode (and for root its owner):
         // failing that, it stays.
-        err = give_perm(e, who, written, tmp);
+        err = give_perm(e, who, written, tmp, now == e->card);
         if (err == FS_OK) {
             err = e->kept ? install(who, e->alt, tmp) : fs_rename(who, e->alt, tmp, 0);
             if (err == FS_EXIST) {              // someone's .~edit
