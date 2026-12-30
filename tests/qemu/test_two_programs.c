@@ -109,7 +109,7 @@ _Static_assert(sizeof(core1_place_t) <= SHUT_BLOCK, "one block");
 static volatile bool started[HAVE];     // ... and not given back
 static bool owed[HAVE];                 // core 0 is to be woken once it is over
 static core1_place_t *volatile *slot_of[HAVE];
-static uint32_t most_stack;
+static uint32_t most_stack, clean[HAVE];        // so many of its words have the pattern
 
 static void shut(unsigned i, bool yes) {
     uint32_t masked;
@@ -136,6 +136,7 @@ static bool free_one(unsigned i) {
     uint32_t n = 0;
     while (n < CORE1_PLACE_STACK / 4 && brought[i].stack[n] == PATTERN)
         n++;
+    clean[i] = n;
     CHECK(n >= 64);                     // far from full
     if (CORE1_PLACE_STACK - 4 * n > most_stack)
         most_stack = CORE1_PLACE_STACK - 4 * n;
@@ -323,7 +324,7 @@ static void start_later(unsigned i, void (*fn)(void), bool now) {
     CHECK(!started[i]);
     shut(i, false);
     memset(p, 0xa5, sizeof *p);         // the memory's last owner
-    for (unsigned w = 0; w < CORE1_PLACE_STACK / 4; w++)
+    for (unsigned w = clean[i]; w < CORE1_PLACE_STACK / 4; w++)
         brought[i].stack[w] = PATTERN;
     memset(&job[i], 0, sizeof job[i]);
     memset(stack[i], 0, sizeof stack[i]);
@@ -367,6 +368,9 @@ static bool is_right(unsigned i) { return !memcmp(data[i], right, sizeof right);
 static uint32_t too_much, stood_still;  // looks at core1_place_used() that can't be right
 static uint64_t used_before, begun;     // with one program alone: what it had at the last look
 static bool looks, alone;
+static volatile bool looks_later;       // place 0 is the timer's to free first; with `to_come` all are
+static uint32_t to_come;                // so many more are started, each where one is over
+static uint32_t look_every = 600;       // instructions, from one look of core 0's to the next (`fine` counts on this)
 
 // Core 0 looks. (Here it does so in an interrupt of core 1's, and may come in the middle of a change: then it is told
 // what was before the turn, so only with one program, which has a single turn, is it to grow with every look.)
@@ -409,7 +413,8 @@ static void agent_does(void) {
     for (unsigned i = 0; i < HAVE; i++) {
         if (!started[i] && !again)
             continue;
-        free_one(i);
+        if (!looks_later || (i && !to_come))
+            free_one(i);
         if (job[i].asked && started[i]) {
             job[i].asked = false;
             job[i].answered = true;
@@ -467,7 +472,7 @@ static void run(void) {
     ticks = 0;
     begun = time_us_64();
     used_before = 0;
-    REG(0xe000e014) = 599;
+    REG(0xe000e014) = look_every - 1;
     REG(0xe000e018) = 0;
     REG(0xe000e010) = 7;
     __asm volatile("mrs %0, msp" : "=r"(msp));
@@ -663,64 +668,77 @@ static void one_that_stays(void) {
 // --- slots: a place's memory is somebody else's as soon as it is out ------------------------------------------
 
 static void (*next_fn)(void);           // what place 0 gets at that very instruction; NULL: nothing
-static bool then_marked, was_over;      // ... and it is left again before it has begun; it was over before the timer rang
-static uint32_t freed_there;
+static bool then_marked;                // ... and it is left again before it has begun
+static bool freed_there;
 static void frees(void) {
-    was_over = !started[0];
+    looks_later = false;
+    box_ring();                         // for nobody, or for the one that starts
     if (!free_one(0))
         return;
-    freed_there++;
+    freed_there = true;
     if (next_fn) {
         start_later(0, next_fn, false);
         PLACE(0).mark = then_marked;
         put(0);
-        box_ring();                     // core1_place_start(): the other one may compute
         __sev();
     }
 }
 
-// Core 0 frees it at every instruction there is, from its start until the usual look has found it over.
-static void an_end(const char *name, void (*fn)(void), bool mark, bool stop, end_t want) {
+typedef struct {
+    const char *name;
+    void (*fn)(void);
+    bool mark, stop;
+    end_t want;
+} ends_t;
+static void end_once(const ends_t *e, void (*other)(void)) {
+    start_later(0, e->fn, false);
+    PLACE(0).mark = e->mark;
+    PLACE(0).stop = e->stop;
+    put(0);
+    if (other)
+        start(1, other);
+    then_ends_other = other == p_waits || other == p_loop;
+    freed_there = false;
+    looks_later = true;                 // nobody frees it before the timer rings
+    at_the_timer = frees;
+    core0_in(doing_n, NOTHING, 0);
+    run();
+    at_the_timer = NULL;
+    then_ends_other = looks_later = false;
+    if (next_fn && freed_there)
+        CHECK(then_marked ? job[0].end == CUT : job[0].end == EXITED && data[0][0] == 0x1234 + 100);
+    else
+        CHECK(job[0].end == e->want);
+    CHECK(!other || job[1].end == (other == p_exit ? EXITED : CUT));
+}
+
+// Core 0 rings, and frees it if it is over, at every instruction from well before its end until long after it.
+#define BEFORE 400u
+#define AFTER  300u
+static void an_end(const ends_t *e, unsigned variants) {
     static void (*const beside[])(void) = {NULL, p_exit, p_waits, p_loop};
-    doing = name;
-    uint32_t in_all = 0;
-    for (doing_m = 0; doing_m < 4 * 3; doing_m++) {
+    doing = e->name;
+    for (doing_m = 0; doing_m < 4 * variants; doing_m++) {
         void (*other)(void) = beside[doing_m % 4];
         next_fn = doing_m / 4 ? p_work_short : NULL;
         then_marked = doing_m / 4 == 2;
-        uint32_t late_ones = 0;
-        freed_there = 0;
-        for (doing_n = 1; late_ones < 40 && doing_n < 9000; doing_n++) {
-            uint32_t before = freed_there;
-            start_later(0, fn, false);
-            PLACE(0).mark = mark;
-            PLACE(0).stop = stop;
-            put(0);
-            if (other)
-                start(1, other);
-            then_ends_other = other == p_waits || other == p_loop;
-            at_the_timer = frees;
-            was_over = true;            // the timer doesn't ring before the run is over
-            core0_in(doing_n, NOTHING, 0);
-            run();
-            at_the_timer = NULL;
-            then_ends_other = false;
-            late_ones += was_over;
-            if (next_fn && freed_there != before)
-                CHECK(then_marked ? job[0].end == CUT : job[0].end == EXITED && data[0][0] == 0x1234 + 100);
-            else
-                CHECK(job[0].end == want);
-            CHECK(!other || job[1].end == (other == p_exit ? EXITED : CUT));
+        freed_there = false;
+        for (doing_n = 50; !freed_there && doing_n < 20000; doing_n += 50)
+            end_once(e, other);
+        CHECK(freed_there);
+        uint32_t found = doing_n, freed = 0;
+        for (doing_n = found > BEFORE ? found - BEFORE : 1; doing_n < found + AFTER; doing_n++) {
+            end_once(e, other);
+            freed += freed_there;
         }
-        CHECK(late_ones == 40 && freed_there > 20);
-        in_all += freed_there;
+        CHECK(freed > AFTER && freed < AFTER + 200);
+        if (doing_m < 4)
+            say("  %s, %lu: over after %lu instructions\n", doing, (unsigned long)doing_m, (unsigned long)(found + AFTER - freed));
     }
     next_fn = NULL;
     doing_m = 0;
-    say("  %s: freed at %lu instructions\n", name, (unsigned long)in_all);
 }
 
-static uint32_t to_come;                // so many more are started, each where one is over
 static void comes_and_goes(void) {
     for (unsigned i = 0; i < HAVE; i++) {
         bool ran = started[i];
@@ -735,15 +753,17 @@ static void comes_and_goes(void) {
             box_ring();
         }
     }
-    if (to_come)
+    if (to_come)                        // the last ones are the usual look's
         core0_in(700 + to_come * 37 % 1000, NOTHING, 0);
 }
 
 static void slots(void) {
-    an_end("an end", p_exit, false, false, EXITED);
-    an_end("a fault's end", p_deep, false, false, FAULTED);
-    an_end("left before it began", p_loop, true, false, CUT);
-    an_end("stopped before it began", p_waits, false, true, STOPPED);
+    static const ends_t ends[] = {
+        {"an end", p_exit, false, false, EXITED},  {"a fault's end", p_deep, false, false, FAULTED},
+        {"left before it began", p_loop, true, false, CUT}, {"stopped before it began", p_waits, false, true, STOPPED},
+    };
+    for (unsigned i = 0; i < sizeof ends / sizeof *ends; i++)
+        an_end(&ends[i], i ? 2 : 3);
 
     doing = "every slot in use";
     for (unsigned i = 0; i < HAVE; i++)
@@ -783,13 +803,19 @@ static void slots(void) {
 
     doing = "300 come and go in every slot";
     to_come = 300;
+    look_every = 6000;                  // or core 0 has most of the instructions
+    looks_later = true;
     for (unsigned i = 0; i < HAVE; i++)
         start(i, p_work);
     at_the_timer = comes_and_goes;
     core0_in(700, NOTHING, 0);
     run();
     at_the_timer = NULL;
+    looks_later = false;
+    look_every = 600;
     CHECK(!to_come);
+    for (unsigned i = 0; i < HAVE; i++)
+        CHECK(job[i].end == EXITED && is_right(i));
 }
 
 #ifdef SEVERAL                          // run.sh makes four images of this file, which run at the same time
