@@ -171,6 +171,12 @@ fs_err_t stage_put_right(const fs_cred_t *who, const char *path, unsigned mode, 
 #define STAGE_WHERE_MAX 32
 fs_err_t stage_make_layout(const fs_cred_t *who, char *where, size_t cap);
 
+// A directory of uid:gid's at 0700 appears at `path`, or nothing does: it is made and given its
+// owner under /var/conf/tmp and renamed into place (the card's layout is there). Made in place it
+// would be root's between the two, and after a reset or a failure there left so: one that is
+// another's is never taken, so that root's own can't be. FS_EXIST: something is at `path`.
+fs_err_t stage_make_user_dir(const char *path, uint16_t uid, uint16_t gid);
+
 // At mount: empty /sys/tmp, /var/conf/tmp and the files at /var/tmp's top (an image's from before
 // the staging per user), as `who` (the firmware's FS_SYSTEM), a bounded
 // number of files a directory and mount: a .new a cut left, the leftovers of an image from
