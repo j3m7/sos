@@ -750,7 +750,8 @@ found"), and `e2fsck` repairs it.
 The new name is now one of those that are divided, and the leaf is divided where the two parts are
 nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
 names of any length in blocks of 1 KB or more. The division also says which block the new name goes
-to. A leaf that has no name and yet no room for one is damaged: `EIO`, before anything is changed.
+to. A leaf whose names are all gone, but whose empty entries are each too short (`e2fsck` clears names
+in place), isn't divided: it becomes one empty entry.
 
 `ext4_dir_dx_add_entry()` returned success when the name found no room after the division, which
 could happen in blocks of 1 KB. It now returns the first error, and gives all its blocks back.

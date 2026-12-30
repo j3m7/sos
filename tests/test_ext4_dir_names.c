@@ -184,6 +184,33 @@ TEST(a_long_name_among_gaps) {
         }
 }
 
+// A block whose names were all cleared where they are, as e2fsck does with names of inodes that are
+// gone: it has only empty entries, none long enough for the new name.
+TEST(a_long_name_among_empty_entries) {
+    for (int small = 0; small <= 1; small++) {
+        start(small ? &ext4_format_small : &ext4_format_default, 0);
+        const unsigned n = small ? 9 : 37;
+        for (unsigned i = 0; i < n; i++)
+            CHECK_EQ(make(i, 100), FS_OK);
+        fs_unmount();
+        unsigned cleared = 0;
+        for (uint8_t *e = rd.image; e + 108 <= rd.image + rd.bytes; e += 4)
+            if (e[6] == 100 && e[7] == 1 && e[8] == 'x' && !memcmp(e + 8, e + 9, 96)) {
+                memset(e, 0, 4);
+                cleared++;
+            }
+        CHECK(cleared >= n);
+        memset(len, 0, sizeof(len));
+        mount_it();
+        CHECK_EQ(listed(), 0);
+        CHECK_EQ(make(500, 220), FS_OK);
+        CHECK_EQ(make(501, 255), FS_OK);
+        CHECK_EQ(make(502, 3), FS_OK);
+        CHECK_EQ(listed(), 3);
+        empty_it();
+    }
+}
+
 static unsigned some_length(unsigned kind) {
     switch (kind % 4) {
     case 0: return 1 + rand_below(255);
@@ -233,6 +260,7 @@ TEST_MAIN(
     if (!ramdisk_open(&rd, BYTES))
         return 1;
     RUN(a_long_name_among_gaps);
+    RUN(a_long_name_among_empty_entries);
     RUN(names_of_every_length_come_and_go);
     RUN(names_that_share_a_hash_come_and_go);
 )

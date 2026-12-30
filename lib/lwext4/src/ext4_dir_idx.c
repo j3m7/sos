@@ -1032,7 +1032,8 @@ static void split_fill(uint8_t *data, uint32_t room, const uint8_t *entries,
  * @param dx_blks        Path from the root to index_block
  * @param index_block    Block where index entries are located
  * @param name_len       Length of the name that is added (its hash: hinfo)
- * @param new_data_block Output value for newly allocated data block
+ * @param new_data_block Output value for newly allocated data block (its buf
+ *                       NULL: none, the old block was emptied for the name)
  * @param to_new         Output: the added name goes to the new block
  */
 static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
@@ -1124,6 +1125,22 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 
 	if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
 		room -= sizeof(struct ext4_dir_entry_tail);
+
+	/* No name left, only empty entries that are each too short (e2fsck
+	 * clears entries so): one empty entry takes the block, and there is
+	 * nothing to divide. */
+	if (!idx) {
+		split_fill(old_data_block->data, room, entry_buffer, sort,
+			   &added, 0, 0, 0);
+		ext4_dir_set_csum(inode_ref, (void *)old_data_block->data);
+		ext4_trans_set_block_dirty(old_data_block->buf);
+		ext4_free(sort);
+		ext4_free(entry_buffer);
+		new_data_block->buf = NULL;
+		*to_new = false;
+		return EOK;
+	}
+
 	while (at < idx && sort[at].hash < added.hash)
 		at++;
 	for (i = 1; i <= idx; i++) {
@@ -1135,7 +1152,7 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 			mid = i;
 		}
 	}
-	/* Nothing to divide, in a block without room: it is damaged. */
+	/* Not with a block whose entries were found valid. */
 	if (best > room) {
 		ext4_free(sort);
 		ext4_free(entry_buffer);
@@ -1491,7 +1508,7 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 
 	/* Cleanup. Changed by SOS (lib/lwext4/SOS-CHANGES.md): the first error
 	 * is returned, and the other blocks are given back as well. */
-	rc2 = ext4_block_set(fs->bdev, &new_block);
+	rc2 = new_block.buf ? ext4_block_set(fs->bdev, &new_block) : EOK;
 	if (r == EOK)
 		r = rc2;
 
