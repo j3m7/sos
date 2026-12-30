@@ -838,6 +838,9 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg);
 // command reading an empty ring waits on the one before it); a script's line passes its wait on to
 // the script. Cron steps its task every pass, wait or not, and its passes come as the wait says.
 //
+// The end of a command that asked for a restart (core/restart.h): no prompt, and no further line of
+// this shell, before the board restarts.
+void shell_wait_restart(shell_t *sh);
 // Work is ready now: card or CPU work (the next entries of a directory, the next block of a file),
 // so the main loop skips this pass's sleep and the job isn't paced by it (#1079). Never from a step
 // that waits for something (a network read with nothing yet, keys, a timer, output room): that

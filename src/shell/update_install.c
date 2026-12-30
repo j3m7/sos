@@ -19,6 +19,7 @@
 #include "core/heaptag.h"
 #include "core/k256.h"
 #include "core/log.h"
+#include "core/restart.h"
 #include "core/slot.h"
 #include "core/updback.h"
 #include "core/updrules.h"
@@ -42,6 +43,8 @@ typedef struct {
     updrules_key_t key;
     updrules_kind_t kind;
     bool no_memory;                     // the signature couldn't be checked
+    bool open;                          // `f` and `hold` are held
+    bool asked;                         // written, and the restart asked for
     bool back;                          // `update back`: `kept` is the file, and there is no `f`
     updback_t kept;
     fs_file_t f;
@@ -199,12 +202,17 @@ static const char *why(const job_t *j, updwrite_result_t r) {
     }
 }
 
-static bool job_end(job_t *j) {
+static void put_away(job_t *j) {
     hash_drop(j);
-    if (!j->back) {
+    if (j->open) {
         fs_close(&j->f);
         files_release(j->hold);
     }
+    j->open = false;
+}
+
+static bool job_end(job_t *j) {
+    put_away(j);
     heap_release(HEAP_FILES, j);
     installing = false;
     return false;
@@ -248,20 +256,44 @@ static bool start_back(job_t *j, bool copy) {
     return true;
 }
 
-// The slot holds the image, checked: into it.
+// What restart_now() starts: the job may have ended by then.
+static slot_id_t start_slot;
+static char start_version[sizeof(((job_t *)0)->version.text)];
+
+static void restart_now(void) {
+    updrun_start(start_slot, start_version);
+}
+
+static void give_up_now(void) {
+    updrun_give_up("asked for with 'update back'");
+}
+
+// The slot holds the image, checked: into it, once the SSH sessions are closed (core/restart.h).
 static bool start_it(shell_t *sh, job_t *j) {
-    char version[sizeof(j->version.text)];
-    slot_id_t to = j->to;
-    snprintf(version, sizeof(version), "%s", j->version.found ? j->version.text : "(no version)");
+    start_slot = j->to;
+    snprintf(start_version, sizeof(start_version), "%s",
+             j->version.found ? j->version.text : "(no version)");
     progline_clear(&j->line, sh);
     if (j->key == UPDRULES_KEY_NONE)
         shell_printf(sh, "nothing vouches for this image: the running firmware isn't signed\n");
-    shell_printf(sh, "slot %c: SOS %s, checked%s\n", to == SLOT_B ? 'B' : 'A', version,
+    shell_printf(sh, "slot %c: SOS %s, checked%s\n", j->to == SLOT_B ? 'B' : 'A', start_version,
                  j->back ? "" : " and written");
     shell_printf(sh, "restarting into it, on trial: it keeps itself after a minute if it is well, "
                      "and otherwise\nthis firmware comes back ('update' shows which one runs)\n");
+    put_away(j);
+    j->asked = true;
+    restart_request(restart_now);
+    return true;
+}
+
+static bool wait_restart(shell_t *sh, job_t *j, bool cancel) {
+    if (!cancel && restart_pending()) {
+        shell_job_wait_until(sh, shell_now_us() + 100000u);
+        return true;
+    }
     job_end(j);
-    updrun_start(to, version);
+    if (cancel)                         // too late to stop it
+        return false;
     shell_eprintf(sh, "update: couldn't restart into it (see dmesg); the running firmware is as "
                       "it was\n");
     shell_job_failed(sh);
@@ -270,6 +302,8 @@ static bool start_it(shell_t *sh, job_t *j) {
 
 static bool install_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
+    if (j->asked)
+        return wait_restart(sh, j, cancel);
     if (cancel)
         return failed(sh, j, "stopped");
     if (!j->back && files_card_changed(j->hold))
@@ -323,7 +357,9 @@ void update_back(shell_t *sh) {
         return;
     if (updrun_on_trial()) {
         shell_printf(sh, "restarting into the firmware from before\n");
-        updrun_give_up("asked for with 'update back'");
+        restart_request(give_up_now);
+        shell_wait_restart(sh);
+        return;
     }
     if (refused(sh, not_now(sh)))
         return;
@@ -369,5 +405,6 @@ void update_install(shell_t *sh, const char *name) {
     uint64_t size = fs_size(&j->f);
     updwrite_start(&j->w, &ops, j, size > SLOT_SIZE ? UINT32_MAX : (uint32_t)size, SLOT_SIZE);
     j->hold = files_hold();
+    j->open = true;
     run(sh, j);
 }

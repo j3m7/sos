@@ -23,6 +23,7 @@
 #include "core/ledpat.h"
 #include "core/history.h"
 #include "core/resetwhy.h"
+#include "core/restart.h"
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/log.h"
@@ -706,6 +707,13 @@ int main(void) {
             next_blink = make_timeout_time_ms(ms);
         }
         loop_due(to_us_since_boot(next_blink));
+        POLL_MARK("restart");
+        // One that a command asked for: closes the SSH sessions first.
+#if SOS_HAVE_WIREGUARD
+        restart_poll(wg_poll);
+#else
+        restart_poll(NULL);
+#endif
         // The pass's work ends here; the sleep is core 0's idle time (core/load.h). Core 1 is
         // sampled on its own timer: a task that runs and isn't waiting for anything is busy.
         load_core1_add(&sos_load, core1_take());

@@ -21,7 +21,7 @@ DESCRIPTION
         and carrier, and signed with the running firmware's key if that is
         signed. A wrong file is refused before anything is written, and the
         running firmware stays as it is until the restart. Takes about a
-        minute; Ctrl-C stops it.
+        minute; Ctrl-C stops it. The restart closes all SSH sessions.
 
     update keep
         Keeps the firmware on trial now, without waiting. Refused if it can't
