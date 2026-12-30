@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_qp.c, mime_b64.c, mime_cs.c: quoted-printable, base64, charsets and the safe
+// apps/mail/proto/mime_qp.c, mime_b64.c, mime_cs.c: quoted-printable, base64, charsets and the safe
 // step. Every vector is decoded in pieces of every size from 1 byte to the whole (with empty
 // feeds between them), and must come out the same each time.
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "test.h"
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What the board sends, read back by what it reads with: phase 4b's encoders (src/mail/mime_enc.c)
-// against phase 3a's decoders (src/mail/mime_*.c). Input: [col][piece seed][text...]. abort()
+// What the board sends, read back by what it reads with: phase 4b's encoders (apps/mail/proto/mime_enc.c)
+// against phase 3a's decoders (apps/mail/proto/mime_*.c). Input: [col][piece seed][text...]. abort()
 // unless:
 // - base64: mime_b64_encode() then mime_b64_* (fed in 1-7 byte pieces) gives exactly the text;
 // - quoted-printable: the text's LF-separated lines through mime_qp_enc_* then mime_qp_* (in
@@ -19,8 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime.h"
-#include "mail/mime_enc.h"
+#include "proto/mime.h"
+#include "proto/mime_enc.h"
 
 #include "fuzz.h"
 

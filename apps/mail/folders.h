@@ -9,8 +9,8 @@
 #define MAIL_APP_FOLDERS_H
 
 #include "box.h"
-#include "mail/folder.h"
-#include "mail/folderlist.h"
+#include "proto/folder.h"
+#include "proto/folderlist.h"
 
 #define FOLDERS_MAX (MAIL_FLIST_MAX + 1)
 

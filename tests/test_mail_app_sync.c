@@ -19,7 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "mail/maildir.h"
+#include "proto/maildir.h"
 #include "mail_fake_server.h"
 #include "index.h"
 #include "store.h"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/reply.c and reply_mark.c: mail reply's draft (docs/design/email-send.md §8): address
+// apps/mail/proto/reply.c and reply_mark.c: mail reply's draft (docs/design/email-send.md §8): address
 // lists as headers write them, who the reply goes to, the subject and message ids, the quote and
 // its cut, the reply mark. Every head made here is parsed back with the draft parser.
 
@@ -10,8 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/draft.h"
-#include "mail/reply.h"
+#include "proto/draft.h"
+#include "proto/reply.h"
 
 #include "test.h"
 

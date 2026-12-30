@@ -10,7 +10,7 @@ docs/testing.md.
 
 What each sweep's program is built from is asked of ninja (its sources, and the headers the
 compiler read), so there is no list of files to keep. A header counts only from src/fs,
-src/files, src/mail, config/lwext4, tests/ and lib/: the others (shell.h, config.h, ...) are included almost
+src/files, apps/mail, config/lwext4, tests/ and lib/: the others (shell.h, config.h, ...) are included almost
 everywhere, and main's own CI run, which always runs every sweep, covers them. Every sweep runs
 when cmake/lwext4.cmake or this script changes, when tests/CMakeLists.txt changes in lines about
 them (CMAKE_LINES), when a C file is removed from those folders, and when what
@@ -23,7 +23,7 @@ import subprocess
 import sys
 
 ALWAYS = {"cmake/lwext4.cmake", "tools/test-changed.py"}
-STORAGE = re.compile(r"^(src/(fs|files|mail)|config/lwext4|tests|lib)/")
+STORAGE = re.compile(r"^(src/(fs|files)|apps/mail|config/lwext4|tests|lib)/")
 CMAKE = "tests/CMakeLists.txt"
 # Lines there that can change how the sweeps are built or run. Another suite's ext4 twin can't.
 CMAKE_LINES = re.compile(r"^[-+](?![-+]{2} )"

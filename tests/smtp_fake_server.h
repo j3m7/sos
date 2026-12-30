@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A small SMTP submission server for host tests of src/mail/smtp.c (docs/design/email-send.md
+// A small SMTP submission server for host tests of apps/mail/proto/smtp.c (docs/design/email-send.md
 // §5.1): greeting, EHLO (with SIZE and AUTH PLAIN/LOGIN as configured), AUTH, MAIL, RCPT, DATA
 // (the message un-dot-stuffed into `data`), RSET, QUIT, behind a mail_io_t. Knobs make it refuse,
 // go quiet or close at chosen points, and hand bytes over in small pieces.
@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 enum {
     FAKE_SMTP_PLAIN = 1u << 0,

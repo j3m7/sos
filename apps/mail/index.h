@@ -17,7 +17,7 @@
 #ifndef MAIL_APP_INDEX_H
 #define MAIL_APP_INDEX_H
 
-#include "mail/index.h"
+#include "proto/index.h"
 #include "store.h"
 
 #define INDEX_FILE_MAX (MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * STORE_MAX)

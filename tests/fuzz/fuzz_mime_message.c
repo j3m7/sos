@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Email phase 3a's MIME layer on whole messages (src/mail/mime_*.c, docs/design/email-mime.md):
+// Email phase 3a's MIME layer on whole messages (apps/mail/proto/mime_*.c, docs/design/email-mime.md):
 // the walker, then for every part the decoder chain a reader runs (transfer encoding, charset,
 // HTML for text/html, the safe step), and the header and file-name helpers. The per-module
 // fuzzers (fuzz_mime_*) take one decoder at a time; this one takes what a message puts together.
@@ -30,7 +30,7 @@
 #include <string.h>
 
 #include "files/path.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "fuzz.h"
 

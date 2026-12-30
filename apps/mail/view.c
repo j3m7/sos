@@ -4,14 +4,14 @@
 // mail-view [-t] <message>: a stored message as text, as `mail read` shows it; -t: its text alone. (Not told when only a
 // message's header is stored, one over 1 MB: it says there is no text.) The first piece
 // of mail as a program (docs/design/mail-program.md §10). The work is the firmware's own source,
-// src/mail/mime_text.c and mime_*.c; here is only the file.
+// apps/mail/proto/mime_text.c and mime_*.c; here is only the file.
 
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime_text.h"
+#include "proto/mime_text.h"
 
 static unsigned char buf[4096];
 

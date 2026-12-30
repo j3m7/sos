@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/imap.h"
+#include "proto/imap.h"
 #include "mail_fake_server.h"
 
 #include "test.h"

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# sync.sh <compiler's directory>: `pmail sync` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
+# sync.sh <compiler's directory>: `mail sync` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
 # server.py on this PC. What a sync does in every case is tests/test_mail_app_sync.c's; this is the program around it.
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -19,65 +19,65 @@ one() (
     mail=$at/root/var/mail/$(id -u)
     trap '[ -z "$server" ] || kill "$server" 2> /dev/null || true' EXIT
     mkdir -p "$mail/_accounts"
-    "$app/build.sh" "$tcc" "$level" "out/pmail$level"
+    "$app/build.sh" "$tcc" "$level" "out/mail$level"
     # "\0ann\0s3cret"
     python3 -I "$app/tests/server.py" "$at/port" "$at/log" AGFubgBzM2NyZXQ= 20 & server=$!
     for _ in $(seq 100); do [ -e "$at/port" ] && break; sleep 0.05; done
-    # pmail <status> <words...>: what it says is in $at/out
-    pmail() {
+    # mail <status> <words...>: what it says is in $at/out
+    mail() {
         local wanted=$1 status=0
         shift
         : > "$at/log"
         NET=${NET-$(cat "$at/port")} SECRETS="work=s3cret other=wrong" MEM=$((2 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" \
-            "out/pmail$level" "$@" > "$at/out" 2>&1 || status=$?
-        [ "$status" = "$wanted" ] || { echo "$level: pmail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
+            "out/mail$level" "$@" > "$at/out" 2>&1 || status=$?
+        [ "$status" = "$wanted" ] || { echo "$level: mail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
     }
     says() { grep -qF -- "$1" "$at/out" || { echo "$level: no '$1' in:"; cat "$at/out"; return 1; }; }
     sent() { grep -qF -- "$1" "$at/log" || { echo "$level: the server didn't get '$1':"; cat "$at/log"; return 1; }; }
     account() { printf '%s\n' "$@" > "$mail/_accounts/work"; }
 
-    pmail 1 sync work
+    mail 1 sync work
     says "there is no such account"
-    pmail 0 accounts
+    mail 0 accounts
     says "no accounts"
-    pmail 1 check work
+    mail 1 check work
     says "there is no such account"
     printf 'mail example\nMail.Example\n  \nann\n\n\n' > "$at/in"        # a wrong server, an empty name, no server that sends, then the 500
-    pmail 0 add work < "$at/in"
+    mail 0 add work < "$at/in"
     says "that isn't a server"
     says "that isn't a login name"
     says "secret add work mail.example:993"
     [ "$(cat "$mail/_accounts/work")" = $'imap = Mail.Example\nuser = ann\ncap = 500' ]
-    pmail 1 add work < "$at/in"
+    mail 1 add work < "$at/in"
     says "there is an account of that name"
-    pmail 0 check work
+    mail 0 check work
     says "work: logged in to mail.example:993 as ann: 5 folders"
     says "it can't send"
-    pmail 0 accounts
+    mail 0 accounts
     says "work             mail.example:993  ann  secret work  500 messages per folder"
-    pmail 0 remove work
+    mail 0 remove work
     [ ! -e "$mail/_accounts/work" ]
-    pmail 1 remove work
+    mail 1 remove work
     { printf 'a\n'; head -c 700 /dev/zero | tr '\0' x; echo; printf 'ann\n-\n7\n'; } > "$at/in"
-    pmail 0 add work < "$at/in"                                         # a line too long is one wrong answer
-    pmail 0 remove work
+    mail 0 add work < "$at/in"                                         # a line too long is one wrong answer
+    mail 0 remove work
     printf 'a\nann\n' > "$at/in"
-    pmail 1 add work < "$at/in"                                         # the answers end
+    mail 1 add work < "$at/in"                                         # the answers end
     says "not added"
     [ ! -e "$mail/_accounts/work" ]
     printf 'a\0b\na\nann\n\n\n' > "$at/in"
-    pmail 0 add work < "$at/in"
+    mail 0 add work < "$at/in"
     says "that can't be an answer"
     [ "$(head -1 "$mail/_accounts/work")" = "imap = a" ]
     account "imap = mail.example" "user = ann" "colour = red"
-    pmail 1 accounts
+    mail 1 accounts
     says "line 3: there is no such setting"
-    pmail 0 remove work                                                 # settings that are wrong can go
+    mail 0 remove work                                                 # settings that are wrong can go
     account "imap = mail.example" "user = ann" "colour = red"
-    pmail 1 sync work
+    mail 1 sync work
     says "line 3: there is no such setting"
     account "imap = mail.example" "user = ann"
-    pmail 0 sync work
+    mail 0 sync work
     says "INBOX: 20 on the server, 20 new"
     says "Sent: 1 on the server, 1 new"
     [ "$(find "$mail/work/cur" -type f | wc -l)" = 20 ]
@@ -88,64 +88,64 @@ one() (
 
     mv "$mail/work/cur/7.77.sos:2," "$mail/work/cur/7.77.sos:2,FS"      # what a mail program does: read and starred
     mv "$mail/work/cur/8.77.sos:2," "$mail/work/cur/8.77.sos:2,T"       # and deleted
-    pmail 0 sync work inbox
+    mail 0 sync work inbox
     says "2 flags sent"
     says "1 deleted there"
     sent 'UID STORE 7 +FLAGS'
     sent 'UID MOVE 8 "Trash"'
     if grep -q '"Sent"' "$at/log"; then echo "$level: it synced Sent too"; return 1; fi
     [ "$(find "$mail/work/cur" -type f | wc -l)" = 19 ]
-    pmail 0 sync work Trash
+    mail 0 sync work Trash
     says "Trash: 1 on the server, 1 new"
     [ -f "$mail/work/.Trash/cur/1.77.sos:2," ]
-    pmail 0 sync work
+    mail 0 sync work
     if grep -qE 'STORE|MOVE|BODY' "$at/log"; then echo "$level: not in step:"; cat "$at/log"; return 1; fi
 
-    pmail 0 sync work Entwürfe                                          # as it is shown, not as it is sent
+    mail 0 sync work Entwürfe                                          # as it is shown, not as it is sent
     says "Entwürfe: 0 on the server"
     [ -d "$mail/work/.Entwürfe/cur" ]
     touch "$at/port.old"                                                # a login in two lines
-    pmail 0 sync work
+    mail 0 sync work
     rm "$at/port.old"
     sent 'AUTHENTICATE PLAIN'
     mv "$mail/_state/work/INBOX.state" "$at/state"                      # a folder that fails is named
     mkdir "$mail/_state/work/INBOX.state"
-    pmail 1 sync work
-    says "pmail: INBOX: the state can't be read: "
+    mail 1 sync work
+    says "mail: INBOX: the state can't be read: "
     rmdir "$mail/_state/work/INBOX.state"
     mv "$at/state" "$mail/_state/work/INBOX.state"
-    pmail 1 sync work Nowhere
-    says "pmail: Nowhere: the server has no such folder"
+    mail 1 sync work Nowhere
+    says "mail: Nowhere: the server has no such folder"
     account "imap = mail.example" "user = ann" "secret = other"
-    pmail 1 sync work
+    mail 1 sync work
     says "login refused"
-    pmail 1 check work
+    mail 1 check work
     says "login refused"
     account "imap = mail.example" "user = ann" "secret = nosuch"
-    pmail 1 sync work
+    mail 1 sync work
     says "there is none of that name: secret add"
     account "imap = mail.example" "user = ann"
     rm "$mail/work/cur/9.77.sos:2,"
     touch "$at/port.drop"
-    pmail 1 sync work
-    says "pmail: INBOX: "
+    mail 1 sync work
+    says "mail: INBOX: "
     [ ! -e "$mail/work/cur/9.77.sos:2," ]
     [ "$(find "$mail/work/cur" -type f | wc -l)" = 18 ]
-    NET=1 pmail 1 sync work
+    NET=1 mail 1 sync work
     says "mail.example: connection refused"
-    pmail 0 remove work                                                 # the mail stays
+    mail 0 remove work                                                 # the mail stays
     says "rm -r /var/mail/$(id -u)/work /var/mail/$(id -u)/_state/work"
     says "secret remove work"
     [ -e "$mail/work/cur/7.77.sos:2,FS" ]
     printf 'n\n' > "$at/in"                                             # and isn't another account's without a yes
-    pmail 1 add work < "$at/in"
+    mail 1 add work < "$at/in"
     says "Not added."
     [ ! -e "$mail/_accounts/work" ]
     printf 'y\nmail.example\nann\n\n\n' > "$at/in"
-    pmail 0 add work < "$at/in"
+    mail 0 add work < "$at/in"
     [ -e "$mail/_accounts/work" ]
-    pmail 2 sync ../work
-    pmail 2 nonsense
+    mail 2 sync ../work
+    mail 2 nonsense
     echo "$level: the program syncs, and says what is wrong"
 )
 one -O0 & first=$!

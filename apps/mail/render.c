@@ -11,7 +11,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "mail/mime_text.h"
+#include "proto/mime_text.h"
 
 #define TEXT_STEP (32u << 10)
 

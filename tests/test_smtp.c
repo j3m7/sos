@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/smtp.c against tests/smtp_fake_server.c (docs/design/email-send.md §5): the commands
+// apps/mail/proto/smtp.c against tests/smtp_fake_server.c (docs/design/email-send.md §5): the commands
 // sent, the message as the server receives it, the three outcomes, refusals, the source's check
 // before the final dot, timeouts, and that the credentials are gone once sent.
 
@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/smtp.h"
+#include "proto/smtp.h"
 #include "smtp_fake_server.h"
 
 #include "test.h"
