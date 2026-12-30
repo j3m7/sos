@@ -321,15 +321,16 @@ gzip [-k] [-f] [-1..-9] <file>...
 
 ```
 tar tf <archive>
-tar xf <archive> [-C <dir>] [-f]
+tar xf <archive> [-C <dir>] [-k]
 tar cf <archive> [-C <dir>] <path>...
 tar czf <archive> [-C <dir>] <path>...
 ```
 
 - Options are one word as Unix tar writes them (`tf`, `xf`, `xzf`, `cf`, `czf`; also with a
-  leading `-`, and `v` accepted). `-f` after the archive means overwrite (§6.4); on Unix it names
-  the archive, but here the archive is always the word after the mode, so there is no clash. The
-  man page says in one sentence that this `-f` differs from Unix tar's.
+  leading `-`, and `v` accepted). `x` takes `-k`, also as a letter of the mode word (§6.4). `-f`
+  after the archive means overwrite for `c`; on Unix it names the archive, but here the archive
+  is always the word after the mode, so there is no clash. `x` takes it too and it changes
+  nothing.
 - Reading recognises gzip by its magic bytes (`1f 8b`), so `xf` and `tf` take `.tar`, `.tar.gz`
   and `.tgz` alike, in one pass, with no temporary `.tar`. `z` is accepted and not needed.
 - `c` writes plain tar; `cz` writes gzip (§5.4 settings).
@@ -419,7 +420,7 @@ and the archive itself.
   heap for TLS and mail during a long run); when
   an entry's path exists, the name FatFs stored for it, read with a stat per component, is looked
   up there, so FatFs's own case folding decides, non-ASCII letters included. Past the limit, or
-  short of heap, it says so once and existing files are then only replaced with `-f`. Only the
+  short of heap, `unzip` says so once and existing files are then only replaced with `-o`. Only the
   entry's own path is checked: `a/x` then `A/y` puts `y` in `a/`.)
 - *Since #1427:* the joined path, target directory included, is at most 511 bytes
   (`EXTRACT_PATH_LEN`, the file layer's longest), not 255; a longer one is refused (`<name>:
@@ -440,11 +441,12 @@ and the archive itself.
   that fails, or a mode the file layer refuses, skips the entry and says why, as a rename that
   fails does. A stop or a failure in between deletes the `.part`,
   unless the card was changed (the name is another card's then) or the delete fails, which is said.
-  The rename goes by the `.part`'s name with no look at it first: while the `.part` is open to
+  A new file's rename goes by the `.part`'s name with no look at it first: while the `.part` is open to
   write, the file layer refuses to remove it, rename it, replace onto it or open it to empty
   or write it, for every credential (`FS_BUSY`), and when it is closed it has its mode. The
   mode is given to the file this run wrote; from its close on that file has its mode.
-- **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
+- **Replacing:** the new file takes the old one's place by one rename, after a look that
+  the `.part` is still the file written (`FS_RENAME_REPLACE`), so the name
   has one or the other whenever the power goes, as for the other commands (`files_install_part()`,
   which keeps the `.part` when the old file can't be replaced; `tar x` deletes it and skips the
   entry).
@@ -475,9 +477,12 @@ and the archive itself.
   <target>/tar-<digits>.part`; with a target that needs quotes the line can be two bytes too
   long to type, and Lua's `os.remove()` takes it), and is in no later file's way, which draws
   other digits; the same digits would be `exists (move or remove it)`, as for any `.part`.
-- **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
-  skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
-  directory is needed, or the other way round: refused for that entry.
+- **What is there already is replaced, as GNU tar does** (`unzip` keeps it without `-o`). A
+  file is replaced; an empty directory gives way to a file of its name, one with something in it
+  stays; a file gives way to a directory entry of its name, and one where only a path needs a
+  directory stays. An existing directory is fine (merged, its mode only narrowed). A file that is
+  open stays (`in use by another command`). With `-k` what is there stays, this run's own files
+  too, and each such entry fails the command.
 - Directories are created as needed, also those implied by a file's path. The last parent
   found whole is remembered so that the next file in it asks nothing: since #1427 by its
   path's length and its 64-bit hash under the run's key (`siphash24`, the key of the hashes of
