@@ -41,7 +41,6 @@ SECTIONS
         . = ALIGN(32);
         __core1_reads_data = .;                 /* SOS: code before it, statics after: a region each */
         *(.core1_reads*)
-        *ldump.c.o(.bss.paddingContent*)        /* Lua's string.dump reads it, and nothing writes it */
         *libc_a-locale.o(.data.__global_locale) /* the C library's: text to a number and back reads it */
         . = ALIGN(32);
         __core1_reads_end = .;

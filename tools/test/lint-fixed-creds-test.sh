@@ -159,6 +159,19 @@ printf 'void load(void) {\n    luaL_loadbufferx(L, s, n, "x", "t");\n}\n' >>"$tm
 runlint
 [[ $status -eq 1 && $out == *'src/core/run.c:8: a card file'* ]] || fail "new interpreter site: $status: $out"
 
+# The same named by a macro, outside any function: listed by the line's text, which covers no function.
+macro='#define luaL_loadfilex(L, f, m) 1'
+runfresh
+echo "$macro" >>"$tmp/t/src/core/run.c"
+runlint
+[[ $status -eq 1 && $out == *'in no function()'* ]] || fail "macro: $status: $out"
+echo 'site src/core/run.c:"#define luaL_loadfilex(" | loads nothing' >>"$tmp/t/tools/lint-run-files.allow"
+runlint
+[[ $status -eq 0 ]] || fail "listed macro: $status: $out"
+printf 'void load(void) {\n    luaL_loadfilex(L, s, 0); // #define luaL_loadfilex(\n}\n' >>"$tmp/t/src/core/run.c"
+runlint
+[[ $status -eq 1 && $out == *'in load()'* ]] || fail "a text entry in a function: $status: $out"
+
 # A listed place that no longer opens to run.
 runfresh
 sed -i 's/ | FS_O_EXEC);/);/' "$tmp/t/src/core/run.c"

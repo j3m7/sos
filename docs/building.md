@@ -210,6 +210,10 @@ between that network and the joined one ([design/forwarding.md](design/forwardin
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
+`SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by
+default ([design/clocks.md](design/clocks.md) §10). `-DSOS_FAST_FLASH=OFF` goes back to the boot ROM's slower
+way. The Pico 2 W always has that one.
+
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
 commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`/`unzip`.

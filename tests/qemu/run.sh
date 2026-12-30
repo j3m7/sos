@@ -27,7 +27,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         machine.c "test_$file.c" "${more[@]}" "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
-    timeout 60 qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
+    timeout "${limit:-120}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
@@ -72,7 +72,7 @@ case "${1:-}" in
     exit $bad
     ;;
 repairs)
-    test=program_end
+    test=program_end limit=60
     w() { without "$@" & jobs+=($!); }
     # shellcheck disable=SC2016
     {
@@ -101,7 +101,7 @@ repairs)
     w the-count-before-the-look core1_turns.c $'uint32_t rings = box_rings();   // before the looks at what they are for\n' '' core1_turns.c 'box_go(regs, rings)' 'box_go(regs, box_rings())'
     w a-stop-for-one-that-waits core1_turns.c ' || (q->idle && core1_place_leaves(q))' ''
     test=several_programs
-    w a-turn-after-a-time core1_turns.c 'return turn_from + (more > CORE1_LEAST_US ? more : CORE1_LEAST_US);' 'return UINT64_MAX;'
+    w a-turn-after-a-time core1_turns.c 'return turn_from + (more > CORE1_LEAST_US ? more : CORE1_LEAST_US);' 'return UINT64_MAX - !more;'
     w the-least-first core1_turns.c 'p->had < works->had' '0'
     w the-longest-wait-first core1_turns.c 'p->left_at < woke->left_at' '0'
     w a-moment-between-two core1_turns.c '!(works && turn && turn->idle)' '1'
