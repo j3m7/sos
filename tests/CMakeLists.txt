@@ -3610,6 +3610,11 @@ add_test(NAME ext4_checks COMMAND test_ext4_checks)
 add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
 add_test(NAME ext4_joins COMMAND test_ext4_joins)
+# And into long files, whose extents take a tree of two levels.
+add_executable(test_ext4_joins_deep test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_compile_definitions(test_ext4_joins_deep PRIVATE JOINS_DEEP)
+target_link_libraries(test_ext4_joins_deep PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins_deep COMMAND test_ext4_joins_deep)
 # One directory with names of every length coming and going: how a full block of its index is
 # divided (test_ext4_dir_names.c). It also cuts the names' hash short.
 add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
