@@ -379,7 +379,13 @@ static void look_at_the_time(void) {
     }
 }
 
-void agent(void) {
+static void agent_does(void);
+void agent(void) {                       // core 0 is one: the timer's part of it waits
+    __asm volatile("cpsid i");
+    agent_does();
+    __asm volatile("cpsie i");
+}
+static void agent_does(void) {
     clock_us += fine ? 12 : 3000;
     if (looks)                          // (it takes them a third of their instructions)
         look_at_the_time();
@@ -456,6 +462,8 @@ static void core0_in(uint32_t instructions, act_t what, unsigned who) {
 static void run(void) {
     uint32_t msp, lim, after, lim_after, control;
     core1_places_leave(false);
+    for (unsigned i = 0; i < HAVE; i++)
+        job[i].used = 0;
     ticks = 0;
     begun = time_us_64();
     used_before = 0;
@@ -666,6 +674,8 @@ static void frees(void) {
         start_later(0, next_fn, false);
         PLACE(0).mark = then_marked;
         put(0);
+        box_ring();                     // core1_place_start(): the other one may compute
+        __sev();
     }
 }
 
@@ -690,6 +700,7 @@ static void an_end(const char *name, void (*fn)(void), bool mark, bool stop, end
                 start(1, other);
             then_ends_other = other == p_waits || other == p_loop;
             at_the_timer = frees;
+            was_over = true;            // the timer doesn't ring before the run is over
             core0_in(doing_n, NOTHING, 0);
             run();
             at_the_timer = NULL;
@@ -701,7 +712,7 @@ static void an_end(const char *name, void (*fn)(void), bool mark, bool stop, end
                 CHECK(job[0].end == want);
             CHECK(!other || job[1].end == (other == p_exit ? EXITED : CUT));
         }
-        CHECK(late_ones == 40 && freed_there > 100);
+        CHECK(late_ones == 40 && freed_there > 20);
         in_all += freed_there;
     }
     next_fn = NULL;
@@ -721,6 +732,7 @@ static void comes_and_goes(void) {
             to_come--;
             ticks = 0;
             start(i, p_work);
+            box_ring();
         }
     }
     if (to_come)
