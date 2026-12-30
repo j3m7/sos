@@ -1796,9 +1796,9 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;                           // starts this job again
     if (job_state(j) != CORE1_DONE || out_waiting(j))
         return true;
-    if (!j->left->ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
-        shell_job_failed(sh);
+    if (!j->left->ok) {                          // the script's error, said here: what it printed before
+        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // is all there is, as on Linux
+        shell_job_failed_whole(sh);
     }
     finish(j);
     return false;
@@ -1890,9 +1890,9 @@ static bool repl_ended(job_t *j, shell_t *sh) {
     drain(j, sh);
     if (out_waiting(j))
         return true;
-    if (!j->left->ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
-        shell_job_failed(sh);
+    if (!j->left->ok) {                          // the script's error, said here: what it printed before
+        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // is all there is, as on Linux
+        shell_job_failed_whole(sh);
     }
     finish(j);
     return false;
