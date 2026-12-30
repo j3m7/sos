@@ -1283,6 +1283,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_ask(sh, "Password: ", true, fake_answer, NULL);
         return true;
     }
+    if (!strcmp(cmd, "askfresh")) {         // as sudo asks: nothing typed before is an answer
+        shell_input_fresh(sh);
+        shell_ask(sh, "Password: ", true, fake_answer, NULL);
+        return true;
+    }
     if (!strcmp(cmd, "asksecretjob")) {     // a password question while a job runs
         shell_ask(sh, "Password: ", true, fake_answer, NULL);
         job_calls = job_cancels = 0;
@@ -7732,6 +7737,58 @@ TEST(a_paste_of_lines_runs_a_few_a_pass) {
     }
 }
 
+// A question that takes nothing typed before it (shell_input_fresh()) drops all of it, however long the pass has run.
+TEST(what_is_dropped_is_read_to_its_end_in_a_slow_pass) {
+    for (uint32_t us = 0; us <= 150000; us += 50000) {
+        start(&io_plain);
+        line_takes_us = us;
+        feed("l1\raskfresh\rwords behind it, more than one read of 32 bytes\rl2 and more words, as many again\rl3\r");
+        for (int i = 0; i < 4; i++)
+            shell_poll(&sh);
+        CHECK_EQ(fake.in_pos, fake.in_len);
+        CHECK(strstr(fake.out, "Password: ") != NULL);
+        CHECK(!strstr(fake.out, "answered"));
+        CHECK_EQ(n_executed, 2);                     // l1 and the question
+        line_takes_us = 0;
+        type("pw\r");
+        CHECK(strstr(fake.out, "answered <pw>") != NULL);
+    }
+}
+
+// So is a paste that comes in over several passes, as one longer than SSH's buffer does: it ends with a pass that
+// brings nothing.
+static int pass_left;                       // what a pass may still read
+static int part_read(void *ctx, char *buf, int len) {
+    int n = fake_read(ctx, buf, len < pass_left ? len : pass_left);
+    pass_left -= n;
+    return n;
+}
+static const shell_io_t io_parts = {
+    .name = "ssh", .read = part_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .write_space = fake_write_space,
+};
+TEST(what_is_dropped_may_come_in_over_several_passes) {
+    char paste[1200] = "askfresh\r";
+    while (strlen(paste) < sizeof(paste) - 20)
+        strcat(paste, "a line of it\r");
+    start(&io_parts);
+    pass_left = 100;
+    feed(paste);
+    while (fake.in_pos < fake.in_len) {
+        CHECK(hurry_take());                        // the rest is there: no sleep before it
+        pass_left = 100;
+        shell_poll(&sh);
+    }
+    pass_left = 100;
+    shell_poll(&sh);                                // this one brings nothing
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strstr(fake.out, "answered"));
+    (void)hurry_take();
+    feed("pw\r");
+    CHECK(strstr(fake.out, "answered <pw>") != NULL);
+    CHECK(!hurry_take());
+}
+
 // A pass that has run 100 ms starts nothing more: one slow line a pass, in order, none lost or run
 // twice, and the loop is asked to come back at once.
 TEST(slow_lines_run_one_a_pass) {
@@ -9249,6 +9306,8 @@ TEST(a_paste_cut_by_the_output_budget_is_not_the_answer) {
         shell_poll(&sh);
         CHECK_EQ(fake.in_pos, strlen(paste));
         CHECK(sh.ask.fn && sc_begun == 0 && sh.le.len == 0);
+        CHECK(hurry_take());
+        shell_poll(&sh);                        // nothing more of it
         feed("right\r");
         idle(6);
         CHECK_EQ(sc_begun, 1);
@@ -13611,6 +13670,8 @@ TEST_MAIN(
     RUN(line_refuses_characters_the_terminal_would_not_show);
     RUN(ctrl_c_after_a_full_typeahead_cancels_the_job);
     RUN(a_paste_of_lines_runs_a_few_a_pass);
+    RUN(what_is_dropped_is_read_to_its_end_in_a_slow_pass);
+    RUN(what_is_dropped_may_come_in_over_several_passes);
     RUN(slow_lines_run_one_a_pass);
     RUN(slow_tabs_run_one_a_pass);
     RUN(a_pass_that_ends_keeps_the_meaning_of_what_follows);

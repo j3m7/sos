@@ -5506,20 +5506,22 @@ static void poll_fg(shell_t *sh) {
         if (sh->job.fn)
             return;
     }
+    bool dropped = false;               // read, and not taken: something may follow it
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
-    // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead.len && !pass_over(sh) &&
+    // waits as typeahead: process_input()). What is to be dropped is read to its end (shell_input_fresh()).
+    while (!sh->job.fn && !sh->ahead.len && (sh->in.fresh || !pass_over(sh)) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
+        dropped |= sh->in.fresh;
         process_input(sh, buf, (size_t)n);
     }
     if (pass_waits_room && !sh->job.fn)
         waiting_cancel(sh);
     // A channel whose output is used up for this pass, or waits for its client, gives no input either
     // (session_read(), ssh_session_read()): there may be more of what is to be dropped. Its room wakes
-    // the loop (io->room_wake).
+    // the loop (io->room_wake). A long paste comes in several passes: until one brings nothing.
     if (sh->in.fresh)
-        sh->in.cut = (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
+        sh->in.cut = dropped || (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
                      (sh->io->out_backlog && sh->io->out_backlog(sh->ctx));
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&
@@ -5530,7 +5532,7 @@ static void poll_fg(shell_t *sh) {
     // Input left for the next pass: typed ahead during a job that ended, or past this pass's
     // share. Nothing else wakes the loop for it (it's been read, or the wake was taken); a line that
     // waits for the output is woken by its room.
-    if (!sh->job.fn && !pass_waits_room && (sh->ahead.len || pass_over(sh)))
+    if ((!sh->job.fn && !pass_waits_room && (sh->ahead.len || pass_over(sh))) || dropped)
         loop_due_now();
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }
