@@ -131,6 +131,26 @@ TEST(a_table_that_reaches_what_privileged_code_keeps_is_refused) {
     CHECK(!core1_user_plan(&t, &m));
 }
 
+// A task whose memory has the runner's part, then what core 0 tells it, then its block: it reads the
+// second and reaches nothing of the first.
+TEST(what_core_0_tells_a_task_is_read_only) {
+    core1_user_mem_t m = mem();
+    m.mem_priv = (core1_span_t){0x2004f000, 0x2004fa00};
+    m.told = (core1_span_t){0x2004fa00, 0x20050000};
+    core1_regions_t t;
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(t.n, 8);
+    CHECK_EQ(may(&t, m.mem_priv.end - 4), NOTHING);
+    CHECK_EQ(may(&t, m.told.start), READ);
+    CHECK_EQ(may(&t, m.told.end - 4), READ);
+    CHECK_EQ(may(&t, m.block.start), READ | WRITE);
+    m.told.start -= 32;                         // into the runner's part
+    CHECK(!core1_user_plan(&t, &m));
+    m.told.start += 32;
+    m.block.start -= 32;                        // the block over what core 0 writes
+    CHECK(!core1_user_plan(&t, &m));
+}
+
 // §3.1, rule 2: a tick's frame goes just below the interrupted one, and only in the stack part.
 TEST(a_ticks_frame_goes_on_the_stack_part_or_nowhere) {
     core1_span_t stack = mem().stack;
@@ -204,6 +224,7 @@ TEST_MAIN(
     RUN(nothing_is_both_written_and_run);
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
+    RUN(what_core_0_tells_a_task_is_read_only);
     RUN(a_table_that_can_not_be_exact_is_refused);
     RUN(a_ticks_frame_goes_on_the_stack_part_or_nowhere);
     RUN(a_tick_enters_only_the_task_and_one_at_a_time);

@@ -259,7 +259,8 @@ const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
 #ifdef CORE1_USER
     // What the heap's last user left there: a task without privilege could read it. Before the client
     // lays the block out. (The arena is core 1's to clear: core1_user_run().)
-    memset(memory.block, 0, memory.block_len);
+    uint8_t *first = memory.priv ? memory.priv : memory.told ? memory.told : memory.block;
+    memset(first, 0, (size_t)(memory.block + memory.block_len - first));
 #endif
     return &memory;
 }
@@ -345,6 +346,11 @@ const char *core1_ready(const core1_kind_t *k) {
 #ifdef CORE1_USER
 // The table of a task without privilege (docs/design/script-box.md §3): the image, the code in RAM,
 // the statics a task reads, the statics core 1 writes, and its own stack part, block and arena.
+static core1_span_t span(const uint8_t *p, size_t len) {
+    uint32_t at = (uint32_t)(uintptr_t)p;
+    return p ? (core1_span_t){at, at + (uint32_t)len} : (core1_span_t){0};
+}
+
 static bool user_plan(void) {
     extern char __flash_binary_end;
     uint32_t low = (uint32_t)(uintptr_t)stack;
@@ -355,13 +361,13 @@ static bool user_plan(void) {
         .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
         .statics = {(uint32_t)(uintptr_t)__core1_statics_start, (uint32_t)(uintptr_t)__core1_statics_end},
         .stack = {low, low + CORE1_STACK},
-        .block = {(uint32_t)(uintptr_t)memory.block, (uint32_t)(uintptr_t)memory.block + (uint32_t)memory.block_len},
+        .told = span(memory.told, memory.told_len),
+        .block = span(memory.block, memory.block_len),
+        .arena = span(memory.arena, memory.arena_len),
         .priv = {(uint32_t)(uintptr_t)__core1_priv_start, (uint32_t)(uintptr_t)__core1_statics_start},
         .stack_priv = {low + CORE1_STACK, low + STACK_ALL},
+        .mem_priv = span(memory.priv, memory.priv_len),
     };
-    if (memory.arena)
-        m.arena = (core1_span_t){(uint32_t)(uintptr_t)memory.arena,
-                                 (uint32_t)(uintptr_t)memory.arena + (uint32_t)memory.arena_len};
     return stack && core1_user_plan(&regions, &m);
 }
 

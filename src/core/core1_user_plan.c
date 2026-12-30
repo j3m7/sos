@@ -13,7 +13,7 @@ static bool overlap(core1_span_t a, core1_span_t b) {
 bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) {
     *t = (core1_regions_t){0};
     // Each of these must be there: without one the task can't run, and a table with fewer regions
-    // would only fault later. The arena may be missing, and the code in RAM.
+    // would only fault later. The arena may be missing, the code in RAM and what core 0 tells it.
     const core1_span_t *must[] = {&m->image, &m->reads, &m->statics, &m->stack, &m->block};
     for (unsigned i = 0; i < sizeof must / sizeof *must; i++)
         if (must[i]->start >= must[i]->end)
@@ -21,12 +21,13 @@ bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) {
     core1_regions_add(t, m->image, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(t, m->code, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(t, m->reads, CORE1_MAY_USER);
+    core1_regions_add(t, m->told, CORE1_MAY_USER);
     core1_regions_add(t, m->statics, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(t, m->stack, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(t, m->block, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(t, m->arena, CORE1_MAY_USER | CORE1_MAY_WRITE);
     for (unsigned i = 0; i < t->n; i++)
-        if (overlap(t->at[i], m->priv) || overlap(t->at[i], m->stack_priv))
+        if (overlap(t->at[i], m->priv) || overlap(t->at[i], m->stack_priv) || overlap(t->at[i], m->mem_priv))
             t->failed = true;
     return !t->failed;
 }

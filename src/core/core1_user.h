@@ -38,13 +38,14 @@ typedef struct {
     core1_span_t image;                 // the firmware in flash: read, execute
     core1_span_t code;                  // the code that runs from RAM: read, execute. May be empty
     core1_span_t reads;                 // the statics a task reads, which core 0 writes: read only
+    core1_span_t told;                  // its own memory that core 0 writes: read only. May be empty
     core1_span_t statics;               // the statics core 1 writes: read, write
     core1_span_t stack;                 // the task's part of core 1's stack: read, write
     core1_span_t block;                 // its SRAM block: read, write
     core1_span_t arena;                 // its arena: read, write. Empty: none of its own (it is in the block's piece)
     // What privileged code on core 1 keeps to itself: the table is refused if a region reaches into
-    // either. Its statics (.core1_priv), and its part of the stack.
-    core1_span_t priv, stack_priv;
+    // any. Its statics (.core1_priv), its part of the stack, and of the task's memory.
+    core1_span_t priv, stack_priv, mem_priv;
 } core1_user_mem_t;
 
 // False when the table can't be made, which is a bug: the task must not start.
