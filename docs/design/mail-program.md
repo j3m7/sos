@@ -266,7 +266,8 @@ between the server's answer and that memory, or a lost answer, a second copy can
 (`src/mail/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
 at the next sync. An index that can't be read or written never fails a sync. The records stay on the card: in memory is which message has one and where
 (16 KB), and a few blocks of 4 KB. The file isn't kept open, so a sync can replace it while the reader shows it; a record that isn't where it was is
-looked for anew. The new ones of a sync wait in one block, those beyond 23 in `<folder>.idx.new`, and all are merged at its end.
+looked for anew. A limit on sender or subject looks at all: it reads them at once into up to 352 KB, given back when it is done, or block by
+block without that much memory. The new ones of a sync wait in one block, those beyond 23 in `<folder>.idx.new`, and all are merged at its end.
 **The program** (`apps/mail/pmail.c`, `build.sh`): `pmail sync <account> [<folder>]`, INBOX and the folder marked as Sent, or the one that
 is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`settings.h`). `pmail add` asks for them and says which `secret add` line
 to type, `check` logs in, `accounts` lists them, and `remove` takes the settings away but leaves the mail, and says so. The firmware's

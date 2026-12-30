@@ -67,6 +67,10 @@ int __wrap_rename(const char *a, const char *b);
 int __wrap_unlink(const char *path);
 int __wrap_mkdir(const char *path, mode_t mode);
 ssize_t __wrap_write(int fd, const void *b, size_t n);
+void *__real_malloc(size_t n);
+void *__wrap_malloc(size_t n);
+static bool no_memory;
+void *__wrap_malloc(size_t n) { return no_memory ? NULL : __real_malloc(n); }
 ssize_t __real_read(int fd, void *b, size_t n);
 ssize_t __wrap_read(int fd, void *b, size_t n);
 DIR *__wrap_opendir(const char *path);
@@ -1002,7 +1006,21 @@ TEST(the_cards_reads) {
     index_let_go(&ix);
     CHECK_EQ(opened, 1u);
     CHECK_EQ(nfds, 0u);
-    index_hold(&ix);                                // another in its place meanwhile, which SOS refuses and a PC doesn't: this one is read to its end, or that one is
+    for (int how = 0; how < 4; how++) {             // no memory for that, or the card fails at its header, at its records: block by block
+        no_memory = how == 0;
+        bad_read = (unsigned)how, bad_reads = how > 0;
+        opened = 0;
+        index_hold(&ix);
+        no_memory = false;
+        CHECK(how == 3 || !ix.all);                 // the third read is the file's end, or not there at all
+        bad_read = bad_reads = 0;
+        for (uint32_t uid = 1000; uid; uid--)
+            CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+        CHECK(opened <= 1 + 1000 / INDEX_BLOCK + 1);
+        index_let_go(&ix);
+        CHECK_EQ(nfds, 0u);
+    }
+    index_hold(&ix);                                // another in its place meanwhile, it has all of the old one
     CHECK(unlink(path) == 0);
     index_load(path, 5, &other_one);
     for (uint32_t uid = 30; uid; uid--)

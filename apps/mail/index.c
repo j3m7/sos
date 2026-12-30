@@ -95,25 +95,27 @@ static const uint8_t *record(index_t *x, const index_entry_t *e, bool *other) {
     *other = false;
     if (e->made && at == x->made / INDEX_BLOCK)
         return x->fresh + in;
+    if (!e->made && x->all) {
+        *other = e->at >= x->all_n;
+        return *other ? NULL : x->all + (size_t)e->at * MAIL_INDEX_RECORD;
+    }
     index_block_t *b = block_for(x, at, e->made);
     if (b->at < 0) {
         char made[STORE_PATH + 8];
         uint8_t head[MAIL_INDEX_HEADER];
         uint32_t count;
         off_t from = (off_t)(e->made ? 0 : MAIL_INDEX_HEADER) + (off_t)at * BLOCK_BYTES;
-        bool held = !e->made && x->held >= 0;       // then its header was looked at
-        int fd = held ? x->held : open(!e->made ? x->path : beside(x->path, ".new", made) ? made : "", O_RDONLY);
+        int fd = open(!e->made ? x->path : beside(x->path, ".new", made) ? made : "", O_RDONLY);
         if (fd < 0) {
             *other = errno == ENOENT;
             return NULL;
         }
         // Its numbers may be the same and mean other messages: they do with another uidvalidity.
-        ssize_t n = e->made || held ? 0 : read_all(fd, head, sizeof head);
-        *other = !e->made && !held && n >= 0 && (n < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count));
+        ssize_t n = e->made ? 0 : read_all(fd, head, sizeof head);
+        *other = !e->made && n >= 0 && (n < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count));
         if (n >= 0 && !*other)
             n = lseek(fd, from, SEEK_SET) == from ? read_all(fd, b->b, sizeof b->b) : -1;
-        if (!held)
-            close(fd);
+        close(fd);
         if (n < 0 || *other)
             return NULL;
         memset(b->b + n, 0, sizeof b->b - (size_t)n);   // no record has UID 0
@@ -138,7 +140,7 @@ void index_none(index_t *x) {
     x->changed = x->unread = x->failed = false;
     x->uidvalidity = 0;
     x->tries = 0;
-    x->held = -1;
+    x->all = NULL;
     x->path[0] = '\0';
     no_blocks(x);
 }
@@ -216,19 +218,24 @@ static index_entry_t *find(const index_t *x, uint32_t uid) {
 bool index_has(const index_t *x, uint32_t uid) { return find(x, uid) != NULL; }
 
 void index_let_go(index_t *x) {
-    if (x->held >= 0)
-        close(x->held);
-    x->held = -1;
+    free(x->all);
+    x->all = NULL;
 }
 
 void index_hold(index_t *x) {
     uint8_t head[MAIL_INDEX_HEADER];
     uint32_t count;
     index_let_go(x);
-    if (!x->n || (x->held = open(x->path, O_RDONLY)) < 0)
+    int fd = x->n ? open(x->path, O_RDONLY) : -1;
+    if (fd < 0)
         return;
-    if (read_all(x->held, head, sizeof head) < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count))
-        index_let_go(x);                // index_get() finds that out too
+    if (read_all(fd, head, sizeof head) == (ssize_t)sizeof head && header_of(head, x->uidvalidity, &count) && count &&
+        count <= STORE_MAX && (x->all = malloc(count * (size_t)MAIL_INDEX_RECORD))) {
+        x->all_n = count;
+        if (read_all(fd, x->all, count * (size_t)MAIL_INDEX_RECORD) != (ssize_t)(count * MAIL_INDEX_RECORD))
+            index_let_go(x);
+    }
+    close(fd);
 }
 
 // As it is now, or as x has it if it can't be opened.
