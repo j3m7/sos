@@ -155,6 +155,8 @@ pasted are left out.
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `time <command line>` | any | run a command line and say how long it took, and what it used ([page](../man/time.txt)) |
+| `date [-u] [+<format>]` | any | the date and time ([page](../man/date.txt)) |
+| `sleep <time>...` | any | wait a while ([page](../man/sleep.txt)) |
 | `ps` | any | what runs on the board, and whose it is ([page](../man/ps.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
 | `kill <id>...    (its user, root)`<br>`kill %<n>` | any | stop a program or script, or a background job ([page](../man/kill.txt)) |
@@ -169,7 +171,9 @@ pasted are left out.
 | `make [-n] [-B] [-f <file>] [NAME=value] [<target>...]` | any | run a Makefile's commands for what is out of date (Pico Plus 2 W) ([page](../man/make.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
+| `uname [-asnrvmo]` | any | the system's name and version ([page](../man/uname.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
+| `free [-b \| -k \| -m \| -h]` | any | how much memory is used and free ([page](../man/free.txt)) |
 | `health`<br>`health run [<name>]` *(root)*<br>`health full` *(root)* | any (marked forms: root) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `man led` | — | what the board's LED patterns mean ([page](../man/led.txt)) |
 | `net`<br>`net dns [<address> [<address>] \| auto]` *(root to change)*<br>`net ip [<address>/<prefix> <gateway> \| auto]` *(root to change)* | any (marked forms: root) | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
@@ -215,6 +219,8 @@ pasted are left out.
 | `user`<br>`user list`<br>`user add <name>` *(root)*<br>`user del <name>` *(root)* | any (marked forms: root) | the users of the board, and their uids ([page](../man/user.txt)) |
 | `group`<br>`group list`<br>`group add <name>` *(root)*<br>`group del <name>` *(root)*<br>`group join <group> <user>...` *(root)*<br>`group leave <group> <user>...` *(root)* | any (marked forms: root) | the groups of the board, and who is in them ([page](../man/group.txt)) |
 | `id [<user>]` | any | the uid, gid and groups of a user ([page](../man/id.txt)) |
+| `whoami` | any | your user name ([page](../man/whoami.txt)) |
+| `groups [<user>...]` | any | the groups you or a user are in ([page](../man/groups.txt)) |
 | `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)*<br>`key del <n> +sudo` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
 | `secret add <name> <host>:<port> [<host>:<port>...]`<br>`secret list`<br>`secret remove <name>` | any | passwords and tokens that programs log in with (Pico Plus 2 W) ([page](../man/secret.txt)) |
 
@@ -263,9 +269,12 @@ pasted are left out.
 | `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-fv] <path>...`<br>`rm -r [-fv] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir [-p] <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
+| `rmdir [-v] <dir>...` | any | remove empty directories ([page](../man/rmdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |
 | `chown [-R] <user>[:<group>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
 | `du [-shb] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
+| `df [-h \| -k] [<path>...]` | any | the card's size, what is used and what is free ([page](../man/df.txt)) |
+| `cmp [-s] <file> <file>`<br>`<command> \| cmp [-s] <file>` | any | do two files have the same bytes? ([page](../man/cmp.txt)) |
 | `echo [-n] <text>` | any | print text ([page](../man/echo.txt)) |
 | `true [<word> ...]` | any | do nothing, successfully ([page](../man/true.txt)) |
 | `false [<word> ...]` | any | do nothing, and fail ([page](../man/false.txt)) |
@@ -276,7 +285,7 @@ pasted are left out.
 | `gunzip [-k] [-f] <file>...`<br>`gunzip -c <file>...`<br>`<command> \| gunzip [-]` | any | decompress gzip files on the card ([page](../man/gunzip.txt)) |
 | `zcat <file>`<br>`<command> \| zcat [-]` | any | print a gzip file decompressed ([page](../man/zcat.txt)) |
 | `gzip [-k] [-f] [-1..-9] <file>...`<br>`gzip -c [-1..-9] <file>... > <file>`<br>`<command> \| gzip [-1..-9] [-] > <file>` | any | compress files on the card ([page](../man/gzip.txt)) |
-| `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-f]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-f]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
+| `tar tf <archive>`<br>`tar xf <archive> [-C <dir>] [-k]`<br>`tar cf <archive> [-C <dir>] [-f] <path>...`<br>`tar czf <archive> [-C <dir>] [-f] <path>...`<br>`<command> \| tar t\|x [-C <dir>] [-k]`<br>`tar c\|cz [-C <dir>] <path>... \| <command>` | any | list, extract and make tar archives on the card ([page](../man/tar.txt)) |
 | `unzip -l <archive>`<br>`unzip [-o] <archive> [-d <dir>]` | any | list and extract .zip archives on the card ([page](../man/unzip.txt)) |
 | `sd`<br>`sd info`<br>`sd unmount` *(root)*<br>`sd mount` *(root)*<br>`sd check [force]` *(root)*<br>`sd check fix` *(root)*<br>`sd scan [<from> [<count>]]` *(root)*<br>`sd probe [full]` *(root)*<br>`sd trim [dry]` *(root)*<br>`sd health [--unstick] [<hex argument>]` *(root)*<br>`sd bench [<MB>] [erase] [whole]` *(root)*<br>`sd test [<KB> [keep]]` *(root)*<br>`sd format [plain] [erase] [inodes <KB>]` *(root)*<br>`sd adopt [lost]` *(root)*<br>`sd detect [<gpio> \| off]` *(root to change)*<br>`sd group`<br>`sd group mode off \| close \| sync` *(root)*<br>`sd group size <KB> \| age <ms> \| blocks <n>` *(root)*<br>`sd group default` *(root)* | any (marked forms: root) | the SD card: info, unmounting, check, scan, probe, trim, health, ([page](../man/sd.txt)) |
 

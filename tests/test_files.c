@@ -272,6 +272,9 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
         shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
 }
 
+// progline.c's, linked for progline_human(): nothing is drawn.
+void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
+
 int shell_write_space(shell_t *sh) {
     (void)sh;
     return 1024;
@@ -468,7 +471,7 @@ TEST(files_commands_follow_the_table_rule) {
     // The path commands of files.c and rm.c, by name (docs/design/shell-quoting.md §4): each
     // takes words.
     static const char *const paths[] = {"ls", "cd", "cat", "cp", "mv", "rm", "mkdir", "chmod",
-                                        "chown"};
+                                        "chown", "rmdir"};
     int found = 0;
     for (const shell_cmd_t *const *t = tables_run; *t; t++) {
         for (const shell_cmd_t *c = *t; c->name; c++) {
@@ -480,7 +483,7 @@ TEST(files_commands_follow_the_table_rule) {
             found += path;
         }
     }
-    CHECK_EQ(found, 9);
+    CHECK_EQ(found, 10);
 }
 
 TEST(table_check_finds_the_entry_that_breaks_the_rule) {
@@ -3221,7 +3224,7 @@ TEST(cp_installs_only_the_part_it_wrote) {
     CHECK(strstr(out, "another file is in the temporary file's place"));
     // Stopped: it isn't removed either.
     copy_while_moved("s", false, 0600, 5);
-    CHECK(strstr(out, "partial copy not removed"));
+    CHECK(strstr(out, "partial copy left in /home/u/in/x.part: another file is in"));
 }
 
 TEST(a_temporary_is_installed_and_removed_only_as_itself) {
@@ -3236,9 +3239,11 @@ TEST(a_temporary_is_installed_and_removed_only_as_itself) {
     CHECK_EQ(fs_rename(&FS_ROOT, "/f.part", "/gone", 0), FS_OK);
     // Nothing there; then a directory; then another file.
     CHECK(files_not_made(&FS_ROOT, "/f.part", &made));
-    CHECK(files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(strstr(out, "cmd: /f.part: the temporary file is gone\n") != NULL);
     card_add("/f.part", true, NULL);
-    CHECK(!files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(strstr(out, "cmd: /f.part is left: another file is in") != NULL);
     CHECK_EQ(fs_take_mode(&FS_ROOT, "/f.part", "/f", FS_MODE_FILE), FS_ISDIR);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
@@ -3253,7 +3258,7 @@ TEST(a_temporary_is_installed_and_removed_only_as_itself) {
     CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
     CHECK_EQ(st.uid, 0);
     CHECK(!strcmp(card_data("/f"), "old"));
-    CHECK(!files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
     CHECK(card_has("/f.part"));
 }
 
@@ -3317,6 +3322,71 @@ static void changed_while_moved(const char *line, bool dir) {
         met += strstr(out, "changed meanwhile") != NULL;
     }
     CHECK(met > 0);             // some step falls between an entry read and its change
+}
+
+// Its owner changes a directory that lacks r or x: chmod opens a directory only to go inside.
+TEST(chmod_changes_a_directory_it_cant_open) {
+    static const char *const modes[] = {"600", "644", "300", "000"};
+    for (size_t i = 0; i < 4; i++) {
+        for (int r = 0; r < 2; r++) {
+            setup();
+            card_add("/u", true, NULL);
+            card_add("/u/d", true, NULL);
+            card_add("/u/d/s", true, NULL);
+            card_add("/u/d/s/f", false, "x");
+            static const char *const all[] = {"/u/d/s/f", "/u/d/s", "/u/d", "/u"};
+            for (size_t k = 0; k < 4; k++)
+                CHECK_EQ(fs_set_owner(&FS_ROOT, all[k], 1000, 1000), FS_OK);
+            CHECK_EQ(fs_set_mode(&user_1000, "/u/d/s", (unsigned)strtoul(modes[i], NULL, 8)),
+                     FS_OK);
+            CHECK_EQ(fs_set_mode(&user_1000, "/u/d", (unsigned)strtoul(modes[i], NULL, 8)), FS_OK);
+            sh.login_uid = 1000;
+            sh.io = &io_ssh_files;
+            failed_calls = 0;
+            run(r ? "chmod -R u+rwX /u/d" : "chmod 755 /u/d");
+            CHECK_OUT("");
+            CHECK_EQ(failed_calls, 0);
+            fs_stat_t st;
+            CHECK_EQ(fs_stat(&FS_ROOT, "/u/d", &st), FS_OK);
+            CHECK_EQ(st.mode & 0700, 0700);
+            if (r) {
+                CHECK_EQ(fs_stat(&FS_ROOT, "/u/d/s", &st), FS_OK);
+                CHECK_EQ(st.mode & 0700, 0700);
+                CHECK_EQ(fs_stat(&FS_ROOT, "/u/d/s/f", &st), FS_OK);
+                CHECK(st.mode & 0600);
+            }
+        }
+    }
+    // Shut above the directory, not at it: said once for each, as before.
+    setup();
+    card_add("/u", true, NULL);
+    card_add("/u/s", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/s", 1000, 1000), FS_OK);
+    sh.login_uid = 1000;
+    sh.io = &io_ssh_files;
+    run("chmod -R u-x /u");
+    CHECK_OUT("chmod: /u/s: permission denied\n");
+    // A change that still leaves it shut is made, and said once.
+    setup();
+    card_add("/u", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/u", 0000), FS_OK);
+    sh.login_uid = 1000;
+    sh.io = &io_ssh_files;
+    failed_calls = 0;
+    run("chmod -R u+r /u");
+    CHECK_OUT("chmod: /u: permission denied\n");
+    CHECK_EQ(failed_calls, 1);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/u", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, 0400);
+    // Another's: left as it is.
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1001, 1001), FS_OK);
+    run("chmod -R u+rwx /u");
+    CHECK_OUT("chmod: /u: permission denied\n");
+    CHECK_EQ(fs_stat(&FS_ROOT, "/u", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, 0400);
 }
 
 TEST(a_recursive_change_is_worked_out_from_what_is_there) {
@@ -3390,6 +3460,7 @@ TEST(plain_ls_and_tab_read_names_only) {
 
 TEST_MAIN(
     RUN(a_recursive_change_is_worked_out_from_what_is_there);
+    RUN(chmod_changes_a_directory_it_cant_open);
     RUN(cp_installs_only_the_part_it_wrote);
     RUN(a_temporary_is_installed_and_removed_only_as_itself);
     RUN(plain_ls_of_a_directory_without_permission);

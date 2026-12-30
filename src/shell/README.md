@@ -171,6 +171,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   <file>` and `wc [-lwc] <file>` are rewritten on the line's words, right after `words_split()`, into
   `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`
   and `tail -f` are a command of their own (`files/tail.c`: it reads only the file's end).
+- **`free`, `uname`, `date`, `sleep`, `df`** (`info_cmds.c`, host tested): laid out as on Linux.
 - **Options** (`options.c`, pure C, host tested): a command reads its options with `options_begin()` and
   `options_next()`, as GNU's `getopt()` does, and refuses one it doesn't know: it says `o.why` and its
   usage and calls `shell_job_misused()`, the call for a line typed wrong for SOS (a wrong word or

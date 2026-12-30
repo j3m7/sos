@@ -330,7 +330,7 @@ add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROO
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/modes.c
-    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c ${SOS_ROOT}/src/shell/progline.c)
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_files PRIVATE FS_MEM_ENTRIES=256)    # 138 with one deep tree
 add_test(NAME files COMMAND test_files)
@@ -563,6 +563,14 @@ add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_RO
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
+# src/shell/info_cmds.c: free, uname, date, sleep and df over made-up figures.
+add_executable(test_info_cmds test_info_cmds.c ${SOS_ROOT}/src/shell/info_cmds.c ${SOS_ROOT}/src/shell/options.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/tzshow.c
+    ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_info_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${SOS_ROOT}/src)
+target_compile_definitions(test_info_cmds PRIVATE SOS_HAVE_FILES=1 "SOS_BOARD_NAME=\"Pico 2 W\"")
+add_test(NAME info_cmds COMMAND test_info_cmds)
 # The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
 add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
@@ -847,6 +855,17 @@ add_executable(test_fetchline test_fetchline.c ${SOS_ROOT}/src/net/fetchline.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_fetchline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fetchline COMMAND test_fetchline)
+
+# src/net/fetch.c: the temporary of a download (the request is the test's own).
+add_executable(test_fetch test_fetch.c ${SOS_ROOT}/src/net/fetch.c ${SOS_ROOT}/src/net/fetchline.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+target_include_directories(test_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/fetch
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_fetch PRIVATE SOS_HAVE_FILES=1)
+target_link_libraries(test_fetch PRIVATE wolfcrypt_host)
+add_test(NAME fetch COMMAND test_fetch)
 
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
@@ -1480,7 +1499,7 @@ add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS
     ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
-    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_test(NAME user_cmd COMMAND test_user_cmd)
@@ -2428,7 +2447,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
+        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/datefmt.c
         ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
     target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
         ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
@@ -2479,7 +2498,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_headers PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_headers PRIVATE lua_host)
     add_test(NAME lua_headers COMMAND test_lua_headers)
-    add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c
+    add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c
                    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_date PRIVATE lua_host)
@@ -2643,7 +2662,7 @@ add_test(NAME script_held COMMAND test_script_held)
 # And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
 add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
     ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
+    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
 set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
@@ -2779,7 +2798,7 @@ add_executable(test_rm ${SOS_ROOT}/src/core/loopwake.c test_rm.c ${SOS_ROOT}/src
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/ls.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c ${SOS_ROOT}/src/shell/progline.c)
 target_include_directories(test_rm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_rm PRIVATE FS_MEM_ENTRIES=1024)   # 672 in one tree
@@ -2798,6 +2817,12 @@ target_include_directories(test_du PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_du PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME du COMMAND test_du)
+# src/files/cmp.c through the file layer over its card in memory: GNU's words for what differs.
+add_executable(test_cmp ${SOS_ROOT}/src/core/loopwake.c test_cmp.c ${SOS_ROOT}/src/files/cmp.c
+    ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_cmp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME cmp COMMAND test_cmp)
 # src/files/tail.c (#715) through the file layer over its card in memory (FS_MEM_SRC), and over
 # ext4 as its twin: tail [<n>] <file> reads only the end; tail -f follows appends, starts over
 # on truncation, ends when the file or the card is gone, retries a file another writer holds
@@ -3767,7 +3792,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
+foreach(t test_cred test_cmp test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
           test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
@@ -3785,6 +3810,7 @@ endforeach()
 # times and wakes to the loop (loopwake.c).
 target_sources(test_cred PRIVATE stub_shell_waits.c)
 target_sources(test_du PRIVATE stub_shell_waits.c)
+target_sources(test_cmp PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_gzip_psram PRIVATE stub_shell_waits.c)
@@ -4035,6 +4061,7 @@ if (TARGET wolfcrypt_host)
         a_slow_card_mounts_within_ten_minutes
         sd_mount_by_hand_has_the_whole_time
         after_an_empty_socket_a_retry_has_the_whole_time
+        a_slow_card_taken_out_is_no_card
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card

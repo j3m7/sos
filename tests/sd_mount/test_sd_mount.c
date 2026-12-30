@@ -646,6 +646,22 @@ TEST(after_an_empty_socket_a_retry_has_the_whole_time) {
     CHECK(result.mounted);
 }
 
+// A card that didn't answer, taken out of a socket with card detect: the retry says there is none, and is
+// done with the slow one (cron_port_mount() asks both).
+TEST(a_slow_card_taken_out_is_no_card) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_DETECT);
+    CHECK(!result.mounted && sdcard_last_mount_slow());
+    detect_level = true;
+    pass_top();
+    sdcard_poll();
+    host_sleep_us(60000);
+    pass_top();
+    sdcard_poll();
+    CHECK(!sdcard_mount_retry());
+    CHECK(sdcard_last_mount_no_card() && !sdcard_last_mount_slow());
+}
+
 // An encrypted card whose first sectors couldn't be read isn't taken for a plain one: once it
 // answers, the next try finds what it is.
 TEST(an_encrypted_card_is_known_again_once_it_answers) {
@@ -1870,6 +1886,7 @@ int main(int argc, char **argv) {
     RUN(a_slow_card_mounts_within_ten_minutes);
     RUN(sd_mount_by_hand_has_the_whole_time);
     RUN(after_an_empty_socket_a_retry_has_the_whole_time);
+    RUN(a_slow_card_taken_out_is_no_card);
     RUN(no_data_when_put_in);
     RUN(sector_0_of_a_plain_card);
     RUN(sector_0_of_an_encrypted_card);

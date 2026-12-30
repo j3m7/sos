@@ -2415,9 +2415,7 @@ static char *line_begin(shell_t *sh, char *cmd) {
             break;
         cmd += skip;
     }
-    char *end = cmd + strlen(cmd);
-    while (end > cmd && end[-1] == ' ')
-        *--end = '\0';
+    words_trim(cmd);
     if (!*cmd)
         return cmd;
     sh->lines++;                            // for logout's "again, in a row"
@@ -3385,11 +3383,12 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         // What its callback says of its line isn't the foreground's, which may be running.
         shell_job_t *j = &sh->job;
         chain_t *const chain = j->chain;
-        const bool failed = j->failed, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
+        const bool failed = j->failed, misused = j->misused, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
         j->chain = NULL;
         bg_unask(sh, e);
         j->chain = chain;
         j->failed = failed;
+        j->misused = misused;
         j->cut = cut;
         j->pipe.failed = pfailed;
         j->pipe.broken = broken;
@@ -3888,7 +3887,7 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
     }
     if (argc != 1) {
         shell_eprintf(sh, "usage: jobs [-o %%<n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     uint64_t now = shell_now_us();
@@ -3929,7 +3928,7 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
 void shell_kill_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2) {
         shell_eprintf(sh, "usage: kill %%<n>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!in_foreground(sh, argv[0]))
@@ -4046,7 +4045,7 @@ static shell_bg_t *job_latest(shell_t *sh, bool stopped_only) {
 void shell_fg_command(shell_t *sh, int argc, char **argv) {
     if (argc > 2) {
         shell_eprintf(sh, "usage: fg [%%<n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!in_foreground(sh, argv[0]))
@@ -4079,7 +4078,7 @@ void shell_fg_command(shell_t *sh, int argc, char **argv) {
 void shell_bg_command(shell_t *sh, int argc, char **argv) {
     if (argc > 2) {
         shell_eprintf(sh, "usage: bg [%%<n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!in_foreground(sh, argv[0]))

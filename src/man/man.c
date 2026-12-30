@@ -959,7 +959,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     char src[sizeof(((install_job_t *)0)->src_path)];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
         shell_eprintf(sh, "usage: man install [--clean] --from <file>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // The file's pages go into /sys with nobody's say but the file's: root looks at what root
@@ -1184,10 +1184,12 @@ static void install(shell_t *sh, bool clean) {
 // No pages on the card: offer the download.
 static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
-    if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes")))
+    if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes"))) {
         install(sh, false);
-    else
+    } else {
         how_to_install(sh);
+        shell_job_failed(sh);
+    }
 }
 
 static void offer_install(shell_t *sh) {
@@ -1469,7 +1471,7 @@ static void install_usage(shell_t *sh) {
                       "card (console)\n"
                       "       --clean: then remove the pages the archive doesn't have, after a "
                       "question (console)\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 void man_command(shell_t *sh, char *args) {

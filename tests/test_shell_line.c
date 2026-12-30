@@ -11619,6 +11619,9 @@ TEST(a_list_runs_the_parts_sh_would) {
         {"say a # b; say c", "say a", 0},
         {"say a;# b", "say a", 0},
         {"say a#b", "say a#b", 0},
+        {"say a\\  # b", "say a ", 0},                         // an escaped space stays
+        {"say a\\ && say b", "say a |say b", 0},
+        {"say a\\\\  && say b", "say a\\|say b", 0},
         {"# say a", "", 0},
         // Wrong for SOS: what follows doesn't run, whatever the operator (decision 7).
         {"nosuch || say b", "", 127},
@@ -11726,6 +11729,17 @@ TEST(a_question_taken_away_ends_a_list) {
         CHECK_EQ(n_executed, 1);
         CHECK(!sh.list);
         CHECK_EQ(count_in_out("sos> "), 1);
+        shell_end(&sh);
+    }
+    for (size_t i = 0; i < 3; i++) {                // the input's end
+        start(&io_plain);
+        n_executed = 0;
+        feed(lines[i]);
+        CHECK(sh.ask.fn != NULL);
+        shell_input_ended(&sh);
+        idle(5);
+        CHECK_EQ(n_executed, 1);
+        CHECK(!sh.list && !sh.ask.fn);
         shell_end(&sh);
     }
     static const char *const sudos[] = {"sudo who && who\r", "sudo who || who\r", "sudo who; who\r"};

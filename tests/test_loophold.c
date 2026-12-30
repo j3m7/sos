@@ -12,6 +12,11 @@ static loophold_t h;
 static uint32_t now;
 static char line[LOOPHOLD_LINE];
 
+// The end of a pass as main.c has it.
+static bool end_pass(loophold_t *l, uint32_t now_us, uint32_t now_min, char *text) {
+    return loophold_end(l, now_us) && loophold_line(l, now_min, text);
+}
+
 // A pass whose console part takes `console_ms` and whose sshd part `sshd_ms`.
 static bool pass(uint32_t console_ms, uint32_t sshd_ms, uint32_t min) {
     line[0] = '\0';
@@ -20,7 +25,7 @@ static bool pass(uint32_t console_ms, uint32_t sshd_ms, uint32_t min) {
     loophold_mark(&h, LOOP_CONSOLE, now += 200);
     loophold_mark(&h, LOOP_SSHD, now += console_ms * 1000);
     loophold_mark(&h, LOOP_LED, now += sshd_ms * 1000);
-    return loophold_end(&h, now += 50, min, line);
+    return end_pass(&h, now += 50, min, line);
 }
 
 static void fresh(void) {
@@ -55,7 +60,7 @@ TEST(one_line_a_part_in_five_minutes_with_the_count) {
     h.told = 0;
     loophold_begin(&h, 0);
     loophold_mark(&h, LOOP_TIMESYNC_START, 0);
-    CHECK(loophold_end(&h, UINT32_MAX, 20, line));
+    CHECK(end_pass(&h, UINT32_MAX, 20, line));
     CHECK(strstr(line, "(and 65535 times since its last line)") != NULL);
 }
 
@@ -65,13 +70,13 @@ TEST(a_part_that_holds_it_on_purpose_does_not_count) {
     loophold_mark(&h, LOOP_CONSOLE, now);
     loophold_expected(&h);
     loophold_mark(&h, LOOP_SSHD, now += 30000000);
-    CHECK(!loophold_end(&h, now += 1000, 1, line));
+    CHECK(!end_pass(&h, now += 1000, 1, line));
     CHECK_EQ(h.count, 0);
     loophold_begin(&h, now);            // the part after it still does
     loophold_mark(&h, LOOP_CONSOLE, now);
     loophold_expected(&h);
     loophold_mark(&h, LOOP_SSHD, now += 30000000);
-    CHECK(loophold_end(&h, now += 2100000, 1, line));
+    CHECK(end_pass(&h, now += 2100000, 1, line));
     CHECK(!strcmp(line, "main loop held for 2.1 s, 2.1 s of it by sshd"));
     for (int first = 0; first < 2; first++) {           // unless something failed in it
         loophold_begin(&h, now);
@@ -83,7 +88,7 @@ TEST(a_part_that_holds_it_on_purpose_does_not_count) {
             loophold_fault(&h);
         loophold_mark(&h, LOOP_LOGFILE, now += 2500000);
         uint32_t count = h.count;
-        loophold_end(&h, now, 1, line);
+        end_pass(&h, now, 1, line);
         CHECK_EQ(h.count, count + 1);
         CHECK_EQ(h.last_part, LOOP_SDCARD);
     }

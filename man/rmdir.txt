@@ -1,0 +1,16 @@
+NAME
+    rmdir - remove empty directories
+
+SYNOPSIS
+    rmdir [-v] <dir>...
+
+DESCRIPTION
+    Removes each directory if nothing is in it. A file is refused ('not a
+    directory'), and so is a directory that isn't empty, one someone is
+    working in and your home. One that can't go is reported, the others still
+    go, and the command then fails. -v prints each as it is removed.
+
+    'rm -r' removes a directory with what is in it.
+
+SEE ALSO
+    rm, mkdir

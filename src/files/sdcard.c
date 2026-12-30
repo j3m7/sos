@@ -1212,6 +1212,10 @@ bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
 }
 
+bool sdcard_kept_unmounted(void) {
+    return unmounted_by_hand || checking;
+}
+
 // Why the card is read-only until the next mount (fs_ext4_read_only(); decisions 32 to 34): for
 // `sd check`, `sd info` and the log line.
 static const char *ro_words(fs_ext4_ro_t ro) {
@@ -1430,6 +1434,10 @@ static bool mount_in_time(shell_t *sh) {
 // all of CARD_WAIT_MS again. 0: at the next one (no such card).
 static uint64_t full_try_at;
 
+bool sdcard_last_mount_slow(void) {
+    return full_try_at != 0;
+}
+
 // Mount the card if it isn't mounted, on core 0, in `ms` of waiting for it (CARD_WAIT_MS, but for
 // the quiet retry).
 static bool mount_within(shell_t *sh, uint32_t ms) {
@@ -1535,7 +1543,7 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     }
     if (extra && strcmp(extra, "lost")) {
         shell_eprintf(sh, "usage: sd adopt [lost]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!extra) {
@@ -1837,7 +1845,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     int blocks = size_kb ? atoi(size_kb) / 4 : 64;     // default 256 KB
     if (blocks < 1 || blocks > 16384 || (keep && strcmp(keep, "keep"))) {
         shell_eprintf(sh, "usage: sd test [KB [keep]], 4 to 65536 KB; keep leaves " CARD_SD_TEST_FILE "\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // One long call: SSH sessions and the console wait until it's done (up to minutes).
@@ -2040,6 +2048,7 @@ bool sdcard_mount_retry(void) {
         return card.state.mounted;
     if (detect_says_empty()) {
         last_mount_no_card = true;
+        full_try_at = 0;                    // whatever the last one did, it has gone
         return false;                       // the switch says there's no card: don't try
     }
     quiet = true;
@@ -2687,7 +2696,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                          "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
                      EXT4_INODE_RATIO_MAX_KB,
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it. A plain
@@ -2892,7 +2901,7 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool force = arg && !strcmp(arg, "force") && !arg2;
     if (arg && !force) {
         shell_eprintf(sh, "usage: sd check [force|fix]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (force || (unmounted_by_hand && !card.state.mounted)) {
@@ -3484,7 +3493,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_read(n)) {
             shell_printf(sh, "usage: sd fault read <N>  (N: 1 to %lu, counting card reads from "
                              "now)\n", (unsigned long)SDFAULT_MAX_N);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: card read %lu from now fails, the card not read\n",
@@ -3498,7 +3507,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_cut(n, reset)) {
             shell_printf(sh, "usage: sd fault %s <N>  (N: 1 to %lu, counting blocks of 512 bytes "
                              "sent to the card from now)\n", what, (unsigned long)SDFAULT_MAX_N);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: block %lu from now is cut short%s\n", (unsigned long)n,
@@ -3511,7 +3520,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_stop(n)) {
             shell_printf(sh, "usage: sd fault stop <N>  (N: 1 to %lu, counting multi-block writes "
                              "ended from now)\n", (unsigned long)SDFAULT_MAX_N);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: the end of multi-block write %lu from now is said to have "
@@ -3524,6 +3533,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_spoil(n)) {
             shell_printf(sh, "usage: sd fault spoil <N>  (N: 1 to %lu, every how many blocks of 512 "
                              "bytes read from the card)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: every block %lu read from now is spoiled, until 'sd fault off'\n",
@@ -3540,7 +3550,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                          "cut-reboot <N>|stop <N>|spoil <N>|off]  "
                          "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (mode == SDFAULT_FAIL)
@@ -3640,7 +3650,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         if (!arg2 || strtok(NULL, " ")) {
             shell_eprintf(sh, "usage: sd rbench dir <path>  (a directory small enough to scan "
                               "within the watchdog)\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         rbench_dir(sh, arg2);
@@ -3650,7 +3660,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     if (arg2 || n < RBENCH_MAX_K || n > 4096 || n % RBENCH_MAX_K) {
         shell_eprintf(sh, "usage: sd rbench [N]  (N sectors, a multiple of %d up to 4096; "
                           "default 256) | sd rbench dir <path>\n", RBENCH_MAX_K);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // Contiguous sectors from the volume's first (FatFs's root directory sat there in the
@@ -3760,7 +3770,7 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         if (bad) {
             shell_eprintf(sh, "usage: sd detect [<gpio>|off|raw]   the card-detect switch's GPIO "
                               "(15 on the PiCowbell with SJ1 closed)\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         const char *owner = off ? NULL : pins_owner((unsigned)g);
@@ -3892,7 +3902,7 @@ static void cmd_group(shell_t *sh, const char *what, const char *value) {
                       CONFIG_EXT4_GROUP_KB_MIN, CONFIG_EXT4_GROUP_KB_MAX, CONFIG_EXT4_GROUP_MS_MIN,
                       CONFIG_EXT4_GROUP_MS_MAX, CONFIG_EXT4_GROUP_BLOCKS_MIN,
                       CONFIG_EXT4_GROUP_BLOCKS_MAX);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_require_root(sh))
@@ -4016,7 +4026,7 @@ void sdcard_command(shell_t *sh, char *args) {
                           "trim [dry]|\n");
         shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"
                           "detect|group" SD_USAGE_FAULT "]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 

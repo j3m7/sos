@@ -1356,6 +1356,28 @@ TEST(another_file_in_the_temporarys_place_is_left_as_it_is) {
     CHECK(!card_has("/u/in/x.gz"));
 }
 
+// gunzip too, and a stopped one says the temporary is left.
+TEST(gunzip_leaves_another_file_in_the_temporarys_place) {
+    for (int stop = 0; stop < 2; stop++) {
+        setup();
+        static uint8_t data[64 << 10];
+        memset(data, 'a', sizeof(data));
+        card_add("/u", true, NULL, 0);
+        card_add("/u/in", true, NULL, 0);
+        card_add("/u/stash", true, NULL, 0);
+        card_add("/u/in/x", false, data, sizeof(data));
+        run("gzip /u/in/x");
+        card_add("/u/stash/x.part", false, "theirs", 6);
+        dirs_move_after = 1;
+        cancel_after = stop ? 2 : 0;
+        run("gunzip /u/in/x.gz");
+        CHECK(out && strstr(out, "gunzip: /u/in/x.part is left: another file is in"));
+        CHECK(card_has("/u/in/x.part") && !card_has("/u/in/x"));
+        CHECK(!strstr(out, "not removed") && !strstr(out, "x.part removed"));
+        CHECK(!stop || strstr(out, "gunzip: stopped\n"));
+    }
+}
+
 // The mode and owner can't be given: the input stays and no .part is left; with -f over an
 // output, that one stays.
 TEST(an_output_that_cannot_take_the_mode_is_not_installed) {
@@ -1427,6 +1449,7 @@ TEST_MAIN(
     RUN(the_output_keeps_the_inputs_mode_and_owner);
     RUN(an_output_that_cannot_take_the_mode_is_not_installed);
     RUN(another_file_in_the_temporarys_place_is_left_as_it_is);
+    RUN(gunzip_leaves_another_file_in_the_temporarys_place);
     fs_mem_reset();
     free(out);
 )

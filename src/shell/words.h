@@ -84,6 +84,9 @@ words_op_t words_part(const char *line, size_t from, size_t *end, size_t *next);
 // Where the comment of `line` starts: a # that starts a word, outside quotes. Its length: it has none.
 size_t words_comment(const char *line);
 
+// Cuts the spaces off the end of `line`, but not one after a backslash.
+void words_trim(char *line);
+
 // Why nothing of `line` may run (a static text), or NULL: an operator without a command on each side, an
 // open quote, what words_unsupported() refuses but ;, && and ||, and what would make parts of a line that
 // sh reads as one thing: ( and ), and {, }, !, `if`, `for`, `test` and their like where a command starts.

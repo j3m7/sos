@@ -1331,6 +1331,41 @@ TEST(id_shows_the_uid_the_gid_and_the_groups) {
     CHECK(said("usage: id [<user>]") && failed == 1);
 }
 
+// `whoami` and `groups`: the names alone.
+TEST(whoami_and_groups_print_names) {
+    group_state();
+    char w[] = "whoami", g[] = "groups", alice[] = "alice", zed[] = "zed", root[] = "root", x[] = "-x";
+#define NAMES(who, fn, n, ...) do { \
+        out[0] = errs[0] = '\0'; \
+        failed = 0; \
+        (who)->job.misused = false; \
+        fn(who, n, (char *[]){__VA_ARGS__, NULL}); \
+    } while (0)
+    NAMES(&ssh_user_sh, whoami_command, 1, w);
+    CHECK_TEXT(out, "alice\n");
+    NAMES(&console_sh, whoami_command, 1, w);
+    CHECK_TEXT(out, "root\n");
+    NAMES(&ssh_user_sh, groups_command, 1, g);
+    CHECK_TEXT(out, "alice dev\n");
+    NAMES(&console_sh, groups_command, 4, g, alice, zed, root);
+    CHECK_TEXT(out, "alice : alice dev\nroot : root\n");
+    CHECK(said("groups: zed: no such user") && failed == 1 && !console_sh.job.misused);
+    NAMES(&console_sh, groups_command, 2, g, x);
+    CHECK(said("groups: -x: unknown option") && console_sh.job.misused && !out[0]);
+    NAMES(&console_sh, whoami_command, 2, w, x);
+    CHECK(said("usage: whoami") && console_sh.job.misused && !out[0]);
+    ssh_user_sh.login_uid = SHELL_UID_NOBODY;
+    NAMES(&ssh_user_sh, whoami_command, 1, w);
+    CHECK_TEXT(out, "nobody\n");
+    NAMES(&ssh_user_sh, groups_command, 1, g);
+    CHECK_TEXT(out, "nobody\n");
+    ssh_user_sh.login_uid = 1234;
+    NAMES(&ssh_user_sh, whoami_command, 1, w);
+    CHECK(!out[0] && said("no user has the uid 1234") && failed == 1);
+    NAMES(&ssh_user_sh, groups_command, 1, g);
+    CHECK_TEXT(out, "1234\n");
+}
+
 TEST_MAIN(
     RUN(root_over_ssh_runs_what_the_console_runs_and_a_user_is_refused);
     RUN(reading_the_users_and_keys_is_open_to_every_shell);
@@ -1374,6 +1409,7 @@ TEST_MAIN(
     RUN(user_del_takes_the_user_out_of_every_group);
     RUN(user_shows_each_users_groups);
     RUN(id_shows_the_uid_the_gid_and_the_groups);
+    RUN(whoami_and_groups_print_names);
     RUN(user_del_with_a_shared_key);
     RUN(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused);
 )

@@ -85,12 +85,12 @@ NAMES AND DATES
     and any set-uid or set-gid bit; without any, 0644, and directories
     0755. The owner is whoever extracts. A directory gets its date and
     mode after the last entry, only if its name still leads to the
-    directory unzip made, as 'man tar' says (WRITING).
+    directory unzip made, as 'man tar' says (WHAT IS THERE ALREADY).
 
 MEMORY
     About 62 KB of heap while it extracts, and 8 bytes for each path it
     makes (16 for a directory made on the way to a file: see 'man tar',
-    WRITING, for what it remembers and up to how many).
+    WHAT IS THERE ALREADY, for what it remembers and up to how many).
     It is refused when that would leave less than 64 KB free. One
     archive command runs at a time across all shells.
 
@@ -99,7 +99,7 @@ MEMORY
     current .part is removed and what was extracted stays. Of the
     directories that still wait for their date and mode, the first 16 get
     them and the others stay as they were made, or get a mode that allows
-    less, as 'man tar' says (WRITING).
+    less, as 'man tar' says (WHAT IS THERE ALREADY).
 
 SEE ALSO
     tar, gunzip, fetch, sha256sum, ls, timectl
