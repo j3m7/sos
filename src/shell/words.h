@@ -23,7 +23,10 @@
 // - A ~ that starts a word and is all of it, or has an unquoted / after it, is copied as it is and
 //   the word is marked WORD_HOME. Quoted, escaped (\~, '~', ~"/x") or anywhere else (a~, x/~,
 //   ~bob), it is an ordinary character.
-// - Nothing else is special: no variables, #, ;, &, <, backquotes or $(...).
+// - What sh would take for an operator that isn't here is an error, not a word: ;, &&, ||, <, >&, a
+//   number right before > (2>), and a & that isn't the line's last byte with a space before it
+//   (words_unsupported()). As words they would be arguments: `rm a && cp b c` would delete b and c.
+// - Nothing else is special: no variables, #, backquotes or $(...).
 // - An unmatched quote, a line ending in an unescaped backslash, or a 33rd word is an error.
 
 #include <stdbool.h>
@@ -60,8 +63,14 @@ static inline word_kind_t word_kind(const words_t *w, int i) {
     return (word_kind_t)(w->kind[i] & WORD_KIND_MASK);
 }
 
-// Split `line` in place. Returns NULL, or why not: "unmatched quote", "line ends in \",
-// "too many words". `line` is unusable after an error (partly rewritten), and so is `w`.
+// Does `line` hold, outside quotes and not after a backslash, an operator of sh's that this shell
+// doesn't have? Why it can't run (a static text), or NULL. The one place that knows them: an
+// operator that gets built is taken out here and becomes a word_kind_t.
+const char *words_unsupported(const char *line);
+
+// Split `line` in place. Returns NULL, or why not: words_unsupported()'s texts (`line` is as it
+// was then), "unmatched quote", "line ends in \", "too many words". `line` is
+// unusable after one of those (partly rewritten), and `w` after any.
 // `w` gets its own storage: v and kind point into it, cap is SHELL_WORDS_MAX.
 //
 // The contract callers rely on: every plain word is NUL-terminated inside the input's bytes
@@ -69,6 +78,10 @@ static inline word_kind_t word_kind(const words_t *w, int i) {
 // without overlapping: v[i] + strlen(v[i]) < v[j] for every plain i < j. So the words can be
 // joined in place (words_join()) by moving bytes left only.
 const char *words_split(char *line, words_t *w);
+
+// The same without words_unsupported(), which stay ordinary characters: for a prompt that isn't
+// the shell's (`sftp>`).
+const char *words_split_any(char *line, words_t *w);
 
 // The arguments of a command as one string, for handlers that take free text (`echo`, `wall`,
 // `lua -e`): argv[1..argc) joined with single spaces, in place, into the buffer argv[1] starts

@@ -189,7 +189,8 @@ leave), and over SSH a second session is the way to watch and type at once.
 ### 3.4 Input, control and questions
 
 - `<line> &`: the last word `&` (a word, as `|` is since shell-quoting.md) starts the line in
-  the background and prints `[n] <line>`. No `&` elsewhere; `&&` stays unsupported.
+  the background and prints `[n] <line>`. A `&` elsewhere, and `&&`, are
+  refused: the line doesn't run (shell-quoting.md §2).
 - **Ctrl-C** cancels the foreground job as today. With no foreground job it is the line editor's
   (clears the line).
 - **Ctrl-Z** on a foreground job that is *not* raw-mode stops it: `state = JOB_STOPPED`, `[n]

@@ -635,8 +635,7 @@ void wifi_command(shell_t *sh, char *args) {
             return;
         config_wifi_net_t net;
         config_wifi_get(settings(), (unsigned)i, &net);
-        const char *now = wifi_ssid();
-        bool was_connected = now && !strcmp(now, net.ssid);
+        bool used = wifi_uses(net.ssid);    // joined, or on the way there
         if (shell_change_failed(sh, settings_change(remove_change, &(unsigned){(unsigned)i}))) {
             wifi_psk_wipe(&net, sizeof(net));
             return;
@@ -645,7 +644,7 @@ void wifi_command(shell_t *sh, char *args) {
         wifi_psk_wipe(&net, sizeof(net));
         if (!config_wifi_count(settings()))
             shell_eprintf(sh, "warning: no Wi-Fi network left\n");
-        if (was_connected)
+        if (used)
             wifi_reconnect();
     } else if (!strncmp(args, "prefer ", 7)) {
         int i;

@@ -37,6 +37,7 @@
 #if SOS_HAVE_FILES                  // with no card, only `fetch <url> -`
 #include "files/files.h"
 #include "files/partname.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -522,6 +523,10 @@ static bool destination(shell_t *sh, fetch_job_t *j, const char *file) {
     uint8_t kind;
     bool dir = !strcmp(j->path, "/") || (kind_at(j->who, j->path, &kind) == FS_OK &&
                                          kind == FS_KIND_DIR);
+    if (!dir && file && path_names_dir(file)) {      // as wget -O x/: nothing is written
+        shell_eprintf(sh, "fetch: %s: %s\n", file, fs_strerror(FS_ISDIR));
+        return false;
+    }
     if (dir) {
         if (bad) {
             shell_eprintf(sh, "fetch: no file name from the URL (%s): give one after the URL\n",
