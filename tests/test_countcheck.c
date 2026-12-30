@@ -107,6 +107,46 @@ TEST(wifi_pass) {
     CHECK(is("fw 7.95.49, driver 1.1.0; no errors in 2 min; no drops in 24 h"));
 }
 
+TEST(the_boards_own_network) {
+    countcheck_ap_t in = {.failed = "left over", .dhcp = true};
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_SKIP);
+    CHECK(is("off"));
+    in = (countcheck_ap_t){.on = true};
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("not started: the Wi-Fi chip isn't up"));
+    in.radio = true;
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
+    CHECK(is("starting, or waiting for its turn"));
+    in.failed = "no memory for its key";    // it tries again meanwhile: still a warning
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("not started: no memory for its key"));
+    in.failed = "1234567890123456789012345678901234567890123456789";     // the most that fits
+    countcheck_judge_ap(&in, &r);
+    CHECK(is("not started: 1234567890123456789012345678901234567890123456789"));
+    in.failed = "12345678901234567890123456789012345678901234567890";
+    countcheck_judge_ap(&in, &r);
+    CHECK(is("not started: see dmesg"));
+    in = (countcheck_ap_t){.on = true, .up = true, .radio = true, .channel = 6};
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_WARN);
+    CHECK(is("running without its DHCP and DNS servers: see dmesg"));
+    in.dns = true;
+    countcheck_judge_ap(&in, &r);
+    CHECK(is("running without its DHCP server: see dmesg"));
+    in.dns = false;
+    in.dhcp = true;
+    countcheck_judge_ap(&in, &r);
+    CHECK(is("running without its DNS server: see dmesg"));
+    in.dns = true;
+    countcheck_judge_ap(&in, &r);
+    CHECK_EQ(r.status, HEALTH_PASS);
+    CHECK(is("running on channel 6"));
+}
+
 TEST(wifi_pass_short_down) {
     countcheck_wifi_t in = up();
     in.state = COUNTCHECK_WIFI_DOWN;
@@ -195,6 +235,10 @@ TEST(wifi_no_version_and_skip) {
     countcheck_judge_wifi(&in, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
     CHECK(is("Wi-Fi stopped"));
+    in.state = COUNTCHECK_WIFI_OWN;
+    countcheck_judge_wifi(&in, &r);
+    CHECK_EQ(r.status, HEALTH_SKIP);
+    CHECK(is("joins no network: the board runs its own"));
 }
 
 TEST(wifi_drop_times) {
@@ -439,6 +483,7 @@ TEST_MAIN(
     RUN(window_old_errors_age_out);
     RUN(window_full_ring_always_has_a_base);
     RUN(wifi_pass);
+    RUN(the_boards_own_network);
     RUN(wifi_pass_short_down);
     RUN(wifi_errors);
     RUN(wifi_drops);

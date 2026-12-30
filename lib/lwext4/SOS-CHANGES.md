@@ -308,8 +308,12 @@ refusal before any change (the budget's hook, a name that exists) leaves the car
 next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
 return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
 lets the mount go with `ext4_umount_drop()` (below) if it is set. `ext4_umount()` does the same
-itself when the device refuses writes, and returns `EROFS`: it would otherwise fail halfway and
-leave the mount registered.
+itself when the device refuses writes (it returns `EROFS`), and when the card fails the
+superblock's write, its last one (it returns that error): it would otherwise fail halfway and leave
+the mount registered.
+The next `ext4_mount()` took that one for its own, whatever card was in by then, and wrote the old
+card's superblock to it. A volume that isn't mounted is `ENODEV`. Offer upstream: letting go on
+that failure. The test is `an_unmount_whose_writes_fail_lets_go` in `tests/test_fs_ext4.c`.
 
 A full card mustn't count as an error. A create allocated its inode before finding no block for
 the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse
@@ -750,7 +754,8 @@ found"), and `e2fsck` repairs it.
 The new name is now one of those that are divided, and the leaf is divided where the two parts are
 nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
 names of any length in blocks of 1 KB or more. The division also says which block the new name goes
-to. A leaf that has no name and yet no room for one is damaged: `EIO`, before anything is changed.
+to. A leaf whose names are all gone, but whose empty entries are each too short (`e2fsck` clears names
+in place), isn't divided: it becomes one empty entry.
 
 `ext4_dir_dx_add_entry()` returned success when the name found no room after the division, which
 could happen in blocks of 1 KB. It now returns the first error, and gives all its blocks back.
