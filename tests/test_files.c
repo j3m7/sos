@@ -2882,6 +2882,16 @@ TEST(chmod_changes_a_directory_it_cant_open) {
             }
         }
     }
+    // Shut above the directory, not at it: said once for each, as before.
+    setup();
+    card_add("/u", true, NULL);
+    card_add("/u/s", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/s", 1000, 1000), FS_OK);
+    sh.login_uid = 1000;
+    sh.io = &io_ssh_files;
+    run("chmod -R u-x /u");
+    CHECK_OUT("chmod: /u/s: permission denied\n");
     // A change that still leaves it shut is made, and said once.
     setup();
     card_add("/u", true, NULL);

@@ -273,6 +273,8 @@ static bool change_locked(void *ctx, const char *path, fs_stat_t *st) {
     modes_job_t *j = ctx;
     if (!fs_cred_is_root(j->who) && st->uid != j->who->uid)
         return false;
+    if ((st->mode & 0500) == 0500)
+        return false;               // its owner may open it: what is shut is above it
     change(j->sh, j, path, st);
     j->early = true;
     return true;
