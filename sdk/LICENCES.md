@@ -16,15 +16,16 @@ Our own code here is under the GNU General Public License, version 3 or later, a
 
 Changed here: `stdio.c` (the digits of `%f` and `%g` come from `libc/fmt_float.c`, and `%e` was added; `fflush(NULL)`,
 `fclose()` and what a failed write leaves; precision, `%n`, `%a`, mode "x", `fseek()`, `ftell()`, `fmemopen()`,
-`setvbuf()`), `scanf.c` (`setbuf()`, `fgets()` with no room), `stdio.h` (the list of open streams), `stdlib.c`
+`setvbuf()`, `fwrite()` at a line's end, `dprintf()`, `fputc()`'s result, `getdelim()` without memory), `atoi.c` (bases that
+don't exist), `scanf.c` (`setbuf()`, `fgets()` with no room, streams in memory), `stdio.h` (the list of open streams), `stdlib.c`
 (`strtod` and `strtof` moved to `libc/strtod.c`; `exit()` flushes every stream; `itoa()`, `srandom()`, 32 `atexit()`
 handlers), `limits.h` (`PATH_MAX`, `CHAR_MIN`, `CHAR_MAX`), `noos/malloc.c` (`realloc()` at the heap's end),
 `string.c` (`strrchr()`, `strerror()`), `stringc.c` (`strncpy()`, `strstr()`), `strings.c` (`strncasecmp`),
 `math_runtime.c` (`ilogb()`), `setjmp.h` (the size of `jmp_buf`; its code is `libc/setjmp.S`). Left out, because they
 don't say where they are from: `localtime.c` and `strftime.c`.
 
-`libc/musl/` is from musl 1.2.5 (https://musl.libc.org), its `src/math`: MIT, with parts by Sun Microsystems, David
-Schultz, Stephen L. Moshier and Arm under licences like it, as each file and `libc/musl/COPYRIGHT` say. The files are
+`libc/musl/` is from musl 1.2.5 (https://musl.libc.org), its `src/math`, `acosh.c` and `acoshf.c` from commit 35ae119d
+(2026-12-21): MIT, with parts by Sun Microsystems, David Schultz, Stephen L. Moshier and Arm under licences like it, as each file and `libc/musl/COPYRIGHT` say. The files are
 unchanged; what they ask of musl's own headers is in `libc/musl/private/`.
 
 Not in this repository, but fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc: the TinyCC fork

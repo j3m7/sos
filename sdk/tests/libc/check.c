@@ -380,6 +380,73 @@ static void in_memory(void) {
     printf(" %d %d\n", memcmp(got, bytes, sizeof bytes), fclose(f));
 }
 
+// One position to read and write, moved by fseek(); "a" writes at the end.
+static void moved_in_memory(void) {
+    char m[16] = "one.two.three", got[16];
+    FILE *f = fmemopen(m, strlen(m), "r");
+    printf("%d", fseek(f, 4, SEEK_SET));
+    printf(" %s", fgets(got, 5, f));
+    printf(" %ld", ftell(f));
+    printf(" %d", fseek(f, -5, SEEK_END));
+    printf(" %c", fgetc(f));
+    printf(" %d", ungetc('T', f));
+    printf(" %ld", ftell(f));
+    printf(" %d", fseek(f, 1, SEEK_CUR));
+    printf(" %c", fgetc(f));
+    printf(" %d %d %d", fseek(f, -1, SEEK_SET), fseek(f, 14, SEEK_SET), fseek(f, 0, 9));
+    printf(" %ld", ftell(f));
+    while (fgetc(f) != EOF)
+        ;
+    printf(" %d", !!feof(f));
+    rewind(f);
+    printf(" %d", !!feof(f));
+    printf(" %c", fgetc(f));
+    printf(" %d\n", fclose(f));
+    f = fmemopen(m, sizeof m, "r+");
+    fputs("ONE", f);
+    fflush(f);
+    printf("%c", fgetc(f));
+    fseek(f, 8, SEEK_SET);
+    fputs("3", f);
+    printf(" %d %s", fclose(f), m);
+    f = fmemopen(m, sizeof m, "a");
+    fseek(f, 0, SEEK_SET);
+    fputs("!", f);
+    printf(" %d %s", fclose(f), m);
+    printf("\n");
+}
+
+static int size_of(const char *name) {
+    struct stat st;
+    return stat(name, &st) ? -1 : (int)st.st_size;
+}
+
+// What is written when, by the buffer's kind; a size of 0 leaves it to the library.
+static void buffers(void) {
+    static const int kinds[] = {_IOFBF, _IOLBF, _IONBF};
+    for (int i = 0; i < 3; i++) {
+        FILE *f = fopen("buffered", "w");
+        printf("%d", setvbuf(f, NULL, kinds[i], 0));
+        fputs("ab", f);
+        printf(" %d", size_of("buffered"));
+        fputs("c\n", f);
+        printf(" %d", size_of("buffered"));
+        fputs("d", f);
+        printf(" %d,", size_of("buffered"));
+        fclose(f);
+        printf(" %d; ", size_of("buffered"));
+    }
+    FILE *f = fopen("buffered", "w");
+    printf("%d", fputc(-1, f));
+    printf(" %d", fputc(0x141, f));
+    fclose(f);
+    int fd = open("buffered", O_RDONLY);
+    printf(" %d", dprintf(fd, "no"));
+    printf(" %d\n", dprintf(fd, "%300d", 1));
+    close(fd);
+    unlink("buffered");
+}
+
 static void last(void) { printf("at the end\n"); }
 
 static void counted(void) {
@@ -399,6 +466,8 @@ int main(int argc, char **argv) {
     files();
     streams();
     in_memory();
+    moved_in_memory();
+    buffers();
     struct timeval a, b;
     struct timespec w = {0, 20000000};
     int bad = gettimeofday(&a, NULL) | nanosleep(&w, NULL) | gettimeofday(&b, NULL);

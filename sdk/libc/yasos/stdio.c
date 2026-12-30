@@ -48,6 +48,11 @@ static int stdio_lost(FILE *fp) {
   return EOF;
 }
 
+/* SOS: fmemopen()'s: one buffer to read and write, isize bytes. icur is the one position, ilen the data's end. */
+static int stdio_in_memory(const FILE *fp) {
+  return fp->fd == -1 && fp->ibuf && fp->ibuf == fp->obuf;
+}
+
 static int stdio_parse_mode(const char *mode) {
   int flags;
 
@@ -86,6 +91,8 @@ static void stdio_reset_stream(FILE *fp) {
   fp->icur = 0;
   fp->ostat = 0;
   fp->istat = 0;
+  fp->full = 0;
+  fp->line = 0;
 }
 
 /* A standard stream's first write: give it its buffer. 0 leaves it unbuffered,
@@ -295,8 +302,6 @@ int fflush(FILE *fp) {
         r = EOF;
     return r;
   }
-  if (fp->fd == -1 && fp->olen < fp->osize)
-    fp->obuf[fp->olen] = '\0'; /* SOS: what is in memory ends there */
   if (fp->fd == -1 || fp->olen == 0)
     return 0;
   /* SOS: a short write goes on with the rest. What a failed one leaves is
@@ -312,25 +317,45 @@ int fflush(FILE *fp) {
   return 0;
 }
 
+/* SOS: at the position, or the end; a NUL behind what has become longer, if there is room. */
+static int memory_put(int c, FILE *fp) {
+  if (fp->append)
+    fp->icur = fp->ilen;
+  if (fp->icur >= fp->osize) {
+    errno = fp->osize ? ENOSPC : EBADF;
+    return stdio_lost(fp);
+  }
+  fp->obuf[fp->icur++] = c;
+  if (fp->icur > fp->ilen) {
+    fp->ilen = fp->icur;
+    if (fp->ilen < fp->isize)
+      fp->obuf[fp->ilen] = '\0';
+  }
+  return (unsigned char)c;
+}
+
+/* SOS: returns the byte, as C says: (char)-1 isn't EOF. */
 int fputc(int c, FILE *fp) {
+  if (stdio_in_memory(fp))
+    return memory_put(c, fp);
   if (fp->osize == 0 && !stdio_lazy_obuf(fp)) {
     // String sinks (fd -1) with no room — e.g. the vsnprintf(NULL, 0, ...)
     // length-measuring idiom — must only count (via vfprintf's return), never
     // touch a real fd.
     if (fp->fd == -1)
-      return c;
+      return (unsigned char)c;
     if (write(fp->fd, (char *)&c, 1) != 1)
       return stdio_lost(fp);
-    return c;
+    return (unsigned char)c;
   }
   if (fp->olen < fp->osize) {
     fp->obuf[fp->olen++] = c;
     fp->ostat++;
   }
-  if (c == '\n' || fp->olen == fp->osize)
+  if ((c == '\n' && !fp->full) || fp->olen == fp->osize)
     if (fflush(fp))
       return EOF;
-  return c;
+  return (unsigned char)c;
 }
 
 int putchar(int c) {
@@ -853,12 +878,31 @@ long fwrite(void *v, long sz, long n, FILE *fp) {
       break;
     }
   }
+  /* SOS: the terminal's streams, and those set to it, show a line when it ends. The compiler makes fwrite() of
+   * fputs(). */
+  if (!left && fp->olen && !fp->full && (fp->line || fp == stdout || fp == stderr) && memchr(v, '\n', total)) {
+    long kept = fp->olen;
+    if (fflush(fp))
+      left = kept < total ? kept : total;
+  }
   return (total - left) / sz;
 }
 
 int fseek(FILE *fp, long offset, int whence) {
-  if (fp->fd == -1) {
-    errno = ESPIPE; /* SOS: a stream in memory can't be moved */
+  if (stdio_in_memory(fp)) { /* SOS */
+    long from = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? fp->icur - (fp->back != EOF) : fp->ilen;
+    if ((whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) || offset < -from ||
+        offset > fp->isize - from) {
+      errno = EINVAL;
+      return -1;
+    }
+    fp->icur = from + offset;
+    fp->back = EOF;
+    fp->istat &= ~_FILE_EOF;
+    return 0;
+  }
+  if (fp->fd < 0) {
+    errno = EBADF;
     return -1;
   }
   if (fflush(fp)) /* SOS */
@@ -875,7 +919,9 @@ int fseek(FILE *fp, long offset, int whence) {
 }
 
 long ftell(FILE *fp) {
-  if (fp->fd == -1)
+  if (stdio_in_memory(fp))
+    return fp->icur - (fp->back != EOF);
+  if (fp->fd < 0)
     return -1;
   fflush(fp);
   return lseek(fp->fd, 0, SEEK_CUR) - fp->ilen + fp->icur - (fp->back != EOF);
@@ -967,9 +1013,8 @@ FILE *fmemopen(void *buf, size_t size, const char *mode) {
   }
   /* SOS: "r" reads all of it, "w" starts empty */
   fp->ilen = flags == O_RDONLY ? size : *mode == 'w' ? 0 : strnlen(buf, size);
-  fp->icur = 0;
-
-  fp->olen = fp->ilen;
+  fp->append = *mode == 'a';
+  fp->icur = fp->append ? fp->ilen : 0;
   fp->back = EOF;
   fp->oown = 0;
   return fp;
@@ -1006,6 +1051,7 @@ ssize_t getdelim(char **lineptr, size_t *n, int delimiter, FILE *stream) {
     char *fresh = realloc(*lineptr, 128);
     if (fresh == NULL) {
       errno = ENOMEM;
+      stream->istat |= _FILE_ERR; /* SOS: not the end of the input */
       return -1;
     }
     *lineptr = fresh;
@@ -1019,6 +1065,7 @@ ssize_t getdelim(char **lineptr, size_t *n, int delimiter, FILE *stream) {
       char *fresh = realloc(*lineptr, want);
       if (fresh == NULL) {
         errno = ENOMEM;
+        stream->istat |= _FILE_ERR;
         return -1;
       }
       *lineptr = fresh;
@@ -1053,7 +1100,9 @@ int setvbuf(FILE *fp, char *buf, int mode, size_t size) {
   if (mode == _IONBF) {
     buf = NULL;
     size = 0;
-  } else if (buf == NULL && size) {
+  } else if (buf == NULL) {
+    if (!size)
+      size = BUFSIZ;
     buf = malloc(size);
     if (buf == NULL)
       return -1;
@@ -1066,15 +1115,16 @@ int setvbuf(FILE *fp, char *buf, int mode, size_t size) {
   fp->oown = own;
   fp->osize = size;
   fp->olen = 0;
+  fp->full = mode == _IOFBF;
+  fp->line = mode == _IOLBF;
   return 0;
 }
 int vdprintf(int fildes, const char *format, va_list ap) {
   char buf[BUFSIZ];
   FILE f = {fildes, EOF, NULL, buf, 0, sizeof(buf)};
   int ret = vfprintf(&f, format, ap);
-  if (f.olen > 0)
-    write(fildes, f.obuf, f.olen);
-  return ret;
+  fflush(&f);
+  return f.istat & _FILE_ERR ? -1 : ret; /* SOS: a write failed, this one or one on the way */
 }
 
 int dprintf(int fildes, const char *format, ...) {

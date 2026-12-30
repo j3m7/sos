@@ -14,7 +14,7 @@ static int ic(FILE *fp) {
   }
 
   if (fp->ibuf == fp->obuf && fp->fd == -1) {
-    if (fp->icur < fp->olen) {
+    if (fp->icur < fp->ilen) { /* SOS: the data's end */
       return (unsigned char)fp->ibuf[fp->icur++];
     }
     fp->istat |= _FILE_EOF;

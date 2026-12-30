@@ -46,6 +46,9 @@ typedef struct __stdio_file {
   int ostat;
   int istat;         /* _FILE_EOF / _FILE_ERR: what feof()/ferror() report */
   int lost;          /* SOS: a write failed with this errno, and its data is gone: fclose() says so too */
+  char full;         /* SOS: setvbuf(_IOFBF): a line's end writes nothing */
+  char line;         /* SOS: setvbuf(_IOLBF): a line's end is written by fwrite() too */
+  char append;       /* SOS: fmemopen("a"): each write goes to the end */
   struct __stdio_file *next; /* SOS: the open streams, for fflush(NULL) and exit() */
 } FILE;
 
