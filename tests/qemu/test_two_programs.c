@@ -699,8 +699,11 @@ static void end_once(const ends_t *e, void (*other)(void)) {
     put(0);
     if (other)
         start(1, other);
-    if (other == p_loop)                // one computes and one wakes: the loop looks whose turn was the last
+    look_every = 600;
+    if (other == p_loop) {              // one computes and one wakes: the loop looks whose turn was the last
         start(2, p_naps);
+        look_every = 2400;              // each look is 3 ms: with fewer instructions a turn is over before it did anything
+    }
     then_ends_other = other == p_waits || other == p_loop;
     freed_there = false;
     looks_later = true;                 // nobody frees it before the timer rings
@@ -709,6 +712,7 @@ static void end_once(const ends_t *e, void (*other)(void)) {
     run();
     at_the_timer = NULL;
     then_ends_other = looks_later = false;
+    look_every = 600;
     if (next_fn && freed_there)
         CHECK(then_marked ? job[0].end == CUT : job[0].end == EXITED && data[0][0] == 0x1234 + 100);
     else
