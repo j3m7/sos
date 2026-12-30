@@ -35,6 +35,7 @@
 
 #include "pico/stdlib.h"
 
+#include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -213,12 +214,18 @@ static bool tree_step(shell_t *sh, rmr_job_t *j) {
 
 // --- the command ---------------------------------------------------------------------------------
 
-// Is `path` the home of that user, or above it?
+// Is `path` the home of that user, or above it? By its name alone, whoever has it now: a lookup
+// that failed (files_home_dir()) must not let it go.
 static __attribute__((noinline)) bool is_home(shell_t *sh, const char *path, uint16_t uid,
                                               const char *name) {
     char home[SHELL_PATH_MAX];
-    files_home_dir(uid, name, home, sizeof(home));
-    return strcmp(home, "/") && rm_cwd_within(files_cred(sh), path, home);
+    if (shell_user_is_root(uid))
+        snprintf(home, sizeof(home), "%s", CARD_ROOT_HOME);
+    else if (uid == SHELL_UID_NOBODY || !name[0])
+        return false;
+    else
+        snprintf(home, sizeof(home), "%s/%s", CARD_HOME, name);
+    return rm_cwd_within(files_cred(sh), path, home);
 }
 
 // Why `path` (resolved; `dir`: a directory; `in_cwd`: samepath_move(path, sh->cwd)) may not

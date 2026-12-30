@@ -8661,8 +8661,10 @@ TEST(home_with_sudo_and_in_a_script) {
     ff_reset();
     ff_put("/s", "cp ~/a /b\n~/tools/bn-x\n");
     n_executed = 0;
+    bn_ran_n = 0;
     type("sh /s\r");
     idle(10);
+    CHECK(bn_ran_n == 1 && !strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x"));
     bool hers = false, roots = false;
     for (int i = 0; i < n_executed && i < 16; i++)
         hers |= !strcmp(executed[i], "cp /home/alice/a /b");

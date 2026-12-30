@@ -159,8 +159,8 @@ static __attribute__((noinline)) const char *home_expand(shell_t *sh, words_t *w
     return NULL;
 }
 
-// The split line's ~ and patterns expanded (globbing.md §4.3), before the file-form rewrite: `grep x *.log` must
-// reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
+// The split line's ~ and patterns expanded (globbing.md §4.3), before the file-form rewrite:
+// `grep x *.log` must reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
 // already); *argc is recounted. *block gets the expansion, for glob_release() once the line's
 // words are done with; it stays NULL for a line with no ~ and no pattern where one expands, which
 // reads nothing and allocates nothing.
@@ -1555,7 +1555,7 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     glob_release(&sh->glob_capture);
     why = line_expand(sh, &w, &argc, &sh->glob_capture);
     if (why)
-        return *why ? why : "its patterns can't be expanded";
+        return *why ? why : "its ~ or patterns need the card";
     // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
     // takes the '&' off first: else `grep x a &` would read '&' as a second file.
     fileform_rewrite(&w, &argc);
@@ -4794,7 +4794,8 @@ static void line_tab(shell_t *sh, bool again) {
         char out[LINEEDIT_MAX];             // inserted at the cursor (docs/design/line-editing.md §5)
         size_t room = LINEEDIT_MAX - sh->le.len;
         size_t add = sh->ask.fn ? m.common - typed
-                                : tab_spell(&at, at.start == sh->le.cursor, m.first + typed, m.common - typed, out, room);
+                                : tab_spell(&at, at.start == sh->le.cursor, m.first + typed,
+                                            m.common - typed, out, room);
         if (add == SIZE_MAX || add + (end != '\0') > room) {
             shell_term_ctl(sh, "\a");
             return;

@@ -666,9 +666,10 @@ too; the top-level entries that aren't root's are named; then
 Step 6 will add the per-user mail directories to it (a TODO marks the place). Each line goes to
 the shell and the log (`sd: adopt: ...`).
 `files_home_dir()` (files.c) is where a user's shell, SFTP session and `cd` alone start: the home
-(`/home/<name>`, root's `/root`) when it is a directory of theirs, else `/`. A `~` typed at the shell is
-the same home (`shell_home()`), but a line with one is refused where this gives `/`.
-`tests/test_owners.c`, and its ext4 twin.
+(`/home/<name>`, root's `/root`) when it is a directory of theirs, else `/`. `tests/test_owners.c`, and its ext4 twin.
+
+A `~` typed at the shell is the same home (`shell_home()`, files.c), but a line with one is refused where
+`files_home_dir()` gives `/`.
 
 ## `openfiles.c`: open files for core 1 (pure C but for the layer, host tested)
 

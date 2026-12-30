@@ -535,8 +535,6 @@ TEST(rm_r_refusals_delete_nothing) {
     card_end();
 }
 
-// The file layer (#1196): rm deletes as its shell (files_cred()). The console may change /sys,
-// and the layer's own write check lets it: as FS_USER it would refuse each entry.
 // The caller's own home, typed as a ~ meant for a file of that name (#1771), and root's under sudo.
 TEST(rm_refuses_a_home) {
     card();
@@ -566,6 +564,8 @@ TEST(rm_refuses_a_home) {
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/home/alice", &st), FS_NOENT);
 }
 
+// The file layer (#1196): rm deletes as its shell (files_cred()). The console may change /sys,
+// and the layer's own write check lets it: as FS_USER it would refuse each entry.
 TEST(rm_deletes_as_its_shell) {
     card();
     dir("/sys");
