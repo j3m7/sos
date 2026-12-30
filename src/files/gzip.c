@@ -27,6 +27,7 @@
 // Refused when that would leave less than HEAP_KEEP free, so time sync, a TLS handshake and an
 // `http` request still fit; and one at a time across the shells (files/bigjob.h).
 
+#include "files/asdir.h"
 #include "files/gzip.h"
 
 #include <stdio.h>
@@ -281,6 +282,12 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     if (!sdcard_mount(sh))
         return false;
+    // (The output's name is made from this one, so this look covers it too.)
+    fs_err_t walk = asdir_dots(files_cred(sh), j->dir, j->arg);
+    if (walk != FS_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, fs_strerror(walk));
+        return false;
+    }
     if (!j->to_out) {
         if (!output_names(sh, j))
             return false;

@@ -9,6 +9,7 @@
 // (files_cred()), which refuses a mode to anyone but the file's owner and root, and an owner to
 // anyone but root (fs_set_mode(), fs_set_owner()).
 
+#include "files/asdir.h"
 #include "files/modes.h"
 
 #include <stdio.h>
@@ -485,6 +486,27 @@ static void run(shell_t *sh, int argc, char **argv, bool chown) {
     if (!sdcard_mount(sh)) {
         heap_release(HEAP_FILES, j);
         return;                             // (it said why, and failed the command)
+    }
+    // An argument whose ".." can't be followed (asdir.h) is said and left out; the rest still go.
+    int n = 0;
+    for (int k = 0; k < j->nargs; k++) {
+        fs_err_t walk = asdir_dots(j->who, sh->cwd, j->arg[k]);
+        if (walk != FS_OK) {
+            say(sh, j, j->arg[k], fs_strerror(walk));
+            j->failed = true;
+            continue;
+        }
+        if (n != k) {
+            memcpy(j->path[n], j->path[k], PATH_LEN);
+            memcpy(j->arg[n], j->arg[k], PATH_LEN);
+        }
+        n++;
+    }
+    j->nargs = n;
+    if (!n) {
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
     }
     // Root's changes to a protected path are recorded (files_note_change()); a refusal is said
     // by the walk, with the layer's answer.

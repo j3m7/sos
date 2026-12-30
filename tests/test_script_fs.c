@@ -330,6 +330,12 @@ TEST(any_path_resolves_for_every_shell) {
                          "/var/lua/x.sh", "/sys/../x.sh", "//x.sh", "/var/conf/x.sh/", "0:/x.sh"};
     for (int who = 0; who < 3; who++) {
         card();
+        // A ".." is followed only through a directory that is there (asdir.h).
+        const char *passed[] = {"/var", "/var/conf", "/sys"};
+        for (unsigned i = 0; i < 3; i++) {
+            fs_err_t err = fs_mkdir(&FS_SYSTEM, passed[i]);
+            CHECK(err == FS_OK || err == FS_EXIST);
+        }
         if (who == 0) {
             sh.io = &console_io;
             sh.login_uid = SHELL_UID_ROOT;

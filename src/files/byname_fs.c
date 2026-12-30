@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "files/asdir.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -66,7 +67,11 @@ static int head(void *ctx, const char *path, char *buf, size_t cap, const char *
 
 static bool resolve(void *ctx, const char *word, char *path, size_t size) {
     const lookup_t *l = ctx;
-    return path_resolve(l->sh->cwd, word, path, size);
+    if (!path_resolve(l->sh->cwd, word, path, size))
+        return false;
+    if (asdir_dots(l->who, l->sh->cwd, word) != FS_OK)
+        path[0] = '\0';                     // "nosuch/../x" names no file
+    return true;
 }
 
 // The regular files of `dir` that a name can be looked up by and that start with `prefix`
