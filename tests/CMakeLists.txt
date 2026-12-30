@@ -857,11 +857,13 @@ add_test(NAME fshost COMMAND test_fshost)
 # src/edit/edit.c: `edit <file>` through the file layer over its card in memory (src/fs/fs_mem.c,
 # FS_MEM_SRC): saving through <file>.~edit, what a leftover means, a file changed since it was
 # opened, 64-bit sizes (#539), a full card, the shell's cred.
+set(EDIT_CMD_WRAPS -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in -Wl,--wrap=fs_open -Wl,--wrap=fs_write
+    -Wl,--wrap=fs_remove -Wl,--wrap=fs_rename)
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_edit_cmd PRIVATE ${EDIT_CMD_WRAPS})
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 # And over a PSRAM pool, as the Plus 2 W has (psram.md §3.3, #1167): a plain file's text in the
 # pool, a protected file's in SRAM however spelled, the room from the pool, a full pool's fallback.
@@ -870,7 +872,7 @@ add_executable(test_edit_cmd_psram ${edit_cmd_srcs} ${SOS_PSHEAP_SRC})
 target_include_directories(test_edit_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1)
-target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_edit_cmd_psram PRIVATE ${EDIT_CMD_WRAPS})
 add_test(NAME edit_cmd_psram COMMAND test_edit_cmd_psram)
 # And as a test build (SOS_TEST_COMMANDS: `mem limit edit`, psram.md phase 5): the cases above plus
 # a raised limit's larger file.
@@ -879,7 +881,7 @@ target_include_directories(test_edit_cmd_limit PRIVATE ${CMAKE_CURRENT_SOURCE_DI
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_limit PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1
     SOS_TEST_COMMANDS=1)
-target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_edit_cmd_limit PRIVATE ${EDIT_CMD_WRAPS})
 add_test(NAME edit_cmd_limit COMMAND test_edit_cmd_limit)
 
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
@@ -1212,6 +1214,8 @@ if (BASH_EXE)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
+    # tools/lint-app-versions.py: a changed app has a new number, on a small tree of its own.
+    add_test(NAME lint_app_versions_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-app-versions-test.sh)
     # tools/test-changed.py: which sweeps a change runs, on a small tree of its own.
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
@@ -1282,6 +1286,11 @@ add_executable(test_memlimit test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
 target_include_directories(test_memlimit PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_memlimit PRIVATE SOS_TEST_COMMANDS=1)
 add_test(NAME memlimit COMMAND test_memlimit)
+add_executable(test_memlimit_plus2 test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
+set_target_properties(test_memlimit_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
+target_include_directories(test_memlimit_plus2 PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_memlimit_plus2 PRIVATE SOS_TEST_COMMANDS=1)
+add_test(NAME memlimit_plus2 COMMAND test_memlimit_plus2)
 
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
@@ -3420,6 +3429,10 @@ if (TARGET wolfssh_host)
     target_include_directories(test_sftp_readdir_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(test_sftp_readdir_wolfssh PRIVATE WOLFSSH_MAX_SFTP_READDIR=5)
     add_test(NAME sftp_readdir_wolfssh COMMAND test_sftp_readdir_wolfssh)
+    # A request there is no memory for (src/ssh/patches/wolfsftp-no-memory.patch).
+    add_executable(test_sftp_no_memory test_sftp_no_memory.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sftp_no_memory PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sftp_no_memory COMMAND test_sftp_no_memory)
     # Paths of 511 bytes in every SFTP request, and 512 or more refused with a status (#1427).
     add_executable(test_sftp_long_wolfssh test_sftp_long_wolfssh.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sftp_long_wolfssh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3454,7 +3467,7 @@ if (TARGET wolfssh_host)
     add_test(NAME sshd_authlog COMMAND test_sshd_authlog)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_wolfssh_psram
-             test_sftp_readdir_wolfssh test_sftp_long_wolfssh
+             test_sftp_readdir_wolfssh test_sftp_long_wolfssh test_sftp_no_memory
              test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
@@ -3703,7 +3716,7 @@ foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
           sshd_tcp_record test_sftp_readdir_wolfssh test_sftp_setstat_wolfssh test_sftp_wolfssh_psram test_sshd_drain
-          test_sftp_long_wolfssh
+          test_sftp_long_wolfssh test_sftp_no_memory
           test_sshd_lifecycle test_sshd_rings test_sshd_poll)
     if (TARGET ${t})
         target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_rm_cwd.c)
@@ -3723,6 +3736,7 @@ target_sources(test_rm PRIVATE stub_shell_waits.c)
 target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_long_wolfssh PRIVATE stub_shell_waits.c)
+target_sources(test_sftp_no_memory PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_readdir_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_setstat_wolfssh PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_authlog PRIVATE stub_shell_waits.c)

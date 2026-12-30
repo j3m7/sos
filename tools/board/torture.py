@@ -62,7 +62,7 @@ from torturelib import (  # noqa: E402
 
 TOP = "torture"                         # the run's directory in each user's home
 MARK = "made-by-torture"                # the file that says so
-LOGS = ("syslog", "kern.log", "auth.log", "daemon.log", "user.log")
+LOGS = ("kern.log", "auth.log", "daemon.log", "user.log")
 MOST_SESSIONS = 24                      # where looking for the session limit gives up
 MOST_DETACHED = 16                      # ... and for the detached shells'
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "torture.d")     # the Lua scripts
