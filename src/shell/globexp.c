@@ -23,22 +23,30 @@ static bool tar_has_f(const char *mode) {
     return strchr(mode, 'f') != NULL;
 }
 
+// An option as it stands. A pattern isn't one: its matches get "./" in front.
+static bool is_option(const words_t *w, int i) {
+    return w->v[i][0] == '-' && !(w->kind[i] & WORD_GLOB);
+}
+
 // The arguments [s + 1, e) of a SHELL_GLOB command named w->v[s], with table flags f.
 static void command_roles(const words_t *w, int s, int e, unsigned f, unsigned char *role) {
     const char *name = w->v[s];
     bool tar = !strcmp(name, "tar");
     int text = !strcmp(name, "grep") ? s + fileform_grep_text(e - s, &w->v[s]) : -1;
-    int archive = tar && s + 1 < e && tar_has_f(w->v[s + 1]) ? s + 2 : -1;
+    // A mode word that is a pattern may come to have an f: it must match one name, and so must the next.
+    bool mode = tar && s + 1 < e && (w->kind[s + 1] & WORD_GLOB);
+    int archive = tar && s + 1 < e && (mode || tar_has_f(w->v[s + 1])) ? s + 2 : -1;
     int last = -1;                          // the last path word
     for (int j = s + 1; j < e; j++) {
+        role[j] = j == archive || (mode && j == s + 1) ? GLOB_ROLE_ARCHIVE : GLOB_ROLE_MANY;
         if (j == text || (tar && j == s + 1))
-            continue;                       // grep's text, tar's mode word
-        if (w->v[j][0] == '-') {            // an option is never expanded
+            continue;                       // grep's text, tar's mode word: no path, but a word
+        if (is_option(w, j)) {
+            role[j] = GLOB_ROLE_MANY;
             if (tar && !strcmp(w->v[j], "-C") && j + 1 < e)
                 role[++j] = GLOB_ROLE_DIRECTORY;
             continue;
         }
-        role[j] = j == archive ? GLOB_ROLE_ARCHIVE : GLOB_ROLE_MANY;
         last = j;
     }
     // cp's and mv's destination, even as the only path word: `cp *.txt` with two matches would
@@ -47,45 +55,72 @@ static void command_roles(const words_t *w, int s, int e, unsigned f, unsigned c
         role[last] = GLOB_ROLE_DEST;
 }
 
+// The next command, stage or redirect of the line from *i on: its words are [*i, the result). *after gets
+// the operator before it (WORD_PLAIN: none), *i its first word.
+static int next_part(const words_t *w, int *i, word_kind_t *after) {
+    int e = *i;
+    while (e < w->n && w->v[e])
+        e++;
+    *after = *i ? word_kind(w, *i - 1) : WORD_PLAIN;
+    return e;
+}
+
+static bool is_path_of(word_kind_t after) {
+    return after == WORD_REDIRECT || after == WORD_APPEND;
+}
+
+bool globexp_names(const words_t *w, globexp_what_fn what, void *ctx, unsigned char *role) {
+    memset(role, GLOB_ROLE_NONE, (size_t)w->n);
+    bool any = false;
+    word_kind_t after;
+    for (int i = 0, e; i < w->n; i = e + 1) {
+        e = next_part(w, &i, &after);
+        if (e == i || is_path_of(after) || !(w->kind[i] & WORD_GLOB) ||
+            what(ctx, w->v[i], after == WORD_PIPE))
+            continue;
+        role[i] = GLOB_ROLE_ARG;
+        any = true;
+    }
+    return any;
+}
+
 void globexp_roles(const words_t *w, globexp_what_fn what, void *ctx, unsigned char *role) {
     memset(role, GLOB_ROLE_NONE, (size_t)w->n);
-    int i = 0;
-    bool after_pipe = false, after_redirect = false;
-    while (i < w->n) {
-        int e = i;                          // the plain words [i, e), then an operator or the end
-        while (e < w->n && w->v[e])
-            e++;
-        if (after_redirect) {               // the path, then (refused by the parser) nothing
-            if (e > i)
-                role[i] = GLOB_ROLE_REDIRECT;
-        } else if (e > i) {
-            unsigned f = what(ctx, w->v[i], after_pipe);
-            if (f & GLOBEXP_STAGE) {
-                if (!strcmp(w->v[i], "tee")) {          // its path: the word after any -a
-                    int j = i + 1;
-                    while (j < e && w->v[j][0] == '-')
-                        j++;
-                    if (j < e)
-                        role[j] = GLOB_ROLE_REDIRECT;
-                }
-            } else if (f & SHELL_GLOB) {
-                command_roles(w, i, e, f, role);
-            }
+    word_kind_t after;
+    for (int i = 0, e; i < w->n; i = e + 1) {
+        e = next_part(w, &i, &after);
+        if (e == i)
+            continue;
+        if (is_path_of(after)) {            // the path, then (refused by the parser) nothing
+            role[i] = GLOB_ROLE_REDIRECT;
+            continue;
         }
-        if (e >= w->n)
-            break;
-        word_kind_t k = word_kind(w, e);
-        after_pipe = k == WORD_PIPE;
-        after_redirect = k == WORD_REDIRECT || k == WORD_APPEND;
-        i = e + 1;
+        unsigned f = what(ctx, w->v[i], after == WORD_PIPE);
+        if (f & SHELL_KEEPS && !(f & GLOBEXP_STAGE))
+            continue;
+        if (f & SHELL_GLOB && !(f & GLOBEXP_STAGE)) {
+            command_roles(w, i, e, f, role);
+            continue;
+        }
+        bool card = !f || (f & SHELL_PATH && !(f & GLOBEXP_STAGE));
+        for (int j = i + 1; j < e; j++)
+            role[j] = card ? GLOB_ROLE_ARG : GLOB_ROLE_TEXT;
+        if (f & GLOBEXP_STAGE && !strcmp(w->v[i], "tee")) {     // its path: the word after any -a
+            int j = i + 1;
+            while (j < e && is_option(w, j))
+                j++;
+            if (j < e)
+                role[j] = GLOB_ROLE_REDIRECT;
+        }
     }
 }
 
-bool globexp_any(const words_t *w, const unsigned char *role) {
+unsigned globexp_need(const words_t *w, const unsigned char *role) {
+    unsigned most = GLOB_ROLE_NONE;
     for (int i = 0; i < w->n; i++)
-        if (role[i] != GLOB_ROLE_NONE && w->v[i] && (w->kind[i] & WORD_GLOB))
-            return true;
-    return false;
+        if (role[i] > most && w->v[i] && (w->kind[i] & WORD_GLOB))
+            most = role[i];
+    return most;
 }
 
 // --- expansion -----------------------------------------------------------------------------------
@@ -359,42 +394,42 @@ const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, vo
     r.b->under = NULL;
     r.b->len = 0;
     r.b->cap = GBUF_FIRST;
-    int first[SHELL_WORDS_MAX], count[SHELL_WORDS_MAX];
-    int total = 0, matched = 0;
-    for (int i = 0; i < w->n; i++) {
-        first[i] = -1;
-        count[i] = 0;
-        if (role[i] == GLOB_ROLE_NONE || !w->v[i] || !(w->kind[i] & WORD_GLOB)) {
-            total++;
+    // The words that matched: of those typed, so SHELL_WORDS_MAX at most, though the line may have more
+    // by now (a command's name was a pattern).
+    struct {
+        int16_t word, first, count;
+    } hit[SHELL_WORDS_MAX];
+    int hits = 0, total = w->n;             // no match: the word as typed (§3.4)
+    for (int i = 0; i < w->n && !r.why; i++) {
+        if (role[i] == GLOB_ROLE_NONE || !w->v[i] || !(w->kind[i] & WORD_GLOB) || hits == SHELL_WORDS_MAX)
             continue;
-        }
+        const bool soft = role[i] < GLOB_ROLE_MANY;
+        const int at = r.n;
+        const size_t len = r.b->len;
+        int m = 0;
         if (w->kind[i] & WORD_GLOB_QUOTED) {
             say(&r, "mixes a quoted * or ? with a wildcard: ", w->v[i], "");
-            break;
+        } else if (expand(&r, w->v[i], at)) {
+            m = r.n - at;
+            if (m > 1 && role[i] > GLOB_ROLE_MANY) {
+                snprintf(why_buf, sizeof(why_buf), "ambiguous %s: %s", noun(role[i]), w->v[i]);
+                r.why = why_buf;
+            } else if (m && total + m - 1 > GLOB_WORDS_MAX) {
+                say(&r, "too many matches: ", w->v[i], " (256 words in a line at most)");
+            }
         }
-        int at = r.n;
-        if (!expand(&r, w->v[i], at))
-            break;
-        int m = r.n - at;
-        if (m > 1 && role[i] != GLOB_ROLE_MANY) {
-            snprintf(why_buf, sizeof(why_buf), "ambiguous %s: %s", noun(role[i]), w->v[i]);
-            r.why = why_buf;
-            break;
-        }
-        if (m) {
-            first[i] = at;
-            count[i] = m;
-            matched++;
-        }
-        total += m ? m : 1;                 // no match: the word as typed (§3.4)
-        if (total > GLOB_WORDS_MAX) {
-            say(&r, "too many matches: ", w->v[i], " (256 words in a line at most)");
-            break;
+        if (r.why && soft) {                // as typed, and what was read of it dropped
+            r.why = fs->why = NULL;
+            r.n = at;
+            r.b->len = len;
+        } else if (m && !r.why) {
+            hit[hits].word = (int16_t)i;
+            hit[hits].first = (int16_t)at;
+            hit[hits++].count = (int16_t)m;
+            total += m - 1;
         }
     }
-    if (!r.why && total > GLOB_WORDS_MAX)   // plain words count too (§6)
-        say(&r, "too many words once expanded", "", " (256 in a line at most)");
-    if (r.why || !matched) {
+    if (r.why || !hits) {
         heap_release(HEAP_EDIT, r.b);
         return r.why;
     }
@@ -411,14 +446,16 @@ const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, vo
     char **v = (char **)(void *)(b->names + at);    // aligned above
     unsigned char *kind = (unsigned char *)(v + cap + 1);
     int n = 0;
-    for (int i = 0; i < w->n; i++) {
-        if (first[i] < 0) {
+    for (int i = 0, h = 0; i < w->n; i++) {
+        if (h == hits || hit[h].word != i) {
             v[n] = w->v[i];
             kind[n++] = w->kind[i];
             continue;
         }
-        for (int k = 0; k < count[i]; k++) {
-            v[n] = b->names + b->off[first[i] + k];
+        const int from = hit[h].first, count = hit[h].count;
+        h++;
+        for (int k = 0; k < count; k++) {
+            v[n] = b->names + b->off[from + k];
             kind[n++] = WORD_PLAIN;         // plain words, never patterns again (§3.3)
         }
     }

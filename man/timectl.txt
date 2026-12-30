@@ -54,7 +54,8 @@ DESCRIPTION
         2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
 
     NTS checks certificate dates whenever the clock is set. If the key
-    exchange is refused on certificate dates alone and the clock isn't
+    exchange is refused on certificate dates alone, or for want of a root
+    while one of 'tls roots' is left out for its dates, and the clock isn't
     verified, the sync tries once more at once with dates unchecked (the
     signatures and the host name are still checked), and logs it:
 

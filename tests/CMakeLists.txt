@@ -22,6 +22,11 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# The libFuzzer programs (SOS_FUZZ, below) try several times as many inputs a second with -O1 as
+# without. The host tests' build stays without: there each seed runs with every check in place.
+if (SOS_FUZZ)
+    add_compile_options(-O1)
+endif()
 # MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
 # only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
 # that link the system's OpenSSL (not instrumented: every byte it writes would look
@@ -3604,10 +3609,19 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Where blocks and inodes are given out, and a format's backup superblocks (test_ext4_alloc.c).
+add_executable(test_ext4_alloc test_ext4_alloc.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_alloc PRIVATE sos_ext4_host)
+add_test(NAME ext4_alloc COMMAND test_ext4_alloc)
 # Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
 add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
 add_test(NAME ext4_joins COMMAND test_ext4_joins)
+# And into long files, whose extents take a tree of two levels.
+add_executable(test_ext4_joins_deep test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_compile_definitions(test_ext4_joins_deep PRIVATE JOINS_DEEP)
+target_link_libraries(test_ext4_joins_deep PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins_deep COMMAND test_ext4_joins_deep)
 # One directory with names of every length coming and going: how a full block of its index is
 # divided (test_ext4_dir_names.c). It also cuts the names' hash short.
 add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
@@ -4051,6 +4065,7 @@ if (TARGET wolfcrypt_host)
         a_question_whose_session_ends
         a_refusal_with_card_detect
         a_question_is_for_the_card_it_was_asked_about
+        a_question_is_too_old_for_the_same_card
         a_question_about_a_card_mounted_since
         sd_mount_looks_at_a_refused_card_again
         an_erase_that_never_ends_asks_for_the_power

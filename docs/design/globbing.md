@@ -12,6 +12,12 @@ folds case, and one pattern's matches are sorted in byte order: the user's choic
 which overtakes decision 3 (§8). The FatFs details below (`ff_wtoupper()`, `FILINFO`, 8.3
 aliases, the `?` name, exFAT's timings) are the record of the design as built over FatFs.
 
+*Since 2026-12-30 (the user's decision):* patterns are expanded in **every** bare word of a line, as a
+Linux shell does, no longer only where a path is expected. This overtakes decision 1 (§8), whose
+reason was that `fetch` URLs and `lua -e` code would need quotes: they do now. The user prefers one
+rule, the one people know from Linux, over a second one that has to be learned; lines that behaved
+almost as on Linux had to be typed twice. §3.1 has the rules as they are.
+
 Goal: `cat /sys/log/*.log`, `rm *.tmp`, `sha256sum backup/*` and so on. The shell expands `*` and
 `?` in a word into the names on the SD card that match. Today a word is only text
 ([shell-quoting.md](shell-quoting.md) §2, `src/shell/words.h`: "Nothing else is special: no
@@ -56,10 +62,34 @@ Non-goals for this change:
 
 ## 3. The rules
 
-### 3.1 Which words are expanded (§8, 1)
+### 3.1 Which words are expanded (§8, 1 and 14)
 
-A word is a *pattern* when it has a `*` or `?` that is not quoted or escaped. A pattern is
-expanded only where a path is expected:
+A word is a *pattern* when it has a `*` or `?` that is not quoted or escaped. Every pattern of the line
+is expanded. What differs is what happens when it can't be looked up (no card, a directory that can't be
+read, a limit of §6, no memory):
+
+| Word | Card | Can't be looked up |
+|---|---|---|
+| Of a file command (`SHELL_GLOB`), a redirect, `tee`'s path | mounted for it, says why if it can't | the line is refused |
+| Of a program, a script, `lua` and other commands that take a path among their words (`SHELL_PATH`); a command's own name | mounted quietly | stays as typed, the line runs |
+| Of any other command (`echo`, `wall`, `chat`, `which`), or of a filter (`grep`'s text) | only one that is mounted already | stays as typed, the line runs |
+| Of `watch` and `cron add` (`SHELL_KEEPS`) | none | never expanded here: kept as typed, expanded at each run |
+
+- **A command's own name** (`./pl*`): the first match is the command, the others its first arguments, as
+  in sh. The name is looked up as any typed name is: rights and "is it a program" are checked on the
+  result. Built-ins aren't files, so a pattern never matches one by its name, but a file called `ls` in
+  the working directory gives the name `ls`, and that runs the built-in, as in sh. `sudo ./pl*` logs the
+  line as typed and then what the name came to. `?` alone is the help command.
+- **A pattern that starts with `-`** (`-*`) isn't an option, as its matches get `./` in front. `tar`'s mode
+  word may be a pattern too: then it and the word after it must each match one name.
+- A pattern in a command's own name is looked up before the line's other words, with limits of its own (§6).
+- **A command that takes one text** (`wall`, `chat`) gets the names joined with spaces, at most 256 bytes; more refuses
+  the line. `echo` has no such limit.
+
+Differences from sh: the `./` of §3.3 (`echo *` shows it too), the words below that must match one name,
+the limits of §6, and a word with a quoted and a bare wildcard, which isn't expanded (§3.4).
+
+For file commands:
 
 - The arguments of a command whose table entry has the new flag **`SHELL_GLOB`**. The set
   phase 2 wires: `cat`, `cd`, `du`, `edit`, `head`, `ls`, `more`, `sha1sum`, `sha256sum`,
@@ -75,8 +105,7 @@ expanded only where a path is expected:
   - `zcat` takes one file (`usage: zcat <file>`). A pattern with several matches gives it
     several words, and it prints its usage and fails, as `cd`, `edit` and `more` do
     (`path_args()` refuses the extra words).
-- `grep`'s text word is never expanded. `fileform.c` already finds it (`grep_options()`); that
-  function becomes public so the expander can skip that word.
+- `grep`'s text word is expanded as a word of a text command is (above): `man grep` says to quote it.
 - **Words that name one file** expand like any path word, but must come out as exactly one
   name. A pattern with several matches there refuses the line before anything runs; a pattern
   with one match gives that name; one with none is passed on as typed (§3.4). The words are:
@@ -95,14 +124,6 @@ expanded only where a path is expected:
   - `tar`'s `-C <dir>`: `ambiguous directory: <pattern>` (§8, 13). Without it,
     `tar cf a.tar -C d* x` would take the first match as the directory and put the others in
     the archive.
-- Never the command name or a stage name, never a word starting with `-` (an option), and never
-  a pattern in a filter stage's own words (`| grep a*` is text).
-
-Everywhere else a `*` or `?` is plain text, as today. `echo what?`, `fetch https://x/?q=1` and
-`lua -e 'print(2*3)'` don't change.
-
-This is §8, 1. POSIX expands every unquoted word of every command, which would have made
-`fetch` URLs and `lua -e` code need quotes.
 
 ### 3.2 Matching
 
@@ -356,7 +377,9 @@ share:
   `rm /tmp/*.part` therefore sees the files present at that moment. In a script line, a pattern
   that matches nothing reaches the command as typed, and the line fails as it would for any
   missing file.
-- **The inner-line check** (`shell_core.c:2690`) doesn't expand: it checks commands, not paths.
+- **The inner-line check** (`shell_sub_check()`) doesn't expand: it checks commands, not paths. A pattern as
+  a command's name is checked once it is expanded, when the line runs. `cron add` looks for the file of a
+  `lua`, `sh` or `native` entry when it is added, so that one is typed whole.
 - **Protected paths** (`/sys`, `/var/conf`): expansion only reads names, which `ls` already shows
   any session. `rm /sys/log/*` from SSH is refused per file by `rm`'s own check, unchanged. I
   found no per-session *read* restriction in `src/files`; if one is added, the reader (`glob_fs.c`) must
@@ -374,7 +397,7 @@ share:
 | `GLOB_WORDS_MAX` | 256 words per line after expansion | `SHELL_WORDS_MAX` stays the limit on what can be *typed* |
 | `GLOB_BYTES_MAX` | 8 KB of names per line | 256 names of ~30 bytes, with room to spare; one `HEAP_EDIT` block |
 
-All three refuse the line when reached (§3.4). The numbers are §8, 5.
+All three refuse the line when reached (§3.4), or leave the word as typed where §3.1 says so. The numbers are §8, 5.
 
 Memory is taken only when it's needed. A line with no pattern in a globbing position allocates
 nothing; the only standing cost is three pointers (two in each shell, one in each inner line).
@@ -449,7 +472,7 @@ by the read-only commands first.
 
 1. **Where patterns expand: path arguments only.** That means the arguments of `SHELL_GLOB`
    commands (`grep`'s text word excepted), plus `tee`'s and redirect paths (§3.1). Not POSIX's
-   every word.
+   every word. *Overtaken 2026-12-30 by 14.*
 2. **No match: pass the word on, as POSIX `sh` does** (§3.4). The command reports it as
    missing. Not zsh's refusal of the line.
 3. **Case: ignored**, folded the way FatFs folds when it opens a name (§3.2). *Overtaken
@@ -480,6 +503,11 @@ Added 2026-12-05 (the user, on #970 and #987; §9's earlier questions D1-D3):
     deleting many matches.
 13. **`tar`'s `-C <dir>` is a word that names one file too**: several matches refuse the line,
     `ambiguous directory: <pattern>` (§3.1).
+
+Added 2026-12-30 (the user):
+
+14. **Every bare word expands, as on Linux** (§3.1), `grep`'s text and a pattern as the command's own
+    name (`./pl*`) too. "I'd like it to work as in linux."
 
 ## 9. Open
 

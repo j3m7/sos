@@ -79,6 +79,11 @@ not verified, the sync tries once more at once:
   verified");
 - with the roots loaded with `WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY` for that connection.
 
+A clock past the root's own end fails otherwise: the root isn't loaded, and the server is refused for
+want of one (`ASN_NO_SIGNER_E`). For this connection that counts as a date failure too when a root was
+left out for its dates. The retry still needs a chain to an approved root, and the floor (§3.3) holds. So the first sync after a
+boot accepts an approved root that really has expired; a sync with the clock verified doesn't.
+
 Either way the log names it:
 
 ```

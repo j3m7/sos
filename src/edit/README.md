@@ -293,16 +293,18 @@ save.
   second copy), then runs the editor as the host's first view (`fsedit_run()`).
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
   (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
-- **Saving:** through the file layer's test of owner and mode (so `/sys` and `/var/conf` are root's), into `<file>.~edit`,
-  which is then renamed over the file in one step. The file isn't held open between saves. If the
-  rename fails the text stays "modified", so quitting warns and Ctrl-S tries again. `edit <file>`
-  opens `<file>.~edit` when the file isn't there, or is older: a finished save that wasn't renamed,
-  or one cut short, which the message says may be incomplete.
-- **A `<file>.~edit` that alone holds text** (recovered, or left by a failed rename) is never
-  written in place or removed: the next save goes into the first free of `<file>.~save`,
-  `.~save2` ... `.~save9`, is renamed over `.~edit`, and then over the file. So the last text saved
-  is whole under one name or another, whatever fails. A card too full for a replacing rename has
-  the old name removed first. `edit <file>` says when a `.~save` is newer than what it opened.
+- **Saving:** through the file layer's test of owner and mode (so `/sys` and `/var/conf` are
+  root's), into the first free of `<file>.~save`, `.~save2` ... `.~save9`, renamed to
+  `<file>.~edit` once whole, and that over the file, each in one step. The file isn't held open
+  between saves. If a rename fails the text stays "modified", so quitting warns and Ctrl-S tries
+  again. So the last text saved is whole under one name or another, whatever fails or whenever the
+  power goes, and `.~edit` is never part of a text: `edit <file>` opens it when the file isn't
+  there, or is older (a finished save that wasn't renamed). A save cut while writing leaves a
+  `.~save`, which `edit <file>` names when it is newer than what it opened.
+- **A `<file>.~edit` that alone holds text** (recovered, or left by a failed rename) is only
+  replaced by a whole newer copy, never written in place or removed first. A card too full for a
+  replacing rename has the old name removed first, while the new copy is whole under another. A
+  `.~edit` the editor didn't write or recover is someone's and stays (#539).
 
 ## `view.c`: the `more` command, `edit_view()`
 
