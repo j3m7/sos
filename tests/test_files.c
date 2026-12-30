@@ -2839,7 +2839,72 @@ TEST(tab_lists_a_directory_through_the_layer) {
     CHECK_EQ(tab_n, 0);
 }
 
+// Reading names only changes nothing about who may list: the layer refuses the directory at
+// opendir, without read or without search permission.
+TEST(plain_ls_of_a_directory_without_permission) {
+    setup();
+    card_add("/r", true, NULL);
+    card_add("/r/f", false, "x");
+    card_add("/x", true, NULL);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/r", 0744), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0711), FS_OK);
+    sh.login_uid = 1000;
+    run("ls /r");
+    CHECK_OUT("ls: /r: permission denied\n");
+    run("ls /x");
+    CHECK_OUT("ls: /x: permission denied\n");
+}
+
+// A listing that shows names only reads no inode: a card read for nearly every entry, on the
+// card (#1335). The RAM disk under the ext4 twin counts them, with a Pico 2 W's 8 cache blocks.
+#ifdef SOS_EXT4_TWIN_TEST
+static void tab_count(const char *name, bool is_dir, void *arg) {
+    (void)name;
+    (void)is_dir;
+    ++*(int *)arg;
+}
+
+// The card reads `line` takes, with the directory's blocks pushed out of the cache first. A NULL
+// line is Tab in /d.
+static uint64_t reads_of(const char *line) {
+    run("ls -l /other");
+    uint64_t before = fs_mem_ext4_reads();
+    if (line) {
+        run(line);
+    } else {
+        int n = 0;
+        CHECK_EQ(shell_list_dir(&sh, "/d", tab_count, &n), COMPLETE_DIR_ALL);
+        CHECK_EQ(n, 200);
+    }
+    return fs_mem_ext4_reads() - before;
+}
+
+TEST(plain_ls_and_tab_read_names_only) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/other", true, NULL);
+    for (int i = 0; i < 200; i++) {
+        char p[32];
+        snprintf(p, sizeof(p), "/d/f%04d", i);
+        card_add(p, false, "");
+        snprintf(p, sizeof(p), "/other/f%04d", i);
+        card_add(p, false, "");
+    }
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    // 2 and 143 when written: well apart, so that a change of lwext4's doesn't fail this.
+    CHECK(reads_of("ls /d") < 20);
+    CHECK(reads_of("ls -a -h -1 /d") < 20);
+    CHECK(reads_of(NULL) < 20);
+    CHECK(reads_of("ls -l /d") > 100);
+    CHECK(reads_of("ls -F /d") > 100);       // the marks need each file's mode
+}
+#endif
+
 TEST_MAIN(
+    RUN(plain_ls_of_a_directory_without_permission);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(plain_ls_and_tab_read_names_only);
+#endif
     RUN(the_commands_change_a_protected_path_as_the_console);
     RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(a_trailing_slash_means_a_directory);
