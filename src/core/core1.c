@@ -259,7 +259,8 @@ const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
 #ifdef CORE1_USER
     // What the heap's last user left there: a task without privilege could read it. Before the client
     // lays the block out. (The arena is core 1's to clear: core1_user_run().)
-    memset(memory.block, 0, memory.block_len);
+    uint8_t *first = memory.priv ? memory.priv : memory.told ? memory.told : memory.block;
+    memset(first, 0, (size_t)(memory.block + memory.block_len - first));
 #endif
     return &memory;
 }
@@ -345,23 +346,30 @@ const char *core1_ready(const core1_kind_t *k) {
 #ifdef CORE1_USER
 // The table of a task without privilege (docs/design/script-box.md §3): the image, the code in RAM,
 // the statics a task reads, the statics core 1 writes, and its own stack part, block and arena.
-static bool user_plan(void) {
+static core1_span_t span(const uint8_t *p, size_t len) {
+    uint32_t at = (uint32_t)(uintptr_t)p;
+    return p ? (core1_span_t){at, at + (uint32_t)len} : (core1_span_t){0};
+}
+
+static bool user_plan(const core1_kind_t *k) {
     extern char __flash_binary_end;
+    const char *from = k->vars == CORE1_VARS_LUA ? __core1_common_start : __core1_statics_start;
+    const char *to = k->vars == CORE1_VARS_PYTHON ? __core1_common_end : __core1_statics_end;
     uint32_t low = (uint32_t)(uintptr_t)stack;
     core1_user_mem_t m = {
         .image = {XIP_BASE, ((uint32_t)(uintptr_t)&__flash_binary_end + CORE1_REGION_STEP - 1) &
                             ~(CORE1_REGION_STEP - 1)},
         .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
         .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
-        .statics = {(uint32_t)(uintptr_t)__core1_statics_start, (uint32_t)(uintptr_t)__core1_statics_end},
+        .statics = {(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to},
         .stack = {low, low + CORE1_STACK},
-        .block = {(uint32_t)(uintptr_t)memory.block, (uint32_t)(uintptr_t)memory.block + (uint32_t)memory.block_len},
+        .told = span(memory.told, memory.told_len),
+        .block = span(memory.block, memory.block_len),
+        .arena = span(memory.arena, memory.arena_len),
         .priv = {(uint32_t)(uintptr_t)__core1_priv_start, (uint32_t)(uintptr_t)__core1_statics_start},
         .stack_priv = {low + CORE1_STACK, low + STACK_ALL},
+        .mem_priv = span(memory.priv, memory.priv_len),
     };
-    if (memory.arena)
-        m.arena = (core1_span_t){(uint32_t)(uintptr_t)memory.arena,
-                                 (uint32_t)(uintptr_t)memory.arena + (uint32_t)memory.arena_len};
     return stack && core1_user_plan(&regions, &m);
 }
 
@@ -369,7 +377,7 @@ uint32_t core1_user_stack_low(void) {
     return (uint32_t)(uintptr_t)stack;
 }
 #else
-#define user_plan() false
+#define user_plan(k) false
 #endif
 
 void core1_boot(void) {
@@ -395,7 +403,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
 #ifdef CORE1_MPU
     // Every kind with a box runs its entry without privilege under a table of its own: a script's is
     // user_plan(), a program's its kind's.
-    if (k->boxed && !(task_user ? user_plan() : k->plan && k->plan(&regions, &memory)))
+    if (k->boxed && !(task_user ? user_plan(k) : k->plan && k->plan(&regions, &memory)))
         return "its memory can't be protected (a bug)";
     if (task_user)                      // where its frames are: its part of the stack
         fault_contain(stack, CORE1_STACK, true, true);

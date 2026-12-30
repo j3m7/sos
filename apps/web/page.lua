@@ -59,7 +59,11 @@ function page.fetch(u, dest, post)
       r, why = sos.http.download(u, dest, opts)
     end
     if not r then
-      if tostring(why):find("root this firmware trusts", 1, true) then
+      -- the card's approved roots weren't in use: the site's may be among them, so nothing to add
+      local unused = tostring(why):match("approved root list wasn't used %((.-)%); see")
+      if unused then
+        why = "Root list not used; see 'tls roots': " .. unused
+      elseif tostring(why):find("root this firmware trusts", 1, true) then
         -- the command first: the bottom row cuts what doesn't fit
         why = "Not trusted. As root: tls roots add " .. (url.hostname(u) or "<host>") .. " (its root is missing)"
       end

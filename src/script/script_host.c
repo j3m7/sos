@@ -8,6 +8,7 @@
 // shell's channel takes it.
 
 #include "script/script_host.h"
+#include "script/script_mem.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,9 +63,9 @@
 #include "shell/words.h"
 #include "time/timesync.h"
 
-CORE1_READS script_job_t script_job;          // core 0's (script_bridge.h), which core 1 reads
-CORE1_READS script_ans_t script_ans;
-CORE1_READS volatile uint32_t script_out_tail;
+#if !SCRIPT_IN_PIECE
+script_told_t script_told_static;       // core 0's (script_bridge.h), which core 1 reads
+#endif
 
 // --- what core 0 knows of a script ----------------------------------------------------------------
 
@@ -73,6 +74,13 @@ CORE1_READS volatile uint32_t script_out_tail;
 typedef struct {
     const script_lang_t *lang;          // the language of the script that runs, or ran last; NULL before the
                                         // first. Changed only in start_job(), once no script runs
+    // Its memory's two parts (script_bridge.h), and what is in them. NULL: no script has them.
+    script_told_t *told;
+    script_own_t *own;
+    script_job_t *job;
+    script_ans_t *ans;
+    script_req_t *req;
+    script_left_t *left;
     uint32_t gen;                       // its number (script_host_start_bg()'s handle), which its shell jobs carry
     uint64_t start_us;
     // Who has it.
@@ -306,18 +314,25 @@ static bool script_alive(const job_t *j) {
 
 // Core 0's messages reach the script whole (#220). The longest are http_error()'s, bounded by
 // HTTP_ERROR_MAX; the rest (the file layer's, paths, "interrupted") are shorter.
-_Static_assert(sizeof(script_ans.error) >= HTTP_ERROR_MAX, "script_ans.error must hold any HTTP error");
+_Static_assert(sizeof(((script_ans_t *)0)->error) >= HTTP_ERROR_MAX, "script_ans.error must hold any HTTP error");
 
 // A request that isn't answered at once (HTTP, the network) and that nobody waits for any more:
 // what it holds is let go of. `given_up`: by the script, which still runs. Nothing to let go of: nothing.
 static void req_let_go(job_t *j, bool given_up);
 
+// The prompt's line, or its Tab, is with core 1.
+static bool repl_busy(const job_t *j) {
+    return j->job->repl_seq != j->left->repl_done;
+}
+
 // Is a request waiting? Its fields are core 0's own from the first look on (script_bridge.h).
 static bool req_take(job_t *j) {
-    uint32_t seq = script_req.seq;
-    if (seq == script_ans.seq || core1_task.state == CORE1_DONE) {
+    if (!j->told)
+        return false;                   // no script (drop_memory() left nothing to let go of)
+    uint32_t seq = j->req->seq;
+    if (seq == j->ans->seq || core1_task.state == CORE1_DONE) {
         if (j->unanswered) {            // one taken up, whose answer nobody waits for any more
-            j->taken = script_ans.seq;
+            j->taken = j->ans->seq;
             j->unanswered = false;
             req_let_go(j, core1_task.state != CORE1_DONE);
         }
@@ -326,15 +341,15 @@ static bool req_take(job_t *j) {
     if (seq == j->taken)
         return true;                    // taken up in an earlier pass
     __dmb();                            // the fields after their number, as core 1 wrote them (#518)
-    script_ans.type = script_req.type;
-    memcpy(script_ans.path, script_req.path, sizeof(script_req.path));
-    script_ans.path[sizeof(script_req.path) - 1] = '\0';
-    script_ans.offset = script_req.offset;
-    script_ans.place = script_req.place;
-    script_ans.arg = script_req.arg;
-    script_ans.mark = script_req.mark;     // or the call, which is smaller
-    script_ans.run = script_req.run;
-    script_ans.len = script_req.len;
+    j->ans->type = j->req->type;
+    memcpy(j->ans->path, j->req->path, sizeof(j->req->path));
+    j->ans->path[sizeof(j->req->path) - 1] = '\0';
+    j->ans->offset = j->req->offset;
+    j->ans->place = j->req->place;
+    j->ans->arg = j->req->arg;
+    j->ans->mark = j->req->mark;     // or the call, which is smaller
+    j->ans->run = j->req->run;
+    j->ans->len = j->req->len;
     if (j->unanswered)                  // one before it wasn't answered: this one is in its place
         req_let_go(j, true);
     j->taken = seq;
@@ -345,7 +360,7 @@ static bool req_take(job_t *j) {
 // It is answered: core 1 goes on.
 static void req_done(job_t *j) {
     __dmb();
-    script_ans.seq = j->taken;
+    j->ans->seq = j->taken;
     j->unanswered = false;
     __sev();
 }
@@ -353,52 +368,53 @@ static void req_done(job_t *j) {
 // The payload as a string of core 0's own, in place of the path, which the caller has used: up to
 // SCRIPT_REQ_PATH_MAX bytes, as much as any request's text is used of.
 _Static_assert(SCRIPT_REQ_PATH_MAX >= SHELL_LINE_MAX && SCRIPT_REQ_PATH_MAX > LOG_LINE_MAX &&
-               SCRIPT_REQ_PATH_MAX > SCRIPT_REBOOT_WHY_MAX, "req_text() holds a message, a line or a reason");
-static const char *req_text(void) {
-    memcpy(script_ans.path, script_job.data, sizeof(script_ans.path) - 1);
-    script_ans.path[sizeof(script_ans.path) - 1] = '\0';
-    return script_ans.path;
+               SCRIPT_REQ_PATH_MAX > SCRIPT_REBOOT_WHY_MAX, "req_text(j) holds a message, a line or a reason");
+static const char *req_text(job_t *j) {
+    memcpy(j->ans->path, j->job->data, sizeof(j->ans->path) - 1);
+    j->ans->path[sizeof(j->ans->path) - 1] = '\0';
+    return j->ans->path;
 }
 
 // Bytes in the output ring. Never more than it holds: after a head that can't be, its last bytes.
-static uint32_t out_waiting(void) {
-    uint32_t head = script_out_head, n = head - script_out_tail;
+static uint32_t out_waiting(job_t *j) {
+    uint32_t head = j->own->out_head, n = head - j->told->out_tail;
     if (n > SCRIPT_OUT_SIZE) {
-        script_out_tail = head - SCRIPT_OUT_SIZE;
+        j->told->out_tail = head - SCRIPT_OUT_SIZE;
         n = SCRIPT_OUT_SIZE;
     }
     return n;
 }
 
-static void out_drop(void) {
-    script_out_tail = script_out_head;
+static void out_drop(job_t *j) {
+    j->told->out_tail = j->own->out_head;
 }
 
 // For the kind's `cut` (core/core1.h): the script was taken off core 1. Its statics are core 0's now, and hold
 // whatever it had written: they get the answer a script that failed leaves.
 void script_host_cut(const char *why) {
     job_t *j = job_on_core1();
-    if (j)
-        j->taken = script_req.seq;
-    script_ans.seq = script_req.seq;                  // no request of its is answered any more: one
+    if (!j || !j->told)
+        return;
+    j->taken = j->req->seq;
+    j->ans->seq = j->req->seq;                  // no request of its is answered any more: one
                                                       // taken up is let go of at the next look (req_take())
-    script_left.ok = false;
-    script_left.mem_peak = 0;
-    script_left.repl_done = script_job.repl_seq;
-    script_left.repl_incomplete = 0;
-    script_left.repl_names_len = 0;
-    snprintf(script_left.error, sizeof(script_left.error), "%s", why);
+    j->left->ok = false;
+    j->left->mem_peak = 0;
+    j->left->repl_done = j->job->repl_seq;
+    j->left->repl_incomplete = 0;
+    j->left->repl_names_len = 0;
+    snprintf(j->left->error, sizeof(j->left->error), "%s", why);
 }
 
 // Why the script failed, once core 1 is done with it.
-static const char *left_error(void) {
-    script_left.error[sizeof(script_left.error) - 1] = '\0';
-    return script_left.error;
+static const char *left_error(job_t *j) {
+    j->left->error[sizeof(j->left->error) - 1] = '\0';
+    return j->left->error;
 }
 
-static bool req_error(const char *msg) {
-    snprintf(script_ans.error, sizeof(script_ans.error), "%s", msg);
-    script_ans.result = -1;
+static bool req_error(job_t *j, const char *msg) {
+    snprintf(j->ans->error, sizeof(j->ans->error), "%s", msg);
+    j->ans->result = -1;
     return false;
 }
 
@@ -406,11 +422,11 @@ static bool req_error(const char *msg) {
 // --- the card's files: what a script reads and lists, sos.copy, sos.hashfile, a download's file --
 
 // Normalize the request's path and make sure the card is there.
-static bool req_path(char *out) {
-    if (!path_resolve("/", script_ans.path, out, SCRIPT_REQ_PATH_MAX))
-        return req_error("path too long");
+static bool req_path(job_t *j, char *out) {
+    if (!path_resolve("/", j->ans->path, out, SCRIPT_REQ_PATH_MAX))
+        return req_error(j, "path too long");
     if (!sdcard_mount(NULL))
-        return req_error("no SD card");
+        return req_error(j, "no SD card");
     return true;
 }
 
@@ -419,13 +435,13 @@ static const fs_cred_t *cred_of(const job_t *j) {
     return j->cred ? j->cred : &FS_USER;
 }
 
-static bool req_may_write(const job_t *j, const char *path) {
+static bool req_may_write(job_t *j, const char *path) {
     // A script never has root's rights, even when root started it: the console's extra rights are
     // for what the person there types, not for code they run. So every file layer call a script's
     // request makes is as cred_of(), whose owners and modes the layer tests (permissions.md §8).
     (void)path;
     if (!script_alive(j))
-        return req_error("not allowed to change this path");
+        return req_error(j, "not allowed to change this path");
     return true;
 }
 
@@ -440,48 +456,48 @@ static bool not_found(fs_err_t err) {
 static void serve_read(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
     size_t n = 0;
-    if (!req_path(path)) {
+    if (!req_path(j, path)) {
         script_held_release(&j->held);
         return;
     }
-    j->held.run = script_ans.run;                  // the script's own file is read to run (§4)
-    int r = script_held_read_id(&j->held, path, script_ans.offset, files_card(), time_us_64(),
-                             &script_ans.mark, script_job.data, SCRIPT_REQ_DATA, &n, &script_ans.mark);
+    j->held.run = j->ans->run;                  // the script's own file is read to run (§4)
+    int r = script_held_read_id(&j->held, path, j->ans->offset, files_card(), time_us_64(),
+                             &j->ans->mark, j->job->data, SCRIPT_REQ_DATA, &n, &j->ans->mark);
     j->held.run = false;
     if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
-        req_error(FILES_CARD_CHANGED);
+        req_error(j, FILES_CARD_CHANGED);
         return;
     }
     if (r == SCRIPT_HELD_FILE_CHANGED) {
-        req_error("the file was replaced or cut while being read");
+        req_error(j, "the file was replaced or cut while being read");
         return;
     }
     if (r != FS_OK) {
-        req_error(fs_strerror((fs_err_t)r));
+        req_error(j, fs_strerror((fs_err_t)r));
         if (not_found((fs_err_t)r))
-            script_ans.result = SCRIPT_REQ_NOT_FOUND;
+            j->ans->result = SCRIPT_REQ_NOT_FOUND;
         return;
     }
-    script_ans.len = (uint32_t)n;
-    script_ans.result = (int64_t)n;
+    j->ans->len = (uint32_t)n;
+    j->ans->result = (int64_t)n;
 }
 
 static void serve_write(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
     fs_file_t f;
-    if (!req_path(path) || !req_may_write(j, path))
+    if (!req_path(j, path) || !req_may_write(j, path))
         return;
-    if (script_ans.len > SCRIPT_REQ_DATA) {
-        req_error("too long");
+    if (j->ans->len > SCRIPT_REQ_DATA) {
+        req_error(j, "too long");
         return;
     }
     // Not locked against its own script; and a file made in the held directory is let go of too
     // (#990: an open FatFs DIR didn't see its directory grow past the size it opened with).
     if ((j->held.kind != SCRIPT_HELD_NONE && !strcmp(j->held.path, path)) || script_held_is_child(&j->held, path))
         script_held_release(&j->held);
-    if (script_ans.offset == LR_WRITE_MORE) {
+    if (j->ans->offset == LR_WRITE_MORE) {
         if (files_card_changed(j->write_card)) {
-            req_error(FILES_CARD_CHANGED);
+            req_error(j, FILES_CARD_CHANGED);
             return;
         }
     } else {
@@ -490,62 +506,62 @@ static void serve_write(job_t *j) {
     // A download's .part (LR_WRITE_NEW) is private until it takes its mode at the finish's rename
     // (permissions.md §5).
     unsigned mode = FS_O_WRITE | FS_O_CREATE |
-                    (script_ans.offset == LR_WRITE_FIRST ? FS_O_TRUNC
-                     : script_ans.offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
+                    (j->ans->offset == LR_WRITE_FIRST ? FS_O_TRUNC
+                     : j->ans->offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
     fs_err_t err = fs_open(&f, cred_of(j), path, mode);
     if (err == FS_EXIST) {
-        req_error("exists (move or remove it)");
+        req_error(j, "exists (move or remove it)");
         return;
     }
     size_t n = 0;
     if (err == FS_OK) {
-        fs_err_t we = fs_write(&f, script_job.data, script_ans.len, &n);
+        fs_err_t we = fs_write(&f, j->job->data, j->ans->len, &n);
         fs_err_t ce = fs_close(&f);
         // A short write (FS_NOSPC) is said after the close's own result, as before.
         err = we == FS_NOSPC ? FS_OK : we;
         if (err == FS_OK)
             err = ce;
-        if (err == FS_OK && n != script_ans.len)
+        if (err == FS_OK && n != j->ans->len)
             err = FS_NOSPC;                     // card full
     }
     if (err != FS_OK) {
-        req_error(fs_strerror(err));
+        req_error(j, fs_strerror(err));
         return;
     }
-    script_ans.result = (int64_t)n;
+    j->ans->result = (int64_t)n;
 }
 
 static void serve_list(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
-    if (!req_path(path)) {
+    if (!req_path(j, path)) {
         script_held_release(&j->held);
         return;
     }
     uint32_t used = 0;
     int64_t count = 0;
-    int r = script_held_list(&j->held, path, &script_ans.place, &script_ans.arg, files_card(),
-                          time_us_64(), script_job.data, SCRIPT_REQ_DATA, &used, &count);
+    int r = script_held_list(&j->held, path, &j->ans->place, &j->ans->arg, files_card(),
+                          time_us_64(), j->job->data, SCRIPT_REQ_DATA, &used, &count);
     if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
-        req_error(FILES_CARD_CHANGED);
+        req_error(j, FILES_CARD_CHANGED);
         return;
     }
     if (r == SCRIPT_HELD_FILE_CHANGED) {
-        req_error("the directory was replaced while being read");
+        req_error(j, "the directory was replaced while being read");
         return;
     }
     if (r != FS_OK) {
-        req_error(fs_strerror((fs_err_t)r));
+        req_error(j, fs_strerror((fs_err_t)r));
         return;
     }
-    script_ans.len = used;
-    script_ans.result = count;
+    j->ans->len = used;
+    j->ans->result = count;
 }
 
 // An lfs.dir loop ended (a break, an error, Ctrl-C): let go of its directory now, not after
 // SCRIPT_HELD_IDLE_US, so the script can remove or rename it. Anything else held stays.
 static void serve_dir_close(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
-    if (j->held.kind == SCRIPT_HELD_DIR && path_resolve("/", script_ans.path, path, sizeof(path)) &&
+    if (j->held.kind == SCRIPT_HELD_DIR && path_resolve("/", j->ans->path, path, sizeof(path)) &&
         !strcmp(path, j->held.path))
         script_held_release(&j->held);
 }
@@ -553,15 +569,15 @@ static void serve_dir_close(job_t *j) {
 // What a copy or a download wrote before it failed.
 static void serve_remove(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
-    if (!req_path(path) || !req_may_write(j, path))
+    if (!req_path(j, path) || !req_may_write(j, path))
         return;
     if (files_card_changed(j->write_card)) {    // the name is another card's now (#446)
-        req_error(FILES_CARD_CHANGED);
+        req_error(j, FILES_CARD_CHANGED);
         return;
     }
     fs_err_t err = fs_remove(cred_of(j), path);
     if (err != FS_OK)
-        req_error(fs_strerror(err));
+        req_error(j, fs_strerror(err));
 }
 
 // What is at `path`, looked up as `who`: its size, time and kind in *st, or why not. Not inlined: the fs_stat_t
@@ -580,10 +596,10 @@ static __attribute__((noinline)) fs_err_t stat_at(const fs_cred_t *who, const ch
 // A download's .part put in place. A file at `to` is replaced, a directory not.
 static void serve_rename(job_t *j) {
     char from[SCRIPT_REQ_PATH_MAX], to[SCRIPT_REQ_PATH_MAX];
-    if (!req_path(from) || !req_may_write(j, from))
+    if (!req_path(j, from) || !req_may_write(j, from))
         return;
-    if (!path_resolve("/", req_text(), to, sizeof(to))) {
-        req_error("path too long");
+    if (!path_resolve("/", req_text(j), to, sizeof(to))) {
+        req_error(j, "path too long");
         return;
     }
     if (!req_may_write(j, to))
@@ -592,12 +608,12 @@ static void serve_rename(job_t *j) {
     samepath_t same = samepath_move(cred_of(j), from, to);
     const char *refused = samepath_refusal(same);
     if (refused) {
-        req_error(refused);
+        req_error(j, refused);
         return;
     }
     // Only on the card its pieces went to (#446).
     if (files_card_changed(j->write_card)) {
-        req_error(FILES_CARD_CHANGED);
+        req_error(j, FILES_CARD_CHANGED);
         return;
     }
     // The root is never in the way: f_stat() refused it, where fs_stat() gives a directory, and
@@ -607,42 +623,42 @@ static void serve_rename(job_t *j) {
     // gets the error. As the script, as every call here.
     fs_err_t err = fs_take_mode(cred_of(j), from, to, FS_MODE_FILE);
     if (err != FS_OK) {
-        req_error(fs_strerror(err));
+        req_error(j, fs_strerror(err));
         return;
     }
     script_stat_t ts;
     if (strcmp(to, "/") && stat_at(cred_of(j), to, &ts) == FS_OK && ts.dir) {
-        req_error("a directory is in the way");
+        req_error(j, "a directory is in the way");
         return;
     }
     // In one step: whatever fails, the file at `to` stays.
     err = fs_rename(cred_of(j), from, to, FS_RENAME_REPLACE);
     if (err != FS_OK)
-        req_error(fs_strerror(err));
+        req_error(j, fs_strerror(err));
 }
 
 // sos.copy's first question: do `from` and `to` name one entry (samepath.h)?
 // Copying a file onto itself would truncate it (the first write creates `to` anew).
 static void serve_same(job_t *j) {
     char from[SCRIPT_REQ_PATH_MAX], to[SCRIPT_REQ_PATH_MAX];
-    if (!req_path(from))
+    if (!req_path(j, from))
         return;
-    if (!path_resolve("/", req_text(), to, sizeof(to))) {
-        req_error("path too long");
+    if (!path_resolve("/", req_text(j), to, sizeof(to))) {
+        req_error(j, "path too long");
         return;
     }
     samepath_t same = samepath_move(cred_of(j), from, to);
     if (same == SAMEPATH_TOO_LONG) {
-        req_error("path too long");
+        req_error(j, "path too long");
         return;
     }
-    script_ans.result = same == SAMEPATH_SAME;
+    j->ans->result = same == SAMEPATH_SAME;
 }
 
 // Python's import: size, kind and time; SCRIPT_REQ_NOT_FOUND if there's nothing at the path.
 static void serve_stat(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
-    if (!req_path(path))
+    if (!req_path(j, path))
         return;
     script_stat_t st = {0};
     if (!strcmp(path, "/")) {                   // the root: a directory, no size or time
@@ -651,16 +667,16 @@ static void serve_stat(job_t *j) {
         // A directory's size and time as the card has them; a time of 0 is a date, 1970-01-01.
         fs_err_t err = stat_at(cred_of(j), path, &st);
         if (err != FS_OK) {
-            req_error(fs_strerror(err));
+            req_error(j, fs_strerror(err));
             if (not_found(err))
-                script_ans.result = SCRIPT_REQ_NOT_FOUND;
+                j->ans->result = SCRIPT_REQ_NOT_FOUND;
             else if (err == FS_ACCES)
-                script_ans.result = SCRIPT_REQ_REFUSED;
+                j->ans->result = SCRIPT_REQ_REFUSED;
             return;
         }
     }
-    memcpy(script_job.data, &st, sizeof(st));
-    script_ans.len = sizeof(st);
+    memcpy(j->job->data, &st, sizeof(st));
+    j->ans->len = sizeof(st);
 }
 
 // sos.hashfile: one request reads and hashes for at most this long (sums.c's STEP_US).
@@ -670,16 +686,16 @@ static void serve_stat(job_t *j) {
 static void serve_hash_file(job_t *j) {
     char path[SCRIPT_REQ_PATH_MAX];
     uint64_t got;
-    if (!req_path(path)) {
+    if (!req_path(j, path)) {
         script_hash_drop(&j->hash);
         return;
     }
-    const char *err = script_hash_file(&j->hash, cred_of(j), path, script_job.data, SCRIPT_REQ_DATA,
+    const char *err = script_hash_file(&j->hash, cred_of(j), path, j->job->data, SCRIPT_REQ_DATA,
                                        HASH_FILE_STEP_US, &got);
     if (err)
-        req_error(err);
+        req_error(j, err);
     else
-        script_ans.result = (int64_t)got;
+        j->ans->result = (int64_t)got;
 }
 
 // Before any request: the script has moved on from what it read, so what is held is let go of,
@@ -694,8 +710,8 @@ static void serve_hash_file(job_t *j) {
 // exFAT DIR didn't see entries past the size it opened with (#990). Kept over ext4, whose listing in hash
 // order may or may not show an entry made during it.
 static void held_before(job_t *j) {
-    if (script_ans.type != LR_READ && script_ans.type != LR_LIST && script_ans.type != LR_WRITE &&
-        script_ans.type != LR_DIR_CLOSE)
+    if (j->ans->type != LR_READ && j->ans->type != LR_LIST && j->ans->type != LR_WRITE &&
+        j->ans->type != LR_DIR_CLOSE)
         script_held_release(&j->held);
 }
 
@@ -714,24 +730,24 @@ _Static_assert(SCRIPT_REQ_DATA == SOS_IO_MAX && sizeof(script_call_t) <= sizeof(
 // LR_FILES. What the script was reading has been let go of (held_before()), so a file of its own isn't
 // in the way. False: not finished.
 static bool serve_call(job_t *j) {
-    openfiles_req_t q = { .number = script_ans.call.number, .len = script_ans.len };
-    memcpy(q.arg, script_ans.call.arg, sizeof(q.arg));
+    openfiles_req_t q = { .number = j->ans->call.number, .len = j->ans->len };
+    memcpy(q.arg, j->ans->call.arg, sizeof(q.arg));
     // As req_may_write(): nothing is changed once nobody is there. The script is being stopped.
     if (!script_alive(j)) {
-        req_error("interrupted");
+        req_error(j, "interrupted");
         return true;
     }
     openfiles_ans_t a;
     const char *why;
-    if (!script_files_serve(&j->files, cred_of(j), &q, script_job.data, &a, &why))
+    if (!script_files_serve(&j->files, cred_of(j), &q, j->job->data, &a, &why))
         return false;
-    script_ans.len = a.len;
+    j->ans->len = a.len;
     if (a.value < 0) {
-        req_error(why);
-        script_ans.arg = (uint32_t)-a.value;
+        req_error(j, why);
+        j->ans->arg = (uint32_t)-a.value;
     } else {
-        script_ans.result = a.value;
-        script_ans.arg = a.end;
+        j->ans->result = a.value;
+        j->ans->arg = a.end;
     }
     return true;
 }
@@ -744,15 +760,15 @@ static void files_end(job_t *j) {
     const char *why;
     if (script_files_close_one(&j->files, &why))
         loop_due_now();
-    if (why && script_left.ok) {
-        script_left.ok = false;
-        snprintf(script_left.error, sizeof(script_left.error), "a file it left open: %s", why);
+    if (why && j->left->ok) {
+        j->left->ok = false;
+        snprintf(j->left->error, sizeof(j->left->error), "a file it left open: %s", why);
     }
 }
 #else
 static bool serve_call(job_t *j) {
     (void)j;
-    req_error("unknown request");
+    req_error(j, "unknown request");
     return true;
 }
 
@@ -761,7 +777,7 @@ static void files_end(job_t *j) { (void)j; }
 
 // A request about the card's files: answered, and true; false if it isn't one.
 static bool serve_file(job_t *j) {
-    switch (script_ans.type) {
+    switch (j->ans->type) {
     case LR_READ:   serve_read(j); break;
     case LR_WRITE:  serve_write(j); break;
     case LR_LIST:   serve_list(j); break;
@@ -780,7 +796,7 @@ static bool serve_file(job_t *j) {
 // SCRIPT_NO_CARD. sos.features().FILES says so up front.
 static void serve_hash_file(job_t *j) {
     script_hash_drop(&j->hash);
-    req_error(SCRIPT_NO_CARD);
+    req_error(j, SCRIPT_NO_CARD);
 }
 
 static void held_before(job_t *j) { (void)j; }
@@ -790,16 +806,16 @@ static void held_idle(job_t *j) { (void)j; }
 static void files_end(job_t *j) { (void)j; }
 static bool serve_call(job_t *j) {
     (void)j;
-    req_error(SCRIPT_NO_CARD);
+    req_error(j, SCRIPT_NO_CARD);
     return true;
 }
 
 static bool serve_file(job_t *j) {
     (void)j;
-    switch (script_ans.type) {
+    switch (j->ans->type) {
     case LR_READ: case LR_WRITE: case LR_LIST: case LR_DIR_CLOSE: case LR_REMOVE:
     case LR_RENAME: case LR_STAT: case LR_SAME:
-        req_error(SCRIPT_NO_CARD);
+        req_error(j, SCRIPT_NO_CARD);
         return true;
     default:
         return false;
@@ -813,25 +829,25 @@ static bool serve_file(job_t *j) {
 static void serve_reboot(job_t *j) {
     uint64_t up_s = time_us_64() / 1000000;
     if (!script_alive(j)) {
-        req_error("the script's session has ended");
+        req_error(j, "the script's session has ended");
         return;
     }
     if (!j->sched_started) {
-        req_error("not allowed: only a script started by root's schedule or the boot may reboot");
+        req_error(j, "not allowed: only a script started by root's schedule or the boot may reboot");
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot: refused, not started by "
                 "root's schedule or the boot", j->tag);
         return;
     }
     if (up_s < SCRIPT_REBOOT_MIN_S) {
-        char msg[sizeof(script_ans.error)];
+        char msg[sizeof(j->ans->error)];
         snprintf(msg, sizeof(msg), "refused: up %u s, reboot needs %u", (unsigned)up_s,
                  (unsigned)SCRIPT_REBOOT_MIN_S);
-        req_error(msg);
+        req_error(j, msg);
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot after %u s up: refused",
                 j->tag, (unsigned)up_s);
         return;
     }
-    const char *why = req_text();
+    const char *why = req_text(j);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s script %s%s%s)", j->lang->title, j->tag,
             *why ? ": " : "", why);
     wdog_reboot();
@@ -839,44 +855,44 @@ static void serve_reboot(job_t *j) {
 
 // sos.hash, sos.hmac, sos.hashfile: one step (script_hash.c).
 static void serve_hash(job_t *j) {
-    if (script_ans.offset == SCRIPT_HASH_FILE) {
+    if (j->ans->offset == SCRIPT_HASH_FILE) {
         serve_hash_file(j);
         return;
     }
-    if (script_ans.len > SCRIPT_REQ_DATA) {
-        req_error("too long");
+    if (j->ans->len > SCRIPT_REQ_DATA) {
+        req_error(j, "too long");
         return;
     }
     size_t n = 0;
     uint8_t digest[SCRIPT_HASH_MAX];
-    const char *err = script_hash_step(&j->hash, script_ans.offset, script_ans.arg, script_job.data, script_ans.len,
+    const char *err = script_hash_step(&j->hash, j->ans->offset, j->ans->arg, j->job->data, j->ans->len,
                                     digest, &n);
     if (err) {
-        req_error(err);
+        req_error(j, err);
         return;
     }
-    memcpy(script_job.data, digest, n);
-    script_ans.len = (uint32_t)n;
+    memcpy(j->job->data, digest, n);
+    j->ans->len = (uint32_t)n;
 }
 
 // sos.wall(msg): to every shell, from the script (its tag as the sender). It shares the log's
 // limit of SCRIPT_LOG_PER_SEC, and never waits: a full ring of unread messages is an error.
 static void serve_wall(job_t *j) {
     if (!script_alive(j)) {
-        req_error("the script's session has ended");
+        req_error(j, "the script's session has ended");
         return;
     }
     if (!log_quota_take(&j->quota, SCRIPT_LOG_PER_SEC)) {
-        req_error("more than 10 messages a second");
+        req_error(j, "more than 10 messages a second");
         return;
     }
-    int n = chat_wall_from(j->tag, req_text());
+    int n = chat_wall_from(j->tag, req_text(j));
     if (n == -2)
-        req_error("not enough free memory for the messages");
+        req_error(j, "not enough free memory for the messages");
     else if (n < 0)
-        req_error("other shells haven't read the last messages yet: try again");
+        req_error(j, "other shells haven't read the last messages yet: try again");
     else
-        script_ans.result = n;
+        j->ans->result = n;
 }
 
 // sos.clock_sync(): as `timectl sync` (which any shell may run), but at most one started by scripts
@@ -885,19 +901,19 @@ static void serve_timesync(job_t *j) {
     static uint64_t last_us;
     static bool started;
     if (!script_alive(j)) {
-        req_error("the script's session has ended");
+        req_error(j, "the script's session has ended");
         return;
     }
     uint64_t now = time_us_64();
     if (started && now - last_us < (uint64_t)SCRIPT_TIMESYNC_MIN_S * 1000000) {
-        char msg[sizeof(script_ans.error)];
+        char msg[sizeof(j->ans->error)];
         snprintf(msg, sizeof(msg), "a script started one %u s ago (at most one per %u s)",
                  (unsigned)((now - last_us) / 1000000), (unsigned)SCRIPT_TIMESYNC_MIN_S);
-        req_error(msg);
+        req_error(j, msg);
         return;
     }
     if (!timesync_request_nts()) {
-        req_error("a sync is already running");
+        req_error(j, "a sync is already running");
         return;
     }
     started = true;
@@ -906,28 +922,28 @@ static void serve_timesync(job_t *j) {
 }
 
 // sos.random(n): bytes from wolfCrypt's DRBG, seeded by the chip's TRNG (core/random.h).
-static void serve_random(void) {
-    uint32_t n = script_ans.offset;
-    if (n > SCRIPT_REQ_DATA || !random_bytes(NULL, script_job.data, n)) {
-        req_error("no random bytes");
+static void serve_random(job_t *j) {
+    uint32_t n = j->ans->offset;
+    if (n > SCRIPT_REQ_DATA || !random_bytes(NULL, j->job->data, n)) {
+        req_error(j, "no random bytes");
         return;
     }
-    script_ans.len = n;
+    j->ans->len = n;
 }
 
 // sos.sensors, sos.mem, ...: a read-only table (script_health.c).
 static void serve_info(job_t *j) {
-    if (script_ans.offset == LH_DMESG && !j->sched_started) {  // the log is root's (permissions.md §10)
-        req_error("not allowed: only a script started by root's schedule or the boot may read "
+    if (j->ans->offset == LH_DMESG && !j->sched_started) {  // the log is root's (permissions.md §10)
+        req_error(j, "not allowed: only a script started by root's schedule or the boot may read "
                   "the log");
         return;
     }
-    size_t n = script_ans.offset < LH_TABLES
-        ? script_health_fill((script_health_table_t)script_ans.offset, script_ans.arg, script_job.data,
+    size_t n = j->ans->offset < LH_TABLES
+        ? script_health_fill((script_health_table_t)j->ans->offset, j->ans->arg, j->job->data,
                           SCRIPT_REQ_DATA) : 0;
     if (!n)
-        req_error("no such table, or it didn't fit");
-    script_ans.len = (uint32_t)n;
+        req_error(j, "no such table, or it didn't fit");
+    j->ans->len = (uint32_t)n;
 }
 
 // --- HTTPS (sos.http) ----------------------------------------------------------------------------
@@ -954,8 +970,8 @@ static bool net_too_soon(const job_t *j) { return time_us_64() < j->net_again_us
 
 // The request the script packed (script_http_ask.h), unpacked from a copy; its body, which may be too
 // large for the payload, is only copied from where the script has it.
-static http_req_t *start_http(const char **err) {
-    size_t len = script_ans.len;
+static http_req_t *start_http(job_t *j, const char **err) {
+    size_t len = j->ans->len;
     http_opts_t o;
     // the caller's headers: secret (psram.md §3.3)
     script_http_ask_t *ask = len <= SCRIPT_REQ_DATA
@@ -964,7 +980,7 @@ static http_req_t *start_http(const char **err) {
         *err = "out of memory";
         return NULL;
     }
-    memcpy(ask->packed, script_job.data, len);
+    memcpy(ask->packed, j->job->data, len);
     http_req_t *r = NULL;
     if (!script_http_unpack(ask, len, &o) || !core1_owns(o.body, o.body_len))
         *err = "not a request";
@@ -981,25 +997,25 @@ static bool serve_http_request(job_t *j) {
             return false;
         const char *err;
         http_drop(j);                           // one left over from a request the script abandoned
-        j->http = start_http(&err);
+        j->http = start_http(j, &err);
         if (!j->http)
-            return !req_error(err);
+            return !req_error(j, err);
         j->http_started = true;
     }
     http_state_t st = http_poll(j->http);
     if (st == HTTP_FAILED) {
-        req_error(http_error(j->http));
+        req_error(j, http_error(j->http));
         http_drop(j);
         return true;
     }
     if (st < HTTP_BODY)
         return false;
     const http_resp_t *p = http_response(j->http);
-    snprintf(script_ans.path, sizeof(script_ans.path), "%s", p->reason);
-    memcpy(script_job.data, p->hdr, p->hdr_len);
-    script_ans.len = (uint32_t)p->hdr_len;
-    script_ans.arg = p->left_out;
-    script_ans.result = p->status;
+    snprintf(j->ans->path, sizeof(j->ans->path), "%s", p->reason);
+    memcpy(j->job->data, p->hdr, p->hdr_len);
+    j->ans->len = (uint32_t)p->hdr_len;
+    j->ans->arg = p->left_out;
+    j->ans->result = p->status;
     return true;
 }
 
@@ -1033,8 +1049,8 @@ static void http_stats(job_t *j) {
         memcpy(s.cert_subject, ts->cert_subject, sizeof(s.cert_subject));
         memcpy(s.cert_issuer, ts->cert_issuer, sizeof(s.cert_issuer));
     }
-    memcpy(script_job.data, &s, sizeof(s));
-    snprintf((char *)script_job.data + sizeof(s), HTTP_URL_MAX + 1, "%s", http_url(j->http));
+    memcpy(j->job->data, &s, sizeof(s));
+    snprintf((char *)j->job->data + sizeof(s), HTTP_URL_MAX + 1, "%s", http_url(j->http));
 }
 
 static int read_body(void *from, void *buf, size_t len) { return http_read(from, buf, len); }
@@ -1045,9 +1061,9 @@ static int read_body(void *from, void *buf, size_t len) { return http_read(from,
 // timeouts are http_read()'s as before, and a stop is seen first in every pass (serve_http()).
 static bool serve_http_read(job_t *j) {
     if (!j->http)
-        return !req_error("no request");
-    script_http_piece_t piece = script_http_piece(read_body, j->http, script_job.data, SCRIPT_REQ_DATA,
-                                                  script_ans.offset, &j->http_held);
+        return !req_error(j, "no request");
+    script_http_piece_t piece = script_http_piece(read_body, j->http, j->job->data, SCRIPT_REQ_DATA,
+                                                  j->ans->offset, &j->http_held);
     if (piece == SCRIPT_HTTP_PIECE_WAIT && j->http_held)
         return false;                           // held until it is whole, or the body ends
     uint32_t got = j->http_held;
@@ -1055,7 +1071,7 @@ static bool serve_http_read(job_t *j) {
     if (!got) {
         http_state_t st = http_poll(j->http);
         if (st == HTTP_FAILED) {                // cut short, or timed out
-            req_error(http_error(j->http));
+            req_error(j, http_error(j->http));
             http_drop(j);
             return true;
         }
@@ -1064,8 +1080,8 @@ static bool serve_http_read(job_t *j) {
         http_stats(j);
         http_drop(j);                           // the end: len 0, and the timings
     }
-    script_ans.len = got;
-    script_ans.result = got;
+    j->ans->len = got;
+    j->ans->result = got;
     return true;
 }
 
@@ -1073,9 +1089,9 @@ static bool serve_http_read(job_t *j) {
 static bool serve_http(job_t *j) {
     if (core1_stop_asked() || !script_alive(j)) {
         http_drop(j);
-        return !req_error("interrupted");
+        return !req_error(j, "interrupted");
     }
-    switch (script_ans.type) {
+    switch (j->ans->type) {
     case LR_HTTP_REQUEST: return serve_http_request(j);
     case LR_HTTP_READ:    return serve_http_read(j);
     default:              http_drop(j); return true;    // LR_HTTP_CLOSE
@@ -1091,22 +1107,22 @@ static void net_drop(job_t *j) {
 static bool serve_net(job_t *j) {
     if (core1_stop_asked() || !script_alive(j)) {
         net_drop(j);
-        return !req_error("interrupted");
+        return !req_error(j, "interrupted");
     }
     if (!j->net_started && net_too_soon(j))
         return false;
     size_t len;
     const char *err;
-    if (!script_net_serve((int)script_ans.type, script_ans.path, script_ans.offset, script_job.data, SCRIPT_REQ_DATA,
+    if (!script_net_serve((int)j->ans->type, j->ans->path, j->ans->offset, j->job->data, SCRIPT_REQ_DATA,
                        &len, &err)) {
         j->net_started = true;
         return false;
     }
     j->net_started = false;
     if (err)
-        req_error(err);
+        req_error(j, err);
     else
-        script_ans.len = (uint32_t)len;
+        j->ans->len = (uint32_t)len;
     return true;
 }
 
@@ -1124,104 +1140,104 @@ static void req_let_go(job_t *j, bool given_up) {
 // Answer the pending request, if it can be answered here and now.
 static void serve(job_t *j, bool main_loop) {
     held_before(j);                             // what the script read is let go of, mostly
-    if (script_ans.type == LR_STDIN) {
+    if (j->ans->type == LR_STDIN) {
         // Answered from job_step(), the script's own step, which can read the pipe; here only
         // when there is nothing to wait for: no pipe (the end), or the script is stopping.
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
-        script_ans.len = 0;
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
+        j->ans->len = 0;
         if (j->stdin_piped && !core1_stop_asked() && script_alive(j))
             return;
         if (core1_stop_asked() || !script_alive(j))
-            req_error("interrupted");
-    } else if (script_ans.type == LR_INPUT) {
+            req_error(j, "interrupted");
+    } else if (j->ans->type == LR_INPUT) {
         // Asked from job_step() (serve_input()) and answered by the person (input_answer());
         // here only when the script is stopping or has nobody to ask.
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
-        script_ans.len = 0;
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
+        j->ans->len = 0;
         if (core1_stop_asked() || !script_alive(j))
-            req_error("interrupted");
+            req_error(j, "interrupted");
         else if (input_nobody(j))
-            req_error(input_nobody(j));
+            req_error(j, input_nobody(j));
         else if (taskscreen_is_open(job_arg(j))) // its question would be under the screen
-            req_error("the screen is open: read keys with s:key(), or close it first");
+            req_error(j, "the screen is open: read keys with s:key(), or close it first");
         else
             return;
-    } else if (script_ans.type == LR_SCREEN) {
+    } else if (j->ans->type == LR_SCREEN) {
         // Opened from job_step() (serve_screen_open()) and answered by the screen's view after;
         // here only when the script is stopping, has no terminal, or no screen is open.
         // Nothing of the request is touched until it is answered here: a draw's length is
         // the view's to read.
         bool stopping = core1_stop_asked() || !script_alive(j);
         if (!stopping && (taskscreen_is_open(job_arg(j)) ||
-                          (script_ans.offset == SOS_CALL_SCREEN_OPEN && !input_nobody(j))))
+                          (j->ans->offset == SOS_CALL_SCREEN_OPEN && !input_nobody(j))))
             return;
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
-        script_ans.len = 0;
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
+        j->ans->len = 0;
         if (stopping)
-            req_error("interrupted");
-        else if (script_ans.offset == SOS_CALL_SCREEN_OPEN)
-            req_error(j->background ? "no screen: the script runs in the background"
+            req_error(j, "interrupted");
+        else if (j->ans->offset == SOS_CALL_SCREEN_OPEN)
+            req_error(j, j->background ? "no screen: the script runs in the background"
                                  : at_prompt(j, "no screen"));
-        else if (script_ans.offset != SOS_CALL_SCREEN_CLOSE)    // (a close of a closed screen is done)
-            req_error("the screen isn't open");
-    } else if (script_ans.type == LR_HTTP_REQUEST || script_ans.type == LR_HTTP_READ ||
-               script_ans.type == LR_HTTP_CLOSE) {
+        else if (j->ans->offset != SOS_CALL_SCREEN_CLOSE)    // (a close of a closed screen is done)
+            req_error(j, "the screen isn't open");
+    } else if (j->ans->type == LR_HTTP_REQUEST || j->ans->type == LR_HTTP_READ ||
+               j->ans->type == LR_HTTP_CLOSE) {
         if (!main_loop)
             return;
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
         if (!serve_http(j)) {                   // not yet: again next pass, which its data
             loop_due(time_us_64() + SCRIPT_NET_POLL_US);   // wakes (WAKE_NET); its timeouts don't
             return;
         }
         j->http_started = false;
-    } else if (script_ans.type == LR_SCAN || script_ans.type == LR_RESOLVE ||
-               script_ans.type == LR_PING) {
+    } else if (j->ans->type == LR_SCAN || j->ans->type == LR_RESOLVE ||
+               j->ans->type == LR_PING) {
         if (!main_loop)
             return;
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
         if (!serve_net(j)) {                    // as above
             loop_due(time_us_64() + SCRIPT_NET_POLL_US);
             return;
         }
-    } else if (script_ans.type == LR_FILES) {
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
+    } else if (j->ans->type == LR_FILES) {
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
         if (!serve_call(j)) {                   // a write behind a gap: some of it a pass
             loop_due_now();
             return;
         }
     } else {
-        script_ans.result = 0;
-        script_ans.error[0] = '\0';
-        switch (script_ans.type) {
+        j->ans->result = 0;
+        j->ans->error[0] = '\0';
+        switch (j->ans->type) {
         case LR_LOG: {
-            int level = (int)script_ans.offset;    // checked by sos.log on core 1; checked again
+            int level = (int)j->ans->offset;    // checked by sos.log on core 1; checked again
             if (level < SOS_LOG_ERR || level > SOS_LOG_DEBUG)
                 level = SOS_LOG_NOTICE;
-            script_log(j, level, req_text());
+            script_log(j, level, req_text(j));
             break;
         }
         case LR_TIME: {
             if (!timesync_clock_set())          // the clock may hold a time from before a restart
-                req_error("the clock isn't set");
+                req_error(j, "the clock isn't set");
             else
-                script_ans.result = time(NULL);
+                j->ans->result = time(NULL);
             break;
         }
         case LR_INFO:   serve_info(j); break;
         case LR_WALL:   serve_wall(j); break;
         case LR_TIMESYNC: serve_timesync(j); break;
-        case LR_RANDOM: serve_random(); break;
+        case LR_RANDOM: serve_random(j); break;
         case LR_REBOOT: serve_reboot(j); break;
         case LR_HASH:   serve_hash(j); break;
         default:
             if (!serve_file(j))                 // the card's files
-                req_error("unknown request");
+                req_error(j, "unknown request");
             break;
         }
     }
@@ -1281,20 +1297,34 @@ static const core1_mem_t *take_memory(job_t *j, uint32_t limit, bool psram, size
     const core1_mem_t *mem = core1_memory_take(&want);
     if (!mem)
         return NULL;
-    script_job.data = j->lang->req_data(mem);
-    script_job.out = j->lang->out_buf(mem);
+    j->told = script_mem_told(mem);
+    j->own = script_mem_own(mem, &(core1_mem_want_t){.block = own});
+    memset(j->told, 0, sizeof(*j->told));   // the last user's of this memory: a path, a message, an error
+    memset(j->own, 0, sizeof(*j->own));
+    j->told->own = j->own;
+    j->job = &j->told->job;
+    j->ans = &j->told->ans;
+    j->req = &j->own->req;
+    j->left = &j->own->left;
+    script_core1_told(j->told);         // after core1_statics_clear_scripts()
+    j->job->data = j->lang->req_data(mem);
+    j->job->out = j->lang->out_buf(mem);
     *at = (char *)mem->block + own;
     return mem;
 }
 
 // Before the runner frees it: nothing left to drain from a buffer that is going.
 static void drop_memory(job_t *j) {
-    out_drop();
-    script_ans.seq = j->taken = script_req.seq;   // and nothing left to answer
+    if (!j->told)
+        return;
+    j->taken = 0;                       // and nothing left to answer
     j->unanswered = false;
-    script_job.data = NULL;
-    script_job.out = NULL;
-    script_job.mem = NULL;
+    j->told = NULL;
+    j->own = NULL;
+    j->job = NULL;
+    j->ans = NULL;
+    j->req = NULL;
+    j->left = NULL;
 }
 
 // A start that didn't happen after all: the runner frees core 1's stack too if it was taken for it.
@@ -1314,15 +1344,12 @@ static void finish(job_t *j) {
     j->http_started = false;
     net_drop(j);                           // a scan, lookup or ping the script didn't wait out
     script_hash_drop(&j->hash);            // one the script didn't finish
-    script_job.code = NULL;
     heap_release(HEAP_LUA, j->args);
     j->args = NULL;
     if (j->input_asked && j->owner)     // (every path ends the question first: a guard)
         shell_question_drop_by(j->owner, input_answer, job_arg(j));
     j->input_asked = false;
     j->input_over_told = false;
-    script_job.args = NULL;
-    script_job.args_len = 0;
     drop_memory(j);                     // core1_end() frees it, below
     if (j->repl && j->owner)            // (every path ends the question first: a guard), here
         shell_question_drop_by(j->owner, repl_answer, job_arg(j)); // or in a stopped background job
@@ -1363,10 +1390,10 @@ static void bg_flush_line(job_t *j) {
 static void bg_drain(job_t *j) {
     __dmb();
     size_t room = bg_room(j);
-    for (uint32_t n = out_waiting(); n; n--) {
-        char c = script_job.out[script_out_tail % SCRIPT_OUT_SIZE];
+    for (uint32_t n = out_waiting(j); n; n--) {
+        char c = j->job->out[j->told->out_tail % SCRIPT_OUT_SIZE];
         __dmb();
-        script_out_tail++;
+        j->told->out_tail++;
         if (c == '\n' || j->bg_len == room) {  // a long line continues on the next one
             bg_flush_line(j);
             if (c == '\n')
@@ -1378,13 +1405,13 @@ static void bg_drain(job_t *j) {
     // Core 1 wrote while this drained: it saw the ring not empty, so it didn't wake the loop
     // (sos_lua_write()). The rest goes at the next pass, at once (wake-on-event.md §3.3).
     __dmb();
-    if (out_waiting())
+    if (out_waiting(j))
         loop_due_now();
 }
 
 // The error on its own line (WARNING); its traceback, if any, a line at a time (INFO).
 static void bg_log_error(job_t *j, unsigned secs) {
-    const char *e = left_error(), *nl = strchr(e, '\n');
+    const char *e = left_error(j), *nl = strchr(e, '\n');
     log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "%s: %s failed after %u s: %.*s", j->lang->name, j->desc, secs,
             nl ? (int)(nl - e) : (int)strlen(e), e);
     while (nl) {
@@ -1403,14 +1430,14 @@ static void bg_log_error(job_t *j, unsigned secs) {
 
 static void bg_poll(job_t *j) {
     bg_drain(j);
-    if (job_state(j) != CORE1_DONE || out_waiting())
+    if (job_state(j) != CORE1_DONE || out_waiting(j))
         return;
     bg_flush_line(j);
     script_log_dropped(j);
     unsigned s = (unsigned)((time_us_64() - j->start_us) / 1000000);
     j->done_gen = j->gen;
-    j->done_state = script_left.ok ? SCRIPT_BG_OK : core1_stop_asked() ? SCRIPT_BG_STOPPED : SCRIPT_BG_FAILED;
-    if (script_left.ok)
+    j->done_state = j->left->ok ? SCRIPT_BG_OK : core1_stop_asked() ? SCRIPT_BG_STOPPED : SCRIPT_BG_FAILED;
+    if (j->left->ok)
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s: %s finished after %u s", j->lang->name, j->desc, s);
     else if (core1_stop_asked())
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s: %s stopped after %u s", j->lang->name, j->desc, s);
@@ -1438,7 +1465,7 @@ static void stop_release(job_t *j) {
         loop_due(j->stop_free_at);
         return;
     }
-    out_drop();
+    out_drop(j);
     taskscreen_forget(job_arg(j));
     finish(j);
 }
@@ -1459,20 +1486,20 @@ static void job_poll(job_t *j, bool main_loop) {
     if (j->repl && j->owner && job_state(j) != CORE1_IDLE && !repl_job_runs(j, j->owner) &&
         !shell_question_pending_by(j->owner, repl_answer, job_arg(j))) {
         j->owner = NULL;
-        script_job.repl_quit = true;
+        j->job->repl_quit = true;
         job_stop(j);
     }
     // The prompt ended while its shell waited for a line: stopped from elsewhere (`kill`).
     // Nothing on that shell would notice, so close it here and give the shell back.
     if (j->repl && j->owner && job_state(j) == CORE1_DONE && !repl_job_runs(j, j->owner)) {
         shell_t *sh = j->owner;
-        out_drop();
+        out_drop(j);
         shell_hide_input(sh);
         shell_question_drop_by(sh, repl_answer, job_arg(j));
-        if (script_left.ok)
+        if (j->left->ok)
             shell_eprintf(sh, "%s: the prompt was stopped ('kill')\n", j->lang->name);
         else                                    // cut off (script_host_cut()): why
-            shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error());
+            shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));
         shell_show_input(sh);
         finish(j);
         return;
@@ -1489,7 +1516,7 @@ static void job_poll(job_t *j, bool main_loop) {
     // stop`). Nothing on that shell would notice, so take the question back and say so.
     if (j->input_asked && j->owner && job_state(j) == CORE1_DONE) {
         shell_t *sh = j->owner;
-        out_drop();
+        out_drop(j);
         shell_hide_input(sh);
         shell_question_drop_by(sh, input_answer, job_arg(j));
         j->input_asked = false;
@@ -1503,7 +1530,7 @@ static void job_poll(job_t *j, bool main_loop) {
     if (j->background && job_state(j) != CORE1_IDLE) {
         bg_poll(j);
     } else if (!j->owner && job_state(j) != CORE1_IDLE) {
-        out_drop();            // nobody to show it to
+        out_drop(j);            // nobody to show it to
         __sev();
         if (job_state(j) == CORE1_DONE)
             finish(j);
@@ -1521,27 +1548,27 @@ void script_host_poll(bool main_loop) {
 
 // Copy the script's output to the shell, as much as its channel takes now. Only what was there on
 // entry, as in bg_drain().
-static void drain(shell_t *sh) {
+static void drain(job_t *j, shell_t *sh) {
     __dmb();
-    uint32_t left = out_waiting();
+    uint32_t left = out_waiting(j);
     while (left) {
         int space = shell_write_space(sh) / 2;  // room for "\n" -> "\r\n"
         if (space <= 0)
             return;
-        uint32_t start = script_out_tail % SCRIPT_OUT_SIZE;
+        uint32_t start = j->told->out_tail % SCRIPT_OUT_SIZE;
         uint32_t n = left;
         if (n > SCRIPT_OUT_SIZE - start)
             n = SCRIPT_OUT_SIZE - start;           // up to the end of the ring
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        shell_write(sh, script_job.out + start, n);
+        shell_write(sh, j->job->out + start, n);
         __dmb();
-        script_out_tail += n;
+        j->told->out_tail += n;
         left -= n;
         __sev();                                // core 1 may be waiting for room
     }
     __dmb();
-    if (out_waiting())                          // written meanwhile: the next pass, at once
+    if (out_waiting(j))                          // written meanwhile: the next pass, at once
         loop_due_now();
 }
 
@@ -1550,24 +1577,24 @@ static void drain(shell_t *sh) {
 static void serve_stdin(job_t *j, shell_t *sh) {
     if (!req_take(j))
         return;
-    if (script_ans.type != LR_STDIN || !j->stdin_piped)
+    if (j->ans->type != LR_STDIN || !j->stdin_piped)
         return;
-    uint32_t want = script_ans.offset;
+    uint32_t want = j->ans->offset;
     if (want == 0 || want > SCRIPT_REQ_DATA)
         want = SCRIPT_REQ_DATA;
-    int n = shell_read_in(sh, script_job.data, want);
+    int n = shell_read_in(sh, j->job->data, want);
     if (n == 0)
         return;
-    script_ans.error[0] = '\0';
+    j->ans->error[0] = '\0';
     if (n == SHELL_IN_END) {
-        script_ans.len = 0;
-        script_ans.result = 0;
+        j->ans->len = 0;
+        j->ans->result = 0;
     } else if (n < 0) {
-        script_ans.len = 0;
-        req_error("input failed");          // SHELL_IN_FAILED: what came is incomplete
+        j->ans->len = 0;
+        req_error(j, "input failed");          // SHELL_IN_FAILED: what came is incomplete
     } else {
-        script_ans.len = (uint32_t)n;
-        script_ans.result = n;
+        j->ans->len = (uint32_t)n;
+        j->ans->result = n;
     }
     req_done(j);
 }
@@ -1581,20 +1608,20 @@ static bool job_step(shell_t *sh, void *arg, bool cancel);
 static bool serve_input(job_t *j, shell_t *sh) {
     if (!req_take(j))
         return false;
-    if (script_ans.type != LR_INPUT || core1_stop_asked() || out_waiting())
+    if (j->ans->type != LR_INPUT || core1_stop_asked() || out_waiting(j))
         return false;                   // (a stopping script's is answered by serve())
     if (j->stdin_piped || shell_output_piped(sh)) {
-        script_ans.len = 0;
-        req_error(INPUT_NO_TERMINAL);
+        j->ans->len = 0;
+        req_error(j, INPUT_NO_TERMINAL);
         req_done(j);
         return false;
     }
-    snprintf(j->input_prompt, sizeof(j->input_prompt), "%.*s", SCRIPT_INPUT_PROMPT_MAX, req_text());
+    snprintf(j->input_prompt, sizeof(j->input_prompt), "%.*s", SCRIPT_INPUT_PROMPT_MAX, req_text(j));
     for (char *p = j->input_prompt; *p; p++)    // one line: the shell draws it again in place
         if (*p == '\n')
             *p = '.';
     j->input_asked = true;
-    bool here = script_ans.arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh);
+    bool here = j->ans->arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh);
     if (here && !person)
         j->input_prompt[0] = '\0';
     shell_ask_eof(sh, j->input_prompt, input_answer, job_arg(j));
@@ -1628,16 +1655,16 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
         j->owner = NULL;                // script_host_poll() answers the request and finishes up
         return;
     }
-    if (req_take(j) && script_ans.type == LR_INPUT) {
-        script_ans.error[0] = '\0';
+    if (req_take(j) && j->ans->type == LR_INPUT) {
+        j->ans->error[0] = '\0';
         if (answer == SHELL_EOF) {
-            script_ans.len = 0;
-            script_ans.result = 0;
+            j->ans->len = 0;
+            j->ans->result = 0;
         } else {
             size_t n = strlen(answer);  // a shell line: at most SHELL_LINE_MAX bytes
-            memcpy(script_job.data, answer, n);
-            script_ans.len = (uint32_t)n;
-            script_ans.result = 1;
+            memcpy(j->job->data, answer, n);
+            j->ans->len = (uint32_t)n;
+            j->ans->result = 1;
         }
         req_done(j);
     }
@@ -1657,10 +1684,12 @@ static void screen_serve(void *job) {
 }
 
 static uint32_t screen_drop_output(void *job) {
-    (void)job;                          // the ring is the one script's
-    uint32_t printed = out_waiting();
+    job_t *j = job_of(job);
+    if (!j)
+        return 0;
+    uint32_t printed = out_waiting(j);
     if (printed) {
-        script_out_tail += printed;
+        j->told->out_tail += printed;
         __sev();                                // core 1 may be waiting for room
     }
     return printed;
@@ -1673,19 +1702,19 @@ static bool screen_over(void *job) {
 
 static bool screen_request(void *job, taskscreen_req_t *r) {
     job_t *j = job_of(job);
-    if (!j || !req_take(j) || script_ans.type != LR_SCREEN)
+    if (!j || !req_take(j) || j->ans->type != LR_SCREEN)
         return false;                   // (served by script_host_poll(), or not yet)
-    *r = (taskscreen_req_t){ .op = script_ans.offset, .ms = script_ans.arg, .room = SOS_SCREEN_DATA,
-                             .len = script_ans.len, .data = script_job.data };
+    *r = (taskscreen_req_t){ .op = j->ans->offset, .ms = j->ans->arg, .room = SOS_SCREEN_DATA,
+                             .len = j->ans->len, .data = j->job->data };
     return true;
 }
 
 static void screen_done(job_t *j, int64_t result, uint32_t len, const char *why) {
-    script_ans.error[0] = '\0';
+    j->ans->error[0] = '\0';
     if (why)
-        req_error(why);
-    script_ans.result = result;
-    script_ans.len = len;
+        req_error(j, why);
+    j->ans->result = result;
+    j->ans->len = len;
     req_done(j);
 }
 
@@ -1733,7 +1762,7 @@ static const taskscreen_ops_t screen_ops = {
 // own (a pipe, a shell script's line, the background).
 static bool serve_screen_open(job_t *j, shell_t *sh) {
     taskscreen_req_t r;
-    if (!screen_request(job_arg(j), &r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting() ||
+    if (!screen_request(job_arg(j), &r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting(j) ||
         taskscreen_is_open(job_arg(j)))
         return false;                   // (a stopping script's is answered by serve())
     const char *why = NULL;
@@ -1759,15 +1788,15 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
     }
     serve_stdin(j, sh);                         // sos.stdin: the pipe is read from here
     script_host_poll(false);                       // answer a request without waiting a pass
-    drain(sh);
+    drain(j, sh);
     if (serve_screen_open(j, sh))               // sos.screen: the job is the screen's view now,
         return true;                            // and this job again once it closes
     if (serve_input(j, sh))                     // sos.input: the shell asks; input_answer()
         return false;                           // starts this job again
-    if (job_state(j) != CORE1_DONE || out_waiting())
+    if (job_state(j) != CORE1_DONE || out_waiting(j))
         return true;
-    if (!script_left.ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error());  // printed is incomplete
+    if (!j->left->ok) {                          // the script's error: a message, and what it
+        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
         shell_job_failed(sh);
     }
     finish(j);
@@ -1795,29 +1824,29 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     const job_t *j = jobs;
     while (j < jobs + JOBS && (j->owner != sh || !j->repl))
         j++;
-    if (j == jobs + JOBS || job_state(j) != CORE1_RUNNING || script_repl_busy() || !script_job.data)
+    if (j == jobs + JOBS || job_state(j) != CORE1_RUNNING || repl_busy(j) || !j->job->data)
         return false;
     size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)
     while (s > 0 && strchr(j->lang->name_chars, sh->le.text[s - 1]))
         s--;
     size_t n = sh->le.cursor - s;           // <= SHELL_LINE_MAX <= SCRIPT_LINE_MAX
-    memcpy(script_job.repl_line, sh->le.text + s, n);
-    script_job.repl_line[n] = '\0';
-    script_job.repl_complete = true;
+    memcpy(j->job->repl_line, sh->le.text + s, n);
+    j->job->repl_line[n] = '\0';
+    j->job->repl_complete = true;
     __dmb();
-    script_job.repl_seq++;
+    j->job->repl_seq++;
     __sev();
     uint64_t until = time_us_64() + REPL_TAB_WAIT_US;
-    while (script_repl_busy() && time_us_64() < until)
+    while (repl_busy(j) && time_us_64() < until)
         tight_loop_contents();
-    if (script_repl_busy())
+    if (repl_busy(j))
         return false;
     __dmb();
-    script_job.repl_complete = false;
+    j->job->repl_complete = false;
     // Each name copied before it is used (script_bridge.h), into the answer's path: no request waits at
     // the prompt. A name too long for a line is of no use there.
-    uint32_t len = script_left.repl_names_len;
-    const char *p = (const char *)script_job.data, *end = p + (len < SCRIPT_REQ_DATA ? len : SCRIPT_REQ_DATA);
+    uint32_t len = j->left->repl_names_len;
+    const char *p = (const char *)j->job->data, *end = p + (len < SCRIPT_REQ_DATA ? len : SCRIPT_REQ_DATA);
     while (p < end) {
         size_t n_name = 0;
         bool whole = true;
@@ -1825,13 +1854,13 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
             char ch = *p++;
             if (!ch)
                 break;
-            whole = n_name < sizeof(script_ans.path) - 1;
+            whole = n_name < sizeof(j->ans->path) - 1;
             if (whole)
-                script_ans.path[n_name++] = ch;
+                j->ans->path[n_name++] = ch;
         }
-        script_ans.path[n_name] = '\0';
+        j->ans->path[n_name] = '\0';
         if (whole)
-            fn(script_ans.path, NULL, arg);
+            fn(j->ans->path, NULL, arg);
     }
     return false;
 }
@@ -1849,7 +1878,7 @@ static void repl_ask(job_t *j, shell_t *sh) {
 // answered or the prompt is being left it isn't, whatever core 1 says of itself.
 bool script_host_at_prompt(void) {
     const job_t *j = job_on_core1();
-    if (!j || !j->repl || !j->owner || script_job.repl_quit)
+    if (!j || !j->repl || !j->owner || j->job->repl_quit)
         return false;
     return shell_question_pending_by(j->owner, repl_answer, job_arg(j)) ||
            (!j->repl_sent && shell_job_is(j->owner, repl_step, job_arg(j)));
@@ -1857,11 +1886,11 @@ bool script_host_at_prompt(void) {
 
 // Core 1 has ended the session (it couldn't start, or after exit): report and finish.
 static bool repl_ended(job_t *j, shell_t *sh) {
-    drain(sh);
-    if (out_waiting())
+    drain(j, sh);
+    if (out_waiting(j))
         return true;
-    if (!script_left.ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error());  // printed is incomplete
+    if (!j->left->ok) {                          // the script's error: a message, and what it
+        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
         shell_job_failed(sh);
     }
     finish(j);
@@ -1875,7 +1904,7 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
         return job_gone_say(sh, "prompt", cancel);
     // The prompt is to be left (`kill`, its user's removal): no further line, and the stop
     // that was asked stays asked.
-    if (script_job.repl_quit)
+    if (j->job->repl_quit)
         return repl_quit_step(sh, arg, cancel);
     if (cancel) {           // Ctrl-C (or the session ended: then script_host_poll() closes the prompt)
         job_stop(j);
@@ -1892,27 +1921,27 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
         // must say so too: until it is in its wait for a line it gets none, and the stop that was
         // asked stays asked, whatever the script says of its line (and at its start, while its
         // arena is cleared, the line waits for the first wait).
-        if (script_repl_busy() || core1_not_in_line_wait())
+        if (repl_busy(j) || core1_not_in_line_wait())
             return true;
-        out_drop();            // what that line printed after Ctrl-C
+        out_drop(j);            // what that line printed after Ctrl-C
         core1_stop_clear();
-        memcpy(script_job.repl_line, j->repl_pending, sizeof(script_job.repl_line));
-        script_job.repl_complete = false;          // a line, even after a Tab that timed out
-        script_job.repl_reset = j->repl_reset_next;
+        memcpy(j->job->repl_line, j->repl_pending, sizeof(j->job->repl_line));
+        j->job->repl_complete = false;          // a line, even after a Tab that timed out
+        j->job->repl_reset = j->repl_reset_next;
         j->repl_reset_next = false;
         __dmb();
-        script_job.repl_seq++;
+        j->job->repl_seq++;
         __sev();
         j->repl_sent = true;
         return true;
     }
-    drain(sh);
+    drain(j, sh);
     __dmb();
-    if (script_repl_busy() || out_waiting())
+    if (repl_busy(j) || out_waiting(j))
         return true;
     http_drop(j);                               // one that an error in the line left open
     script_hash_drop(&j->hash);                    // and a hash (sos.hashfile's file) it left
-    j->repl_more = script_left.repl_incomplete;
+    j->repl_more = j->left->repl_incomplete;
     repl_ask(j, sh);
     return false;
 }
@@ -1928,7 +1957,7 @@ static bool repl_quit_step(shell_t *sh, void *arg, bool cancel) {
     }
     script_host_poll(false);
     if (job_state(j) != CORE1_DONE) {
-        drain(sh);
+        drain(j, sh);
         return true;
     }
     return repl_ended(j, sh);
@@ -1950,8 +1979,8 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
         return;                         // (the prompt has gone: a guard)
     // Leaving: asked here, or already from elsewhere (`kill`, its user's removal). Then whatever
     // is typed runs nothing and takes no stop back.
-    if (script_job.repl_quit || answer == SHELL_EOF || (answer && !j->repl_more && is_exit(answer))) {
-        script_job.repl_quit = true;
+    if (j->job->repl_quit || answer == SHELL_EOF || (answer && !j->repl_more && is_exit(answer))) {
+        j->job->repl_quit = true;
         job_stop(j);                    // in case a line is still stopping
         __sev();
         shell_run_job(sh, repl_quit_step, job_arg(j));
@@ -2096,12 +2125,9 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     // Nothing of the last script's, on either side: every script's statics and each language's, the
     // other one's too (its last script's state is not this one's to read).
     core1_statics_clear_scripts();
-    memset(&script_job, 0, sizeof(script_job));
-    memset(&script_ans, 0, sizeof(script_ans));     // the last script's answer: a path, a message, an error
     j->taken = 0;
     j->unanswered = false;
     j->net_again_us = 0;
-    script_out_tail = 0;
     // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
     // so that what is said to fit is what is left beside the stack.
     if (!core1_stack_take())
@@ -2118,8 +2144,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     }
     if (code) {
         memcpy(line, code, code_len + 1);
-        script_job.code = line;
-        script_job.code_len = code_len;
+        j->job->code = line;
+        j->job->code_len = code_len;
         snprintf(j->desc, sizeof(j->desc), "%s %s %s", l->name, l->code_opt, code);
         snprintf(j->tag, sizeof(j->tag), "%s %s", l->name, l->code_opt);
     } else if (path) {
@@ -2131,26 +2157,26 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
             }
             script_args_pack(j->args, nargs, args);
             memcpy(line, j->args, args_len);
-            script_job.args = line;
-            script_job.args_len = args_len;
+            j->job->args = line;
+            j->job->args_len = args_len;
         }
-        snprintf(script_job.path, sizeof(script_job.path), "%s", path);
+        snprintf(j->job->path, sizeof(j->job->path), "%s", path);
         utf8_copy(j->desc, sizeof(j->desc), path);
         snprintf(j->tag, sizeof(j->tag), "%s", tag ? tag : path);
     } else {
-        script_job.repl = true;
+        j->job->repl = true;
         snprintf(j->desc, sizeof(j->desc), "the prompt");
         snprintf(j->tag, sizeof(j->tag), "%s prompt", l->name);
     }
-    snprintf(script_job.cwd, sizeof(script_job.cwd), "%s", cwd);
+    snprintf(j->job->cwd, sizeof(j->job->cwd), "%s", cwd);
 #if SOS_HAVE_FILES
-    job_home(script_job.home, sizeof(script_job.home), sh);
+    job_home(j->job->home, sizeof(j->job->home), sh);
 #endif
-    snprintf(script_job.tz_name, sizeof(script_job.tz_name), "%s", settings()->tz_name);
-    snprintf(script_job.tz_rule, sizeof(script_job.tz_rule), "%s", settings()->tz_rule);
-    script_job.mem_limit = limit;
-    script_job.psram = psram;
-    script_job.mem = mem;
+    snprintf(j->job->tz_name, sizeof(j->job->tz_name), "%s", settings()->tz_name);
+    snprintf(j->job->tz_rule, sizeof(j->job->tz_rule), "%s", settings()->tz_rule);
+    j->job->mem_limit = limit;
+    j->job->psram = psram;
+    j->job->mem = mem;
     j->owner = bg ? NULL : sh;
     j->background = bg;
     j->by_cron = false;
@@ -2170,10 +2196,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->gen = last_gen;
     const char *why = core1_start(l->kind, NULL);
     if (why) {
-        script_job.code = NULL;
         heap_release(HEAP_LUA, j->args);
         j->args = NULL;
-        script_job.args = NULL;
         j->owner = NULL;
         j->background = false;
         cred_drop(j);
@@ -2265,9 +2289,9 @@ const char *script_host_cwd(const shell_t **sh) {
     const job_t *j = job_on_core1();
     *sh = j ? j->owner : NULL;
     int state = j ? job_state(j) : CORE1_IDLE;
-    if ((state != CORE1_START && state != CORE1_RUNNING) || !script_job.cwd[0])
+    if ((state != CORE1_START && state != CORE1_RUNNING) || !j->job->cwd[0])
         return NULL;
-    return script_job.cwd;
+    return j->job->cwd;
 }
 
 const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
@@ -2328,8 +2352,14 @@ uint32_t script_host_job_seconds(void) {
     return j ? (uint32_t)((time_us_64() - j->start_us) / 1000000) : 0;
 }
 
+const script_job_t *script_host_job(void) {
+    const job_t *j = job_on_core1();
+    return j ? j->job : NULL;
+}
+
 bool script_host_in_psram(void) {
-    return job_on_core1() && script_job.psram;
+    const script_job_t *job = script_host_job();
+    return job && job->psram;
 }
 
 static void forget_owner(job_t *j) {
@@ -2339,7 +2369,7 @@ static void forget_owner(job_t *j) {
         job_stop(j);
     }
     if (j->repl && job_state(j) != CORE1_IDLE) { // the prompt: its question was dropped
-        script_job.repl_quit = true;
+        j->job->repl_quit = true;
         job_stop(j);
     }
 }
@@ -2357,7 +2387,7 @@ void script_host_forget(shell_t *sh) {
 static void words_text(const job_t *j, char words[PS_ARGS_MAX + 4]) {
     size_t n = 0;
     words[0] = '\0';
-    for (size_t at = 0; at < script_job.args_len && n <= PS_ARGS_MAX;
+    for (size_t at = 0; at < j->job->args_len && n <= PS_ARGS_MAX;
          at += strlen(j->args + at) + 1)
         n = n == PS_ARGS_MAX ? n + 1            // full, and another word: cut
                              : n + (size_t)snprintf(words + n, PS_ARGS_MAX + 1 - n, " %s",
@@ -2379,14 +2409,14 @@ bool script_host_row(unsigned i, core1_row_t *r) {
     r->cron = j->by_cron;
     if (j->input_asked && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
         r->state = CORE1_ROW_ASKS;
-    r->mem_bytes = script_job.mem_limit;
+    r->mem_bytes = j->job->mem_limit;
     snprintf(r->what, sizeof r->what, "%.*s%s", (int)sizeof j->desc - 1, j->desc, words);
     return true;
 }
 
 static void kill_job(job_t *j) {
     if (j->repl)
-        script_job.repl_quit = true;               // the prompt: leave it, not just the line
+        j->job->repl_quit = true;               // the prompt: leave it, not just the line
     job_stop_elsewhere(j);
 }
 
@@ -2527,7 +2557,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
                       "'ps', 'kill'.\n", j->desc);
         return;
     }
-    if (script_job.repl) {
+    if (j->job->repl) {
         j->repl = true;
         j->repl_more = j->repl_reset_next = false;
         j->repl_hist = heap_alloc(HEAP_LUA, SHELL_HISTORY_BYTES);

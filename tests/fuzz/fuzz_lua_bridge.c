@@ -90,6 +90,13 @@ static void command(const char *line) {
     lua_command(&stub_sh, argc, argv);
 }
 
+// What core 0 told the script that runs; all zero when none does.
+static const script_job_t *job_now(void) {
+    static const script_job_t none;
+    const script_job_t *job = script_host_job();
+    return job ? job : &none;
+}
+
 static void start(uint8_t how) {
     bool idle = !script_host_running();
     static const char *const lines[] = {"lua -e x", "lua /f.lua a b", "lua", "lua -b /f.lua", "lua -s -m 64K /f.lua"};
@@ -104,9 +111,9 @@ static void start(uint8_t how) {
         command(lines[how % 6]);
         // What a script reads of its command line is a copy in its own block, after the language's part.
         if (idle && script_host_running() && how % 6 < 2) {
-            const core1_mem_t *mem = script_job.mem;
-            const char *line = how % 6 ? script_job.args : script_job.code;
-            size_t len = how % 6 ? script_job.args_len : script_job.code_len + 1;
+            const core1_mem_t *mem = job_now()->mem;
+            const char *line = how % 6 ? job_now()->args : job_now()->code;
+            size_t len = how % 6 ? job_now()->args_len : job_now()->code_len + 1;
             must(line && len == (how % 6 ? 4 : 2) && !memcmp(line, how % 6 ? "a\0b" : "x", len),
                  "a script's command line isn't what was typed");
             must((const uint8_t *)line >= (const uint8_t *)lua_mem_out_buf(mem) + SCRIPT_OUT_SIZE &&
@@ -145,7 +152,7 @@ static void newer(void) {
 
 static void step(void) {
     uint8_t what = next();
-    uint32_t line = script_job.repl_seq;
+    uint32_t line = job_now()->repl_seq;
     bool no_line = script_host_running() && fake_core1_not_waiting && what % 24 != 19;     // (19: Tab)
     switch (what % 24) {
     case 0: case 1: script_host_poll(true); break;
@@ -205,7 +212,7 @@ static void step(void) {
     default: newer(); break;
     }
     if (no_line && script_host_running() && fake_core1_not_waiting)
-        must(script_job.repl_seq == line, "a line for a script that isn't in its wait for one");
+        must(job_now()->repl_seq == line, "a line for a script that isn't in its wait for one");
     // With no request waiting nothing of one is still worked on.
     if (what % 24 < 2 && fake_core1_quiet())
         must(!stub_net_busy() && !stub_http_connecting(), "a request nobody waits for goes on");
@@ -213,13 +220,13 @@ static void step(void) {
     // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
     // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
     must(!script_host_at_prompt() ||
-         (script_host_running() && !script_job.repl_quit && (stub_shell_question() || stub_shell_job())),
+         (script_host_running() && !job_now()->repl_quit && (stub_shell_question() || stub_shell_job())),
          "at the prompt with no prompt open, or with one that is to be left");
     // A stop from elsewhere at the prompt (repl_quit) is never taken back, whatever is typed after it.
     must(!left_at || !script_host_running() || core1_task.stop, "a stop from elsewhere was taken back");
     if (!script_host_running())
         left_at = false;
-    else if (script_job.repl_quit && core1_task.stop)
+    else if (job_now()->repl_quit && core1_task.stop)
         left_at = true;
 }
 
@@ -267,9 +274,9 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
         script_host_poll(true);
     }
     must(stub_shell_question() && script_host_at_prompt(), "an open prompt isn't one");
-    uint32_t line = script_job.repl_seq;
+    uint32_t line = job_now()->repl_seq;
     (void)script_host_kill(0);
-    must(script_job.repl_quit && core1_task.stop && !script_host_at_prompt(), "a prompt to be left is still one");
+    must(job_now()->repl_quit && core1_task.stop && !script_host_at_prompt(), "a prompt to be left is still one");
     char typed[] = "print(1)";
     for (int i = 0; i < 6; i++) {
         if (i == 1 && stub_shell_question())
@@ -277,7 +284,7 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
         fake_core1_line_done();         // core 1 says, each time, that no line is running
         stub_shell_step();
         script_host_poll(true);
-        must(!script_host_running() || (core1_task.stop && script_job.repl_seq == line && !script_host_at_prompt()),
+        must(!script_host_running() || (core1_task.stop && job_now()->repl_seq == line && !script_host_at_prompt()),
              "a line typed after a stop from elsewhere took the stop back");
     }
     fake_core1_end();

@@ -18,6 +18,7 @@
 #include "script/script_bridge.h"
 #include "script/script_core1.h"
 #include "script/script_host.h"
+#include "script/script_runner.h"
 
 // What a script may use of core 1's stack. The rest is for what runs below a check: the deepest C path
 // without one, a request to core 0, an interrupt.
@@ -145,10 +146,13 @@ static void py_entry(void *arg) {
 
 // What the `core1` health check calls the task: `python -e`, or the script's file.
 static const char *detail(void) {
-    if (script_job.code)
+    const script_job_t *job = script_host_job();
+    if (!job)
+        return "python";
+    if (job->code)
         return "python -e";
-    const char *slash = strrchr(script_job.path, '/');
-    return slash ? slash + 1 : script_job.path;
+    const char *slash = strrchr(job->path, '/');
+    return slash ? slash + 1 : job->path;
 }
 
 const core1_kind_t py_kind = {
@@ -162,6 +166,9 @@ const core1_kind_t py_kind = {
     .user = true,
     .tick = core1_tick_nothing,         // the alarm, for its sleeps: nothing to do in a tick
     .patience_s = 10,                   // as Lua's
+    .vars = CORE1_VARS_PYTHON,
+    .answered = script_answered,
+    .taken = script_taken,
     .cut = script_host_cut,
     .row = script_host_row,
     .kill = script_host_kill,

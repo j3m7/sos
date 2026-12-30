@@ -19,11 +19,21 @@
 #include "script/script_http_ask.h"
 #include "edit/taskscreen_abi.h"
 
-CORE1_STATIC_SCRIPT script_left_t script_left;
-CORE1_STATIC_SCRIPT script_req_t script_req;
-CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
+#if SCRIPT_IN_PIECE
+CORE1_STATIC_SCRIPT script_told_t *script_me;
+#else
+CORE1_STATIC_SCRIPT script_own_t script_own_static;
+#endif
 CORE1_STATIC_SCRIPT static uint32_t out_from;       // where it was when this script started, or last asked
 CORE1_STATIC_SCRIPT static bool http_open;      // core 0 holds a request whose body isn't all read
+
+void script_core1_told(script_told_t *told) {
+#if SCRIPT_IN_PIECE
+    script_me = told;
+#else
+    (void)told;                         // it is where it always is
+#endif
+}
 
 // --- the mailbox -----------------------------------------------------------------------------------------
 
@@ -35,11 +45,9 @@ static script_result_t request(script_req_type_t type) {
     core1_pulse.waits++;
     core1_pulse.waiting = CORE1_WAIT_CORE0;
     script_req.seq++;
-    __dmb();                            // the number before the wake: core 0 sees it after its take
-    core1_wake();                       // ends core 0's sleep, not only its __wfe() (wake-on-event.md §3.2)
-    while (script_ans.seq != script_req.seq)
-        __wfe();
-    __dmb();
+    // The number before the wake: core 0 sees it after its take. It ends core 0's sleep, not only its
+    // __wfe() (wake-on-event.md §3.2).
+    core1_ask(&script_ans.seq, script_req.seq);
     core1_pulse.waiting = CORE1_WAIT_NONE;
     if (script_ans.result >= 0)
         return SCRIPT_OK;
@@ -85,14 +93,14 @@ static script_result_t with_payload(script_result_t r, const uint8_t **data, uin
 void script_print(const char *s, size_t len) {
     const char *end = s + len;
     while (s < end) {
-        uint32_t used = script_out_head - script_out_tail;
+        uint32_t tail = script_out_tail, used = script_out_head - tail;
         if (used == SCRIPT_OUT_SIZE) {             // full: core 0 drains (or discards) it
             if (core1_stop_asked()) {
                 core1_pulse.waiting = CORE1_WAIT_NONE;
                 return;
             }
             core1_pulse.waiting = CORE1_WAIT_OUTPUT;
-            __wfe();
+            core1_room(&script_out_tail, tail);
             continue;
         }
         core1_pulse.waiting = CORE1_WAIT_NONE;
@@ -110,7 +118,7 @@ void script_print(const char *s, size_t len) {
         // print. Core 0's drain stores tail, then reads head again (script_host.c), so with the
         // barriers either it sees these bytes or this sees its tail (wake-on-event.md §3.3).
         if (script_out_tail == was || (used <= SCRIPT_OUT_SIZE / 2 && used + n > SCRIPT_OUT_SIZE / 2))
-            core1_wake();
+            core1_say();
         else
             __sev();
         s += n;
@@ -586,13 +594,6 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
     script_left.run_ms = run_ms;
 }
 
-// The runner's look for a task without privilege (core1_kind_t.line), with privilege on core 1: only
-// script_job, which core 0 writes and a script can't.
-uint32_t script_line_sent(bool *leave) {
-    *leave = script_job.repl_quit;
-    return script_job.repl_seq;
-}
-
 script_prompt_t script_prompt_next(void) {
     core1_pulse.waiting = CORE1_WAIT_LINE;
     // Without privilege the wait is the runner's, which core 0 believes; it returns for each new
@@ -618,7 +619,7 @@ char *script_prompt_names(size_t *cap) {
 static void prompt_done(void) {
     __dmb();
     script_left.repl_done = script_job.repl_seq;
-    core1_wake();
+    core1_say();
 }
 
 void script_prompt_done(bool incomplete) {

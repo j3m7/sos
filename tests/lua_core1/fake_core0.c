@@ -34,9 +34,8 @@
 
 // --- what core 0 and the runner have ------------------------------------------------------------
 
-script_job_t script_job;
-script_ans_t script_ans;
-volatile uint32_t script_out_tail;
+static script_own_t own;
+static script_told_t told = {.own = &own};
 core1_task_t core1_task;
 core1_pulse_t core1_pulse;
 
@@ -61,6 +60,7 @@ void script_host_cut(const char *why) { (void)why; }
 bool script_host_row(unsigned i, struct core1_row *r) { (void)i, (void)r; return true; }
 const char *script_host_kill(uint32_t id) { (void)id; return NULL; }
 bool script_host_at_prompt(void) { return false; }
+const script_job_t *script_host_job(void) { return &told.job; }
 void fault_test(const char *how);
 void fault_test(const char *how) { (void)how; abort(); }
 void fault_test_canary(void);
@@ -710,11 +710,11 @@ void fake_core0_waited_for(void) {
 
 unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
     core1_statics_clear_scripts();              // as script_host.c's start_job()
-    memset(&script_job, 0, sizeof(script_job));
-    memset(&script_ans, 0, sizeof(script_ans));
+    memset(&own, 0, sizeof(own));
+    told = (script_told_t){.own = &own};
+    script_me = &told;
     memset(&core1_pulse, 0, sizeof(core1_pulse));
     memset(&core1_task, 0, sizeof(core1_task));
-    script_out_tail = 0;
     clock_us = 10000000;
     tick_at = clock_us + CORE1_TICK_US;
     wrong = w;
@@ -727,7 +727,7 @@ unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
 
     uint32_t limit = job->limit ? job->limit : 128 * 1024;
     core1_mem_want_t want = lua_mem_want(limit, false);
-    core1_mem_t mem = {.tag = want.tag};
+    core1_mem_t mem = {.tag = want.tag, .told = (uint8_t *)&told};
     mem.block_len = (want.block + CORE1_MEM_ALIGN - 1) / CORE1_MEM_ALIGN * CORE1_MEM_ALIGN;
     mem.arena_len = (want.arena + CORE1_MEM_ALIGN - 1) / CORE1_MEM_ALIGN * CORE1_MEM_ALIGN;
     mem.block = aligned_alloc(CORE1_MEM_ALIGN, mem.block_len);

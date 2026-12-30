@@ -14,6 +14,7 @@ script runs, and every request are the same code for all.
 | `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop. What it knows of a script is one structure, `job_t` |
 | `script_bridge.h` | what the two cores share: the job, the request and its answer, the output ring |
 | `script_core1.c` | core 1's side: every request, output, waiting, web requests, a job's result, the prompt's hand-over |
+| `script_runner.c` | what core 1's runner reads for a script, with privilege: never through the script's own pointer |
 | `script_info.c` | the records a table crosses in (`sos.mem` and others): the writer |
 | `script_rights.c` | who may start, stop and see a script, and the uid it runs as |
 | `script_files.c` | the files a script opens itself and keeps open (`LR_FILES`), over `files/openfiles.c`; closed one a pass after its end |
