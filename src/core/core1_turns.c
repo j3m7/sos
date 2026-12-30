@@ -25,6 +25,7 @@ CORE1_PRIV static core1_stand_t loop;           // core1_places_run(), while a p
 CORE1_PRIV static core1_place_t *turn;          // whose it is
 CORE1_PRIV static core1_place_t *ready;         // whose table the MPU has, and the fault handler its bounds
 CORE1_PRIV static uint64_t turn_from;
+CORE1_PRIV static core1_place_t *holder;        // of those that compute, the one whose turn it is; NULL: none does
 CORE1_PRIV static const core1_place_t *counts;  // whose turn is going on, for core 0; NULL: nobody's
 CORE1_PRIV static volatile uint32_t changes;    // of that and of `used`: odd while they are made
 CORE1_PRIV static enum { OFF, FOR_IDLE, FOR_TURN } alarm;       // what core 1's timer is on for
@@ -94,16 +95,24 @@ static bool has_program(const core1_place_t *q) {
     return st == CORE1_START || st == CORE1_RUNNING;
 }
 
+// It computes, and shares core 1 with the others that do: they have a turn each, one after the other (`holder`).
+static bool in_turn(const core1_place_t *q) {
+    return q->state == CORE1_RUNNING && !q->idle && !q->woken;
+}
+
 // When `q`, another place, is to have its turn although `p` could go on. One that begins, or that waits and is to end,
 // has it at once. So has one whose wait is over, but for two things that keep many short waits from taking all of core 1:
-// `p` has a moment first, and once `q` has had a turn's length more than `p`, `p` catches up before.
+// `p` has a moment first, and once `q` has had a turn's length more than `p`, `p` catches up before. One that computes
+// has it after `p`'s, of which `p` keeps the rest when somebody comes in between.
 static uint64_t due(const core1_place_t *p, core1_place_t *q) {
     if (!has_program(q))
         return UINT64_MAX;
     if (q->state == CORE1_START || (q->idle && core1_place_leaves(q)))
         return 0;
+    if (!q->idle && q->woken && !p->woken)      // it was only left for a moment
+        return turn_from + CORE1_LEAST_US;
     if (!q->idle)
-        return turn_from + CORE1_TURN_US;
+        return turn_from + CORE1_TURN_US - p->slice;
     uint64_t at = q->news ? 0 : q->until;
     if (at == UINT64_MAX)
         return at;
@@ -186,6 +195,8 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
     p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
     p->idle = false;
+    p->woken = true;
+    p->slice = 0;
     p->used = 0;
     p->had = 0;                         // even with the other one
     for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
@@ -229,12 +240,40 @@ static void turn_begins(core1_place_t *p) {
 static void turn_is_over(core1_place_t *p) {
     uint64_t us = time_us_64() - turn_from;
     p->had += us;
+    p->slice += us;
+    if (p->idle) {
+        p->woken = true;
+        p->slice = 0;
+    } else if (p->slice >= CORE1_TURN_US) {
+        p->woken = false;
+        p->slice = 0;
+        if (p == holder)
+            holder = NULL;
+    }
     changes++;
     __dmb();
     p->used += us;
     counts = NULL;
     __dmb();
     changes++;
+}
+
+// Whose turn it is among those that compute: the same one's until it has had all of it, then the next one's.
+static void look_for_holder(void) {
+    static CORE1_PRIV unsigned last;
+    if (holder && in_turn(holder))
+        return;
+    holder = NULL;
+    for (unsigned i = 1; i <= CORE1_PLACES && !holder; i++)
+        if (in_turn(&core1_place[(last + i) % CORE1_PLACES]))
+            holder = &core1_place[(last + i) % CORE1_PLACES];
+    if (holder)
+        last = (unsigned)(holder - core1_place);
+}
+
+// It computes, and another one's turn goes on. (One that is to be left has it all the same, and ends.)
+static bool has_to_wait(const core1_place_t *p) {
+    return in_turn(p) && p != holder && !p->mark;
 }
 
 // A turn has no end while its program computes alone, so the one that is going on counts too. Core 1 may change turns
@@ -260,7 +299,7 @@ void core1_places_run(void *stack) {
     uint32_t low = (uint32_t)(uintptr_t)stack, limit;
     core1_tick_stop();                  // core 1's loop has just started it
     box_switch_init(false);
-    turn = ready = NULL;
+    turn = ready = holder = NULL;
     counts = NULL;
     changes = 0;
     alarm = OFF;
@@ -278,6 +317,11 @@ void core1_places_run(void *stack) {
             }
             if (p->state != CORE1_RUNNING)
                 continue;
+            look_for_holder();          // the last one's turn may be over
+            if (has_to_wait(p)) {
+                busy = true;
+                continue;
+            }
 #ifdef SOS_BOX_TEST
             core1_turns += turn != p;
 #endif

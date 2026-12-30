@@ -52,6 +52,8 @@ struct core1_place {
     uint64_t had;                       // microseconds of core 1, to compare with the other's
     uint64_t used;                      // ... and all it has had, for `ps`: core1_place_used()
     bool owes;                          // it had much more than the other, which comes first until they are even
+    bool woken;                         // it began, or its wait ended, less than a turn's length of its own ago
+    uint64_t slice;                     // microseconds since then, or of its turn among those that compute
     core1_stand_t stand;
 };
 

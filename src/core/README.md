@@ -157,12 +157,12 @@ no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (
 
 ## Programs that take turns (`core1_places.h`)
 
-Native programs are one task to `core1.c`, with two *places* in it (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts the second beside the first.
+Native programs are one task to `core1.c`, with four *places* in it (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts each further one beside those that run.
 
 - **Core 1, `core1_turns.c`:** a loop on core 1's own stack gives each place its turn. The privileged code that serves a program's calls (`native/run_core1.c`)
-  runs on a stack of 2 KB for each place, at the bottom of core 1's. Where it waits it calls `core1_place_wait()`, which is a turn for the other place; core 1
-  sleeps when both wait. `core1_place_go()` is the only way into a program: it loads the place's protection table if the last program was the other's, and gives way
-  first when the other place is due: it begins, core 0 wants it to end or has news for it (`core1_place_news()`), its sleep is over, or 10 ms are. For the last two core 1's timer takes the program out, by the bell that core 0 rings too.
+  runs on a stack of 2 KB for each place, at the bottom of core 1's. Where it waits it calls `core1_place_wait()`, which is a turn for the other places; core 1
+  sleeps when all wait. `core1_place_go()` is the only way into a program: it loads the place's protection table if the last program was another's, and gives way
+  first when another place is due: it begins, core 0 wants it to end or has news for it (`core1_place_news()`), its sleep is over, or 10 ms are. For the last two core 1's timer takes the program out, by the bell that core 0 rings too. Of several that compute one has its 10 ms to the end, also when one that waited comes in between, and then the next.
 - **Core 0, `core1_places.c`:** each place's memory, its stop rule and its end. All of it goes on from `core1_poll()`. `core1_places_leave()` lets the loop return once the last program is collected.
 - **The bell only says "look"** (`box_ring()`, `core1_box.h`): what core 0 wants is written beside it first, in the place or for a script in `core1_user.c`. A ring takes core 1
   out of any program that runs, and that program goes on if nothing says otherwise.

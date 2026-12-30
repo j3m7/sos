@@ -103,6 +103,7 @@ NAKED p_counts(void) { __asm volatile("movs r1, #0\n 1: adds r1, #1\n str r1, [r
 NAKED p_waits(void) { __asm volatile("movs r0, #4\n svc #0\n b .\n"); }     // for ever
 NAKED p_sleeps(void) { __asm volatile("movs r0, #3\n svc #0\n movs r0, #1\n svc #0\n b .\n"); }
 NAKED p_naps(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n"); }   // 1 us, again and again
+NAKED p_naps_long(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, #1\n str r4, [r2]\n movs r0, #6\n svc #0\n b 1b\n"); }     // 5 ms
 NAKED p_works_and_naps(void) {          // most of a turn's length, then a nap
     __asm volatile("mov r2, r0\n mov r4, #0\n 1: ldr r3, =100000\n 2: subs r3, #1\n bne 2b\n adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
 }
@@ -166,14 +167,15 @@ static end_t serve(core1_place_t *p, unsigned i) {
             f[0] = 0x55;
             break;
         case 5:
-            until = time_us_64() + 1;
+        case 6:
+            until = time_us_64() + (f[0] == 5 ? 1 : 5000);
             // fall through
         case 3:
             p->waiting = CORE1_WAIT_SLEEP;
             while (time_us_64() < until && !core1_place_leaves(p))
                 turn_away(p, i, until);
             p->waiting = CORE1_WAIT_NONE;
-            if (f[0] == 5 && time_us_64() - until > late && !core1_place_leaves(p))
+            if (f[0] >= 5 && time_us_64() - until > late && !core1_place_leaves(p))
                 late = (uint32_t)(time_us_64() - until);
             break;
         default:
@@ -383,6 +385,8 @@ static void at_any(const char *name, void (*fn)(void), act_t what, unsigned who,
     CHECK(core1_turns > upto / step);
 }
 
+#define TURN_ROUNDS 128000u             // p_counts' in CORE1_TURN_US
+
 // As many as there are places. The ones that compute share evenly, and one whose wait is over is behind each of them by
 // CORE1_LEAST_US at most, wherever it stands among them.
 static void more_than_two(void) {
@@ -409,6 +413,34 @@ static void more_than_two(void) {
             CHECK(data[doing_m][0] > 50 && late < (doing_n - 1) * (CORE1_LEAST_US + 50));
             for (unsigned i = 0; i < doing_n; i++)
                 CHECK(data[i][0]);
+        }
+    }
+    // Some wake now and then, in any place: the ones that compute still have equal parts.
+    static void (*const wakers[][2])(void) = { {p_naps_long, NULL}, {p_naps, NULL}, {p_works_and_naps, p_naps} };
+    for (unsigned w = 0; w < 3; w++) {
+        unsigned some = wakers[w][1] ? 2 : 1;
+        doing = w == 0 ? "one sleeps for 5 ms, the others compute" : w == 1 ? "one naps, the others share" : "one works and naps, one naps";
+        for (doing_n = some + 2; doing_n <= CORE1_PLACES; doing_n++) {
+            for (doing_m = 0; doing_m < doing_n; doing_m++) {
+                late = 0;
+                for (unsigned i = 0; i < doing_n; i++) {
+                    unsigned k = (i + doing_n - doing_m) % doing_n;
+                    start(i, k < some ? wakers[w][k] : p_counts);
+                }
+                run_for(10000);         // 120 ms
+                uint32_t least = UINT32_MAX, most = 0, sum = 0;
+                for (unsigned i = 0; i < doing_n; i++) {
+                    if ((i + doing_n - doing_m) % doing_n < some)
+                        continue;
+                    least = data[i][0] < least ? data[i][0] : least;
+                    most = data[i][0] > most ? data[i][0] : most;
+                    sum += data[i][0];
+                }
+                say("  %s, %lu %lu: %lu to %lu rounds, late %lu us\n", doing, (unsigned long)doing_n, (unsigned long)doing_m, (unsigned long)least, (unsigned long)most, (unsigned long)late);
+                CHECK(most - least < 2 * TURN_ROUNDS + TURN_ROUNDS / 5);    // however long they run
+                CHECK(sum > 12 * TURN_ROUNDS / (some + 1) * 4 / 5);
+                CHECK(w || late < 1000);
+            }
         }
     }
     fine = false;
@@ -497,7 +529,7 @@ int tests(void) {
     start(1, p_counts);
     then_ends_other = true;
     run();
-    CHECK(job[0].end == EXITED && ticks < 25 && job[1].end == CUT);     // about 20, as its start falls
+    CHECK(job[0].end == EXITED && ticks < 40 && job[1].end == CUT);     // about 20: with a tick each 600 instructions, the runner's own count
     say("  one that sleeps beside one that computes: %lu ticks\n", (unsigned long)ticks);
     doing = "two that compute";
     start(0, p_counts);

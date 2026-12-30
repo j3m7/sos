@@ -237,10 +237,14 @@ All as recommended:
 
 ## 11. Up to four (2026-12-29)
 
-The number is `CORE1_PLACES` (`src/core/core1_places.h`). The turns, the stops and `run_host.c` already went over all places, so only the number changed.
+The number is `CORE1_PLACES` (`src/core/core1_places.h`). Stops, the end of the task and `run_host.c` already went over all places. The turns needed one new rule.
 
-**Turns with more than two.** The loop goes around the places in order. A program whose wait is over doesn't go to the front: each program before it that computes sees that somebody is due and
-gives way after its 0.1 ms, so one waits 0.3 ms at most for the other three. The debt of §2 is counted against each of the others, so those that compute have equal parts.
+**Turns with more than two.** The loop goes around the places in order. A program whose wait is over doesn't go to the front: each one before it gives way after its 0.1 ms, so it waits 0.3 ms at most for
+the other three. The debt of §2 is counted against each of the others.
+
+**A turn is kept.** Of the programs that compute one holds the turn until it has had its 10 ms, also when one that waited comes in between; then the next one has it. Without that rule, one that wakes every few milliseconds
+beside two that compute left one of those with 2 % of the core: the turn always went on to the other one, which gave it back at once (found in the review, with QEMU). One that begins or wakes has up to 10 ms of its
+own before it joins them. So those that compute have equal parts, but for a turn or two.
 
 **Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places):
 
