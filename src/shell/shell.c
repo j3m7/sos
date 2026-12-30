@@ -42,6 +42,7 @@
 #include "core/flashop.h"
 #include "core/glitchdet.h"
 #include "core/resetwhy.h"
+#include "core/restart.h"
 #include "core/clocks.h"
 #include "core/health.h"
 #include "core/rngkeys.h"
@@ -2757,6 +2758,19 @@ static bool restart_allowed(shell_t *sh, const char *what) {
 #endif
 }
 
+// Nothing to undo for Ctrl-C: the restart comes at the end of this pass.
+static bool restart_job(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel || !restart_pending())
+        return false;
+    shell_job_wait_until(sh, shell_now_us() + POWEROFF_POLL_US);
+    return true;
+}
+
+void shell_wait_restart(shell_t *sh) {
+    shell_run_job(sh, restart_job, NULL);
+}
+
 static void run_reboot(shell_t *sh, char *args) {
     (void)args;
     if (!restart_allowed(sh, "reboot"))
@@ -2778,7 +2792,8 @@ static void run_reboot(shell_t *sh, char *args) {
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s%s%s)", sh->io->name,
             who[0] && strcmp(who, sh->io->name) ? " " : "",
             who[0] && strcmp(who, sh->io->name) ? who : "");
-    wdog_reboot();
+    restart_request(wdog_reboot);
+    shell_wait_restart(sh);
 }
 
 #if SOS_HAVE_FILES

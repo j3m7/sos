@@ -5,7 +5,8 @@ SYNOPSIS
     reboot                                (root)
 
 DESCRIPTION
-    Restarts the board at once. The log files' lines still in memory are
+    Restarts the board. SSH sessions are told and closed first, which takes
+    3 seconds at most. The log files' lines still in memory are
     written first, and what the card's file system holds back is committed
     (as 'sync' does). Then the board leaves the Wi-Fi network, so that the
     access point doesn't keep the old connection, which can make the next

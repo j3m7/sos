@@ -209,6 +209,32 @@ TEST(a_logout_and_a_login_in_one_pass_are_one_shell) {
     CHECK_EQ(stub_chat_most, 4);
 }
 
+// A restart (core/restart.h): every session is closed, a shell's and SFTP's, and it is waited for only
+// as long as one is closing. A login still under way has nothing to be told.
+TEST(a_restart_ends_every_session) {
+    static const char why[] = "the board is restarting";
+    reset();
+    CHECK(!sshd_end_all(why));
+    int shell = opens("alice", false), sftp = opens("alice", true), coming = begins("root");
+    CHECK(shell >= 0 && sftp >= 0 && coming >= 0);
+    sessions[shell].busy = true;                // a command still running doesn't hold it up
+    CHECK(sshd_end_all(why));
+    CHECK(stub_disconnected[shell] && stub_disconnected[sftp] && !stub_disconnected[coming]);
+    CHECK(!sessions[shell].busy);
+    CHECK(slot_shell[shell] != NULL);           // its shell is in the middle of the command
+    sessions[shell].cstate = sessions[sftp].cstate = CS_CLOSING;    // as pico-sshd leaves them
+    CHECK(sshd_end_all(why));
+    sessions[shell].cstate = CS_NONE;
+    CHECK(sshd_end_all(why));
+    sessions[sftp].cstate = CS_NONE;
+    CHECK(!sshd_end_all(why));                  // a login under way isn't waited for
+    sessions[coming].cstate = CS_CONNECT;       // but closed if it finishes meanwhile
+    CHECK(sshd_end_all(why));
+    CHECK(stub_disconnected[coming]);
+    sshd_stop();
+    CHECK(!sshd_end_all(why));
+}
+
 TEST_MAIN(
     RUN(four_shells_and_two_sftp_at_once);
     RUN(the_last_shell_is_roots);
@@ -218,4 +244,5 @@ TEST_MAIN(
     RUN(a_shell_that_ends_gives_its_place_back);
     RUN(a_place_left_and_taken_in_one_pass_is_one_shell);
     RUN(a_logout_and_a_login_in_one_pass_are_one_shell);
+    RUN(a_restart_ends_every_session);
 )
