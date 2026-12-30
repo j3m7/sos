@@ -65,12 +65,16 @@ typedef struct {
     // never takes over another shell's question (docs/design/permissions.md §8.1), whoever's
     // entry it runs.
     bool unattended;
+    // May this session's login use `sudo`, by its key, now (docs/design/sudo.md §4.1)? NULL: never.
+    bool (*may_sudo)(const shell_t *sh);
 } shell_io_t;
 
 // A shell's user (docs/design/users.md §6.1): root is uid 0, a shell with no user (Lua's, or one
 // no login has bound) has SHELL_UID_NOBODY and no name; cron's runner has its entry's user. SHELL_USER_MAX is config.h's CONFIG_USER_NAME_MAX.
 #define SHELL_USER_MAX 16
 #define SHELL_UID_ROOT 0
+#define SHELL_ELEVATED 1        // shell_job_t.elevated, shell_question_t.elevated
+#define SHELL_ELEVATED_LEFT 2   // its connection has gone: it may not ask, nor have the screen (§5.3)
 #define SHELL_UID_NOBODY 65534
 
 // --- commands --------------------------------------------------------------------------------
@@ -227,8 +231,9 @@ typedef struct {
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
                                 // shell_job_owner()); 0: not yet
     shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
-    bool elevated;              // the line acts as root, whoever logged in (docs/design/sudo.md §5.1):
-                                // shell_uid(). It goes with the line, never to the next one
+    uint8_t elevated;           // the line acts as root, whoever logged in (docs/design/sudo.md §5.1):
+                                // shell_uid(). It goes with the line, never to the next one. 0: no;
+                                // else SHELL_ELEVATED or SHELL_ELEVATED_LEFT
 } shell_job_t;
 
 typedef enum { SHELL_BG_RUNNING = 1, SHELL_BG_STOPPED, SHELL_BG_DONE } shell_bg_state_t;
@@ -250,7 +255,7 @@ typedef struct {
     size_t hist_size;
     uint64_t started_us;        // shell_now_us() when its flow's first question was posed: one
                                 // asked by the answer to another keeps that one's
-    bool elevated;              // an elevated line asked: so is what its answer does
+    uint8_t elevated;           // an elevated line asked: so is what its answer does
 } shell_question_t;
 
 // A background job's entry: allocated (HEAP_SHELL) when a line goes to the background (`&`, Ctrl-Z)
@@ -289,6 +294,8 @@ typedef struct {
     unsigned char pend_len;
     bool last_was_cr;
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
+    bool fresh;                 // this pass's input is dropped (shell_input_fresh())
+    bool cut;                   // and the next one's: this one couldn't read it all
 } shell_decode_t;
 
 // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
@@ -395,6 +402,7 @@ struct shell {
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     uint64_t answering_us;      // while an answer is being given: its question's started_us, or 0
+    char *root_line;            // shell_run_elevated()'s, until the next pass runs it (HEAP_SHELL)
     bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
@@ -993,11 +1001,20 @@ static inline const char *shell_stop_reason(const shell_t *sh) {
            : !sh->ending ? "Ctrl-C" : sh->end_why ? sh->end_why : "the session ended";
 }
 
-// Run `line` as root's line, at the prompt of a shell where nothing runs (docs/design/sudo.md §5): its
-// stages, redirect, `&` and `time` too. The line after it is the login's again. `line` is changed, and
-// must live as long as a typed one (shell_t.line). It doesn't go into the history. Nothing calls it
-// yet: `sudo` will, and is the one to have asked for the password.
+// Run `line` as root's line (docs/design/sudo.md §5): its stages, redirect, `&` and `time` too. For
+// `sudo`, which has asked for the password. At the shell's next pass, when nothing runs or asks: the
+// job that calls it has ended by then. The line after it is the login's again. `line` is a block of
+// HEAP_SHELL, the shell's from here on. It doesn't go into the history.
 void shell_run_elevated(shell_t *sh, char *line);
+// The question just asked is answered by what is typed from now on: what has arrived already (the rest
+// of a pasted block) is dropped.
+void shell_input_fresh(shell_t *sh);
+// The shell's connection has gone, or someone else's takes it over: its root questions and full-screen
+// programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
+// they ask or want the screen later (§5.3).
+void shell_left(shell_t *sh);
+// Is anything in this shell elevated: a job, a question, a line about to run?
+bool shell_any_elevated(const shell_t *sh);
 
 // `jobs [-o [%]<n>]`, `kill [%]<n>`, `fg [[%]<n>]` and `bg [[%]<n>]` (docs/design/jobs.md
 // §3.4): the commands, for shell.c's table.

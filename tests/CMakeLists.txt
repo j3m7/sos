@@ -165,7 +165,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test),
 # src/shell/clear_cmd.c, `clear`, and src/shell/script.c, `sh <file>` (over a fake card).
-add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
@@ -175,7 +175,7 @@ add_test(NAME shell_line COMMAND test_shell_line)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
-add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
@@ -439,7 +439,7 @@ add_test(NAME holdbuf COMMAND test_holdbuf)
 
 # src/shell/login.c: the console's lock (password prompt, delays, the gate), with the real
 # shell_core.c.
-add_executable(test_login ${SOS_ROOT}/src/shell/rights.c test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/console_hold.c ${SOS_ROOT}/src/shell/holdbuf.c
+add_executable(test_login stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/console_hold.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
@@ -1343,7 +1343,7 @@ add_test(NAME script_opts COMMAND test_script_opts)
 
 # src/cron/cron.c: the table and its file, cron add's checks, the tick, one task at a time on a
 # non-admin runner with its output in the log, the time limit, cron stop/off, the crash marker.
-add_executable(test_cron test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
+add_executable(test_cron stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
     ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
@@ -1356,7 +1356,7 @@ target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
 # pool, then that it lands there and a full pool's fallback to SRAM.
-add_executable(test_cron_psram test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
+add_executable(test_cron_psram stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
     ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
@@ -1563,14 +1563,14 @@ foreach(t httpd_file httpd_conn)
 endforeach()
 
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
-add_executable(test_chat ${SOS_ROOT}/src/shell/rights.c test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
+add_executable(test_chat stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the ring in the pool,
 # then that it lands there and a full pool's fallback to SRAM.
-add_executable(test_chat_psram test_chat.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
+add_executable(test_chat_psram stub_sudo.c test_chat.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
 target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
@@ -1596,7 +1596,7 @@ add_test(NAME irc_client COMMAND test_irc_client)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
-add_executable(test_ssh_detach ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
+add_executable(test_ssh_detach stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -1604,7 +1604,7 @@ target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ssh_detach COMMAND test_ssh_detach)
 # src/ssh/sshc_shell.c: an interactive session to another machine, in the real shell, detached and
 # behind the console's lock; the connection is faked.
-add_executable(test_sshc_tty ${SOS_ROOT}/src/shell/rights.c test_sshc_tty.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
+add_executable(test_sshc_tty stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_sshc_tty.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/console_hold.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
@@ -1613,7 +1613,7 @@ target_include_directories(test_sshc_tty PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stu
 add_test(NAME sshc_tty COMMAND test_sshc_tty)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1164): the same cases
 # with the ring in the pool, then that it lands there and a full pool's fallback to SRAM.
-add_executable(test_ssh_detach_psram test_ssh_detach.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
+add_executable(test_ssh_detach_psram stub_sudo.c test_ssh_detach.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
@@ -3093,10 +3093,13 @@ sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_R
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
-        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/shell/glob.c
+        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/pkg/opensshkey.c ${SOS_ROOT}/src/pkg/bcryptkdf.c
+        ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    # Slow by design, and the sanitizers make it ten times slower.
+    set_source_files_properties(${SOS_ROOT}/src/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)
     add_executable(test_pkg test_pkg.c ${PKG_SRC})
     target_include_directories(test_pkg PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_pkg PRIVATE wolfcrypt_host)
@@ -3105,7 +3108,7 @@ if (TARGET wolfcrypt_host)
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
-        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
+        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
@@ -3114,10 +3117,11 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
         stub_shell_waits.c stub_rm_cwd.c)
     target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400)
+    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
     set(PKG_ERRORS io_errors=an_update_with_an_io_error no_memory=an_update_short_of_memory
-        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error)
+        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error
+        signing=signed_here,not_signed_and_why,a_key_stopped_anywhere,a_key_with_an_error,signing_stopped_anywhere)
     sos_split_test(pkg_cmd test_pkg_cmd ${PKG_ERRORS})
     # The apps' own packages: made by apps/pack.py, signed by ssh-keygen, installed by the command.
     add_test(NAME pkg_packed COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/pkg-packed.sh $<TARGET_FILE:test_pkg_cmd>)

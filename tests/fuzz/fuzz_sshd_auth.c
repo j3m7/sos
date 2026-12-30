@@ -217,11 +217,21 @@ bool shell_busy(const shell_t *sh) { (void)sh; return false; }
 bool shell_fg_busy(const shell_t *sh) { (void)sh; return false; }
 bool shell_input_ended(shell_t *sh) { (void)sh; return false; }
 void shell_end_background(shell_t *sh, const char *why) { (void)sh; (void)why; }
+__attribute__((unused)) static void (*stub_shell_left)(shell_t *sh);    // a test's: told of a drop
+void shell_left(shell_t *sh) {
+    if (stub_shell_left)
+        stub_shell_left(sh);
+}
+bool shell_any_elevated(const shell_t *sh) { return sh->job.elevated; }
 bool shell_jobs_warn(shell_t *sh, const char *who, const char *rest) {
     (void)sh; (void)who; (void)rest;
     return false;
 }
-void shell_end(shell_t *sh) { (void)sh; }
+__attribute__((unused)) static void (*stub_shell_end)(shell_t *sh);     // and of a shell's end
+void shell_end(shell_t *sh) {
+    if (stub_shell_end)
+        stub_shell_end(sh);
+}
 void shell_forget(shell_t *sh) { (void)sh; }
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->io = io;

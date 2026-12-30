@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "shell/shell.h"
+#include "shell/sudo.h"
 #include "core/board.h"
 #include "shell/fileform.h"
 #include "shell/words.h"
@@ -3335,6 +3336,7 @@ static const shell_cmd_t commands[] = {
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},
     {"time", run_time, NULL, NULL, SHELL_PREFIX},
+    {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN},    // at the prompt: run_line()
     {"tls", tls_command, NULL, tls_words, 0},
     {"nts", nts_command, NULL, nts_words, 0},
 #ifdef SOS_TEST_COMMANDS

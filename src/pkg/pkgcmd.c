@@ -41,6 +41,7 @@
 #include "pkg/pkgfile.h"
 #include "pkg/pkgkeys.h"
 #include "pkg/pkgpack.h"
+#include "pkg/pkgsign.h"
 #include "pkg/pkgplan.h"
 #include "shell/byname.h"
 
@@ -1614,9 +1615,9 @@ static void usage(shell_t *sh) {
     shell_eprintf(sh, "       pkg available [<text>]\n"
                       "       pkg remove <name>...\n"
                       "       pkg list\n"
-                      "       pkg info <name>|<archive>\n"
-                      "       pkg key [add <file> | remove <name>]\n"
-                      "       pkg pack|build [-f] [<directory>]\n");
+                      "       pkg info <name>|<archive>\n");
+    shell_eprintf(sh, "       pkg key [add <file> | remove <name> | new <file> [<name>]]\n"
+                      "       pkg pack|build [-f] [-s <key>] [<directory>]\n");
 }
 
 static void fail(shell_t *sh, const char *why) {
@@ -1749,7 +1750,7 @@ static bool begin(shell_t *sh, job_t *j) {
 
 static void run_pkg(shell_t *sh, int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "key")) {
-        if (!pkgkeys_command(sh, argc - 1, argv + 1))
+        if (!pkgkeys_command(sh, argc - 1, argv + 1) && !pkgsign_command(sh, argc - 1, argv + 1))
             usage(sh);
         return;
     }
@@ -1785,8 +1786,8 @@ static void run_pkg(shell_t *sh, int argc, char **argv) {
 static const shell_word_t install_words[] = {
     {"-f", NULL, SHELL_PATH}, {"--unsigned", NULL, SHELL_PATH}, {NULL, NULL, 0}};
 static const shell_word_t key_words[] = {
-    {"add", NULL, SHELL_ROOT | SHELL_PATH}, {"remove", NULL, SHELL_ROOT}, {NULL, NULL, 0}};
-static const shell_word_t pack_words[] = {{"-f", NULL, SHELL_PATH}, {NULL, NULL, 0}};
+    {"add", NULL, SHELL_ROOT | SHELL_PATH}, {"remove", NULL, SHELL_ROOT}, {"new", NULL, SHELL_PATH}, {NULL, NULL, 0}};
+static const shell_word_t pack_words[] = {{"-f", NULL, SHELL_PATH}, {"-s", NULL, SHELL_PATH}, {NULL, NULL, 0}};
 static const shell_word_t pkg_words[] = {
     {"install", install_words, SHELL_PATH}, W("update"), W("available"), W("remove"), W("list"),
     {"info", NULL, SHELL_PATH}, {"key", key_words, 0}, {"pack", pack_words, SHELL_PATH},

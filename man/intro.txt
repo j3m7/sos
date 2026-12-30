@@ -10,8 +10,9 @@ DESCRIPTION
     the serial console only ('console only'); 'man <command>' marks each
     form with (root) or (console only), and an unmarked form is open to
     all. Root is the user 'root', over SSH ('ssh root@<host>') or at the
-    console: anything that changes the configuration or other protected
-    state needs root, and an ordinary user is told so. Console only is the
+    console, or for one line with 'sudo' if your key may ('man sudo'):
+    anything that changes the configuration or other protected state needs
+    root, and an ordinary user is told so. Console only is the
     short list that root over SSH may not do either, because it needs
     someone at the device (setup, config reset, passwd, rootsecret forget
     and burn, poweroff --halt). A command marked "root to change" still
@@ -261,4 +262,4 @@ PATTERNS
     and 8 KB of names: past that it is refused, never cut short.
 
 SEE ALSO
-    help, man, which, logout, passwd, setup, edit, more, grep, lua, sh
+    help, man, which, sudo, logout, passwd, setup, edit, more, grep, lua, sh

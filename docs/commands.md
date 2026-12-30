@@ -14,12 +14,13 @@ lists the commands this channel may use, 'man' lists these pages, and 'man <topi
 
 A command is open to any user ('any'), needs root ('root'), or works on the serial console only
 ('console only'); 'man <command>' marks each form with (root) or (console only), and an unmarked
-form is open to all. Root is the user 'root', over SSH ('ssh root@<host>') or at the console:
-anything that changes the configuration or other protected state needs root, and an ordinary user
-is told so. Console only is the short list that root over SSH may not do either, because it needs
-someone at the device (setup, config reset, passwd, rootsecret forget and burn, poweroff --halt). A
-command marked "root to change" still shows its value to any user. The prompt is your user name and
-the board's hostname: 'root@sos# ' in a root shell, 'alice@sos> ' in any other.
+form is open to all. Root is the user 'root', over SSH ('ssh root@<host>') or at the console, or
+for one line with 'sudo' if your key may ('man sudo'): anything that changes the configuration or
+other protected state needs root, and an ordinary user is told so. Console only is the short list
+that root over SSH may not do either, because it needs someone at the device (setup, config reset,
+passwd, rootsecret forget and burn, poweroff --halt). A command marked "root to change" still shows
+its value to any user. The prompt is your user name and the board's hostname: 'root@sos# ' in a
+root shell, 'alice@sos> ' in any other.
 
 Typing a line: Enter runs it, Backspace deletes, Up and Down recall the commands typed in this
 session (kept in RAM only, never answers such as passwords; Down past the newest gives back what
@@ -170,6 +171,7 @@ pasted are left out.
 | `ssh`<br>`ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]`<br>`ssh -O exit    (whoever made the connection, root)` | any | a shell or a command on another machine; the SSH server's status ([page](../man/ssh.txt)) |
 | `ssh-keygen [-f]`<br>`ssh-keygen -y \| -l`<br>`ssh-keygen -F <host>[:<port>]`<br>`ssh-keygen -R <host>[:<port>]` | any | your key for logging in to other machines, and known hosts ([page](../man/ssh-keygen.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
+| `sudo <command line>` | any | run one command line as root, after the console password ([page](../man/sudo.txt)) |
 | `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
@@ -275,7 +277,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `pkg install [-f] <name>...`<br>`pkg install [-f] [--unsigned] <archive>...`<br>`pkg update [<name>...]`<br>`pkg available [<text>]`<br>`pkg remove <name>...`<br>`pkg list`<br>`pkg info <name>\|<archive>`<br>`pkg key [add <file> \| remove <name>]`<br>`pkg pack [-f] [<directory>]`<br>`pkg build [-f] [<directory>]` | any | install, update and remove packages: apps with what they need ([page](../man/pkg.txt)) |
+| `pkg install [-f] <name>...`<br>`pkg install [-f] [--unsigned] <archive>...`<br>`pkg update [<name>...]`<br>`pkg available [<text>]`<br>`pkg remove <name>...`<br>`pkg list`<br>`pkg info <name>\|<archive>`<br>`pkg key [add <file> \| remove <name> \| new <file> [<name>]]`<br>`pkg pack [-f] [-s <key>] [<directory>]`<br>`pkg build [-f] [-s <key>] [<directory>]` | any | install, update and remove packages: apps with what they need ([page](../man/pkg.txt)) |
 
 ## Editor
 

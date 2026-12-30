@@ -11,3 +11,10 @@ Include what you can: the SOS version (`version` on the console), the board, wha
 what happened. A report stays private until a fix is released.
 
 There is no bug bounty.
+
+## Root over SSH
+
+A key listed for root is root, with nothing else asked. For two factors, list the key for an
+ordinary user and mark it `+sudo` (`key add alice,+sudo`): it can't log in as root, and `sudo` asks
+for the console password ([man/sudo.txt](man/sudo.txt); what this protects and what it doesn't:
+[docs/design/sudo.md](docs/design/sudo.md) §7).

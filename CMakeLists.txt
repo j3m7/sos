@@ -399,6 +399,7 @@ set(SOS_SOURCES
     src/shell/shell_core.c
     src/shell/rights.c
     src/shell/record.c
+    src/shell/sudo.c
     src/shell/question.c
     src/shell/fileform.c
     src/shell/pipe.c
@@ -594,6 +595,9 @@ set(SOS_SOURCES_FILES
     src/pkg/pkgplan.c
     src/pkg/pkgrecipe.c
     src/pkg/sshsig.c
+    src/pkg/opensshkey.c
+    src/pkg/bcryptkdf.c
+    src/pkg/pkgsign.c
     src/files/gz.c
     src/files/gzip.c
     src/files/gzw.c
