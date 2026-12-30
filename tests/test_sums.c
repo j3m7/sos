@@ -170,6 +170,7 @@ static const char *in_data;
 static size_t in_len, in_pos, in_chunk = 1000;
 static bool in_piped, in_fails, in_gap;
 static int failed_calls, empty_reads;
+static bool failed_cut;                     // ... one of them before its output's end
 
 bool shell_input_piped(const shell_t *s) {
     (void)s;
@@ -198,8 +199,8 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
 }
 
 void shell_job_failed(shell_t *s) {
-    (void)s;
     failed_calls++;
+    failed_cut |= !s->job.whole;
 }
 
 static void pipe_in(const char *data, size_t len, bool fails) {
@@ -655,7 +656,7 @@ TEST(check_of_a_failed_piped_list_fails) {
     run("sha256sum -c");
     CHECK(strstr(out, "abc: OK\n") != NULL);
     CHECK(strstr(out, "sha256sum: -: input failed: the list is incomplete\n") != NULL);
-    CHECK(failed_calls > 0);
+    CHECK(failed_calls > 0 && failed_cut);
     pipe_in("", 0, true);
     run("sha256sum -c");
     CHECK_OUT("sha256sum: -: input failed: the list is incomplete\n");
@@ -873,11 +874,13 @@ TEST(check_of_a_long_list_takes_many_steps) {
 
 // As coreutils' exit status (`man sh`: a script stops at the first line that fails).
 static bool fails(const char *line) {
+    failed_cut = false;
     failed_calls = 0;
     run(line);
     return failed_calls > 0;
 }
 
+// None of these is said to have been cut: a `>` file of the line is whole.
 TEST(a_file_not_verified_fails_the_command) {
     setup();
     card_add("/apps/bad", "not abc");
@@ -901,6 +904,7 @@ TEST(a_file_not_verified_fails_the_command) {
     CHECK(fails("sha256sum -c --ignore-missing /apps/allgone"));
     CHECK(fails("sha256sum -c /apps/nolines"));
     CHECK(fails("sha256sum -c /apps/unsafe"));
+    CHECK(!failed_cut);
     CHECK(fails("sha256sum /nosuch"));
     CHECK(fails("sha256sum /abc /nosuch"));
     CHECK(fails("sha256sum /nosuch /abc"));

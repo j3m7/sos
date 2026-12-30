@@ -1235,6 +1235,11 @@ static inline bool ext4_ext_can_prepend(struct ext4_extent *ex1,
 	    ext4_ext_pblock(ex1))
 		return 0;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): both written, or both
+	 * unwritten. */
+	if (ext4_ext_is_unwritten(ex1) != ext4_ext_is_unwritten(ex2))
+		return 0;
+
 #ifdef AGGRESSIVE_TEST
 	if (ext4_ext_get_actual_len(ex1) + ext4_ext_get_actual_len(ex2) > 4)
 		return 0;
@@ -1261,6 +1266,11 @@ static inline bool ext4_ext_can_append(struct ext4_extent *ex1,
 {
 	if (ext4_ext_pblock(ex1) + ext4_ext_get_actual_len(ex1) !=
 	    ext4_ext_pblock(ex2))
+		return 0;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): both written, or both
+	 * unwritten. */
+	if (ext4_ext_is_unwritten(ex1) != ext4_ext_is_unwritten(ex2))
 		return 0;
 
 #ifdef AGGRESSIVE_TEST
@@ -1320,9 +1330,17 @@ static int ext4_ext_insert_leaf(struct ext4_inode_ref *inode_ref,
 			curp->extent->block_count =
 			    to_le16(ext4_ext_get_actual_len(curp->extent) +
 				    ext4_ext_get_actual_len(newext));
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the
+			 * extent starts at the new block, and so do the keys
+			 * above when it is its leaf's first. */
+			ext4_ext_store_pblock(curp->extent,
+					      ext4_ext_pblock(newext));
 			if (unwritten)
 				ext4_ext_mark_unwritten(curp->extent);
 
+			err = ext4_ext_correct_indexes(inode_ref, path);
+			if (err != EOK)
+				goto out;
 			err = ext4_ext_dirty(inode_ref, curp);
 			goto out;
 		}

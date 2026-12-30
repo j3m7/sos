@@ -1027,6 +1027,19 @@ every flash operation, (c) core 1 writing PSRAM throughout:
   continuously.** Every miss either core makes waits behind the other's in the one cache and on
   the one QMI bus.
 - These loads are the worst case: core 1 does nothing but PSRAM accesses.
+- **AES slows the same way** (measured 2026-12-30 on dev-4, chip A2, a Release image with the same loads
+  and a decryption added to `psram test m4`, which isn't in the tree). Core 0 decrypting 16 KB from SRAM
+  to SRAM, average of 8, and SHA-256 of 16 KB in the same run; 1 KB is 1,024 bytes:
+
+  | Core 1 | AES-128-GCM | AES-256-GCM | SHA-256 |
+  |---|---|---|---|
+  | Idle | 2,530 KB/s | 2,140 KB/s | 3,161 KB/s |
+  | Streaming 1 MB of PSRAM | 227 KB/s | 191 KB/s | 325 KB/s |
+  | Chasing pointers over 1 MB | 216 KB/s | 182 KB/s | 322 KB/s |
+
+  So AES takes 11 to 12 times as long. Its code and its tables are both in flash. Code there is enough for such a
+  factor: SHA-256's table is in SRAM, and it slows by 10. Where AES's parts are and how large:
+  [code-placement.md](code-placement.md), section 2.
 - The SSH throughput figure wasn't taken: no file on dev-3's card could be fetched without
   writing one, and the card holds the user's mail.
 
