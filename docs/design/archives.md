@@ -685,6 +685,8 @@ and the archive itself.
   back, which is fine at SD-card scales. Archiving a directory that changes during the walk (an
   SFTP upload into it, say) can miss or repeat an entry, as GNU tar can; a file being written is
   skipped.)
+- A link or a special file, which only a card written elsewhere has, is left out with a note and
+  doesn't fail the command.
 - Headers: ustar; a name over 100 bytes that `prefix` can't hold gets a pax `x` record (`path`).
   Size, mtime from the FAT date, mode `0644` files and `0755` directories, uid/gid 0, no user
   names. (Phase 7: `tar_write.c`, pure C. The FAT date is UTC already: the SD library's

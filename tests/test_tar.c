@@ -44,9 +44,7 @@
 #include "longtree.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include "fs_mem_ext4.h"
-#ifdef SOS_EXT4_TWIN_TEST
 #include "ext4.h"
-#endif
 #endif
 #include "test.h"
 #include "time/tzshow.h"

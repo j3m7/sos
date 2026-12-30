@@ -20,13 +20,13 @@
 // written (busy because it is open for writing: the layer refuses a second open), anything that
 // can't be opened or read, entries whose own path on the card is past the layer's 511 bytes
 // (ABS_LEN; a directory moved deeper leaves such; so a stored name has at most 510, and "/<name>"
-// is a path the card takes when `tar x` restores it), directories deeper than LEVELS, paths
-// given that don't exist. A name over 100 bytes that has no ustar prefix split goes in a pax
-// record (tar_write.c), which `tar x`, GNU tar and bsdtar read. A file that shrinks while it is
-// read is padded with zeros to the size its header gave. The archive is written to
-// <archive>.part and put in place with files_install_part() at the end, replacing an existing
-// one only with -f. Ctrl-C, a write error or a full card deletes the .part; so does an archive
-// with nothing in it.
+// is a path the card takes when `tar x` restores it), directories deeper than LEVELS, paths given
+// that don't exist. A link or a special file is left out with a note and no failure. A name over
+// 100 bytes that has no ustar prefix split goes in a pax record (tar_write.c), which `tar x`, GNU
+// tar and bsdtar read. A file that shrinks while it is read is padded with zeros to the size its
+// header gave. The archive is written to <archive>.part and put in place with files_install_part()
+// at the end, replacing an existing one only with -f. Ctrl-C, a write error or a full card deletes
+// the .part; so does an archive with nothing in it.
 //
 // Progress (#679): as tar.c's: the summary's size (file data read), time and rate, a progress
 // line on a terminal without v, and one log line at the end, also when stopped.

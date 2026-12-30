@@ -52,8 +52,8 @@ SAFETY
     - a file stored with its holes left out (bsdtar does that by
       default, GNU tar with -S) is skipped: 'sparse file (not supported)'
       or "type 'S' skipped" ('bad header', which stops the run, for a GNU
-      one with more than four holes). Make the archive without -S, or with
-      'bsdtar --no-read-sparse'
+      one with more than three pieces of data). Make the archive without -S, or
+      with 'bsdtar --no-read-sparse'
     - a path whose file or directories don't let you write it (their owner
       and mode, as for cp): 'permission denied'
     - the archive itself is never written over
