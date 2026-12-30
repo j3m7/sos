@@ -105,7 +105,8 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
 - `ssh` shows the longest single SSH work step (`longest ... ms`), a guide to how much margin
   the timeout has.
 - Set the timeout when configuring, e.g. `cmake --preset debug -DSOS_WATCHDOG_MS=12000`; the
-  RP2350 maximum is 16777 ms and `0` disables the watchdog. It pauses while a debugger halts
+  RP2350 maximum is 16777 ms and `0` disables the watchdog. Less than 8000 on a Pico Plus 2 W, or 6000 on a
+  Pico 2 W, is refused: slow SSH clients can hold up one pass for half of that. It pauses while a debugger halts
   the core.
 
 ## The LED

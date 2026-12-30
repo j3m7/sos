@@ -507,6 +507,21 @@ TEST(the_ending_is_true) {
     CHECK(rep.otp.secret_left && rep.no_keys && !rep.again && !secret(s));
     CHECK(!strstr(shredrun_ending(&rep), "Done") && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
     destroyed();
+    // The same on an open board that has a secret in OTP.
+    board(true, true);
+    begin(0);                               // its record has the secret's key all the same
+    console_only = false;
+    refuse_row = ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW);
+    refusals = 2;
+    CHECK(start(&rep));
+    CHECK(rep.no_keys && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
+    // One whose page was locked for good keeps its secret and works on.
+    board(true, true);
+    otp[SECURE_LOCK1_ROW(4)] |= 0x3d3d3d;
+    begin(0);
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && !rep.no_keys && secret(s));
+    CHECK(strstr(shredrun_ending(&rep), "run `setup`"));
 }
 
 // Page 4 spent (a `secure` cut short), the secret in page 5.

@@ -37,11 +37,15 @@ static roototp_find_t find(const shredrun_ops_t *ops) {
     return roototp_find(&ops->root->reader, &i);
 }
 
+// Will the next start have a root secret, or a place for one? As rootsource.c decides it.
 static bool usable_secret(const shredrun_ops_t *ops) {
     const roototp_reader_t *r = &ops->root->reader;
-    uint8_t s[ROOTOTP_SECRET_LEN];
+    uint8_t s[ROOTOTP_SECRET_LEN] = { 0 };
     unsigned i;
-    bool ok = roototp_find(r, &i) == ROOTOTP_FOUND && roototp_read(r, i, s) && roototp_locks_ok(r, i, NULL);
+    roototp_find_t found = roototp_find(r, &i);
+    bool there = found == ROOTOTP_FOUND, read_ok = there && roototp_read(r, i, s);
+    bool ok = roototp_choose(found, read_ok, there && roototp_locks_ok(r, i, NULL),
+                             ops->console_only(ops->ctx)) != ROOTSRC_NONE;
     for (volatile uint8_t *v = s; v < s + sizeof(s); v++)
         *v = 0;
     return ok;
@@ -113,14 +117,14 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
         ops->say(rep->new_secret ? "done\n" : rep->again ? "FAILED\n"
                  : "FAILED: this board's console stays locked\n");
     }
-    rep->no_keys = ops->console_only(ops->ctx) && !usable_secret(ops);
+    rep->no_keys = !usable_secret(ops);
 }
 
 const char *shredrun_ending(const shred_report_t *rep) {
     if (rep->no_keys && rep->otp.secret_left)
-        return "NOT ALL DONE: the chip refused writes over the old root secret, and what is left of it can't be\n"
-               "used or overwritten any more. This board can't be used again: its console stays locked. If what\n"
-               "it kept matters, destroy the chip, and the card too if that failed above.\n";
+        return "NOT ALL DONE: the old root secret couldn't be overwritten in full, and the board can't use what\n"
+               "is left of it, nor get a new one. It can't be used again: its console stays locked. If what it\n"
+               "kept matters, destroy the chip, and the card too if that failed above.\n";
     if (rep->no_keys)
         return "Done, but without a root secret this board can't be used again.\n";
     return "Done. Restarting: run `setup` to use the board again.\n";

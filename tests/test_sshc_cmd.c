@@ -1331,6 +1331,7 @@ TEST(scp_of_several_files_needs_a_directory) {
     snprintf(alice.cwd, sizeof(alice.cwd), "/home/alice");
     static const char *const bad[] = {
         "scp h:a h:b kept", "scp -f h:a h:b kept", "scp h:a h:b nothing", "scp h:a h:b h:c kept",
+        "scp h:a h:b kept/",
     };
     for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         type(&alice, bad[i]);

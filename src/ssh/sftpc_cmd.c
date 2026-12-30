@@ -784,11 +784,19 @@ static void scp(shell_t *sh, int argc, char **argv) {
     x->to_remote = up;
     x->force = force;
     if (!up && x->count > 1) {          // said before anything is asked of the other machine
+        uint8_t kind;
+        fs_err_t err = FS_OK;
         x->sh = sh;
-        why = !path_resolve(x->lcwd, x->target, x->part, sizeof(x->part)) ? "path too long"
-              : !sdcard_mount(sh) ? "no card" : !is_dir(x, x->part) ? "not a directory" : NULL;
-        if (why) {
-            failed(x, x->target, why);
+        bool card = sdcard_mount(sh);   // it says why not
+        if (!path_resolve(x->lcwd, x->target, x->part, sizeof(x->part)))
+            why = "path too long";
+        else if (card && !is_dir(x, x->part)) {
+            err = kind_of(x, x->part, &kind);
+            why = err == FS_OK || err == FS_NOENT ? "not a directory" : fs_strerror(err);
+        }
+        if (why || !card) {
+            if (why)
+                failed(x, x->target, why);
             shell_job_failed(sh);
             xfer_done(x);
             return;

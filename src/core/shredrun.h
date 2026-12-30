@@ -48,7 +48,7 @@ typedef struct {
     bool new_secret;                    // one was needed and is there
     bool locked_out;                    // one was needed and couldn't be written
     bool again;                         // but a page is left for it: the next start tries again
-    bool no_keys;                       // a board that needs one is left without a usable root secret
+    bool no_keys;                       // no start after this one has a root secret
     const char *lock_failed;            // `lock`: what didn't take
 } shred_report_t;
 
