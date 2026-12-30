@@ -42,7 +42,10 @@ DESCRIPTION
 
     A job, a step at a time: Ctrl-C stops it between entries. A path that
     can't be changed is reported and the rest still are; the command then
-    fails. Links and special files met by -R are passed over.
+    fails. Links and special files met by -R are passed over. Each
+    change is worked out from the entry's owner and mode as they are then.
+    Where another entry has taken its name since -R read it, that one is left
+    as it is ("changed meanwhile").
 
     A path you type has at most 255 bytes. Below it -R reaches every
     entry whose whole path has up to 511 bytes, and goes 128 directories

@@ -106,7 +106,7 @@ static void run(card_job_t *job) {
     card_job_say(job, "%u free runs, %s free; %s can be erased (%s)%s", (unsigned)t->runs,
                  progline_size(a, t->free_sectors * TRIM_SECTOR),
                  progline_size(b, t->erasable_sectors * TRIM_SECTOR), unit,
-                 t->uninit_groups ? "; groups never used are left alone" : "");
+                 t->uninit_groups ? "; groups marked as never used are left alone" : "");
     if (w->dry) {
         snprintf(job->summary, sizeof(job->summary), "dry run: nothing erased; %s of %s free "
                  "would be", progline_size(a, t->erasable_sectors * TRIM_SECTOR),

@@ -403,16 +403,16 @@ TEST(a_failed_read_or_no_memory_leaves_the_file_alone) {
     quit();
 }
 
-// A failed rename leaves the text under x.~edit, which is then ours: the next Ctrl-S replaces it.
+// The last rename failing leaves the text under x.~edit, which is then ours: the next Ctrl-S replaces it.
 TEST(our_own_leftover_is_replaced) {
     reset();
     put("/x", "old\n", DAY + 2 * HOUR);
     CHECK(edit("/x"));
     key('Z');
     // A rename that fails (no room for the new name, FS_NOSPC, has its own way: below)
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
     key(CTRL_S);
-    CHECK(strstr(message(), "only saved as") != NULL);
+    CHECK(strstr(message(), "only saved as x.~edit") != NULL);
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
     CHECK(!strcmp(text_of("/x"), "Zold\n"));
@@ -420,7 +420,7 @@ TEST(our_own_leftover_is_replaced) {
 }
 
 // The old file goes only when its mode was read and given to the new one: a look that fails
-// leaves it as it was, and the text under x.~edit, as a failed rename does. The next Ctrl-S saves.
+// leaves it as it was, and the text under x.~save. The next Ctrl-S saves.
 TEST(a_save_keeps_the_old_file_when_its_mode_cant_be_taken) {
     reset();
     put("/x", "old\n", DAY + 2 * HOUR);
@@ -431,7 +431,7 @@ TEST(a_save_keeps_the_old_file_when_its_mode_cant_be_taken) {
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as") != NULL);
     CHECK(!strcmp(text_of("/x"), "old\n"));
-    CHECK(!strcmp(text_of("/x.~edit"), "Zold\n"));
+    CHECK(!strcmp(text_of("/x.~save"), "Zold\n"));
     CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), removes);
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
     key(CTRL_S);
@@ -519,6 +519,12 @@ static const char *guard_old, *guard_new;
 static void guard(const char *after) {
     if (!guard_old)
         return;
+    // A .~edit is never part of a text (open_file() takes a newer one for a finished save).
+    if (there("/x.~edit") && strcmp(text_of("/x.~edit"), guard_old) &&
+        strcmp(text_of("/x.~edit"), guard_new)) {
+        fprintf(stderr, "x.~edit is not whole after %s\n", after);
+        CHECK(!"x.~edit whole");
+    }
     static const char *const names[] = {"/x", "/x.~edit", "/x.~save", "/x.~save2"};
     for (int i = 0; i < 4; i++)
         if (there(names[i]) && (!strcmp(text_of(names[i]), guard_old) ||
@@ -542,9 +548,12 @@ fs_err_t __wrap_fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put_n)
     guard("write");
     return err;
 }
+static bool removes_fail;                   // as when power goes: what was written stays
 fs_err_t __real_fs_remove(const fs_cred_t *who, const char *path);
 fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path);
 fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path) {
+    if (removes_fail)
+        return FS_IO;
     fs_err_t err = __real_fs_remove(who, path);
     guard("remove");
     return err;
@@ -574,7 +583,7 @@ static void save_start(int how) {
     CHECK(edit("/x"));
     if (how == ONLY_SAVED_AS) {
         key('S');
-        fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+        fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
         key(CTRL_S);
         CHECK(!strcmp(text_of("/x.~edit"), "Sold\n"));
     }
@@ -660,6 +669,29 @@ TEST(two_failed_saves_keep_a_whole_copy) {
                     }
 }
 
+// A save stopped while its copy is being written, the copy left behind (a power cut leaves a
+// prefix of it: test_fs_ext4_cuts.c): it isn't under the name that is taken for a finished save.
+TEST(a_save_cut_while_writing_is_not_taken_for_a_finished_one) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK(edit("/x"));
+    key('N');
+    fs_mem_fail(FS_MEM_WRITE, 1, FS_IO);
+    removes_fail = true;
+    key(CTRL_S);
+    removes_fail = false;
+    CHECK(!there("/x.~edit"));
+    CHECK(there("/x.~save"));
+    quit();
+    CHECK(edit("/x"));
+    CHECK(strstr(message(), "finished save") == NULL);
+    CHECK(strstr(message(), "may hold more") != NULL);
+    const editor_t *ed = ((const fshost_t *)job_arg)->stack[0].self;
+    CHECK_EQ(editor_len(ed), 4);
+    CHECK_EQ(editor_at(ed, 0), 'o');
+    quit();
+}
+
 // A full card: the recovered text stays where it is.
 TEST(a_full_card_keeps_the_recovered_text) {
     reset();
@@ -726,7 +758,7 @@ TEST(a_failed_save_on_another_card_can_be_tried_again) {
     card_now++;
     key(CTRL_S);
     CHECK(strstr(message(), "not saved") != NULL);
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as x.~edit") != NULL);
     key(CTRL_S);
@@ -744,7 +776,7 @@ TEST(a_file_removed_for_room_keeps_its_mode) {
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
     CHECK(edit("/x"));
     key('N');
-    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOSPC);
+    fs_mem_fail_from(FS_MEM_RENAME, 2, FS_NOSPC);
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as x.~edit") != NULL);
     CHECK(!there("/x"));
@@ -781,7 +813,7 @@ TEST(a_card_with_no_room_for_a_replace_still_saves) {
     put("/x", "old\n", DAY + 2 * HOUR);
     CHECK(edit("/x"));
     key('N');
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_NOSPC);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_NOSPC);
     key(CTRL_S);
     CHECK(!strncmp(message(), "saved", 5));
     CHECK(!strcmp(text_of("/x"), "Nold\n"));
@@ -1053,6 +1085,7 @@ TEST_MAIN(
     RUN(a_crlf_file_saved_at_the_limit_opens_again);
     RUN(a_save_that_fails_anywhere_keeps_a_whole_copy);
     RUN(two_failed_saves_keep_a_whole_copy);
+    RUN(a_save_cut_while_writing_is_not_taken_for_a_finished_one);
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);

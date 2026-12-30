@@ -2118,9 +2118,9 @@ static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
 }
 
 // One step of file `ino`, which `path_a` names: cut as far as one transaction may, or `last` set
-// and nothing done when that is all it has left. Blocks more than a step past the file's size are
-// damage: lwext4 would free them in one transaction (a size under a step), or not at all (a size
-// of 0), so the card goes read-only (decision 34) rather than either.
+// and nothing done when that is all it has left. Its blocks may reach past its size (a file another
+// system preallocated). Blocks still there past where the step cut are damage no step frees, and
+// the card goes read-only (decision 34).
 static fs_err_t one_step(uint32_t ino, bool *last) {
     uint64_t mapped = 0, size = 0, step = 0;
     uint32_t links = 0;
@@ -2131,8 +2131,6 @@ static fs_err_t one_step(uint32_t ino, bool *last) {
     if (err != FS_OK)
         return err;
     call_start();
-    if (links == 1 && mapped > FS_EXT4_STEP && size <= mapped - FS_EXT4_STEP)
-        return call_end(EIO, true);
     if (links != 1 || !step) {
         *last = true;
         return call_end(EOK, false);
@@ -2146,7 +2144,13 @@ static fs_err_t one_step(uint32_t ino, bool *last) {
         if (r == EOK)
             r = c;
     }
-    return call_end(r, true);
+    err = call_end(r, true);
+    if (err != FS_OK)
+        return err;
+    const uint64_t cut = step;
+    call_start();
+    r = inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step);
+    return call_end(r == EOK && mapped > cut ? EIO : r, true);
 }
 
 // The steps of a cut of `f` to `to` but the last, each a call of its own: it asks for a step's

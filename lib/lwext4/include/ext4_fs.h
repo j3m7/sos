@@ -83,6 +83,9 @@ struct ext4_fs {
 	bool trans_hold;
 	bool group_open;
 	bool call_changed;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): ext4_mkfs() is making
+	 * this volume. */
+	bool formatting;
 
 	struct ext4_blockdev *bdev;
 	struct ext4_sblock sb;
@@ -239,7 +242,8 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref);
 
 /**@brief Truncate i-node data blocks.
  * @param inode_ref I-node to be truncated
- * @param new_size  New size of inode (must be < current size)
+ * @param new_size  New size of inode (must be < current size, or before a
+ *                  file's last block: its size stays the smaller of the two)
  * @return Error code
  */
 int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size);
@@ -249,6 +253,11 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size);
  * reads. A truncation starts from it rather than from the size, which a
  * damaged inode can set far beyond its blocks. */
 int ext4_fs_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end);
+
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the bytes a truncation cuts from:
+ * the inode's size, or where a file's blocks end when that is further
+ * (preallocated by another system). */
+int ext4_fs_cut_from(struct ext4_inode_ref *inode_ref, uint64_t *from);
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): how far one transaction may cut
  * a file or directory on its way to new_size: CONFIG_MAX_TRUNCATE_SIZE from its
