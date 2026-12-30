@@ -8,7 +8,7 @@ is gone, is added again here.
 It needs a firmware with the command `secret` and without a built-in `mail`, which would be started in its place, and root
 has to open `/sys/bin/native` for the user (`man native`). Root has no mail.
 
-**Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron list`) and
+**Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron` lists yours) and
 scripts. Accounts, mail and secrets stay as they are.
 
 ```
