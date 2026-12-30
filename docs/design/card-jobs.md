@@ -509,7 +509,7 @@ uses it. The mount after it, and the skeleton of directories made through the fi
 stay on core 0. The question and the `yes` stay on core 0, before the job starts.
 No command holds the card while its question waits: `sd probe`, `sd trim` and `sd bench` look at
 the card, give the hold back and ask (`card_job_ask()`), and on `yes` take it again, for the same
-card only.
+card only, and only if it hasn't been mounted or had a card job since.
 
 These are not planned. Each is a card job that would fit the frame:
 
