@@ -71,7 +71,10 @@ combos=(
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
     "permanent-ota:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON"
-    "pico2w-ota-test:--preset minsize --features-of pico2w-ota -DSOS_TEST_COMMANDS=ON"
+    # The test commands in an update slot, without WireGuard: with it the image was within 3 KB of its slot
+    # (2026-12-30). What nothing builds now is WireGuard beside the test commands in this small image; `full-test`
+    # has both, and `pico2w-ota` has WireGuard in the slot.
+    "pico2w-ota-test:--preset minsize --features-of pico2w-ota -DSOS_FEATURE_WIREGUARD=OFF -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
@@ -253,6 +256,19 @@ if ! { tools/build-dir.sh build-tests && cmake -S tests -B build-tests -G Ninja 
     exit 1
 fi
 
+# How much of its update slot an image leaves (cmake/image-fits.cmake), and a warning, no failure, when it is little:
+# the next change to the firmware may not fit.
+slot_low_kb=8
+slot_room() {
+    local free
+    free=$(sed -n 's/^image: .* of an update slot (\([0-9]*\) KB free)$/\1/p' "$2" | tail -1)
+    [[ -n $free ]] || return 0
+    printf '%-20s %s KB of its update slot free\n' "" "$free"
+    if ((free < slot_low_kb)); then
+        echo "${GITHUB_ACTIONS:+::warning::}features: $1 has only $free KB of its update slot left"
+    fi
+}
+
 printf '%-20s %10s %8s  %s\n' combination text bss features
 for entry in "${combos[@]}"; do
     name=${entry%%:*}
@@ -285,12 +301,14 @@ for entry in "${combos[@]}"; do
     features=$(sed -n 's/^-- SOS features: //p' "$log" | tail -1)
     if ! cmake --build "$dir" --target sos >>"$log" 2>&1; then
         printf '%-20s build failed: %s\n' "$name" "$log"
+        grep -A4 'The image is too large' "$log" || true
         failed=1
         continue
     fi
     warnings=$(grep -c 'warning:' "$log" || true)
     read -r text _ bss _ < <(arm-none-eabi-size "$dir/sos.elf" | tail -1)
     printf '%-20s %10s %8s  %s\n' "$name" "$text" "$bss" "$features"
+    slot_room "$name" "$log"
     if ! "$shape" "$dir/sos.bin" || ! tools/sign-cross.sh "$sign_host" "${PICOTOOL:-picotool}" "$dir"; then
         failed=1
     elif ((warnings)); then

@@ -1,0 +1,549 @@
+A comparison's result that a variable keeps is joined with the branch that tests it. Not any more where a jump lands on
+an instruction between the two that an earlier pass has emptied: that path doesn't come from the comparison, and the
+branch took its flags for the variable. The passes after it know of such jumps now (ir_mark_past_nops).
+
+For tests, TCC_CHECK_FLAGS in the environment: an error when a branch can be reached with other flags than its
+comparison's. For commit c79fd485 of the compiler (tools/build-tcc.sh).
+
+diff --git a/source/ir/codegen.c b/source/ir/codegen.c
+index 1fe2565..6c7e7d1 100644
+--- a/source/ir/codegen.c
++++ b/source/ir/codegen.c
+@@ -2168,6 +2168,14 @@ static void ir_codegen_fill_branch_targets(TCCIRState *ir, uint8_t *branch_targe
+   }
+   if (has_indirect_jump)
+     memset(branch_target_reset, 255, (size_t)ir->next_instruction_index);
++  /* The look-aheads pass over NOPs and ask whether the instruction they find is a target. */
++  ir_mark_past_nops(ir);
++  for (int j = 0; j + 1 < ir->next_instruction_index; j++)
++    if (ir->compact_instructions[j].op == TCCIR_OP_NOP)
++    {
++      const int jumps = branch_target_reset[j] + branch_target_reset[j + 1];
++      branch_target_reset[j + 1] = jumps < 255 ? jumps : 255;
++    }
+ }
+ 
+ /* The form of the JUMPIF at j that a CBZ/CBNZ fused at the compare cmp_i
+@@ -4712,6 +4720,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
+     branch_target_reset = tcc_mallocz((size_t)ir->next_instruction_index);
+     ir->codegen_branch_target_reset = branch_target_reset;
+     ir_codegen_fill_branch_targets(ir, branch_target_reset);
++    tcc_ir_check_flags(ir, "all passes");
+   }
+ 
+   /* Pass 0 discovery (dry), pass 1 rehearsal (dry), pass 2 real.
+@@ -7494,6 +7503,7 @@ void tcc_ir_codegen_generate(TCCIRState *ir)
+          * branch targets of the merged code. */
+         if (branch_target_reset)
+           ir_codegen_fill_branch_targets(ir, branch_target_reset);
++        tcc_ir_check_flags(ir, "cross_jump_alloc");
+         tcc_ir_mop_cache_free(mop_cache);
+         mop_cache = NULL;
+         ir->codegen_mop_cache = NULL;
+diff --git a/source/ir/dump.c b/source/ir/dump.c
+index c221429..f4eefc4 100644
+--- a/source/ir/dump.c
++++ b/source/ir/dump.c
+@@ -10,6 +10,7 @@
+ 
+ #define USING_GLOBALS
+ #include "ir.h"
++#include "opt_utils.h"
+ 
+ const char *tcc_ir_get_op_name(TccIrOp op)
+ {
+@@ -248,10 +249,106 @@ int tcc_ir_dump_passes_match(TCCState *s, const char *pass_name)
+   return 0;
+ }
+ 
++#ifdef CONFIG_TCC_DEBUG
++/* For tests: with TCC_CHECK_FLAGS in the environment, an error when a branch, or another reader of the flags, can be
++ * reached with other flags than its comparison's. Along every path the comparison that set the flags last is followed
++ * to their readers. None, or a call since, is an error. More than one is right where equal endings were merged and each
++ * path brings its own comparison there, not where one of them was already used by a branch on the way: that path only
++ * passes by, and has something else to say than its old flags. */
++enum { FLAGS_UNSEEN = -1, FLAGS_NONE = -2, FLAGS_SEVERAL = -3, FLAGS_SOME_NONE = -4 };
++
++typedef struct FlagsCheck
++{
++  TCCIRState *ir;
++  int *from;     /* the comparison that reaches this instruction, or one of the above */
++  uint8_t *used; /* on some path a branch has read it */
++  int *todo, count;
++  uint8_t *queued;
++} FlagsCheck;
++
++static void flags_reach(FlagsCheck *c, int to, int from, int used)
++{
++  if (to < 0 || to >= c->ir->next_instruction_index)
++    return;
++  int is = c->from[to];
++  int now = is == from || is == FLAGS_UNSEEN                                             ? from
++            : is == FLAGS_SOME_NONE || from == FLAGS_SOME_NONE                           ? FLAGS_SOME_NONE
++            : is == FLAGS_NONE || from == FLAGS_NONE                                     ? FLAGS_SOME_NONE
++                                                                                         : FLAGS_SEVERAL;
++  if (now == is && used <= c->used[to])
++    return;
++  c->from[to] = now;
++  c->used[to] |= used;
++  if (!c->queued[to])
++    c->todo[c->count++] = to;
++  c->queued[to] = 1;
++}
++
++void tcc_ir_check_flags(TCCIRState *ir, const char *after)
++{
++  static int wanted = -1;
++  const int n = ir->next_instruction_index;
++  FlagsCheck c = {ir};
++
++  if (wanted < 0)
++    wanted = getenv("TCC_CHECK_FLAGS") != NULL;
++  if (!wanted || !n)
++    return;
++  c.from = tcc_malloc(n * sizeof *c.from);
++  c.todo = tcc_malloc(n * sizeof *c.todo);
++  c.used = tcc_mallocz(n);
++  c.queued = tcc_mallocz(n);
++  for (int i = 0; i < n; i++)
++    c.from[i] = FLAGS_UNSEEN;
++  flags_reach(&c, 0, FLAGS_NONE, 0);
++  while (c.count)
++  {
++    const int i = c.todo[--c.count];
++    const IRQuadCompact *q = &ir->compact_instructions[i];
++    const TccIrOp op = q->op;
++    int from = c.from[i], used = c.used[i];
++
++    c.queued[i] = 0;
++    if (ir_op_has(op, IR_HZ_FLAGS_SET))
++      from = i, used = 0;
++    else if (ir_op_has(op, IR_HZ_CALL))
++    {
++      Sym *callee = irop_get_sym_ex(ir, tcc_ir_op_get_src1(ir, q));
++      from = callee && ir_opt_is_flag_cmp_helper_name(get_tok_str(callee->v, NULL)) ? i : FLAGS_NONE, used = 0;
++    }
++    else if (ir_op_has(op, IR_HZ_ASM))
++      from = FLAGS_NONE, used = 0;
++    if (op == TCCIR_OP_JUMPIF)
++      used = 1;
++    if (op == TCCIR_OP_JUMP || op == TCCIR_OP_JUMPIF)
++      flags_reach(&c, (int)tcc_ir_op_dest_imm(ir, q), from, used);
++    if (op == TCCIR_OP_SWITCH_TABLE)
++      for (int t = 0; t < ir->num_switch_tables; t++)
++      {
++        for (int k = 0; k < ir->switch_tables[t].num_entries; k++)
++          flags_reach(&c, ir->switch_tables[t].targets[k], FLAGS_NONE, 0);
++        flags_reach(&c, ir->switch_tables[t].default_target, FLAGS_NONE, 0);
++      }
++    if (op != TCCIR_OP_JUMP && op != TCCIR_OP_SWITCH_TABLE && op != TCCIR_OP_IJUMP && op != TCCIR_OP_RETURNVALUE &&
++        op != TCCIR_OP_RETURNVOID)
++      flags_reach(&c, i + 1, from, used);
++  }
++  for (int i = 0; i < n; i++)
++    if (ir_op_has(ir->compact_instructions[i].op, IR_HZ_FLAGS_READ) &&
++        (c.from[i] == FLAGS_NONE || c.from[i] == FLAGS_SOME_NONE || (c.from[i] == FLAGS_SEVERAL && c.used[i])))
++      tcc_error("%s(), instruction %d after %s: other flags than its comparison's can reach it", funcname, i, after);
++  tcc_free(c.from);
++  tcc_free(c.todo);
++  tcc_free(c.used);
++  tcc_free(c.queued);
++}
++#endif
++
+ /* Shared by tccgen.c RUN_PASS and ir/opt/ssa_opt.c so every pass is observable the same way */
+ #ifdef CONFIG_TCC_DEBUG
+ void tcc_ir_dump_after_pass(TCCIRState *ir, const char *pass_name)
+ {
++  tcc_ir_check_flags(ir, pass_name);
+   if (!tcc_ir_dump_passes_match(tcc_state, pass_name))
+     return;
+   tcc_ir_dump_set_show_physical_regs(0);
+diff --git a/source/ir/regalloc_entry.c b/source/ir/regalloc_entry.c
+index 8049a78..8312453 100644
+--- a/source/ir/regalloc_entry.c
++++ b/source/ir/regalloc_entry.c
+@@ -2653,6 +2653,7 @@ void tcc_ir_ssa_regalloc(TCCIRState *ir, const RegAllocTarget *target, int spill
+       ssa->block_phis = tcc_realloc(ssa->block_phis, cfg->num_blocks * sizeof(IRPhiNode *));
+       memset(ssa->block_phis, 0, cfg->num_blocks * sizeof(IRPhiNode *));
+     }
++    ir_mark_past_nops(ir);
+     tcc_ir_opt_setif_branch_fuse(ir);
+   }
+   tcc_ir_dump_after_pass(ir, "ra:setif_fuse");
+diff --git a/source/ir/regalloc_priv.h b/source/ir/regalloc_priv.h
+index af37bbc..acdba1b 100644
+--- a/source/ir/regalloc_priv.h
++++ b/source/ir/regalloc_priv.h
+@@ -322,7 +322,10 @@ TCC_DBG_ENV_FLAG(ra_mem_ssa_verify_on, "TCC_MEM_SSA")
+   {                                                                                                                    \
+     (changed) = 0;                                                                                                     \
+     if (tcc_state && (cond) && !tcc_ir_opt_pass_disabled(name))                                                        \
++    {                                                                                                                  \
++      ir_mark_past_nops(ir);                                                                                           \
+       TCC_PASS_TIMED(changed, name, (call));                                                                           \
++    }                                                                                                                  \
+     tcc_ir_dump_after_pass(ir, name);                                                                                  \
+   } while (0)
+ 
+diff --git a/source/ir/tccir.h b/source/ir/tccir.h
+index 398c8b2..a6ca49f 100644
+--- a/source/ir/tccir.h
++++ b/source/ir/tccir.h
+@@ -1458,6 +1458,10 @@ const TCCStackSlot *tcc_ir_stack_slot_by_vreg(const TCCIRState *ir, int vreg);
+ const TCCStackSlot *tcc_ir_stack_slot_by_offset(const TCCIRState *ir, int frame_offset);
+ void tcc_ir_assign_physical_register(TCCIRState *ir, int vreg, int offset, int r0, int r1);
+ const char *tcc_ir_get_op_name(TccIrOp op);
++/* A jump that lands on a NOP goes on to the instruction after it: marks that one too. A pass that takes a target's
++ * instruction out leaves the mark on the NOP, where the next pass, which looks at instructions, doesn't see it. From the
++ * jumps there are: the mark itself may outlive its jump. */
++void ir_mark_past_nops(TCCIRState *ir);
+ void tcc_ir_show(TCCIRState *ir);
+ void tcc_ir_dump_set_show_physical_regs(int show);
+ /* -dump-ir-passes= helpers (shared by the legacy optimize loop in tccgen.c and
+@@ -1465,7 +1469,9 @@ void tcc_ir_dump_set_show_physical_regs(int show);
+ int tcc_ir_dump_passes_match(TCCState *s, const char *pass_name);
+ #ifdef CONFIG_TCC_DEBUG
+ void tcc_ir_dump_after_pass(TCCIRState *ir, const char *pass_name);
++void tcc_ir_check_flags(TCCIRState *ir, const char *after);
+ #else
++#define tcc_ir_check_flags(ir, after) ((void)(ir))
+ #define tcc_ir_dump_after_pass(ir, pass_name) ((void)(ir))
+ #endif
+ /* The same dump, printed the way SSA is written down: one section per basic
+diff --git a/source/opt/engine/pipeline_run.c b/source/opt/engine/pipeline_run.c
+index 1e9a4e8..211ec09 100644
+--- a/source/opt/engine/pipeline_run.c
++++ b/source/opt/engine/pipeline_run.c
+@@ -76,6 +76,7 @@ static void pipeline_apply_invalidations(IROptCtx *ctx)
+  * sub-passes that mutate before the counter moves, so it scans afresh. */
+ static int pipeline_call(IROptCtx *ctx, const IROptPass *pass)
+ {
++  ir_mark_past_nops(ctx->ir);
+   if (!pass->takes_ir)
+     return pass->fn.run(ctx);
+   ctx->ir->opt_generation = ctx->generation;
+diff --git a/source/opt/flat/cfg/bool_diamond_branch.c b/source/opt/flat/cfg/bool_diamond_branch.c
+index 413397f..902f6fc 100644
+--- a/source/opt/flat/cfg/bool_diamond_branch.c
++++ b/source/opt/flat/cfg/bool_diamond_branch.c
+@@ -65,7 +65,7 @@ int tcc_ir_opt_bool_diamond_branch(TCCIRState *ir)
+       continue;
+ 
+     /* The branch that consumes the flags TEST_ZERO just set. */
+-    int j = ir_skip_nops_forward(ir, m + 1, n);
++    int j = ir_next_straight(ir, m + 1, n);
+     if (j >= n)
+       continue;
+     IRQuadCompact *qj = &ir->compact_instructions[j];
+diff --git a/source/opt/flat/cfg/if_convert.c b/source/opt/flat/cfg/if_convert.c
+index c203ac6..cdce3a8 100644
+--- a/source/opt/flat/cfg/if_convert.c
++++ b/source/opt/flat/cfg/if_convert.c
+@@ -76,7 +76,7 @@ int tcc_ir_opt_setif_neg_to_select(TCCIRState *ir)
+       continue;
+ 
+     /* The negate must be the next non-NOP instruction. */
+-    int j = ir_skip_nops_forward(ir, i + 1, n);
++    int j = ir_next_straight(ir, i + 1, n);
+     if (j >= n)
+       continue;
+     IRQuadCompact *sub = &ir->compact_instructions[j];
+@@ -192,7 +192,7 @@ int tcc_ir_ifconv_match_predicated_select(TCCIRState *ir, int i, int *sel_index_
+   if (d_vr < 0)
+     return 0;
+ 
+-  int sj = ir_skip_nops_forward(ir, i + 1, ir->next_instruction_index);
++  int sj = ir_next_straight(ir, i + 1, ir->next_instruction_index);
+   if (sj >= ir->next_instruction_index || ir->compact_instructions[sj].op != TCCIR_OP_SELECT)
+     return 0;
+   IRQuadCompact *sq = &ir->compact_instructions[sj];
+@@ -218,6 +218,15 @@ int tcc_ir_ifconv_match_predicated_select(TCCIRState *ir, int i, int *sel_index_
+   return 1;
+ }
+ 
++/* The jumps that land on one of the instructions first..last. */
++static int ir_jumps_into(const int *jt_cnt, int first, int last)
++{
++  int jumps = 0;
++  for (int k = first; k <= last; k++)
++    jumps += jt_cnt[k];
++  return jumps;
++}
++
+ int tcc_ir_opt_select(TCCIRState *ir)
+ {
+   int n = ir->next_instruction_index;
+@@ -347,6 +356,10 @@ int tcc_ir_opt_select(TCCIRState *ir)
+       int inner = 0;
+       for (int k = i + 1; k < else_target && !inner; k++)
+         inner = jt_cnt[k] > 0;
++      /* The else block may begin with NOPs, and another jump land behind its first one. */
++      const int else_first = ir_skip_nops_forward(ir, else_target, n);
++      for (int k = else_target + 1; k <= else_first && k < n && !inner; k++)
++        inner = jt_cnt[k] > 0;
+       if (inner)
+         continue;
+     }
+@@ -609,7 +622,7 @@ int tcc_ir_opt_select(TCCIRState *ir)
+         int mvia = (int)tcc_ir_op_dest_imm(ir, &ir->compact_instructions[then_jmp]);
+         int mvia_i = (mvia >= 0 && mvia < n) ? ir_skip_nops_forward(ir, mvia, n) : n;
+         if (mvia_i < n && ir->compact_instructions[mvia_i].op == TCCIR_OP_ASSIGN &&
+-            !JT_HAS_OTHER(mvia_i, then_jmp))
++            !JT_HAS_OTHER(mvia_i, then_jmp) && ir_jumps_into(jt_cnt, mvia, mvia_i) == 1)
+         {
+           IRQuadCompact *masg = &ir->compact_instructions[mvia_i];
+           IROperand tm = tcc_ir_op_get_dest(ir, masg);
+diff --git a/source/opt/flat/scalar/branch.c b/source/opt/flat/scalar/branch.c
+index 3d0edc0..b21fd84 100644
+--- a/source/opt/flat/scalar/branch.c
++++ b/source/opt/flat/scalar/branch.c
+@@ -70,6 +70,8 @@ static int ir_branch_eval_const_cmp(int64_t val1, int64_t val2, int cond,
+   return evaluate_compare_condition(val1, val2, cond);
+ }
+ 
++static int paired_prev(const TCCIRState *ir, int i);
++
+ OPT_GEN_FLAT(branch_fold_test_zero, TCCIR_OP_TEST_ZERO)
+ {
+   MATCH();
+@@ -78,7 +80,7 @@ OPT_GEN_FLAT(branch_fold_test_zero, TCCIR_OP_TEST_ZERO)
+   if (!irop_is_immediate(src1))
+     return 0;
+ 
+-  int j = ir_skip_nops_forward(ir, i + 1, ir->next_instruction_index);
++  int j = ir_next_straight(ir, i + 1, ir->next_instruction_index);
+   if (j >= ir->next_instruction_index)
+     return 0;
+   IRQuadCompact *jump_q = &ir->compact_instructions[j];
+@@ -106,7 +108,7 @@ OPT_GEN_FLAT(branch_fold_test_zero, TCCIR_OP_TEST_ZERO)
+     q->op = TCCIR_OP_NOP;
+     jump_q->op = TCCIR_OP_NOP;
+     /* not-taken JUMPIF leaves stale flags: fold a dependent SETIF to its known constant */
+-    int k = ir_skip_nops_forward(ir, j + 1, ir->next_instruction_index);
++    int k = ir_next_straight(ir, j + 1, ir->next_instruction_index);
+     if (k < ir->next_instruction_index)
+     {
+       IRQuadCompact *setif_q = &ir->compact_instructions[k];
+@@ -143,7 +145,7 @@ OPT_GEN_FLAT(branch_fold_cmp, TCCIR_OP_CMP)
+   if (!irop_is_immediate(src1) || !irop_is_immediate(src2))
+     return 0;
+ 
+-  int j = ir_skip_nops_forward(ir, i + 1, ir->next_instruction_index);
++  int j = ir_next_straight(ir, i + 1, ir->next_instruction_index);
+   if (j >= ir->next_instruction_index)
+     return 0;
+   IRQuadCompact *jump_q = &ir->compact_instructions[j];
+@@ -179,10 +181,10 @@ OPT_GEN_FLAT(setif_branch_fuse, TCCIR_OP_CMP)
+   int n = ir->next_instruction_index;
+   /* NOP-tolerant: passes leave NOP holes between the four ops (the inlined
+    * bool-check chains of 20141107-1 carry one after the SETIF). */
+-  int si = ir_skip_nops_forward(ir, i + 1, n);
++  int si = ir_next_straight(ir, i + 1, n);
+   if (si >= n)
+     return 0;
+-  int ti = ir_skip_nops_forward(ir, si + 1, n);
++  int ti = ir_next_straight(ir, si + 1, n);
+   if (ti >= n)
+     return 0;
+ 
+@@ -210,13 +212,13 @@ OPT_GEN_FLAT(setif_branch_fuse, TCCIR_OP_CMP)
+       {
+         ai = ti;
+         alias_vr = irop_get_vreg(ad);
+-        ti = ir_skip_nops_forward(ir, ti + 1, n);
++        ti = ir_next_straight(ir, ti + 1, n);
+         if (ti >= n)
+           return 0;
+       }
+     }
+   }
+-  int ji = ir_skip_nops_forward(ir, ti + 1, n);
++  int ji = ir_next_straight(ir, ti + 1, n);
+   if (ji >= n)
+     return 0;
+ 
+@@ -652,10 +654,8 @@ OPT_GEN_FLAT(bool_call_norm, TCCIR_OP_CMP)
+   if (tvr < 0 || src1.is_lval || irop_get_btype(src1) == IROP_BTYPE_INT64)
+     return 0;
+ 
+-  /* previous non-NOP defines src1 via a FUNCCALLVAL of a _Bool function */
+-  int ci = i - 1;
+-  while (ci >= 0 && ir->compact_instructions[ci].op == TCCIR_OP_NOP)
+-    ci--;
++  /* previous non-NOP defines src1 via a FUNCCALLVAL of a _Bool function, and nothing jumps in after it */
++  int ci = paired_prev(ir, i);
+   if (ci < 0)
+     return 0;
+   {
+@@ -676,7 +676,7 @@ OPT_GEN_FLAT(bool_call_norm, TCCIR_OP_CMP)
+ 
+   /* next non-NOP must be the normalizing SETIF(!=) */
+   {
+-    int si = ir_skip_nops_forward(ir, i + 1, ir->next_instruction_index);
++    int si = ir_next_straight(ir, i + 1, ir->next_instruction_index);
+     IRQuadCompact *setif_q;
+     if (si >= ir->next_instruction_index)
+       return 0;
+@@ -799,9 +799,9 @@ static int setif_paired_fuse(TCCIRState *ir)
+   {
+     if (ir->compact_instructions[i].op != TCCIR_OP_CMP)
+       continue;
+-    const int si = ir_skip_nops_forward(ir, i + 1, n);
+-    const int ti = si < n ? ir_skip_nops_forward(ir, si + 1, n) : n;
+-    const int ji = ti < n ? ir_skip_nops_forward(ir, ti + 1, n) : n;
++    const int si = ir_next_straight(ir, i + 1, n);
++    const int ti = si < n ? ir_next_straight(ir, si + 1, n) : n;
++    const int ji = ti < n ? ir_next_straight(ir, ti + 1, n) : n;
+     if (ji >= n)
+       continue;
+     IRQuadCompact *setif_q = &ir->compact_instructions[si];
+diff --git a/source/opt/include/opt_utils.h b/source/opt/include/opt_utils.h
+index 1d6487e..c8e4761 100644
+--- a/source/opt/include/opt_utils.h
++++ b/source/opt/include/opt_utils.h
+@@ -121,6 +121,9 @@ uint8_t *ir_opt_build_block_starts_bitmap(struct TCCIRState *ir, int n);
+ int ir_opt_next_non_nop(struct TCCIRState *ir, int start);
+ 
+ int ir_skip_nops_forward(struct TCCIRState *ir, int start, int n);
++/* The next instruction from `start` on when it can only be reached from the one before `start`; n when a jump lands on
++ * it or on a NOP before it. What joins two instructions asks this: a jump to a NOP between them comes in there too. */
++int ir_next_straight(struct TCCIRState *ir, int start, int n);
+ 
+ int ir_has_other_jump_to_fast(struct TCCIRState *ir, const int *jt_cnt,
+                               int target, int exclude_idx);
+diff --git a/source/opt/ssa/cfg/branch.c b/source/opt/ssa/cfg/branch.c
+index 0f4d13e..5c471bb 100644
+--- a/source/opt/ssa/cfg/branch.c
++++ b/source/opt/ssa/cfg/branch.c
+@@ -363,7 +363,7 @@ static int ssa_bool_norm(IRSSAOptCtx *ctx, int cmp_idx)
+   if (!ssa_vreg_is_bool01(ctx, vr))
+     return 0;
+ 
+-  int j = ir_skip_nops_forward(ir, cmp_idx + 1, n);
++  int j = ir_next_straight(ir, cmp_idx + 1, n);
+   if (j >= n)
+     return 0;
+   IRQuadCompact *setif_q = &ir->compact_instructions[j];
+@@ -1048,7 +1048,7 @@ static int ssa_fold_cmp_jumpif(IRSSAOptCtx *ctx, int cmp_idx)
+       cmp_q->orig_index < ir->barrel_shifts_len)
+     ir->barrel_shifts[cmp_q->orig_index] = 0;
+ 
+-  int j = ir_skip_nops_forward(ir, cmp_idx + 1, n);
++  int j = ir_next_straight(ir, cmp_idx + 1, n);
+   if (j >= n)
+     return 0;
+ 
+@@ -1119,7 +1119,7 @@ static int ssa_fold_test_zero(IRSSAOptCtx *ctx, int tz_idx)
+     val = 1;
+   }
+ 
+-  int j = ir_skip_nops_forward(ir, tz_idx + 1, n);
++  int j = ir_next_straight(ir, tz_idx + 1, n);
+   if (j >= n)
+     return 0;
+   IRQuadCompact *next_q = &ir->compact_instructions[j];
+@@ -1162,7 +1162,7 @@ static int ssa_fold_test_zero(IRSSAOptCtx *ctx, int tz_idx)
+   next_q->op = TCCIR_OP_NOP;
+   /* A fall-through SETIF reads the now-NOPed flag state, so it must fold too
+    * or codegen lowers it against garbage flags. */
+-  int k = ir_skip_nops_forward(ir, j + 1, n);
++  int k = ir_next_straight(ir, j + 1, n);
+   if (k < n) {
+     IRQuadCompact *setif_q = &ir->compact_instructions[k];
+     if (setif_q->op == TCCIR_OP_SETIF && !setif_q->is_jump_target) {
+@@ -1412,7 +1412,7 @@ static int ssa_fold_nonneg_cmp(IRSSAOptCtx *ctx, int call_idx)
+   else
+     return 0;
+ 
+-  int j = ir_skip_nops_forward(ir, call_idx + 1, n);
++  int j = ir_next_straight(ir, call_idx + 1, n);
+   if (j >= n) return 0;
+ 
+   int fold_result = ssa_nonneg_cmp_outcome(nonneg_is_arg0, ssa_flag_consumer_tok(ctx, j),
+@@ -1458,7 +1458,7 @@ static int ssa_fold_nonneg_fcmp(IRSSAOptCtx *ctx, int cmp_idx)
+   else
+     return 0;
+ 
+-  int j = ir_skip_nops_forward(ir, cmp_idx + 1, n);
++  int j = ir_next_straight(ir, cmp_idx + 1, n);
+   if (j >= n) return 0;
+   /* A consumer that is itself a jump target also reads flags set on the other
+    * entry path, which this compare says nothing about. */
+diff --git a/source/opt/ssa/engine/driver.c b/source/opt/ssa/engine/driver.c
+index 063c7f9..bc2ca6f 100644
+--- a/source/opt/ssa/engine/driver.c
++++ b/source/opt/ssa/engine/driver.c
+@@ -156,6 +156,7 @@ static int ssa_run_one(IRSSAOptCtx *ctx, SsaRun *r, const SsaPass *p)
+   int c = 0;
+   if (r->clean_at[p->slot] != r->generation && !tcc_ir_opt_pass_disabled(p->name))
+   {
++    ir_mark_past_nops(ctx->ir);
+     TCC_PASS_TIMED(c, p->name, ssa_gate_open(p->gate) ? p->fn(ctx) : 0);
+     if (c > 0)
+       r->generation++;
+diff --git a/source/opt/util/block_scan.c b/source/opt/util/block_scan.c
+index d10d047..c9b21c3 100644
+--- a/source/opt/util/block_scan.c
++++ b/source/opt/util/block_scan.c
+@@ -221,6 +221,60 @@ int ir_skip_nops_forward(TCCIRState *ir, int start, int n)
+   return n;
+ }
+ 
++static void ir_mark_past_nops_from(TCCIRState *ir, int target)
++{
++  const int n = ir->next_instruction_index;
++  if (target < 0 || target >= n || ir->compact_instructions[target].op != TCCIR_OP_NOP)
++    return;
++  target = ir_skip_nops_forward(ir, target, n);
++  if (target < n)
++    ir->compact_instructions[target].is_jump_target = 1;
++}
++
++void ir_mark_past_nops(TCCIRState *ir)
++{
++  const int n = ir->next_instruction_index;
++  int switches = 0, elsewhere = ir->func_has_label_addr || ir->func_has_asm_goto;
++  for (int j = 0; j < n; j++)
++  {
++    const IRQuadCompact *q = &ir->compact_instructions[j];
++    if (q->op == TCCIR_OP_JUMP || q->op == TCCIR_OP_JUMPIF)
++    {
++      const int target = (int)tcc_ir_op_dest_imm(ir, q);
++      /* One over NOPs alone only goes on: nothing else comes in there. */
++      if (target >= 0 && (target <= j || target > ir_skip_nops_forward(ir, j + 1, n)))
++        ir_mark_past_nops_from(ir, target);
++    }
++    switches |= q->op == TCCIR_OP_SWITCH_TABLE;
++    elsewhere |= q->op == TCCIR_OP_IJUMP;
++  }
++  for (int t = 0; switches && t < ir->num_switch_tables; t++)
++  {
++    const TCCIRSwitchTable *table = &ir->switch_tables[t];
++    for (int k = 0; k < table->num_entries; k++)
++      ir_mark_past_nops_from(ir, table->targets[k]);
++    ir_mark_past_nops_from(ir, table->default_target);
++  }
++  /* A label whose address is taken has its mark and no jump to see. */
++  for (int j = 0; elsewhere && j < n; j++)
++    if (ir->compact_instructions[j].is_jump_target)
++      ir_mark_past_nops_from(ir, j);
++}
++
++int ir_next_straight(TCCIRState *ir, int start, int n)
++{
++  if (start < 0)
++    return n;
++  for (int j = start; j < n; j++)
++  {
++    if (ir->compact_instructions[j].is_jump_target)
++      return n;
++    if (ir->compact_instructions[j].op != TCCIR_OP_NOP)
++      return j;
++  }
++  return n;
++}
++
+ int ir_has_other_jump_to_fast(TCCIRState *ir, const int *jt_cnt,
+                               int target, int exclude_idx)
+ {

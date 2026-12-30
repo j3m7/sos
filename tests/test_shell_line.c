@@ -11754,6 +11754,18 @@ TEST(a_chain_refused_before_it_starts_is_a_failed_line) {
     }
 }
 
+// The commands that ran, joined with '|', cut at the room.
+static void what_ran(char *to, size_t size) {
+    size_t n = 0;
+    for (int i = 0; i < n_executed; i++) {
+        if (i && n + 1 < size)
+            to[n++] = '|';
+        for (const char *p = executed[i]; *p && n + 1 < size; p++)
+            to[n++] = *p;
+    }
+    to[n] = '\0';
+}
+
 // `line` typed: what ran, joined with '|', and the status it leaves.
 static bool list_ran(const char *line, const char *ran, int status) {
     start(&io_plain);
@@ -11764,9 +11776,8 @@ static bool list_ran(const char *line, const char *ran, int status) {
     feed(line);
     type("\r");
     idle(30);
-    char got[400] = "";
-    for (int i = 0; i < n_executed; i++)
-        snprintf(got + strlen(got), sizeof(got) - strlen(got), "%s%s", i ? "|" : "", executed[i]);
+    char got[400];
+    what_ran(got, sizeof(got));
     const bool ok = !strcmp(got, ran) && sh.job.status == status && !sh.list && !sh.job.fn;
     if (!ok)
         fprintf(stderr, "  %s: ran %s, status %u\n", line, got, sh.job.status);
