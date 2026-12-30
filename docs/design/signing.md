@@ -317,7 +317,7 @@ board that only you ever connect to could meet it. Whether it may is a decision 
 - **If one had taken longer than 500 ms,** wolfCrypt's multiplication would have been split into steps, which is a larger patch. Core 1's runner isn't an easy way out: a card job
   allocates nothing there ([card-jobs.md](card-jobs.md) §4) and wolfCrypt allocates throughout, the random generator answers only on core 0, and
   `sign` would be refused while a script runs.
-- **The smallest room** is the `pico2w-ota` build's: 1,936 KB of 2,016 with this, on 2026-12-29.
+- **The smallest room** is the `pico2w-ota` build's: 1,948 KB of 2,016 with this, on 2026-12-29.
 
 ## 10. Tests
 
