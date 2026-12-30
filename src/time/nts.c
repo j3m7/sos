@@ -28,6 +28,7 @@
 #include "core/stackmon.h"
 #include "time/nts_ke.h"
 #include "time/nts_ntp.h"
+#include "time/timesync.h"
 #include "time/timetrust.h"
 #include "tls/tls.h"
 
@@ -250,13 +251,12 @@ static void ke_poll(void) {
         const tls_stats_t *ts = tls_stats(ke.tls);
         // A new board trusts no root: say what adds one. An approved list that wasn't used is
         // another matter, which tls_error() tells.
-        if (ts->untrusted && ts->dates_refused) {
-            fail("no trusted root, and one was left out for its dates: is the clock right?");
-            return;
-        }
+        // A root left out for its dates may be the one needed, if nothing has confirmed the clock yet.
         if (ts->untrusted && !ts->roots_unused) {
-            char why[sizeof(ke.host) + 80];
-            snprintf(why, sizeof(why), "no trusted root (see 'tls roots'): run 'tls roots add %s:%u' as root",
+            char why[sizeof(ke.host) + 96];
+            bool clock = ts->dates_refused && !timesync_clock_verified();
+            snprintf(why, sizeof(why), "no trusted root%s run 'tls roots add %s:%u' as root",
+                     clock ? "; one is out of date: check the clock, then" : " (see 'tls roots'):",
                      ke.host, NTS_KE_PORT);
             fail(why);
             return;
