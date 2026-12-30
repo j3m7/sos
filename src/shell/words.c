@@ -14,6 +14,12 @@ static bool word_break(char c) {
     return c == ' ' || c == '|' || c == '>';
 }
 
+// Does the word at p start with the home (WORD_HOME): a bare ~ that is the whole word, or that a
+// bare / follows? As in POSIX sh, a quote or a backslash right after it makes it an ordinary ~.
+static bool home_start(const char *p) {
+    return p[0] == '~' && (p[1] == '/' || !p[1] || word_break(p[1]));
+}
+
 // Inside "...", is the backslash at p an escape: the next byte " or \ ?
 static bool dq_escape(const char *p) {
     return p[0] == '\\' && (p[1] == '"' || p[1] == '\\');
@@ -46,7 +52,7 @@ const char *words_split(char *line, words_t *w) {
             in += take_operator(in, w, i);
             continue;
         }
-        w->kind[i] = WORD_PLAIN;
+        w->kind[i] = WORD_PLAIN | (home_start(in) ? WORD_HOME : 0);
         w->v[i] = out;
         // One word: up to an unquoted space, operator or the end.
         while (*in && !word_break(*in)) {
@@ -120,6 +126,7 @@ void words_at(const char *line, size_t len, char *text, word_at_t *at) {
     size_t n = 0;
     at->start = len;
     at->escape = false;
+    at->home = false;
     for (size_t i = 0; i < len; i++) {
         char c = line[i];
         if (at->escape) {
@@ -147,6 +154,7 @@ void words_at(const char *line, size_t len, char *text, word_at_t *at) {
             if (!in_word) {
                 in_word = true;
                 at->start = i;
+                at->home = c == '~' && (i + 1 == len || line[i + 1] == '/');
                 n = 0;
             }
             if (c == '\\')
@@ -159,6 +167,7 @@ void words_at(const char *line, size_t len, char *text, word_at_t *at) {
     }
     if (!in_word) {
         at->start = len;
+        at->home = false;
         n = 0;
     }
     text[n] = '\0';

@@ -217,6 +217,7 @@ def words():
     write("words", "pipes", b"dmesg|grep -i 'no route'|head 3 >> /log/d.txt")
     write("words", "lua", b"lua -e 'print(\"hi\" .. 1 > 0)' > /out")
     write("words", "glob", b"cat /sys/log/*.log b?t '*.q' x\\* \"y?\"* caf\xc3\xa9* .*")
+    write("words", "home", b"cp ~/a ~ '~/b' \\~ ~\"/c\" ~bob x/~ ./~|tee ~/d>~")
     write("words", "errors", b"wall don't \\")
 
 
