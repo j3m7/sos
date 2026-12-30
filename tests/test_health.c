@@ -706,9 +706,9 @@ TEST(judge_held) {
     health_result_t r;
     health_judge_held(3450, "sshd", 5, 3, &r);
     CHECK(r.status == HEALTH_WARN);
-    CHECK(!strcmp(r.text, "core 0 held 3.4 s by sshd 5 min ago, 3 in all"));
-    health_judge_held(UINT32_MAX, "timesync-start", 10, UINT32_MAX, &r);   // the longest fits
-    CHECK(!strcmp(r.text, "core 0 held 999.9 s by timesync-start 10 min ago, 999 in all"));
+    CHECK(!strcmp(r.text, "pass of 3.4 s, most by sshd, 5 min ago; 3 in all"));
+    health_judge_held(UINT32_MAX, "timesync-start", 9, UINT32_MAX, &r);   // the longest fits
+    CHECK(!strcmp(r.text, "pass of 999.9 s, most by timesync-start, 9 min ago; 999 in all"));
 }
 
 TEST_MAIN(

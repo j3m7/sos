@@ -73,6 +73,20 @@ TEST(a_part_that_holds_it_on_purpose_does_not_count) {
     loophold_mark(&h, LOOP_SSHD, now += 30000000);
     CHECK(loophold_end(&h, now += 2100000, 1, line));
     CHECK(!strcmp(line, "main loop held for 2.1 s, 2.1 s of it by sshd"));
+    for (int first = 0; first < 2; first++) {           // unless something failed in it
+        loophold_begin(&h, now);
+        loophold_mark(&h, LOOP_SDCARD, now);
+        if (first)
+            loophold_fault(&h);
+        loophold_expected(&h);
+        if (!first)
+            loophold_fault(&h);
+        loophold_mark(&h, LOOP_LOGFILE, now += 2500000);
+        uint32_t count = h.count;
+        loophold_end(&h, now, 1, line);
+        CHECK_EQ(h.count, count + 1);
+        CHECK_EQ(h.last_part, LOOP_SDCARD);
+    }
     loophold_expected(&h);              // between passes: the next one isn't excused
     CHECK(pass(2500, 0, 1));
 }
@@ -95,12 +109,17 @@ TEST(the_word_kept_over_a_reset) {
     CHECK(!strcmp(loophold_kept(LOOPHOLD_WORD(LOOP_PARTS)), "?"));
     CHECK(loophold_kept(0) == NULL);
     CHECK(loophold_kept(0x50f70100u) == NULL);          // a crash record's head
-    CHECK_EQ(LOOP_START, 0);
-    CHECK_EQ(LOOP_CONSOLE, 13);
-    CHECK_EQ(LOOP_SSHD, 18);
-    CHECK_EQ(LOOP_SLEEP, 32);
+    static const char *const were[] = {     // add at the end; change none
+        "its start", "wifi", "wg", "sshd-start", "timesync-start", "sensors", "health", "rngkeys",
+        "update", "glitchdet", "timesync", "nts", "tls-tick", "console", "console-hold", "usb-state",
+        "login", "chat", "sshd", "httpd", "lua", "native", "card job", "core1", "cron", "log", "sdcard",
+        "logfile", "memhold", "pwrbtn", "led", "restart", "its sleep",
+    };
+    CHECK(LOOP_PARTS >= sizeof(were) / sizeof(were[0]));
+    for (unsigned i = 0; i < sizeof(were) / sizeof(were[0]); i++)
+        CHECK(!strcmp(loophold_name(i), were[i]));
     for (unsigned i = 0; i < LOOP_PARTS; i++)
-        CHECK(loophold_name(i) && strlen(loophold_name(i)) <= 14);
+        CHECK(strlen(loophold_name(i)) <= 14);      // health's text has room for no more
 }
 
 TEST_MAIN(

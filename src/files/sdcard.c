@@ -403,6 +403,7 @@ static bool card_wait_end(shell_t *sh, bool log) {
     wait_limited = false;
     if (!spent)
         return true;
+    loophold_fault(&sos_loophold);
     if (sh)
         shell_eprintf(sh, "sd: the card kept the board waiting %u s: not waited for any longer\n",
                       (unsigned)(wait_ms / 1000));
@@ -515,6 +516,8 @@ static bool detect_says_empty(void) {
 }
 
 static void note_failure(block_dev_err_t r) {
+    if (get_core_num() == 0)
+        loophold_fault(&sos_loophold);      // a part of the main loop held by this isn't excused
     if (detect_gpio >= 0)
         return;                             // the switch says whether the card is there
     if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
@@ -1485,6 +1488,7 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     owners_user_t u = { .uid = uid, .name = name, .cred = files_cred_own(uid) };
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     fs_err_t err = owners_user_add(&u, sweep_say, NULL);
     long_call = was_long;
     return err;

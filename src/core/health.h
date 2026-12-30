@@ -200,7 +200,7 @@ void health_judge_heap(size_t free_bytes, health_status_t was, health_result_t *
 // Lua or a transfer may raise for good reason.
 #define HEALTH_LOAD_WARN_PCT 80
 #define HEALTH_PEER_PASSES_WARN 200
-// A pass of the main loop took `ms`, `part` most of it, `ago_min` minutes ago; `times` since boot: WARN.
+// A pass of the main loop took `ms`, and `part` most of that, `ago_min` minutes ago; `times` since boot: WARN.
 void health_judge_held(uint32_t ms, const char *part, unsigned ago_min, uint32_t times,
                        health_result_t *out);
 void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass_us,

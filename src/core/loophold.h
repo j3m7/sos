@@ -22,7 +22,7 @@
 // The parts, in the loop's order. The numbers are kept over a reset, after which another image may
 // run (an update that failed its trial): never renumber or reuse one, only add at the end.
 #define LOOPHOLD_PARTS(X) \
-    X(START, "the start")   X(WIFI, "wifi")             X(WG, "wg")             X(SSHD_START, "sshd-start") \
+    X(START, "its start")   X(WIFI, "wifi")             X(WG, "wg")             X(SSHD_START, "sshd-start") \
     X(TIMESYNC_START, "timesync-start")                 X(SENSORS, "sensors")   X(HEALTH, "health") \
     X(RNGKEYS, "rngkeys")   X(UPDATE, "update")         X(GLITCHDET, "glitchdet") X(TIMESYNC, "timesync") \
     X(NTS, "nts")           X(TLS_TICK, "tls-tick")     X(CONSOLE, "console")   X(CONSOLE_HOLD, "console-hold") \
@@ -30,7 +30,7 @@
     X(HTTPD, "httpd")       X(LUA, "lua")               X(NATIVE, "native")     X(CARD_JOB, "card job") \
     X(CORE1, "core1")       X(CRON, "cron")             X(LOG, "log")           X(SDCARD, "sdcard") \
     X(LOGFILE, "logfile")   X(MEMHOLD, "memhold")       X(PWRBTN, "pwrbtn")     X(LED, "led") \
-    X(RESTART, "restart")   X(SLEEP, "the sleep")
+    X(RESTART, "restart")   X(SLEEP, "its sleep")
 
 typedef enum {
 #define LOOPHOLD_ENUM(id, name) LOOP_##id,
@@ -45,12 +45,12 @@ const char *loophold_name(unsigned part);
 typedef struct {
     // This pass.
     uint8_t part, most_part;            // the part running, and the one that took longest so far
-    bool expected;                      // the part running holds the loop on purpose
+    bool expected, fault;               // the part running holds the loop on purpose; and met a fault
     uint32_t since_us;                  // when it began
     uint32_t most_us, held_us;          // the longest part, and all of them
     // The last pass over the limit.
     uint8_t last_part;
-    uint32_t last_ms, last_min;         // how long, and when (minutes since boot)
+    uint32_t last_ms, last_min;         // how long the pass was, and when (minutes since boot)
     uint32_t count;                     // since boot
     // The lines: when each part had its last, and the passes since that had none.
     uint64_t told;                      // a bit a part
@@ -66,6 +66,8 @@ void loophold_mark(loophold_t *h, loop_part_t part, uint32_t now_us);
 // The part running holds the loop on purpose (`sd format`'s last step): its time doesn't count.
 // On core 0 only; nothing outside a pass.
 void loophold_expected(loophold_t *h);
+// But something failed in it (a card that no longer answers): it counts after all, whichever came first.
+void loophold_fault(loophold_t *h);
 
 // A pass ends, `now_min` minutes after boot. True, with the line to log, when it was too long and its
 // part had no line in the last LOOPHOLD_QUIET_MIN.

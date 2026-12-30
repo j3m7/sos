@@ -37,6 +37,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/pins.h"
@@ -391,6 +392,7 @@ static struct {
     bool mounted;
     double call_ms, longest_unfed_ms, expired_at_ms;
     unsigned feeds;
+    bool excused;                       // the call's time doesn't count as holding the main loop
 } result;
 
 static void pass_top(void) {            // src/main.c, the top of each main-loop pass
@@ -422,6 +424,7 @@ static void run(by_t by) {
            : "sdcard_poll(), which sees the card put in");
     pass_top();
     t0_ns = now_ns;
+    loophold_begin(&sos_loophold, 0);
     if (by == BY_BOOT)
         result.mounted = sdcard_mount(NULL);
     else if (by == BY_RETRY)
@@ -431,6 +434,7 @@ static void run(by_t by) {
         result.mounted = sdcard_mounted();
     }
     result.call_ms = t_ms();
+    result.excused = sos_loophold.expected && !sos_loophold.fault;
     result.longest_unfed_ms = ms_of(longest_unfed_ns);
     result.feeds = feeds;
     result.expired_at_ms = expired ? ms_of(expired_at_ns - t0_ns) : 0;
@@ -478,6 +482,7 @@ TEST(a_good_card_mounts_in_milliseconds) {
     CHECK(result.mounted);
     CHECK(attached == 1);
     CHECK(result.feeds >= 2);           // the reads inside fs_mount()
+    CHECK(result.excused);
     CHECK(result.call_ms < 100);
     CHECK_EQ(given_up, 0);
 }
@@ -744,6 +749,7 @@ TEST(the_card_dies_in_the_owners_step) {
     CHECK_NO_RESET();
     CHECK(result.call_ms < 9000);
     CHECK_EQ(given_up, 1);
+    CHECK(result.mounted && !result.excused);
 }
 
 // A card job's start of the card, and its command's look at it from core 0, have the same limit; the

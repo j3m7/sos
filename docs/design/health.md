@@ -2762,8 +2762,8 @@ longest pass of a minute without a warning, and nothing said which part it was.
   something else.
 - **On purpose.** Some work is one long step and feeds the watchdog itself. It calls
   `loophold_expected()`, and its time doesn't count: a mount that succeeded (its recovery, the sweep
-  after it), the end of `sd format`, `sd adopt`, `sd test`. A mount that fails counts, as the card kept
-  everything waiting. Of the test builds' measuring commands only `sd test` is left out.
+  after it), the end of `sd format`, `sd adopt`, `sd test`, a new user's directories. When a call to the
+  card failed in the same part, or a mount used up its wait, it counts after all (`loophold_fault()`). Of the test builds' measuring commands only `sd test` is left out.
 - **Over a reset.** The word is in watchdog scratch register 7, which a watchdog reset keeps: the next
   boot's line says where the loop was. The crash record has registers 0 to 3, the SDK's reboots 4, and 5
   to 7 only for a reboot to an address, which SOS doesn't use. The word is a number that never changes

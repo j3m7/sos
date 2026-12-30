@@ -541,7 +541,7 @@ void health_judge_load(unsigned core0_pct, unsigned core1_pct, uint32_t max_pass
 void health_judge_held(uint32_t ms, const char *part, unsigned ago_min, uint32_t times,
                        health_result_t *out) {
     unsigned long tenths = ms / 100 > 9999 ? 9999 : ms / 100, n = times > 999 ? 999 : times;
-    snprintf(out->text, sizeof(out->text), "core 0 held %lu.%lu s by %s %u min ago, %lu in all",
+    snprintf(out->text, sizeof(out->text), "pass of %lu.%lu s, most by %s, %u min ago; %lu in all",
              tenths / 10, tenths % 10, part, ago_min, n);
     out->status = HEALTH_WARN;
 }

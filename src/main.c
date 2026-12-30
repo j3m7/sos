@@ -244,7 +244,7 @@ static void log_last_reset(void) {
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "last reset: %s", resetwhy_text());
         break;
     case RESETWHY_WATCHDOG:
-        if (kept)
+        if (kept && kept != loophold_name(LOOP_START))      // else before the loop ran
             log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "last reset: watchdog timeout; the main loop was "
                     "in %s", kept);
         else

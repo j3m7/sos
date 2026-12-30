@@ -21,7 +21,7 @@ const char *loophold_name(unsigned part) {
 
 void loophold_begin(loophold_t *h, uint32_t now_us) {
     h->part = h->most_part = LOOP_START;
-    h->expected = false;
+    h->expected = h->fault = false;
     h->since_us = now_us;
     h->most_us = h->held_us = 0;
 }
@@ -29,20 +29,24 @@ void loophold_begin(loophold_t *h, uint32_t now_us) {
 // Runs some thirty times a pass: a few additions and compares, no more.
 void loophold_mark(loophold_t *h, loop_part_t part, uint32_t now_us) {
     uint32_t took = now_us - h->since_us;
-    if (!h->expected) {
+    if (!h->expected || h->fault) {
         h->held_us += took;
         if (took > h->most_us) {
             h->most_us = took;
             h->most_part = h->part;
         }
     }
-    h->expected = false;
+    h->expected = h->fault = false;
     h->part = (uint8_t)part;
     h->since_us = now_us;
 }
 
 void loophold_expected(loophold_t *h) {
     h->expected = true;
+}
+
+void loophold_fault(loophold_t *h) {
+    h->fault = true;
 }
 
 bool loophold_end(loophold_t *h, uint32_t now_us, uint32_t now_min, char line[LOOPHOLD_LINE]) {
