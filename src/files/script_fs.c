@@ -27,8 +27,9 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
     }
     if (!sdcard_mount(sh))
         return false;
-    if (asdir_check(files_cred(sh), name, path) != FS_OK) {
-        shell_eprintf(sh, "sh: %s: %s\n", name, fs_strerror(FS_NOTDIR));
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, name, path);
+    if (err != FS_OK) {
+        shell_eprintf(sh, "sh: %s: %s\n", name, fs_strerror(err));
         return false;
     }
     files_warn_untrusted(sh, "sh", path);     // root's shell runs it with root's rights
