@@ -69,7 +69,8 @@ static inline word_kind_t word_kind(const words_t *w, int i) {
 const char *words_unsupported(const char *line);
 
 // Split `line` in place. Returns NULL, or why not: words_unsupported()'s texts (`line` is as it
-// was then), "unmatched quote", "line ends in \", "too many words". `line` is unusable after an error (partly rewritten), and so is `w`.
+// was then), "unmatched quote", "line ends in \", "too many words". `line` is
+// unusable after one of those (partly rewritten), and `w` after any.
 // `w` gets its own storage: v and kind point into it, cap is SHELL_WORDS_MAX.
 //
 // The contract callers rely on: every plain word is NUL-terminated inside the input's bytes

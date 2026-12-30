@@ -243,7 +243,7 @@ QUOTING
     in Lua code or an '->' in a message would write a file. Nothing else is
     special but '~' (HOME) and wildcards (PATTERNS): no variables, no #.
 
-    ';', '&&', '||', '<', '2>' and '2>&1' aren't supported. A line with one
+    ';', '&&', '||', '<', '2>' and '>&' aren't supported. A line with one
     outside quotes is refused and nothing of it runs: type one command a
     line. As plain words they would be arguments, and 'rm a && cp b c' would
     delete b and c. '&' works only as the last word of a line, after a space

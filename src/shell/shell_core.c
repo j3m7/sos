@@ -2243,7 +2243,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     pipeline_t *p = &sh->job.pipe;
     snprintf(p->name, sizeof(p->name), "%s%.*s", named, (int)sizeof(p->name) - 6, cmd);  // cut to fit
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
-    // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
+    // ends in " &" (or is "&"), and the split's last word is "&". It refuses a bare one elsewhere.
     size_t len = strlen(cmd);
     bool amp = shell_line_amp(cmd);
     char line[SHELL_JOB_LINE] = "";         // the line without it, for `jobs` and notices

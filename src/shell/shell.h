@@ -671,8 +671,7 @@ bool shell_captured_for_view(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
 // '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
-// word like any other. Any other bare '&' the
-// split refuses (words_unsupported()).
+// word like any other. A bare '&' anywhere else the split refuses (words_unsupported()).
 bool shell_line_amp(const char *text);
 
 // Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as

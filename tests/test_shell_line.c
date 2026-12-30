@@ -1489,6 +1489,7 @@ static const struct {
     // space), U+00A0 and U+3000 (spaces that don't separate words), U+FEFF; then a plain one.
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
+    {"/signs", {"a&b;c<d"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -8749,6 +8750,9 @@ TEST(home_tab) {
     snprintf(sh.cwd, sizeof(sh.cwd), "/tilde");
     type("cat \t");
     CHECK(line_is("cat \\~odd "));
+    start_alice();
+    type("cat /signs/\t");                      // what the line would refuse goes in escaped
+    CHECK(line_is("cat /signs/a\\&b\\;c\\<d "));
     start_alice();
     bn_tab = true;                              // an app by its path: file names follow
     type("~/tools/bn-x ~/no\t");
