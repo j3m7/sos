@@ -296,9 +296,15 @@ static bool ends_the_line(const pipe_stage_t *st) {
 static void grep_end(pipe_stage_t *st) {
     grep_t *g = grep_of(st);
     grep_flush(g);
-    if (!g->found && ends_the_line(st)) {   // no line: failed, as in sh
-        st->pipe->sh->job.failed = true;
-        st->pipe->sh->job.status = SHELL_FAILED;
+    if (!ends_the_line(st))
+        return;
+    shell_job_t *job = &st->pipe->sh->job;
+    if (!g->found) {                        // no line: failed, as in sh
+        job->failed = true;
+        job->status = SHELL_FAILED;
+    } else if (g->quiet && st->pipe->file_form) {   // GNU's: a match counts, whatever file wasn't there
+        job->failed = st->pipe->failed = false;
+        job->status = SHELL_OK;
     }
 }
 

@@ -19,7 +19,8 @@ DESCRIPTION
     -v    the lines without the text instead
     -i    upper and lower case alike (ASCII letters only)
     -n    each line starts with its number in the output and a ':'
-    -q    show nothing; only whether a line was found counts (below)
+    -q    show nothing; only whether a line was found counts (below), also
+          when another file couldn't be read
 
     Options can be joined ('-vn') and may follow the text. Another one is
     refused. A text that starts with '-' goes behind '--': 'grep -- -x'.

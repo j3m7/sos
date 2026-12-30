@@ -11623,6 +11623,8 @@ TEST(a_list_runs_the_parts_sh_would) {
         {"grep -q two /a.txt && say b", "cat-files grep /a.txt|say b", 0},
         {"grep -q zz /a.txt && say b", "cat-files grep /a.txt", 1},
         {"grep o /a.txt /gone && say b", "cat-files grep /a.txt /gone", 1},
+        {"grep -q o /gone /a.txt && say b", "cat-files grep /gone /a.txt|say b", 0},
+        {"grep -q zz /gone /a.txt && say b", "cat-files grep /gone /a.txt", 1},
         {"grep -x o /a.txt || say b", "", 2},
         {"say a | grep zz && say b", "say a", 1},
         {"say a | grep a && say b", "say a|say b", 0},
