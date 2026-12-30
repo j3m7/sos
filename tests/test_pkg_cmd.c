@@ -1923,6 +1923,17 @@ TEST(not_signed_and_why) {
     CHECK(failed_calls == 1 && released() && !there("/home/alice/foil-1.0.tgz"));
     run("pkg pack /p/foil");
     HAS("/p/foil/k: a private key");
+    static const struct {
+        const char *text;
+        bool refused;
+    } first[] = {{"-----BEGIN EC PRIVATE KEY-----\n", true}, {"-----BEGIN PRIVATE KEY-----", true},
+                 {"-----BEGIN PUBLIC KEY-----\nPRIVATE KEY-----\n", false}, {"-----BEGIN PRIVATE KEY----", false}};
+    for (unsigned i = 0; i < sizeof(first) / sizeof(first[0]); i++) {
+        CHECK_EQ(fs_mem_put("/p/foil/k", first[i].text, strlen(first[i].text)), FS_OK);
+        run("pkg pack -f /p/foil");
+        CHECK_EQ(failed_calls, first[i].refused);
+    }
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/alice/foil-1.0.tgz"), FS_OK);
     // New keys: too short, not the same twice, given up, no random numbers, the board not fit to make one.
     static const char *const pass[][3] = {{"short", NULL, "at least 8"}, {"a passphrase", "a passphrasE", "differ"},
                                           {NULL, NULL, "stopped"}, {"a passphrase", NULL, "stopped"}};

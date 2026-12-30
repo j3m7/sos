@@ -384,6 +384,18 @@ static const char *end_item(job_t *j, uint8_t sha256[WC_SHA256_DIGEST_SIZE]) {
     return bad ? "the hash failed" : NULL;
 }
 
+// OpenSSH's, or a PEM file's, as those that sign firmware: "-----BEGIN [<kind> ]PRIVATE KEY-----".
+static bool is_private_key(const uint8_t *text, size_t n) {
+    static const char begin[] = "-----BEGIN ", end[] = "PRIVATE KEY-----";
+    const size_t b = sizeof(begin) - 1, e = sizeof(end) - 1;
+    if (n < b + e || memcmp(text, begin, b) != 0)
+        return false;
+    for (size_t i = b; i + e <= n && i < 64 && text[i] != '\n'; i++)
+        if (!memcmp(text + i, end, e))
+            return true;
+    return false;
+}
+
 static bool hash(shell_t *sh, job_t *j) {
     if (j->at == j->files) {
         j->state = BEGIN;
@@ -394,8 +406,7 @@ static bool hash(shell_t *sh, job_t *j) {
     const char *why = j->in_open ? NULL : open_item(j, f);
     if (!why)
         why = read_item(j, &n);
-    static const char private[] = "-----BEGIN OPENSSH PRIVATE KEY-----";
-    if (!why && j->got == n && n >= sizeof(private) - 1 && !memcmp(j->buf, private, sizeof(private) - 1))
+    if (!why && j->got == n && is_private_key(j->buf, n))
         why = "a private key: whoever gets the package would have it";
     if (!why && n && j->got == n)               // the first piece
         f->program = !strncmp(f->path, "bin/", 4) || (n > 1 && !memcmp(j->buf, "#!", 2));
