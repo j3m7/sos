@@ -415,7 +415,7 @@ TEST(one_of_two) {
     core1_place_stop(p);
     CHECK_EQ(rings, 1);                 // it may be waiting while the other one computes
     CHECK(!q->stop && !core1_places_stopping());
-    CHECK(core1_places_ending() && !core1_places_refusal());     // another place is free
+    CHECK(core1_places_ending() && !core1_places_refusal(false));     // another place is free
     until_marked(p);
     CHECK(!q->mark);
     p->state = CORE1_DONE;
@@ -424,7 +424,7 @@ TEST(one_of_two) {
     core1_place_give(p);
     CHECK_EQ(gives, 1);
     CHECK_EQ(core1_task.state, CORE1_RUNNING);
-    CHECK(!core1_places_ending() && !core1_places_refusal());
+    CHECK(!core1_places_ending() && !core1_places_refusal(false));
     p = begin_place("/three", cut_text);        // its place is free again
     CHECK(p && p != q);
     p->state = q->state = CORE1_DONE;
@@ -439,22 +439,23 @@ TEST(one_of_two) {
 TEST(one_of_all) {
     core1_place_t *p[CORE1_PLACES];
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
-        CHECK(!core1_places_refusal());
+        CHECK(!core1_places_refusal(false));
         p[i] = begin_place("/prog", cut_text);
         for (unsigned k = 0; k < i; k++)
             CHECK(p[k] != p[i]);
     }
     CHECK(!core1_place_take(&(core1_mem_want_t){0}));
-    CHECK(strstr(core1_places_refusal(), "no place for another program"));
+    CHECK(strstr(core1_places_refusal(false), "no place for another program"));
+    CHECK(strstr(core1_places_refusal(true), "no place for another script"));
     core1_place_t *one = p[CORE1_PLACES / 2];
     core1_place_stop(one);
-    CHECK(core1_places_ending() && strstr(core1_places_refusal(), "still stopping a program"));
+    CHECK(core1_places_ending() && strstr(core1_places_refusal(false), "still stopping a program"));
     until_marked(one);
     for (unsigned i = 0; i < CORE1_PLACES; i++)
         CHECK(p[i] == one || (!p[i]->mark && !p[i]->stop));
     one->state = CORE1_DONE;
     core1_place_give(one);
-    CHECK(!core1_places_refusal());
+    CHECK(!core1_places_refusal(false));
     CHECK(begin_place("/next", cut_text) == one);
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         CHECK_EQ(core1_task.state, CORE1_RUNNING);
@@ -474,7 +475,7 @@ TEST(a_stop_for_the_whole_task) {
     CHECK_EQ(rings, 1);
     p->state = CORE1_DONE;
     CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // nothing starts in it any more
-    CHECK(strstr(core1_places_refusal(), "still stopping"));
+    CHECK(strstr(core1_places_refusal(false), "still stopping"));
     until_marked(q);
     q->state = CORE1_DONE;
     core1_poll();

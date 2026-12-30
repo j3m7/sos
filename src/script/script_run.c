@@ -51,7 +51,7 @@ const char *script_run_refusal(const core1_kind_t *k) {
     // Code without privilege can go Non-secure: what keeps that from the flash and OTP is read before each start.
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP";
-    return core1_places_refusal();
+    return core1_places_refusal(true);
 }
 
 bool script_run_stack(void) {

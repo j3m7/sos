@@ -298,7 +298,7 @@ static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
 static const char *start(const u_prog_t *p) {
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP (core1 box check)";
-    const char *no = core1_places_refusal();
+    const char *no = core1_places_refusal(true);
     if (no)
         return no;
     core1_mem_want_t want = {.tag = HEAP_HEALTH, .priv = sizeof(core1_user_t), .told = 32, .stack = 4096, .block = 64,

@@ -298,7 +298,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     for (const prog_t *q = progs; q < progs + PROGS; q++)
         if (q->task && q->owner == sh && sh->job.chain && q->line == sh->job.chain)
             return "a program can't be piped into another";
-    why = core1_places_refusal();
+    why = core1_places_refusal(false);
     if (why)
         return why;
     const fs_cred_t *cred = files_cred_own(script_uid(sh));
@@ -1100,7 +1100,7 @@ bool native_stopping(void) {
 }
 
 bool native_has_room(void) {
-    return core1_places_on() && !core1_places_refusal();
+    return core1_places_on() && !core1_places_refusal(false);
 }
 
 bool native_stop_user(uint16_t uid) {

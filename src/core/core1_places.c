@@ -172,7 +172,7 @@ bool core1_places_ending(void) {
     return false;
 }
 
-const char *core1_places_refusal(void) {
+const char *core1_places_refusal(bool script) {
     if (!core1_kind())
         return NULL;
     if (!core1_places_on())
@@ -183,7 +183,8 @@ const char *core1_places_refusal(void) {
         if (!own[i].mem.block)
             return NULL;
     return core1_places_ending() ? "core 1 is still stopping a program: try again in a second"
-                                 : "core 1 has no place for another program ('ps')";
+         : script              ? "core 1 has no place for another script ('ps')"
+                               : "core 1 has no place for another program ('ps')";
 }
 
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {

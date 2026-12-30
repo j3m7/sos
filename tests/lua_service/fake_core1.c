@@ -79,7 +79,7 @@ static int state(void) { return place.state; }
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
 uint32_t runid_next(void) { static uint32_t n; return ++n; }
 bool core1_places_stack_take(void) { return true; }
-const char *core1_places_refusal(void) { return place.state == CORE1_IDLE ? NULL : "core 1 has no place"; }
+const char *core1_places_refusal(bool script) { (void)script; return place.state == CORE1_IDLE ? NULL : "core 1 has no place"; }
 void core1_memory_give(void) {}
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     if (place.state != CORE1_IDLE || memory.block || !core1_mem_take(want, &memory))

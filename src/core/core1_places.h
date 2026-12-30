@@ -123,7 +123,7 @@ typedef struct {
 // Core 1 is the places' now.
 bool core1_places_on(void);
 // Why core1_place_take() can't have one now, whatever the memory; NULL: it can.
-const char *core1_places_refusal(void);
+const char *core1_places_refusal(bool script);
 // Whether a program was told to stop and still has its place and memory.
 bool core1_places_ending(void);
 // A free place and its memory, and core 1's stack if this is the first, for its client to lay out before
