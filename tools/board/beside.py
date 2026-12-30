@@ -40,7 +40,8 @@ GAP_MS = 100            # three others with 10 ms each, a write to the flash amo
 CORE0_MS = 1000         # a file and a hash, also beside one that asks without end
 SETTLE_S = 1.5
 FAULT = r"^(lua|python): .*stopped: "
-STOP = r"^(lua|python): .*(interrupted|\('kill'\))"       # a fault says "stopped" as well
+# A stop can come in the middle of a line that the script prints: output.lua's digits.
+STOP = r"(?:^|\d)(lua|python): .*(interrupted|\('kill'\))"       # a fault says "stopped" as well
 STOP_PY = STOP + r"|^KeyboardInterrupt:"          # not caught: a traceback, whose last line this is
 CUT = r"cut off"
 HELD = r"^held$"
@@ -200,7 +201,7 @@ class Run:
         elif not why and opened:                  # the second one finds as many free as the first
             self.files = getattr(self, "files", opened[1])
             why = "" if self.files == opened[1] else f"{opened[1]} files, and {self.files} before"
-        return f"{why}: {out.strip()[-160:]!r}" if why else ""
+        return f"{why}: {out.strip()[-400:]!r}" if why else ""
 
     def group(self, name, cases, seconds):
         """The cases, one after another, while the watchers run; with --watch none a watcher after each. None: neighbours()."""
@@ -263,7 +264,7 @@ class Run:
                 self.finish(self.hostile, 10)
             came_back = bool(re.search(rf"^{THROUGH}\b", out, re.M))
             good = came_back if may else not came_back and re.search(FAULT, out, re.M)
-            self.say(good, f"own, {how} {part}, which {'may' if may else 'must not'} work{'' if good else f': {out.strip()[-160:]!r}'}")
+            self.say(good, f"own, {how} {part}, which {'may' if may else 'must not'} work{'' if good else f': {out.strip()[-400:]!r}'}")
         up2, resets2 = self.state()
         self.say(up2 - up >= self.clock() - at - 5 and resets2 == resets, f"own: no restart, core 1 reset {resets2 - resets} times")
 
@@ -336,14 +337,17 @@ def main():
     run = Run(connect, args)
     if ids(run.root.run("ps")):
         sys.exit("something runs on core 1 already ('ps')")
+    if (args.python or "python" in steps) and "not allowed" in run.hostile.run("python -e \"print(1)\""):
+        sys.exit(f"{args.user} isn't in the group `python`, whose members may run it: this needs a user who is")
     if "no such" not in run.hostile.run("ls beside"):
         sys.exit("~/beside is there already: from a run that was stopped? Remove it first")
     print(run.root.run("version").strip().splitlines()[0], flush=True)
     files = [os.path.join(SCRIPTS, x) for x in ("keeps.lua", "keeps.py")]
     files += sorted(os.path.join(SCRIPTS, "hostile", x) for x in os.listdir(os.path.join(SCRIPTS, "hostile")) if x.endswith((".lua", ".py")))
+    where = {os.path.basename(f): f for f in files}
     try:
         run.hostile.run("mkdir beside")
-        put = [f"put {f} beside/{os.path.basename(f)}" for f in files] + [f"put {SCRIPTS}/hello.txt beside/hello.txt"]
+        put = [x for f in where for x in (f"put {where[f]} beside/{f}", f"chmod 755 beside/{f}")] + [f"put {SCRIPTS}/hello.txt beside/hello.txt"]
         if args.watch in ("program", "both"):
             put += [f"put {WATCH} beside/watch", "chmod 755 beside/watch"]
         p = subprocess.run(["sftp", *key, "-o", "BatchMode=yes", "-b", "-", f"{args.user}@{host}"], input="\n".join(put) + "\n",
