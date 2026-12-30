@@ -17,6 +17,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loopwake.h"
 #ifdef SOS_CRON_PSRAM
 #include "core/psheap.h"
 #endif
@@ -141,8 +142,9 @@ bool cron_port_clock_checked(void) {
 int64_t cron_port_now(void) {
     return now_t;
 }
+static uint64_t next_minute_us;
 uint64_t cron_port_next_minute_us(void) {
-    return 0;
+    return next_minute_us;
 }
 static int64_t dst_at;               // non-zero: dst_step more from then on (a DST change)
 static int32_t dst_step = 3600;
@@ -2857,6 +2859,119 @@ TEST(user_del_removes_the_entries_and_stops_the_task) {
     cron_reset();
 }
 
+// `cron off --stop` in a task's own line, or in a script it runs, turns cron off and lets that
+// task finish: its runner is in use.
+TEST(off_stop_in_a_task_lets_it_finish) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- cron off --stop", "entry 1 added"));
+    log_clear();
+    CHECK(run_now(1));
+    pass(1);
+    CHECK(off);
+    CHECK(!cron_task_running());
+    CHECK(in_log("cron: off (this task finishes: it can't stop itself)"));
+    CHECK(in_log("cron: entry 1 'cron off --stop' ended: ok"));
+    CHECK(says(&con, &con_chan, "cron on", "cron: on"));
+    ff_put("/var/conf/o.sh", "cron off --stop\nsay after it\n");
+    CHECK(says(&con, &con_chan, "cron add every 1h -- sh /var/conf/o.sh", "entry 2 added"));
+    log_clear();
+    CHECK(run_now(2));
+    pass(5);
+    CHECK(off);
+    CHECK(!cron_task_running());
+    CHECK(in_log("after it"));
+    CHECK(in_log("cron: entry 2 'sh /var/conf/o.sh' ended: ok"));
+    off = false;
+    cron_reset();
+}
+
+// A task is its user's while it runs, its entry deleted or not: they see and stop it, and it goes
+// with them.
+TEST(a_task_keeps_its_owner_when_its_entry_is_deleted) {
+    fresh();
+    for (int i = 0; i < 2; i++) {
+        CHECK(as_says(1000, "cron add every 1h -- slow", "entry 1 added"));
+        CHECK(as_says(1000, "cron run 1", "queued"));
+        cron_poll();
+        CHECK(cron_task_running());
+        CHECK(as_says(1000, "cron del 1", "(its running task finishes)"));
+        CHECK(as_says(1000, "cron status", "running: entry 1 'slow'"));
+        CHECK(as_says(1001, "cron status", "running: nothing of yours"));
+        CHECK(as_says(1001, "cron stop", "no task is running"));
+        bool stopped = false;
+        if (i) {
+            CHECK_EQ(cron_user_removed(1001, &stopped), 0);     // another user: untouched
+            CHECK(!stopped && cron_task_running());
+            CHECK_EQ(cron_user_removed(1000, &stopped), 0);     // no entry is left to remove
+            CHECK(stopped);
+        } else {
+            CHECK(as_says(1000, "cron stop", "entry 1 stopped"));
+        }
+        CHECK(!cron_task_running());
+    }
+    cron_reset();
+}
+
+// A line with a NUL byte doesn't load and is kept, byte for byte, and so is all that follows it.
+TEST(a_nul_byte_in_the_table_loses_no_line) {
+    fresh();
+    static const char text[] = "1 every 1h on say one\n2 every 1h on say two\0x\n"
+                               "3 every 1h on say three\n# a comment\n";
+    memcpy(tab_file, text, sizeof(text));
+    tab_len = (int)sizeof(text) - 1;
+    cron_reset();
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab:2: it has a NUL byte; not loaded"));
+    CHECK(in_log("cron: 2 entries loaded"));
+    CHECK(lists(0, "not loaded, kept in the file: 2 every 1h on say two"));
+    CHECK(lists(0, "not loaded, kept in the file: # a comment"));
+    CHECK(says(&con, &con_chan, "cron add every 2h -- say four", "entry 4 added"));   // 2 is kept
+    static const char saved[] = "1 every 1h on say one\n3 every 1h on say three\n"
+                                "4 every 2h on say four\n2 every 1h on say two\0x\n# a comment\n";
+    CHECK_EQ(tab_len, (int)sizeof(saved) - 1);
+    CHECK(!memcmp(tab_file, saved, sizeof(saved) - 1));
+    CHECK(says(&con, &con_chan, "cron del 2", "deleted 1 line numbered 2 that didn't load"));
+    CHECK(!strcmp(tab_file, "1 every 1h on say one\n3 every 1h on say three\n"
+                            "4 every 2h on say four\n# a comment\n"));
+    cron_reset();
+}
+
+// A table that can't be read asks for a pass at its next try only while a card is in: without one
+// there is nothing to try, and a time that has passed would keep the loop awake.
+TEST(an_unread_table_without_a_card_lets_the_loop_sleep) {
+    fresh();
+    cron_reset();
+    read_fails = "card error";
+    next_minute_us = UINT64_MAX;                // nothing else to wake for
+    cron_poll();
+    (void)loop_pass_begin();
+    cron_poll();
+    CHECK(loop_due_at() > now_us && loop_due_at() <= now_us + 3600 * 1000000ull);
+    card = 0;
+    pass(100);
+    (void)loop_pass_begin();
+    cron_poll();
+    CHECK(loop_due_at() > now_us);
+    read_fails = NULL;
+    next_minute_us = 0;
+    cron_reset();
+}
+
+// Without memory for the scripts' names the warning still comes, as a count.
+TEST(the_open_script_warning_without_memory) {
+    fresh();
+    ff_put("/var/conf/w.sh", "say w\n");
+    untrusted_path = "/var/conf/w.sh";
+    untrusted_why = "is open";
+    allocs_fail_from = 400;
+    allocs_fail_below = 2000;
+    CHECK(as_says(0, "cron add every 1h -- sh /var/conf/w.sh",
+                  "cron: warning: 1 script the line runs can be changed by others too"));
+    allocs_fail_from = allocs_fail_below = 0;
+    cron_reset();
+}
+
 
 // --- turns, the user's own log and notices, an unadopted card (§8.1) ---------------------------
 
@@ -3203,6 +3318,11 @@ TEST_MAIN(
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);
     RUN(user_del_removes_the_entries_and_stops_the_task);
+    RUN(off_stop_in_a_task_lets_it_finish);
+    RUN(a_task_keeps_its_owner_when_its_entry_is_deleted);
+    RUN(a_nul_byte_in_the_table_loses_no_line);
+    RUN(an_unread_table_without_a_card_lets_the_loop_sleep);
+    RUN(the_open_script_warning_without_memory);
     RUN(a_waiting_entry_runs_at_its_turn_not_skipped);
     RUN(users_take_turns_after_root);
     RUN(two_users_alternate);

@@ -729,6 +729,7 @@ add_test(NAME pwrbtn COMMAND test_pwrbtn)
 
 add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_poweroff PRIVATE SOS_UPDATE_INSTALL=1)
 add_test(NAME poweroff COMMAND test_poweroff)
 
 add_executable(test_restart test_restart.c ${SOS_ROOT}/src/core/restart.c)
