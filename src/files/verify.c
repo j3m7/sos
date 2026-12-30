@@ -184,8 +184,9 @@ static void cmd_verify(shell_t *sh, int argc, char **argv) {
         j->key_name = memcpy(j->names + n, key, k);
         j->has_key = true;
         j->key = path_resolve(sh->cwd, key, path, sizeof(path)) ? keyload_open(files_cred(sh), path, &why) : NULL;
-        if (j->key && asdir_check(files_cred(sh), key, path) != FS_OK) {
-            why = fs_strerror(FS_NOTDIR);
+        fs_err_t walk = j->key ? asdir_check(files_cred(sh), sh->cwd, key, path) : FS_OK;
+        if (walk != FS_OK) {
+            why = fs_strerror(walk);
             keyload_free(j->key);
             j->key = NULL;
         }
@@ -200,7 +201,7 @@ static void cmd_verify(shell_t *sh, int argc, char **argv) {
     if (!path_resolve(sh->cwd, image, path, sizeof(path))) {
         why = "path too long";
     } else {
-        fs_err_t err = asdir_check(files_cred(sh), image, path);
+        fs_err_t err = asdir_check(files_cred(sh), sh->cwd, image, path);
         if (err == FS_OK)
             err = fs_open(&j->f, files_cred(sh), path, FS_O_READ);
         why = err == FS_OK ? NULL : fs_strerror(err);

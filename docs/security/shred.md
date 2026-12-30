@@ -128,8 +128,11 @@ next blank page, by the burn's own rules but without its BOOTSEL button. It open
 at its console first can set it up; they get none of the old data, and it runs only firmware signed with the trusted keys.
 
 - **If it can't be made or written now,** and the next page is blank and can be used, the record stays, and the next start
-  tries again. The console says so, every 10 s. That start erases the card in the slot again, whichever it is.
+  tries again. The console says so and why, every 10 s. That start erases the card in the slot again, whichever it is.
   Two faults in one page's marker, or an earlier page that can't be locked, end it: the console stays locked.
+- **If the chip refuses the old secret's marker twice,** the rest of its page is overwritten all the same. The page then
+  still counts as holding a secret, so no new one is written, and the board has no keys: the console says that not all
+  is done and that the board can't be used again. It isn't tried again, as a cell that never takes would do so for ever.
 - **There are three pages.** `secure` uses one, so a board can be shredded twice and used again.
 - **A power cut while the new secret is written costs a page.** The next start overwrites what was written, so that the page
   is passed over, and uses the next. If that was the last one, the console stays locked, for good.
