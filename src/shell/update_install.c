@@ -28,6 +28,7 @@
 #include "core/updwrite.h"
 #include "cron/cron.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
@@ -352,8 +353,7 @@ static void run(shell_t *sh, job_t *j) {
 
 void update_back(shell_t *sh) {
     static const char name[] = "the older firmware";
-    if (refused(sh, updrun_damaged() ? "the firmware in flash is damaged, and a restart might find "
-                                       "none: flash the board over USB" : NULL))
+    if (refused(sh, updrun_no_restart()))
         return;
     if (updrun_on_trial()) {
         shell_printf(sh, "restarting into the firmware from before\n");
@@ -392,7 +392,9 @@ void update_install(shell_t *sh, const char *name) {
     // SRAM: flash is programmed from it, and can't be from the PSRAM.
     size_t len = strlen(name) + 1;
     job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + len);
-    fs_err_t err = j ? fs_open(&j->f, files_cred(sh), path, FS_O_READ) : FS_OK;
+    fs_err_t err = j ? asdir_check(files_cred(sh), name, path) : FS_OK;
+    if (j && err == FS_OK)
+        err = fs_open(&j->f, files_cred(sh), path, FS_O_READ);
     if (!j || err != FS_OK) {
         shell_eprintf(sh, "update: %s: %s\n", name, j ? fs_strerror(err) : "out of memory");
         shell_job_failed(sh);

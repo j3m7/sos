@@ -32,7 +32,9 @@ typedef struct {
 
 /* How much longer the driver waits, after an erase's own time, before it calls the card stuck:
  * 10 minutes. */
+#ifndef SD_ERASE_BUSY_LIMIT_MS         // a host test has a shorter one
 #define SD_ERASE_BUSY_LIMIT_MS 600000u
+#endif
 
 /* Called about every 100 ms while the driver waits for an erase. The driver declares it weak:
  * a program that defines it (src/files/sdcard.c feeds a heartbeat) is called, else nothing. */

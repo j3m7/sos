@@ -23,19 +23,23 @@ void keyload_free(keyload_t *k) {
 static const char *load(keyload_t *k, fs_file_t *f) {
     fs_stat_t st;
     size_t len = 0, got;
-    if (fs_size(f) > sizeof(k->text))
+    if (fs_size(f) > KEYFILE_MAX)
         return keyfile_result_text(KEYFILE_NONE);
+    uint8_t *text = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, KEYFILE_MAX);
+    if (!text)
+        return "out of memory";
     fs_err_t err = fs_fstat(f, &st);
     do {                                // a read may give less than was asked for
         got = 0;
         if (err == FS_OK)
-            err = fs_read(f, k->text + len, sizeof(k->text) - len, &got);
+            err = fs_read(f, text + len, KEYFILE_MAX - len, &got);
         len += got;
-    } while (err == FS_OK && got && len < sizeof(k->text));
+    } while (err == FS_OK && got && len < KEYFILE_MAX);
+    keyfile_result_t r = err == FS_OK ? keyfile_parse(text, len, &k->key) : KEYFILE_NONE;
+    wc_ForceZero(text, KEYFILE_MAX);
+    heap_release(HEAP_FILES, text);
     if (err != FS_OK)
         return fs_strerror(err);
-    keyfile_result_t r = keyfile_parse(k->text, len, &k->key);
-    wc_ForceZero(k->text, sizeof(k->text));
     k->shared = k->key.has_private && (st.mode & 077);
     return r == KEYFILE_OK ? NULL : keyfile_result_text(r);
 }

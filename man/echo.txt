@@ -6,8 +6,9 @@ SYNOPSIS
 
 DESCRIPTION
     Prints the text and a newline. The words are printed with single spaces
-    between them; quote the text to keep its spaces or to print a '|', '>' or
-    an apostrophe: echo "a   b", echo "it's" (QUOTING in 'man intro').
+    between them; quote the text to keep its spaces or to print an
+    apostrophe or one of | > < & ;: echo "a   b", echo "it's" (QUOTING in
+    'man intro').
 
     '> <file>' after it is the shell's, as after any command: 'echo hi >
     /x.txt' writes the line to the file (replacing it), and '>> /x.txt'

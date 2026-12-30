@@ -402,6 +402,11 @@ static void lines(void) {
     run("du /nosuch");
     CHECK_OUT("du: /nosuch: no such file\n");
     CHECK_EQ(failed_calls, 1);
+    run("du /t/a/b/f/");                    // as du: cannot access 'f/': Not a directory
+    CHECK_OUT("du: /t/a/b/f/: not a directory\n");
+    CHECK_EQ(failed_calls, 1);
+    run("du -s /t/");
+    CHECK_HAS("  /t/ (1 file, 4 directories)\n");
     run("du -x");
     CHECK_OUT("usage: du [-s] [-b] [<path>...]\n");
     card_end();
