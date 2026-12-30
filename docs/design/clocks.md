@@ -172,14 +172,16 @@ groups.
 ## 10. The flash's clock and read mode
 
 The boot ROM leaves the flash at the system clock over 3, with a command byte (8 clocks) before each read
-that doesn't follow the last. **A Plus 2 W image sets up its own mode at boot,** the SDK's for this chip
-(`PICO_EMBED_XIP_SETUP`, `boot2_w25q080.S`): the system clock over 2, and no command byte ("continuous
+that doesn't follow the last. **A Plus 2 W image sets up its own mode at boot,** `config/flash/boot2_plus2w.S`
+(the SDK's `boot2_w25q080.S`, linked in by `PICO_EMBED_XIP_SETUP`, with two changes): the system clock over 2, and no command byte ("continuous
 read"). At 218 MHz that is 109 MHz, of the chip's 133. The Pico 2 W keeps the boot ROM's.
 
-- **At boot** the start-up code runs it from RAM, at 150 MHz, before `main()`. The divider is the same at
+- **The chip rests between two reads** for half a clock of its bus and two system clocks, 13.8 ns at 218 MHz. It
+  needs 10 (tSHSL1, Winbond W25Q128JV-DTR data sheet, revision C). The SDK's own setup gives it 4.6 there.
+- **At boot** the start-up code runs it from RAM, before `main()` and before the clocks are set. The divider is the same at
   every system clock on the list, so the switch (§6) doesn't touch it.
-- **After every flash write** the SDK runs it again, from its copy in RAM (`boot2_copyout`, filled by
-  `memguard_boot()`). The flash commands of the ROM work in the plain mode, which `flash_exit_xip()` goes
+- **After every flash write** the SDK runs it again, from its copy in RAM (`boot2_copyout`, filled
+  before `memguard_boot()` protects it). The flash commands of the ROM work in the plain mode, which `flash_exit_xip()` goes
   back to first. Confirming an update (ota.md §7) puts the registers back as well.
 - **A reset** needs nothing: the boot ROM takes the flash out of the mode before it reads.
 
