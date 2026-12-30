@@ -160,6 +160,17 @@ void cron_port_show(int64_t t, char *buf, unsigned len) {
 uint32_t cron_port_card(void) {
     return card;
 }
+static uint32_t mounts_to;          // cron_port_mount() mounts this card; 0: none is in
+static bool mount_fails;            // one is in, and can't be mounted
+static int mount_tries;
+cron_mount_t cron_port_mount(void) {
+    mount_tries++;
+    CHECK_EQ(card, 0);
+    if (mount_fails)
+        return CRON_MOUNT_FAILED;
+    card = mounts_to;
+    return card ? CRON_MOUNTED : CRON_MOUNT_NONE;
+}
 static bool not_adopted;            // the card isn't adopted: no entry starts
 bool cron_port_card_adopted(void) {
     return !not_adopted;
@@ -987,6 +998,31 @@ TEST(sd_adopt_switches_every_entry_off) {
     CHECK(!memcmp(kept, tab_file, sizeof(kept)));
     tab_write_fails = NULL;
     not_adopted = false;
+    cron_reset();
+}
+
+// What cron refuses fails the line; what it does, or had done already, doesn't.
+TEST(a_refusal_fails_the_line) {
+    static const struct { const char *line; bool fails; } l[] = {
+        {"cron", false}, {"cron status", false}, {"cron stop", false}, {"cron nosuch", true}, {"cron on x", true},
+        {"cron add", true}, {"cron add every 1x -- say a", true}, {"cron add -u nobody every 1m -- say a", true},
+        {"cron add every 1d -- say a", false}, {"cron del", true}, {"cron del 9", true}, {"cron run 9", true},
+        {"cron enable 1", false}, {"cron disable 1", false}, {"cron run 1", false}, {"cron run 1", true},
+        {"cron del 1", false}, {"cron del 1", true},
+    };
+    fresh();
+    for (size_t i = 0; i < sizeof(l) / sizeof(l[0]); i++) {
+        type(&con, &con_chan, l[i].line);
+        if (con.job.failed != l[i].fails)
+            fprintf(stderr, "%s: failed is %d\n", l[i].line, con.job.failed);
+        CHECK_EQ(con.job.failed, l[i].fails);
+    }
+    read_fails = "card error";
+    card = 3;
+    cron_poll();
+    type(&con, &con_chan, "cron");
+    CHECK(con.job.failed);
+    read_fails = NULL;
     cron_reset();
 }
 
@@ -2195,6 +2231,100 @@ TEST(kept_lines_and_del_and_room) {
     cron_reset();
 }
 
+// The card is gone, unmounted by nobody's hand, and an entry comes due: the card that is in is mounted and its
+// table read before anything starts.
+TEST(an_entry_starts_from_the_table_of_the_card_that_is_in) {
+    static const struct { const char *tab; bool one, two; } on_card[] = {
+        {"1 every 1d on say other\n", false, false},                           // other lines
+        {"1 every 1m user=1000 on say one\n2 every 1m on say two\n", false, true},      // another user's
+        {"1 every 1m off say one\n2 every 1m on say two\n", false, true},
+        {"1 every 1m on say one\n2 every 1m on say two\n", true, true},         // the same
+        {NULL, false, false},                                                 // it can't be read
+        {"", true, true},                                                     // no card at all
+    };
+    enum { UNREAD = 4, NONE = 5 };
+    for (int which = 0; which <= NONE; which++) {
+        fresh();
+        CHECK(says(&con, &con_chan, "cron add every 1m -- say one", "added"));
+        CHECK(says(&con, &con_chan, "cron add every 1m -- say two", "added"));
+        pass(50);
+        card = 0;
+        mounts_to = which == NONE ? 0 : 7;
+        mount_tries = 0;
+        read_fails = which == UNREAD ? "card error" : NULL;
+        if (which < UNREAD)
+            snprintf(tab_file, sizeof(tab_file), "%s", on_card[which].tab);
+        tab_len = (int)strlen(tab_file);
+        log_clear();
+        pass(6);                                        // both come due
+        CHECK_EQ(strstr(logged, "cron: entry 1 'say one' started") != NULL, on_card[which].one);
+        CHECK_EQ(strstr(logged, "cron: entry 2 'say two' started") != NULL, on_card[which].two);
+        CHECK_EQ(strstr(logged, "cron: entry 1 not started: ") != NULL, !on_card[which].one);
+        CHECK_EQ(strstr(logged, "cron: entry 2 not started: ") != NULL, !on_card[which].two);
+        CHECK(!strstr(logged, "say other"));
+        CHECK(mount_tries >= 1 && mount_tries <= 2);
+        read_fails = NULL;
+        mounts_to = 0;
+        cron_reset();
+    }
+    // `cron run`: an entry that is off, on that card too; and one it has otherwise.
+    for (int same = 0; same < 2; same++) {
+        fresh();
+        CHECK(says(&con, &con_chan, "cron add every 1d -- say one", "added"));
+        CHECK(says(&con, &con_chan, "cron disable 1", "disabled"));
+        CHECK(says(&con, &con_chan, "cron run 1", "queued"));
+        if (!same)
+            snprintf(tab_file, sizeof(tab_file), "1 every 1d off say other\n");
+        tab_len = (int)strlen(tab_file);
+        card = 0;
+        mounts_to = 7;
+        log_clear();
+        cron_poll();
+        CHECK(in_log(same ? "cron: entry 1 'say one' started" : "cron: entry 1 not started: "));
+        CHECK(same || !strstr(logged, "' started"));
+        mounts_to = 0;
+        cron_reset();
+    }
+}
+
+// A card is in, but can't be mounted: what is due waits, each once, and the card is tried once a minute. Then
+// that try works, or something else mounts it.
+TEST(entries_wait_for_a_card_that_cant_be_mounted) {
+    for (int other = 0; other < 2; other++) {
+        fresh();
+        CHECK(says(&con, &con_chan, "cron add every 1m -- say one", "added"));
+        CHECK(says(&con, &con_chan, "cron add every 1m -- say two", "added"));
+        CHECK(says(&con, &con_chan, "cron add every 1d -- say asked", "added"));
+        CHECK(says(&con, &con_chan, "cron disable 3", "disabled"));
+        pass(50);
+        card = 0;
+        mount_fails = true;
+        mounts_to = 7;
+        mount_tries = 0;
+        log_clear();
+        CHECK(says(&con, &con_chan, "cron run 3", "queued"));
+        pass(240);
+        CHECK(!strstr(logged, "' started"));
+        CHECK(in_log("cron: entries wait: the card can't be mounted"));
+        CHECK(mount_tries >= 3 && mount_tries <= 5);
+        log_clear();
+        if (other) {
+            card = 7;
+            pass(3);
+        } else {
+            mount_fails = false;
+            pass(61);
+        }
+        CHECK(in_log("cron: entry 1 'say one' started"));
+        CHECK(in_log("cron: entry 2 'say two' started"));
+        CHECK(in_log("cron: entry 3 'say asked' started"));
+        CHECK(!strstr(logged, "not started"));
+        mount_fails = false;
+        mounts_to = 0;
+        cron_reset();
+    }
+}
+
 TEST(a_card_change_empties_the_queue) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1h limit=2 -- slow", "added"));
@@ -3302,6 +3432,7 @@ TEST_MAIN(
     RUN(add_checks);
     RUN(root_over_ssh_edits_the_table);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
+    RUN(a_refusal_fails_the_line);
     RUN(nothing_runs_from_a_card_that_isnt_adopted);
     RUN(sd_adopt_switches_every_entry_off);
     RUN(sd_adopt_is_refused_while_lines_dont_load);
@@ -3333,6 +3464,8 @@ TEST_MAIN(
     RUN(a_deleted_running_entry_keeps_its_number);
     RUN(off_says_once_per_entry);
     RUN(kept_lines_and_del_and_room);
+    RUN(an_entry_starts_from_the_table_of_the_card_that_is_in);
+    RUN(entries_wait_for_a_card_that_cant_be_mounted);
     RUN(a_card_change_empties_the_queue);
     RUN(a_time_in_a_dst_gap_shows_the_change);
     RUN(a_task_short_of_the_reserve_is_refused);

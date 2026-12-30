@@ -27,6 +27,7 @@
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
 #define MARKER_MASK 0xFFFF0000u
+#define MOUNT_RETRY_US 60000000u    // a card that is in and can't be mounted
 #define CORE1_RETRY_US 100000u      // a program that was stopped is gone after about this
 #define CRON_LUA_GRACE_S 30        // a Lua task asked to stop has this long, then is let go
 #define WHAT_SHOWN 60               // the longest part of a task's line in a log message
@@ -125,6 +126,8 @@ static struct {
     size_t kept_len;                //   are, each with its '\n': written back after the entries
     uint8_t queue[CRON_MAX];        // entries due in the same tick, to start in turn
     unsigned queued;
+    bool no_card;                   // this poll found no card in the socket (table_follow())
+    uint64_t mount_us;              // a card is in, but couldn't be mounted: when to try again; 0: no
     uint8_t asked;                  // `cron run`'s entry: started by the next cron_poll(), at the
                                     //   main loop's depth rather than under the typed line
     uint32_t refused_card;          // the card not adopted that the log has said so for
@@ -626,11 +629,17 @@ bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
     return cron_is_runner(sh) && up < CRON_REBOOT_MIN_S;
 }
 
-// The crash marker of entry n: the magic, 8 bits of its line's FNV-1a hash and its number.
-static uint32_t marker_of(unsigned n) {
+// The FNV-1a hash of entry n's line.
+static uint32_t line_hash(unsigned n) {
     uint32_t h = 2166136261u;
     for (const char *c = tab[n - 1].what ? tab[n - 1].what : ""; *c; c++)
         h = (h ^ (unsigned char)*c) * 16777619u;
+    return h;
+}
+
+// The crash marker of entry n: the magic, 8 bits of its line's hash and its number.
+static uint32_t marker_of(unsigned n) {
+    uint32_t h = line_hash(n);
     return MARKER_MAGIC | ((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 0xffu) << 8 | n;
 }
 
@@ -1038,6 +1047,68 @@ static bool core1_ending(void) {
     return true;
 }
 
+// Reads the table of the card that is mounted. What waits keeps its turn if that table has it with the same line,
+// for the same user, and on; the rest is dropped, and logged.
+static void table_reload(uint32_t card) {
+    st.mount_us = 0;
+    struct { uint32_t line; uint16_t uid; } was[CRON_MAX];
+    uint8_t queue[CRON_MAX];
+    const unsigned queued = st.queued, asked = st.asked;
+    memcpy(queue, st.queue, sizeof(queue));
+    for (unsigned i = 0; i < CRON_MAX; i++) {
+        was[i].line = tab[i].used ? line_hash(i + 1) : 0;
+        was[i].uid = tab[i].uid;
+    }
+    st.unread = NULL;
+    st.card = card;
+    table_load();
+    for (unsigned i = 0; i <= queued; i++) {    // the last is `cron run`'s, which may be off
+        unsigned n = i < queued ? queue[i] : asked;
+        if (!n)
+            continue;
+        const entry_t *e = &tab[n - 1];
+        if (!e->used || line_hash(n) != was[n - 1].line || e->uid != was[n - 1].uid || (i < queued && !e->on))
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u not started: %s", n,
+                    st.unread ? "the card's table can't be read" : "the card's table has it no more, or off");
+        else if (i < queued)
+            st.queue[st.queued++] = queue[i];
+        else
+            st.asked = (uint8_t)asked;
+    }
+}
+
+// Before anything starts: the table is that of the card in the socket. With no card mounted (it failed, or was
+// taken out) the one that is in is mounted first, as an entry's own line would do, and its table read.
+// False: nothing may start now. A card is in but can't be mounted: what waits goes on waiting (tried
+// again after MOUNT_RETRY_US). With no card at all entries start: their lines may need none.
+static bool table_follow(void) {
+    uint32_t card = cron_port_card();
+    if (!st.card || card == st.card || (!card && st.no_card))
+        return true;
+    if (!card) {
+        uint64_t now = shell_now_us();
+        if (st.mount_us && now < st.mount_us)
+            return false;
+        cron_mount_t m = cron_port_mount();
+        st.no_card = m == CRON_MOUNT_NONE;      // one try a poll
+        if (st.no_card) {
+            st.mount_us = 0;
+            return true;
+        }
+        if (m == CRON_MOUNT_FAILED) {
+            if (!st.mount_us)
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                        "cron: entries wait: the card can't be mounted (tried every %u s)",
+                        (unsigned)(MOUNT_RETRY_US / 1000000u));
+            st.mount_us = shell_now_us() + MOUNT_RETRY_US;
+            return false;
+        }
+        card = cron_port_card();
+    }
+    table_reload(card);
+    return !st.unread;
+}
+
 // Entry n's turn. Its program may have nothing to run on: skipped, as an entry is that comes due while it runs.
 static void start_or_skip(unsigned n) {
     if (cron_port_core1() != CRON_CORE1_TAKEN || !line_of_program(tab[n - 1].what)) {
@@ -1051,7 +1122,9 @@ static void start_or_skip(unsigned n) {
 // The next of the waiting entries, while nothing runs: still there and on, cron still on.
 static void queue_start(void) {
     while (!run && st.queued) {
-        if (core1_ending())
+        if (core1_ending() || !table_follow())
+            return;
+        if (!st.queued)
             return;
         unsigned n = queue_next();
         queue_drop(n);
@@ -1093,6 +1166,8 @@ static void check_marker(void) {
 static void poll_due(void) {
     if (st.unread && cron_port_card())      // without a card there is nothing to read again
         loop_due(st.unread_us + st.retry_us);
+    if (st.mount_us && !run && !cron_port_card() && (st.queued || st.asked))
+        loop_due(st.mount_us);
     if (!run)
         return;
     if (run->lua && run->stop[0])           // asked to stop already: the limit may be past
@@ -1103,13 +1178,14 @@ static void poll_due(void) {
 
 void cron_poll(void) {
     latch_marker();
+    st.no_card = false;
     uint32_t card = cron_port_card();
     if (card && (card != st.card ||
                  (st.unread && shell_now_us() - st.unread_us >= st.retry_us))) {
-        if (card != st.card)
-            st.unread = NULL;       // another card: said again if it can't be read either
-        st.card = card;
-        table_load();
+        if (card != st.card)        // another card: said again if it can't be read either
+            table_reload(card);
+        else
+            table_load();
         if (!st.marker_checked && !st.unread) {
             st.marker_checked = true;
             check_marker();
@@ -1118,9 +1194,11 @@ void cron_poll(void) {
     if (run)
         task_step();
     if (!run && st.asked && !core1_ending()) {      // `cron run`, even when the entry or cron is off
-        unsigned n = st.asked;
-        st.asked = 0;
-        start_or_skip(n);
+        unsigned n = table_follow() ? st.asked : 0;
+        if (n) {
+            st.asked = 0;
+            start_or_skip(n);
+        }
     }
     queue_start();
     if (!cron_port_off())
@@ -1341,11 +1419,12 @@ static void list(shell_t *sh) {
                          kept_text(k, kept_line(k), text, sizeof(text)));
             any = true;
         }
-    if (st.unread)
+    if (st.unread) {
         shell_eprintf(sh, "cron: /var/conf/cron.tab couldn't be read (%s): no entries until it "
                           "can be (tried again every %u s), and no changes\n",
                       st.unread, (unsigned)(st.retry_us / 1000000u));
-    else if (!any)
+        shell_job_failed(sh);
+    } else if (!any)
         shell_eprintf(sh, "cron: no entries ('cron add' adds one; 'man cron')\n");
 }
 
@@ -1595,7 +1674,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
 #define USER_ENTRIES 4              // an ordinary user's entries at most (§8.1)
 #define USERS_ENTRIES 12            // and the ordinary users' together: 4 are always root's
 
-static void add(shell_t *sh, int argc, char **argv) {
+static bool add(shell_t *sh, int argc, char **argv) {
     // Whose entry: the caller's, or for root with -u a user's (never from the line, §8.1).
     int first = 2;
     uint16_t uid = shell_uid(sh);
@@ -1603,24 +1682,24 @@ static void add(shell_t *sh, int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[2], "-u")) {
         if (!shell_is_root(sh)) {
             shell_eprintf(sh, "cron: add -u is root's: an entry is the caller's own\n");
-            return;
+            return false;
         }
         if (argc <= 3) {
             shell_eprintf(sh, "usage: cron add -u <user> <schedule> [limit=<minutes>] -- "
                               "<command line>\n");
-            return;
+            return false;
         }
         int found = cron_port_uid(argv[3]);
         if (found < 0) {
             shell_eprintf(sh, "cron: no user %s\n", argv[3]);
-            return;
+            return false;
         }
         uid = (uint16_t)found;
         first = 4;
     }
     if (!cron_port_user(uid, who, sizeof(who))) {
         shell_eprintf(sh, "cron: an entry needs a user\n");
-        return;
+        return false;
     }
     int dash = first;
     while (dash < argc && strcmp(argv[dash], "--"))
@@ -1628,7 +1707,7 @@ static void add(shell_t *sh, int argc, char **argv) {
     if (dash >= argc - 1 || dash == first) {
         shell_eprintf(sh, "usage: cron add %s<schedule> [limit=<minutes>] -- <command line>\n",
                       shell_is_root(sh) ? "[-u <user>] " : "");
-        return;
+        return false;
     }
     char sched_text[96];
     size_t n = 0;
@@ -1637,7 +1716,7 @@ static void add(shell_t *sh, int argc, char **argv) {
                          argv[i]);
         if (k < 0 || (size_t)k >= sizeof(sched_text) - n) {
             shell_eprintf(sh, "cron: the schedule is too long\n");
-            return;
+            return false;
         }
         n += (size_t)k;
     }
@@ -1653,12 +1732,12 @@ static void add(shell_t *sh, int argc, char **argv) {
     }
     if (!rest) {
         shell_eprintf(sh, "cron: %s\n", why);
-        return;
+        return false;
     }
     if (uid && l.limit > CRON_LIMIT_DEFAULT) {
         shell_eprintf(sh, "cron: a user's task may run %d minutes at most: limit=%d or less\n",
                       CRON_LIMIT_DEFAULT, CRON_LIMIT_DEFAULT);
-        return;
+        return false;
     }
     char what[SHELL_LINE_MAX + 1];
     const char *bad = what_join(sh, argv + dash + 1, argc - dash - 1, what, sizeof(what));
@@ -1673,7 +1752,7 @@ static void add(shell_t *sh, int argc, char **argv) {
         bad = add_check(what, why, sizeof(why), true, uid, home);
     if (bad) {
         shell_eprintf(sh, "cron: %s\n", bad);
-        return;
+        return false;
     }
     // At most 4 entries for a user and 12 for the users together (§8.1).
     if (uid) {
@@ -1686,11 +1765,11 @@ static void add(shell_t *sh, int argc, char **argv) {
         if (mine_n >= USER_ENTRIES) {
             shell_eprintf(sh, "cron: %s %d entries, the most a user has ('cron del' one)\n",
                           uid == shell_uid(sh) ? "you have" : "that user has", USER_ENTRIES);
-            return;
+            return false;
         }
         if (users_n >= USERS_ENTRIES) {
             shell_eprintf(sh, "cron: the table is full (%d entries)\n", CRON_MAX);
-            return;
+            return false;
         }
     }
     // Not a deleted entry's number while its task still runs: the end and a crash name it. Nor
@@ -1706,18 +1785,18 @@ static void add(shell_t *sh, int argc, char **argv) {
     }
     if (!num) {
         shell_eprintf(sh, "cron: the table is full (%d entries)\n", CRON_MAX);
-        return;
+        return false;
     }
     l.num = num;
     l.uid = uid;
     l.what = what;
     if (!entry_set(&tab[num - 1], &l)) {
         shell_eprintf(sh, "cron: not enough memory\n");
-        return;
+        return false;
     }
     if (!saved(sh)) {
         entry_clear(&tab[num - 1]);
-        return;
+        return false;
     }
     char next[48];
     next_shown(&tab[num - 1], next, sizeof(next));
@@ -1748,20 +1827,21 @@ static void add(shell_t *sh, int argc, char **argv) {
         shell_log_change(sh, "cron: entry %u added for %s: %s '%s'", num, who, when, shown);
     else
         shell_log_change(sh, "cron: entry %u added: %s '%s'", num, when, shown);
+    return true;
 }
 
 // cron del <n>: the entry, and the kept lines with its number (they would load as entry n
 // once it is gone).
-static void del(shell_t *sh, int argc, char **argv) {
+static bool del(shell_t *sh, int argc, char **argv) {
     if (argc != 3) {
         shell_eprintf(sh, "usage: cron del <n>\n");
-        return;
+        return false;
     }
     char *end;
     unsigned long n = strtoul(argv[2], &end, 10);
     if (*end || !*argv[2] || n < 1 || n > CRON_MAX) {
         shell_eprintf(sh, "cron: no entry %s\n", argv[2]);
-        return;
+        return false;
     }
     // A user's own entry only; the lines that didn't load are root's, and root's `del` of a number
     // takes them along (they would load as that entry once it is gone): a user's can't, so it
@@ -1770,13 +1850,13 @@ static void del(shell_t *sh, int argc, char **argv) {
     if (!root) {
         if (!tab[n - 1].used || !mine(sh, &tab[n - 1])) {
             shell_eprintf(sh, "cron: no entry %s\n", argv[2]);
-            return;
+            return false;
         }
         EACH_KEPT_K
             if (kept_num(k) == n) {
                 shell_eprintf(sh, "cron: entry %lu can't be deleted now: ask root ('cron' lists "
                                   "the lines that didn't load)\n", n);
-                return;
+                return false;
             }
     }
     // The kept lines without those numbered n.
@@ -1787,7 +1867,7 @@ static void del(shell_t *sh, int argc, char **argv) {
         kept = heap_alloc(HEAP_SHELL, st.kept_len + 1);
         if (!kept) {
             shell_eprintf(sh, "cron: not enough memory\n");
-            return;
+            return false;
         }
         EACH_KEPT_K {
             size_t len = kept_line(k) + 1;
@@ -1805,7 +1885,7 @@ static void del(shell_t *sh, int argc, char **argv) {
         if (kept)
             heap_release(HEAP_SHELL, kept);
         shell_eprintf(sh, "cron: no entry %s\n", argv[2]);
-        return;
+        return false;
     }
     entry_t keep = *e;
     char *old_kept = st.kept;
@@ -1819,7 +1899,7 @@ static void del(shell_t *sh, int argc, char **argv) {
         st.kept_len = old_len;
         if (kept)
             heap_release(HEAP_SHELL, kept);
-        return;
+        return false;
     }
     if (old_kept) {
         for (const char *k = old_kept; k < old_kept + old_len;) {
@@ -1856,6 +1936,7 @@ static void del(shell_t *sh, int argc, char **argv) {
                       run && run->num == n ? " (its running task finishes)" : "");
     else
         shell_eprintf(sh, "cron: deleted %s\n", also);
+    return true;
 }
 
 static void cron_command(shell_t *sh, int argc, char **argv) {
@@ -1903,13 +1984,15 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
     if (!known) {
         shell_eprintf(sh, "usage: cron [status | stop | add | del | run | enable | disable | "
                           "on | off]  (man cron)\n");
+        shell_job_failed(sh);
         return;
     }
     // The scheduler's own switch is root's; the rest is the caller's own entries.
     if ((!strcmp(sub, "on") || !strcmp(sub, "off")) && !shell_require_root(sh))
         return;
     if (!strcmp(sub, "add")) {
-        add(sh, argc, argv);
+        if (!add(sh, argc, argv))
+            shell_job_failed(sh);
         chk_clear();
         return;
     }
@@ -1918,6 +2001,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         bool stop = argc == 3 && off && !strcmp(argv[2], "--stop");
         if (argc > 3 || (argc == 3 && !stop)) {
             shell_eprintf(sh, "usage: cron on | off [--stop]\n");
+            shell_job_failed(sh);
             return;
         }
         const char *err = cron_port_set_off(off);
@@ -1938,17 +2022,21 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         return;
     }
     if (!strcmp(sub, "del")) {
-        del(sh, argc, argv);
+        if (!del(sh, argc, argv))
+            shell_job_failed(sh);
         return;
     }
     unsigned n = entry_arg(sh, argc, argv);
-    if (!n)
+    if (!n) {
+        shell_job_failed(sh);
         return;
+    }
     entry_t *e = &tab[n - 1];
     if (!strcmp(sub, "run")) {
         // A user's run obeys the scheduler's switch, which root's `run` ignores (§8.1).
         if (!shell_is_root(sh) && cron_port_off()) {
             shell_eprintf(sh, "cron: cron is off (root turns it on)\n");
+            shell_job_failed(sh);
             return;
         }
         // Whose it is isn't said to another user (§8.1).
@@ -1957,6 +2045,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
                 shell_eprintf(sh, "cron: entry %u is running: one task at a time\n", run->num);
             else
                 shell_eprintf(sh, "cron: a task is running: one task at a time\n");
+            shell_job_failed(sh);
             return;
         }
         if (st.asked) {
@@ -1965,6 +2054,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
                               st.asked);
             else
                 shell_eprintf(sh, "cron: a task is queued to run: one task at a time\n");
+            shell_job_failed(sh);
             return;
         }
         // Started by the next cron_poll(), a moment later: a task's command runs at the main
@@ -1983,6 +2073,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
     e->on = on;
     if (!saved(sh)) {
         e->on = !on;
+        shell_job_failed(sh);
         return;
     }
     if (on)

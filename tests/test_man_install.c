@@ -1035,7 +1035,7 @@ TEST(clean_asks_then_removes_the_listed_pages) {
         CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
         CHECK(exists(CARD_MAN_DIR "/ls.txt") && exists(CARD_MAN_DIR "/cat.txt"));
         CHECK(others_kept());
-        CHECK_EQ(failed_calls, 0);
+        CHECK_EQ(failed_calls, 3);                              // each 'no', not the 'yes'
         man(ways[w]);                                   // nothing old: no question
         CHECK(strstr(out, "no old pages") != NULL);
         CHECK(ask_fn == NULL);

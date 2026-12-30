@@ -2309,6 +2309,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     const char *no = rest ? words_unsupported(rest) : NULL;     // said before the password is asked
     if (no) {
         shell_printf(sh, "%s\n", no);
+        sh->job.failed = true;              // as every line that couldn't start (below too)
         return;
     }
     if (rest) {                             // the whole line is `sudo`'s, its `|` and `>` too: taken
@@ -2346,6 +2347,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         shell_words_alias(&w);
     if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
         shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
+        sh->job.failed = true;
         return;
     }
     int argc = 0;                           // the command: the words before the first operator
@@ -2357,6 +2359,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     if (why) {                              // nothing runs
         if (*why)
             shell_printf(sh, "%s\n", why);
+        sh->job.failed = true;
         return;
     }
     if (by_pattern && elevated && !shell_user_is_root(shell_login_uid(sh)))   // the log has the pattern
@@ -2366,6 +2369,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
                          "or <command> > <path>%s\n", background ? ", then & to run it in the "
                                                                     "background" : "");
+        sh->job.failed = true;
         return;
     }
     if (background) {
@@ -2379,8 +2383,10 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         meter_id_t was = meter_enter(sh->job.meter, sh->job.time_from_us);
         bool ran = run_words(sh, &w, argc);
         meter_leave(was, shell_now_us());
-        if (!ran)                           // nothing ran (an unknown command): nothing timed
+        if (!ran) {                         // nothing ran (an unknown command): nothing timed
             time_off(&sh->job);
+            sh->job.failed = true;
+        }
         if (!sh->job.fn && !sh->job.chain)         // nothing runs on: its words are done with
             glob_release(&sh->glob_line);
     }
@@ -2428,6 +2434,7 @@ static bool root_line_run(shell_t *sh) {
 void shell_input_fresh(shell_t *sh) {
     shell_ahead_drop(sh);
     sh->in.fresh = true;
+    sh->in.dropped = false;
 }
 
 // The words are known to shell_args_line() while the handlers start, and only then: put back
@@ -3113,7 +3120,17 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
             continue;
         shell_hide_input(sh);               // to the terminal, not into what a line runs into
         shell_printf(sh, "%s\n", note);
+        // What its callback says of its line isn't the foreground's, which may be running.
+        shell_job_t *j = &sh->job;
+        chain_t *const chain = j->chain;
+        const bool failed = j->failed, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
+        j->chain = NULL;
         bg_unask(sh, e);
+        j->chain = chain;
+        j->failed = failed;
+        j->cut = cut;
+        j->pipe.failed = pfailed;
+        j->pipe.broken = broken;
         shell_show_input(sh);
         if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
             e->state = SHELL_BG_DONE;
@@ -3660,6 +3677,7 @@ void shell_kill_command(shell_t *sh, int argc, char **argv) {
         return;
     if (e->state == SHELL_BG_DONE) {
         shell_eprintf(sh, "kill: [%u] has ended already\n", e->id);
+        shell_job_failed(sh);
         return;
     }
     sh->stop_why = "killed";            // shell_stop_reason(): "stopped: killed"
@@ -4343,12 +4361,15 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
         const char *name = w->v[i];
         if (name && (!strcmp(name, "more") || prompt_only(cmd_flags(sh, name), name, i + 1 < w->n ? w->v[i + 1] : NULL))) {
             shell_eprintf(sh, "&: %s%s runs only in the foreground\n", name, strcmp(name, "kill") ? "" : " %<n>");
+            sh->job.failed = true;
             return;
         }
     }
     shell_bg_t *e = bg_admit(sh, "&");
-    if (!e)
+    if (!e) {
+        sh->job.failed = true;
         return;
+    }
     e->state = SHELL_BG_RUNNING;
     e->started_us = shell_now_us();
     e->touched = ++touch_count;
@@ -5219,9 +5240,20 @@ static int key_in(shell_t *sh, char c) {
     return keys_feed(&sh->in.keys, (unsigned char)c);
 }
 
-static void process_input(shell_t *sh, const char *buf, size_t n) {
-    if (sh->in.fresh)                       // dropped to the end of the pass (shell_input_fresh())
+// `n` bytes weren't taken (shell_input_fresh()).
+static void input_dropped(shell_t *sh, size_t n) {
+    if (!n)
         return;
+    sh->in.dropped = sh->in.cut = true;     // the next pass's too, at once
+    sh->in.dropped_us = (uint32_t)shell_now_us();
+    loop_due_now();
+}
+
+static void process_input(shell_t *sh, const char *buf, size_t n) {
+    if (sh->in.fresh) {                     // dropped to the end of the pass (shell_input_fresh())
+        input_dropped(sh, n);
+        return;
+    }
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
         if ((i && pass_over(sh)) || line_waits(sh, c)) {
@@ -5311,8 +5343,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 return;
             }
             prompt(sh);
-            if (sh->in.fresh)               // not an answer to what this line asks
+            if (sh->in.fresh) {             // not an answer to what this line asks
+                input_dropped(sh, n - (i + 1));
                 return;
+            }
             lines_this_pass++;
         } else if (c == 0x7f || c == '\b') {
             line_backspace(sh);
@@ -5351,8 +5385,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     }
                 }
                 prompt(sh);
-                if (sh->in.fresh)
+                if (sh->in.fresh) {
+                    input_dropped(sh, n - (i + 1));
                     return;
+                }
             }
         } else if ((unsigned char)c >= 0x20 && c != 0x7f) {
             line_add(sh, (unsigned char)c);
@@ -5371,6 +5407,7 @@ bool shell_input_ended(shell_t *sh) {
     sh->in.keys = (keys_t)KEYS_INIT;          // nor half an escape sequence, which would take the key
     char key = sh->ask.eof ? 0x04 : 0x03;
     sh->input_over = true;
+    sh->in.fresh = false;               // nothing more comes that is to be dropped, and this key counts
     process_input(sh, &key, 1);
     sh->input_over = false;
     return true;
@@ -5598,6 +5635,10 @@ static void waiting_cancel(shell_t *sh) {
     process_input(sh, "\x03", 1);
 }
 
+// A long paste comes in over several passes, with the network's pauses: what is dropped of it ends when
+// nothing has come for this long. Nobody reads a question and types within it.
+#define DROP_QUIET_US 100000
+
 // The foreground: input, the line editor, the job that owns the terminal.
 static void poll_fg(shell_t *sh) {
     char buf[32];
@@ -5605,7 +5646,8 @@ static void poll_fg(shell_t *sh) {
     lines_this_pass = 0;
     pass_from_us = shell_now_us();
     pass_waits_room = false;
-    sh->in.fresh = sh->in.fresh && sh->in.cut;
+    sh->in.fresh = sh->in.fresh && (sh->in.cut || (sh->in.dropped &&
+                                    (uint32_t)shell_now_us() - sh->in.dropped_us < DROP_QUIET_US));
     sh->in.cut = false;
     if (root_line_run(sh))
         return;
@@ -5650,7 +5692,7 @@ static void poll_fg(shell_t *sh) {
             sh->ahead.lost = true;
             sh->ahead.lost_at = sh->ahead.len;
             stash(sh, ahead + at, len - at);
-        } else if (lost) {
+        } else if (lost && !sh->in.fresh) {  // not into the answer to a question that dropped the rest
             input_lost(sh);
             process_input(sh, ahead + at, len - at);
         }
@@ -5661,8 +5703,8 @@ static void poll_fg(shell_t *sh) {
             return;
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
-    // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead.len && !pass_over(sh) &&
+    // waits as typeahead: process_input()). What is to be dropped is read to its end (shell_input_fresh()).
+    while (!sh->job.fn && !sh->ahead.len && (sh->in.fresh || !pass_over(sh)) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
@@ -5673,7 +5715,7 @@ static void poll_fg(shell_t *sh) {
     // (session_read(), ssh_session_read()): there may be more of what is to be dropped. Its room wakes
     // the loop (io->room_wake).
     if (sh->in.fresh)
-        sh->in.cut = (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
+        sh->in.cut = sh->in.cut || (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
                      (sh->io->out_backlog && sh->io->out_backlog(sh->ctx));
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&
