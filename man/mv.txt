@@ -36,8 +36,8 @@ DESCRIPTION
     (the default) replaces. In a sticky directory such as /var/inbox only
     its owner and root replace a file. A file another command is writing
     can't be replaced ('in use by another command'), nor one it is
-    reading, but by root or the file's owner: then that reader loses it,
-    as with rm.
+    reading, except that root and the file's owner may replace one that
+    other users are only reading, as with rm.
     Of several sources with one name only the first is moved.
     A directory is never replaced, not even an empty one (Linux's mv does
     that one).
