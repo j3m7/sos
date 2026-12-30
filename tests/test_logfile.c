@@ -52,9 +52,17 @@ static const char *file(const char *path) {
     return "";
 }
 
+static int append_logs;                 // each write logs a line itself, so many times
+static uint64_t append_takes;           // us
+static int fail_after;                  // writes that work before the first that fails, 0: all
 static bool f_append(const char *path, const char *data, size_t n, const char **why) {
     appends++;
-    if (fail_writes) {
+    now += append_takes;
+    if (append_logs) {
+        append_logs--;
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "a line of the write's own");
+    }
+    if (fail_writes || (fail_after && appends > fail_after)) {
         *why = fail_temporary ? "not enough memory" : "disk error";
         return false;
     }
@@ -198,11 +206,10 @@ TEST(each_facility_has_its_file) {
     CHECK(strstr(file("/sys/log/auth.log"), "notice auth line\n"));
     CHECK(strstr(file("/sys/log/daemon.log"), "info daemon line\n"));
     CHECK(strstr(file("/sys/log/user.log"), "notice user line\n"));
-    CHECK(strstr(file("/sys/log/syslog"), "info untagged line\n"));
+    CHECK(strstr(file("/sys/log/kern.log"), "info untagged line\n"));     // no file of its own
     // One file each, never two.
     CHECK(!strstr(file("/sys/log/auth.log"), "kern line"));
-    CHECK(!strstr(file("/sys/log/syslog"), "auth line"));
-    CHECK(!strstr(file("/sys/log/kern.log"), "untagged"));
+    CHECK(!file("/sys/log/syslog")[0]);
     CHECK_EQ(count(file("/sys/log/auth.log"), "auth line"), 1);
 }
 
@@ -557,7 +564,7 @@ TEST(rotation_when_due) {
     now += 1000000;
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "week two");
     logfile_poll();
-    CHECK_EQ(renames, SOS_LOG_FACILITIES);
+    CHECK_EQ(renames, SOS_LOG_FACILITIES - 1);
     const char *old = file("/sys/log/auth.log.1");
     CHECK(strstr(old, "week one") && strstr(old, "just before"));
     CHECK(!strstr(old, "week two"));
@@ -576,7 +583,7 @@ TEST(rotation_when_due) {
     now += (uint64_t)(6 * DAY_US);
     log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "week three");
     logfile_poll();
-    CHECK_EQ(renames, r + SOS_LOG_FACILITIES);
+    CHECK_EQ(renames, r + SOS_LOG_FACILITIES - 1);
     CHECK(!strstr(file("/sys/log/auth.log.1"), "week one"));
     CHECK(strstr(file("/sys/log/auth.log.1"), "week two"));
 }
@@ -589,7 +596,7 @@ TEST(missed_rotation_happens_after_boot) {
     card_rotated = 1764165792 - 10 * 86400;     // ten days before "now": overdue
     log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "after boot");
     logfile_poll();
-    CHECK_EQ(renames, SOS_LOG_FACILITIES);
+    CHECK_EQ(renames, SOS_LOG_FACILITIES - 1);
     CHECK_EQ(card_rotated, WALL_S(now));
 }
 
@@ -636,7 +643,7 @@ TEST(a_failed_rename_stops_the_files) {
     logfile_status_t st;
     logfile_status(&st);
     CHECK_EQ(st.state, LOGFILE_STOPPED);
-    CHECK(!strcmp(st.error_path, "/sys/log/syslog"));
+    CHECK(!strcmp(st.error_path, "/sys/log/kern.log"));
 }
 
 // A time kept while the clock was wrong, more than a day ahead, doesn't hold rotation back.
@@ -658,7 +665,7 @@ TEST(rotation_time_read_again_after_a_mount) {
     card_rotated = 1764165792 - 30 * 86400;     // a different card, overdue
     generation++;
     logfile_poll();
-    CHECK_EQ(renames, SOS_LOG_FACILITIES);
+    CHECK_EQ(renames, SOS_LOG_FACILITIES - 1);
 }
 
 // With no card, a mount is tried every LOGFILE_RETRY_MS, not more often; one that finds a card
@@ -762,6 +769,71 @@ TEST(flush_writes_everything_now) {
     logfile_flush();                    // no card: nothing, no crash
 }
 
+// More than a buffer of one facility, and the others' lines behind it.
+TEST(flush_takes_all_the_history_has) {
+    reset();
+    for (int i = 0; i < 40; i++)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "auth line number %d, long enough to fill the buffer more "
+                "than once", i);
+    log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "the last kern line");
+    logfile_flush();
+    CHECK_EQ(count(file("/sys/log/auth.log"), "auth line number"), 40);
+    CHECK_EQ(count(file("/sys/log/kern.log"), "the last kern line"), 1);
+    // The shortest lines, which grow the most in the files.
+    reset();
+    for (int i = 0; i < 2000; i++)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "x");
+    logfile_flush();
+    log_entry_t e;
+    CHECK(!log_file_next(&e));
+}
+
+TEST(flush_ends) {
+    // Lines that keep coming.
+    reset();
+    append_logs = 1000000;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "a line");
+    logfile_flush();
+    CHECK(appends > 1 && appends <= 64);
+    append_logs = 0;
+    // A slow card: not much longer than it may take, and none begun after that.
+    reset();
+    append_takes = 700000;
+    append_logs = 1000000;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "a line");
+    uint64_t from = now;
+    logfile_flush();
+    CHECK(now - from >= 2000000 && now - from < 2000000 + 4 * 700000);
+    append_logs = 0;
+    append_takes = 0;
+    // Paused for a while: the first round ends the pause, and the rest goes too.
+    reset();
+    fail_writes = fail_temporary = true;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "paused");
+    logfile_poll();
+    logfile_status_t st;
+    logfile_status(&st);
+    CHECK(st.state == LOGFILE_STOPPED && st.temporary);
+    fail_writes = fail_temporary = false;
+    for (int i = 0; i < 25; i++)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "auth line number %d, long enough to fill the buffer more "
+                "than once", i);
+    logfile_flush();
+    logfile_status(&st);
+    CHECK_EQ(st.state, LOGFILE_WRITING);
+    CHECK_EQ(count(file("/sys/log/auth.log"), "auth line number"), 25);
+    CHECK(strstr(file("/sys/log/daemon.log"), "writing the files again"));
+    // One that fails in the second round.
+    reset();
+    for (int i = 0; i < 40; i++)
+        log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "auth line number %d, long enough to fill the buffer more "
+                "than once", i);
+    fail_after = 1;
+    logfile_flush();
+    CHECK_EQ(appends, 2);
+    fail_after = 0;
+}
+
 // A file nothing was logged to since the last rotation keeps its .1 (the period before).
 TEST(a_quiet_file_keeps_its_old_copy) {
     reset();
@@ -787,7 +859,7 @@ TEST(not_started) {
 
 TEST(paths) {
     CHECK(!strcmp(logfile_path(SOS_LOG_AUTH | SOS_LOG_ERR), "/sys/log/auth.log"));
-    CHECK(!strcmp(logfile_path(SOS_LOG_NONE), "/sys/log/syslog"));
+    CHECK(!strcmp(logfile_path(SOS_LOG_NONE), "/sys/log/kern.log"));
     CHECK(logfile_path(7 << 3) == NULL);
 }
 
@@ -823,6 +895,8 @@ TEST_MAIN(
     RUN(markers_after_a_card_change);
     RUN(lowering_the_file_level_keeps_its_own_record);
     RUN(flush_writes_everything_now);
+    RUN(flush_takes_all_the_history_has);
+    RUN(flush_ends);
     RUN(a_quiet_file_keeps_its_old_copy);
     RUN(not_started);
     RUN(paths);

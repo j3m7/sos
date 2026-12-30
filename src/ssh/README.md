@@ -122,13 +122,15 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   long jobs such as `cat` slow down for a slow client instead of losing output.
 - **A client that stops reading loses output** (by design, #471). Messages and the prompt
   aren't paced by `write_space()`. If one of them finds `rb_out` full, `ssh_session_write()`
-  waits up to `SSH_WRITE_WAIT_US` (0.5 s) for the client to make room. Then it sets
+  waits up to `SSH_WRITE_WAIT_US` (0.5 s) for the client to make room, and all of a session's
+  writes in one pass of the main loop up to `SSH_PASS_WAIT_US` (1 s) together. Then it sets
   `output_stalled` and drops the rest, and later writes drop without waiting until `rb_out`
   has drained. The session isn't held up for a client that doesn't read. The cost: a line
   that ends while its output is stalled, such as `zcat <file> | tee <file>` stopped by a card
   swap, loses its last message and its prompt. When the client reads again, only output
   already sent arrives, and the session looks hung. It isn't: Enter or Ctrl-C gives a fresh
-  prompt. The log says `SSH session N: client not reading, dropping output`. A mark such as
+  prompt. The log says `SSH session N: client not reading, dropping output`
+  (`waited 1000 ms for the client already` where the pass's second was used up). A mark such as
   `[output dropped]`, printed with a prompt once the client reads again, is an unscheduled
   idea on #471.
 - **How deep a write may wait.** The wait handles the client's messages (`wolfSSH_worker()`)
@@ -243,8 +245,8 @@ reported failed removes and renames as successes.
 - **Directories and attributes** go through the file layer (`fs/`), as the credential of the session being served (below): listings
   (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
   handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT
-  (`fs_stat()`). What a client sees is what the FatFs port showed: sizes' low 32 bits, every
-  directory `drwxr-xr-x`, the port's special names. Two things changed on the user's decision of
+  (`fs_stat()`). What a client sees is what the FatFs port showed, but for sizes, which are
+  whole, and names, which are only what they are: every directory `drwxr-xr-x`. Two things changed on the user's decision of
   2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
   without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
 

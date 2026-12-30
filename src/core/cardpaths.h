@@ -19,7 +19,7 @@
 
 // --- /sys -------------------------------------------------------------------------------------
 #define CARD_SYS            "/sys"
-#define CARD_LOG_DIR        CARD_SYS "/log"         // syslog, kern.log, ... (core/logfile.h)
+#define CARD_LOG_DIR        CARD_SYS "/log"         // kern.log, auth.log, ... (core/logfile.h)
 #define CARD_MAN_DIR        CARD_SYS "/man"         // <topic>.txt (man/man.c)
 #define CARD_MAN_ARCHIVE    CARD_SYS "/man.tgz"     // the last complete install's archive (#979)
 #define CARD_TZ_DIR         CARD_SYS "/tz"          // zones.bundle (time/tzzone.h)

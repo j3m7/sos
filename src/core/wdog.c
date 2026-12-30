@@ -57,7 +57,8 @@ bool wdog_caused_reset(void) {
 static void before_reset(void) {
     clocks_reboot();                    // asked for: no sign against the clock it runs at
 #if SOS_HAVE_FILES
-    logfile_flush();                    // what the log files haven't written yet
+    logfile_flush();                    // what the log files haven't written yet: 2 s, and a little
+    wdog_feed();                        // the time from here is the commit's
     // Those lines, and every write a group still holds back (docs/design/ext4.md §16): without
     // this the reset would lose up to the group's limits of what calls had been told was
     // written. A failure is the card's (read-only, or gone), which the reset is about to end.

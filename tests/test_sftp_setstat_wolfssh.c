@@ -80,6 +80,8 @@ static void sftp(uint8_t type, uint32_t id, const uint8_t *body, size_t n) {
 #define ATTR_TIME   0x8
 #define T_SRC       1700000000u
 
+static uint32_t perm = 0640;                // what setstat() sends with ATTR_PERM
+
 // SETSTAT (9) of a path, or FSETSTAT (10) of handle 0, with these attributes.
 static void setstat(uint8_t type, uint32_t id, const char *path, uint32_t flags) {
     uint8_t b[256], *p = b;
@@ -99,7 +101,7 @@ static void setstat(uint8_t type, uint32_t id, const char *path, uint32_t flags)
         p = put32(p, 65534);
     }
     if (flags & ATTR_PERM)
-        p = put32(p, 0640);
+        p = put32(p, perm);
     if (flags & ATTR_TIME) {
         p = put32(p, T_SRC);
         p = put32(p, T_SRC);
@@ -209,6 +211,11 @@ TEST(setstat_and_fsetstat_reach_sos) {
     setstat(9, 6, "/missing", ATTR_TIME);                // no such file: refused
     setstat(9, 8, "/home/notes.txt", ATTR_PERM);         // root's file: not the session's
     setstat(9, 9, "/up.txt", ATTR_UIDGID);               // its own owner again: no change
+    perm = 041777;                                       // as OpenSSH sends `chmod 1777`, or `put -rp`
+    setstat(9, 10, "/shared", ATTR_PERM);
+    perm = 0107640;                                      // a file's: neither set-id nor sticky
+    setstat(9, 11, "/up.txt", ATTR_PERM);
+    perm = 0640;
     p = b;                                               // CLOSE handle 0
     const uint8_t handle0[8] = {0};
     p = putstr(p, handle0, sizeof(handle0));
@@ -218,10 +225,16 @@ TEST(setstat_and_fsetstat_reach_sos) {
     // The session is "nobody" here (no session named to sftp_fs.c): /up.txt is made its own, so
     // its mode is the session's to set (permissions.md §3).
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/up.txt", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/shared"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/shared", FS_UID_NOBODY, FS_UID_NOBODY), FS_OK);
     send_all();
     CHECK_EQ(sh_reached(), SH_SFTP);
     collect();
     fs_stat_t st;
+    CHECK_EQ(status_of(10), FX_OK);
+    CHECK_EQ(status_of(11), FX_OK);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/shared", &st), FS_OK);
+    CHECK_EQ(st.mode, 01777);
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/home/notes.txt", &st), FS_OK);
     CHECK_EQ(st.mode, 0644);
     CHECK_EQ(fs_stat(&FS_SYSTEM, "/up.txt", &st), FS_OK);

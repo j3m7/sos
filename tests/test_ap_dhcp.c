@@ -121,6 +121,7 @@ static void start(void) {
     ap_dhcp_close();
     sent_n = other_n = wakes = 0;
     allow_dhcp(true);
+    CHECK(ap_dhcp_alloc());
     CHECK(ap_dhcp_open(&ap, 10, "sos", domain, routes));
 }
 
@@ -618,6 +619,7 @@ TEST(names) {
 
 TEST(nothing_is_left_over) {
     fw_in_forward(false);
+    mem_size_t before = lwip_stats.mem.used;
     for (unsigned i = 0; i < 50; i++) {
         start();
         CHECK(ap_dns_open(&ap, routes));
@@ -628,6 +630,7 @@ TEST(nothing_is_left_over) {
     ap_dhcp_close();
     CHECK_EQ(lwip_stats.memp[MEMP_UDP_PCB]->used, 0);
     CHECK_EQ(lwip_stats.memp[MEMP_PBUF_POOL]->used, 0);
+    CHECK_EQ(lwip_stats.mem.used, before);
 }
 
 static void networks(void) {
@@ -640,9 +643,69 @@ static void networks(void) {
     netif_add(&wifi, &a, &mask, &none, NULL, up, ethernet_input);
 }
 
+// The tables are there while the network is to run, and not from under an open server.
+TEST(its_memory_comes_and_goes) {
+    ap_dhcp_close();
+    ap_dhcp_free();
+    CHECK(!ap_dhcp_open(&ap, 10, "sos", domain, routes));
+    ap_dhcp_news_t x;
+    dhcpd_lease_t l;
+    uint32_t now;
+    CHECK(!ap_dhcp_news(&x) && !ap_dhcp_lease(clients[0], &l) && !ap_dhcp_table(&now) && !ap_dhcp_waits());
+    ap_dhcp_clients(clients, 2);
+    ap_dhcp_rename("other");
+    start();
+    CHECK(ap_dhcp_alloc());                 // the same again: what is in it stays
+    ap_dhcp_clients(clients, 1);
+    message(1, 1, 1, 0);
+    arrives(&ap);
+    message(3, 1, 1, 0xc0a8040au);
+    arrives(&ap);
+    ap_dhcp_free();
+    CHECK(ap_dhcp_alloc() && ap_dhcp_lease(clients[0], &l) && ap_dhcp_news(&x) && x.what == DHCPD_NEW);
+    start();                                // a new start knows nobody
+    CHECK(!ap_dhcp_lease(clients[0], &l) && !ap_dhcp_news(&x));
+    ap_dhcp_close();
+    ap_dhcp_free();
+}
+
+// lwIP's heap is full: nobody is answered until there is room, but who leaves has left.
+TEST(no_room_for_an_answer) {
+    start();
+    ap_dhcp_clients(clients, 2);
+    message(1, 2, 2, 0);
+    arrives(&ap);
+    uint32_t has = yours();
+    message(3, 2, 2, has);
+    arrives(&ap);
+    dhcpd_lease_t l;
+    CHECK(ap_dhcp_lease(clients[1], &l) && sent_n == 2);
+    sent_n = 0;
+    struct pbuf *hold[64];
+    unsigned n = 0;
+    for (u16_t size = 1024; size >= 16; size /= 2)
+        while (n < 64 && (hold[n] = pbuf_alloc(PBUF_RAW, size, PBUF_RAM)))
+            n++;
+    CHECK(n && n < 64);
+    message(1, 1, 1, 0);
+    arrives(&ap);
+    message(7, 2, 2, has);                  // RELEASE, which is said once
+    const uint8_t from[4] = {(uint8_t)(has >> 24), (uint8_t)(has >> 16), (uint8_t)(has >> 8), (uint8_t)has};
+    memcpy(frame + 42 + 12, from, 4);       // ciaddr
+    arrives(&ap);
+    CHECK_EQ(sent_n, 0);
+    CHECK(!ap_dhcp_lease(clients[1], &l) && !ap_dhcp_waits());
+    while (n)
+        pbuf_free(hold[--n]);
+    message(1, 1, 1, 0);
+    arrives(&ap);
+    CHECK_EQ(sent_n, 1);
+}
+
 TEST_MAIN(networks(); RUN(a_known_client_is_answered_at_once); RUN(a_new_one_waits_for_the_list);
           RUN(who_gets_nothing); RUN(a_client_that_left); RUN(a_renewal_is_answered_to_the_client_alone);
           RUN(the_log_is_not_flooded); RUN(names); RUN(names_of_another_domain);
           RUN(questions_passed_on); RUN(what_the_board_answers_itself);
           RUN(many_questions); RUN(waiting_for_an_address); RUN(asked_again);
-          RUN(how_long_an_answer_may_be); RUN(not_without_forwarding); RUN(a_scan); RUN(nothing_is_left_over);)
+          RUN(how_long_an_answer_may_be); RUN(not_without_forwarding); RUN(a_scan); RUN(its_memory_comes_and_goes);
+         RUN(no_room_for_an_answer); RUN(nothing_is_left_over);)

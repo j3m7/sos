@@ -108,7 +108,8 @@ int sftp_fs_rmdir(const char *path);
 // exist as an entry: not the root, nor a path ending in "." or "..". Each returns 0, or -1 on
 // failure. A mode is the owner's and root's to set, exactly as sent (an explicit chmod widens
 // past the mask); an owner root's alone, but the owner and group the file has pass for anyone.
-// Root's changes of owner, and of a mode of a file not root's, are recorded (users.md §8.4).
+// Root's changes of owner are recorded, and of a mode where the file isn't root's or its path is
+// protected (users.md §8.4, groups.md §5).
 // The checks alone: an entry there.
 int sftp_fs_setstat_check(const char *path);
 int sftp_fs_fsetstat_check(int fd);

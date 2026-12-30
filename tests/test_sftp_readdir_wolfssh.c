@@ -11,8 +11,8 @@
 //   (src/fs/fs_mem.h), holds a directory larger than it), and the handle keeps its place: the
 //   next READDIR carries on, then EOF.
 // - What a listing, a STAT and an FSTAT say about each entry, byte for byte as the FatFs port
-//   said it (wolfsftp.c's, before #1196 moved it onto the file layer): the long name, the size's
-//   low 32 bits, the permissions, the times. Changed since: a date of 0 with a time that isn't 0
+//   said it (wolfsftp.c's, before #1196 moved it onto the file layer): the long name, the size,
+//   the permissions, the times. Changed since: a size of 4 GB or more is whole; a date of 0 with a time that isn't 0
 //   lists as a date of 0 with a time of 0 does (the user's decision of 2026-12-12, ext4.md §8,
 //   SFTP), and each entry gives its own mode, uid and gid (docs/design/permissions.md §10): the
 //   card's files here are root's, 0644.
@@ -453,7 +453,7 @@ TEST(entries_say_what_the_fatfs_port_said) {
     char text[4096];
     // The FatFs port's listing, but for the two cases the user's decision changed (each line
     // says what the port said): the files without the archive bit (noarc.txt, ro.txt) and the
-    // date of 0 with a time (notime.txt). The size is the low 32 bits, as the port sent it.
+    // date of 0 with a time (notime.txt).
     // A directory's size is the space it takes (docs/design/ext4.md §4.1, fs_stat_t): its
     // blocks (the FatFs port said 0).
     fs_stat_t sub;
@@ -521,8 +521,8 @@ TEST(entries_say_what_the_fatfs_port_said) {
     CHECK_STR_EQ(text, "flags=15 size=3 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE);
     attrs_reply(11, text, sizeof(text));    // the port: atime=mtime=312811200
     CHECK_STR_EQ(text, "flags=15 size=2 uid=0 gid=0 perm=0100644 atime=" ZERO_DATE " mtime=" ZERO_DATE);
-    attrs_reply(12, text, sizeof(text));    // under 3 characters: wolfSSH's "/", no stat
-    CHECK_STR_EQ(text, "flags=4 perm=040000");
+    attrs_reply(12, text, sizeof(text));    // the port took it for "/", so a directory
+    CHECK_STR_EQ(text, "flags=15 size=1 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200");
     attrs_reply(13, text, sizeof(text));    // the port took "a:b" for a drive, so a directory
     CHECK_STR_EQ(text, "flags=15 size=6 uid=0 gid=0 perm=0100644 atime=1795867200 mtime=1795867200");
     sh_end();
@@ -928,7 +928,7 @@ TEST(a_long_name_has_its_attributes) {
 }
 
 // A name of one letter at the root is what it is (wolfsftp.c's own readdir asked for its
-// attributes by its path, "/u", which a STAT takes for a directory).
+// attributes by its path, "/u", which a STAT took for a directory once).
 TEST(a_one_letter_name_at_the_root_lists_as_it_is) {
     nmsgs = 0;
     sftp_session();
@@ -974,7 +974,59 @@ TEST(no_entry_is_looked_up_and_a_failed_read_is_no_end) {
 }
 #endif
 
+// STAT and OPEN of a one-letter name at the root: a file is a file, and one that isn't there isn't.
+TEST(a_one_letter_name_at_the_root_is_what_it_is) {
+    nmsgs = 0;
+    sftp_session();
+    stat_path(1, "/a");
+    stat_path(2, "/q");
+    stat_path(3, "/d");
+    stat_path(4, "/");
+    open_read(5, "/a");
+    sh_begin(SH_LOGGED_IN);
+    CHECK_EQ(fs_mem_put("/a", "hello", 5), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
+    send_all();
+    collect();
+    char text[512];
+    attrs_reply(1, text, sizeof(text));
+    CHECK(strstr(text, " size=5 ") != NULL && strstr(text, "perm=0100") != NULL);
+    CHECK(status_of(2) > 0);
+    attrs_reply(3, text, sizeof(text));
+    CHECK(strstr(text, "perm=040") != NULL);
+    attrs_reply(4, text, sizeof(text));
+    CHECK(strstr(text, "perm=040000") != NULL);
+    CHECK(reply(102, 5) != NULL);                   // a handle
+    sh_end();
+}
+
+#ifndef SOS_EXT4_TWIN_TEST
+// A size of 4 GB and more is sent whole, by STAT and in a listing.
+TEST(a_large_files_size_is_whole) {
+    nmsgs = 0;
+    sftp_session();
+    stat_path(1, "/big");
+    opendir(2, "/");
+    readdir(3);
+    sh_begin(SH_LOGGED_IN);
+    CHECK_EQ(fs_mem_put("/big", "hello", 5), FS_OK);
+    CHECK_EQ(fs_mem_set_size("/big", 5368709127ull), FS_OK);
+    send_all();
+    collect();
+    static char text[4096];
+    attrs_reply(1, text, sizeof(text));
+    CHECK(strstr(text, " size=5368709127 ") != NULL);
+    name_text(3, text, sizeof(text));
+    CHECK(strstr(text, " size=5368709127 ") != NULL);
+    sh_end();
+}
+#endif
+
 TEST_MAIN(
+    RUN(a_one_letter_name_at_the_root_is_what_it_is);
+#ifndef SOS_EXT4_TWIN_TEST
+    RUN(a_large_files_size_is_whole);
+#endif
     RUN(a_large_directory_takes_several_replies);
     RUN(entries_say_what_the_fatfs_port_said);
     RUN(a_relative_name_starts_in_the_home);
