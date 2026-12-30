@@ -753,7 +753,8 @@ static void comes_and_goes(void) {
             box_ring();
         }
     }
-    if (to_come)                        // the last ones are the usual look's
+    looks_later = to_come != 0;         // the last ones are the usual look's
+    if (to_come)
         core0_in(700 + to_come * 37 % 1000, NOTHING, 0);
 }
 
