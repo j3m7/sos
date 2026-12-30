@@ -44,6 +44,9 @@
 #include "longtree.h"
 #ifdef SOS_EXT4_TWIN_TEST
 #include "fs_mem_ext4.h"
+#ifdef SOS_EXT4_TWIN_TEST
+#include "ext4.h"
+#endif
 #endif
 #include "test.h"
 #include "time/tzshow.h"
@@ -2558,6 +2561,37 @@ TEST(c_to_the_output_stopped) {
     out_piped = msgs_apart = false;
     check_released();
 }
+
+// To the output a skipped path is said and the command succeeds: a failure would make the next
+// command drop the archive.
+TEST(c_to_the_output_past_a_skipped_path) {
+    setup();
+    static tt_entry_t e[32];
+    c_tree(e);
+    out_piped = msgs_apart = true;
+    err_len = 0;
+    failed_calls = 0;
+    run("tar c t nothing-here");
+    CHECK(strstr(err, "nothing-here: no such file or directory") != NULL);
+    CHECK_EQ(failed_calls, 0);
+    out_piped = msgs_apart = false;
+    check_released();
+}
+
+#ifdef SOS_EXT4_TWIN_TEST
+// A card written elsewhere can have links: left out of an archive, and no failure.
+TEST(c_leaves_a_link_out) {
+    setup();
+    card_add("/d", true, NULL, 0);
+    card_add("/d/f", false, "x", 1);
+    CHECK_EQ(ext4_fsymlink("f", "/d/l"), 0);
+    failed_calls = 0;
+    run("tar cf a.tar d");
+    CHECK_HAS("tar: d/l: link or special file skipped");
+    CHECK_EQ(failed_calls, 0);
+    check_released();
+}
+#endif
 
 // --- progress, summary and log (#679) ----------------------------------------------------------
 
@@ -5717,6 +5751,10 @@ TEST_MAIN(
     RUN(cv_to_the_output_keeps_the_names_out_of_the_archive);
     RUN(c_to_the_output_reads_back);
     RUN(c_to_the_output_stopped);
+    RUN(c_to_the_output_past_a_skipped_path);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(c_leaves_a_link_out);
+#endif
     RUN(x_and_t_from_a_pipe);
     RUN(x_from_a_pipe_keeps_the_safety_rules);
     RUN(x_from_a_failed_pipe_leaves_no_part);

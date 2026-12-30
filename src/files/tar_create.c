@@ -265,7 +265,7 @@ static bool emit_zeros(tarc_t *j, size_t n) {
 // (docs/design/permissions.md §10).
 typedef struct {
     int64_t mtime;
-    bool dir;
+    bool dir, other;                // other: a link or a special file, which has nothing to read
     uint16_t mode, uid, gid;
 } entry_t;
 
@@ -331,6 +331,10 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         pass(sh, j, j->rel, "the archive itself, skipped");
         return true;
     }
+    if (e->other) {
+        pass(sh, j, j->rel, "link or special file skipped");
+        return true;
+    }
     // Being written: open for writing, which the layer refuses to open a second time (FS_BUSY).
     fs_err_t err = fs_open(&j->in, files_cred(sh), j->abs, FS_O_READ);
     if (err != FS_OK) {
@@ -388,6 +392,7 @@ static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const
     if (err == FS_OK) {
         e->mtime = st.mtime.sec;
         e->dir = st.kind == FS_KIND_DIR;
+        e->other = !e->dir && st.kind != FS_KIND_FILE;
         e->mode = st.mode;
         e->uid = st.uid;
         e->gid = st.gid;
@@ -475,6 +480,7 @@ static __attribute__((noinline)) bool read_entry(shell_t *sh, tarc_t *j, level_t
     memcpy(j->rel + l->rel_len + rel_sep, st.name, name_len + 1);
     e->mtime = st.mtime.sec;
     e->dir = st.kind == FS_KIND_DIR;
+    e->other = !e->dir && st.kind != FS_KIND_FILE;
     e->mode = st.mode;
     e->uid = st.uid;
     e->gid = st.gid;
