@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// names: functions of the program's own that have a library function's name. tests/names.sh compiles this four times:
+// names: functions of the program's own that have a library function's name. tests/names.sh compiles this:
 // static here (HOW=1), global here (HOW=2), global in another file (HOW=3 calls them, HOW=4 has them), and declared as
-// the library's are, with the functions after their calls or by an alias (HOW=5).
+// the library's are, with the functions after their calls or by an alias (HOW=5). HOW=6: variables with such names,
+// which point to functions.
 // Each must run, once per call, whatever the library's one would have done. Only printf() is the library's.
 
 int printf(const char *fmt, ...);
 extern int ran;
 
-#if HOW != 5
+#if HOW < 5
 
 #define NAMES(X) X(strlen) X(strnlen) X(strcmp) X(strncmp) X(strcpy) X(strncpy) X(stpcpy) X(stpncpy) X(strcat) X(strncat) \
     X(strchr) X(strrchr) X(strstr) X(strpbrk) X(strcspn) X(strspn) X(memcmp) X(memchr) X(memmove) X(memcpy) X(memset) \
@@ -65,6 +66,25 @@ int main(void) {
     return 0;
 }
 #endif
+
+#elif HOW == 6
+typedef __SIZE_TYPE__ size_t;
+__attribute__((noinline)) static size_t length(const char *s) { return 100 + s[0]; }
+__attribute__((noinline)) static int order(const char *a, const char *b) { return a[0] - b[0] + 56; }
+__attribute__((noinline)) static double half(double a) { return a / 2; }
+__attribute__((noinline)) static int same(int a) { return a; }
+static size_t (*strlen)(const char *) = length;
+int (*strcmp)(const char *, const char *) = order;
+static double (*sqrt)(double) = half;
+
+__attribute__((noinline)) static int given(int (*abs)(int)) { return abs(-3); }
+
+int main(void) {
+    size_t (*strnlen)(const char *) = length;
+    printf("%d %d %g %d", (int)strlen("abc"), strcmp("a", "b"), sqrt(16), given(same));
+    printf(" %d\n", (int)strnlen("abc"));
+    return 0;
+}
 
 #else                                       // HOW == 5
 typedef __SIZE_TYPE__ size_t;

@@ -15,7 +15,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 failed=
 with=("-B$tcc/lib" -ccompat -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -nostdinc)
-for how in 1 2 3 5; do
+for how in 1 2 3 5 6; do
     files=("-DHOW=$how" tests/names.c)
     gcc -w -O0 -fno-builtin -c "${files[@]}" -o "$work/pc.o"
     pc=("$work/pc.o")

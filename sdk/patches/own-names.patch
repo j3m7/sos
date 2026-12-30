@@ -766,7 +766,7 @@ index 99253cc..e69f753 100644
      /* -ffortify's string check (builtin/fortify.c): known only here, so the
         frontend does not take it for a string builtin */
 diff --git a/source/opt/util/const_string_eval.c b/source/opt/util/const_string_eval.c
-index 3b9d094..b812596 100644
+index 3b9d094..e55c6cd 100644
 --- a/source/opt/util/const_string_eval.c
 +++ b/source/opt/util/const_string_eval.c
 @@ -398,7 +398,7 @@ static int sb_apply(TCCIRState *ir, int idx, int base_off, uint8_t *bytes, uint8
@@ -847,7 +847,7 @@ index 3b9d094..b812596 100644
 +  }
 +}
 +
-+/* A static function, one defined in this file, or one whose declaration isn't the library's: only what the compiler
++/* A variable, a static function, one defined in this file, or one whose declaration isn't the library's: only what the compiler
 +   itself calls (__tcc_..., __aeabi_..., __builtin_...) is never the program's own. */
 +int tcc_is_own_function(Sym *callee, const char *name)
 +{
@@ -857,7 +857,7 @@ index 3b9d094..b812596 100644
 +  if (name[0] == '_' && name[1] == '_')
 +    return 0;
 +  if ((t & VT_BTYPE) != VT_FUNC)
-+    return 0;
++    return 1; /* a variable: what it points to is called */
 +  if ((t & VT_STATIC) || !(t & VT_EXTERN) || (tcc_state->no_builtin_funcs & NO_BUILTIN_ALL))
 +    return 1;
 +  esym = elfsym(callee);
