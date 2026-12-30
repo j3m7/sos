@@ -22,7 +22,7 @@ session() {
     [ "$level" = -O2 ] || mem=256               # only the other is what a board gets
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
-    MEM=$((mem << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong old@7000=x" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
+    MEM=$((mem << 10)) NET=$(cat "$at.port") SECRETS="${secrets-irc=s3cret other=wrong old@7000=x}" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
         "out/irc$level" "$@" > "$at.out" 2>&1 || status=$?
     kill "$server" 2> /dev/null || true
     wait "$server" 2> /dev/null || true
@@ -98,6 +98,10 @@ settings() {
     (work_root=$home session older "$level" AGFubgBzM2NyZXQ= "?logged_in $(spell /quit)")
     has "older$level.out" "ended with 0"
     hasnt "older$level.out" "can't be carried over"
+    (work_root=$home secrets="" session unstored "$level" AGFubgBzM2NyZXQ= "?nothing")
+    has "unstored$level.out" "can't be carried over"
+    has "unstored$level.out" "    secret add irc irc.example:6697"
+    has "unstored$level.out" "ended with 1"
     # Its secret has the usual name, for the server it had.
     cp "$home/irc.conf" "$work/oldconf$level"
     asked "old$level" 'other.example\n\n\n\n' setup
