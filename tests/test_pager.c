@@ -1099,6 +1099,30 @@ TEST(a_long_run_without_newlines_reads_a_bounded_amount_a_key) {
     free(text);
 }
 
+// With no share (a caller that steps only while a scan runs, as the mail program's viewer): a size
+// seen during a scan is seen to when a key stops the scan.
+TEST(a_size_seen_during_a_stopped_scan_needs_no_step) {
+    char *text = numbered(5000, "");
+    open_text(text, 6, 60, 0);
+    key('G');
+    while (pager_busy(&pg))
+        pager_step(&pg, step_clock());
+    key('/');
+    keys("zz");
+    key('\r');
+    CHECK(pager_busy(&pg));
+    t_reset(10, 60);
+    resize(10, 60);
+    CHECK(pager_busy(&pg));
+    key(0x03);
+    CHECK(!pager_busy(&pg) && !pager_moving(&pg));
+    size_t top = pg.top;
+    key('k');
+    CHECK(pg.top < top);
+    pager_free(&pg);
+    free(text);
+}
+
 // --- lines longer than PAGER_LINE_MAX (pager.h) -----------------------------------------------
 
 #define LM PAGER_LINE_MAX
@@ -1535,6 +1559,7 @@ TEST_MAIN(
     RUN(long_names_and_messages_keep_whole_characters);
     RUN(a_long_run_without_newlines_reads_a_bounded_amount_a_key);
     RUN(a_tall_terminal_reads_a_share_a_pass);
+    RUN(a_size_seen_during_a_stopped_scan_needs_no_step);
     RUN(split_lines_walk_and_count_as_the_rule_says);
     RUN(growth_counts_split_lines_as_the_rule_says);
     RUN(a_search_counts_split_lines);

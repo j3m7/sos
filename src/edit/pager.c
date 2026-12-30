@@ -737,6 +737,7 @@ pager_action_t pager_key(pager_t *p, int k) {
         if (k == CTRL('C') || k == CTRL('G')) {
             scan_end(p);
             pager_message(p, "stopped");
+            advance(p);                     // a size seen during the scan
         } else if (quits(k)) {
             scan_end(p);
             return PAGER_QUIT;
