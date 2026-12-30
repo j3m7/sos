@@ -939,7 +939,7 @@ Then:
    one with their lint, `user del`.
    *Built:* `script_uid()` (`script_rights.c`) maps the starting shell to a uid, root's, cron's
    runner's and no shell's to "nobody"; `start_job()` (`script_host.c`) keeps
-   `files_cred_own()` of it as `script_cred` for the job, refusing the start without a record,
+   `files_cred_own()` of it as the job's `cred`, refusing the start without a record,
    and every file call core 0 serves for the script is made with it (`script_held_t.who`,
    `script_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
    `rm_cwd_within()` take the caller's credential. The fixed credentials outside `src/fs`, 62

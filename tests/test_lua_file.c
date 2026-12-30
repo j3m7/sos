@@ -25,6 +25,8 @@
 #include "holds_count.h"
 #include "test.h"
 
+static openfiles_t *files;               // the script's
+
 static fs_cred_t ANN = {.uid = 1000, .gid = 1000};
 static unsigned leave_at;                      // she becomes somebody else at that call; 0: never
 static char out[8192], err[512];
@@ -86,7 +88,7 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
     openfiles_req_t q = {.number = c->number, .len = (uint32_t)len};
     memcpy(q.arg, c->arg, sizeof(q.arg));
     openfiles_ans_t a;
-    while (!script_files_serve(&ANN, &q, payload, &a, &why)) {}
+    while (!script_files_serve(&files, &ANN, &q, payload, &a, &why)) {}
     CHECK(a.value >= 0 || why);
     *got = payload;
     *got_len = a.len;
@@ -236,9 +238,9 @@ static bool run(const char *src) {
     CHECK_EQ(used, 0);
     script_held_release(&held);
     const char *bad;
-    while (script_files_close_one(&bad))
+    while (script_files_close_one(&files, &bad))
         left_open++;
-    CHECK(!script_files_left() && holds_out == 0 && fs_mem_open_files() == 0);
+    CHECK(!files && holds_out == 0 && fs_mem_open_files() == 0);
     return ok;
 }
 
@@ -454,7 +456,7 @@ static lua_Integer by_chance(lua_CFunction open_io, const char *name, int seed, 
     CHECK(lua_file_end(L, end, sizeof(end)));
     lua_close(L);
     const char *bad;
-    while (script_files_close_one(&bad)) {}
+    while (script_files_close_one(&files, &bad)) {}
     return sum;
 }
 

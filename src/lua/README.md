@@ -127,11 +127,11 @@ meant: `--show` prints the runs, `--write` makes the file again.
   are logged; the rest are counted and reported. `ps` and `kill` work on whatever runs, and `kill` and the path and arguments `ps`
   shows are for the script's starter and root (`script_may_control()`, script_rights.c: `start_job()`
   records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
-  the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `script_cred`
+  the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `cred`
   (permissions.md §8): `files_cred_own(script_uid(sh))`, the starter's record with root's,
   a root entry's runner's and no shell's turned into "nobody" (a user's entry's runner is that user), and the start refused when the table has
   no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
-  goes back to `FS_USER` in `finish()`; `user del` stops a script of the removed user's
+  is taken back in `finish()`, after which `cred_of()` says "nobody"; `user del` stops a script of the removed user's
   (`script_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
   a prompt stopped while its shell waits for a line is closed from `script_host_poll()`, which hands
   the shell back (`shell_cancel_question()`).
@@ -201,7 +201,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
   so a script stays within its memory limit.
 - **File rights:** every file call of a script passes the layer's test of owner and mode with
-  the script's credential (`script_cred`), so a script has its starter's rights, an ordinary
+  the script's credential (`cred` in its record), so a script has its starter's rights, an ordinary
   user's, and "nobody"'s when root or the console started it. Root's extra rights are for what
   root types, not for code it runs. A script file is run only if its credential may run it
   (read and execute: `FS_O_EXEC`): `may_run()` in `script_host.c` tests it at the command or the
@@ -224,7 +224,7 @@ service, not a Lua permission, #415). `sos.sd.info` is a health table (`LH_SD`) 
 `sdcard_info()`.
 
 Core 0 answers these requests through the file layer (`src/fs`, docs/design/ext4.md §8, phase
-2) as the script, `script_cred` (above): `script_held.c` takes it in `script_held_t.who`,
+2) as the script, its `cred` (above): `script_held.c` takes it in `script_held_t.who`,
 `script_hash_file()` and `samepath_move()` as an argument, and every call is tested by the layer with
 it; nothing on core 1 calls the layer. Results are worded by
 `fs_strerror()`.
@@ -290,11 +290,11 @@ directory if it is that one.
   out. After `kill` the main loop's `script_host_poll()` does it a second after core 1 is done if
   the job hasn't (`stop_release()`: the client stopped reading, or the job is paused), and that
   output is lost. The job carries the script's number and ends when it finds it gone
-  (`job_gone()`), so it never touches the next script (#1046).
-- **The question going away:** `script_host_poll()` watches it with `shell_question_pending()`.
+  (`job_of()`), so it never touches the next script (#1046).
+- **The question going away:** `script_host_poll()` watches it with `shell_question_pending_by()`.
   Gone unanswered (the shell ended or was set up anew, an answer was refused as too long): the
   script is stopped. The script stopped from elsewhere (`kill`) while it waits: the question
-  is taken back (`shell_question_drop()`, with what was typed of an answer, so it can't become a
+  is taken back (`shell_question_drop_by()`, with what was typed of an answer, so it can't become a
   command line) and the shell says so. An SSH connection that drops doesn't end the shell: one
   with a question open is detached (`shell_worth_keeping()`), so the script waits for `attach`,
   `kill`, or the release of the detached shell after 30 minutes. `script_host_forget()` and `finish()` clear it

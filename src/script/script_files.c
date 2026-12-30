@@ -8,8 +8,6 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 
-static openfiles_t *files;              // must not move while a file is open
-
 // What a call says no to by itself, without the file layer.
 static const char *words(int32_t e) {
     switch (e) {
@@ -22,38 +20,34 @@ static const char *words(int32_t e) {
     }
 }
 
-bool script_files_serve(const fs_cred_t *who, const openfiles_req_t *req, uint8_t *data,
-                        openfiles_ans_t *ans, const char **why) {
+bool script_files_serve(openfiles_t **files, const fs_cred_t *who, const openfiles_req_t *req,
+                        uint8_t *data, openfiles_ans_t *ans, const char **why) {
     *why = NULL;
-    if (!files) {
-        files = heap_zalloc(HEAP_LUA, sizeof(*files));
-        if (!files) {
+    if (!*files) {
+        *files = heap_zalloc(HEAP_LUA, sizeof(**files));
+        if (!*files) {
             *ans = (openfiles_ans_t){ .value = -SOS_ENOMEM };
             *why = "out of memory";
             return true;
         }
-        openfiles_begin(files, who, "/");       // a script's paths come resolved
+        openfiles_begin(*files, who, "/");      // a script's paths come resolved
     }
-    if (!openfiles_serve(files, req, data, ans))
+    if (!openfiles_serve(*files, req, data, ans))
         return false;
     if (ans->value < 0)
         *why = ans->err != FS_OK ? fs_strerror(ans->err) : words(-ans->value);
     return true;
 }
 
-bool script_files_close_one(const char **why) {
+bool script_files_close_one(openfiles_t **files, const char **why) {
     fs_err_t err = FS_OK;
     *why = NULL;
-    if (files && openfiles_close_one(files, &err)) {
+    if (*files && openfiles_close_one(*files, &err)) {
         if (err != FS_OK)
             *why = fs_strerror(err);
         return true;
     }
-    heap_release(HEAP_LUA, files);
-    files = NULL;
+    heap_release(HEAP_LUA, *files);
+    *files = NULL;
     return false;
-}
-
-bool script_files_left(void) {
-    return files != NULL;
 }

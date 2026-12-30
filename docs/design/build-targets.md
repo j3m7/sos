@@ -320,7 +320,6 @@ purpose:
 | `shell/pin_cmd.c`, `time/tzshow.c` | `pin_changed_mask`, `tzshow_parses` | one-line readers of the module's own state |
 | `net/http_msg.c` | `http_url_name` | a pure HTTP helper next to its siblings |
 | `tls/tls.c`, `tls/trust.c` | `tls_open`, `tls_load_root` | one-line wrappers of `tls_open_ex()`, `tls_load_root_ex()` (callers: MAIL; the card's root store) |
-| `script/script_host.c` | the statics `done_gen`, `done_state` (bss, so the comparison below doesn't list them) | how the last background job ended: written by every job's end, read only by cron's `script_host_bg_state()`; with no card GCC drops them and their stores |
 | `time/rtc.c`, `core/pins.c` | `rtc_init`, `rtc_load_found` (+ the pull-up check), `pins_claim`, `pins_release` | the carrier's (its RTC, SD detect), not the card's |
 
 To check that nothing else is left, build the Debug `debug` and `pico2w-none` presets and compare
