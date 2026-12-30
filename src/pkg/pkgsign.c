@@ -28,23 +28,39 @@
 #define PASS_MIN 8                  // a copied file can be tried against as many guesses as somebody has time for
 #define ROOM     600                // the longest answer
 
+// Three pieces, each only while it is needed: `pkg build -s` compiles with the key open.
 struct pkgsign {
-    opensshkey_t key;
-    bcryptkdf_t kdf;                // of the passphrase; wiped as soon as the key is open
-    uint8_t seed[32];
+    opensshkey_t *key;              // the file; NULL once it was opened
+    bcryptkdf_t *kdf;               // of the passphrase; NULL before it is typed, and once the key is open
+    uint8_t seed[32], pub[32];
     bool open;
     char by[OPENSSHKEY_NAME_MAX + 1];
     char sig[SSHSIG_TEXT_MAX];
 };
+
+static void drop(void *p, size_t len) {
+    if (p)
+        wc_ForceZero(p, len);
+    heap_release(HEAP_FILES, p);
+}
+
+static void drop_opening(pkgsign_t *s) {
+    drop(s->kdf, sizeof(*s->kdf));
+    drop(s->key, sizeof(*s->key));
+    s->kdf = NULL;
+    s->key = NULL;
+}
 
 pkgsign_t *pkgsign_open(const fs_cred_t *who, const char *path, const char **why) {
     fs_err_t err;
     size_t len;
     char *text = pkgarea_read(who, path, OPENSSHKEY_TEXT_MAX, &len, &err);
     pkgsign_t *s = text ? heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*s)) : NULL;
-    *why = !text ? err == FS_INVAL ? "not an OpenSSH private key" : fs_strerror(err)
-           : !s  ? "out of memory"
-                 : opensshkey_read(text, len, &s->key);
+    if (s)
+        s->key = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*s->key));
+    *why = !text           ? err == FS_INVAL ? "not an OpenSSH private key" : fs_strerror(err)
+           : !s || !s->key ? "out of memory"
+                           : opensshkey_read(text, len, s->key);
     heap_release(HEAP_FILES, text);
     if (*why) {
         pkgsign_free(s);
@@ -55,35 +71,41 @@ pkgsign_t *pkgsign_open(const fs_cred_t *who, const char *path, const char **why
 
 void pkgsign_free(pkgsign_t *s) {
     if (s)
-        wc_ForceZero(s, sizeof(*s));
-    heap_release(HEAP_FILES, s);
+        drop_opening(s);
+    drop(s, sizeof(*s));
 }
 
 const char *pkgsign_passphrase(pkgsign_t *s, char *pass) {
     size_t len = strlen(pass);
     if (!len)
         return "no passphrase given";
-    bool ok = bcryptkdf_start(&s->kdf, pass, len, s->key.salt, s->key.salt_len, s->key.rounds, OPENSSHKEY_KDF);
+    if (!s->kdf)
+        s->kdf = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*s->kdf));
+    const char *why = !s->kdf ? "out of memory"
+                      : bcryptkdf_start(s->kdf, pass, len, s->key->salt, s->key->salt_len, s->key->rounds, OPENSSHKEY_KDF)
+                          ? NULL
+                          : "the hash failed";
     wc_ForceZero(pass, len);        // the shell's line: it would stay there
-    return ok ? NULL : "the hash failed";
+    return why;
 }
 
 bool pkgsign_step(pkgsign_t *s, const char **why) {
     bool failed;
     *why = NULL;
-    if (bcryptkdf_step(&s->kdf, &failed))
+    if (bcryptkdf_step(s->kdf, &failed))
         return true;
-    *why = failed ? "the hash failed" : opensshkey_open(&s->key, s->kdf.out, s->seed, s->by);
-    wc_ForceZero(&s->kdf, sizeof(s->kdf));
+    *why = failed ? "the hash failed" : opensshkey_open(s->key, s->kdf->out, s->seed, s->by);
+    memcpy(s->pub, s->key->pub, sizeof(s->pub));
+    drop_opening(s);
     s->open = !*why;
     if (!s->by[0])
-        pkgkeys_fingerprint(s->key.pub, s->by, sizeof(s->by));
+        pkgkeys_fingerprint(s->pub, s->by, sizeof(s->by));
     return false;
 }
 
 const char *pkgsign_sign(pkgsign_t *s, const char *text, size_t len, size_t *sig_len) {
     sshsig_t back;
-    *sig_len = s->open ? sshsig_make(s->seed, s->key.pub, PKGKEYS_NS, text, len, s->sig) : 0;
+    *sig_len = s->open ? sshsig_make(s->seed, s->pub, PKGKEYS_NS, text, len, s->sig) : 0;
     wc_ForceZero(s->seed, sizeof(s->seed));
     s->open = false;
     // Read as an install reads it: a key file whose two halves don't belong together signs nothing usable.
@@ -173,7 +195,7 @@ static const char *check_key(shell_t *sh, new_t *n) {
     pkgsign_t *s = pkgsign_open(files_cred(sh), n->path, &why);
     if (!s)
         return why;
-    why = opensshkey_open(&s->key, n->kdf.out, seed, name);
+    why = opensshkey_open(s->key, n->kdf.out, seed, name);
     if (!why && wc_ed25519_init(&key) != 0)
         why = "the key couldn't be checked";
     if (!why) {
