@@ -571,9 +571,10 @@ static fs_err_t file_open(fs_file_t *f, const fs_cred_t *who, const char *path, 
             // Emptying a long file gives the name a new file (ext4.md §5.2), which needs an entry
             // of its own while others still hold the old one's. With none to have, the open is
             // refused here, before the content goes; a short file's too, as its length isn't known.
+            // A log's readers are revoked below, whoever they are: asked before that.
             if ((flags & FS_O_TRUNC) && fs_table_in_use() >= within && fs_table_held(key) &&
                 !fs_table_written(key) &&
-                (!fs_table_busy(key) || may_take(who, path, key) == FS_OK))
+                (log || !fs_table_busy(key) || may_take(who, path, key) == FS_OK))
                 return FS_NFILE;
             if (log && yields)
                 fs_table_yield(key, !append_only);
