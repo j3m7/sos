@@ -235,7 +235,30 @@ TEST(a_restart_ends_every_session) {
     CHECK(!sshd_end_all(why));
 }
 
+// A session that is over and still sends its last output holds its slot, so it counts among its
+// user's until that is out. Its shell is freed: another one may start.
+TEST(a_closing_session_counts_until_its_output_is_out) {
+    reset();
+    int s[SOS_SSH_MAX_SESSIONS - 1];
+    for (int i = 0; i < SOS_SSH_MAX_SESSIONS - 1; i++) {
+        s[i] = opens("alice", false);
+        CHECK(s[i] >= 0);
+        sessions[s[i]].exit_sent = false;
+        sessions[s[i]].cstate = CS_CLOSING;     // as ssh_session_disconnect() leaves it
+        sshd_poll();
+    }
+    CHECK_EQ(opens("alice", false), -1);
+    CHECK_EQ(opens("alice", true), -1);
+    int root = opens("root", false);
+    CHECK(root >= 0);
+    closes(root);
+    sessions[s[1]].exit_sent = true;            // a new connection may have this slot now
+    CHECK(opens("alice", false) >= 0);
+    reset();
+}
+
 TEST_MAIN(
+    RUN(a_closing_session_counts_until_its_output_is_out);
     RUN(four_shells_and_two_sftp_at_once);
     RUN(the_last_shell_is_roots);
     RUN(a_third_sftp_is_refused_at_its_request_roots_too);
