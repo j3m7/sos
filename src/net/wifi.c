@@ -1539,7 +1539,7 @@ ap_station_t wifi_station(void) {
 bool wifi_subnet(uint32_t *address, uint8_t *prefix) {
     cyw43_arch_lwip_begin();
     const struct netif *n = sta();
-    bool there = (state == W_UP || netif_is_link_up(n)) && !ip4_addr_isany(netif_ip4_addr(n));
+    bool there = !ip4_addr_isany(netif_ip4_addr(n));
     *address = lwip_ntohl(netif_ip4_addr(n)->addr);
     *prefix = (uint8_t)__builtin_popcount(netif_ip4_netmask(n)->addr);
     cyw43_arch_lwip_end();
@@ -1548,6 +1548,11 @@ bool wifi_subnet(uint32_t *address, uint8_t *prefix) {
 
 bool wifi_network(void) {
     return wifi_up() || wifi_ap_up();
+}
+
+bool wifi_uses(const char *ssid) {
+    return state == W_SCANNING ||           // for any of them
+           ((state == W_CONNECTING || state == W_VERIFY || state == W_UP) && !strcmp(nets[cur].ssid, ssid));
 }
 
 const char *wifi_ssid(void) {

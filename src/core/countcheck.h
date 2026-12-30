@@ -57,6 +57,7 @@ void countcheck_window(countcheck_window_t *w, uint32_t now_s,
 typedef enum {
     COUNTCHECK_WIFI_UNSET,              // no network saved
     COUNTCHECK_WIFI_STOPPED,            // saved, but Wi-Fi isn't running
+    COUNTCHECK_WIFI_OWN,                // it joins none: the board runs its own network
     COUNTCHECK_WIFI_DOWN,               // trying to connect
     COUNTCHECK_WIFI_UP,
 } countcheck_wifi_state_t;
@@ -72,10 +73,22 @@ typedef struct {
     const char *driver;                 // the driver's ("1.1.0")
 } countcheck_wifi_t;
 
-// SKIP while not set up or stopped. FAIL at COUNTCHECK_WIFI_FAIL_ERRORS judged errors in the
-// window; WARN at COUNTCHECK_WIFI_WARN_ERRORS, at COUNTCHECK_WIFI_WARN_DROPS drops in 24 h, after
+// SKIP while not set up, stopped or for its own network. FAIL at COUNTCHECK_WIFI_FAIL_ERRORS judged
+// errors in the window; WARN at COUNTCHECK_WIFI_WARN_ERRORS, at COUNTCHECK_WIFI_WARN_DROPS drops in 24 h, after
 // COUNTCHECK_WIFI_DOWN_S without a connection, or without the firmware version; PASS otherwise.
 void countcheck_judge_wifi(const countcheck_wifi_t *in, health_result_t *out);
+
+typedef struct {
+    bool on, up;                        // to run; on the air
+    const char *failed;                 // why its last start failed, or NULL
+    const char *state;                  // not up and not failed: what it does
+    bool dhcp, dns;                     // up: its servers run
+    unsigned channel;
+} countcheck_ap_t;
+
+// The board's own network. SKIP while it is off; WARN when it couldn't start, or runs without one of
+// its servers; PASS otherwise, also while it starts.
+void countcheck_judge_ap(const countcheck_ap_t *in, health_result_t *out);
 
 // How many of the n drop times (uptimes) lie within `within_s` before now, and how long ago the
 // newest of them was (0 if none).

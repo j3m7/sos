@@ -391,6 +391,9 @@ static const health_check_t checks[] = {
     {"heap-sum", HEALTH_BACKGROUND, HEAPSUM_PERIOD_S, 70, 0, bgcheck_heap_step},
     {"rtc-drift", HEALTH_BACKGROUND, DRIFT_PERIOD_S, 100, 0, bgcheck_drift_step},
     {"wifi", HEALTH_BACKGROUND, COUNT_PERIOD_S, 110, 0, wifi_check_step},
+#if SOS_HAVE_AP
+    {"wifi-ap", HEALTH_BACKGROUND, COUNT_PERIOD_S, 112, 0, ap_check_step},
+#endif
 #if SOS_HAVE_FILES
     {"sd-bus", HEALTH_BACKGROUND, COUNT_PERIOD_S, 115, 0, sdbus_check_step},
 #endif
@@ -407,7 +410,8 @@ static const health_check_t checks[] = {
 };
 
 // The registry holds HEALTH_MAX, with the two `health inject gate` adds in a test build. The
-// largest build (Plus 2 W, Lua, files, test commands) has 30 checks: 32 of 32 with the two.
+// largest build (Plus 2 W, Lua, files, test commands) has 30 checks, 31 with the access point: all
+// of it with the two.
 #ifdef SOS_TEST_COMMANDS
 #define INJECTED_CHECKS 2
 #else

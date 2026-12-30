@@ -775,7 +775,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
     or since a format or the card being taken out. It reads nothing. No gate.
 - **The counters** (phase 6, docs/design/health.md §9.9), background checks every 10 minutes,
   judged in `countcheck.c` (`tests/test_countcheck.c`) and read by their subsystems
-  (`net/net_check.c`: `wifi`, `net-pools`; `files/card_check.c`: `sd-bus`); none
+  (`net/net_check.c`: `wifi`, `wifi-ap`, `net-pools`; `files/card_check.c`: `sd-bus`); none
   holds a gate, none touches the Wi-Fi chip or the card. Errors are judged over a window of an
   hour (`countcheck_window()`: a sample at most every 10 minutes, eight kept, from the newest
   at least an hour old):

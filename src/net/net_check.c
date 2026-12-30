@@ -20,6 +20,7 @@
 #include "core/board.h"
 #include "core/countcheck.h"
 #include "net/wifi.h"
+#include "net/wifi_ap.h"
 #include "net/wifistat.h"
 
 static uint32_t uptime_s(void) {
@@ -51,7 +52,8 @@ static void wifi_gather(wifi_read_t *r, countcheck_window_t *win) {
     countcheck_window(win, now, v, d, &span);
     countcheck_wifi_t *in = &r->in;
     *in = (countcheck_wifi_t){
-        .state = !r->wc.configured ? COUNTCHECK_WIFI_UNSET
+        .state = wifi_ap_alone() ? COUNTCHECK_WIFI_OWN
+               : !r->wc.configured ? COUNTCHECK_WIFI_UNSET
                : !r->wc.running ? COUNTCHECK_WIFI_STOPPED
                : r->wc.up ? COUNTCHECK_WIFI_UP : COUNTCHECK_WIFI_DOWN,
         .down_s = now - r->wc.down_since_s,
@@ -73,6 +75,20 @@ health_step_t wifi_check_step(void **state, bool cancel, health_result_t *out) {
     }
     return HEALTH_DONE;
 }
+
+#if SOS_HAVE_AP
+health_step_t ap_check_step(void **state, bool cancel, health_result_t *out) {
+    (void)state;
+    if (!cancel) {
+        wifi_ap_status_t s;
+        wifi_ap_status(&s);
+        countcheck_judge_ap(&(countcheck_ap_t){.on = wifi_ap_on(), .up = s.up, .failed = s.failed,
+                                               .state = s.state, .dhcp = s.dhcp, .dns = s.dns,
+                                               .channel = s.channel}, out);
+    }
+    return HEALTH_DONE;
+}
+#endif
 
 // --- net-pools -----------------------------------------------------------------------------------
 

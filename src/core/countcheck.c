@@ -126,6 +126,22 @@ static const char *plural(unsigned long n, const char *one, const char *many) {
     return n == 1 ? one : many;
 }
 
+void countcheck_judge_ap(const countcheck_ap_t *in, health_result_t *out) {
+    if (!in->on)
+        set(out, HEALTH_SKIP, "off");
+    else if (!in->up && in->failed)
+        set(out, HEALTH_WARN, "not started: %s",
+            strlen(in->failed) < sizeof(out->text) - sizeof("not started: ") ? in->failed
+            : "'wifi ap' says why");
+    else if (!in->up)
+        set(out, HEALTH_PASS, "%s", in->state);
+    else if (!in->dhcp || !in->dns)
+        set(out, HEALTH_WARN, "running without its %s: see dmesg", in->dhcp ? "DNS server"
+            : in->dns ? "DHCP server" : "DHCP and DNS servers");
+    else
+        set(out, HEALTH_PASS, "running on channel %u", in->channel);
+}
+
 void countcheck_judge_wifi(const countcheck_wifi_t *in, health_result_t *out) {
     if (in->state == COUNTCHECK_WIFI_UNSET) {
         set(out, HEALTH_SKIP, "Wi-Fi not set up");
@@ -133,6 +149,10 @@ void countcheck_judge_wifi(const countcheck_wifi_t *in, health_result_t *out) {
     }
     if (in->state == COUNTCHECK_WIFI_STOPPED) {
         set(out, HEALTH_SKIP, "Wi-Fi stopped");
+        return;
+    }
+    if (in->state == COUNTCHECK_WIFI_OWN) {
+        set(out, HEALTH_SKIP, "joins no network: the board runs its own");
         return;
     }
     char win[16], fw[32], ago[16];
