@@ -1,6 +1,6 @@
 # Places for services, and decompression as the first one
 
-Status (2026-12-29): **a design for the user to approve. No code before that,** nor before a script runs beside programs ([scripts-beside-programs.md](scripts-beside-programs.md), its PR 4). Step 1 of
+Status (2026-12-29): **approved by the user, nothing of it is built yet.** §9 has their decisions. Code starts once a script runs beside programs ([scripts-beside-programs.md](scripts-beside-programs.md), its PR 4). Step 1 of
 [services.md](services.md). Pico Plus 2 W only; the Pico 2 W decodes as today. Figures are marked *board*, *emulator*, *worked out* or *estimated*.
 
 ## 1. What it gives
@@ -13,7 +13,7 @@ Status (2026-12-29): **a design for the user to approve. No code before that,** 
 
 **What it costs:** about 17 KB more SRAM while a file is unpacked, core 1's own stack if nothing else runs there, a few KB of flash, and time if the two cores slow each other much (§6).
 
-**Not in it:** the priority for services and card jobs that give way (step 2), the parsers for tar and zip (§9, question 1), compression (`gzip`, `tar c`), which reads the user's own files.
+**Not in it:** the priority for services and card jobs that give way (step 2), the parsers for tar and zip (§9, 1), compression (`gzip`, `tar c`), which reads the user's own files.
 
 ## 2. The decoder as a service
 
@@ -199,11 +199,11 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 
 **Measured for the decision on TLS,** without a limit of its own: how long an exchange takes with a busy main loop, and how much core 0 is slowed while a service runs beside it.
 
-## 9. Questions for the user
+## 9. Decisions (the user, 2026-12-29)
 
-1. **The parsers for tar and zip stay on core 0 for now?** *Recommended.* They are small, our own, without a heap, and fuzzed. Moving them means a second kind of exchange for every file in an archive. They can follow at any time.
-2. **Up to 10 % slower is acceptable** for every kind of unpacking, for what §1 gives? *Recommended.* Above that the work stops and you hear about it.
-3. **Approve the design,** with code from the day a script runs beside programs? *Recommended.*
+1. **The parsers for tar and zip stay on core 0 for now** and move in a later step of their own ([services.md](services.md) §5). They are small, our own, without a heap, and fuzzed. Moving them means a second kind of exchange for every file in an archive.
+2. **Up to 10 % slower is acceptable,** for every kind of unpacking. Above that the work stops and the user gets the figures.
+3. **The design is approved for building,** in the four pull requests of §7, once a script runs beside programs. After PR 3 the measured figures go to the user before PR 4 starts.
 
 ## 10. Not verified
 

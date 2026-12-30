@@ -95,6 +95,7 @@ Each leaves main working, and the work can stop after any of them. One at a time
 | 3 | TLS | the user decides with step 1's figures |
 | 4 | SSH: first the login's check on core 0, then shell sessions, then file transfer | after 3, and the open questions of §9 |
 | 5 | The web server | after 4 |
+| Follow-up | **The parsers for tar and zip,** beside the decoder in its process | at any time after 1; its place in the order isn't decided |
 
 **What step 1 has to show:** the cost of a request in real use, how much the two cores slow each other (they share the flash's cache, and a busy script slows a hash on core 0 to a third, *board*), and what a service costs in memory and flash.
 
@@ -137,6 +138,7 @@ The user, 2026-12-29:
 3. **Services first, at most half of core 1** while programs or scripts want it too. Decompression counts as a user's work (§4).
 4. **The Pico 2 W keeps today's way,** from the same source, and the documentation says plainly what that means.
 5. **The order of §5.** TLS is decided on with step 1's figures.
+6. **The parsers for tar and zip stay on core 0 in step 1** and move in a later step. In the end all of this is to run in processes.
 
 **Open, until there are figures. Nothing is built on either:**
 
