@@ -48,6 +48,7 @@ static yield_cert_t anchor;
 static WOLFSSL_CTX *last_ctx;            // the last connection's, as tls_trust_load() saw it
 static const char *roots_unused;        // why the card's approved roots aren't used
 static bool no_roots;                   // the card has no approved roots (tls/trust.h)
+static bool roots_undated;              // the root has expired by the clock
 
 uint64_t time_us_64(void) { return now_us; }
 void cyw43_arch_lwip_begin(void) { lock++; }
@@ -68,14 +69,17 @@ void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return calloc(1, n); }
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
 
+bool tls_root_undated(int r) { return r == ASN_AFTER_DATE_E || r == ASN_BEFORE_DATE_E; }
 int tls_trust_load(WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
-                   const char **what, const char **unused) {
+                   const char **what, const char **unused, bool *undated) {
     last_ctx = ctx;
+    *undated = roots_undated && !dates_ok;
     *unused = roots_unused;
     (void)extra;
     (void)extra_len;
-    (void)dates_ok;
     (void)what;
+    if (roots_undated)                      // as trust.c: the one root has expired, unless that is waived
+        no_roots = !dates_ok;
     if (no_roots)
         return WOLFSSL_SUCCESS;
     static unsigned char der[4096];
@@ -427,6 +431,26 @@ TEST(no_roots_refuses_every_server) {
     no_roots = false;
 }
 
+// The root the server needs was left out because the clock says it has expired. Refused, with dates as
+// the reason for the system's connection only; that one with dates relaxed gets through.
+TEST(a_root_left_out_for_its_dates) {
+    roots_undated = true;
+    for (int k = 0; k < 3; k++) {
+        tls_opts_t o = {.relax_dates = k > 0};
+        srv = yield_server_new(chain, 3, false);
+        tls_conn_t *c = tls_open_ex(YIELD_HOST, 4460, &o, 20000, k < 2 ? TLS_SYSTEM : TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        CHECK_EQ(handshake(c), k == 1 ? TLS_READY : TLS_FAILED);
+        CHECK_EQ(tls_stats(c)->dates_refused, k == 0);
+        if (k != 1)
+            CHECK_EQ(tls_write(c, "secret", 6), -1);
+        close_it(c);
+    }
+    roots_undated = false;
+    no_roots = false;
+}
+
 // #1831: a list that is approved but wasn't used is what the error is about, with the reason, and
 // not the server's certificate. Not for a connection with a root of its own, which that one refused.
 TEST(an_unused_root_list_is_named) {
@@ -652,6 +676,7 @@ TEST_MAIN(
     RUN(closed_half_way_through_the_handshake);
     RUN(waived_dates_count_as_unchecked);
     RUN(no_roots_refuses_every_server);
+    RUN(a_root_left_out_for_its_dates);
     RUN(an_unused_root_list_is_named);
     RUN(a_plain_connection);
     RUN(starttls_then_tls);

@@ -293,13 +293,15 @@ static void *f_realloc(void *p, size_t n) { return fails() ? NULL : realloc(p, n
 static cert_t root_a, inter_a, dev_n, evil_n, ku_n;
 
 static const char *unused;               // what the last certstore_load() said
+static bool undated;
 
 // wolfSSL's verdict on `cert` with the CAs certstore_load() put in a new context.
 static int verify_with_card(const cert_t *cert, int *loaded) {
     WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (!ctx)
         return -1;
-    *loaded = certstore_load(ctx, false, &unused);
+    undated = false;
+    *loaded = certstore_load(ctx, false, &unused, &undated);
     WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
     int r = wolfSSL_CertManagerVerifyBuffer(cm, cert->der, (long)cert->len, WOLFSSL_FILETYPE_ASN1);
     wolfSSL_CTX_free(ctx);
@@ -353,7 +355,7 @@ TEST(out_of_memory_while_the_roots_load) {
         size_t held = heap_tag_used(HEAP_CERTS);
         allocs = 0;
         fail_at = k;
-        int loaded = certstore_load(ctx, true, &unused);
+        int loaded = certstore_load(ctx, true, &unused, &undated);
         bool failed = allocs >= k;
         CHECK_EQ(heap_tag_used(HEAP_CERTS), held);
         if (failed && !loaded) {                // the file's hash, before any root: it isn't used
@@ -377,7 +379,7 @@ TEST(out_of_memory_while_the_roots_load) {
         const char *what = NULL;
         allocs = 0;
         fail_at = k;
-        int r = tls_trust_load(ctx, NULL, 0, true, &what, &unused);
+        int r = tls_trust_load(ctx, NULL, 0, true, &what, &unused, &undated);
         fail_at = 0;
         WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
         unsigned have = 0;
@@ -635,6 +637,12 @@ TEST(load_skips_expired) {
     CHECK_EQ(loaded, 1);
     CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " skipped (no. 2: expired)") !=
           NULL);
+    CHECK(undated);                             // told to the connection
+    const char *good[] = {"root_a", NULL};
+    card_put(good);
+    pin_as_is();
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK(!undated);
 }
 
 // sos.tls.roots() in a loop: the approved file is read, hashed and parsed once, until its size,

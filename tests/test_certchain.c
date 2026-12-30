@@ -72,9 +72,11 @@ void log_msg(int priority, const char *fmt, ...) {
 
 static unsigned card_loads;
 static const char *card_unused;         // why the card's approved file isn't used
+static bool undated;                    // the last tls_trust_load()'s
 static uint32_t refused;
 uint32_t cryptoheap_refused(void) { return refused; }
-int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused, bool *undated) {
+    (void)undated;
     *unused = card_unused;
     (void)dates_ok;
     (void)ctx;
@@ -460,7 +462,7 @@ static WOLFSSL_CTX *new_ctx(const cert_t *extra) {
     const char *what = NULL;
     const char *unused;
     if (ctx && tls_trust_load(ctx, extra ? extra->der : NULL, extra ? extra->len : 0, false,
-                              &what, &unused) != WOLFSSL_SUCCESS) {
+                              &what, &unused, &undated) != WOLFSSL_SUCCESS) {
         fprintf(stderr, "tls_trust_load: %s\n", what ? what : "?");
         wolfSSL_CTX_free(ctx);
         return NULL;
@@ -496,7 +498,7 @@ TEST(extra_root_bad) {
     static const uint8_t junk[] = {0x30, 0x03, 0x02, 0x01, 0x05};
     const char *what = NULL;
     const char *unused;
-    CHECK(tls_trust_load(ctx, junk, sizeof(junk), false, &what, &unused) != WOLFSSL_SUCCESS);
+    CHECK(tls_trust_load(ctx, junk, sizeof(junk), false, &what, &unused, &undated) != WOLFSSL_SUCCESS);
     CHECK(what && strstr(what, "extra"));
     wolfSSL_CTX_free(ctx);
 }
@@ -523,7 +525,7 @@ TEST(no_roots_trust_nothing) {
         const char *what = NULL;
         const char *unused;
         card_unused = k ? NULL : "no SD card";
-        CHECK_EQ(tls_trust_load(ctx, NULL, 0, k == 2, &what, &unused), WOLFSSL_SUCCESS);
+        CHECK_EQ(tls_trust_load(ctx, NULL, 0, k == 2, &what, &unused, &undated), WOLFSSL_SUCCESS);
         CHECK(unused == card_unused);                           // the card's reason, passed on
         CHECK_EQ(card_loads, 1);
         CHECK_EQ(verify_in(ctx, &inter_a), ASN_NO_SIGNER_E);
@@ -586,7 +588,8 @@ TEST(builtin_roots_all_expired) {
     CHECK(ctx != NULL);
     const char *what = NULL;
     const char *unused;
-    CHECK_EQ(tls_trust_load(ctx, NULL, 0, false, &what, &unused), ASN_AFTER_DATE_E);
+    CHECK_EQ(tls_trust_load(ctx, NULL, 0, false, &what, &unused, &undated), ASN_AFTER_DATE_E);
+    CHECK(undated);
     CHECK(what && !strcmp(what, "loading root certificate"));
     CHECK(strstr(logged, "SSL.com Root Certification Authority ECC not used: expired") != NULL);
     wolfSSL_CTX_free(ctx);
@@ -614,7 +617,7 @@ TEST(builtin_roots_out_of_memory) {
         const char *what = NULL, *unused;
         allocs = 0;
         fail_at = k;
-        int r = tls_trust_load(ctx, NULL, 0, true, &what, &unused);
+        int r = tls_trust_load(ctx, NULL, 0, true, &what, &unused, &undated);
         bool fired = allocs >= k;
         fail_at = 0;
         wolfSSL_CTX_free(ctx);
@@ -639,7 +642,9 @@ TEST(builtin_roots_expired_load_relaxed) {
     CHECK(ctx != NULL);
     const char *what = NULL;
     const char *unused;
-    CHECK_EQ(tls_trust_load(ctx, NULL, 0, true, &what, &unused), WOLFSSL_SUCCESS);
+    undated = true;
+    CHECK_EQ(tls_trust_load(ctx, NULL, 0, true, &what, &unused, &undated), WOLFSSL_SUCCESS);
+    CHECK(!undated);
     wolfSSL_CTX_free(ctx);
     fake_now = 0;
 }
