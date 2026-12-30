@@ -1231,6 +1231,8 @@ if (BASH_EXE)
     add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
     # tools/board/provision-board.py against a board in memory: what it sends, refuses and trusts.
     add_test(NAME provision_board COMMAND python3 ${SOS_ROOT}/tools/test/provision-board-test.py)
+    # tools/board/beside.py against a board in memory, and the watcher scripts with each check spoiled.
+    add_test(NAME board_beside COMMAND python3 ${SOS_ROOT}/tools/test/beside-test.py)
     # tools/board/bench.py: the comparison's verdicts, the test data, the guards before a run.
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
