@@ -328,7 +328,9 @@ its own working directory (`shell_t.cwd`).
   (`FILES_KEPT`); a directory there, or nothing, and the caller deletes the `.part`. Before the
   rename the `.part` takes the old file's mode, and for root its owner (`fs_take_mode()`, with
   the caller's mode for a new name); the rename is made only when that was read and given, and
-  a failure there is answered as the rename's. Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
+  a failure there is answered as the rename's. Its callers: `cp`, `tar c`, `fetch`, `scp`/`sftp` downloads. `gzip` and `gunzip` use
+  `files_install_part_as()`: the `.part` takes the input's mode, and for root its owner, also
+  over an existing output.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls
@@ -452,7 +454,7 @@ includes, no SOS warnings).
 - **`gzip.c`:** the commands, as shell jobs: each step reads 4 KB, inflates or deflates into
   4 KB, or writes that out (gunzip: to `<name>.part`, gzip: to `<name>.gz.part`, synced once a
   second; zcat: as `shell_write_space()` allows), until `STEP_US`, at least one of them a step.
-  The .part is installed (`files_install_part()`) only after `gz_finish()` or `gzw_done()`; an
+  The .part is installed (`files_install_part_as()`) only after `gz_finish()` or `gzw_done()`; an
   error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
   64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
   (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded by `fs_strerror()`; the

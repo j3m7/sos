@@ -1288,6 +1288,49 @@ TEST(the_job_stays_in_sram_and_is_counted_the_window_goes_to_the_pool) {
 }
 #endif
 
+// The output file has the input's mode under the mask, and root's keeps the owner.
+static void has_perm(const char *path, unsigned mode, unsigned uid, unsigned gid) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, mode);
+    CHECK_EQ(st.uid, uid);
+    CHECK_EQ(st.gid, gid);
+}
+
+TEST(the_output_keeps_the_inputs_mode_and_owner) {
+    setup();
+    card_add("/notes", false, "text\n", 5);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/notes", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/notes", 0600), FS_OK);
+    run("gzip /notes");
+    has_perm("/notes.gz", 0600, 1000, 1000);
+    run("gunzip /notes.gz");
+    has_perm("/notes", 0600, 1000, 1000);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/notes", 0700), FS_OK);
+    run("gzip -k /notes");
+    has_perm("/notes.gz", 0700, 1000, 1000);
+    // Over an existing output: the input's, not the old file's.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/notes.gz", 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/notes.gz", 0644), FS_OK);
+    run("gzip -f /notes");
+    has_perm("/notes.gz", 0700, 1000, 1000);
+    // Under the mask, as a copy.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/notes.gz", 0666), FS_OK);
+    run("gunzip /notes.gz");
+    has_perm("/notes", 0644, 1000, 1000);
+    // A user's output is their own. A group that isn't theirs gets no more than others.
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/notes", 1000, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/notes", 0640), FS_OK);
+    sh.io = &io_ssh;
+    sh.login_uid = 1000;
+    run("gzip -k /notes");
+    has_perm("/notes.gz", 0600, 1000, 1000);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/notes", 0, 1000), FS_OK);
+    run("gzip -f /notes");
+    has_perm("/notes.gz", 0640, 1000, 1000);
+}
+
 TEST_MAIN(
 #ifdef SOS_GZIP_PSRAM
     RUN(the_job_stays_in_sram_and_is_counted_the_window_goes_to_the_pool);
@@ -1330,6 +1373,7 @@ TEST_MAIN(
     RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(gzip_of_the_root_says_what_it_said);
     RUN(gzip_memory_protection_and_usage);
+    RUN(the_output_keeps_the_inputs_mode_and_owner);
     fs_mem_reset();
     free(out);
 )

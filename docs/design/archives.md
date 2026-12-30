@@ -254,6 +254,8 @@ gzip [-k] [-f] [-1..-9] <file>...
 - Output to `<name>.part`, renamed when the input ended cleanly. An existing `<name>` is not
   replaced without `-f`. The input is deleted after success unless `-k` (Unix behaviour).
 - The gzip header's file name and date are ignored: the output name comes from the input name.
+- The output gets the input's mode under the mask, and root's the input's owner and group, also
+  over an existing file ([permissions.md](permissions.md) §5). `gzip` does the same.
 - Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, repeat until
   `STEP_US`. To a file the output is written when its 4 KB buffer is full, and what is left at the
   input's end, so every write but the last is a whole 4 KB (a write that doesn't begin at a

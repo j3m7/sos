@@ -449,12 +449,29 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
 // The rename walks to both names, a second or two on a slow card a hundred directories down, so
 // the watchdog is fed before it (after the mode was taken, which is card calls too), and after
 // it for what the caller does next.
-files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
-                                   const char *part, const char *dest, bool replace,
-                                   unsigned fresh, const char **why) {
+// files_install_part_as()'s step before the rename: `part` is private until here. The owner
+// first, then the mode, as fs_take_mode().
+static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_perm_t *from) {
+    unsigned mode = from->mode & 0777u & ~FS_UMASK;
+    if (fs_cred_is_root(who)) {
+        if (from->uid || from->gid) {
+            fs_err_t err = fs_set_owner(who, part, from->uid, from->gid);
+            if (err != FS_OK)
+                return err;
+        }
+    } else if (from->gid != who->gid) {
+        mode = (mode & ~0070u) | (mode & (mode << 3) & 0070u);
+    }
+    return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, part, mode);
+}
+
+// `from` NULL: what `part` takes is the file at `dest`'s, or `fresh`.
+static files_install_t install_part(shell_t *sh, const char *cmd, const char *what,
+                                    const char *part, const char *dest, bool replace,
+                                    unsigned fresh, const files_perm_t *from, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    fs_err_t err = fs_take_mode(who, part, dest, fresh);
+    fs_err_t err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
         call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
@@ -475,6 +492,18 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
     *why = "not replaced";
     return FILES_KEPT;
+}
+
+files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
+                                   const char *part, const char *dest, bool replace,
+                                   unsigned fresh, const char **why) {
+    return install_part(sh, cmd, what, part, dest, replace, fresh, NULL, why);
+}
+
+files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what,
+                                      const char *part, const char *dest, bool replace,
+                                      const files_perm_t *from, const char **why) {
+    return install_part(sh, cmd, what, part, dest, replace, 0, from, why);
 }
 
 // --- users and groups by name (without modes.c) ---------------------------------------------------
