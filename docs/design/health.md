@@ -179,8 +179,8 @@ check of any tier.
 - **The boot summary**, at `notice` if everything passed or was skipped, otherwise at `warning`:
   `health: boot checks 6 pass, 1 skip in 41 ms` or
   `health: boot checks 5 pass, 1 FAIL (trng) in 44 ms: key making refused`.
-- **A refusal is logged** where it happens, by the feature that refuses (§6), with the check's
-  name.
+- **A refusal is said** by the feature that refuses (§6), with the check's name: by its command, or
+  in the log where there is none.
 
 ## 6. Gates
 
@@ -194,8 +194,8 @@ A gate is one bit for one group of operations that depend on a check:
 const char *health_gate(uint32_t gate);
 ```
 
-Each operation that depends on a gate asks first, refuses with the check's name, and logs the
-refusal. These are the call sites:
+Each operation that depends on a gate asks first and refuses with the check's name. Where no
+command is there to say so, the refusal is logged. These are the call sites:
 
 | Operation | Where | Gate |
 |---|---|---|
@@ -204,6 +204,11 @@ refusal. These are the call sites:
 | owner secret created | `ensure_owner_secret()` (`settings.c`) | KEYS |
 | SSH host key made | `make_new()` (`hostkey.c`) | KEYS |
 | encrypted card format (card id, data key) | `start_encrypted()` (`sdcard.c`), and before the question in `cmd_format()` | KEYS, CRYPTO |
+| a user's SSH key made | `make_key()` (`sshc_cmd.c`) | KEYS |
+| the board's own network's passphrase made | `new_password()` (`wifi_ap_cmd.c`) | KEYS |
+| WireGuard private key made | `make_private()` (`wg_cmd.c`) | KEYS |
+| signing key made, file signed | `signkey.c`, `sign.c` | KEYS |
+| package key made | `pkgsign.c` | KEYS |
 | console password salt | `settings_console_set_password()` | KEYS |
 | config record sealed | the sealer `settings.c` gives `config_save()` (`gated_seal()`): every save, and the sealing of a plain record at boot | CRYPTO |
 
@@ -2705,10 +2710,7 @@ other sources: the noise the `trng` check tests was not what the keys rested on.
   (`server.c` makes the wolfSSH session in thread context).
 - **Reseeds:**
   - Before every key or secret: `health_keys_ready()` (§6's gate, then a reseed from the TRNG)
-    at the six places that ask `HEALTH_GATE_KEYS`: the root secret in flash
-    (`rootflash.c`) and in OTP (`rootburn_board.c`), the console password's salt and the owner
-    secret (`settings.c`), the host key (`hostkey.c`) and the card key (`sdcard.c`). The key's
-    own DRBG is then seeded from fresh TRNG bits, whatever the master ran on. A reseed that
+    at each place that asks `HEALTH_GATE_KEYS` (the table in §6). The key's own DRBG is then seeded from fresh TRNG bits, whatever the master ran on. A reseed that
     fails runs `trng` at once; if that passes, the reseed is tried once more, and if it fails
     again `trng` is set to FAIL ("passed; reseeding the master DRBG from it failed"),
     which shuts the gate until the check passes again: `rngkeys_poll()` runs it after the next

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/health.h"
 #include "core/random.h"
 #include "core/settings.h"
 #include "net/ap_conf.h"
@@ -140,6 +141,12 @@ static const char *save_all(const fw_set_t *rules) {
 }
 
 static bool new_password(shell_t *sh, char out[AP_PASSWORD_LEN + 1]) {
+    const char *check = health_keys_ready(HEALTH_GATE_KEYS);
+    if (check) {
+        shell_eprintf(sh, "wifi ap: health check %s failed: no passphrase is made (see 'health')\n", check);
+        shell_job_failed(sh);
+        return false;
+    }
     uint8_t random[AP_PASSWORD_LEN];
     if (!random_bytes(NULL, random, sizeof(random))) {
         failed(sh, "making a passphrase failed (random numbers)");
