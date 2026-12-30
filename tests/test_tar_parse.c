@@ -432,6 +432,10 @@ TEST(pax_records) {
         {"10 size=x\n", 10, 2, "error: bad pax header at 0\n"},
         {"12 path=a\0b\n", 12, 2, "- 2 1  !not a valid name #"},
         {"12 mtime=99\n12 path=p/q\n", 24, 2, "- 2 1 p/q #"},   // other keys ignored
+        // A sparse file's records: refused, under GNU.sparse.name whichever comes last.
+        {"22 GNU.sparse.major=1\n", 22, 2, "- 2 1 a !sparse file (not supported) #"},
+        {"21 GNU.sparse.name=r\n26 path=GNUSparseFile.0/r\n", 47, 2, "- 2 1 r !sparse file (not supported) #"},
+        {"26 path=GNUSparseFile.0/r\n21 GNU.sparse.name=r\n", 47, 2, "- 2 1 r !sparse file (not supported) #"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         memset(arc, 0, sizeof(arc));

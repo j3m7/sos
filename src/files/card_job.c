@@ -281,6 +281,7 @@ static void answered(shell_t *sh, char *answer, void *arg) {
     if (!answer || strcmp(answer, "yes")) {
         heap_release(HEAP_FILES, a);
         shell_printf(sh, "%s\n", ask->not);
+        shell_job_failed(sh);                       // what follows on the line may count on it
         return;
     }
     card_job_t *j = ask->prepare(sh, a->how);       // the hold reads the card's CID again

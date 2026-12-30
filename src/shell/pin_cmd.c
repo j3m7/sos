@@ -141,6 +141,7 @@ static bool watch_step(shell_t *sh, void *arg, bool cancel) {
     if (watch.owner != sh) {
         shell_eprintf(sh, "pin: watch ended: another session took the watch while this one was "
                           "stopped\n");
+        shell_job_failed(sh);
         return false;
     }
     // Nobody sees a detached shell, and Ctrl-C cannot reach it: the watch ends with the

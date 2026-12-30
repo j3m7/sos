@@ -1666,6 +1666,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
     } else if (!strcmp(sub, "trig") && !arg) {
         if (glitchdet_armed_sensitivity() < 0 && glitchdet_watching_sensitivity() < 0) {
             shell_eprintf(sh, "the detector is off, so nothing would be seen\n");
+            shell_job_failed(sh);
             return;
         }
         if (glitchdet_armed_sensitivity() >= 0) {
