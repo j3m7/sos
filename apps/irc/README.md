@@ -14,8 +14,9 @@ password, the program never has it, and it goes over TLS only.
 
 ## Installing
 
-It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): `pkg install irc`, as root for everyone. It needs a
-firmware with the command `secret`, and root has to open `/sys/bin/native` for the user (`man native`).
+It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once it is published, `pkg install irc`, as root
+for everyone. It needs a firmware with the command `secret` and without the built-in `irc`, which would be started in its
+place, and root has to open `/sys/bin/native` for the user (`man native`).
 
 ## Building it on the board
 
@@ -38,7 +39,7 @@ This is how the package's own program is made: with the compiler and the C libra
 files put into it:
 
 ```
-apps/irc/build.sh build-tcc -O2 sdk/out/irc
+apps/irc/build.sh ../tcc -O2 sdk/out/irc
 ```
 
 The licences of the C library and of the compiler's runtime, parts of which are in the program, are in `sdk/LICENCES.md`.
