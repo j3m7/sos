@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Test of tools/pr-ready.sh: what its "main merged" line says when main has moved, and that it fails when
-# the checkout changes under it, in a small repository where every other check is a stub that passes. Exits with the number of failed checks.
+# the checkout changes under it. In a small repository where every other check is a stub that passes.
+# Exits with the number of failed checks.
 #
 # Usage: tools/test/pr-ready-main-test.sh
 
@@ -40,6 +41,8 @@ main_moved() {
     line=$(grep 'main merged' <<<"$out")
     [[ $2 == FAIL ]] && want=1
     [[ $line == "$2 "*"$3"* && $rc == "$want" ]] || fail "$1: status $rc (want $want), '$line'"
+    if grep -q 'just lint' <<<"$out"; then out=1; else out=0; fi
+    [[ $out == $((1 - want)) ]] || fail "$1: checks ran: $out, though main must come first: $want"
 }
 # shellcheck disable=SC2329  # called through main_moved's eval
 top() { sed -i '1s/$/ top/' "$1"; }
@@ -74,6 +77,14 @@ changed_by "an edit"        "echo more >>src/a.c"                              1
 changed_by "edited already" "true"                                             0
 changed_by "a second edit"  "echo again >>src/a.c"                             1
 changed_by "a new file"     "echo new >src/new.c"                              1
+changed_by "there already"  "touch src/new.c"                                  0
+changed_by "an edit in it"  "echo more >>src/new.c"                            1
+git add src/a.c
+changed_by "a staged edit"  "echo again >>src/a.c; git add src/a.c"            1
+echo local.cmake >.git/info/exclude
+echo one >local.cmake
+changed_by "local settings" "echo two >local.cmake"                            1
+changed_by "settled"        "true"                                             0
 
-((failed)) || echo "pr-ready, main moved: passed"
+((failed)) || echo "pr-ready, main moved and the checkout changed: passed"
 exit "$failed"
