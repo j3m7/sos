@@ -57,8 +57,9 @@ void fw_poll(void) {
     uint64_t now = time_us_64(), left = fw_live_left(now);
     if (left)
         loop_due(now + left);
-    if (!fw_live_poll(now))
+    if (!fw_live_over(now))
         return;
+    load();                                 // nothing on trial was saved
     use();
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "fw: nobody kept the change on trial: it went back");
 }

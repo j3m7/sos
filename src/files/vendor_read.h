@@ -59,8 +59,8 @@ typedef struct {
     int (*read)(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
                 sdcard_unstick_t *unstick);
     // One sector read through the library itself, not counted as the card's failure and not
-    // marking it lost: does the card still answer?
-    bool (*probe)(void *ctx);
+    // marking it lost: does the card still answer? Into the caller's buffer, which holds nothing then.
+    bool (*probe)(void *ctx, uint8_t *buf);
     // The probe failed: mark the card not initialized (and its size unknown), so that the next
     // start of it, at a mount or a hold, sends CMD0 and the rest (the driver's init returns
     // early for a card it thinks is up). Flags only: no allocation, fine on core 1. May be NULL.
@@ -76,6 +76,7 @@ typedef struct {
 // that was sent, `info->usable` says whether the card still reads; when it doesn't, the card is
 // marked not initialized (mark_not_init), so the next mount starts it afresh. It is never started
 // again here (that is not for core 1).
+// buf: 512 bytes, the block if the answer is SDCARD_VENDOR_OK; anything may be in it otherwise.
 sdcard_vendor_t sdvendor_read(const sdvendor_card_t *card, uint32_t arg, uint8_t *buf,
                               sdcard_vendor_info_t *info);
 
