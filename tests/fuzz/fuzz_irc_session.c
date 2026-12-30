@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/irc/irc_session.c with anything as the server's side. Input: [read size][write size][mode]
+// apps/irc/irc_session.c with anything as the server's side. Input: [read size][write size][mode]
 // [bytes the server sends...]. mode: bit 0, every other read finds nothing yet; bit 1, every
 // other write would block; bit 2, log in with a password; bit 3, QUIT halfway; bits 4-7, seconds
 // the clock moves each step. Checked, whatever the server says:
@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "irc/irc_session.h"
+#include "irc_session.h"
 
 #include "fuzz.h"
 

@@ -69,7 +69,6 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_CERTS] = "certs",
     [HEAP_CORE1] = "core1",
     [HEAP_EXT4] = "ext4",
-    [HEAP_IRC] = "irc",
     [HEAP_NATIVE] = "native",
     [HEAP_PYTHON] = "python",
 };
@@ -92,7 +91,6 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_CERTS] = true,                // TLS is always built (build-targets.md: NET always on)
     [HEAP_CORE1] = true,                // the runner is always built (core/core1.c)
     [HEAP_EXT4] = SOS_HAVE_FILES,       // lwext4's allocator (fs/ext4_mem_board.c)
-    [HEAP_IRC] = SOS_HAVE_IRC,
     [HEAP_NATIVE] = SOS_HAVE_NATIVE,
     [HEAP_PYTHON] = SOS_HAVE_PYTHON,
 };

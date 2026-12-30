@@ -241,7 +241,7 @@ takes care not to stand in its way:
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
-**Step 4, as written:** the firmware's own session and conversations (`src/irc/`) with a loop and a screen of 450 lines; 69 KB, and
+**Step 4, as written:** the session and conversations of the firmware's client of the time (now in `apps/irc`) with a loop and a screen of 450 lines; 69 KB, and
 122 KB of memory while it runs. What it asked of the interface:
 
 - `SOS_POLL_KEYS`, as planned: a question to `taskscreen.c`, and a full-screen host whose view can wait for core 1's next call
@@ -249,7 +249,7 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
 - The session got a hook for a login that somebody else sends (`irc_io_t.login`). The mail program's needs the same.
 - While a connection opens, `POLL` for writing says when it is open or has failed. That is enough.
 - **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:
-  the built-in `irc` names it and says how to trust it, while `CONN_INFO` has only the error's words.
+  the built-in `irc` named it and said how to trust it, while `CONN_INFO` has only the error's words.
 
 **On a board** (dev-3, 2026-12-27, commit eb7340137, against a test server with a Let's Encrypt certificate; single runs): logged in with a stored
 secret 1 s after the start. A wrong password, no secret, another server's secret, and `-p` with an account are each
@@ -281,7 +281,8 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
 2. **A program that limits itself** (a call like `pledge`): not now, for the same reason.
 3. **Programs from cron:** yes, users' and root's entries; not the boot script (§6).
 4. **Plain connections:** yes. No stored secret ever goes over one.
-5. **The IRC client:** the firmware's `irc` stays for now (decided after step 4, 2026-12-27). To be looked at again when mail uses
+5. **The IRC client:** the firmware's `irc` was removed on 2026-12-29, once two programs could run at once (#1886);
+   the program is `irc` now. Before that: the firmware's `irc` stays for now (decided after step 4, 2026-12-27). To be looked at again when mail uses
    the same calls and they are in normal images.
 
 6. **A hostile program can learn a secret** (§3, "What is left"): accepted. A generic store now; what a program may do

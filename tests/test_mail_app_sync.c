@@ -67,6 +67,12 @@ int __wrap_rename(const char *a, const char *b);
 int __wrap_unlink(const char *path);
 int __wrap_mkdir(const char *path, mode_t mode);
 ssize_t __wrap_write(int fd, const void *b, size_t n);
+void *__real_malloc(size_t n);
+void *__wrap_malloc(size_t n);
+static bool no_memory;
+void *__wrap_malloc(size_t n) { return no_memory ? NULL : __real_malloc(n); }
+ssize_t __real_read(int fd, void *b, size_t n);
+ssize_t __wrap_read(int fd, void *b, size_t n);
 DIR *__wrap_opendir(const char *path);
 int __real_close(int fd);
 int __real_rename(const char *a, const char *b);
@@ -75,13 +81,34 @@ int __real_mkdir(const char *path, mode_t mode);
 ssize_t __real_write(int fd, const void *b, size_t n);
 DIR *__real_opendir(const char *path);
 
+static unsigned opened;                 // files opened to be read
+static off_t bad_from;                  // reads fail from there on in a file; 0: none
+static unsigned bad_read;               // so many reads and opens for reading later one fails, and all after it; 0: none
+static unsigned bad_reads;              // then only so many; 0: all
+static bool reads(bool opening) {
+    if (!bad_read || (opening && bad_reads) || --bad_read)
+        return true;
+    bad_read = bad_reads == 1 ? 0 : 1;
+    bad_reads -= bad_reads > 0;
+    errno = EIO;
+    return false;
+}
+ssize_t __wrap_read(int fd, void *b, size_t n) {
+    if (bad_from && lseek(fd, 0, SEEK_CUR) >= bad_from) {
+        errno = EIO;
+        return -1;
+    }
+    return reads(false) ? __real_read(fd, b, n) : -1;
+}
+
 int __wrap_open(const char *path, int flags, ...) {
     va_list ap;
     va_start(ap, flags);
     int mode = flags & O_CREAT ? va_arg(ap, int) : 0;
     va_end(ap);
-    if ((flags & O_CREAT) && !step())
+    if (flags & O_CREAT ? !step() : !reads(true))
         return -1;
+    opened += !(flags & O_CREAT);
     int fd = __real_open(path, flags, mode);
     if (fd >= 0 && !inside)
         fds[nfds++] = fd;
@@ -284,7 +311,7 @@ static bool index_right(void) {
         ok = ok && f && store_state_load(state, &s, buf) == STATE_OK && (r = store_find(&s, here.f[i].uid));
         if (!ok)
             break;
-        one.n = one.sorted = 0;
+        index_none(&one);
         index_put(&one, here.f[i].uid, r->state & STORE_HEADER, text, n);
         index_sort(&one);
         ok = index_get(&one, here.f[i].uid, &a, &ah) && index_get(&ix, here.f[i].uid, &b, &bh) && ah == bh &&
@@ -734,6 +761,313 @@ static void put(uint32_t uid, const char *subject) {
     index_put(&ix, uid, false, (const uint8_t *)text, (size_t)n);
 }
 
+static size_t whole(const char *path, uint8_t *to, size_t cap) {
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(to, 1, cap, f) : 0;
+    if (f)
+        fclose(f);
+    return n;
+}
+static bool is_there(const char *path, const char *tail) {
+    char p[STORE_PATH + 8];
+    struct stat s;
+    snprintf(p, sizeof p, "%s%s", path, tail);
+    return stat(p, &s) == 0;
+}
+// Each of 1 to n that has a record has its own, and all do; a text for those below `from` and another for the rest.
+static bool all_right(unsigned n, unsigned from, const char *before, const char *after) {
+    mail_index_rec_t r;
+    bool header, ok = ix.n == n;
+    for (uint32_t uid = 1; ok && uid <= n; uid++) {
+        char want[40];
+        snprintf(want, sizeof want, "%s %u", uid < from ? before : after, (unsigned)uid);
+        ok = index_get(&ix, uid, &r, &header) && r.uid == uid && !strcmp(r.s.subject, want);
+    }
+    return ok;
+}
+static void put_some(unsigned from, unsigned to, const char *what) {     // the newest first, as a sync does
+    for (uint32_t uid = to; uid >= from; uid--) {
+        char subject[40];
+        snprintf(subject, sizeof subject, "%s %u", what, (unsigned)uid);
+        put(uid, subject);
+    }
+}
+
+// More than memory holds: around a block's records, and every step of a longer one cut, or refused by the card.
+TEST(the_index_in_blocks) {
+    char path[STORE_PATH];
+    static const unsigned size[] = { 1, 22, 23, 24, 46, 47, 200 };
+    static unsigned k;                  // static: a longjmp comes back here
+    static int how;
+    static uint8_t was[INDEX_FILE_MAX], is[INDEX_FILE_MAX];
+    begin();
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    for (unsigned i = 0; i < sizeof size / sizeof *size; i++) {
+        unlink(path);
+        index_load(path, 5, &ix);
+        put_some(1, size[i], "a");
+        CHECK_EQ(is_there(path, ".new"), size[i] >= INDEX_BLOCK);
+        index_sort(&ix);
+        CHECK(all_right(size[i], 0, "", "a"));      // before it is saved, after, and read again
+        CHECK(index_save(path, 5, &ix));
+        CHECK(!is_there(path, ".new") && !is_there(path, ".part"));
+        CHECK(all_right(size[i], 0, "", "a"));
+        index_load(path, 5, &ix);
+        CHECK(!ix.changed && all_right(size[i], 0, "", "a"));
+    }
+    size_t n = whole(path, was, sizeof was);
+    for (how = 0; how < 3; how++) {
+        for (k = 1; k < 400; k++) {
+            inside = true;
+            CHECK(store_write(path, was, n));
+            inside = false;
+            then = how == 0 ? CUT : how == 1 ? FULL : STAYS_FULL;
+            static bool saved, over;
+            saved = over = false;
+            steps = 0;
+            at_step = k;
+            if (setjmp(cut)) {
+                while (nfds)
+                    __real_close(fds[--nfds]);
+            } else {
+                index_tidy(path);
+                index_load(path, 5, &ix);
+                put_some(150, 260, "b");        // some anew, some more
+                saved = index_save(path, 5, &ix);
+                over = steps < k;
+                CHECK_EQ(nfds, 0u);
+            }
+            at_step = 0;
+            if (saved)
+                CHECK(all_right(260, 150, "a", "b"));
+            index_load(path, 5, &ix);           // the old one or the new one, never a part of one
+            CHECK(!ix.changed);
+            bool old = whole(path, is, sizeof is) == n && !memcmp(was, is, n);
+            CHECK(saved || (how == 0 && !old) ? all_right(260, 150, "a", "b") : old);   // cut behind the rename: the new one
+            index_tidy(path);
+            CHECK(!is_there(path, ".new"));
+            if (over)
+                break;
+            CHECK(k < 399);
+        }
+        CHECK(k > 5);
+    }
+    end();
+}
+
+static void forget_blocks(index_t *x) {
+    for (int i = 0; i < INDEX_BLOCKS; i++)
+        x->block[i].at = -1;
+}
+
+// The reader has it while a sync puts another in its place: each message keeps its own text, or has none.
+TEST(another_index_meanwhile) {
+    static index_t reader;
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    index_load(path, 5, &ix);
+    put_some(1, 200, "a");
+    CHECK(index_save(path, 5, &ix));
+    index_load(path, 5, &reader);
+    static store_state_t s;
+    s.n = 0;
+    for (uint32_t uid = 51; uid <= 200; uid++)      // the first 50 go, so all others move
+        store_add(&s, uid)->state = STORE_HERE;
+    index_keep(&ix, &s);
+    CHECK(index_save(path, 5, &ix));
+    for (uint32_t uid = 200; uid > 0; uid--) {
+        char want[16];
+        snprintf(want, sizeof want, "a %u", (unsigned)uid);
+        bool got = index_get(&reader, uid, &r, &header);
+        CHECK(got ? !strcmp(r.s.subject, want) : uid <= 50);
+    }
+    CHECK(unlink(path) == 0);
+    index_load(path, 5, &ix);
+    put_some(1, 3, "a");
+    CHECK(index_save(path, 5, &ix));
+    forget_blocks(&reader);                         // what it still had in memory was right too
+    CHECK(!index_get(&reader, 60, &r, &header) && index_get(&reader, 2, &r, &header));
+    CHECK(unlink(path) == 0);
+    forget_blocks(&reader);
+    CHECK(!index_get(&reader, 2, &r, &header));
+    // The server numbered the folder anew: the same numbers are other messages.
+    index_load(path, 5, &ix);
+    put_some(1, 100, "a");
+    CHECK(index_save(path, 5, &ix));
+    index_load(path, 5, &reader);
+    index_load(path, 6, &ix);
+    CHECK_EQ(ix.n, 0u);
+    put_some(1, 100, "b");
+    CHECK(index_save(path, 6, &ix));
+    for (uint32_t uid = 100; uid > 0; uid--)        // what it has in memory is still the old one's
+        CHECK(!index_get(&reader, uid, &r, &header) || r.s.subject[0] == 'a');
+    CHECK(!index_get(&reader, 1, &r, &header) && !reader.n);
+    end();
+}
+
+// An error of the card's isn't an index that has gone, and a save that can't read leaves the old one.
+TEST(an_index_that_cant_be_read) {
+    static uint8_t was[INDEX_FILE_MAX], is[INDEX_FILE_MAX];
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    index_load(path, 5, &ix);
+    put_some(1, 200, "a");
+    CHECK(index_save(path, 5, &ix));
+    size_t n = whole(path, was, sizeof was);
+    for (unsigned k = 1; k <= 3; k++) {             // its opening, its header, the block
+        forget_blocks(&ix);
+        bad_read = k;
+        CHECK(!index_get(&ix, 7, &r, &header));
+        bad_read = 0;
+        CHECK_EQ(ix.n, 200u);
+        CHECK(index_get(&ix, 7, &r, &header) && !strcmp(r.s.subject, "a 7"));
+    }
+    // Reads fail and files can be opened: a summary may be missing then, for as long as that lasts.
+    for (unsigned k = 1; k <= 3; k++)
+        for (unsigned many = 1; many <= 4; many++)
+            for (int moved = 0; moved < 2; moved++) {
+                if (moved) {                        // and another index has to be read
+                    index_load(path, 5, &ix);
+                    ix.e[6].at = 100;
+                }
+                forget_blocks(&ix);
+                bad_read = k, bad_reads = many;
+                bool got = index_get(&ix, 7, &r, &header);
+                CHECK(!got || !strcmp(r.s.subject, "a 7"));
+                bad_read = bad_reads = 0;
+                CHECK(index_get(&ix, 7, &r, &header) && !strcmp(r.s.subject, "a 7"));
+                CHECK_EQ(ix.n, 200u);
+            }
+    bad_read = 1;                                   // the first time already
+    index_load(path, 5, &ix);
+    bad_read = 0;
+    CHECK(index_get(&ix, 7, &r, &header) && ix.n == 200);
+    bad_from = 30000;                               // a part that is bad for good: not read again for every row
+    index_load(path, 5, &ix);
+    opened = 0;
+    for (uint32_t uid = 200; uid; uid--)
+        CHECK(!index_get(&ix, uid, &r, &header));
+    CHECK_EQ(opened, (unsigned)INDEX_TRIES);
+    bad_from = 0;
+    index_load(path, 5, &ix);
+    CHECK(index_get(&ix, 7, &r, &header) && ix.n == 200);
+    bool saved = false;
+    for (unsigned k = 1; k < 200 && !saved; k++) {
+        index_load(path, 5, &ix);
+        put_some(150, 260, "b");
+        forget_blocks(&ix);
+        bad_read = k;
+        saved = index_save(path, 5, &ix);
+        bad_read = 0;
+        CHECK(!is_there(path, ".new") && !is_there(path, ".part"));
+        CHECK(saved ? all_right(260, 150, "a", "b") : whole(path, is, sizeof is) == n && !memcmp(was, is, n));
+        CHECK(!saved || k > 10);
+    }
+    CHECK(saved);
+    end();
+}
+
+// How often the card is read: rows side by side come from memory, and the end of a sync takes each block about once.
+TEST(the_cards_reads) {
+    static index_t other_one;
+    char path[STORE_PATH];
+    mail_index_rec_t r;
+    bool header;
+    begin();
+    snprintf(path, sizeof path, "%s/x.idx", root);
+    index_load(path, 5, &ix);
+    for (uint32_t uid = 1000; uid; uid -= 2)        // messages first, then those of which there is the header only
+        put(uid, "x");
+    for (uint32_t uid = 999; uid; uid = uid > 1 ? uid - 2 : 0)
+        put(uid, "x");
+    opened = 0;
+    CHECK(index_save(path, 5, &ix));
+    CHECK(opened <= 1000 / INDEX_BLOCK + 2);
+    index_load(path, 5, &ix);
+    opened = 0;
+    for (int again = 0; again < 5; again++)
+        for (uint32_t uid = 1000; uid > 940; uid--)
+            CHECK(index_get(&ix, uid, &r, &header));
+    CHECK_EQ(opened, 0u);
+    for (int again = 0; again < 5; again++)
+        for (uint32_t uid = 500; uid > 440; uid--)
+            CHECK(index_get(&ix, uid, &r, &header));
+    CHECK(opened <= 4);
+    opened = 0;                                     // all of them, as a limit does: one opening
+    index_hold(&ix);
+    for (uint32_t uid = 1000; uid; uid--)
+        CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+    index_let_go(&ix);
+    CHECK_EQ(opened, 1u);
+    CHECK_EQ(nfds, 0u);
+    for (int how = 0; how < 3; how++) {             // no memory for that, or the card fails at its header, at its records: block by block
+        no_memory = how == 0;
+        bad_read = (unsigned)how, bad_reads = how > 0;
+        opened = 0;
+        index_hold(&ix);
+        no_memory = false;
+        CHECK(!ix.all);
+        bad_read = bad_reads = 0;
+        for (uint32_t uid = 1000; uid; uid--)
+            CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+        CHECK(opened <= 1 + 1000 / INDEX_BLOCK + 1);
+        index_let_go(&ix);
+        CHECK_EQ(nfds, 0u);
+    }
+    for (int how = 0; how < 3; how++) {             // all at once as it is loaded; or not, as above
+        no_memory = how == 0;
+        bad_read = how == 2 ? 4 : 0, bad_reads = how == 2;
+        index_load_all(path, 5, &ix);
+        no_memory = false;
+        CHECK(!ix.all == (how != 1));
+        bad_read = bad_reads = 0;
+        opened = 0;
+        for (uint32_t uid = 1000; uid; uid--)
+            CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+        CHECK(how != 1 || !opened);
+        index_let_go(&ix);
+    }
+    index_hold(&ix);                                // another in its place meanwhile, it has all of the old one
+    CHECK(unlink(path) == 0);
+    index_load(path, 5, &other_one);
+    for (uint32_t uid = 30; uid; uid--)
+        index_put(&other_one, uid, false, (const uint8_t *)"Subject: x\r\n\r\n", 14);
+    CHECK(index_save(path, 5, &other_one));
+    for (uint32_t uid = 1000; uid; uid--)
+        CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+    index_let_go(&ix);
+    index_load(path, 5, &ix);
+    index_hold(&ix);
+    ix.e[0].at = 900;                               // a record that isn't where it was: read anew, and nothing stays open
+    CHECK(index_get(&ix, 1, &r, &header) && ix.n == 30);
+    index_let_go(&ix);
+    CHECK_EQ(nfds, 0u);
+    end();
+}
+
+// A folder with more new messages than memory holds summaries of.
+TEST(many_at_once) {
+    begin();
+    opts.cap = 100;
+    for (uint32_t uid = 1; uid <= 60; uid++) {
+        char subject[16];
+        snprintf(subject, sizeof subject, "number %u", (unsigned)uid);
+        fake_imap_add(&srv, uid, 0, subject);
+    }
+    CHECK(clean());
+    CHECK_EQ(st.downloaded, 60u);
+    CHECK(agree());
+    char path[STORE_PATH];
+    CHECK(mail_index_path(state, false, path, sizeof path) && !is_there(path, ".new"));
+    end();
+}
+
 TEST(the_index_itself) {
     static uint8_t b[INDEX_FILE_MAX + 1];
     static store_state_t s;
@@ -752,13 +1086,15 @@ TEST(the_index_itself) {
     CHECK(index_get(&ix, 2, &r, &header) && !strcmp(r.s.subject, "again"));
     CHECK(index_get(&ix, 1, &r, &header) && !strcmp(r.s.subject, "one"));
     // The second record twice: what isn't in order is left out.
-    uint8_t *second = ix.b + MAIL_INDEX_HEADER + MAIL_INDEX_RECORD;
+    uint8_t *second = b + MAIL_INDEX_HEADER + MAIL_INDEX_RECORD;
+    CHECK(index_save(path, 5, &ix));
+    CHECK_EQ(whole(path, b, sizeof b), (size_t)MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD);
     memcpy(second + MAIL_INDEX_RECORD, second, MAIL_INDEX_RECORD);
-    CHECK(store_write(path, ix.b, MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD));
+    CHECK(store_write(path, b, MAIL_INDEX_HEADER + 3 * MAIL_INDEX_RECORD));
     index_load(path, 5, &ix);
     CHECK(ix.n == 2 && ix.changed);
     // A message that is known but not here has no summary.
-    ix.n = ix.sorted = 0;
+    index_none(&ix);
     put(1, "one"), put(2, "two");
     s.uidvalidity = 5;
     s.n = 0;
@@ -767,12 +1103,14 @@ TEST(the_index_itself) {
     index_keep(&ix, &s);
     CHECK(ix.n == 1 && index_has(&ix, 2));
     // Full: no more go in, and a file that is longer is none.
-    ix.n = ix.sorted = 0;
+    CHECK(unlink(path) == 0);
+    index_load(path, 5, &ix);
     for (uint32_t i = 0; i <= STORE_MAX; i++)
         put(STORE_MAX + 1 - i, "x");
     CHECK_EQ(ix.n, (unsigned)STORE_MAX);
     CHECK(index_save(path, 5, &ix));
-    memcpy(b, ix.b, INDEX_FILE_MAX);
+    CHECK(!is_there(path, ".new"));
+    CHECK_EQ(whole(path, b, sizeof b), (size_t)INDEX_FILE_MAX);
     b[INDEX_FILE_MAX] = 0;
     index_load(path, 5, &ix);
     CHECK(ix.n == STORE_MAX && !ix.changed);
@@ -1311,6 +1649,11 @@ TEST_MAIN(RUN(first_sync);
           RUN(asked_anew_during_the_sync);
           RUN(summaries);
           RUN(the_index_itself);
+          RUN(the_index_in_blocks);
+          RUN(another_index_meanwhile);
+          RUN(an_index_that_cant_be_read);
+          RUN(the_cards_reads);
+          RUN(many_at_once);
           RUN(a_full_state);
           RUN(another_target_at_the_last_moment);
           RUN(in_portions);

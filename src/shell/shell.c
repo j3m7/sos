@@ -112,6 +112,7 @@
 #include "fs/ext4_card.h"
 #include "fs/ext4_format.h"
 #include "fs/fs.h"
+#include "files/sign.h"
 #include "files/signkey.h"
 #include "files/sums.h"
 #include "files/verify.h"
@@ -162,9 +163,6 @@
 #include "net/route_cmd.h"
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
-#endif
-#if SOS_HAVE_IRC
-#include "irc/irc_cmd.h"
 #endif
 
 // --- helpers -------------------------------------------------------------------------------------
@@ -504,9 +502,6 @@ static void cmd_help(shell_t *sh) {
     route_help(sh);
 #if SOS_HAVE_WIREGUARD
     wg_help(sh);
-#endif
-#if SOS_HAVE_IRC
-    irc_help(sh);
 #endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
@@ -3456,7 +3451,7 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
                                                       sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
                                                       du_commands, modes_commands, tail_commands,
-                                                      sums_commands, verify_commands, signkey_commands,
+                                                      sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
                                                       unzip_commands, pkg_commands,
@@ -3473,9 +3468,6 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
 #if SOS_HAVE_NATIVE
                                                       make_commands,
                                                       secret_commands,
-#endif
-#if SOS_HAVE_IRC
-                                                      irc_commands,
 #endif
                                                       NULL};
 

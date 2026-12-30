@@ -156,9 +156,8 @@ A part of SOS gets an option, `SOS_FEATURE_<NAME>`, only when **all four** hold:
 **Two exceptions to rule 1:** `HTTPD`, the web server ([httpd.md](httpd.md) decision 8), is far
 smaller than 100 KB. It is an option because it listens to strangers: a board that serves no pages
 shouldn't have to carry it. `WIREGUARD` (31 KB) is a second one, on by default
-([wireguard.md](wireguard.md) §8), and `IRC`, the IRC client (24 KB, [irc.md](irc.md)), a third: a board that is
-no terminal for people has no use for it. `NATIVE`, programs compiled from C ([native.md](native.md) §12), is
-a fourth, on by default on the one board that can run them, the Plus 2 W with a card.
+([wireguard.md](wireguard.md) §8), and `IRC`, the IRC client, was a third until it left the firmware (2026-12-29, [irc.md](irc.md)). `NATIVE`, programs compiled from C ([native.md](native.md) §12), is
+another, on by default on the one board that can run them, the Plus 2 W with a card.
 
 Hardware never gets an option (§3). Measured on main 66ba32d2, Release, each option off against
 the full image (1,748 KB flash, 124 KB static RAM; the heap is 378 KB):
@@ -194,7 +193,7 @@ The matrix grows with targets and options one at a time, not with their combinat
 | Builds | Count |
 |---|---|
 | each target, Debug and Release | 8 |
-| each option off on its own, on the default target | 5 (LUA, MAIL, HTTPD, WIREGUARD, IRC) |
+| each option off on its own, on the default target | 4 (LUA, MAIL, HTTPD, WIREGUARD) |
 | LUA off with carrier `none`: Lua's file functions are the code joining LUA and FILES | 1 |
 | the test commands (`full-test`) and the burn image | 2 |
 | `minsize` | 1 |

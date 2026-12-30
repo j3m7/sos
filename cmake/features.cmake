@@ -41,7 +41,6 @@ sos_feature(LUA      "Lua scripts on core 1: lua" ON)
 sos_feature(MAIL     "Mail over IMAP: mail" ${sos_mail_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
-sos_feature(IRC      "The IRC client: irc" ON)
 # Programs compiled from C (docs/design/native.md): on by default where they can run, on the board whose
 # memory protection and PSRAM they are made for, with a card. A build directory configured while the default
 # was OFF keeps that.

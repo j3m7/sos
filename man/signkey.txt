@@ -46,6 +46,7 @@ KEEPING IT
 EXAMPLES
     signkey new sos-sign.pem
     signkey sos-sign.pem
+    sign sos.bin sos-signed.bin sos-sign.pem
 
 SEE ALSO
-    verify, bootkey, update, secret, pkg
+    sign, verify, bootkey, update, secret, pkg

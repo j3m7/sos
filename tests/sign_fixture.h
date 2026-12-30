@@ -140,6 +140,13 @@ bool shell_has_terminal(shell_t *s) { (void)s; return false; }     // so no prog
 bool shell_output_piped(const shell_t *s) { (void)s; return false; }
 unsigned shell_width(shell_t *s) { (void)s; return 80; }
 void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
+void files_part_exists(shell_t *s, const char *cmd, const char *part) {
+    files_say(s, 1, cmd, ": ", part, ": exists (move or remove it)", NULL);
+}
+fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
+    *synced_at = 0;
+    return fs_sync(f);
+}
 int shell_write_space(shell_t *s) { (void)s; return 1024; }
 void shell_job_failed(shell_t *s) { (void)s; fails++; }
 void shell_job_ready(shell_t *s) { (void)s; }
@@ -198,13 +205,13 @@ static size_t pem_of(EVP_PKEY *key, bool priv, char *to, size_t cap) {
     return n;
 }
 
-static void put_key(const tkey_t *k, bool priv, const char *path, unsigned mode) {
+__attribute__((unused)) static void put_key(const tkey_t *k, bool priv, const char *path, unsigned mode) {
     char pem[1024];
     CHECK_EQ(fs_mem_put(path, pem, pem_of(k->pkey, priv, pem, sizeof(pem))), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_ROOT, path, mode), FS_OK);
 }
 
-static tkey_t make_key(void) {
+__attribute__((unused)) static tkey_t make_key(void) {
     tkey_t k = {.pkey = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "secp256k1")};
     char pem[1024];
     keyfile_t f;

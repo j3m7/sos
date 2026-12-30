@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What the `irc` command knows while it runs: the session (irc_session.h), the conversations the
-// user is in, the lines shown, and what a typed line does. Pure C: the screen (irc_view.h) reads
-// the log, and the command (irc_cmd.c) gives the transport and the time.
+// What the irc program knows while it runs: the session (irc_session.h), the conversations the
+// user is in, the lines shown, and what a typed line does. Pure C: the program (irc.c) draws
+// the log, and gives the transport and the time.
 // Host-tested (tests/test_irc_client.c).
 //
 // The lines are plain text (irc_plain() on everything the server sent), whole lines one after
@@ -35,8 +35,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "irc/irc_msg.h"
-#include "irc/irc_session.h"
+#include "irc_msg.h"
+#include "irc_session.h"
 
 #define IRC_TARGETS        16
 #define IRC_TARGETS_THEIRS 8            // a message from a stranger opens one only below this many

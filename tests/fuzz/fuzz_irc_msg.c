@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/irc/irc_msg.c with anything as the server's stream. Input: [bytes per read][the stream].
+// apps/irc/irc_msg.c with anything as the server's stream. Input: [bytes per read][the stream].
 // Checked:
 //   - a line is 1 to IRC_LINE_MAX bytes without CR, LF or NUL, however the stream is cut;
 //   - a line taken apart and put together again, if it can be, says the same;
@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "irc/irc_msg.h"
+#include "irc_msg.h"
 #include "shell/termtext.h"
 
 #include "fuzz.h"

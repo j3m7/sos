@@ -29,11 +29,10 @@ const char *mailkey_open(const mail_account_t *a, char *out, size_t cap);
 
 // Keys for sealing what other clients keep on the card, from the same base key and owner secret as
 // the accounts' and so as short-lived (`config reset` ends them all), and one of its own for each
-// use. A new use is a line here and its name in mailkey.c; tests/test_irc_setup.c checks that no
+// use. A new use is a line here and its name in mailkey.c; tests/test_mailkey.c checks that no
 // two uses, nor any use and mail itself, have the same key. A name never changes: what was sealed
 // under it would not open.
 typedef enum {
-    MAILKEY_IRC,                        // the IRC account's password (irc/irc_store.c)
     MAILKEY_SSH_USER,                   // the users' own SSH keys (ssh/sshc_keybase.c)
     MAILKEY_SECRETS,                    // the users' secrets for servers (core/secrets.c)
     MAILKEY_USES

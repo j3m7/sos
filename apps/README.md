@@ -11,7 +11,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | [`mail/`](mail/README.md) | mail as a program, `pmail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
-| `irc/` | a small IRC client, the first program with connections of its own ([design](../docs/design/program-net.md)): for images with the test commands, no package yet |
+| [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W; no package yet |
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
