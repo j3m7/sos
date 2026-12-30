@@ -22,6 +22,11 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# The libFuzzer programs (SOS_FUZZ, below) try several times as many inputs a second with -O1 as
+# without. The host tests' build stays without: there each seed runs with every check in place.
+if (SOS_FUZZ)
+    add_compile_options(-O1)
+endif()
 # MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
 # only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
 # that link the system's OpenSSL (not instrumented: every byte it writes would look

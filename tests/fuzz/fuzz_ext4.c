@@ -15,6 +15,8 @@
 // The seeds in tests/fuzz/corpus/ext4/ point patches of zeros at the structures (superblock,
 // group descriptors, inode table, directory blocks, the journal) for mutations to start from.
 // The ones named "many" have the bits for more names set, "dir-node" has an index of its own shape.
+// "holes", "unwritten" and "plain" are what debugfs makes of the images: a file with holes, with
+// blocks not written yet (also past its end), and a directory without an index.
 // The result of each call is ignored: what counts is that nothing reads or writes out of
 // bounds, no assert fires, nothing leaks and every call returns.
 
@@ -81,15 +83,16 @@ static void list(const char *dir)
     }
 }
 
-// One file gets many names in the big directory (the images have few inodes), so that blocks of its
+// One file gets many names in directory `dir` (the images have few inodes), so that blocks of its
 // index are divided; then every second one is removed, some are made again, longer, and all are
 // removed. `how`: the input's first byte.
-static void crowd(uint8_t how)
+static void crowd(const char *dir, uint8_t how)
 {
     static const uint8_t counts[8] = {0, 4, 8, 16, 24, 32, 48, 64};
     static const uint8_t lengths[9] = {4, 8, 12, 19, 40, 100, 200, 250, 255};
     const unsigned n = counts[how >> 2 & 7], kind = how >> 5;
-    char path[sizeof MP + 5 + 255];
+    char path[sizeof MP + 6 + 255];
+    const size_t at = strlen(dir);
 
     if (n)
         put(MP "etc/crowd", 0, 0);
@@ -100,8 +103,9 @@ static void crowd(uint8_t how)
                 continue;
             const bool longer = step == 2 || (step == 3 && (i & 3) == 1);
             const unsigned len = lengths[kind + longer];
-            memcpy(path, MP "many/", sizeof MP + 4);
-            char *name = path + sizeof MP + 4;
+            memcpy(path, dir, at);
+            path[at] = '/';
+            char *name = path + at + 1;
             memset(name, 'c', len);
             snprintf(name, 4, "%03u", i);
             name[3] = 'c';
@@ -112,8 +116,27 @@ static void crowd(uint8_t how)
                 ext4_flink(MP "etc/crowd", path);
         }
         if (step == 0 || step == 2)
-            list(MP "many");
+            list(dir);
     }
+}
+
+// Writes into a file that is there: where the seeds "holes" and "unwritten" have holes and blocks
+// not written yet, at both sides of them, and past its end.
+static void fill(const char *path, uint32_t bs)
+{
+    static const uint32_t at[] = {7, 4, 10, 21, 19, 60, 41};
+    uint8_t buf[4096];
+    memset(buf, 0xa5, sizeof buf);
+    ext4_file f;
+    if (ext4_fopen(&f, path, "r+b") != EOK)
+        return;
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
+        size_t done;
+        ext4_fseek(&f, (int64_t)at[i] * bs + (i & 1 ? 100 : 0), SEEK_SET);
+        ext4_fwrite(&f, buf, i & 1 ? 200 : bs, &done);
+    }
+    ext4_ftruncate(&f, 8 * bs + 1);
+    ext4_fclose(&f);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -149,7 +172,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ext4_dir_rm(MP "etc/deep");             // refused: not empty
             ext4_dir_rm(MP "etc/deep/er");          // empty once its leaf has moved
             ext4_dir_rm(MP "etc/deep");
-            crowd(which);
+            fill(MP "frag-b", b->p->block_size);
+            crowd(MP "many", which);
+            uint32_t ino;
+            struct ext4_inode inode;
+            if (ext4_raw_inode_fill(MP "plain", &ino, &inode) == EOK)
+                crowd(MP "plain", which);          // the seeds "plain": a directory without an index
             if (which >> 2)
                 ext4_dir_rm(MP "etc/made");
         }
