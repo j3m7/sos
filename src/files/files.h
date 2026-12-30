@@ -147,7 +147,7 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 
 // The same for a file made from one input (gzip, gunzip): `part` takes the input's mode under
 // the mask, and for root its owner and group, whatever a file at `dest` has. Anybody else's
-// `part` is their own; where the input's group isn't theirs, its group gets no more than others.
+// `part` is their own; where the input's group isn't their own gid, its group gets no more than others.
 typedef struct {
     uint16_t mode, uid, gid;                // the input's
 } files_perm_t;

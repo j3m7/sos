@@ -358,8 +358,8 @@ Unix's, cut down to what the board has.
     removed (a staged file, a script's download);
   - the output of `gzip` and `gunzip` gets the input's mode under the mask of §3, also where it
     replaces a file: it is the same data in another form. Root's output keeps the input's
-    owner and group. Anybody else's is their own, and where the input's group isn't theirs,
-    its group gets no more than others;
+    owner and group. Anybody else's is their own, and where the input's group isn't their own
+    (a group they belong to besides it doesn't count), its group gets no more than others;
   - `cp` to a new name gives the copy the source's bits under the mask of §3; the copy's
     owner is who copied;
   - a file that `tar x` or `unzip` writes is made private and gets the archive's mode as its

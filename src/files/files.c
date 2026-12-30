@@ -427,28 +427,6 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
     return err == FS_OK ? (int)st.kind : no_name(err) ? DEST_NONE : DEST_UNKNOWN;
 }
 
-// One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
-// file at `dest` gives way in the same change to the card, so the name has the old file or the
-// new one whenever the power goes, and no other name is used on the way. Without it the rename
-// refuses a name that is there.
-// First the .part takes what it keeps of the file at `dest` (fs_take_mode(): its mode, and for
-// root its owner and group; `fresh` for a new name). The rename is made only when that was read
-// and given: a failure there is a failure of the install, handled as the rename's.
-// After a failure, one look at `dest` decides what becomes of the .part:
-// - a directory is there: "is a directory", and the caller deletes the .part, with or without
-//   `replace` (in a sticky directory the rename says "permission denied" for someone's
-//   directory before it says what it is);
-// - without `replace`: the caller deletes it;
-// - with `replace` and an old file there, which is as it was: the .part stays, whatever the
-//   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
-//   full or failed): a long download isn't thrown away. Why, and where the new file is, are
-//   printed (FILES_KEPT). A look that fails counts as a file there. The .part is private
-//   still, or has the old file's mode and owner already;
-// - with `replace` and nothing there: the caller deletes it.
-// The words are fs_strerror()'s.
-// The rename walks to both names, a second or two on a slow card a hundred directories down, so
-// the watchdog is fed before it (after the mode was taken, which is card calls too), and after
-// it for what the caller does next.
 // files_install_part_as()'s step before the rename: `part` is private until here. The owner
 // first, then the mode, as fs_take_mode().
 static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_perm_t *from) {
@@ -465,6 +443,28 @@ static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_pe
     return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, part, mode);
 }
 
+// One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
+// file at `dest` gives way in the same change to the card, so the name has the old file or the
+// new one whenever the power goes, and no other name is used on the way. Without it the rename
+// refuses a name that is there.
+// First the .part takes what it keeps of the file at `dest` (fs_take_mode(): its mode, and for
+// root its owner and group; `fresh` for a new name). The rename is made only when that was read
+// and given: a failure there is a failure of the install, handled as the rename's.
+// After a failure, one look at `dest` decides what becomes of the .part:
+// - a directory is there: "is a directory", and the caller deletes the .part, with or without
+//   `replace` (in a sticky directory the rename says "permission denied" for someone's
+//   directory before it says what it is);
+// - without `replace`: the caller deletes it;
+// - with `replace` and an old file there, which is as it was: the .part stays, whatever the
+//   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
+//   full or failed): a long download isn't thrown away. Why, and where the new file is, are
+//   printed (FILES_KEPT). A look that fails counts as a file there. The .part is private
+//   still, or has the mode and owner it was to take already;
+// - with `replace` and nothing there: the caller deletes it.
+// The words are fs_strerror()'s.
+// The rename walks to both names, a second or two on a slow card a hundred directories down, so
+// the watchdog is fed before it (after the mode was taken, which is card calls too), and after
+// it for what the caller does next.
 // `from` NULL: what `part` takes is the file at `dest`'s, or `fresh`.
 static files_install_t install_part(shell_t *sh, const char *cmd, const char *what,
                                     const char *part, const char *dest, bool replace,

@@ -1331,6 +1331,23 @@ TEST(the_output_keeps_the_inputs_mode_and_owner) {
     has_perm("/notes.gz", 0640, 1000, 1000);
 }
 
+// The mode and owner can't be given: the input stays and no .part is left; with -f over an
+// output, that one stays.
+TEST(an_output_that_cannot_take_the_mode_is_not_installed) {
+    setup();
+    card_add("/notes", false, "text\n", 5);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/notes", 0700), FS_OK);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    run("gzip /notes");
+    fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+    CHECK(card_has("/notes") && !card_has("/notes.gz") && !card_has("/notes.gz.part"));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/notes", 1000, 1000), FS_OK);
+    fs_mem_fail(FS_MEM_SET_OWNER, 1, FS_IO);
+    run("gzip /notes");
+    fs_mem_fail(FS_MEM_SET_OWNER, 0, FS_OK);
+    CHECK(card_has("/notes") && !card_has("/notes.gz") && !card_has("/notes.gz.part"));
+}
+
 TEST_MAIN(
 #ifdef SOS_GZIP_PSRAM
     RUN(the_job_stays_in_sram_and_is_counted_the_window_goes_to_the_pool);
@@ -1374,6 +1391,7 @@ TEST_MAIN(
     RUN(gzip_of_the_root_says_what_it_said);
     RUN(gzip_memory_protection_and_usage);
     RUN(the_output_keeps_the_inputs_mode_and_owner);
+    RUN(an_output_that_cannot_take_the_mode_is_not_installed);
     fs_mem_reset();
     free(out);
 )
