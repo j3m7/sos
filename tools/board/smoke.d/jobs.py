@@ -80,7 +80,7 @@ def question_stops(ssh):
     out = ssh.run("lua &")
     out += "\n" + ssh.run("jobs")
     ok, why = _all(out, [NOTICE + r"\[1\] stopped: lua \(asks a question; 'fg %1'\)$",
-                         r"^\[1\] stopped +\d+ s +lua +\(asks a question\)$"])
+                         r"^\[1\] stopped +\d+ s +lua +\(ID \d+\) +\(asks a question\)$"])
     if not ok:
         return ok, why
     ok, why = _all(ssh.run("bg"), [r"^bg: \[1\] asks a question: 'fg %1' answers it$"])

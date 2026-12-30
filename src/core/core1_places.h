@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Two programs on core 1 that take turns (docs/design/two-programs.md §2, §3). To core/core1.c they are one task;
+// Programs on core 1 that take turns, up to four (docs/design/two-programs.md §2, §3). To core/core1.c they are one task;
 // each has a place here, with a small stack for the privileged code that serves its calls (native/run_core1.c). Where
-// that code waits, it hands core 1 to the other place, and core 1 sleeps only when both wait. Plus 2 W only.
+// that code waits, it hands core 1 to another place, and core 1 sleeps only when all wait. Plus 2 W only.
 //
 // core1_turns.c is core 1's side, core1_places.c core 0's.
 
@@ -21,9 +21,9 @@
 #include "core/core1_regions.h"
 #include "core/meter.h"
 
-#define CORE1_PLACES       2u
+#define CORE1_PLACES       4u           // each costs 1 KB of RAM, and about 10 KB more while its program runs
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
-#define CORE1_TURN_US      10000u       // a program gives way after so long, if the other has something to do
+#define CORE1_TURN_US      10000u       // a program gives way after so long, if another has something to do
 
 #define CORE1_LEAST_US     100u         // ... and has at least so long before one whose wait is over has it back
 
@@ -49,9 +49,9 @@ struct core1_place {
     volatile uint32_t waits, beats;
     bool idle;                          // the turn it has just given up is one of a wait
     uint64_t until;                     // ... for that time, or something core 0 does
+    uint64_t left_at;                   // when its last turn was over
     uint64_t had;                       // microseconds of core 1, to compare with the other's
     uint64_t used;                      // ... and all it has had, for `ps`: core1_place_used()
-    bool owes;                          // it had much more than the other, which comes first until they are even
     core1_stand_t stand;
 };
 
@@ -61,14 +61,14 @@ extern core1_place_t core1_place[CORE1_PLACES];
 
 // The task's entry: gives turns until core 0 has said core1_places_leave() and no place has a program.
 void core1_places_run(void *stack);     // where core 1's stack starts
-// A place's own code. One turn for the other place, and sleep if that waits too: call it in a loop that looks for what
+// A place's own code. The others have their turns, and core 1 sleeps if they all wait too: call it in a loop that looks for what
 // it waits for, for `stop` and for `mark`.
 void core1_place_wait(core1_place_t *p, uint64_t until);
 // Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 
-// It has long work of its own to do: the other place has its turn first if that is due.
+// It has long work of its own to do: another place has its turn first if that is due.
 void core1_place_pause(core1_place_t *p);
 
 static inline bool core1_place_leaves(const core1_place_t *p) {

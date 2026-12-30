@@ -1,5 +1,7 @@
 # Two programs on core 1, taking turns
 
+**Since 2026-12-29 up to four can run: §11.** The rest of this note is about two, as it was designed.
+
 Status (2026-12-29): **being built: §7 says what is done.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
 of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers, §10 says what is not verified.
 
@@ -38,7 +40,7 @@ the timer is off: a program alone loses nothing.
 **Its part for each.** "At once" has two limits, or a program that sleeps for a microsecond again and again would take all of core 1 (found in the review of step 6):
 
 - One that was given core 1 keeps it for 0.1 ms at least before the other's wait can end its turn.
-- The time each has had is counted. One that is 10 ms ahead comes back only when the other has caught up. A new program begins even with the other, and one that waited for long is owed 20 ms at most.
+- The time each has had is counted. (At first one that was 10 ms ahead came back only when the other had caught up; §11 has the order that replaced this.) A new program begins even with the other, and one that waited for long is owed 20 ms at most.
 
 **A program needs room on its stack** for what the chip puts there when it is taken out: 104 bytes. One that has less left at that moment ends with "stack overflow". A ring could do that before too, but now it can happen at any time while another
 program runs.
@@ -232,3 +234,40 @@ All as recommended:
 - That 2 KB is enough for each of the runner's stacks, with an interrupt on top. It is measured, in step 3.
 - How much SRAM two programs with TLS connections take.
 - How long core 0's calls take, by kind (§7, 1).
+
+## 11. Up to four (2026-12-29)
+
+The number is `CORE1_PLACES` (`src/core/core1_places.h`). Stops, the end of the task and `run_host.c` already went over all places. The turns needed a new order.
+
+**Whose turn is next** (`next()` in `core1_turns.c`). Going around the places in order, as with two, isn't fair with three: one that wakes every few milliseconds beside two that compute left one of those with 2 % of the
+core, as the turn always went on to the other, which gave it back at once. A first repair kept the turn for the one that had it, and failed for a program that works in bursts (both found in review, with QEMU). Now the
+order goes by the time each has had (`had`):
+
+- Of those that compute, the one that has had least is next. It gives way once it is half a turn's length ahead of another, which makes turns of 10 ms. So those that compute have equal parts, however the others work and wait.
+- One whose wait is over comes before them. It counts as one that computes as soon as it is taken out of its work, so long work after short waits gains nothing. Of several such, the one that had its last turn longest ago.
+- After the turn of one that waits again, one that computes has a moment (0.1 ms). Beside others that compute, one that wakes has its turn after about 0.15 ms, 0.3 ms at most; 0.4 ms when a second one wakes as often, 0.6 ms with a third (QEMU).
+- A new program begins even with the one that has had most. One that is started again at once, over and over, therefore gets more than its part (also with the order before): core 0 needs milliseconds for a start, which keeps that small.
+- The debt of §2 is gone: with this order it changed nothing.
+- One that waited for long may be 20 ms behind at most: it can't save up time. One that computes keeps all it is short of.
+
+**Cost, measured on dev-4.** The first five rows are from before the order above and the faster flash mode, the others from the image with both:
+
+| | |
+|---|---|
+| Fixed RAM | 1 KB for each place |
+| SRAM for each program that runs | 10 KB, its screen, files and connections not counted |
+| Computing beside two, three that wait | 2 % slower, for each number |
+| Computing beside three that compute | 4.1 times as long |
+| A typed character in a shell, beside none to four that only make calls about files | 27 to 33 ms in the middle, 234 ms at most |
+| Computing beside one that waits; that sleeps 50 us at a time; that computes | 0.2 %; 37 %; 102 % slower |
+| Two that compute beside one that wakes about every millisecond | 10.3 s and 10.4 s: equal parts |
+| A key in a full screen, alone and beside one that computes | 15 ms in the middle for both, 88 and 29 ms at most |
+| The mail reader, a mail sync, Tetris and the compiler, two connections, four shells | all four end well; 49 KB of SRAM in one piece left meanwhile, 0.3 MB of PSRAM |
+
+**What sets the limit in practice** isn't the number of places:
+
+- **PSRAM:** about 8 MB in one piece. A program whose file doesn't say what heap it needs takes 2 MB, so three of those fit.
+- **Connections:** two for the whole board, as before.
+- **Files:** 6 for each program and 12 for all ordinary users, as before (§9, 3).
+
+A budget by time for core 0's turns (§4) wasn't needed: the figures above are with one request of each program in a pass.

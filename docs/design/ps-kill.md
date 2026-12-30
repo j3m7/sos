@@ -5,7 +5,7 @@ program to program, are the rest of that step and not in this note. Read for it:
 
 ## 1. What is missing
 
-Two programs can run at once ([two-programs.md](two-programs.md)), and work goes on in the background, from cron and in other sessions. To see and stop it there are two ways, and
+Several programs can run at once ([two-programs.md](two-programs.md)), and work goes on in the background, from cron and in other sessions. To see and stop it there are two ways, and
 neither covers everything:
 
 | | Shows | Stops |

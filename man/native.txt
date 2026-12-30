@@ -40,26 +40,26 @@ DESCRIPTION
     piped into another, or into a Lua script. An exit status other than 0
     fails the command.
 
-    TWO AT ONCE. A second program can start while one runs: from another
-    session, or after the first was started with '&'. While one waits for a
-    key, a file, the network or a time, the other works; if both compute, each
-    has half of the core. A third is refused, and so is one the memory has no
-    room for: two compilers at once don't fit. A script or a card job still
-    needs the core alone.
+    FOUR AT ONCE. Up to four programs can run: from several sessions, or
+    started with '&'. While one waits for a key, a file, the network or a
+    time, the others work; those that compute share the core evenly. A fifth
+    is refused, and so is one the memory has no room for: two compilers at
+    once don't fit. A script or a card job still needs the core alone.
 
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;
     colours and attributes are SOS's to write, and any other escape shows as
     '?'. Ctrl-C ends it and gives the screen back, and so does every other
-    end; Ctrl-L draws the screen again. Two programs can each have such a
-    screen, in two sessions. There is none for one in a pipe, an 'sh' script
+    end; Ctrl-L draws the screen again. Each program can have such a screen,
+    in a session of its own. There is none for one in a pipe, an 'sh' script
     or the background. What a program prints meanwhile isn't shown; if it
     then fails, the last 256 bytes are, once the screen is back. The calls
     are in src/edit/taskscreen_abi.h.
 
     A program may open two connections at once, over TLS or plain, to any
     server the board reaches, and have a stored password sent on one ('man
-    secret'). It can't listen for others.
+    secret'). All programs together, with 'http' and 'fetch', have two. It
+    can't listen for others.
 
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
     after it ('native -m 4M ./sort big.txt'), from 16K to 8M. Without it a

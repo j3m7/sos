@@ -58,10 +58,17 @@ static unsigned cur;
 #define job_of_place jobs_of_places[cur]
 #define t            tasks[cur]
 static unsigned no(const core1_place_t *p) {
-    CHECK(p == &places[0] || p == &places[1]);
-    return p == &places[1];
+    CHECK(p >= places && p < places + CORE1_PLACES);
+    return (unsigned)(p - places);
 }
 static const core1_kind_t *kind;
+// The first free one; CORE1_PLACES: none is.
+static unsigned free_place(void) {
+    unsigned i = 0;
+    while (i < CORE1_PLACES && memories[i].block)
+        i++;
+    return i;
+}
 static bool stack_taken, no_stack, no_memory, no_start;
 static unsigned ends;                   // how often core 1 was given back
 static size_t asked;
@@ -71,7 +78,7 @@ void core1_memory_give(void) { stack_taken = false; }
 static const char *refusal;
 const char *core1_places_refusal(const core1_kind_t *k) {
     CHECK(k->places);
-    return refusal ? refusal : memories[0].block && memories[1].block ? "core 1 has no place for another program" : NULL;
+    return refusal ? refusal : free_place() == CORE1_PLACES ? "core 1 has no place for another program" : NULL;
 }
 static bool ending;
 bool core1_places_ending(void) { return ending; }
@@ -79,8 +86,11 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     asked = want->arena;
     if (no_memory || want->arena > MOST)
         return NULL;
-    cur = memories[0].block != NULL;
-    CHECK(!memory.block);
+    unsigned i = free_place();
+    CHECK(i < CORE1_PLACES);
+    if (i == CORE1_PLACES)
+        return NULL;
+    cur = i;
     uint8_t *at = arena + cur * MOST;
     memory = (core1_mem_t){ .block = malloc(want->block), .block_len = want->block, .arena = at, .arena_len = want->arena };
     memset(memory.block, 0xa5, want->block);
@@ -117,8 +127,9 @@ void core1_place_give(core1_place_t *p) {
     p->state = CORE1_IDLE;
     free(memories[n].block);
     memories[n] = (core1_mem_t){ 0 };
-    if (memories[!n].block)
-        return;
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        if (memories[i].block)
+            return;
     kind = NULL;
     stack_taken = false;
 }
@@ -487,8 +498,9 @@ static void fresh(void) {
 }
 
 static void nothing_held(void) {
-    CHECK(!questions[0] && !questions[1]);
-    CHECK(!kind && !memories[0].block && !memories[1].block && !stack_taken);
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        CHECK(!questions[i] && !memories[i].block);
+    CHECK(!kind && !stack_taken);
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holds_out, 0);
     CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM), 0);
@@ -2118,7 +2130,7 @@ TEST(calls_of_the_job_are_timed) {
 }
 #endif
 
-// --- two programs (docs/design/two-programs.md) ---------------------------------------------------------
+// --- several programs (docs/design/two-programs.md) ---------------------------------------------------------
 
 static void look_at(unsigned i) { cur = i; }
 
@@ -2132,7 +2144,7 @@ static void two(void) {
     loaded();
 }
 
-static void both_over(void) {
+static void all_over(void) {
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         look_at(i);
         if (!t)
@@ -2146,9 +2158,6 @@ static void both_over(void) {
 TEST(two_at_once) {
     two();
     CHECK(job_args[0] != job_args[1]);
-    native("native /prog");             // no third
-    CHECK(failed && strstr(said, "no place for another program"));
-    CHECK(tasks[0] && tasks[1]);
     // Each has its own files and output, and both are served in one pass.
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
     static const char *const names[] = { "a", "b" };
@@ -2183,7 +2192,58 @@ TEST(two_at_once) {
     loaded();
     look_at(1);
     CHECK_EQ(call(SOS_CALL_CLOSE, 3, 0, NULL).value, 0);
-    both_over();
+    all_over();
+}
+
+// As many as there are places, and no more. All are served in one pass, and one's end in the middle is no other's.
+TEST(all_places_taken) {
+    static const char names[] = "abcdefgh";
+    core1_row_t r, last = {0};
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        native("native /prog");
+        CHECK(!failed && cur == i && t);
+        loaded();
+    }
+    native("native /prog");
+    CHECK(failed && strstr(said, "no place for another program") && !native_has_room());
+    memset(news, 0, sizeof news);
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        look_at(i);
+        CHECK(t && kind->row(i, &r) && r.id > last.id);
+        last = r;
+        t->req = (openfiles_req_t){ .number = SOS_CALL_OPEN, .arg = { SOS_O_RDWR | SOS_O_CREAT, 0644 }, .len = 1 };
+        t->data[0] = (uint8_t)names[i];
+        t->mail = NATIVE_ASKED;
+    }
+    CHECK(!kind->row(CORE1_PLACES, &r));
+    native_poll();
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        look_at(i);
+        CHECK(news[i] == 1 && t->mail == NATIVE_ANSWERED && t->ans.value == 3);
+        t->mail = NATIVE_NO_MAIL;
+    }
+    CHECK(fs_mem_open_files() == CORE1_PLACES);
+    CHECK(kind->row(1, &r) && !kind->kill(r.id));
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        CHECK(places[i].stop == (i == 1));
+    look_at(1);
+    core1_ends(NATIVE_STOPPED, 0);
+    while (step(false))                 // it left its file open
+        ;
+    CHECK(!tasks[1] && fs_mem_open_files() == CORE1_PLACES - 1 && native_has_room());
+    look_at(CORE1_PLACES - 1);
+    CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "x").value, 1);
+    native("native /prog");             // into the gap
+    CHECK(!failed && cur == 1 && t);
+    loaded();
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        look_at(i);
+        if (i != 1)
+            CHECK_EQ(call(SOS_CALL_CLOSE, 3, 0, NULL).value, 0);
+    }
+    all_over();
 }
 
 TEST(kill_with_two) {
@@ -2202,7 +2262,7 @@ TEST(kill_with_two) {
     CHECK(!failed && cur == 1 && t);
     CHECK(kind->kill(r.id) && !places[0].stop && !places[1].stop);
     loaded();
-    both_over();
+    all_over();
 }
 
 // `ps`: one row for each, numbers that don't come back, and what each is at.
@@ -2231,7 +2291,7 @@ TEST(the_rows_of_two) {
     native("native /prog");             // in the first one's place
     CHECK(kind->row(0, &r) && r.id == first + 2 && kind->row(1, &q) && q.id == first + 1);
     loaded();
-    both_over();
+    all_over();
 }
 
 TEST(ctrl_c_and_user_del_with_two) {
@@ -2242,10 +2302,10 @@ TEST(ctrl_c_and_user_del_with_two) {
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
     CHECK(!tasks[1] && tasks[0]);
-    both_over();
+    all_over();
     two();
     CHECK(native_stop_user(1000) && places[0].stop && places[1].stop);
-    both_over();
+    all_over();
     two();                              // their session ends
     native_forget(&sh);
     CHECK(places[0].stop && places[1].stop && native_stopping());
@@ -2285,7 +2345,7 @@ TEST(two_questions) {
         look_at(1);
         person("x");
         CHECK(got("x\n"));
-        both_over();
+        all_over();
     }
 }
 
@@ -2353,7 +2413,7 @@ TEST(two_screens) {
     core1_ends(NATIVE_STOPPED, 0);
     polls(2);
     CHECK(!tasks[1] && tasks[0]);
-    both_over();
+    all_over();
 }
 
 // The end of one, seen or unseen, leaves the other's screen as it is; and one opens again beside it.
@@ -2391,7 +2451,7 @@ TEST(one_screen_ends) {
         screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
         CHECK(!view());
         CHECK_EQ(answer(), 0);
-        both_over();
+        all_over();
     }
 }
 
@@ -2404,10 +2464,13 @@ TEST(room_for_another) {
     refusal = "core 1 is still stopping what ran there: try again";
     CHECK(!native_has_room());
     refusal = NULL;
-    native("native /prog");
-    loaded();
+    for (unsigned i = 1; i < CORE1_PLACES; i++) {
+        CHECK(native_has_room());
+        native("native /prog");
+        loaded();
+    }
     CHECK(!native_has_room());
-    both_over();
+    all_over();
 }
 
 // One pipeline can't have two; another line of the same shell can.
@@ -2428,7 +2491,7 @@ TEST(no_pipe_between_two) {
     CHECK(!failed && tasks[1]);
     loaded();
     in_pipeline(NULL);
-    both_over();
+    all_over();
 }
 
 TEST(one_is_still_ending) {
@@ -2478,6 +2541,7 @@ TEST_MAIN(
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
     RUN(two_at_once);
+    RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);
     RUN(ctrl_c_and_user_del_with_two);
