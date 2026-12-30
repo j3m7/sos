@@ -118,6 +118,7 @@ for which it starts again (`start_again()`) with what it had but the address.
 
 `ap_dhcp.c` is its DHCP server's socket, `dhcpd.c` what that says: only clients that are on the chip's list
 get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
+Its tables are on the heap from the network's start to its stop (`ap_dhcp_alloc()`).
 `ap_dns.c` and `dnsd.c` are the same for the DNS server, which takes its names from the leases;
 `dns_local.c` gives them to the board's own lookups, before lwIP asks a server.
 

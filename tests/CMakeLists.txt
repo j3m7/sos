@@ -262,7 +262,7 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     # The DHCP server's socket on the board's own network.
     add_executable(test_ap_dhcp test_ap_dhcp.c ${SOS_ROOT}/src/net/ap_dhcp.c ${SOS_ROOT}/src/net/dhcpd.c
         ${SOS_ROOT}/src/net/ap_dns.c ${SOS_ROOT}/src/net/dns_relay.c ${SOS_ROOT}/src/net/dnsd.c
-        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_ap_dhcp PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
     add_test(NAME ap_dhcp COMMAND test_ap_dhcp)

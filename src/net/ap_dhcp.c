@@ -11,6 +11,7 @@
 #include "lwip/sys.h"
 #include "lwip/udp.h"
 
+#include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "net/fw_in.h"
 
@@ -23,12 +24,15 @@
 
 static struct udp_pcb *pcb;                 // NULL: closed
 static struct netif *on;
-static dhcpd_t server;
-static uint8_t known[DHCPD_LEASES][6];      // the clients on the last list
+// 2 KB of tables, while the network is to run (ap_dhcp_alloc()).
+static struct {
+    dhcpd_t server;
+    uint8_t known[DHCPD_LEASES][6];         // the clients on the last list
+    ap_dhcp_news_t news[NEWS];
+} *t;
 static unsigned known_n;
 static struct pbuf *waiting;
 static uint8_t waiting_mac[6];
-static ap_dhcp_news_t news[NEWS];
 static unsigned news_n;
 static uint32_t full_s;                     // 0: not said
 static uint32_t say_s;                      // when the lines were last counted from none
@@ -59,24 +63,25 @@ static void say(dhcpd_what_t what, const dhcpd_lease_t *who) {
         return;
     }
     said++;
-    news[news_n++] = (ap_dhcp_news_t){.what = what, .lease = who ? *who : (dhcpd_lease_t){0}};
+    t->news[news_n++] = (ap_dhcp_news_t){.what = what, .lease = who ? *who : (dhcpd_lease_t){0}};
     loop_wake(WAKE_NET);
 }
 
 static void handle(const struct pbuf *p, const uint8_t mac[6]) {
-    static uint8_t out[DHCPD_ANSWER];
-    const dhcpd_lease_t *who;
-    dhcpd_what_t what = dhcpd_message(&server, now_s(), p->payload, p->len, mac, out, &who);
-    if (what == DHCPD_NEW || what == DHCPD_FULL || what == DHCPD_IN_USE)
-        say(what, who);
-    if (what != DHCPD_NEW && what != DHCPD_ANSWERED)
-        return;
-    struct pbuf *a = pbuf_alloc(PBUF_TRANSPORT, sizeof(out), PBUF_RAM);
+    struct pbuf *a = pbuf_alloc(PBUF_TRANSPORT, DHCPD_ANSWER, PBUF_RAM);     // in one piece
     if (!a)
         return;                             // it asks again
-    pbuf_take(a, out, sizeof(out));
+    uint8_t *out = a->payload;
+    const dhcpd_lease_t *who;
+    dhcpd_what_t what = dhcpd_message(&t->server, now_s(), p->payload, p->len, mac, out, &who);
+    if (what == DHCPD_NEW || what == DHCPD_FULL || what == DHCPD_IN_USE)
+        say(what, who);
+    if (what != DHCPD_NEW && what != DHCPD_ANSWERED) {
+        pbuf_free(a);
+        return;
+    }
     ip_addr_t to = *IP_ADDR_BROADCAST;      // a client without an address answers no ARP
-    uint32_t has = dhcpd_to(&server, out);
+    uint32_t has = dhcpd_to(&t->server, out);
     if (has)
         ip_addr_set_ip4_u32(&to, lwip_htonl(has));
     udp_sendto_if(pcb, a, &to, PORT_CLIENT, on);
@@ -97,7 +102,7 @@ static void received(void *arg, struct udp_pcb *u, struct pbuf *p, const ip_addr
     uint8_t mac[6];
     memcpy(mac, ((const struct eth_hdr *)(const void *)(ip - SIZEOF_ETH_HDR))->src.addr, sizeof(mac));
     for (unsigned i = 0; i < known_n; i++) {
-        if (!memcmp(known[i], mac, 6)) {
+        if (!memcmp(t->known[i], mac, 6)) {
             handle(p, mac);
             pbuf_free(p);
             return;
@@ -123,13 +128,27 @@ void ap_dhcp_close(void) {
     known_n = news_n = 0;
     full_s = say_s = 0;
     said = missed = 0;
-    memset(&server, 0, sizeof(server));
+    if (t)
+        memset(t, 0, sizeof(*t));
+}
+
+bool ap_dhcp_alloc(void) {
+    if (!t)
+        t = heap_zalloc(HEAP_NET, sizeof(*t));
+    return t != NULL;
+}
+
+void ap_dhcp_free(void) {
+    if (pcb)                                // still open: in use
+        return;
+    heap_release(HEAP_NET, t);
+    t = NULL;
 }
 
 bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name, const char *domain,
                   bool routes) {
     ap_dhcp_close();
-    pcb = udp_new();
+    pcb = t ? udp_new() : NULL;
     if (!pcb)
         return false;
     if (udp_bind(pcb, IP_ANY_TYPE, PORT_SERVER) != ERR_OK) {
@@ -143,15 +162,15 @@ bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name, const
     uint8_t prefix = 0;
     for (uint32_t mask = lwip_ntohl(netif_ip4_netmask(n)->addr); mask; mask <<= 1)
         prefix++;
-    dhcpd_start(&server, lwip_ntohl(netif_ip4_addr(n)->addr), prefix, clients, own_name, domain);
-    server.routes = routes;
+    dhcpd_start(&t->server, lwip_ntohl(netif_ip4_addr(n)->addr), prefix, clients, own_name, domain);
+    t->server.routes = routes;
     udp_recv(pcb, received, NULL);
     return true;
 }
 
 void ap_dhcp_rename(const char *own_name) {
     if (pcb)
-        dhcpd_rename(&server, own_name);
+        dhcpd_rename(&t->server, own_name);
 }
 
 bool ap_dhcp_waits(void) {
@@ -162,12 +181,12 @@ void ap_dhcp_clients(const uint8_t (*macs)[6], unsigned n) {
     if (!pcb)
         return;
     known_n = n < DHCPD_LEASES ? n : DHCPD_LEASES;
-    memcpy(known, macs, known_n * sizeof(known[0]));
-    dhcpd_clients(&server, now_s(), macs, known_n);
+    memcpy(t->known, macs, known_n * sizeof(t->known[0]));
+    dhcpd_clients(&t->server, now_s(), macs, known_n);
     struct pbuf *p = waiting;
     waiting = NULL;
     for (unsigned i = 0; p && i < known_n; i++) {
-        if (!memcmp(known[i], waiting_mac, 6)) {
+        if (!memcmp(t->known[i], waiting_mac, 6)) {
             handle(p, waiting_mac);
             break;
         }
@@ -184,18 +203,18 @@ bool ap_dhcp_news(ap_dhcp_news_t *out) {
         missed = 0;
         return true;
     }
-    *out = news[0];
-    memmove(news, news + 1, --news_n * sizeof(news[0]));
+    *out = t->news[0];
+    memmove(t->news, t->news + 1, --news_n * sizeof(t->news[0]));
     return true;
 }
 
 const dhcpd_t *ap_dhcp_table(uint32_t *now) {
     *now = now_s();
-    return pcb ? &server : NULL;
+    return pcb ? &t->server : NULL;
 }
 
 bool ap_dhcp_lease(const uint8_t mac[6], dhcpd_lease_t *out) {
-    const dhcpd_lease_t *l = pcb ? dhcpd_of(&server, now_s(), mac) : NULL;
+    const dhcpd_lease_t *l = pcb ? dhcpd_of(&t->server, now_s(), mac) : NULL;
     if (l)
         *out = *l;
     return l != NULL;

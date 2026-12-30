@@ -362,19 +362,19 @@ static bool scanned(shell_t *sh, job_t *j) {
 
 // One entry of the area's apps/.
 static bool scan(shell_t *sh, job_t *j) {
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone runs commands
+    fs_stat_t *st = &j->put.st;
     if (!j->dir_open)
         return scanned(sh, j);
-    fs_err_t err = fs_readdir(&j->dir, &st);
+    fs_err_t err = fs_readdir(&j->dir, st);
     if (err != FS_OK)
         return give_up(sh, j, "reading the packages", fs_strerror(err));
-    if (!st.name[0])
+    if (!st->name[0])
         return scanned(sh, j);
-    if (st.kind != FS_KIND_DIR || !pkg_name_ok(st.name) ||
-        (j->what == DO_INFO && !j->arg_at && strcmp(st.name, j->arg[0]) != 0))
+    if (st->kind != FS_KIND_DIR || !pkg_name_ok(st->name) ||
+        (j->what == DO_INFO && !j->arg_at && strcmp(st->name, j->arg[0]) != 0))
         return true;
     char name[PKG_NAME_MAX + 1];
-    strcpy(name, st.name);
+    strcpy(name, st->name);
     there_t *t = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*t));
     if (!t)
         return give_up(sh, j, "out of memory", NULL);
@@ -776,7 +776,7 @@ static void consider(job_t *j, const char *name) {
 
 // The directory of the archive that needs it, an entry a call.
 static bool beside(shell_t *sh, job_t *j) {
-    static fs_stat_t st;
+    fs_stat_t *st = &j->put.st;
     if (!j->dir_open) {
         const char *of = j->coming[j->at]->path;
         size_t n = (size_t)(strrchr(of, '/') - of);
@@ -788,9 +788,9 @@ static bool beside(shell_t *sh, job_t *j) {
             j->state = NEEDS;       // it can't be listed: the need stays unmet, and JUDGE says so
         return true;
     }
-    if (fs_readdir(&j->dir, &st) == FS_OK && st.name[0]) {
-        if (st.kind == FS_KIND_FILE)
-            consider(j, st.name);
+    if (fs_readdir(&j->dir, st) == FS_OK && st->name[0]) {
+        if (st->kind == FS_KIND_FILE)
+            consider(j, st->name);
         return true;
     }
     (void)fs_closedir(&j->dir);
