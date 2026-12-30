@@ -2238,7 +2238,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
 # src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
-add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/python/py_core1.c)
+add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/python/py_core1.c)
 sos_add_python_sos(test_py_core1 micropython_host ${PY_NONE})
 target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
@@ -2333,6 +2333,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(test_lua_mem PRIVATE SCRIPT_IN_PIECE=0)      # as on the Pico 2 W
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
@@ -2375,7 +2376,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
-        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/core/core1_wait.c
+        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
@@ -3152,7 +3153,14 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
             ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
         target_link_libraries(test_script_requests PRIVATE lua_host wolfcrypt_host)
         add_test(NAME script_requests COMMAND test_script_requests)
-        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests)
+        # The same with the mailbox in statics, as on the Pico 2 W.
+        add_executable(test_script_requests_statics test_script_requests.c ${LUA_SERVICE_SRC})
+        target_include_directories(test_script_requests_statics PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
+        target_compile_definitions(test_script_requests_statics PRIVATE SCRIPT_IN_PIECE=0)
+        target_link_libraries(test_script_requests_statics PRIVATE lua_host wolfcrypt_host)
+        add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
+        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics)
             if (TARGET ${t})
                 target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
             endif()

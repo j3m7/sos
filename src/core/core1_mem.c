@@ -23,8 +23,13 @@ static bool sram_arena(const core1_mem_want_t *w) {
     return w->arena && w->pool == HEAP_POOL_SRAM;
 }
 
+// What lies in SRAM whatever the arena's pool, in this order.
+static size_t parts(const core1_mem_want_t *w) {
+    return round_up(w->priv) + round_up(w->told) + round_up(w->block);
+}
+
 static size_t sram_piece(const core1_mem_want_t *w) {
-    return core1_mem_piece(round_up(w->block) + (sram_arena(w) ? w->arena : 0));
+    return core1_mem_piece(parts(w) + (sram_arena(w) ? w->arena : 0));
 }
 
 // The largest arena in a free piece of n bytes, beside `other` bytes in the same piece.
@@ -43,7 +48,7 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
         if (largest < piece || free_now < keep + piece) {
             if (most && sram_arena(want) && free_now > keep) {
                 size_t room = free_now - keep < largest ? free_now - keep : largest;
-                *most = arena_in(room, round_up(want->block));
+                *most = arena_in(room, parts(want));
             }
             return CORE1_MEM_NO_SRAM;
         }
@@ -73,7 +78,16 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
     }
     out->raw[0] = sram;
     out->raw[1] = pool;
-    out->block = aligned(sram);
+    uint8_t *at = aligned(sram);
+    if (want->priv) {
+        out->priv = at;
+        at += out->priv_len = round_up(want->priv);
+    }
+    if (want->told) {
+        out->told = at;
+        at += out->told_len = round_up(want->told);
+    }
+    out->block = at;
     out->block_len = round_up(want->block);
     if (want->arena) {
         out->arena = pool ? aligned(pool) : out->block + out->block_len;

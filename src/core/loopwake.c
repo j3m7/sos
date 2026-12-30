@@ -11,8 +11,13 @@
 // Set from any context on either core, taken once a pass by core 0. A plain static in main
 // SRAM, where the global exclusive monitor makes the atomic OR safe across both cores. Alone
 // in its 16-byte reservation granule (datasheet §2.1.6), so stores to its neighbours don't make
-// the exclusives retry.
-CORE1_STATIC static struct {
+// the exclusives retry. A task without privilege has the runner set them (core/core1_wait.h).
+#ifdef CORE1_HAS_PRIV
+CORE1_PRIV
+#else
+CORE1_STATIC
+#endif
+static struct {
     uint32_t bits;
     uint32_t pad[3];
 } wake __attribute__((aligned(16)));

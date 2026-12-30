@@ -2,8 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A core 1 task's memory (docs/design/lua-arena.md §5.1): what the runner (core/core1.h) takes for
-// a task before it starts and frees once it has been collected, however it ended. A small SRAM
-// block for what the task shares with core 0, and an arena, the memory the task's own allocator
+// a task before it starts and frees once it has been collected, however it ended. One piece of SRAM,
+// in up to three parts: what only privileged code may touch, what core 0 tells the task (the task
+// reads it), and the block, which the task writes and core 0 reads. And an arena, the memory the task's own allocator
 // or program lives in. The runner knows sizes only; what is inside is the kind's and its client's.
 // Pure C over core/heaptag.h, host tested (tests/test_lua_mem_arena.c). Core 0 only.
 
@@ -28,14 +29,20 @@ static inline size_t core1_mem_piece(size_t n) {
 
 typedef struct {
     heap_tag_t tag;         // whose memory it is, for `mem`
-    size_t block;           // bytes of SRAM shared with core 0
+    size_t priv;            // bytes for the runner and core 0 alone; 0: none
+    size_t told;            // bytes core 0 writes and the task reads; 0: none
+    size_t block;           // bytes of SRAM the task writes, shared with core 0
     size_t arena;           // bytes of arena; 0: none
     heap_pool_t pool;       // the arena's pool; in SRAM it is one piece with the block
-} core1_mem_want_t;
+} core1_mem_want_t;             // each part is rounded up to CORE1_MEM_ALIGN, and may have a region of its own
 
 typedef struct {
     uint8_t *block;         // want.block bytes, rounded up; NULL: nothing is held
     size_t block_len;
+    uint8_t *priv;          // want.priv bytes, rounded up; NULL: none
+    size_t priv_len;
+    uint8_t *told;          // want.told bytes, rounded up; NULL: none
+    size_t told_len;
     uint8_t *arena;         // want.arena bytes, rounded up; NULL: none
     size_t arena_len;
     heap_tag_t tag;

@@ -748,6 +748,10 @@ threshold. The percent is the figure's own change: for a time, `-20 %` is better
 `+20 %` is. A figure only the newer run has is `new`; one a run left out says which run has it
 and why the other doesn't. It notes runs made on different boards or with different options.
 
+**A slower processor figure (`lua.*`, `hash.*`) between two builds may be only where the linker put the code**: up to a third
+for `lua.string` on a Pico 2 W with nothing changed in what it runs. Before calling a change slow, measure it with the hot
+code at equal positions ([code-placement.md](design/code-placement.md) §4).
+
 `--quick` (one sample, small files, no reboot, idle wait; about a minute) and `--only
 <groups>` are for a look while working on a change, not for a comparison.
 

@@ -282,6 +282,12 @@ TEST(a_lua_state_runs_in_the_arena) {
     both(script);
 }
 
+// What `w` takes in SRAM, with `arena` more bytes of it: each part on a border of its own.
+static size_t sram_of(const core1_mem_want_t *w, size_t arena) {
+    size_t step = CORE1_MEM_ALIGN - 1;
+    return core1_mem_piece(((w->told + step) & ~step) + ((w->block + step) & ~step) + arena);
+}
+
 static const char *admit(uint32_t limit, bool psram) {
     return lua_mem_start_admit(limit, psram);
 }
@@ -289,7 +295,7 @@ static const char *admit(uint32_t limit, bool psram) {
 TEST(a_psram_start_asks_each_pool_for_its_part) {
     fresh();
     core1_mem_want_t want = lua_mem_want(2 * 1024 * 1024, true);
-    size_t block = core1_mem_piece(want.block);
+    size_t block = sram_of(&want, 0);
     sram_free = block + HEAP_RESERVE;
     sram_largest = block;
     CHECK(admit(2 * 1024 * 1024, true) == NULL);          // no SRAM for the arena
@@ -394,7 +400,7 @@ TEST(an_sram_start_that_doesnt_fit_says_what_would) {
 TEST(a_connection_opening_keeps_its_room) {
     fresh();
     core1_mem_want_t want = lua_mem_want(64 * 1024, false);
-    sram_free = core1_mem_piece(want.block + want.arena) + 64 + HEAP_RESERVE;
+    sram_free = sram_of(&want, want.arena) + 64 + HEAP_RESERVE;
     CHECK(admit(64 * 1024, false) == NULL);
     heap_reserve_opening(1);
     CHECK(admit(64 * 1024, false) != NULL);
@@ -420,6 +426,29 @@ TEST(a_take_that_fails_holds_nothing) {
     CHECK(admit(64 * 1024, false) == NULL);
 }
 
+static void parts(bool psram) {
+    core1_mem_want_t want = {.tag = HEAP_LUA, .priv = 100, .told = 33, .block = 1000, .arena = 4096,
+                             .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM};
+    CHECK(core1_mem_take(&want, &mem));
+    CHECK_EQ((uintptr_t)mem.priv % CORE1_MEM_ALIGN, 0);
+    CHECK_EQ(mem.priv_len, 128);
+    CHECK(mem.told == mem.priv + 128);
+    CHECK_EQ(mem.told_len, 64);
+    CHECK(mem.block == mem.told + 64);
+    CHECK_EQ(mem.block_len, 1024);
+    CHECK_EQ(mem.arena == mem.block + 1024, !psram);
+    // All of it is the task's to fill: past its end the pool's check would find it.
+    memset(mem.priv, 0xff, (size_t)(mem.block + mem.block_len - mem.priv));
+    memset(mem.arena, 0xff, mem.arena_len);
+    core1_mem_give(&mem);
+    CHECK(!mem.priv && !mem.told && !mem.block);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    CHECK(psheap_check());
+}
+TEST(parts_lie_side_by_side_on_borders_of_their_own) {
+    both(parts);
+}
+
 TEST_MAIN(
     RUN(the_block_and_the_arena);
     RUN(every_block_is_in_the_arena);
@@ -435,4 +464,5 @@ TEST_MAIN(
     RUN(an_sram_start_that_doesnt_fit_says_what_would);
     RUN(a_connection_opening_keeps_its_room);
     RUN(a_take_that_fails_holds_nothing);
+    RUN(parts_lie_side_by_side_on_borders_of_their_own);
 )

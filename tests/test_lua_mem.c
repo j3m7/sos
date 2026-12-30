@@ -217,6 +217,8 @@ TEST(table_create_is_held_to_the_limit) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+script_told_t script_told_static;       // the Pico 2 W's form: statics, none of it in the block
+script_own_t script_own_static;
 #define BLOCK core1_mem_piece((size_t)SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE)
 
 // The start is asked about with core 1's stack taken already: the heap here is without it.

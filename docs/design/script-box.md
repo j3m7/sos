@@ -93,7 +93,9 @@ The regions are a list of what is allowed. An address in none of them faults.
 Nothing is both writable and executable. As built, region 1 is two regions: the code placed
 in RAM (read, execute), then the statics a script reads (read only, with a 32-byte edge
 between, `__core1_reads_data`). That makes seven of the eight regions, six for a script
-without an arena of its own.
+without an arena of its own. Since [scripts-beside-programs.md](scripts-beside-programs.md) §9, PR 2, there is one
+more, read only: what core 0 tells this script, at the front of its SRAM piece. And region 2 holds
+only the script's own language's statics with those every task has.
 Core 0 writes bytes of the script's own choosing into those statics, a path or a line typed
 to it, and they must not be something it can run.
 
@@ -103,8 +105,8 @@ own, beside native programs' table: the same entry, the same checks of the frame
 runner picks the table by the kind. Their numbers need not be permanent, since the interpreter
 and the firmware are one image. The clock and the sleep get one wrapper for both interpreters
 (`script_now_us()` and the wait in `script_core1.h`); nothing else on a script's path reads a
-peripheral. Requests to core 0 stay as they are, a mailbox in region 2 that core 0 reads (§8):
-they are not calls.
+peripheral. Requests to core 0 stay as they are, a mailbox that core 0 reads (§8), now in the script's
+block. Since the same PR waking core 0 and waiting for it are calls too (`WAKE`, `ASK`, `ROOM`: `core1_user.h`).
 
 **What privileged code on core 1 trusts** is out of the script's reach: the switch's own
 variables and the saved registers go into a linker section that is in no region
@@ -122,7 +124,7 @@ Each item either moves or stops being believed:
 | the tick's record (`core1_tick.c`), from which the handler sets the alarm | moves to `.core1_priv` (step 2, done; while scripts run with privilege the write guard leaves that part writable with the statics); the sleep is a call (step 3, done) |
 | the heartbeat and what the task waits for (`core1_pulse`) | stays writable, since the interpreter writes it. Core 0 believes "waiting for a line" only while it has a line open for that script itself, and nothing a script writes holds back the limit of 60 s for a stop (step 2, done: below) |
 | the record a panic leaves before it traps (`fault.c`) | stays writable. Core 0 prints one of its words as a number and follows the other only if it points into the image, as today |
-| the wake bits (`loopwake.c`) | stay writable: a false wake costs one pass of the main loop |
+| the wake bits (`loopwake.c`) | were writable, at the cost of one pass of the main loop for a false wake; in `.core1_priv` since the calls above |
 | the error number for Python's maths (`lua_fp.c`) | stays writable: the script's own |
 
 As built (step 2): a kind says through `at_prompt` whether core 0 has its prompt open. For
@@ -301,7 +303,7 @@ skipped.
   code ends, and a region for each part, §3). First the code that runs from RAM (but for two pieces
   of the SDK's just before the span, core0-mpu.md §4), the SDK's and the hot code's alike, about 8.4 KB: it is code of the image like any in flash.
   Then the statics marked `CORE1_READS` (`core/core1_statics.h`), 1.4 KB: the job, the answer,
-  the output ring's read index, the task's state and memory record, the stack guard's value.
+  the output ring's read index (these three are in the script's own memory since), the task's state and memory record, the stack guard's value.
   They start at zero like any static, but being in `.data` their zeros are in the image. A
   check after every link (`cmake/core1-reads.cmake`) reads the linker's map and the objects of
   the script side: a section of theirs in RAM outside this span and core 1's statics, or a

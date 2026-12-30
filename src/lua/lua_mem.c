@@ -56,12 +56,12 @@ static size_t fp_size(void) {
 #endif
 
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram) {
-    return (core1_mem_want_t){
+    return script_mem_want((core1_mem_want_t){
         .tag = HEAP_LUA,
         .block = ctl_size() + fp_size() + SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE,
         .arena = LUA_ARENA ? limit : 0,
         .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM,
-    };
+    });
 }
 
 void *lua_mem_fp(const core1_mem_t *mem) {

@@ -37,7 +37,7 @@ _Static_assert(BOX_CALL == 0 && BOX_FAULT == 1 && BOX_LOOK == 2, "the assembly's
 // couldn't push the frame for stays pending behind the fault, and would come here as the runner's.
 //
 // box_go()'s answer is r0, and so goes into the frame on the main stack.
-static void __attribute__((naked, no_instrument_function)) svc_entry(void) {
+static void __attribute__((naked, no_instrument_function)) CORE1_FAST(svc_entry)(void) {
     __asm volatile(
         "mov.w r0, #0xd0000000\n"       // SIO: which core. Core 0 makes no such call
         "ldr r0, [r0]\n"
@@ -148,7 +148,7 @@ void __attribute__((naked, no_instrument_function)) box_leave(uint32_t back) {
         : : [cur] "i"(&current));
 }
 
-box_back_t __attribute__((naked, noinline, no_instrument_function)) box_go(box_regs_t *regs, uint32_t since) {
+box_back_t __attribute__((naked, noinline, no_instrument_function)) CORE1_FAST(box_go)(box_regs_t *regs, uint32_t since) {
     (void)regs, (void)since;
     __asm volatile(
         "push {r3-r11, lr}\n"           // r3: keeps the stack on 8 bytes

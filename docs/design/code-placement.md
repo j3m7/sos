@@ -1,7 +1,7 @@
 # Hot code in fixed places in flash (Plus 2 W): design note
 
 Status (2026-12-24): **decided and built** for the Plus 2 W. The Pico 2 W's link stays as it was, and
-no code moves to RAM for this (§5). The figures are from relinked test builds of 2026-12-24 on
+no code moves to RAM for this, with one exception since 2026-12-30 (§5). The figures are from relinked test builds of 2026-12-24 on
 dev-1 (Pico 2 W, 150 MHz) and dev-3 (Pico Plus 2 W, 218 MHz, encrypted card).
 
 The times are from before the Plus 2 W read its flash faster (2026-12-29, [clocks.md](clocks.md) §10): a miss
@@ -123,11 +123,30 @@ Link each version in several orders and compare the ranges. An order: lines such
 `*lwext4/src/*(.text .text.*)` and `. = . + 5264;` before the last line of the list, which move whole
 libraries against each other. Only the link is repeated.
 
+**Is it the change or its place?** Orders give a range; the swap gives an answer, with four images:
+
+1. From both maps (`sos.elf.map`), list the hot functions the script runs and each one's position: its address modulo
+   8 KB (0x2000). All equal: the difference is the change's own. The bodies can be compared with `objdump -d`.
+2. Build main with its hot functions at the change's positions, and the change with its own at main's. A filler does it:
+   a function of `.space N` before the first one that is off, and one after the last that brings the rest back. The
+   linker drops a filler nobody calls, so name it with `-Wl,-u,name`. Check the positions in the new map.
+3. Time all four on one board, by the board's clock (`bench.py`'s `*_inner` figures, or `sos.uptime()` in the script): what the
+   PC times over Wi-Fi comes in steps of about 100 ms. Write down beforehand which result means what.
+
+If the time follows the position, and the two builds are level at equal positions, the change costs nothing. An example is in
+[scripts-beside-programs.md](scripts-beside-programs.md) §10.
+
 ## 5. Not done
 
 - **The Pico 2 W.** The same groups made the table script 12 % faster there, but the string script
   about 10 % slower. (`ls -l` was about 4 % slower too, against builds from before #1610.)
 - **Code in RAM.** The 30 hottest functions of file work, 5.1 KB: on the Plus 2 W nothing beyond the
   difference between layouts, on the Pico 2 W 5 to 8 % for file work, measured in one layout.
+  **The exception: core 1's runner** (`CORE1_FAST`, core1_statics.h; Plus 2 W, 1.3 KB, 2026-12-30): the switch, the
+  runner's loop and the frame's check. Both cores share the flash and its cache, so **what core 1 runs from flash slows
+  core 0**, and code that runs once in a pass of core 0's is out of the cache each time. Stamps on core 0 showed it: with
+  the runner in a script's every request, its pass took 513 µs and not 462, all but 4 of it right after the answers. In
+  RAM a request took 225 µs and not 241 (main: 208 to 214). Whatever else gets a call on core 1 for each request has the
+  same cost to look at. A task may read and run that RAM, and never write it.
 - **A figure at build time.** An estimate of the misses from the profile ranked the layouts
   wrongly for the table script.

@@ -30,7 +30,7 @@ static A32 struct {
     volatile uint32_t result, ticks, tick_sum, entered;
     volatile float tick_float;
 } data;                                 // the script's statics
-static volatile uint32_t line_no, clock_us;
+static volatile uint32_t line_no, answer_no, taken_no, clock_us;
 static int failed, checks;
 static const char *doing = "";
 static uint32_t doing_n, doing_m;
@@ -92,10 +92,13 @@ void core1_sleep(uint64_t until_us) { (void)until_us; __wfe(); }
 // --- core 0 -------------------------------------------------------------------------------------------
 
 static bool core0_marks = true;         // the script is to be left; else the bell alone, which ends nothing
+static bool core0_answers;              // ... after it has answered the script and taken of its output
 static void core0(void) {
     REG(TIMER1) = 0;
     REG(TIMER1 + 12) = 1;
     __dsb();
+    if (core0_answers)
+        answer_no = 7, taken_no = 1;
     if (core0_marks)
         core1_user_leave();
     else
@@ -144,7 +147,19 @@ static void s_bad_call(void *arg) { (void)arg; __asm volatile("mov r12, #77\n sv
 static void s_tick_back(void *arg) { (void)arg; __asm volatile("mov r12, %0\n svc #0" : : "r"(CORE1_USER_CALL_TICK_DONE) : "r12", "r0", "r1"); }
 static void s_sleeps(void *arg) { (void)arg; data.entered = 1; for (;;) core1_user_sleep(UINT64_MAX); }
 static void s_prompt(void *arg) { (void)arg; data.entered = 1; for (;;) core1_user_line(); }
-static uint32_t line_of(bool *leave) { *leave = false; return line_no; }
+static void s_asks(void *arg) { (void)arg; data.entered = 1; for (;;) core1_user_ask(7); }
+static void s_room(void *arg) { (void)arg; data.entered = 1; for (;;) core1_user_room(0); }
+static void s_answered(void *arg) {
+    (void)arg;
+    core1_user_wake();
+    core1_user_ask(7);
+    uint32_t got = answer_no;
+    core1_user_room(0);
+    data.result = got * 10 + taken_no;
+}
+static uint32_t line_of(const core1_mem_t *m, bool *leave) { (void)m; *leave = false; return line_no; }
+static const volatile uint32_t *answer_of(const core1_mem_t *m) { (void)m; return &answer_no; }
+static const volatile uint32_t *taken_of(const core1_mem_t *m) { (void)m; return &taken_no; }
 
 // On the privileged part of core 1's stack, as core1.c's loop calls it.
 static const core1_kind_t *run_k;
@@ -163,7 +178,7 @@ static core1_user_end_t __attribute__((naked, noinline)) on_its_stack(uint32_t *
 // core1_user_forget() comes before it, as core 0's start has it, and before core 0's timer is set.
 static core1_user_end_t run(void (*entry)(void *), bool ticks) {
     const core1_kind_t k = {.name = "s", .entry = entry, .boxed = true, .user = true, .tick = ticks ? tick_fn : NULL,
-                            .line = line_of};
+                            .line = line_of, .answered = answer_of, .taken = taken_of};
     run_k = &k;
     uint32_t before, after, lim, control;
     memset((void *)&data, 0, sizeof data);
@@ -237,6 +252,29 @@ static void looks(void) {
     core0_marks = true;
 }
 
+// Core 0 answers at any instruction (0), or takes of the output (1): before the script asks, on the way into the wait and
+// in it. The other of the two is there from the start.
+static void answers(void) {
+    doing = "an answer";
+    core0_marks = false;
+    core0_answers = true;
+    for (uint32_t i = 2; i < 12000; i++) {
+        doing_n = i / 2;
+        doing_m = i % 2;
+        tick_every = 700 + doing_n % 61;
+        answer_no = doing_m ? 7 : 0;
+        taken_no = !doing_m;
+        core1_user_forget();
+        core0_in(doing_n);
+        CHECK(run(s_answered, true) == CORE1_USER_FINE);
+        CHECK(data.result == 71);
+        core0_off();
+    }
+    core0_marks = true;
+    core0_answers = false;
+    answer_no = taken_no = 0;
+}
+
 int tests(void) {
     extern char __flash_binary_start[], __flash_binary_end[];
     core1_regions_t t = {0};
@@ -273,6 +311,9 @@ int tests(void) {
     cuts("a script that computes", s_busy, 1, 850);         // over a tick
     cuts("one that sleeps", s_sleeps, 9, 150);
     cuts("one at its prompt", s_prompt, 17, 150);
+    cuts("one that waits for an answer", s_asks, 5, 150);
+    cuts("one that waits for room", s_room, 13, 150);
+    answers();
     say("%d checks, %d failed\n", checks, failed);
     return failed;
 }
