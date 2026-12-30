@@ -783,6 +783,17 @@ static void scp(shell_t *sh, int argc, char **argv) {
     x->count = (unsigned)(argc - i - 1);
     x->to_remote = up;
     x->force = force;
+    if (!up && x->count > 1) {          // said before anything is asked of the other machine
+        x->sh = sh;
+        why = !path_resolve(x->lcwd, x->target, x->part, sizeof(x->part)) ? "path too long"
+              : !sdcard_mount(sh) ? "no card" : !is_dir(x, x->part) ? "not a directory" : NULL;
+        if (why) {
+            failed(x, x->target, why);
+            shell_job_failed(sh);
+            xfer_done(x);
+            return;
+        }
+    }
     run(sh, x, &to, port);
 }
 
