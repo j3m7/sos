@@ -188,6 +188,11 @@ unsigned fs_table_readers(fs_key_t key) {
     return e ? (unsigned)e->blocking + e->aside : 0;
 }
 
+bool fs_table_held(fs_key_t key) {
+    const entry_t *e = find(key);
+    return e && readers(e) > 0;
+}
+
 bool fs_table_written(fs_key_t key) {
     const entry_t *e = find(key);
     return e && e->writer;
