@@ -261,7 +261,7 @@ this board: 'update install' would take it
 | Root's `sh` scripts and scheduled lines | **Yes,** with nobody there: they have root's rights |
 | Apps that root starts, in Lua or C | Not with root's key: they run as "nobody" |
 | Apps that another user starts | **Yes, with that user's keys:** they run as the user, and can send a key away. So make keys as root |
-| Another user | Not with root's key: 0600. If they may `sudo` ([sudo.md](sudo.md), proposed), yes |
+| Another user | Not with root's key: 0600. If they may `sudo` ([sudo.md](sudo.md)), yes |
 | Someone with the card | Not if it is encrypted. If it is plain, **yes** |
 | Someone with the board, secure boot off | **Yes, with effort:** what opens the card is in flash, readable with a cable |
 | Someone with the board, secured | Not by reading flash, if its boot keys are private. A board that trusts the public development keys, as dev-1, runs anyone's firmware: **yes** |

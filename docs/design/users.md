@@ -35,7 +35,7 @@ session has today.
 |---|---|---|
 | 1 | Users, or a root flag on each key | Named users, each with a stable uid. The uid is what the file layer's credential (`fs_cred_t`) already has a field for, and what files will be owned by |
 | 2 | What the SSH login name does | It selects the user, and the key must be listed for that user. A key alone never decides: with several keys in an agent, nobody becomes root by the order the client offered them in |
-| 3 | One key for several users | Allowed, as in Unix. An owner with one key lists it for `root` and for their own user and chooses with the name. This protects against accidents, not against a stolen key |
+| 3 | One key for several users | Allowed, as in Unix. An owner with one key lists it for `root` and for their own user and chooses with the name. This protects against accidents, not against a stolen key. For that, a key marked `+sudo` instead of listed for root needs the console password too ([sudo.md](sudo.md)) |
 | 4 | What the console is | `root`, behind today's console password. It stays the way back: removing the last root key can't lock the owner out |
 | 5 | What stays on the console | Only what sets a board up or brings it back: `setup`, `config reset`, `passwd`, `rootsecret forget` and `burn`, `secure`, `bootkey add` and `revoke`, and `poweroff --halt` (§8.2). Everything else that is console only today moves to root |
 | 6 | Root's rights over SFTP | The same as in root's shell: an SFTP session as root may change `/sys` and `/var/conf` |
@@ -192,7 +192,8 @@ logged in as an ordinary user. Every such test becomes the same user and the sam
 
 `ssh root@sos`, `ssh alice@sos`, or `User` lines in `~/.ssh/config`. With no name the client
 sends the local account's. `scp` and `sftp` take the name the same way. There is no `su`:
-another user is another connection, one of the 3 sessions.
+another user is another connection, one of the 3 sessions. One line as root is `sudo`
+([sudo.md](sudo.md)).
 
 A name that isn't a user fails as a wrong key does (`Permission denied (publickey)`). The
 board's auth log says which it was.

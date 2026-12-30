@@ -279,6 +279,71 @@ TEST(a_detached_shell_is_freed_when_its_key_is_no_longer_listed_for_its_user) {
     CHECK_EQ(detached_count(), 0);
 }
 
+// `sudo` (docs/design/sudo.md §5.3): what ends with a dropped or ended session is logged with its
+// key and address, so its shell can still be asked for them then.
+static char left_by[160], end_by[160];
+static unsigned left_calls;
+static void say_left(shell_t *sh) {
+    left_calls++;
+    sh->io->identity(sh, left_by, sizeof(left_by));
+}
+static void say_end(shell_t *sh) { sh->io->identity(sh, end_by, sizeof(end_by)); }
+static bool names_laptop(const char *by) {
+    return !strncmp(by, "(SHA256:", 8) && strstr(by, " laptop) from ");
+}
+
+// Alice's key A is marked `+sudo`, and she runs something as root in both of her shells.
+static void sudo_setup(void) {
+    shared_key_setup(false);
+    CHECK(config_key_remove_user(&cfg, 0, 0, NULL));        // not root's key: only the mark counts
+    cfg.keys[0].uids[cfg.keys[0].uid_count++] = CONFIG_UID_SUDO;
+    sshd_poll();
+    sessions[ROOT_A_SFTP].cstate = CS_NONE;                 // root's own session has ended with that
+    sshd_poll();
+    stub_shell_left = say_left;
+    stub_shell_end = say_end;
+    left_by[0] = end_by[0] = '\0';
+    left_calls = 0;
+    CHECK(slot_shell[ALICE_A]->sh.io->may_sudo(&slot_shell[ALICE_A]->sh));
+    slot_shell[ALICE_A]->sh.job.elevated = SHELL_ELEVATED;
+    sshd_poll();
+    CHECK(!ended(ALICE_A) && left_calls == 0);              // the key may: it goes on
+}
+static void sudo_teardown(void) {
+    stub_shell_left = stub_shell_end = NULL;
+    CHECK_EQ(detached_count(), 0);
+}
+
+TEST(a_key_without_its_mark_ends_the_session_that_runs_a_root_line) {
+    sudo_setup();
+    cfg.keys[0].uid_count--;                                // `key del 1 +sudo`
+    CHECK(!slot_shell[BOB_A]->sh.io->may_sudo(&slot_shell[BOB_A]->sh));
+    sshd_poll();
+    CHECK(ended(ALICE_A) && !slot_shell[ALICE_A]);
+    CHECK(!ended(BOB_A) && slot_shell[BOB_A]);              // the same key, nothing as root
+    CHECK(strstr(stub_log, "key may no longer sudo, ending alice/1") != NULL);
+    CHECK(names_laptop(end_by));
+    sudo_teardown();
+}
+
+TEST(a_dropped_session_with_a_root_line_is_told_with_its_key) {
+    sudo_setup();
+    sessions[ALICE_A].cstate = CS_CLOSING;
+    sshd_poll();
+    CHECK_EQ(left_calls, 1);
+    CHECK(names_laptop(left_by));
+    CHECK(!slot_shell[ALICE_A]);                            // and its slot is free
+    CHECK_EQ(detached_count(), 1);                          // its line only runs: it goes on
+    CHECK_EQ(end_by[0], '\0');
+    sshd_poll();
+    CHECK_EQ(detached_count(), 1);
+    cfg.keys[0].uid_count--;                                // until the mark goes
+    sshd_poll();
+    CHECK_EQ(detached_count(), 0);
+    CHECK(names_laptop(end_by));
+    sudo_teardown();
+}
+
 TEST(trusted_sessions_untouched) {
     reset();
     login(0, key_a, sizeof(key_a), false, 4);
@@ -553,6 +618,8 @@ int main(void) {
     RUN(the_verified_login_is_decided_by_name_and_key);
     RUN(a_key_without_a_comment_is_greeted_by_its_number);
     RUN(trusted_sessions_untouched);
+    RUN(a_key_without_its_mark_ends_the_session_that_runs_a_root_line);
+    RUN(a_dropped_session_with_a_root_line_is_told_with_its_key);
     sshd_stop();
     printf("%d checks, %d failed\n", test_checks, test_failures);
     return test_failures != 0;

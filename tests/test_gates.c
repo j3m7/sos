@@ -181,7 +181,10 @@ static const count_t expected[] = {
     // --halt, bootkey add and revoke, secure, and crash keymode in test builds: 5 require_console, 6 is_console with the help text and Tab's lines for them).
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
-    {"shell/shell_core.c", 0, 0, 2, 0, 3},         // the prompt's # or >; whether a question is root's; the lock, logout with jobs, bind
+    {"shell/sudo.c", 0, 0, 1, 0, 0},               // a root login's `sudo` asks nothing
+    {"shell/shell_core.c", 0, 0, 4, 0, 3},         // the prompt's # or >; whether a question is root's;
+                                                   // `sudo <app>` says whose the app is; a root login's
+                                                   // `sudo` outlives its connection; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel
@@ -284,7 +287,7 @@ static const flags_t expected_flags[] = {
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
-    {"shell/complete.c", 3, 3, 0},
+    {"shell/complete.c", 4, 3, 0},                  // + root's words after `sudo`
     {"shell/shell_core.c", 5, 8, 4},                // + shell_dispatch()
 };
 

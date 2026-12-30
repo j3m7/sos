@@ -30,6 +30,8 @@ ssh <device-ip>
   also decides what the session may do: root over SSH has root's rights, with the prompt
   `root@sos# ` (user and hostname; another user has `alice@sos> `), and the few things only
   someone at the device may do stay on the serial console ([design/users.md](design/users.md) §8).
+  An ordinary user whose key is marked `+sudo` (`key add alice,+sudo`) runs one line as root with
+  `sudo <line>` and the console password ([man/sudo.txt](../man/sudo.txt)).
   A session ends at once when its key is no longer listed for its user (`key del`, `key del <n>
   <user>`, `user del`, `config reset`).
 - The Ed25519 host key is generated on the device when it is first set up and stored sealed,

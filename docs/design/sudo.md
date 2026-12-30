@@ -1,6 +1,6 @@
 # sudo, one command as root: design note
 
-Status (2026-12-29): **decided, being built;** §10 says what is in. The user asked for a way to act as
+Status (2026-12-29): **decided and built;** §10 lists the steps. The user asked for a way to act as
 root from an ordinary user's SSH session with two factors, the key and the console password, and has
 agreed to every answer in §2. One independent review of the text against the code is folded in. It builds on
 [users.md](users.md) and [permissions.md](permissions.md), and changes users.md §5.5's "There is no
@@ -194,6 +194,7 @@ the line to the wrong user's share of the log (`shell_log_change_as()`).
   - An elevated job that runs goes on, but is marked: from then on, if it asks or wants the screen, it
     is cancelled instead, attached again or not.
   - Whoever attaches can read what it prints, and can stop it.
+  - A root login's own `sudo` is left alone: its key is root without it.
 - **The key loses the right:** if anything in the shell is elevated, the session ends, as it does when
   a key is no longer listed for its user (users.md §5.3). A detached shell is freed. Otherwise only
   the next `sudo` is refused.
@@ -212,6 +213,8 @@ one place for a check, or be sent to the background and start the root line ther
 `process_input()`'s own buffer when the question is asked, and would be taken as the password. No call
 drops it today, so this one is new. It covers what has arrived; a later packet can't be told from
 typing.
+
+An answer of nothing cancels, uncounted.
 
 ## 6. The password
 
@@ -245,7 +248,7 @@ the guesses back. (`reboot` is root's, so a guesser can't simply ask for one.)
 - If the count can't be written, `sudo` is refused.
 
 **The log** (auth): each wrong answer and each refusal, with the user, key and address; each elevation,
-with the start of its line. Changes made by it read `by alice as root (SHA256:... laptop) from ...`.
+with the first two words of its line (what follows could be a password). Changes made by it read `by alice as root (SHA256:... laptop) from ...`.
 The password is wiped as soon as the check has started.
 
 ## 7. What this protects, and what it doesn't
@@ -292,7 +295,7 @@ The password is wiped as soon as the check has started.
 ## 10. Build plan
 
 Each step is a PR, and only the last gives anyone new rights. Steps 1 to 3 don't depend on each other.
-No release between step 1 and step 4: going back to older firmware (§4.3) is a trap from step 1 on, and
+All four are in. No release came between step 1 and step 4: going back to older firmware (§4.3) is a trap from step 1 on, and
 `sudo` is there only from step 4.
 
 1. **The list** (§4; built): the entry, `key`, `provision.conf`, `config`, their pages. It has no effect yet,
@@ -300,7 +303,7 @@ No release between step 1 and step 4: going back to older firmware (§4.3) is a 
 2. **The two users** (§5.2; built): the fields renamed, every reader decided. No change in behaviour.
 3. **The password** (§6; built): the check with a job of its own, and the count, with host tests. Nothing calls
    them yet. The `failcount` health check looks at the new page too.
-4. **`sudo`** (§3, §5), Tab offering root's words after it, with its page, `man intro`, `commands.md`, `remote-access.md`, `SECURITY.md`,
+4. **`sudo`** (§3, §5; built), Tab offering root's words after it, with its page, `man intro`, `commands.md`, `remote-access.md`, `SECURITY.md`,
    and users.md §5.5 and decision 3.
 
 ## 11. Left out

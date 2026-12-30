@@ -1,0 +1,65 @@
+NAME
+    sudo - run one command line as root, after the console password
+
+SYNOPSIS
+    sudo <command line>
+
+DESCRIPTION
+    Runs one line as root from your own SSH session. It needs two things: a
+    key that may, and the console password ('man passwd').
+
+        alice@sos> sudo pkg install foil
+        Console password:
+
+    The whole line is root's: its '|' stages, a '>' file, '&' and 'time'
+    ('sudo time ls /'). The next line is yours again. The password is asked
+    every time. It isn't shown as you type. What was pasted along with the
+    line isn't taken for it.
+
+    'sudo' is the line's first word, typed without quotes. Tab after it
+    offers root's commands too.
+
+    In a root shell 'sudo' asks nothing and runs the line, so written
+    instructions work there too.
+
+WHO MAY
+    A session whose key is listed for root, or is marked '+sudo'. Root marks
+    a key with 'key add alice,+sudo' ('man key'). A marked key can't log in
+    as root: whoever has only the key is still an ordinary user. A key that
+    is listed for root gains nothing from 'sudo': it logs in as root without
+    the password.
+
+WHAT IT REFUSES
+    Before asking: a key that may not, no console password set, a session
+    without a terminal ('ssh -T', 'ssh <host> <command>'; 'ssh -t' gives
+    one), and too many wrong passwords.
+
+    In a script, in cron and under 'watch' it is refused, as nobody is there
+    to answer. 'sudo sh <file>' runs a script as root.
+
+    What is the session's own runs without it: attach, fg, bg, jobs, kill,
+    cd, exit, and logout without a number. What works only on the serial
+    console still does ('man intro').
+
+    Lua and native programs run as "nobody" even so, as when root starts
+    them, and can't reach your files. 'sudo' says so first.
+
+WRONG PASSWORDS
+    Each one is counted, also across a restart, and makes the whole board
+    wait before the next: 1 second, then 2, 4 and so on up to 30. Ctrl-C
+    during the check counts as wrong. After 10 in a row 'sudo' is off until
+    someone gives the right password at the serial console. The console's own
+    count is another one.
+
+IF THE CONNECTION DROPS
+    A root command that asks a question or has the screen ends, and so does
+    one stopped with Ctrl-Z that waits for an answer. One that only runs goes
+    on, and ends if it asks something later. 'attach' shows what it prints.
+    If your key loses the right while a root command runs, the session ends.
+
+THE LOG
+    Wrong passwords, refusals and each use go to /sys/log/auth.log, with the
+    first two words of the line. Changes read 'by alice as root'.
+
+SEE ALSO
+    key, passwd, intro, attach, log

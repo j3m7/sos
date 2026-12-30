@@ -399,6 +399,7 @@ set(SOS_SOURCES
     src/shell/shell_core.c
     src/shell/rights.c
     src/shell/record.c
+    src/shell/sudo.c
     src/shell/question.c
     src/shell/fileform.c
     src/shell/pipe.c

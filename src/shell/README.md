@@ -8,7 +8,7 @@ is `shell_is_root()` and `shell_is_console()`).
 
 A `shell_t` also knows its user (docs/design/users.md §6.1), read through `shell_uid()` and
 `shell_user()` for whom the running line acts as, or `shell_login_uid()` and `shell_login_user()` for who
-logged in (docs/design/sudo.md §5.2; the same until `sudo` is built): `shell_bind()` makes
+logged in (docs/design/sudo.md §5.2; they differ while a `sudo` line runs): `shell_bind()` makes
 the console's shell root and any other channel's nobody (`SHELL_UID_NOBODY`, no name), and an SSH
 session sets its login's user with `shell_set_user()`. Lua's shells keep no user; cron's runner is given its entry's user (`io->unattended`: it never takes over another shell's question).
 `shell_is_root()` is a root user (uid 0) on any channel: the console, and a login as root over SSH.
