@@ -245,8 +245,8 @@ reported failed removes and renames as successes.
 - **Directories and attributes** go through the file layer (`fs/`), as the credential of the session being served (below): listings
   (`fs_opendir()`, `fs_readdir()`; an open directory is a heap block, since wolfSSH copies its
   handles and a layer handle must stay where it was opened) and STAT, LSTAT, FSTAT
-  (`fs_stat()`). What a client sees is what the FatFs port showed: sizes' low 32 bits, every
-  directory `drwxr-xr-x`, the port's special names. Two things changed on the user's decision of
+  (`fs_stat()`). What a client sees is what the FatFs port showed, but for sizes, which are
+  whole, and names, which are only what they are: every directory `drwxr-xr-x`. Two things changed on the user's decision of
   2026-12-12: every file is `-rwxr-xr-x` (the port said `----------` or `-r--r--r--` for one
   without FAT's archive bit), and a date of 0 lists as 1979-11-30 00:00, whatever the time.
 
