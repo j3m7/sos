@@ -10,13 +10,14 @@
 #include "core/clocks.h"
 #include "core/core1.h"
 #include "core/logfile.h"
+#include "core/updrun.h"
 #include "files/holds.h"
 #include "files/sdcard.h"
 #include "test.h"
 
 // The board, as the stubs below show it; `did` records the calls that change something.
 static struct {
-    bool mounted, ro, core1, unmount_fails;
+    bool mounted, ro, core1, unmount_fails, damaged;
     int holders;
     const char *busy, *commit_err, *task;
     char did[64];
@@ -40,6 +41,7 @@ bool core1_running(void) { return b.core1; }
 const char *core1_task_name(void) { return b.task; }
 void logfile_flush(void) { did("F"); }
 void wdog_feed(void) {}
+bool updrun_damaged(void) { return b.damaged; }
 void clocks_reboot(void) { did("R"); }
 
 static char text[POWEROFF_TEXT_MAX];
@@ -178,7 +180,23 @@ TEST(a_stopped_one_is_taken_over_and_then_ends) {
     CHECK_EQ(poweroff_step(0, 20000000, text, sizeof(text)), POWEROFF_REFUSED);
 }
 
+// With damaged firmware in flash it warns, and does all it does otherwise.
+TEST(damaged_firmware_is_warned_of_and_never_refused) {
+    for (int halt = 0; halt < 2; halt++) {
+        board();
+        CHECK(!poweroff_warning());
+        b.damaged = true;
+        const char *w = poweroff_warning();
+        CHECK(w && strstr(w, "damaged") && strstr(w, "over USB before you cut the power"));
+        CHECK((id = poweroff_begin(halt, 1000)) != 0);
+        CHECK_EQ(poweroff_step(id, 1000, text, sizeof(text)), POWEROFF_READY);
+        CHECK(!b.mounted);
+        CHECK_EQ(text[0], '\0');
+    }
+}
+
 TEST_MAIN(
+    RUN(damaged_firmware_is_warned_of_and_never_refused);
     RUN(a_stopped_one_is_taken_over_and_then_ends);
     RUN(idle_it_writes_unmounts_and_is_ready);
     RUN(open_files_get_ten_seconds);

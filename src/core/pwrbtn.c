@@ -50,7 +50,9 @@ pwrbtn_next_t pwrbtn_step(pwrbtn_t *b, bool down, bool on_trial, uint64_t now_us
         return PWRBTN_AGAIN;
     case PWRBTN_STARTING:
         log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "poweroff --halt (from the shutdown button)");
-        if (on_trial) {                 // the trial's end would never come
+        if (poweroff_warning())         // damaged firmware, on trial for good: said, not refused
+            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "shutdown button: %s", poweroff_warning());
+        else if (on_trial) {            // the trial's end would never come
             refused(b, "refused: " FLASHOP_HELD_TEXT);
             break;
         }
