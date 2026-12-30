@@ -236,6 +236,10 @@ There are three kinds of hostile script. The programs in `sdk/tests/hostile` sta
 | QEMU | a change of turns at every instruction of two scripts, variables and registers checked after each; stop, fault and end during it; a stop during a long sleep beside a program that computes; a copy with a pause in the middle |
 | dev-4 | all of the above beside the watchers. The coprocessor, which QEMU doesn't have: two scripts compute doubles while a test build ends their turns after 1 to 200 cycles in the operation |
 
+The scripts, the watchers and what runs them on a board are in `tests/scripts-beside` and `tools/board/beside.py`. On main of 2026-12-30, one script at a time, every Lua script ended as it must on dev-4, and a watcher after each found nothing changed. Python's haven't run on a board yet: that takes a user in the group `python`.
+
+**Not tested: a script that takes the last connection.** It needs a server that boards can reach and that keeps connections open. The PC with the tests is behind an address translation, so that would be a small server on the internet or another board on the same network.
+
 **Each protection is taken out once** to see its test fail: the clearing, the copy, the coprocessor's state, the region with the answers, the check of the HTTP body, a hash for each script.
 
 ## 7. What users see
