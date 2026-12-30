@@ -167,10 +167,15 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   the capture) and keeps a command that became a job in `pipe.prod`, stepped by the feed; the
   full-screen job's own `job`/`key` are put back around the command's start. Not in `piped()`
   (`to_pipe()` checks the sink), so `line_started()` never releases it.
-- **File forms** (`fileform.c`, pure C, host tested, #715): `head [<n>] <file>`, `grep ... <text>
-  <file>` and `wc <file>` are rewritten on the line's words, right after `words_split()`, into
+- **File forms** (`fileform.c`, pure C, host tested, #715): `head [-n <n>] <file>`, `grep ... <text>
+  <file>` and `wc [-lwc] <file>` are rewritten on the line's words, right after `words_split()`, into
   `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`
   and `tail -f` are a command of their own (`files/tail.c`: it reads only the file's end).
+- **`free`, `uname`, `date`, `sleep`, `df`** (`info_cmds.c`, host tested): laid out as on Linux.
+- **Options** (`options.c`, pure C, host tested): a command reads its options with `options_begin()` and
+  `options_next()`, as GNU's `getopt()` does, and refuses one it doesn't know: it says `o.why` and its
+  usage and calls `shell_job_misused()`, the call for a line typed wrong for SOS (a wrong word or
+  value too), which the shell tells from a command that ran and failed (`shell_job_failed()`).
 - **Running a script by its name** (`docs/design/run-by-name.md`): a first word no command
   table knows is looked for as a file (`byname.c`, pure C, host tested; the card behind
   callbacks, `files/byname_fs.c` over the file layer as the shell's user): in `/home/<name>/bin`
@@ -214,7 +219,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   `shell_hide_input()` and `shell_show_input()` (chat messages) skips the filters. A locked
   console runs the command without its stages.
 - **Commands that read a pipe** (#320, `docs/design/binary-pipes.md`): a command flagged
-  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `gzip`, `tar`, `lua`) may follow a `|`:
+  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `gzip`, `tar`, `lua`, `cat`) may follow a `|`:
   `fetch <url> - | gunzip | tar x`. `pipe_find_commands()` finds them; a command after `|`
   without the flag gets "`<name>`: doesn't read a pipe", and a line takes at most
   `PIPE_CMDS_MAX` (3) commands. Such a line is a chain (`shell_t.chain`, `run_chain()`): the

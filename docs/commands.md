@@ -115,6 +115,10 @@ lock is the console's: a root login over SSH has no password to ask for and is n
 time; the key vouches for it, and it ends with the connection, or at once when its key stops being
 listed ('key del').
 
+Options are letters after a '-', as on Linux: joined or not ('ls -la', 'ls -l -a'), and with the
+file commands, head, tail, wc and dmesg before or after the other words; '--' ends them ('rm -- -x'
+removes a file named -x). An option the command doesn't have is refused and nothing is done.
+
 Paths given to the file commands are relative to the shell's working directory ('cd', 'pwd') unless
 they start with '/'. A name with spaces is given quoted or escaped ('cat "my file"', 'cp my\ file
 backup'), to the file commands as to tee and a '>'.
@@ -124,10 +128,10 @@ Full-screen programs: 'edit <file>' edits a file, 'more <file>' reads one a scre
 the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
 
 Pipes: a command's output can go through grep, head, tail and wc on its way, each after a '|'
-('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep error | more'). They take a file too ('grep
-error <file>', 'tail 3 <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows. 'man
-more' says how pipes work. A '>' and a path at the end of a line write the command's output to that
-file instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
+('dmesg | grep wifi', 'ls | tail -n 3', 'cat x | grep error | more'). They take a file too ('grep
+error <file>', 'tail -n 3 <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows.
+'man more' says how pipes work. A '>' and a path at the end of a line write the command's output to
+that file instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
 Some commands also read a pipe: after a '|' they take what the command before writes, bytes and all
 ('cat f.bin | sha256sum', 'fetch <url> - | sha256sum'); up to three commands in a line. Their
@@ -151,6 +155,8 @@ pasted are left out.
 | `uptime`<br>`uptime history` | any | time since boot, and what the last reset was ([page](../man/uptime.txt)) |
 | `load` | any | how busy the two cores are, and the main loop's pass time ([page](../man/load.txt)) |
 | `time <command line>` | any | run a command line and say how long it took, and what it used ([page](../man/time.txt)) |
+| `date [-u] [+<format>]` | any | the date and time ([page](../man/date.txt)) |
+| `sleep <time>...` | any | wait a while ([page](../man/sleep.txt)) |
 | `ps` | any | what runs on the board, and whose it is ([page](../man/ps.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
 | `kill <id>...    (its user, root)`<br>`kill %<n>` | any | stop a program or script, or a background job ([page](../man/kill.txt)) |
@@ -165,7 +171,9 @@ pasted are left out.
 | `make [-n] [-B] [-f <file>] [NAME=value] [<target>...]` | any | run a Makefile's commands for what is out of date (Pico Plus 2 W) ([page](../man/make.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |
 | `version` | any | firmware release, board serial, chip revision, how it is secured ([page](../man/version.txt)) |
+| `uname [-asnrvmo]` | any | the system's name and version ([page](../man/uname.txt)) |
 | `mem` | any | heap and stack use, by feature ([page](../man/mem.txt)) |
+| `free [-b \| -k \| -m \| -h]` | any | how much memory is used and free ([page](../man/free.txt)) |
 | `health`<br>`health run [<name>]` *(root)*<br>`health full` *(root)* | any (marked forms: root) | self-checks of the board: the latest result of each ([page](../man/health.txt)) |
 | `man led` | — | what the board's LED patterns mean ([page](../man/led.txt)) |
 | `net`<br>`net dns [<address> [<address>] \| auto]` *(root to change)*<br>`net ip [<address>/<prefix> <gateway> \| auto]` *(root to change)* | any (marked forms: root) | Wi-Fi link state, address, DNS and ARP counters ([page](../man/net.txt)) |
@@ -173,7 +181,7 @@ pasted are left out.
 | `ssh-keygen [-f]`<br>`ssh-keygen -y \| -l`<br>`ssh-keygen -F <host>[:<port>]`<br>`ssh-keygen -R <host>[:<port>]` | any | your key for logging in to other machines, and known hosts ([page](../man/ssh-keygen.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
 | `sudo <command line>`<br>`sudo -k` | any | run one command line as root, after the console password ([page](../man/sudo.txt)) |
-| `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
+| `dmesg [-T] [-f <facility>]` *(root)*<br>`dmesg -w [-T] [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
 | `logout`<br>`exit`<br>`Ctrl-D (on an empty line)`<br>`logout <n> \| d<n>` *(root)* | any (marked forms: root) | end this session, or lock the console; end another session ([page](../man/logout.txt)) |
@@ -211,6 +219,8 @@ pasted are left out.
 | `user`<br>`user list`<br>`user add <name>` *(root)*<br>`user del <name>` *(root)* | any (marked forms: root) | the users of the board, and their uids ([page](../man/user.txt)) |
 | `group`<br>`group list`<br>`group add <name>` *(root)*<br>`group del <name>` *(root)*<br>`group join <group> <user>...` *(root)*<br>`group leave <group> <user>...` *(root)* | any (marked forms: root) | the groups of the board, and who is in them ([page](../man/group.txt)) |
 | `id [<user>]` | any | the uid, gid and groups of a user ([page](../man/id.txt)) |
+| `whoami` | any | your user name ([page](../man/whoami.txt)) |
+| `groups [<user>...]` | any | the groups you or a user are in ([page](../man/groups.txt)) |
 | `key`<br>`key list`<br>`key add <users> [<line>]` *(root)*<br>`key del <n>` *(root)*<br>`key del <n> <user>` *(root)*<br>`key del <n> +sudo` *(root)* | any (marked forms: root) | the SSH public keys the board trusts, and the users each is for ([page](../man/key.txt)) |
 | `secret add <name> <host>:<port> [<host>:<port>...]`<br>`secret list`<br>`secret remove <name>` | any | passwords and tokens that programs log in with (Pico Plus 2 W) ([page](../man/secret.txt)) |
 
@@ -219,7 +229,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `wifi`<br>`wifi set \| add \| remove <n> \| prefer <n> \| connect` *(root)*<br>`wifi country <XX> \| worldwide` *(root)*<br>`wifi power [on \| off]` *(root to change)*<br>`wifi retries [<n> \| default]` *(root to change)*<br>`wifi mac [<address> \| default]` *(root to change)*<br>`wifi scan`<br>`wifi ap` *(root)*<br>`wifi ap on \| off \| key [new]` *(console only)*<br>`wifi ap set name <name> \| channel <n>` *(root)*<br>`wifi ap set address <address>/<length>` *(root)*<br>`wifi ap set security wpa2 \| wpa3 \| wpa3-wpa2` *(root)*<br>`wifi ap set join on \| off` *(root)*<br>`wifi ap set domain <domain>` *(root)*<br>`wifi ap set forward on \| off` *(root)*<br>`wifi stats [chip]`<br>`wifi iovar <name> [<value>]` *(root)*<br>`wifi keepalive on \| off` *(root)* | any (marked forms: console only or root) | Wi-Fi networks, state and radio settings ([page](../man/wifi.txt)) |
-| `ping <host> [<count>]` | any | is a host reachable? ([page](../man/ping.txt)) |
+| `ping [-c <count>] <host>` | any | is a host reachable? ([page](../man/ping.txt)) |
 | `route`<br>`route get <address>`<br>`route add <where> <gateway>\|wifi\|wg\|unreachable` *(root)*<br>`route del <where>` *(root)*<br>`route keep \| reset` *(root)* | any (marked forms: root) | which way packets leave the board ([page](../man/route.txt)) |
 | `fw`<br>`fw test <what> from <address> [to <address>] [on wifi\|wg\|ap]`<br>`fw allow\|drop\|reject <what> [from <address>] [to <address>]`<br>`[on wifi\|wg\|ap] [at <n>]` *(root)*<br>`fw del <n>` *(root)*<br>`fw policy wifi\|wg\|ap open\|closed` *(root)*<br>`fw keep \| close \| reset` *(root)* | any (marked forms: root) | the filter for incoming traffic ([page](../man/fw.txt)) |
 | `wg`<br>`wg key`<br>`wg setup \| on \| off` *(root)*<br>`wg import <file>` *(root)*<br>`wg key own` *(root)* | any (marked forms: root) | the WireGuard tunnel: reach the board through a VPN ([page](../man/wg.txt)) |
@@ -251,18 +261,21 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `ls [-aAlhF1] [<path>...]` | any | list directories on the SD card ([page](../man/ls.txt)) |
+| `ls [-aAlnhFdtSr1] [<path>...]` | any | list directories on the SD card ([page](../man/ls.txt)) |
 | `cd [<dir>]` | any | change the working directory ([page](../man/cd.txt)) |
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
-| `cat <file>...` | any | print files ([page](../man/cat.txt)) |
+| `cat <file>...`<br>`<command> \| cat [-] [<file>...]` | any | print files ([page](../man/cat.txt)) |
 | `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
 | `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
-| `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
-| `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
+| `rm [-fv] <path>...`<br>`rm -r [-fv] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
+| `mkdir [-p] <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
+| `rmdir [-v] <dir>...` | any | remove empty directories ([page](../man/rmdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |
 | `chown [-R] <user>[:<group>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
-| `du [-s] [-b] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
-| `echo <text>` | any | print text ([page](../man/echo.txt)) |
+| `du [-shb] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
+| `df [-h \| -k] [<path>...]` | any | the card's size, what is used and what is free ([page](../man/df.txt)) |
+| `cmp [-s] <file> <file>`<br>`<command> \| cmp [-s] <file>` | any | do two files have the same bytes? ([page](../man/cmp.txt)) |
+| `echo [-n] <text>` | any | print text ([page](../man/echo.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
@@ -293,10 +306,10 @@ pasted are left out.
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `grep [-v] [-i] [-n] <text> <file>...`<br>`<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
-| `head [<n>] <file>...`<br>`<command> \| head [<n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
-| `tail [<n>] <file>...`<br>`tail -f [<n>] <file>`<br>`<command> \| tail [<n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
+| `head [-n <n>] <file>...`<br>`<command> \| head [-n <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
+| `tail [-n <n>] <file>...`<br>`tail -f [-n <n>] <file>`<br>`<command> \| tail [-n <n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
 | `<command> \| tee [-a] <path>` | any | write a command's output to a file and pass it on ([page](../man/tee.txt)) |
-| `wc <file>...`<br>`<command> \| wc` | any | count the lines, words and bytes of a command's output ([page](../man/wc.txt)) |
+| `wc [-lwc] <file>...`<br>`<command> \| wc [-lwc]` | any | count the lines, words and bytes of a command's output ([page](../man/wc.txt)) |
 
 ## Manual pages
 

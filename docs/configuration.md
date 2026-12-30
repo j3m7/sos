@@ -54,7 +54,7 @@ Public key: ssh-ed25519 AAAAC3Nza... julio@laptop    (for root; paste ~/.ssh/id_
 | `wifi mac` / `wifi mac <address>` / `wifi mac default` | the MAC address in use and the chip's own / use another (after reboot) / the chip's own again |
 | `wifi country US` / `wifi country worldwide` | radio rules to follow (two-letter country; default worldwide; after reboot) |
 | `wifi stats` / `wifi stats chip` | signal, noise and packet counters, for chasing packet loss / plus the chip's raw counters |
-| `ping <host> [<count>]` | is a host reachable? ICMP echo requests, one a second (default 4), with round-trip times and loss |
+| `ping [-c <count>] <host>` | is a host reachable? ICMP echo requests, one a second (default 4), with round-trip times and loss |
 | `wifi keepalive on` / `wifi keepalive off` | address announcement (see below); off is for testing and lasts until reboot |
 | `user` / `user add <name>` / `user del <name>` | the users (root, and up to 7 others with uids from 1000), made and removed; a key is listed for one or more of them |
 | `key list` / `key add <users> [line]` / `key del <n> [user]` | trusted keys (ssh-ed25519, ecdsa-sha2-nistp256; up to 8), each for one or more users (`root,alice`); `key del <n> <user>` takes a key from one user only, and the key goes with its last. `+sudo` among the users marks a key that may use `sudo` (`man sudo`) |
