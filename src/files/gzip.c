@@ -433,6 +433,9 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         file_failed(sh, j, j->failed);
         return true;
     }
+    // From a pipe, what the decoder still has comes first: the next piece may be long in coming.
+    if (j->in_pos == j->in_len && !j->eof && j->from_pipe && !j->gzip && unz_pending(&j->unz))
+        return decode(sh, j);
     if (j->in_pos == j->in_len && !j->eof && j->from_pipe) {
         int n = shell_read_in(sh, j->in_buf, sizeof(j->in_buf));
         if (n == 0)

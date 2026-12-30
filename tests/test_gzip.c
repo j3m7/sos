@@ -178,6 +178,9 @@ void shell_ewrite(shell_t *s, const char *buf, size_t len) {
 static const unsigned char *in_data;
 static size_t in_len, in_pos, in_chunk = 1000;
 static bool in_piped, in_fails, in_gap, out_piped;
+static size_t in_quiet_at;          // the pipe is silent for a while once this much was read (0: never)
+static int in_quiet;                // so many reads more
+static size_t out_at_quiet;         // what the command had written by then
 static int failed_calls;
 
 bool shell_input_piped(const shell_t *s) {
@@ -196,10 +199,15 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
         return SHELL_IN_END;
     if (in_pos == in_len)
         return in_fails ? SHELL_IN_FAILED : SHELL_IN_END;
+    if (in_quiet_at && in_pos == in_quiet_at && in_quiet) {
+        in_quiet--;
+        out_at_quiet = out_len;
+        return 0;
+    }
     in_gap = !in_gap;
     if (in_gap)
         return 0;
-    size_t n = in_len - in_pos;
+    size_t n = (in_pos < in_quiet_at ? in_quiet_at : in_len) - in_pos;
     if (n > in_chunk)
         n = in_chunk;
     if (n > len)
@@ -1128,6 +1136,31 @@ TEST(gunzip_and_zcat_decode_a_pipe_to_their_output) {
 }
 
 // A bad stream says why and tells the line; a failed input is said as such.
+// All that came is decoded and written before the pipe is asked again: its next piece may never come.
+TEST(a_silent_pipe_holds_nothing_back) {
+    size_t zlen, tlen;
+    const uint8_t *z = fixture("text.txt.gz", &zlen);
+    static uint8_t two[1 << 18];
+    CHECK(2 * zlen <= sizeof(two));
+    memcpy(two, z, zlen);
+    memcpy(two + zlen, z, zlen);
+    fixture("text.txt", &tlen);
+    for (in_chunk = 700; in_chunk < 1500; in_chunk += 37) {
+        setup();
+        pipe_in(two, 2 * zlen, false);
+        out_piped = true;
+        in_quiet_at = zlen;
+        in_quiet = 1;                       // the first time it is asked again
+        run("gunzip");
+        CHECK_EQ(out_at_quiet, tlen);
+        CHECK_EQ(out_len, 2 * tlen);
+        check_released();
+    }
+    in_chunk = 1000;
+    in_quiet_at = 0;
+    pipe_reset();
+}
+
 TEST(gunzip_of_a_bad_pipe_fails_the_line) {
     setup();
     size_t len;
@@ -1438,6 +1471,7 @@ TEST_MAIN(
 #endif
     RUN(the_table_follows_the_rule);
     RUN(gunzip_and_zcat_decode_a_pipe_to_their_output);
+    RUN(a_silent_pipe_holds_nothing_back);
     RUN(gunzip_of_a_bad_pipe_fails_the_line);
     RUN(gzip_encodes_a_pipe_and_c_a_file);
     RUN(gzip_refuses_the_terminal);

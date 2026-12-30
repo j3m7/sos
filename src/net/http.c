@@ -418,7 +418,7 @@ http_state_t http_poll(http_req_t *r) {
 static int read_decoded(http_req_t *r, void *buf, size_t len) {
     for (int i = 0; i < 16; i++) {
         if (r->gz_in_len || unz_pending(r->unz)) {
-            size_t made = 0, had = r->gz_in_len;
+            size_t made = 0;
             unz_result_t got = unz_feed(r->unz, &r->gz_in, &r->gz_in_len, buf, len, &made);
             if (made) {
                 // The floor counts the data the caller gets: compressed bytes that make none
@@ -431,13 +431,12 @@ static int read_decoded(http_req_t *r, void *buf, size_t len) {
                 refresh_deadline(r);            // not by the server's fault (the floor goes on:
                 break;                          // it ends padding without end)
             }
-            if (got == UNZ_FAILED || (r->gz_in_len && r->gz_in_len == had)) {
-                fail(r, "the compressed answer is damaged: %s",
-                     r->unz->error ? r->unz->error : "data after its end");
+            if (got == UNZ_FAILED) {
+                fail(r, "the compressed answer is damaged: %s", r->unz->error);
                 return -1;
             }
             if (r->gz_in_len || unz_pending(r->unz))
-                continue;                       // it took some: the body isn't over yet
+                continue;                       // the body isn't over yet
         }
         if (r->raw_done) {
             // An empty body is no gzip data at all, and none is owed.

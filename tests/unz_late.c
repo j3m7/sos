@@ -161,7 +161,7 @@ unz_result_t unz_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_t *out
         u->error = "the decoder was stopped";
         return UNZ_FAILED;
     }
-    bool moves = !l->hold && !stuck;
+    bool moves = !l->hold && !stuck, was_owed = l->reset_owed;
     if (l->hold)
         l->hold--;
     if (stuck)
@@ -197,6 +197,10 @@ unz_result_t unz_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_t *out
             return UNZ_FAILED;
         return UNZ_OK;
     }
+    if (got_on && one_in(4))            // an empty answer read, the input left for the next call
+        return UNZ_OK;
+    if (moves && was_owed && one_in(2))     // the reset's answer
+        return UNZ_OK;
     if (*in_len && l->in_told == l->in_len && !l->reset_owed && !l->telling) {
         size_t n = *in_len < PIECE ? *in_len : PIECE;
         memcpy(l->in, *in, n);

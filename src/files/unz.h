@@ -19,14 +19,16 @@
 #include "files/gz.h"
 
 typedef enum {
-    UNZ_OK,         // it got on, or there was nothing to do: call again while there is
+    UNZ_OK,         // it got on (perhaps only inside), or there was nothing to do: call again while
+                    // there is input or unz_pending()
     UNZ_WAIT,       // not yet: nothing taken, nothing made, and WAKE_CORE1 comes when it has got on
     UNZ_FAILED,     // unz_t.error says why. What was made before it has been given out, by this
                     // call at the latest (*out_len), and every later call says the same
 } unz_result_t;
 
 typedef struct {
-    // The caller may read these. They change only once the caller has had all output from before.
+    // The caller may read these. `ended`, `trailing_zeros` and `error` change only once the caller has
+    // had all output from before; the totals count as input is taken and output given.
     bool ended;             // unz_init_raw(): the data's end was found; nothing more is taken
     bool trailing_zeros;    // gz_t.trailing_zeros
     uint64_t in_total;      // input bytes taken from the caller
@@ -61,7 +63,7 @@ bool unz_pending(const unz_t *u);
 bool unz_finish(unz_t *u);
 
 // Start again with a new input, keeping the heap. At any time, after an error too. False if there
-// is no decoder any more (or never was): unz_end(), then unz_init() for a new one.
+// is no decoder any more (u->error stays) or never was: unz_end(), then unz_init() for a new one.
 bool unz_reset(unz_t *u);
 
 // Give the decoder back, at any time. Safe after a failed unz_init() and more than once.

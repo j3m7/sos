@@ -369,8 +369,13 @@ static const char *placed(shell_t *sh, zipjob_t *j) {
         drop(sh, j, DAMAGED_SIZE);
         return NULL;
     }
-    if (e->method == ZIP_DEFLATED)
-        unz_reset(&j->unz);
+    if (e->method == ZIP_DEFLATED && !unz_reset(&j->unz)) {     // it is gone: a new one
+        unz_end(&j->unz);
+        if (!heap_admits(unz_heap_sram() + HEAP_KEEP) || !unz_init_raw(&j->unz)) {
+            drop(sh, j, "not enough memory");
+            return NULL;
+        }
+    }
     fs_err_t err = fs_seek(&j->in, at + skip);  // the data is read from here in one go
     return err == FS_OK ? NULL : fs_strerror(err);
 }

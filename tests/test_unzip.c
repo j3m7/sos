@@ -11,6 +11,7 @@
 #include "files/gz.h"
 #include "test.h"
 #include "time/tzshow.h"
+#include "unz_late.h"
 #include "unzip_host.h"
 
 #define T_FIXTURES 1772600767       // 2026-03-04 05:06:07 UTC (make-archive-fixtures.sh)
@@ -239,6 +240,24 @@ static void extract(const zspec_t *s, size_t n) {
 }
 
 // --- tests --------------------------------------------------------------------------------------
+
+// A decoder that is gone ends the entry it had; the next gets a new one.
+TEST(a_lost_decoder_ends_one_entry) {
+    if (!unz_late_lose)
+        return;                                 // only the stand-in can lose one
+    static char data[20000];
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (char)(i * i >> 5);
+    const zspec_t s[] = {{.name = "a", .data = data, .len = sizeof(data), .method = 8},
+                         {.name = "b", .data = data, .len = sizeof(data), .method = 8},
+                         {.name = "c", .data = "c"}};
+    unz_late_lose(3);
+    extract(s, 3);
+    CHECK_HAS("unzip: a: the decoder was stopped\n");
+    CHECK(!has("/out/a") && holds("/out/b", data, sizeof(data)) && text("/out/c", "c"));
+    CHECK_EQ(entries_in("/out"), 2);
+    CHECK_EQ(failed_calls, 1);
+}
 
 TEST(the_table_follows_the_rule) {
     const shell_cmd_t *const tables[] = {unzip_commands, NULL};
@@ -1442,6 +1461,7 @@ TEST_MAIN(
     RUN(a_files_mode_comes_with_its_close);
     RUN(dates);
     RUN(bad_data_is_deleted_and_the_rest_extracted);
+    RUN(a_lost_decoder_ends_one_entry);
     RUN(a_damaged_archive_is_refused_before_anything_is_made);
     RUN(entries_that_share_their_data_are_refused);
     RUN(zip64_only_when_needed);
