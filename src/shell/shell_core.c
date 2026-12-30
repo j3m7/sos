@@ -5414,6 +5414,8 @@ static void waiting_cancel(shell_t *sh) {
     }
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
     size_t gone = sh->ahead.len;            // up to the last Ctrl-C
+    if (gone > sizeof(sh->ahead.buf))       // never: for the analyzer
+        gone = sizeof(sh->ahead.buf);
     while (gone && sh->ahead.buf[gone - 1] != 0x03)
         gone--;
     if (!gone)
