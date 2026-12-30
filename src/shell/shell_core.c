@@ -2194,8 +2194,10 @@ static bool root_line_run(shell_t *sh) {
     if (idle)
         snprintf(sh->line, sizeof(sh->line), "%s", sh->root_line);
     root_line_drop(sh);
-    if (!idle)
+    if (!idle) {
+        shell_eprintf(sh, "sudo: something else started first; the line didn't run\n");
         return false;
+    }
     run_line(sh, sh->line, true);
     if (!sh->job.fn)
         prompt(sh);
@@ -2484,7 +2486,7 @@ bool shell_busy(const shell_t *sh) {
 }
 
 bool shell_fg_busy(const shell_t *sh) {
-    return fg_job(sh) != NULL || sh->ahead.len > 0;
+    return fg_job(sh) != NULL || sh->ahead.len > 0 || sh->root_line;
 }
 
 static int route_space(shell_t *sh);
@@ -2858,8 +2860,10 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         pend_drop(sh);
         shown_forget(sh);
         unask_aside(sh);
-        if (typing && !sh->ask.fn)
+        if (typing && !sh->ask.fn) {
             shell_ask(sh, "Enter goes on: ", true, line_ignored, NULL);
+            sh->ask.elevated = 0;           // whoever types, not the line that asked
+        }
         if (!sh->job.fn)
             prompt(sh);
         return true;
@@ -3204,7 +3208,8 @@ static void notice_start(shell_t *sh, shell_bg_t *e) {
 // could be overwritten before anyone sees it: those wait for the login, or for `attach`.
 static void bg_notice(shell_t *sh) {
     if (!sh->io || sh->io->detached || shell_locked(sh) || sh->job.fn || sh->ask.fn ||
-        sh->ahead.len || sh->hist.search.on || sh->term.redraw || sh->term.redraw_held)
+        sh->ahead.len || sh->hist.search.on || sh->term.redraw || sh->term.redraw_held ||
+        sh->root_line)                      // `sudo`'s line comes first: the next pass runs it
         return;
     shell_bg_t *e = NULL;
     for (int i = 0; i < SHELL_BG_MAX; i++) {
@@ -5210,7 +5215,8 @@ static void poll_fg(shell_t *sh) {
     char buf[32];
     int n;
     lines_this_pass = 0;
-    sh->in.fresh = false;
+    sh->in.fresh = sh->in.fresh && sh->in.cut;
+    sh->in.cut = false;
     if (root_line_run(sh))
         return;
     if (sh->job.pipe.first)         // a line runs: tee and `>` sync a stalled stream
@@ -5270,6 +5276,12 @@ static void poll_fg(shell_t *sh) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
     }
+    // A channel whose output is used up for this pass gives no input either (sshd.c's
+    // session_read()): there may be more of what is to be dropped.
+    if (sh->in.fresh && sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) {
+        sh->in.cut = true;
+        loop_due_now();
+    }
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&
         shell_now_us() - sh->term.width_asked_us >= WIDTH_WAIT_US)
@@ -5320,9 +5332,13 @@ static void left_end(shell_t *sh) {
         e->failed = true;
         e->why = "its connection had gone";
     }
+    if (sh->ask.fn == line_ignored && sh->io && sh->io->detached)   // "Enter goes on": nobody types
+        shell_cancel_question(sh);
 }
 
 void shell_left(shell_t *sh) {
+    if (shell_user_is_root(shell_login_uid(sh)))    // root's own `sudo`: the key alone is root anyway
+        return;
     root_line_drop(sh);
     if (sudo_asking(sh)) {
         if (sh->ask.fn)

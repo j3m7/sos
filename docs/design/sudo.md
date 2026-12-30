@@ -194,6 +194,7 @@ the line to the wrong user's share of the log (`shell_log_change_as()`).
   - An elevated job that runs goes on, but is marked: from then on, if it asks or wants the screen, it
     is cancelled instead, attached again or not.
   - Whoever attaches can read what it prints, and can stop it.
+  - A root login's own `sudo` is left alone: its key is root without it.
 - **The key loses the right:** if anything in the shell is elevated, the session ends, as it does when
   a key is no longer listed for its user (users.md §5.3). A detached shell is freed. Otherwise only
   the next `sudo` is refused.

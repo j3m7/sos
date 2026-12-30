@@ -665,10 +665,10 @@ static void free_shell(ssh_shell_t *s, const char *reason) {
 // The slot's session has ended, or the slot was given to a new login: free its shell, if any.
 static void session_end(unsigned i) {
     ssh_shell_t *s = slot_shell[i];
-    slot_shell[i] = NULL;
     attach_request[i] = 0;
     if (s)
-        free_shell(s, NULL);
+        free_shell(s, NULL);            // still in its slot: what ends says whose it was
+    slot_shell[i] = NULL;               // (session_identity())
 }
 
 // The slot's connection is gone: detach its shell if it has something worth keeping, else end it.
@@ -676,8 +676,8 @@ static void session_dropped(unsigned i) {
     ssh_shell_t *s = slot_shell[i];
     if (!s)
         return;
-    slot_shell[i] = NULL;
-    attach_request[i] = 0;
+    attach_request[i] = 0;                  // in its slot until it is detached or freed: what ends
+                                            // says whose it was (session_identity())
     chat_unregister(&s->sh);                // leaves the room (and its prompt) either way
     // The client's input ended (`ssh -T` with a script): a logout, not a dropped connection.
     // Background jobs end with it (docs/design/jobs.md §3.4), so a script never hangs on them.
@@ -692,6 +692,7 @@ static void session_dropped(unsigned i) {
             // only to its own user and key and the console (sshd_status(); #522, audit F109).
             log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sshd: session %u detached (%s, %s)",
                     i + 1, s->who, detach_state(s));
+            slot_shell[i] = NULL;
             // It has no slot now, and its old one will be someone else's: the user alone, until
             // it is attached (session_attach() names it again).
             snprintf(s->who, sizeof(s->who), "%s", shell_login_user(&s->sh));
@@ -702,6 +703,7 @@ static void session_dropped(unsigned i) {
                 i + 1, why);
     }
     free_shell(s, NULL);
+    slot_shell[i] = NULL;
 }
 
 // One line per detached shell of this user and key, for the login notice and `attach`.

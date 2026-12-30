@@ -174,6 +174,6 @@ bool sudo_typed(shell_t *sh, const char *rest) {
 
 void sudo_command(shell_t *sh, int argc, char **argv) {
     (void)argc, (void)argv;
-    shell_eprintf(sh, "sudo: only as a line's first word, and not in quotes: sudo <command line>\n");
+    shell_eprintf(sh, "sudo: only at the prompt, as the line's first word and not in quotes\n");
     shell_job_failed(sh);
 }

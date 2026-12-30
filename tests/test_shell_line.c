@@ -159,6 +159,7 @@ static uint32_t job_core1_ms;           // its first step starts a task on core 
 static bool job_partial;
 static int job_drop_step;               // the step at which it drops what was typed ahead
 static int job_arg_token;
+static bool job_ask_secret;                 // no echo: a password
 static int job_ask_step;                    // the step that asks a question (0: none)
 static int job_silent;                      // steps from the first that print nothing
 static int piped_seen = -1;                 // shell_output_piped() in the last "probe" or job step
@@ -212,7 +213,7 @@ static bool fake_job(shell_t *sh, void *arg, bool cancel) {
     if (job_calls == job_drop_step)
         shell_ahead_drop(sh);
     if (job_calls == job_ask_step)
-        shell_ask(sh, "Really? ", false, fake_answer, NULL);
+        shell_ask(sh, "Really? ", job_ask_secret, fake_answer, NULL);
     return job_calls < job_steps;
 }
 
@@ -8484,6 +8485,7 @@ TEST(sudo_runs_one_line_after_the_password) {
     static const struct { const char *line, *acted; } t[] = {
         {"sudo who | grep who", "r"}, {"sudo time who", "r"}, {"sudo   job", "rrr"},
         {"  sudo job &", "rrr"}, {"sudo time job &", "rrr"}, {"sudo admincmd", ""},
+        {"sudo needconsole", ""},
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         start_sudo(&io_sudo);
@@ -8493,9 +8495,11 @@ TEST(sudo_runs_one_line_after_the_password) {
         idle(12);
         CHECK_ACTED(t[i].acted);
         CHECK_LACKS("needs root");
+        CHECK_LACKS("console's\n");             // the console's own stays there
         CHECK_ALICES();
         shell_end(&sh);
     }
+    CHECK_HAS("only on the serial console");
 }
 
 // Wrong, Ctrl-C at the question, nothing typed, Ctrl-C during the check, the session's end: no root.
@@ -8650,6 +8654,54 @@ TEST(what_came_with_the_sudo_line_is_not_its_answer) {
     shell_end(&sh);
 }
 
+// A finished job's notice and output wait for the line the password was given for.
+TEST(a_notice_does_not_take_the_place_of_the_sudo_line) {
+    start_sudo(&io_sudo);
+    job_steps = 2;
+    type("job &\r");
+    type("sudo who\r");
+    idle(6);                                    // it ends while the question is open
+    memset(acted, 0, sizeof(acted));
+    feed("right\r");
+    idle(8);
+    CHECK_ACTED("r");
+    CHECK_HAS("[1] done: job");
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// Input held back because the pass's output was used up is dropped too, when it can be read.
+static int tight_space;
+static int tight_read(void *ctx, char *buf, int len) { return tight_space > 0 ? fake_read(ctx, buf, len) : 0; }
+static int tight_room(void *ctx) { (void)ctx; return tight_space; }
+static void tight_write(void *ctx, const char *buf, int len) {
+    if (len > 1 && !memcmp(buf + len - 2, ": ", 2))
+        tight_space = 0;                        // the question took the rest of the pass
+    fake_write(ctx, buf, len);
+}
+TEST(a_paste_cut_by_the_output_budget_is_not_the_answer) {
+    static const shell_io_t io = {
+        .name = "ssh", .read = tight_read, .write = tight_write, .logout = fake_logout,
+        .columns = fake_columns, .write_space = tight_room, .may_sudo = key_may_sudo,
+    };
+    start_sudo(&io);
+    tight_space = 4096;
+    char paste[120];
+    snprintf(paste, sizeof(paste), "sudo who\r%060d\rright\r", 0);
+    feed(paste);
+    CHECK(sh.ask.fn && fake.in_pos < strlen(paste));
+    tight_space = 4096;
+    shell_poll(&sh);
+    CHECK_EQ(fake.in_pos, strlen(paste));
+    CHECK(sh.ask.fn && sc_begun == 0 && sh.le.len == 0);
+    feed("right\r");
+    idle(6);
+    CHECK_EQ(sc_begun, 1);
+    CHECK_ACTED("r");
+    shell_end(&sh);
+}
+
 // Tab after `sudo` offers root's words (never the console's), also after `sudo time`; without it, not.
 TEST(tab_after_sudo_offers_roots_words) {
     start_sudo(&io_sudo);
@@ -8756,6 +8808,38 @@ TEST(a_dropped_connection_ends_what_a_root_line_could_be_told) {
     idle(4);
     CHECK_EQ(bg_used(&sh), 0);
     CHECK_ALICES();
+    // A password a job asks for once detached: nothing is left to answer.
+    static const shell_io_t io_gone = {
+        .name = "ssh (detached)", .read = fake_read, .write = fake_write, .columns = no_terminal,
+        .detached = true,
+    };
+    as_root("job &");
+    shell_left(&sh);
+    sh.io = &io_gone;
+    idle(6);
+    job_ask_secret = true;
+    job_steps = 6;
+    job_ask_step = 4;
+    as_root("job");
+    shell_left(&sh);
+    fake_answer_cancels = 0;
+    clear_out();
+    idle(10);
+    CHECK_EQ(fake_answer_cancels, 1);
+    const char *said = strstr(fake.out, "sudo: ended");
+    CHECK(said && !strstr(said + 1, "sudo: ended"));            // once
+    CHECK(!sh.ask.fn && !sh.job.fn);            // no "Enter goes on:" for whoever attaches
+    job_ask_secret = false;
+    sh.io = &io_sudo;
+    idle(6);
+    CHECK_ALICES();
+    // Root's own login loses nothing: `sudo` changed nothing for it.
+    shell_set_user(&sh, SHELL_UID_ROOT, "root");
+    type("sudo ask\r");
+    shell_left(&sh);
+    CHECK(sh.ask.fn == fake_answer);
+    type("\x03");
+    shell_set_user(&sh, 1000, "alice");
     // Alice's question and program stay.
     type("ask\r");
     shell_left(&sh);
@@ -12730,6 +12814,8 @@ TEST_MAIN(
     RUN(sudo_is_refused_before_it_asks);
     RUN(what_came_with_the_sudo_line_is_not_its_answer);
     RUN(tab_after_sudo_offers_roots_words);
+    RUN(a_notice_does_not_take_the_place_of_the_sudo_line);
+    RUN(a_paste_cut_by_the_output_budget_is_not_the_answer);
     RUN(sudo_in_a_root_shell_asks_nothing);
     RUN(needs_root_names_sudo_where_it_works);
     RUN(a_dropped_connection_ends_what_a_root_line_could_be_told);
