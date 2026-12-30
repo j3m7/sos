@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-29): **approved by the user; PR 1 to PR 3 of §9 are built, the rest isn't.** (The heartbeat and the note about a failed check move with PR 4: until then one script runs at a time.) §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-30): **approved by the user; PR 1 to PR 4 of §9 are built, the rest isn't:** one script runs beside up to three programs. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -62,7 +62,7 @@ second in a script that computes, by the same alarm. `health` then looks at each
 places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. Measured on dev-4
 (2026-12-30, PR 3) after two and four programs, hostile ones and flash writes: the loop and its interrupts 344 bytes of their 4 KB, the deepest place 1,164 of its 2 KB.
 
-**The runner's stack for a script** goes from 4 KB to a place's 2 KB, with interrupts on top. For programs that is enough. For scripts it is measured in PR 4.
+**The runner's stack for a script** goes from 4 KB to a place's 2 KB, with interrupts on top. That is enough: measured on dev-4 (2026-12-30, PR 4) with hostile scripts beside the watcher program, the deepest place used 1,164 bytes, the loop 312 of its 4 KB, and a script's own stack 3.6 of its 32 KB.
 
 ## 3. What belongs to whom
 
@@ -323,6 +323,36 @@ How a step is measured: both builds as linked, timed by the board. Within 3 %: d
 
 Before a repair PR 2 took 241 and 233 µs, against 214 and 215 on main. Core 0 never waits for the script: it answers two requests in a pass, and its pass had become longer, right after each answer, while core 1 read the
 runner's code from flash. So the runner's way in and out runs from RAM ([code-placement.md](code-placement.md) §5).
+
+PR 4 on dev-4, against main (28b9715f7) with its hot code at the same positions, the sine library's too, both in one session. Medians of nine, a request's of 27:
+
+| | Main | PR 4 |
+|---|---|---|
+| A bare request | 252 µs | 249 µs |
+| `sos.uptime()`, the shortest call of the runner's | 4.4 µs | 5.3 µs |
+| A file lookup | 927 µs | 923 µs |
+| `sos.hash` of 4 KB | 2,738 µs | 2,732 µs |
+| Integer loop | 1,921 ms | 1,915 ms |
+| Strings | 692 ms | 687 ms |
+| `math.sin()` loop | 2,935 ms | 2,101 ms |
+| A start | 0.19 s | 0.19 s |
+
+A request is over 240 µs in both. With main of that morning (f77844aae), at other positions, it was 237 µs in main and 236 in PR 4.
+
+Beside a program, a second SSH session open in every case, as it alone costs a request 7 %:
+
+| PR 4 | No program | One that waits | One that computes |
+|---|---|---|---|
+| A bare request | 267 µs | 275 µs (+3 %) | 323 µs |
+| Integer loop | 1,921 ms | 1,925 ms | 3,880 ms |
+| Strings | 691 ms | 693 ms | 1,369 ms |
+| `math.sin()` loop | 2,120 ms | 2,111 ms | 4,348 ms |
+
+What PR 4 taught about speed:
+
+- **Where a script's memory starts in the cache decides how fast it computes.** Flash and PSRAM share 16 KB. Beside a program that only waited, a script started 32 bytes further down and computed sines 1.6 times slower, though the program did nothing. All arenas start at one place now; `core1_mem.h` says how it was chosen, and how to measure again. The figure for sines in the table above is mostly this.
+- **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
+- **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
 
 **At once, whatever the figure:** a watcher finds a wrong value, core 1 has to be reset, or the board restarts. The work goes on only when the reason is known, repaired, and the whole test has passed again. "It happens
 rarely" is no reason.
