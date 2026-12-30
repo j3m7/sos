@@ -607,7 +607,7 @@ static int visit_savers(const char *path, const struct stat *st, int type, struc
         "settings_change(", "settings_set(", "settings_set_array(", "settings_set_bytes(",
         "settings_take_away(", "settings_make_owner(", "certstore_pin(",
         "settings_identity_change(", "settings_network_change(", "settings_network_replace(",
-        "settings_console_set_password(",
+        "settings_console_set_password(", "settings_save_again(",
     };
     char *code = code_of(path);
     CHECK(code != NULL);
@@ -780,7 +780,7 @@ typedef struct {
 } record_row_t;
 
 static const record_row_t record_expected[] = {
-    {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, (void *)(uintptr_t)health_job_id())"},
+    {"shell/health_job.c", "health: %s asked", "shell_run_job(sh, step, (void *)(uintptr_t)health_job_id())"},
     {"shell/shell.c", "log: rotation asked", "logfile_rotate()"},
     {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
     {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},

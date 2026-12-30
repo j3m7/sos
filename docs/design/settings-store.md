@@ -175,8 +175,9 @@ The boot then writes the bad or older copy again from the good one. So:
   is empty, every byte 0xff. The first save writes copy 1 first, a save over two bad copies too, and
   erasing starts with copy 2.
 - **The price** is a second erase for each save. The main loop stands still for about 90 ms, not 45,
-  and each sector is erased at every save, not every other one. They last about 100,000. The state
-  before the last save is no longer kept.
+  and each sector is erased at every save, not every other one. They last about 100,000. So a value
+  that is set again isn't written, if both copies are good. The state before the last save is no
+  longer kept.
 
 **What can't be used, and what happens then:**
 
@@ -205,7 +206,10 @@ The boot then writes the bad or older copy again from the good one. So:
   health check), the network stays closed, the console stays locked and the next start tries again:
   nothing is erased, repaired or offered for reset.
 - **A boot erases nothing just because it can't use it.** What an earlier owner left is erased only
-  right before a new identity is made, whatever makes it, and never the unsealed record.
+  right before a new identity is made, whatever makes it, and never the unsealed record. If a sector
+  of the system or network record doesn't erase, the new identity is made all the same, provided that
+  no copy is whole any more: nothing of it can come back. A worn network sector then costs the network
+  settings, not `setup`.
 - `fw reset` clears the filter alone, `route reset` the routes, and either the whole record if it is
   damaged; the command says so. The board's own WireGuard key survives.
 

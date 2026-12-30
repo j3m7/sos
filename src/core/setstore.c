@@ -92,3 +92,16 @@ bool setstore_erase(setstore_t *s) {
     s->stuck = !ok;
     return ok;
 }
+
+bool setstore_gone(setstore_t *s, uint8_t *buf) {
+    setrec_store_t any = *s->store;
+    any.plain = true;                   // an unsealed copy is whole too, also where none is taken
+    setrec_info_t now = setrec_inspect(&any, buf);
+    wipe(buf, SETREC_SECTOR);
+    if (now.copy[0] > SETREC_COPY_DAMAGED || now.copy[1] > SETREC_COPY_DAMAGED)
+        return false;
+    s->status = now.status;
+    s->info = now;
+    s->tag = 0;
+    return true;
+}

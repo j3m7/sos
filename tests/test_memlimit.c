@@ -160,6 +160,8 @@ TEST(without_psram) {
         CHECK(memlimit_set(t[i].name, t[i].small * 2, NULL, &why));     // by hand: that, on both
         CHECK_EQ(memlimit_for(t[i].id, false), t[i].small * 2);
         CHECK_EQ(memlimit_for(t[i].id, true), t[i].small * 2);
+        CHECK_EQ(memlimit_default_for(t[i].id, false), t[i].small);     // what `mem limit` shows beside it
+        CHECK_EQ(memlimit_default_for(t[i].id, true), memlimit_default(t[i].id));
     }
     memlimit_reset();
     for (unsigned i = 0; i < MEMLIMIT_COUNT; i++)

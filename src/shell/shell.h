@@ -223,6 +223,9 @@ typedef struct {
     // between them and the rings that join them (shell_core.c). NULL otherwise.
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
+    bool whole;                 // ... from shell_job_failed_whole(), now
+    bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
+                                // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
     // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
     bool timed, time_cancel;
@@ -919,6 +922,16 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len);
 // and the ones after it read SHELL_IN_FAILED; a `tee` or `>` file of the line says it is
 // incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
 void shell_job_failed(shell_t *sh);
+// The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
+// that differs, `cat` and one of its files missing): the line fails, but all it had to write is
+// written. So the commands after it read a normal end and a file of the line isn't said to be cut.
+// One whose input was cut counts as cut too. After a shell_job_failed() of the same command it changes
+// nothing.
+static inline void shell_job_failed_whole(shell_t *sh) {
+    sh->job.whole = true;
+    shell_job_failed(sh);
+    sh->job.whole = false;
+}
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);
@@ -1148,6 +1161,8 @@ typedef struct shell_sub {
     unsigned depth;             // scripts around the line, this one included (1 at the prompt)
     char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
+    bool wrote;                 // some of the line's output went where the outer job's goes
+    bool cut;                   // ... and the line ended before that output's end
 } shell_sub_t;
 
 typedef enum {

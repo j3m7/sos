@@ -174,6 +174,9 @@ TEST(what_the_record_allows) {
     wg_conf_put(&c, &net);
     CHECK(net_wg_allows(&net, 0x0a630000, 24) && net_wg_allows(&net, 0x0a000000, 8));
     CHECK(net_wg_allows(&net, 0x0a010203, 32));
+    const uint8_t own[4] = {10, 99, 0, 2};
+    CHECK(net_inside(0x0a630000, 24, own, 16) && !net_inside(0x0a630000, 8, own, 16));
+    CHECK(!net_inside(0x0a640000, 24, own, 16) && !net_inside(0x0a630000, 24, own, 0));
     CHECK(!net_wg_allows(&net, 0x0a000000, 7) && !net_wg_allows(&net, 0x0b000000, 8));
     CHECK(!net_wg_allows(&net, 0, 0));
     CHECK(!wg_conf_parse_networks("0.0.0.0/0", &c));
