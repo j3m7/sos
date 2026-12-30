@@ -92,7 +92,11 @@ DESCRIPTION
                     hour, FAIL at 30 (the chip isn't answering); WARN at 4 link
                     drops in a day not asked for ('wifi connect' doesn't
                     count), and after 30 minutes without a connection. SKIP
-                    while Wi-Fi isn't set up. 'wifi stats' gives the counts
+                    while Wi-Fi isn't set up, or the board runs only its own
+                    network. 'wifi stats' gives the counts
+        wifi-ap     the board's own network ('wifi ap'), in images that have
+                    it: WARN when it couldn't start (dmesg has the reason), or
+                    runs without its DHCP or DNS server. SKIP while it is off
         sd-bus      the SD card's SPI bus since the card was last started:
                     WARN on a read or write that failed after the driver's
                     retries ('sd check' it), FAIL at 10; WARN when a start

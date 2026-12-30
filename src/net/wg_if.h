@@ -66,7 +66,7 @@ typedef struct {
     bool ever;                              // a session was made since wg_if_up()
     uint64_t session_ms;                    // when the last one was
     uint32_t tries;                         // handshakes sent since then
-    uint32_t bad_responses;                 // the peer has another preshared key, or a forger
+    uint32_t bad_responses;                 // since then too: the peer has another preshared key, or a forger
     uint32_t rx_packets, tx_packets;
     uint64_t rx_bytes, tx_bytes;            // of IP packets, padding left out
     uint32_t rx_full, tx_full;              // packets the queues had no room for
