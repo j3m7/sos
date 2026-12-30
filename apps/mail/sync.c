@@ -983,10 +983,12 @@ static bool folder(sync_t *y) {
         if (!save(y))
             return false;
     }
-    if (mail_index_path(y->o->state, false, y->index_path, sizeof y->index_path))
+    if (mail_index_path(y->o->state, false, y->index_path, sizeof y->index_path)) {
+        index_tidy(y->index_path);
         index_load(y->index_path, y->uidvalidity, &y->index);
-    else
+    } else {
         return fail(y, "a bad option", NULL);
+    }
     if (!list_server(y))
         return false;
     if (!store_list(y->o->maildir, y->uidvalidity, &y->files))
