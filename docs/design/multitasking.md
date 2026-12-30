@@ -4,6 +4,9 @@ Status (2026-12-28): **the plan. Step 1 is built** (2026-12-29), nothing else of
 programs on core 1, on the Plus 2 W. SSH, the shell and every command stay on core 0 as they are. Each step gets a design note of its own before
 its code. §8 says what is not verified.
 
+**Since 2026-12-29** the firmware's own services (decompression, TLS, SSH, the web server) are to become processes on core 1 too, one after the other:
+[services.md](services.md). For these four it replaces "SSH ... stays on core 0" above; the shell and the commands stay.
+
 **Dropped or on hold:** boxed calls on core 0 (§4), and a kernel with everything else in processes ([processes.md](processes.md)). Two reviews of
 that study found several things that hold here too, and they are worked in.
 
