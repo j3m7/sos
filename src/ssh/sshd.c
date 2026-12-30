@@ -562,15 +562,24 @@ static int exec_columns(void *ctx) {
     return -1;
 }
 
-static void exec_logout(void *ctx) {        // `ssh board exit`: it did what was asked
-    ((ssh_session_t *)ctx)->exit_status = 0;
+static void exec_write(void *ctx, const char *buf, int len) {
+    ssh_session_t *ss = ctx;
+    session_poll_output[ss->index] += (uint32_t)len;
+    if (ssh_session_write(ss, buf, len) < len)
+        ss->output_lost = true;
+}
+
+static void exec_logout(void *ctx) {        // `ssh board 'false ; exit'`: the status before it, as on Linux
+    ssh_session_t *ss = ctx;
+    const ssh_shell_t *s = slot_shell[ss->index];
+    ss->exit_status = s && !ss->output_lost ? s->sh.job.before : SHELL_FAILED;
     session_logout(ctx);
 }
 
 static const shell_io_t exec_io = {
     .name = "ssh",
     .read = exec_read,
-    .write = session_write,
+    .write = exec_write,
     .logout = exec_logout,
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
@@ -896,7 +905,9 @@ static void session_start(unsigned i, ssh_session_t *ss) {
 // freed. A full-screen program's terminal goes back to its own screen first.
 static void session_dismiss(ssh_session_t *ss, const shell_t *sh, const char *why) {
     ss->busy = false;                       // its closing waits for no shell of ours
-    if (sh) {
+    if (ss->exec) {                         // its output is the command's alone; 255: as a lost connection
+        ss->exit_status = 255;
+    } else if (sh) {
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n[%s]\r\n",
                          sh->job.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", why);
@@ -1132,9 +1143,12 @@ void sshd_poll(void) {
         if (s->exec) {
             unsigned status;
             if (shell_exec_over(&s->sh, &status)) {
+                if (status == SHELL_OK && ss->output_lost)
+                    status = SHELL_FAILED;      // a cut file isn't a whole one
                 ss->exit_status = (uint8_t)status;
                 ss->busy = false;
                 ssh_session_disconnect(ss);     // once what it wrote has gone out
+                loop_due_now();
                 continue;
             }
             char drop[64];

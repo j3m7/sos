@@ -246,6 +246,7 @@ typedef struct {
     bool whole;                 // ... from shell_job_failed_whole(), now
     bool misused;               // ... from shell_job_misused()
     unsigned char status;       // SHELL_OK and its like: what && and || go by
+    unsigned char before;       // the status of the part before this one (`false ; exit`)
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;

@@ -1073,6 +1073,7 @@ static void session_take(ssh_session_t *ss, struct tcp_pcb *pcb)
 	ss->sftp = false;
 	ss->sftp_refused = false;
 	ss->exec = false;
+	ss->output_lost = false;
 	ss->exit_status = 0;
 	ss->busy = false;
 	ss->exit_sent = false;
@@ -1589,7 +1590,7 @@ static int channel_req_exec_cb(WOLFSSH_CHANNEL *channel, void *ctx)
 	/* The session's first channel, while logging in, as for sftp. The command isn't logged: it may
 	   hold a password. `busy`: the client's EOF may come with the request, and doesn't end the
 	   session before the command has run. Status 1 until the command has ended by itself. */
-	if (!ss || channel != wolfSSH_ChannelNext(ss->ssh, NULL) || ss->cstate != CS_ACCEPT)
+	if (!ss || channel != wolfSSH_ChannelNext(ss->ssh, NULL) || ss->cstate != CS_ACCEPT || ss->sftp)
 		return WS_ERROR;
 	ss->exec = true;
 	ss->busy = true;

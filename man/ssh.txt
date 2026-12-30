@@ -139,7 +139,8 @@ THE SERVER
 
     'ssh <device-ip> <command>' runs one line as if typed and ends with its
     status: 0 it worked, 1 it failed, 2 an option or a word SOS doesn't have,
-    127 no such command. The output comes byte for byte. What asks a question
+    127 no such command, 255 no connection or the board restarts. The output
+    comes byte for byte, error messages with it. What asks a question
     or needs the whole screen fails: log in for it. The command gets no input,
     and ends when ssh does. 'echo version | ssh -T <device-ip>' runs each line
     piped in, without its status.

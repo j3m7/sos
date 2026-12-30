@@ -94,7 +94,7 @@ The user's, from the conversation of 2026-12-24:
 
 | Piece | What it gives |
 |---|---|
-| `tools/board/boardio.py` | SSH and console sessions, the board's address, the slot checks. A command is a line typed into a logged-in shell: SOS has no exec channel |
+| `tools/board/boardio.py` | SSH and console sessions, the board's address, the slot checks. A command is a line typed into a logged-in shell |
 | `tools/board/lock.sh` | the board's slot, held for the whole run with a note that says so |
 | `tools/board/perm-soak.py` | a model of a user's tree on the host, the planner of file operations from a seed, the refused-access tries, the health reader, the card fill, state for a resumed run, Ctrl-C handling |
 | `tools/board/stack-measure.py` | background traffic: a repeated SFTP upload and large pings; and `--mail <account>`, a mail account already on the board |

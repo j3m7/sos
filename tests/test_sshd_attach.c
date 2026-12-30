@@ -168,6 +168,30 @@ TEST(a_command_ends_its_session_with_its_status) {
     s->sh.io->logout(s->sh.ctx);
     CHECK_EQ(stub_disconnects, 2);
     CHECK_EQ(sessions[1].exit_status, 0);
+    s->sh.job.before = SHELL_FAILED;            // `false ; exit`
+    s->sh.io->logout(s->sh.ctx);
+    CHECK_EQ(sessions[1].exit_status, SHELL_FAILED);
+}
+
+TEST(a_command_whose_output_was_cut_fails) {
+    reset();
+    ssh_shell_t *s = login_exec(0, "cat big");
+    s->sh.io->write(s->sh.ctx, "whole", 5);
+    CHECK(!sessions[0].output_lost);
+    sessions[0].output_lost = true;
+    stub_exec_over = true;
+    sshd_poll();
+    CHECK_EQ(sessions[0].exit_status, SHELL_FAILED);
+}
+
+// 255: ssh's own status for a connection that breaks. No note in the output.
+TEST(a_restart_ends_a_command_without_a_note) {
+    reset();
+    login_exec(0, "reboot");
+    sshd_end_all("the board is restarting");
+    CHECK_EQ(sessions[0].exit_status, 255);
+    CHECK(!sessions[0].busy);
+    CHECK_EQ(stub_disconnects, 1);
 }
 
 TEST(a_command_that_cannot_run_is_refused) {
@@ -469,6 +493,8 @@ int main(void) {
     RUN(the_motd_is_shown_on_a_terminal_only);
     RUN(a_command_is_run_without_a_greeting);
     RUN(a_command_ends_its_session_with_its_status);
+    RUN(a_command_whose_output_was_cut_fails);
+    RUN(a_restart_ends_a_command_without_a_note);
     RUN(a_command_that_cannot_run_is_refused);
     RUN(a_command_is_not_kept_and_a_login_still_is);
     RUN(attach_and_its_words_know_only_the_same_users_detached_shells);

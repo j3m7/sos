@@ -356,6 +356,20 @@ TEST(a_command_with_a_nul_in_it_is_none) {
     sh_end();
 }
 
+TEST(an_sftp_session_cant_become_a_command) {
+    nmsgs = 0;
+    sh_begin(SH_LOGGED_IN);
+    channel_open(0);
+    channel_request(0, true);
+    exec_request(0, "help me", 7);              // before the client's INIT: still logging in
+    sftp_init();
+    send_all();
+    CHECK(session0()->sftp);
+    CHECK(!session0()->exec);
+    CHECK(!was_sent("help me", 7));
+    sh_end();
+}
+
 // A shell that is logged in can't be turned into a command, on its channel or a second one.
 TEST(a_shell_asking_for_a_command_stays_a_shell) {
     for (uint32_t ch = 0; ch < 2; ch++) {
@@ -384,5 +398,6 @@ TEST_MAIN(
     RUN(a_second_channel_on_an_sftp_connection_ends_it);
     RUN(a_command_gets_its_output_and_status);
     RUN(a_command_with_a_nul_in_it_is_none);
+    RUN(an_sftp_session_cant_become_a_command);
     RUN(a_shell_asking_for_a_command_stays_a_shell);
 )

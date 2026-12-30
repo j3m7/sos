@@ -2436,6 +2436,7 @@ static char *line_begin(shell_t *sh, char *cmd) {
     // The line's own, from here: a job it starts and Ctrl-Z sends to the background takes them along; a
     // line without stages leaves pipe.failed set.
     sh->job.failed = sh->job.misused = sh->job.cut = false;
+    sh->job.before = sh->job.status;
     sh->job.status = SHELL_OK;
     sh->job.pipe.failed = sh->job.pipe.broken = false;
     return cmd;
@@ -5911,7 +5912,7 @@ static void poll_raw(shell_t *sh) {
         }
         if (sh->root_line)                      // the password was right: its line comes next
             return;
-        if (!sh->term.at_line_start && !list_next(sh))
+        if (!sh->term.at_line_start && !sh->io->plain && !list_next(sh))
             write_out(sh, "\n", 1);
         prompt(sh);
     }
@@ -6008,7 +6009,7 @@ static void poll_job(shell_t *sh, bool stuck) {
                     return;
             }
         }
-        if (!sh->term.at_line_start && !(sh->ask.fn && sh->ask.here) && !list_next(sh))
+        if (!sh->term.at_line_start && !sh->io->plain && !(sh->ask.fn && sh->ask.here) && !list_next(sh))
             write_out(sh, "\n", 1);
         prompt(sh);
     }

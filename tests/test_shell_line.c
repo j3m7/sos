@@ -14587,9 +14587,20 @@ TEST(exec_refuses_what_needs_a_terminal) {
     CHECK(strstr(fake.out, "without &"));
 }
 
+TEST(exec_adds_no_newline) {
+    CHECK_EQ(exec_line("gen 7"), SHELL_OK);         // a job, as cat's
+    CHECK_OUT("abcdefg");
+    CHECK_EQ(exec_line("gen 3 ; gen 2"), SHELL_OK);
+    CHECK_OUT("abcab");
+}
+
 TEST(exec_logs_out) {
     exec_line("logout");
     CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(sh.job.before, SHELL_OK);
+    exec_line("fails ; logout");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(sh.job.before, SHELL_FAILED);          // what the session ends with
 }
 
 TEST(exec_passes_more_through) {
@@ -15158,6 +15169,7 @@ TEST_MAIN(
     RUN(exec_prints_the_output_alone);
     RUN(exec_gives_the_lines_status);
     RUN(exec_refuses_what_needs_a_terminal);
+    RUN(exec_adds_no_newline);
     RUN(exec_logs_out);
     RUN(exec_passes_more_through);
     RUN(exec_takes_one_line_of_a_lines_length);

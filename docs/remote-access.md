@@ -92,7 +92,7 @@ ssh <device-ip> 'df -h | head -n 2' && echo fine
 ```
 
 The line runs as if typed at the prompt, without a prompt or a greeting, and its output comes
-byte for byte. Quote what the PC's shell shouldn't touch (`*`, `|`, `>`). `ssh` ends with the
+byte for byte. Error messages come in the same stream, so check the status of a file fetched so. Quote what the PC's shell shouldn't touch (`*`, `|`, `>`). `ssh` ends with the
 line's status:
 
 | Status | Meaning |
@@ -101,7 +101,7 @@ line's status:
 | 1 | it failed, or was stopped |
 | 2 | an option or a word SOS doesn't have |
 | 127 | no such command |
-| 255 | `ssh`'s own: no connection, or it broke |
+| 255 | `ssh`'s own: no connection, or it broke. Also when the board restarts, so for `reboot` |
 
 A command that asks a question or needs the whole screen (`edit`, `sudo` when it wants the
 password) says that it needs a terminal and fails: log in and type it there. `ssh -t` with a
@@ -131,7 +131,7 @@ scp <device-ip>:/review/r.bin .
 ```
 
 `scp` works because OpenSSH 9.0 and later copy over SFTP. `scp -O` (the old protocol) doesn't:
-it runs the command `scp -t` on the device, which SOS doesn't have. `scp -p` keeps the modification time. See
+it runs `scp -t` on the device, and SOS's own `scp` has no such option. `scp -p` keeps the modification time. See
 [Files: file transfer](files.md#file-transfer-sftp) for speeds and what can be written.
 
 ## Detached sessions
