@@ -15,7 +15,8 @@
 // opens it again and reads past the entries already taken. A directory changed meanwhile may then
 // have an entry missed or taken twice; GNU tar has the same race.
 //
-// Skipped with a note, the archive still made: the archive itself and its .part, a file being
+// Skipped with a note, the archive still made and the command failed (not for an archive to the
+// output, and not for the archive itself and its .part, which only get the note): a file being
 // written (busy because it is open for writing: the layer refuses a second open), anything that
 // can't be opened or read, entries whose own path on the card is past the layer's 511 bytes
 // (ABS_LEN; a directory moved deeper leaves such; so a stored name has at most 510, and "/<name>"
@@ -159,9 +160,18 @@ static void say(shell_t *sh, tarc_t *j, const char *name, const char *why) {
         shell_write(sh, j->line, len);
 }
 
-static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
+static void pass(shell_t *sh, tarc_t *j, const char *name, const char *why) {
     say(sh, j, name, why);
     j->skipped++;
+}
+
+// An entry that was to go in and doesn't: the command fails, and the archive is still made. Not
+// for an archive that goes to the output: there a failure tells the next command that its input
+// failed, and it would drop an archive that is whole but for this entry.
+static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
+    pass(sh, j, name, why);
+    if (!j->to_out)
+        shell_job_failed(sh);
 }
 
 // Bytes for the .part, or (to the output) for the queue. False (j->stop set) on a write error
@@ -318,7 +328,7 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
 // job must stop.
 static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
     if (!strcmp(j->abs, j->arc) || !strcmp(j->abs, j->part)) {
-        skip(sh, j, j->rel, "the archive itself, skipped");
+        pass(sh, j, j->rel, "the archive itself, skipped");
         return true;
     }
     // Being written: open for writing, which the layer refuses to open a second time (FS_BUSY).

@@ -1106,6 +1106,101 @@ TEST(xf_pax_and_long_names) {
     check_released();
 }
 
+// A header block of a ustar entry at `p`.
+static void raw_header(uint8_t *p, const char *name, char type, unsigned size) {
+    memset(p, 0, 512);
+    memcpy(p, name, strlen(name));
+    snprintf((char *)p + 100, 8, "%07o", 0644u);
+    snprintf((char *)p + 124, 12, "%011o", size);
+    snprintf((char *)p + 136, 12, "%011o", 1u);
+    p[156] = (uint8_t)type;
+    memcpy(p + 257, "ustar\0" "00", 8);
+    memset(p + 148, ' ', 8);
+    unsigned sum = 0;
+    for (int i = 0; i < 512; i++)
+        sum += p[i];
+    snprintf((char *)p + 148, 8, "%06o", sum);
+}
+
+// The line's result: an entry that should be there and isn't fails it, and the rest is extracted;
+// what the archive or the user chose to leave out doesn't.
+TEST(xf_fails_when_an_entry_is_missing_afterwards) {
+    setup();
+    // As bsdtar stores a file with holes, then a plain file.
+    static uint8_t a[512 * 8];
+    static const char recs[] = "22 GNU.sparse.major=1\n28 GNU.sparse.name=disk.img\n";
+    memset(a, 0, sizeof(a));
+    raw_header(a, "PaxHeader/disk.img", 'x', sizeof(recs) - 1);
+    memcpy(a + 512, recs, sizeof(recs) - 1);
+    raw_header(a + 1024, "GNUSparseFile.0/disk.img", '0', 3);
+    memcpy(a + 1536, "map", 3);
+    raw_header(a + 2048, "ok.txt", '0', 3);
+    memcpy(a + 2560, "ok\n", 3);
+    card_add("/s.tar", false, a, sizeof(a));
+    failed_calls = 0;
+    run("tar xf s.tar");
+    CHECK_HAS("tar: disk.img: sparse file (not supported)\n");
+    CHECK_HAS("1 files, 0 directories, 1 skipped");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(card_text("/ok.txt", "ok\n"));
+    CHECK(!card_has("/disk.img") && !card_has("/GNUSparseFile.0"));
+
+    // An existing file without -f, and a link: said, and the line succeeds.
+    memset(a, 0, sizeof(a));
+    raw_header(a, "ok.txt", '0', 3);
+    memcpy(a + 512, "no\n", 3);
+    raw_header(a + 1024, "l", '2', 0);
+    raw_header(a + 1536, "label", 'V', 0);
+    card_add("/b.tar", false, a, 512 * 6);
+    failed_calls = 0;
+    run("tar xf b.tar");
+    CHECK_HAS("3 skipped");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(card_text("/ok.txt", "ok\n"));
+
+    // A file where a directory goes, and a type that isn't read: the line fails.
+    memset(a, 0, sizeof(a));
+    raw_header(a, "ok.txt/", '5', 0);
+    card_add("/c.tar", false, a, 512 * 3);
+    failed_calls = 0;
+    run("tar xf c.tar");
+    CHECK_HAS("a file is in the way");
+    CHECK_EQ(failed_calls, 1);
+    memset(a, 0, sizeof(a));
+    raw_header(a, "s", 'S', 0);
+    card_add("/d.tar", false, a, 512 * 3);
+    failed_calls = 0;
+    run("tar xf d.tar");
+    CHECK_HAS("tar: s: type 'S' skipped\n");
+    CHECK_EQ(failed_calls, 1);
+    check_released();
+}
+
+TEST(cf_fails_when_an_entry_is_missing_from_the_archive) {
+    setup();
+    card_add("/d", true, "", 0);
+    card_add("/d/a", false, "aaaa", 4);
+    failed_calls = 0;
+    run("tar cf g.tar d/a nope");
+    CHECK_HAS("tar: nope: no such file or directory\n");
+    CHECK_HAS("g.tar: 1 files, 0 directories, 1 skipped");
+    CHECK_EQ(failed_calls, 1);
+    size_t len;
+    CHECK(card_data("/g.tar", &len) && len);
+    failed_calls = 0;
+    fs_mem_fail(FS_MEM_READDIR, 1, FS_IO);
+    run("tar cf g.tar -f d/a d");
+    fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
+    CHECK_HAS("1 skipped");
+    CHECK(failed_calls > 0);
+    // The archive itself is left out, and that is no failure.
+    failed_calls = 0;
+    run("tar cf d/self.tar d");
+    CHECK_HAS("the archive itself, skipped");
+    CHECK_EQ(failed_calls, 0);
+    check_released();
+}
+
 TEST(existing_files_need_f) {
     setup();
     card_put("/u.tar", "tar/ustar.tar");
@@ -5648,6 +5743,8 @@ TEST_MAIN(
     RUN(xf_a_power_cut_at_any_write_leaves_a_whole_file);
 #endif
     RUN(xf_pax_and_long_names);
+    RUN(xf_fails_when_an_entry_is_missing_afterwards);
+    RUN(cf_fails_when_an_entry_is_missing_from_the_archive);
     RUN(existing_files_need_f);
     RUN(stops_leave_no_part);
     RUN(no_size_limit_on_the_card);
