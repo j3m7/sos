@@ -80,7 +80,7 @@ asked for. It never changes under a line you are typing for another one.
 `~/irc.conf`, mode 0600: a few lines in a fixed order, each with one spelling (`irc_conf.h`), so a file that reads is one the program
 could have written; any other is refused. It is written beside the old one and renamed over it. It names the stored secret and has no
 password. The built-in client's file (until 2026-12-29) had a sealed one, which no program can open: that is left out and said, the
-rest is used. Root's programs run as "nobody", without a home, so root has no saved settings.
+rest is used (but a server name of over 63 characters, which no program can connect to, is refused). Root's programs run as "nobody", without a home, so root has no saved settings.
 
 A server whose root isn't trusted: a program is told so only by the words of the error, which `irc.c` looks for to name
 the `tls roots add` command. `tests/test.sh` compares them with the firmware's.
