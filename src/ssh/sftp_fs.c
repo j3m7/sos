@@ -436,7 +436,7 @@ int sftp_fs_mkdir_mode(const char *path, unsigned mode) {
     fs_err_t made = fs_mkdir_flags(sftp_fs_cred(), path, FS_O_PRIVATE);
     if (made != FS_OK)
         return sftp_fs_refused(made) ? WS_PERMISSIONS : -1;
-    mode &= 0777 & ~FS_UMASK;
+    mode &= 01777 & ~FS_UMASK;          // the sticky bit too, as Unix's mkdir()
     if (mode != FS_MODE_DIR_PRIVATE)
         fs_set_mode(sftp_fs_cred(), path, mode);
     changed("made directory", path, NULL);
@@ -628,7 +628,10 @@ int sftp_fs_settime(const char *path, uint32_t mtime) {
         return -1;
     if (!fs_time_ok(mtime))
         return 0;
-    return fs_set_times(sftp_fs_cred(), path, fs_time_s(mtime)) == FS_OK ? 0 : -1;
+    if (fs_set_times(sftp_fs_cred(), path, fs_time_s(mtime)) != FS_OK)
+        return -1;
+    changed("set the time of", path, NULL);
+    return 0;
 }
 
 // The handle stays open, so this isn't fs_close_at(): a later write stamps the file again, as on

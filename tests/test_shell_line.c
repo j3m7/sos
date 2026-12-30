@@ -293,6 +293,9 @@ static char tee_path[PIPE_FILE_PATH];       // the path opened
 static const shell_t *tee_shell;            // the shell it was opened as
 static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
+static size_t good_len;                     // what the second file, /good, got
+static int good_dummy;
+static const char *tee_no_open;             // pipe_file_open() fails with this
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
 static int tee_dummy;
 
@@ -309,8 +312,15 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
 
 pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card,
                             const char **why) {
-    (void)why;
     CHECK_EQ(card, 1);
+    if (!strcmp(path, "/good")) {              // a second file, which never fails
+        good_len = 0;
+        return (pipe_file_t *)&good_dummy;
+    }
+    if (tee_no_open) {
+        *why = tee_no_open;
+        return NULL;
+    }
     tee_shell = s;
     snprintf(tee_path, sizeof(tee_path), "%s", path);
     tee_append = append;
@@ -321,7 +331,10 @@ pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t 
 }
 
 const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len) {
-    (void)f;
+    if (f == (pipe_file_t *)&good_dummy) {
+        good_len += len;
+        return NULL;
+    }
     if (tee_full_at && tee_len + len > (size_t)tee_full_at)
         return "card full";
     memcpy(tee_card + tee_len, buf, len);
@@ -333,15 +346,30 @@ const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len) {
 static int tee_ticks;                       // pipe_file_tick() calls while the file is open
 
 const char *pipe_file_tick(pipe_file_t *f) {
+    if (f == (pipe_file_t *)&good_dummy)
+        return NULL;
     CHECK(f == (pipe_file_t *)&tee_dummy && tee_open_now);
     tee_ticks++;
     return NULL;
 }
 
+static bool tee_close_fails;
+
+// How the file fails: it can't be opened, a write fails part of the way, or its close does; TEE_OK: none.
+typedef enum { TEE_NO_OPEN, TEE_FULL, TEE_NO_CLOSE, TEE_OK } tee_fail_t;
+static void tee_fails(tee_fail_t how) {
+    tee_len = 0;
+    tee_no_open = how == TEE_NO_OPEN ? "in use" : NULL;
+    tee_full_at = how == TEE_FULL ? 450 : 0;
+    tee_close_fails = how == TEE_NO_CLOSE;
+}
+static const char *const tee_says[] = {"tee: /f: in use\n", "tee: /f: card full\n", "tee: /f: card error\n"};
+
 const char *pipe_file_close(pipe_file_t *f) {
-    (void)f;
+    if (f == (pipe_file_t *)&good_dummy)
+        return NULL;
     tee_open_now = false;
-    return NULL;
+    return tee_close_fails ? "card error" : NULL;
 }
 
 // The pager over a command that still runs (shell_page_growing): a raw-mode job that uses
@@ -8209,6 +8237,117 @@ TEST(a_failed_command_with_its_output_whole_before_a_reader) {
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
+// A `>` or tee file that can't be opened, written to its end or closed: the line has failed, wherever it runs.
+TEST(a_file_that_cant_be_written_fails_the_line) {
+    static const char *const lines[] = {"src 900 > /f", "src 900 >> /f", "srcbad > /f", "src 900 | tee /f",
+                                        "src 900 | tee /f | wc", "src 900 | tee /f | rd",
+                                        "src 900 | tee /f | rdecho | rd"};
+    char line[80];
+    for (tee_fail_t how = 0; how < TEE_OK; how++)
+        for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+            start(&io_plain);
+            tee_fails(how);
+            snprintf(line, sizeof(line), "time %s\r", lines[i]);
+            feed(line);
+            run_out(20);
+            CHECK_HAS(tee_says[how]);
+            CHECK_HAS(" s (failed)\n");
+            CHECK(sh.job.failed);
+            CHECK_LACKS("incomplete");
+            if (!strcmp(lines[i], "src 900 | tee /f | rd")) {
+                if (how == TEE_NO_CLOSE)
+                    CHECK_HAS("rd: 900 bytes\n");       // all of it came by
+                else
+                    CHECK_LACKS(" bytes\n");            // it was cut, and the reader knows
+            }
+            clear_out();
+            tee_fails(how);
+            snprintf(line, sizeof(line), "%s &\r", lines[i]);
+            feed(line);
+            idle(20);
+            feed("\r");
+            CHECK_HAS("[1] failed: ");
+            clear_out();
+            char script[96];
+            snprintf(script, sizeof(script), "%s\nsay second\n", lines[i]);
+            ff_put("/x.sh", script);
+            tee_fails(how);
+            type("sh x.sh\r");
+            run_out(40);
+            CHECK_HAS("sh: x.sh:1: ");
+            CHECK_HAS("failed; stopped\n");
+            CHECK_LACKS("second");
+            CHECK(sh.job.failed);
+            clear_out();
+            tee_fails(TEE_OK);
+            type("src 900 > /f\r");                     // the next line starts afresh
+            run_out(20);
+            CHECK(!sh.job.failed);
+            CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+        }
+}
+
+// Another file of the line whose /f can't be written is said to be incomplete just when it is.
+TEST(the_other_file_of_a_line_whose_file_cant_be_written) {
+    static const struct { const char *line; size_t whole; } l[] = {
+        {"src 900 | tee /f > /good", 900}, {"src 900 | tee /good > /f", 900}, {"src 900 | tail | tee /f > /good", 0},
+        {"src 900 | wc | tee /f > /good", 0}, {"say a | tee /f > /good", 8}, {"say a | tee /good > /f", 8},
+        {"src 20000 | tee /good | rdecho > /f", 20000}, {"src 900 | tee /f | rdecho > /good", 0},
+        {"src 900 | tee /good | tee /f | rd", 900},
+    };
+    char line[80];
+    for (tee_fail_t how = 0; how < TEE_OK; how++)
+        for (size_t i = 0; i < sizeof(l) / sizeof(l[0]); i++)
+            for (int script = 0; script < 2; script++) {
+                start(&io_plain);
+                size_t whole = l[i].whole;
+                snprintf(line, sizeof(line), "%s\r", l[i].line);
+                if (!whole) {                   // what a filter makes of it: as without /f's failure
+                    tee_fails(TEE_OK);
+                    good_len = 0;
+                    feed(line);
+                    run_out(60);
+                    whole = good_len;
+                    clear_out();
+                }
+                tee_fails(how);
+                if (how == TEE_FULL && whole < 450)
+                    tee_full_at = 3;            // a short one: not even that fits
+                good_len = 0;
+                if (script) {
+                    line[strlen(line) - 1] = '\n';
+                    ff_put("/x.sh", line);
+                    snprintf(line, sizeof(line), "sh x.sh\r");
+                }
+                feed(line);
+                run_out(60);
+                CHECK_HAS(tee_says[how]);
+                bool said = strstr(fake.out, "/good: incomplete") != NULL;
+                if (said != (good_len < whole))
+                    fprintf(stderr, "%s (%d): /good has %zu of %zu\n", l[i].line, how, good_len, whole);
+                CHECK_EQ(said, good_len < whole);
+                tee_fails(TEE_OK);
+            }
+}
+
+// A captured line (`watch`) reports it as its own, and the job that captures hasn't failed.
+TEST(a_captured_line_whose_file_cant_be_written) {
+    for (tee_fail_t how = 0; how < TEE_OK; how++) {
+        start(&io_plain);
+        tee_fails(how);
+        char *text = NULL;
+        size_t len = 0;
+        bool failed = false;
+        const char *why = NULL;
+        sh.job.failed = false;
+        CHECK_EQ(capture("src 900 > /f", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+        CHECK(failed);
+        CHECK(!sh.job.failed);
+        heap_release(HEAP_EDIT, text);
+        tee_fails(TEE_OK);
+    }
+}
+
 // A script's own `>` file: cut only if the line that failed was writing to it and was cut.
 TEST(a_failed_line_of_a_script_and_the_scripts_file) {
     start(&io_plain);
@@ -11800,6 +11939,18 @@ TEST(make_runs_its_recipes_lines) {
     idle(20);
     CHECK(!strcmp(tee_card, "fails\nfails\n"));
     CHECK_HAS("bad: failed; stopped\n");
+    // A recipe whose file can't be written stops make.
+    ff_put("/w.mk", "all:\n\tsrc 900 > /f\n\tsay second\n");
+    for (tee_fail_t how = 0; how < TEE_OK; how++) {
+        clear_out();
+        tee_fails(how);
+        type("make -f w.mk\r");
+        idle(20);
+        CHECK_HAS(tee_says[how]);
+        CHECK_HAS("failed; stopped\n");
+        CHECK_LACKS("<say second>");
+    }
+    tee_fails(TEE_OK);
     // From a script; and a recipe's script that comes back to make.
     clear_out();
     ff_put("/x.sh", "make one\nmake in\nsay no\n");
@@ -13409,6 +13560,9 @@ TEST_MAIN(
     RUN(chain_q_drains_into_an_earlier_file);
     RUN(pipe_to_tee_refused_runs_nothing);
     RUN(pipe_to_tee_write_error_ends_the_job_once);
+    RUN(a_file_that_cant_be_written_fails_the_line);
+    RUN(the_other_file_of_a_line_whose_file_cant_be_written);
+    RUN(a_captured_line_whose_file_cant_be_written);
     RUN(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file);
     RUN(pipe_to_more_on_a_command_that_ends_the_session);
     RUN(pipe_to_more_ends_with_the_session);

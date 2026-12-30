@@ -343,7 +343,7 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
 static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
-    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = p->broken = false;
+    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = p->broken = p->stopped = false;
     p->file_before = p->discard = p->drain = p->file_skip = false;
     p->paging = p->capturing = p->released = p->page_later = p->call = false;
     p->prod = NULL;
@@ -419,6 +419,7 @@ static void pipe_finish(shell_t *sh) {
 // A stage closed the stream (head) or the capture is full: end the producing job now, silently
 // (no ^C), as if it had finished.
 static void end_job_quietly(shell_t *sh) {
+    pipe_lost(&sh->job.pipe);
     shell_job_fn step = sh->job.fn;
     void *arg = sh->job.arg;
     sh->job.fn = NULL;
@@ -1141,6 +1142,7 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
     if (how == SHELL_FEED_STEP) {           // every step of the pager, as before
         more = step(sh, arg, false);
         if (more && p->done && !sh->ask.fn) {   // head has its lines, or the capture is full:
+            pipe_lost(p);
             step(sh, arg, true);                // ended silently
             more = false;
         }
@@ -1614,6 +1616,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     if (next)                               // a step that replaced itself says "go on"
         more = false;                       // (shell.h): its job is the capture's now
     if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
+        pipe_lost(p);
         capture_end(sh, step, arg);
         more = false;
     }
@@ -1736,9 +1739,22 @@ static void output_ended(chain_t *c, int k, bool finished) {
         pipe_end(s);
     else
         pipe_close(s);
+    c->failed |= s->failed;                 // its file couldn't be closed: the stream is whole
     c->cur = was;
     c->ring[k].end = true;
     c->ring[k].failed = !finished || c->cmd[k].broken || c->ring[k].over;
+}
+
+// The file of a tee after command k couldn't be written: the stream stopped there, so for what
+// follows it is as if the command had failed before its output's end: if there was more to come
+// (`runs`), or some was dropped.
+static void file_failed(chain_t *c, int k, bool runs) {
+    if (k >= c->n - 1 || k >= PIPE_CMDS_MAX - 1 || !c->seg[k].failed)
+        return;
+    if (runs)
+        pipe_lost(&c->seg[k]);
+    c->cmd[k].failed = true;
+    c->cmd[k].broken |= c->seg[k].broken;
 }
 
 // Stop command k without a word (a later command has ended or failed: the Unix SIGPIPE). `clean`:
@@ -1761,6 +1777,7 @@ static void stop_quietly(shell_t *sh, chain_t *c, int k, bool clean) {
 // whole stream (binary-pipes.md §6).
 static void cmd_ended(shell_t *sh, chain_t *c, int k) {
     chain_cmd_t *m = &c->cmd[k];
+    file_failed(c, k, false);
     output_ended(c, k, !m->broken);
     c->failed |= m->failed;
     c->broken |= m->broken;
@@ -1909,7 +1926,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         bool quiet = sh->job.pipe.done;         // head or a full capture ends it: no word from them
         for (int k = 0; k < chain_n(c); k++) {
             if (quiet) {
-                stop_quietly(sh, c, k, true);
+                stop_quietly(sh, c, k, !sh->job.pipe.broken);   // broken: the last file failed
                 continue;
             }
             chain_cmd_t *m = &c->cmd[k];
@@ -1966,7 +1983,8 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
             m->running = false;
             cmd_ended(sh, c, k);
         } else if (k < c->n - 1 && k < PIPE_CMDS_MAX - 1 && c->seg[k].done) {
-            // head in its filters, or its ring is over
+            // head in its filters, a file that can't be written, or its ring is over
+            file_failed(c, k, true);
             stop_quietly(sh, c, k, !m->broken);
             cmd_ended(sh, c, k);
             all_wait = false;
@@ -2935,6 +2953,7 @@ static void bg_settle(shell_t *sh, shell_bg_t *e, bool more, bool cancel) {
             pipe_drop(sh);
         else
             pipe_finish(sh);            // the terminal sink: the filters' last lines, held
+        e->failed |= sh->job.failed;    // a file that couldn't be closed
     }
     sh->job.pipe.first = NULL;              // closed above, or never opened
     pipe_reset(&sh->job.pipe);

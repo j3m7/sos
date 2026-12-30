@@ -74,7 +74,17 @@ bool pipe_writes_file(const pipeline_t *p) {
     return false;
 }
 
+void pipe_lost(pipeline_t *p) {
+    if (!p->stopped)
+        return;
+    p->broken = true;
+    if (p->sink != PIPE_SINK_CAPTURE)
+        p->sh->job.cut = true;
+}
+
 void pipe_write(pipeline_t *p, const char *buf, size_t len) {
+    if (p->done && len)
+        pipe_lost(p);
     if (p->done || p->discard || !len)
         return;
     if (p->first)
@@ -622,9 +632,15 @@ static void tee_tick(pipe_stage_t *st);
 
 // Say why as a message (shell_eprintf(): the terminal, or the pager's text under `| more`): not
 // down the line, where a later filter could drop it or a command take it for data, and not into
-// the file, which is closed by now.
+// the file, which is closed by now. The line has failed: its file isn't what it was to be. The line
+// stops there, so what a later command or file gets is cut as well, if there was more (pipe_lost()).
 static void tee_say(tee_t *t, const char *what) {
     t->said = true;
+    pipeline_t *p = t->st.pipe;
+    p->failed = true;
+    p->stopped = true;
+    if (p->sink != PIPE_SINK_CAPTURE)       // a capture's result is its pipeline's (`watch`)
+        p->sh->job.failed = true;
     shell_eprintf(t->st.pipe->sh, "tee: %s: %s\n", t->path, what);
 }
 
@@ -832,7 +848,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
     p->done = p->discard = p->file_before = p->drain = false;
-    p->failed = p->broken = false;      // a failure of an earlier line without stages must not linger
+    p->failed = p->broken = p->stopped = false;     // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     p->sh = sh;
