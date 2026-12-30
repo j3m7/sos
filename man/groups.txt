@@ -1,0 +1,16 @@
+NAME
+    groups - the groups you or a user are in
+
+SYNOPSIS
+    groups [<user>...]
+
+DESCRIPTION
+    Prints the names of your groups, your own first. With users, a line for
+    each:
+
+        alice : alice dev
+
+    'id' shows the numbers too; 'group' lists and changes the groups.
+
+SEE ALSO
+    group, id, whoami

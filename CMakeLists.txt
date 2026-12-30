@@ -387,6 +387,7 @@ set(SOS_SOURCES
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/ps_cmd.c
+    src/shell/info_cmds.c
     src/script/script_rights.c
     src/shell/pin_board.c
     src/shell/console_cmd.c
@@ -417,6 +418,7 @@ set(SOS_SOURCES
     src/files/sha256hw.c
     src/time/rtc.c
     src/time/timeconv.c
+    src/time/datefmt.c
     src/time/timetrust.c
     src/time/timesync.c
     src/time/time_cmd.c
@@ -546,6 +548,7 @@ set(SOS_SOURCES_FILES
     src/files/rm.c
     src/files/rm_cwd.c
     src/files/du.c
+    src/files/cmp.c
     src/files/modes.c
     src/files/tail.c
     src/files/motd.c

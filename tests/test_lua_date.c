@@ -13,6 +13,7 @@
 #include "lauxlib.h"
 #include "lualib.h"
 #include "lua/lua_date.h"
+#include "time/datefmt.h"
 #include "test.h"
 #include "time/timeconv.h"
 #include "time/tzrule.h"
@@ -41,7 +42,7 @@ static void compare(int64_t t) {
 #pragma GCC diagnostic ignored "-Wformat-nonliteral"    // the formats under test, as data
         size_t wn = strftime(want, sizeof(want), formats[i], &tm);
 #pragma GCC diagnostic pop
-        int gn = lua_date_format(got, sizeof(got), formats[i], t, &bad);
+        int gn = datefmt(got, sizeof(got), formats[i], t, NULL, &bad);
         compared++;
         if (gn < 0 || (size_t)gn != wn || strcmp(got, want)) {
             if (mismatches++ < 10)
@@ -76,15 +77,15 @@ static void formats_match_strftime(void) {
 static void format_errors(void) {
     char out[16];
     const char *bad = NULL;
-    CHECK_EQ(lua_date_format(out, sizeof(out), "ok %Q", 0, &bad), -1);
+    CHECK_EQ(datefmt(out, sizeof(out), "ok %Q", 0, NULL, &bad), -1);
     CHECK(bad && !strcmp(bad, "%Q"));
-    CHECK_EQ(lua_date_format(out, sizeof(out), "%", 0, &bad), -1);       // a lone % at the end
+    CHECK_EQ(datefmt(out, sizeof(out), "%", 0, NULL, &bad), -1);       // a lone % at the end
     CHECK(bad && !strcmp(bad, "%"));
-    CHECK_EQ(lua_date_format(out, sizeof(out), "%Y-%m-%d %H:%M:%S", 0, &bad), -1);   // 19 > 15
+    CHECK_EQ(datefmt(out, sizeof(out), "%Y-%m-%d %H:%M:%S", 0, NULL, &bad), -1);   // 19 > 15
     CHECK(bad && *bad == '\0');
-    CHECK_EQ(lua_date_format(out, sizeof(out), "%Y-%m-%d", 0, &bad), 10);
+    CHECK_EQ(datefmt(out, sizeof(out), "%Y-%m-%d", 0, NULL, &bad), 10);
     CHECK(!strcmp(out, "1970-01-01"));
-    CHECK_EQ(lua_date_format(out, sizeof(out), "%s", 1795996800, &bad), 10);
+    CHECK_EQ(datefmt(out, sizeof(out), "%s", 1795996800, NULL, &bad), 10);
     CHECK(!strcmp(out, "1795996800"));
 }
 
@@ -125,7 +126,7 @@ static void formats_match_strftime_in_zones(void) {
 #pragma GCC diagnostic ignored "-Wformat-nonliteral"
                 strftime(want, sizeof(want), fmts[i], &tm);
 #pragma GCC diagnostic pop
-                int gn = lua_date_format_in(got, sizeof(got), fmts[i], t, &r, &why);
+                int gn = datefmt(got, sizeof(got), fmts[i], t, &r, &why);
                 n++;
                 if (gn < 0 || strcmp(got, want)) {
                     if (bad++ < 10)

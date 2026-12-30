@@ -1,0 +1,17 @@
+NAME
+    sleep - wait a while
+
+SYNOPSIS
+    sleep <time>...
+
+DESCRIPTION
+    Waits, for scripts and for a line that is to run later. The time is in
+    seconds, with a decimal point if you like ('sleep 0.5'), or with a letter
+    after it: s seconds, m minutes, h hours, d days ('sleep 1.5h'). Several
+    times are added up.
+
+    It is a job: the rest of the board goes on, and Ctrl-C ends it, which
+    counts as a failure.
+
+SEE ALSO
+    time, watch, cron, sh

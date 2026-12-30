@@ -15,6 +15,7 @@
 #ifdef SOS_TEST_COMMANDS
 #include "shell/core1_cmd.h"
 #endif
+#include "shell/info_cmds.h"
 #include "shell/ps_cmd.h"
 #include "shell/pin_cmd.h"
 #include "shell/update_cmd.h"
@@ -104,6 +105,7 @@
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
 #include "cron/cron.h"
+#include "files/cmp.h"
 #include "files/du.h"
 #include "files/files.h"
 #include "files/ls.h"
@@ -454,6 +456,9 @@ static void cmd_help(shell_t *sh) {
 #else
     shell_printf(sh, "tls roots         trusted root certificates (built-in)\n");
 #endif
+    shell_printf(sh, "free, uname -a    memory and system as on Linux (details: mem, version)\n");
+    shell_printf(sh, "date [+<format>]  the date and time (timectl sets them)\n");
+    shell_printf(sh, "sleep <seconds>   wait; Ctrl-C ends it\n");
     shell_printf(sh, "mem               heap (by feature) and stack usage\n");
     shell_printf(sh, "net               Wi-Fi and IP status\n");
     shell_printf(sh, "ping [-c <n>] <host>  is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
@@ -483,6 +488,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "user [list]       the users and their uids\n");
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
+    shell_printf(sh, "whoami, groups    your name; your groups, or a user's\n");
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     console_help(sh);
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
@@ -3472,6 +3478,8 @@ static const shell_cmd_t commands[] = {
     {"user", user_command, NULL, user_words, 0},
     {"group", group_command, NULL, group_words, 0},
     {"id", id_command, NULL, SHELL_VALUES_OF(user_name_values), 0},
+    {"whoami", NULL, whoami_command, NULL, 0},
+    {"groups", NULL, groups_command, SHELL_VALUES_OF(user_name_values), 0},
 #if SOS_HAVE_FILES
     {"which", NULL, shell_which, NULL, 0},      // what a name runs: a built-in or a script (run-by-name.md §8)
 #endif
@@ -3528,13 +3536,13 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands, console_commands, fw_commands,
+static const shell_cmd_t *const command_tables[] = {commands, info_commands, console_commands, fw_commands,
                                                       route_commands,
                                                       sshc_commands,
 #if SOS_HAVE_FILES
                                                       sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
-                                                      du_commands, modes_commands, tail_commands,
+                                                      du_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,

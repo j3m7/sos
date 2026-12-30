@@ -272,6 +272,9 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
         shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
 }
 
+// progline.c's, linked for progline_human(): nothing is drawn.
+void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
+
 int shell_write_space(shell_t *sh) {
     (void)sh;
     return 1024;
@@ -468,7 +471,7 @@ TEST(files_commands_follow_the_table_rule) {
     // The path commands of files.c and rm.c, by name (docs/design/shell-quoting.md §4): each
     // takes words.
     static const char *const paths[] = {"ls", "cd", "cat", "cp", "mv", "rm", "mkdir", "chmod",
-                                        "chown"};
+                                        "chown", "rmdir"};
     int found = 0;
     for (const shell_cmd_t *const *t = tables_run; *t; t++) {
         for (const shell_cmd_t *c = *t; c->name; c++) {
@@ -480,7 +483,7 @@ TEST(files_commands_follow_the_table_rule) {
             found += path;
         }
     }
-    CHECK_EQ(found, 9);
+    CHECK_EQ(found, 10);
 }
 
 TEST(table_check_finds_the_entry_that_breaks_the_rule) {
