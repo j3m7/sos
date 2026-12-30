@@ -15,9 +15,9 @@ DESCRIPTION
 
     The name is printed as given, relative to the working directory. A file
     that can't be read says why ('sha256sum: <name>: no such file') and the
-    others go on. 'sha256sum *.tar.gz > SHA256SUMS' needs the names written
-    out (the shell has no wildcards), and the list it makes is one '-c'
-    reads. sha1sum and sha512sum work the same way with their algorithms.
+    others go on; the command then fails. 'sha256sum *.tar.gz > SHA256SUMS'
+    makes a list that '-c' reads. sha1sum and sha512sum work the same way
+    with their algorithms.
 
     After a '|', with no file or with '-', it hashes what the command
     before it writes, and prints '-' for the name:
@@ -51,9 +51,12 @@ DESCRIPTION
         old.tgz: missing
         ../etc/x: unsafe path
 
-    and a last line with the counts: '2 OK, 1 FAILED, 1 missing'. The shell
-    has no exit status, so that line is the result: anything other than
-    'OK' means a file wasn't verified. 'unreadable' counts files that exist
+    and a last line with the counts: '2 OK, 1 FAILED, 1 missing'. Anything
+    other than 'OK' means a file wasn't verified, and the command fails, as
+    GNU's does: a script run by 'sh' stops there. It fails too when no file
+    was verified at all and when the list can't be read to its end; lines
+    that aren't checksum lines, among others that are, don't fail it.
+    'unreadable' counts files that exist
     but couldn't be read, 'unsafe' names refused, and 'improperly formatted'
     lines that aren't a checksum line (they aren't printed one by one). A
     list with no checksum line for this algorithm says 'no checksums

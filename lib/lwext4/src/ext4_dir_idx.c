@@ -545,6 +545,42 @@ static int ext4_dir_hinfo_init(struct ext4_hash_info *hinfo,
 	return EOK;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether a block is one of the
+ * index nodes of a path, from the root to `last`. */
+static bool dx_path_has(const struct ext4_dir_idx_block *dx_blks,
+			const struct ext4_dir_idx_block *last, ext4_fsblk_t fblk)
+{
+	for (const struct ext4_dir_idx_block *it = dx_blks; it <= last; it++)
+		if (it->b.lb_id == fblk)
+			return true;
+	return false;
+}
+
+/* The entries an index node has room for: the root's, or a lower one's. */
+static uint32_t dx_node_space(struct ext4_sblock *sb, bool root)
+{
+	uint32_t space = ext4_sb_get_block_size(sb);
+
+	space -= root ? 2 * sizeof(struct ext4_dir_idx_dot_en) +
+			sizeof(struct ext4_dir_idx_rinfo)
+		      : sizeof(struct ext4_fake_dir_entry);
+	if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
+		space -= sizeof(struct ext4_dir_idx_tail);
+	return space / sizeof(struct ext4_dir_idx_entry);
+}
+
+/* Whether a node takes one more entry, after its position. */
+static bool dx_node_takes(struct ext4_sblock *sb,
+			  const struct ext4_dir_idx_block *node, bool root)
+{
+	const uint32_t count =
+		ext4_dir_dx_climit_get_count((void *)node->entries);
+
+	return count != 0 && count < dx_node_space(sb, root) &&
+	       node->position >= node->entries &&
+	       node->position < node->entries + count;
+}
+
 /**@brief Walk through index tree and load leaf with corresponding hash value.
  * @param hinfo      Initialized hash info structure
  * @param inode_ref  Current i-node
@@ -631,6 +667,9 @@ static int ext4_dir_dx_get_leaf(struct ext4_hash_info *hinfo,
 		r = ext4_fs_get_inode_dblk_idx(inode_ref, n_blk, &fblk, false);
 		if (r != EOK)
 			return r;
+		/* Changed by SOS: a node is in the path once. */
+		if (dx_path_has(dx_blocks, tmp_dx_blk, fblk))
+			return EXT4_ERR_BAD_DX_DIR;
 
 		r = ext4_trans_block_get(inode_ref->fs->bdev, &child_blk, fblk);
 		if (r != EOK)
@@ -713,6 +752,9 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 		r = ext4_fs_get_inode_dblk_idx(inode_ref, blk, &blk_adr, false);
 		if (r != EOK)
 			return r;
+		/* Changed by SOS: a node is in the path once. */
+		if (dx_path_has(dx_blocks, p, blk_adr))
+			return EXT4_ERR_BAD_DX_DIR;
 
 		struct ext4_block b;
 		r = ext4_trans_block_get(inode_ref->fs->bdev, &b, blk_adr);
@@ -813,7 +855,17 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 		return EXT4_ERR_BAD_DX_DIR;
 	}
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no more leaves than the
+	 * directory has blocks, as for a listing. */
+	uint64_t leaves = ext4_inode_get_size(&fs->sb, inode_ref->inode) /
+			  ext4_sb_get_block_size(&fs->sb);
+
 	do {
+		if (!leaves--) {
+			rc = EXT4_ERR_BAD_DX_DIR;
+			goto cleanup;
+		}
+
 		/* Load leaf block */
 		uint32_t leaf_blk_idx;
 		ext4_fsblk_t leaf_block_addr;
@@ -904,7 +956,8 @@ static int ext4_dir_dx_entry_comparator(const void *arg1, const void *arg2)
 }
 
 /**@brief  Insert new index entry to block.
- *         Note that space for new entry must be checked by caller.
+ *         Note that space for new entry must be checked by caller
+ *         (dx_node_takes()).
  * @param inode_ref   Directory i-node
  * @param index_block Block where to insert new entry
  * @param hash        Hash value covered by child node
@@ -959,8 +1012,6 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 {
 	struct ext4_sblock *sb = &ino_ref->fs->sb;
 	uint64_t size = ext4_inode_get_size(sb, ino_ref->inode);
-	struct ext4_dir_idx_block *it;
-	bool held = false;
 	ext4_fsblk_t fblk;
 	int r;
 
@@ -968,9 +1019,7 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 	if (r != EOK)
 		return r;
 
-	for (it = dx_blks; it <= dx_blk; it++)
-		held |= it->b.lb_id == fblk;
-	if (held || fblk == leaf) {
+	if (dx_path_has(dx_blks, dx_blk, fblk) || fblk == leaf) {
 		ext4_dbg(DEBUG_DIR_IDX, DBG_WARN "New block %" PRIu64
 			 " of i-node %" PRIu32 " is in use by its index\n",
 			 fblk, ino_ref->index);
@@ -986,20 +1035,64 @@ static int ext4_dir_dx_append_block(struct ext4_inode_ref *ino_ref,
 	return r;
 }
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a split takes the name that is
+ * added as one of the names it divides, so that it has room where it goes.
+ * Item i of them in hash order: item `at` is the new name, whose place in the
+ * block's copy doesn't exist. */
+static const struct ext4_dx_sort_entry *
+split_item(const struct ext4_dx_sort_entry *sort,
+	   const struct ext4_dx_sort_entry *added, uint32_t at, uint32_t i)
+{
+	return i == at ? added : &sort[i < at ? i : i - 1];
+}
+
+/* Writes items from..to-1, less the new name, over the first `room` bytes of
+ * a leaf. The last one's entry takes the rest of them, or an empty one does. */
+static void split_fill(uint8_t *data, uint32_t room, const uint8_t *entries,
+		       const struct ext4_dx_sort_entry *sort,
+		       const struct ext4_dx_sort_entry *added, uint32_t at,
+		       uint32_t from, uint32_t to)
+{
+	struct ext4_dir_en *last = NULL;
+	uint32_t off = 0, last_off = 0;
+
+	for (uint32_t i = from; i < to; i++) {
+		const struct ext4_dx_sort_entry *e =
+			split_item(sort, added, at, i);
+		if (e == added)
+			continue;
+		last = (void *)(data + off);
+		last_off = off;
+		memcpy(last, entries + e->off, e->rec_len);
+		ext4_dir_en_set_entry_len(last, e->rec_len);
+		off += e->rec_len;
+	}
+	if (!last) {
+		last = (void *)data;
+		memset(last, 0, sizeof(struct ext4_fake_dir_entry));
+	}
+	ext4_dir_en_set_entry_len(last, room - last_off);
+}
+
 /**@brief Split directory entries to two parts preventing node overflow.
  * @param inode_ref      Directory i-node
  * @param hinfo          Hash info
  * @param old_data_block Block with data to be split
  * @param dx_blks        Path from the root to index_block
  * @param index_block    Block where index entries are located
- * @param new_data_block Output value for newly allocated data block
+ * @param name_len       Length of the name that is added (its hash: hinfo)
+ * @param new_data_block Output value for newly allocated data block (its buf
+ *                       NULL: none, the old block was emptied for the name)
+ * @param to_new         Output: the added name goes to the new block
  */
 static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 				  struct ext4_hash_info *hinfo,
 				  struct ext4_block *old_data_block,
 				  struct ext4_dir_idx_block *dx_blks,
 				  struct ext4_dir_idx_block *index_block,
-				  struct ext4_block *new_data_block)
+				  uint32_t name_len,
+				  struct ext4_block *new_data_block,
+				  bool *to_new)
 {
 	int rc = EOK;
 	struct ext4_sblock *sb = &inode_ref->fs->sb;
@@ -1064,6 +1157,63 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 	qsort(sort, idx, sizeof(struct ext4_dx_sort_entry),
 	      ext4_dir_dx_entry_comparator);
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): where to divide them, the
+	 * new name included, so that the two blocks get the nearest to the same
+	 * number of bytes. Neither then has more than half of a block and of two
+	 * of the longest names. The block may hold few names, in entries with
+	 * room between them. */
+	const struct ext4_dx_sort_entry added = {
+		.hash = hinfo->hash,
+		.rec_len = (sizeof(struct ext4_fake_dir_entry) + name_len + 3) &
+			   ~3u,
+	};
+	uint32_t room = block_size;
+	uint32_t at = 0, mid = 0, i;
+	uint32_t left = 0, best = UINT32_MAX;
+	const uint32_t total = real_size + added.rec_len;
+
+	if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
+		room -= sizeof(struct ext4_dir_entry_tail);
+
+	/* No name left, only empty entries that are each too short (e2fsck
+	 * clears entries so): one empty entry takes the block, and there is
+	 * nothing to divide. */
+	if (!idx) {
+		split_fill(old_data_block->data, room, entry_buffer, sort,
+			   &added, 0, 0, 0);
+		ext4_dir_set_csum(inode_ref, (void *)old_data_block->data);
+		ext4_trans_set_block_dirty(old_data_block->buf);
+		ext4_free(sort);
+		ext4_free(entry_buffer);
+		new_data_block->buf = NULL;
+		*to_new = false;
+		return EOK;
+	}
+
+	while (at < idx && sort[at].hash < added.hash)
+		at++;
+	for (i = 1; i <= idx; i++) {
+		left += split_item(sort, &added, at, i - 1)->rec_len;
+		const uint32_t right = total - left;
+		const uint32_t larger = left > right ? left : right;
+		if (larger < best) {
+			best = larger;
+			mid = i;
+		}
+	}
+	/* Not with a block whose entries were found valid. */
+	if (best > room) {
+		ext4_free(sort);
+		ext4_free(entry_buffer);
+		return EIO;
+	}
+
+	/* The second block's first hash; with the same one at the end of the
+	 * first block, its lowest bit says so */
+	const uint32_t new_hash = split_item(sort, &added, at, mid)->hash;
+	const uint32_t continued =
+		new_hash == split_item(sort, &added, at, mid - 1)->hash;
+
 	/* Allocate new block for store the second part of entries */
 	uint32_t new_iblock;
 	struct ext4_block new_data_block_tmp;
@@ -1076,64 +1226,23 @@ static int ext4_dir_dx_split_data(struct ext4_inode_ref *inode_ref,
 		return rc;
 	}
 
-	/*
-	 * Distribute entries to two blocks (by size)
-	 * - compute the half
-	 */
-	uint32_t new_hash = 0;
-	uint32_t current_size = 0;
-	uint32_t mid = 0;
-	uint32_t i;
-	for (i = 0; i < idx; ++i) {
-		if ((current_size + sort[i].rec_len) > (block_size / 2)) {
-			new_hash = sort[i].hash;
-			mid = i;
-			break;
-		}
-
-		current_size += sort[i].rec_len;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the index entry has its
+	 * place, or nothing is moved. */
+	if (!dx_node_takes(sb, index_block, index_block == dx_blks)) {
+		ext4_block_set(inode_ref->fs->bdev, &new_data_block_tmp);
+		ext4_inode_set_size(inode_ref->inode,
+				    (uint64_t)new_iblock * block_size);
+		inode_ref->dirty = true;
+		ext4_free(sort);
+		ext4_free(entry_buffer);
+		return EIO;
 	}
 
-	/* Check hash collision */
-	uint32_t continued = 0;
-	if (new_hash == sort[mid - 1].hash)
-		continued = 1;
-
-	uint32_t off = 0;
-	void *ptr;
-	if (ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM))
-		block_size -= sizeof(struct ext4_dir_entry_tail);
-
-	/* First part - to the old block */
-	for (i = 0; i < mid; ++i) {
-		ptr = old_data_block->data + off;
-		memcpy(ptr, entry_buffer + sort[i].off, sort[i].rec_len);
-
-		struct ext4_dir_en *t = ptr;
-		if (i < (mid - 1))
-			ext4_dir_en_set_entry_len(t, sort[i].rec_len);
-		else
-			ext4_dir_en_set_entry_len(t, block_size - off);
-
-		off += sort[i].rec_len;
-	}
-
-	/* Second part - to the new block */
-	off = 0;
-	for (i = mid; i < idx; ++i) {
-		ptr = new_data_block_tmp.data + off;
-		memcpy(ptr, entry_buffer + sort[i].off, sort[i].rec_len);
-
-		struct ext4_dir_en *t = ptr;
-		if (i < (idx - 1))
-			ext4_dir_en_set_entry_len(t, sort[i].rec_len);
-		else
-			ext4_dir_en_set_entry_len(t, block_size - off);
-
-		off += sort[i].rec_len;
-	}
-
-	block_size = ext4_sb_get_block_size(&inode_ref->fs->sb);
+	split_fill(old_data_block->data, room, entry_buffer, sort, &added, at,
+		   0, mid);
+	split_fill(new_data_block_tmp.data, room, entry_buffer, sort, &added,
+		   at, mid, idx + 1);
+	*to_new = at >= mid;
 
 	/* Do some steps to finish operation */
 	sb = &inode_ref->fs->sb;
@@ -1220,6 +1329,15 @@ ext4_dir_dx_split_index(struct ext4_inode_ref *ino_ref,
 					     &new_iblk);
 		if (r != EOK)
 			return r;
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the root has a
+		 * place for the new node, or nothing is moved. */
+		if (levels > 0 && !dx_node_takes(sb, dx_blks, true)) {
+			ext4_block_set(ino_ref->fs->bdev, &b);
+			ext4_inode_set_size(ino_ref->inode,
+					    (uint64_t)new_iblk * block_size);
+			ino_ref->dirty = true;
+			return EIO;
+		}
 
 		struct ext4_dir_idx_node *new_node = (void *)b.data;
 		struct ext4_dir_idx_entry *new_en = new_node->entries;
@@ -1415,6 +1533,13 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 	if (r != EOK)
 		goto release_index;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a leaf is no node of the
+	 * index above it. */
+	if (dx_path_has(dx_blks, dx_blk, leaf_block_addr)) {
+		r = EIO;
+		goto release_index;
+	}
+
 	/*
 	 * Check if there is needed to split index node
 	 * (and recursively also parent nodes)
@@ -1447,26 +1572,22 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 
 	/* Split entries to two blocks (includes sorting by hash value) */
 	struct ext4_block new_block;
+	bool to_new;
 	r = ext4_dir_dx_split_data(parent, &hinfo, &target_block, dx_blks,
-				   dx_blk, &new_block);
-	if (r != EOK) {
-		rc2 = r;
-		goto release_target_index;
-	}
-
-	/* Where to save new entry */
-	uint32_t blk_hash = ext4_dir_dx_entry_get_hash(dx_blk->position + 1);
-	if (hinfo.hash >= blk_hash)
-		r = ext4_dir_try_insert_entry(&fs->sb, parent, &new_block,
-						child, name, name_len);
-	else
-		r = ext4_dir_try_insert_entry(&fs->sb, parent, &target_block,
-						child, name, name_len);
-
-	/* Cleanup */
-	r = ext4_block_set(fs->bdev, &new_block);
+				   dx_blk, name_len, &new_block, &to_new);
 	if (r != EOK)
-		return r;
+		goto release_target_index;
+
+	/* Save the new entry: the split left room for it */
+	r = ext4_dir_try_insert_entry(&fs->sb, parent,
+				      to_new ? &new_block : &target_block,
+				      child, name, name_len);
+
+	/* Cleanup. Changed by SOS (lib/lwext4/SOS-CHANGES.md): the first error
+	 * is returned, and the other blocks are given back as well. */
+	rc2 = new_block.buf ? ext4_block_set(fs->bdev, &new_block) : EOK;
+	if (r == EOK)
+		r = rc2;
 
 /* Cleanup operations */
 
