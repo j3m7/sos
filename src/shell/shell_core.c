@@ -1288,7 +1288,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
     char dash_pool[] = "-p", dash_m[] = "-m", limit[12];
     // The handlers keep none of the words: gone after the start.
-    char **v = heap_alloc(HEAP_SHELL, ((size_t)argc + 5) * sizeof(*v));
+    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 5) * sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%.32s: out of memory\n", argv[0]);
         shell_job_failed(sh);
@@ -1315,7 +1315,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
-    heap_release(HEAP_SHELL, v);
+    heap_release(HEAP_SHELL, (void *)v);
     return true;
 }
 
