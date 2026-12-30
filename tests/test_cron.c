@@ -2634,6 +2634,28 @@ const char *shell_home(shell_t *s, uint16_t uid, const char *user, bool mount, c
     return strcmp(out, "/") ? NULL : "~: you have no home directory";
 }
 
+// What was quoted in the words of a line is quoted in the entry: 'report*' is one name at each run too,
+// and a bare one stays a pattern.
+TEST(a_line_of_several_words_keeps_its_quotes) {
+    static const char *const same[] = {
+        "say 'report*' b?", "say '~' '~/x' ~", "say 'a;b' 'c&&d' '<' 'x|y' '>f'", "say '' 'a  b' 'it'\\''s'",
+        "say 'report '* ~/'a b'?",
+    };
+    fresh();
+    for (unsigned i = 0; i < sizeof(same) / sizeof(same[0]); i++) {
+        char cmd[128], want[32];
+        snprintf(cmd, sizeof(cmd), "cron add every 1h -- %s", same[i]);
+        snprintf(want, sizeof(want), "entry %u added", i + 1);
+        CHECK(as_says(0, cmd, want));
+        CHECK(lists(0, same[i]));
+    }
+    CHECK(as_says(0, "cron add every 1h -- say report\\* \"a?\"", "entry 6 added"));
+    CHECK(lists(0, "say 'report*' 'a?'"));
+    reboot();
+    CHECK(lists(0, "say 'report*' b?"));
+    cron_reset();
+}
+
 // A bare ~ in an entry stays as typed and is the home of the entry's user at each run (#1771),
 // whoever added it: root with -u, or an ordinary user with `sudo` (root's own entry then).
 TEST(a_tilde_is_the_home_of_the_entrys_user) {
@@ -2663,8 +2685,6 @@ TEST(a_tilde_is_the_home_of_the_entrys_user) {
     cron_reset();
 }
 
-// No home when it runs: refused, and logged where the entry's output goes; at the add only a
-// file that must be looked at. A table loads all the same.
 // A line with an operator the shell doesn't have: refused at adding; one stored earlier isn't loaded,
 // with why in the log. Quoted it is text, at the run too.
 TEST(a_line_with_an_operator_isnt_taken) {
@@ -2682,6 +2702,8 @@ TEST(a_line_with_an_operator_isnt_taken) {
     cron_reset();
 }
 
+// No home when it runs: refused, and logged where the entry's output goes; at the add only a
+// file that must be looked at. A table loads all the same.
 TEST(a_tilde_without_a_home) {
     fresh();
     CHECK(as_says(0, "cron add -u bob every 1h -- say ~/x", "entry 1 added"));
@@ -3173,6 +3195,7 @@ TEST_MAIN(
     RUN(a_task_needs_its_users_credential_and_a_user);
     RUN(the_limits_of_a_users_entries);
     RUN(cron_off_and_the_text_of_a_line);
+    RUN(a_line_of_several_words_keeps_its_quotes);
     RUN(a_tilde_is_the_home_of_the_entrys_user);
     RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
