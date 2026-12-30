@@ -48,4 +48,4 @@ EXAMPLES
     signkey sos-sign.pem
 
 SEE ALSO
-    verify, bootkey, update, secret
+    verify, bootkey, update, secret, pkg

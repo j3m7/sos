@@ -93,7 +93,7 @@ SIGNATURES
     a computer's works here, and this one there: 'ssh-keygen -Y sign -n
     sos-package'. Keep a copy elsewhere: without the key, or its passphrase,
     nobody can sign an update that those boards trust. It isn't the key that
-    signs firmware, and SOS trusts neither for the other.
+    signs firmware ('signkey'), and SOS trusts neither for the other.
 
 MAKING ONE
     'pkg pack <directory>' makes a package from an app's directory, or from
