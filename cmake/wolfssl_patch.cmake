@@ -2,7 +2,8 @@
 # Each copy takes the place of upstream's file in the wolfSSL sources of the firmware
 # (cmake/wolfssl_pico.cmake) and of the host tests (tests/CMakeLists.txt):
 #   src/internal.c: wolfssl-internal-tls12-curve.patch, SOS's own: a TLS 1.2 server's ECDHE curve
-#     must be one the client offered.
+#     must be one the client offered; and wolfssl-internal-key-update.patch, SOS's own: a TLS 1.3
+#     KeyUpdate must be the last message of its record.
 #   wolfcrypt/src/ecc.c: wolfssl-ecc-k1.patch, SOS's own: secp256k1 for signing firmware, out of the
 #     reach of TLS and certificates (docs/design/signing.md §4).
 #
@@ -22,7 +23,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/patch_copy.cmake)
 function(sos_wolfssl_patched root src_var)
     set(src ${${src_var}})
     foreach(spec
-            "src/internal.c|${SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256}|wolfssl-internal-tls12-curve.patch"
+            "src/internal.c|${SOS_WOLFSSL_INTERNAL_UPSTREAM_SHA256}|wolfssl-internal-tls12-curve.patch,wolfssl-internal-key-update.patch"
             "wolfcrypt/src/ecc.c|${SOS_WOLFSSL_ECC_UPSTREAM_SHA256}|wolfssl-ecc-k1.patch")
         string(REPLACE "|" ";" parts "${spec}")
         list(GET parts 0 rel)
