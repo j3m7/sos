@@ -100,28 +100,20 @@ static bool may_go_on(const core1_place_t *q) {
 }
 
 // When `q`, another place, is to have its turn although `p` could go on. One that begins, is to be left, or waits and is
-// to end has it at once. The others go by what each has had (`had`), so that nobody comes too short, however the rest
-// work and wait: one that computes when `p` is half a turn's length ahead, which makes turns of a whole one; one whose
-// wait is over earlier, once `p` has had a moment, unless it has had a turn's length more: then `p` catches up before.
-static uint64_t due(const core1_place_t *p, core1_place_t *q) {
+// to end has it at once; one whose wait is over once `p` has had a moment, so that many short waits don't take all of
+// core 1. One that computes has it by what each has had (`had`), when `p` is half a turn's length ahead: that makes turns
+// of a whole one, and nobody comes too short, however the rest work and wait.
+static uint64_t due(const core1_place_t *p, const core1_place_t *q) {
     if (!has_program(q))
         return UINT64_MAX;
     if (q->state == CORE1_START || q->mark || (q->idle && core1_place_leaves(q)))
         return 0;
-    uint64_t more;
     if (!q->idle) {
-        more = q->had + CORE1_TURN_US / 2;
-        more = more > p->had ? more - p->had : 0;
+        uint64_t to = q->had + CORE1_TURN_US / 2, more = to > p->had ? to - p->had : 0;
         return turn_from + (more > CORE1_LEAST_US ? more : CORE1_LEAST_US);
     }
     uint64_t at = q->news ? 0 : q->until;
-    if (at == UINT64_MAX)
-        return at;
-    more = q->had > p->had ? q->had - p->had : 0;
-    if (more > CORE1_TURN_US)
-        q->owes = true;
-    uint64_t first = turn_from + (q->owes && more > CORE1_LEAST_US ? more : CORE1_LEAST_US);
-    return at > first ? at : first;
+    return at > turn_from + CORE1_LEAST_US ? at : turn_from + CORE1_LEAST_US;
 }
 
 static uint64_t other_due(const core1_place_t *p) {
@@ -221,13 +213,12 @@ static void idle(uint8_t waiting, uint64_t until) {
     core1_sleep(until);
 }
 
-// One that waited for long may not take as much now: two turns' length at most. (With one, no debt would ever be large
-// enough for due().)
+// One that waited for long may not take as much now: two turns' length at most. One that computes keeps all it is
+// short of.
 static void turn_begins(core1_place_t *p) {
     for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
         if (q != p && p->idle && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
             p->had = q->had - 2 * CORE1_TURN_US;
-    p->owes = false;
     changes++;
     __dmb();
     turn_from = time_us_64();
@@ -250,7 +241,7 @@ static void turn_is_over(core1_place_t *p) {
 
 // Whose turn is next, of those that can go on; NULL: none can. The order is due()'s; of several whose wait is over it is
 // the one that had its last turn longest ago. After the turn of one that waits again it is one that computes, for its
-// moment: else short waits could follow each other until the debt ends them.
+// moment: else short waits could follow each other for ever.
 static core1_place_t *next(uint32_t low) {
     core1_place_t *works = NULL, *woke = NULL;
     for (unsigned i = 0; i < CORE1_PLACES; i++) {

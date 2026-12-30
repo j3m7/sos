@@ -244,8 +244,9 @@ core, as the turn always went on to the other, which gave it back at once. A fir
 order goes by the time each has had (`had`):
 
 - Of those that compute, the one that has had least is next. It gives way once it is half a turn's length ahead of another, which makes turns of 10 ms. So those that compute have equal parts, however the others work and wait.
-- One whose wait is over comes before them, unless it has had 10 ms more than the one that runs (the debt of §2): then that one catches up first. Of several such, the one that had its last turn longest ago.
-- After the turn of one that waits again, one that computes has a moment (0.1 ms). A short wait is over 0.15 ms late at most beside others that compute, and 0.35 ms when a second one wakes as often (QEMU).
+- One whose wait is over comes before them. It counts as one that computes as soon as it is taken out of its work, so long work after short waits gains nothing. Of several such, the one that had its last turn longest ago.
+- After the turn of one that waits again, one that computes has a moment (0.1 ms). A short wait is over 0.15 ms late at most beside others that compute, 0.35 ms when a second one wakes as often, 0.5 ms with a third (QEMU).
+- The debt of §2 is gone: with this order it changed nothing.
 - One that waited for long may be 20 ms behind at most: it can't save up time. One that computes keeps all it is short of.
 
 **Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places):

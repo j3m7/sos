@@ -52,7 +52,6 @@ struct core1_place {
     uint64_t left_at;                   // when its last turn was over
     uint64_t had;                       // microseconds of core 1, to compare with the other's
     uint64_t used;                      // ... and all it has had, for `ps`: core1_place_used()
-    bool owes;                          // it had much more than the other, which comes first until they are even
     core1_stand_t stand;
 };
 
