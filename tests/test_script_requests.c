@@ -17,6 +17,7 @@
 #include "script/script_host.h"
 #include "script/script_http_ask.h"
 #include "test.h"
+#include <setjmp.h>
 
 static bool zeros(uint8_t *out, size_t n) {
     memset(out, 0, n);
@@ -306,7 +307,35 @@ TEST(a_killed_script) {
     CHECK(!script_host_running());
 }
 
-TEST_MAIN(RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+// `sos.reboot`: what refuses `reboot` refuses it too, in the same words.
+static jmp_buf rebooted;
+static void reboots(void) { longjmp(rebooted, 1); }
+TEST(a_reboot_that_might_find_no_image) {
+    begin();
+    collect();
+    uint32_t handle;
+    CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+    CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "", &handle));
+    volatile bool did = false;
+    stub_reboot = reboots;
+    stub_no_restart = "the update isn't confirmed";
+    if (setjmp(rebooted))
+        did = true;
+    else
+        fake_core1_ask(LR_REBOOT, "", 0, 0, "why", 4), script_host_poll(true);
+    CHECK(!did && answered() && !strcmp(script_ans.error, "the update isn't confirmed"));
+    stub_no_restart = NULL;
+    if (setjmp(rebooted))
+        did = true;
+    else
+        fake_core1_ask(LR_REBOOT, "", 0, 0, "why", 4), script_host_poll(true);
+    CHECK(did);
+    fake_core1_forget_request();
+    collect();
+}
+
+TEST_MAIN(RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

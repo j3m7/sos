@@ -3188,7 +3188,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
         foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1 SOS_UPDATE_INSTALL=1)
             endif()
         endforeach()
     endif()

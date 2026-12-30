@@ -30,6 +30,9 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/settings.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/utf8cut.h"
 #include "core/wdog.h"
 #include "edit/taskscreen.h"
@@ -858,6 +861,14 @@ static void serve_reboot(job_t *j) {
                 j->tag, (unsigned)up_s);
         return;
     }
+#ifdef SOS_UPDATE_INSTALL
+    const char *no = updrun_no_restart();
+    if (no) {
+        req_error(j, no);
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot: refused: %s", j->tag, no);
+        return;
+    }
+#endif
     const char *why = req_text(j);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s script %s%s%s)", j->lang->title, j->tag,
             *why ? ": " : "", why);

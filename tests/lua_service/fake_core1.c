@@ -48,7 +48,6 @@ static core1_mem_t memory;
 #if SCRIPT_IN_PIECE
 #define script_me ((script_told_t *)(void *)memory.told)
 #endif
-static uint8_t core1_stack[256];            // where the script is core 1's only task: a body may lie there
 static fake_core1_source_fn source;
 static unsigned every, barriers;
 static bool in_turn;
@@ -141,6 +140,7 @@ static void task_over(const char *why) {    // by its own code, or taken off cor
     place.state = CORE1_DONE;
 }
 #else                                       // the Pico 2 W's: core 1's only task
+static uint8_t core1_stack[256];            // a body may lie there
 #define script_stack core1_stack
 #define STACK_LEN sizeof(core1_stack)
 static const core1_kind_t *kind;
