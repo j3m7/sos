@@ -75,8 +75,9 @@ static struct {
 
 // A read: the blocks the card sends for CMD17 and CMD18, and what goes wrong with them.
 static struct {
-    bool on, multi;
-    uint32_t gap;                       // bytes of 0xFF before a block
+    bool on, multi, last;               // last: the block that is on its way ends it
+    uint32_t gap, wait;                 // bytes of 0xFF before a block, and still to come of them
+    uint32_t late;                      // the same before the next CSD or SD Status, once
     unsigned block;                     // blocks sent, all reads together
     unsigned bad_at, bad_n;             // of them, blocks bad_at and so on, bad_n of them, have
     int bad_byte;                       // a bit turned in this byte (-1: the token)
@@ -119,8 +120,7 @@ static void next_block(void) {
     c.addr++;
     const bool bad = rd.block >= rd.bad_at && rd.block < rd.bad_at + rd.bad_n;
     rd.block++;
-    for (uint32_t i = 0; i < rd.gap; i++)
-        say1(0xFF);
+    rd.wait = rd.gap;
     if (bad && rd.token) {
         say1(rd.token);
         c.addr = 0;                     // nothing more until the stop
@@ -129,8 +129,14 @@ static void next_block(void) {
             b[1 + rd.bad_byte] ^= 0x10;
         say(b, sizeof(b));
     }
-    if (!rd.multi)
-        rd.on = false;
+    rd.last = !rd.multi;
+}
+static void send_from(uint32_t sector, bool multi, uint32_t gap) {
+    c.addr = sector;
+    rd.multi = multi;
+    rd.wait = gap;
+    rd.last = false;
+    rd.on = true;
 }
 
 static void command(void) {
@@ -198,6 +204,11 @@ static void command(void) {
         reg[0] = 0x40;
         reg[9] = (uint8_t)(SECTORS / 1024 - 1);
         say1(r1);
+        if (rd.late) {                  // (what it sends then doesn't matter)
+            send_from(HELD_AT, false, rd.late);
+            rd.late = 0;
+            return;
+        }
         say_block(reg, 16);
         return;
     case 10:
@@ -212,6 +223,10 @@ static void command(void) {
         say1(r1);
         say1(c.status);
         c.status = 0;
+        if (app && rd.late) {
+            send_from(HELD_AT, false, rd.late);
+            rd.late = 0;
+        }
         return;
     case 16:
     case 42:
@@ -221,9 +236,7 @@ static void command(void) {
     case 18:
         *(cmd == 17 ? &rd.c17 : &rd.c18) += 1;
         say1(r1);
-        c.addr = arg;
-        rd.multi = cmd == 18;
-        rd.on = true;
+        send_from(arg, cmd == 18, rd.gap);
         return;
     case 22:
         CHECK(app);
@@ -279,10 +292,16 @@ static uint8_t card_byte(uint8_t in) {
         return 0xFF;                    // not selected: the card's part keeps its place
     uint8_t out = 0xFF;
     bool busy = false;
-    if (rd.on && c.at == c.nout && c.addr)
-        next_block();
+    if (rd.on && c.at == c.nout && c.addr) {
+        if (rd.wait)
+            rd.wait--;
+        else
+            next_block();
+    }
     if (c.at < c.nout) {
         out = c.out[c.at++];
+        if (rd.last && c.at == c.nout)
+            rd.on = rd.last = false;
     } else if (c.busy) {
         c.busy--;
         // A long wait goes by 1,000 bytes' time at once; a fill or a command sent to a busy card is
@@ -968,7 +987,7 @@ static bool quiet_and_well(void) {
            sd.sync(&sd) == SD_BLOCK_DEVICE_ERROR_NONE && !intruded && !rd.on;
 }
 
-static const uint32_t gaps[] = {1, 2, 4, 64, 300};
+static const uint32_t gaps[] = {1, 2, 4, 64, 600, 5000};
 #define NGAPS (sizeof(gaps) / sizeof(gaps[0]))
 
 // A bit turned on the way in any one block of a read: read again, and right. In every try: an
@@ -1030,9 +1049,10 @@ TEST(a_data_error_token_is_tried_again) {
 TEST(a_lost_stop_is_sent_again) {
     for (int what = ZEROS; what <= RANDOM; what++)
         for (unsigned g = 0; g < NGAPS; g++)
-            for (unsigned lost = 1; lost <= 2; lost++) {
+            for (unsigned k = 0; k < 4; k++) {
+                const unsigned lost = 1 + k % 2;
                 fresh_read(what, gaps[g]);
-                rd.bad_at = 2;
+                rd.bad_at = k < 2 ? 2 : 7;      // inside, and the last block
                 rd.bad_n = 1;
                 rd.deaf_stops = lost;
                 CHECK_EQ(get(104, 8), SD_BLOCK_DEVICE_ERROR_NONE);
@@ -1061,6 +1081,7 @@ TEST(a_card_that_goes_on_sending_gets_no_other_command) {
             CHECK(sd.erase(&sd, 110, 1, NULL, SD_ERASE_PLAIN) != SD_BLOCK_DEVICE_ERROR_NONE);
             CHECK_EQ(sd.sync(&sd), SD_BLOCK_DEVICE_ERROR_NONE);     // no write is owed to it
             CHECK(now_us - t0 < 100000);
+            CHECK(sd.sd_test_com(&sd));                             // it is there
             CHECK(rd.on);
             CHECK_EQ(rd.passed + rd.deaf_stops, 1000);              // CMD12s only
             CHECK(only(0, 0));
@@ -1069,6 +1090,36 @@ TEST(a_card_that_goes_on_sending_gets_no_other_command) {
             CHECK(got(130, 1));
             CHECK(quiet_and_well());
         }
+}
+
+// The board starts it again: the mark goes with that.
+TEST(a_card_left_sending_can_be_started_again) {
+    fresh_read(ZEROS, 1);
+    rd.bad_n = 1;
+    rd.deaf_stops = 1000;
+    CHECK_EQ(get(104, 8), SD_BLOCK_DEVICE_ERROR_CRC);
+    CHECK(sif.state.open_read);
+    rd.deaf_stops = 0;
+    sd.state.m_Status |= STA_NOINIT;
+    CHECK(!(sd.init(&sd) & STA_NOINIT));
+    CHECK(!sif.state.open_read);
+    CHECK(quiet_and_well());
+}
+
+// A register whose data come only once the driver has given up: the card is stopped before.
+TEST(late_data_of_a_register_are_stopped) {
+    for (int csd = 0; csd <= 1; csd++) {
+        fresh_read(NUMBERED, 1);
+        rd.late = 2100000;                      // 2.1 s
+        sd_erase_info_t info;
+        if (csd)
+            CHECK_EQ(sd.get_num_sectors(&sd), 0);
+        else
+            sd.erase_info(&sd, &info);
+        CHECK_EQ(rd.late, 0);
+        CHECK(!rd.on);
+        CHECK(quiet_and_well());
+    }
 }
 
 // The answer to CMD17 or CMD18 is misread as an error, and the card sends: it is stopped.
@@ -1110,5 +1161,7 @@ TEST_MAIN(
     RUN(a_data_error_token_is_tried_again);
     RUN(a_lost_stop_is_sent_again);
     RUN(a_card_that_goes_on_sending_gets_no_other_command);
+    RUN(a_card_left_sending_can_be_started_again);
+    RUN(late_data_of_a_register_are_stopped);
     RUN(a_misread_answer_leaves_no_card_sending);
 )

@@ -233,13 +233,15 @@ block's CRC was checked) answers "illegal command", so one bad CRC there failed 
 - `open_read` (`sd_spi_if_state_t`) says that the card may be sending: from CMD17 or CMD18 until the
   block has come, or the stop was taken. CMD12 is sent only then, by `stop_open_read()`. Its
   answer isn't trusted, since it may be a byte of the data: the card must then be quiet for
-  as long as one block takes (520 bytes, 0.2 ms at 25 MHz), or the stop is sent again, three times in
-  all. Only failed reads pay for this. (A stop that ends a good read is not checked so.)
+  10 ms (`SD_QUIET_MS`), and for as long as one block takes, or the stop is sent again, three times in
+  all. Only failed reads pay for this. Two cases are left, in which the next read can still take
+  the card's data for its own: the stop is lost and the card then pauses for longer than that; and
+  the stop that ends a good read is lost, which isn't looked at.
 - A read is tried again, three times in all, after a bad CRC or a data error token. After any other
-  error it is, as before, only if the card took the stop: no more 2 s waits than there were.
+  error it is, as before, only if the card took the stop, so a card that sends nothing has no more 2 s waits.
 - A card that takes none of the stops is left marked. `sd_cmd()` then sends it one before anything
   else, waits at most 250 ms (`SD_OWED_STOP_MS`), and sends nothing more if it is still sending. A
-  start of the card (CMD0) clears the mark.
+  start of the card (CMD0) clears the mark. `sd_spi_test_com()` says of such a card that it is there.
 - `read_answer()`, for the data that a command answers with (CSD, CID, SD Status, ACMD22), stops a
   card whose data didn't come in time, and that may still send them. The vendor read has its
   own way (`sd_vendor_recover()`).

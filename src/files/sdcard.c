@@ -416,8 +416,8 @@ static bool card_wait_end(shell_t *sh, bool log) {
 #define CARD_SHORT_WAIT_MS 1000
 
 // Outside a mount: what the waits that fail may take of one main-loop pass, whichever calls they are
-// in, by the watchdog's clock. A sector that can't be read takes 6 s (three tries of 2 s) unless the
-// card says so itself, and one pass may read several. A card that works is never cut: only waits
+// in, by the watchdog's clock. A sector that can't be read takes up to 6 s (three tries of 2 s,
+// less if the card says so itself), and one pass may read several. A card that works is never cut: only waits
 // that fail count, and after one the others still get what the SD specification gives a card.
 #define CARD_PASS_MS 7000
 #if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS

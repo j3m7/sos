@@ -669,9 +669,11 @@ static int chk_CMD13_response(uint32_t response) {
 // While `open_read` is set the card may be sending, or about to: it takes nothing but CMD12 then,
 // and its data can look like the answer to a command, or be taken for another read's. CMD12's own
 // answer may be such a byte too, so what counts is that nothing comes after it. A card that sends
-// blocks shows in SD_QUIET_BYTES, one block with its token and CRC16, unless it is slower with the
-// next one than they take.
+// blocks shows in SD_QUIET_BYTES, one block with its token and CRC16, unless the next one is later
+// than SD_QUIET_MS. (The specification lets a block take 100 ms; a caller may have many failed reads
+// in one turn, and this time is in no limit.)
 #define SD_QUIET_BYTES 520
+#define SD_QUIET_MS 10
 // NONE: no read is open, or the card took the stop. UNSUPPORTED: it says that there was nothing to
 // stop, or has another error, and is quiet. NO_RESPONSE: it doesn't answer; or it still sends or is
 // busy, and the read stays open. `owed`: that was so before, and this call's caller has not much
@@ -682,9 +684,12 @@ static block_dev_err_t stop_open_read(sd_card_t *sd_card_p, bool owed) {
     for (unsigned i = owed ? 1 : sd_timeouts.sd_command_retries; i; i--) {
         const uint8_t r1 = sd_cmd_spi(sd_card_p, CMD12_STOP_TRANSMISSION, 0);
         if (!sd_wait_ready(sd_card_p, owed ? SD_OWED_STOP_MS : sd_timeouts.sd_command)) break;
+        const uint32_t start = millis();
         unsigned quiet = 0;
-        while (quiet < SD_QUIET_BYTES && 0xFF == sd_spi_read(sd_card_p)) quiet++;
-        if (SD_QUIET_BYTES != quiet) continue;
+        while ((quiet < SD_QUIET_BYTES || millis() - start < SD_QUIET_MS) &&
+               0xFF == sd_spi_read(sd_card_p))
+            quiet++;
+        if (quiet < SD_QUIET_BYTES || millis() - start < SD_QUIET_MS) continue;
         *open = false;
         if (r1 & R1_RESPONSE_RECV) return SD_BLOCK_DEVICE_ERROR_NO_RESPONSE;
         return r1 ? SD_BLOCK_DEVICE_ERROR_UNSUPPORTED : SD_BLOCK_DEVICE_ERROR_NONE;
@@ -1105,13 +1110,15 @@ static block_dev_err_t in_sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
         // Send CMD12(0x00000000) to stop the transmission for multi-block transfer
         status = sd_cmd(sd_card_p, CMD12_STOP_TRANSMISSION, 0x0, false, 0);
         if (SD_BLOCK_DEVICE_ERROR_NONE != status) return status;
+    } else {  // Changed by SOS (lib/sdcard/SOS-CHANGES.md)
+        sd_card_p->spi_if_p->state.open_read = false;  // (that stop may be lost: see below)
     }
-    sd_card_p->spi_if_p->state.open_read = false;  // Changed by SOS
     // Check final block's CRC:
     if (!chk_crc16(prev_buffer_addr, sd_block_size, prev_block_crc)) {
         DBG_PRINTF("%s: Invalid CRC received: 0x%" PRIx16 "\n", __func__, prev_block_crc);
         return SD_BLOCK_DEVICE_ERROR_CRC;
     }
+    sd_card_p->spi_if_p->state.open_read = false;  // Changed by SOS
     return status;
 }
 static block_dev_err_t sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
@@ -1153,7 +1160,7 @@ static block_dev_err_t sd_read_blocks(sd_card_t *sd_card_p, uint8_t *buffer,
         // if the card was in a read and took the stop.
         const bool open = sd_card_p->spi_if_p->state.open_read;
         const block_dev_err_t stopped = stop_open_read(sd_card_p, false);
-        if (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE == stopped) break;
+        if (sd_card_p->spi_if_p->state.open_read) break;
         if (SD_BLOCK_DEVICE_ERROR_CRC != status && SD_BLOCK_DEVICE_ERROR_READ != status &&
             !(open && SD_BLOCK_DEVICE_ERROR_NONE == stopped))
             break;
@@ -2212,6 +2219,14 @@ static bool sd_spi_test_com(sd_card_t *sd_card_p) {
 
     if (!(sd_card_p->state.m_Status & STA_NOINIT)) {
         // SD card is currently initialized
+
+        // Changed by SOS (lib/sdcard/SOS-CHANGES.md): one that a read left sending is there, and its
+        // data would be taken for the answer.
+        (void)stop_open_read(sd_card_p, true);
+        if (sd_card_p->spi_if_p->state.open_read) {
+            sd_release(sd_card_p);
+            return true;
+        }
 
         // Timeout of 0 means only check once
         if (sd_wait_ready(sd_card_p, 0)) {
