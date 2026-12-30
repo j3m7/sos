@@ -207,40 +207,12 @@ static unsigned char arg_kind(const shell_t *sh, char **argv, int i) {
 
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size) {
     size_t n = 0;
-    for (int i = 0; i < argc; i++) {
-        const char *a = argv[i];
-        unsigned char k = arg_kind(sh, argv, i);
-        bool bare = (k & WORD_GLOB) && !(k & WORD_GLOB_QUOTED);     // its wildcards were bare
-        if (i && n + 1 < size)
-            out[n++] = ' ';
-        const bool tilde = a[0] == '~' && (!a[1] || a[1] == '/');
-        const bool home = tilde && (k & WORD_HOME);
-        for (int skip = home ? a[1] ? 2 : 1 : 0; skip > 0 && n + 1 < size; skip--)
-            out[n++] = *a++;                    // its ~ or ~/ was bare, and stays so
-        const bool rest = !*a && !home;         // an empty word
-        bool quote = rest || strpbrk(a, " '\"\\|>&;<\t") || (!bare && strpbrk(a, "*?")) ||
-                     (tilde && !home);
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        for (const char *c = a; *c; c++) {
-            if (*c == '\'' && quote) {          // ' -> '\''
-                if (n + 4 >= size)
-                    return false;
-                memcpy(out + n, "'\\''", 4);
-                n += 4;
-            } else if (n + 1 < size) {
-                out[n++] = *c;
-            } else {
-                return false;
-            }
-        }
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        if (n + 1 >= size)
+    for (int i = 0; i < argc; i++)
+        if (!words_unsplit(out, size, &n, argv[i], arg_kind(sh, argv, i)))
             return false;
-    }
-    out[n] = '\0';
-    return true;
+    if (!n && size)
+        *out = '\0';
+    return n < size;
 }
 
 static void glob_release(void **block) {
