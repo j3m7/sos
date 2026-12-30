@@ -182,9 +182,9 @@ static const count_t expected[] = {
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/sudo.c", 0, 0, 1, 0, 0},               // a root login's `sudo` asks nothing
-    {"shell/shell_core.c", 0, 0, 4, 0, 3},         // the prompt's # or >; whether a question is root's;
+    {"shell/shell_core.c", 0, 0, 4, 0, 4},         // the prompt's # or >; whether a question is root's;
                                                    // `sudo <app>` says whose the app is; a root login's
-                                                   // `sudo` outlives its connection; the lock, logout with jobs, bind
+                                                   // `sudo` outlives its connection; the lock, logout with jobs, what is typed behind a logout, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel

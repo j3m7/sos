@@ -354,9 +354,9 @@ static bool not_found(fs_err_t err) {
     return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
 }
 
-// The file's owner and kind from the backend for a call only its owner and root may make
-// (permissions.md §4); a static, as every call here runs whole on core 0, and 296 bytes there are
-// better not on the stack.
+// The layer's one stat buffer, 296 bytes off the stack, as every call here runs whole on core 0:
+// the file's owner and kind from the backend for a call only its owner and root may make
+// (permissions.md §4), and fs_take_mode()'s look at its destination.
 static fs_stat_t owned_st;
 
 // Whether `who` is root or the owner of what owned_st was read from.
@@ -1050,19 +1050,19 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
 }
 
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone calls the layer
     // A new name only when the look says there is none (the name, or a directory on the way to
     // it). Any other answer is the caller's: nothing was changed, and it doesn't go on.
-    fs_err_t look = fs_stat(who, dest, &st);
+    fs_err_t look = fs_stat(who, dest, &owned_st);
     if (look != FS_OK && !not_found(look))
         return look;
-    bool over = look == FS_OK && st.kind == FS_KIND_FILE;
-    unsigned mode = over ? st.mode & 0777u : fresh & 0777u & ~FS_UMASK;
+    bool over = look == FS_OK && owned_st.kind == FS_KIND_FILE;
+    unsigned mode = over ? owned_st.mode & 0777u : fresh & 0777u & ~FS_UMASK;
     // Root's save or copy over somebody's file leaves it theirs. The firmware's own files
     // (FS_SYSTEM) are never made anybody's. The owner first, then the mode: a failure of either
     // is returned, and the file is private still.
-    if (over && (who->flags & FS_CRED_ROOT) && (st.uid || st.gid)) {
-        uint16_t uid = st.uid, gid = st.gid;
+    // What is used of the buffer is read before fs_set_owner() and fs_set_mode(), which fill it.
+    if (over && (who->flags & FS_CRED_ROOT) && (owned_st.uid || owned_st.gid)) {
+        uint16_t uid = owned_st.uid, gid = owned_st.gid;
         fs_err_t err = fs_set_owner(who, path, uid, gid);
         if (err != FS_OK)
             return err;

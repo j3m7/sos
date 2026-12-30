@@ -26,6 +26,7 @@
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "core/wdog.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/rm.h"
 #include "files/samepath.h"
@@ -302,12 +303,13 @@ static bool resolve(shell_t *sh, const char *arg, char *out) {
     return sdcard_mount(sh);                // says why, and fails the command, if it can't
 }
 
-// What is at `path`, looked up as `who`: its kind (fs_kind_t), or -1 if the lookup failed (no
-// such name, or any other reason, as a failed f_stat() was taken before). Not inlined: the
+// What is at `path`, looked up as `who`: its kind (fs_kind_t), or minus the lookup's error (no
+// such name, or any other reason). Not inlined: the
 // fs_stat_t (296 bytes) is this frame's alone, not its callers', which go on to deeper calls.
 static __attribute__((noinline)) int kind_at(const fs_cred_t *who, const char *path) {
     fs_stat_t st;
-    return fs_stat(who, path, &st) == FS_OK ? st.kind : -1;
+    fs_err_t err = fs_stat(who, path, &st);
+    return err == FS_OK ? st.kind : -(int)err;
 }
 
 static bool is_dir(const fs_cred_t *who, const char *path) {
@@ -427,6 +429,22 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
     return err == FS_OK ? (int)st.kind : no_name(err) ? DEST_NONE : DEST_UNKNOWN;
 }
 
+// files_install_part_as()'s step before the rename: `part` is private until here. The owner
+// first, then the mode, as fs_take_mode().
+static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_perm_t *from) {
+    unsigned mode = from->mode & 0777u & ~FS_UMASK;
+    if (fs_cred_is_root(who)) {
+        if (from->uid || from->gid) {
+            fs_err_t err = fs_set_owner(who, part, from->uid, from->gid);
+            if (err != FS_OK)
+                return err;
+        }
+    } else if (from->gid != who->gid) {
+        mode = (mode & ~0070u) | (mode & (mode << 3) & 0070u);
+    }
+    return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, part, mode);
+}
+
 // One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
 // file at `dest` gives way in the same change to the card, so the name has the old file or the
 // new one whenever the power goes, and no other name is used on the way. Without it the rename
@@ -443,18 +461,19 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
 //   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
 //   full or failed): a long download isn't thrown away. Why, and where the new file is, are
 //   printed (FILES_KEPT). A look that fails counts as a file there. The .part is private
-//   still, or has the old file's mode and owner already;
+//   still, or has the mode and owner it was to take already;
 // - with `replace` and nothing there: the caller deletes it.
 // The words are fs_strerror()'s.
 // The rename walks to both names, a second or two on a slow card a hundred directories down, so
 // the watchdog is fed before it (after the mode was taken, which is card calls too), and after
 // it for what the caller does next.
-files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
-                                   const char *part, const char *dest, bool replace,
-                                   unsigned fresh, const char **why) {
+// `from` NULL: what `part` takes is the file at `dest`'s, or `fresh`.
+static files_install_t install_part(shell_t *sh, const char *cmd, const char *what,
+                                    const char *part, const char *dest, bool replace,
+                                    unsigned fresh, const files_perm_t *from, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    fs_err_t err = fs_take_mode(who, part, dest, fresh);
+    fs_err_t err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
         call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
@@ -475,6 +494,18 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
     *why = "not replaced";
     return FILES_KEPT;
+}
+
+files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
+                                   const char *part, const char *dest, bool replace,
+                                   unsigned fresh, const char **why) {
+    return install_part(sh, cmd, what, part, dest, replace, fresh, NULL, why);
+}
+
+files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what,
+                                      const char *part, const char *dest, bool replace,
+                                      const files_perm_t *from, const char **why) {
+    return install_part(sh, cmd, what, part, dest, replace, 0, from, why);
 }
 
 // --- users and groups by name (without modes.c) ---------------------------------------------------
@@ -564,8 +595,15 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    files_note_change(sh, path);
-    fs_err_t err = fs_mkdir(files_cred(sh), path);
+    // "x/." and "x/.." are never a new name. ('..' is taken off as text: "nodir/.." says the
+    // directory exists, where Linux says there is no nodir. Nothing is made either way.)
+    fs_err_t err;
+    if (path_ends_in_dots(arg)) {
+        err = kind_at(files_cred(sh), path) >= 0 || !strcmp(path, "/") ? FS_EXIST : FS_NOENT;
+    } else {
+        files_note_change(sh, path);
+        err = fs_mkdir(files_cred(sh), path);
+    }
     if (err != FS_OK) {
         files_say(sh, true, "mkdir: ", arg, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
@@ -612,8 +650,24 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         shell_job_failed(sh);
         return false;
     }
-    if (!many)
+    if (!many) {
+        // `cp f x/`: x must be a directory. Only a directory that moves may be named so while x
+        // is still missing (`mv d new/`). A source that is missing is the call's to report.
+        const fs_cred_t *who = files_cred(sh);
+        if (path_names_dir(to) && !is_dir(who, dst)) {
+            int from = kind_at(who, src), at = kind_at(who, dst);
+            // Any other failed lookup (permission) is the call's to report too.
+            bool missing = at == -(int)FS_NOENT || at == -(int)FS_NOPATH || at == -(int)FS_NOTDIR;
+            if (from >= 0 && (at >= 0 || (missing && (from != FS_KIND_DIR || path_ends_in_dots(to))))) {
+                // As GNU: "Not a directory", but "No such file" for a missing "x/.".
+                files_say(sh, true, cmd, ": ", to, ": ",
+                          fs_strerror(at < 0 && path_ends_in_dots(to) ? FS_NOENT : FS_NOTDIR), NULL);
+                shell_job_failed(sh);
+                return false;
+            }
+        }
         return into_dir(sh, src, dst, same, ss);
+    }
     char dir[PATH_LEN];
     strcpy(dir, dst);
     if (!path_join(dir, path_basename(src), dst, PATH_LEN)) {
@@ -659,6 +713,15 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     char src[PATH_LEN], dst[PATH_LEN];
     if (!path_resolve(cwd, a, src, sizeof(src))) {
         files_say(sh, true, "mv: ", a, ": path too long", NULL);
+        shell_job_failed(sh);
+        return;
+    }
+    // Nothing is moved by the name "." or "..": `mv d/typo/.. x` would move d.
+    fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), a, src);
+    if (as_typed != FS_OK) {
+        files_say(sh, true, "mv: ", a, ": ",
+                  as_typed == FS_INVAL ? "'.' and '..' can't be moved" : fs_strerror(as_typed),
+                  NULL);
         shell_job_failed(sh);
         return;
     }
@@ -752,6 +815,12 @@ bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uin
     char abs[PATH_LEN];
     if (!resolve(sh, name, abs))
         return false;
+    // `> x/` makes and writes no file, whatever is at x (Linux: "Is a directory").
+    if (path_names_dir(name)) {
+        files_say(sh, true, name, ": ", fs_strerror(FS_ISDIR), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
     files_note_change(sh, abs);
     if (strlen(abs) >= size) {
         shell_eprintf(sh, "path too long\n");
@@ -874,7 +943,8 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
     fs_err_t err = FS_INVAL;
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
-    else if ((err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
+    else if ((err = asdir_check(files_cred(sh), arg, path)) != FS_OK ||
+             (err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
         files_say(sh, true, j->who, ": ", arg, ": ", fs_strerror(err), NULL);
     if (err == FS_OK) {
         j->open = true;
@@ -1069,7 +1139,9 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
-    fs_err_t err = fs_open(&j->src, who, src, FS_O_READ);
+    fs_err_t err = asdir_check(who, a, src);
+    if (err == FS_OK)
+        err = fs_open(&j->src, who, src, FS_O_READ);
     if (err != FS_OK) {
         files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);

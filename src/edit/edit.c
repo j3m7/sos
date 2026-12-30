@@ -21,12 +21,18 @@
 #include "edit/fsedit.h"
 #include "edit/fshost.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
 
 #define PATH_LEN        256
 #define TMP_SUFFIX      ".~edit"
+// Where a save goes while <file>.~edit holds text that nothing else does: the first free one of
+// <file>.~save, <file>.~save2 ... <file>.~save9.
+#define ALT_SUFFIX      ".~save"
+#define ALT_MAX         9
+#define TMP_LEN         (PATH_LEN + sizeof(ALT_SUFFIX) + 1)     // either, with the digit
 
 // The file side of one editor (the editor and its text are fsedit.c's).
 typedef struct {
@@ -40,9 +46,12 @@ typedef struct {
     uint64_t known_size;
     fs_time_t known_mtime;
     bool overwrite_ok;              // asked: Ctrl-S again saves over the change
-    // <file>.~edit is ours to replace: left by this editor's own save, or the leftover this
-    // session was opened from. Otherwise a file of that name is someone's, and stays (#539).
-    bool tmp_ours;
+    // <file>.~edit holds text that was saved, or recovered, and isn't under the file's own name:
+    // ours to replace, but only by newer text in one step. Otherwise a file of that name is
+    // someone's, and stays (#539).
+    bool kept;
+    unsigned char alt_left;         // the .~save name (1-9) that a failed save left its text in
+    char alt[TMP_LEN];              // a save's second name, off the stack
 } edit_t;
 
 // The block back to the heap, zeroed first, as the editor's own are (fsedit.c).
@@ -95,15 +104,73 @@ static bool changed_since(shell_t *sh, const edit_t *e) {
     return !e->known || size != e->known_size || !fs_time_same(mtime, e->known_mtime);
 }
 
+static void tmp_name(char *out, size_t cap, const char *path) {
+    snprintf(out, cap, "%s" TMP_SUFFIX, path);
+}
+
+static void alt_name(char *out, size_t cap, const char *path, int n) {
+    char digit[2] = {(char)(n > 1 ? '0' + n : '\0'), '\0'};
+    snprintf(out, cap, "%s" ALT_SUFFIX "%s", path, digit);
+}
+
+// The text into `tmp`, a new file only: one of that name is someone's file, not a leftover (#539:
+// FS_EXIST). A short write is FS_NOSPC: the card is full. Private while it is written: it takes
+// the saved file's mode before the rename (fs_take_mode(), permissions.md §5). A file that didn't
+// get all of the text is removed again.
+static fs_err_t write_text(edit_t *e, const fs_cred_t *who, const char *tmp, const editor_t *ed,
+                           char *buf, size_t cap) {
+    fs_err_t err = fs_open(&e->file, who, tmp,
+                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    if (err != FS_OK)
+        return err;
+    size_t pos = 0, n;
+    while (err == FS_OK && (n = editor_export(ed, &pos, buf, cap)) > 0) {
+        size_t wrote;
+        err = fs_write(&e->file, buf, n, &wrote);  // short: FS_NOSPC, the card full
+        if (err == FS_OK && wrote != n)
+            err = FS_NOSPC;
+    }
+    fs_err_t cr = fs_close(&e->file);
+    if (err == FS_OK)
+        err = cr;
+    if (err != FS_OK)
+        fs_remove(who, tmp);
+    return err;
+}
+
+// `from`, which holds a whole copy, renamed over `to` in one step. A card too full for that
+// (a replace wants room for names) has `to` go first: `from` is the copy meanwhile.
+static fs_err_t install(const fs_cred_t *who, const char *from, const char *to) {
+    fs_err_t err = fs_rename(who, from, to, FS_RENAME_REPLACE);
+    if (err == FS_NOSPC && fs_remove(who, to) == FS_OK)
+        err = fs_rename(who, from, to, 0);
+    return err;
+}
+
+// The .~save that a failed save of ours left, older than what has just been written.
+static void drop_alt(edit_t *e, const fs_cred_t *who) {
+    if (!e->alt_left)
+        return;
+    alt_name(e->alt, sizeof(e->alt), e->path, e->alt_left);
+    fs_err_t err = fs_remove(who, e->alt);
+    if (err == FS_OK || err == FS_NOENT)        // else after a later save
+        e->alt_left = 0;
+}
+
 // Ctrl-S (fsedit.h). `buf`: the host's terminal buffer, free while a key is handled (nothing is
 // drawn meanwhile).
+//
+// The text is written under a temporary name and renamed over the file in one step, so at every
+// moment the last text saved is whole under one name or another, whatever fails and whenever the
+// power goes. While <file>.~edit alone holds such text (`kept`), the new text is written beside it
+// and renamed over it first: never over it in place, and never removed before.
 static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     shell_t *sh = fshost_shell(h);
     edit_t *e = arg;
     editor_t *ed = fsedit_editor(v);
-    char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
+    char tmp[TMP_LEN];
     char msg[PATH_LEN + 96];    // whole: editor_message() cuts it on a character boundary (#886)
-    snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
+    tmp_name(tmp, sizeof(tmp), e->path);
     files_note_change(sh, e->path);
     files_note_change(sh, tmp);
     if (!sdcard_mount(NULL)) {
@@ -127,64 +194,79 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     }
     const fs_cred_t *who = files_cred(sh);
     files_hold_t hold = files_hold();
-    // A new file only: <file>.~edit that isn't ours is someone's file, not a leftover (#539).
-    // A short write is FS_NOSPC: the card is full. Private while it is written: it takes the
-    // saved file's mode before the rename (fs_take_mode(), permissions.md §5).
-    const unsigned excl = FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE;
-    fs_err_t err = fs_open(&e->file, who, tmp, excl);
-    if (err == FS_EXIST && e->tmp_ours && fs_remove(who, tmp) == FS_OK)
-        err = fs_open(&e->file, who, tmp, excl);
+    // Nothing on another card is ours, nor is a name that has been emptied since.
+    uint64_t size;
+    fs_time_t mtime;
+    bool dir;
+    if (now != e->card) {
+        e->card = now;              // what this save leaves there is ours on the next one
+        e->kept = false;
+        e->alt_left = 0;
+    } else if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
+        e->kept = false;
+    }
+    const char *written = tmp;
+    fs_err_t err = FS_EXIST;
+    int n = 0;
+    if (!e->kept) {
+        err = write_text(e, who, tmp, ed, buf, cap);
+    } else {
+        while (err == FS_EXIST && n < ALT_MAX) {
+            alt_name(e->alt, sizeof(e->alt), e->path, ++n);
+            err = write_text(e, who, e->alt, ed, buf, cap);
+        }
+        written = e->alt;
+        files_note_change(sh, written);
+        if (err == FS_OK && e->alt_left == n)    // that one had gone: its name is this save's
+            e->alt_left = 0;
+    }
     if (err == FS_EXIST) {
         files_release(hold);
         snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
-                 path_basename(tmp));
+                 path_basename(written));
         fsedit_saved(v, false, msg);
         return;
     }
     if (err == FS_OK) {
-        size_t pos = 0, n;
-        while (err == FS_OK && (n = editor_export(ed, &pos, buf, cap)) > 0) {
-            size_t wrote;
-            err = fs_write(&e->file, buf, n, &wrote);  // short: FS_NOSPC, the card full
-            if (err == FS_OK && wrote != n)
-                err = FS_NOSPC;
+        // The file is replaced only when its mode (and for root its owner) was read and given
+        // to the new one: failing that, it stays. With no file there, a kept .~edit has them.
+        bool gone = e->kept && stat_at(who, e->path, &dir, &size, &mtime) == FS_NOENT;
+        err = fs_take_mode(who, written, gone ? tmp : e->path, FS_MODE_FILE);
+        if (err == FS_OK && written == e->alt) {
+            err = install(who, e->alt, tmp);
+            if (err == FS_OK)
+                written = tmp;
         }
-        fs_err_t cr = fs_close(&e->file);
         if (err == FS_OK)
-            err = cr;
+            err = install(who, written, e->path);
         if (err != FS_OK) {
-            fs_remove(who, tmp);
-        } else {
-            // The old one is removed first, as FatFs couldn't rename over a file. If the rename
-            // then fails, the text is safe under the temporary name. The old one goes only when
-            // its mode (and for root its owner) was read and given to the new one: failing
-            // that, it stays, and the text is under the temporary name, as after a failed rename.
-            err = fs_take_mode(who, tmp, e->path, FS_MODE_FILE);
-            fs_err_t ur = err == FS_OK ? fs_remove(who, e->path) : FS_OK;
-            if (ur != FS_OK && ur != FS_NOENT) {
-                fs_remove(who, tmp);
-                err = ur;
-            } else if (err != FS_OK || (err = fs_rename(who, tmp, e->path, 0)) != FS_OK) {
-                // Still "modified": quitting warns, and Ctrl-S tries again.
-                e->tmp_ours = true;
-                files_release(hold);
-                snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(tmp),
-                         fs_strerror(err));
-                fsedit_saved(v, false, msg);
-                return;
+            // The text is safe under the temporary name. Still "modified": quitting warns, and
+            // Ctrl-S tries again.
+            if (written == tmp) {
+                e->kept = true;
+                drop_alt(e, who);
+            } else {
+                drop_alt(e, who);                   // an older one of ours; it writes e->alt
+                e->alt_left = (unsigned char)n;
+                alt_name(e->alt, sizeof(e->alt), e->path, n);
             }
+            files_release(hold);
+            snprintf(msg, sizeof(msg), "only saved as %s: %s", path_basename(written),
+                     fs_strerror(err));
+            fsedit_saved(v, false, msg);
+            return;
         }
+        e->kept = false;
+        drop_alt(e, who);
     }
     files_release(hold);
     if (err == FS_OK) {
         e->card = now;                  // the file is on this card now
-        e->tmp_ours = false;            // renamed away
         remember(sh, e);                // the next save compares with this one
-    }
-    if (err == FS_OK)
         snprintf(msg, sizeof(msg), "saved, %lu bytes", (unsigned long)editor_saved_len(ed));
-    else
+    } else {
         snprintf(msg, sizeof(msg), "not saved: %s", fs_strerror(err));
+    }
     fsedit_saved(v, err == FS_OK, msg);
 }
 
@@ -289,6 +371,10 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
         return false;
     if (!stat_file(sh, e->path, true, &exists, &size))
         return false;
+    if (path_names_dir(file)) {             // `edit x/`: no file is opened or made by that name
+        shell_printf(sh, "edit: %s\n", fs_strerror(exists ? FS_NOTDIR : FS_ISDIR));
+        return false;
+    }
     e->card = files_card();
     // A save interrupted (power lost) between removing the old file and renaming the new one
     // leaves the text only in <file>.~edit: open that instead of an empty file. If the first
@@ -324,9 +410,24 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     remember(sh, e);                        // the file as opened (#539)
     if (recovered) {
         ed->modified = true;                // saving puts it under the real name
-        e->tmp_ours = true;                 // and replaces the leftover
+        e->kept = true;                     // the leftover holds the text until then
     }
-    if (finished)
+    // A .~save newer than what opened: a save that never got its name. It stays; say so.
+    bool newer_save = false;
+    for (int n = 1; n <= ALT_MAX && !newer_save; n++) {
+        uint64_t asize, osize;
+        fs_time_t amtime, omtime;
+        alt_name(e->alt, sizeof(e->alt), e->path, n);
+        newer_save = file_now(who, e->alt, &asize, &amtime) &&
+                     (!file_now(who, recovered ? tmp : e->path, &osize, &omtime) ||
+                      fs_time_after(amtime, omtime));
+    }
+    if (newer_save) {
+        char m[PATH_LEN + 96];
+        snprintf(m, sizeof(m), "%s is newer than this and may hold more: look at it before "
+                 "removing it", path_basename(e->alt));
+        editor_message(ed, m);
+    } else if (finished)
         editor_message(ed, "a finished save wasn't renamed: this is " TMP_SUFFIX
                        ", newer than the file; Ctrl-S installs it");
     else if (recovered)
@@ -344,7 +445,7 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
 // The file side and the view of one editor, the state zeroed. False, with nothing left, if
 // memory is short.
 static bool session_new(edit_t **e, fsedit_t **v) {
-    // SRAM: small (376 bytes: the path and a handle) and wiped at the end (psram.md §3.3, §5)
+    // SRAM: small (two names and a handle) and wiped at the end (psram.md §3.3, §5)
     *e = heap_zalloc_in(HEAP_EDIT, HEAP_INTERNAL, sizeof(**e));
     *v = *e ? fsedit_new(&edit_client, *e) : NULL;
     if (*e && !*v)
