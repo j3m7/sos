@@ -331,6 +331,8 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
 // else's save stays whoever saved it. There is no file at `dest` only when the look says so
 // (FS_NOENT, FS_NOPATH, FS_NOTDIR). Any other failure of the look, of the owner or of the mode
 // is returned, and the file is private still: the caller doesn't rename it then.
+// `path` must be a regular file (else FS_ISDIR, or FS_INVAL, and nothing is changed). Whether it
+// is the caller's is the caller's to ask (files_not_made()).
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh);
 // Whether `who` passes as root (FS_CRED_ROOT or FS_CRED_SYSTEM): never by its uid.
 bool fs_cred_is_root(const fs_cred_t *who);
