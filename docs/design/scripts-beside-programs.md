@@ -48,7 +48,10 @@ waits for longer or not at all, and nobody else notices.
 - **Core 0 rings for a stop also when the script is alone.** There is no tick that would find it.
 - **Core 0 says when there is news.** A place that waits is given a turn only if `core1_place_news()` was called for it. So that goes with every answer, with room in the output, and with a line, a Tab and the end at the prompt. A plain wake,
   as today, would leave the script waiting while a program computes.
-- **At the prompt a script goes on waiting after Ctrl-C,** so it mustn't count as one that is about to leave (`core1_place_leaves()`). The stop rule has to learn from core 0 that the prompt is open, as it does today.
+- **A stopped script that waits isn't about to leave.** The turns give a stopped program that waits its turn at once, because its wait ends then (`core1_place_leaves()`). A script's may not: core 0 still owes it an answer, or it is at its
+  prompt. The others would be interrupted again and again until then. For a script only the mark that takes it off core 1 counts.
+- **The runner's record of a script is the place's,** its wait for a line included, which exists once today. After Ctrl-C at the prompt core 0 takes the stop back only when the *runner* says that the script waits for a line
+  (`core1_not_in_line_wait()`), since the script's own word could be false. In a place that question has to go to the place, or a script could shake off a stop. The stop rule asks there too.
 - **Whose mistake a fault is.** In an interpreter it is the firmware's and `health` counts it. In a program it isn't. The place says which.
 
 **What is lost:** `health` warns today when a script is in one C call for long, because Ctrl-C waits for it. That rests on the 50 ms tick. With places the warning goes, as it did for programs. It never kept Ctrl-C from working: a stopped script that shows no sign of life is cut off after 10 s.
@@ -77,7 +80,8 @@ writes them at any time. So each script gets a read-only region with its own. **
 
 **How the code finds them.** `script_job`, `script_ans` and the others become names for `script_me->...`, so the code that uses them stays. `script_me` is one of the script's variables (§3.3), set by the runner. A script that damages it only harms itself,
 because the table decides what it reaches. **That holds only if nobody with privilege follows it.** The runner and core 0 take a script's memory from its place. The runner's look for a line, `script_line_sent()`, uses these names
-today and has to change, or a script could make the runner read anywhere and reset the chip. The check after the link refuses `script_me` in privileged code. On the Pico 2 W it is a constant address.
+today and has to change, or a script could make the runner read anywhere and reset the chip. What the runner looks at for a script, its stop flag
+too, it finds through the place. Such functions move to files of their own, and the check after the link refuses `script_me` in those. On the Pico 2 W it is a constant address.
 
 **Why the shared part is safe.** No script can write it. It holds the C library's locale, the stack guard's value, and which kind of task core 1 has. All of that can be read by a script today. A script reads nothing there about another script, and
 three things that would have allowed it leave the shared or writable part: the answers, the heartbeat and core 0's wake bits.
@@ -117,7 +121,8 @@ keeps for itself, and it accepts variables of the runner. It is narrowed to the 
 - **A new script** starts with a private copy of zeros, so its first turn overwrites what the last one left. One that is over has `loaded` cleared and isn't copied out.
 - **Lua's and Python's lie on either side of what both have,** each part on a 32-byte border. The linker's order changes for that. A script's region covers its own language's and the common part. What a Python script left in Python's part can't be read by a Lua script.
 - **The note about a failed check** (`trap` in `fault.c`) is written by the script just before it faults, and is cleared today whenever core 1 changes tables. A change of turns in between would lose the
-  message, even with one script. It moves into the script's own memory and is cleared at a start only.
+  message, even with one script. It moves into the script's own memory and is cleared at a start only. The fault handler finds it through the place, and
+  reads it only for a fault of that script, so a program's fault can't pick up a script's message.
 
 Cost, estimated: 1 to 2 µs for two Lua scripts, 4 to 8 with Python, in a turn of 10,000.
 
@@ -219,7 +224,7 @@ There are three kinds of hostile script. The programs in `sdk/tests/hostile` sta
 
 | Where | What |
 |---|---|
-| PC | the table for each case of §3.2, no region over another's or private memory; what core 0 does for two scripts, with requests and hashes in turn; an HTTP body in another's arena and in core 0's heap; `script_me` pointing anywhere while the script asks for a line; `fuzz_lua_bridge` with two scripts, one of which writes anything |
+| PC | the table for each case of §3.2, no region over another's or private memory; what core 0 does for two scripts, with requests and hashes in turn; an HTTP body in another's arena and in core 0's heap; `script_me` pointing anywhere while the script asks for a line; a script that says its line is done after Ctrl-C and runs on; `fuzz_lua_bridge` with two scripts, one of which writes anything |
 | QEMU | a change of turns at every instruction of two scripts, variables and registers checked after each; stop, fault and end during it; a copy with a pause in the middle |
 | dev-4 | all of the above beside the watchers. The coprocessor, which QEMU doesn't have: two scripts compute doubles while a test build ends their turns after 1 to 200 cycles in the operation |
 
