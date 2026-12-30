@@ -867,7 +867,19 @@ TEST(check_of_a_long_list_takes_many_steps) {
     CHECK(steps > 5);
 }
 
+TEST(a_file_named_with_a_slash_after_it_is_not_hashed) {
+    setup();
+    run("sha256sum /abc/");                         // as sha256sum: Not a directory
+    CHECK(strstr(err, "sha256sum: /abc/: not a directory") != NULL);
+    run("sha256sum -c /abc/");
+    CHECK(strstr(err, "sha256sum: /abc/: not a directory") != NULL);
+    card_add("/apps/list", ABC256 "  abc/\n");
+    run("sha256sum -c /apps/list");
+    CHECK(strstr(out, "abc/: missing") != NULL || strstr(out, "abc/: not a directory") != NULL);
+}
+
 TEST_MAIN(
+    RUN(a_file_named_with_a_slash_after_it_is_not_hashed);
     RUN(commands_follow_the_table_rule);
     RUN(each_algorithm_prints_the_fips_vector);
     RUN(a_card_change_stops_the_files_still_to_hash);

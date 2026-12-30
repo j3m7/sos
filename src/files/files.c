@@ -303,12 +303,13 @@ static bool resolve(shell_t *sh, const char *arg, char *out) {
     return sdcard_mount(sh);                // says why, and fails the command, if it can't
 }
 
-// What is at `path`, looked up as `who`: its kind (fs_kind_t), or -1 if the lookup failed (no
-// such name, or any other reason, as a failed f_stat() was taken before). Not inlined: the
+// What is at `path`, looked up as `who`: its kind (fs_kind_t), or minus the lookup's error (no
+// such name, or any other reason). Not inlined: the
 // fs_stat_t (296 bytes) is this frame's alone, not its callers', which go on to deeper calls.
 static __attribute__((noinline)) int kind_at(const fs_cred_t *who, const char *path) {
     fs_stat_t st;
-    return fs_stat(who, path, &st) == FS_OK ? st.kind : -1;
+    fs_err_t err = fs_stat(who, path, &st);
+    return err == FS_OK ? st.kind : -(int)err;
 }
 
 static bool is_dir(const fs_cred_t *who, const char *path) {
@@ -565,7 +566,8 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    // "x/." and "x/.." are never a new name: x/.. is there, or x isn't (as Linux says).
+    // "x/." and "x/.." are never a new name. ('..' is taken off as text: "nodir/.." says the
+    // directory exists, where Linux says there is no nodir. Nothing is made either way.)
     fs_err_t err;
     if (path_ends_in_dots(arg)) {
         err = kind_at(files_cred(sh), path) >= 0 || !strcmp(path, "/") ? FS_EXIST : FS_NOENT;
@@ -625,9 +627,12 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         const fs_cred_t *who = files_cred(sh);
         if (path_names_dir(to) && !is_dir(who, dst)) {
             int from = kind_at(who, src), at = kind_at(who, dst);
-            if (from >= 0 && (at >= 0 || from != FS_KIND_DIR || path_ends_in_dots(to))) {
+            // Any other failed lookup (permission) is the call's to report too.
+            bool missing = at == -(int)FS_NOENT || at == -(int)FS_NOPATH || at == -(int)FS_NOTDIR;
+            if (from >= 0 && (at >= 0 || (missing && (from != FS_KIND_DIR || path_ends_in_dots(to))))) {
+                // As GNU: "Not a directory", but "No such file" for a missing "x/.".
                 files_say(sh, true, cmd, ": ", to, ": ",
-                          fs_strerror(at >= 0 ? FS_NOTDIR : FS_NOENT), NULL);
+                          fs_strerror(at < 0 && path_ends_in_dots(to) ? FS_NOENT : FS_NOTDIR), NULL);
                 shell_job_failed(sh);
                 return false;
             }

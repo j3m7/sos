@@ -227,8 +227,8 @@ QUOTING
     and 'cat notes/' are refused when backup and notes are files ('not a
     directory'), and nothing is written by '> log/'. A '/.' or '/..' at the
     end means the same. ('..' is taken off the path as text: 'x/../a' is 'a',
-    whether or not there is an x.) 'gzip', 'tar', 'unzip' and 'pkg' don't look
-    at this.
+    whether or not there is an x.) 'gzip', 'tar', 'unzip', 'pkg', 'make',
+    'python', 'native', a cron task's script, scp and sftp don't look at this.
 
     '|', '>' and '>>' are always the shell's (a pipe, a redirect) unless they
     are quoted or after a backslash. So quote text that holds them, or an

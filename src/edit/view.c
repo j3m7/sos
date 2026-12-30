@@ -280,10 +280,14 @@ void view_command(shell_t *sh, int argc, char **argv) {
         files_cat(sh, "more", file);
         return;
     }
-    if (path_names_dir(file) && sdcard_mount(sh) && asdir_check(files_cred(sh), file, path) != FS_OK) {
-        shell_eprintf(sh, "more: %s\n", fs_strerror(FS_NOTDIR));
-        shell_job_failed(sh);
-        return;
+    if (path_names_dir(file)) {
+        if (!sdcard_mount(sh))
+            return;                         // said why and failed it
+        if (asdir_check(files_cred(sh), file, path) != FS_OK) {
+            shell_eprintf(sh, "more: %s: %s\n", file, fs_strerror(FS_NOTDIR));
+            shell_job_failed(sh);
+            return;
+        }
     }
     edit_view_file(sh, path, "more");
 }

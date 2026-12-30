@@ -718,8 +718,8 @@ TEST(a_trailing_slash_means_a_directory) {
         {"cp notes backup/.", "cp: backup/.: not a directory\n"},
         {"mv notes backup/", "mv: backup/: not a directory\n"},
         // cannot create regular file 'nodir/': Not a directory
-        {"cp notes nodir/", "cp: nodir/: no such file\n"},
-        {"mv notes nodir/", "mv: nodir/: no such file\n"},
+        {"cp notes nodir/", "cp: nodir/: not a directory\n"},
+        {"mv notes nodir/", "mv: nodir/: not a directory\n"},
         {"cp notes nodir/.", "cp: nodir/.: no such file\n"},
         {"cp notes/ x", "cp: notes/: not a directory\n"},
         {"mv notes/ x", "mv: notes/: not a directory\n"},
@@ -743,6 +743,7 @@ TEST(a_trailing_slash_means_a_directory) {
         {"echo hi | tee backup/", "backup/: is a directory\n"},
         // mkdir: cannot create directory 'new/.': No such file or directory
         {"mkdir new/.", "mkdir: new/.: no such file\n"},
+        // Not Linux's words (there is no nodir): ".." is taken off as text.
         {"mkdir nodir/..", "mkdir: nodir/..: already exists\n"},
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
