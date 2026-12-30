@@ -34,14 +34,31 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     memcpy(before, line, at.start);
     before[at.start] = '\0';
     words_t w;
-    const char *why = words_split(before, &w);
+    const char *why = words_split_any(before, &w);
     MUST(!why || !strcmp(why, "too many words"));
     if (at.start < len && !at.quote && !at.escape) {    // a whole word: as words_split() has it
         memcpy(before, line + at.start, len - at.start + 1);
-        MUST(words_split(before, &w) == NULL && w.n == 1 && !strcmp(w.v[0], text));
+        MUST(words_split_any(before, &w) == NULL && w.n == 1 && !strcmp(w.v[0], text));
         MUST(at.home == !!(w.kind[0] & WORD_HOME));
     }
-    if (words_split(line, &w))
+    // The operators this shell doesn't have: none of a line in quotes, and the split asks first.
+    const char *no = words_unsupported(line);
+    char quoted[1024 + 2] = "'";
+    size_t q = 1;
+    for (size_t i = 0; i < len; i++)
+        if (line[i] != '\'')
+            quoted[q++] = line[i];
+    quoted[q] = '\'';
+    quoted[q + 1] = '\0';
+    MUST(!words_unsupported(quoted));
+    memcpy(before, line, len + 1);
+    why = words_split(before, &w);
+    MUST(!no || why == no);
+    if (!no && !why)                        // so an operator character left over is text
+        for (int i = 0; i < w.n; i++)
+            MUST(!w.v[i] || !strpbrk(w.v[i], ";<&") || strpbrk(line, "'\"\\") ||
+                 (i == w.n - 1 && !strcmp(w.v[i], "&")));
+    if (words_split_any(line, &w))
         return 0;
     MUST(w.n >= 0 && w.n <= SHELL_WORDS_MAX && w.cap == SHELL_WORDS_MAX);
     MUST(w.v == w.own_v && w.kind == w.own_kind);

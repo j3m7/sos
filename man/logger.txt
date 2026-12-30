@@ -12,8 +12,8 @@ DESCRIPTION
     together; beyond that it says the message wasn't logged. Lua scripts log
     the same way with sos.log().
 
-    Quote a message that holds an apostrophe, a '|' or '>' (an '->' too) or
-    repeated spaces: logger "it's 40 -> 41" (QUOTING in 'man intro').
+    Quote a message that holds an apostrophe, one of | > < & ; (an '->' too)
+    or repeated spaces: logger "it's 40 -> 41" (QUOTING in 'man intro').
 
 SEE ALSO
     dmesg, log, who

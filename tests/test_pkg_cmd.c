@@ -61,6 +61,7 @@ static int make_steps;
 static shell_sub_result_t make_ends;
 static void (*make_does)(void);
 static unsigned makes, makes_stopped;
+static size_t held_at_make;
 static char make_cwd[SHELL_PATH_MAX];
 
 const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
@@ -80,6 +81,7 @@ shell_sub_result_t shell_sub_start(shell_t *s, shell_sub_t *sub, const char *lin
     CHECK(!bigjob_running());                   // free for what the recipes run
     snprintf(make_cwd, sizeof(make_cwd), "%s", s->cwd);
     makes++;
+    held_at_make = heap_tag_used(HEAP_FILES);
     return SHELL_SUB_RUNS;
 }
 
@@ -1922,6 +1924,11 @@ TEST(signed_here) {
     sign_with("pkg build -s k /p/foil", "a passphrase");
     CHECK(failed_calls == 0 && makes == 1 && released());
     HAS("signed by alice@sos");
+    // While make runs, an hour maybe, a signed build holds the open key and room for the signature, not more.
+    size_t signing = held_at_make;
+    make_steps = 3;
+    run("pkg build -f /p/foil");
+    CHECK(failed_calls == 0 && makes == 2 && signing > held_at_make && signing - held_at_make < 2048);
 }
 
 TEST(not_signed_and_why) {
