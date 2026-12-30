@@ -180,7 +180,9 @@ sha256sum -c <list>
 - One line per file: `<name>: OK`, `<name>: FAILED`, `<name>: missing`, `<name>: <error>`.
 - Last line: `<n> OK` and, when any, `, <n> FAILED, <n> missing, <n> unreadable, <n> unsafe,
   <n> improperly formatted` (`unreadable`: a file there but not read, `<name>: <error>`;
-  `unsafe`: names refused). Since the shell has no exit status, the result is that line. A list
+  `unsafe`: names refused). That line is the result, and the command fails (`sh` stops there)
+  wherever coreutils exits 1: a file FAILED, missing, unreadable or unsafe, no file verified, or a
+  list not read to its end; `<cmd> <file>` with a file it can't read fails too. A list
   with no usable line says `no checksums found`; one whose files were all skipped by
   `--ignore-missing` says `no file was verified`. Ctrl-C prints `stopped` instead of the counts.
 - `--ignore-missing` (GNU's name): files not on the card are skipped and not counted. Useful for
@@ -254,6 +256,8 @@ gzip [-k] [-f] [-1..-9] <file>...
 - Output to `<name>.part`, renamed when the input ended cleanly. An existing `<name>` is not
   replaced without `-f`. The input is deleted after success unless `-k` (Unix behaviour).
 - The gzip header's file name and date are ignored: the output name comes from the input name.
+- The output gets the input's mode under the mask, and root's the input's owner and group, also
+  over an existing file ([permissions.md](permissions.md) §5). `gzip` does the same.
 - Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, repeat until
   `STEP_US`. To a file the output is written when its 4 KB buffer is full, and what is left at the
   input's end, so every write but the last is a whole 4 KB (a write that doesn't begin at a
