@@ -31,10 +31,10 @@ Today `core1_user_run()` ([script-box.md](script-box.md) §3) holds core 1 from 
 | Waits for core 0's answer, or for room in its output | a loop with `wfe` in the script's own code | two calls to the runner (`ASK`, `ROOM`), so another has core 1 meanwhile |
 | Sleeps, waits for a line at the prompt | calls to the runner | the same calls |
 | Wakes core 0 | writes core 0's wake bits itself | the runner does it, in `ASK` and `ROOM` and in a call `WAKE` when output begins |
-| Stop | one flag for core 1; a timer runs Lua's `lua_tick()` in the script every 50 ms, always | a flag for each script, in its answers (§3.1); the runner has `lua_tick()` run only once a stop is asked, every 50 ms until the script ends |
-| Its heartbeat and "waits for" | one record on core 1 for all | the place's for the wait, and the beats in the script's own memory, for the stop rule |
+| Stop | one flag for core 1; a timer runs Lua's `lua_tick()` in the script every 50 ms, always | a flag for each script, in its answers (§3.1); the runner has `lua_tick()` run every 50 ms once a stop is asked, and once a second before that |
+| Its heartbeat and "waits for" | one record on core 1 for all | the place's for the wait, and the beats in the script's own memory, for the stop rule and `health` |
 
-**Why the 50 ms timer goes.** Core 1's alarm belongs to the turns now. Lua's tick only sets a hook that looks for a stop, so without a stop there is nothing to do. With one, core 0's bell takes the script off core 1, and
+**Why the 50 ms timer goes.** Core 1's alarm belongs to the turns now. Lua's tick only sets a hook that looks for a stop, so without a stop there is next to nothing to do. With one, core 0's bell takes the script off core 1, and
 the runner, before the script goes on, puts the function on its stack as it does for a noted tick today (script-box.md §3.1). It is repeated because the script may change coroutines before the hook runs. The
 alarm then has a third reason to ring, next to "a turn is over" and "a sleep ends". Python looks at a flag by itself and needs none of it.
 
@@ -43,18 +43,20 @@ waits for longer or not at all, and nobody else notices.
 
 **What has to change in the turns and stops:**
 
-- **The runner gets a look at a stop.** After a ring `core1_place_go()` goes straight back into a program that isn't marked. For a script whose stop is asked and whose 50 ms are over it returns to the runner.
+- **The runner gets a look at a stop.** After a ring `core1_place_go()` goes straight back into a program that isn't marked. For a script whose next `lua_tick()` is due it returns to the runner. Asking a stop makes it due at once.
 - **A stop is for one script.** Ctrl-C and `kill` call `core1_stop()` for scripts today, which would stop every place. They call `core1_place_stop()`. All that asks `core1_stop_asked()` for a script, on both cores, asks for this script's flag.
-- **Core 0 rings for a stop also when the script is alone.** There is no tick that would find it.
+- **Core 0 rings for a stop also when the script is alone.** The tick that comes once a second would find it late.
 - **Core 0 says when there is news.** A place that waits is given a turn only if `core1_place_news()` was called for it. So that goes with every answer, with room in the output, and with a line, a Tab and the end at the prompt. A plain wake,
   as today, would leave the script waiting while a program computes.
 - **A stopped script that waits isn't about to leave.** The turns give a stopped program that waits its turn at once, because its wait ends then (`core1_place_leaves()`). A script's may not: core 0 still owes it an answer, or it is at its
-  prompt. The others would be interrupted again and again until then. For a script only the mark that takes it off core 1 counts.
+  prompt. The others would be interrupted again and again until then. For a script only the mark that takes it off core 1 counts. A stop is news for it instead: it gets one turn soon,
+  in which a sleep or a wait for room ends, and one that still waits for core 0 goes back to waiting.
 - **The runner's record of a script is the place's,** its wait for a line included, which exists once today. After Ctrl-C at the prompt core 0 takes the stop back only when the *runner* says that the script waits for a line
   (`core1_not_in_line_wait()`), since the script's own word could be false. In a place that question has to go to the place, or a script could shake off a stop. The stop rule asks there too.
 - **Whose mistake a fault is.** In an interpreter it is the firmware's and `health` counts it. In a program it isn't. The place says which.
 
-**What is lost:** `health` warns today when a script is in one C call for long, because Ctrl-C waits for it. That rests on the 50 ms tick. With places the warning goes, as it did for programs. It never kept Ctrl-C from working: a stopped script that shows no sign of life is cut off after 10 s.
+**Once a second without a stop.** `health` warns today when a script is in one C call for long, because Ctrl-C waits for it. It goes by the script's beats, and Lua's come from the hook that the tick sets. So the runner has `lua_tick()` run once a
+second in a script that computes, by the same alarm. `health` then looks at each script's beats and waits, and not at one record for all of core 1. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
 
 **Core 1's own stack gets smaller.** It is 36 KB, because scripts and card jobs run on it. In places mode the lowest 8 KB are the four places', and the loop above them needs little. A script brings its own stack (§5), so
 places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. How much the loop and its interrupts use
@@ -69,7 +71,7 @@ isn't measured yet; `core1_stack_peak()` will say (§9, PR 3).
 | | What | Who writes | Who can read |
 |---|---|---|---|
 | **Private** | the script's registers while it stands still, the copy of its variables (§3.3), the coprocessor's state (§4), core 0's record of the script | the runner; core 0 its record | no script or program |
-| **Answers** | the job, core 0's answer, the output counter `tail`, the stop flag: 1.4 KB | core 0 | this script |
+| **Answers** | the job, where the script's memory is, core 0's answer, the output counter `tail`, the stop flag: 1.4 KB | core 0 | this script |
 | **Its own** | stack, arena, payload, output, its request, what it leaves at the end, its beats | the script | this script |
 | **Shared** | the image in flash, the code in RAM, a few read-only variables | nobody while scripts run, but for core 0's word on what core 1 does | all scripts |
 
@@ -103,7 +105,12 @@ Core 1's protection unit has 8. The table in use is that of whoever has the turn
 | a program's code, a program's data | | | | 2 |
 | **Sum** | **8** | **7** | **7** | **2** |
 
-**Eight of eight leaves nothing spare.** If one more is ever needed, stack and payload can come from one piece of the heap. It would have to be 54 KB in one piece, so it isn't done without need.
+**Eight of eight leaves nothing spare,** but no case here needs a ninth. A table with more than 8 is refused, and the script doesn't start: a region is never left out quietly. Should a later feature need one more, for instance memory that
+two of them share, this gives way, in this order:
+
+1. **Stack and payload come from one piece of the heap,** 54 KB. If no such piece is free, the stack goes into PSRAM, which frees a region as well. The price is speed or a refused start, never protection.
+2. **Code in RAM and shared variables become one region.** They lie side by side and no script can write either, but core 0 writes some of the variables, and they could then be run as code. That gives up a rule that holds today, so it needs the
+   user's yes.
 
 An address in no region faults, whether it is another script's, a program's, core 0's or a register of the chip. PSRAM's second, uncached address is in no table either. The rule of today stays: nothing can be both written and run.
 
@@ -224,7 +231,7 @@ There are three kinds of hostile script. The programs in `sdk/tests/hostile` sta
 
 | Where | What |
 |---|---|
-| PC | the table for each case of §3.2, no region over another's or private memory; what core 0 does for two scripts, with requests and hashes in turn; an HTTP body in another's arena and in core 0's heap; `script_me` pointing anywhere while the script asks for a line; a script that says its line is done after Ctrl-C and runs on; `fuzz_lua_bridge` with two scripts, one of which writes anything |
+| PC | the table for each case of §3.2, no region over another's or private memory; what core 0 does for two scripts, with requests and hashes in turn; an HTTP body in another's arena and in core 0's heap; `script_me` pointing anywhere while the script asks for a line; a script that says its line is done after Ctrl-C and runs on; a stop during a long sleep beside a program that computes; `fuzz_lua_bridge` with two scripts, one of which writes anything |
 | QEMU | a change of turns at every instruction of two scripts, variables and registers checked after each; stop, fault and end during it; a copy with a pause in the middle |
 | dev-4 | all of the above beside the watchers. The coprocessor, which QEMU doesn't have: two scripts compute doubles while a test build ends their turns after 1 to 200 cycles in the operation |
 
@@ -243,7 +250,7 @@ There are three kinds of hostile script. The programs in `sdk/tests/hostile` sta
 | `lua a \| lua b` | refused, as today | refused. It comes with pipes from program to program (multitasking.md, step 4), for both |
 | `ps` | a row for the script beside the programs' rows. Its CPU time is exact, no longer sampled | a row for each |
 | `kill <id>`, Ctrl-C | end that one only | the same |
-| `time`, `health` | the script's own time; `health` without the warning of §2 | the same |
+| `time`, `health` | the script's own time; `health` says it for each script | the same |
 | `user del` | stops the user's script and programs | all of them |
 
 The manual pages `lua`, `python`, `ps`, `cron`, `jobs` and `native` say "one at a time" or "core 1 alone" today. Each PR that changes this changes them.
@@ -262,7 +269,7 @@ Each is a pull request of its own that leaves main working. None needs a soak.
 | 1 | Core 0's record of a script in one structure, its hash included. No change in behaviour | the host tests of today | both kinds: the Lua smoke tests |
 | 2 | The mailbox in the script's own piece, the region for answers, the waits and the wake as calls, the variables sorted (§3.1, §3.3). Still one script, alone | table, fuzzer, requests | both kinds: Lua and Python tests, times against main |
 | 3 | The places' task belongs to `src/core` and no longer to native programs: rows, `kill`, names and the kind of fault for each place. Core 1's stack of 12 KB | the programs' tests | dev-4: `two-board.py`, `ends-board.py`, `kill-board.py`; the stack's depth |
-| 4 | A script as a place, one at most; access to the coprocessor with the turn; the stop without a tick; `core1_owns()` for a place | QEMU, PC | dev-4: hostile scripts beside the watcher program, times, the depth of the place's stack |
+| 4 | A script as a place, one at most; access to the coprocessor with the turn; the stop without the 50 ms tick; `core1_owns()` for a place | QEMU, PC | dev-4: hostile scripts beside the watcher program, times, the depth of the place's stack |
 | 5 | The stack in PSRAM when SRAM is short | who gets what | dev-4: times both ways |
 | **Step 2** | | | |
 | 6 | `loaded`: variables and coprocessor swapped; the limit of one goes; lookup and ping for each; several `lua -b`, `&`, cron; the manual pages | QEMU at every instruction, fuzzer with two | dev-4: all of §6.1, Python in a test build |
