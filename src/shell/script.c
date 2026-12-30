@@ -151,9 +151,13 @@ static void cwd_swap(shell_t *sh, script_t *j) {
     memcpy(j->cwd, tmp, sizeof(tmp));
 }
 
-static bool script_end(shell_t *sh, script_t *j, bool failed) {
-    if (failed)
+typedef enum { END_OK, END_FAILED, END_CUT } end_t;    // CUT: what the script printed isn't all of it
+
+static bool script_end(shell_t *sh, script_t *j, end_t how) {
+    if (how == END_CUT)
         shell_job_failed(sh);
+    else if (how == END_FAILED)
+        shell_job_failed_whole(sh);
     for (script_t **p = &live; *p; p = &(*p)->live_next)
         if (*p == j) {
             *p = j->live_next;
@@ -189,7 +193,7 @@ static bool check_step(shell_t *sh, script_t *j) {
                 shell_eprintf(sh, "sh: %s: %s; nothing ran\n", j->name, bad);
             else
                 shell_eprintf(sh, "sh: %s:%u: %s; nothing ran\n", j->name, j->next, bad);
-            return script_end(sh, j, true);
+            return script_end(sh, j, END_CUT);
         }
         j->next++;
     }
@@ -215,7 +219,7 @@ static bool line_result(shell_t *sh, script_t *j, shell_sub_result_t r) {
         shell_eprintf(sh, "sh: %s:%u: %s needs the screen; stopped\n", j->name, j->at, j->cmd);
         break;
     }
-    return script_end(sh, j, true);
+    return script_end(sh, j, j->sub.cut ? END_CUT : END_FAILED);
 }
 
 // The next command line: read, checked again and started. Blank lines and comments are passed
@@ -227,7 +231,7 @@ static bool start_next(shell_t *sh, script_t *j) {
         unsigned no = j->next;
         line_read_t r = read_line(j, buf, &bad);
         if (r == LINE_END)
-            return script_end(sh, j, false);
+            return script_end(sh, j, END_OK);
         char *cmd = NULL;
         bool may_fail = false;
         if (r == LINE_OK) {
@@ -240,17 +244,17 @@ static bool start_next(shell_t *sh, script_t *j) {
             cwd_swap(sh, j);
             if (path_only) {
                 shell_eprintf(sh, "sh: %s:%u: %s; stopped\n", j->name, no, bad);
-                return script_end(sh, j, true);
+                return script_end(sh, j, END_FAILED);
             }
         }
         if (bad && r == LINE_ERROR) {
             shell_eprintf(sh, "sh: %s: %s; stopped at line %u\n", j->name, bad, no);
-            return script_end(sh, j, true);
+            return script_end(sh, j, END_CUT);
         }
         if (bad) {                      // it passed the check: the file isn't what was checked
             shell_eprintf(sh, "sh: %s:%u: the script changed while running; stopped\n",
                           j->name, no);
-            return script_end(sh, j, true);
+            return script_end(sh, j, END_CUT);
         }
         j->next++;
         if (!cmd)
@@ -285,7 +289,7 @@ static bool script_step(shell_t *sh, void *arg, bool cancel) {
         else
             shell_eprintf(sh, "sh: %s:%u: stopped (%s)\n", j->name, j->at,
                           shell_stop_reason(sh));
-        return script_end(sh, j, true);
+        return script_end(sh, j, END_CUT);
     }
     if (j->checking)
         return check_step(sh, j);
