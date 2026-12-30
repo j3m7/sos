@@ -2618,6 +2618,34 @@ TEST(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole) {
     CHECK(!shell_job_running(&sh));
 }
 
+// A command line that waits for the output before it, its program's keys behind it in the same
+// read: they are the program's, all of them and in order, whatever a pass leaves, none a command.
+TEST(keys_behind_a_line_that_waits_reach_its_program) {
+    start(&io_backlog);
+    fake_backlog = true;
+    char in[400] = "raw\r";
+    int at = (int)strlen(in);
+    for (int i = 0; i < 300; i++)
+        in[at + i] = (char)('a' + i % 26);
+    in[at + 3] = in[at + 200] = 'F';
+    in[at + 299] = '\x11';
+    fake.in = in;
+    fake.in_len = at + 300;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    fake_backlog = false;
+    for (int i = 0; i < 40 && (i < 1 || shell_job_running(&sh)); i++)
+        shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_raw_keys, 300);
+    for (int i = 0; i < 64; i++)
+        CHECK_EQ(raw_keys_got[i], in[at + i]);
+    CHECK_EQ(n_executed, 1);
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK_EQ(sh.le.len, 0);
+}
+
 // Keys waiting for a full-screen program that is ended are not the prompt's.
 TEST(keys_held_for_an_ended_program_go_with_it) {
     start(&io_plain);
@@ -13430,6 +13458,7 @@ TEST_MAIN(
     RUN(pipe_to_more_leaves_a_full_screen_program_alone);
     RUN(a_full_raw_pass_keeps_the_keys_after_it_for_the_next);
     RUN(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole);
+    RUN(keys_behind_a_line_that_waits_reach_its_program);
     RUN(keys_held_for_an_ended_program_go_with_it);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
