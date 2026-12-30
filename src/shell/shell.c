@@ -11,6 +11,7 @@
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
 #include "shell/core1_cmd.h"
+#include "shell/ps_cmd.h"
 #include "shell/pin_cmd.h"
 #include "shell/update_cmd.h"
 
@@ -533,6 +534,7 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
+    shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
     shell_printf(sh, "core1 [stop [n]]  what runs on core 1 (a script, programs) / stop it\n");
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
 #if SOS_HAVE_FILES
@@ -3343,6 +3345,7 @@ static const shell_cmd_t commands[] = {
     {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"clocks", clocks_command, NULL, clocks_words, 0},
+    {"ps", NULL, ps_command, NULL, 0},
     {"core1", NULL, core1_command, core1_words, 0},
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},

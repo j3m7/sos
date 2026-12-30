@@ -46,4 +46,4 @@ DESCRIPTION
     The 'core1' line of 'health' says whether the task makes progress.
 
 SEE ALSO
-    lua, native, sd, jobs, kill, health
+    ps, lua, native, sd, jobs, kill, health

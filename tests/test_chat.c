@@ -863,6 +863,17 @@ TEST(names_clean_and_shown_with_the_slot) {
 
 // The log lines that say who did something name the session as messages do (alice/2); the
 // console by its name alone; a shell that isn't in the room has no name.
+TEST(a_shells_slot) {
+    setup();
+    unsigned n = 9;
+    static shell_t other;
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    CHECK(chat_slot(&sh[0], &n) && n == 0);
+    CHECK(chat_slot(&sh[1], &n) && n == 1);
+    CHECK(!chat_slot(&other, &n) && !chat_slot(NULL, &n) && n == 1);
+}
+
 TEST(chat_who_names_the_user_with_the_slot) {
     setup();
     char who[CHAT_WHO_MAX];
@@ -1096,6 +1107,7 @@ TEST_MAIN(
     RUN(nothing_delivered_in_raw_mode);
     RUN(table_full);
     RUN(names_clean_and_shown_with_the_slot);
+    RUN(a_shells_slot);
     RUN(chat_who_names_the_user_with_the_slot);
     RUN(messages_show_the_senders_slot);
     RUN(wall_is_rate_limited);

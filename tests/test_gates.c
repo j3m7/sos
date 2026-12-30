@@ -227,6 +227,7 @@ static const count_t expected[] = {
     {"files/card_job.c", 0, 0, 2, 0, 0},                 // `core1`: a card job's progress and its stop are root's
     {"files/untrusted.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
     {"files/byname_fs.c", 0, 0, 1, 0, 0},                // root's run-by-name search has no home bin, only /var/bin
+    {"shell/ps_cmd.c", 0, 0, 1, 0, 0},                   // whose a row is, in words; what is hidden is script_may_control()'s
     {"ssh/sftp_fs.c", 0, 0, 2, 0, 0},              // a client's chown is root's (permissions.md §10); a root session's changes are recorded
     {"ssh/sshc_files.c", 0, 0, 1, 0, 0},           // the client's files: root's are in /var/conf/ssh, a user's at home
     // Channels: not the user.

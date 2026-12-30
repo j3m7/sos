@@ -36,6 +36,22 @@ struct shell;
 #define CORE1_STACK (32 * 1024)         // core 1's one stack, from the heap (HEAP_CORE1)
 #define CORE1_PARK_S 30                 // idle seconds after a task before core 1 is parked
 
+// One thing that runs, for `ps` (shell/ps_cmd.c), which decides what of it whom is shown.
+enum { CORE1_ROW_RUNS, CORE1_ROW_WAITS, CORE1_ROW_ASKS, CORE1_ROW_STOPPING, CORE1_ROW_ENDS };   // ENDS: over, but not collected
+typedef struct core1_row {
+    uint32_t id;                        // core/runid.h
+    uint16_t uid;                       // who started it, and the name; NULL or "": by the uid alone
+    const char *user;
+    const struct shell *shell;          // whose job it is; NULL: none, or that has gone
+    const void *line;                   // ... and which (shell_job_owner())
+    bool cron;                          // cron started it, without a shell
+    uint8_t state;                      // CORE1_ROW_*
+    uint32_t age_s;
+    uint64_t cpu_us;                    // of core 1
+    uint32_t mem_bytes;                 // 0: not known
+    char what[176];                     // its path and arguments
+} core1_row_t;
+
 typedef struct {
     const char *name;                   // for messages: "lua", "psram test", ...
     void (*entry)(void *arg);           // runs on core 1; returns when the task is over
@@ -85,6 +101,9 @@ typedef struct {
     // Core 0, when the task was cut off, before it is over; its memory is still there. `why` is one
     // line for whoever started it: the client answers no more of its requests.
     void (*cut)(const char *why);
+    // For core1_row(): what it says of the task `i`, from 0; false past the last. A task that is alone finds its number,
+    // state and times filled in. NULL: `ps` shows the name.
+    bool (*row)(unsigned i, core1_row_t *r);
     // The `core1` command (shell/core1_cmd.c), on core 0 while the task holds core 1: say what runs,
     // and stop it, each as far as the shell's user may (docs/design/permissions.md §8). NULL: a
     // test's task, shown by its name only and not stopped.
@@ -170,6 +189,11 @@ bool core1_not_in_line_wait(void);
 const char *core1_task_name(void);
 // Seconds since the task started; 0 with none.
 uint32_t core1_task_seconds(void);
+
+// What runs, one after the other from i = 0; false past the last.
+bool core1_row(unsigned i, core1_row_t *r);
+// From a timer's interrupt on core 0: core 1 was seen at work, and counts as that for so long.
+void core1_sampled(uint32_t us);
 
 // Ask the task to stop (Ctrl-C, its shell gone, `core1 stop`). It stops at its next check.
 void core1_stop(void);

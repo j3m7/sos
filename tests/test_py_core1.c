@@ -37,6 +37,7 @@ uint64_t script_now_us(void) { return time_us_64(); }
 void core1_tick_nothing(void) {}
 void script_host_cut(const char *why) { (void)why; }
 void script_host_show(shell_t *sh) { (void)sh; }
+bool script_host_row(unsigned i, core1_row_t *r) { (void)i, (void)r; return true; }
 void script_host_stop(shell_t *sh) { (void)sh; }
 bool script_host_at_prompt(void) { return false; }
 const char *script_error(void) { return file_error; }

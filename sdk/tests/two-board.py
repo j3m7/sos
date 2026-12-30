@@ -7,7 +7,7 @@
 
 The user (--user, claude) must be allowed to run native programs, and `cc` be on the board. Build the programs first:
 `just test-sdk`, or sdk/tests/programs.sh. The screens need in_screen as well, which
-ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, cron, compile.
+ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, cron, compile, ps.
 Files go to ~/two and are removed at the end. No flashing, no restart.
 Exit status 0: every line was as it must be, and the board never restarted.
 """
@@ -31,7 +31,7 @@ ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "cron", "compile"]
+STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "cron", "compile", "ps"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -292,7 +292,8 @@ def turns():
 
     alone = sorted(spins() for _ in range(3))[1]
     say(alone > 1000, f"computes alone: {alone} ms")
-    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.5),
+    # The second: 27 to 76 % for the same code, with where the linker puts it in flash (2026-12-29).
+    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.9),
                              ("native loop", "one that computes too", 2.2)):
         with Beside(line):
             took = spins()
@@ -385,6 +386,96 @@ def compile_():
 have = [n for n in PROGRAMS if os.path.exists(f"{OUT}/{n}-O2")]
 if len(have) < len(PROGRAMS):
     sys.exit(f"not built: {sorted(set(PROGRAMS) - set(have))} (this says how: --help)")
+def rows(s):
+    """`ps` in that session: a dictionary for each row, by its number."""
+    out = s.run("ps")
+    head = re.search(r"^ *ID .*WHAT", out, re.M)
+    if not head:
+        return {}
+    found = {}
+    for line in out[head.end():].splitlines():
+        m = re.match(r" *(\d+)  (\S+) +(\S+(?: %\d)?) +(\w+) +(\S+) +(\S+) +(-|\d+ \w+)  (.*)", line)
+        if m:
+            found[int(m[1])] = dict(zip(("user", "where", "state", "age", "cpu", "memory", "what"), m.groups()[1:]))
+    return found
+
+
+def one(s, what):
+    return next(((n, x) for n, x in rows(s).items() if what in x["what"]), (0, {}))
+
+
+def seconds(cpu):
+    return float(cpu[:-1]) if re.fullmatch(r"[\d.]+s", cpu or "") else -1
+
+
+def ps():
+    """`ps`: the states, the times, the numbers and who sees the path."""
+    say("nothing runs" in r.run("ps"), "ps with nothing")
+    with Beside("native loop"):                     # alone, it has one turn without an end
+        n, a = one(r, "/loop")
+        began = time.monotonic()
+        time.sleep(4)
+        m, b = one(r, "/loop")
+        took = time.monotonic() - began
+        say(n == m >= 100 and a["state"] == b["state"] == "runs" and abs(seconds(b["cpu"]) - seconds(a["cpu"]) - took) < 0.5,
+            f"computes alone: {a} and {took:.1f} s later {b}")
+        t = threading.Thread(target=lambda: p.run("native sleeps for-ever", 60))
+        t.start()
+        time.sleep(3)
+        all_ = rows(r)
+        k, w = one(r, "/sleeps")
+        say(len(all_) == 2 and k > n and w["state"] == "waits" and seconds(w["cpu"]) < 0.3, f"one that waits: {k} {w}")
+        say(w["user"] == args.user and w["where"].isdigit() and w["where"] != b["where"], f"each in its session: {all_}")
+        say(all_[n]["what"].endswith("/loop"), "root sees another's path")
+        stop("sleeps")
+        t.join()
+        t = threading.Thread(target=lambda: p.run("native ask", 60))
+        t.start()
+        time.sleep(1.5)
+        k2, w = one(r, "/ask")
+        say(k2 > k and w["state"] == "asks", f"one that asks: {k2} {w}")
+        stop("ask")
+        t.join()
+        stop("loop")
+    r.run("cd /home/%s/two" % args.user)
+    p.run("native loop &")                          # in the background
+    time.sleep(1)
+    n, a = one(p, "/loop")
+    say(re.fullmatch(r"\d+ %1", a.get("where", "")), f"a job: {n} {a}")
+    p.run("kill %1")
+    time.sleep(1.5)
+    box = []
+    t = threading.Thread(target=lambda: box.append(r.run("lua -e 'while true do end'", 60)))
+    t.start()                                       # root's, which others see but for its text
+    time.sleep(3)
+    mine = list(rows(p).values())
+    say(len(mine) == 1 and mine[0]["user"] == "root" and mine[0]["what"] == "-" and mine[0]["state"] == "runs" and
+        1.5 < seconds(mine[0]["cpu"]) < 4 and "while" not in str(mine), f"root's script, as {args.user} sees it: {mine}")
+    second = shell("root")
+    say("while true" in str(rows(second)), f"and root: {rows(second)}")
+    second.run("core1 stop")
+    t.join()
+    t = threading.Thread(target=lambda: box.append(r.run("sd health", 60)))
+    t.start()                                       # a card job: it may be over before one sees it
+    seen = {str(x) for _ in range(8) for x in rows(second).values()}
+    t.join()
+    print("      a card job, if it was seen:", seen, flush=True)
+    second.close()
+    out = p.run("cron add every 6h -- native two/sleeps for-ever")
+    m = re.search(r"entry (\d+)", out)
+    if m:
+        p.run(f"cron run {m[1]}")
+        time.sleep(3)
+        n, a = one(p, "/sleeps")
+        say(a.get("where") == "cron", f"cron's: {n} {a}")
+        stop("sleeps")
+        time.sleep(1.5)
+        p.run(f"cron del {m[1]}")
+    else:
+        say(False, f"cron add: {out!r}")
+    say("nothing runs" in r.run("ps"), "ps with nothing, at the end")
+
+
 p, q, r = shell(args.user), shell(args.user), shell("root")
 if "no such" not in p.run("ls two"):
     sys.exit("~/two is there already: from a run that was stopped? Remove it first")
@@ -404,7 +495,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "cron": cron, "compile": compile_}[step]()
+        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "cron": cron, "compile": compile_, "ps": ps}[step]()
 finally:
     for s in (p, q, r):
         s.close()

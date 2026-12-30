@@ -59,6 +59,7 @@ bool core1_owns(const void *p, size_t len) { (void)p, (void)len; return true; }
 void core1_stop(void) { core1_task.stop = true; }
 void script_host_cut(const char *why) { (void)why; }
 void script_host_show(struct shell *sh) { (void)sh; }
+bool script_host_row(unsigned i, struct core1_row *r) { (void)i, (void)r; return true; }
 void script_host_stop(struct shell *sh) { (void)sh; }
 bool script_host_at_prompt(void) { return false; }
 void fault_test(const char *how);

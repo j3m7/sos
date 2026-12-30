@@ -1205,6 +1205,13 @@ void sshd_who_detached(shell_t *sh) {
     }
 }
 
+unsigned sshd_detached_number(const shell_t *sh) {
+    for (unsigned n = 0; n < SOS_SSH_MAX_DETACHED; n++)
+        if (detach_get(n) && &detach_get(n)->sh == sh)
+            return n + 1;
+    return 0;
+}
+
 void sshd_status(shell_t *sh) {
     if (!server) {
         shell_printf(sh, "sshd: not running\n");
