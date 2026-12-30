@@ -4,7 +4,9 @@
 // ECDSA over secp256k1, checking only: the signature picotool puts on an image
 // (docs/design/ota.md §8). wolfCrypt has the curve, but only with WOLFSSL_CUSTOM_CURVES, and that
 // also makes TLS offer it and take certificates that bring their own curve parameters. So this is a
-// check of its own on wolfCrypt's big numbers, with nothing in it for TLS or SSH to find.
+// check of its own on wolfCrypt's big numbers, with nothing in it for TLS or SSH to find. Signing
+// (core/k1key.h) uses wolfCrypt's curve, patched to stay out of TLS; this checks what it made, and shares
+// no curve code with it.
 //
 // Everything here is public: it takes no care to hide what it computes. Don't use it with a secret.
 

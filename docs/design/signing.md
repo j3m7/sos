@@ -1,9 +1,8 @@
 # Signing firmware on the board: design note
 
-Status (2026-12-29): **agreed, nothing is built yet.** The user asked for a board that makes a signing key, signs a
+Status (2026-12-29): **built, and tried on both boards (§11).** The user asked for a board that makes a signing key, signs a
 `sos.bin` with it and checks signatures, in the standard image, with wolfSSL patched so that the curve stays out of
-TLS, and with keys and images that the PC's tools take and make too. The rest of §2 was recommended here, and taken with the user's go-ahead to build it. The wolfSSL
-patch (§4), the key file (§5) and the sealing (§6) were tried on a PC; nothing has run on a board. It
+TLS, and with keys and images that the PC's tools take and make too. The rest of §2 was recommended here, and taken with the user's go-ahead to build it. It
 builds on [ota.md](ota.md) §8 and changes what that section says about wolfCrypt's curve.
 
 ## 1. The problem
@@ -238,7 +237,9 @@ seals made 824 bytes of blocks.
 alice@sos> verify sos-signed.bin
 SOS v0.3.0-12-g3deb7df34a01, for a Pico Plus 2 W with an Adalogger
 hash:       verified
-signature:  verified, key 91c2e04d... (the running firmware's)
+signature:  verified
+key:        91c2e04d... (all 64 digits)
+            the running firmware's, in boot key slot 0
 this board: 'update install' would take it
 ```
 
@@ -292,11 +293,12 @@ board that only you ever connect to could meet it. Whether it may is a decision 
 
 | | |
 |---|---|
-| Image, Plus 2 W | 1,080 B for the curve. The commands and the sealing: to be measured |
-| Image, standard Pico 2 W | to be measured, and more: `updimg.c`, `updrules.c` and `k256.c` are built today only with slots and a card, so this build gains them as well. They move to every build with a card |
-| Static RAM | none for the curve |
-| Heap for one call, most | 32 KB on both boards, in SRAM (the trial on a PC had 6.5 KB) |
-| Stack of core 0, most | 2.7 KB of its 8, interrupts included |
+| Image, Plus 2 W | 20.2 KB for all of it |
+| Image, standard Pico 2 W | 23.6 KB: `updimg.c`, `updrules.c` and `k256.c`, built before only with slots and a card, are now in every build with a card |
+| Image, `pico2w-ota` | 16.9 KB |
+| Static RAM | none |
+| Heap for one call, most | 32 KB on both boards, in SRAM (the trial on a PC had 6.5 KB); 46 KB for `sign`, with its files |
+| Stack of core 0, most | 2.7 KB of its 8 for the calls alone, interrupts included; 4.3 KB with `sign`, `verify` and SSH |
 
 **Measured on 2026-12-29** with `k1time 20`, twice, on release images at 150 MHz: the longest time that core 0 was held.
 
@@ -308,12 +310,14 @@ board that only you ever connect to could meet it. Whether it may is a decision 
 | `k256_verify()` | 421 ms | 195 ms |
 
 - **So nothing is split:** no call takes 500 ms.
+- **A whole `sign`** took 21 s on a Pico 2 W for an image of 2.6 MB, and 9 s on a Plus 2 W for one of 2.0 MB. Pings every 0.2 s all came
+  back meanwhile, the slowest after 66 ms.
 - **Time mattered most.** One `sign` has four long calls on core 0, and nothing else runs during each: the public key from the private one, the
   signature, and `k256_verify()` twice (§6, steps 5 and 6). Each is a step of the job of its own.
 - **If one had taken longer than 500 ms,** wolfCrypt's multiplication would have been split into steps, which is a larger patch. Core 1's runner isn't an easy way out: a card job
   allocates nothing there ([card-jobs.md](card-jobs.md) §4) and wolfCrypt allocates throughout, the random generator answers only on core 0, and
   `sign` would be refused while a script runs.
-- **The smallest room** is the `pico2w-ota` build's: 1,925 KB of 2,016 on 2026-12-27.
+- **The smallest room** is the `pico2w-ota` build's: 1,936 KB of 2,016 with this, on 2026-12-29.
 
 ## 10. Tests
 
@@ -341,10 +345,10 @@ Each is a pull request that leaves `main` working.
 | # | What | Done when |
 |---|---|---|
 | 1 | The patch, its tests, and a test command that times a key and a signature | **Done:** both boards measured, and the multiplication needn't be split (§9) |
-| 2 | `verify`, with the reader of key files (which needs step 1's curve), §6's size table, and the sources moved to every build with a card | it names each kind of key, and agrees with `update install` on the images of ota.md §10 |
-| 3 | `signkey` | `picotool` signs with a board's key, and `signkey` prints the same hash as `make-sign-key.sh` for a PC's |
-| 4 | `sign` | a Plus 2 W installs an image that a Pico 2 W signed, and the other way round |
-| 5 | man pages, a runbook, and the notes this changes: ota.md §8, "Signed builds" in development.md, `k256.h`'s comment | |
+| 2 | `verify`, with the reader of key files (which needs step 1's curve), §6's size table, and the sources moved to every build with a card | **Done:** it names each kind of key, and said what `update install` then did, in the host tests and on both boards |
+| 3 | `signkey` | **Done:** `picotool` signed with a key from each board, and `signkey` prints the hash that openssl gives |
+| 4 | `sign` | **Done:** a Plus 2 W installed an image that a Pico 2 W signed, and the other way round; each kept it after its trial |
+| 5 | man pages, a runbook, and the notes this changes: ota.md §8, "Signed builds" in development.md, `k256.h`'s comment | **Done** |
 
 Step 2 is useful by itself: it needs no key made on a board.
 

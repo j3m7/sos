@@ -89,6 +89,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If
   it doesn't come up healthy, the board goes back to the firmware from before. A Pico 2 W is
   updated over USB.
+- **Signing firmware on the board:** `signkey` makes a signing key, `sign` signs an image for either board, and
+  `verify` checks one and says whose signature it has, with the files that picotool and openssl use.
 - **Looking after itself:**
   - a system log, kept in memory and rotated to files on the card;
   - a watchdog and crash reports;
@@ -222,6 +224,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
 | [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |
 | [Securing a board](docs/security/README.md) | the root secret in OTP and secure boot: design, decisions, runbooks |
+| [Signing firmware on a board](docs/signing-on-a-board.md) | the runbook: a key, a signed image and its installation, without a PC |
 | [Testing policy](docs/testing.md) | what to test and when: the host tests, board runs, soaks, merging |
 | [Development environment](docs/development.md) | dependencies outside the repository, VMs, SWD debugging, signed builds, the flash guard |
 | [Reference documentation](docs/README.md) | datasheets and manuals for the hardware and SDK |

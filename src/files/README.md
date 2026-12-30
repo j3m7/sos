@@ -409,6 +409,16 @@ never used again. Core 0 only; TLS, SSH and Lua's `sos.hash` stay on wolfCrypt. 
 `tests/test_sha256hw.c` (and `test_sha256hw_broken`, the same file built for a broken block)
 over `tests/fake_sha256.c`, a fake `pico_sha256` made with wolfCrypt.
 
+## `verify.c`, `signkey.c`, `sign.c`: firmware images and signing keys
+
+[Design](../../docs/design/signing.md). Three jobs over the same parts: `imgread.c` reads an image through a
+sector at a time (its shape by `core/updimg.c`, its board and largest size by `core/updboard.c`, its hash), and
+`keyload.c` reads a key file (`core/keyfile.c`, which also writes them), works out the public half
+(`core/k1key.c`) and wipes it. `core/updtrust.c` says what the board makes of a key, for `update install` too. Each call that takes up to 0.4 s
+is a step of its own. `sign` shows and writes no signature that `core/k256.c` hasn't found right. `tests/test_verify.c`,
+`test_signkey.c` and `test_sign.c` run them from typed lines (`tests/sign_fixture.h`), and `tools/sign-cross.sh` compares
+`sign` with picotool on every image `tools/features.sh` builds.
+
 ## `sums_parse.c`: checksum lists (pure C, host tested and fuzzed)
 
 How a name is shown (GNU's `\` escape for `\n`, `\r` and `\\`; other control

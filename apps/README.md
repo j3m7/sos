@@ -42,6 +42,8 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 `PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
+On a board, `pkg pack <directory>` makes one from the same `PKG.in`, unsigned (`man pkg`).
+
 `just packages` builds Tetris, `pmail` and `cc` first, makes all the packages, and ends with the new ones and their directory:
 
 | | |

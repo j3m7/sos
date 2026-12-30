@@ -3,9 +3,10 @@
 Status (2026-12-24): **built**: `irc`, `irc setup`, `man irc`, in the firmware.
 
 **Since 2026-12-29 the firmware has no IRC client** (#1886). `irc` is a program, [apps/irc](../../apps/irc/README.md), for a Pico
-Plus 2 W; it has the session and the conversations of the client described here, and so what §2 (rows 1 to 5a) and §3 say
-of them. The command's screen, its saved settings (§4) and its build option are gone; `~/irc.conf` files stay on cards,
-unread. §5 and §6 are the built-in client's.
+Plus 2 W. It uses the session and the conversations written for the client described here. This note is the built-in
+client's and doesn't describe the program, which differs: it isn't ended when its SSH session drops (row 1: it stays
+connected in the detached shell, until `attach` picks it up or it is killed), saves no settings (§4), has no list of
+conversations (row 5) and keeps 32 KB of lines. `~/irc.conf` files stay on cards, unread.
 
 ## 1. What it is
 

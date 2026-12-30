@@ -24,6 +24,16 @@ pack --key "$d/key" files tui airfoils foil geom vlm vpnconf web "$@" > /dev/nul
 cp "$d/key.pub" "$d/repo/"
 PKG_PACKED=$d/repo "$test" the_apps_as_packed
 
+# `pkg pack` on the board makes the same PKG from the same files. (Their tests, which no package has, stay out.)
+mkdir "$d/src"
+for app in files tui airfoils foil geom vlm mailfilter vpnconf web; do
+    echo "$app" >> "$d/src/apps"
+    git -C "$(dirname "$pack")" ls-files -- "$app" | grep -v "^$app/tests/" > "$d/src/$app.files"
+    tar cf - -C "$(dirname "$pack")" -T "$d/src/$app.files" | tar xf - -C "$d/src"
+    tar xzOf "$d/repo/$app"-[0-9]*.tgz "apps/$app/PKG" > "$d/src/$app.PKG"
+done
+PKG_SOURCES=$d/src "$test" the_apps_packed_here
+
 # Another key's signature isn't taken for this one's.
 ssh-keygen -q -t ed25519 -N '' -C 'another' -f "$d/key2"
 if pack --key "$d/key2" tui > /dev/null 2> "$d/err"; then

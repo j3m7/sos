@@ -1,0 +1,52 @@
+NAME
+    signkey - make a key for signing firmware, or show one's hash
+
+SYNOPSIS
+    signkey <key.pem>
+    signkey new <key.pem>
+    signkey public <key.pem>
+
+DESCRIPTION
+    A firmware signing key says who made an image. It is a file as the PC's
+    tools have it (PEM, the curve secp256k1): 'picotool seal' and openssl take
+    a key made here, and this takes one of theirs, or its public half.
+
+    signkey <key.pem>
+        Prints the key's hash: what 'bootkey' and 'verify' show, a board's boot
+        key slots hold, and boards.conf takes.
+
+    signkey new <key.pem>
+        Makes a key, in a file that only you can read, and prints its hash. A
+        file that is there already is never replaced. Not if the health checks
+        of the random generator have failed.
+
+    signkey public <key.pem>
+        Prints the public half, to give to others:
+
+            alice@sos> signkey public sos-sign.pem > sos-sign.pub.pem
+
+    A key named 'new' or 'public' is given as './new'.
+
+KEEPING IT
+    Whoever can read the file can sign with it. It has no password, as
+    picotool takes none, and it isn't tied to this board. So:
+
+    - Copy it somewhere safe: scp root@<device-ip>:sos-sign.pem .
+      A board that trusts only this key takes no other firmware, and the key
+      can't be made again.
+    - Use an encrypted card ('sd format'). On a plain one, whoever has the card
+      has the key. 'signkey new' warns.
+    - Make it as root. An app that you start can read your files.
+    - A board that trusts a key had better not keep it: who gets into the
+      board can then make firmware for it. 'signkey' warns. Sign on another
+      board, and copy the image and the public half.
+
+    A key with a password is refused; 'openssl ec' on a PC takes it off.
+
+EXAMPLES
+    signkey new sos-sign.pem
+    signkey sos-sign.pem
+    sign sos.bin sos-signed.bin sos-sign.pem
+
+SEE ALSO
+    sign, verify, bootkey, update, secret

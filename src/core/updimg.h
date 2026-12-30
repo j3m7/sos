@@ -60,4 +60,25 @@ uint32_t updimg_last_block(const uint8_t *head, uint32_t limit);
 // end within them. The image ends with it.
 uint32_t updimg_block_len(const uint8_t *block, uint32_t have);
 
+// Was a finished image sealed again (docs/design/signing.md §6.1)? `picotool seal` on a .bin appends a
+// block, where the one there should go, and updimg_parse() says UPDIMG_SHAPE. `block`: the file from
+// updimg_last_block(head, size + UPDIMG_TAIL) on, of which `have` bytes are given.
+bool updimg_sealed_again(const uint8_t *block, uint32_t have);
+
+// Signing (docs/design/signing.md §6): the last block written anew, as picotool writes it. What lies
+// before it stays as it is.
+#define UPDIMG_BLOCK_MAX 244u
+#define UPDIMG_SIGN_ADDS 152u           // to the length of an image that isn't signed
+typedef struct {
+    uint32_t at;                        // where in the file it goes: the file ends with it
+    uint32_t len;
+    uint32_t hashed;                    // the hash is of the file up to `at`, and of so many bytes here
+    uint8_t block[UPDIMG_BLOCK_MAX];
+} updimg_signed_t;
+// For an image that updimg_parse() took, signed already or not. `old`: its last block, which starts at
+// updimg_last_block(). The signature and the hash are missing.
+void updimg_sign_start(const uint8_t *head, const uint8_t *old, const updimg_t *img,
+                       const uint8_t pubkey[64], updimg_signed_t *out);
+void updimg_sign_finish(updimg_signed_t *out, const uint8_t hash[32], const uint8_t sig[64]);
+
 #endif

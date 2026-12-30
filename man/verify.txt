@@ -1,0 +1,47 @@
+NAME
+    verify - check a firmware image, and see whose signature it has
+
+SYNOPSIS
+    verify <image>
+    verify <image> <key.pem>
+
+DESCRIPTION
+    Reads a build's sos.bin through and says which version it is, for which
+    board, whether it is whole, and who signed it:
+
+        alice@sos> verify sos.bin
+        SOS v0.3.0, for a Pico Plus 2 W with an Adalogger
+        hash:       verified
+        signature:  verified
+        key:        <64 hexadecimal digits>
+                    the running firmware's, in boot key slot 0
+        this board: 'update install' would take it
+
+    'key' is the key's hash, as 'bootkey' and tools/make-sign-key.sh print
+    it, and below it what this board knows of that key. The public development
+    keys get a warning: anyone can sign with them. An image without a
+    signature says so: nothing vouches for it.
+
+    The last line follows the rules of 'update install'. A build without that
+    command leaves it out.
+
+    With <key.pem>, a key file (public or private, in PEM form), the image must
+    also be signed with that key. The other half of a private key is worked out
+    from it. Such a file should be yours alone: 'chmod 600'.
+
+    It fails (its status, for scripts) if the hash or the signature is wrong,
+    or if the file is no SOS image: an .elf, a .uf2, a copy of an update slot.
+    With <key.pem> it also fails for another key's signature and for none.
+
+    Nothing is written. Ctrl-C stops it.
+
+    "sealed again by picotool": 'picotool seal' on a finished sos.bin adds a
+    second seal, which SOS doesn't take. Seal the build's sos.unsealed.elf
+    instead, or use 'sign' on the sos.bin from before.
+
+EXAMPLES
+    verify sos.bin
+    verify sos.bin release-key.pub.pem
+
+SEE ALSO
+    sign, signkey, update, bootkey, version, sha256sum
