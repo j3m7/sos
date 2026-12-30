@@ -318,6 +318,8 @@ static bool ping_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {               // Ctrl-C, or the session ended (output then goes nowhere)
         if (r->state != P_RESOLVING)
             summary(sh, r);
+        if (!r->stats.received)     // no answer until then: failed, as on Linux
+            shell_job_failed_whole(sh);
         run_free(r);
         return false;
     }
