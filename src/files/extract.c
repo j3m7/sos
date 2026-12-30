@@ -9,9 +9,9 @@
 // refused), the joined path checked to stay under the target, the file layer's test on every
 // create, never the archive itself. The paths this run created are kept as hashes. The same name
 // twice: the later one wins, as Unix tar; a name differing only in case is another file (a name
-// is its bytes on the card). An existing file not made by this run is not replaced without the
-// command's force flag, `tar`'s -f
-// (FS_RENAME_REPLACE: in one step, so that the name always has the old file or the new one).
+// is its bytes on the card). `tar x` replaces an existing file, unless -k; `unzip` only with -o.
+// A file is replaced by a whole one (FS_RENAME_REPLACE: in one step, so that the name always has
+// the old file or the new one).
 //
 // Lookups (#681): each costs a read of the directory (under FatFs, which had no directory index,
 // from its start, so a large directory's extraction grew with the square of its size). A new file
@@ -280,7 +280,7 @@ static bool seen_put(shell_t *sh, extract_t *x, uint64_t h) {
         if (b < x->seen_blocks)             // in SRAM only if it leaves heap_reserve()
             p = heap_alloc_in(HEAP_FILES, HEAP_BULK, EXTRACT_SEEN_BLOCK * sizeof(*p));
         if (!p) {
-            if (!x->said_seen) {
+            if (!x->said_seen && !x->tar && !x->force) {     // tar's choice doesn't turn on it
                 progline_clear(&x->prog, sh);
                 shell_eprintf(sh, "%s: too many names to remember (%u): from here an existing "
                                   "file is replaced only with %s\n",
@@ -723,7 +723,7 @@ typedef enum {
     WAY_CLEAR,                      // nothing at x->dest
     WAY_SKIP,                       // skipped and said why, or a directory merged into
     WAY_OURS,                       // a directory entry for a directory this run made: merged
-    WAY_REPLACE,                    // a file this run made, or -f: replace it (x->replace set)
+    WAY_REPLACE,                    // to be replaced (x->replace set for a file entry)
 } way_t;
 
 // What is at x->dest, and what to do about it. For a directory entry its identity goes into
@@ -743,7 +743,10 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     }
     bool ours = seen_has(x, x->dest);       // made by this run (a name is its bytes)
     bool is_dir = kind == FS_KIND_DIR;
+    bool swaps = x->tar && x->force;
     if (dir) {
+        if (!is_dir && swaps)
+            return WAY_REPLACE;             // place() removes it
         ours = ours && is_dir && dir_made(x);
         if (!is_dir)
             extract_skip(sh, x, name, "a file is in the way");
@@ -751,8 +754,12 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
             narrow_existing(x, files_cred(sh), &x->entry);
         return ours ? WAY_OURS : WAY_SKIP;  // an existing directory: merged
     }
-    if (is_dir) {
+    if (is_dir && !swaps) {
         extract_skip(sh, x, name, "is a directory");
+        return WAY_SKIP;
+    }
+    if (x->tar && !x->force) {              // -k: also what this run wrote, as GNU tar
+        extract_skip(sh, x, name, "exists, kept (-k)");
         return WAY_SKIP;
     }
     if (!ours && !x->force) {
@@ -823,10 +830,10 @@ static __attribute__((noinline)) fs_err_t far_open(shell_t *sh, extract_t *x) {
     return err;
 }
 
-// Whether the file at x->part is still the temporary this run made in the target directory:
+// Whether the file at x->part is still the temporary this run made:
 // FS_OK; FS_NOENT when the name has another file by now, or none; else why the card didn't say.
 // The fs_stat_t is this frame's alone (as extract_kind_at()).
-static __attribute__((noinline)) fs_err_t far_ours(const fs_cred_t *who, const extract_t *x) {
+static __attribute__((noinline)) fs_err_t part_ours(const fs_cred_t *who, const extract_t *x) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, x->part, &st);
     if (err != FS_OK)
@@ -908,6 +915,11 @@ void extract_entry(shell_t *sh, extract_t *x) {
     extract_entry_more(sh, x);
 }
 
+static void next(extract_t *x, extract_stage_t stage) {
+    x->stage = stage;
+    x->placing = true;
+}
+
 // EXTRACT_PLACE: the entry's directories, then its own, or its .part opened.
 static void place(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
@@ -930,6 +942,14 @@ static void place(shell_t *sh, extract_t *x) {
         // (permissions.md §3), and open to the extractor until its entries are in.
         fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
+        if (way == WAY_REPLACE) {           // not a directory: gone now, ours made the next pass
+            err = fs_remove(who, x->dest);
+            if (err == FS_OK)
+                next(x, EXTRACT_PLACE);
+            else
+                extract_skip(sh, x, name, fs_strerror(err));
+            return;
+        }
         if (way == WAY_OURS)                // made earlier in this run (make_parents(), or an
             dir_from(sh, x, e, true);       // earlier entry): this entry's, as GNU tar
         if (way != WAY_CLEAR)
@@ -956,6 +976,13 @@ static void place(shell_t *sh, extract_t *x) {
     fs_err_t err = x->far ? far_open(sh, x)     // extract_entry() saw that its name fits
                           : fs_open(&x->out, who, x->part,
                                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    if (err == FS_OK && !x->far) {      // which file this run made (far_open() keeps its own)
+        err = fs_file_id(&x->out, &x->id);
+        if (err != FS_OK) {             // the handle went stale: the card is another by now
+            fs_close(&x->out);
+            fs_remove(who, x->part);
+        }
+    }
     if (err != FS_OK) {
         if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
             say_with(sh, x, name, part_shown(x), "exists (move or remove it)");
@@ -979,18 +1006,13 @@ static void place(shell_t *sh, extract_t *x) {
 // The current entry's .part, closed, is deleted. One that can't be is said: a later run would find
 // it in its way.
 static void drop_part(shell_t *sh, extract_t *x) {
-    // In the target directory: only while it is the file this run wrote (gone, or another file
-    // by now, is FS_NOENT: nothing to delete; and one the card can't tell of is left, and said).
-    fs_err_t err = x->far ? far_ours(files_cred(sh), x) : FS_OK;
+    // Only while it is the file this run wrote (gone, or another file by now, is FS_NOENT: nothing
+    // to delete; and one the card can't tell of is left, and said).
+    fs_err_t err = part_ours(files_cred(sh), x);
     if (err == FS_OK)
         err = fs_remove(files_cred(sh), x->part);
     if (err != FS_OK && err != FS_NOENT)
         say_with(sh, x, x->entry.name, part_shown(x), "is left (remove it)");
-}
-
-static void next(extract_t *x, extract_stage_t stage) {
-    x->stage = stage;
-    x->placing = true;
 }
 
 // The current file isn't put in place, for `why`: its .part goes next.
@@ -999,12 +1021,12 @@ static void not_placed(shell_t *sh, extract_t *x, const char *why) {
     next(x, EXTRACT_DROP);
 }
 
-// Before the rename of a temporary in the target directory, in the same pass: whether it is
-// still the file this run wrote. A name that has another file by now, or none, is left as it
+// Before the rename of a temporary that replaces, or one in the target directory, in the same
+// pass: whether it is still the file this run wrote. A name that has another file by now, or none, is left as it
 // is and the entry skipped, saying so; when the card can't say, the entry is skipped as for any
 // failure (the temporary goes next, if it can be told to be this run's then).
-static __attribute__((noinline)) bool far_still(shell_t *sh, extract_t *x) {
-    fs_err_t err = far_ours(files_cred(sh), x);
+static __attribute__((noinline)) bool still_ours(shell_t *sh, extract_t *x) {
+    fs_err_t err = part_ours(files_cred(sh), x);
     if (err == FS_NOENT) {
         say_with(sh, x, x->entry.name, x->part, "is no longer the file written for it: skipped");
         count_failed(x);
@@ -1060,6 +1082,22 @@ void extract_file_end(shell_t *sh, extract_t *x) {
         next(x, x->replace ? EXTRACT_REPLACE : EXTRACT_MOVE);
 }
 
+// The rename onto x->dest failed with `err`. For tar an empty directory there gives way, and the
+// file takes its place the next pass; one with something in it stays. Only asked after a failure,
+// so that a replacement costs no more lookups. In a frame of its own, as still_ours().
+static __attribute__((noinline)) void give_way(shell_t *sh, extract_t *x, fs_err_t err) {
+    const fs_cred_t *who = files_cred(sh);
+    uint8_t kind;
+    if (x->tar && extract_kind_at(who, x->dest, &kind) == FS_OK && kind == FS_KIND_DIR) {
+        err = fs_remove(who, x->dest);
+        if (err == FS_OK) {
+            next(x, EXTRACT_REPLACE);
+            return;
+        }
+    }
+    not_placed(sh, x, fs_strerror(err));
+}
+
 void extract_entry_more(shell_t *sh, extract_t *x) {
     const fs_cred_t *who = files_cred(sh);
     fs_err_t err;
@@ -1075,8 +1113,8 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         // no look at it first: while the temporary is open to write, the layer refuses to remove
         // it, rename it, replace onto it or open it to empty or write it, for every credential
         // (FS_BUSY, the open-file table), and when it is closed it has its mode
-        // (extract_file_end()). (One in the target directory is looked at: far_still().)
-        if (x->far && !far_still(sh, x))
+        // (extract_file_end()). (One in the target directory is looked at: still_ours().)
+        if (x->far && !still_ours(sh, x))
             break;
         err = fs_rename(who, x->part, x->dest, 0);
         if (err == FS_OK)
@@ -1095,15 +1133,17 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         else                                // gone again: someone else is at work on the name
             not_placed(sh, x, fs_strerror(FS_EXIST));
         break;
-    case EXTRACT_REPLACE:
-        if (x->far && !far_still(sh, x))
+    case EXTRACT_REPLACE: {
+        // The temporary is put in place only while it is the file written.
+        if (!still_ours(sh, x))
             break;
         err = fs_rename(who, x->part, x->dest, FS_RENAME_REPLACE);
         if (err == FS_OK)
             file_placed(sh, x);
         else
-            not_placed(sh, x, fs_strerror(err));
+            give_way(sh, x, err);
         break;
+    }
     case EXTRACT_DROP:
         drop_part(sh, x);
         break;
