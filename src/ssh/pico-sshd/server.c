@@ -2721,18 +2721,24 @@ void ssh_session_send_output(ssh_session_t *ss)
 
 int ssh_session_read(ssh_session_t *ss, char *buf, int length)
 {
+	if (!ss || ss->cstate != CS_CONNECT)
+		return -1;
+	/* Output flow control: hold input back while earlier output is still queued, so the
+	   commands it runs have room for theirs. Unread input stays in rb_in and then in wolfSSH,
+	   whose window then makes the client wait too. */
+	if (ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV)
+		return 0;
+	return ssh_session_read_now(ss, buf, length);
+}
+
+int ssh_session_read_now(ssh_session_t *ss, char *buf, int length)
+{
 	size_t len;
 
 	if (!ss || ss->cstate != CS_CONNECT)
 		return -1;
 	if (length < 1 || (len = ssh_ringbuffer_used(&ss->rb_in)) < 1)
 		return 0;
-	/* Output flow control: hold input back while earlier output is still queued, so the
-	   commands it runs have room for theirs. Unread input stays in rb_in and then in wolfSSH,
-	   whose window then makes the client wait too. */
-	if (ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV)
-		return 0;
-
 	if (len > (size_t)length)
 		len = (size_t)length;
 
