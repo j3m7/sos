@@ -1,7 +1,6 @@
 # `ssh board <command>`: design note
 
-Status (2026-12-30): **a proposal; nothing is built.** Today SOS refuses it: `exec request failed on channel 0`. §6 has
-the questions to decide.
+Status (2026-12-30): **a proposal; nothing is built; two of the four questions in §6 are decided.** Today SOS refuses it: `exec request failed on channel 0`. 
 
 ## 1. What it is for
 
@@ -19,7 +18,7 @@ tar c site | ssh sos2 'tar x'           data into a command
 | On the PC | Linux | SOS as proposed |
 |---|---|---|
 | `ssh b cmd` | runs it without a prompt, a greeting or an echo, then ends | same |
-| the status of `ssh` | the command's, 0 to 255; 255 if the connection fails | 0, 1 or 2 (decision 1); 255 is ssh's own, so also for a board that restarts |
+| the status of `ssh` | the command's, 0 to 255; 255 if the connection fails | 0, 1, 2 or 127 (§3, decided); 255 is ssh's own, so also for a board that restarts |
 | `ssh b 'a && b'`, `'a \| b > f'` | the remote shell's line | same: the line is one typed at SOS's prompt, with the operators once they are there |
 | `ssh b ls '*.txt'` | the words are joined, and the remote shell expands `*` | same |
 | `ssh b cat pic.jpg > pic.jpg` | exact bytes | same: no `\r` added, no control character replaced |
@@ -28,7 +27,7 @@ tar c site | ssh sos2 'tar x'           data into a command
 | `ssh b edit f` | "not a terminal", or a mess | refused: use `ssh -t` |
 | `ssh -t b edit f` | a terminal, and it works | same: a login that runs one line and ends |
 | `ssh b sudo reboot` | sudo refuses: no terminal to ask for the password | same |
-| Ctrl-C on the PC | ends `ssh`; the command may go on | the command ends (decision 2) |
+| Ctrl-C on the PC | ends `ssh`; the command may go on | the command ends (§4, decided) |
 | `ssh b 'make &'` | goes on after `ssh` ends | refused: a background job ends with its session here |
 | `ssh b` with 2 lines in one argument | runs both | refused, as is a line over 256 bytes: write a file and `ssh b sh file` |
 
@@ -39,7 +38,11 @@ The shell knows for each line whether it failed, and whether it was typed wrong 
 
 - **0** the line went well;
 - **1** a command ran and failed, was stopped, or the line couldn't start for a reason outside it (no memory);
-- **2** the line is wrong for SOS: a command, option or word it doesn't have. Nothing after it ran.
+- **2** the line is wrong for SOS: an option or a word it doesn't have. Nothing after it ran.
+- **127** the command doesn't exist, as on Linux. Nothing after it ran.
+
+So a script on the PC can tell "it failed" from "SOS doesn't have this". The shell knows both cases of a wrong line; that the
+command is what is missing needs one more mark beside `shell_job_misused()`.
 
 It is only as good as what the commands say, so it needs step 1 of the operators first. `ping` without an answer counts as
 success until then.
@@ -55,6 +58,7 @@ success until then.
 - **With `ssh -t`** the line runs as at the prompt, with questions, colours and Ctrl-C.
 - **The log** has the login as today. The line itself isn't logged, as it may hold a password.
 - **A dropped connection** ends the command. It isn't kept for `attach`, which is for shells someone comes back to.
+  A normal login that drops is still kept for `attach`, as today; a host test in step 1 holds both.
 - **Slots.** It takes a session as a login does: 3 at once on the Pico 2 W, 6 on the Plus 2 W, and the memory of one. A PC
   that runs many in a row pays a whole login for each. OpenSSH can share a connection (`ControlMaster`), but SOS serves only a
   connection's first channel. That stays so.
@@ -71,12 +75,12 @@ Each is useful alone. The flash and RAM they take is measured with step 1; no bu
 host tests and fuzzers, which send such requests today and expect the refusal, and one run on a board. `tools/board` can
 then ask for a command's status instead of reading it from the text.
 
-## 6. To decide
+## 6. Decisions
 
-1. **The numbers.** 0, 1 and 2 as in §3. Linux has 127 for an unknown command. *Proposed: 2 for all that is typed wrong*,
-   so that a script on the PC can tell "SOS doesn't have this" from "it failed" with one number.
-2. **When `ssh` ends early** (Ctrl-C, the PC sleeps, the network drops), *proposed: the command ends too.* On Linux it often
-   goes on unseen. Here it would hold one of the few sessions.
+1. **The numbers.** *Decided (2026-12-30):* 0 it worked, 1 it failed, 2 a wrong option or word, 127 no such command, as on
+   Linux.
+2. **When `ssh` ends early** (Ctrl-C, the PC sleeps, the network drops): *decided (2026-12-30):* the command ends too. On Linux it
+   often goes on unseen. Here it would hold one of the few sessions.
 3. **`ssh -t`** (step 4): build it, or leave it out? *Proposed: build it last*; until then it is refused with a message.
 4. **Before or after the operators?** Step 1 needs only their step 1. *Proposed: right after that*, without waiting for
    `&&` on the board: `ssh b a && ssh b b` works on the PC's side.
