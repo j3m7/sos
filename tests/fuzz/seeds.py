@@ -390,35 +390,36 @@ def s_rename(a, b):
 
 
 def sftp_fs():
-    write("sftp_fs", "upload", s_open(b"/up.txt", FA_WRITE | FA_CREAT | FA_TRUNC) +
+    # The target's session may write in /pub alone; the top and the rest are root's.
+    write("sftp_fs", "upload", s_open(b"/pub/up.txt", FA_WRITE | FA_CREAT | FA_TRUNC) +
           s_write(0, b"hello", 0) + s_write(0, b", world", 5, wait=8) + s_close(0) +
-          s_open(b"/up.txt", FA_READ) + s_read(0, 64) + s_read(0, 5, 7) + s_close(0) +
-          s_rename(b"/up.txt", b"/done.txt") + s_path_op("remove", b"/done.txt"))
-    write("sftp_fs", "append", s_open(b"/log.txt", FA_WRITE | FA_CREAT) + s_write(0, b"a") +
-          s_close(0) + s_open(b"/log.txt", FA_WRITE | FA_APPEND) + s_write(0, b"b", 1) +
+          s_open(b"/pub/up.txt", FA_READ) + s_read(0, 64) + s_read(0, 5, 7) + s_close(0) +
+          s_rename(b"/pub/up.txt", b"/pub/done.txt") + s_path_op("remove", b"/pub/done.txt"))
+    write("sftp_fs", "append", s_open(b"/pub/log.txt", FA_WRITE | FA_CREAT) + s_write(0, b"a") +
+          s_close(0) + s_open(b"/pub/log.txt", FA_WRITE | FA_APPEND) + s_write(0, b"b", 1) +
           s_write(0, b"c", 2, wait=15, fail=True) + s_close(0))
-    protected = [b"/certs/x", b"/CERTS./y", b"0:/certs/z", b"\\var\\log\\a", b"/var",
-                 b"/var/log", b"/a/../certs/b", b"certs/c", b"/var /LOG. /d", b"/certs\x01e",
-                 b"1:/certs/f", b"/./var/./log/g"]
+    protected = [b"/var/conf/x", b"/VAR./y", b"0:/var/conf/z", b"\\var\\conf\\a", b"/var",
+                 b"/var/conf", b"/a/../var/conf/b", b"sys/c", b"/var /CONF. /d", b"/sys\x01e",
+                 b"1:/sys/f", b"/./var/./conf/g", b"/sys", b"/top", b"/pub"]
     write("sftp_fs", "protected", b"".join(
         s_open(p, FA_WRITE | FA_CREAT) + s_path_op("remove", p) + s_path_op("mkdir", p) +
-        s_path_op("rmdir", p) + s_rename(b"/ok", p) + s_rename(p, b"/ok") for p in protected) +
-        s_open(b"/certs/read-only", FA_READ))
-    write("sftp_fs", "offsets", s_open(b"/f", FA_READ | FA_WRITE | FA_CREAT) +
+        s_path_op("rmdir", p) + s_rename(b"/pub/ok", p) + s_rename(p, b"/pub/ok") for p in protected) +
+        s_open(b"/var/conf/read-only", FA_READ))
+    write("sftp_fs", "offsets", s_open(b"/pub/f", FA_READ | FA_WRITE | FA_CREAT) +
           s_write(0, b"x", 1 << 32) + s_write(0, b"y", 511) + s_write(0, b"z" * 8, 508) +
           s_read(0, -1) + s_read(0, 255, 0xffffffff) + s_read(0, 2040, 0) +
           s_write(0, b"", 0) + s_close(0))
-    write("sftp_fs", "handles", b"".join(s_open(b"/h%d" % i, FA_WRITE | FA_CREAT)
+    write("sftp_fs", "handles", b"".join(s_open(b"/pub/h%d" % i, FA_WRITE | FA_CREAT)
                                          for i in range(9)) +
           s_read(-2, 1) + s_read(9, 1) + s_close(9) + s_close(-1) + s_close(3) + s_close(3) +
-          s_write(3, b"gone") + s_open(b"/again", FA_READ | FA_WRITE | FA_CREAT))
-    write("sftp_fs", "no-mode", s_open(b"/x", 0) + s_open(b"/x", FA_CREAT) +
+          s_write(3, b"gone") + s_open(b"/pub/again", FA_READ | FA_WRITE | FA_CREAT))
+    write("sftp_fs", "no-mode", s_open(b"/pub/x", 0) + s_open(b"/pub/x", FA_CREAT) +
           s_open(b"/missing", FA_READ))
-    write("sftp_fs", "setstat", s_open(b"/s.txt", FA_WRITE | FA_CREAT) + s_write(0, b"hello") +
+    write("sftp_fs", "setstat", s_open(b"/pub/s.txt", FA_WRITE | FA_CREAT) + s_write(0, b"hello") +
           s_setstat(5, fd=0, v=1700000000) + s_setstat(4, fd=0, v=2) + s_setstat(6, fd=0) +
-          s_close(0) + s_setstat(1, b"/s.txt") + s_setstat(2, b"/s.txt", v=0) +
-          s_setstat(3, b"/s.txt", v=4) + s_setstat(3, b"/s.txt", v=0x80000000) +
-          s_open(b"/s.txt", FA_READ) + s_setstat(4, fd=0, v=9) + s_close(0) +
+          s_close(0) + s_setstat(1, b"/pub/s.txt") + s_setstat(2, b"/pub/s.txt", v=0) +
+          s_setstat(3, b"/pub/s.txt", v=4) + s_setstat(3, b"/pub/s.txt", v=0x80000000) +
+          s_open(b"/pub/s.txt", FA_READ) + s_setstat(4, fd=0, v=9) + s_close(0) +
           b"".join(s_setstat(2, p, v=1700000000) + s_setstat(3, p, v=0) for p in protected))
     # Paths at the file layer's limit, 511 bytes, and one byte past it (#1427), under /pub, where
     # the target's session may write. A byte 0x1f in a path is 50 bytes 'a' to the target, so
@@ -596,55 +597,62 @@ def sftp_session(*packets, split=None):
 
 def sftp():
     p = lambda s: ssh_str(s.encode())
+    home = "/home/me"                           # memcard.h: all this session may write
     files = [
         fx(16, 1, p(".")),                                          # REALPATH
-        fx(17, 2, p("/up.txt")), fx(7, 3, p("/home")),              # STAT, LSTAT
-        fx(3, 4, p("/up.txt") + struct.pack(">I", FXF_READ) + attrs()),            # OPEN: 0
+        fx(17, 2, p(home + "/up.txt")), fx(7, 3, p("/home")),              # STAT, LSTAT
+        fx(3, 4, p(home + "/up.txt") + struct.pack(">I", FXF_READ) + attrs()),            # OPEN: 0
         fx(5, 5, handle(0) + struct.pack(">QI", 0, 64)),            # READ
         fx(8, 6, handle(0)),                                        # FSTAT
         fx(4, 7, handle(0)),                                        # CLOSE
-        fx(3, 8, p("/new.txt") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) +
+        fx(3, 8, p(home + "/new.txt") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) +
            attrs(perm=0o644)),                                      # OPEN: 1
         fx(6, 9, handle(1) + struct.pack(">Q", 0) + ssh_str(b"written\n")),        # WRITE
         fx(6, 10, handle(1) + struct.pack(">Q", 100) + ssh_str(b"past the end")),
         fx(10, 11, handle(1) + attrs(times=(1700000000, 1700000000))),           # FSETSTAT
         fx(4, 12, handle(1)),
-        fx(11, 13, p("/")), fx(12, 14, handle(2)), fx(12, 15, handle(2)),         # OPENDIR 2
+        fx(11, 13, p(home)), fx(12, 14, handle(2)), fx(12, 15, handle(2)),         # OPENDIR 2
         fx(4, 16, handle(2)),
-        fx(14, 17, p("/dir") + attrs()), fx(18, 18, p("/new.txt") + p("/dir/moved.txt")),
-        fx(9, 19, p("/dir/moved.txt") + attrs(perm=0o444)),       # SETSTAT
-        fx(13, 20, p("/dir/moved.txt")), fx(15, 21, p("/dir")),    # REMOVE, RMDIR
-        fx(19, 22, p("/up.txt")), fx(20, 23, p("/link") + p("/up.txt")),          # READLINK, SYMLINK
+        fx(14, 17, p(home + "/dir") + attrs()), fx(18, 18, p(home + "/new.txt") + p(home + "/dir/moved.txt")),
+        fx(9, 19, p(home + "/dir/moved.txt") + attrs(perm=0o444)),       # SETSTAT
+        fx(13, 20, p(home + "/dir/moved.txt")), fx(15, 21, p(home + "/dir")),    # REMOVE, RMDIR
+        fx(19, 22, p(home + "/up.txt")),                            # READLINK, SYMLINK
+        fx(20, 23, p(home + "/link") + p(home + "/up.txt")),
         fx(200, 24, p("statvfs@openssh.com") + p("/")),            # EXTENDED
-        fx(200, 25, p("posix-rename@openssh.com") + p("/up.txt") + p("/up2.txt")),
-        fx(17, 26, p("/up2.txt")),
+        fx(200, 25, p("posix-rename@openssh.com") + p(home + "/up.txt") + p(home + "/up2.txt")),
+        fx(17, 26, p(home + "/up2.txt")),
     ]
     write("sftp", "sftp-files", sftp_session(*files))
     write("sftp", "sftp-split", sftp_session(*files, split=7))
-    # What the protected-path checks refuse: writes into /certs and /var/log, /var itself,
-    # renames in and out, and the spellings FatFs read its own way.
+    # What owners and modes refuse: the top, /var and /sys and what is in them, renames in, out and
+    # of these directories themselves, and the spellings FatFs read its own way.
     guarded = [
-        fx(3, 1, p("/certs/x.pem") + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs()),
-        fx(3, 2, p("/var/log/sos.log") + struct.pack(">I", FXF_WRITE | FXF_APPEND) + attrs()),
-        fx(13, 3, p("/var/log/sos.log")), fx(15, 4, p("/var")), fx(15, 5, p("/var/log")),
-        fx(18, 6, p("/up.txt") + p("/certs/up.txt")),
-        fx(18, 7, p("/certs/ca.pem") + p("/ca.pem")),
-        fx(14, 8, p("/CERTS/new") + attrs()), fx(14, 9, p("/var/./log/x") + attrs()),
-        fx(13, 10, p("/home/../certs/ca.pem")), fx(13, 11, p("/certs\\ca.pem")),
-        fx(13, 12, p("/x\\..\\certs\\ca.pem")), fx(13, 13, p("0:/certs/ca.pem")),
-        fx(13, 14, p("/certs./ca.pem")), fx(13, 15, p("/certs /ca.pem")),
-        fx(9, 16, p("/certs/ca.pem") + attrs(perm=0o777)),
-        fx(200, 17, p("posix-rename@openssh.com") + p("/up.txt") + p("/var/log/x")),
+        fx(3, 1, p("/var/conf/tls/x.pem") + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs()),
+        fx(3, 2, p("/sys/log/syslog") + struct.pack(">I", FXF_WRITE | FXF_APPEND) + attrs()),
+        fx(13, 3, p("/sys/log/syslog")), fx(15, 4, p("/var")), fx(15, 5, p("/sys/log")),
+        fx(18, 6, p(home + "/up.txt") + p("/var/conf/tls/up.txt")),
+        fx(18, 7, p("/var/conf/tls/roots.pem") + p(home + "/ca.pem")),
+        fx(14, 8, p("/VAR/new") + attrs()), fx(14, 9, p("/sys/./log/x") + attrs()),
+        fx(13, 10, p("/home/../var/conf/tls/roots.pem")), fx(13, 11, p("/sys\\log\\syslog")),
+        fx(13, 12, p("/x\\..\\sys\\log\\syslog")), fx(13, 13, p("0:/sys/log/syslog")),
+        fx(13, 14, p("/sys./log/syslog")), fx(13, 15, p("/sys /log/syslog")),
+        fx(9, 16, p("/var/conf/tls/roots.pem") + attrs(perm=0o777)),
+        fx(200, 17, p("posix-rename@openssh.com") + p(home + "/up.txt") + p("/sys/log/x")),
+        fx(18, 18, p("/var") + p("/v")), fx(18, 19, p("/var") + p(home + "/v")),
+        fx(18, 20, p(home) + p("/me")), fx(14, 21, p("/top") + attrs()),
+        fx(3, 22, p("/top.txt") + struct.pack(">I", FXF_WRITE | FXF_CREAT) + attrs()),
+        fx(13, 23, p("/up.txt")),
     ]
     write("sftp", "sftp-protected", sftp_session(*guarded))
     # Moves SOS rightly makes on an ext4 card, into a directory whose name FatFs read as
     # the source's own (another case, a dot at its end): memcard.c's check of a move into
     # itself must not take them for one. Then a move that is into itself, which SOS refuses.
     apart = [
-        fx(14, 1, p("/HOME") + attrs()), fx(18, 2, p("/home") + p("/HOME/x")),
-        fx(14, 3, p("/var/mail/work.") + attrs()),
-        fx(18, 4, p("/var/mail/work") + p("/var/mail/work./x")),
-        fx(14, 5, p("/d") + attrs()), fx(18, 6, p("/d") + p("/d/x")),
+        fx(14, 1, p(home + "/d") + attrs()), fx(14, 2, p(home + "/D") + attrs()),
+        fx(18, 3, p(home + "/d") + p(home + "/D/x")),
+        fx(14, 4, p(home + "/w") + attrs()), fx(14, 5, p(home + "/w.") + attrs()),
+        fx(18, 6, p(home + "/w") + p(home + "/w./x")),
+        fx(14, 7, p(home + "/e") + attrs()), fx(18, 8, p(home + "/e") + p(home + "/e/x")),
     ]
     write("sftp", "sftp-move-apart", sftp_session(*apart))
     # Paths at the limit, 511 bytes (#1427): an upload, its attributes, a rename with both names
@@ -652,8 +660,8 @@ def sftp():
     # 2000. The stream is cut as a client cuts it: no message is longer than the packet size the
     # server gave. Both seeds stay near the size of the others, which sets the length libFuzzer
     # mutates up to.
-    a = "/" + "a" * 250
-    b = a + "/" + "b" * 250
+    a = home + "/" + "a" * 246
+    b = a + "/" + "b" * 246
     at511, also511, at512 = b + "/12345678", b + "/abcdefgh", b + "/123456789"
     long = [
         fx(14, 1, p(a) + attrs()), fx(14, 2, p(b) + attrs()),                     # MKDIR
@@ -817,13 +825,16 @@ def sshd_tcp():
     # SFTP replies that fill TCP's send buffer while the client ACKs nothing: the session
     # waits for the sent callback (WS_WANT_WRITE), then the ACKs let it finish.
     p8 = lambda s: ssh_str(s.encode())
-    big = [fx(3, 1, p8("/big") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) + attrs()),
+    big = [fx(3, 1, p8("/home/me/big") + struct.pack(">I", FXF_WRITE | FXF_CREAT | FXF_TRUNC) + attrs()),
            fx(6, 2, handle(0) + struct.pack(">Q", 0) + ssh_str(b"b" * 8000)), fx(4, 3, handle(0)),
-           fx(3, 4, p8("/big") + struct.pack(">I", FXF_READ) + attrs())]
+           fx(3, 4, p8("/home/me/big") + struct.pack(">I", FXF_READ) + attrs())]
     big += [fx(5, 5 + i, handle(1) + struct.pack(">QI", 0, 8000)) for i in range(3)]
+    full = bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048))
+    # The same with an end the fuzzer found.
+    write("sshd_tcp", "sftp-stuck-write-found2",
+          full + service(16) + service(16) + bytes.fromhex("400f00010102027000930001037003"))
     write("sshd_tcp", "sftp-tcp-full",
-          bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048)) +
-          service(16) +
+          full + service(16) +
           service(16) + ack(0, 4000) + service(4) + ack(0) + service(4) + ack(0) + service(4))
     # The window adjust arrives with the requests, so it is already in TCP's input buffer when
     # the reply first finds the window shut (WS_WINDOW_FULL): it must be taken on the next pass,
@@ -835,7 +846,7 @@ def sshd_tcp():
     # The same, but the client never ACKs and keeps sending requests: they wait in TCP's input
     # (wolfSSH reads no more while a reply is stuck) and the session waits for the sent
     # callback, not retried every pass.
-    more = b"".join(fx(17, 10 + i, ssh_str(b"/big")) for i in range(8))
+    more = b"".join(fx(17, 10 + i, ssh_str(b"/home/me/big")) for i in range(8))
     write("sshd_tcp", "sftp-stuck-write",
           bytes([LOGGED_IN]) + conn(0) + service() + data(0, sftp_session(*big, split=2048)) +
           service(16) + data(0, chan_data(more)) + service(16) + data(0, chan_data(more)) +
