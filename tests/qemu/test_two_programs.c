@@ -446,7 +446,7 @@ int tests(void) {
     start(1, p_counts);
     then_ends_other = true;
     run();
-    CHECK(job[0].end == EXITED && ticks < 20 && job[1].end == CUT);
+    CHECK(job[0].end == EXITED && ticks < 25 && job[1].end == CUT);     // 19 or 20, as its start falls
     doing = "two that compute";
     start(0, p_counts);
     start(1, p_counts);

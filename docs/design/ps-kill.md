@@ -1,6 +1,6 @@
 # `ps` and `kill`
 
-Status (2026-12-29): **decided, nothing of it is built.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
+Status (2026-12-29): **decided; step 1 (`ps`) is built, the rest isn't.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
 program to program, are the rest of that step and not in this note. Read for it: main at ee703350e.
 
 ## 1. What is missing
@@ -32,7 +32,7 @@ stopping 107 /var/bin/cc
 
 - **ID:** §3.
 - **WHERE:** the shell as `who` names it (0 is the console, `d1` a detached one), with `%1` if it is job 1 there; `cron`, also for a Lua task of its own; `-` for what has no shell: `lua -b`, the script at boot, or a program whose shell has gone.
-- **STATE:** `runs`, `waits`, `asks` (for a line from the person) or `stopping`; for a job of core 0 (step 3) `stopped` and `paused` as in `jobs`. One that is done isn't listed. `waits` is what the program's runner says about it, so a program that waits in a loop of its own `runs`. After Ctrl-Z a program computes on until it needs the terminal: only its shell's job stands still.
+- **STATE:** `runs`, `waits`, `asks` (for a line from the person), `stopping`, or `ends`: it is over, but holds its place and memory until its shell has taken the last output; for a job of core 0 (step 3) `stopped` and `paused` as in `jobs`. A job that is done isn't listed. `waits` is what the program's runner says about it, so a program that waits in a loop of its own `runs`. After Ctrl-Z a program computes on until it needs the terminal: only its shell's job stands still.
   `ps` shows what the program does, `jobs` that the job is stopped.
 - **CPU:** time on core 1 (§5).
 - **WHAT:** the path, and a script's arguments. `-` for another user's (§4).
@@ -51,8 +51,7 @@ only jobs, so the `%` stays optional there.
 
 - **One count for the whole board,** from 100 upwards since the start of the board, in 32 bits. It never comes round, so a number is never used twice, and nothing has to look for a free one. A board that starts something every minute is at 10,000 after a week.
 - **From 100, because of old habit.** `kill 2` has meant job 2 until now, and a job's number has one digit. As no ID is below 100, typing it from habit can't stop somebody's program.
-- **A small module of its own counts.** `core1.c` can't: the second program doesn't pass through it (`core1_place_start()`), and step 3's jobs never touch core 1. All three ask the module. A program's `gen`, by which its shell's job finds it, could be the same number: to be
-  looked at in step 1.
+- **A small module of its own counts.** `core1.c` can't: the second program doesn't pass through it (`core1_place_start()`), and step 3's jobs never touch core 1. All three ask the module. A program's `gen`, by which its shell's job finds it, is the same number. Scripts and card jobs get theirs from `core1.c`.
 - **One row for each program,** also when several are in one line, as pipes between programs will make it. A job whose line is running a program or script isn't listed beside it: the row says `%1`. `kill <id>` ends that one only, and its line goes on as after `core1 stop` today: what
   reads from it gets the end of its input. `kill %<n>` ends the whole line.
 - **It isn't a right.** Whoever knows a number can do no more with it than without.
