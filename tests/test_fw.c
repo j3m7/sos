@@ -230,7 +230,7 @@ TEST(answers_by_protocol) {
         CHECK_EQ(act(packet, socket, false), v == 0 ? FW_TAKE : FW_SILENT); \
         CHECK_EQ(act(packet, FW_ANSWERS, true), FW_TAKE); \
         CHECK_EQ(act(packet, FW_ANSWERS, false), FW_TAKE); \
-        CHECK_EQ(rule, -1)
+        CHECK_EQ(rule, FW_NOT_JUDGED)
         LINE(tcp(FW_TCP_SYN, 22), FW_LISTENS, FW_RESET);
         LINE(tcp(FW_TCP_SYN, 23), FW_NO_SOCKET, FW_RESET);
         LINE(tcp(FW_TCP_ACK, 22), FW_NO_SOCKET, FW_RESET);

@@ -607,7 +607,7 @@ static int visit_savers(const char *path, const struct stat *st, int type, struc
         "settings_change(", "settings_set(", "settings_set_array(", "settings_set_bytes(",
         "settings_take_away(", "settings_make_owner(", "certstore_pin(",
         "settings_identity_change(", "settings_network_change(", "settings_network_replace(",
-        "settings_console_set_password(",
+        "settings_console_set_password(", "settings_save_again(",
     };
     char *code = code_of(path);
     CHECK(code != NULL);
