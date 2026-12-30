@@ -349,12 +349,14 @@ _Static_assert(SOS_SSH_MAX_SESSIONS <= WAKE_SSH_SLOTS, "a wake bit for each SSH 
 // read now and hasn't (ssh_session_input_waiting(); SFTP isn't typing). For the stepping session
 // itself only decrypted input counts: its TCP buffer fills with the client's window adjusts for
 // the job's own output, which would end every step. A batch job step asks through
-// loop_step_more(), so it gives way to the keystroke.
+// loop_step_more(), so it gives way to the keystroke. Not to a session whose line waits for its output:
+// the shell has what it can take of its input, and the rest may wait there for long.
 static bool typing_waits(uint32_t own) {
     if (!server)
         return false;
     for (unsigned i = 0; i < server->max_sessions; i++)
-        if (ssh_session_input_waiting(ssh_server_session(server, i), own == WAKE_SSH_IN(i)))
+        if (!session_line_waited[i] &&
+            ssh_session_input_waiting(ssh_server_session(server, i), own == WAKE_SSH_IN(i)))
             return true;
     return false;
 }
