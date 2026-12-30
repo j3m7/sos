@@ -1,5 +1,5 @@
 name: cc
-version: 1.0.2
+version: 1.0.3
 about: a C compiler that runs on the board
 board: psram
 bin: cc sdk/out/cc

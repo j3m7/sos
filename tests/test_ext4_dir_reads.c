@@ -272,8 +272,8 @@ TEST(a_name_added_with_a_failed_read) {
 // A small directory whose index names a node past its end, or one in a hole: damage, and the names
 // are found without the index.
 TEST(an_index_that_names_a_block_that_is_not_there) {
-    static const uint32_t blocks[] = { 4, 5, 1000, 0x0FFFFFFF };
-    for (unsigned b = 0; b < 4; b++) {
+    static const uint32_t blocks[] = { 4, 5, 1000, 0x0FFFFFFF, 3 };     // the last: in a hole
+    for (unsigned b = 0; b < 5; b++) {
         memset(rd.image, 0, rd.bytes);
         fs_why_t why = { 0 };
         attach();
@@ -282,6 +282,16 @@ TEST(an_index_that_names_a_block_that_is_not_there) {
         CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
         for (unsigned i = 0; i < 6; i++)
             CHECK_EQ(create(i), FS_OK);
+        fs_stat_t st;
+        if (blocks[b] == 3) {                   // blocks 0 to 2 are there: the size says four
+            struct ext4_inode_ref ref;
+            CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
+            CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+            CHECK_EQ(ext4_inode_get_size(&ref.fs->sb, ref.inode), 3072u);
+            ext4_inode_set_size(ref.inode, 4096);
+            ref.dirty = true;
+            CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+        }
         fs_unmount();
         unsigned changed = 0;
         for (uint8_t *p = rd.image; p < rd.image + rd.bytes; p += 1024)
@@ -293,10 +303,50 @@ TEST(an_index_that_names_a_block_that_is_not_there) {
             }
         CHECK(changed > 0);
         mount_it();
-        fs_stat_t st;
         for (unsigned i = 0; i < 6; i++)
             CHECK_EQ(fs_stat(&FS_USER, path_of(i), &st), FS_OK);
         CHECK_EQ(fs_stat(&FS_USER, path_of(6), &st), FS_NOENT);
+        CHECK_EQ(create(7), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, path_of(7), &st), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_unmount();
+    }
+}
+
+// The same in a directory too large to be read without its index: the names below the damaged entry
+// fail, the others are found, and the index stays.
+TEST(a_large_index_that_names_a_block_that_is_not_there) {
+    start(0);
+    for (int hole = 0; hole < 2; hole++) {
+        memcpy(rd.image, whole, rd.bytes);
+        mount_it();
+        fs_stat_t st;
+        struct ext4_inode_ref ref;
+        CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
+        CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+        const uint64_t size = ext4_inode_get_size(&ref.fs->sb, ref.inode);
+        const uint32_t past = (uint32_t)(size / 1024);
+        if (hole)
+            ext4_inode_set_size(ref.inode, size + 1024);
+        ref.dirty = true;
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+        fs_unmount();
+        for (uint8_t *p = rd.image; p < rd.image + rd.bytes; p += 1024)
+            if (p[6] == 1 && p[8] == '.' && p[29] == 8 && p[32] == 124 && p[30] == 1)
+                memcpy(p + 32 + 8 + 4, &past, 4);       // the second of the root's entries
+        mount_it();
+        unsigned found = 0, failed = 0;
+        for (unsigned i = 0; i < NAMES; i++) {
+            const fs_err_t e = fs_stat(&FS_USER, path_of(i), &st);
+            found += e == FS_OK;
+            failed += e == FS_CORRUPT;
+        }
+        CHECK(found > 0 && failed > 0);
+        CHECK_EQ(found + failed, NAMES);
+        CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
+        CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+        CHECK(ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX));
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
         fs_unmount();
     }
 }
@@ -314,5 +364,6 @@ TEST_MAIN(
     RUN(a_failed_read_among_names_that_share_a_hash);
     RUN(a_name_added_with_a_failed_read);
     RUN(an_index_that_names_a_block_that_is_not_there);
+    RUN(a_large_index_that_names_a_block_that_is_not_there);
     free(whole);
 )

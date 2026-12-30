@@ -22,6 +22,7 @@
 #include "tls/tls.h"
 
 #include "test.h"
+#include "unz_late.h"
 
 static uint64_t now_us = 1000000;
 uint64_t time_us_64(void) { return now_us; }
@@ -222,7 +223,7 @@ static buf_t read_all(http_req_t *r, size_t cap, size_t limit, http_state_t *end
     buf_t got = {0};
     uint8_t *buf = malloc(cap);
     *end = HTTP_BODY;
-    for (int idle = 0; idle < 1000 && got.len < limit;) {
+    for (int idle = 0; idle < 20000 && got.len < limit;) {
         int n = http_read(r, buf, cap);
         if (n < 0) {
             *end = http_poll(r);
@@ -489,7 +490,10 @@ TEST(padding_without_end_is_a_server_too_slow) {
     if (end != HTTP_FAILED)
         printf("  %zu bytes, state %d, \"%s\"\n", got.len, (int)end, http_error(r));
     CHECK(end == HTTP_FAILED && strstr(http_error(r), "the server is too slow") != NULL);
-    CHECK(same(got, page.p, page.len));
+    if (unz_late_stuck)                 // a wait for it takes half a second here, too
+        CHECK(got.len <= page.len && same(got, page.p, got.len));
+    else
+        CHECK(same(got, page.p, page.len));
     http_close(r);
     free(got.p);
     free(body);
@@ -514,7 +518,8 @@ TEST(a_slow_caller_does_not_time_out_on_data_in_hand) {
         if (n < 0)
             break;
         put(&got, one, (size_t)n);
-        now_us += 2 * 1000000;                  // the caller, busy elsewhere: 2 s a read
+        // The caller, busy elsewhere: 2 s a read. ("Not yet" takes the stand-in a moment only.)
+        now_us += n || !unz_late_stuck ? 2 * 1000000 : 1000;
         failed = http_poll(r) == HTTP_FAILED;
     }
     if (failed)
@@ -550,7 +555,42 @@ TEST(a_slow_caller_does_not_time_out_on_data_in_hand) {
     got = read_all(r, 512, SIZE_MAX, &end);
     if (end != HTTP_FAILED)
         printf("  %zu bytes, state %d\n", got.len, (int)end);
-    CHECK(end == HTTP_FAILED && !strcmp(http_error(r), "timed out reading the body"));
+    CHECK(end == HTTP_FAILED && (!strcmp(http_error(r), "timed out reading the body") ||
+                                 (unz_late_stuck && strstr(http_error(r), "the server is too slow"))));
+    http_close(r);
+    free(got.p);
+    free(page.p);
+    free(gz.p);
+}
+
+// A decoder that is slow isn't the server's lateness either: the time it takes counts for no timeout but
+// the floor's, and the server has the whole of its own again afterwards.
+TEST(a_slow_decoder_is_not_the_server) {
+    if (!unz_late_stuck)
+        return;                                 // only the stand-in is ever slow
+    buf_t page = text(50000);
+    buf_t gz = gzip_of(page.p, page.len);
+    script_reset();
+    answer(OK_GZIP, gz.p, gz.len, 0);
+    size_t whole = answers[0].len;
+    answers[0].len -= gz.len - 5;               // of the body so far: too little to give data
+    answers[0].stall = true;
+    http_req_t *r = start(true, 0);
+    uint8_t one[256];
+    for (int i = 0; i < 100 && http_poll(r) != HTTP_BODY; i++)
+        ;
+    unz_late_stuck(40);
+    for (int i = 0; i < 50; i++) {              // past the 30 s of silence a server may have
+        CHECK_EQ(http_read(r, one, sizeof(one)), 0);
+        now_us += 1000000;
+    }
+    answers[0].len = whole;
+    answers[0].stall = false;
+    http_state_t end;
+    buf_t got = read_all(r, 512, SIZE_MAX, &end);
+    if (end != HTTP_DONE)
+        printf("  %s\n", http_error(r));
+    CHECK(end == HTTP_DONE && same(got, page.p, page.len));
     http_close(r);
     free(got.p);
     free(page.p);
@@ -703,6 +743,7 @@ TEST_MAIN(
     RUN(an_answer_without_a_body_takes_no_decoder_along);
     RUN(padding_without_end_is_a_server_too_slow);
     RUN(a_slow_caller_does_not_time_out_on_data_in_hand);
+    RUN(a_slow_decoder_is_not_the_server);
     RUN(damage_and_a_cut_fail_the_request);
     RUN(an_empty_body_needs_no_gzip_data);
     RUN(a_redirect_leads_to_a_gzip_answer);

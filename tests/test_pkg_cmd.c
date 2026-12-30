@@ -25,6 +25,7 @@
 #include "files/gz.h"
 #include "net/http.h"
 #include "test.h"
+#include "unz_late.h"
 #include "unzip_host.h"
 
 #define REPOSITORY "https://raw.githubusercontent.com/j3m7/sos/packages/"
@@ -52,8 +53,10 @@ void shell_log_change(const shell_t *s, const char *fmt, ...) {
 
 static unsigned net_waits;          // steps that ended to wait for the network
 void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
-    (void)s, (void)classes, (void)until_us;
-    net_waits++;
+    (void)s, (void)until_us;
+    net_waits += (classes & WAKE_NET) != 0;
+    if (unz_late_waits)
+        unz_late_waits(classes);
 }
 
 // `pkg build`'s inner line: a `make` that takes make_steps steps, and calls make_does at the end.

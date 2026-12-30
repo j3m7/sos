@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A tar archive read for a shell job, a piece of work a call: from the card or a pipe, plain or
-// gzipped (known by its first two bytes, decoded in the same pass by files/gz.h), its entries and
+// gzipped (known by its first two bytes, decoded in the same pass by files/unz.h), its entries and
 // their data given out by files/tar_parse.h. What becomes of them is the caller's (files/tar.c
 // lists them or gives them to files/extract.h).
 //
@@ -21,8 +21,8 @@
 #include <stdint.h>
 
 #include "core/heaptag.h"
-#include "files/gz.h"
 #include "files/tar_parse.h"
+#include "files/unz.h"
 #include "fs/fs.h"
 #include "shell/shell.h"
 
@@ -34,6 +34,7 @@
 typedef enum {
     TARREAD_MORE,                   // something was read or decoded: call again
     TARREAD_WAIT,                   // nothing is piped in yet: call again in a later pass
+    TARREAD_DECODING,               // the decoder isn't that far yet: call again after WAKE_CORE1
     TARREAD_ENTRY,                  // an entry starts: tar.entry
     TARREAD_DATA,                   // a piece of its data: tar.data, tar.data_len
     TARREAD_END,                    // the archive ended as it should
@@ -68,7 +69,7 @@ typedef struct {
     bool gather;                    // cur is the window's start and more goes behind cur_len
     bool align;                     // an entry was just given out
     size_t in_pos, in_len;          // gzipped: in_buf[in_pos..in_len) read, not yet decoded
-    gz_t gzs;
+    unz_t unz;
     uint8_t in_buf[TARREAD_BUF];
     uint8_t gz_buf[TARREAD_BUF];
     char bad[64];                   // `error`, when it says where
@@ -80,7 +81,7 @@ bool tarread_open(shell_t *sh, tarread_t *r, const char *cmd, const fs_cred_t *w
                   const char *path, const char *shown);
 
 // The archive is what is piped into the command. Whether it is gzipped shows only when bytes
-// arrive, so the caller checks before that the heap would hold the decoder (gz_heap_sram()).
+// arrive, so the caller checks before that the heap would hold the decoder (unz_heap_sram()).
 void tarread_pipe(tarread_t *r);
 
 // One piece of work: a read, a decode, or a piece for the caller.
