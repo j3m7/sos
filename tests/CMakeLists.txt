@@ -129,6 +129,9 @@ add_test(NAME hot_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 # cmake/ram-code.cmake: the build's check that the code in RAM is in one place.
 add_test(NAME ram_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ram_code -P ${CMAKE_CURRENT_SOURCE_DIR}/ram_code_test.cmake)
+# cmake/aes-place.cmake: the check that AES is in RAM on the Plus 2 W and in flash on a Pico 2 W.
+add_test(NAME aes_place COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/aes_place -P ${CMAKE_CURRENT_SOURCE_DIR}/aes_place_test.cmake)
 # cmake/no-box.cmake: the check that `core1 box` is in test builds only.
 add_test(NAME no_box COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_box -P ${CMAKE_CURRENT_SOURCE_DIR}/no_box_test.cmake)
