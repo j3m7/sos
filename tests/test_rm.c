@@ -891,6 +891,35 @@ TEST(rm_r_stops_when_the_card_changes) {
     card_end();                             // and opened none on the card mounted since
 }
 
+// Someone moves a directory the walk is in out of the tree: its old paths lead nowhere from then
+// on, and nothing of it is deleted at its new place.
+static int moved_files, moved_dirs;
+
+static void move_away(int ask) {
+    if (ask != 24)
+        return;
+    CHECK(exists("/t/d0/d1/d2"));
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/t/d0/d1", "/saved", 0), FS_OK);
+    count("/saved", &moved_files, &moved_dirs);
+}
+
+TEST(rm_r_leaves_what_is_moved_out_of_its_tree) {
+    card();
+    deep(12);
+    hook = move_away;
+    moved_files = moved_dirs = 0;
+    run("rm -r /t");
+    hook = NULL;
+    int files, dirs;
+    count("/saved", &files, &dirs);
+    CHECK(moved_files > 0 && moved_dirs > 1);
+    CHECK_EQ(files, moved_files);
+    CHECK_EQ(dirs, moved_dirs);
+    CHECK_HAS("no such");                   // rm said what it no longer found
+    CHECK_EQ(failed_calls, 1);
+    card_end();
+}
+
 // Every third ask finds no room: nothing is written then (the stub checks), the job waits.
 TEST(rm_r_waits_for_a_slow_client) {
     card();
@@ -1687,6 +1716,7 @@ TEST_MAIN(
     RUN(rm_refuses_a_typed_path_of_256_bytes);
     RUN(rm_r_stops_on_ctrl_c);
     RUN(rm_r_stops_when_the_card_changes);
+    RUN(rm_r_leaves_what_is_moved_out_of_its_tree);
     RUN(rm_r_waits_for_a_slow_client);
     RUN(rm_r_stopped_deep_closes_every_directory);
     RUN(rm_r_refuses_a_working_directory_however_spelled);

@@ -341,8 +341,15 @@ static size_t call_needs(void) {
 // change no directory's name, place, owner or mode. An unmount forgets as well, and nothing
 // remembered is used while the card is read-only: what a lost group had made is still in the
 // cache then, and gone once a read empties it.
-#define DIRS_KEPT     8
-#define DIR_NAME_MAX  25                // a longer name is looked up each time
+//
+// A path of more directories than are kept is read from the top at each call: every one it looks
+// up puts out one it needs next (#1737).
+#define DIRS_KEPT     16
+#define DIR_NAME_MAX  64                // a longer name is looked up each time
+
+typedef struct {
+    uint16_t uid, gid, mode;
+} own_t;
 
 typedef struct {
     uint32_t dir;                       // the directory the name is in; 0: a free entry
@@ -358,10 +365,26 @@ static void dirs_forget(void) {
     memset(dirs, 0, sizeof dirs);
 }
 
-// `d` first in the list; what was in place `i` goes.
-static void dirs_first(unsigned i, dir_kept_t d) {
+// Entry `i` first in the list. Its own frame, so that no entry is on the stack while the card is
+// read.
+static __attribute__((noinline)) void dirs_to_front(unsigned i) {
+    const dir_kept_t d = dirs[i];
     memmove(&dirs[1], &dirs[0], i * sizeof dirs[0]);
     dirs[0] = d;
+}
+
+// What a lookup found, first in the list; the last goes. `o` is the owner and mode of `dir`.
+static void dirs_add(uint32_t dir, const own_t *o, const char *name, size_t len, uint32_t ino) {
+    memmove(&dirs[1], &dirs[0], (DIRS_KEPT - 1) * sizeof dirs[0]);
+    dir_kept_t *d = &dirs[0];
+    memset(d, 0, sizeof *d);            // whole entries are compared in the host tests
+    d->dir = dir;
+    d->ino = ino;
+    d->uid = o->uid;
+    d->gid = o->gid;
+    d->mode = o->mode;
+    d->len = (uint8_t)len;
+    memcpy(d->name, name, len);
 }
 
 static const dir_kept_t *dirs_find(uint32_t dir, const char *name, size_t len) {
@@ -369,7 +392,8 @@ static const dir_kept_t *dirs_find(uint32_t dir, const char *name, size_t len) {
         return NULL;
     for (unsigned i = 0; i < DIRS_KEPT && dirs[i].dir; i++) {
         if (dirs[i].dir == dir && dirs[i].len == len && !memcmp(dirs[i].name, name, len)) {
-            dirs_first(i, dirs[i]);
+            if (i)
+                dirs_to_front(i);
             return &dirs[0];
         }
     }
@@ -730,11 +754,10 @@ static int lookup_on_card(const fs_cred_t *who, uint32_t dir, const char *name, 
         ext4_fs_put_inode_ref(&ref);
         return ENOTDIR;
     }
-    dir_kept_t d = { .dir = dir, .len = (uint8_t)len,
-                     .uid = (uint16_t)ext4_inode_get_uid(ref.inode),
-                     .gid = (uint16_t)ext4_inode_get_gid(ref.inode),
-                     .mode = (uint16_t)(ext4_inode_get_mode(&fs->sb, ref.inode) & 07777) };
-    if (who && !fs_access_ok(who, d.uid, d.gid, d.mode, true, FS_ACC_X)) {
+    const own_t o = { .uid = (uint16_t)ext4_inode_get_uid(ref.inode),
+                      .gid = (uint16_t)ext4_inode_get_gid(ref.inode),
+                      .mode = (uint16_t)(ext4_inode_get_mode(&fs->sb, ref.inode) & 07777) };
+    if (who && !fs_access_ok(who, o.uid, o.gid, o.mode, true, FS_ACC_X)) {
         ext4_fs_put_inode_ref(&ref);
         return EACCES;
     }
@@ -748,11 +771,8 @@ static int lookup_on_card(const fs_cred_t *who, uint32_t dir, const char *name, 
     int put = ext4_fs_put_inode_ref(&ref);
     if (r == EOK)
         r = put;
-    if (r == EOK && *type == EXT4_DE_DIR && len <= DIR_NAME_MAX) {
-        d.ino = *ino;
-        memcpy(d.name, name, len);
-        dirs_first(DIRS_KEPT - 1, d);
-    }
+    if (r == EOK && *type == EXT4_DE_DIR && len <= DIR_NAME_MAX)
+        dirs_add(dir, &o, name, len, *ino);
     return r;
 }
 
@@ -995,10 +1015,6 @@ static int fill_stat(uint32_t ino, fs_stat_t *st) {
 }
 
 // --- the access test (permissions.md §3, §4) ------------------------------------------------
-
-typedef struct {
-    uint16_t uid, gid, mode;
-} own_t;
 
 static int inode_own(uint32_t ino, own_t *o) {
     *o = (own_t){0};                    // never read as it was if the inode can't be
