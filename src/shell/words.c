@@ -182,6 +182,8 @@ const char *words_list_check(const char *line) {
                 return "a line with && or || can't run in the background yet";
             if (last == OPEN)
                 return "a | or > has nothing after it";
+            if (last == NOTHING && later)
+                return "& needs a command before it; quote it if it's text";
             return NULL;                    // `&` alone is said when it runs
         }
         if (c == '|' || c == '>') {

@@ -11645,7 +11645,7 @@ TEST(a_list_runs_the_parts_sh_would) {
         // Nothing of a line that is wrong as a whole runs.
         {"say a &&", "", 2}, {"say a ;; say b", "", 2}, {"say a; say 'b", "", 2}, {"say a; (say b)", "", 2},
         {"say a || { say b; }", "", 2}, {"say a; if say b", "", 2}, {"say a && say b &", "", 2}, {"fg; say b", "", 2},
-        {"say (a)", "", 2},
+        {"say (a)", "", 2}, {"say a; &", "", 2},
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
         CHECK(list_ran(t[i].line, t[i].ran, t[i].status));
@@ -11725,6 +11725,53 @@ TEST(ctrl_c_ends_a_list) {
     shell_end(&sh);
 }
 
+// ... in a program that reads its own keys too (`watch`): if Ctrl-C was the last one it got.
+TEST(ctrl_c_in_a_full_screen_part_ends_a_list) {
+    static const struct { const char *keys; int ran; } t[] = {{"\x03", 1}, {"\x03\x11", 2}, {"x\x11", 2}};
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        n_executed = 0;
+        type("raw; say b\r");
+        feed(t[i].keys);
+        raw_quit = true;                            // the program ends on it
+        idle(5);
+        CHECK_EQ(n_executed, t[i].ran);
+        CHECK(!sh.list && !sh.job.fn);
+        shell_end(&sh);
+    }
+}
+
+// Nobody answered: another shell took the question, or the connection went. The rest doesn't run.
+TEST(a_question_taken_away_ends_a_list) {
+    static const char *const lines[] = {"ask && say b\r", "ask || say b\r", "ask; say b\r"};
+    for (size_t i = 0; i < 3; i++) {
+        start(&io_plain);
+        n_executed = 0;
+        feed(lines[i]);
+        CHECK(sh.ask.fn && shell_question_cancel(&sh, sh.ask.fn, "taken over"));
+        idle(5);
+        CHECK_EQ(n_executed, 1);
+        CHECK(!sh.list);
+        CHECK_EQ(count_in_out("sos> "), 1);
+        shell_end(&sh);
+    }
+    static const char *const sudos[] = {"sudo who && who\r", "sudo who || who\r", "sudo who; who\r"};
+    for (size_t i = 0; i < 9; i++) {
+        start_sudo(&io_sudo);
+        feed(sudos[i % 3]);
+        if (i >= 3)
+            feed("right\r");                        // while the password is checked, ...
+        for (int k = 0; i >= 6 && k < 50 && !sh.root_line; k++)
+            shell_poll(&sh);                        // ... or right before the line starts
+        shell_left(&sh);
+        idle(10);
+        CHECK_ACTED("");
+        CHECK(!sh.list && !sh.root_line);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+}
+
 // Ctrl-Z stops the part and drops the rest, which the notice names.
 TEST(ctrl_z_leaves_the_rest_of_a_list_out) {
     static const struct { const char *line, *says; } t[] = {
@@ -11780,6 +11827,16 @@ TEST(a_part_of_a_list_may_ask) {
     type("yes\r");
     idle(5);
     CHECK_HAS("<say c>");
+    shell_end(&sh);
+}
+
+// A comment behind `&`: that is still the line's last word.
+TEST(a_comment_behind_the_ampersand) {
+    start(&io_plain);
+    job_steps = 100;
+    type("job & # why\r");
+    CHECK_HAS("[1]");
+    CHECK_LACKS("only at the end");
     shell_end(&sh);
 }
 
@@ -14720,8 +14777,11 @@ TEST_MAIN(
     RUN(a_list_is_one_line);
     RUN(a_list_keeps_what_is_typed_behind_it);
     RUN(ctrl_c_ends_a_list);
+    RUN(ctrl_c_in_a_full_screen_part_ends_a_list);
+    RUN(a_question_taken_away_ends_a_list);
     RUN(ctrl_z_leaves_the_rest_of_a_list_out);
     RUN(a_part_of_a_list_may_ask);
+    RUN(a_comment_behind_the_ampersand);
     RUN(time_in_a_list_times_its_part);
     RUN(sudo_in_a_list_is_its_parts);
     RUN(a_redirects_file_is_opened_before_its_command);

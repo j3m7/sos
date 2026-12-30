@@ -961,8 +961,6 @@ static inline void shell_job_misused(shell_t *sh) {
     sh->job.misused = true;
     shell_job_failed(sh);
 }
-// The rest of a line such as `a; b` doesn't run: Ctrl-C ended a part that reads its own keys.
-void shell_list_end(shell_t *sh);
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);

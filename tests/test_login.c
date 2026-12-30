@@ -1655,6 +1655,7 @@ TEST(passwd_ctrl_c_during_the_check) {
     CHECK_EQ(passwd_rights, 0);
     CHECK_EQ(login_failures(), 1u);
     CHECK(!shell_job_running(&sh));
+    CHECK(sh.job.failed);
     clear_out();
     type("job\x03");                           // the prompt takes commands again
     run_ms(20);
@@ -1665,6 +1666,7 @@ TEST(passwd_ctrl_c_during_the_check) {
     run_ms(10);
     answer_and_wait("open sesame\r", 100);
     CHECK(shown("too soon after a wrong password"));     // its 1 s holds
+    CHECK(sh.job.failed);
 }
 
 // A delay that ends past 2^32 ms (49.7 days of uptime) still ends: the clock is 64 bits (#544).

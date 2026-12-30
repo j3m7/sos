@@ -1544,6 +1544,7 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "not reset\n");
+        shell_job_failed(sh);
         return;
     }
     int old_temp_offset = settings()->temp_offset;
@@ -1716,10 +1717,15 @@ static void on_rootsecret_forget(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "the record is kept\n");
+        shell_job_failed(sh);
         return;
     }
-    shell_printf(sh, rootflash_forget() ? "the record is cleared; `reboot` makes a new root secret\n"
-                                        : "clearing the record failed (see dmesg)\n");
+    if (rootflash_forget()) {
+        shell_printf(sh, "the record is cleared; `reboot` makes a new root secret\n");
+    } else {
+        shell_eprintf(sh, "clearing the record failed (see dmesg)\n");
+        shell_job_failed(sh);
+    }
 }
 
 #ifdef SOS_BURN_IMAGE
@@ -1810,6 +1816,7 @@ static void on_burn_word(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, burn_rehearse ? "REHEARSE" : "BURN")) {
         shell_eprintf(sh, "not confirmed: nothing was written\n");
+        shell_job_failed(sh);
         return;
     }
     burn_deadline_ms = time_us_64() / 1000 + BURN_WAIT_MS;
@@ -1828,6 +1835,7 @@ static void on_burn_serial(shell_t *sh, char *answer, void *arg) {
     pico_get_unique_board_id_string(serial, sizeof(serial));
     if (!answer || strcasecmp(answer, serial)) {
         shell_printf(sh, "that isn't this board's serial: nothing was written\n");
+        shell_job_failed(sh);
         return;
     }
     shell_ask(sh, burn_rehearse ? "Type REHEARSE to spend one OTP page on purpose: "
@@ -2305,6 +2313,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     if (!answer) {
         wipe_text(new_password, sizeof(new_password));
         shell_printf(sh, "cancelled; the console password is unchanged\n");
+        shell_job_failed(sh);
         return;
     }
     bool same = !strcmp(answer, new_password);
@@ -2340,6 +2349,7 @@ static void on_new_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
         shell_printf(sh, "cancelled; the console password is unchanged\n");
+        shell_job_failed(sh);
         return;
     }
     const char *err = config_check_console_password(answer);
