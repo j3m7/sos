@@ -234,9 +234,15 @@ QUOTING
     A path that ends in '/' means a directory, as on Linux: 'cp notes backup/'
     and 'cat notes/' are refused when backup and notes are files ('not a
     directory'), and nothing is written by '> log/'. A '/.' or '/..' at the
-    end means the same. ('..' is taken off the path as text: 'x/../a' is 'a',
-    whether or not there is an x.) 'gzip', 'tar', 'unzip', 'pkg', 'make',
-    'python', 'native', a cron task's script, scp and sftp don't look at this.
+    end means the same. 'gzip', 'tar', 'unzip', 'pkg', 'make', 'python',
+    'native', a cron task's script, scp and sftp don't look at this.
+
+    A '..' is followed as on Linux: what stands left of it must be a
+    directory you may pass through, so 'nosuch/../a' is 'no such file', and
+    'notes/../a' is 'not a directory' when notes is a file. 'tar', 'unzip',
+    'pkg', 'make', 'native', a cron task's script, scp, sftp and the paths a
+    script or program opens take '..' off as text instead: there 'x/../a' is
+    'a', whether or not there is an x.
 
     '|', '>' and '>>' are always the shell's (a pipe, a redirect) unless they
     are quoted or after a backslash. So quote text that holds them, or an

@@ -28,7 +28,7 @@ char *wg_file_read(shell_t *sh, const char *arg, size_t *len) {
         say(sh, arg, "path too long");
         return NULL;
     }
-    fs_err_t err = asdir_check(files_cred(sh), arg, path);
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, arg, path);
     if (err == FS_OK)
         err = fs_open(&f, files_cred(sh), path, FS_O_READ);
     if (err != FS_OK) {
