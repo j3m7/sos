@@ -21,6 +21,10 @@
 # changed sources are touched before the host tests' build, and the Fortify and fuzz builds start
 # from nothing each time and are deleted after (ccache keeps both quick, warnings included).
 #
+# Leave the checkout alone while it runs: a merge or an edit then mixes programs built before it with
+# sources and test inputs from after it. The run fails if the checkout is another one at its end; a change
+# taken back before that isn't noticed.
+#
 # Exits 0 when nothing failed, 1 otherwise. It changes no file's content in the checkout: merging
 # main, committing and flashing stay yours.
 
@@ -126,6 +130,22 @@ if [[ $branch == main ]]; then
     echo "pr-ready: on main; run it on your branch" >&2
     exit 2
 fi
+# The commit, what isn't committed, and the new files and local.cmake (ignored, but builds read it).
+tree_state() {
+    git rev-parse HEAD
+    git diff --no-ext-diff --no-textconv --binary --full-index HEAD --
+    { git ls-files -z --others --exclude-standard; [[ ! -f local.cmake ]] || printf 'local.cmake\0'; } |
+        while IFS= read -r -d '' f; do
+            if [[ -L $f ]]; then
+                printf '%s -> %s\n' "$f" "$(readlink -- "$f")"
+            elif [[ -f $f ]]; then
+                printf '%s %s\n' "$(git hash-object -- "$f")" "$f"
+            else
+                printf '%s\n' "$f"      # a repository of its own: by name only
+            fi
+        done
+}
+started=$(tree_state | git hash-object --stdin)
 if ! git diff --quiet || ! git diff --cached --quiet; then
     note WARN "working tree" "uncommitted changes: the checks see them, the PR won't"
 fi
@@ -161,6 +181,10 @@ else
         note WARN "main merged" "$behind commit(s) of origin/main missing, and both changed$both: read both edits, and test them merged (docs/testing.md, \"Merging\")"
     else
         note WARN "main merged" "$behind commit(s) of origin/main missing, in other files: merge them only if related (docs/testing.md)"
+    fi
+    if ((failed)); then                 # the merge makes another tree: nothing of this one would count
+        echo "pr-ready: NOT ready; nothing was checked"
+        exit 1
     fi
 fi
 
@@ -227,6 +251,10 @@ if $ends; then
 fi
 if $man; then
     step "man pages" tools/man-bundle.sh --check
+fi
+
+if [[ $(tree_state | git hash-object --stdin) != "$started" ]]; then
+    note FAIL "checkout left alone" "it changed while this ran, so no result above counts: run it again"
 fi
 
 # 3. What comes next.
