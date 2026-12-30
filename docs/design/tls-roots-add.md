@@ -372,7 +372,8 @@ USERTrust ECC Certification Authority  (/etc/ssl/certs/04f60c28.0, expires 2038-
 
 It matches a fingerprint prefix (≥ 16 hex digits, colons optional) against the certificates in
 the workstation's trust store (`/etc/ssl/certs`, or a directory given with `-d`). It prints the
-match or `not in your trust store`. It runs on your computer and reads your OS's CA package, so
+match or `not in your trust store`; a root that p11-kit trusts for another purpose only is named as that, and is still
+not found (exit status 1, #1100). It runs on your computer and reads your OS's CA package, so
 it's a source independent of the board's network path. It's a convenience only: crt.sh or the
 CA's own site work too. It's checked by `just lint` (shellcheck).
 

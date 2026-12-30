@@ -2107,6 +2107,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     if (BASH_EXE)
         add_test(NAME root_bundle COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/root-bundle-test.sh
             $<TARGET_FILE:root_bundle_check>)
+        # tools/root-lookup.sh: found, not found, and trusted for another purpose only (#1100).
+        add_test(NAME root_lookup COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/root-lookup-test.sh)
     else()
         message(WARNING "bash not found: the root_bundle test is skipped")
     endif()
