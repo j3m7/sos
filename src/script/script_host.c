@@ -29,6 +29,7 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/settings.h"
+#include "core/utf8cut.h"
 #include "core/wdog.h"
 #include "edit/taskscreen.h"
 #include "files/path.h"
@@ -106,7 +107,7 @@ static char input_prompt[SCRIPT_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
 static const char *at_prompt(const char *what);
-static char job_desc[48];               // what's running, for `core1` and its start and end
+static char job_desc[96];               // what's running, for `core1` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
 static char job_tag[48];
@@ -2067,7 +2068,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
             script_job.args_len = args_len;
         }
         snprintf(script_job.path, sizeof(script_job.path), "%s", path);
-        snprintf(job_desc, sizeof(job_desc), "%s", path);
+        utf8_copy(job_desc, sizeof(job_desc), path);
         snprintf(job_tag, sizeof(job_tag), "%s", tag ? tag : path);
     } else {
         script_job.repl = true;
@@ -2301,7 +2302,7 @@ bool script_host_row(unsigned i, core1_row_t *r) {
     r->shell = owner;
     r->line = owner_line;
     r->cron = by_cron;
-    if (input_asked && r->state != CORE1_ROW_STOPPING)
+    if (input_asked && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
         r->state = CORE1_ROW_ASKS;
     r->mem_bytes = script_job.mem_limit;
     snprintf(r->what, sizeof r->what, "%s%s", job_desc, words);

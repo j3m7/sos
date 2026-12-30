@@ -124,6 +124,13 @@ TEST(who_sees_the_path) {
     }
 }
 
+TEST(a_name_makes_no_row_of_its_own) {
+    fresh(0);
+    row(104, ALICE, "alice", "/home/a\n105  root\x1b[2J\t\x7f\xc3\xa4");
+    ps(1);
+    CHECK(strstr(out, "/home/a?105  root?[2J??\xc3\xa4\n"));
+}
+
 TEST(where) {
     static const struct { const shell_t *sh; bool cron, job; const char *is; } S[] = {
         {&console, false, false, "  0  "},  {&second, false, false, "  2  "}, {&second, false, true, "  2 %1  "},
@@ -231,6 +238,7 @@ TEST_MAIN(
     RUN(the_list_as_the_note_has_it);
     RUN(nothing_runs_and_wrong_words);
     RUN(who_sees_the_path);
+    RUN(a_name_makes_no_row_of_its_own);
     RUN(where);
     RUN(states_and_times);
     RUN(a_terminal_cuts_the_line_and_a_pipe_does_not);

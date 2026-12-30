@@ -33,6 +33,7 @@
 #include "core/runid.h"
 #include "core/secrets.h"
 #include "core/settings.h"
+#include "core/utf8cut.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -436,7 +437,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->task->tty[1] = p->task->tty[2] = person;
         p->starter_uid = shell_uid(sh);
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
-        snprintf(p->desc, sizeof p->desc, "%s", path);
+        utf8_copy(p->desc, sizeof p->desc, path);
         p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own

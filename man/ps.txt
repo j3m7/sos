@@ -16,8 +16,8 @@ DESCRIPTION
     ID      Its number. No other gets the same before the board restarts.
     WHERE   The session, by its number in 'who': 0 is the console, d1 a
             detached one. '%1' says that it is background job 1 there ('jobs').
-            'cron': cron started it. '-': no session, as for 'lua -b', or a
-            program whose session has ended.
+            'cron': cron started it. '-': no session holds it, as for 'lua -b',
+            or no longer: it has ended, or Ctrl-C has let it go.
     STATE   'runs', 'waits' (for the card, the network, a key, a time), 'asks'
             (for a line from the person), 'stopping', or 'ends': it is over,
             but its last output hasn't been taken yet.
@@ -26,10 +26,11 @@ DESCRIPTION
             first core isn't in it ('man time'). For a script or card job it is
             sampled, so less exact.
     MEMORY  What it has been given: for a script, its limit.
-    WHAT    The path and arguments, or how far a card job has got. Only its
-            user and root see this; for others it is '-'.
+    WHAT    A program's path, a script's path and arguments, or how far a card
+            job has got; the first 95 bytes of a path. Only its user and root
+            see this; for others it is '-'.
 
-    On a terminal each line is cut to its width, in a pipe it isn't:
+    On a terminal WHAT is cut to what is left of the line, in a pipe it isn't:
 
         alice$ ps | grep cc
 

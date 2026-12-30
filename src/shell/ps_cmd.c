@@ -101,6 +101,13 @@ static void line(shell_t *sh, const cells_t *c, const unsigned width[COLUMNS], c
     shell_printf(sh, "%.*s\n", (int)len, what);
 }
 
+// A name may hold any byte: a newline in it would look like another row.
+static void one_line(char *what) {
+    for (; *what; what++)
+        if ((unsigned char)*what < 0x20 || *what == 0x7f)
+            *what = '?';
+}
+
 void ps_command(shell_t *sh, int argc, char **argv) {
     (void)argv;
     if (argc > 1) {
@@ -134,6 +141,7 @@ void ps_command(shell_t *sh, int argc, char **argv) {
     }
     for (unsigned i = 0; core1_row(i, &r); i++) {
         cells(&r, &c);
+        one_line(r.what);
         const char *what = script_may_control(sh, r.uid) ? r.what : "-";
         size_t len = strlen(what);
         line(sh, &c, width, what, len > most ? utf8_cut(what, len, most) : len);
