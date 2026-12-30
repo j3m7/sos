@@ -630,20 +630,14 @@ typedef struct {
 
 static void tee_tick(pipe_stage_t *st);
 
+static bool quiet_tee(const pipe_stage_t *st) {
+    return IS_TEE(st) && ((const tee_t *)st)->quiet;
+}
+
 // Say why as a message (shell_eprintf(): the terminal, or the pager's text under `| more`): not
 // down the line, where a later filter could drop it or a command take it for data, and not into
 // the file, which is closed by now. The line has failed: its file isn't what it was to be. The line
 // stops there, so what a later command or file gets is cut as well, if there was more (pipe_lost()).
-bool pipe_filters(const pipeline_t *p) {
-    if (p->sink == PIPE_SINK_PAGER)
-        return true;
-    const pipe_stage_t *s = p->first;
-    for (s = s && p->file_form ? s->next : s; s; s = s->next)
-        if (!IS_TEE(s) || !((const tee_t *)s)->quiet)
-            return true;
-    return false;
-}
-
 static void tee_say(tee_t *t, const char *what) {
     t->said = true;
     pipeline_t *p = t->st.pipe;
@@ -794,7 +788,27 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
 
 static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close,
                                         tee_tick, NULL};
+#else
+static bool quiet_tee(const pipe_stage_t *st) {
+    (void)st;
+    return false;
+}
+
+bool pipe_redirect_open(pipeline_t *p) {
+    (void)p;
+    return true;
+}
 #endif // SOS_HAVE_FILES
+
+bool pipe_filters(const pipeline_t *p) {
+    if (p->sink == PIPE_SINK_PAGER)
+        return true;
+    const pipe_stage_t *s = p->first;
+    for (s = s && p->file_form ? s->next : s; s; s = s->next)
+        if (!quiet_tee(s))
+            return true;
+    return false;
+}
 
 // --- parsing ---------------------------------------------------------------------------------
 
