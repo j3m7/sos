@@ -86,7 +86,10 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.
   Unplug the board for some seconds, or take the card out and put it in again.
 - After a watchdog reset the boot log shows `last reset: watchdog timeout` and `uptime`
-  appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count.
+  appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count. The boot
+  log also says where the main loop was: `...; the main loop was in sshd`.
+- A pass of the main loop over 2 s is logged, with the part that took most of it: `main loop held
+  for 3.6 s, 3.4 s of it by console`. `health`'s `load` warns for 10 minutes. See `man health`.
 - A hard fault (bad memory access, undefined instruction, stack overflow, on either core) or
   an SDK panic doesn't wait for the watchdog: it stores what happened and resets at once. The
   boot log and `uptime` then show it, e.g. `last reset: hard fault on core 0 at 0x1000a3c4,

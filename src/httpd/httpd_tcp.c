@@ -24,7 +24,9 @@
 #define WAIT_US 30000000u
 // What all of the server's connections may have queued together, in lwIP's memory: MEM_SIZE counts
 // on it (config/lwipopts.h, which says what the 80 are). One has at most half, also when it is alone:
-// a client that goes away then can't stop those who come after it until its time runs out.
+// a client that goes away then can't stop those who come after it until its time runs out. Decided on
+// measurements (Pico 2 W, 2026-12): alone with all of it a download is faster, 296 KB/s against 191, but
+// with that client stalled the next one waits 13 s for its first byte, against under 0.1 s.
 #define SEG_EXTRA 80
 #define SEND_ALL (4 * (TCP_MSS + SEG_EXTRA))
 #define SEND_ONE (SEND_ALL / 2)

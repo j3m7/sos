@@ -42,6 +42,7 @@
 #include "core/heaptag.h"
 #include "core/hwtest.h"
 #include "core/load.h"
+#include "core/loophold.h"
 #include "core/log.h"
 #include "core/dmaguard.h"
 #include "core/memguard.h"
@@ -113,10 +114,16 @@ static health_step_t check_heap(void **state, bool cancel, health_result_t *out)
 // The load accounting's current averages (core/load.h): the last complete minute's longest pass.
 static health_step_t check_load(void **state, bool cancel, health_result_t *out) {
     (void)state;
-    if (!cancel)
-        health_judge_load(load_percent(sos_load.core0[0]), load_percent(sos_load.core1[0]),
-                          sos_load.last.max_us, sos_load.last.passes / 60,
-                          sos_load.last.peer_passes / 60, out);
+    if (cancel)
+        return HEALTH_DONE;
+    health_judge_load(load_percent(sos_load.core0[0]), load_percent(sos_load.core1[0]),
+                      sos_load.last.max_us, sos_load.last.passes / 60,
+                      sos_load.last.peer_passes / 60, out);
+    uint32_t ago;
+    if (out->status == HEALTH_PASS &&
+        loophold_recent(&sos_loophold, (uint32_t)(time_us_64() / 60000000u), &ago))
+        health_judge_held(sos_loophold.last_ms, loophold_name(sos_loophold.last_part), ago,
+                          sos_loophold.count, out);
     return HEALTH_DONE;
 }
 

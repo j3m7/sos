@@ -24,6 +24,7 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
+#include "core/cryptoheap.h"
 #include "core/heaptag.h"
 #ifdef SOS_CERTS_PSRAM
 #include "core/psheap.h"
@@ -71,7 +72,9 @@ void log_msg(int priority, const char *fmt, ...) {
 
 static unsigned card_loads;
 static const char *card_unused;         // why the card's approved file isn't used
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+static uint32_t refused;
+uint32_t cryptoheap_refused(void) { return refused; }
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
     *unused = card_unused;
     (void)dates_ok;
     (void)ctx;
@@ -590,6 +593,44 @@ TEST(builtin_roots_all_expired) {
     fake_now = 0;
 }
 
+// Whichever of wolfSSL's allocations fails while they load: both roots, or the connection fails for
+// want of memory, with nothing said of a root.
+static unsigned long allocs, fail_at;
+static bool fails(void) {
+    bool yes = ++allocs == fail_at;
+    refused += yes;
+    return yes;
+}
+static void *f_malloc(size_t n) { return fails() ? NULL : malloc(n); }
+static void *f_realloc(void *p, size_t n) { return fails() ? NULL : realloc(p, n); }
+
+TEST(builtin_roots_out_of_memory) {
+    CHECK_EQ(wolfSSL_SetAllocators(f_malloc, free, f_realloc), 0);
+    logged[0] = '\0';
+    unsigned short_of = 0;
+    for (unsigned long k = 1; ; k++) {
+        WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
+        CHECK(ctx != NULL);
+        const char *what = NULL, *unused;
+        allocs = 0;
+        fail_at = k;
+        int r = tls_trust_load(ctx, NULL, 0, true, &what, &unused);
+        bool fired = allocs >= k;
+        fail_at = 0;
+        wolfSSL_CTX_free(ctx);
+        if (!fired) {
+            CHECK_EQ(r, WOLFSSL_SUCCESS);
+            break;
+        }
+        CHECK_EQ(r, MEMORY_E);
+        CHECK(what && !strcmp(what, "loading the trusted roots"));
+        short_of++;
+    }
+    CHECK(short_of > 20);
+    CHECK_EQ(logged[0], 0);
+    CHECK_EQ(wolfSSL_SetAllocators(malloc, free, realloc), 0);
+}
+
 // #488: the NTS-KE retry with dates relaxed (tls_dates_waived()) loads the roots whatever their
 // own dates say, on a set clock too.
 TEST(builtin_roots_expired_load_relaxed) {
@@ -874,6 +915,7 @@ int main(void) {
     RUN(builtin_root_expired);
     RUN(builtin_roots_all_expired);
     RUN(builtin_roots_expired_load_relaxed);
+    RUN(builtin_roots_out_of_memory);
 #else
     RUN(no_roots_trust_nothing);
 #endif

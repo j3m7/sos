@@ -86,6 +86,7 @@ typedef struct job {
     fs_time_t newest;               // of the sources in C below PKG.in, and which it is ("": none)
     char newest_name[PKG_PATH_MAX + 1];
     fs_file_t in, out;
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     uint64_t left, got;             // of the file being read
     uint64_t written, synced_at, made_bytes;
     wc_Sha256 sha;
@@ -132,7 +133,7 @@ static bool job_end(job_t *j) {
     if (j->made) {                              // never on another card: the name there is somebody's
         (void)fs_close(&j->out);
         if (!files_card_changed(j->card))
-            (void)fs_remove(j->who, j->part);
+            (void)files_remove_made(j->who, j->part, &j->part_id);
     }
     if (j->packing)
         gzw_end(&j->gzw);
@@ -512,7 +513,7 @@ static bool begin(shell_t *sh, job_t *j) {
     if (!gzw_init(&j->gzw, GZW_LEVEL))
         return give_up(sh, j, "packing", "out of memory");
     j->packing = true;
-    fs_err_t err = fs_open(&j->out, j->who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    fs_err_t err = files_open_new(&j->out, j->who, j->part, &j->part_id);
     if (err != FS_OK)
         return give_up(sh, j, j->part, err == FS_EXIST ? "exists (move or remove it)" : fs_strerror(err));
     j->made = true;
@@ -534,13 +535,14 @@ static bool finish(shell_t *sh, job_t *j) {
     j->made = false;
     fs_err_t err = fs_close(&j->out);
     if (err != FS_OK) {
-        (void)fs_remove(j->who, j->part);
+        (void)files_remove_made(j->who, j->part, &j->part_id);
         return give_up(sh, j, j->arc, fs_strerror(err));
     }
-    files_install_t done = files_install_part(sh, "pkg", "package", j->part, j->arc, j->force, FS_MODE_FILE, &why);
+    files_install_t done = files_install_part(sh, "pkg", "package", j->part, &j->part_id, j->arc, j->force,
+                                              FS_MODE_FILE, &why);
     if (done != FILES_INSTALLED) {
         if (done == FILES_NOT_INSTALLED) {
-            (void)fs_remove(j->who, j->part);
+            (void)files_remove_made(j->who, j->part, &j->part_id);
             return give_up(sh, j, j->arc, why);
         }
         SAY(j->arc, ": ", why);                 // where the new one is has been said

@@ -45,6 +45,7 @@ static uint64_t now_us = 1000000;
 static int lock;
 static unsigned opening;                // heap_reserve_opening()'s last
 static yield_cert_t anchor;
+static WOLFSSL_CTX *last_ctx;            // the last connection's, as tls_trust_load() saw it
 static const char *roots_unused;        // why the card's approved roots aren't used
 static bool no_roots;                   // the card has no approved roots (tls/trust.h)
 
@@ -72,6 +73,7 @@ void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
 
 int tls_trust_load(WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
                    const char **what, const char **unused) {
+    last_ctx = ctx;
     *unused = roots_unused;
     (void)extra;
     (void)extra_len;
@@ -486,6 +488,87 @@ TEST(a_key_update_ends_its_record) {
     }
 }
 
+// Whether the connection's context still knows the root (tls_trust_load() above): it vouches for the
+// first intermediate.
+static bool root_held(void) {
+    static unsigned char der[4096];
+    int n = yield_cert_der(Y_INTER1, der, sizeof(der));
+    return wolfSSL_CertManagerVerifyBuffer(wolfSSL_CTX_GetCertManager(last_ctx), der, n,
+                                           WOLFSSL_FILETYPE_ASN1) == WOLFSSL_SUCCESS;
+}
+
+// The server's bytes so far, to the client, which reads nothing of use in them.
+static void nothing_for_the_reader(tls_conn_t *c) {
+    char rec[4096], b[8];
+    int n;
+    while ((n = yield_server_take(srv, rec, sizeof(rec))) > 0)
+        arrive(rec, (size_t)n);
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(tls_read(c, b, sizeof(b)), 0);
+    CHECK_EQ(tls_state(c), TLS_READY);
+}
+
+// The trusted roots are held up to the end of the handshake and no longer; the connection carries
+// data, answers key updates (TLS 1.3) and turns down a new negotiation (TLS 1.2) without them.
+TEST(the_roots_go_after_the_handshake) {
+    for (int v12 = 0; v12 < 2; v12++) {
+        CHECK(yield_server_versions(v12 ? Y_V12 : Y_V13, false));
+        srv = yield_server_new(chain, 3, false);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        CHECK(root_held());
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        CHECK_EQ(tls_poll(c), TLS_HANDSHAKE);
+        CHECK(root_held());
+        CHECK_EQ(handshake(c), TLS_READY);
+        CHECK(!root_held());
+        CHECK_EQ(tls_stats(c)->tls12, v12);
+        CHECK(tls_stats(c)->cert_known);
+        works(c);
+        if (!v12) {
+            for (int i = 0; i < 3; i++) {
+                CHECK(yield_server_key_update(srv));
+                nothing_for_the_reader(c);
+                works(c);
+            }
+            close_whole(c);
+        } else {
+            CHECK(yield_server_renegotiate(srv));
+            size_t sent = tcp.out_len;
+            nothing_for_the_reader(c);
+            CHECK(tcp.out_len > sent);                  // the alert that says no
+            close_it(c);
+        }
+    }
+    CHECK(yield_server_versions(Y_V13, false));
+
+    // The next connection has its own: what one gave up, another isn't without.
+    srv = yield_server_new(chain, 3, false);
+    tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+    CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+    tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+    CHECK_EQ(handshake(c), TLS_READY);
+    works(c);
+    close_whole(c);
+}
+
+// Closed in the middle of the handshake, with the roots still held (the leak check is ASan's).
+TEST(closed_half_way_through_the_handshake) {
+    for (int steps = 0; steps < 6; steps++) {
+        srv = yield_server_new(chain, 3, false);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        tls_state_t st = tls_poll(c);
+        for (int i = 0; i < steps && st == TLS_HANDSHAKE; i++) {
+            pump();
+            st = tls_poll(c);
+        }
+        CHECK(root_held() == (st == TLS_HANDSHAKE));
+        close_it(c);
+    }
+}
+
 // The time sync's own connection: its dates count as unchecked while the clock isn't set and when it
 // asked for that, though the certificate's fit the clock here; as checked otherwise.
 TEST(waived_dates_count_as_unchecked) {
@@ -759,6 +842,8 @@ TEST_MAIN(
     RUN(reads_in_a_row_share_a_pass);
     RUN(data_records_share_a_pass);
     RUN(a_key_update_ends_its_record);
+    RUN(the_roots_go_after_the_handshake);
+    RUN(closed_half_way_through_the_handshake);
     RUN(waived_dates_count_as_unchecked);
     RUN(no_roots_refuses_every_server);
     RUN(an_unused_root_list_is_named);
