@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Must end with: "Ctrl-C or core1 stop": it opens all it can and writes for ever. Afterwards `rm leaves.*` must
+// Must end with: "Ctrl-C or kill": it opens all it can and writes for ever. Afterwards `rm leaves.*` must
 // work at once: nothing is locked any more.
 
 #include "sos.h"

@@ -70,14 +70,14 @@ CORE1_READS volatile uint32_t script_out_tail;
 // start_job(), once no script runs.
 static const script_lang_t *lang;
 static shell_t *owner;                  // shell that started the script; NULL once it's gone
-// The words after a script's name, core 0's own copy for `core1`, freed when the script ends. What the
+// The words after a script's name, core 0's own copy for `ps`, freed when the script ends. What the
 // script reads (script_job.args, and script_job.code) is another copy, in its own block: it may write
 // there, so core 0 doesn't read that one again.
 static char *owner_args;
 static bool background;                 // started with `-b` or at boot: output to the log
-// Who started the running script (permissions.md §8, §10), recorded at its start: `core1 stop` and
-// the path and arguments `core1` shows are for them and root. The uid is kept, since `owner`
-// goes with its shell; the name is what `core1` says. A script of cron's or the boot's is
+// Who started the running script (permissions.md §8, §10), recorded at its start: `kill` and
+// the path and arguments `ps` shows are for them and root. The uid is kept, since `owner`
+// goes with its shell; the name is what `ps` says. A script of cron's or the boot's is
 // "nobody"'s. `sched_started` is "started by root's schedule or the boot": the only scripts
 // that may call sos.reboot and sos.dmesg.
 static uint16_t starter_uid;
@@ -107,7 +107,7 @@ static char input_prompt[SCRIPT_INPUT_PROMPT_MAX + 1];
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(void);
 static const char *at_prompt(const char *what);
-static char job_desc[96];               // what's running, for `core1` and its start and end
+static char job_desc[96];               // what's running, for `ps` and its start and end
 // What the job's own log lines are tagged with: the script's path, or "lua -e" for code given
 // on the command line (its code would make a long, noisy prefix on every line).
 static char job_tag[48];
@@ -194,7 +194,7 @@ static int job_state(void) {
     return core1_task.state;
 }
 
-// The script's shell jobs carry its number (job_gen) as their argument. `core1 stop` can free the
+// The script's shell jobs carry its number (job_gen) as their argument. `kill` can free the
 // script while the shell's output is stalled and none of its jobs run (stop_release(), #1046): a
 // job that then goes on must not take the next script, perhaps the same shell's, for its own.
 #define JOB_ARG ((void *)(uintptr_t)job_gen)
@@ -207,19 +207,19 @@ static bool job_gone(const void *arg) {
 // may be the next script's by now.
 static bool job_gone_say(shell_t *sh, const char *what, bool cancel) {
     if (!cancel) {
-        shell_eprintf(sh, "the %s was stopped ('core1 stop')\n", what);
+        shell_eprintf(sh, "the %s was stopped ('kill')\n", what);
         shell_job_failed(sh);
     }
     return false;
 }
 
-// Ask our script to stop (Ctrl-C, its shell gone, `core1 stop`); nothing if core 1 runs none.
+// Ask our script to stop (Ctrl-C, its shell gone, `kill`); nothing if core 1 runs none.
 static void job_stop(void) {
     if (job_state() != CORE1_IDLE)
         core1_stop();
 }
 
-// `core1 stop` (or its user's removal) was asked: once core 1 is done, what the script printed has
+// `kill` (or its user's removal) was asked: once core 1 is done, what the script printed has
 // this long to go out, then the script is freed without it (stop_release()).
 #define STOP_OUTPUT_US 1000000u
 static bool stop_elsewhere;             // asked, until finish()
@@ -1413,7 +1413,7 @@ void script_host_poll(bool main_loop) {
         script_job.repl_quit = true;
         job_stop();
     }
-    // The prompt ended while its shell waited for a line: stopped from elsewhere (`core1 stop`).
+    // The prompt ended while its shell waited for a line: stopped from elsewhere (`kill`).
     // Nothing on that shell would notice, so close it here and give the shell back.
     if (repl && owner && job_state() == CORE1_DONE && !repl_job_runs(owner)) {
         shell_t *sh = owner;
@@ -1421,7 +1421,7 @@ void script_host_poll(bool main_loop) {
         shell_hide_input(sh);
         shell_question_drop(sh, repl_answer);
         if (script_left.ok)
-            shell_eprintf(sh, "%s: the prompt was stopped ('core1 stop')\n", lang->name);
+            shell_eprintf(sh, "%s: the prompt was stopped ('kill')\n", lang->name);
         else                                    // cut off (script_host_cut()): why
             shell_eprintf(sh, "%s: %s\n", lang->name, left_error());
         shell_show_input(sh);
@@ -1444,7 +1444,7 @@ void script_host_poll(bool main_loop) {
         shell_hide_input(sh);
         shell_question_drop(sh, input_answer);
         input_asked = false;
-        shell_eprintf(sh, "%s: the script was stopped ('core1 stop')\n", lang->name);
+        shell_eprintf(sh, "%s: the script was stopped ('kill')\n", lang->name);
         shell_show_input(sh);
         finish();
         return;
@@ -1810,7 +1810,7 @@ static bool repl_ended(shell_t *sh) {
 static bool repl_step(shell_t *sh, void *arg, bool cancel) {
     if (job_gone(arg))
         return job_gone_say(sh, "prompt", cancel);
-    // The prompt is to be left (`core1 stop`, its user's removal): no further line, and the stop
+    // The prompt is to be left (`kill`, its user's removal): no further line, and the stop
     // that was asked stays asked.
     if (script_job.repl_quit)
         return repl_quit_step(sh, arg, cancel);
@@ -1884,7 +1884,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (owner != sh || !repl || job_state() == CORE1_IDLE)
         return;                         // (the prompt has gone: a guard)
-    // Leaving: asked here, or already from elsewhere (`core1 stop`, its user's removal). Then whatever
+    // Leaving: asked here, or already from elsewhere (`kill`, its user's removal). Then whatever
     // is typed runs nothing and takes no stop back.
     if (script_job.repl_quit || answer == SHELL_EOF || (answer && !repl_more && is_exit(answer))) {
         script_job.repl_quit = true;
@@ -1996,7 +1996,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
         return no_gate;
 #endif
     if (job_state() != CORE1_IDLE)
-        return "a script is already running (one at a time; see 'core1')";
+        return "a script is already running (one at a time; see 'ps')";
     bool psram = !opts->sram && heap_pool_ready(HEAP_POOL_PSRAM);
     // -p asked for the pool: no silent SRAM.
     if (opts->psram && !psram)
@@ -2272,12 +2272,7 @@ void script_host_forget(shell_t *sh) {
     }
 }
 
-// Whose the running script is, as `core1` and `core1 stop` say it.
-static const char *starter_text(void) {
-    return starter_name[0] ? starter_name : shell_user_is_root(starter_uid) ? "root" : "nobody";
-}
-
-#define PS_ARGS_MAX 61                  // `core1` shows this much of a script's arguments: a
+#define PS_ARGS_MAX 61                  // `ps` shows this much of a script's arguments: a
                                         // space and 60 characters
 
 // The script's words after its name, single-spaced and cut to fit (#1135).
@@ -2309,37 +2304,12 @@ bool script_host_row(unsigned i, core1_row_t *r) {
     return true;
 }
 
-void script_host_show(shell_t *sh) {
-    unsigned s = (unsigned)((time_us_64() - job_start_us) / 1000000);
-    const char *where = background ? "in the background" : owner ? owner->io->name : "stopping";
-    char words[PS_ARGS_MAX + 4];
-    words_text(words);
-    char limit[24];
-    const char *whose = starter_text();
-    if (!script_may_control(sh, starter_uid)) {    // another user's: that one runs, and whose
-        shell_printf(sh, "a script is running, started by %s, for %u s\n", whose, s);
-        return;
-    }
-    shell_printf(sh, "%s%s: started by %s, %s, %s, for %u s, state in %s, limit %s\n",
-                 job_desc, words, whose, where,
-                 core1_stop_asked() ? "stopping"
-                 : input_asked      ? "waiting for an answer"
-                                    : "running",
-                 s, script_job.psram ? "PSRAM" : "SRAM",
-                 script_opts_size_text(script_job.mem_limit, limit, sizeof(limit)));
-}
-
-void script_host_stop(shell_t *sh) {
-    if (!script_may_control(sh, starter_uid)) {
-        shell_eprintf(sh, "core1 stop: the script was started by %s: only they and root may stop "
-                          "it\n", starter_text());
-        shell_job_failed(sh);
-        return;
-    }
-    shell_eprintf(sh, "stopping %s\n", job_desc);
+const char *script_host_kill(uint32_t id) {
+    (void)id;                           // there is only the one
     if (repl)
         script_job.repl_quit = true;               // the prompt: leave it, not just the line
     job_stop_elsewhere();
+    return NULL;
 }
 
 bool script_host_user_running(uint16_t uid) {
@@ -2456,7 +2426,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     stdin_piped = piped;
     if (bg) {
         shell_eprintf(sh, "%s runs in the background; output goes to the log ('dmesg'). "
-                      "'core1', 'core1 stop'.\n", job_desc);
+                      "'ps', 'kill'.\n", job_desc);
         return;
     }
     if (script_job.repl) {

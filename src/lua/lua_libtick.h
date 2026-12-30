@@ -4,7 +4,7 @@
 // The stop check in the loops of two of Lua's own libraries: included ahead of ltablib.c and
 // loadlib.c, and of nothing else, on the compiler's command line (CMakeLists.txt). The table
 // library's loops read every element with lua_geti(), and require() every searcher with
-// lua_rawgeti(), so Ctrl-C and `core1 stop` end them as they end a script's own loop. lua.h
+// lua_rawgeti(), so Ctrl-C and `kill` end them as they end a script's own loop. lua.h
 // declares both functions with their names in parentheses, so the macros leave those alone.
 
 #ifndef SOS_LUA_LIBTICK_H

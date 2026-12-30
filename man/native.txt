@@ -31,7 +31,7 @@ DESCRIPTION
     only root may enter: keep root's programs in /var/bin. A program may have
     6 files and 2 directories open at once.
 
-    Ctrl-C stops it, as 'core1 stop' does from another shell ('man core1').
+    Ctrl-C stops it, as 'kill <id>' does from any shell ('man kill').
     Its output can go to a file or a pipe, and after a '|' it reads what the
     command before writes. With nothing piped into it, one whose output goes
     to a file or a pipe finds the end of its input at once, and so does one
@@ -77,4 +77,4 @@ DESCRIPTION
     /sys/bin/native' ('man group'). 'man lua' tells more of such gates.
 
 SEE ALSO
-    intro, core1, make, secret, lua, which, chmod, group
+    intro, ps, kill, make, secret, lua, which, chmod, group

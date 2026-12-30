@@ -10,6 +10,7 @@
 
 #include "chat/chat.h"
 #include "core/core1.h"
+#include "core/runid.h"
 #include "core/utf8cut.h"
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
@@ -73,12 +74,16 @@ static void cpu_text(uint64_t us, char *to, size_t cap) {
         age_text(s, to, cap);
 }
 
+static const char *user_text(const core1_row_t *r) {
+    return r->user && r->user[0] ? r->user : shell_user_is_root(r->uid) ? "root" : "nobody";
+}
+
 static void cells(const core1_row_t *r, cells_t *c) {
     static const char state[][9] = {[CORE1_ROW_RUNS] = "runs", [CORE1_ROW_WAITS] = "waits", [CORE1_ROW_ASKS] = "asks",
                                     [CORE1_ROW_STOPPING] = "stopping", [CORE1_ROW_ENDS] = "ends"};
     const size_t cap = sizeof c->at[0];
     snprintf(c->at[ID], cap, "%lu", (unsigned long)r->id);
-    snprintf(c->at[USER], cap, "%s", r->user && r->user[0] ? r->user : shell_user_is_root(r->uid) ? "root" : "nobody");
+    snprintf(c->at[USER], cap, "%s", user_text(r));
     where_text(r, c->at[WHERE], cap);
     snprintf(c->at[STATE], cap, "%s", state[r->state]);
     age_text(r->age_s, c->at[AGE], cap);
@@ -146,4 +151,71 @@ void ps_command(shell_t *sh, int argc, char **argv) {
         size_t len = strlen(what);
         line(sh, &c, width, what, len > most ? utf8_cut(what, len, most) : len);
     }
+}
+
+uint32_t shell_job_runid(const shell_t *sh, unsigned job) {
+    core1_row_t r;
+    for (unsigned i = 0; core1_row(i, &r); i++)
+        if (r.shell == sh && shell_job_number(sh, r.line) == job)
+            return r.id;
+    return 0;
+}
+
+// --- `kill` -------------------------------------------------------------------------------------------------------
+
+// A whole number without a sign or a 0 in front; 0: it isn't one. One too large for an ID is nobody's.
+static uint32_t id_of(const char *s) {
+    uint32_t n = 0;
+    if (*s == '0')
+        return 0;
+    for (; *s >= '0' && *s <= '9'; s++)
+        n = n > (UINT32_MAX - 9) / 10 ? UINT32_MAX : n * 10 + (uint32_t)(*s - '0');
+    return *s ? 0 : n;
+}
+
+static void kill_one(shell_t *sh, uint32_t id) {
+    core1_row_t r;
+    const char *why;
+    for (unsigned i = 0; core1_row(i, &r); i++)
+        if (r.id == id)
+            goto found;
+    if (id < RUNID_FIRST)
+        shell_eprintf(sh, "kill: no program %lu; for job %lu of this shell: kill %%%lu\n", (unsigned long)id,
+                      (unsigned long)id, (unsigned long)id);
+    else
+        shell_eprintf(sh, "kill: no program %lu ('ps')\n", (unsigned long)id);
+    shell_job_failed(sh);
+    return;
+found:
+    if (!script_may_control(sh, r.uid)) {
+        shell_eprintf(sh, "kill: %lu was started by %s: only they and root may stop it\n", (unsigned long)id, user_text(&r));
+        shell_job_failed(sh);
+        return;
+    }
+    one_line(r.what);
+    if ((why = core1_kill(id)) != NULL) {
+        shell_eprintf(sh, "kill: %lu %s goes on: %s\n", (unsigned long)id, r.what, why);
+        shell_job_failed(sh);
+        return;
+    }
+    shell_eprintf(sh, "stopping %lu %s\n", (unsigned long)id, r.what);
+}
+
+void kill_command(shell_t *sh, int argc, char **argv) {
+    if (argc == 2 && argv[1][0] == '%') {
+        shell_kill_command(sh, argc, argv);
+        return;
+    }
+    bool good = argc > 1;
+    for (int i = 1; i < argc && good; i++)      // all of them first: a wrong word stops nothing
+        good = id_of(argv[i]) != 0;
+    if (!good) {
+        if (argc > 1 && argv[1][0] == '-')
+            shell_eprintf(sh, "kill: there are no signals: a program or script that doesn't end when asked is cut off\n");
+        shell_eprintf(sh, "usage: kill <id>...  ('ps')\n       kill %%<n>    ('jobs')\n");
+        shell_job_failed(sh);
+        return;
+    }
+    for (int i = 1; i < argc; i++)
+        kill_one(sh, id_of(argv[i]));
 }

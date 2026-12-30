@@ -1181,7 +1181,7 @@ TEST(group_leave_says_a_script_runs_on) {
     run("group", "leave dev bob");
     CHECK_EQ(failed, 0);
     CHECK(said("bob left dev"));
-    CHECK(said("bob still has a script running (core1 stop)"));
+    CHECK(said("bob still has a script running (ps, kill)"));
     forget();
     run("group", "join dev bob");                           // a join: nothing to say
     CHECK(said("bob joined dev") && !said("still has a script running"));
@@ -1189,7 +1189,7 @@ TEST(group_leave_says_a_script_runs_on) {
     forget();
     run("group", "leave dev alice bob");                    // several: the ones with a script
     CHECK(said("alice,bob left dev"));
-    CHECK(said("bob still has a script running (core1 stop)"));
+    CHECK(said("bob still has a script running (ps, kill)"));
     CHECK(!said("alice still has"));
     forget();
     lua_running_uid = 0;                                    // none: nothing

@@ -152,7 +152,7 @@ pasted are left out.
 | `time <command line>` | any | run a command line and say how long it took, and what it used ([page](../man/time.txt)) |
 | `ps` | any | what runs on the board, and whose it is ([page](../man/ps.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
-| `kill %<n>` | any | stop a background job ([page](../man/kill.txt)) |
+| `kill <id>...    (its user, root)`<br>`kill %<n>` | any | stop a program or script, or a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
 | `bg`<br>`bg %<n>` | any | let a stopped job run on in the background ([page](../man/bg.txt)) |
 | `cron`<br>`cron status`<br>`cron stop`<br>`cron add [-u <user>] <schedule> [limit=<minutes>] -- <command line>`<br>`cron del <n>`<br>`cron run <n>`<br>`cron enable <n> \| disable <n>`<br>`cron on \| off [--stop]` *(root)* | any (marked forms: root) | run command lines and shell scripts at set times ([page](../man/cron.txt)) |
@@ -160,7 +160,6 @@ pasted are left out.
 | `power` | any | the supply voltage, and whether USB power is present ([page](../man/power.txt)) |
 | `clocks`<br>`clocks <name> <MHz>` *(root)*<br>`clocks <name> default` *(root)*<br>`clocks default` *(root)* | any (marked forms: root) | what the chip, its memories, the SD card and Wi-Fi run at; set it ([page](../man/clocks.txt)) |
 | `console`<br>`console uart on \| off` *(root)* | any (marked forms: root) | the ports the serial console is on ([page](../man/console.txt)) |
-| `core1`<br>`core1 stop [<number>]    (its starter, root)` | any | what the second core runs, and stopping it ([page](../man/core1.txt)) |
 | `native [-m <size>] <file> [<arg>...]`<br>`<name> [<arg>...]`<br>`<command> \| native <file> [<arg>...]` | any | run compiled C programs on the second core (Pico Plus 2 W) ([page](../man/native.txt)) |
 | `make [-n] [-B] [-f <file>] [NAME=value] [<target>...]` | any | run a Makefile's commands for what is out of date (Pico Plus 2 W) ([page](../man/make.txt)) |
 | `pin` *(root)*<br>`pin <n>` *(root)*<br>`pin <n> in [up \| down \| none]` *(root)*<br>`pin <n> out 0 \| 1` *(root)*<br>`pin <n> toggle` *(root)*<br>`pin <n> watch` *(root)* | root | read and set the board's GPIO pins ([page](../man/pin.txt)) |

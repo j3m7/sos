@@ -1224,7 +1224,7 @@ class Core1Lane(ShellLane):
     def ended(self, script, limit):
         """Waits until core 1 runs this script no more; False if it still does after `limit` s."""
         end = self.r.clock.now() + limit
-        while f"/{script}" in self.line("core1"):
+        while f"/{script}" in self.line("ps"):
             if self.r.clock.now() > end:
                 return False
             self.r.clock.sleep(1)
@@ -1280,14 +1280,17 @@ class Core1Lane(ShellLane):
         self.lua(f"lua {self.seeds}/timers.lua {n}", lambda out: f"ticks {n}" in out.splitlines())
 
     def stop(self, script):
-        self.line("core1 stop", lambda out: re.search(rf"^stopping \S*/{re.escape(script)}$", out, re.M))
+        m = re.search(rf"^ *(\d+)  .*/{re.escape(script)}(?: |$)", self.line("ps"), re.M)
+        if not m:
+            raise Unexpected("ps", f"{script} isn't listed")
+        self.line(f"kill {m[1]}", lambda out: re.search(rf"^stopping {m[1]} \S*/{re.escape(script)}$", out, re.M))
         if not self.ended(script, 30):
-            self.r.limit("`core1 stop` didn't end a script in 30 s", self.name, script)
+            self.r.limit("`kill` didn't end a script in 30 s", self.name, script)
 
     def stopped(self):
         self.lua(f"lua -b {self.seeds}/spin.lua", lambda out: "runs in the background" in out)
-        self.line("core1", lambda out: re.search(
-            rf"/spin\.lua: started by {self.user}, in the background, running, ", out))
+        self.line("ps", lambda out: re.search(
+            rf"^ *\d+  {self.user} +- +runs .*/spin\.lua$", out, re.M))
         self.r.spins = self.r.next_word("spin")     # surely on core 1, until it is asked to stop
         self.r.clock.sleep(self.rng.uniform(1, 5))
         self.r.spins = None
@@ -2589,8 +2592,8 @@ class Run:
                 raise CouldntRun("the slot isn't surely ours, or root's session is gone")
             self.cron_clear()
             ours = "|".join(map(re.escape, self.users))
-            if re.search(rf"^/home/(?:{ours})/{TOP}/\S+.*: started by ", self.monitor.ask("core1"), re.M):
-                self.monitor.ask("core1 stop")
+            for n in re.findall(rf"^ *(\d+)  .*  /home/(?:{ours})/{TOP}/", self.monitor.ask("ps"), re.M):
+                self.monitor.ask(f"kill {n}")
             if any(re.search(rf"\b{u}\b", x) for u in self.users for x in self.attached()[1]):
                 self.end_detached()
             self.quieted = True

@@ -10,7 +10,7 @@
 // starts and frees when it has ended (core1_memory_take(), core/core1.h; lua_mem.h lays it out):
 // core 0 sets the two pointers before it starts the task and clears them only after the runner has
 // marked it over (CORE1_DONE), so core 1 never sees them change. Whether a script runs, the stop asked of it
-// (Ctrl-C, `core1 stop`) and its heartbeat are the runner's (core/core1.h).
+// (Ctrl-C, `kill`) and its heartbeat are the runner's (core/core1.h).
 //
 // Hand-over is with counters plus memory barriers (__dmb) and events (__sev/__wfe): one side fills
 // the data, then moves its counter; the other side sees that, then reads the data.
@@ -103,13 +103,11 @@ extern script_left_t script_left;
 
 // lua_kind's `cut` (core/core1.h), on core 0: in script_host.c.
 void script_host_cut(const char *why);
-// `core1` and `core1 stop` while a script runs: shown and stopped for its starter and root, and
-// that one runs, and whose, for everyone (script_rights.h).
+// A script's line in `ps`, and its end by `kill`: whom each is for is shell/ps_cmd.c's to decide.
 struct shell;
 struct core1_row;
-bool script_host_row(unsigned i, struct core1_row *r);   // its line in `ps`
-void script_host_show(struct shell *sh);
-void script_host_stop(struct shell *sh);
+bool script_host_row(unsigned i, struct core1_row *r);
+const char *script_host_kill(uint32_t id);
 // The kinds' at_prompt (core/core1.h): the owner's shell has the prompt's question open, so the
 // script is where a line is waited for as far as core 0 itself knows.
 bool script_host_at_prompt(void);
@@ -167,14 +165,14 @@ typedef enum {
                                     // the end, or nothing piped in); result < 0: the input failed
     // A line from the person at the script's shell (sos.input, #1138): asked from the script's
     // job step as a question of that shell, and answered when the person does, so this waits as
-    // long as they take. Ctrl-C at the question, `core1 stop` and the shell going answer it at
+    // long as they take. Ctrl-C at the question, `kill` and the shell going answer it at
     // once with an error; so does a script with nobody to ask (in the background, in a pipe).
     LR_INPUT,                       // data: the prompt (NUL-terminated, lua_input.h), arg: 1 if it
                                     // is what the script has printed already -> result
                                     // 1: data/len the line; 0: the end of input (Ctrl-D)
     // The script's full screen (sos.screen, edit/taskscreen_abi.h): opened from the script's job step,
     // which becomes a view of the full-screen host while it is open; that view answers the rest.
-    // A key waits as long as the script asked, or until Ctrl-C, `core1 stop` or the shell going.
+    // A key waits as long as the script asked, or until Ctrl-C, `kill` or the shell going.
     LR_SCREEN,                      // offset: SOS_CALL_SCREEN_*, arg: a key's wait in ms, data/len:
                                     // a draw -> data: the size (and keys), result: keys
     // A call on the files the script keeps open (files/openfiles.h; script_files.h), its paths absolute.

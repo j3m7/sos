@@ -1,24 +1,46 @@
 NAME
-    kill - stop a background job
+    kill - stop a program or script, or a background job
 
 SYNOPSIS
+    kill <id>...    (its user, root)
     kill %<n>
 
 DESCRIPTION
-    Stops background job <n> of this shell ('jobs' lists them), running or
-    stopped, as Ctrl-C stops a command in the foreground: it is told it was
-    killed, cleans up and ends (a question it was waiting on is cancelled
-    first). Then its notice and the output it held are shown:
+    'kill <id>' asks what has this number in 'ps' to end, as Ctrl-C does in
+    its own session. It works from any session, in scripts and in cron:
+
+        alice$ ps
+         ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT
+        104  alice  1      waits  12m  3.1s  2920 KB  /var/bin/mail
+        107  alice  2 %1   runs    3s  2.8s  4708 KB  /var/bin/cc
+        alice$ kill 107
+        stopping 107 /var/bin/cc
+
+    It doesn't wait for the end; the program's own session says that it was
+    stopped. Only its user and root may stop it. With several numbers each is
+    stopped by itself. A number is never used twice before the board
+    restarts, so the number of something that has ended stops nothing.
+
+    There are no signals. A program that hasn't ended after 1 s is cut off,
+    and a script that ignores its stop for 10 s is too (not on a Pico 2 W).
+    What a script or program printed last has a second to reach its session.
+    A card job stops where it safely can; 'sd format' can't be stopped part
+    way, and 'kill' says so. At Lua's prompt Ctrl-C ends only the line that
+    is running; 'kill' ends the prompt.
+
+    'kill %<n>' stops background job <n> of this shell ('jobs' lists them),
+    running or stopped, as Ctrl-C stops a command in the foreground: it is
+    told it was killed, cleans up and ends (a question it was waiting on is
+    cancelled first). Then its notice and the output it held are shown:
 
         alice@sos> kill %2
         [2] killed: fetch https://example.org/big.tgz /tmp/big.tgz
         fetch: stopped after 734003 bytes; nothing saved
 
-    The '%' is optional. Only this shell's jobs: a job started in another
-    session is that session's to stop. A job that has finished already
-    isn't killed; its notice is shown at the prompt as usual.
-
-    For a Lua script started with 'lua -b', use 'core1 stop'.
+    The '%' is needed: 'kill 2' stops nothing and says so. It works only at
+    the prompt, for this shell's own jobs. A job of another session is
+    stopped there, or by its number if 'ps' lists it. A job that has finished
+    already isn't killed; its notice is shown at the prompt as usual.
 
 SEE ALSO
-    jobs, fg, bg, core1, lua
+    ps, jobs, fg, bg, lua, native, sudo

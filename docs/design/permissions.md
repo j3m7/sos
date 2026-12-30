@@ -730,7 +730,7 @@ Gates that move (decisions 4 to 7):
 | Command | Today | Becomes |
 |---|---|---|
 | `reboot`, `poweroff` | anyone | root (a line of root's schedule runs as root) |
-| `core1 stop` | anyone, any script | the script's starter; root |
+| `core1 stop` (now `kill <id>`) | anyone, any script | the script's starter; root |
 | `cron` (the list), `cron status`, `cron stop` | anyone, every entry | the caller's own entries; root, all |
 | `cron add`, `del`, `enable`, `disable`, `run` | root | the caller's own entries; root, all |
 | `mail add`, `mail remove`, `mail sent` | root | the account's owner; root |

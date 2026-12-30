@@ -1797,8 +1797,8 @@ TEST(a_program) {
     log_clear();
     pass(60);
     CHECK_EQ(native_runs, 1);
-    CHECK(in_log("cron: entry 1 skipped: core 1 is taken ('core1')"));
-    CHECK(in_log("cron: entry 2 skipped: core 1 is taken ('core1')"));
+    CHECK(in_log("cron: entry 1 skipped: core 1 is taken ('ps')"));
+    CHECK(in_log("cron: entry 2 skipped: core 1 is taken ('ps')"));
     CHECK(in_log("cron: entry 3 of alice 'say native' ended: ok"));
     CHECK(says(&con, &con_chan, "cron status", "entry 2: skipped: another program or script was running on core 1"));
     // One that was stopped is waited for.
@@ -1877,7 +1877,7 @@ TEST(a_lua_task) {
     lua_state = CRON_LUA_FAILED;
     pass(1);
     CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' ended: failed after 1 s"));
-    lua_refuse = "a script is already running (one at a time; see 'core1')";
+    lua_refuse = "a script is already running (one at a time; see 'ps')";
     log_clear();
     pass(60);
     CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: a script is already running"));
@@ -2876,7 +2876,7 @@ TEST(a_users_notices_show_in_their_own_list) {
     CHECK(as_says(1001, "cron add every 1m -- slow", "entry 2 added"));
     CHECK(as_says(0, "cron add every 1h -- say r", "entry 3 added"));
     // A Lua task that can't start: refused, said to her file and her list.
-    lua_refuse = "a script is already running (one at a time; see 'core1')";
+    lua_refuse = "a script is already running (one at a time; see 'ps')";
     log_clear();
     CHECK(as_says(1000, "cron run 1", "queued"));
     cron_poll();

@@ -228,7 +228,7 @@ TEST(an_end_needs_no_reset) {
     CHECK(core1_running());
     p->state = CORE1_DONE;
     CHECK(!core1_running());            // though core 1's loop goes on
-    CHECK_EQ(core1_place_seconds(p), 2);        // `core1` may still show it
+    CHECK_EQ(core1_place_seconds(p), 2);        // `ps` may still show it
     polls(100);
     CHECK_EQ(core1_task.state, CORE1_RUNNING);
     CHECK_EQ(gives, 0);                 // core 0 may still be at it
@@ -370,7 +370,7 @@ TEST(a_reset_inside_a_lock_stops_the_board) {
 TEST(one_of_two) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
     CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // no third
-    CHECK(strstr(core1_places_refusal(&placed), "two programs already"));
+    CHECK(strstr(core1_places_refusal(&placed), "no place for another program"));
     CHECK_EQ(rings, 1);                 // the second one's start
     core1_place_news(p);
     CHECK(p->news && rings == 1);       // it waits for nothing
@@ -403,7 +403,7 @@ TEST(one_of_two) {
     CHECK_EQ(resets, 0);
 }
 
-// `core1 stop` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
+// `kill` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
 TEST(a_stop_for_the_whole_task) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
     rings = 0;

@@ -94,13 +94,18 @@ FAULT = r"native: .*stopped: .*(at 0x|stack|memory)"
 STOPPED = r"^native: .*stopped"
 
 
+def running():
+    """The numbers `ps` gives, the newest last."""
+    return re.findall(r"^ *(\d+)  \S", r.run("ps"), re.M)
+
+
 def stopped_by_other(line, after=1.5, then=(), both=False):
-    """Runs it, and `core1 stop` as root from beside, `then` right behind it in the same breath."""
+    """Runs it, and `kill` as root from beside, `then` right behind it in the same breath."""
     box = []
     t = threading.Thread(target=lambda: box.append(p.run(line, 60)))
     t.start()
     time.sleep(after)
-    r.write("".join(x + "\r" for x in ("core1 stop", *then)))
+    r.write("".join(x + "\r" for x in (f"kill {' '.join(running())}", *then)))
     t.join()
     said = boardio.clean(r.drain(quiet=0.8 if then else 0.4, limit=8))
     out = box[0] if box else "(no answer)"
@@ -205,7 +210,7 @@ def screen():
     try:
         t.run("cd ends")
         for how in ("exit", "fault", "loop"):
-            timer = threading.Timer(3, lambda: r.write("core1 stop\r"))
+            timer = threading.Timer(3, lambda: r.write(f"kill {' '.join(running())}\r"))
             if how == "loop":
                 timer.start()
             out = t.run(f"time native in_screen {how}", 30)
@@ -317,7 +322,8 @@ finally:
     p.close()                           # and new sessions, whatever these two were in the middle of
     r.close()
     p, r = shell(args.user), shell("root")
-    r.run("core1 stop")
+    for n in running():
+        r.run(f"kill {n}")
     if "endstest" in r.run("group"):
         r.run("group del endstest")
     n = resets_now() - resets0

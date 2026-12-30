@@ -78,6 +78,7 @@ class Board:
         self.unknown = ()                   # users the board doesn't have
         self.big_s = 1.5                    # seconds a large job takes
         self.runs = set()                   # files marked to run
+        self.core1_id = 104                 # its number in `ps`
         self.core1 = None                   # the script on core 1: [user, path, args, its end, in the background]
         self.kept = [None, None]            # detached shells
         self.cron, self.cron_at, self.cron_most = {}, clock.now() // 60, 4
@@ -89,7 +90,7 @@ class Board:
         self.mute = False                   # messages between the sessions aren't shown
         self.left_open = []                 # full-screen programs whose connection was dropped
         self.nodrop = False                 # detached shells aren't kept
-        self.nostop = False                 # `core1 stop` does nothing
+        self.nostop = False                 # `kill` does nothing
         self.edit_wrong = False             # `edit` saves something else
 
     # sessions, and the rule about failed connections (server.c)
@@ -164,7 +165,7 @@ class Board:
     def scheduled(self, e):
         w, e["last"] = e["what"].split(), "ok"
         if w[0] == "lua":
-            why = self.lua_why or self.core1 and "a script is already running (one at a time; see 'core1')"
+            why = self.lua_why or self.core1 and "a script is already running (one at a time; see 'ps')"
             if why:
                 e["last"], log = "refused", f"/home/{e['user']}/cron.log"
                 n = next(n for n, x in self.cron.items() if x is e)
@@ -369,7 +370,7 @@ class Shell:
                 now = b.clock.now()
                 self.bg = {n: t for n, t in self.bg.items() if t is None or t > now}
                 return b"[1] running" if self.bg else b"no background jobs", ""
-            elif c == "kill":
+            elif c == "kill" and args[0][0] == "%":
                 self.bg.pop(int(args[0][1:]), None)
             elif c == "tail":
                 name = os.path.basename(args[-1])
@@ -398,21 +399,22 @@ class Shell:
                 s.between += f"[wall 12:00 UTC {self.user}/2] {' '.join(args)}\n"
         return f"sent to {len(others)} shell{'s' if len(others) != 1 else ''}".encode()
 
-    def do_core1(self, args):
-        b = self.b
-        c = b.core1
-        if args == ["stop"]:
-            if not c:
-                return b"core1 stop: nothing is running on core 1"
-            if not b.nostop:
-                b.core1 = None
-            return f"stopping {c[1]}".encode()
+    def do_ps(self, args):
+        c = self.b.core1
         if not c:
-            return b"nothing is running on core 1"
-        if self.user not in (c[0], "root"):
-            return f"a script is running, started by {c[0]}, for 3 s".encode()
-        return (f"{c[1]}{''.join(' ' + a for a in c[2])}: started by {c[0]}, {'in the background' if c[4] else 'ssh'}, running, "
-                "for 3 s, state in PSRAM, limit 2 MB").encode()
+            return b"nothing runs (a shell's background commands: 'jobs')"
+        what = c[1] + "".join(" " + a for a in c[2]) if self.user in (c[0], "root") else "-"
+        return (" ID  USER   WHERE  STATE  AGE   CPU  MEMORY  WHAT\n"
+                f"{self.b.core1_id}  {c[0]}  {'-' if c[4] else '1'}      runs    3s  2.9s    2 MB  {what}").encode()
+
+    def do_kill(self, args):
+        b = self.b
+        if not b.core1 or args != [str(b.core1_id)]:
+            return f"kill: no program {args[0]} ('ps')".encode()
+        path = b.core1[1]
+        if not b.nostop:
+            b.core1 = None
+        return f"stopping {b.core1_id} {path}".encode()
 
     def do_lua(self, args):
         """Runs without the board's lock held while it takes its time."""
@@ -423,12 +425,13 @@ class Shell:
             bg, args = True, args[1:]
         path, args = args[0], args[1:]
         if b.core1:
-            return b"lua: a script is already running (one at a time; see 'core1')"
+            return b"lua: a script is already running (one at a time; see 'ps')"
         if path != "-e" and path not in b.runs:
             return f"lua: {path}: not marked to run: chmod +x".encode()
+        b.core1_id += 1
         b.core1 = [self.user, path, args, b.clock.now() + 120, bg]
         if bg:
-            return f"{path} runs in the background; output goes to the log ('dmesg'). 'core1', 'core1 stop'.".encode()
+            return f"{path} runs in the background; output goes to the log ('dmesg'). 'ps', 'kill'.".encode()
         name, out = os.path.basename(path), ""
         if name == "la.lua":
             out = f"la ok {args[0]} {args[1]}"
@@ -1406,11 +1409,11 @@ def parts():
         "auth.log: err sshd: SSH connection from 10.0.0.1:1 rejected: all 3 sessions in use", "kern.log: err sd: bad"])
     text = tl.report(facts)
     check("| 200 % |" in text and "too few (3 and 19)" in text and "1 new warnings or errors, and 1 of the kind" in text, text)
-    check(tl.refusal("lua: a script is already running (one at a time; see 'core1')") == "core1" and
+    check(tl.refusal("lua: a script is already running (one at a time; see 'ps')") == "core1" and
           tl.refusal("lua: not enough free memory to start a script (mem shows it)") == "memory" and
           tl.refusal("a script is running, started by alice, for 3 s") is None, "core 1's refusals")
     check(tl.OWN_DOING_RE.search("daemon.log: warning cron: entry 3 of alice 'lua /home/alice/torture/s0/lua3.lua' "
-                                 "refused: a script is already running (one at a time; see 'core1')") and
+                                 "refused: a script is already running (one at a time; see 'ps')") and
           not tl.OWN_DOING_RE.search("cron: entry 3 of alice 'lua /home/alice/my.lua' refused: a script is already running"),
           "whose refused script")
     s = tl.Screen()
@@ -1454,7 +1457,7 @@ with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringI
              lambda: one_limit("lua-refused", "cron", lambda b: setattr(b, "lua_why", "not allowed"), {"a cron entry's run refused"}),
              lambda: one_limit("short", "core1", lambda b: setattr(b, "lua_kb", 64), {"refused: memory"}),
              lambda: one_limit("unstopped", "core1", lambda b: setattr(b, "nostop", True),
-                               {"`core1 stop` didn't end a script in 30 s"}),
+                               {"`kill` didn't end a script in 30 s"}),
              interrupted_then_corrupt, hard_leaves_all, quiet_after_failure, slot_lost, no_such_user, most_failed,
              anothers_login, login_during_the_search, normal, five_sessions, places_of_their_own, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
              lambda: memory(True, False, {"refused: memory"}),

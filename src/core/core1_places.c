@@ -77,7 +77,7 @@ const char *core1_places_refusal(const core1_kind_t *kind) {
         if (!own[i].mem.block)
             return NULL;
     return core1_places_ending() ? "core 1 is still stopping a program: try again in a second"
-                                 : "core 1 has two programs already ('core1')";
+                                 : "core 1 has no place for another program ('ps')";
 }
 
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {

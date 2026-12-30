@@ -41,6 +41,9 @@ DESCRIPTION
               812 bytes of output held
         [3] stopped     9 s  rm -r old  (asks a question)
 
+    A job that runs a program or script on core 1 has its number in 'ps'
+    behind it, as in '(ID 107)'.
+
     'jobs -o %<n>' shows a running job's held output now, without waiting
     for its end, and empties it (the job goes on). For a finished job it
     shows its notice.
@@ -70,7 +73,7 @@ LIMITS
 
     Not in the background: full-screen programs (edit, more, man, and a
     line ending in '| more'), chat, logout and exit, attach, and jobs,
-    kill, fg and bg themselves. 'man install' is
+    'kill %<n>', fg and bg themselves. 'man install' is
     refused with '&' too, as all of 'man' is. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
     question in the background (a confirmation, a password) stops, with
@@ -94,4 +97,4 @@ LIMITS
     itself; their notices are shown after the next login.
 
 SEE ALSO
-    fg, bg, kill, intro, attach, lua
+    fg, bg, kill, ps, intro, attach, lua

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `core1`: what core 1 runs, whatever kind of task it is (core/core1.h), and `core1 stop`.
+// TEST BUILDS ONLY: `core1 resets`, `core1 box` and `core1 user`. What runs on core 1 is `ps`'s to say.
 
 #ifndef SOS_SHELL_CORE1_CMD_H
 #define SOS_SHELL_CORE1_CMD_H

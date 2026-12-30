@@ -1422,7 +1422,7 @@ static const shell_cmd_t t_files[] = {
     {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"fg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"bg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
-    {"kill", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
+    {"kill", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
@@ -4067,6 +4067,8 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     CHECK(strstr(why, "edit") != NULL);
     CHECK(capture("jobs -o %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
           !strcmp(why, "jobs -o can't be watched: it runs only at the prompt"));
+    CHECK(capture("kill %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
+          !strcmp(why, "kill %1 can't be watched: it runs only at the prompt"));
     // The plain list runs, and so does a filter on it.
     CHECK_EQ(capture("jobs", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     CHECK(text && strstr(text, "[1] running") != NULL);
@@ -8568,6 +8570,11 @@ TEST(sudo_is_refused_before_it_asks) {
         CHECK(!sh.ask.fn);
     }
     clear_out();
+    type("sudo kill 104\r");                    // by its number it is root's to stop
+    CHECK_LACKS("is the session's own");
+    CHECK(sh.ask.fn);
+    type("\x03");
+    clear_out();
     type("sudo\r");
     CHECK_HAS("usage: sudo <command line>");
     type("time sudo who\r");
@@ -10054,6 +10061,18 @@ TEST(kill_stops_a_background_job) {
     clear_out();
     type("kill %2\r");
     CHECK_HAS("kill: no job %2 in this shell ('jobs')");
+    // In a script's line, however the word came about, and in the background: this shell's jobs aren't its own.
+    type("gen 100000 &\r");
+    clear_out();
+    type("kill %1 &\r");
+    CHECK_HAS("&: kill %<n> runs only in the foreground");
+    static shell_sub_t sub;
+    CHECK_EQ(shell_sub_start(&sh, &sub, "kill %1"), SHELL_SUB_FAILED);      // without the look before it
+    CHECK_HAS("kill: a shell's jobs are its own: not in a script");
+    CHECK(gen_cancels == 1 && bg_used(&sh) == 1);
+    type("kill %1\r");
+    idle(20);
+    CHECK(gen_cancels == 2 && !bg_used(&sh));
     clear_out();
     type("kill\r");
     CHECK_HAS("usage: kill %<n>");
@@ -10338,6 +10357,7 @@ TEST(a_script_is_checked_before_anything_runs) {
         {"say a\nsay b | more\n", "sh: x.sh:2: more needs the screen: not in a script"},
         {"edit f\n", "sh: x.sh:1: edit runs only at the prompt: not in a script"},
         {"jobs\n", "sh: x.sh:1: jobs runs only at the prompt"},
+        {"kill %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
         {"say a\n-\n", "sh: x.sh:2: nothing after -; nothing ran"},
         {"say a\nsay \x1b[2J\n", "sh: x.sh:2: a control character in the line; nothing ran"},
         {"| grep x\n", "sh: x.sh:1: no command before the first | or >"},
