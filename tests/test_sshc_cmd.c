@@ -1404,6 +1404,28 @@ TEST(what_scp_doesnt_do_is_said) {
     piped = false;
 }
 
+// More than one file needs a directory: refused before the other machine is even called.
+TEST(scp_of_several_files_needs_a_directory) {
+    start();
+    put_here("/home/alice/kept", "old", 3);
+    snprintf(alice.cwd, sizeof(alice.cwd), "/home/alice");
+    static const char *const bad[] = {
+        "scp h:a h:b kept", "scp -f h:a h:b kept", "scp h:a h:b nothing", "scp h:a h:b h:c kept",
+        "scp h:a h:b kept/",
+    };
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        type(&alice, bad[i]);
+        CHECK(failed && !asked(&alice));
+        SAYS("not a directory");
+        CHECK(same_here("/home/alice/kept", "old", 3));
+        CHECK_EQ(rig_open, 0);
+    }
+    have_card = false;
+    type(&alice, "scp h:a h:b kept");
+    CHECK(failed && !asked(&alice));
+    have_card = true;
+}
+
 TEST(sftp_has_a_prompt) {
     if (!with_sshd())
         return;
@@ -1694,6 +1716,7 @@ TEST_MAIN(
     RUN(a_download_leaves_another_file_in_the_temporarys_place);
     RUN(a_download_cut_short_is_said);
     RUN(a_servers_complaints_wait_for_nothing);
+    RUN(scp_of_several_files_needs_a_directory);
     RUN(sftp_has_a_prompt);
     RUN(a_session_has_a_terminal);
     RUN(a_session_without_a_terminal_there);

@@ -2978,6 +2978,76 @@ TEST(a_temporary_is_installed_and_removed_only_as_itself) {
     CHECK(card_has("/f.part"));
 }
 
+// chmod -R and chown -R over a tree that its user rearranges between two passes: the decoys are
+// the user's own, mode 0777, under the names of what root then finds there.
+static int move_at;             // the step before which the tree is changed (0: never)
+static bool moved_tree;
+
+static void move_tree(int step) {
+    if (step != move_at || moved_tree)
+        return;
+    moved_tree = true;
+    CHECK_EQ(fs_rename(&user_1000, "/u/tree", "/u/old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&user_1000, "/u/other", "/u/tree", 0), FS_OK);
+}
+
+static void tree_scene(bool dir) {
+    setup();
+    logged_all[0] = '\0';         // many runs: the log is filled by one test after another
+    card_add("/u", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    static const char *const dirs[] = {"/u/tree", "/u/tree/w", "/u/other", "/u/other/w"};
+    for (size_t i = 0; i < 4; i++)
+        CHECK_EQ(fs_mkdir(&user_1000, dirs[i]), FS_OK);
+    card_add("/u/tree/w/first", false, "a");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/tree/w/first", 1000, 1000), FS_OK);
+    if (dir)
+        CHECK_EQ(fs_mkdir(&user_1000, "/u/tree/w/key"), FS_OK);
+    else
+        card_add("/u/tree/w/key", false, "b");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/tree/w/key", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&user_1000, "/u/tree/w/key", 0777), FS_OK);
+    // Root's, moved in by the user: a directory only within its parent, as `w/key` is.
+    if (dir)
+        card_add("/u/other/w/key", true, NULL);
+    else
+        card_add("/u/other/w/key", false, "root's");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/u/other/w/key", dir ? 0700 : 0600), FS_OK);
+}
+
+static void changed_while_moved(const char *line, bool dir) {
+    unsigned met = 0;
+    for (int at = 2; at < 20; at++) {
+        tree_scene(dir);
+        move_at = at;
+        moved_tree = false;
+        between = move_tree;
+        tick = 30000;           // one step of the walk a pass
+        failed_calls = 0;
+        run(line);
+        between = NULL;
+        tick = 1000;
+        move_at = 0;
+        if (!moved_tree)
+            break;
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_ROOT, "/u/tree/w/key", &st), FS_OK);
+        CHECK_EQ(st.uid, 0);
+        // Left alone, or given what it would have been given had it been there from the start.
+        CHECK_EQ(st.mode & 0077, 0);
+        met += strstr(out, "changed meanwhile") != NULL;
+    }
+    CHECK(met > 0);             // some step falls between an entry read and its change
+}
+
+TEST(a_recursive_change_is_worked_out_from_what_is_there) {
+    for (int dir = 0; dir < 2; dir++) {
+        changed_while_moved("chown -R :alice /u/tree", dir);
+        changed_while_moved("chmod -R go-w /u/tree", dir);
+        changed_while_moved("chmod -R g+X,o-w /u/tree", dir);
+    }
+}
+
 // Reading names only changes nothing about who may list: the layer refuses the directory at
 // opendir, without read or without search permission.
 TEST(plain_ls_of_a_directory_without_permission) {
@@ -3040,6 +3110,7 @@ TEST(plain_ls_and_tab_read_names_only) {
 #endif
 
 TEST_MAIN(
+    RUN(a_recursive_change_is_worked_out_from_what_is_there);
     RUN(cp_installs_only_the_part_it_wrote);
     RUN(a_temporary_is_installed_and_removed_only_as_itself);
     RUN(plain_ls_of_a_directory_without_permission);

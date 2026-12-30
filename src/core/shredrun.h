@@ -48,6 +48,8 @@ typedef struct {
     bool new_secret;                    // one was needed and is there
     bool locked_out;                    // one was needed and couldn't be written
     bool again;                         // but a page is left for it: the next start tries again
+    bool no_random;                     // with `again`: random numbers were missing, not a write
+    bool no_keys;                       // no start after this one has a root secret
     const char *lock_failed;            // `lock`: what didn't take
 } shred_report_t;
 
@@ -73,6 +75,14 @@ bool shredrun_begin(const shredrun_ops_t *ops, const uint8_t rec[SHREDREC_LEN]);
 // erases the whole flash. With lock_failed or `again` it leaves the record: the next start does all
 // of it once more.
 void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *report);
+
+// What the console says, again and again, when `again` is set. `check`: the self-check that allows no
+// new keys (health_gate()), or NULL.
+#define SHREDRUN_WAITING_MAX 200u
+void shredrun_waiting(char out[SHREDRUN_WAITING_MAX], const shred_report_t *report, const char *check);
+
+// The last words on the console before the restart, for a `shred` without `lock` or `again`.
+const char *shredrun_ending(const shred_report_t *report);
 
 // The writes that a new root secret needs.
 bool shredrun_burn_allowed(unsigned row, uint32_t old, uint32_t bits);
