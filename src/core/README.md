@@ -142,7 +142,7 @@ holds now and its peak; `mem` lists them. Notes:
 Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): Lua (`lua/lua_core1.c`'s
 `lua_kind`) and `psram test` today, card jobs next. A task kind is a `core1_kind_t` (a name, an
 entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
-core 1 on its 32 KB stack (`HEAP_CORE1`; 36 KB on the Plus 2 W, `core1_user.h`) if it is parked, waits for it to accept flash lockouts,
+core 1 on its 32 KB stack (`HEAP_CORE1`; 36 KB on the Plus 2 W, `core1_user.h`, and 12 KB for the places, below) if it is parked, waits for it to accept flash lockouts,
 and hands it the task. A task's memory is the runner's too (`core1_mem.c`): its client takes
 core 1's stack first (`core1_stack_take()`), so that what it then asks of the heap is what is left,
 and the memory with `core1_memory_take()`, both before the start (an SRAM block shared with core 0 and an arena, aligned for
@@ -158,12 +158,14 @@ no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (
 
 ## Programs that take turns (`core1_places.h`)
 
-Native programs are one task to `core1.c`, with four *places* in it (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts each further one beside those that run.
+What takes turns is one task to `core1.c` (`places_kind`, in `core1_places.c`), with four *places* in it; native programs, so far (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts each further one beside those that run.
 
 - **Core 1, `core1_turns.c`:** a loop on core 1's own stack gives each place its turn. The privileged code that serves a program's calls (`native/run_core1.c`)
   runs on a stack of 2 KB for each place, at the bottom of core 1's. Where it waits it calls `core1_place_wait()`, which is a turn for the other places; core 1
   sleeps when all wait. `core1_place_go()` is the only way into a program: it loads the place's protection table if the last program was another's, and gives way
   first when another place is due: it begins, core 0 wants it to end or has news for it (`core1_place_news()`), its sleep is over, or 10 ms are. For the last two core 1's timer takes the program out, by the bell that core 0 rings too. Whose turn is next goes by the time each has had: of those that compute the one with least, so they have equal parts.
+- **What is in a place** says so with a `core1_place_kind_t`: its entry, its patience with a stop, whose mistake a fault is, its row for `ps`, and what `kill` has to note. `native/run_host.c` has the programs'.
+- **Core 1's stack is 12 KB for them:** 2 KB for each place and 4 KB for the loop. Core 1 idle on a script's 36 KB is parked first and launched again, and the other way round. `core1_stack_use()` says how deep the loop and the deepest place went.
 - **Core 0, `core1_places.c`:** each place's memory, its stop rule and its end. All of it goes on from `core1_poll()`. `core1_places_leave()` lets the loop return once the last program is collected.
 - **The bell only says "look"** (`box_ring()`, `core1_box.h`): what core 0 wants is written beside it first, in the place or for a script in `core1_user.c`. A ring takes core 1
   out of any program that runs, and that program goes on if nothing says otherwise.
@@ -776,7 +778,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
     or since a format or the card being taken out. It reads nothing. No gate.
 - **The counters** (phase 6, docs/design/health.md §9.9), background checks every 10 minutes,
   judged in `countcheck.c` (`tests/test_countcheck.c`) and read by their subsystems
-  (`net/net_check.c`: `wifi`, `net-pools`; `files/card_check.c`: `sd-bus`); none
+  (`net/net_check.c`: `wifi`, `wifi-ap`, `net-pools`; `files/card_check.c`: `sd-bus`); none
   holds a gate, none touches the Wi-Fi chip or the card. Errors are judged over a window of an
   hour (`countcheck_window()`: a sample at most every 10 minutes, eight kept, from the newest
   at least an hour old):

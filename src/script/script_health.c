@@ -142,8 +142,10 @@ static void mem_table(script_info_t *w) {
     script_info_int(w, "size", (int64_t)stackmon_size());
     script_info_close(w);
     script_info_open(w, "core1_stack");
-    script_info_int(w, "peak", (int64_t)core1_stack_peak());
-    script_info_int(w, "size", CORE1_STACK);
+    core1_stack_use_t c1 = core1_stack_use();
+    size_t c1_size, c1_peak = core1_stack_peak(&c1, &c1_size);
+    script_info_int(w, "peak", (int64_t)c1_peak);
+    script_info_int(w, "size", (int64_t)c1_size);
     script_info_close(w);
 }
 

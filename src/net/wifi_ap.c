@@ -571,7 +571,8 @@ void wifi_ap_poll(void) {
 }
 
 void wifi_ap_status(wifi_ap_status_t *out) {
-    *out = (wifi_ap_status_t){.up = state == A_UP, .state = why,
+    *out = (wifi_ap_status_t){.up = state == A_UP, .state = why, .failed = logged,
+                              .dhcp = serving, .dns = naming,
                               .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
                               .name = name, .domain = domain, .channel = on_channel,
                               .channel_joined = state == A_UP && wifi_up(), .security = security,
