@@ -140,11 +140,11 @@ const shell_io_t detach_io = {
 
 static void release(unsigned i, const char *reason) {
     ssh_shell_t *s = detached[i];
-    detached[i] = NULL;
     heap_release(HEAP_SHELL, s->ring);
     s->ring = NULL;
     if (free_shell)
-        free_shell(s, reason);
+        free_shell(s, reason);              // still in its entry: what ends says whose it was
+    detached[i] = NULL;                     // (sshd.c's session_identity())
 }
 
 bool detach_shell(ssh_shell_t *s, uint64_t now, const char **why) {

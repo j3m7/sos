@@ -272,6 +272,10 @@ static void free_hook(ssh_shell_t *s, const char *reason) {
     }
     n_freed++;
     CHECK(s->ring == NULL);                 // released by detach.c before the hook
+    bool listed = false;                    // found until it is gone: a cancelled job's record names its key
+    for (unsigned i = 0; i < SOS_SSH_MAX_DETACHED; i++)
+        listed |= detach_get(i) == s;
+    CHECK(listed);
     shell_end(&s->sh);
     shell_forget(&s->sh);                   // as sshd's free_shell(): out of shell_nth()'s list
     heap_release(HEAP_SHELL, s);
