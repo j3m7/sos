@@ -20,8 +20,13 @@
 
 // What a word of the line is to the expander (§3.1).
 enum {
-    GLOB_ROLE_NONE,             // text: never expanded
-    GLOB_ROLE_MANY,             // a path word: any number of matches
+    GLOB_ROLE_NONE,             // never expanded: a command line kept for later (SHELL_KEEPS)
+    // A word of a command that isn't a file command (`echo *`, a filter's). What can't be read or doesn't
+    // fit leaves it as typed, and the line runs.
+    GLOB_ROLE_TEXT,             // matched on a card that is mounted; none is mounted for it
+    GLOB_ROLE_ARG,              // a program's, a script's or a command's name: a card is looked for, quietly
+    // A file command's (SHELL_GLOB): from here on, what can't be read or doesn't fit refuses the line.
+    GLOB_ROLE_MANY,             // any number of matches
     // Words that name one file: several matches refuse the line ("ambiguous <noun>: ...").
     GLOB_ROLE_REDIRECT,         // `> <path>`, `>> <path>`, `| tee [-a] <path>`
     GLOB_ROLE_ARCHIVE,          // tar's archive word: the word after a mode word with f
@@ -29,18 +34,24 @@ enum {
     GLOB_ROLE_DEST,             // the last path word of a SHELL_GLOB_DEST command (cp, mv)
 };
 
-// What the line runner knows of a command name: its table flags (SHELL_GLOB, shell.h), or
-// GLOBEXP_STAGE for a filter stage (grep, head, tail, wc, tee, more) after a pipe. 0 for a name
-// it doesn't know.
+// What the line runner knows of a command name: its table flags (SHELL_GLOB, shell.h) with
+// GLOBEXP_KNOWN, or GLOBEXP_STAGE for a filter stage (grep, head, tail, wc, tee, more) after a pipe.
+// 0 for a name it doesn't know: a program or a script, if anything.
 #define GLOBEXP_STAGE 0x80000000u
+#define GLOBEXP_KNOWN 0x40000000u
 typedef unsigned (*globexp_what_fn)(void *ctx, const char *name, bool after_pipe);
 
-// Each word's role, in role[0 .. w->n).
+// The roles of the commands' own names alone, in role[0 .. w->n): the first match is the command, the rest are
+// its first words. Before globexp_roles(), which goes by the command that will run. Not a name that is a
+// command as it stands (`?`). False when no name is a pattern.
+bool globexp_names(const words_t *w, globexp_what_fn what, void *ctx, unsigned char *role);
+
+// Each word's role, in role[0 .. w->n), but for the commands' names.
 void globexp_roles(const words_t *w, globexp_what_fn what, void *ctx, unsigned char *role);
 
-// Is there a pattern (a word marked WORD_GLOB) in a word that may be expanded? When not, the
-// line is run as it is: nothing is read and nothing allocated.
-bool globexp_any(const words_t *w, const unsigned char *role);
+// The highest role a pattern (a word marked WORD_GLOB) of the line has. GLOB_ROLE_NONE: the line is run as
+// it is, nothing is read and nothing allocated.
+unsigned globexp_need(const words_t *w, const unsigned char *role);
 
 // What opening a directory gave.
 typedef enum {

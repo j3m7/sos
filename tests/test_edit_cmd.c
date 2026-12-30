@@ -100,6 +100,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
         out_len += (size_t)n;
 }
 
+void shell_raw_pass_full(shell_t *sh) { (void)sh; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;
