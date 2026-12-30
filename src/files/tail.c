@@ -31,7 +31,7 @@ typedef struct {
     int next, n;                // names[next] is being read, of n
     unsigned long want;         // lines from each
     bool failed;                // a file couldn't be read: the job ends as failed
-    bool cut;                   // ... because the card failed: its lines are missing
+    bool cut;                   // ... though it is there and may be read: its lines are missing
     bool shown;                 // a file has been shown: a blank line before the next header
     bool follow;
     files_card_t card;          // the card mounted at the start: another one ends -f
@@ -129,7 +129,7 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     if (err != FS_OK) {
         files_say(sh, true, "tail: ", j->name, ": ", fs_strerror(err), NULL);
         j->failed = true;
-        j->cut |= err == FS_IO;
+        j->cut |= err != FS_NOENT && err != FS_NOPATH && err != FS_ISDIR && err != FS_NOTDIR && err != FS_ACCES;
         return LOAD_SKIPPED;
     }
     if (j->n > 1)
