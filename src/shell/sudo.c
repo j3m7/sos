@@ -55,6 +55,19 @@ static void refuse(shell_t *sh, const char *why) {
     shell_log_change(sh, "sudo: refused: %s", why);     // a user's share of the log, as their changes
 }
 
+// --- the password, remembered for a minute (docs/design/sudo.md §5.5) -----------------------------
+
+#define REMEMBER_US (60ull * 1000000)
+
+static void remember(shell_t *sh) {
+    sh->sudo_until_us = shell_now_us() + REMEMBER_US;
+    sh->sudo_stamp = sudocheck_stamp();
+}
+
+static bool remembered(const shell_t *sh) {
+    return shell_now_us() < sh->sudo_until_us && sh->sudo_stamp == sudocheck_stamp();
+}
+
 static bool key_may(const shell_t *sh) {
     return sh->io->may_sudo && sh->io->may_sudo(sh);
 }
@@ -76,12 +89,12 @@ static void on_key(shell_t *sh, int key, void *line) {
 }
 
 // The line as the log has it: its first two words. What follows can be anything, a password too.
-static void log_line(const shell_t *sh, const char *line) {
+static void log_line(const shell_t *sh, const char *line, bool asked) {
     size_t n = strcspn(line, " ");
     if (line[n])
         n += 1 + strcspn(line + n + 1, " ");
-    shell_log_change_as(sh, SHELL_UID_ROOT, "sudo: %.*s%s", (int)(n < 60 ? n : 60), line,
-                        line[n] || n > 60 ? " ..." : "");
+    shell_log_change_as(sh, SHELL_UID_ROOT, "sudo: %.*s%s%s", (int)(n < 60 ? n : 60), line,
+                        line[n] || n > 60 ? " ..." : "", asked ? "" : " (password remembered)");
 }
 
 static bool check_step(shell_t *sh, void *arg, bool cancel) {
@@ -100,7 +113,8 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
         return true;
     }
     if (r > 0 && key_may(sh)) {
-        log_line(sh, line);
+        remember(sh);
+        log_line(sh, line, true);
         shell_run_elevated(sh, line);       // once this job has ended
         return false;
     }
@@ -142,8 +156,13 @@ bool sudo_asking(const shell_t *sh) {
 
 bool sudo_typed(shell_t *sh, const char *rest) {
     char name[16], buf[SUDOCHECK_WHY_MAX];
-    if (!*rest) {
-        shell_eprintf(sh, "usage: sudo <command line>\n");
+    if (*rest == '-')               // `-k`, and what may have been meant as it
+        shell_sudo_forget(sh);
+    if (!strcmp(rest, "-k"))
+        return false;
+    if (!*rest || *rest == '-') {
+        shell_eprintf(sh, "usage: sudo <command line>\n"
+                          "       sudo -k                 ask for the password again from now on\n");
         shell_job_failed(sh);
         return false;
     }
@@ -154,13 +173,20 @@ bool sudo_typed(shell_t *sh, const char *rest) {
     }
     if (shell_user_is_root(shell_login_uid(sh)))
         return true;
+    bool ask = !remembered(sh);
     const char *why = !key_may(sh) ? KEY_MAY_NOT
                       : sh->io->columns && sh->io->columns(sh->ctx) < 0
                           ? "needs a terminal to ask for the password (ssh -t)"
-                          : sudocheck_refused(buf);
+                      : ask ? sudocheck_refused(buf) : sudocheck_off();
     if (why) {
+        shell_sudo_forget(sh);
         refuse(sh, why);
         return false;
+    }
+    if (!ask) {
+        remember(sh);               // a minute from this line's start
+        log_line(sh, rest, false);
+        return true;
     }
     size_t len = strlen(rest) + 1;
     char *line = heap_alloc(HEAP_SHELL, len);

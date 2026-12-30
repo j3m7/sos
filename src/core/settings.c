@@ -366,6 +366,15 @@ bool settings_console_password_unknown(void) {
     return persistent && identity_rec.status == SETREC_UNTRIED;
 }
 
+uint64_t settings_console_password_id(void) {
+    uint64_t id = 0;
+    _Static_assert(sizeof(me.console_salt) >= sizeof(id), "part of the salt");
+    if (!settings_console_has_password())
+        return 0;
+    memcpy(&id, me.console_salt, sizeof(id));
+    return id ? id : 1;
+}
+
 // The password's verifier, into id.
 static const char *put_password(settings_identity_t *id, void *arg) {
     const char *password = arg;
