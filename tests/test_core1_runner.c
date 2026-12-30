@@ -373,8 +373,6 @@ TEST(a_reset_inside_a_lock_stops_the_board) {
 // Two at once: each its own stop, end and memory.
 TEST(one_of_two) {
     core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
-    CHECK(!core1_place_take(&(core1_mem_want_t){0}));   // no third
-    CHECK(strstr(core1_places_refusal(&placed), "no place for another program"));
     CHECK_EQ(rings, 1);                 // the second one's start
     core1_place_news(p);
     CHECK(p->news && rings == 1);       // it waits for nothing
@@ -387,7 +385,7 @@ TEST(one_of_two) {
     core1_place_stop(p);
     CHECK_EQ(rings, 1);                 // it may be waiting while the other one computes
     CHECK(!q->stop && !core1_places_stopping());
-    CHECK(core1_places_ending() && strstr(core1_places_refusal(&placed), "still stopping a program"));
+    CHECK(core1_places_ending() && !core1_places_refusal(&placed));     // another place is free
     until_marked(p);
     CHECK(!q->mark);
     p->state = CORE1_DONE;
@@ -403,6 +401,36 @@ TEST(one_of_two) {
     core1_place_give(q);
     CHECK_EQ(core1_task.state, CORE1_RUNNING);
     core1_place_give(p);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+    CHECK_EQ(resets, 0);
+}
+
+// All places taken: no more, a stop is one's own, and the one that ended leaves room for another.
+TEST(one_of_all) {
+    core1_place_t *p[CORE1_PLACES];
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        CHECK(!core1_places_refusal(&placed));
+        p[i] = begin_place("/prog", cut_text);
+        for (unsigned k = 0; k < i; k++)
+            CHECK(p[k] != p[i]);
+    }
+    CHECK(!core1_place_take(&(core1_mem_want_t){0}));
+    CHECK(strstr(core1_places_refusal(&placed), "no place for another program"));
+    core1_place_t *one = p[CORE1_PLACES / 2];
+    core1_place_stop(one);
+    CHECK(core1_places_ending() && strstr(core1_places_refusal(&placed), "still stopping a program"));
+    until_marked(one);
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        CHECK(p[i] == one || (!p[i]->mark && !p[i]->stop));
+    one->state = CORE1_DONE;
+    core1_place_give(one);
+    CHECK(!core1_places_refusal(&placed));
+    CHECK(begin_place("/next", cut_text) == one);
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        CHECK_EQ(core1_task.state, CORE1_RUNNING);
+        p[i]->state = CORE1_DONE;
+        core1_place_give(p[i]);
+    }
     CHECK_EQ(core1_task.state, CORE1_IDLE);
     CHECK_EQ(resets, 0);
 }
@@ -503,6 +531,7 @@ TEST_MAIN(
     RUN(a_ring_not_answered_ends_in_a_reset);
     RUN(a_long_pause_after_a_ring_is_no_reason);
     RUN(one_of_two);
+    RUN(one_of_all);
     RUN(a_stop_for_the_whole_task);
     RUN(a_loop_slow_to_leave);
     RUN(a_reset_inside_a_lock_stops_the_board);

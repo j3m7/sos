@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""Two programs at once on a board (docs/design/two-programs.md section 8), about 6 minutes. By hand only.
+"""Two programs, and four, at once on a board (docs/design/two-programs.md sections 8 and 11), about 7 minutes. By hand only.
 
     sdk/tests/two-board.py --board <name> --who <who holds its slot> [--runs 1000] [<step>...]
 
 The user (--user, claude) must be allowed to run native programs, and `cc` be on the board. Build the programs first:
 `just test-sdk`, or sdk/tests/programs.sh. The screens need in_screen as well, which
-ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, cron, compile, ps.
+ends-board.py says how to build. Steps, all if none is named: hostile, many, waits, questions, screens, turns, four, cron, compile, ps.
 Files go to ~/two and are removed at the end. No flashing, no restart.
 Exit status 0: every line was as it must be, and the board never restarted.
 """
@@ -31,7 +31,7 @@ ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "cron", "compile", "ps"]
+STEPS = args.steps or ["hostile", "many", "waits", "questions", "screens", "turns", "four", "cron", "compile", "ps"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -354,8 +354,36 @@ def turns():
         q.run("cd two")
 
 
+def four():
+    """As many as there are places: none disturbs another, a fifth is refused, and an end makes room."""
+    with Beside("native keeps 20"):
+        for i in range(3):
+            p.run(f"native keeps 12 > kept{i} &")
+        time.sleep(1)
+        say(len(rows(r)) == 4, f"four run: {rows(r)}")
+        out = r.run("native /home/%s/two/hello" % args.user)
+        say("no place for another program" in out, f"a fifth is refused: {out.strip()!r}")
+        time.sleep(13)
+        out = p.run("cat kept0 kept1 kept2")
+        say(exact("kept", out) == 3, f"three keep: {out.strip()!r}")
+        for i in range(3):
+            p.run(f"native loop > kept{i} &")
+        time.sleep(1)
+        ids = [n for n, x in rows(r).items() if x["what"].endswith("/loop")]
+        say(len(ids) == 3, f"three compute beside it: {ids}")
+        r.run(f"kill {ids[1]}")
+        time.sleep(1.5)
+        left = [n for n, x in rows(r).items() if x["what"].endswith("/loop")]
+        say(left == [ids[0], ids[2]], f"the middle one was stopped: {left}")
+        say(exact("hello", p.run("native hello", 20)) == 1, "and there is room for another")
+        for n in left:
+            r.run(f"kill {n}")
+        time.sleep(1.5)
+    say(free(), "all are gone")
+
+
 def cron():
-    """An entry's program starts beside one that runs, and is skipped beside two."""
+    """An entry's program starts beside one that runs, and is skipped beside four."""
     out = p.run("cron add every 6h -- native two/hello")
     m = re.search(r"entry (\d+)", out)
     if not m:
@@ -368,15 +396,16 @@ def cron():
             time.sleep(4)
             out = p.run("cat /home/%s/cron.log" % args.user)
             say(exact(f"cron {n}: hello", out) == 1, f"cron's beside keeps: {out.strip()[-120:]!r}")
-            t = threading.Thread(target=lambda: p.run("native sleeps for-ever", 60))
-            t.start()
+            for _ in range(3):
+                p.run("native sleeps for-ever > slept &")
             time.sleep(1)
             r.run(f"cron run {n}")
             time.sleep(3)
-            stop("sleeps")
-            t.join()
+            for _ in range(3):
+                stop("sleeps")
+            time.sleep(1.5)
             out = p.run("cron")
-            say("core 1" in out, f"skipped beside two: {out.strip()[-200:]!r}")
+            say("core 1" in out, f"skipped beside four: {out.strip()[-200:]!r}")
             p.run(f"cron run {n}")
             time.sleep(4)
             out = p.run("cat /home/%s/cron.log" % args.user)
@@ -498,7 +527,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "cron": cron, "compile": compile_, "ps": ps}[step]()
+        {"hostile": hostile, "many": many, "waits": waits, "questions": questions, "screens": screens, "turns": turns, "four": four, "cron": cron, "compile": compile_, "ps": ps}[step]()
 finally:
     for s in (p, q, r):
         s.close()

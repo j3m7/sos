@@ -117,7 +117,7 @@ WHAT RUNS
 
     'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
     entry's user ("nobody" for root's), also after a '|' (Pico Plus 2 W;
-    'man native'), beside one that runs already. While two programs, a
+    'man native'), beside those that run already. While four programs, a
     script or a card job have core 1 the entry is skipped, and the log and
     your list say so; in an 'sh' script the 'native' line fails instead. One
     the memory has no room for fails and says so. A program that reads what

@@ -61,14 +61,14 @@ extern core1_place_t core1_place[CORE1_PLACES];
 
 // The task's entry: gives turns until core 0 has said core1_places_leave() and no place has a program.
 void core1_places_run(void *stack);     // where core 1's stack starts
-// A place's own code. One turn for the other place, and sleep if that waits too: call it in a loop that looks for what
+// A place's own code. One turn for each other place, and sleep if they all wait too: call it in a loop that looks for what
 // it waits for, for `stop` and for `mark`.
 void core1_place_wait(core1_place_t *p, uint64_t until);
 // Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 
-// It has long work of its own to do: the other place has its turn first if that is due.
+// It has long work of its own to do: another place has its turn first if that is due.
 void core1_place_pause(core1_place_t *p);
 
 static inline bool core1_place_leaves(const core1_place_t *p) {

@@ -1,5 +1,7 @@
 # Two programs on core 1, taking turns
 
+**Since 2026-12-29 up to four can run: §11.** The rest of this note is about two, as it was designed.
+
 Status (2026-12-29): **being built: §7 says what is done.** Step 2 of [multitasking.md](multitasking.md), on the Plus 2 W only. Step 1, ending a program without a reset
 of core 1 ([program-end.md](program-end.md)), is in main. An independent review of the first draft found errors in ending one of the two and in what there is once, and a second look found gaps in the repair. Both are worked in. §9 has the user's answers, §10 says what is not verified.
 
@@ -232,3 +234,30 @@ All as recommended:
 - That 2 KB is enough for each of the runner's stacks, with an interrupt on top. It is measured, in step 3.
 - How much SRAM two programs with TLS connections take.
 - How long core 0's calls take, by kind (§7, 1).
+
+## 11. Up to four (2026-12-29)
+
+The number is `CORE1_PLACES` (`src/core/core1_places.h`). The turns, the stops and `run_host.c` already went over all places, so only the number changed.
+
+**Turns with more than two.** The loop goes around the places in order. A program whose wait is over doesn't go to the front: each program before it that computes sees that somebody is due and
+gives way after its 0.1 ms, so one waits 0.3 ms at most for the other three. The debt of §2 is counted against each of the others, so those that compute have equal parts.
+
+**Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places):
+
+| | |
+|---|---|
+| Fixed RAM | 1 KB for each place |
+| SRAM for each program that runs | 10 KB, its screen, files and connections not counted |
+| Computing beside one, two, three that wait | 2 % slower, for each number |
+| ... that sleep 50 us at a time | 35 %, 45 %, 60 % slower |
+| ... that compute | 2.1, 3.1, 4.1 times as long |
+| A key in a full screen, beside none to three that compute | 22 to 29 ms in the middle |
+| A typed character in a shell, beside none to four that only make calls about files | 27 to 33 ms in the middle, 234 ms at most |
+
+**What sets the limit in practice** isn't the number of places:
+
+- **PSRAM:** about 8 MB in one piece. A program whose file doesn't say what heap it needs takes 2 MB, so three of those fit.
+- **Connections:** two for the whole board, as before.
+- **Files:** 6 for each program and 12 for all ordinary users, as before (§9, 3).
+
+A budget by time for core 0's turns (§4) wasn't needed: the figures above are with one request of each program in a pass.

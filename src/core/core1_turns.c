@@ -94,7 +94,7 @@ static bool has_program(const core1_place_t *q) {
     return st == CORE1_START || st == CORE1_RUNNING;
 }
 
-// When `q`, the other place, is to have its turn although `p` could go on. One that begins, or that waits and is to end,
+// When `q`, another place, is to have its turn although `p` could go on. One that begins, or that waits and is to end,
 // has it at once. So has one whose wait is over, but for two things that keep many short waits from taking all of core 1:
 // `p` has a moment first, and once `q` has had a turn's length more than `p`, `p` catches up before.
 static uint64_t due(const core1_place_t *p, core1_place_t *q) {
