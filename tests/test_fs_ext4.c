@@ -6398,7 +6398,7 @@ TEST(an_unmount_whose_writes_fail_lets_go) {
 }
 
 // The same for a mount, of a card let go cleanly and of one with a log to replay: each of its writes
-// fails in turn. It mounts or it doesn't, and the next one reads the card that is there.
+// fails in turn. Nothing is left mounted, and the next one reads the card that is there.
 TEST(a_mount_whose_writes_fail_lets_go) {
     setup();
     uint8_t *first = malloc(IMAGE_BYTES), *cut = malloc(IMAGE_BYTES), *other = malloc(IMAGE_BYTES);
