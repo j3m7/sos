@@ -125,6 +125,11 @@ WHAT RUNS
 
         cron add every 15m -- native bin/mail sync work
 
+    The mail program was 'pmail' until version 1.1.0 of its package. After
+    that upgrade an entry that names 'bin/pmail' finds no program: 'cron'
+    lists yours, 'cron del <n>' takes one out, and 'cron add' puts it back
+    with 'bin/mail'. Accounts, mail and secrets stay as they are.
+
     A task has no terminal. Each line of its output is tagged with the
     entry's number ('cron 3: ...'), ten lines a second at most; lines over
     that are counted, not kept. A root entry's output goes to the log. A
