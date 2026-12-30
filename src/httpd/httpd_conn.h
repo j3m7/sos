@@ -81,7 +81,8 @@ typedef struct {
 } httpd_conn_t;
 
 // A connection that `io` has just opened. req and file are the caller's memory, which it takes
-// back when the step says the connection is over; with either NULL (no memory) the answer is 503.
+// back when the step says the connection is over, and req already when c->req is NULL after a step:
+// the response head is written then. With either NULL (no memory) the answer is 503.
 void httpd_conn_start(httpd_conn_t *c, const httpd_io_t *io, void *arg, http_req_t *req,
                       httpd_file_t *file, uint64_t now);
 
