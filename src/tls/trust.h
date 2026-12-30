@@ -52,8 +52,8 @@ bool tls_root_undated(int r);
 // with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
 // ("loading root certificate"), or of the extra root ("loading the extra root"), or MEMORY_E if
 // memory ran out while the roots loaded ("loading the trusted roots"). *unused: why
-// none of an approved card file's roots were loaded, else NULL (certstore_load()). *undated: a root
-// was left out for its own dates and nothing else, so a clock that is wrong may be why a server isn't
+// none of an approved card file's roots were loaded, else NULL (certstore_load()). *undated: some root
+// was left out whose only fault is its own dates, so a clock that is wrong may be why a server isn't
 // trusted; never with `dates_ok`.
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
                    const char **what, const char **unused, bool *undated);

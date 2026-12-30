@@ -231,6 +231,10 @@ static void ke_poll(void) {
         const tls_stats_t *ts = tls_stats(ke.tls);
         // A new board trusts no root: say what adds one. An approved list that wasn't used is
         // another matter, which tls_error() tells.
+        if (ts->untrusted && ts->dates_refused) {
+            fail("no trusted root, and one was left out for its dates: is the clock right?");
+            return;
+        }
         if (ts->untrusted && !ts->roots_unused) {
             char why[sizeof(ke.host) + 80];
             snprintf(why, sizeof(why), "no trusted root (see 'tls roots'): run 'tls roots add %s:%u' as root",

@@ -48,6 +48,7 @@ static yield_cert_t anchor;
 static WOLFSSL_CTX *last_ctx;            // the last connection's, as tls_trust_load() saw it
 static const char *roots_unused;        // why the card's approved roots aren't used
 static bool no_roots;                   // the card has no approved roots (tls/trust.h)
+static int load_fails;
 static bool roots_undated;              // the root has expired by the clock
 
 uint64_t time_us_64(void) { return now_us; }
@@ -80,6 +81,10 @@ int tls_trust_load(WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, boo
     (void)what;
     if (roots_undated)                      // as trust.c: the one root has expired, unless that is waived
         no_roots = !dates_ok;
+    if (load_fails) {                       // no built-in root at all is in its dates
+        *undated = load_fails == ASN_AFTER_DATE_E || load_fails == ASN_BEFORE_DATE_E;
+        return load_fails;
+    }
     if (no_roots)
         return WOLFSSL_SUCCESS;
     static unsigned char der[4096];
@@ -449,6 +454,16 @@ TEST(a_root_left_out_for_its_dates) {
     }
     roots_undated = false;
     no_roots = false;
+    // None loads (a build without a card): the same, and for its dates only.
+    static const int why[] = {ASN_AFTER_DATE_E, ASN_BEFORE_DATE_E, MEMORY_E};
+    for (int k = 0; k < 6; k++) {
+        load_fails = why[k / 2];
+        tls_conn_t *c = tls_open_ex(YIELD_HOST, 4460, NULL, 20000, k % 2 ? TLS_USER : TLS_SYSTEM);
+        CHECK_EQ(tls_poll(c), TLS_FAILED);
+        CHECK_EQ(tls_stats(c)->dates_refused, k == 0 || k == 2);
+        tls_close(c);
+    }
+    load_fails = 0;
 }
 
 // #1831: a list that is approved but wasn't used is what the error is about, with the reason, and

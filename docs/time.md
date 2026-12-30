@@ -93,7 +93,9 @@ time:   2026-12-01 14:31:07 UTC (from nts, authenticated)
 **Strict first, then relaxed once.** Every NTS key exchange on a set clock checks certificate
 dates. When one is refused on certificate dates alone (not yet valid, or expired, by the board's
 clock) and the clock isn't verified, the sync tries once more at once with dates unchecked, for
-that one connection: the chain's dates and the roots' own. Signatures and the host name are
+that one connection: the chain's dates and the roots' own. A root whose dates don't fit the clock is
+left out otherwise, so a server without a trusted root counts as refused on dates while one is. (So the
+first sync after a boot also accepts a root that really has expired; later ones don't.) Signatures and the host name are
 still checked. It happens at most once per sync, and is logged every time:
 
 ```

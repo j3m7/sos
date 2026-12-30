@@ -159,7 +159,8 @@ Design: docs/design/time-trust.md. `timetrust.c` (pure C, host tested) holds the
 - **Verified:** `timesync_clock_verified()` is true once an NTS sync was accepted this boot
   (`SRC_NTS`). The RTC, SNTP and `timectl set` (`SRC_CONSOLE`) give an unverified clock.
 - **Relaxed retry:** `nts_sync_result()` reports `NTS_SYNC_DATES_REFUSED` when the key exchange
-  was refused on certificate dates alone (`tls_stats_t.dates_refused`, from `verify_cb()`). On a
+  was refused on certificate dates alone (`tls_stats_t.dates_refused`), or for want of a root while one
+  was left out for its dates. On a
   set, unverified clock `nts_done()` then calls `nts_sync_start(host, true)` once: a new key
   exchange with `tls_opts_t.relax_dates`, honoured only for `TLS_SYSTEM` (`tls_dates_waived()`).
 - **Floor:** a history record (`HISTORY_KIND_NTS`) of the newest time a strict sync verified,

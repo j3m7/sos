@@ -638,11 +638,14 @@ TEST(load_skips_expired) {
     CHECK(strstr(logged, "1 certificate(s) in " CERTSTORE_FILE " skipped (no. 2: expired)") !=
           NULL);
     CHECK(undated);                             // told to the connection
-    const char *good[] = {"root_a", NULL};
-    card_put(good);
-    pin_as_is();
-    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
-    CHECK(!undated);
+    // One that isn't a CA is no question of the clock, whichever comes last.
+    const char *others[][4] = {{"root_a", NULL}, {"root_a", "dev_n", NULL}, {"root_a", "expired_a", "dev_n", NULL}};
+    for (int i = 0; i < 3; i++) {
+        card_put(others[i]);
+        pin_as_is();
+        CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+        CHECK_EQ(undated, i == 2);
+    }
 }
 
 // sos.tls.roots() in a loop: the approved file is read, hashed and parsed once, until its size,
