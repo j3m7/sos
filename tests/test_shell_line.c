@@ -465,7 +465,7 @@ static void fake_answer(shell_t *sh, char *answer, void *arg) {
 // "srcsay": writes "data1", a message, "data2"; "sync <n>": writes n bytes at once, not a job.
 static size_t src_left, src_made;
 static int src_steps, src_cancels;
-static bool src_fail, src_say;
+static bool src_fail, src_say, src_whole;    // whole: "srcbad", which fails with its 500 bytes written
 
 static char pattern_at(size_t i) {
     return (char)('a' + i % 26);
@@ -482,8 +482,11 @@ static bool fake_src(shell_t *s, void *arg, bool cancel) {
     if (src_say && src_steps == 1)
         shell_eprintf(s, "src: going\n");
     if (src_fail && src_steps == 2) {
-        shell_eprintf(s, "srcfail: broke\n");
-        shell_job_failed(s);
+        shell_eprintf(s, src_whole ? "srcbad: a bad result\n" : "srcfail: broke\n");
+        if (src_whole)
+            shell_job_failed_whole(s);
+        else
+            shell_job_failed(s);
         return false;
     }
     int space = shell_write_space(s);
@@ -630,8 +633,10 @@ static int nap_command(shell_t *s, const char *cmd) {
 static int chain_command(shell_t *s, const char *cmd) {
     if (nap_command(s, cmd))
         return 1;
-    if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strncmp(cmd, "srcmsg ", 7)) {
-        src_fail = !strcmp(cmd, "srcfail");
+    if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strcmp(cmd, "srcbad") ||
+        !strncmp(cmd, "srcmsg ", 7)) {
+        src_whole = !strcmp(cmd, "srcbad");
+        src_fail = src_whole || !strcmp(cmd, "srcfail");
         src_say = !strncmp(cmd, "srcmsg ", 7);
         src_left = src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
         src_made = 0;
@@ -651,6 +656,11 @@ static int chain_command(shell_t *s, const char *cmd) {
             char c = pattern_at(i);
             shell_write(s, &c, 1);
         }
+        return 1;
+    }
+    if (!strcmp(cmd, "syncbad")) {          // not a job: some output, and a bad result
+        shell_write(s, "data\n", 5);
+        shell_job_failed_whole(s);
         return 1;
     }
     if (!strcmp(cmd, "srcno")) {            // a producer that refuses at its start
@@ -1438,7 +1448,9 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdslow", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
-    {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN}, {0}};
+    {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
@@ -7951,6 +7963,85 @@ static void idle(int passes) {
         feed("");
 }
 
+// A command with a bad result that wrote all it had to: its file is whole, and nothing is said of it.
+// The line has failed all the same.
+TEST(a_failed_command_with_its_output_whole) {
+    start(&io_plain);
+    type("srcbad > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 500);
+    CHECK_OUT("srcbad > /f\nsrcbad: a bad result\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcbad | wc | tee /f\r");
+    run_out(10);
+    CHECK(sh.job.failed);
+    CHECK_HAS("srcbad: a bad result\n");
+    CHECK(!strstr(fake.out, "incomplete"));
+    clear_out();
+    type("syncbad > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 5);
+    CHECK_OUT("syncbad > /f\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("src 900 > /f\r");                 // the next line starts afresh
+    run_out(10);
+    CHECK_OUT("src 900 > /f\nsos> ");
+    CHECK(!sh.job.failed);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// What reads it gets a normal end, a job or not; a file before that reader is whole as well.
+TEST(a_failed_command_with_its_output_whole_before_a_reader) {
+    start(&io_plain);
+    type("srcbad | rd > /f\r");
+    run_out(10);
+    CHECK_EQ(rd_len, 500);
+    CHECK_OUT("srcbad | rd > /f\nsrcbad: a bad result\nsos> ");
+    CHECK_EQ(tee_len, 14);                  // "rd: 500 bytes\n"
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcbad | tee /f | rd\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 500);
+    CHECK_OUT("srcbad | tee /f | rd\nsrcbad: a bad result\nrd: 500 bytes\nsos> ");
+    clear_out();
+    type("syncbad | rd\r");
+    run_out(10);
+    CHECK_OUT("syncbad | rd\nrd: 5 bytes\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcfail | rdecho > /f\r");        // one that was cut is still told on
+    run_out(10);
+    CHECK_HAS("rd: input failed\n/f: incomplete, ");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A script's own `>` file: cut only if the line that failed was writing to it and was cut.
+TEST(a_failed_line_of_a_script_and_the_scripts_file) {
+    start(&io_plain);
+    ff_put("/x.sh", "src 900\nsrcbad\nsrc 5\n");
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_EQ(tee_len, 1400);
+    CHECK_HAS("sh: x.sh:2: srcbad failed; stopped\n");
+    CHECK(!strstr(fake.out, "incomplete"));
+    CHECK(sh.job.failed);
+    clear_out();
+    ff_put("/x.sh", "src 900\nsrcno\n");    // it wrote nothing: what the others wrote is whole
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcno failed; stopped\n");
+    CHECK(!strstr(fake.out, "incomplete"));
+    clear_out();
+    ff_put("/x.sh", "src 900\nsrcfail\n");
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcfail failed; stopped\n/f: incomplete, 1400 bytes written");
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
 // A question refused in a chain (a_question_refused_in_a_chain_hears_cancel): what its callback
 // says then goes to the terminal, not into the line's stages. A `>` or `>>` file of a line that
 // did nothing is never opened (#878: it was truncated to the callback's "answered
@@ -13251,6 +13342,9 @@ TEST_MAIN(
     RUN(chain_ctrl_c_stops_every_command);
     RUN(chain_pages_with_more);
     RUN(failed_line_says_its_file_is_incomplete);
+    RUN(a_failed_command_with_its_output_whole);
+    RUN(a_failed_command_with_its_output_whole_before_a_reader);
+    RUN(a_failed_line_of_a_script_and_the_scripts_file);
     RUN(head_after_tee_drains_into_the_file);
     RUN(a_failure_does_not_linger_into_the_next_line);
     RUN(write_space_into_a_file_and_the_ticks);

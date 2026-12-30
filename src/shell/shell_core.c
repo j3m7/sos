@@ -262,6 +262,7 @@ typedef struct {
     void *arg;
     bool running;               // its job runs
     bool failed;                // it called shell_job_failed()
+    bool broken;                // ... before its output's end: what it wrote is cut
     bool raw;                   // it asked for raw mode (refused in a line)
     // This step: shell_read_in() found its ring empty, not ended; it wrote or said something; it
     // was offered little room for its output. A command that did the first and neither of the
@@ -275,7 +276,7 @@ typedef struct chain {
     int cur;                    // the one running now (its start, its step), or -1: the shell
     bool starting;              // shell_run_job() attaches to cmd[cur]
     bool muted;                 // a command stopped silently: what it says goes nowhere
-    bool failed;                // a command failed
+    bool failed, broken;        // a command failed; and its output was cut
     chain_cmd_t cmd[PIPE_CMDS_MAX];
     pipeline_t seg[PIPE_CMDS_MAX - 1];
     pipe_ring_t ring[PIPE_CMDS_MAX - 1];
@@ -341,7 +342,7 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
 static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
-    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
+    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = p->broken = false;
     p->file_before = p->discard = p->drain = p->file_skip = false;
     p->paging = p->capturing = p->released = p->page_later = p->call = false;
     p->prod = NULL;
@@ -549,7 +550,7 @@ static void ring_out(shell_t *sh, const char *buf, size_t len) {
     if (!m->failed)
         shell_eprintf(sh, "%s: output over %u KB for a pipe\n", m->name,
                       (unsigned)(SHELL_PIPE_MAX / 1024));
-    m->failed = true;
+    m->failed = m->broken = true;
     c->seg[c->cur].done = true;             // nothing more from it: chain_step() stops it
 }
 
@@ -1728,14 +1729,14 @@ static void output_ended(chain_t *c, int k, bool finished) {
     pipeline_t *s = &c->seg[k];
     int was = c->cur;
     c->cur = k;                             // what the filters flush still goes to ring[k]
-    s->failed = c->cmd[k].failed;
+    s->broken = c->cmd[k].broken;
     if (finished)
         pipe_end(s);
     else
         pipe_close(s);
     c->cur = was;
     c->ring[k].end = true;
-    c->ring[k].failed = !finished || c->cmd[k].failed || c->ring[k].over;
+    c->ring[k].failed = !finished || c->cmd[k].broken || c->ring[k].over;
 }
 
 // Stop command k without a word (a later command has ended or failed: the Unix SIGPIPE). `clean`:
@@ -1753,18 +1754,18 @@ static void stop_quietly(shell_t *sh, chain_t *c, int k, bool clean) {
     output_ended(c, k, clean);
 }
 
-// Command k has ended by itself. A failure stops the commands before it; a clean end before
+// Command k has ended by itself. A failure before its output's end stops the commands before it; a clean end before
 // theirs (tar at its archive's end) stops them too, except up to a file stage, which gets the
 // whole stream (binary-pipes.md §6).
 static void cmd_ended(shell_t *sh, chain_t *c, int k) {
     chain_cmd_t *m = &c->cmd[k];
-    output_ended(c, k, !m->failed);
-    if (m->failed)
-        c->failed = true;
+    output_ended(c, k, !m->broken);
+    c->failed |= m->failed;
+    c->broken |= m->broken;
     if (k == 0)
         return;
     int keep = -1;                          // the commands up to here run on: a file stage
-    if (!m->failed)                         // follows the last of them
+    if (!m->broken)                         // follows the last of them
         for (int j = k - 1; j >= 0 && keep < 0; j--)
             if (pipe_writes_file(&c->seg[j]))
                 keep = j;
@@ -1964,7 +1965,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
             cmd_ended(sh, c, k);
         } else if (k < c->n - 1 && k < PIPE_CMDS_MAX - 1 && c->seg[k].done) {
             // head in its filters, or its ring is over
-            stop_quietly(sh, c, k, !m->failed);
+            stop_quietly(sh, c, k, !m->broken);
             cmd_ended(sh, c, k);
             all_wait = false;
         }
@@ -1974,8 +1975,8 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         any |= c->cmd[k].running;
     if (any)
         return true;
-    if (c->failed)
-        sh->job.pipe.failed = true;             // the last stage's file says it is incomplete
+    sh->job.pipe.failed |= c->failed;
+    sh->job.pipe.broken |= c->broken;           // the last stage's file says it is incomplete
     chain_free(sh);
     return false;
 }
@@ -2067,7 +2068,7 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
                                             // turns echo off (#537)
             sh->job.pipe.aside = aside;
             ok = false;
-        } else if (!m->running && (k > 0 || m->failed)) {
+        } else if (!m->running && (k > 0 || m->broken)) {
             ok = false;                     // it refused (it said why): the readers are stopped
         }                                   // before they would report a failed input
     }
@@ -2189,7 +2190,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     sh->lines++;                            // for logout's "again, in a row"
     time_off(&sh->job);                     // `time` sets it below (#1001)
     sh->job.failed = false;                 // the line's own, from here (a job it starts and
-    sh->job.pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
+    sh->job.pipe.failed = sh->job.pipe.broken = false;  // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
@@ -2564,15 +2565,19 @@ bool shell_input_piped(const shell_t *sh) {
 }
 
 void shell_job_failed(shell_t *sh) {
+    bool cut = !sh->job.whole;              // shell_job_failed_whole()
     sh->job.failed = true;
     chain_t *c = sh->job.chain;
     chain_cmd_t *m = chain_cur(sh);
     if (m) {
-        m->failed = true;
-        c->failed = true;
+        m->failed = c->failed = true;
+        m->broken |= cut;
+        c->broken |= cut;
     }
-    if (!m || c->cur == c->n - 1)
+    if (!m || c->cur == c->n - 1) {
         sh->job.pipe.failed = true;
+        sh->job.pipe.broken |= cut;
+    }
 }
 
 bool shell_screen_held(const shell_t *sh) {
@@ -3736,6 +3741,7 @@ static void route_out(shell_t *sh, const char *buf, size_t len, bool msg) {
         shell_ewrite(sh, buf, len);
     else
         write_out(sh, buf, len);
+    s->wrote |= !msg && len;
     sub_enter(sh, s);
 }
 
@@ -4083,6 +4089,7 @@ static void sub_cancel_job(shell_t *sh) {
 
 // After the line's start or step, in its context: what became of it.
 static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
+    shell_sub_t *s = sh->job.route;
     if (sub_asked(sh)) {                // dropped as Ctrl-C drops a question: the callback hears
         if (sh->jobs.cur) {                  // NULL (it may ask again: a few times)
             bg_unask(sh, sh->jobs.cur);
@@ -4092,16 +4099,19 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
             shell_cancel_question(sh);
         }
         sub_cancel_job(sh);
+        s->cut = s->wrote;
         return SHELL_SUB_ASKED;
     }
     if (sh->job.fn && sh->job.key) {           // a full-screen program
         sub_cancel_job(sh);
+        s->cut = s->wrote;
         return SHELL_SUB_SCREEN;
     }
     if (more && sh->job.fn)
         return SHELL_SUB_RUNS;
     if (sh->job.pipe.pending)
         pipe_finish(sh);                // the terminal sink (`more` is refused): the last lines
+    s->cut = s->wrote && sh->job.pipe.broken;
     sh->job.pipe.first = NULL;
     pipe_reset(&sh->job.pipe);
     if (sh->job.chain)                      // can't be: the chain's job frees it as it ends
@@ -4112,6 +4122,7 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
 shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line) {
     snprintf(s->line, sizeof(s->line), "%s", line);
     memset(&s->inner, 0, sizeof(s->inner));
+    s->wrote = s->cut = false;
     pipe_reset(&s->inner.pipe);
     s->inner.route = s;
     s->inner.elevated = sh->job.elevated;   // the script's, as every line of it

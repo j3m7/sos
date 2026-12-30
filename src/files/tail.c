@@ -89,8 +89,10 @@ static fs_err_t read_at(const fs_cred_t *who, tail_job_t *j, uint64_t pos, size_
 }
 
 static bool tail_end(tail_job_t *j, bool ok, shell_t *sh) {
-    if (!ok || j->failed)
+    if (!ok)
         shell_job_failed(sh);
+    else if (j->failed)                     // a file that isn't there: the others are shown
+        shell_job_failed_whole(sh);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
     return false;
