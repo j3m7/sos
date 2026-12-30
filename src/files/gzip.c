@@ -70,7 +70,7 @@ typedef struct {
     const char *arg;                // as typed, for messages
     fs_id_t in_id;                  // the input file: only this one is deleted at the end
     fs_id_t part_id;                // the .part made: only this one is installed or deleted
-    bool part_left;                 // close_file(): something else was at its name
+    bool part_left;                 // close_file(): not removed, which is said
     fs_file_t in, out;              // the input (not from a pipe), the output's .part
     char out_path[PATH_LEN], part_path[PATH_LEN], in_path[PATH_LEN];
     union {
@@ -481,11 +481,12 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
         if (j->open) {
             bool gone = files_card_changed(j->hold);   // then close_file() deletes nothing
             close_file(sh, j, false);
-            if (!j->to_out)
+            if (!j->to_out && j->part_left)
+                shell_eprintf(sh, "%s: stopped\n", j->cmd);
+            else if (!j->to_out)
                 shell_eprintf(sh, gone ? "%s: stopped; %s left (" FILES_CARD_CHANGED ")\n"
-                              : j->part_left ? "%s: stopped; %s not removed\n"
-                                             : "%s: stopped; %s removed\n", j->cmd,
-                             path_basename(j->part_path));
+                                       : "%s: stopped; %s removed\n", j->cmd,
+                              path_basename(j->part_path));
         }
         return job_end(sh, j);
     }

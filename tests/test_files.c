@@ -2959,6 +2959,7 @@ TEST(a_temporary_is_installed_and_removed_only_as_itself) {
     CHECK(strstr(out, "cmd: /f.part: the temporary file is gone\n") != NULL);
     card_add("/f.part", true, NULL);
     CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(strstr(out, "cmd: /f.part is left: another file is in") != NULL);
     CHECK_EQ(fs_take_mode(&FS_ROOT, "/f.part", "/f", FS_MODE_FILE), FS_ISDIR);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);

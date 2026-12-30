@@ -161,7 +161,12 @@ bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const
         fs_remove(who, path);
         return true;
     }
-    shell_eprintf(sh, "%s: %s is left\n", cmd, path);
+    fs_stat_t st;
+    if (fs_stat(who, path, &st) == FS_NOENT)
+        shell_eprintf(sh, "%s: %s: the temporary file is gone\n", cmd, path);
+    else
+        shell_eprintf(sh, "%s: %s is left: another file is in the temporary file's place\n", cmd,
+                      path);
     return false;
 }
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {

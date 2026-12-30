@@ -290,7 +290,12 @@ bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const
         fs_remove(who, path);
         return true;
     }
-    files_say(sh, true, cmd, ": ", path, " is left", NULL);
+    fs_stat_t st;
+    if (fs_stat(who, path, &st) == FS_NOENT)
+        files_say(sh, true, cmd, ": ", path, ": the temporary file is gone", NULL);
+    else
+        files_say(sh, true, cmd, ": ", path,
+                  " is left: another file is in the temporary file's place", NULL);
     return false;
 }
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part,
@@ -1290,7 +1295,7 @@ TEST(a_download_leaves_another_file_in_the_temporarys_place) {
         CHECK(dirs_moved);
         CHECK(same_here("/home/alice/in/big.part", "theirs", 6));
         CHECK(!file("/home/alice/in/big")[0]);
-        SAYS("/home/alice/in/big.part is left");
+        SAYS("/home/alice/in/big.part is left: another file is in");
         if (sftp)
             answer(&alice, "quit");
         CHECK_EQ(fs_remove(&FS_ROOT, "/home/alice/in/big.part"), FS_OK);

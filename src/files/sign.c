@@ -284,9 +284,10 @@ static bool install(shell_t *sh, sign_job_t *j) {
         return true;
     fs_close(&j->in);
     j->in_open = false;
-    const char *why = files_not_made(who, j->part_path, &j->part_id);
-    if (why)
-        return failed(sh, j, j->part_path, why);
+    if (files_not_made(who, j->part_path, &j->part_id)) {
+        shell_job_failed(sh);
+        return end(sh, j);                  // which says that it is left, or gone
+    }
     fs_err_t err = fs_take_mode(who, j->part_path, j->out_path, FS_MODE_FILE);
     if (err == FS_OK)
         err = fs_rename(who, j->part_path, j->out_path, 0);

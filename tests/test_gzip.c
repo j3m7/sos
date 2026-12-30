@@ -1373,6 +1373,8 @@ TEST(gunzip_leaves_another_file_in_the_temporarys_place) {
         run("gunzip /u/in/x.gz");
         CHECK(out && strstr(out, "gunzip: /u/in/x.part is left: another file is in"));
         CHECK(card_has("/u/in/x.part") && !card_has("/u/in/x"));
+        CHECK(!strstr(out, "not removed") && !strstr(out, "x.part removed"));
+        CHECK(!stop || strstr(out, "gunzip: stopped\n"));
     }
 }
 

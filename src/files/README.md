@@ -333,8 +333,8 @@ its own working directory (`shell_t.cwd`).
   `.part` takes the input's mode, and for root its owner, also over an existing output.
 - **A `.part` is known by its identity, not only its name.** `files_open_new()` makes it and gives
   its `fs_id_t`. `files_install_part()` installs, and
-  `files_remove_made()` removes, only while the name is that file; else the command says that it
-  is left, and why. `sign` also reads it back by that test.
+  `files_remove_made()` removes, only while the name is that file; else the command says that it is left, and why, or
+  that it is gone. On a changed card nothing is touched. `sign` also reads it back by that test.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls

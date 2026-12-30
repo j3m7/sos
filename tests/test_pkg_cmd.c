@@ -1871,26 +1871,47 @@ static void change_a_file(void) {
 // The directory of the package's temporary gets another directory in its place, with a file of
 // that name: the file stays, and no package is made.
 static bool dirs_moved;
+static const char *moving, *stash;      // the output's directory, and what takes its name
+static int stop_after_move;
 static void move_dirs(void) {
-    if (dirs_moved || !there("/p/foil-1.0.tgz.part"))
+    char part[64];
+    snprintf(part, sizeof(part), "%s/foil-1.0.tgz.part", moving);
+    if (dirs_moved || !there(part))
         return;
     dirs_moved = true;
-    CHECK_EQ(fs_rename(&FS_ROOT, "/p", "/old", 0), FS_OK);
-    CHECK_EQ(fs_rename(&FS_ROOT, "/stash", "/p", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, moving, "/old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, stash, moving, 0), FS_OK);
+    if (stop_after_move)
+        cancel_after = steps + 1;
 }
 
+// `pack` and `build`, ended or stopped.
 TEST(packing_leaves_another_file_in_the_temporarys_place) {
-    setup_app();
-    CHECK_EQ(fs_mkdir(&FS_ROOT, "/stash"), FS_OK);
-    CHECK_EQ(fs_mem_put("/stash/foil-1.0.tgz.part", "theirs", 6), FS_OK);
-    tick = 30000;
-    dirs_moved = false;
-    before_step = move_dirs;
-    run("pkg pack foil");
-    before_step = NULL;
-    CHECK(dirs_moved);
-    CHECK(there("/p/foil-1.0.tgz.part") && !there("/p/foil-1.0.tgz"));
-    HAS("pkg: /p/foil-1.0.tgz.part is left: another file is in");
+    for (int way = 0; way < 4; way++) {
+        bool build = way & 1;
+        if (build)
+            setup_build();
+        else
+            setup_app();
+        moving = build ? "/home/alice" : "/p";
+        stash = "/stash";
+        stop_after_move = way & 2;
+        CHECK_EQ(fs_mkdir(&FS_ROOT, stash), FS_OK);
+        char at[64], out_path[64];
+        snprintf(at, sizeof(at), "%s/foil-1.0.tgz.part", stash);
+        CHECK_EQ(fs_mem_put(at, "theirs", 6), FS_OK);
+        tick = 30000;
+        dirs_moved = false;
+        before_step = move_dirs;
+        run(build ? "pkg build /p/foil" : "pkg pack foil");
+        before_step = NULL;
+        cancel_after = 0;
+        CHECK(dirs_moved);
+        snprintf(at, sizeof(at), "%s/foil-1.0.tgz.part", moving);
+        snprintf(out_path, sizeof(out_path), "%s/foil-1.0.tgz", moving);
+        CHECK(there(at) && !there(out_path));
+        HAS("foil-1.0.tgz.part is left: another file is in");
+    }
 }
 
 // Stopped, on another card, or with a file changed under it, at any step: a whole archive or none.
