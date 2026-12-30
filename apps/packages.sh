@@ -32,11 +32,12 @@ cd "$top"
 echo "building Tetris, mail, irc and cc"
 sdk/tools/build-tcc.sh "$tcc"
 sdk/tools/libc.sh "$tcc"
-sdk/tools/cc.sh "$tcc" --libc -O2 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
+sdk/tools/cc.sh "$tcc" --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
 sdk/tools/card.sh "$tcc"
+sdk/tools/card-source.sh "$tcc"
 
 if ((!$#)); then                    # an app that changed has the same version: pack.py would refuse it
     for recipe in apps/*/PKG.in; do

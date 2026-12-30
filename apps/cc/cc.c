@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef SOS_CC
+#define SOS_CC "/var/cc"
+#endif
+
 int compiler_main(int argc, char **argv);       // source/driver/tcc.c's
 
 // A '@' stands for where the libraries are.

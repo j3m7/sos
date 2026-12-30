@@ -2073,12 +2073,13 @@ TEST(the_apps_packed_here) {
     const char *dir = getenv("PKG_SOURCES");
     if (!dir)
         return;
-    static char list[1 << 16], buf[1 << 20], name[64], path[600];
-    unsigned apps = 0;
+    static char list[1 << 16], buf[4 << 20], name[64], path[600];
+    unsigned apps = 0, listed = 0;
     list[host_file(dir, "apps", list, sizeof(list) - 1)] = '\0';
     char *names = strdup(list), *rest = NULL;
     CHECK(names != NULL);
     for (char *app = strtok_r(names, "\n", &rest); app; app = strtok_r(NULL, "\n", &rest)) {
+        listed++;
         setup();
         strcpy(sh.cwd, "/p");
         snprintf(name, sizeof(name), "%s.files", app);
@@ -2101,7 +2102,7 @@ TEST(the_apps_packed_here) {
         made += 10;
         made[strcspn(made, ":")] = '\0';
         size_t n = 0;
-        static uint8_t gz[1 << 20], first[1 << 16];
+        static uint8_t gz[4 << 20], first[1 << 16];
         CHECK_EQ(fs_mem_get(made, (char *)gz, sizeof(gz), &n), FS_OK);
         z_stream z = {.zalloc = gz_zalloc, .zfree = gz_zfree, .next_in = gz, .avail_in = (uInt)n,
                       .next_out = first, .avail_out = sizeof(first)};
@@ -2115,7 +2116,8 @@ TEST(the_apps_packed_here) {
         apps++;
     }
     free(names);
-    CHECK(apps > 5);
+    CHECK(listed > 0);
+    CHECK_EQ(apps, listed);
 }
 
 TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere);

@@ -4,7 +4,7 @@ Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
 run, print, use files, read their input, know the time, start by their name and exit, and a C compiler
 runs as one. The command `native` is in every Plus 2 W image with a card (§12); the compiler
-is a program on the card, in no image, and has not built itself on a board yet.
+is a program on the card, in no image. It built itself on a board on 2026-12-25 (sdk/README.md).
 The note covers the work between the firmware and the user's goal: compiled programs as a kind of core 1
 task, and in the end a C compiler on the board that compiles itself. It builds on
 [lua-arena.md](lua-arena.md) (its §13 lists what the two share) and takes the place
@@ -260,7 +260,7 @@ For either:
 - **If the fix-up touches code** (YAFF's doesn't), that code is writable and not executable until
   it is done, and a system call ("seal") then makes it read-only and executable, once. The code
   doing the fix-up is in a region of its own, read-only and executable from the start.
-- **Sizes:** the arena is 2 MB by default, as for a script, or larger if the file asks for more (§12.1); an
+- **Sizes:** the arena is what the file asks for, or 2 MB, as for a script, if it says nothing (§12.1); an
   option on the command line gives another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
   nothing asking to be both writable and executable, and a mark with the version of §5's calls.
@@ -566,8 +566,8 @@ way to a DMA channel, so what was checked stays as it was.
   Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
-- **Memory:** 2 MB of PSRAM, more if the file's header asks for a larger heap (`-heap-size=<bytes>` of the
-  compiler; its code, data and stack are added), or what `-m` gives, 16 KB to 8 MB, as for a script and with
+- **Memory:** what the file's header asks for in PSRAM (the heap, `-heap-size=<bytes>` of the compiler; its code,
+  data and stack are added), 2 MB if it doesn't say, or what `-m` gives, 16 KB to 8 MB, as for a script and with
   the same reserve for the rest of the system. A program can't take more while it runs.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.

@@ -63,10 +63,11 @@ DESCRIPTION
 
     -m <size> sets its memory: a number of bytes, or of KB or MB with K or M
     after it ('native -m 4M ./sort big.txt'), from 16K to 8M. Without it a
-    program gets 2 MB, or more if its file asks for a larger heap (the
-    compiler's option -heap-size=<bytes>), 8 MB at most. The whole piece is
-    taken from PSRAM and cleared at the start, so a larger one takes longer
-    to start. A program started by its name gets what it has without -m.
+    program gets what its file asks for: the heap it was linked with (the
+    compiler's option -heap-size=<bytes>) and its code, data and stack, 8 MB
+    at most. If the file doesn't say, it gets 2 MB. The whole piece is taken
+    from PSRAM and cleared at the start, so a larger one takes longer to
+    start. A program started by its name gets what it has without -m.
 
     A schedule may start one ('man cron'), the boot script can't.
 

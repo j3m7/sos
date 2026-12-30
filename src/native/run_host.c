@@ -45,7 +45,7 @@
 #include "script/script_rights.h"
 #include "time/timesync.h"
 
-#define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program asks for more
+#define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `kill`
@@ -242,7 +242,7 @@ static bool read_at(prog_t *p, uint32_t at, void *to, uint32_t n) {
 // The arena without -m. What is wrong with the file is prepare()'s to say.
 static uint32_t own_size(const uint8_t head[LOAD_HEAD]) {
     uint32_t n = load_wish(head, native_fix_size(), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
-    return n > NATIVE_MEM ? n : NATIVE_MEM;
+    return n ? n : NATIVE_MEM;
 }
 
 // The file is open. Its layout in the memory taken for it, and its arguments.
