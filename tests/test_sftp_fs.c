@@ -762,7 +762,7 @@ TEST(an_upload_takes_the_clients_mode_under_the_mask) {
 }
 
 // SETSTAT's mode: the owner's and root's; its owner: root's, the same owner passes for anyone.
-// Root's changes are recorded where they aren't to root's own files.
+// Root's changes are recorded, but for a mode of root's own file outside the protected paths.
 TEST(setstat_mode_and_owner_rights) {
     setup();
     records = 0;
@@ -791,6 +791,13 @@ TEST(setstat_mode_and_owner_rights) {
     sftp_fs_serving(0, true);                           // root
     CHECK_EQ(sftp_fs_chmod("/old", 0600), 0);
     CHECK_EQ(records, 0u);                              // root's own file: no record
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/bin"), FS_OK);
+    CHECK_EQ(fs_mem_put("/sys/bin/native", "", 0), FS_OK);
+    CHECK_EQ(sftp_fs_chmod("/sys/bin/native", 0750), 0);
+    CHECK_EQ(records, 1u);                              // a protected path: a record
+    CHECK(!strcmp(record, "set the mode of /sys/bin/native 750"));
+    records = 0;
     CHECK_EQ(sftp_fs_chmod("/mine", 0644), 0);
     CHECK_EQ(records, 1u);
     CHECK(!strcmp(record, "set the mode of /mine 644"));
