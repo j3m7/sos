@@ -109,6 +109,7 @@ static bool too_deep(const httpd_path_t *p, bool dir) {
 
 // The first question of a look-up: whose files, and where they start.
 static httpd_file_result_t begin(const httpd_path_t *p, httpd_file_t *f) {
+    httpd_file_close(f);                // the last look-up's, if it is still open
     memset(f, 0, sizeof(*f));
     f->card = fs_card_id();
     if (too_deep(p, p->dir))
@@ -133,7 +134,8 @@ static httpd_file_result_t begin(const httpd_path_t *p, httpd_file_t *f) {
     return HTTPD_FILE_MORE;
 }
 
-// f->path is the file, and *st what it is: whether it is published, and can be opened.
+// f->path is the file, and *st what it is: whether it is published, and can be opened. It is left
+// open (FS_O_YIELD) for httpd_file_read().
 static httpd_file_result_t found(httpd_file_t *f, const fs_stat_t *st) {
     if (!(st->mode & 04u))
         return refuse(f, "others can't read it, so it isn't published");
@@ -141,7 +143,6 @@ static httpd_file_result_t found(httpd_file_t *f, const fs_stat_t *st) {
     f->size = st->size;
     f->mtime = st->mtime;
     httpd_file_result_t r = open_file(f);
-    httpd_file_close(f);
     // Nothing else ran since the stat, so another file here is a fault, not a change.
     return r == HTTPD_FILE_CHANGED ? HTTPD_FILE_NONE : r;
 }
@@ -162,8 +163,13 @@ static httpd_file_result_t look_gz(httpd_file_t *f, fs_stat_t *st) {
     const uint64_t size = f->size;
     const fs_time_t mtime = f->mtime;
     httpd_file_result_t r = check(f, f->owner, st);
-    if (r == HTTPD_FILE_OK)
+    if (r == HTTPD_FILE_OK) {
+        // The copy takes the file's place in the one handle. If it then can't be opened,
+        // httpd_file_read() opens the file again by its name.
+        if (st->kind == FS_KIND_FILE && (st->mode & 04u))
+            httpd_file_close(f);
         r = st->kind == FS_KIND_FILE ? found(f, st) : refuse(f, "isn't a file");
+    }
     f->gz = r == HTTPD_FILE_OK;
     if (f->gz || r == HTTPD_FILE_DOWN)
         return r;
@@ -277,8 +283,11 @@ httpd_file_result_t httpd_file_find(const httpd_path_t *p, const httpd_conf_t *c
             r = HTTPD_FILE_DOWN;
         }
     }
-    if (r != HTTPD_FILE_MORE)
+    if (r != HTTPD_FILE_MORE) {
         f->step = AT_START;
+        if (r != HTTPD_FILE_OK && r != HTTPD_FILE_LIST)
+            httpd_file_close(f);        // the file itself, open while its copy was looked at
+    }
     return r;
 }
 
