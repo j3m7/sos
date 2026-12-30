@@ -358,7 +358,9 @@ Unix's, cut down to what the board has.
     says there is none): failing that, nothing is renamed, the old file stays as it was, and
     the new one stays under its temporary name, with mode 0600 (`cp`, `fetch`, `gunzip`, `gzip`,
     `tar c`, `scp` and `sftp` say where it is; the editor says `only saved as`), or is
-    removed (a staged file, a script's download);
+    removed (a staged file, a script's download). `cp`, `tar c`, `fetch`, `sign`, `pkg build`,
+    `gzip`, `gunzip`, `scp` and `sftp` remember which file they made (`files_open_new()`), and
+    change, install or remove what is at the temporary name only while it is that file;
   - the output of `gzip` and `gunzip` gets the input's mode under the mask of §3, also where it
     replaces a file: it is the same data in another form. Root's output keeps the input's
     owner and group. Anybody else's is their own, and where the input's group isn't their own

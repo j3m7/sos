@@ -773,6 +773,12 @@ TEST(no_trusted_root_says_what_to_run) {
     CHECK_EQ(run_sync("u.example", &error), NTS_SYNC_FAILED);
     CHECK(error && !strstr(error, "tls roots add"));
     fake_unused = NULL;
+    // One was left out for its dates: the clock is asked about, no root to add.
+    fake_refuse_dates = true;
+    CHECK_EQ(run_sync("u.example", &error), NTS_SYNC_FAILED);
+    CHECK(error && strstr(error, "is the clock right?") && !strstr(error, "tls roots add"));
+    CHECK(sync_flags & NTS_SYNC_DATES_REFUSED);
+    fake_refuse_dates = false;
     fake_untrusted = false;
 }
 

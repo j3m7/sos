@@ -40,6 +40,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/loopwake.h"
 #include "core/pins.h"
 #include "core/settings.h"
@@ -327,6 +328,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
+        if (get_core_num() == 0)
+            loophold_fault(&sos_loophold);
         note_first(SDFAIL_SYNC, 0, 0, r, khz);
         readahead_drop(&ra);
     }
@@ -403,6 +406,7 @@ static bool card_wait_end(shell_t *sh, bool log) {
     wait_limited = false;
     if (!spent)
         return true;
+    loophold_fault(&sos_loophold);
     if (sh)
         shell_eprintf(sh, "sd: the card kept the board waiting %u s: not waited for any longer\n",
                       (unsigned)(wait_ms / 1000));
@@ -515,6 +519,8 @@ static bool detect_says_empty(void) {
 }
 
 static void note_failure(block_dev_err_t r) {
+    if (get_core_num() == 0)
+        loophold_fault(&sos_loophold);      // a part of the main loop held by this isn't excused
     if (detect_gpio >= 0)
         return;                             // the switch says whether the card is there
     if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
@@ -1348,6 +1354,8 @@ static bool mount_in_time(shell_t *sh) {
         long_call = true;
         m = fs_mount(&why, &kind, &refusal);
         long_call = was_long;
+        if (m == FS_MOUNTED)
+            loophold_expected(&sos_loophold);   // a long recovery is no fault; a failing card's wait is
     }
     if (m == FS_MOUNTED) {
         sdcard_count_mount();                   // sdcard_generation(): `card` health's
@@ -1472,6 +1480,7 @@ static void owners_step(void) {
     unsigned n = owners_users(users);
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);   // the sweep of what was left half-written
     owners_mount(have ? id : NULL, users, n, sweep_say, NULL);
     long_call = was_long;
 }
@@ -1482,6 +1491,7 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     owners_user_t u = { .uid = uid, .name = name, .cred = files_cred_own(uid) };
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     fs_err_t err = owners_user_add(&u, sweep_say, NULL);
     long_call = was_long;
     return err;
@@ -1510,7 +1520,7 @@ static void adopt_answered(shell_t *sh, char *answer, void *arg) {
         return;
     }
     if (files_card_changed((uint32_t)(uintptr_t)arg)) {
-        shell_eprintf(sh, "sd adopt: not done: the card changed since the question\n");
+        shell_eprintf(sh, "sd adopt: not done: the card has changed since the question: ask again\n");
         shell_job_failed(sh);
         return;
     }
@@ -1542,6 +1552,7 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     bool have = cardkey_owner_ready() && cardkey_owners_id(id);
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     owners_adopt_result_t r = owners_adopt_lost_show(files_cred(sh), have ? id : NULL, adopt_say, sh);
     long_call = was_long;
     if (r != OWNERS_ADOPT_DONE) {
@@ -1568,6 +1579,7 @@ static void adopt_now(shell_t *sh, bool lost) {
     owners_adopt_report_t rep;
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     owners_adopt_result_t r = (lost ? owners_adopt_lost : owners_adopt)(
         files_cred(sh), have ? id : NULL, users, n, cron_switch_all_off, adopt_say, sh, &rep);
     long_call = was_long;
@@ -1770,6 +1782,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         shell_job_failed(sh);
         return;
     }
+    loophold_expected(&sos_loophold);           // a measurement, in one step
     uint64_t t0 = time_us_64(), worst = 0;
     for (uint32_t i = 0; i < blocks && err == FS_OK; i++) {
         for (uint32_t l = 0; l < lines_per_block; l++)
@@ -2439,8 +2452,11 @@ static void format_after(shell_t *sh, bool failed) {
     bool was_long = long_call;
     long_call = true;
     formatting = true;
+    loophold_expected(&sos_loophold);
     bool mounted = mount(sh);
     formatting = false;
+    if (!mounted)
+        loophold_fault(&sos_loophold);
     if (mounted) {
         // The layout's directories (docs/design/permissions.md §5): /home, /sys and /var with
         // the stores' places, the staging directories and the inbox, each root's at its mode,

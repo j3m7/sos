@@ -590,6 +590,9 @@ add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progress COMMAND test_progress)
 
+add_executable(test_loophold test_loophold.c ${SOS_ROOT}/src/core/loophold.c)
+target_include_directories(test_loophold PRIVATE ${SOS_ROOT}/src)
+add_test(NAME loophold COMMAND test_loophold)
 add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
 target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
 add_test(NAME load COMMAND test_load)
@@ -3977,7 +3980,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/core/loophold.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c
@@ -4027,7 +4030,7 @@ if (TARGET wolfcrypt_host)
         a_pass_of_reads_without_data_late_in_the_pass
         a_pass_on_a_card_busy_for_good
         the_first_bad_read_of_a_pass_has_all_its_tries
-        a_long_command_keeps_its_time
+        what_fails_is_not_excused a_long_command_keeps_its_time
         core_1_has_no_limit
         a_long_command_on_a_card_that_stalls
         a_card_that_says_so_is_not_waited_for
@@ -4049,6 +4052,7 @@ if (TARGET wolfcrypt_host)
         a_question_whose_session_ends
         a_refusal_with_card_detect
         a_question_is_for_the_card_it_was_asked_about
+        a_question_is_too_old_for_the_same_card
         a_question_about_a_card_mounted_since
         sd_mount_looks_at_a_refused_card_again
         an_erase_that_never_ends_asks_for_the_power
