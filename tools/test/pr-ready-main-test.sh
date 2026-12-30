@@ -69,6 +69,7 @@ changed_by() {
     printf '#!/bin/sh\n[ "$1" = lint ] || exit 0\n%s\n' "$2" >"$tmp/bin/just"
     out=$(tools/pr-ready.sh --quick --no-fetch 2>&1) || rc=$?
     [[ $rc == "$3" ]] || fail "$1: status $rc (want $3)"
+    ! grep -q 'fatal' <<<"$out" || fail "$1: $out"
     [[ $3 == 0 ]] || grep -q '^FAIL  checkout left alone' <<<"$out" || fail "$1: $out"
 }
 changed_by "touched only"   "touch src/a.c"                                    0
@@ -81,6 +82,9 @@ changed_by "there already"  "touch src/new.c"                                  0
 changed_by "an edit in it"  "echo more >>src/new.c"                            1
 git add src/a.c
 changed_by "a staged edit"  "echo again >>src/a.c; git add src/a.c"            1
+ln -s nowhere link
+changed_by "a dangling link" "true"                                            0
+changed_by "a link moved"   "ln -sfn elsewhere link"                           1
 echo local.cmake >.git/info/exclude
 echo one >local.cmake
 changed_by "local settings" "echo two >local.cmake"                            1

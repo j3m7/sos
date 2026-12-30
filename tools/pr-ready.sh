@@ -135,7 +135,15 @@ tree_state() {
     git rev-parse HEAD
     git diff --no-ext-diff --no-textconv --binary --full-index HEAD --
     { git ls-files -z --others --exclude-standard; [[ ! -f local.cmake ]] || printf 'local.cmake\0'; } |
-        while IFS= read -r -d '' f; do printf '%s %s\n' "$(git hash-object -- "$f")" "$f"; done
+        while IFS= read -r -d '' f; do
+            if [[ -L $f ]]; then
+                printf '%s -> %s\n' "$f" "$(readlink -- "$f")"
+            elif [[ -f $f ]]; then
+                printf '%s %s\n' "$(git hash-object -- "$f")" "$f"
+            else
+                printf '%s\n' "$f"      # a repository of its own: by name only
+            fi
+        done
 }
 started=$(tree_state | git hash-object --stdin)
 if ! git diff --quiet || ! git diff --cached --quiet; then
