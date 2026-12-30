@@ -31,6 +31,48 @@ static const char *split(const char *line) {
     return out;
 }
 
+// sh's operators that this shell doesn't have refuse the line where sh would see one, and only there.
+TEST(refuses_the_operators_it_doesnt_have) {
+    static const struct { const char *line, *op; } bad[] = {
+        {"rm old && cp new dest", "&&"}, {"a&&b", "&&"}, {"a &&", "&&"}, {"&& a", "&&"},
+        {"a || b", "||"}, {"a||b", "||"}, {"a | b || c", "||"},
+        {"rm a; rm b", ";"}, {"a;b", ";"}, {"a ;", ";"}, {";", ";"}, {"'a';b", ";"}, {"a \\;;", ";"},
+        {"wc < f", "<"}, {"wc <f", "<"}, {"a<<b", "<"}, {"i <3 you", "<"},
+        {"a 2>/dev/null", "a number before >"}, {"a 2>&1", "a number before >"},
+        {"a 12>>f", "a number before >"}, {"2>f", "a number before >"}, {"a|2>f", "a number before >"},
+        {"a >&2", ">&"}, {"a>&f", ">&"}, {"a >>&f", ">&"},
+        {"rm a & cp b c", "& "}, {"rm a& cp b", "& "}, {"rm a &cp b", "& "}, {"a&", "& "}, {"a&b", "& "},
+        {"a & ", "& "}, {"a &>f", "& "}, {"a |& b", "& "}, {"a >f&", "& "}, {"a\\ &", "& "},
+        {"a '&'&", "& "}, {"say \"x\\\"\"; b", ";"}, {"say 'x\\'; b", ";"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        const char *got = split(bad[i].line);
+        if (got[0] != '!' || strncmp(got + 1, bad[i].op, strlen(bad[i].op)) || !strstr(got, "quote it")) {
+            fprintf(stderr, "  %s\n    got: %s\n", bad[i].line, got);
+            CHECK(false);
+        }
+    }
+    static const struct { const char *line, *want; } good[] = {
+        {"a &", "[a][&]"}, {"&", "[&]"}, {"a > f &", "[a]<>>[f][&]"},
+        {"say 'a && b; c < d 2>&1 || e & f'", "[say][a && b; c < d 2>&1 || e & f]"},
+        {"say \"a; \\\" & <\"", "[say][a; \" & <]"},
+        {"say \\; \\& \\&\\& \\< \\|\\|", "[say][;][&][&&][<][||]"},
+        {"echo a2 >f", "[echo][a2]<>>[f]"}, {"echo a2>f", "[echo][a2]<>>[f]"},
+        {"echo 2 >f", "[echo][2]<>>[f]"}, {"echo '2'>f", "[echo][2]<>>[f]"},
+        {"echo 2a>f", "[echo][2a]<>>[f]"}, {"echo \\2>f", "[echo][2]<>>[f]"},
+    };
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        const char *got = split(good[i].line);
+        if (strcmp(got, good[i].want)) {
+            fprintf(stderr, "  %s\n    got: %s\n", good[i].line, got);
+            CHECK(false);
+        }
+    }
+    char line[] = "get a;b x&y";                // `sftp>`: no shell
+    words_t w;
+    CHECK(words_split_any(line, &w) == NULL && w.n == 3 && !strcmp(w.v[1], "a;b"));
+}
+
 TEST(splits_every_rule) {
     static const struct {
         const char *line, *want;
@@ -67,7 +109,7 @@ TEST(splits_every_rule) {
         {"| grep x", "<|>[grep][x]"},
         {"> f", "<>>[f]"},
         {"a |", "[a]<|>"},
-        {"a||b", "[a]<|><|>[b]"},
+        {"a| |b", "[a]<|><|>[b]"},
         {"dmesg | grep -i 'no route' | head 3 >> /d.txt",
          "[dmesg]<|>[grep][-i][no route]<|>[head][3]<>>>[/d.txt]"},
         // Quotes open and close inside a word; "" and '' are empty words.
@@ -77,7 +119,7 @@ TEST(splits_every_rule) {
         {"\"\"", "[]"},
         {"x''|''y", "[x]<|>[y]"},
         // Nothing else is special.
-        {"echo $HOME ~ * # ; & < 2> `x` $(y)", "[echo][$HOME][~][*][#][;][&][<][2]<>>[`x`][$(y)]"},
+        {"echo $HOME ~ * # `x` $(y)", "[echo][$HOME][~][*][#][`x`][$(y)]"},
         {"lua -e 'print(\"hi\")'", "[lua][-e][print(\"hi\")]"},
         {"wall \"don't\"", "[wall][don't]"},
         // Errors.
@@ -363,6 +405,7 @@ TEST(at_agrees_with_split) {
 }
 
 TEST_MAIN(
+    RUN(refuses_the_operators_it_doesnt_have);
     RUN(splits_every_rule);
     RUN(thirty_two_words_and_no_more);
     RUN(wildcards_are_marked);

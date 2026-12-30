@@ -28,6 +28,11 @@ static const char *why;
 #define CHANGE(s, who, at) fw_live_change(s, who, at, save, &why)
 #define KEEP(who, at) fw_live_keep(who, at, save)
 
+// A trial's end, as fw_cmd.c does it.
+static bool back(uint64_t now) {
+    return fw_live_over(now) && fw_live_load(&flash);
+}
+
 static fw_set_t with(const char *rule) {
     fw_set_t s = *fw_live();
     CHECK(!fw_rule_parse(&s.rule[s.rules++], rule));
@@ -36,7 +41,7 @@ static fw_set_t with(const char *rule) {
 
 static void back_to_defaults(void) {
     fw_set_t s = fw_live_defaults();
-    fw_live_poll(~0ull / 2);
+    back(~0ull / 2);
     CHECK_EQ(CHANGE(&s, &console, 0), FW_LIVE_DONE);
 }
 
@@ -46,7 +51,7 @@ TEST(defaults) {
     CHECK_EQ(fw_live()->rules, 0);
     CHECK(fw_live()->open[FW_WIFI] && fw_live()->open[FW_WG]);
     CHECK_EQ(fw_live_left(0), 0);
-    CHECK(!fw_live_poll(0));
+    CHECK(!back(0));
     CHECK(KEEP(&console, 0));               // nothing to keep
 }
 
@@ -59,11 +64,11 @@ TEST(changes_that_stay) {
     s = with("drop ssh on wg");
     CHECK_EQ(CHANGE(&s, &me, 12 * S), FW_LIVE_DONE);
     CHECK_EQ(fw_live()->rules, 3);
-    CHECK(!fw_live_poll(1000 * S));
+    CHECK(!back(1000 * S));
     CHECK_EQ(fw_live()->rules, 3);
     s = with("drop any");                           // the console is never filtered
     CHECK_EQ(CHANGE(&s, &console, 13 * S), FW_LIVE_DONE);
-    CHECK(!fw_live_poll(1000 * S));
+    CHECK(!back(1000 * S));
 }
 
 TEST(goes_back) {
@@ -75,17 +80,17 @@ TEST(goes_back) {
         CHECK_EQ(CHANGE(&s, &me, 100 * S), FW_LIVE_TRIAL);
         CHECK_EQ(fw_live()->rules, 1);              // in use at once
         CHECK_EQ(fw_live_left(101 * S), 59 * S);
-        CHECK(!fw_live_poll(160 * S - 1));
+        CHECK(!back(160 * S - 1));
         CHECK_EQ(fw_live()->rules, 1);
-        CHECK(fw_live_poll(160 * S));
+        CHECK(back(160 * S));
         CHECK_EQ(fw_live()->rules, 0);
-        CHECK(!fw_live_poll(161 * S));              // told once
+        CHECK(!back(161 * S));              // told once
     }
     back_to_defaults();
     fw_set_t s = *fw_live();
     s.open[FW_WIFI] = false;                        // a policy does it too
     CHECK_EQ(CHANGE(&s, &me, 100 * S), FW_LIVE_TRIAL);
-    CHECK(fw_live_poll(200 * S));
+    CHECK(back(200 * S));
     CHECK(fw_live()->open[FW_WIFI]);
 }
 
@@ -95,7 +100,7 @@ TEST(one_at_a_time) {
     CHECK_EQ(CHANGE(&s, &me, 100 * S), FW_LIVE_TRIAL);
     CHECK_EQ(CHANGE(&other, &console, 110 * S), FW_LIVE_BUSY);
     CHECK_EQ(fw_live()->rule[0].verdict, FW_DROP);
-    CHECK(fw_live_poll(160 * S));
+    CHECK(back(160 * S));
     CHECK_EQ(fw_live()->rules, 0);
 }
 
@@ -110,7 +115,7 @@ TEST(who_may_keep) {
     later.since_us = 105 * S;
     CHECK(!KEEP(&later, 110 * S));
     CHECK_EQ(fw_live_left(110 * S), 0);
-    CHECK(!fw_live_poll(300 * S));
+    CHECK(!back(300 * S));
     CHECK_EQ(fw_live()->rules, 1);
     back_to_defaults();
     s = with("drop ssh");
@@ -121,7 +126,7 @@ TEST(who_may_keep) {
     s = with("drop ssh");
     CHECK_EQ(CHANGE(&s, &me, 500 * S), FW_LIVE_TRIAL);
     CHECK(KEEP(&console, 560 * S));         // too late, if the main loop was too
-    CHECK(fw_live_poll(560 * S));
+    CHECK(back(560 * S));
     CHECK_EQ(fw_live()->rules, 0);
 }
 
@@ -179,7 +184,7 @@ TEST(not_saved) {
     CHECK(KEEP(&console, 110 * S) == broken);
     CHECK_EQ(fw_live_left(110 * S), 50 * S);        // the trial goes on
     broken = NULL;
-    CHECK(fw_live_poll(160 * S));
+    CHECK(back(160 * S));
     CHECK(!fw_live()->rules && !flash.rules);
 }
 

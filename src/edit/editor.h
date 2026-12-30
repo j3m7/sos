@@ -64,6 +64,7 @@ typedef struct {
     size_t limit;               // the text may grow to this many bytes (at most EDITOR_MAX_TEXT,
                                 //   or `mem limit edit` in a test build)
     bool crlf;                  // the file had CRLF line ends: saved with them again
+    size_t newlines;            // in the text: saved as two bytes each when crlf
 
     size_t cursor;              // byte offset into the text
     size_t top;                 // offset of the first line on screen

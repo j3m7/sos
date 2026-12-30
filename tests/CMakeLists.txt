@@ -857,11 +857,13 @@ add_test(NAME fshost COMMAND test_fshost)
 # src/edit/edit.c: `edit <file>` through the file layer over its card in memory (src/fs/fs_mem.c,
 # FS_MEM_SRC): saving through <file>.~edit, what a leftover means, a file changed since it was
 # opened, 64-bit sizes (#539), a full card, the shell's cred.
+set(EDIT_CMD_WRAPS -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in -Wl,--wrap=fs_open -Wl,--wrap=fs_write
+    -Wl,--wrap=fs_remove -Wl,--wrap=fs_rename)
 add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_ROOT}/src/edit/fsedit.c ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_edit_cmd PRIVATE ${EDIT_CMD_WRAPS})
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 # And over a PSRAM pool, as the Plus 2 W has (psram.md §3.3, #1167): a plain file's text in the
 # pool, a protected file's in SRAM however spelled, the room from the pool, a full pool's fallback.
@@ -870,7 +872,7 @@ add_executable(test_edit_cmd_psram ${edit_cmd_srcs} ${SOS_PSHEAP_SRC})
 target_include_directories(test_edit_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1)
-target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_edit_cmd_psram PRIVATE ${EDIT_CMD_WRAPS})
 add_test(NAME edit_cmd_psram COMMAND test_edit_cmd_psram)
 # And as a test build (SOS_TEST_COMMANDS: `mem limit edit`, psram.md phase 5): the cases above plus
 # a raised limit's larger file.
@@ -879,7 +881,7 @@ target_include_directories(test_edit_cmd_limit PRIVATE ${CMAKE_CURRENT_SOURCE_DI
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_limit PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1
     SOS_TEST_COMMANDS=1)
-target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
+target_link_options(test_edit_cmd_limit PRIVATE ${EDIT_CMD_WRAPS})
 add_test(NAME edit_cmd_limit COMMAND test_edit_cmd_limit)
 
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on
@@ -1212,6 +1214,8 @@ if (BASH_EXE)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
+    # tools/lint-app-versions.py: a changed app has a new number, on a small tree of its own.
+    add_test(NAME lint_app_versions_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-app-versions-test.sh)
     # tools/test-changed.py: which sweeps a change runs, on a small tree of its own.
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
@@ -1282,6 +1286,11 @@ add_executable(test_memlimit test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
 target_include_directories(test_memlimit PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_memlimit PRIVATE SOS_TEST_COMMANDS=1)
 add_test(NAME memlimit COMMAND test_memlimit)
+add_executable(test_memlimit_plus2 test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
+set_target_properties(test_memlimit_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
+target_include_directories(test_memlimit_plus2 PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_memlimit_plus2 PRIVATE SOS_TEST_COMMANDS=1)
+add_test(NAME memlimit_plus2 COMMAND test_memlimit_plus2)
 
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
@@ -3586,6 +3595,12 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# One directory with names of every length coming and going: how a full block of its index is
+# divided (test_ext4_dir_names.c). It also cuts the names' hash short.
+add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_names PRIVATE sos_ext4_host)
+target_link_options(test_ext4_dir_names PRIVATE -Wl,--wrap=ext2_htree_hash)
+add_test(NAME ext4_dir_names COMMAND test_ext4_dir_names)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
