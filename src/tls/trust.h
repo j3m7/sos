@@ -32,6 +32,9 @@ int tls_load_root(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len);
 // dates relaxed: tls_dates_waived()).
 int tls_load_root_ex(struct WOLFSSL_CTX *ctx, const uint8_t *der, size_t len, bool dates_ok);
 
+// Both return MEMORY_E for a root that didn't load because an allocation failed, whatever wolfSSL
+// made of it.
+
 // Why tls_load_root() refused a root, for people: "expired", "not valid yet", "not a CA
 // certificate", "out of memory", the key too small (RSA under 2048 bits, ECC under 256), an
 // unsupported ECC curve, "can't be parsed as a certificate", or "unsupported key type or
@@ -45,7 +48,8 @@ const char *tls_root_error(int r);
 // clock set) is skipped and logged once by name, and none at all is an error. `dates_ok`: every root's own dates are ignored, as while the clock isn't
 // set (the connection's dates are waived: tls_dates_waived()). Returns WOLFSSL_SUCCESS; or,
 // with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
-// ("loading root certificate"), or of the extra root ("loading the extra root"). *unused: why
+// ("loading root certificate"), or of the extra root ("loading the extra root"), or MEMORY_E if
+// memory ran out while the roots loaded ("loading the trusted roots"). *unused: why
 // none of an approved card file's roots were loaded, else NULL (certstore_load()).
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
                    const char **what, const char **unused);

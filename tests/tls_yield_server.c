@@ -231,6 +231,15 @@ int yield_server_key_update(yield_server_t *s) {
     return ok;
 }
 
+int yield_server_renegotiate(yield_server_t *s) {
+    OPENSSL_BLOCK();
+    if (SSL_renegotiate(s->ssl) != 1)
+        return 0;
+    int ok = SSL_do_handshake(s->ssl) == 1;     // sends it
+    ERR_clear_error();
+    return ok;
+}
+
 void yield_server_free(yield_server_t *s) {
     OPENSSL_BLOCK();
     SSL_free(s->ssl);

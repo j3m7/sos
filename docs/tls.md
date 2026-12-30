@@ -274,6 +274,10 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   (#687; `mem` shows it), 29.4 KB for most connections, 40.8 KB for an https `fetch`, the
   buffer alone for plain http. The message then says "in one piece". See also
   [what runs together in the heap](system.md#what-runs-together-in-the-heap).
+- The trusted roots are loaded for each connection and held until its handshake is done, about a
+  third of the file's size: 11 KB for the [starter bundle](#a-starter-bundle-from-your-computers-roots)'s
+  24, 22 KB for a file of 64 KB. A connection that is open and carrying data holds none of them. If
+  memory runs out while they load, the connection fails with "out of memory".
 - While a TLS connection is opening (DNS lookup, connect, handshake, up to its time limit),
   what the shell's buffers and Lua scripts must leave free grows by 64 KB for it, on top of
   the usual 64 KB reserve (#763): a capture or a script growing meanwhile can't take the room

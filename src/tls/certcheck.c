@@ -215,7 +215,10 @@ bool certcheck_info(const uint8_t *der, size_t len, certcheck_info_t *out, const
         int r = verify_with(der, len, der, len, false);
         out->self_signed = r == 0 || is_date_error(r);
     }
-    wc_Sha256Hash(der, (word32)len, out->sha256);
+    if (wc_Sha256Hash(der, (word32)len, out->sha256)) {
+        *why = "out of memory";
+        return false;
+    }
     return true;
 }
 

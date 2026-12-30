@@ -53,6 +53,8 @@ int yield_server_recv(yield_server_t *s, char *buf, int sz);        // applicati
 // A KeyUpdate asking the client for one in return (tests/test_tls_keyupdate.c): 1, or 0 if
 // OpenSSL refused.
 int yield_server_key_update(yield_server_t *s);
+// TLS 1.2: ask the client to negotiate again (a HelloRequest). 1, or 0 if OpenSSL refused.
+int yield_server_renegotiate(yield_server_t *s);
 void yield_server_free(yield_server_t *s);
 
 #endif

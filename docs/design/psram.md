@@ -701,8 +701,8 @@ large capture.
   - **Admission.** A connection's admission counts the file only when it will land in SRAM
     (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills between admission
     and setup would send the file into SRAM nothing counted for it; before, admission counted the
-    file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a pool, the file's
-    fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
+    file, the roots loaded from it and the context beyond the other connections' share. With a pool,
+    the file's fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
     built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where admission
     counts all of it, the file is a plain `heap_alloc()` as before. `tls roots approve` and `tls
     roots add` read the file the same way, so with a full pool and SRAM short of the reserve they
