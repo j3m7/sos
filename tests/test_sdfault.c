@@ -155,7 +155,28 @@ TEST(a_failed_stop_fires_once_at_n) {
     CHECK(!sdfault_stop());
 }
 
+TEST(every_nth_block_read_is_spoiled_until_off) {
+    sdfault_off();
+    uint32_t every, blocks, spoiled;
+    CHECK(!sdfault_spoil());            // not armed
+    CHECK(!sdfault_arm_spoil(0));
+    CHECK(!sdfault_arm_spoil(SDFAULT_MAX_N + 1));
+    CHECK(sdfault_arm_spoil(3));
+    for (unsigned i = 1; i <= 30; i++)
+        CHECK_EQ(sdfault_spoil(), i % 3 == 0);
+    sdfault_spoil_state(&every, &blocks, &spoiled);
+    CHECK_EQ(every, 3);
+    CHECK_EQ(blocks, 30);
+    CHECK_EQ(spoiled, 10);
+    CHECK(!sdfault_read());             // apart from the others
+    sdfault_off();
+    CHECK(!sdfault_spoil());
+    sdfault_spoil_state(&every, &blocks, &spoiled);
+    CHECK_EQ(every, 0);
+}
+
 TEST_MAIN(
+    RUN(every_nth_block_read_is_spoiled_until_off);
     RUN(a_failed_stop_fires_once_at_n);
     RUN(a_cut_fires_once_at_n);
     RUN(read_fault_fires_once_at_n);

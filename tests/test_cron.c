@@ -2829,6 +2829,38 @@ TEST(sd_adopt_removes_the_entries_that_arent_roots) {
     cron_reset();
 }
 
+static const char *pipe_opens_not;          // pipe_file_open() fails with this
+bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card_id) {
+    (void)s;
+    *card_id = 1;
+    snprintf(path, size, "%s", name);
+    return true;
+}
+pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card_id, const char **why) {
+    static int file;
+    (void)s; (void)path; (void)append; (void)card_id;
+    *why = pipe_opens_not;
+    return pipe_opens_not ? NULL : (pipe_file_t *)&file;
+}
+
+// A task whose `>` file can't be written has failed.
+TEST(a_task_whose_file_cant_be_written_failed) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- 'say a > /f'", "entry 1 added"));
+    pipe_opens_not = "card full";
+    log_clear();
+    CHECK(run_now(1));
+    pass(1);
+    CHECK(in_log("tee: /f: card full"));
+    CHECK(in_log("cron: entry 1 'say a > /f' ended: failed"));
+    pipe_opens_not = NULL;                      // opened, but a write fails (pipe.c's stand-in)
+    log_clear();
+    CHECK(run_now(1));
+    pass(1);
+    CHECK(in_log("cron: entry 1 'say a > /f' ended: failed"));
+    cron_reset();
+}
+
 // `user del`: the user's entries go, the task running for them is stopped, and no one else's is
 // touched; `config reset` takes every user's.
 TEST(user_del_removes_the_entries_and_stops_the_task) {
@@ -3319,6 +3351,7 @@ TEST_MAIN(
     RUN(a_root_entry_running_a_file_others_can_write_warns);
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);
+    RUN(a_task_whose_file_cant_be_written_failed);
     RUN(user_del_removes_the_entries_and_stops_the_task);
     RUN(off_stop_in_a_task_lets_it_finish);
     RUN(a_task_keeps_its_owner_when_its_entry_is_deleted);

@@ -257,6 +257,9 @@ void httpd_poll(void) {
         if (!on) {
             release(i);
             freed = true;
+        } else if (!conns[i].req && mem[i].req) {
+            heap_release(HEAP_HTTP, mem[i].req);    // the request's head, once it is answered
+            mem[i].req = NULL;
         }
     }
     if (freed && open_count() == 0) {

@@ -160,10 +160,11 @@ static void drop_alt(edit_t *e, const fs_cred_t *who) {
 // Ctrl-S (fsedit.h). `buf`: the host's terminal buffer, free while a key is handled (nothing is
 // drawn meanwhile).
 //
-// The text is written under a temporary name and renamed over the file in one step, so at every
-// moment the last text saved is whole under one name or another, whatever fails and whenever the
-// power goes. While <file>.~edit alone holds such text (`kept`), the new text is written beside it
-// and renamed over it first: never over it in place, and never removed before.
+// The text is written under a .~save name, renamed to <file>.~edit once whole, and that over the
+// file: each in one step, so at every moment the last text saved is whole under one name or
+// another, whatever fails and whenever the power goes, and a .~edit is never part of a text (which
+// open_file() relies on). While <file>.~edit alone holds text (`kept`) it is replaced, never
+// removed first; otherwise a file of that name is someone's, and stays (#539).
 static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     shell_t *sh = fshost_shell(h);
     edit_t *e = arg;
@@ -205,21 +206,16 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
     } else if (e->kept && stat_at(who, tmp, &dir, &size, &mtime) == FS_NOENT) {
         e->kept = false;
     }
-    const char *written = tmp;
     fs_err_t err = FS_EXIST;
     int n = 0;
-    if (!e->kept) {
-        err = write_text(e, who, tmp, ed, buf, cap);
-    } else {
-        while (err == FS_EXIST && n < ALT_MAX) {
-            alt_name(e->alt, sizeof(e->alt), e->path, ++n);
-            err = write_text(e, who, e->alt, ed, buf, cap);
-        }
-        written = e->alt;
-        files_note_change(sh, written);
-        if (err == FS_OK && e->alt_left == n)    // that one had gone: its name is this save's
-            e->alt_left = 0;
+    while (err == FS_EXIST && n < ALT_MAX) {
+        alt_name(e->alt, sizeof(e->alt), e->path, ++n);
+        err = write_text(e, who, e->alt, ed, buf, cap);
     }
+    const char *written = e->alt;
+    files_note_change(sh, written);
+    if (err == FS_OK && e->alt_left == n)    // that one had gone: its name is this save's
+        e->alt_left = 0;
     if (err == FS_EXIST) {
         files_release(hold);
         snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
@@ -232,13 +228,21 @@ static void save(fshost_t *h, fsedit_t *v, void *arg, char *buf, size_t cap) {
         // to the new one: failing that, it stays. With no file there, a kept .~edit has them.
         bool gone = e->kept && stat_at(who, e->path, &dir, &size, &mtime) == FS_NOENT;
         err = fs_take_mode(who, written, gone ? tmp : e->path, FS_MODE_FILE);
-        if (err == FS_OK && written == e->alt) {
-            err = install(who, e->alt, tmp);
-            if (err == FS_OK)
-                written = tmp;
+        if (err == FS_OK) {
+            err = e->kept ? install(who, e->alt, tmp) : fs_rename(who, e->alt, tmp, 0);
+            if (err == FS_EXIST) {              // someone's .~edit
+                fs_remove(who, e->alt);
+                files_release(hold);
+                snprintf(msg, sizeof(msg), "not saved: %s is in the way (move or remove it)",
+                         path_basename(tmp));
+                fsedit_saved(v, false, msg);
+                return;
+            }
         }
-        if (err == FS_OK)
-            err = install(who, written, e->path);
+        if (err == FS_OK) {
+            written = tmp;
+            err = install(who, tmp, e->path);
+        }
         if (err != FS_OK) {
             // The text is safe under the temporary name. Still "modified": quitting warns, and
             // Ctrl-S tries again.
@@ -376,9 +380,8 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
         return false;
     }
     e->card = files_card();
-    // A save interrupted (power lost) between removing the old file and renaming the new one
-    // leaves the text only in <file>.~edit: open that instead of an empty file. If the first
-    // save of a new file was interrupted while writing, it's partial: the message says so.
+    // A save interrupted (power lost) before its last rename leaves the text in <file>.~edit,
+    // whole (save()): open that instead of an older file, or of none.
     char tmp[PATH_LEN + sizeof(TMP_SUFFIX)];
     snprintf(tmp, sizeof(tmp), "%s%s", e->path, TMP_SUFFIX);
     const fs_cred_t *who = files_cred(sh);
@@ -432,7 +435,7 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
                        ", newer than the file; Ctrl-S installs it");
     else if (recovered)
         editor_message(ed, "recovered from an interrupted save (" TMP_SUFFIX
-                       "), may be incomplete: Ctrl-S saves it");
+                       "): Ctrl-S saves it");
     else if (tmp_left)
         editor_message(ed, TMP_SUFFIX " is beside it (an interrupted save, or a file of that "
                        "name): saving needs it moved or removed");
