@@ -65,7 +65,8 @@ static bool users_line(const shell_t *sh, uint16_t uid, const char *by) {
     return true;
 }
 
-static void log_change(const shell_t *sh, uint16_t uid, const char *fmt, va_list ap) {
+static __attribute__((format(printf, 3, 0))) void log_change(const shell_t *sh, uint16_t uid,
+                                                             const char *fmt, va_list ap) {
     char body[LOG_LINE_MAX + 1], by[LOG_LINE_MAX];
     vsnprintf(body, sizeof(body), fmt, ap);
     shell_by_as(sh, uid, by, sizeof(by));
