@@ -15,8 +15,11 @@
 // "." or ".." components. Returns false if the result doesn't fit in `out` (size `n`).
 bool path_resolve(const char *cwd, const char *path, char *out, size_t n);
 
-// path_resolve() drops how a path ends, so a command asks these about the path as typed (#299's
-// text ".." stays; see asdir.h). True if it names a directory and nothing else, as on Linux: it
+// path_resolve() of the first `len` bytes of `path`.
+bool path_resolve_n(const char *cwd, const char *path, size_t len, char *out, size_t n);
+
+// path_resolve() drops how a path ends and takes ".." off as text, so a command asks about the
+// path as typed (asdir.h). True if it names a directory and nothing else, as on Linux: it
 // ends in '/', or its last component is "." or "..".
 bool path_names_dir(const char *path);
 

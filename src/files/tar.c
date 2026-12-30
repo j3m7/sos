@@ -125,11 +125,18 @@ static bool flush_line(shell_t *sh, tarjob_t *j) {
 static void start_entry(shell_t *sh, tarjob_t *j) {
     const tar_entry_t *e = &j->r.tar.entry;
     char kind_buf[24];
-    const char *why = e->refused;
-    if (!why)
-        why = tar_kind_skipped(e->kind, e->type, kind_buf, sizeof(kind_buf));
+    if (e->refused) {
+        extract_skip(sh, &j->x, e->name, e->refused);
+        return;
+    }
+    const char *why = tar_kind_skipped(e->kind, e->type, kind_buf, sizeof(kind_buf));
     if (why) {
-        extract_skip(sh, &j->x, e->name, why);
+        // Links, devices, FIFOs and a volume label ('V') have no file SOS could have made. Any
+        // other type (a sparse 'S') is a file that isn't there afterwards.
+        if (e->kind != TAR_OTHER || e->type == 'V')
+            extract_pass(sh, &j->x, e->name, why);
+        else
+            extract_skip(sh, &j->x, e->name, why);
         return;
     }
     j->x.entry = (extract_entry_t){ .name = e->name, .dir = e->kind == TAR_DIR, .dated = e->dated,
@@ -185,7 +192,7 @@ static bool end_step(shell_t *sh, tarjob_t *j, const char *why, bool now) {
     }
     if (why)
         shell_eprintf(sh, "stopped: %s\n", why);
-    if (why || j->x.too_deep)               // a listing or extraction cut short, or not all there
+    if (why || j->x.failed)                 // a listing or extraction cut short, or not all there
         shell_job_failed(sh);
     return job_end(sh, j);
 }

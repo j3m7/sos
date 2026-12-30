@@ -47,9 +47,14 @@ SAFETY
     Then each entry follows the rules of 'tar x' (see 'man tar'): names stay
     under the target directory ('unsafe path' for one with '..', a leading /
     removed), an entry more than 32 directories deep, the target's included,
-    is skipped and the line fails, links are skipped, and files are written
-    to '<name>.part' and renamed at their end. Encrypted entries and other
-    compression methods are skipped, saying so.
+    is skipped, links are skipped, and files are written to '<name>.part'
+    and renamed at their end. Encrypted entries and other compression
+    methods are skipped, saying so.
+
+    The command fails (in a script or a pipeline, the line counts as
+    failed) when an entry that should be there isn't; the rest are still
+    extracted. It succeeds when all it skipped were existing files without
+    -o, links, devices, FIFOs, sockets and the archive itself.
 
     An entry is extracted when its whole path, the target directory's and
     its name together, has up to 511 bytes; a longer one is skipped ('name
@@ -63,9 +68,9 @@ SAFETY
     the messages, and how to reach such files with other commands.
 
     Each file's size and CRC-32 are checked. One that doesn't match is
-    deleted and skipped with the reason, the rest are extracted, and the
-    line counts as failed. A CRC finds damage, not tampering: compare the
-    archive's own checksum for that (see 'man sha256sum').
+    deleted and skipped with the reason, and the rest are extracted. A CRC
+    finds damage, not tampering: compare the archive's own checksum for
+    that (see 'man sha256sum').
 
 NAMES AND DATES
     A name is its bytes. One in an old DOS character set, not UTF-8, is

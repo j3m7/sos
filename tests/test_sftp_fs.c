@@ -758,6 +758,8 @@ TEST(an_upload_takes_the_clients_mode_under_the_mask) {
     CHECK_EQ(stat_of("/dir").uid, 1000);
     CHECK_EQ(sftp_fs_mkdir_mode("/pdir", 0700), 0);
     CHECK_EQ(stat_of("/pdir").mode, 0700);
+    CHECK_EQ(sftp_fs_mkdir_mode("/sdir", 07777), 0);    // the sticky bit, no set-id bit
+    CHECK_EQ(stat_of("/sdir").mode, 01755);
     sftp_fs_serving_end();
 }
 
@@ -797,6 +799,11 @@ TEST(setstat_mode_and_owner_rights) {
     CHECK_EQ(sftp_fs_chmod("/sys/bin/native", 0750), 0);
     CHECK_EQ(records, 1u);                              // a protected path: a record
     CHECK(!strcmp(record, "set the mode of /sys/bin/native 750"));
+    CHECK_EQ(sftp_fs_settime("/sys/bin/native", 1700000000), 0);
+    CHECK_EQ(records, 2u);
+    CHECK(!strcmp(record, "set the time of /sys/bin/native"));
+    CHECK_EQ(sftp_fs_settime("/mine", 1700000000), 0);
+    CHECK_EQ(records, 2u);                              // no protected path: no record
     records = 0;
     CHECK_EQ(sftp_fs_chmod("/mine", 0644), 0);
     CHECK_EQ(records, 1u);
