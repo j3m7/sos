@@ -51,8 +51,7 @@ So an answer carries up to 4 KB of output even for `man` and `http`, which take 
 
 The service calls nothing but "my answer is there" and "wait for word n". It has no files, no network, no clock and no random numbers. **Whether there is an answer** core 0 learns from the runner's count, not from a word the service writes.
 
-
-**Waiting is right** when there is nothing to do: no input and nothing held by zlib, or no free buffer. That may last, if a download is slow. **It is a fault** when core 0 has given all its words, no answer lies unread, and input is still not used up: then each side would wait for the other for ever.
+**Waiting is right** when there is nothing to do: no input and nothing held by zlib, or no free buffer. That may last, if a download is slow. **It is a fault** when core 0 has given all its words, no answer lies unread, and input is still not used up or zlib still holds more: then each side would wait for the other for ever.
 Waiting for any word but the next is a fault too. Such a service is ended.
 
 **It runs on while core 0 reads its answer,** unlike a service that waits for its call (services.md §2). So core 0 copies an answer's few words once and checks the copy, and copies the output once. If the service changes the output meanwhile, it only changes its own wrong output.
