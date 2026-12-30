@@ -61,7 +61,8 @@ static unsigned no(const core1_place_t *p) {
     CHECK(p >= places && p < places + CORE1_PLACES);
     return (unsigned)(p - places);
 }
-static const core1_kind_t *kind;
+static const core1_place_kind_t *kind;
+static const core1_kind_t the_places = { .name = "programs", .places = true };
 // The first free one; CORE1_PLACES: none is.
 static unsigned free_place(void) {
     unsigned i = 0;
@@ -69,23 +70,22 @@ static unsigned free_place(void) {
         i++;
     return i;
 }
+static uint32_t last_id = 99;
 static bool stack_taken, no_stack, no_memory, no_start;
 static unsigned ends;                   // how often core 1 was given back
 static size_t asked;
 
-bool core1_stack_take(void) { return stack_taken = !no_stack; }
-void core1_memory_give(void) { stack_taken = false; }
 static const char *refusal;
-const char *core1_places_refusal(const core1_kind_t *k) {
-    CHECK(k->places);
+const char *core1_places_refusal(void) {
     return refusal ? refusal : free_place() == CORE1_PLACES ? "core 1 has no place for another program" : NULL;
 }
 static bool ending;
 bool core1_places_ending(void) { return ending; }
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     asked = want->arena;
-    if (no_memory || want->arena > MOST)
+    if (no_stack || no_memory || want->arena > MOST)
         return NULL;
+    stack_taken = true;
     unsigned i = free_place();
     CHECK(i < CORE1_PLACES);
     if (i == CORE1_PLACES)
@@ -98,13 +98,14 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     return &place;
 }
 const core1_mem_t *core1_place_memory(const core1_place_t *p) { return &memories[no(p)]; }
-const char *core1_place_start(const core1_kind_t *k, core1_place_t *p, const core1_place_job_t *j) {
-    CHECK(p == &place && (!kind || kind == k));
+const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
+    const core1_place_kind_t *k = j->kind;
+    CHECK(p == &place && (!kind || kind == k) && j->id == last_id);
     if (no_start)
         return "core 1 didn't start";
     const core1_regions_t *r = &p->table;
     const uint32_t base = BASE + cur * MOST;
-    CHECK(k->places && !k->boxed && j->patience_s == 1 && p->entry == native_entry);
+    CHECK(k->patience_s == 1 && k->entry == native_entry && k->program && k->stops_by_cut);
     CHECK_EQ(r->n, 2);
     CHECK_EQ(r->at[0].start, base);
     CHECK_EQ(r->at[0].end, r->at[1].start);
@@ -133,11 +134,11 @@ void core1_place_give(core1_place_t *p) {
     kind = NULL;
     stack_taken = false;
 }
-const core1_kind_t *core1_kind(void) { return kind; }
+const core1_kind_t *core1_kind(void) { return kind ? &the_places : NULL; }
+bool core1_places_on(void) { return kind; }
 bool core1_place_running(const core1_place_t *p) { return p->state == CORE1_RUNNING || p->state == CORE1_START; }
 uint32_t core1_place_seconds(const core1_place_t *p) { return 5 + no(p); }
 uint64_t core1_place_used(const core1_place_t *p) { return 7000 + no(p); }
-static uint32_t last_id = 99;
 uint32_t runid_next(void) { return ++last_id; }
 static unsigned told;                   // how often core 0 asked for the words
 void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap) {
@@ -157,6 +158,32 @@ void core1_place_stop(core1_place_t *p) {
     p->stop = true;
 }
 
+// What core/core1_places.c makes of a job for `ps` and `kill`.
+static bool row(unsigned i, core1_row_t *r) {
+    unsigned n = 0;
+    while (n < CORE1_PLACES && (places[n].state == CORE1_IDLE || i--))
+        n++;
+    if (n == CORE1_PLACES)
+        return false;
+    const core1_place_t *p = &places[n];
+    r->id = jobs_of_places[n].id;
+    r->state = !core1_place_running(p) ? CORE1_ROW_ENDS : p->stop ? CORE1_ROW_STOPPING
+               : p->waiting != CORE1_WAIT_NONE ? CORE1_ROW_WAITS : CORE1_ROW_RUNS;
+    r->age_s = core1_place_seconds(p);
+    r->cpu_us = core1_place_used(p);
+    kind->row(jobs_of_places[n].of, r);
+    return true;
+}
+static const char *kill_it(uint32_t id) {
+    for (unsigned n = 0; n < CORE1_PLACES; n++)
+        if (places[n].state != CORE1_IDLE && jobs_of_places[n].id == id) {
+            kind->kill(jobs_of_places[n].of);
+            core1_place_stop(&places[n]);
+            return NULL;
+        }
+    return "it has just ended";
+}
+
 static void core1_clears(void) {
     memset((void *)(uintptr_t)t->at.mem.data.start, 0, t->at.mem.data.end - t->at.mem.data.start);
     t->stage = NATIVE_READY;
@@ -172,9 +199,6 @@ static void core1_prints(const char *s) {
 }
 
 void native_entry(core1_place_t *p) { (void)p; }  // never called: the test is core 1
-void core1_places_run(void *stack) { (void)stack; }
-void core1_tick_nothing(void);
-void core1_tick_nothing(void) {}
 
 // The made-up routine: room for more than one step of the clearing, of which little is written.
 #define FIX 24u
@@ -586,14 +610,14 @@ static void one_run(void) {
 // `kill`, for the first or last program there is.
 static void kill_first(void) {
     core1_row_t r;
-    CHECK(kind->row(0, &r) && !kind->kill(r.id));
+    CHECK(row(0, &r) && !kill_it(r.id));
 }
 static void kill_last(void) {
     core1_row_t r;
     unsigned n = 0;
-    while (kind->row(n, &r))
+    while (row(n, &r))
         n++;
-    CHECK(n && kind->row(n - 1, &r) && !kind->kill(r.id));
+    CHECK(n && row(n - 1, &r) && !kill_it(r.id));
 }
 
 TEST(a_run) {
@@ -730,7 +754,7 @@ TEST(how_it_ends) {
     fresh();                            // stopped without having made a call: as any other stop
     native("native /prog");
     loaded();
-    job_of_place.cut(job_of_place.of, "/prog: stopped");
+    kind->cut(job_of_place.of, "/prog: stopped");
     place.state = CORE1_DONE;
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog: stopped\n"));
@@ -738,7 +762,7 @@ TEST(how_it_ends) {
     fresh();                            // cut off by a fault
     native("native /prog");
     loaded();
-    job_of_place.cut(job_of_place.of, "/prog stopped: read of 0x20000000");
+    kind->cut(job_of_place.of, "/prog stopped: read of 0x20000000");
     place.state = CORE1_DONE;
     CHECK(!step(false));
     CHECK(failed && !strcmp(said, "native: /prog stopped: read of 0x20000000\n"));
@@ -1315,7 +1339,7 @@ TEST(stops_at_a_question) {
         reads(9);
         step(false);
         if (cut)
-            job_of_place.cut(job_of_place.of, "core 1 was reset");
+            kind->cut(job_of_place.of, "core 1 was reset");
         else
             kill_first();
         said[0] = '\0';
@@ -1668,7 +1692,7 @@ TEST(last_words) {
     while ((*from & 0xc0) == 0x80)
         from++;
     snprintf(want, sizeof want, "%s\n", from);
-    job_of_place.cut(job_of_place.of, "core 1 was reset");
+    kind->cut(job_of_place.of, "core 1 was reset");
     core1_ends(NATIVE_RUNS, 0);
     CHECK(!view());
     CHECK(!strcmp(out, want));
@@ -2211,13 +2235,13 @@ TEST(all_places_taken) {
     memset(news, 0, sizeof news);
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         look_at(i);
-        CHECK(t && kind->row(i, &r) && r.id > last.id);
+        CHECK(t && row(i, &r) && r.id > last.id);
         last = r;
         t->req = (openfiles_req_t){ .number = SOS_CALL_OPEN, .arg = { SOS_O_RDWR | SOS_O_CREAT, 0644 }, .len = 1 };
         t->data[0] = (uint8_t)names[i];
         t->mail = NATIVE_ASKED;
     }
-    CHECK(!kind->row(CORE1_PLACES, &r));
+    CHECK(!row(CORE1_PLACES, &r));
     native_poll();
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         look_at(i);
@@ -2225,7 +2249,7 @@ TEST(all_places_taken) {
         t->mail = NATIVE_NO_MAIL;
     }
     CHECK(fs_mem_open_files() == CORE1_PLACES);
-    CHECK(kind->row(1, &r) && !kind->kill(r.id));
+    CHECK(row(1, &r) && !kill_it(r.id));
     for (unsigned i = 0; i < CORE1_PLACES; i++)
         CHECK(places[i].stop == (i == 1));
     look_at(1);
@@ -2249,18 +2273,17 @@ TEST(all_places_taken) {
 TEST(kill_with_two) {
     core1_row_t r;
     two();
-    CHECK(!strcmp(kind->detail(), "several programs"));
-    CHECK(kind->row(1, &r));
-    CHECK(kind->kill(r.id + 1) && kind->kill(2) && kind->kill(0));      // nobody's numbers
+    CHECK(row(1, &r));
+    CHECK(kill_it(r.id + 1) && kill_it(2) && kill_it(0));      // nobody's numbers
     CHECK(!places[0].stop && !places[1].stop && !native_stopping());
-    CHECK(!kind->kill(r.id));
+    CHECK(!kill_it(r.id));
     CHECK(!places[0].stop && places[1].stop && native_stopping());
     look_at(1);
     core1_ends(NATIVE_STOPPED, 0);
     CHECK(!step(false));
     native("native /prog");             // the next one has its place, not its number
     CHECK(!failed && cur == 1 && t);
-    CHECK(kind->kill(r.id) && !places[0].stop && !places[1].stop);
+    CHECK(kill_it(r.id) && !places[0].stop && !places[1].stop);
     loaded();
     all_over();
 }
@@ -2270,26 +2293,26 @@ TEST(the_rows_of_two) {
     core1_row_t r = {0}, q = {0};       // as core1_row() hands them over
     fresh();
     two();
-    CHECK(kind->row(0, &r) && kind->row(1, &q) && !kind->row(2, &q) && kind->row(1, &q));
+    CHECK(row(0, &r) && row(1, &q) && !row(2, &q) && row(1, &q));
     CHECK(r.id >= 100 && q.id == r.id + 1);
     CHECK(r.uid == sh.login_uid && !strcmp(r.user, "ann") && r.shell == &sh && r.line == &sh.cwd && !r.cron);
     CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == 2 * 1024 * 1024);
     CHECK(!strcmp(r.what, "/prog"));
     places[0].waiting = CORE1_WAIT_NONE;
-    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_RUNS);
+    CHECK(row(0, &r) && r.state == CORE1_ROW_RUNS);
     places[0].waiting = CORE1_WAIT_SLEEP;
-    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_WAITS);
+    CHECK(row(0, &r) && r.state == CORE1_ROW_WAITS);
     places[0].waiting = CORE1_WAIT_NONE;
     kill_first();
-    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_STOPPING);
+    CHECK(row(0, &r) && r.state == CORE1_ROW_STOPPING);
     uint32_t first = r.id;
     look_at(0);
     core1_ends(NATIVE_STOPPED, 0);
-    CHECK(kind->row(0, &r) && r.state == CORE1_ROW_ENDS && r.id == first);
+    CHECK(row(0, &r) && r.state == CORE1_ROW_ENDS && r.id == first);
     CHECK(!step(false));
-    CHECK(kind->row(0, &r) && r.id == q.id && !kind->row(1, &q));       // the other is the first now
+    CHECK(row(0, &r) && r.id == q.id && !row(1, &q));       // the other is the first now
     native("native /prog");             // in the first one's place
-    CHECK(kind->row(0, &r) && r.id == first + 2 && kind->row(1, &q) && q.id == first + 1);
+    CHECK(row(0, &r) && r.id == first + 2 && row(1, &q) && q.id == first + 1);
     loaded();
     all_over();
 }

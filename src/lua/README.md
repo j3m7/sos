@@ -110,7 +110,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
 - **Core 1 itself is the runner's** (`core/core1.c`, docs/design/card-jobs.md §3), not Lua's:
   Lua is one task kind (`lua_kind`, `lua_core1.h`). The runner launches core 1 on its 32 KB
   stack from the heap (the SDK's 4 KB core 1 stack would be too small for Lua, and the scratch
-  banks are core 0's stack), paints the stack before each task so `core1_stack_peak()` (shown by
+  banks are core 0's stack), paints the stack before each task so `core1_stack_use()` (shown by
   `mem`) reports how deep it went, lets core 0 pause core 1 for flash writes
   (`flash_safe_execute_core_init()`), keeps core 1 warm between scripts and parks it 30 s after
   the last. Whether a script runs, the stop asked of it and its heartbeat are the runner's
