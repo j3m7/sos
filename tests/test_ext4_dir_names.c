@@ -342,6 +342,95 @@ TEST(names_that_share_a_hash_come_and_go) {
         rounds(seed % 2 ? &ext4_format_default : &ext4_format_small, bits[seed % 4], seed, 6);
 }
 
+// Every name of one hash: when as many leaves are full of them as a look-up follows, the directory
+// takes no more, before anything has changed; the names there are stay.
+static const char *long_name(const char *dir, unsigned i) {
+    static char paths[2][300];
+    static unsigned turn;
+    char *p = paths[turn++ % 2];
+    const int n = snprintf(p, 300, "%s/%05u", dir, i);
+    memset(p + n, 'y', 240);
+    p[n + 240] = 0;
+    return p;
+}
+static fs_err_t put(const char *to) {
+    fs_file_t f;
+    fs_err_t e = fs_open(&f, &FS_USER, to, FS_O_WRITE | FS_O_CREATE);
+    return e == FS_OK ? fs_close(&f) : e;
+}
+TEST(a_hash_with_no_more_room) {
+    start(&ext4_format_small, 0x80000000u);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/o"), FS_OK);
+    CHECK_EQ(put("/o/file"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/o/dir"), FS_OK);
+    unsigned n = 0;
+    fs_err_t e = FS_OK;
+    for (unsigned i = 0; i < 8000 && e == FS_OK; i++) {
+        e = put(long_name("/d", i));
+        n += e == FS_OK;
+    }
+    CHECK_EQ(e, FS_NOSPC);
+    CHECK(n > 1000);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    CHECK_EQ(listed(), n);
+    unsigned found = 0, taken = 0;
+    fs_stat_t st;
+    for (unsigned i = 0; i < n; i += 11)
+        found += fs_stat(&FS_USER, long_name("/d", i), &st) == FS_OK;
+    CHECK_EQ(found, (n + 10) / 11);
+    // Names of either hash: half of them have the full one, whatever call brings them.
+    for (unsigned i = 0; i < 40; i++) {
+        const char *to = long_name("/d", 9000 + i);
+        e = i % 4 == 0 ? put(to) : i % 4 == 1 ? fs_mkdir(&FS_USER, to)
+            : i % 4 == 2 ? fs_rename(&FS_USER, "/o/file", to, 0)
+                         : fs_rename(&FS_USER, "/o/dir", to, 0);
+        CHECK(e == FS_OK || e == FS_NOSPC);
+        taken += e == FS_OK;
+        if (e == FS_OK && i % 4 >= 2)           // back, for the next one
+            CHECK_EQ(fs_rename(&FS_USER, to, i % 4 == 2 ? "/o/file" : "/o/dir", 0), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    }
+    CHECK(taken > 0 && taken < 40);
+    // A file in place of one of them: refused as well, or done; and the old one stays or goes.
+    for (unsigned i = 0; i < 12; i++) {
+        CHECK_EQ(put("/o/new"), FS_OK);
+        e = fs_rename(&FS_USER, "/o/new", long_name("/d", i), FS_RENAME_REPLACE);
+        CHECK(e == FS_OK || e == FS_NOSPC);
+        CHECK_EQ(fs_stat(&FS_USER, long_name("/d", i), &st), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    }
+    CHECK_EQ(fs_remove(&FS_USER, long_name("/d", 0)), FS_OK);
+    fs_unmount();
+}
+
+// Two hashes next to each other, both with many leaves: each has its own counted.
+static void two_long_hashes(bool second_first) {
+    enum { A = 500, B = 1500, OTHER = 60 };
+    char name[300];
+    start(&ext4_format_small, 0);
+    stated_hash = true;
+    unsigned made = 0;
+    for (unsigned i = 0; i < A + B + OTHER; i++) {
+        const bool a = second_first ? i >= B : i < A;
+        const unsigned hash = i >= A + B ? 0x100000u + i : a ? 0x800000u : 0x800001u;
+        const int n = snprintf(name, sizeof name, "/d/h%06x%05u", hash, i);
+        memset(name + n, 'y', 240);
+        name[n + 240] = 0;
+        fs_err_t e = put(name);
+        CHECK(e == FS_OK || e == FS_NOSPC);     // one hash may have all the leaves it can
+        made += e == FS_OK;
+    }
+    CHECK(made > 1300);
+    CHECK_EQ(listed(), made);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    stated_hash = false;
+    fs_unmount();
+}
+TEST(two_hashes_with_many_leaves_each) {
+    two_long_hashes(false);
+    two_long_hashes(true);
+}
+
 TEST_MAIN(
     static const fs_ext4_group_t group_off = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB,
                                                FS_EXT4_GROUP_MS, FS_EXT4_GROUP_BLOCKS };
@@ -353,4 +442,6 @@ TEST_MAIN(
     RUN(a_long_name_among_gaps_in_one_of_several_blocks);
     RUN(names_of_every_length_come_and_go);
     RUN(names_that_share_a_hash_come_and_go);
+    RUN(a_hash_with_no_more_room);
+    RUN(two_hashes_with_many_leaves_each);
 )
