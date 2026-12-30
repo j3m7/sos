@@ -22,7 +22,8 @@
 #include "core/meter.h"
 
 #define CORE1_PLACES       4u           // each costs 1 KB of RAM, and about 10 KB more while its program runs
-#define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
+#define CORE1_PLACE_STACK  2048u        // each place's: the shared ones' at the bottom of core 1's stack
+#define CORE1_SLOTS        (CORE1_PLACES + 4u)      // what can take turns at once: the shared places, and those that services bring along
 // Core 1's whole stack while the places have it: theirs, and above them the loop's that gives the turns, with its interrupts.
 #define CORE1_PLACES_STACK (CORE1_PLACES * CORE1_PLACE_STACK + 4096u)
 #ifndef CORE1_TURN_US                   // (a test in tests/qemu has its own)
@@ -42,10 +43,11 @@ struct core1_place {
     void *arg;
     core1_regions_t table;              // the MPU's, while it is its turn
     core1_span_t frames;                // where its program's stack may be, for the fault handler
+    uint32_t stack;                     // the lowest address of its own code's, CORE1_PLACE_STACK long
     meter_id_t line;                    // whose time it is (core/meter.h)
     bool stays;                         // a stop is news for it and no reason to leave: a script ends by its own code
     bool doubles;                       // the double coprocessor is open to it, in its turns
-    // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest, DONE by the place's own code as the last thing it does.
+    // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest. It is over once no slot has it (core1_place_out()), and not at DONE.
     volatile int state;
     volatile bool stop;                 // core 0 asks it to stop
     volatile bool *stop_word;           // core 0: ... and says so here too, where what runs in it can read it; NULL: nowhere
@@ -55,6 +57,7 @@ struct core1_place {
     volatile uint8_t waiting;           // CORE1_WAIT_*
     volatile uint32_t waits, beats;
     bool idle;                          // the turn it has just given up is one of a wait
+    bool over;                          // its own code has returned: the loop does the rest
     bool stop_seen;                     // its own code knows of the stop (`stays`)
     uint64_t look_at;                   // its own code is to have core 1 back then, from what it runs; UINT64_MAX: never
     uint64_t until;                     // ... for that time, or something core 0 does
@@ -65,6 +68,28 @@ struct core1_place {
 };
 
 extern core1_place_t core1_place[CORE1_PLACES];
+
+// Which places take turns. Core 0 fills an empty slot, once all else of the place is written, CORE1_START too. Core 1's
+// loop empties it, and that is the last it has to do with the place: its record and its stack may be freed then.
+extern core1_place_t *volatile core1_slot[CORE1_SLOTS];
+
+// Core 0. False: they are all taken.
+static inline bool core1_place_put(core1_place_t *p) {
+    for (unsigned i = 0; i < CORE1_SLOTS; i++)
+        if (!core1_slot[i]) {
+            __asm volatile("dmb" : : : "memory");
+            core1_slot[i] = p;
+            return true;
+        }
+    return false;
+}
+static inline bool core1_place_out(const core1_place_t *p) {
+    for (unsigned i = 0; i < CORE1_SLOTS; i++)
+        if (core1_slot[i] == p)
+            return false;
+    __asm volatile("dmb" : : : "memory");
+    return true;
+}
 
 // --- core 1 (core1_turns.c) ---------------------------------------------------------------------------
 

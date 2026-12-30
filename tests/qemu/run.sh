@@ -9,19 +9,22 @@ sdk=${PICO_SDK_PATH:-$HOME/sos-deps/pico-sdk}
 out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs or one_that_stays>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays or slots>
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
         more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" "-Wl,--wrap=box_doubles_new" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
         [ "$3" = script_end ] || more+=(-DBESIDE=1 -DCORE1_TURN_US=300u)
     elif [ "$3" = two_programs ]; then
-        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles")
+        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles,--wrap=fault_contain")
     elif [ "$3" = several_programs ]; then
-        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles")
+        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles,--wrap=fault_contain")
         file=two_programs
     elif [ "$3" = one_that_stays ]; then
-        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles")
+        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
+        file=two_programs
+    elif [ "$3" = slots ]; then
+        more=("$1/core1_turns.c" -DSEVERAL -DSLOTS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
         file=two_programs
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
@@ -69,12 +72,12 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays}.log
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots}.log
     exit $bad
     ;;
 repairs)
@@ -83,7 +86,7 @@ repairs)
     room() { while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done; }
     w() { room; without "$@" & jobs+=($!); }
     # First each image as it is, so that what follows says something.
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots; do
         room
         build_and_run "$root/src/core" "whole-$t" $t > "$out/whole-$t.log" 2>&1 || { echo "FAILS AS IT IS: $t"; exit 1; } & jobs+=($!)
     done

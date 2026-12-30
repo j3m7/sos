@@ -21,6 +21,7 @@
 #include "core/fault.h"
 
 CORE1_PRIV core1_place_t core1_place[CORE1_PLACES];
+CORE1_PRIV core1_place_t *volatile core1_slot[CORE1_SLOTS];
 CORE1_PRIV static core1_stand_t loop;           // core1_places_run(), while a place has its turn
 CORE1_PRIV static core1_place_t *turn;          // whose it is
 CORE1_PRIV static core1_place_t *ready;         // whose table the MPU has, and the fault handler its bounds
@@ -68,19 +69,12 @@ static void CORE1_FAST(to_loop)(core1_place_t *p, bool idle) {
     __dmb();
 }
 
-// Where a place begins. It says itself that it is over, and nothing after it: core 0 may free its memory then, and start
-// another program in it, which the loop alone puts onto this stack.
+// Where a place begins. That it is over the loop says (ended()): this stack and the record may be freed then.
 static void __attribute__((noreturn)) first(void) {
     core1_place_t *p = turn;
     p->entry(p);
     p->waiting = CORE1_WAIT_NONE;
-    if (ready == p) {                   // its table goes before its memory: what was code there is read-only for this core too
-        core1_mpu_own();
-        ready = NULL;
-    }
-    __dmb();
-    p->state = CORE1_DONE;
-    core1_wake();
+    p->over = true;
     to_loop(p, false);
     __builtin_unreachable();
 }
@@ -119,8 +113,9 @@ static uint64_t CORE1_FAST(due)(const core1_place_t *p, const core1_place_t *q) 
 
 static uint64_t CORE1_FAST(other_due)(const core1_place_t *p) {
     uint64_t at = UINT64_MAX;
-    for (core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
-        uint64_t t = q == p ? UINT64_MAX : due(p, q);
+    for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+        const core1_place_t *q = core1_slot[i];     // one look: core 0 may fill it
+        uint64_t t = !q || q == p ? UINT64_MAX : due(p, q);
         if (t < at)
             at = t;
     }
@@ -196,19 +191,22 @@ box_back_t CORE1_FAST(core1_place_go)(core1_place_t *p, box_regs_t *regs) {
 
 // --- the loop -----------------------------------------------------------------------------------------
 
-static void put_on_stack(core1_place_t *p, uint32_t low) {
+static void put_on_stack(core1_place_t *p) {
+    uint32_t low = p->stack;
     uint32_t *sp = (uint32_t *)(uintptr_t)(low + CORE1_PLACE_STACK) - STAND_WORDS;
     memset(sp, 0, STAND_WORDS * sizeof *sp);
     sp[STAND_WORDS - 1] = (uint32_t)(uintptr_t)first | 1u;
     p->stand = (core1_stand_t){.sp = (uint32_t)(uintptr_t)sp, .limit = low};
     p->waiting = core1_pulse.waiting = CORE1_WAIT_NONE;
-    p->idle = p->stop_seen = false;
+    p->idle = p->stop_seen = p->over = false;
     p->look_at = UINT64_MAX;
     p->used = 0;
     p->had = 0;                         // even with the one that has had most
-    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
-        if (q != p && q->state == CORE1_RUNNING && q->had > p->had)
+    for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+        const core1_place_t *q = core1_slot[i];
+        if (q && q != p && q->state == CORE1_RUNNING && q->had > p->had)
             p->had = q->had;
+    }
     __dmb();
     p->state = CORE1_RUNNING;
 }
@@ -235,9 +233,11 @@ static void CORE1_FAST(idle)(uint8_t waiting, uint64_t until) {
 // One that waited for long may not take as much now: two turns' length at most. One that computes keeps all it is
 // short of.
 static void CORE1_FAST(turn_begins)(core1_place_t *p) {
-    for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
-        if (q != p && p->idle && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
+    for (unsigned i = 0; p->idle && i < CORE1_SLOTS; i++) {
+        const core1_place_t *q = core1_slot[i];
+        if (q && q != p && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
             p->had = q->had - 2 * CORE1_TURN_US;
+    }
     changes++;
     __dmb();
     turn_from = time_us_64();
@@ -261,13 +261,15 @@ static void CORE1_FAST(turn_is_over)(core1_place_t *p) {
 // Whose turn is next, of those that can go on; NULL: none can. The order is due()'s; of several whose wait is over it is
 // the one that had its last turn longest ago. After the turn of one that waits again it is one that computes, for its
 // moment: else short waits could follow each other for ever.
-static core1_place_t *CORE1_FAST(next)(uint32_t low) {
+static core1_place_t *CORE1_FAST(next)(void) {
     core1_place_t *works = NULL, *woke = NULL;
-    for (unsigned i = 0; i < CORE1_PLACES; i++) {
-        core1_place_t *p = &core1_place[i];
+    for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+        core1_place_t *p = core1_slot[i];
+        if (!p)
+            continue;
         if (p->state == CORE1_START) {
             __dmb();
-            put_on_stack(p, low + i * CORE1_PLACE_STACK);
+            put_on_stack(p);
             return p;
         }
         if (p->state != CORE1_RUNNING)
@@ -282,6 +284,26 @@ static core1_place_t *CORE1_FAST(next)(uint32_t low) {
     return woke && !(works && turn && turn->idle) ? woke : works;
 }
 
+// Its own code has returned, and this is the loop's stack. Nothing here keeps the place, and nothing touches it once its slot is
+// empty: core 0 frees its memory then, or starts another one in it.
+static void ended(core1_place_t *p) {
+    if (ready == p) {                   // its table goes before its memory: what was code there is read-only for this core too
+        core1_mpu_own();
+        ready = NULL;
+    }
+    fault_contain(NULL, 0, false, false, false);        // the next one's come with its table
+    turn = NULL;
+    __dmb();
+    p->state = CORE1_DONE;
+    for (unsigned i = 0; i < CORE1_SLOTS; i++)
+        if (core1_slot[i] == p) {
+            __dmb();
+            core1_slot[i] = NULL;
+            break;
+        }
+    core1_wake();
+}
+
 static void CORE1_FAST(have_turn)(core1_place_t *p) {
 #ifdef SOS_BOX_TEST
     core1_turns += turn != p;
@@ -290,6 +312,8 @@ static void CORE1_FAST(have_turn)(core1_place_t *p) {
     turn_begins(p);
     core1_turn(&loop, &p->stand);
     turn_is_over(p);
+    if (p->over)
+        ended(p);
 }
 
 // A turn has no end while its program computes alone, so the one that is going on counts too. Core 1 may change turns
@@ -322,7 +346,7 @@ void CORE1_FAST(core1_places_run)(void *stack) {
     __asm volatile("mrs %0, msplim" : "=r"(limit));     // the whole stack's, since core 1's launch
     __asm volatile("msr msplim, %0" : : "r"(low + CORE1_PLACES * CORE1_PLACE_STACK));
     for (;;) {
-        core1_place_t *p = next(low);
+        core1_place_t *p = next();
         if (p) {
             have_turn(p);
             continue;
@@ -332,8 +356,9 @@ void CORE1_FAST(core1_places_run)(void *stack) {
         bool any = false;
         uint8_t waiting = CORE1_WAIT_CORE0;
         uint64_t until = UINT64_MAX;
-        for (p = core1_place; p < core1_place + CORE1_PLACES; p++) {
-            if (p->state != CORE1_RUNNING)
+        for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+            p = core1_slot[i];
+            if (!p || p->state != CORE1_RUNNING)
                 continue;
             if (!any)
                 waiting = p->waiting;
