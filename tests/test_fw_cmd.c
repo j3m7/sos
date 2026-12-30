@@ -231,10 +231,13 @@ TEST(counts) {
     reset();
     SAYS(&root, "fw drop http", "rule 1 added");
     SAYS(&root, "fw allow udp", "rule 2 added");
+    SAYS(&root, "fw reject ping", "rule 3 added");
     count[0] = 12;
     count[1] = 5;                           // never shown: it lets in
+    count[2] = 7;
     count[FW_NO_RULE + FW_AP] = 3;
     SAYS(&alice, "fw", " 1  drop http from any on any  (refused 12)\n 2  allow udp from any on any\n"
+                       " 3  reject ping from any on any  (refused 7)\n"
                        "on ap no rule fits  (refused 3)\n");
     CHECK(!strstr(out, "on wifi no rule"));
     memset(count, 0, sizeof(count));
@@ -249,18 +252,21 @@ TEST(the_log_line) {
     LOGS("fw: refused tcp 22 from 192.168.1.9 port 51234 on wifi, by rule 2", .n = 1, .from = 0xc0a80109,
          .from_port = 51234, .number = 22, .protocol = FW_TCP, .interface = FW_WIFI, .rule = 1);
     now += 61 * S;
-    LOGS("fw: refused 37 packets, the last: icmp 8 from 10.99.0.7 on wg, no rule lets it in", .n = 37, .from = 0x0a630007,
+    LOGS("fw: refused 37 since the last line; the last: icmp 8 from 10.99.0.7 on wg, no rule lets it in", .n = 37, .from = 0x0a630007,
          .number = 8, .protocol = FW_ICMP, .interface = FW_WG, .rule = -1);
     now += 121 * S;
     LOGS("fw: refused proto 47 from 10.99.0.7 on ap, by rule 24 of then", .n = 1, .from = 0x0a630007,
          .protocol = 47, .interface = FW_AP, .rule = 23, .before = true);
     now += 241 * S;
-    LOGS("fw: refused 4294967295 packets, the last: udp 65535 from 255.255.255.255 port 65535 on wifi, by rule 24 of then",
+    LOGS("fw: refused tcp 22 from 10.99.0.7 port 9 on wg, no rule let it in then", .n = 1, .from = 0x0a630007,
+         .from_port = 9, .number = 22, .protocol = FW_TCP, .interface = FW_WG, .rule = -1, .before = true);
+    now += 481 * S;
+    LOGS("fw: refused 4294967295 since the last line; the last: udp 65535 from 255.255.255.255 port 65535 on wifi, by rule 24 of then",
          .n = UINT32_MAX, .from = UINT32_MAX, .from_port = 65535, .number = 65535, .protocol = FW_UDP, .rule = 23,
          .before = true);
 }
 
-// A flood: 7 lines in the first hour or so, then one in 64 minutes. After a quiet hour at once again.
+// A flood: 7 lines in the first hour or so, then one in 64 minutes. It begins again an hour after such a gap.
 TEST(the_log_isnt_filled) {
     const fw_refused_t r = {.n = 5, .protocol = FW_TCP, .rule = -1};
     now += 10000 * S;
@@ -278,7 +284,7 @@ TEST(the_log_isnt_filled) {
         }
         CHECK_EQ((now - before) / S, gaps[g] * 60);
     }
-    now += (64 + 59) * 60 * S;              // nearly an hour in which nothing came
+    now += (64 + 59) * 60 * S;              // the gap, and nearly an hour more: it goes on as it was
     polled(r);
     before = (uint64_t)lines;
     now += 63 * 60 * S;

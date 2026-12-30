@@ -191,13 +191,15 @@ that the rules in use wouldn't let in any more, and refuses if one's own is amon
 **What was refused.** The filter counts for each rule the packets it refused, answered or not, and for
 each interface those that no rule fits; 4 bytes each, 108 in all. An `allow` rule refuses nothing, also
 when lwIP's answer would be over the limit. The counts are zeroed with every set of rules the filter is
-given (`fw_in_use()`): at a change, a trial and its end. So a number never stands beside another rule.
+given (`fw_in_use()`): at a change, at a trial and when it goes back; `fw keep` changes no rule. So a
+number never stands beside another rule.
 
 The log has a line of it, from the main loop (`fw_poll()`); in lwIP's interrupt a refused packet costs a
 count and a note of 16 bytes, the last one's. The first comes at once, the next after 1 minute, then 2,
-4 and so on up to 64, and after an hour without any it begins again: the log's history is 4 KB, about 45
-lines, and a line every minute would soon be all of it. Only packets to the board's own address are
-logged, and of TCP only what opens a connection. Left out, and counted all the same:
+4 and so on up to 64. When such a gap is over and an hour more passes without any, it begins again. The
+log's history is 4 KB, about 45 lines, and a line every minute would soon be all of it. A line says how
+many there were since the one before, and describes the last of them. Only packets to the board's own
+address are logged, and of TCP only what opens a connection. Left out, and counted all the same:
 
 - broadcast and multicast: NetBIOS, mDNS, SSDP, other hosts' DHCP. That is most of what a board hears;
 - TCP without a SYN: what is left of a connection that is over, and scans that use such packets;

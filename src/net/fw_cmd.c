@@ -49,8 +49,9 @@ void fw_boot(void) {
     fw_in_use(fw_live());                   // without lwIP's lock: there is no network yet
 }
 
-// What the filter refused, in the log: at once after a quiet hour, then after a minute, two, four and so
-// on up to about an hour for as long as it goes on. The log's history has room for some 45 lines.
+// What the filter refused, in the log: at once, then after a minute, two, four and so on up to about an hour for
+// as long as it goes on; at once again when a gap is over and an hour more without any. The log's history has
+// room for some 45 lines.
 #define SAY_FIRST_US    (60ull * 1000000)
 #define SAY_LAST_US     (64 * SAY_FIRST_US)
 #define SAY_QUIET_US    (60 * SAY_FIRST_US)
@@ -68,9 +69,9 @@ static void say_refused(uint64_t now) {
     say_gap = !say_gap || now >= say_at + SAY_QUIET_US ? SAY_FIRST_US
               : say_gap < SAY_LAST_US ? say_gap * 2 : SAY_LAST_US;
     say_at = now + say_gap;
-    char by[32], what[16], port[16] = "", many[32] = "";
+    char by[32], what[16], port[16] = "", many[48] = "";
     if (r.rule < 0)
-        snprintf(by, sizeof(by), "no rule lets it in");
+        snprintf(by, sizeof(by), r.before ? "no rule let it in then" : "no rule lets it in");
     else
         snprintf(by, sizeof(by), "by rule %d%s", r.rule + 1, r.before ? " of then" : "");
     if (r.protocol == FW_TCP || r.protocol == FW_UDP)
@@ -81,7 +82,7 @@ static void say_refused(uint64_t now) {
     else
         snprintf(what, sizeof(what), "proto %u", (unsigned)r.protocol);
     if (r.n > 1)
-        snprintf(many, sizeof(many), "%lu packets, the last: ", (unsigned long)r.n);
+        snprintf(many, sizeof(many), "%lu since the last line; the last: ", (unsigned long)r.n);
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "fw: refused %s%s from %lu.%lu.%lu.%lu%s on %s, %s", many, what,
             (unsigned long)(r.from >> 24), (unsigned long)(r.from >> 16 & 255), (unsigned long)(r.from >> 8 & 255),
             (unsigned long)(r.from & 255), port, fw_interface_name(r.interface), by);

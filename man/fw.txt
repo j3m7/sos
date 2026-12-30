@@ -33,16 +33,22 @@ DESCRIPTION
     Beside each 'drop' and 'reject' rule stands how many packets it refused,
     and below the rules, by interface, how many were refused because no rule
     fits. These begin again at 0 at a start and whenever the rules or a policy
-    change, a change on trial and its end included. So a number is always
-    about the rule it stands beside.
+    change, also when a change is on trial and when it goes back. So a number
+    is always about the rule it stands beside.
 
     The log says what was refused ('dmesg'): what, from which address and
-    port, on which interface and by which rule. There is one line at once,
-    and while it goes on another after a minute, then after 2, 4 and so on up
-    to an hour, with how many it were and the last of them. Only what is sent
-    to the board's own address is logged, and of TCP only what opens a
-    connection: broadcasts and the like are counted, not logged. Nor is what
-    was to pass through to another host.
+    port, on which interface and by which rule. The first is logged at once.
+    While it goes on there is another line after a minute, then after 2, 4 and
+    so on up to 64: how many there were since the line before, and the last of
+    them, which may have come any time since then. When such a wait is over
+    and one more hour passes without any, the next is logged at once again.
+
+    A log that says nothing doesn't mean that nobody tried. These are counted
+    here, but never logged:
+        - TCP packets that don't open a connection. Most are left over from
+          one that has ended, but some port scans use nothing else.
+        - What is sent to everybody, by broadcast or multicast.
+        - What was to pass through to another host (see below).
 
     Every change is saved at once and holds after a restart, but for one that is
     on trial (see below).
@@ -92,7 +98,9 @@ WHAT PASSES THROUGH
     It can name tcp, udp, ping and any. 'on' is where the packet comes in.
     These rules come after the others in the list. A new one doesn't end TCP
     connections that already run through the board. Nothing ever passes to or
-    from the tunnel. 'fw' counts what was let through.
+    from the tunnel. 'fw' counts what was let through. What came from 'wifi'
+    and was no answer counts there as 'on wifi no rule fits', also if the
+    policy of 'wifi' is open: that is about what is for the board itself.
 
 NOT LOCKING YOURSELF OUT
     A change that would refuse a new SSH session like your own is on trial for
