@@ -938,11 +938,13 @@ static void cmd_mem(shell_t *sh) {
         shell_printf(sh, "trace: %u deepest instrumented, %u calls (mem stack trace)\n",
                      (unsigned)st.depth, (unsigned)st.frames);
 #endif
-    if (core1_stack_peak())
-        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack (last task: %s%s)\n",
-                     (unsigned)core1_stack_peak(), (unsigned)CORE1_STACK,
-                     core1_stack_peak_kind(),
-                     core1_up() ? "" : ", parked: the stack is given back");
+    core1_stack_use_t c1 = core1_stack_use();
+    if (c1.peak) {
+        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack", (unsigned)c1.peak, (unsigned)c1.size);
+        if (c1.place_size)
+            shell_printf(sh, ", %u of %u in a program's place", (unsigned)c1.place_peak, (unsigned)c1.place_size);
+        shell_printf(sh, " (last task: %s%s)\n", c1.kind, core1_up() ? "" : ", parked: the stack is given back");
+    }
 #ifdef SOS_TEST_COMMANDS
 #if SOS_HAVE_LUA && LUA_ARENA
     if (lua_fp_peak())
@@ -2902,10 +2904,16 @@ static void health_job_done(unsigned index, void *arg) {
 }
 
 static bool health_job(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
+    bool ours = health_job_is((uint32_t)(uintptr_t)arg);
     if (cancel) {
-        health_job_step(0, true);
+        if (ours)
+            health_job_step(0, true);
         shell_eprintf(sh, "stopped\n");
+        return false;
+    }
+    if (!ours) {                        // held for a minute, by Ctrl-Z or a terminal that didn't read
+        shell_eprintf(sh, "health: the run was held for a minute and has ended; run it again\n");
+        shell_job_failed(sh);
         return false;
     }
     if (!shell_job_room(sh, HEALTH_JOB_ROOM))
@@ -3137,7 +3145,7 @@ static void cmd_health(shell_t *sh, char *args) {
     health_job_t0 = time_us_64();
     health_format_header(row, sizeof(row));
     shell_printf(sh, "%s\n", row);
-    shell_run_job(sh, health_job, NULL);
+    shell_run_job(sh, health_job, (void *)(uintptr_t)health_job_id());
 }
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---

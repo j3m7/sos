@@ -686,6 +686,9 @@ or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`
   resolved against the working directory.
+- **`path_names_dir()`, `path_ends_in_dots()`** look at a path as typed, since the resolver
+  drops how it ends: a trailing `/` means a directory, and nothing is removed or moved by the name
+  `.` or `..`, as on Linux. A command checks with them (`asdir.h`) before it uses the resolved path.
 - **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
   `/var` itself, `/var/conf` and what's in it) the way the card reads it: `/` alone separates,
   and a name is its bytes (`/SYS`, `/sys.` and `/sys\x` are other names, not protected), so

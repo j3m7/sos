@@ -190,7 +190,8 @@ static int auth_cb(void *ctx, const byte *login, word32 login_len,
 
 // Who may hold which session (permissions.md §8, §11). A slot holds an ordinary user's session
 // from the moment its login was verified (its key and user are recorded, in CS_ACCEPT still) until
-// the connection is gone; root's holds none against the users, and a detached shell has no slot.
+// a new connection could have the slot: the connection is gone, or its last output is out
+// (exit_sent). Root's holds none against the users, and a detached shell has no slot.
 // slot_admitted[k] is the session_id session_login_ok() let through, 0 = none: what SFTP waits for.
 static uint32_t slot_admitted[SOS_SSH_MAX_SESSIONS];
 static uint32_t session_ids[SOS_SSH_MAX_SESSIONS];  // session_id each slot serves; 0 = none
@@ -217,8 +218,9 @@ static ssh_admit_t admit(uint16_t uid, unsigned self) {
     for (unsigned k = 0; k < SOS_SSH_MAX_SESSIONS; k++) {
         const ssh_session_t *o = server ? ssh_server_session(server, k) : NULL;
         bool has_cred_k = true;
-        ordinary[k] = o && o->auth_key_len && (o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT) &&
-                      !user_cred(o->auth_user, &has_cred_k);
+        bool held = o && (o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT ||
+                          (o->cstate == CS_CLOSING && !o->exit_sent));
+        ordinary[k] = held && o->auth_key_len && !user_cred(o->auth_user, &has_cred_k);
     }
     return ssh_login_admit_slots(ordinary, SOS_SSH_MAX_SESSIONS, self, root, has_cred);
 }
@@ -226,6 +228,7 @@ static ssh_admit_t admit(uint16_t uid, unsigned self) {
 // May slot `self`'s session be what it now says it is, a shell or SFTP? A shell counts once
 // session_login_ok() has let it start, SFTP from its request on (sftp_admit_cb()): each is asked
 // for after the ones before it are counted, so two that start in one pass can't refuse each other.
+// A closing session isn't one any more, though it may hold its slot still: its shell is freed.
 static ssh_admit_t admit_kind(uint16_t uid, unsigned self, bool sftp) {
     static const ssh_limits_t limits = { SOS_SSH_MAX_SESSIONS, SOS_SSH_MAX_SHELLS, SOS_SSH_MAX_SFTP };
     ssh_slot_kind_t kind[SOS_SSH_MAX_SESSIONS];
@@ -1001,6 +1004,9 @@ void sshd_poll(void) {
             ss->busy = false;
             continue;
         }
+        if (slot_shell[i] && slot_shell[i]->sh.sudo_until_us &&     // given back, it asks again
+            !ssh_login_may_sudo(settings(), ss->auth_key, ss->auth_key_len))
+            shell_sudo_forget(&slot_shell[i]->sh);
         if (ss->sftp) {                     // served by the SSH server itself (no shell)
             if (session_ids[i] != ss->session_id) {
                 session_ids[i] = ss->session_id;

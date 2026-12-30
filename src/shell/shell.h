@@ -426,6 +426,10 @@ struct shell {
     // with the shell when it moves to another channel (shell_rebind()). Read through shell_uid() or
     // shell_login_uid(), and shell_user() or shell_login_user(), never here: they say which is meant.
     uint16_t login_uid;
+    // The console password was right here: until when `sudo` doesn't ask again (shell_now_us()), and
+    // sudocheck_stamp() then (sudo.c). In no job or question, so nothing that runs has it.
+    uint64_t sudo_until_us;             // 0: it asks
+    uint64_t sudo_stamp;
     char login_user[SHELL_USER_MAX + 1];
     // The SSH session slot it is served on, from 1 (set by sshd.c); 0 on the console, for a
     // detached shell and for shells that aren't sessions. Only for naming it (shell_who()).
@@ -1026,6 +1030,8 @@ void shell_input_fresh(shell_t *sh);
 // programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
 // they ask or want the screen later (§5.3).
 void shell_left(shell_t *sh);
+// The next `sudo` asks for the password again (sudo.c).
+static inline void shell_sudo_forget(shell_t *sh) { sh->sudo_until_us = sh->sudo_stamp = 0; }
 // Is anything in this shell elevated: a job, a question, a line about to run?
 bool shell_any_elevated(const shell_t *sh);
 

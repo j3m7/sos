@@ -20,6 +20,7 @@
 #include "files/files.h"
 #include "files/imgread.h"
 #include "files/keyload.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "shell/progline.h"
@@ -183,6 +184,11 @@ static void cmd_verify(shell_t *sh, int argc, char **argv) {
         j->key_name = memcpy(j->names + n, key, k);
         j->has_key = true;
         j->key = path_resolve(sh->cwd, key, path, sizeof(path)) ? keyload_open(files_cred(sh), path, &why) : NULL;
+        if (j->key && asdir_check(files_cred(sh), key, path) != FS_OK) {
+            why = fs_strerror(FS_NOTDIR);
+            keyload_free(j->key);
+            j->key = NULL;
+        }
         if (!j->key) {
             refused(sh, key, why ? why : "path too long");
             heap_release(HEAP_FILES, j);
@@ -194,7 +200,9 @@ static void cmd_verify(shell_t *sh, int argc, char **argv) {
     if (!path_resolve(sh->cwd, image, path, sizeof(path))) {
         why = "path too long";
     } else {
-        fs_err_t err = fs_open(&j->f, files_cred(sh), path, FS_O_READ);
+        fs_err_t err = asdir_check(files_cred(sh), image, path);
+        if (err == FS_OK)
+            err = fs_open(&j->f, files_cred(sh), path, FS_O_READ);
         why = err == FS_OK ? NULL : fs_strerror(err);
     }
     if (why) {

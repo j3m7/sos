@@ -281,6 +281,7 @@ static void poll_clients(void) {
 
 static void take_down(void) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, cyw43_arch_get_country_code());
+    ap_dhcp_free();
 }
 
 static void use_dns(bool off) {
@@ -436,6 +437,10 @@ static void start(bool joined) {
         later(not_here);
         return;
     }
+    if (!ap_dhcp_alloc()) {
+        later("no memory for its DHCP server");
+        return;
+    }
     memcpy(hex, wpa2_key, sizeof(hex));
     if (!joined && settings_network()->ap_channel && settings_network()->ap_channel != channel)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: channel %u isn't for this country ('wifi "
@@ -571,7 +576,8 @@ void wifi_ap_poll(void) {
 }
 
 void wifi_ap_status(wifi_ap_status_t *out) {
-    *out = (wifi_ap_status_t){.up = state == A_UP, .state = why,
+    *out = (wifi_ap_status_t){.up = state == A_UP, .state = why, .failed = logged,
+                              .dhcp = serving, .dns = naming,
                               .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
                               .name = name, .domain = domain, .channel = on_channel,
                               .channel_joined = state == A_UP && wifi_up(), .security = security,

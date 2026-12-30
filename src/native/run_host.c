@@ -20,7 +20,6 @@
 #include "core/core1_box_chip.h"
 #include "core/core1_mem.h"
 #include "core/core1_places.h"
-#include "core/core1_tick.h"
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -161,59 +160,27 @@ static void native_cut(void *of, const char *why) {
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
-static unsigned taken(void) {
-    unsigned n = 0;
-    for (const prog_t *p = progs; p < progs + PROGS; p++)
-        n += p->task != NULL;
-    return n;
-}
-
-static const char *native_detail(void) {
-    if (taken() > 1)
-        return "several programs";
-    for (const prog_t *p = progs; p < progs + PROGS; p++)
-        if (p->task)
-            return p->desc;
-    return "a program";
-}
-
-static bool native_row(unsigned i, core1_row_t *r) {
-    const prog_t *p = progs;
-    for (; p < progs + PROGS; p++)
-        if (p->task && !i--)
-            break;
-    if (p == progs + PROGS)
-        return false;
-    r->id = p->gen;
+static void native_row(void *of, core1_row_t *r) {
+    const prog_t *p = of;
     r->uid = p->starter_uid;
     r->user = p->starter_name;
     r->shell = p->owner;
     r->line = p->job_line;
-    r->state = !runs(p)      ? CORE1_ROW_ENDS
-               : stopping(p) ? CORE1_ROW_STOPPING
-               : p->asking   ? CORE1_ROW_ASKS
-               : p->place->waiting != CORE1_WAIT_NONE ? CORE1_ROW_WAITS : CORE1_ROW_RUNS;
-    r->age_s = core1_place_seconds(p->place);
-    r->cpu_us = core1_place_used(p->place);
+    if (p->asking && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
+        r->state = CORE1_ROW_ASKS;
     r->mem_bytes = p->task->at.mem.data.end - p->task->at.mem.code.start;
     snprintf(r->what, sizeof r->what, "%s", p->desc);
-    return true;
 }
 
-static const char *native_kill(uint32_t id) {
-    for (prog_t *p = progs; p < progs + PROGS; p++)
-        if (p->task && p->gen == id) {
-            p->stop_elsewhere = true;
-            stop(p);
-            return NULL;
-        }
-    return "it has just ended";
+static void native_kill(void *of) {
+    prog_t *p = of;
+    p->stop_elsewhere = true;
 }
 
 #define PATIENCE_S 1                    // a program that never calls can't see a stop
-static const core1_kind_t native_kind = {
-    .name = "native", .entry = core1_places_run, .stack = (CORE1_PLACES + 1) * CORE1_PLACE_STACK, .places = true,
-    .detail = native_detail, .tick = core1_tick_nothing, .row = native_row, .kill = native_kill,
+static const core1_place_kind_t native_kind = {
+    .name = "native", .entry = native_entry, .patience_s = PATIENCE_S, .program = true, .stops_by_cut = true,
+    .cut = native_cut, .row = native_row, .kill = native_kill,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -331,7 +298,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     for (const prog_t *q = progs; q < progs + PROGS; q++)
         if (q->task && q->owner == sh && sh->job.chain && q->line == sh->job.chain)
             return "a program can't be piped into another";
-    why = core1_places_refusal(&native_kind);
+    why = core1_places_refusal();
     if (why)
         return why;
     const fs_cred_t *cred = files_cred_own(script_uid(sh));
@@ -354,7 +321,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     core1_mem_want_t want = { .tag = HEAP_NATIVE, .block = sizeof(native_task_t),
                               .arena = limit ? limit : own_size(head), .pool = HEAP_POOL_PSRAM };
     const core1_mem_t *mem = NULL;
-    core1_place_t *place = core1_stack_take() ? core1_place_take(&want) : NULL;
+    core1_place_t *place = core1_place_take(&want);
     if (!place)
         why = core1_places_ending() ? "core 1 is still stopping a program: try again in a second" : no_memory(want.arena);
     if (!why) {
@@ -392,13 +359,11 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
         p->gen = runid_next();
         p->job_line = shell_job_owner(sh);
-        place->entry = native_entry;
         place->arg = p->task;
         place->frames = p->task->at.mem.data;
         place->table = (core1_regions_t){0};
         why = box_regions(&place->table, &p->task->at.mem)
-                  ? core1_place_start(&native_kind, place, &(core1_place_job_t){ .name = p->desc, .cut = native_cut,
-                                                                                .of = p, .patience_s = PATIENCE_S })
+                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = p->desc, .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
     }
     if (why) {
@@ -412,8 +377,6 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->place = NULL;
         if (place)
             core1_place_give(place);
-        else
-            core1_memory_give();        // core 1's stack, if it was taken for this
     }
     return why;
 }
@@ -1137,7 +1100,7 @@ bool native_stopping(void) {
 }
 
 bool native_has_room(void) {
-    return core1_kind() == &native_kind && !core1_places_refusal(&native_kind);
+    return core1_places_on() && !core1_places_refusal();
 }
 
 bool native_stop_user(uint16_t uid) {

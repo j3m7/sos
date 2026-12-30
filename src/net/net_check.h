@@ -11,6 +11,9 @@
 #include "core/health.h"
 
 health_step_t wifi_check_step(void **state, bool cancel, health_result_t *out);
+#if SOS_HAVE_AP
+health_step_t ap_check_step(void **state, bool cancel, health_result_t *out);
+#endif
 health_step_t pools_check_step(void **state, bool cancel, health_result_t *out);
 
 #ifdef SOS_TEST_COMMANDS
