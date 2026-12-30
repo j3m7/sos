@@ -683,6 +683,21 @@ bool timesync_request_nts(void) {
     return start_nts(WHY_MANUAL);
 }
 
+const char *timesync_request_nts_limited(void) {
+    static uint64_t last_us;                    // 0: none yet
+    static char why[80];
+    uint64_t now = time_us_64();
+    if (last_us && now - last_us < (uint64_t)TIMESYNC_GAP_S * 1000000) {
+        snprintf(why, sizeof(why), "a sync was asked for %u s ago (at most one per %u s, but for root)",
+                 (unsigned)((now - last_us) / 1000000), (unsigned)TIMESYNC_GAP_S);
+        return why;
+    }
+    if (!timesync_request_nts())
+        return "a sync is already running";
+    last_us = now;
+    return NULL;
+}
+
 static bool default_is_wifi(void) {
     cyw43_arch_lwip_begin();
     bool yes = route_out_default() == FW_WIFI;
@@ -767,6 +782,10 @@ void timesync_poll(void) {
         if (nts_reason == WHY_PERIODIC && !settings()->ntp_sync_hours)
             nts_cancelled = true;
         nts_done();
+        // Kept only for a periodic sync or a retry to come. (The second sync, WHY_DATES, makes its
+        // own exchange: these keys came from one with dates unchecked.)
+        if (!nts_running && !periodic_interval_us() && retry_at_us <= time_us_64())
+            nts_forget_keys();
     }
     if (sntp_running)
         sntp_done();

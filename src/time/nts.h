@@ -22,6 +22,10 @@
 // sync, is running. Discards the previous keys and cookies.
 bool nts_ke_start(const char *host);
 
+// Wipe and free the keys and cookies (2.3 KB), so that the next sync makes a key exchange. Nothing
+// while an exchange or a query runs.
+void nts_forget_keys(void);
+
 // --- sync: what timesync uses ---------------------------------------------------------------
 
 #define NTS_SYNC_SAMPLES 4      // queries per sync; the one with the smallest delay is used

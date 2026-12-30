@@ -53,8 +53,10 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
         return;
     if (hours)
         shell_log_change(sh, "config: ntp sync every %lu h", hours);
-    else
+    else {
+        nts_forget_keys();                      // no sync to come (one that runs: timesync_poll())
         shell_log_change(sh, "config: ntp sync off");
+    }
     show_ntp_sync_hours(sh);
 }
 
@@ -289,11 +291,13 @@ static void cmd_time_load(shell_t *sh, const char *value) {
 void timectl_command(shell_t *sh, char *args) {
     if (!args)
         timesync_status(sh);
-    else if (!strcmp(args, "sync"))
-        shell_eprintf(sh, timesync_request_nts()
-                      ? "nts: sync started; 'timectl' shows the result\n"
-                      : "nts: a sync is already running\n");
-    else if (!strcmp(args, "sync sntp")) {
+    else if (!strcmp(args, "sync")) {
+        const char *why = !shell_is_root(sh) ? timesync_request_nts_limited()
+                          : timesync_request_nts() ? NULL : "a sync is already running";
+        shell_eprintf(sh, "nts: %s\n", why ? why : "sync started; 'timectl' shows the result");
+        if (why)
+            shell_job_failed(sh);
+    } else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
         // against. So only root's, like the configuration.
         if (!shell_require_root(sh))

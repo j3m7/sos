@@ -27,7 +27,8 @@ SOS syncs in five cases:
 - **Once more after that**, with certificate dates checked (below).
 - **The RTC's time disagrees with the floor at boot** (see [Trusting the clock](#trusting-the-clock)):
   retried the same way until one works.
-- **`timectl sync`**, typed in any shell, SSH included.
+- **`timectl sync`**, typed in any shell, SSH included. For everyone but root, and for scripts
+  (`sos.clock_sync()`), one sync in 5 minutes at most, whoever of them asked.
 - **Periodically, if turned on** with `timectl auto <hours>` (root; 1 to 720; default off).
   It syncs one interval after the last successful sync, whatever started it, or after boot if
   there has been none: a restart doesn't sync by itself when the RTC had the time, so a board

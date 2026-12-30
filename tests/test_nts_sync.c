@@ -55,6 +55,8 @@ bool board_radio_ok(void) {
 // --- log capture ---------------------------------------------------------------------------------
 
 #define LOG_LINES 128
+void keyprov_wipe(void *p, size_t len) { memset(p, 0, len); }
+
 static char log_lines[LOG_LINES][200];
 static unsigned log_count;
 

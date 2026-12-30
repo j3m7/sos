@@ -895,29 +895,18 @@ static void serve_wall(job_t *j) {
         j->ans->result = n;
 }
 
-// sos.clock_sync(): as `timectl sync` (which any shell may run), but at most one started by scripts
-// every SCRIPT_TIMESYNC_MIN_S, so a script in a loop can't hammer the NTS server.
+// sos.clock_sync(): as `timectl sync`, with the limit it has for everyone but root, so a script in a
+// loop can't hammer the NTS server.
 static void serve_timesync(job_t *j) {
-    static uint64_t last_us;
-    static bool started;
     if (!script_alive(j)) {
         req_error(j, "the script's session has ended");
         return;
     }
-    uint64_t now = time_us_64();
-    if (started && now - last_us < (uint64_t)SCRIPT_TIMESYNC_MIN_S * 1000000) {
-        char msg[sizeof(j->ans->error)];
-        snprintf(msg, sizeof(msg), "a script started one %u s ago (at most one per %u s)",
-                 (unsigned)((now - last_us) / 1000000), (unsigned)SCRIPT_TIMESYNC_MIN_S);
-        req_error(j, msg);
+    const char *why = timesync_request_nts_limited();
+    if (why) {
+        req_error(j, why);
         return;
     }
-    if (!timesync_request_nts()) {
-        req_error(j, "a sync is already running");
-        return;
-    }
-    started = true;
-    last_us = now;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "%s started a time sync", j->tag);
 }
 

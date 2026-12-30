@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "core/heaptag.h"
 #include "core/board.h"
 #include "core/history.h"
 #include "core/log.h"
@@ -53,6 +54,8 @@
 _Static_assert(SOS_BUILD_EPOCH == BUILD, "the build time of the story");
 
 // --- clocks ---------------------------------------------------------------------------------------
+
+void keyprov_wipe(void *p, size_t len) { memset(p, 0, len); }
 
 static uint64_t boot_us = 5 * 1000000;      // the boot timer
 static bool wall_set;
@@ -792,8 +795,50 @@ TEST(a_good_sync_moves_the_floor) {
     CHECK(flash_floor() >= TRUE_NOW);
 }
 
+// Without a periodic sync nothing will use the keys again: they are freed after a sync, one that
+// failed too. With one they are kept, until it is turned off.
+TEST(keys_are_kept_for_a_periodic_sync_only) {
+    CHECK_EQ(cfg.ntp_sync_hours, 0);
+    unsigned opens = tls_opens;
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 60));
+    CHECK_EQ(tls_opens, opens + 1);
+    CHECK_EQ(heap_tag_used(HEAP_TIME), 0);
+    CHECK(!sync_from(NEW_FROM, NEW_UNTIL, FLOOR - 2 * DAY));
+    CHECK_EQ(heap_tag_used(HEAP_TIME), 0);
+    cfg.ntp_sync_hours = 24;
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 120));
+    CHECK_EQ(tls_opens, opens + 3);
+    CHECK(heap_tag_used(HEAP_TIME) >= sizeof(nts_ke_result_t));
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 180));
+    CHECK_EQ(tls_opens, opens + 3);
+    cfg.ntp_sync_hours = 0;
+    nts_forget_keys();                          // as `timectl auto off`
+    CHECK_EQ(heap_tag_used(HEAP_TIME), 0);
+}
+
+// Everyone but root, and scripts, start one sync in five minutes at most; root's doesn't count.
+TEST(a_sync_without_root_has_a_gap) {
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 240));
+    CHECK(timesync_request_nts_limited() == NULL);
+    const char *why = timesync_request_nts_limited();
+    CHECK(why && strstr(why, "0 s ago"));
+    run_until_idle();
+    boot_us += (TIMESYNC_GAP_S - 60) * 1000000ull;
+    CHECK(timesync_request_nts_limited() != NULL);
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 300));  // root's, at any time
+    boot_us += 60 * 1000000ull;
+    CHECK(timesync_request_nts());
+    why = timesync_request_nts_limited();
+    CHECK(why && !strcmp(why, "a sync is already running"));
+    run_until_idle();
+    CHECK(timesync_request_nts_limited() == NULL);          // the refused one didn't count
+    run_until_idle();
+}
+
 // Keys are kept for the next sync, but not past their certificate's end: then new ones are got.
 TEST(keys_end_with_their_certificate) {
+    cfg.ntp_sync_hours = 24;
+    CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 540));
     unsigned opens = tls_opens;
     CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 600));
     CHECK_EQ(tls_opens, opens);
@@ -801,6 +846,8 @@ TEST(keys_end_with_their_certificate) {
     CHECK(sync_from(NEW_UNTIL - DAY, NEW_UNTIL + 90 * DAY, NEW_UNTIL + DAY));
     CHECK_EQ(tls_opens, opens + 1);
     CHECK(clock_near(NEW_UNTIL + DAY));
+    cfg.ntp_sync_hours = 0;
+    nts_forget_keys();
 }
 
 // Root forgets a floor that is wrong; a sync refused because of it works again.
@@ -839,6 +886,8 @@ TEST_MAIN(
     RUN(new_keys_start_the_samples_again);
     RUN(the_floor_holds_with_dates_checked);
     RUN(a_good_sync_moves_the_floor);
+    RUN(keys_are_kept_for_a_periodic_sync_only);
+    RUN(a_sync_without_root_has_a_gap);
     RUN(keys_end_with_their_certificate);
     RUN(no_sntp_through_a_tunnel);
     RUN(a_reset_forgets_the_floor);
