@@ -220,7 +220,7 @@ static ssh_admit_t admit(uint16_t uid, unsigned self) {
         const ssh_session_t *o = server ? ssh_server_session(server, k) : NULL;
         bool has_cred_k = true;
         bool held = o && (o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT ||
-                          (o->cstate == CS_CLOSING && !o->exit_sent));
+                          (o->cstate == CS_CLOSING && !ssh_session_given_up(o)));
         ordinary[k] = held && o->auth_key_len && !user_cred(o->auth_user, &has_cred_k);
     }
     return ssh_login_admit_slots(ordinary, SOS_SSH_MAX_SESSIONS, self, root, has_cred);
@@ -907,6 +907,7 @@ static void session_dismiss(ssh_session_t *ss, const shell_t *sh, const char *wh
     ss->busy = false;                       // its closing waits for no shell of ours
     if (ss->exec) {                         // its output is the command's alone; 255: as a lost connection
         ss->exit_status = 255;
+        ss->exec = false;                   // nor does its closing wait for whoever reads it
     } else if (sh) {
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n[%s]\r\n",

@@ -62,6 +62,8 @@ success until then.
 - **Slots.** It takes a session as a login does: 3 at once on the Pico 2 W, 6 on the Plus 2 W, and the memory of one. A PC
   that runs many in a row pays a whole login for each. OpenSSH can share a connection (`ControlMaster`), but SOS serves only a
   connection's first channel. That stays so.
+- **A slow reader** (`ssh b cat log | less`) gets everything. The session keeps its slot until the PC's `ssh` has gone, an hour
+  at most, where a login's is cut off sooner. `ssh` has its status by then, so a cut would go unnoticed.
 - **SFTP and scp** don't change. `scp -O` and `rsync` need a program of their own on the board, and stay refused.
 
 ## 5. Steps, one PR each

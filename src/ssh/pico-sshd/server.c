@@ -42,6 +42,7 @@
      the disconnect, #902), then exit status 0
      and channel close once all output is acknowledged (#901), then it waits (at
      most SSH_CLOSING_TIMEOUT_US) for the client to close the TCP connection. A new connection arriving when no slot is free reclaims a closing session.
+     A command's session (`exec`) waits for its reader instead (SSH_EXEC_CLOSING_US), and keeps its slot.
    - Timing statistics for wolfSSH calls.
    - Session buffers are allocated when a connection is set up (thread context) and freed when
      it closes, so idle session slots cost no heap.
@@ -160,6 +161,10 @@
    TCP send buffer (PICO_SSHD_TCP_SND_BUF, 4.4 KB in SOS), is about 18 KB: this only cuts off
    a client slower than about 60 bytes/s. */
 #define SSH_DRAIN_MAX_US (5 * 60 * 1000 * 1000ull)
+/* All three for a command (`ssh board cat log | less`): its client is slow when what reads its output is, and
+   closing early would cut that output with nobody told. It holds its slot, as a login that does nothing does; a
+   client that is gone is found by TCP's keepalive. */
+#define SSH_EXEC_CLOSING_US (60 * 60 * 1000 * 1000ull)
 /* lwIP send space required before sending exit status, EOF and channel close: wolfSSH must not
    hit would-block part way through them (wolfSSH_stream_exit cannot be resumed). tcp_sndbuf()
    room isn't enough on its own: tcp_write() copies into lwIP's heap (MEM_SIZE), which can be
@@ -692,7 +697,7 @@ static bool all_slots_in_use(const ssh_server_t *st)
 {
 	for (unsigned i = 0; i < st->max_sessions; i++) {
 		const ssh_session_t *ss = &st->sessions[i];
-		if (ss->cstate == CS_NONE || (ss->cstate == CS_CLOSING && ss->exit_sent))
+		if (ss->cstate == CS_NONE || ssh_session_given_up(ss))
 			return false;
 	}
 	return true;
@@ -775,7 +780,7 @@ static ssh_session_t *find_free_session(ssh_server_t *st)
 	   context, where the (unlocked) heap must not be used. */
 	for (unsigned i = 0; i < st->max_sessions; i++) {
 		ssh_session_t *ss = &st->sessions[i];
-		if (ss->cstate == CS_CLOSING && ss->exit_sent) {
+		if (ssh_session_given_up(ss)) {
 			if (ss->client) {
 				close_client_connection(ss->client, ss->tcp_wnd);
 				ss->client = NULL;
@@ -1764,6 +1769,11 @@ static bool ssh_session_tcp_acked(ssh_session_t *ss)
 /* First phase of a graceful disconnect (CS_CLOSING, exit not sent yet): keep wolfSSH running
    (window adjusts, output flushing) until everything the session produced has gone out, then
    send the exit status, EOF and channel close, once. Client input is discarded. */
+static uint64_t closing_limit(const ssh_session_t *ss, uint64_t us)
+{
+	return ss->exec ? SSH_EXEC_CLOSING_US : us;
+}
+
 static void ssh_session_finish(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -1776,9 +1786,9 @@ static void ssh_session_finish(ssh_session_t *ss)
 		ssh_close_session(ss);
 		return;
 	}
-	if (time_us_64() - ss->closing_start_us > SSH_DRAIN_MAX_US) {
+	if (time_us_64() - ss->closing_start_us > closing_limit(ss, SSH_DRAIN_MAX_US)) {
 		LOG_MSG(LOG_NOTICE, "SSH session %u: output still draining after %u s, closing",
-			ss->index + 1, (unsigned)(SSH_DRAIN_MAX_US / 1000000));
+			ss->index + 1, (unsigned)(closing_limit(ss, SSH_DRAIN_MAX_US) / 1000000));
 		ssh_close_session(ss);
 		return;
 	}
@@ -1812,7 +1822,7 @@ static void ssh_session_finish(ssh_session_t *ss)
 	ss->output_taken = false;
 	cyw43_arch_lwip_end();
 	if (taken || ssh_ringbuffer_used(&ss->rb_out) < queued)
-		ss->closing_deadline_us = time_us_64() + SSH_DRAIN_TIMEOUT_US;
+		ss->closing_deadline_us = time_us_64() + closing_limit(ss, SSH_DRAIN_TIMEOUT_US);
 	if (ssh_ringbuffer_used(&ss->rb_out) > 0 || wolfSSH_OutputPending(ss->ssh) ||
 	    wolfSSH_RekeyPending(ss->ssh) ||
 	    !ssh_session_tcp_room(ss, SSH_EXIT_MSGS_ROOM, SSH_EXIT_MSGS_QUEUE) ||
@@ -1825,7 +1835,7 @@ static void ssh_session_finish(ssh_session_t *ss)
 			ss->index + 1, res);
 	/* Second phase: wait for the client to close. From here interrupt context may reclaim
 	   the slot, so exit_sent is set last and the session is not touched again here. */
-	ss->closing_deadline_us = time_us_64() + SSH_CLOSING_TIMEOUT_US;
+	ss->closing_deadline_us = time_us_64() + closing_limit(ss, SSH_CLOSING_TIMEOUT_US);
 	/* The exit messages are sent once. Should lwIP's heap run short part way (the room and ACK
 	   checks above leave only that), any of them that didn't go out stay unsent and the
 	   session closes at the timeout without them: nothing retries sends from here on, so the
@@ -2372,7 +2382,8 @@ static void session_due(const ssh_session_t *ss)
 			 (full ? SSH_LOGIN_GRACE_BUSY_US : SSH_LOGIN_GRACE_US) + 1);
 	} else if (ss->cstate == CS_CLOSING) {
 		loop_due(ss->closing_deadline_us + 1);
-		loop_due(ss->closing_start_us + SSH_DRAIN_MAX_US + 1);
+		if (!ss->exit_sent)
+			loop_due(ss->closing_start_us + closing_limit(ss, SSH_DRAIN_MAX_US) + 1);
 	}
 }
 
@@ -2847,7 +2858,7 @@ err_t ssh_session_disconnect(ssh_session_t *ss)
 		ss->exit_sent = false;
 		ss->output_taken = false;
 		ss->closing_start_us = time_us_64();
-		ss->closing_deadline_us = ss->closing_start_us + SSH_DRAIN_TIMEOUT_US;
+		ss->closing_deadline_us = ss->closing_start_us + closing_limit(ss, SSH_DRAIN_TIMEOUT_US);
 		ss->cstate = CS_CLOSING;
 		ss->work_pending = true;
 		return ERR_OK;

@@ -350,6 +350,13 @@ bool ssh_session_input_ended(const ssh_session_t *ss);
 void ssh_session_send_output(ssh_session_t *ss);
 
 /* End a session gracefully (exit status 0, channel close, then wait for the client). */
+/* Over, and only waiting for its client to hang up: a new connection may have its slot. A command's session keeps
+   it until then: its client may still hold output that whatever reads it hasn't taken, and would lose that and
+   report the status it has. */
+static inline bool ssh_session_given_up(const ssh_session_t *ss)
+{
+	return ss->cstate == CS_CLOSING && ss->exit_sent && !ss->exec;
+}
 /* The command of an exec session, NUL-terminated, or NULL: no exec session, its channel has gone, or a NUL in it. */
 const char *ssh_session_command(ssh_session_t *ss);
 err_t ssh_session_disconnect(ssh_session_t *ss);
