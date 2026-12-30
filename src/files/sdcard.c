@@ -2002,6 +2002,7 @@ bool sdcard_mount_retry(void) {
         return card.state.mounted;
     if (detect_says_empty()) {
         last_mount_no_card = true;
+        full_try_at = 0;                    // whatever the last one did, it has gone
         return false;                       // the switch says there's no card: don't try
     }
     quiet = true;
