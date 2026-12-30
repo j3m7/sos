@@ -121,7 +121,10 @@ pr-ready: ready
 
 - **main merged:** whether `origin/main` (fetched first) is in the branch. When it isn't, a
   warning, or a failure on a conflict or when both changed the same file of the firmware or its
-  build ([testing.md](testing.md#merging)). It isn't merged for you.
+  build ([testing.md](testing.md#merging)). A failure ends the run here, with nothing checked. It isn't
+  merged for you.
+- **checkout left alone:** a failure at the end if the commit, a change that isn't committed, a new file
+  or `local.cmake` is another one than at the start: the results would be of a mixed tree.
 - **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
