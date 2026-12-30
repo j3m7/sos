@@ -202,6 +202,8 @@ TEST(more_shows_the_file_and_q_leaves) {
     CHECK(!strcmp(t_line(0), "line 01 of the message"));
     key('d');                                               // d scrolls
     CHECK(!strcmp(t_line(0), "line 12 of the message"));
+    key(KEY_SHIFT_DOWN);                                    // the same as Down here
+    CHECK(!strcmp(t_line(0), "line 13 of the message"));
     CHECK(strstr(status(), MSG) != NULL);                   // `more` shows the path
     key('g');
     CHECK(!strcmp(t_line(0), "line 01 of the message"));

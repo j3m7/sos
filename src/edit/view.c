@@ -12,7 +12,6 @@
 #include "edit/edit.h"
 
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "core/heaptag.h"
@@ -211,7 +210,7 @@ static opened_t file_open(view_t *v, const fs_cred_t *who, const char *path, fs_
     v->file_open = true;
     v->hold = files_hold();
     // A protected file's window stays in SRAM (psram.md §3.3), as the editor's text does. By the
-    // path, not the name shown (`mail read` names a message). path_is_protected() resolves from
+    // path, not the name shown (`man` names a page). path_is_protected() resolves from
     // "/", so a path that isn't absolute counts as protected: SRAM, never less.
     v->internal = path[0] != '/' || path_is_protected(path);
     return OPENED;
@@ -248,7 +247,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
         heap_release(HEAP_EDIT, v);
         return;
     }
-    // The shell's cred: `more`, `man` and `mail read` read as the shell that asked.
+    // The shell's cred: `more` and `man` read as the shell that asked.
     fs_err_t err;
     opened_t r = file_open(v, files_cred(sh), path, &err);
     if (r != OPENED) {

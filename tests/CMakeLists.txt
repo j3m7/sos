@@ -860,7 +860,7 @@ add_executable(test_edit_cmd test_edit_cmd.c ${SOS_ROOT}/src/edit/edit.c ${SOS_R
     ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_edit_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release)
+target_link_options(test_edit_cmd PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME edit_cmd COMMAND test_edit_cmd)
 # And over a PSRAM pool, as the Plus 2 W has (psram.md §3.3, #1167): a plain file's text in the
 # pool, a protected file's in SRAM however spelled, the room from the pool, a full pool's fallback.
@@ -869,7 +869,7 @@ add_executable(test_edit_cmd_psram ${edit_cmd_srcs} ${SOS_PSHEAP_SRC})
 target_include_directories(test_edit_cmd_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1)
-target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release)
+target_link_options(test_edit_cmd_psram PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME edit_cmd_psram COMMAND test_edit_cmd_psram)
 # And as a test build (SOS_TEST_COMMANDS: `mem limit edit`, psram.md phase 5): the cases above plus
 # a raised limit's larger file.
@@ -878,7 +878,7 @@ target_include_directories(test_edit_cmd_limit PRIVATE ${CMAKE_CURRENT_SOURCE_DI
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_edit_cmd_limit PRIVATE SOS_PSHEAP_RESET=1 SOS_EDIT_PSRAM=1
     SOS_TEST_COMMANDS=1)
-target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release)
+target_link_options(test_edit_cmd_limit PRIVATE -Wl,--wrap=heap_release -Wl,--wrap=heap_zalloc_in)
 add_test(NAME edit_cmd_limit COMMAND test_edit_cmd_limit)
 
 # src/edit/fsedit.c: the editor as a view of the full-screen host (#965), opened by a program on

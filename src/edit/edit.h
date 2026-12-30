@@ -4,7 +4,6 @@
 #ifndef SOS_EDIT_H
 #define SOS_EDIT_H
 
-#include "edit/fshost.h"
 #include "shell/shell.h"
 
 #include <stdbool.h>

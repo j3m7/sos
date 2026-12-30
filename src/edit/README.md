@@ -88,9 +88,7 @@ replace questions, and the pager's "Search: " all go through it.
   so paging forward never reads the whole file.
 - **Keys** (less-like): Space/b, j/k, d/u, g/G, Left/Right, `/` and `n`, q; Ctrl-F, Ctrl-Q, Ctrl-C
   and the arrows as in the editor. One status row: name, `lines a-b[/total]` and a percentage or
-  `END`; it shows the search prompt or a message instead. A program that opens the pager on top
-  of its own view (`view.c`, below) can take any of these keys for itself before the pager
-  sees them.
+  `END`; it shows the search prompt or a message instead.
 
 ## `list.c`: a list of rows (pure C, host tested, #966)
 
