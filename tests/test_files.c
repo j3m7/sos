@@ -774,6 +774,26 @@ TEST(a_trailing_slash_on_a_directory_is_taken) {
     CHECK_OUT("x");
 }
 
+// What cp says about its partial copy is what happened to it.
+TEST(cp_says_whether_the_partial_copy_went) {
+    setup();
+    char data[201] = {0};
+    memset(data, 'x', 200);
+    card_add("/big", false, data);
+    fs_mem_read_max(1);
+    fs_mem_fail(FS_MEM_WRITE, 3, FS_IO);
+    run("cp big copy");
+    CHECK(strstr(out, "bytes; partial copy removed\n") != NULL);
+    CHECK(!card_has("/copy.part") && !card_has("/copy"));
+    fs_mem_fail(FS_MEM_WRITE, 3, FS_IO);
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_ROFS);
+    run("cp big copy");
+    CHECK(strstr(out, "bytes; partial copy left in /copy.part: ") != NULL);
+    CHECK(!strstr(out, "removed"));
+    CHECK(card_has("/copy.part"));
+    fs_mem_read_max(0);
+}
+
 // `mv` replaces a file, as GNU mv does. Each case is what coreutils 9.12 did with the same files on
 // a PC (2026-12-30); where this differs, the comment says so.
 static void mv_card(void) {
@@ -2907,6 +2927,7 @@ TEST_MAIN(
 #endif
     RUN(the_commands_change_a_protected_path_as_the_console);
     RUN(a_colon_or_a_control_character_is_a_names_byte);
+    RUN(cp_says_whether_the_partial_copy_went);
     RUN(a_trailing_slash_means_a_directory);
     RUN(a_trailing_slash_on_a_directory_is_taken);
     RUN(tab_lists_a_directory_through_the_layer);

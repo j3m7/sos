@@ -56,6 +56,10 @@ fs_err_t owners_write(const uint8_t id[OWNERS_ID_LEN]);
 // or one that can't be read).
 fs_owners_t owners_read(const uint8_t *ours);
 
+// Why the last owners_mount() couldn't read /sys/owners: FS_OK when it could, or there is no
+// file. Then the card is FS_OWNERS_OTHER to the layer, though nothing says it is another's.
+fs_err_t owners_unread(void);
+
 // The mount's part (sdcard.c, right after the layer mounts): owners_read(), the layer told, and
 // on an adopted card the repair, the users' directories and the sweep. `say` gets each line for
 // the log (NULL: nothing said). Returns what the card is.

@@ -20,6 +20,7 @@
 
 #define FW_RULES        16u                 // about what is for the board
 #define FW_PASS_RULES   8u                  // about what passes through: in every list as many as were saved fit
+#define FW_NOT_JUDGED   (-2)                // in place of a rule's number: it didn't come to the rules
 #define FW_RULE_LEN     12u                 // a rule as saved
 #define FW_PASS_LEN     (FW_RULE_LEN + 5u)  // one about what passes through
 #define FW_RULE_TEXT    96u                 // the longest rule as text, and its end
@@ -141,8 +142,8 @@ bool fw_limit_refusal(fw_limit_t *l, uint32_t now_ms);
 fw_action_t fw_refusal(const fw_packet_t *p);
 
 // All of it. for_us: the packet is for the address of the interface it came in on, not for a
-// broadcast or multicast address, which never draw an answer. *rule as fw_judge(), and -1 if it
-// didn't come to that.
+// broadcast or multicast address, which never draw an answer. *rule as fw_judge(), and
+// FW_NOT_JUDGED if it didn't come to that.
 fw_action_t fw_decide(const fw_set_t *s, fw_limit_t *l, const fw_packet_t *p, fw_socket_t socket,
                       bool for_us, uint32_t now_ms, int *rule);
 
