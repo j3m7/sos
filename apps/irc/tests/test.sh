@@ -142,10 +142,10 @@ $(spell 'later')ctrl-n ?_zed_| ctrl-o ?new show q w o r d ctrl-w ctrl-y ctrl-y e
     has "list$l.out" "ended with 0"
     has "list$l.log" "PRIVMSG #sos later"
     has "list$l.log" "PRIVMSG zed wordword"
-    # A typed line as long as the program takes, and one byte more.
-    session long "$l" "" "?logged_in $(spell '/join #sos')?red x*400 enter ?you_said y*511 enter ?too_long ctrl-u $(spell /quit)" -p -n ann irc.example
+    # A message as long as one can be, and a line one byte longer than the program takes.
+    session long "$l" "" "?logged_in $(spell '/join #sos')?red x*336 enter ?you_said y*511 enter ?too_long ctrl-u $(spell /quit)" -p -n ann irc.example
     has "long$l.out" "ended with 0"
-    has "long$l.log" "PRIVMSG #sos $(printf 'x%.0s' $(seq 400))"
+    has "long$l.log" "PRIVMSG #sos $(printf 'x%.0s' $(seq 336))"
     hasnt "long$l.log" "yy"
     session drop "$l" "" "?logged_in $(spell '/join #sos')?red $(spell drop)?disconnected ctrl-o ?conversations q ?disconnected_| ctrl-q" -p -n ann irc.example
     has "drop$l.out" "ended with 0"
