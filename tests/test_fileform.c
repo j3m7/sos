@@ -64,6 +64,24 @@ TEST(the_three_filters) {
     CHECK_REWRITE("grep -vn 'no route' /a.txt", CAT "grep /a.txt | grep -vn no route", 3);
 }
 
+// Options before or after the files, each value with its option; what the shell can't know, the filter
+// refuses before anything runs.
+TEST(options_of_head_and_wc) {
+    CHECK_REWRITE("head -n 5 /a", CAT "head /a | head -n 5", 3);
+    CHECK_REWRITE("head -5 /a /b", CAT "head /a /b | head -5", 4);
+    CHECK_REWRITE("head /a -n 5 /b", CAT "head /a /b | head -n 5", 4);
+    CHECK_REWRITE("head -n 5 6 /a", CAT "head 6 /a | head -n 5", 4);    // a file named 6
+    CHECK_REWRITE("head -- 5 /a", CAT "head 5 /a | head --", 4);
+    CHECK_REWRITE("head -x /a", CAT "head /a | head -x", 3);
+    CHECK_REWRITE("wc /a -l", CAT "wc /a | wc -l", 3);
+    CHECK_REWRITE("wc -lw -c -- -a | tee /c", CAT "wc -a | wc -lw -c -- | tee /c", 3);
+    CHECK_KEPT("head -n 5");
+    CHECK_KEPT("wc -l");
+    bool done;
+    rewrite("wc a* -l b?", &done);
+    CHECK((w.kind[2] & WORD_GLOB) && (w.kind[3] & WORD_GLOB) && !(w.kind[6] & WORD_GLOB));
+}
+
 // #986: several files, all handed to cat-files, the filter's own words after the pipe.
 TEST(several_files) {
     CHECK_REWRITE("head /a /b", CAT "head /a /b | head", 4);
@@ -160,6 +178,7 @@ TEST(no_room_no_rewrite) {
 
 TEST_MAIN(
     RUN(the_three_filters);
+    RUN(options_of_head_and_wc);
     RUN(several_files);
     RUN(stages_after_are_kept);
     RUN(marks_move_with_their_words);

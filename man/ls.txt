@@ -2,32 +2,37 @@ NAME
     ls - list directories on the SD card
 
 SYNOPSIS
-    ls [-aAlhF1] [<path>...]
+    ls [-aAlnhFdtSr1] [<path>...]
 
 DESCRIPTION
     Lists the names in the directory (the working directory without a path),
     sorted, as GNU ls does: in columns on a terminal, one a line into a pipe
     or a file. Capitals sort before small letters. Names that start with '.'
-    are left out. Options can be joined ('ls -la') and
-    come before the paths; '--' ends them.
+    are left out. Options can be joined ('ls -la') and come before or after
+    the paths; '--' ends them.
 
     -l  a line for each entry: its mode, owner, group, size in bytes, date
         and name
+    -n  the same with the owner and group as numbers
     -h  with -l, sizes in units of 1024, rounded up: 120, 4.0K, 13M
     -a  names that start with '.' too, with '.' (the directory itself) and
         '..' (the one above)
     -A  the same without '.' and '..'
     -F  a mark after the name: '/' a directory, '*' a file marked to run, '@' a
         link
+    -d  a directory itself, not what is in it: 'ls -ld /home/*'
+    -t  the newest first
+    -S  the largest first (of -t and -S the last one counts)
+    -r  the other way round: 'ls -ltr' ends with the newest
     -1  one name a line, on a terminal too
 
-    With several paths, those that are files come first; then each directory
-    after a '<path>:' line, with a blank line before it. One that can't be
-    read is reported, the others are still listed, and the command then
-    counts as failed. A job: it does a little work per pass of the main loop,
-    so the console, SSH and the watchdog keep going, and Ctrl-C stops it. A
-    directory too big to sort in the memory there is comes in several sorted
-    parts, and a message says so.
+    With several paths, those that are files come first (-t, -S and -r order
+    the paths too); then each directory after a '<path>:' line, with a blank
+    line before it. One that can't be read is reported, the others are still
+    listed, and the command then counts as failed. A job: it does a little
+    work per pass of the main loop, so the console, SSH and the watchdog keep
+    going, and Ctrl-C stops it. A directory too big to sort in the memory
+    there is comes in several sorted parts, and a message says so.
 
     A line of -l:
     -rw-r--r-- alice alice 120 Dec 19 10:02 UTC notes

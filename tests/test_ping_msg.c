@@ -33,6 +33,20 @@ TEST(args_host_and_count) {
     CHECK_EQ(count, 65535);
 }
 
+TEST(args_count_as_an_option) {
+    static const char *const forms[] = {"-c 7 h", "-c7 h", "h -c 7", "h -c7", "-c 7 -- h", "-- h 7"};
+    char *host;
+    unsigned count;
+    for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++)
+        CHECK(parse(forms[i], &host, &count) == NULL && count == 7 && !strcmp(host, "h"));
+    static const char *const bad[] = {"-c 7", "-c", "h -c", "-c 0 h", "-c x h", "-c 1 -c 2 h", "-c 1 h 2",
+                                      "h 1 -c 2"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        CHECK(parse(bad[i], &host, &count) != NULL);
+    const char *why = parse("-W 1 h", &host, &count);
+    CHECK(why && strstr(why, "an unknown option"));
+}
+
 TEST(args_refused) {
     char *host;
     unsigned count;
@@ -409,6 +423,7 @@ TEST(summary) {
 
 TEST_MAIN(
     RUN(args_host_and_count);
+    RUN(args_count_as_an_option);
     RUN(args_refused);
     RUN(checksum_rfc1071);
     RUN(request);

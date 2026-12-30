@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     cat <file>...
+    <command> | cat [-] [<file>...]
 
 DESCRIPTION
     Prints the files, one after another, with nothing between them. A file
@@ -11,6 +12,10 @@ DESCRIPTION
     stops it, and a slow SSH client slows it down instead of losing output
     (about 130 KB/s over SSH). For reading a long file a screen at a time,
     with search, use 'more'.
+
+    After a '|' it passes on what comes in: 'x | cat', or with '-' among the
+    files at that place: 'echo title | cat - notes > new'. It has no options
+    ('cat -n' is refused); a file whose name starts with '-': 'cat -- -n'.
 
     On the terminal the file shows as text: controls and escape sequences,
     invalid UTF-8 and invisible or bidi characters show as '.', so nothing in

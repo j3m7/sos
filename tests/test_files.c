@@ -140,8 +140,10 @@ static fs_id_t card_id(const char *path) {
 static unsigned swap_at_read;
 static bool swapped;
 
+static unsigned mounts;
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
+    mounts++;
     return true;
 }
 
@@ -235,6 +237,7 @@ int64_t ls_now(void) {
     return T_NOW;
 }
 
+#define SHELL_PIPE_STUB_OWN_INPUT
 #include "shell_pipe_stub.h"
 
 // The heap as core/heaptag.c reads it (weak there): no limit unless a test sets one.
@@ -517,6 +520,8 @@ TEST(cat_takes_a_quoted_or_escaped_name_with_a_space) {
     CHECK_OUT("hello\n");
 }
 
+#define CAT_USAGE "usage: cat <file>..., or <command> | cat [-] [<file>...]\n"
+
 // The names' copy refused: cat says so.
 TEST(cat_short_of_memory_says_so) {
     setup();
@@ -531,11 +536,11 @@ TEST(cat_takes_files) {
     run("cat my file");             // two names, as in sh
     CHECK_OUT("cat: my: no such file\ncat: file: no such file\n");
     run("cat");
-    CHECK_OUT("usage: cat <file>...\n");
+    CHECK_OUT(CAT_USAGE);
     run("cat ''");                  // an empty word names nothing
-    CHECK_OUT("usage: cat <file>...\n");
+    CHECK_OUT(CAT_USAGE);
     run("cat /plain ''");
-    CHECK_OUT("usage: cat <file>...\n");
+    CHECK_OUT(CAT_USAGE);
     run("cat nothing");
     CHECK_OUT("cat: nothing: no such file\n");
 }
@@ -629,7 +634,7 @@ TEST(file_forms_over_several_files) {
     run("wc /log /plain");
     CHECK_OUT("3 6 26 /log\n1 1 6 /plain\n4 7 32 total\n");
     run("wc /log");
-    CHECK_OUT("3 6 26\n");
+    CHECK_OUT("3 6 26 /log\n");
     run("head 1 /log /plain");
     CHECK_OUT("==> /log <==\nboot ok\n\n==> /plain <==\nplain\n");
     failed_calls = 0;
@@ -1003,6 +1008,10 @@ TEST(a_dotdot_after_what_is_no_directory_is_refused) {
     sh.login_uid = 1000;
     run("cat p/../a");
     CHECK(strstr(out, "cat: p/../a: permission denied") != NULL);
+    failed_calls = 0;
+    run("mkdir -p p/../never p/..");
+    CHECK_OUT("mkdir: p/../never: permission denied\nmkdir: p/..: permission denied\n");
+    CHECK(!card_has("/never") && failed_calls == 2);
     sh.login_uid = SHELL_UID_ROOT;
 }
 
@@ -1122,11 +1131,11 @@ TEST(cd_takes_one_word) {
     CHECK_OUT("");
     CHECK(!card_has("/my file"));
     run("rm");
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("usage: rm [-rfv] <path>...\n");
     run("mkdir");
-    CHECK_OUT("usage: mkdir <dir>...\n");
+    CHECK_OUT("usage: mkdir [-p] <dir>...\n");
     run("mkdir a ''");
-    CHECK_OUT("usage: mkdir <dir>...\n");
+    CHECK_OUT("usage: mkdir [-p] <dir>...\n");
     CHECK(!card_has("/a"));
 }
 
@@ -1248,7 +1257,7 @@ TEST(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out
     CHECK_EQ(record_lines(), 0);
 }
 
-#define LS_USAGE "usage: ls [-aAlhF1] [<path>...]\n"
+#define LS_USAGE "usage: ls [-aAlnhFdtSr1] [<path>...]\n"
 
 TEST(ls_takes_paths) {
     setup();
@@ -1265,8 +1274,196 @@ TEST(ls_takes_paths) {
     CHECK_OUT(LS_USAGE);
     failed_calls = 0;
     run("ls -lx /");
-    CHECK_OUT(LS_USAGE);
+    CHECK_OUT("ls: -x: unknown option\n" LS_USAGE);
     CHECK_EQ(failed_calls, 1);
+}
+
+static void dated(const char *path, const char *data, int64_t sec, uint32_t nsec) {
+    fs_time_t t = {.sec = sec, .nsec = nsec};
+    CHECK_EQ(fs_mem_put(path, data, strlen(data)), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, path, t), FS_OK);
+}
+
+// What GNU ls 9.12 lists for the same files.
+TEST(ls_sorts_by_time_and_size) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/e", true, NULL);
+    dated("/d/a", "1", 1000, 500000000);
+    dated("/d/b", "1", 1000, 700000000);
+    dated("/d/big", "12345", 500, 0);
+    fs_time_t t = {.sec = 2000};
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/d", t), FS_OK);
+    t.sec = 3000;
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/e", t), FS_OK);
+    static const struct { const char *line, *out; } S[] = {
+        {"ls -t /d", "b\na\nbig\n"},      {"ls -S /d", "big\na\nb\n"},   {"ls -rt /d", "big\na\nb\n"},
+        {"ls -rS /d", "b\na\nbig\n"},     {"ls -r /d", "big\nb\na\n"},   {"ls /d -r", "big\nb\na\n"},
+        {"ls -tS /d", "big\na\nb\n"},     {"ls -St /d", "b\na\nbig\n"},
+        {"ls -t /d /e", "/e:\n\n/d:\nb\na\nbig\n"}, {"ls -rt /d /e", "/d:\nbig\na\nb\n\n/e:\n"},
+        {"ls -r /d /e", "/e:\n\n/d:\nbig\nb\na\n"}, {"ls -d /d /e /d/a", "/d\n/d/a\n/e\n"},
+        {"ls -dt /d /e /d/a", "/e\n/d\n/d/a\n"},     {"ls -dr /d /e", "/e\n/d\n"},
+        {"ls -dF /d /e", "/d/\n/e/\n"},  {"ls -d", ".\n"},  {"ls -d /d/", "/d/\n"},  {"ls -d /", "/\n"},
+    };
+    for (size_t i = 0; i < sizeof(S) / sizeof(S[0]); i++) {
+        run(S[i].line);
+        CHECK_OUT(S[i].out);
+    }
+    CHECK(fs_mkdir(&FS_SYSTEM, "/f") == FS_OK && fs_mkdir(&FS_SYSTEM, "/g") == FS_OK);
+    // Each path keeps its own time while they are put in order
+    t.sec = 1000;
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/f", t), FS_OK);
+    t.sec = 2500;
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/g", t), FS_OK);
+    run("ls -t /f /e /d /g");
+    CHECK_OUT("/e:\n\n/g:\n\n/d:\nb\na\nbig\n\n/f:\n");
+    run("ls -t / /d");                          // the root has a time too
+    CHECK(strstr(out, "/d:\nb\na\nbig\n") != NULL && strstr(out, "/:\n") != NULL);
+    run("ls -n /d/a");
+    CHECK(strstr(out, " 0 ") != NULL && strstr(out, "root") == NULL && strstr(out, "/d/a\n") != NULL);
+    failed_calls = 0;
+    run("ls -d /plain/ nothing");
+    CHECK_OUT("ls: /plain/: not a directory\nls: nothing: no such file\n");
+    CHECK(failed_calls > 0);
+}
+
+// An option a command doesn't know is refused, wherever it stands, and nothing is done.
+TEST(unknown_options_are_refused) {
+    setup();
+    static const struct { const char *line, *says; } S[] = {
+        {"cat -n /plain", "cat: -n: unknown option\nusage: cat"},
+        {"cat /plain -n", "cat: -n: unknown option\nusage: cat"},
+        {"cp -r /plain /new", "cp: -r: unknown option\nusage: cp"},
+        {"cp /plain /new -r", "cp: -r: unknown option\nusage: cp"},
+        {"mv -v /plain /new", "mv: -v: unknown option\nusage: mv"},
+        {"mkdir -m /new", "mkdir: -m: unknown option\nusage: mkdir"},
+        {"mkdir --parents /new", "mkdir: --parents: unknown option\nusage: mkdir"},
+        {"rm -rx /plain", "rm: -x: unknown option\nusage: rm"},
+        {"rm /plain --force", "rm: --force: unknown option\nusage: rm"},
+    };
+    for (size_t i = 0; i < sizeof(S) / sizeof(S[0]); i++) {
+        failed_calls = 0;
+        run(S[i].line);
+        CHECK(!strncmp(out, S[i].says, strlen(S[i].says)) && failed_calls == 1);
+        CHECK(sh.job.misused);
+        CHECK(card_has("/plain") && !card_has("/new"));
+    }
+    sh.job.misused = false;
+    run("cat nothing");                         // ran, and failed
+    CHECK(!sh.job.misused);
+    run("mkdir -- -p");
+    CHECK(card_has("/-p"));
+    run("cp -- /plain -n");
+    CHECK(card_has("/-n"));
+    run("cat -- -n");
+    CHECK_OUT("plain\n");
+    run("rm -- -p -n");
+    CHECK(!card_has("/-p") && !card_has("/-n"));
+}
+
+TEST(mkdir_p_makes_what_is_missing) {
+    setup();
+    failed_calls = 0;
+    run("mkdir -p /a/b/c /a/b /a/x");
+    CHECK_OUT("");
+    CHECK(card_has("/a/b/c") && card_has("/a/x") && !failed_calls);
+    run("mkdir -p / . /a/b/c/ rel/one");
+    CHECK_OUT("");
+    CHECK(card_has("/rel/one") && !failed_calls);
+    run("mkdir -p /plain/x /plain /z/y");
+    CHECK_OUT("mkdir: /plain/x: not a directory\nmkdir: /plain: already exists\n");
+    CHECK(card_has("/z/y") && failed_calls == 2);
+    card_add("/longdir", true, NULL);           // one that fails part way: the next from its start
+    card_add("/longdir/f", false, "x");
+    run("mkdir -p /longdir/f/x /q1/r/s/t/u/v");
+    CHECK(card_has("/q1/r/s/t/u/v"));
+    run("mkdir -p /v/w/../x/./y/ /v/new/..");      // by the path as typed: /v/w and /v/new too
+    CHECK_OUT("");
+    CHECK(card_has("/v/w") && card_has("/v/x/y") && card_has("/v/new"));
+    failed_calls = 0;
+    run("mkdir -p /plain/../never /v/..");
+    CHECK_OUT("mkdir: /plain/../never: not a directory\n");
+    CHECK(!card_has("/never") && failed_calls == 1);
+    run("ls -d /v/w/.. /v/none/..");
+    CHECK_OUT("ls: /v/none/..: no such file\n/v/w/..\n");
+    run("ls -t /v/none/.. /");                   // sorted by time, and the root looked at
+    CHECK(!strncmp(out, "ls: /v/none/..: no such file\n", 29));
+    run("mkdir /q/r");                          // without -p as before
+    CHECK(strstr(out, "mkdir: /q/r: ") == out && !card_has("/q"));
+    char deep[200] = "mkdir -p ";               // more parts than one step makes
+    for (int i = 0; i < 40; i++)
+        strcat(deep, "/k");
+    run(deep);
+    CHECK_OUT("");
+    CHECK(card_has(deep + 9));
+}
+
+TEST(rm_f_says_nothing_of_what_is_missing) {
+    setup();
+    failed_calls = 0;
+    run("rm -f nothing /plain/x /no/dir/x 'my file'");
+    CHECK_OUT("");
+    CHECK(!card_has("/my file") && !failed_calls);
+    run("rm -f");
+    CHECK_OUT("");
+    CHECK(!failed_calls);
+    card_add("/d", true, NULL);
+    card_add("/d/x", false, "x");
+    run("rm -f /d");                            // not empty: still said
+    CHECK(strstr(out, "rm: /d: ") == out && failed_calls == 1 && card_has("/d/x"));
+    run("rm -rf /d nothing");
+    CHECK(!card_has("/d") && failed_calls == 1);
+    run("rm -rf /");
+    CHECK(out[0] && failed_calls == 2 && card_has("/plain"));
+}
+
+static const char *piped;                       // what comes in through a pipe, or NULL
+static int piped_end;
+bool shell_input_piped(const shell_t *s) { (void)s; return piped != NULL; }
+int shell_read_in(shell_t *s, void *buf, size_t len) {
+    (void)s;
+    static bool wait;
+    if ((wait = !wait))
+        return 0;                               // every other time none yet
+    size_t k = strlen(piped);
+    if (!k)
+        return piped_end;
+    k = k < 4 && k < len ? k : 4 < len ? 4 : len;
+    memcpy(buf, piped, k);
+    piped += k;
+    return (int)k;
+}
+
+TEST(cat_reads_a_pipe) {
+    setup();
+    piped_end = SHELL_IN_END;
+    failed_calls = 0;
+    card_in = false;                            // no card is needed for it
+    mounts = 0;
+    piped = "what comes in\n";
+    run("cat");
+    CHECK_OUT("what comes in\n");
+    CHECK_EQ(mounts, 0);
+    card_in = true;
+    piped = "x\n";
+    run("cat - /plain");
+    CHECK_OUT("x\nplain\n");
+    piped = "x\n";
+    run("cat /plain - 'my file'");
+    CHECK_OUT("plain\nx\nhello\n");
+    piped = "unread";
+    run("cat /plain");
+    CHECK_OUT("plain\n");
+    CHECK(!failed_calls && !strcmp(piped, "unread"));
+    piped = "half";                             // the command before failed: so does cat
+    piped_end = SHELL_IN_FAILED;
+    run("cat");
+    CHECK_OUT("half");
+    CHECK_EQ(failed_calls, 1);
+    piped = NULL;
+    run("cat - /plain");
+    CHECK_OUT("cat: -: nothing is piped in\nplain\n");
+    CHECK_EQ(failed_calls, 2);
 }
 
 // #986, as GNU ls: the files first, together and as typed, then each directory's listing, in
@@ -2816,7 +3013,7 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     setup();
     messages = failed_calls = 0;
     run("cat '' > /f");                     // usage: an empty word
-    CHECK(strstr(out, "usage: cat <file>...\n") != NULL);
+    CHECK(strstr(out, CAT_USAGE) != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     CHECK(!card_has("/f") || !*card_data("/f"));       // the file got no message text
     messages = failed_calls = 0;
@@ -3301,6 +3498,11 @@ TEST_MAIN(
     RUN(a_root_shells_changes_to_protected_paths_are_recorded);
     RUN(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out);
     RUN(ls_takes_paths);
+    RUN(ls_sorts_by_time_and_size);
+    RUN(unknown_options_are_refused);
+    RUN(mkdir_p_makes_what_is_missing);
+    RUN(rm_f_says_nothing_of_what_is_missing);
+    RUN(cat_reads_a_pipe);
     RUN(chmod_parses_octal_and_symbolic_modes);
     RUN(ls_long_shows_mode_owner_and_group);
     RUN(chmod_changes_modes_for_the_owner_and_root);

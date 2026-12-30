@@ -356,7 +356,7 @@ what is in them, the date from the entry's UTC seconds (0 included) in the saved
   other commands', `-l` has no link count and no `total` line (the file layer gives neither), and
   names aren't quoted.
 
-## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
+## `tail.c`: `tail [-n <n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
 its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f` then

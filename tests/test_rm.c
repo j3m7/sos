@@ -529,9 +529,9 @@ TEST(rm_r_refusals_delete_nothing) {
     run("rm -r /nosuch");
     CHECK_OUT("rm: /nosuch: no such file\n");
     run("rm -x /t");
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("rm: -x: unknown option\nusage: rm [-rfv] <path>...\n");
     run("rm -r");                           // only options: still the usage (#987)
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("usage: rm [-rfv] <path>...\n");
     card_end();
 }
 
@@ -1696,6 +1696,19 @@ TEST(long_names_are_never_cut_from_a_line) {
     card_end();
 }
 
+// "..", as on Linux: what stands left of it must be there, and with -f it is no failure if not.
+TEST(rm_f_says_nothing_of_a_dotdot_from_nowhere) {
+    card();
+    CHECK_EQ(fs_mem_put("/kept", (const uint8_t *)"x", 1), FS_OK);
+    run("rm -f nosuch/../kept kept/../kept");
+    CHECK_OUT("");
+    CHECK_EQ(failed_calls, 0);
+    run("rm nosuch/../kept");
+    CHECK_OUT("rm: nosuch/../kept: no such file\n");
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/kept", &st), FS_OK);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(cp_to_a_254_character_name);
@@ -1742,4 +1755,5 @@ TEST_MAIN(
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
     RUN(a_full_card_says_so);
+    RUN(rm_f_says_nothing_of_a_dotdot_from_nowhere);
 )

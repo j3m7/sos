@@ -401,6 +401,7 @@ set(SOS_SOURCES
     src/shell/question.c
     src/shell/health_job.c
     src/shell/fileform.c
+    src/shell/options.c
     src/shell/pipe.c
     src/shell/words.c
     src/script/script_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
