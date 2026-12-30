@@ -70,7 +70,8 @@ combos=(
     "pico2w-ota:--preset minsize --features-of pico2w-ota"
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
     "permanent:-DSOS_PERMANENT_COMMANDS=ON"
-    "permanent-ota-test:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
+    # Both sets of extra commands in an update slot: no IRC, which others build, or it doesn't fit.
+    "permanent-ota-test:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON -DSOS_FEATURE_IRC=OFF"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
