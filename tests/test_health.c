@@ -454,7 +454,10 @@ TEST(a_job_nobody_steps_is_ended) {
     CHECK(!health_job_is(id));          // the held one's owner leaves the new one alone
     advance_s(60);
     CHECK(health_job_start(HEALTH_JOB_RUN, "ram", NULL, NULL) == NULL);   // no poll in between
-    health_job_step(0, true);
+    CHECK(health_run_now("ram") != NULL);
+    advance_s(60);
+    health_run_now("ram");              // nor in between here
+    CHECK(!health_job_running());
 }
 
 TEST(nothing_polls_while_a_job_runs) {
