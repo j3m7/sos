@@ -629,7 +629,7 @@ typedef struct {
 static const struct { uint8_t type; const char *name; } mbr_types[] = {
     {0x01, "FAT12"}, {0x04, "FAT16"}, {0x06, "FAT16"}, {0x0B, "FAT32"}, {0x0C, "FAT32"},
     {0x0E, "FAT16"}, {0x07, "exFAT or NTFS"}, {0x83, "Linux"}, {0x82, "Linux swap"},
-    {0x05, "extended"}, {0x0F, "extended"}, {0xEE, "GPT protective"}, {0xEF, "EFI system"},
+    {0x05, "extended"}, {0x0F, "extended"}, {0x85, "extended"}, {0xEE, "GPT protective"}, {0xEF, "EFI system"},
     {0xAF, "HFS+"}, {0xA5, "BSD"}, {0xDA, "non-file-system data"},
 };
 
@@ -698,6 +698,31 @@ static bool refuse(bench_whole_t *w, const char *fmt, ...) {
     return true;
 }
 
+// Whether there is an ext4 volume, damaged or not, at `start`; then, or when its superblock can't
+// be read, false with *ok saying what bench_whole_look() returns. `scratch`: a sector.
+static bool no_ext4_at(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf), void *ctx,
+                       uint64_t start, uint8_t *scratch, bench_whole_t *w, bool *ok) {
+    if (!read(ctx, start + 2, 1, scratch)) {
+        snprintf(w->why, sizeof w->why, "sector %llu can't be read",
+                 (unsigned long long)start + 2u);
+        *ok = false;
+        return false;
+    }
+    sb_t sb = superblock_at(scratch);
+    if (sb == SB_NONE)
+        return true;
+    *ok = refuse(w, "the card holds an ext4 volume%s (at sector %llu): 'whole' is for "
+                    "a card with no volume on it (use the card's free blocks)",
+                 sb == SB_ODD ? " whose superblock looks damaged" : "",
+                 (unsigned long long)start);
+    return false;
+}
+
+// The logical partitions of an extended one: a chain of tables (EBRs), each naming its partition
+// from itself and the next table from the extended partition's start. More links than this is a
+// loop or nothing a tool wrote.
+#define WHOLE_LINKS 64
+
 bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t *buf), void *ctx,
                       uint64_t card_sectors, uint32_t card_offset, uint8_t *buf,
                       bench_whole_t *w) {
@@ -754,6 +779,36 @@ bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t 
                 : protective ? "a protective MBR (the card has a GPT)"
                              : "an MBR with no partitions in it";
     }
+    bool ok;
+    unsigned primaries = np;
+    for (unsigned i = 0; i < primaries; i++) {
+        uint8_t t = part[i].mbr_type;
+        if (t != 0x05 && t != 0x0F && t != 0x85)
+            continue;
+        uint64_t base = part[i].start, at = base;
+        for (unsigned link = 0; link < WHOLE_LINKS && at && at < card_sectors; link++) {
+            if (!read(ctx, at, 1, scratch)) {
+                snprintf(w->why, sizeof w->why, "sector %llu can't be read",
+                         (unsigned long long)at);
+                return false;
+            }
+            if (scratch[510] != 0x55 || scratch[511] != 0xAA)
+                break;
+            const uint8_t *log = scratch + 446, *link_ent = scratch + 462;
+            uint8_t type = log[4], next_type = link_ent[4];
+            uint64_t start = at + le32(log + 8), len = le32(log + 12);
+            uint64_t rel = le32(link_ent + 8);
+            at = rel && (next_type == 0x05 || next_type == 0x0F || next_type == 0x85) ? base + rel : 0;
+            if (!type || !len)
+                continue;
+            if (start + 3 < card_sectors && !no_ext4_at(read, ctx, start, scratch, w, &ok))
+                return ok;
+            if (np == WHOLE_PARTS)
+                more++;
+            else
+                part[np++] = (whole_part_t){start, len, mbr_type_name(type), type};
+        }
+    }
     // A GPT: its header is in sector 1 (a protective MBR in sector 0 points at it).
     bool gpt = false;
     if (card_sectors > 34) {
@@ -792,19 +847,9 @@ bool bench_whole_look(bool (*read)(void *ctx, uint64_t lba, uint32_t n, uint8_t 
         if (part[i].len && part[i].start + 3 < card_sectors && ns < WHOLE_PARTS + 1)
             starts[ns++] = part[i].start;
     // An ext4 volume, damaged or not, is not overwritten.
-    for (unsigned i = 0; i < ns; i++) {
-        if (!read(ctx, starts[i] + 2, 1, scratch)) {
-            snprintf(w->why, sizeof w->why, "sector %llu can't be read",
-                     (unsigned long long)starts[i] + 2u);
-            return false;
-        }
-        sb_t sb = superblock_at(scratch);
-        if (sb != SB_NONE)
-            return refuse(w, "the card holds an ext4 volume%s (at sector %llu): 'whole' is for "
-                             "a card with no volume on it (use the card's free blocks)",
-                          sb == SB_ODD ? " whose superblock looks damaged" : "",
-                          (unsigned long long)starts[i]);
-    }
+    for (unsigned i = 0; i < ns; i++)
+        if (!no_ext4_at(read, ctx, starts[i], scratch, w, &ok))
+            return ok;
     // What is there, for the person to read.
     if (table)
         found(w, "sector 0: %s", table);

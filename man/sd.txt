@@ -311,6 +311,9 @@ DESCRIPTION
     log ('dmesg') says what it changed. A home whose owner is someone else
     is left alone, and logged.
 
+    A /sys/owners that can't be read at a mount leaves the card root's alone
+    until the next mount ('sd unmount', 'sd mount'); 'sd info' says so.
+
     'sd adopt' (root) takes a card whose file names another configuration for
     this one, in this order: a home (a directory of /home) is kept only if a
     user of this configuration has both its name and its owner's number;

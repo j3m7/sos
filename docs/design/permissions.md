@@ -303,6 +303,9 @@ Unix's, cut down to what the board has.
   it does nothing. **A gate is the exception**: a missing one is made, but an existing one's
   owner and mode are not put right, since they are root's choice (groups.md §5.2); `sd adopt`
   (§6) is what resets them.
+- **A user's directory is the user's or not there.** It is made and given its owner in
+  `/var/conf/tmp`, which only root enters, and renamed into place: a reset between leaves no
+  directory of root's where the user's should be.
 - **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
   makes them for every user who has none. Neither touches a card that isn't adopted (§6).
   The mail directory is the third only from step 6 of §15: until then mail keeps one tree
@@ -387,7 +390,10 @@ recovery key.
   the card is *not adopted*: root and the firmware use it as always, and every ordinary
   credential is refused on every path, with words that say why (`the card's owners aren't
   this configuration's: root runs 'sd adopt'`, or for a card without the file `the card was
-  made before owners: root copies off and runs 'sd format'`). `sd info` shows the state.
+  made before owners: root copies off and runs 'sd format'`). `sd info` shows the state. A file
+  that can't be read at a mount closes the card the same way until it is mounted again, and is
+  said as that, not as another configuration's: `sd adopt` reads the file again and changes
+  nothing unless it names another.
 - **`sd adopt`** (root), on a card whose file names another configuration, shuts the former
   users' doors, then writes the id. A card without the file it refuses (below):
   - a home is kept only if a user of this configuration has both its name and its owner's

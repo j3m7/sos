@@ -542,7 +542,8 @@ shows where the bench was; the command asks for `yes` first, as `sd trim` does.
 headers and tables before it are left alone), behind a typed `yes` (it destroys what is there).
 A new card is sold formatted (FAT32 or exFAT, under an MBR or a GPT), and benchmarking it is what
 `whole` is for, so those are not refused. What is refused, with no question, is an ext4 volume
-(a superblock at the card's start, or at a partition of the MBR or of the GPT; one whose counts,
+(a superblock at the card's start, or at a partition of the MBR, an extended one's logical
+partitions too, or of the GPT; one whose counts,
 block size or state look damaged too: it is somebody's) and an encryption header (at sector 0,
 or its backup at sector 4096), and so is an encrypted card (the hold's volume offset). Before
 the question the command says what it found, from raw sectors: an MBR with each partition's
