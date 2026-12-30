@@ -1627,6 +1627,13 @@ static const shell_io_t io_backlog = {      // an SSH session whose output is st
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
     .write_space = fake_write_space, .out_backlog = fake_out_backlog, .line_waits = fake_out_backlog,
 };
+// The same as the server has it (session_read()): with a backlog only read_ahead gives what was typed.
+static int held_read(void *ctx, char *buf, int len) { return fake_backlog ? 0 : fake_read(ctx, buf, len); }
+static const shell_io_t io_held = {
+    .name = "ssh", .read = held_read, .read_ahead = fake_read, .write = fake_write, .logout = fake_logout,
+    .crlf = false, .write_space = fake_write_space, .out_backlog = fake_out_backlog,
+    .line_waits = fake_out_backlog,
+};
 
 // A pipeline is set up: filters, or a capture for the pager.
 static bool piped_now(void) {
@@ -7854,7 +7861,7 @@ TEST(ctrl_c_drops_a_line_that_waits) {
 // A command whose output is stuck isn't stepped, but Ctrl-C ends it at once, as on Linux, and Ctrl-Z
 // stops it. What is typed besides is type-ahead as far as that has room; the rest stays in the channel.
 TEST(ctrl_c_ends_a_command_whose_output_is_stuck) {
-    start(&io_backlog);
+    start(&io_held);
     type("src 100000\r");
     int steps = src_steps;
     fake_backlog = true;
@@ -7870,7 +7877,7 @@ TEST(ctrl_c_ends_a_command_whose_output_is_stuck) {
     CHECK(n_executed && !strcmp(executed[n_executed - 1], "l2"));
     for (int i = 0; i < n_executed; i++)
         CHECK(strcmp(executed[i], "l1"));               // it went with the Ctrl-C
-    start(&io_backlog);
+    start(&io_held);
     type("src 100000\r");
     fake_backlog = true;
     char many[1024] = "";
@@ -7882,7 +7889,7 @@ TEST(ctrl_c_ends_a_command_whose_output_is_stuck) {
     fake_backlog = false;
     type("\x03");
     CHECK_EQ(src_cancels, 1);
-    start(&io_backlog);
+    start(&io_held);
     type("src 100000\r");
     fake_backlog = true;
     feed("\x1a");
