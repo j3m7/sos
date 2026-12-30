@@ -282,9 +282,9 @@ cat <<EOF
 To use it on a board:
   1. SFTP:    put $(basename "$out") incoming/roots.pem     ('mkdir incoming' first on a new card)
   2. console: mv /incoming/roots.pem /var/conf/tls/roots.pem
-     A board that has the file refuses the mv: 'rm /var/conf/tls/roots.pem' first. Roots
-     added there with 'tls roots add' go with it. A card without /var/conf/tls: 'mkdir' it
-     first (docs/tls.md, "A bundle made elsewhere").
+     The mv replaces a file the board has, and roots added there with 'tls roots add'
+     go with it. A card without /var/conf/tls: 'mkdir' it first (docs/tls.md, "A bundle
+     made elsewhere").
   3. console: tls roots approve
      Type 'yes' only if the "File SHA-256" it prints is the one above.
 EOF

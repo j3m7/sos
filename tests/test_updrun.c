@@ -130,9 +130,12 @@ bool settings_readable(void) { return readable; }
 static bool owner;
 bool settings_has_owner_secret(void) { return owner; }
 static setrec_status_t network;
+static unsigned lost_id = SETREC_SYSTEM;    // unless `readable`
+static unsigned untried;                // the record that couldn't be tried just now (0: none)
 setrec_status_t settings_record(unsigned id, setrec_info_t *info) {
-    CHECK(id == SETREC_NETWORK && !info);
-    return network;
+    CHECK(!info);
+    return id == SETREC_NETWORK ? network : id == untried ? SETREC_UNTRIED
+           : readable || id != lost_id ? SETREC_OK : SETREC_DAMAGED;
 }
 void settings_after_trial(void) { CHECK(!holding); after++; }
 void hostkey_after_trial(void) { CHECK(!holding); after++; }
@@ -463,6 +466,42 @@ TEST(not_kept_by_hand_without_the_settings) {
     CHECK(updrun_keep("x") == NULL);
 }
 
+// The system record was damaged before the update already: that alone stops neither way of keeping it.
+TEST(settings_that_were_damaged_before) {
+    for (int w = 0; w < 4; w++) {
+        setup(SLOT_A, 12000);
+        boot(SLOT_A);
+        readable = false;
+        updrun_start(SLOT_B, "v9.9.9");
+        CHECK_EQ(rec().had & (UPDTRIAL_HAD_CONFIG | UPDTRIAL_HAD_UNREAD), UPDTRIAL_HAD_CONFIG | UPDTRIAL_HAD_UNREAD);
+        boot(SLOT_B);
+        if (w == 0)
+            CHECK(updrun_keep("x") == NULL);
+        readable = w == 2;                                  // this one can read them, say
+        owner = w != 3;                                     // lost by this one
+        CHECK_EQ(loop_until(301), w == 3);
+        CHECK_EQ(buys, w != 3);
+    }
+    // Only not known at that moment: the new image must read them.
+    for (untried = SETREC_IDENTITY; untried <= SETREC_SYSTEM; untried++) {
+        setup(SLOT_A, 12000);
+        boot(SLOT_A);
+        readable = false;
+        updrun_start(SLOT_B, "v9.9.9");
+        CHECK(!(rec().had & UPDTRIAL_HAD_UNREAD));
+    }
+    // The identity lost: the system record, sealed under it, can't be tried.
+    lost_id = SETREC_IDENTITY;
+    untried = SETREC_SYSTEM;
+    setup(SLOT_A, 12000);
+    boot(SLOT_A);
+    owner = readable = false;
+    updrun_start(SLOT_B, "v9.9.9");
+    CHECK(rec().had & UPDTRIAL_HAD_UNREAD);
+    lost_id = SETREC_SYSTEM;
+    untried = 0;
+}
+
 TEST(a_crash_goes_back) {
     EACH(i, from) {
         setup(from, defs[i]);
@@ -527,4 +566,4 @@ TEST_MAIN(RUN(kept_after_a_minute); RUN(right_whatever_the_rom_does); RUN(confir
           RUN(joining_begins_with_the_update);
     RUN(an_image_that_lost_the_settings);
           RUN(an_image_that_lost_the_network_record); RUN(not_kept_by_hand_without_the_settings);
-          RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)
+          RUN(settings_that_were_damaged_before); RUN(a_crash_goes_back); RUN(by_hand); RUN(what_can_fail_before);)

@@ -32,6 +32,8 @@ __asm__(".globl __flash_binary_end\n.set __flash_binary_end, fake_slot");
 static unsigned writes;
 static bool on_trial;
 static bool broken;                     // the flash takes no more data
+static const uint8_t *worn;             // the sector whose first byte keeps a bit when it is erased
+static const uint8_t *dead;             // the one that doesn't erase at all
 static unsigned power;                  // erases and writes until it is cut
 void flash_range_erase(uint32_t offset, size_t len) {
     CHECK(offset + len <= sizeof(fake_flash));
@@ -40,7 +42,11 @@ void flash_range_erase(uint32_t offset, size_t len) {
     if (!power)
         return;
     power--;
+    if (fake_flash + offset == dead)
+        return;
     memset(fake_flash + offset, 0xff, len);
+    if (fake_flash + offset == worn)
+        fake_flash[offset] = 0xfe;
 }
 void flash_range_program(uint32_t offset, const uint8_t *data, size_t len) {
     CHECK(offset + len <= sizeof(fake_flash));
@@ -101,6 +107,7 @@ static void restart(void) {
 static void setup(void) {
     memset(fake_flash, 0xff, sizeof(fake_flash));
     on_trial = broken = console_only = false;
+    worn = dead = NULL;
     failing = 0;
     restart();
     CHECK(!settings_set(rtc_offset, 5));
@@ -155,6 +162,8 @@ TEST(a_refused_change_leaves_nothing) {
     CHECK_EQ(settings()->rtc_offset, 6);
 }
 
+static const char *open_wg(settings_network_t *net, void *arg);
+
 // One field needs no memory: with none left, a clock's trial must still be recorded (clocks_board.c).
 static bool no_memory;
 void *__real_malloc(size_t n);
@@ -166,6 +175,7 @@ TEST(without_memory) {
     no_memory = true;
     const char *why = settings_change(half_done, NULL);
     const char *one = settings_set(rtc_offset, 7);
+    CHECK(strstr(settings_network_change(open_wg, &(uint8_t){1}), "memory"));
     no_memory = false;
     CHECK(why && strstr(why, "memory"));
     CHECK(!one);
@@ -174,6 +184,53 @@ TEST(without_memory) {
 }
 
 // --- the owner secret ----------------------------------------------------------------------------
+
+// A value that is there already isn't written, whichever way it is set; one that isn't stored is.
+static const char *same_value(sos_config_t *cfg, void *arg) {
+    (void)arg;
+    cfg->rtc_offset = 5;
+    return NULL;
+}
+static const char *mark(settings_identity_t *id, void *arg);
+static const char *cron_off(sos_config_t *cfg, void *arg);
+static uint8_t *sector(unsigned id, unsigned copy);
+
+TEST(the_same_value_again) {
+    uint8_t one = 1;
+    bool held;
+    setup();
+    CHECK(!settings_network_change(open_wg, &one) && !settings_identity_change(mark, NULL));
+    unsigned was = writes;
+    CHECK(!settings_set(rtc_offset, 5) && !settings_change(same_value, NULL));
+    CHECK(!settings_network_change(open_wg, &one) && !settings_identity_change(mark, NULL));
+    CHECK_EQ(writes, was);
+    on_trial = true;                                    // refused as before, not "done"
+    REFUSED(settings_set(rtc_offset, 5), "update keep");
+    on_trial = false;
+    CHECK(!settings_save_again());
+    CHECK_EQ(writes, was + 4);
+
+    // A copy that went bad since is written again.
+    for (unsigned id = SETREC_IDENTITY; id <= SETREC_NETWORK; id++)
+        for (unsigned way = 0; way < (id == SETREC_SYSTEM ? 2 : 1); way++) {
+            sector(id, 1)[40] ^= 1;
+            CHECK(!(id == SETREC_IDENTITY ? settings_identity_change(mark, NULL)
+                    : id == SETREC_NETWORK ? settings_network_change(open_wg, &one)
+                    : way ? settings_change(same_value, NULL) : settings_set(rtc_offset, 5)));
+            CHECK(!memcmp(sector(id, 0), sector(id, 1), SETREC_SECTOR));
+        }
+
+    // In use, but not stored yet: the next save of the same is a real one.
+    for (unsigned way = 0; way < 2; way++) {
+        setup();
+        on_trial = true;
+        CHECK(settings_take_away(cron_off, &(bool){false}, &held) && held);
+        on_trial = false;
+        CHECK(!(way ? settings_change(cron_off, &(bool){false}) : settings_set(cron_off, 1)));
+        restart();
+        CHECK_EQ(settings()->cron_off, 1);
+    }
+}
 
 TEST(no_owner_secret_that_is_not_stored) {
     memset(fake_flash, 0xff, sizeof(fake_flash));
@@ -616,6 +673,57 @@ TEST(setup_is_cancelled) {
     REFUSED(settings_set(rtc_offset, 1), "damaged");
 }
 
+// A sector that no longer erases, met after `config reset` and by the owner after it.
+TEST(a_worn_sector_and_a_new_owner) {
+    uint8_t one = 1, before[CONFIG_OWNER_SECRET_LEN];
+    for (unsigned id = SETREC_SYSTEM; id <= SETREC_NETWORK; id++)
+        for (unsigned copy = 0; copy < 2; copy++) {
+            setup();
+            CHECK(!settings_network_change(open_wg, &one));
+            memcpy(before, settings_owner_secret(), sizeof(before));
+            worn = sector(id, copy);
+            CHECK(!settings_reset());
+            if (copy)
+                restart();
+            // The first copy of a first save is the one that must be written: only this record's own fails.
+            const char *why = settings_set(rtc_offset, 2);
+            CHECK(!why == !(id == SETREC_SYSTEM && copy == 0));
+            CHECK(settings_has_owner_secret() && memcmp(before, settings_owner_secret(), sizeof(before)));
+            CHECK(settings_record_stuck(id) || id == SETREC_SYSTEM);
+            CHECK_EQ(settings_network()->policies, 0);
+            if (id == SETREC_NETWORK && copy) {         // closed, until root's `fw reset`
+                CHECK(strstr(settings_network_change(open_wg, &one), "fw reset"));
+                CHECK(!settings_network_replace(open_wg, &one));
+            }
+            restart();
+            CHECK(settings_has_owner_secret() && memcmp(before, settings_owner_secret(), sizeof(before)));
+            CHECK_EQ(settings()->rtc_offset, why ? 0 : 2);
+            CHECK(settings_network()->policy[0][1] == (id == SETREC_NETWORK && copy));
+        }
+    // The same with the network's record as the new owner's first save.
+    setup();
+    CHECK(!settings_network_change(open_wg, &one));
+    worn = sector(SETREC_NETWORK, 1);
+    CHECK(!settings_reset());
+    one = 0;
+    CHECK(!settings_network_change(open_wg, &one));
+    CHECK(settings_has_owner_secret());
+    one = 1;
+    // Still whole, or the identity's: no new owner, as something could come back.
+    for (unsigned i = 0; i < 4; i++) {
+        setup();
+        CHECK(!settings_network_change(open_wg, &one));
+        if (i < 2)
+            dead = sector(i ? SETREC_SYSTEM : SETREC_NETWORK, 0);
+        else
+            worn = sector(SETREC_IDENTITY, i - 2);
+        CHECK(!settings_reset());
+        CHECK(strstr(settings_set(rtc_offset, 2), "earlier owner") && !settings_has_owner_secret());
+        worn = dead = NULL;
+        CHECK(!settings_set(rtc_offset, 2));
+    }
+}
+
 TEST(reset) {
     setup();
     uint8_t one = 1, before[CONFIG_OWNER_SECRET_LEN];
@@ -834,7 +942,7 @@ TEST(unread) {
     }
 }
 
-TEST_MAIN(RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread); RUN(out_of_bounds_makes_no_owner);
+TEST_MAIN(RUN(the_same_value_again); RUN(a_worn_sector_and_a_new_owner); RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread); RUN(out_of_bounds_makes_no_owner);
           RUN(a_first_save_that_cannot_be_written);
           RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
           RUN(no_owner_secret_that_is_not_stored); RUN(taking_away_holds_until_the_restart);
