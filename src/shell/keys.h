@@ -5,10 +5,12 @@
 #define SOS_KEYS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 // Terminal key decoding. Terminals send special keys as escape sequences: CSI "ESC [ params
 // final" (arrows, Home/End, Delete, PgUp/PgDn, the cursor position report), SS3 "ESC O x"
-// (application-mode arrows, F1-F4) and "ESC x" (Alt+key). keys_feed() takes one input byte at a
+// (application-mode arrows, F1-F4) and "ESC x" (Alt+key). A terminal's answers can also be strings,
+// "ESC ] text", "ESC P text", "ESC ^ text" or "ESC _ text" up to "ESC \\" or BEL: dropped whole. keys_feed() takes one input byte at a
 // time, so a sequence may be split across reads, and turns each complete sequence into one key
 // code. Pure C, host tested.
 
@@ -19,6 +21,9 @@ typedef struct {
                                 // intermediate byte (0x20-0x2f): never a key
     unsigned char skip;         // after ESC: UTF-8 continuation bytes of an Alt+character left
     unsigned short param[2];    // the first two CSI parameters, capped at 9999
+    unsigned short len;         // bytes of a string so far
+    uint32_t now_ms;            // keys_time()'s
+    uint32_t since_ms;          // and when the string began
 } keys_t;
 
 #define KEYS_INIT { 0 }
@@ -87,8 +92,22 @@ enum {
 // recalls history as Up does).
 int keys_unshift(int key);
 
+// A string is dropped to its end, but never for longer than this: what follows counts as typed.
+#define KEYS_STRING_MAX 4096
+#define KEYS_STRING_MS 1000
+// Alt+] and the like begin as a string does. It is one only if a character that terminals begin an
+// answer with follows, and this soon; otherwise the next key counts, as after any Alt+key. Keys that
+// waited while a job ran have no pause between them: Alt+] and then 'l', 'L', 'I' or a digit among
+// those is taken for a string.
+#define KEYS_STRING_START_MS 100
+
+// The time, in ms from any start (it may wrap): before each byte. Without it only the
+// limit in bytes holds.
+void keys_time(keys_t *k, uint32_t now_ms);
+
 // Decode one byte. A control character (below 0x20) in the middle of a sequence abandons the
-// sequence and is returned as itself, so a stray ESC can't swallow Enter or Ctrl-C. Unknown
+// sequence and is returned as itself, so a stray ESC can't swallow Enter or Ctrl-C; in a string only
+// Ctrl-C does. Unknown
 // sequences give KEYS_NONE. A modifier on a known key is ignored, except the ones that make
 // KEY_WORD_*, KEY_CTRL_HOME/END and KEY_SHIFT_* (Shift: keys_unshift() turns those back). Alt+key is dropped whole, a UTF-8 character
 // included, except Alt+B, Alt+F, Alt+D and Alt+Backspace (KEY_WORD_*). A lone Esc can't be told from the start of a

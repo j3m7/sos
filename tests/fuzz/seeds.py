@@ -207,6 +207,7 @@ def ping():
 
 def terminal():
     write("terminal", "keys", b"\x03ls -l\r\x1b[A\x1b[1;5C\x1b[3~\x1bOP\x1b[200~paste\x1b[201~\x1bx\x7f")
+    write("terminal", "strings", b"\x07a\x1b]10;rgb:ff/ff/ff\x07b\x1bP1$r0m\x1b\\\r\x1b_Gi=1;OK\x1b\\\x1b]x\x1b]0;a\rb\x03c")
     write("terminal", "text", b"\x05caf\xc3\xa9 \xe2\x82\xac \xf0\x9f\x98\x80 \xc3 \x1b]0;title\x07\r\n\xed\xa0\x80")
 
 
