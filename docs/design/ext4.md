@@ -1442,7 +1442,9 @@ Writes are the same. 16 directories instead of 8 changed nothing here.
 *Since #1737* it is 16 directories with names up to 64 bytes, where names over 25 bytes weren't
 remembered: 1,280 bytes. That is for walks of trees some 10 levels deep and long names. Card reads
 on the host, 8 blocks, a tree of 10 levels with 40-byte names and 20 files in each: `du` 65 where it
-was 254, `chmod -R` 2,817 (8,509), `rm -r` 1,157 (3,628). A tree deeper than the set is walked as
+was 254, `chmod -R` 2,817 (8,509), `rm -r` 1,157 (3,628). The same tree on a Pico 2 W with an
+encrypted card: `tar xf` 50 s (107), `du` 0.4 s (1.4), `chmod -R` 5.4 s (35.9), `rm -r` 27.9 s
+(43.6); a tree of 2 levels with short names takes as long as before. A tree deeper than the set is walked as
 slowly as before, with the square of its depth. A walk that works from open directories instead of
 whole paths would end that, and was turned down: moved out of the tree by someone else while `rm -r`
 is in it, a directory would be deleted at its new place, where now its old path isn't found.
