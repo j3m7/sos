@@ -36,6 +36,7 @@
 #include "make/make.h"
 #include "script_fake_fs.h"
 #include "stub_glob_fs.h"
+#include "files/glob_fs.h"
 
 // The main loop's check at a pass's end (core/loopwake.h): did a step ask for no sleep? The next
 // pass's start clears it, as loop_pass_begin() does on the board.
@@ -254,6 +255,8 @@ static void fake_raw_key(shell_t *sh, int key, void *arg) {
     if (n_raw_keys < 64)
         raw_keys_got[n_raw_keys] = key;
     n_raw_keys++;
+    if (key == 'F')                     // this one took all a pass has
+        shell_raw_pass_full(sh);
     if (key == 0x11)
         raw_quit = true;
 }
@@ -293,6 +296,9 @@ static char tee_path[PIPE_FILE_PATH];       // the path opened
 static const shell_t *tee_shell;            // the shell it was opened as
 static char tee_checked[PIPE_FILE_PATH];    // the path last checked
 static bool tee_append, tee_refuse, tee_open_now;
+static size_t good_len;                     // what the second file, /good, got
+static int good_dummy;
+static const char *tee_no_open;             // pipe_file_open() fails with this
 static int tee_full_at;                     // the write that would pass this size fails (0: never)
 static int tee_dummy;
 
@@ -309,8 +315,15 @@ bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint
 
 pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card,
                             const char **why) {
-    (void)why;
     CHECK_EQ(card, 1);
+    if (!strcmp(path, "/good")) {              // a second file, which never fails
+        good_len = 0;
+        return (pipe_file_t *)&good_dummy;
+    }
+    if (tee_no_open) {
+        *why = tee_no_open;
+        return NULL;
+    }
     tee_shell = s;
     snprintf(tee_path, sizeof(tee_path), "%s", path);
     tee_append = append;
@@ -321,7 +334,10 @@ pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t 
 }
 
 const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len) {
-    (void)f;
+    if (f == (pipe_file_t *)&good_dummy) {
+        good_len += len;
+        return NULL;
+    }
     if (tee_full_at && tee_len + len > (size_t)tee_full_at)
         return "card full";
     memcpy(tee_card + tee_len, buf, len);
@@ -333,15 +349,30 @@ const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len) {
 static int tee_ticks;                       // pipe_file_tick() calls while the file is open
 
 const char *pipe_file_tick(pipe_file_t *f) {
+    if (f == (pipe_file_t *)&good_dummy)
+        return NULL;
     CHECK(f == (pipe_file_t *)&tee_dummy && tee_open_now);
     tee_ticks++;
     return NULL;
 }
 
+static bool tee_close_fails;
+
+// How the file fails: it can't be opened, a write fails part of the way, or its close does; TEE_OK: none.
+typedef enum { TEE_NO_OPEN, TEE_FULL, TEE_NO_CLOSE, TEE_OK } tee_fail_t;
+static void tee_fails(tee_fail_t how) {
+    tee_len = 0;
+    tee_no_open = how == TEE_NO_OPEN ? "in use" : NULL;
+    tee_full_at = how == TEE_FULL ? 450 : 0;
+    tee_close_fails = how == TEE_NO_CLOSE;
+}
+static const char *const tee_says[] = {"tee: /f: in use\n", "tee: /f: card full\n", "tee: /f: card error\n"};
+
 const char *pipe_file_close(pipe_file_t *f) {
-    (void)f;
+    if (f == (pipe_file_t *)&good_dummy)
+        return NULL;
     tee_open_now = false;
-    return NULL;
+    return tee_close_fails ? "card error" : NULL;
 }
 
 // The pager over a command that still runs (shell_page_growing): a raw-mode job that uses
@@ -831,18 +862,6 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
     return false;
 }
 
-// The command as the fake sees it: its name, then words_join()'s text (as shell.c's handlers
-// get it), e.g. "echo a   b" for `echo "a   b"`.
-// The fake commands flagged SHELL_GLOB (t_files below).
-static bool globbed(const char *name) {
-    static const char *const names[] = {"cat", "head", "grep", "wc", "tar", "jobg", "cp", "mv",
-                                        "rm", NULL};
-    for (int i = 0; names[i]; i++)
-        if (!strcmp(name, names[i]))
-            return true;
-    return false;
-}
-
 // --- scripts run by their name (docs/design/run-by-name.md) ---------------------------------------
 // shell_byname() is the real search and first line (shell/byname.c) over a card that is this table
 // of files; the fake shell_execute() below doesn't know the words "bn-*" or any with a '/', and
@@ -1101,6 +1120,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_bg_command(sh, argc, argv);
         return true;
     }
+    if (!strcmp(argv[0], "flat")) {         // its words as one text, as shell_dispatch() makes it
+        shell_printf(sh, "<%s>\n", words_join(argc, argv));
+        return true;
+    }
     if (!strcmp(argv[0], "heldq")) {        // where its output goes: shell_output_held()
         fake_held = shell_output_held(sh) ? 1 : 0;
         return true;
@@ -1177,17 +1200,13 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         sudo_command(sh, argc, argv);
         return true;
     }
-    const char *args;
-    if (globbed(argv[0])) {             // runv commands: expanded words can't be joined in place
-        size_t len = 0;
-        cmd[0] = '\0';
-        for (int i = 0; i < argc && len < sizeof(cmd) - 1; i++)
-            len += (size_t)snprintf(cmd + len, sizeof(cmd) - len, i ? " %s" : "%s", argv[i]);
-        args = argc > 1 ? cmd + strlen(argv[0]) + 1 : NULL;
-    } else {
-        args = words_join(argc, argv);
-        snprintf(cmd, sizeof(cmd), args ? "%s %s" : "%s", argv[0], args);
-    }
+    size_t len = 0;                         // not in place: expanded words don't lie one after the other
+    cmd[0] = '\0';
+    for (int i = 0; i < argc && len < sizeof(cmd) - 1; i++)
+        len += (size_t)snprintf(cmd + len, sizeof(cmd) - len, i ? " %s" : "%s", argv[i]);
+    const char *args = cmd[strlen(argv[0])] && cmd[strlen(argv[0]) + 1] ? cmd + strlen(argv[0]) + 1 : NULL;    // as words_join()
+    if (!args)
+        cmd[strlen(argv[0])] = '\0';
     if (!strcmp(argv[0], "nosuch"))        // no such command: shell.c's returns false
         return false;
     if (n_executed < 16)
@@ -1464,10 +1483,12 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
+static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // shell_execute() runs it
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
     H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
+    {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     {"rejoin", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_KEEPS}, {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
@@ -2575,6 +2596,93 @@ TEST(pipe_to_more_leaves_a_full_screen_program_alone) {
     CHECK(!shell_job_running(&sh));
     CHECK_EQ(paged_calls, 0);
     CHECK_EQ(raw_keys_got[0], 'x');
+}
+
+// A key handler that says its pass is full gets the keys after that one in the next pass: all of
+// them, in order, those still in the channel behind them.
+TEST(a_full_raw_pass_keeps_the_keys_after_it_for_the_next) {
+    start(&io_plain);
+    type("raw\r");
+    char in[80];
+    for (int i = 0; i < 60; i++)
+        in[i] = (char)('a' + i % 26);
+    in[3] = in[40] = 'F';
+    fake.in = in;
+    fake.in_len = 60;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 4);
+    CHECK_EQ(fake.in_pos, 32);              // one read: the rest waits in the channel
+    shell_poll(&sh);                        // what was held, then the channel again
+    CHECK_EQ(n_raw_keys, 41);
+    shell_poll(&sh);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 60);
+    CHECK_EQ(sh.ahead.len, 0);
+    for (int i = 0; i < 60; i++)
+        CHECK_EQ(raw_keys_got[i], in[i]);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// The same for keys typed behind the command, and a key split over two passes.
+TEST(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole) {
+    start(&io_plain);
+    type("raw\raFb\x1b[AF\x1b[Bc");
+    type("");
+    CHECK_EQ(n_raw_keys, 2);
+    type("");
+    CHECK_EQ(n_raw_keys, 5);
+    type("");
+    CHECK_EQ(n_raw_keys, 7);
+    static const int want[] = {'a', 'F', 'b', KEY_UP, 'F', KEY_DOWN, 'c'};
+    for (int i = 0; i < 7; i++)
+        CHECK_EQ(raw_keys_got[i], want[i]);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// A command line that waits for the output before it, its program's keys behind it in the same
+// read: they are the program's, all of them and in order, whatever a pass leaves, none a command.
+TEST(keys_behind_a_line_that_waits_reach_its_program) {
+    start(&io_backlog);
+    fake_backlog = true;
+    char in[400] = "raw\r";
+    int at = (int)strlen(in);
+    for (int i = 0; i < 300; i++)
+        in[at + i] = (char)('a' + i % 26);
+    in[at + 3] = in[at + 200] = 'F';
+    in[at + 299] = '\x11';
+    fake.in = in;
+    fake.in_len = (size_t)at + 300;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    fake_backlog = false;
+    for (int i = 0; i < 40 && (i < 1 || shell_job_running(&sh)); i++)
+        shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(n_raw_keys, 300);
+    for (int i = 0; i < 64; i++)
+        CHECK_EQ(raw_keys_got[i], in[at + i]);
+    CHECK_EQ(n_executed, 1);
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK_EQ(sh.le.len, 0);
+}
+
+// Keys waiting for a full-screen program that is ended are not the prompt's.
+TEST(keys_held_for_an_ended_program_go_with_it) {
+    start(&io_plain);
+    type("raw\r");
+    type("Fecho hi\r");
+    CHECK(sh.ahead.len > 0);
+    sh.job.elevated = SHELL_ELEVATED_LEFT;
+    clear_out();
+    type("");
+    type("");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK(strstr(fake.out, "echo") == NULL);
 }
 
 TEST(pipe_to_more_drops_input_typed_during_the_job) {
@@ -5078,21 +5186,103 @@ TEST(glob_no_match_and_mixed_quotes) {
     CHECK_EQ(n_executed, 2);
 }
 
-// §3.1: never the text of grep, an option, a stage's words or a command without SHELL_GLOB; a
-// line with no pattern where one expands reads nothing.
-TEST(glob_only_where_a_path_is_expected) {
-    static const char *const card[] = {"/a1", "/-n", "/x.log", NULL};
+// §3.1: every bare word: a command's that takes no paths, grep's text, an option, a filter's; a quoted one never.
+// A line with no pattern reads nothing.
+TEST(glob_in_every_bare_word) {
+    static const char *const card[] = {"/a1", "/a2", "/-n", "/x.log", NULL};
     start(&io_plain);
     stub_glob_fs_set(card);
+    (void)stub_glob_fs_asked();
     type("cat /a\r");
-    type("echo a* ?\r");
-    type("cat /x | grep a*\r");
-    type("cat -* /x\r");
+    type("echo 'a*' \"?\" \\*\r");
     CHECK_EQ(stub_glob_fs_opens(), 0);
-    CHECK(!strcmp(executed[1], "echo a* ?"));
-    CHECK(!strcmp(executed[3], "cat -* /x"));
-    type("grep -n a* *.log\r");
-    CHECK(!strcmp(executed[4], FILEFORM_CAT " grep x.log"));
+    CHECK_EQ(stub_glob_fs_asked(), -1);
+    CHECK(!strcmp(executed[1], "echo a* ? *"));
+    type("echo a* ? b*\r");
+    CHECK(!strcmp(executed[2], "echo a1 a2 ? b*"));       // no match: as typed
+    CHECK_EQ(stub_glob_fs_asked(), GLOB_CARD_MOUNTED);
+    type("cat -* /x\r");
+    CHECK(!strcmp(executed[3], "cat ./-n /x"));
+    CHECK_EQ(stub_glob_fs_asked(), GLOB_CARD_NEEDED);
+    type("grep -n a* *.log\r");                 // its text is the first match, the rest are files
+    CHECK(!strcmp(executed[4], FILEFORM_CAT " grep a2 x.log"));
+    (void)stub_glob_fs_asked();
+    type("cat /x | grep x*\r");
+    CHECK_EQ(stub_glob_fs_asked(), GLOB_CARD_MOUNTED);
+    type("lua t.lua *.log\r");
+    CHECK_EQ(stub_glob_fs_asked(), GLOB_CARD_QUIET);
+    CHECK(!strcmp(executed[n_executed - 1], "lua t.lua x.log"));
+    type("rejoin a*\r");                        // kept for later: as typed
+    CHECK(strstr(fake.out, "[a*]") != NULL);
+    CHECK_EQ(stub_glob_fs_asked(), -1);
+}
+
+// A word that isn't a file command's stays as typed when it can't be looked up, and the line runs: no card,
+// a directory that can't be read or is too large, too many names, a quoted star beside a bare one.
+// A pattern that starts with '-' is no option: the words that must match one name still must.
+TEST(glob_a_pattern_with_a_dash_is_no_option) {
+    static const char *const card[] = {"/-a\r", "/-b", "/b1.tgz", "/b2.tgz", "/czf", "/src", NULL};
+    static const char *const lines[][2] = {
+        {"cp -*\r", "ambiguous destination: -*\n"},
+        {"mv src -*\r", "ambiguous destination: -*\n"},
+        {"tar cf -* src\r", "ambiguous archive: -*\n"},
+        {"tar c* b*.tgz src\r", "ambiguous archive: b*.tgz\n"},
+        {"tar b* src\r", "ambiguous archive: b*\n"},
+        {"echo x | tee -*\r", "ambiguous redirect: -*\n"},
+    };
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        clear_out();
+        feed(lines[i][0]);
+        idle(2);
+        CHECK_EQ(n_executed, 0);
+        CHECK(strstr(fake.out, lines[i][1]) != NULL);
+    }
+    stub_glob_fs_set(NULL);
+}
+
+TEST(glob_other_words_stay_as_typed) {
+    static char names[1100][16];
+    static const char *card[1102];
+    card[0] = "/big/";
+    for (int i = 1; i < 1100; i++) {
+        snprintf(names[i], sizeof(names[i]), "/big/%04d", i);
+        card[i] = names[i];
+    }
+    card[1100] = "/one";
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    type("echo /big/x* o*\r");
+    CHECK(!strcmp(executed[0], "echo /big/x* o*"));       // the line's 1,024 entries are read
+    card[300] = NULL;                           // 299 names
+    type("echo /big/* z\r");
+    CHECK(!strcmp(executed[1], "echo /big/* z"));
+    type("echo \"*\"* *\"?\"\r");
+    CHECK(!strcmp(executed[2], "echo ** *?"));
+    stub_glob_fs_set(glob_logs);
+    stub_glob_fs_bad("/logs/", 1);
+    type("echo /logs/* *.txt\r");               // and the next word is looked up
+    CHECK(!strcmp(executed[3], "echo /logs/* c.txt"));
+    stub_glob_fs_set(glob_logs);
+    stub_glob_fs_fail(true);
+    clear_out();
+    type("echo *\r");
+    CHECK(!strcmp(executed[4], "echo *"));
+    CHECK(!strstr(fake.out, "no card"));
+    type("cat *\r");
+    CHECK(strstr(fake.out, "no card\n") != NULL);
+    stub_glob_fs_fail(false);
+    sram_only();
+    glob_heap_left = 0;
+    type("echo *.log\r");
+    glob_heap_left = -1;
+    sram_done();
+    CHECK(!strcmp(executed[5], "echo *.log"));
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    clear_out();
+    type("echo x > *.log\r");                   // the file a line writes is one, always
+    CHECK(strstr(fake.out, "ambiguous redirect: *.log\n") != NULL);
 }
 
 // §3.4, §6: a limit refuses the whole line; so does a card that can't be mounted.
@@ -5121,7 +5311,7 @@ TEST(glob_limits_refuse_the_line) {
     clear_out();
     card[256] = NULL;                           // 255 names: 256 words with cat, no more
     type("cat /big/* a b c\r");
-    CHECK_OUT("cat /big/* a b c\ntoo many words once expanded (256 in a line at most)\nsos> ");
+    CHECK_OUT("cat /big/* a b c\ntoo many matches: /big/* (256 words in a line at most)\nsos> ");
     clear_out();
     CHECK_EQ(n_executed, 0);
     type("cat /big/*\r");
@@ -8236,6 +8426,117 @@ TEST(a_failed_command_with_its_output_whole_before_a_reader) {
     run_out(10);
     CHECK_HAS("rd: input failed\n/f: incomplete, ");
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A `>` or tee file that can't be opened, written to its end or closed: the line has failed, wherever it runs.
+TEST(a_file_that_cant_be_written_fails_the_line) {
+    static const char *const lines[] = {"src 900 > /f", "src 900 >> /f", "srcbad > /f", "src 900 | tee /f",
+                                        "src 900 | tee /f | wc", "src 900 | tee /f | rd",
+                                        "src 900 | tee /f | rdecho | rd"};
+    char line[80];
+    for (tee_fail_t how = 0; how < TEE_OK; how++)
+        for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+            start(&io_plain);
+            tee_fails(how);
+            snprintf(line, sizeof(line), "time %s\r", lines[i]);
+            feed(line);
+            run_out(20);
+            CHECK_HAS(tee_says[how]);
+            CHECK_HAS(" s (failed)\n");
+            CHECK(sh.job.failed);
+            CHECK_LACKS("incomplete");
+            if (!strcmp(lines[i], "src 900 | tee /f | rd")) {
+                if (how == TEE_NO_CLOSE)
+                    CHECK_HAS("rd: 900 bytes\n");       // all of it came by
+                else
+                    CHECK_LACKS(" bytes\n");            // it was cut, and the reader knows
+            }
+            clear_out();
+            tee_fails(how);
+            snprintf(line, sizeof(line), "%s &\r", lines[i]);
+            feed(line);
+            idle(20);
+            feed("\r");
+            CHECK_HAS("[1] failed: ");
+            clear_out();
+            char script[96];
+            snprintf(script, sizeof(script), "%s\nsay second\n", lines[i]);
+            ff_put("/x.sh", script);
+            tee_fails(how);
+            type("sh x.sh\r");
+            run_out(40);
+            CHECK_HAS("sh: x.sh:1: ");
+            CHECK_HAS("failed; stopped\n");
+            CHECK_LACKS("second");
+            CHECK(sh.job.failed);
+            clear_out();
+            tee_fails(TEE_OK);
+            type("src 900 > /f\r");                     // the next line starts afresh
+            run_out(20);
+            CHECK(!sh.job.failed);
+            CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+        }
+}
+
+// Another file of the line whose /f can't be written is said to be incomplete just when it is.
+TEST(the_other_file_of_a_line_whose_file_cant_be_written) {
+    static const struct { const char *line; size_t whole; } l[] = {
+        {"src 900 | tee /f > /good", 900}, {"src 900 | tee /good > /f", 900}, {"src 900 | tail | tee /f > /good", 0},
+        {"src 900 | wc | tee /f > /good", 0}, {"say a | tee /f > /good", 8}, {"say a | tee /good > /f", 8},
+        {"src 20000 | tee /good | rdecho > /f", 20000}, {"src 900 | tee /f | rdecho > /good", 0},
+        {"src 900 | tee /good | tee /f | rd", 900},
+    };
+    char line[80];
+    for (tee_fail_t how = 0; how < TEE_OK; how++)
+        for (size_t i = 0; i < sizeof(l) / sizeof(l[0]); i++)
+            for (int script = 0; script < 2; script++) {
+                start(&io_plain);
+                size_t whole = l[i].whole;
+                snprintf(line, sizeof(line), "%s\r", l[i].line);
+                if (!whole) {                   // what a filter makes of it: as without /f's failure
+                    tee_fails(TEE_OK);
+                    good_len = 0;
+                    feed(line);
+                    run_out(60);
+                    whole = good_len;
+                    clear_out();
+                }
+                tee_fails(how);
+                if (how == TEE_FULL && whole < 450)
+                    tee_full_at = 3;            // a short one: not even that fits
+                good_len = 0;
+                if (script) {
+                    line[strlen(line) - 1] = '\n';
+                    ff_put("/x.sh", line);
+                    snprintf(line, sizeof(line), "sh x.sh\r");
+                }
+                feed(line);
+                run_out(60);
+                CHECK_HAS(tee_says[how]);
+                bool said = strstr(fake.out, "/good: incomplete") != NULL;
+                if (said != (good_len < whole))
+                    fprintf(stderr, "%s (%d): /good has %zu of %zu\n", l[i].line, how, good_len, whole);
+                CHECK_EQ(said, good_len < whole);
+                tee_fails(TEE_OK);
+            }
+}
+
+// A captured line (`watch`) reports it as its own, and the job that captures hasn't failed.
+TEST(a_captured_line_whose_file_cant_be_written) {
+    for (tee_fail_t how = 0; how < TEE_OK; how++) {
+        start(&io_plain);
+        tee_fails(how);
+        char *text = NULL;
+        size_t len = 0;
+        bool failed = false;
+        const char *why = NULL;
+        sh.job.failed = false;
+        CHECK_EQ(capture("src 900 > /f", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+        CHECK(failed);
+        CHECK(!sh.job.failed);
+        heap_release(HEAP_EDIT, text);
+        tee_fails(TEE_OK);
+    }
 }
 
 // A script's own `>` file: cut only if the line that failed was writing to it and was cut.
@@ -11831,6 +12132,18 @@ TEST(make_runs_its_recipes_lines) {
     idle(20);
     CHECK(!strcmp(tee_card, "fails\nfails\n"));
     CHECK_HAS("bad: failed; stopped\n");
+    // A recipe whose file can't be written stops make.
+    ff_put("/w.mk", "all:\n\tsrc 900 > /f\n\tsay second\n");
+    for (tee_fail_t how = 0; how < TEE_OK; how++) {
+        clear_out();
+        tee_fails(how);
+        type("make -f w.mk\r");
+        idle(20);
+        CHECK_HAS(tee_says[how]);
+        CHECK_HAS("failed; stopped\n");
+        CHECK_LACKS("<say second>");
+    }
+    tee_fails(TEE_OK);
     // From a script; and a recipe's script that comes back to make.
     clear_out();
     ff_put("/x.sh", "make one\nmake in\nsay no\n");
@@ -13314,6 +13627,139 @@ TEST(tab_scripts_cost_nothing_with_no_card_or_after_a_non_command_word) {
     CHECK_EQ(bn_lists, 0);
 }
 
+static const char *const glob_bin[] = {"/var/", "/var/bin/", "/var/bin/bn-lua", "/var/bin/bn-lux", "/var/bin/bn-sh", "/a.log",
+                                       "/b.log", "/?", NULL};
+
+// A command's own name: the first match is the command, the others its first words. A name that is a command as it
+// stands is no pattern (`?`); what the other words are goes by the command that runs.
+TEST(glob_a_commands_name) {
+    static const char *const card[] = {"/cp", "/a.txt", "/b.txt", "/x", "/y", NULL};
+    bn_as("alice", 1000, "/");
+    stub_glob_fs_set(glob_bin);
+    type("/var/bin/bn-lua* *.log\r");
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|a.log|b.log"));
+    type("/var/bin/bn-lu* z\r");
+    CHECK(!strcmp(bn_ran[1], "lua|/var/bin/bn-lua|/var/bin/bn-lux|z"));
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    clear_out();
+    type("/var/bin/no*\r");
+    CHECK_HAS("/var/bin/no*: unknown command");
+    type("?\r");
+    CHECK(n_executed && !strcmp(executed[n_executed - 1], "?"));
+    stub_glob_fs_set(card);
+    clear_out();
+    type("c* *.txt\r");
+    CHECK_HAS("ambiguous destination: *.txt");
+    type("cat /x | gre? x\r");                  // not a file there: said, nothing runs
+    CHECK_HAS("gre?");
+}
+
+// In a script the name is checked as the line starts, by the same rules as one that is typed there.
+TEST(glob_a_commands_name_in_a_script) {
+    static const char *const card[] = {"/var/", "/var/bin/", "/var/bin/bn-lua", "/admincmd", "/more", NULL};
+    bn_as("alice", 1000, "/");
+    stub_glob_fs_set(card);
+    ff_reset();
+    ff_put("/s", "/var/bin/bn-l* 1\nadmin*\nsay not-reached\n");
+    type("sh /s\r");
+    idle(20);
+    CHECK(!strcmp(bn_ran[0], "lua|/var/bin/bn-lua|1"));
+    CHECK_HAS("admincmd: needs root");
+    CHECK(!strstr(fake.out, "not-reached"));
+    clear_out();
+    ff_put("/s", "mor? /x\nsay not-reached\n");
+    type("sh /s\r");
+    idle(20);
+    CHECK_HAS("more needs the screen");
+    CHECK(!strstr(fake.out, "not-reached"));
+}
+
+// The log has the line as typed; what the name came to is on a line of its own.
+TEST(glob_a_commands_name_after_sudo) {
+    static const char *const card[] = {"/who", NULL};
+    start_sudo(&io_sudo);
+    log_init(&log_hooks);
+    log_set_history_level(SOS_LOG_DEBUG);
+    stub_glob_fs_set(card);
+    type("sudo wh*\r");
+    type("right\r");
+    idle(6);
+    CHECK_EQ(logged("sudo: wh*"), 1);
+    CHECK_EQ(logged("sudo: the pattern in that name gave who"), 1);
+}
+
+// With a later command's name a pattern the log has them all.
+TEST(glob_a_later_commands_name_after_sudo) {
+    static const char *const card[] = {"/rd", NULL};
+    start_sudo(&io_sudo);
+    log_init(&log_hooks);
+    log_set_history_level(SOS_LOG_DEBUG);
+    stub_glob_fs_set(card);
+    type("sudo sync 5 | r?\r");
+    type("right\r");
+    idle(6);
+    CHECK_EQ(logged("sudo: the pattern in that name gave sync | rd"), 1);
+    shell_end(&sh);
+    shell_forget(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// Jobs go on behind a locked console: a file command of theirs is one all the same.
+TEST(glob_in_a_script_behind_a_locked_console) {
+    static const char *const card[] = {"/a.bak", "/b.bak", NULL};
+    start(&io_plain);
+    stub_glob_fs_set(card);
+    ff_put("/x.sh", "nap 100\nmv *.bak\n");
+    type("sh x.sh &\r");
+    no_tables = true;
+    fake_now_us += 1000000;
+    idle(20);
+    no_tables = false;
+    for (int i = 0; i < n_executed; i++)
+        CHECK(strncmp(executed[i], "mv", 2));
+    fake_now_us += 1000000;
+    idle(20);
+    type("fg\r");
+    CHECK_HAS("ambiguous destination: *.bak\n");
+    shell_end(&sh);
+    shell_forget(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// A command that gets its words as one text gets the names in it, up to the length of a line.
+TEST(glob_words_of_a_command_that_takes_one_text) {
+    static char names[60][16];
+    static const char *card[61];
+    start(&io_plain);
+    stub_glob_fs_set(glob_logs);
+    type("flat  a  *.log  'x  y' *.txt\r");
+    CHECK_OUT("flat  a  *.log  'x  y' *.txt\n<a B.log a.log x  y c.txt>\nsos> ");
+    for (int i = 0; i < 60; i++) {
+        snprintf(names[i], sizeof(names[i]), "/n%06d", i);
+        card[i] = names[i];
+    }
+    stub_glob_fs_set(card);
+    clear_out();
+    type("flat *\r");
+    CHECK_HAS("too long for this command");
+    CHECK(!strstr(fake.out, "<"));
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// More words than a typed line can have.
+TEST(glob_a_program_gets_every_name) {
+    static char names[60][16];
+    static const char *card[61];
+    for (int i = 0; i < 60; i++) {
+        snprintf(names[i], sizeof(names[i]), "/n%02d", i);
+        card[i] = names[i];
+    }
+    bn_as("alice", 1000, "/");
+    stub_glob_fs_set(card);
+    type("bn-lua *\r");
+    CHECK(strstr(bn_ran[0], "|n00|n01|") && strstr(bn_ran[0], "|n59"));
+}
+
 TEST_MAIN(
     OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
@@ -13426,6 +13872,10 @@ TEST_MAIN(
     RUN(pipe_to_more_with_nothing_says_so);
     RUN(pipe_to_more_lets_a_question_through);
     RUN(pipe_to_more_leaves_a_full_screen_program_alone);
+    RUN(a_full_raw_pass_keeps_the_keys_after_it_for_the_next);
+    RUN(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole);
+    RUN(keys_behind_a_line_that_waits_reach_its_program);
+    RUN(keys_held_for_an_ended_program_go_with_it);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
     RUN(pipe_to_more_on_a_locked_console_runs_plain);
@@ -13440,6 +13890,9 @@ TEST_MAIN(
     RUN(chain_q_drains_into_an_earlier_file);
     RUN(pipe_to_tee_refused_runs_nothing);
     RUN(pipe_to_tee_write_error_ends_the_job_once);
+    RUN(a_file_that_cant_be_written_fails_the_line);
+    RUN(the_other_file_of_a_line_whose_file_cant_be_written);
+    RUN(a_captured_line_whose_file_cant_be_written);
     RUN(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file);
     RUN(pipe_to_more_on_a_command_that_ends_the_session);
     RUN(pipe_to_more_ends_with_the_session);
@@ -13516,7 +13969,16 @@ TEST_MAIN(
     RUN(glob_destination_names_one_file);
     RUN(glob_option_and_count_names_get_dot_slash);
     RUN(glob_no_match_and_mixed_quotes);
-    RUN(glob_only_where_a_path_is_expected);
+    RUN(glob_in_every_bare_word);
+    RUN(glob_a_pattern_with_a_dash_is_no_option);
+    RUN(glob_other_words_stay_as_typed);
+    RUN(glob_a_commands_name);
+    RUN(glob_a_commands_name_in_a_script);
+    RUN(glob_a_commands_name_after_sudo);
+    RUN(glob_a_later_commands_name_after_sudo);
+    RUN(glob_in_a_script_behind_a_locked_console);
+    RUN(glob_words_of_a_command_that_takes_one_text);
+    RUN(glob_a_program_gets_every_name);
     RUN(glob_limits_refuse_the_line);
     RUN(glob_in_script_and_capture_lines);
     RUN(glob_block_lives_with_the_line);

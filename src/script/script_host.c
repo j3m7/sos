@@ -2493,11 +2493,29 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     bool bg = false;
     int nargs = 0;                              // the words after <file>: the script's (#1135)
     char **args = NULL;
+    char *joined = NULL;                        // the code, of several words
     if (opt && !strcmp(opt, l->code_opt)) {
         // The code is free text: the words after -e, single-spaced (`lua -e print(1 +  1)`), or
         // one quoted word kept as it is (`lua -e 'print("a  b")'`).
-        code = words_join(argc - 1, argv + 1);
-        if (!code) {
+        // Not words_join(): names in place of a pattern don't lie one after the other.
+        size_t len = 0;
+        for (int i = 2; i < argc; i++)
+            len += strlen(argv[i]) + 1;
+        code = argc == 3 ? argv[2] : NULL;
+        if (argc > 3) {
+            joined = heap_alloc(HEAP_LUA, len);
+            if (!joined) {
+                shell_eprintf(sh, "%s: out of memory\n", l->name);
+                shell_job_failed(sh);
+                return;
+            }
+            size_t at = 0;
+            for (int i = 2; i < argc; i++)
+                at += (size_t)snprintf(joined + at, len - at, "%s%s", i > 2 ? " " : "", argv[i]);
+            code = joined;
+        }
+        if (!code || !*code) {
+            heap_release(HEAP_LUA, joined);
             shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s <code>\n", l->name, l->code_opt);
             shell_job_failed(sh);
             return;
@@ -2543,6 +2561,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     bool piped = !bg && (code || file) && shell_input_piped(sh);
     job_t *j = NULL;
     err = start_job(l, sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, &o, &j);
+    heap_release(HEAP_LUA, joined);             // the script has its own
     if (!err && !j)                     // never: a start gives an error or a script
         err = SCRIPT_START_REFUSED;
     if (err) {
