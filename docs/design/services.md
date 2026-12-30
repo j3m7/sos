@@ -37,7 +37,7 @@ knows who asks from the place, never from the request.
 **Rules for core 0:**
 
 - What a service says is input to be checked, or is trusted for that one connection only.
-- The service stands still while its call is served. Core 0 copies what it checks, and checks the copy.
+- The service stands still while its call is served; the decoder may go on, since nothing it can change meanwhile is relied on (service-places.md §2.1). Core 0 copies what it checks, and checks the copy.
 - An address in a call lies in the service's own block, or it is refused.
 - A check that vouches for something (a signature, a hash, a login) stays on core 0.
 - A service's memory is cleared before it starts and when it ends.
@@ -53,7 +53,7 @@ knows who asks from the place, never from the request.
 
 - **Decompression:** `gunzip`, `tar`, `unzip`, `pkg`, `man`, `http` and the time zones all call one decoder, which answers at once today. They have to be able to wait for it, and more than one can want it at a time.
 - **TLS:** `tls.c` keeps its functions, which can answer "not yet" already. Its users don't notice.
-- **SSH** is planned after [processes.md](processes.md) §6.1, with the limits named there: core 0 signs and core 0 checks the login. wolfSSH needs a patch for it. Its design note settles it (§6.1's question is still open).
+- **SSH** is planned after [processes.md](processes.md) §6.1, with the limits named there: core 0 signs and core 0 checks the login. wolfSSH needs a patch for it. Its design note settles it (question 8 in §10 there is still open).
 - **Web server:** one process for all of its connections, since it handles public pages only.
 
 ## 4. Places, turns, memory
@@ -76,12 +76,12 @@ If they can't be made to, SSH doesn't move.
 |---|---|---|
 | SSH session with its shell | 30 KB (*board*) | about 54 KB (*estimated*) |
 | TLS connection | up to 47 KB while it opens (*board*) | about 59 KB while it is open (*estimated*) |
-| Decompression | 7 KB, and 32 in PSRAM | about 20 KB, and 32 in PSRAM (*estimated*) |
+| Decompression | 7 KB, and 32 in PSRAM | about 24 KB, and 32 in PSRAM (*estimated*) |
 | Web server | small | about 20 KB (*estimated*) |
 
 About 312 KB are there when core 1 is up (*worked out*), of which the firmware keeps 64 free for logins and TLS. Six SSH sessions, as today, don't fit then. How many do is open (§9).
 
-**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: up to 6 % of an unpack, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
+**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: 6 to 8 % of an unpack to files with one buffer, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
 work at once, some of it may come back.
 
 ## 5. The steps
@@ -90,11 +90,12 @@ Each leaves main working, and the work can stop after any of them. One at a time
 
 | | What | Starts when |
 |---|---|---|
-| 1 | Places for services, and decompression as the first one | a script runs beside programs (its PR 4), and the user has approved the design |
+| 1 | Places for services, and decompression as the first one: [service-places.md](service-places.md) | a script runs beside programs (its PR 4), and the user has approved the design |
 | 2 | Services first, with their share; card jobs give way | after 1 |
 | 3 | TLS | the user decides with step 1's figures |
 | 4 | SSH: first the login's check on core 0, then shell sessions, then file transfer | after 3, and the open questions of §9 |
 | 5 | The web server | after 4 |
+| Follow-up | **The parsers for tar and zip,** beside the decoder in its process | at any time after 1; its place in the order isn't decided |
 
 **What step 1 has to show:** the cost of a request in real use, how much the two cores slow each other (they share the flash's cache, and a busy script slows a hash on core 0 to a third, *board*), and what a service costs in memory and flash.
 
@@ -137,6 +138,7 @@ The user, 2026-12-29:
 3. **Services first, at most half of core 1** while programs or scripts want it too. Decompression counts as a user's work (§4).
 4. **The Pico 2 W keeps today's way,** from the same source, and the documentation says plainly what that means.
 5. **The order of §5.** TLS is decided on with step 1's figures.
+6. **The parsers for tar and zip stay on core 0 in step 1** and move in a later step. In the end all of this is to run in processes.
 
 **Open, until there are figures. Nothing is built on either:**
 
