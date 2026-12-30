@@ -67,7 +67,9 @@ combos=(
     "pico2w-ota:--preset minsize --features-of pico2w-ota"
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
     "permanent:-DSOS_PERMANENT_COMMANDS=ON"
-    # Not both in one image: the slot has no room for that, and no board runs it.
+    # With the test commands too (what only both bring, `crash keymode` for one) where there is room: the image for
+    # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
+    "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
     "permanent-ota:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON"
     "pico2w-ota-test:--preset minsize --features-of pico2w-ota -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
