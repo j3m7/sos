@@ -6,7 +6,10 @@
     tools/lint-app-versions.py [<ref>]
 
 Published is what the branch of packages has: <ref>, or else origin/packages. Without that ref nothing is, and the
-check passes. No network: fetch the branch first (`git fetch origin packages`).
+check passes. No network: fetch the branch first (`git fetch origin +refs/heads/packages:refs/remotes/origin/packages`).
+
+Packages are published from main. A release branch keeps the numbers it was cut with, under which main may have
+published more since, so nothing is compared there, nor for a pull request into one.
 
 A package of Lua and other files is compared as pack.py would make it: PKG, with every file's hash. A program in C
 isn't built here: its PKG's first lines, and its sources against the published source packages, its own and the one
@@ -41,6 +44,14 @@ def git(*args):
 def have(ref):
     return subprocess.run(["git", "-C", TOP, "rev-parse", "--verify", "-q", ref + "^{commit}"], check=False,
                           capture_output=True).returncode == 0
+
+
+def release_branch():
+    """The release branch this is, or that the pull request goes into; else None."""
+    head = subprocess.run(["git", "-C", TOP, "symbolic-ref", "-q", "--short", "HEAD"], check=False,
+                          capture_output=True).stdout.decode().strip()
+    names = (os.environ.get("GITHUB_BASE_REF", ""), os.environ.get("GITHUB_REF_NAME", ""), head)
+    return next((n for n in names if n.startswith("release/")), None)
 
 
 def number(version):
@@ -110,7 +121,7 @@ def source_differences(ref, r, version):
         def ours(files, skip=made_places(recipe) + not_ours):
             return {p: d for p, d in files.items() if counts(p) and not p.startswith(skip)}
         changed += differences(ours(pack.source_files(recipe, made=False)), ours(old))
-    return changed
+    return sorted(set(changed))     # a file can be in both
 
 
 def app_differences(ref, app, r, archive):
@@ -147,6 +158,9 @@ def main():
         if sys.argv[1:]:
             sys.exit(f"lint-app-versions: no {ref} here")
         print("lint-app-versions: no origin/packages here: nothing published to compare with")
+        return
+    if release_branch():
+        print(f"lint-app-versions: {release_branch()}: packages are published from main, nothing compared here")
         return
     try:
         there = published(ref)
