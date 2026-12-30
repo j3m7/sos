@@ -41,7 +41,7 @@
 #define CARD_CONF           CARD_VAR "/conf"        // settings: root only
 #define CARD_TLS_DIR        CARD_CONF "/tls"
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
-#define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // an account's file: <this>/<uid>/<name> (src/mail/)
+#define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // an account's file: <this>/<uid>/<name> (apps/mail/proto/)
 #define CARD_HTTPD_CONF     CARD_CONF "/httpd.conf"  // the web server's rules (httpd/httpd_rules.c)
 #define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (src/pkg/): root's
 #define CARD_PKG_KEYS       CARD_PKG_CONF "/keys"   // ... the keys trusted to sign them

@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "mail/imap.h"
+#include "proto/imap.h"
 
 #define SHOWN (3 * IMAP_TOKEN_MAX + 8)
 

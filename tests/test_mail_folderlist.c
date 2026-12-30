@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
+// apps/mail/proto/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/folderlist.h"
-#include "mail/imap.h"
+#include "proto/folderlist.h"
+#include "proto/imap.h"
 
 #include "test.h"
 

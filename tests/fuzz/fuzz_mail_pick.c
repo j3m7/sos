@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// mail_folder_pick() (src/mail/folder.c) over any LIST: what a sync pushes to (email-sync.md
+// mail_folder_pick() (apps/mail/proto/folder.c) over any LIST: what a sync pushes to (email-sync.md
 // §6a). The input builds up to 12 LIST entries, each with attributes and a name (near misses of
 // "Trash" and the targets: prefixes, case, a trailing space, CR, LF or NUL inside, or raw input
 // bytes), packed back to back in one buffer of exactly their size with no NUL between them, as
@@ -21,8 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/folder.h"
-#include "mail/imap.h"
+#include "proto/folder.h"
+#include "proto/imap.h"
 
 #include "fuzz.h"
 

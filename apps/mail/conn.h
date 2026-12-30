@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 // For whoever asked. While it waits for the server it calls `wait`, if there is one: with `keys` also as soon as the open screen has
 // a key, and says so: `key`. True from it stops the work at the next point where that loses nothing, up to a few messages later.

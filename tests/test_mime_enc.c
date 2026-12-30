@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_enc.c: base64 (RFC 4648's vectors), quoted-printable (line lengths, soft breaks,
+// apps/mail/proto/mime_enc.c: base64 (RFC 4648's vectors), quoted-printable (line lengths, soft breaks,
 // trailing white space, round trips) and header text (RFC 2047 words: their sizes, folding, whole
 // characters; display names).
 
@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/mime_enc.h"
+#include "proto/mime_enc.h"
 
 #include "test.h"
 

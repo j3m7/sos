@@ -23,7 +23,7 @@ done
 (cd "$work/root" && find . -type f -printf '%P\n' | LC_ALL=C sort > "$work/list")
 cp "$work/list" "$work/root/list"
 grep '^mime/' "$work/list" > "$work/fixtures"
-source=("$sos"/src/mail/mime_{text,parse,hdr,html,cs,qp,b64}.c "$sos/src/files/path.c" "$sos/src/shell/termtext.c")
+source=("$sos"/apps/mail/proto/mime_{text,parse,hdr,html,cs,qp,b64}.c "$sos/src/files/path.c" "$sos/src/shell/termtext.c")
 pc=(gcc -std=gnu11 -Wall -Wextra -Werror -O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=all "-I$sos/src" "${source[@]}")
 "${pc[@]}" "$app/tests/check.c" -o "$work/check"
 "${pc[@]}" "$app/view.c" -o "$work/view"

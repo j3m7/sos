@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/folder.c with any server name. Input: [delimiter][name...]. Checked: a name that maps
+// apps/mail/proto/folder.c with any server name. Input: [delimiter][name...]. Checked: a name that maps
 // gives "" (INBOX) or "." + levels that pass path_remote_name_check() and hold no '/'; and the
 // mapping is reversible: undoing the %XX escapes level by level gives back the decoded server
 // name, levels joined with its delimiter (so two server names never share a directory).
@@ -11,8 +11,8 @@
 #include <string.h>
 
 #include "files/path.h"
-#include "mail/folder.h"
-#include "mail/mutf7.h"
+#include "proto/folder.h"
+#include "proto/mutf7.h"
 
 #include "fuzz.h"
 

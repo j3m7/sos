@@ -16,12 +16,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "mail/header.h"
-#include "mail/imap.h"
-#include "mail/maildir.h"
-#include "mail/mime.h"
-#include "mail/mime_text.h"
-#include "mail/reply.h"
+#include "proto/header.h"
+#include "proto/imap.h"
+#include "proto/maildir.h"
+#include "proto/mime.h"
+#include "proto/mime_text.h"
+#include "proto/reply.h"
 #include "render.h"
 #include "store.h"
 

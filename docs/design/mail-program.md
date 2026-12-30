@@ -263,7 +263,7 @@ the request, with its target, the one of a move. To ask anew or to take it back 
 that was meant for elsewhere. After a cut
 between the server's answer and that memory, or a lost answer, a second copy can still be made.
 **The index, as written** (`apps/mail/index.c`): a summary is made from the message as it comes, in memory, by the firmware's code
-(`src/mail/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
+(`apps/mail/proto/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
 at the next sync. An index that can't be read or written never fails a sync. The records stay on the card: in memory is which message has one and where
 (16 KB), and a few blocks of 4 KB. The file isn't kept open, so a sync can replace it while the reader shows it; a record that isn't where it was is
 looked for anew. The reader keeps all of them in memory too, up to 352 KB, while that much is free: it gives them back before it opens a message,
@@ -341,7 +341,7 @@ showed:* if a server announces a size that is far too small, only the message's 
 file for the whole message.
 
 **Tags and the limit in the reader:** `t T ;` and `l` as in the firmware's (mail-reader-2.md §4, §6), with its code for the limit's words
-(`src/mail/limit.c`). `;` with `d u s N F` changes the tagged messages one after another, each as the key alone does, so there is nothing
+(`apps/mail/proto/limit.c`). `;` with `d u s N F` changes the tagged messages one after another, each as the key alone does, so there is nothing
 to finish afterwards if it is stopped (`q`) or the card goes: those that are done are done. Both are kept by UID, and go with a change of folder.
 One with two files is left for a sync and the others are done. On dev-3, in a folder of 2,000: a limit by the subject 0.4 s; the 139 it showed
 deleted, undeleted, flagged and unflagged in 2.1 to 2.5 s each.

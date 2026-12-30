@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_text.c: a stored message as text, with the fixtures of tests/data/mime/ and
+// apps/mail/proto/mime_text.c: a stored message as text, with the fixtures of tests/data/mime/ and
 // messages made here: the header block, the part chosen (D3), the part list, TEXT_ONLY and
 // HEADER_ONLY. Every message is fed as apps/mail/render.c feeds it, once in 4 KB pieces and once
 // a byte at a time, and the two texts must be the same.
@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime_text.h"
+#include "proto/mime_text.h"
 #include "test.h"
 
 // --- a render -------------------------------------------------------------------------------------

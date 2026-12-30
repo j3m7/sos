@@ -3,7 +3,7 @@
 //
 // apps/mail/sync.c, the mail program's, against a hostile server (mail_fake_server.c), over files in a directory of the PC's. The
 // input chooses the folder, up to three syncs, what the user and other clients do between them, what happens to the state's file, and
-// what each answer of the server does wrong. src/mail/sync.c has fuzz_mail_sync.c.
+// what each answer of the server does wrong. apps/mail/proto/sync.c has fuzz_mail_sync.c.
 //
 // After each sync, abort() unless:
 // - the state parses, but for damage of this input's own that no sync has replaced yet;
@@ -25,8 +25,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "mail/imap.h"
-#include "mail/maildir.h"
+#include "proto/imap.h"
+#include "proto/maildir.h"
 #include "mail_fake_server.h"
 #include "store.h"
 #include "sync.h"

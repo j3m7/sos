@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_html.c: HTML to text for display (docs/design/email-mime.md §6). Every vector
+// apps/mail/proto/mime_html.c: HTML to text for display (docs/design/email-mime.md §6). Every vector
 // is fed whole and in pieces of every size, which must give the same text.
 
 #include <string.h>
 
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "test.h"
 

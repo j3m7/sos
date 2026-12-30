@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/draft.c: drafts as `mail send` reads them (docs/design/email-send.md §3): what's
+// apps/mail/proto/draft.c: drafts as `mail send` reads them (docs/design/email-send.md §3): what's
 // parsed, fed whole and split at every point; the body handed on; every refusal and cap.
 
 #define _GNU_SOURCE
@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/draft.h"
+#include "proto/draft.h"
 
 #include "test.h"
 

@@ -51,7 +51,7 @@ unless the user asked for that. When in doubt, take the shortest test that shows
 A change that is all in `apps/` or `sdk/` needs only its own tests, and `just lint`: `just test-apps` for the apps in
 Lua, `just test-sdk` for `sdk/` and the apps in C. A change to `src/native/`, to
 `src/core/core1_regions.*` (the emulator builds it) or to the headers C programs share needs `just test-sdk` too, and so does one to the
-sources mail's viewer is built from (`src/mail/mime*`, `src/files/path.*`, `src/shell/termtext.*`). The host tests build
+sources mail's viewer is built from (`apps/mail/proto/mime*`, `src/files/path.*`, `src/shell/termtext.*`). The host tests build
 some sources in `apps/` too (`apps/mail/*.c`, `apps/irc/irc_*.c`): a change to one needs those tests.
 
 ## The slow ext4 sweeps

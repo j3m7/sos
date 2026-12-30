@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 #include "box.h"
-#include "mail/imap.h"
+#include "proto/imap.h"
 #include "test.h"
 
 #define UV 7

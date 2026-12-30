@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A small IMAP server for host tests of src/mail/: it answers each command line as it arrives,
+// A small IMAP server for host tests of apps/mail/proto/: it answers each command line as it arrives,
 // from a message list the test (or fuzzer) changes between syncs, and can lie in the ways a
 // broken or hostile server does. test_mail_sync.c and fuzz_mail_sync.c drive the sync engine
 // against it; the connection is a mail_io_t (fake_imap_io()).
@@ -20,7 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 #define FAKE_IMAP_MSGS_MAX 128
 #define FAKE_IMAP_TEXT_MAX 200

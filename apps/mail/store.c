@@ -14,8 +14,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "mail/imap.h"
-#include "mail/maildir.h"
+#include "proto/imap.h"
+#include "proto/maildir.h"
 
 static const char magic[] = "SOSMST3\n";
 #define MAGIC_LEN 8

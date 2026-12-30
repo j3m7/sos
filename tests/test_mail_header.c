@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/header.c: header fields and dates for `mail list`.
+// apps/mail/proto/header.c: header fields and dates for `mail list`.
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/header.h"
+#include "proto/header.h"
 
 #include "test.h"
 

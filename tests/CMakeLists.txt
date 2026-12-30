@@ -11,6 +11,8 @@ enable_testing()
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)      # for tools/tidy.sh
 set(SOS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
+# The mail program's protocol and message code (apps/mail/proto) is included as "proto/<file>".
+include_directories(${SOS_ROOT}/apps/mail)
 
 option(SOS_TEST_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" ON)
 # The firmware's warnings (cmake/warnings.cmake); third-party libraries below turn them off (-w).
@@ -577,12 +579,12 @@ add_executable(test_lineedit_render test_lineedit_render.c ${SOS_ROOT}/src/shell
 target_include_directories(test_lineedit_render PRIVATE ${SOS_ROOT}/src)
 add_test(NAME lineedit_render COMMAND test_lineedit_render)
 
-# src/mail/: IMAP responses, commands and folder names (docs/design/email.md, #374).
-add_executable(test_imap test_imap.c ${SOS_ROOT}/src/mail/imap_parse.c
-    ${SOS_ROOT}/src/mail/imap_cmd.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
+# apps/mail/proto/: IMAP responses, commands and folder names (docs/design/email.md, #374).
+add_executable(test_imap test_imap.c ${SOS_ROOT}/apps/mail/proto/imap_parse.c
+    ${SOS_ROOT}/apps/mail/proto/imap_cmd.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
-# src/mail/mailpath.c: the resolver and the paths of a user's accounts (permissions.md §9).
+# apps/mail/proto/mailpath.c: the resolver and the paths of a user's accounts (permissions.md §9).
 # src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
 add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
@@ -729,87 +731,87 @@ add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
 add_test(NAME poweroff COMMAND test_poweroff)
 
-add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+add_executable(test_mail_session test_mail_session.c ${SOS_ROOT}/apps/mail/proto/session.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c
+    ${SOS_ROOT}/apps/mail/proto/imap_parse.c ${SOS_ROOT}/apps/mail/proto/imap_cmd.c)
 target_include_directories(test_mail_session PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_session COMMAND test_mail_session)
-# src/mail/smtp_reply.c and smtp.c: SMTP replies, and a submission session against a small
+# apps/mail/proto/smtp_reply.c and smtp.c: SMTP replies, and a submission session against a small
 # server (smtp_fake_server.c) (docs/design/email-send.md §5).
-# src/mail/mime_enc.c: base64, quoted-printable and RFC 2047 encoders (email-send.md §4).
-add_executable(test_mime_enc test_mime_enc.c ${SOS_ROOT}/src/mail/mime_enc.c)
+# apps/mail/proto/mime_enc.c: base64, quoted-printable and RFC 2047 encoders (email-send.md §4).
+add_executable(test_mime_enc test_mime_enc.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c)
 target_include_directories(test_mime_enc PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mime_enc COMMAND test_mime_enc)
-# src/mail/draft.c: drafts as mail send reads them (docs/design/email-send.md §3).
-add_executable(test_mail_draft test_mail_draft.c ${SOS_ROOT}/src/mail/draft.c)
+# apps/mail/proto/draft.c: drafts as mail send reads them (docs/design/email-send.md §3).
+add_executable(test_mail_draft test_mail_draft.c ${SOS_ROOT}/apps/mail/proto/draft.c)
 target_include_directories(test_mail_draft PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_draft COMMAND test_mail_draft)
-# src/mail/reply.c, reply_mark.c: mail reply's draft and mark (email-send.md §8).
-set(MAIL_REPLY_SOURCES ${SOS_ROOT}/src/mail/reply.c ${SOS_ROOT}/src/mail/reply_mark.c
-    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+# apps/mail/proto/reply.c, reply_mark.c: mail reply's draft and mark (email-send.md §8).
+set(MAIL_REPLY_SOURCES ${SOS_ROOT}/apps/mail/proto/reply.c ${SOS_ROOT}/apps/mail/proto/reply_mark.c
+    ${SOS_ROOT}/apps/mail/proto/draft.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c
+    ${SOS_ROOT}/apps/mail/proto/maildir.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 add_executable(test_mail_reply test_mail_reply.c ${MAIL_REPLY_SOURCES})
 target_include_directories(test_mail_reply PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_mail_reply PRIVATE -Wl,--wrap=malloc)
 add_test(NAME mail_reply COMMAND test_mail_reply)
-# src/mail/message.c: the message mail send builds from a draft (email-send.md §4).
-add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/src/mail/message.c
-    ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c
-    ${SOS_ROOT}/src/mail/header.c)
+# apps/mail/proto/message.c: the message mail send builds from a draft (email-send.md §4).
+add_executable(test_mail_message test_mail_message.c ${SOS_ROOT}/apps/mail/proto/message.c
+    ${SOS_ROOT}/apps/mail/proto/draft.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/apps/mail/proto/header.c)
 target_include_directories(test_mail_message PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_message COMMAND test_mail_message)
-add_executable(test_smtp_reply test_smtp_reply.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+add_executable(test_smtp_reply test_smtp_reply.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c)
 target_include_directories(test_smtp_reply PRIVATE ${SOS_ROOT}/src)
 add_test(NAME smtp_reply COMMAND test_smtp_reply)
-add_executable(test_smtp test_smtp.c smtp_fake_server.c ${SOS_ROOT}/src/mail/smtp.c
-    ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
+add_executable(test_smtp test_smtp.c smtp_fake_server.c ${SOS_ROOT}/apps/mail/proto/smtp.c
+    ${SOS_ROOT}/apps/mail/proto/smtp_reply.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c)
 target_include_directories(test_smtp PRIVATE ${SOS_ROOT}/src)
 add_test(NAME smtp COMMAND test_smtp)
-# src/mail/starttls.c: asking for TLS in the clear, and smtp.c after it (email.md §10).
-add_executable(test_starttls test_starttls.c smtp_fake_server.c ${SOS_ROOT}/src/mail/starttls.c
-    ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c ${SOS_ROOT}/src/mail/mime_enc.c)
+# apps/mail/proto/starttls.c: asking for TLS in the clear, and smtp.c after it (email.md §10).
+add_executable(test_starttls test_starttls.c smtp_fake_server.c ${SOS_ROOT}/apps/mail/proto/starttls.c
+    ${SOS_ROOT}/apps/mail/proto/smtp.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c)
 target_include_directories(test_starttls PRIVATE ${SOS_ROOT}/src)
 add_test(NAME starttls COMMAND test_starttls)
-add_executable(test_mail_maildir test_mail_maildir.c ${SOS_ROOT}/src/mail/maildir.c)
+add_executable(test_mail_maildir test_mail_maildir.c ${SOS_ROOT}/apps/mail/proto/maildir.c)
 target_include_directories(test_mail_maildir PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_maildir COMMAND test_mail_maildir)
-add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/src/mail/header.c
+add_executable(test_mail_header test_mail_header.c ${SOS_ROOT}/apps/mail/proto/header.c
     ${SOS_ROOT}/src/time/timeconv.c)
 target_include_directories(test_mail_header PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_header COMMAND test_mail_header)
-# src/mail/summary.c, index.c: what `mail list` shows of a message and the folder's index of it
+# apps/mail/proto/summary.c, index.c: what `mail list` shows of a message and the folder's index of it
 # (#961), the streaming header scan checked against mail_header_field().
-set(MAIL_SUMMARY_SOURCES ${SOS_ROOT}/src/mail/summary.c ${SOS_ROOT}/src/mail/index.c
-    ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/mail/mime_hdr.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
-    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+set(MAIL_SUMMARY_SOURCES ${SOS_ROOT}/apps/mail/proto/summary.c ${SOS_ROOT}/apps/mail/proto/index.c
+    ${SOS_ROOT}/apps/mail/proto/header.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c
+    ${SOS_ROOT}/apps/mail/proto/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 add_executable(test_mail_index test_mail_index.c ${MAIL_SUMMARY_SOURCES})
 target_include_directories(test_mail_index PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_index COMMAND test_mail_index)
-# src/mail/mime_*.c: MIME decoding for reading stored mail (docs/design/email-mime.md, #374).
-add_executable(test_mime_codec test_mime_codec.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c)
+# apps/mail/proto/mime_*.c: MIME decoding for reading stored mail (docs/design/email-mime.md, #374).
+add_executable(test_mime_codec test_mime_codec.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c)
 target_include_directories(test_mime_codec PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mime_codec COMMAND test_mime_codec)
-add_executable(test_mime_html test_mime_html.c ${SOS_ROOT}/src/mail/mime_html.c)
+add_executable(test_mime_html test_mime_html.c ${SOS_ROOT}/apps/mail/proto/mime_html.c)
 target_include_directories(test_mime_html PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mime_html COMMAND test_mime_html)
-add_executable(test_mime_hdr test_mime_hdr.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
-    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+add_executable(test_mime_hdr test_mime_hdr.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c
+    ${SOS_ROOT}/apps/mail/proto/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mime_hdr PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mime_hdr COMMAND test_mime_hdr)
-add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c
-    ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/apps/mail/proto/mime_parse.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c
+    ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_parse COMMAND test_mime_parse)
-# src/mail/mime_text.c: a stored message as text for reading (email-mime.md §7).
-add_executable(test_mime_text test_mime_text.c ${SOS_ROOT}/src/mail/mime_text.c ${SOS_ROOT}/src/mail/mime_parse.c
-    ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+# apps/mail/proto/mime_text.c: a stored message as text for reading (email-mime.md §7).
+add_executable(test_mime_text test_mime_text.c ${SOS_ROOT}/apps/mail/proto/mime_text.c ${SOS_ROOT}/apps/mail/proto/mime_parse.c
+    ${SOS_ROOT}/apps/mail/proto/mime_html.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mime_text PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_text PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_text COMMAND test_mime_text)
-# src/mail/limit.c: the words of the mail reader's limit (mail-reader-2.md §6).
-add_executable(test_mail_limit test_mail_limit.c ${SOS_ROOT}/src/mail/limit.c)
+# apps/mail/proto/limit.c: the words of the mail reader's limit (mail-reader-2.md §6).
+add_executable(test_mail_limit test_mail_limit.c ${SOS_ROOT}/apps/mail/proto/limit.c)
 target_include_directories(test_mail_limit PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_limit COMMAND test_mail_limit)
 
@@ -2199,7 +2201,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
             ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
             ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
             ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
-            ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
+            ${SOS_ROOT}/apps/mail/proto/starttls.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c)
         target_include_directories(test_tls_conn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/tls_conn
             ${CMAKE_CURRENT_SOURCE_DIR}/stubs/lwip_fake ${SOS_ROOT}/src ${SOS_ROOT}/src/ssh/pico-sshd/include)
         target_link_libraries(test_tls_conn PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
@@ -2631,36 +2633,36 @@ target_link_libraries(test_lua_file PRIVATE lua_host)
 add_test(NAME lua_file COMMAND test_lua_file)
 
 
-# src/mail/folder.c: folder names on the card.
-add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/src/mail/folder.c
-    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+# apps/mail/proto/folder.c: folder names on the card.
+add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/apps/mail/proto/folder.c
+    ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 target_include_directories(test_mail_folder PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folder COMMAND test_mail_folder)
 
-# src/mail/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
-add_executable(test_mail_folderlist test_mail_folderlist.c ${SOS_ROOT}/src/mail/folderlist.c)
+# apps/mail/proto/folderlist.c: the server's folders kept on the card (mail-reader-2.md §2).
+add_executable(test_mail_folderlist test_mail_folderlist.c ${SOS_ROOT}/apps/mail/proto/folderlist.c)
 target_include_directories(test_mail_folderlist PRIVATE ${SOS_ROOT}/src)
 add_test(NAME mail_folderlist COMMAND test_mail_folderlist)
 # apps/mail/store.c and sync.c, the mail program's: over the PC's files, with every call that changes one wrapped, so that
 # a sync can be cut before it or another program can come between.
 add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
     ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES}
-    ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
-    ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+    ${SOS_ROOT}/apps/mail/proto/maildir.c ${SOS_ROOT}/apps/mail/proto/session.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c
+    ${SOS_ROOT}/apps/mail/proto/imap_parse.c ${SOS_ROOT}/apps/mail/proto/imap_cmd.c)
 target_include_directories(test_mail_app_sync PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 target_link_options(test_mail_app_sync PRIVATE -Wl,--wrap=malloc,--wrap=open,--wrap=close,--wrap=read,--wrap=write,--wrap=rename,--wrap=unlink,--wrap=mkdir,--wrap=opendir)
 add_test(NAME mail_app_sync COMMAND test_mail_app_sync)
 add_executable(test_mail_app_box test_mail_app_box.c ${SOS_ROOT}/apps/mail/box.c ${SOS_ROOT}/apps/mail/store.c
-    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c)
+    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/apps/mail/proto/maildir.c)
 target_include_directories(test_mail_app_box PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 target_link_options(test_mail_app_box PRIVATE -Wl,--wrap=rename)
 add_test(NAME mail_app_box COMMAND test_mail_app_box)
 add_executable(test_mail_app_drafts test_mail_app_drafts.c ${SOS_ROOT}/apps/mail/drafts.c ${SOS_ROOT}/apps/mail/render.c
-    ${SOS_ROOT}/apps/mail/store.c ${MAIL_REPLY_SOURCES} ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/mail/mime_text.c
-    ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_html.c)
+    ${SOS_ROOT}/apps/mail/store.c ${MAIL_REPLY_SOURCES} ${SOS_ROOT}/apps/mail/proto/header.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/apps/mail/proto/mime_text.c
+    ${SOS_ROOT}/apps/mail/proto/mime_parse.c ${SOS_ROOT}/apps/mail/proto/mime_html.c)
 target_include_directories(test_mail_app_drafts PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 add_test(NAME mail_app_drafts COMMAND test_mail_app_drafts)
-add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c ${SOS_ROOT}/src/mail/draft.c)
+add_executable(test_mail_app_settings test_mail_app_settings.c ${SOS_ROOT}/apps/mail/settings.c ${SOS_ROOT}/apps/mail/proto/draft.c)
 target_include_directories(test_mail_app_settings PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
 add_test(NAME mail_app_settings COMMAND test_mail_app_settings)
 # tests/mail_fake_server.c itself: what the sync's tests and fuzzer lean on.
@@ -3201,51 +3203,51 @@ sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
-sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
+sos_fuzz(mail_folder ${SOS_ROOT}/apps/mail/proto/folder.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
-sos_fuzz(mail_pick ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
+sos_fuzz(mail_pick ${SOS_ROOT}/apps/mail/proto/folder.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(mail_folderlist ${SOS_ROOT}/src/mail/folderlist.c ${SOS_ROOT}/src/mail/folder.c
-    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mail_folderlist ${SOS_ROOT}/apps/mail/proto/folderlist.c ${SOS_ROOT}/apps/mail/proto/folder.c
+    ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
 # The mail program's: its state and requests, and its sync against the same server, over files of the PC's (tmpfs).
-sos_fuzz(mail_app_state ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/src/mail/maildir.c)
+sos_fuzz(mail_app_state ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/proto/maildir.c)
 sos_fuzz_use(mail_app_state INCLUDE ${SOS_ROOT}/apps/mail)
 sos_fuzz(mail_app_sync ${CMAKE_CURRENT_SOURCE_DIR}/mail_fake_server.c ${SOS_ROOT}/apps/mail/store.c ${SOS_ROOT}/apps/mail/sync.c
-    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c
-    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
+    ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/apps/mail/proto/maildir.c ${SOS_ROOT}/apps/mail/proto/session.c
+    ${SOS_ROOT}/apps/mail/proto/mime_enc.c ${SOS_ROOT}/apps/mail/proto/imap_parse.c ${SOS_ROOT}/apps/mail/proto/imap_cmd.c)
 sos_fuzz_use(mail_app_sync INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/apps/mail)
-sos_fuzz(mime_enc ${SOS_ROOT}/src/mail/mime_enc.c)
+sos_fuzz(mime_enc ${SOS_ROOT}/apps/mail/proto/mime_enc.c)
 # 4b's encoders read back by 3a's decoders: encode then decode is the input.
-sos_fuzz(mime_roundtrip ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+sos_fuzz(mime_roundtrip ${SOS_ROOT}/apps/mail/proto/mime_enc.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c
     ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(mail_draft ${SOS_ROOT}/src/mail/draft.c ${SOS_ROOT}/src/mail/message.c
-    ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
+sos_fuzz(mail_draft ${SOS_ROOT}/apps/mail/proto/draft.c ${SOS_ROOT}/apps/mail/proto/message.c
+    ${SOS_ROOT}/apps/mail/proto/mime_enc.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_reply ${MAIL_REPLY_SOURCES})
-sos_fuzz(smtp_reply ${SOS_ROOT}/src/mail/smtp_reply.c)
-sos_fuzz(starttls ${SOS_ROOT}/src/mail/starttls.c ${SOS_ROOT}/src/mail/smtp_reply.c)
-sos_fuzz(smtp_session ${SOS_ROOT}/src/mail/smtp.c ${SOS_ROOT}/src/mail/smtp_reply.c
-    ${SOS_ROOT}/src/mail/mime_enc.c)
-sos_fuzz(mail_header ${SOS_ROOT}/src/mail/header.c ${SOS_ROOT}/src/time/timeconv.c)
+sos_fuzz(smtp_reply ${SOS_ROOT}/apps/mail/proto/smtp_reply.c)
+sos_fuzz(starttls ${SOS_ROOT}/apps/mail/proto/starttls.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c)
+sos_fuzz(smtp_session ${SOS_ROOT}/apps/mail/proto/smtp.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c
+    ${SOS_ROOT}/apps/mail/proto/mime_enc.c)
+sos_fuzz(mail_header ${SOS_ROOT}/apps/mail/proto/header.c ${SOS_ROOT}/src/time/timeconv.c)
 sos_fuzz(mail_summary ${MAIL_SUMMARY_SOURCES})
 sos_fuzz(mail_index ${MAIL_SUMMARY_SOURCES})
-sos_fuzz(mime_qp ${SOS_ROOT}/src/mail/mime_qp.c)
-sos_fuzz(mime_b64 ${SOS_ROOT}/src/mail/mime_b64.c)
-sos_fuzz(mime_cs ${SOS_ROOT}/src/mail/mime_cs.c)
-sos_fuzz(mime_html ${SOS_ROOT}/src/mail/mime_html.c)
-sos_fuzz(mime_hdr ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
+sos_fuzz(mime_qp ${SOS_ROOT}/apps/mail/proto/mime_qp.c)
+sos_fuzz(mime_b64 ${SOS_ROOT}/apps/mail/proto/mime_b64.c)
+sos_fuzz(mime_cs ${SOS_ROOT}/apps/mail/proto/mime_cs.c)
+sos_fuzz(mime_html ${SOS_ROOT}/apps/mail/proto/mime_html.c)
+sos_fuzz(mime_hdr ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c
     ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(mime_parse ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c
-    ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mime_parse ${SOS_ROOT}/apps/mail/proto/mime_parse.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c
+    ${SOS_ROOT}/apps/mail/proto/mime_cs.c ${SOS_ROOT}/src/files/path.c)
 # Whole messages through the walker and every part's decoder chain, whole vs in pieces (3a).
-sos_fuzz(mime_message ${SOS_ROOT}/src/mail/mime_parse.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c
-    ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/files/path.c)
-sos_fuzz(mail_session ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c ${SOS_ROOT}/src/mail/imap_parse.c
-    ${SOS_ROOT}/src/mail/imap_cmd.c)
-sos_fuzz(imap ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c
-    ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(mime_message ${SOS_ROOT}/apps/mail/proto/mime_parse.c ${SOS_ROOT}/apps/mail/proto/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/apps/mail/proto/mime_qp.c ${SOS_ROOT}/apps/mail/proto/mime_b64.c ${SOS_ROOT}/apps/mail/proto/mime_cs.c
+    ${SOS_ROOT}/apps/mail/proto/mime_html.c ${SOS_ROOT}/src/files/path.c)
+sos_fuzz(mail_session ${SOS_ROOT}/apps/mail/proto/session.c ${SOS_ROOT}/apps/mail/proto/mime_enc.c ${SOS_ROOT}/apps/mail/proto/imap_parse.c
+    ${SOS_ROOT}/apps/mail/proto/imap_cmd.c)
+sos_fuzz(imap ${SOS_ROOT}/apps/mail/proto/imap_parse.c ${SOS_ROOT}/apps/mail/proto/imap_cmd.c
+    ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(lineedit ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(lineedit_render ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/charwidth.c)
 sos_fuzz(tzrule ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)

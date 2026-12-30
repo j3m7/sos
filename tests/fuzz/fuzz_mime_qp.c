@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_qp.c: quoted-printable bodies from stored mail, which can hold anything. The
+// apps/mail/proto/mime_qp.c: quoted-printable bodies from stored mail, which can hold anything. The
 // input decoded in one piece and in pieces of the sizes its first four bytes give (an empty feed
 // among them) must come out the same, never longer than it went in, and as itself when it holds
 // no "=".
@@ -10,7 +10,7 @@
 #include <string.h>
 
 #include "fuzz.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 // Checked in every build (NDEBUG or not).
 #define MUST(x) do { if (!(x)) abort(); } while (0)

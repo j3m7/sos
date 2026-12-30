@@ -13,7 +13,7 @@ sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/want" "$work/src"
-"$sos/apps/mail/build.sh" "$tcc" -O2 "$work/want/pmail"
+"$sos/apps/mail/build.sh" "$tcc" -O2 "$work/want/mail"
 
 read -ra source < <(sed -n 's/^source: //p' "$sos/apps/mail/PKG.in")
 for what in "${source[@]}"; do
@@ -37,18 +37,18 @@ END
 chmod +x "$work/cc"
 cd "$work/src/apps/mail"
 make -r -s -j8 CC="$work/cc"
-python3 -I "$sos/sdk/tools/apart.py" pmail > /dev/null
+python3 -I "$sos/sdk/tools/apart.py" mail > /dev/null
 mkdir -p "$work/root/var/mail"
-"${PYTHON:-python3}" "$sos/sdk/tools/run.py" "$sos" "$work/root" pmail accounts > "$work/said" 2>&1 || true
+"${PYTHON:-python3}" "$sos/sdk/tools/run.py" "$sos" "$work/root" mail accounts > "$work/said" 2>&1 || true
 grep -q 'no accounts' "$work/said" || { cat "$work/said"; exit 1; }
 mkdir "$work/once"
 sed '/^-M/d' compile.opts > "$work/once.opts"
 sed 's/\.o$/.c/' link.opts >> "$work/once.opts"
-"$work/cc" @"$work/once.opts" -o "$work/once/pmail"
-cmp "$work/once/pmail" "$work/want/pmail"
+"$work/cc" @"$work/once.opts" -o "$work/once/mail"
+cmp "$work/once/mail" "$work/want/mail"
 objs=$(make -r -n -B CC=cc | sed -n 's/.* -c .* -o //p' | sort)
 [ "$objs" = "$(grep '\.o$' link.opts | sort)" ] || { echo "OBJS and link.opts differ"; exit 1; }
 long=$(make -r -n -B CC=cc | awk 'length > 255 || NF > 32')
 [ -z "$long" ] || { echo "too long for SOS's shell: $long"; exit 1; }
-[ -z "$(make -r -n CC="$work/cc" pmail | grep -v 'up to date' || true)" ] || { echo "made again though nothing changed"; exit 1; }
+[ -z "$(make -r -n CC="$work/cc" mail | grep -v 'up to date' || true)" ] || { echo "made again though nothing changed"; exit 1; }
 echo "the mail program's Makefile: passed"
