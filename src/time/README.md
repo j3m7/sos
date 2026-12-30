@@ -45,7 +45,8 @@ versions: wolfSSH's SFTP server calls them, and the library's own pulled in its 
     30 minutes;
   - once more right after a sync that set the clock with certificate dates unchecked (`WHY_DATES`,
     not retried): only a strict sync moves the floor;
-  - on `timectl sync`;
+  - on `timectl sync`: for everyone but root, and for scripts (`sos.clock_sync()`), at most one in
+    `TIMESYNC_GAP_S` (5 minutes) on the whole board (`timesync_request_nts_limited()`; `nts ke` without root shares it);
   - every N hours with `timectl auto` (off by default): N hours after the last accepted sync, or
     after boot if there was none. A boot with a valid RTC time doesn't sync, unless that time
     disagrees with the floor (below).
@@ -73,8 +74,10 @@ versions: wolfSSH's SFTP server calls them, and the library's own pulled in its 
   - The AEAD is passed in, so tests use a stand-in.
 - **`nts.c`** runs it on the device, as two state machines polled from the main loop:
   - **Key exchange:** `tls/` connects to port 4460 with ALPN `ntske/1`. The C2S and S2C keys come
-    from the TLS exporter (label `EXPORTER-network-time-security`). The keys and 8 cookies are
-    kept for later queries.
+    from the TLS exporter (label `EXPORTER-network-time-security`). The keys and 8 cookies
+    (2.3 KB of heap, in SRAM) are allocated when an exchange starts and kept for later queries;
+    `forget_keys()` wipes and frees them. After a sync they stay only if another is to come: a
+    periodic one or a retry.
   - **Query:** a sync sends 4 queries over UDP, each using one cookie, and keeps the sample with
     the shortest round trip. Wi-Fi power saving adds up to ~200 ms of delay to some replies, and
     the shortest one avoids it.
@@ -159,7 +162,8 @@ Design: docs/design/time-trust.md. `timetrust.c` (pure C, host tested) holds the
 - **Verified:** `timesync_clock_verified()` is true once an NTS sync was accepted this boot
   (`SRC_NTS`). The RTC, SNTP and `timectl set` (`SRC_CONSOLE`) give an unverified clock.
 - **Relaxed retry:** `nts_sync_result()` reports `NTS_SYNC_DATES_REFUSED` when the key exchange
-  was refused on certificate dates alone (`tls_stats_t.dates_refused`, from `verify_cb()`). On a
+  was refused on certificate dates alone (`tls_stats_t.dates_refused`), or for want of a root while one
+  was left out for its dates. On a
   set, unverified clock `nts_done()` then calls `nts_sync_start(host, true)` once: a new key
   exchange with `tls_opts_t.relax_dates`, honoured only for `TLS_SYSTEM` (`tls_dates_waived()`).
 - **Floor:** a history record (`HISTORY_KIND_NTS`) of the newest time a strict sync verified,

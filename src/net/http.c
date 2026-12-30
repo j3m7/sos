@@ -309,8 +309,14 @@ static void follow_redirect(http_req_t *r) {
         fail(r, "redirect refused: %s", why ? why : "no Location");
         return;
     }
+    http_redirect_t *work = heap_zalloc(HEAP_HTTP, sizeof(*work));
+    if (!work) {
+        fail(r, "out of memory");
+        return;
+    }
     why = http_redirect_target(&r->url, loc, r->allow_plain, r->allow_downgrade, r->url_text,
-                               sizeof(r->url_text));
+                               sizeof(r->url_text), work);
+    heap_release(HEAP_HTTP, work);
     if (why) {
         fail(r, "redirect refused: %s", why);
         return;
@@ -398,7 +404,10 @@ http_state_t http_poll(http_req_t *r) {
     default:
         break;
     }
-    check_timeout(r);
+    // In a body only http_read() judges the time: it knows a pause of the caller's, and takes
+    // what is there first.
+    if (r->state != HTTP_BODY)
+        check_timeout(r);
     return r->state;
 }
 
@@ -471,8 +480,10 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     // the server, a second at a time (SHELL_WAIT_MAX_US): only a gap well over that is a pause.
     uint64_t now = time_us_64();
     uint32_t now_ms = (uint32_t)(now / 1000);
-    if (now - r->last_read_us > (r->starved ? 5 * 1000000 : 1000000))
+    if (now - r->last_read_us > (r->starved ? 5 * 1000000 : 1000000)) {
         progress_restart(&r->body_progress, now_ms);
+        refresh_deadline(r);    // nor the idle timeout's: the server has it all again
+    }
     r->last_read_us = now;
     r->starved = false;
     if (!progress_ok(&r->body_progress, now_ms, HTTP_FLOOR_WINDOW_MS, HTTP_FLOOR_BYTES)) {

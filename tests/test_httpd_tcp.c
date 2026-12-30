@@ -324,6 +324,48 @@ static httpd_status_t now_is(void) {
 
 // --- the tests ----------------------------------------------------------------------------------
 
+// A request that came before its connection had a place doesn't wait for lwIP's next timer, 50 ms away.
+TEST(no_wait_for_the_timer) {
+    begin();
+    while (fake_now % 50000)
+        passes(1);
+    client_t *c = dial(0, 1460, 65535);
+    say(c, GET_PAGE);
+    CHECK_EQ(c->len, 0);
+    passes(8);
+    CHECK(!strncmp(c->data, "HTTP/1.1 200 ", 13));
+    passes(20);
+    hang_up(c);
+    passes(2);
+    // The client's end is in the same segment.
+    while (fake_now % 50000)
+        passes(1);
+    c = dial(1, 1460, 65535);
+    segment(c, 0, TCP_ACK | TCP_PSH | TCP_FIN, GET_PAGE, sizeof(GET_PAGE) - 1);
+    c->sent = sizeof(GET_PAGE);
+    passes(8);
+    CHECK(!strncmp(c->data, "HTTP/1.1 200 ", 13));
+    passes(20);
+    CHECK(c->fin && !c->rst);
+    CHECK_EQ(now_is().open, 0);
+    end();
+}
+
+// The request's head is given back once the response head is written: a client that takes its time
+// holds the chunk buffer, shared, and the file's record only.
+TEST(the_requests_head_is_given_back) {
+    begin();
+    client_t *c = dial(0, 1460, 65535);
+    c->quiet = true;
+    passes(10);
+    int held = blocks;                  // among them the request's head and the receive buffer
+    say(c, GET_BIG);
+    passes(20);
+    CHECK(c->len > 0);
+    CHECK_EQ(blocks, held - 2);         // both given back
+    end();
+}
+
 TEST(a_download) {
     begin();
     client_t *c = dial(0, 1460, 65535);
@@ -830,6 +872,7 @@ static void net_up(void) {
 TEST_MAIN(
     net_up();
     RUN(a_download);
+    RUN(the_requests_head_is_given_back);
     RUN(a_refused_post);
     RUN(never_closing);
     RUN(more_than_there_are_places);
@@ -847,4 +890,5 @@ TEST_MAIN(
     RUN(a_listing);
     RUN(fewer_connections);
     RUN(the_card_comes_later);
+    RUN(no_wait_for_the_timer);
 )

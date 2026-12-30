@@ -82,13 +82,13 @@ After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after
 any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
 goes on inside it); cd and mkdir offer directories only. After a '|' it completes the stage names
 (grep, head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is
-text, and quoted words count as what they spell. A name with a space (or a quote, '\', '|', '>') is
-inserted escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as it is
-and the quote is left open for you to close: "cat 'my f" Tab gives "cat 'my file.txt". Case counts,
-as on the card itself (a name is its bytes); names with control characters or invalid UTF-8, with a
-space at either end or two in a row, aren't offered (a wildcard reaches them: 'rm bad?name'), and
-Tab doesn't mount the card. In a directory of more than 256 entries it lists what it read and says
-there is more.
+text, and quoted words count as what they spell. A name with a space (or a quote, or one of \ | > <
+& ;) goes in escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as it
+is and the quote is left open for you to close: "cat 'my f" Tab gives "cat 'my file.txt". Case
+counts, as on the card itself (a name is its bytes); names with control characters or invalid
+UTF-8, with a space at either end or two in a row, aren't offered (a wildcard reaches them: 'rm
+bad?name'), and Tab doesn't mount the card. In a directory of more than 256 entries it lists what
+it read and says there is more.
 
 At the question for a Wi-Fi network's name ('wifi set', 'wifi add', setup), Tab completes the names
 of the networks around, strongest first, and a second Tab lists them with their signal. They come
@@ -131,9 +131,10 @@ file instead of the screen ('dmesg > /d.txt'); '>>' appends to it.
 
 Some commands also read a pipe: after a '|' they take what the command before writes, bytes and all
 ('cat f.bin | sha256sum', 'fetch <url> - | sha256sum'); up to three commands in a line. Their
-messages and errors go to the terminal, not down the pipe. When one fails, the one after it is told
-(sha256sum then prints no hash), and a '>' or tee file of the line says it is incomplete. 'man
-<command>' says which read a pipe.
+messages and errors go to the terminal, not down the pipe. When one stops before its output's end,
+the one after it is told (sha256sum then prints no hash), and a '>' or tee file of the line is said
+to be incomplete. Not so when it only had a bad result: 'sha256sum -c SUMS > report' with a file
+that differs writes the whole report, and the line fails. 'man <command>' says which read a pipe.
 
 What reaches the terminal is text, whatever the command: controls, escape sequences, invalid UTF-8
 and invisible or bidi characters show as '.'. A pipe or a '>' file gets the exact bytes. The line
@@ -255,7 +256,7 @@ pasted are left out.
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...` | any | print files ([page](../man/cat.txt)) |
 | `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
-| `mv <from> <to>`<br>`mv <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
+| `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |

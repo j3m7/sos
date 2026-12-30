@@ -686,8 +686,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
-    wc_Sha256Hash(out, (word32)n, hash);        // exactly the bytes written
-    const char *no = certstore_pin(hash);
+    const char *no = wc_Sha256Hash(out, (word32)n, hash)        // exactly the bytes written
+                         ? "out of memory" : certstore_pin(hash);
     if (no) {
         shell_eprintf(sh, CMD ": %s has it now, but isn't approved: %s\n"
                       "'tls roots approve' tries again\n", CERTSTORE_FILE, no);

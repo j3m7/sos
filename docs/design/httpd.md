@@ -188,7 +188,7 @@ would make a solver's `sos.rename(tmp, "vlm.json", true)` fail. So the server op
 someone takes the file. For each chunk:
 
 1. wait until the transport has room for a chunk;
-2. read. If the handle was revoked, or isn't open yet: open the name, and compare the card
+2. read, from the handle the look-up opened (§5). If it was revoked: open the name again, and compare the card
    (`fs_card_id()`), identity, size and time with what was found (§5);
 3. write the chunk to the transport.
 
@@ -210,7 +210,8 @@ someone takes the file. For each chunk:
   open, everyone's opens, removes and renames look their path up once more, to ask the table (not
   measured).
 - **The file, or a directory above it,** renamed or closed off doesn't stop a transfer that is running: like
-  the `chmod`, it counts from the next request, or from when the file is opened again.
+  the `chmod`, it counts from the next request, or from when the file is opened again. This holds
+  from the look-up on, also before the first chunk is read.
 
 **One buffer serves every connection.** lwIP copies what it sends (`LWIP_NETIF_TX_SINGLE_PBUF`),
 so once a chunk is written the buffer is free. It is 2 segments (2,920 bytes), of class
@@ -327,8 +328,9 @@ that.
 
 **Receiving.** The accept callback holds the window to 2 segments (`tcpwnd_hold()`,
 [src/net/tcpwnd.h](../../src/net/tcpwnd.h)); lwIP would open it to 16. The head's buffer is heap, so
-the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP offers
-it again at its next tick, within 50 ms, as sshd does.
+the loop allocates it. Until then the receive callback refuses the data (`ERR_MEM`) and lwIP keeps
+it. With the buffer there the loop has lwIP offer it again at once: its own next tick may be 50 ms
+away, and 77 of 80 requests came before their buffer (measured on a Pico 2 W, one connection each).
 
 A segment refused that way may hold **one** packet buffer; a waiting connection that offers more is
 reset.
@@ -383,9 +385,9 @@ so whoever waits for room comes before the one that had it last.
 |---|---|
 | Static, when built | 7.7 KB (measured, Debug): `MEM_SIZE` 6.2 KB, pcbs 1.2 KB, the slots. Flash: 12 KB |
 | Heap, started and idle | the rules, 0.8 KB; none without a rules file |
-| Heap, per connection | 2.5 KB: the head's buffer, the path and the file's identity; and 2.9 KB more to receive with, until the head is in |
+| Heap, per connection | 2.5 KB while the request is looked up: the head's buffer (2 KB), the path and the file's handle; and 2.9 KB more to receive with, until the head is in. 0.5 KB once the response head is written, when the head's buffer is given back |
 | Heap, while any is open | the chunk buffer, 2.9 KB |
-| **Heap, 4 connections** | **13 KB sending, 24 KB at most** (all 4 heads still coming in) |
+| **Heap, 4 connections** | **5 KB sending, 24 KB at most** (all 4 heads still coming in) |
 
 So it fits both boards. A connection is taken only while the heap's 64 KB reserve stays free;
 otherwise it gets a 503 from static text.

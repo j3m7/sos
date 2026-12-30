@@ -13,7 +13,9 @@ DESCRIPTION
     with the build-time default server (not the one set with 'timectl server');
     'nts ke <host>' with another server. 'nts query' sends one authenticated
     NTS time query; 'nts' then shows the offset. None of these sets the clock:
-    'timectl sync' does.
+    'timectl sync' does. After a sync the keys and cookies are kept only if
+    another is to come ('timectl auto'); 'nts query' then asks for 'nts ke'.
+    Without root, 'nts ke' and 'timectl sync' together run once in 5 minutes.
 
 SEE ALSO
     time, tls

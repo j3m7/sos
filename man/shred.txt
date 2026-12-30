@@ -37,7 +37,13 @@ DESCRIPTION
     It starts as soon as the password is right, and can't be stopped. The
     settings and keys are gone in about half a second; then the board restarts
     and does the rest by itself, shown on its serial console only. A power cut
-    delays it: it goes on at the next start. Leave the card in.
+    delays it: it goes on at the next start. Leave the card in, and put no
+    other one in before it is done: it would be erased.
+
+    If a secured board can't make its new root secret at once, the console
+    says so: unplug it and plug it in to try again. While a self-check forbids
+    new keys (see 'health'), such a board refuses 'shred', but not
+    'shred lock'.
 
     Afterwards 'dmesg' says how it went, until the board has a password.
 

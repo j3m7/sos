@@ -19,6 +19,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// "the card is ...": sdcard_erase_stuck().
+#define SDCARD_ERASE_STUCK_WORDS "still busy with an erase: power the board off and on"
+
 typedef enum {
     SDFAIL_READ,
     SDFAIL_WRITE,

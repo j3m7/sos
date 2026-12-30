@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <string.h>
 
-static fw_set_t live, before;               // before: while a trial runs, what it goes back to
+static fw_set_t live;
 
 fw_set_t fw_live_defaults(void) {
     // The board's own network stays closed: anyone near it may try to join.
@@ -85,7 +85,6 @@ fw_live_result_t fw_live_change(const fw_set_t *s, const net_who_t *who, uint64_
         live = *s;
         return FW_LIVE_DONE;
     }
-    before = live;
     live = *s;
     net_trial_begin(NET_TRIAL_FW, now_us);
     return FW_LIVE_TRIAL;
@@ -109,9 +108,6 @@ uint64_t fw_live_left(uint64_t now_us) {
     return net_trial_left(NET_TRIAL_FW, now_us);
 }
 
-bool fw_live_poll(uint64_t now_us) {
-    if (!net_trial_over(NET_TRIAL_FW, now_us))
-        return false;
-    live = before;
-    return true;
+bool fw_live_over(uint64_t now_us) {
+    return net_trial_over(NET_TRIAL_FW, now_us);
 }

@@ -107,7 +107,7 @@ static kind_t kind(fw_flows_t *f, const fw_packet_t *p, uint32_t now_ms) {
 
 fw_action_t fw_pass(const fw_set_t *s, fw_flows_t *f, fw_limit_t *l, const fw_packet_t *p, uint32_t now_ms,
                     int *rule) {
-    *rule = -1;
+    *rule = FW_NOT_JUDGED;
     if (!p->ttl)
         return FW_SILENT;                   // lwIP would count on from 255
     expire(f, now_ms);

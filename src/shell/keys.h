@@ -28,6 +28,11 @@ typedef struct {
 
 #define KEYS_INIT { 0 }
 
+// Inside a sequence or a string: its next bytes belong to it, whatever they are.
+static inline bool keys_midway(const keys_t *k) {
+    return k->state != 0;
+}
+
 // keys_feed() results: a plain byte (0x00-0xff) is returned as itself; a special key as one of
 // these. KEYS_NONE: the byte was part of a sequence, nothing to act on (yet).
 enum {
