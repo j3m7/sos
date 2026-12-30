@@ -1437,7 +1437,7 @@ static int ext4_generic_open_owned(ext4_file *f, const char *path, int flags,
 				if (r == EOK && (!is_goal || ftype == EXT4_DE_DIR))
 					r = ext4_room_for_subdir(&ref);
 				if (r == EOK)
-					r = ext4_dir_dx_takes(&ref, path, len);
+					r = ext4_dir_room_for(&ref, path, len);
 				if (r != EOK)
 					break;
 				room_checked = true;
@@ -1671,7 +1671,7 @@ static int ext4_create_hardlink(const char *path,
 						EXT4_INODE_MODE_DIRECTORY))
 				r = ext4_room_for_subdir(&ref);
 			if (r == EOK)
-				r = ext4_dir_dx_takes(&ref, path, len);
+				r = ext4_dir_room_for(&ref, path, len);
 			if (r != EOK)
 				break;
 
@@ -2005,7 +2005,8 @@ int ext4_frename_replace(const char *path, const char *new_path,
 	/* The old file to the name the caller gave, the new one to its
 	 * place, the new one's old name gone: one transaction.
 	 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): room for both new
-	 * names, before the first change. */
+	 * names, before the first change. In a directory without an index
+	 * the new file's name fits where the old one's was. */
 	r = ext4_room_to_add(&mp->fs, 0, 2);
 	if (r == EOK) {
 		bool is_goal;

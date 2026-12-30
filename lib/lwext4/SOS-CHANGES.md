@@ -118,10 +118,25 @@ Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as a
 A lookup in a directory without an index, or with one found damaged (lwext4 then clears the flag
 and searches linearly), read every block of the directory in one call: 13 s on the host for a
 damaged directory whose extent claimed thousands of blocks, minutes on the board. On the volumes
-SOS mounts a directory past one block always has an index: lwext4 indexes every directory it
-makes, and Linux indexes one when it grows a second block. So `ext4_dir_find_entry()` and
-`ext4_dir_add_entry()` refuse, with `EIO`, a linear walk of more than `EXT4_DIR_LINEAR_MAX` (64)
+SOS mounts a directory past one block has an index: lwext4 indexes every directory it makes, and
+Linux and SOS (the next section) index one when it grows a second block. So `ext4_dir_find_entry()`
+and `ext4_dir_add_entry()` refuse, with `EIO`, a linear walk of more than `EXT4_DIR_LINEAR_MAX` (64)
 blocks; indexed lookups are unchanged.
+
+### `src/ext4_dir_idx.c`, `src/ext4_dir.c`, `src/ext4.c`: a directory gets its index when its block is full
+
+Linux makes a directory without an index and gives it one with its second block; lwext4 added plain
+blocks to such a directory. Now `ext4_dir_add_entry()` gives it an index when its only block is full
+(`ext4_dir_dx_convert()`): the names go to a second block, the first becomes the root, and the new
+name is added through the index. A block that isn't sound is `EIO`, with nothing changed. One that
+doesn't begin with `.` and `..` or has a record in use without a name, and a volume without the
+feature, get a plain block as before. No block is added to a directory whose size isn't whole blocks:
+`EIO`. Offer upstream.
+
+A directory that has more plain blocks already stays without an index. With `EXT4_DIR_LINEAR_MAX` of
+them, all full, it takes no more names: `ENOSPC`. `ext4_dir_room_for()` says so before a create, a
+link or a rename changes anything, and asks `ext4_dir_dx_takes()` for a directory with an index. A
+file put in another's place needs no more room there than the old name had.
 
 ### `src/ext4_dir.c`: a hole in a directory is EIO
 
@@ -887,8 +902,10 @@ SOS's fix, a candidate for upstream.
 failure on the way to a leaf, a failed read or no memory too, and their callers then cleared the
 directory's index flag for good: a directory of more than 64 blocks could no longer be read. The
 error is now passed on and the directory left as it is. An index that names a block the directory
-hasn't got is still damage (`dx_named_block()`). A failure on the way from one leaf to the next, among
-names that share a hash, is an error too; it was "no such name".
+hasn't got, past its end or in a hole, is still damage in a directory of up to `EXT4_DIR_LINEAR_MAX`
+blocks, whose names are then found without it; in a larger one, only the names below that entry are
+`EIO` (`dx_named_block()`). A failure on the way from one leaf to the next, among names that share a
+hash, is an error too; it was "no such name".
 
 `tests/test_ext4_dir_reads.c`.
 

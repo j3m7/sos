@@ -3647,6 +3647,10 @@ target_link_libraries(test_ext4_bounds PRIVATE sos_ext4_host)
 target_link_options(test_ext4_bounds PRIVATE -Wl,--wrap=ext4_trans_block_get
                     -Wl,--wrap=ext4_balloc_alloc_block)
 add_test(NAME ext4_bounds COMMAND test_ext4_bounds)
+# A directory that comes without an index, and gets one (test_ext4_dir_plain.c).
+add_executable(test_ext4_dir_plain test_ext4_dir_plain.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_plain PRIVATE sos_ext4_host)
+add_test(NAME ext4_dir_plain COMMAND test_ext4_dir_plain)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
