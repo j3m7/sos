@@ -8,11 +8,13 @@
 // The input changes one of four valid images, made once with lwext4 itself: 1 KB or 4 KB
 // blocks, unmounted cleanly or cut in the middle of a workload (the journal holds transactions
 // to replay). Input:
-//   [image: u8]       bit 0: 4 KB blocks; bit 1: the cut image
+//   [image: u8]       bit 0: 4 KB blocks; bit 1: the cut image; bits 2-4: how many more names
+//                     one file gets in the big directory, bits 5-7: how long they are (crowd())
 //   then patches, each [offset: u32 LE, modulo the image's size][length: u8][length bytes],
 //   XORed into the image (a short last patch takes what there is)
 // The seeds in tests/fuzz/corpus/ext4/ point patches of zeros at the structures (superblock,
 // group descriptors, inode table, directory blocks, the journal) for mutations to start from.
+// The ones named "many" have the bits for more names set, "dir-node" has an index of its own shape.
 // The result of each call is ignored: what counts is that nothing reads or writes out of
 // bounds, no assert fires, nothing leaks and every call returns.
 
@@ -79,6 +81,41 @@ static void list(const char *dir)
     }
 }
 
+// One file gets many names in the big directory (the images have few inodes), so that blocks of its
+// index are divided; then every second one is removed, some are made again, longer, and all are
+// removed. `how`: the input's first byte.
+static void crowd(uint8_t how)
+{
+    static const uint8_t counts[8] = {0, 4, 8, 16, 24, 32, 48, 64};
+    static const uint8_t lengths[9] = {4, 8, 12, 19, 40, 100, 200, 250, 255};
+    const unsigned n = counts[how >> 2 & 7], kind = how >> 5;
+    char path[sizeof MP + 5 + 255];
+
+    if (n)
+        put(MP "etc/crowd", 0, 0);
+    for (unsigned step = 0; n && step < 4; step++) {
+        for (unsigned i = 0; i < n; i++) {
+            // 0: all made; 1: every second one removed; 2: a quarter made, longer; 3: all removed
+            if ((step == 1 && !(i & 1)) || (step == 2 && (i & 3) != 1))
+                continue;
+            const bool longer = step == 2 || (step == 3 && (i & 3) == 1);
+            const unsigned len = lengths[kind + longer];
+            memcpy(path, MP "many/", sizeof MP + 4);
+            char *name = path + sizeof MP + 4;
+            memset(name, 'c', len);
+            snprintf(name, 4, "%03u", i);
+            name[3] = 'c';
+            name[len] = '\0';
+            if (step == 1 || step == 3)
+                ext4_fremove(path);
+            else
+                ext4_flink(MP "etc/crowd", path);
+        }
+        if (step == 0 || step == 2)
+            list(MP "many");
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     setup();
@@ -112,6 +149,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ext4_dir_rm(MP "etc/deep");             // refused: not empty
             ext4_dir_rm(MP "etc/deep/er");          // empty once its leaf has moved
             ext4_dir_rm(MP "etc/deep");
+            crowd(which);
+            if (which >> 2)
+                ext4_dir_rm(MP "etc/made");
         }
         // As the backend does (lib/lwext4/SOS-CHANGES.md): after a failed recovery or journal
         // start, once the device refuses writes, or when the stop fails, the mount is let go
