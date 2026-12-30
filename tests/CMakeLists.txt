@@ -3593,6 +3593,10 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
+add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins COMMAND test_ext4_joins)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
