@@ -2172,7 +2172,8 @@ On phase 3's validation (2026-12-16):
     through it; a read of more goes straight to the card, as deep on core 0's stack as before.
     It covers every reader of small pieces in sequence without their being found one by one; a
     reader that wants more than it gives (`cat`, with its 512-byte buffer) can still be given a
-    block-sized buffer later.
+    block-sized buffer later. *Since #1411* `cat` has one: it reads a block at a time, or 512
+    bytes when there is no room for the block above the heap's reserve.
 
 On phase 4's plan (§17, 2026-12-16):
 

@@ -44,8 +44,8 @@ whether a `|` is text. `pipe_split()` and `next_stage()` are gone; stages open f
   drops the capture.
 - `shell_write_space()` is the only flow control: SSH reports its ring's room capped by a 2 KB
   per-pass budget; the console has none (1024); while capturing it is 1024 (no channel to wait
-  for). Producers honour it: `cat` (512-byte chunks), `ls` (one line's worth), `http`, Lua's
-  `drain()`, `man list`.
+  for). Producers honour it: `cat` (which reads the card a block at a time, and writes what there
+  is room for), `ls` (one line's worth), `http`, Lua's `drain()`, `man list`.
 - `shell_screen_held()` is true while capturing: chat messages wait. Console log lines bypass
   the shell (`log_write` → `console_write`) and are held only in raw mode (`log_hold`).
 - The pager reads its text through a window (`PAGER_WINDOW` = 16 KB) with `pager_source_t`
