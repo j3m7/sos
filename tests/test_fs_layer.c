@@ -19,6 +19,9 @@
 #include <sys/time.h>
 
 #include "fs/fs.h"
+#ifdef FS_LAYER_TEST_HOOKS
+#include "fs/fs_ext4.h"
+#endif
 #include "fs/fs_backend.h"
 #include "fs/fs_table.h"
 #include "fs/fs_vol.h"
@@ -1930,6 +1933,52 @@ TEST(table_full) {
         fs_close(&f[i]);
 }
 
+// Emptying a long file gives its name a new file, with an entry of its own while a reader of the
+// old one is still open. With the table full that open is refused before anything is emptied, not
+// after.
+TEST(table_full_refuses_an_emptying_open_before_it_empties) {
+    setup();
+    static fs_file_t f[FS_HANDLES], r, w;
+#ifdef FS_LAYER_TEST_HOOKS
+    static char data[FS_EXT4_STEP * 2];             // over a step: the ext4 backend swaps it
+#else
+    static char data[100];                          // the backend in memory holds 1 MB
+#endif
+    memset(data, 'k', sizeof data);
+    char path[32];
+    for (int who = 0; who < 2; who++) {
+        const fs_cred_t *cred = who ? &FS_USER : &FS_ROOT;
+        int files = who ? TABLE_FILES - FS_ROOT_FILES : TABLE_FILES;
+        size_t w_n = 0;
+        char old[8];
+        snprintf(old, sizeof old, "/old%d", who);
+        CHECK_EQ(fs_open(&w, &FS_ROOT, old, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_write(&w, data, sizeof data, &w_n), FS_OK);
+        CHECK_EQ(fs_close(&w), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, old, cred->uid, cred->gid), FS_OK);
+        CHECK_EQ(fs_open(&r, cred, old, FS_O_READ | FS_O_YIELD), FS_OK);
+        for (int i = 0; i < files - 1; i++) {
+            snprintf(path, sizeof path, "/f%d-%d", who, i);
+            CHECK_EQ(fs_open(&f[i], cred, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        }
+        CHECK_EQ(fs_open(&w, cred, old, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_NFILE);
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, old, &st), FS_OK);
+        CHECK_EQ(st.size, sizeof data);
+        char c;
+        size_t n = 0;
+        CHECK_EQ(fs_read(&r, &c, 1, &n), FS_OK);    // and its reader reads on
+        CHECK(n == 1 && c == 'k');
+        // With an entry free it is opened.
+        CHECK_EQ(fs_close(&f[0]), FS_OK);
+        CHECK_EQ(fs_open(&w, cred, old, FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+        CHECK_EQ(fs_close(&w), FS_OK);
+        fs_close(&r);
+        for (int i = 1; i < files - 1; i++)
+            fs_close(&f[i]);
+    }
+}
+
 // With nothing open, the layer asks no key before an open, a remove or a rename.
 TEST(table_empty_skips_lookup) {
     setup();
@@ -3196,6 +3245,7 @@ TEST_MAIN(
     RUN(rename_while_read);
     RUN(rename_while_open_refused);
     RUN(table_full);
+    RUN(table_full_refuses_an_emptying_open_before_it_empties);
     RUN(ordinary_opens_leave_root_room);
 #if HOOK_BYTE_SPACE
     RUN(ordinary_writes_stop_at_the_reserve);

@@ -830,8 +830,9 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->load_error[0]) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->load_error);
     } else if (p->task->end == NATIVE_EXITED) {
-        if (!p->task->status)
-            return;
+        if (p->task->status)                    // it ran to its own end
+            shell_job_failed_whole(sh);
+        return;
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"
