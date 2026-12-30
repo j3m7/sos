@@ -9,7 +9,7 @@
 // takes it for no index. What a record says never changes while the message is here, so an old one is never wrong.
 //
 // The records stay on the card: in memory is which message has one and where, and a few blocks of them. The file is open only
-// while one is read, so that a sync can put another in its place; a record that isn't where it was is looked for anew. Those that a sync
+// while one is read, or all are looked through, so that a sync can put another in its place; a record that isn't where it was is looked for anew. Those that a sync
 // makes wait in a block of memory, and what doesn't fit there in <index>.new, until index_save() puts all of them together.
 
 #ifndef MAIL_APP_INDEX_H
@@ -46,6 +46,7 @@ typedef struct {
     unsigned made;                      // records made since it was read; the last ones, made % INDEX_BLOCK, are in `fresh`
     uint32_t uidvalidity;
     char path[STORE_PATH];              // "": no file
+    int held;                           // it, open; or -1
     index_entry_t e[STORE_MAX];
     unsigned clock;
     index_block_t block[INDEX_BLOCKS];
@@ -60,6 +61,10 @@ bool index_save(const char *path, uint32_t uidvalidity, index_t *x);
 void index_tidy(const char *path);      // removes the <path>.new of a sync that was cut: only for who syncs
 // The message's record: false if there is none, or it can't be read. Only for what index_load(), index_save() or index_sort() left sorted.
 bool index_get(index_t *x, uint32_t uid, mail_index_rec_t *r, bool *header_only);
+
+// Around many index_get() in a row: the file stays open, or each block opens it. No more than that: without them all is the same.
+void index_hold(index_t *x);
+void index_let_go(index_t *x);
 
 // Only the messages that the state has here stay. At the start of the changes: then there is room for all others it can have.
 void index_keep(index_t *x, const store_state_t *st);

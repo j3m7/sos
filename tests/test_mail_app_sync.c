@@ -971,6 +971,7 @@ TEST(an_index_that_cant_be_read) {
 
 // How often the card is read: rows side by side come from memory, and the end of a sync takes each block about once.
 TEST(the_cards_reads) {
+    static index_t other_one;
     char path[STORE_PATH];
     mail_index_rec_t r;
     bool header;
@@ -994,6 +995,27 @@ TEST(the_cards_reads) {
         for (uint32_t uid = 500; uid > 440; uid--)
             CHECK(index_get(&ix, uid, &r, &header));
     CHECK(opened <= 4);
+    opened = 0;                                     // all of them, as a limit does: one opening
+    index_hold(&ix);
+    for (uint32_t uid = 1000; uid; uid--)
+        CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+    index_let_go(&ix);
+    CHECK_EQ(opened, 1u);
+    CHECK_EQ(nfds, 0u);
+    index_hold(&ix);                                // another in its place meanwhile: this one is read to its end, or that one is
+    CHECK(unlink(path) == 0);
+    index_load(path, 5, &other_one);
+    for (uint32_t uid = 30; uid; uid--)
+        index_put(&other_one, uid, false, (const uint8_t *)"Subject: x\r\n\r\n", 14);
+    CHECK(index_save(path, 5, &other_one));
+    for (uint32_t uid = 1000; uid; uid--)
+        CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+    index_let_go(&ix);
+    index_hold(&ix);
+    ix.e[0].at = 900;                               // a record that isn't where it was: read anew, and nothing stays open
+    CHECK(index_get(&ix, 1, &r, &header) && ix.n == 30);
+    index_let_go(&ix);
+    CHECK_EQ(nfds, 0u);
     end();
 }
 

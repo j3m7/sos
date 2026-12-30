@@ -162,6 +162,8 @@ static unsigned run_limit(uint32_t keep) {
     bool summaries = true;
     (void)mail_limit_check(limit, &summaries);          // or no word asks for them
     matches.n = 0;
+    if (summaries)
+        index_hold(&box->index);
     for (unsigned i = 0; i < box->n; i++) {
         const box_row_t *r = &box->row[i];
         mail_index_rec_t rec;
@@ -174,6 +176,7 @@ static unsigned run_limit(uint32_t keep) {
         else
             unknown += is == MAIL_LIMIT_NO_SUMMARY;
     }
+    index_let_go(&box->index);
     return unknown;
 }
 

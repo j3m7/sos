@@ -101,17 +101,19 @@ static const uint8_t *record(index_t *x, const index_entry_t *e, bool *other) {
         uint8_t head[MAIL_INDEX_HEADER];
         uint32_t count;
         off_t from = (off_t)(e->made ? 0 : MAIL_INDEX_HEADER) + (off_t)at * BLOCK_BYTES;
-        int fd = open(!e->made ? x->path : beside(x->path, ".new", made) ? made : "", O_RDONLY);
+        bool held = !e->made && x->held >= 0;       // then its header was looked at
+        int fd = held ? x->held : open(!e->made ? x->path : beside(x->path, ".new", made) ? made : "", O_RDONLY);
         if (fd < 0) {
             *other = errno == ENOENT;
             return NULL;
         }
         // Its numbers may be the same and mean other messages: they do with another uidvalidity.
-        ssize_t n = e->made ? 0 : read_all(fd, head, sizeof head);
-        *other = !e->made && n >= 0 && (n < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count));
+        ssize_t n = e->made || held ? 0 : read_all(fd, head, sizeof head);
+        *other = !e->made && !held && n >= 0 && (n < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count));
         if (n >= 0 && !*other)
             n = lseek(fd, from, SEEK_SET) == from ? read_all(fd, b->b, sizeof b->b) : -1;
-        close(fd);
+        if (!held)
+            close(fd);
         if (n < 0 || *other)
             return NULL;
         memset(b->b + n, 0, sizeof b->b - (size_t)n);   // no record has UID 0
@@ -136,6 +138,7 @@ void index_none(index_t *x) {
     x->changed = x->unread = x->failed = false;
     x->uidvalidity = 0;
     x->tries = 0;
+    x->held = -1;
     x->path[0] = '\0';
     no_blocks(x);
 }
@@ -212,8 +215,25 @@ static index_entry_t *find(const index_t *x, uint32_t uid) {
 
 bool index_has(const index_t *x, uint32_t uid) { return find(x, uid) != NULL; }
 
+void index_let_go(index_t *x) {
+    if (x->held >= 0)
+        close(x->held);
+    x->held = -1;
+}
+
+void index_hold(index_t *x) {
+    uint8_t head[MAIL_INDEX_HEADER];
+    uint32_t count;
+    index_let_go(x);
+    if (!x->n || (x->held = open(x->path, O_RDONLY)) < 0)
+        return;
+    if (read_all(x->held, head, sizeof head) < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count))
+        index_let_go(x);                // index_get() finds that out too
+}
+
 // As it is now, or as x has it if it can't be opened.
 static bool again(index_t *x) {
+    index_let_go(x);
     int fd = open(x->path, O_RDONLY);
     if (fd < 0 && errno != ENOENT)
         return false;
