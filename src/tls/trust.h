@@ -45,8 +45,9 @@ const char *tls_root_error(int r);
 // clock set) is skipped and logged once by name, and none at all is an error. `dates_ok`: every root's own dates are ignored, as while the clock isn't
 // set (the connection's dates are waived: tls_dates_waived()). Returns WOLFSSL_SUCCESS; or,
 // with *what naming it, the wolfSSL error of the last built-in root if no root loaded at all
-// ("loading root certificate"), or of the extra root ("loading the extra root").
+// ("loading root certificate"), or of the extra root ("loading the extra root"). *unused: why
+// none of an approved card file's roots were loaded, else NULL (certstore_load()).
 int tls_trust_load(struct WOLFSSL_CTX *ctx, const uint8_t *extra, size_t extra_len, bool dates_ok,
-                   const char **what);
+                   const char **what, const char **unused);
 
 #endif

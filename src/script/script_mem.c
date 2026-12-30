@@ -11,6 +11,36 @@
 #include "script/script_lang.h"
 #include "script/script_opts.h"
 
+#if SCRIPT_IN_PIECE
+core1_mem_want_t script_mem_want(core1_mem_want_t w) {
+    w.told = sizeof(script_told_t);
+    w.block = ((w.block + 7) & ~(size_t)7) + sizeof(script_own_t);
+    return w;
+}
+
+script_told_t *script_mem_told(const core1_mem_t *mem) {
+    return (script_told_t *)(void *)mem->told;
+}
+
+script_own_t *script_mem_own(const core1_mem_t *mem, const core1_mem_want_t *w) {
+    return (script_own_t *)(void *)(mem->block + w->block - sizeof(script_own_t));
+}
+#else
+core1_mem_want_t script_mem_want(core1_mem_want_t w) {
+    return w;
+}
+
+script_told_t *script_mem_told(const core1_mem_t *mem) {
+    (void)mem;
+    return &script_told_static;
+}
+
+script_own_t *script_mem_own(const core1_mem_t *mem, const core1_mem_want_t *w) {
+    (void)mem, (void)w;
+    return &script_own_static;
+}
+#endif
+
 const char *script_mem_admit(const core1_mem_want_t *want, size_t spare, uint32_t limit, size_t least) {
     size_t most;
     core1_mem_fit_t fit = core1_mem_fits(want, spare, &most);

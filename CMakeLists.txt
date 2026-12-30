@@ -628,6 +628,7 @@ set(SOS_SOURCES_LUA
     src/script/script_health_table.c
     src/script/script_info.c
     src/script/script_mem.c
+    src/script/script_runner.c
     src/script/script_core1.c
     src/lua/lua_info.c
     src/lua/lua_input.c

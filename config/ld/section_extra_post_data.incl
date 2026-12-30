@@ -3,7 +3,8 @@
  *
  * The statics core 1 writes (src/core/core1_statics.h, docs/design/lua-arena.md §5.4), aligned to
  * 32 bytes at both ends, the MPU's step. Moving __bss_end__ past them makes the SDK's startup code
- * clear them with .bss. Each kind of core 1 task has a part of its own. (Whole objects can go in a part too, but
+ * clear them with .bss. Each kind of core 1 task has a part of its own. Python's and Lua's lie on either side of
+ * what every task has, so that one region covers that and one language's, and not the other's. (Whole objects can go in a part too, but
  * .bss comes first and would take their statics: it needs an EXCLUDE_FILE for them.)
  *
  * Before them, with 32-byte edges of its own, what privileged code on core 1 trusts (CORE1_PRIV,
@@ -17,25 +18,28 @@ SECTIONS
         *(.core1_priv*)
         . = ALIGN(32);
         __core1_statics_start = .;
+        __core1_python_start = .;
+        *(.core1_statics.python*)
+        . = ALIGN(32);
+        __core1_python_end = .;
+        __core1_common_start = .;
         *(.core1_statics.runner*)
         . = ALIGN(8);
         __core1_script_start = .;
         *(.core1_statics.script*)
-        . = ALIGN(8);
+        . = ALIGN(32);
         __core1_script_end = .;
+        __core1_common_end = .;
         __core1_lua_start = .;
         *(.core1_statics.lua*)
-        . = ALIGN(8);
-        __core1_lua_end = .;
-        __core1_python_start = .;
-        *(.core1_statics.python*)
-        . = ALIGN(8);
-        __core1_python_end = .;
         . = ALIGN(32);
+        __core1_lua_end = .;
         __core1_statics_end = .;
     } > RAM
     __bss_end__ = __core1_statics_end;
     ASSERT((__core1_priv_start & 31) == 0, "core 1's privileged statics must start on a 32-byte boundary")
+    ASSERT((__core1_common_start & 31) == 0 && (__core1_common_end & 31) == 0,
+           "each language's statics must start and end on a 32-byte boundary (the MPU's step)")
     ASSERT((__core1_statics_start & 31) == 0 && (__core1_statics_end & 31) == 0,
            "core 1's statics must start and end on a 32-byte boundary (the MPU's step)")
 }

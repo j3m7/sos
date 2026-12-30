@@ -82,7 +82,8 @@ A terminal has 24 rows, and most pages start with more menu than that. So:
 - **Many sites won't open at first.** A new board trusts no root certificates. A site under a root
   it lacks fails with "Not trusted. As root: tls roots add <host> (its root is missing)". Root runs that once at the
   shell, and the site and all others under the same root open from then on (SOS's docs/tls.md;
-  the card holds up to 32 roots).
+  the card holds up to 32 roots). "Root list not used; see 'tls roots'" is another matter: the card's
+  approved roots couldn't be used, and the reason follows.
 - **HTTPS only.** Nothing is ever asked for over plain http: an `http://` address, typed, linked
   or redirected to, is asked for as `https://`, and `=` shows the address the page came from.
 - **Pages that are made by scripts show little or nothing**, as in any text browser. Wikipedia,

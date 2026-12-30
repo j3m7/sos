@@ -29,6 +29,7 @@ FIGURES = [
     ("lua.loop", "ms", "lower", "an arithmetic loop"),
     ("lua.loop_inner", "ms", "lower", "the arithmetic loop, timed by the board"),
     ("lua.string", "ms", "lower", "tostring, table.concat, gsub"),
+    ("lua.string_inner", "ms", "lower", "tostring, table.concat, gsub, timed by the board"),
     ("lua.float", "ms", "lower", "multiply-adds of doubles, timed by the board"),
     ("lua.table", "ms", "lower", "filling and summing a table of numbers, timed by the board"),
     ("lua.table_sram", "ms", "lower", "the same with the script's memory in SRAM (`lua -s`)"),
@@ -156,6 +157,10 @@ def run(b):
     code = (f"local n=0 for r=1,{rounds} do local t={{}} for i=1,500 do t[i]=tostring(i*r) "
             "end local s=table.concat(t,\",\") n=n+#s:gsub(\"1\",\"x\") end print(n)")
     b.add("lua.string", b.repeat(timed_ms(b, code, want, "lua strings")),
+          extra={"rounds": rounds})
+    # From here the times come in steps of about 100 ms over Wi-Fi: this one tells two builds apart.
+    code = "local t0=sos.uptime() " + code.replace("print(n)", "print(n, string.format(\"%.3f\",(sos.uptime()-t0)*1000))")
+    b.add("lua.string_inner", b.repeat(board_timed(b, code, "lua strings inner", want)),
           extra={"rounds": rounds})
 
     numbers(b)

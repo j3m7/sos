@@ -27,10 +27,13 @@ meant: `--show` prints the runs, `--write` makes the file again.
   `LR_HTTP_READ`, `LR_HTTP_CLOSE` for `sos.http`), adds one to its number (`seq`), and waits
   until the answer (`script_ans`) has the same number.
 - **A 2 KB output ring buffer** for the script's output.
-- **Each side writes its own memory** (docs/design/lua-arena.md §5.4). What core 1 writes is in one
-  linker section (`core/core1_statics.h`: `script_req`, `script_left`, `script_out_head`, and the
-  statics of the files that run there, marked `CORE1_STATIC_SCRIPT`, or `CORE1_STATIC_LUA` for Lua's own). What core 0 writes is outside it
-  (`script_job`, `script_ans`, `script_out_tail`), and core 1 only reads it. A static that code on core 1
+- **Each side writes its own memory** (docs/design/lua-arena.md §5.4). What core 1 writes (`script_req`,
+  `script_left`, `script_out_head`) is a `script_own_t`, what core 0 writes (`script_job`, `script_ans`,
+  `script_out_tail`) a `script_told_t`, and core 1 only reads that. On the Plus 2 W both are in the script's piece
+  of memory, the second in a region it can't write; on the Pico 2 W they are statics. The names are for core 1's
+  side. Core 0 goes by its own record (`job_t`), and the runner by its own (`script_runner.c`). The statics of the
+  files that run on core 1 are in one linker section (`core/core1_statics.h`), marked `CORE1_STATIC_SCRIPT`, or
+  `CORE1_STATIC_LUA` for Lua's own. A static that code on core 1
   writes needs the mark, and starts at 0.
 - **Core 0 takes nothing from core 1 on trust.** It copies a request once (`req_take()`), works on
   the copy, and bounds lengths and strings, those in the payload too (`req_text()`). The one pointer

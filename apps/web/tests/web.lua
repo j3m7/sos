@@ -938,6 +938,19 @@ do
   sos.http.download = download
   eq(why, "Not trusted. As root: tls roots add other.example (its root is missing)", "a root SOS lacks")
   ok(not r and why:find("other.example", 1, true) < 60, "the command comes first")
+
+  -- the firmware's words (src/tls/tls_errtext.c) when the approved list wasn't used: not that advice
+  for _, reason in ipairs{"no SD card", "changed since approval", "can't open it (in use?)"} do
+    sos.http.download = function()
+      return nil, "TLS handshake: the approved root list wasn't used (" .. reason .. "); see 'tls roots' (-188)"
+    end
+    r, why = page.fetch("https://other.example/x", "/c/10.htm")
+    sos.http.download = download
+    eq(why, "Root list not used; see 'tls roots': " .. reason, "an unused root list: " .. reason)
+    -- the bottom row of a screen of 40 columns, cut as web.lua's draw() does
+    local row = text.cut(why, 40 - 1)
+    ok(not r and row:find("Root list not used; see 'tls roots'", 1, true), "what to do fits 40 columns: " .. row)
+  end
 end
 
 print(("%d passed, %d failed"):format(passed, failed))

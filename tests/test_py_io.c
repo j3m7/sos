@@ -21,7 +21,8 @@ static char out[8192], err[4096];
 static size_t out_len, err_len;
 static bool stop;
 
-script_job_t script_job;
+static script_told_t told;
+script_told_t *script_me = &told;
 static const char *why;
 static const char *piped;               // what comes through a pipe; NULL: nobody asked for it
 static size_t piece;                    // ... so many bytes at a time

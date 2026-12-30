@@ -169,8 +169,11 @@ static void wolf_error(tls_conn_t *c, const char *what, int err) {
     if (err == FATAL_ERROR && c->ssl && wolfSSL_get_alert_history(c->ssl, &seen) == WOLFSSL_SUCCESS)
         alert = seen.last_rx.code;
     char words[sizeof(c->error)];
-    tls_error_format(words, sizeof(words), what, err, alert, c->state == TLS_HANDSHAKE,
-                     c->tls13_only);
+    if (err == ASN_NO_SIGNER_E && c->stats.roots_unused)
+        tls_error_roots_unused(words, sizeof(words), what, err, c->stats.roots_unused);
+    else
+        tls_error_format(words, sizeof(words), what, err, alert, c->state == TLS_HANDSHAKE,
+                         c->tls13_only);
     fail(c, "%s", words);
     // Servers give up on slow clients (time.cloudflare.com: 2 s without progress), so say how
     // long this one waited. A time at such a limit means our side stalled: a lost packet not
@@ -691,7 +694,9 @@ static bool setup_session(tls_conn_t *c) {
     // Waived dates count as unchecked even if they turn out to fit the clock: nothing vouches for it.
     bool waived = tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates);
     c->stats.dates_unchecked = waived;
-    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what);
+    const char *unused;
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what, &unused);
+    c->stats.roots_unused = c->extra_root ? NULL : unused;
     if (r != WOLFSSL_SUCCESS) {
         wolf_error(c, what, r);
         return false;

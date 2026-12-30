@@ -262,7 +262,8 @@ static const core1_kind_t u_kind_ticks = {U_KIND, .tick = box_u_tick_fn};
 static const core1_kind_t u_kind_evil = {U_KIND, .tick = box_u_tick_evil};
 
 // The runner's, on core 1 with privilege: only what the task can't write.
-static uint32_t u_line(bool *leave) {
+static uint32_t u_line(const core1_mem_t *mem, bool *leave) {
+    (void)mem;
     *leave = false;
     return line_no;
 }

@@ -111,8 +111,9 @@ NAKED p_naps_4ms(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, #
 NAKED p_works_and_naps(void) {          // most of a turn's length, then a nap
     __asm volatile("mov r2, r0\n mov r4, #0\n 1: ldr r3, =100000\n 2: subs r3, #1\n bne 2b\n adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
 }
-NAKED p_long_then_naps(void) {          // 100 ms of work, then naps
-    __asm volatile("ldr r3, =2500000\n 2: subs r3, #1\n bne 2b\n 1: movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
+NAKED p_long_then_naps(void) {          // 100 ms of work, then naps with 200 us of work between them: it is left in one
+    __asm volatile("ldr r3, =2500000\n 2: subs r3, #1\n bne 2b\n"
+                   "1: movs r0, #5\n svc #0\n ldr r3, =5000\n 2: subs r3, #1\n bne 2b\n b 1b\n .ltorg\n");
 }
 NAKED p_sleeps_then_counts(void) {      // nine sleeps of 20 ms, then work
     __asm volatile("mov r2, r0\n movs r4, #9\n 1: movs r0, #3\n svc #0\n subs r4, #1\n bne 1b\n 2: adds r4, #1\n str r4, [r2]\n b 2b\n");

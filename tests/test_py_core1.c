@@ -19,7 +19,8 @@
 #include "script/script_host.h"
 #include "test.h"
 
-script_job_t script_job;
+static script_told_t told;
+script_told_t *script_me = &told;
 core1_task_t core1_task;
 core1_pulse_t core1_pulse;
 
@@ -40,6 +41,7 @@ bool script_host_row(unsigned i, core1_row_t *r) { (void)i, (void)r; return true
 const char *script_host_kill(uint32_t id) { (void)id; return NULL; }
 bool script_host_at_prompt(void) { return false; }
 const char *script_error(void) { return file_error; }
+const script_job_t *script_host_job(void) { return &told.job; }
 void script_job_begin(void) { error[0] = '\0'; }
 char *script_job_error(size_t *cap) { *cap = sizeof(error); return error; }
 

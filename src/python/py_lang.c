@@ -13,12 +13,12 @@
 // The arena is the interpreter's heap, whole. The block, always SRAM, is what the script shares with
 // core 0: the requests' payload, then the output ring.
 static core1_mem_want_t want(uint32_t limit, bool psram) {
-    return (core1_mem_want_t){
+    return script_mem_want((core1_mem_want_t){
         .tag = HEAP_PYTHON,
         .block = SCRIPT_REQ_DATA + SCRIPT_OUT_SIZE,
         .arena = limit,
         .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM,
-    };
+    });
 }
 
 static const char *admit(uint32_t limit, bool psram) {
