@@ -263,7 +263,7 @@ its own working directory (`shell_t.cwd`).
   `resolve()` makes each word absolute against the working directory. `pwd` and `echo` take the
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
-  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir()`,
+  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir_name()`,
   `cat` and `cp` read and write `fs_file_t` handles in their
   jobs (`cp`'s in the PSRAM pool on the Plus 2 W, `FS_HEAP_FILES` in `fs/fs.h`; a handle holds
   no buffer and is no DMA target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
