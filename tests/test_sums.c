@@ -749,8 +749,11 @@ TEST(check_ctrl_c_says_stopped) {
     card_put("/big", million, sizeof(million));
     card_add("/SUMS", ABC256 "  big\n");
     cancel_at = 3;
+    failed_calls = 0;
     run("sha256sum -c SUMS");
     CHECK_OUT("sha256sum: stopped\n");
+    // A stop isn't a failure here: it is also how `head` ends a command that has said enough.
+    CHECK_EQ(failed_calls, 0);
 }
 
 TEST(check_read_error_of_a_listed_file) {

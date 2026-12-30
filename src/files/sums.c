@@ -483,7 +483,6 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {
         if (j->check)
             shell_eprintf(sh, "%s: stopped\n", j->alg->cmd);
-        shell_job_failed(sh);               // nothing was verified to the end
         return job_end(j);
     }
     // A card pulled and put back since the start (#446): the files still to hash (named on the
