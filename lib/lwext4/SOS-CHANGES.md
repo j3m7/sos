@@ -172,6 +172,18 @@ Found in review (#1513); offer upstream. `ext4_extent_remove_space()` did nothin
 lay in a hole, before the first extent or between two: a sparse file's blocks past it stayed
 mapped after a truncation, and leaked when the file was removed. It starts at the next extent now.
 
+### `src/ext4_extent.c`: which blocks are joined in one extent (`ext4_ext_insert_leaf()`)
+
+SOS's fix, a candidate for upstream.
+
+A new block joins the extent beside it when both are written, or both unwritten
+(`ext4_ext_can_append()`, `ext4_ext_can_prepend()`). An extent joined at its front starts at the new
+block, in the file and on the volume, and the keys in the index blocks above follow it, as they do for
+a new extent.
+
+`tests/test_ext4_joins.c`: files with holes and unwritten ranges made by e2fsprogs' `debugfs`,
+written at chosen and at random places and compared with a plain copy.
+
 ### `src/ext4.c`: a commit's error is returned
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-rm-name`); offer upstream.

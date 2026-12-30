@@ -12,6 +12,12 @@
 #include "core/keymode.h"
 #include "test.h"
 
+static keymode_work_t work;
+static keymode_work_t *fresh(void) {
+    memset(&work, 0, sizeof(work));
+    return &work;
+}
+
 static uint64_t now;
 static char typed[512], out[8192];
 static size_t typed_at, out_len;
@@ -67,7 +73,8 @@ static const keymode_op_t op = {
 // One that takes two lines first, neither of them "bad", and can't be done if the second is "no".
 static char took[2][KEYMODE_LINE + 1];
 static unsigned takes;
-static const char *t_take(unsigned i, const char *l) {
+static const char *t_take(unsigned i, const char *l, uint8_t *inputs) {
+    inputs[i]++;                        // its own memory, as long as key mode runs
     CHECK(i < 2);
     takes++;
     if (!strcmp(l, "none")) {
@@ -79,11 +86,15 @@ static const char *t_take(unsigned i, const char *l) {
     strcpy(took[i], l);
     return NULL;
 }
-static const char *t_prepare(void) { return !strcmp(took[1], "no") ? "it can't be" : NULL; }
+static const char *t_prepare(char *text, const uint8_t *inputs) {
+    CHECK(inputs[0]);
+    snprintf(text, KEYMODE_TEXT, "It does that.\n");
+    return !strcmp(took[1], "no") ? "it can't be" : NULL;
+}
 static const char *const prompts[] = { "First: ", "Second: " };
 static const keymode_op_t lines_op = {
     .title = "lines", .intro = "Two lines.\n", .prompts = prompts, .inputs = 2, .take = t_take,
-    .prepare = t_prepare, .text = "It does that.\n", .question = "Type 'ok': ", .answer = "ok", .run = t_run,
+    .prepare = t_prepare, .question = "Type 'ok': ", .answer = "ok", .run = t_run,
 };
 
 static void start(bool password) {
@@ -134,7 +145,7 @@ TEST(request_words) {
 
 TEST(all_the_way) {
     start(true);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     CHECK(strstr(out, "Console password: ") && !strstr(out, "It does this."));
     type("secret\r");
     go(200);
@@ -151,7 +162,7 @@ TEST(all_the_way) {
 
 TEST(no_password_set) {
     start(false);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     CHECK(!strstr(out, "password"));
     type("yes\r");
     press();
@@ -161,7 +172,7 @@ TEST(no_password_set) {
 TEST(a_failed_run_says_so) {
     start(false);
     run_ok = false;
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("yes\r");
     press();
     CHECK_EQ(go(100), KEYMODE_FAILED);
@@ -169,7 +180,7 @@ TEST(a_failed_run_says_so) {
 
 TEST(wrong_passwords_wait_and_end) {
     start(true);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     for (unsigned i = 1; i <= KEYMODE_TRIES; i++) {
         type("nope\r");
         keymode_end_t e = go(200);
@@ -191,7 +202,7 @@ TEST(wrong_passwords_wait_and_end) {
 TEST(earlier_wrong_passwords_wait_too) {
     start(true);
     fails = 4;
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     CHECK(strstr(out, "next try in 8 s"));
     CHECK(!strstr(out, "Console password: "));
     go(7900);
@@ -202,7 +213,7 @@ TEST(earlier_wrong_passwords_wait_too) {
 
 TEST(a_long_password_is_wrong_and_counted) {
     start(true);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     char s[KEYMODE_LINE + 20];
     memset(s, 'a', sizeof(s));
     s[sizeof(s) - 2] = '\r';
@@ -217,7 +228,7 @@ TEST(password_lengths) {               // up to the login's longest, though line
     for (unsigned n = KEYMODE_PASSWORD; n <= KEYMODE_PASSWORD + 1; n++) {
         char s[KEYMODE_LINE];
         start(true);
-        keymode_start(&op, &io);
+        keymode_start(&op, &io, fresh());
         memset(s, 'a', n);
         strcpy(s + n, "\r");
         type(s);
@@ -232,13 +243,13 @@ TEST(only_the_exact_answer) {
     static const char *const bad[] = { "no\r", "ye\r", "yess\r", "YES\r", " yes\r" };
     for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         start(false);
-        keymode_start(&op, &io);
+        keymode_start(&op, &io, fresh());
         type(bad[i]);
         CHECK_EQ(go(200), KEYMODE_STOPPED);
         CHECK_EQ(ran, 0);
     }
     start(false);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("\r\nyex\177s\r\n");           // empty lines don't count, and a typo can be corrected
     press();
     CHECK_EQ(ran, 1);
@@ -247,7 +258,7 @@ TEST(only_the_exact_answer) {
 TEST(the_button_must_be_pressed_anew) {
     start(false);
     held = true;                        // from before: stuck, or held too early
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("yes\r");
     go(10000);
     CHECK_EQ(ran, 0);
@@ -267,7 +278,7 @@ TEST(the_button_must_be_pressed_anew) {
 TEST(no_answer_ends_it) {
     for (int stage = 0; stage < 3; stage++) {
         start(stage == 0);
-        keymode_start(&op, &io);
+        keymode_start(&op, &io, fresh());
         if (stage == 2)
             type("yes\r");
         CHECK_EQ(go(KEYMODE_IDLE_MS - 1000), KEYMODE_RUNNING);
@@ -280,7 +291,7 @@ TEST(ctrl_c_ends_it_anywhere) {
     static const char *const at[] = { "\003", "secr\003", "secret\r\003", "nope\r" };
     for (unsigned i = 0; i < 4; i++) {
         start(true);
-        keymode_start(&op, &io);
+        keymode_start(&op, &io, fresh());
         type(at[i]);
         if (i == 3) {                   // in the wait after a wrong one
             go(200);
@@ -292,7 +303,7 @@ TEST(ctrl_c_ends_it_anywhere) {
         CHECK_EQ(fails, i >= 2);        // a check cut short stays counted
     }
     start(false);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("yes\r");
     go(100);
     type("\003");
@@ -306,7 +317,7 @@ TEST(ctrl_c_ends_it_anywhere) {
 TEST(a_terminal_that_returns_starts_again) {
     for (int stage = 0; stage < 3; stage++) {   // while checking, at the confirmation, at the button
         start(true);
-        keymode_start(&op, &io);
+        keymode_start(&op, &io, fresh());
         type("secret\r");
         go(stage ? 200 : 80);
         if (stage == 2) {
@@ -333,20 +344,20 @@ TEST(a_terminal_that_returns_starts_again) {
 TEST(what_was_typed_early_is_no_answer) {
     start(false);
     type("yes\r");
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     press();
     held = true;
     go(3000);
     CHECK_EQ(ran, 0);
     CHECK(strstr(out, "Type 'yes': ") && !strstr(out, "BOOTSEL"));
     start(true);                        // all of it at once: only the password counts
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("secret\r\nyes\r\n");
     go(1000);
     CHECK_EQ(fails, 0);
     CHECK(strstr(out, "Type 'yes': ") && !strstr(out, "BOOTSEL"));
     start(true);                        // a corrected password, with CR LF
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("sex\177cret\r\n");
     go(1000);
     CHECK_EQ(fails, 0);
@@ -356,7 +367,7 @@ TEST(what_was_typed_early_is_no_answer) {
 
 TEST(no_terminal_no_button) {
     start(false);
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("yes\r");
     go(100);
     there = false;
@@ -372,7 +383,7 @@ TEST(no_terminal_no_button) {
 TEST(a_button_that_reads_held_for_good) {
     start(false);
     held = true;
-    keymode_start(&op, &io);
+    keymode_start(&op, &io, fresh());
     type("\003");
     CHECK_EQ(go(KEYMODE_LET_GO_MS - 1000), KEYMODE_RUNNING);
     CHECK_EQ(go(2000), KEYMODE_STOPPED);
@@ -393,7 +404,7 @@ TEST(results) {
 
 TEST(lines_first) {
     start(true);
-    keymode_start(&lines_op, &io);
+    keymode_start(&lines_op, &io, fresh());
     type("secret\r");
     go(200);
     CHECK(strstr(out, "Two lines.\nFirst: ") && !strstr(out, "It does that."));
@@ -411,7 +422,7 @@ TEST(lines_first) {
 
 TEST(no_more_lines) {
     start(false);
-    keymode_start(&lines_op, &io);
+    keymode_start(&lines_op, &io, fresh());
     type("none\r");
     go(200);
     CHECK(!strstr(out, "Second: ") && strstr(out, "It does that."));
@@ -424,7 +435,7 @@ TEST(lines_that_dont_do) {
     char s[KEYMODE_LINE + 20];
     start(false);
     takes = 0;
-    keymode_start(&lines_op, &io);
+    keymode_start(&lines_op, &io, fresh());
     memset(s, 'x', sizeof(s));
     strcpy(s + KEYMODE_LINE + 5, "\r");
     type(s);
@@ -437,7 +448,7 @@ TEST(lines_that_dont_do) {
     CHECK_EQ(ran, 0);
     // A terminal that returns gives all of them again.
     start(false);
-    keymode_start(&lines_op, &io);
+    keymode_start(&lines_op, &io, fresh());
     type("one\r");
     go(200);
     there = false;
