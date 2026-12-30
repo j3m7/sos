@@ -4,9 +4,6 @@
 
 # The line is refused while it is parsed, before the pipeline opens: output is still the terminal.
 src/shell/pipe.c | usage: <command> | grep | a stage's arguments, checked while the line is parsed, before the pipeline opens
-src/shell/pipe.c | usage: <command> | head | a stage's arguments, checked while the line is parsed, before the pipeline opens
-src/shell/pipe.c | usage: <command> | tail | a stage's arguments, checked while the line is parsed, before the pipeline opens
-src/shell/pipe.c | usage: <command> | wc | a stage's arguments, checked while the line is parsed, before the pipeline opens
 src/shell/pipe.c | usage: <command> | tee | a stage's arguments, checked while the line is parsed, before the pipeline opens
 src/shell/pipe.c | usage: <command> %s <path> | a redirect without its path, refused while the line is parsed
 src/shell/pipe.c | usage: <command> | more | a `| more` not at the end, refused while the line is parsed

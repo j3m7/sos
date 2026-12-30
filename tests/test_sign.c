@@ -162,6 +162,33 @@ static void change(int step) {
     }
 }
 
+static bool dirs_moved;
+static void move_dirs(int step) {
+    (void)step;
+    if (dirs_moved || !there("/in/out.bin.part"))
+        return;
+    dirs_moved = true;
+    CHECK_EQ(fs_rename(&FS_ROOT, "/in", "/old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/stash", "/in", 0), FS_OK);
+}
+
+TEST(another_file_in_the_temporarys_place_is_left) {
+    start();
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/in"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/stash"), FS_OK);
+    CHECK_EQ(fs_mem_put("/stash/out.bin.part", "theirs", 6), FS_OK);
+    dirs_moved = false;
+    at_step = move_dirs;
+    CHECK(!sign("sign in.bin in/out.bin a.pem"));
+    at_step = NULL;
+    uint8_t kept[8];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get("/in/out.bin.part", kept, sizeof(kept), &n), FS_OK);
+    CHECK(n == 6 && !memcmp(kept, "theirs", 6));
+    CHECK(!there("/in/out.bin"));
+    CHECK(dirs_moved && strstr(err, "sign: /in/out.bin.part is left: another file is in"));
+}
+
 TEST(stopped_and_failing) {
     static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_READ, FS_MEM_WRITE, FS_MEM_SYNC, FS_MEM_CLOSE,
                                       FS_MEM_RENAME, FS_MEM_SET_MODE};
@@ -237,5 +264,5 @@ TEST(stopped_and_failing) {
 
 TEST_MAIN(wolfCrypt_Init(); a = make_key(); b = make_key(); RUN(as_picotool_signs_it); RUN(warnings);
           RUN(refused); RUN(room_for_the_signature); RUN(a_wrong_signature_is_never_seen);
-          RUN(stopped_and_failing); EVP_PKEY_free(a.pkey); EVP_PKEY_free(b.pkey); fs_mem_reset();
+          RUN(stopped_and_failing); RUN(another_file_in_the_temporarys_place_is_left); EVP_PKEY_free(a.pkey); EVP_PKEY_free(b.pkey); fs_mem_reset();
           wolfCrypt_Cleanup();)

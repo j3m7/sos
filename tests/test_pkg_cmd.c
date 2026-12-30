@@ -1868,6 +1868,52 @@ static void change_a_file(void) {
         app_file("lib/old.lua", steps & 1 ? "new\n" : "longer than it was\n");
 }
 
+// The directory of the package's temporary gets another directory in its place, with a file of
+// that name: the file stays, and no package is made.
+static bool dirs_moved;
+static const char *moving, *stash;      // the output's directory, and what takes its name
+static int stop_after_move;
+static void move_dirs(void) {
+    char part[64];
+    snprintf(part, sizeof(part), "%s/foil-1.0.tgz.part", moving);
+    if (dirs_moved || !there(part))
+        return;
+    dirs_moved = true;
+    CHECK_EQ(fs_rename(&FS_ROOT, moving, "/old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, stash, moving, 0), FS_OK);
+    if (stop_after_move)
+        cancel_after = steps + 1;
+}
+
+// `pack` and `build`, ended or stopped.
+TEST(packing_leaves_another_file_in_the_temporarys_place) {
+    for (int way = 0; way < 4; way++) {
+        bool build = way & 1;
+        if (build)
+            setup_build();
+        else
+            setup_app();
+        moving = build ? "/home/alice" : "/p";
+        stash = "/stash";
+        stop_after_move = way & 2;
+        CHECK_EQ(fs_mkdir(&FS_ROOT, stash), FS_OK);
+        char at[64], out_path[64];
+        snprintf(at, sizeof(at), "%s/foil-1.0.tgz.part", stash);
+        CHECK_EQ(fs_mem_put(at, "theirs", 6), FS_OK);
+        tick = 30000;
+        dirs_moved = false;
+        before_step = move_dirs;
+        run(build ? "pkg build /p/foil" : "pkg pack foil");
+        before_step = NULL;
+        cancel_after = 0;
+        CHECK(dirs_moved);
+        snprintf(at, sizeof(at), "%s/foil-1.0.tgz.part", moving);
+        snprintf(out_path, sizeof(out_path), "%s/foil-1.0.tgz", moving);
+        CHECK(there(at) && !there(out_path));
+        HAS("foil-1.0.tgz.part is left: another file is in");
+    }
+}
+
 // Stopped, on another card, or with a file changed under it, at any step: a whole archive or none.
 TEST(packing_stopped_anywhere) {
     unsigned none = 0, changed = 0;
@@ -2255,7 +2301,7 @@ TEST(the_apps_packed_here) {
     CHECK_EQ(apps, listed);
 }
 
-TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere);
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);

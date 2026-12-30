@@ -1446,6 +1446,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return true;
     }
+    if (!strcmp(cmd, "wrong")) {            // typed wrong: its usage
+        shell_eprintf(sh, "usage: wrong\n");
+        shell_job_misused(sh);
+        return true;
+    }
     if (!strcmp(cmd, "raw")) {
         n_raw_keys = raw_steps = raw_cancels = 0;
         raw_quit = false;
@@ -4267,12 +4272,12 @@ TEST(pipe_stage_that_does_not_parse_runs_nothing) {
     type("x | grep usage | head y\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("x | grep usage | head y\n"
-              "usage: <command> | head [<lines>]  (1 to 999999, default 10)\nsos> ");
+              "usage: <command> | head [-n <lines>]\nsos> ");
     clear_out();
     type("x | grep zzz | tail 0\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("x | grep zzz | tail 0\n"
-              "usage: <command> | tail [<lines>]  (1 to 999999, default 10)\nsos> ");
+              "usage: <command> | tail [-n <lines>]\nsos> ");
     CHECK(!piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
@@ -4374,6 +4379,29 @@ TEST(capture_keeps_the_commands_messages) {
     heap_release(HEAP_EDIT, text);
     CHECK_OUT("");
     CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key && !piped_now());
+    type("\x11");
+}
+
+// shell_job_misused(): a failure too, and the line's alone: the next one, a filter's and a captured
+// line leave no trace of it.
+TEST(a_line_typed_wrong_is_told_from_one_that_failed) {
+    start(&io_plain);
+    type("wrong\r");
+    CHECK(sh.job.failed && sh.job.misused);
+    type("fails\r");
+    CHECK(sh.job.failed && !sh.job.misused);
+    type("wrong | grep x\r");
+    CHECK(sh.job.misused);
+    type("cmd\r");
+    CHECK(!sh.job.failed && !sh.job.misused);
+    type("raw\r");
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(capture("wrong", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(failed && !sh.job.failed && !sh.job.misused);
+    heap_release(HEAP_EDIT, text);
     type("\x11");
 }
 
@@ -14294,6 +14322,7 @@ TEST_MAIN(
     RUN(pipe_ctrl_c_drops_what_tail_holds);
     RUN(capture_runs_a_line_under_a_full_screen_job);
     RUN(capture_keeps_the_commands_messages);
+    RUN(a_line_typed_wrong_is_told_from_one_that_failed);
     RUN(capture_refuses_what_cant_be_watched);
     RUN(script_line_keeps_its_stages_while_the_foreground_asks);
     RUN(script_line_writes_its_file_while_the_foreground_asks);

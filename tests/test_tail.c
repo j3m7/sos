@@ -267,6 +267,25 @@ static void several_files(void) {
     fs_mem_fail_from(FS_MEM_READ, 0, FS_OK);
     run("tail -f /a.txt /b.txt");
     CHECK(strstr(out, "tail: -f follows one file") != NULL && !job && failed_calls == 1);
+    static const char *const two[] = {"tail -n 2 /a.txt", "tail -n2 /a.txt", "tail -2 /a.txt",
+                                      "tail /a.txt -n 2", "tail 2 /a.txt"};
+    for (size_t i = 0; i < sizeof(two) / sizeof(two[0]); i++) {
+        run(two[i]);
+        while (step(0)) {}
+        CHECK_OUT("two\nthree\n");
+    }
+    run("tail -n 0 /a.txt");
+    while (step(0)) {}
+    CHECK_OUT("");
+    run("tail -n 1 5 /a.txt");                      // after -n, 5 is a file
+    while (step(0)) {}
+    CHECK(strstr(out, "tail: 5: no such file") != NULL && strstr(out, "three\n") != NULL);
+    run("tail -- 5");
+    CHECK_OUT("tail: 5: no such file\n");
+    run("tail -c 5 /a.txt");
+    CHECK(strstr(out, "tail: -c: unknown option\nusage: tail") == out && !job && failed_calls == 1);
+    run("tail -n x /a.txt");
+    CHECK(strstr(out, "tail: x: not a number from 0 to 999999\nusage:") == out && !job);
     run("tail 5 /a.txt");                           // a count, then one file: no header
     while (step(0)) {}
     CHECK_OUT("one\ntwo\nthree\n");

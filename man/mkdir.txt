@@ -2,7 +2,7 @@ NAME
     mkdir - create directories
 
 SYNOPSIS
-    mkdir <dir>...
+    mkdir [-p] <dir>...
 
 DESCRIPTION
     Creates each directory in turn; one that can't be made is reported, the
@@ -13,6 +13,9 @@ DESCRIPTION
     (system data: logs, manual pages, zones), /var and /var/conf
     (settings: the extra TLS root certificates, saved secrets) are root's.
     A new directory is yours, 0755.
+
+    -p makes the directories above it too where they are missing ('mkdir -p
+    a/b/c'), and a directory that is already there is no failure.
 
     A refusal says why: 'already exists' or 'the card is full' (also when
     the directory holds all the subdirectories it can).

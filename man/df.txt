@@ -1,0 +1,20 @@
+NAME
+    df - the card's size, what is used and what is free
+
+SYNOPSIS
+    df [-h | -k] [<path>...]
+
+DESCRIPTION
+    One line for the card, in the columns df has on Linux: its size, what is
+    used, what is free, how full it is (rounded up) and where it is, which is
+    always '/'. The numbers are units of 1024 bytes; with -h they are '30G' or
+    '812M'. The size is the file system's, a little less than the card's.
+
+    With paths, a line for each that is there: they are all on the card. About
+    30 paths at most, also from a pattern (*).
+
+    What a directory takes is 'du'; the card itself, its encryption and its
+    speed are 'sd'.
+
+SEE ALSO
+    du, sd, free

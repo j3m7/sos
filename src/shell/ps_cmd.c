@@ -114,10 +114,13 @@ static void one_line(char *what) {
 }
 
 void ps_command(shell_t *sh, int argc, char **argv) {
-    (void)argv;
-    if (argc > 1) {
-        shell_eprintf(sh, "usage: ps\n");
-        shell_job_failed(sh);
+    // `ps aux`, `ps -ef`: everything there is, which is what it shows anyway.
+    for (int i = 1; i < argc; i++) {
+        const char *w = argv[i] + (argv[i][0] == '-');
+        if ((*w && !w[strspn(w, "aAefuxw")]) || (i == argc - 1 && !strcmp(argv[i], "--")))
+            continue;
+        shell_eprintf(sh, "ps: %.40s: unknown option\nusage: ps\n", argv[i]);
+        shell_job_misused(sh);
         return;
     }
     core1_row_t r;

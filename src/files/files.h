@@ -24,6 +24,9 @@ void files_help(shell_t *sh);
 // directory); messages start with `who` (the calling command's name).
 void files_cat(shell_t *sh, const char *who, const char *arg);
 
+// An option word `cmd` can't take (options.h: `why`), then its usage: the command has failed.
+void files_bad_option(shell_t *sh, const char *cmd, const char *why, const char *usage);
+
 // A job's own copy of names (argv lives only as long as the command's line): one HEAP_FILES
 // block, names[n] NULL, freed with heap_release(HEAP_FILES, ...). NULL when out of memory.
 char **files_copy_names(int n, const char *const *names);
@@ -119,15 +122,15 @@ int files_group_gid(const char *name);
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 
 // A new temporary file at `path`, opened to write, private (FS_O_EXCL | FS_O_PRIVATE: one that
-// is there is FS_EXIST), and its identity in *made. The one who writes a temporary across passes
-// of the main loop opens it so: by the time it is done, the directories above it may have been
-// renamed, and `path` may lead to another file.
+// is there is FS_EXIST), and its identity in *made, by which the calls below know it.
 fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made);
 // NULL while `path` is still the file `made`, else why not (static text). Ask in the same pass as
 // the change made by that name.
 const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made);
-// Removes `path` while it is the file `made`. False: something else is there, and is left.
-bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made);
+// Removes `path` while it is the file `made`, or says for `cmd` that it is left and why, or that
+// it is gone, and returns false.
+bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const char *path,
+                       const fs_id_t *made);
 
 // A finished `<dest>.part` (closed) put in place of `dest` by one rename: fetch's download,
 // gunzip's output. With `replace` a file at `dest` is replaced in the same step, so the name has

@@ -1,0 +1,24 @@
+NAME
+    cmp - do two files have the same bytes?
+
+SYNOPSIS
+    cmp [-s] <file> <file>
+    <command> | cmp [-s] <file>
+
+DESCRIPTION
+    Compares two files byte by byte. If they are the same it prints nothing.
+    If not, it says where they first differ and the command counts as failed:
+
+        a.txt b.txt differ: byte 10, line 2
+        cmp: EOF on a.txt after byte 9, in line 2
+
+    The second means a.txt ends there and the other goes on. After a '|', '-'
+    or no second file is what the command before writes.
+
+    -s  says neither how they differ nor that one of them can't be read: only
+        the failure counts, for a script
+
+    Ctrl-C stops it.
+
+SEE ALSO
+    sha256sum, ls

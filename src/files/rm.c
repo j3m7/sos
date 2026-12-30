@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// rm [-r] [-v] <path>...: delete files or empty directories; with -r whole trees (#675). One
+// rm [-r] [-f] [-v] <path>...: delete files or empty directories; with -r whole trees (#675). One
 // shell job over the paths (copied: globbing.md §4.6), a few a step, and over each tree with the
 // tree walker (walk.h): a bounded amount of work per main-loop pass, so a tree of thousands of
 // files, or a line of 256 names (globbing, #987), keeps SSH, the console and the watchdog going,
@@ -49,6 +49,7 @@
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
+#include "shell/options.h"
 #include "shell/script.h"
 
 #define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. The walk
@@ -58,7 +59,8 @@
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // one entry's line at most: a walked directory,
                                                 // a name (255 bytes), why
 _Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
-#define USAGE     "rm [-r [-v]] <path>..."
+#define USAGE     "rm [-rfv] <path>..."
+#define RMDIR_USAGE "rmdir [-v] <dir>..."
 #define RM_STEP   8             // paths started in one step at most
 
 // A line of pieces (NULL-terminated), control characters shown as '?': shell_printf() cuts its lines at 256
@@ -88,6 +90,8 @@ typedef struct {
     char **names;               // as typed, copied (files_copy_names())
     int n, next;
     bool recursive, verbose;
+    bool only_dirs;             // it is rmdir
+    bool force;                 // -f: a path that isn't there is no failure
     rmr_job_t *tree;            // NULL between paths
     char dir[SHELL_PATH_MAX];   // the working directory it started in: names resolve against
                                 // it, never the shell's current one (jobs.md §3)
@@ -267,24 +271,32 @@ static __attribute__((noinline)) fs_err_t stat_dir(const fs_cred_t *who, const c
     return err;
 }
 
+// Nothing is at the path: no failure with -f.
+static bool not_there(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
 // One path: deleted now, or (-r, a directory) its tree started in j->tree.
 static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     char path[PATH_LEN];
+    const char *me = rj->only_dirs ? "rmdir" : "rm";
     if (!path_resolve(rj->dir, arg, path, sizeof(path))) {
-        say(sh, true, "rm: ", arg, ": path too long", NULL);
+        say(sh, true, me, ": ", arg, ": path too long", NULL);
         shell_job_failed(sh);
         return;
     }
     // Nothing is removed by the name "." or "..": `rm -r d/typo/..` would take all of d, ".."
     // being taken off as text.
     if (path_ends_in_dots(arg)) {
-        say(sh, true, "rm: ", arg, ": '.' and '..' can't be removed", NULL);
+        say(sh, true, me, ": ", arg, ": '.' and '..' can't be removed", NULL);
         shell_job_failed(sh);
         return;
     }
     fs_err_t walk = asdir_dots(files_cred(sh), rj->dir, arg);
+    if (rj->force && not_there(walk))
+        return;
     if (walk != FS_OK) {
-        say(sh, true, "rm: ", arg, ": ", fs_strerror(walk), NULL);
+        say(sh, true, me, ": ", arg, ": ", fs_strerror(walk), NULL);
         shell_job_failed(sh);
         return;
     }
@@ -301,10 +313,12 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         err = stat_dir(files_cred(sh), path, &dir);
     if (err == FS_OK && !dir && path_names_dir(arg))
         err = FS_NOTDIR;                    // `rm x/`, x a file: nothing is removed
+    if (err == FS_OK && !dir && rj->only_dirs)
+        err = FS_NOTDIR;
     const char *who;
     const char *why = refusal(sh, path, rj->recursive, dir, in_cwd, &who);
     if (why) {
-        say(sh, true, "rm: ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
+        say(sh, true, me, ": ", arg, ": ", why, who ? " (" : "", who ? who : "", who ? ")" : "",
             NULL);
         shell_job_failed(sh);
         return;
@@ -316,7 +330,7 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
                 slot = i;
         rmr_job_t *j = slot < 0 ? NULL : heap_zalloc(HEAP_FILES, sizeof(*j));
         if (!j) {
-            say(sh, true, "rm: ", arg, ": out of memory", NULL);
+            say(sh, true, me, ": ", arg, ": out of memory", NULL);
             shell_job_failed(sh);
             return;
         }
@@ -338,9 +352,11 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
             say(sh, false, "deleted ", path, dir ? "/" : "", NULL);
         return;
     }
+    if (rj->force && not_there(err))
+        return;
     why = fs_strerror(err);
     bool full = err == FS_NOTEMPTY;
-    say(sh, true, "rm: ", arg, ": ", why, full ? " (rm -r deletes it and what's in it)" : "",
+    say(sh, true, me, ": ", arg, ": ", why, full ? " (rm -r deletes it and what's in it)" : "",
         NULL);
     shell_job_failed(sh);
 }
@@ -363,7 +379,7 @@ static bool rm_stop(shell_t *sh, rm_job_t *j, const char *why) {
     if (rest > 0) {
         char c[48];
         plural(c, sizeof(c), (unsigned)rest, "path", "paths");
-        say(sh, true, "rm: stopped (", why, "): ", c, " not reached", NULL);
+        say(sh, true, j->only_dirs ? "rmdir" : "rm", ": stopped (", why, "): ", c, " not reached", NULL);
     }
     return rm_end(j);
 }
@@ -399,32 +415,30 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
     return rm_end(j);
 }
 
-static void run_rm(shell_t *sh, int argc, char **argv) {
-    bool recursive = false, verbose = false;
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        if (!strcmp(argv[i], "--")) {
-            i++;
-            break;
+// rm, and rmdir: rm without -r that takes directories only.
+static void rm_start(shell_t *sh, int argc, char **argv, bool only_dirs) {
+    const char *me = only_dirs ? "rmdir" : "rm", *usage = only_dirs ? RMDIR_USAGE : USAGE;
+    bool recursive = false, verbose = false, force = false;
+    options_t o;
+    options_begin(&o, argc, argv, only_dirs ? "v" : "rRvf");
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            files_bad_option(sh, me, o.why, usage);
+            return;
         }
-        for (const char *o = argv[i] + 1; *o; o++) {
-            if (*o == 'r' || *o == 'R') {
-                recursive = true;
-            } else if (*o == 'v') {
-                verbose = true;
-            } else {
-                shell_eprintf(sh, "usage: " USAGE "\n");
-                shell_job_failed(sh);
-                return;
-            }
-        }
+        recursive |= c == 'r' || c == 'R';
+        verbose |= c == 'v';
+        force |= c == 'f';
     }
+    int i = o.at;
+    if (force && i == argc)
+        return;                             // nothing to remove, as on Linux
     bool ok = i < argc;                     // a path, none empty
     for (int k = i; ok && k < argc; k++)
         ok = *argv[k] != '\0';
     if (!ok) {
-        shell_eprintf(sh, "usage: " USAGE "\n");
-        shell_job_failed(sh);
+        shell_eprintf(sh, "usage: %s\n", usage);
+        shell_job_misused(sh);
         return;
     }
     if (!sdcard_mount(sh))
@@ -432,7 +446,7 @@ static void run_rm(shell_t *sh, int argc, char **argv) {
     rm_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     char **copy = j ? files_copy_names(argc - i, (const char *const *)argv + i) : NULL;
     if (!copy) {
-        shell_eprintf(sh, "rm: out of memory\n");
+        shell_eprintf(sh, "%s: out of memory\n", me);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;
@@ -442,11 +456,17 @@ static void run_rm(shell_t *sh, int argc, char **argv) {
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     j->recursive = recursive;
     j->verbose = verbose;
+    j->force = force;
+    j->only_dirs = only_dirs;
     j->hold = files_hold();
     shell_run_job(sh, rm_step, j);
 }
 
+static void run_rm(shell_t *sh, int argc, char **argv) { rm_start(sh, argc, argv, false); }
+static void run_rmdir(shell_t *sh, int argc, char **argv) { rm_start(sh, argc, argv, true); }
+
 const shell_cmd_t rm_commands[] = {
     {"rm", NULL, run_rm, NULL, SHELL_PATH | SHELL_GLOB},
+    {"rmdir", NULL, run_rmdir, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
     {0},
 };

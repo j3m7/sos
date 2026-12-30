@@ -12,20 +12,23 @@ shell, SSH included, and each shell has its own working directory:
 
 | Command | |
 |---|---|
-| `ls [-aAlhF1] [<path>...]` | list directories as GNU `ls` does: sorted names, in columns on a terminal; `-l` with mode, owner, group, size and date (`-h`: sizes as `4.0K`, `13M`), `-a` and `-A` names with a leading dot, `-F` marks directories, `-1` a name a line (`man ls`) |
+| `ls [-aAlnhFdtSr1] [<path>...]` | list directories as GNU `ls` does: sorted names, in columns on a terminal; `-l` with mode, owner, group, size and date (`-h`: sizes as `4.0K`, `13M`), `-a` and `-A` names with a leading dot, `-F` marks directories, `-d` a directory itself, `-t` and `-S` the newest or largest first, `-r` the other way round, `-1` a name a line (`man ls`) |
 | `cd [dir]`, `pwd` | change and show the working directory |
-| `cat <file>` | print a file |
+| `cat <file>...` | print files; after a `\|` what comes in |
 | `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused). `mv` replaces a file at the destination (`-n` keeps it), never a directory |
 | `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
-| `rm <path>...`, `mkdir <dir>...` | delete files or empty directories, create directories; each path in turn, a failed one reported and the rest still done |
-| `rm -r [-v] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
-| `du [-s] [-b] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole blocks, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
+| `rm [-f] <path>...`, `mkdir [-p] <dir>...` | delete files or empty directories (`-f`: a missing one is no failure), create directories (`-p`: and those above); each path in turn, a failed one reported and the rest still done |
+| `rmdir [-v] <dir>...` | delete empty directories only |
+| `df [-h] [<path>...]` | the card's size, used and free space, in the columns `df` has on Linux |
+| `cmp [-s] <file> <file>` | whether two files have the same bytes, and where they first differ |
+| `rm -r [-fv] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `du [-shb] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole blocks, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
-| `echo <text>` | print the text; `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
+| `echo [-n] <text>` | print the text (`-n`: without a newline); `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
 | `gunzip [-k] [-f] <file>...`, `zcat <file>` | decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
 | `gzip [-k] [-f] [-1..-9] <file>...` | compress `x` to `x.gz` ([below](#gzip-files)) |
-| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-f]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
+| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
 | `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
@@ -48,8 +51,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
   error or a full card removes the `.part` and leaves an existing `<to>` as it was.
-- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar` (`x` and
-  `c` with `-f`), `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
+- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar x`,
+  `tar c -f`, `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
   finished `.part` over the old file. The name always has the old file or the new one, whole,
   also when the power goes in between; no other name is used on the way. A reset can leave the
   `.part`.
@@ -313,12 +316,12 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   FIFOs are skipped with the reason, and the rest is extracted. A path you may not write (by its owner and
   mode) is skipped with `permission denied`, as for `cp`. A sparse file is refused by name.
 - **The command fails** when an entry that should be there isn't, and the rest is still extracted or
-  archived. An existing file without `-f`, links, devices, FIFOs and the archive itself are not
-  such entries (`man tar`, RESULT).
-- **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
-  and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,
-  removing only the current `.part`. An existing file is skipped unless `-f` (which here means
-  overwrite, not "archive file" as on Unix). A file in a directory whose path is too long for a
+  archived. A file that `-k` keeps is such an entry; links, devices, FIFOs and the archive itself
+  are not (`man tar`, RESULT).
+- **Nothing half-written:** each file is written to `<name>.part` and renamed at its end;
+  Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`, removing only the current
+  `.part`. An existing file is replaced, as on Linux, in one step, so the name has the old file or
+  the new one; `tar xkf` keeps it. A file in a directory whose path is too long for a
   `.part` beside it is written through the target directory (see "`tar x` and `unzip` write a
   deep file through the target directory" above).
 - **Dates are kept:** files and directories get the archive's dates (UTC, like every file
