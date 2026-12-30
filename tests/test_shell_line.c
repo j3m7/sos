@@ -7805,6 +7805,36 @@ TEST(a_line_waits_for_the_output_before_it) {
     CHECK_EQ(sh.ahead.len, 0u);
 }
 
+// Ctrl-C behind a line that waits: neither it nor what was typed after it runs, at once; what follows does.
+// A paste longer than the type-ahead stays in the channel meanwhile, none of it lost.
+TEST(ctrl_c_drops_a_line_that_waits) {
+    start(&io_backlog);
+    fake_backlog = true;
+    feed("l1\rl2\r");
+    clear_out();
+    feed("l3\r\x03l4\r");
+    CHECK_OUT("^C\nsos> ");
+    CHECK_EQ(n_executed, 0);
+    fake_backlog = false;
+    idle(3);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "l4"));
+    start(&io_backlog);
+    fake_backlog = true;
+    char many[1024] = "";
+    for (int i = 0; i < 100; i++)
+        snprintf(many + strlen(many), sizeof(many) - strlen(many), "l%d\r", i);
+    feed(many);
+    shell_poll(&sh);
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 0);
+    CHECK(!sh.ahead.lost);
+    fake_backlog = false;
+    for (int i = 0; i < 60; i++)
+        shell_poll(&sh);
+    CHECK(n_executed == 100);
+    CHECK(!strstr(fake.out, "lost"));
+}
+
 // A terminal's answer isn't cut in two by either: its Enter is no line's.
 TEST(a_pass_ends_before_or_after_a_string_answer_not_in_it) {
     start(&io_backlog);
@@ -13466,6 +13496,7 @@ TEST_MAIN(
     RUN(slow_tabs_run_one_a_pass);
     RUN(a_pass_that_ends_keeps_the_meaning_of_what_follows);
     RUN(a_line_waits_for_the_output_before_it);
+    RUN(ctrl_c_drops_a_line_that_waits);
     RUN(a_pass_ends_before_or_after_a_string_answer_not_in_it);
     RUN(history_keys_need_a_terminal);
     RUN(question_history_recalls_its_answers);

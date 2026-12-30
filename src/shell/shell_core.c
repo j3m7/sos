@@ -5399,6 +5399,35 @@ static void poll_job(shell_t *sh) {
     }
 }
 
+// A line waits for the output before it: what is typed meanwhile is type-ahead, as far as that has room
+// (the rest stays in the channel, so a paste loses nothing), and a Ctrl-C in it drops the line and all
+// typed before the Ctrl-C, as during a job.
+static void waiting_cancel(shell_t *sh) {
+    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+    char buf[32];
+    int n;
+    for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
+        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
+        if (n <= 0)
+            break;
+        sh->last_input_us = shell_now_us();
+    }
+    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
+    size_t gone = sh->ahead.len;            // up to the last Ctrl-C
+    while (gone && sh->ahead.buf[gone - 1] != 0x03)
+        gone--;
+    if (!gone)
+        return;
+    const size_t left = sh->ahead.len - gone;
+    memmove(sh->ahead.buf, sh->ahead.buf + gone, left);
+    wipe(sh->ahead.buf + left, gone);
+    sh->ahead.len = left;
+    sh->ahead.lost = sh->ahead.lost && sh->ahead.lost_at >= gone;
+    sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
+    pass_waits_room = false;
+    process_input(sh, "\x03", 1);
+}
+
 // The foreground: input, the line editor, the job that owns the terminal.
 static void poll_fg(shell_t *sh) {
     char buf[32];
@@ -5467,6 +5496,8 @@ static void poll_fg(shell_t *sh) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
     }
+    if (pass_waits_room && !sh->job.fn)
+        waiting_cancel(sh);
     // A channel whose output is used up for this pass, or waits for its client, gives no input either
     // (session_read(), ssh_session_read()): there may be more of what is to be dropped. Its room wakes
     // the loop (io->room_wake).

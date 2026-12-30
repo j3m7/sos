@@ -431,6 +431,11 @@ static int session_read(void *ctx, char *buf, int len) {
     return n > 0 ? n : 0;
 }
 
+static int session_read_ahead(void *ctx, char *buf, int len) {
+    int n = ssh_session_read_now(ctx, buf, len);
+    return n > 0 ? n : 0;
+}
+
 static void session_write(void *ctx, const char *buf, int len) {
     ssh_session_t *ss = ctx;
     session_poll_output[ss->index] += (uint32_t)len;
@@ -519,6 +524,7 @@ static const shell_io_t session_io = {
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
     .line_waits = session_line_waits,
+    .read_ahead = session_read_ahead,
     .room_wake = session_room_wake,
     .columns = session_columns,
     .rows = session_rows,
