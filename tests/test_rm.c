@@ -535,6 +535,35 @@ TEST(rm_r_refusals_delete_nothing) {
     card_end();
 }
 
+// The caller's own home, typed as a ~ meant for a file of that name (#1771), and root's under sudo.
+TEST(rm_refuses_a_home) {
+    card();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/root"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/root", 0, 0), FS_OK);
+    sh.login_uid = 1000;
+    strcpy(sh.login_user, "alice");
+    run("rm -r /home/alice");
+    CHECK_OUT("rm: /home/alice: is your home directory or above it\n");
+    run("rm /home/alice");
+    CHECK_OUT("rm: /home/alice: is your home directory or above it\n");
+    sh.job.elevated = SHELL_ELEVATED;
+    run("rm -r /home");
+    CHECK_OUT("rm: /home: is your home directory or above it\n");
+    run("rm -r /root");
+    CHECK_OUT("rm: /root: is root's home directory or above it\n");
+    sh.job.elevated = 0;
+    sh.login_uid = SHELL_UID_ROOT;
+    strcpy(sh.login_user, "root");
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice/d"), FS_OK);
+    run("rm -r /home/alice/d");             // what is in one goes
+    run("rm -r /home/alice");               // and root may remove a user's
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/home/alice", &st), FS_NOENT);
+}
+
 // The file layer (#1196): rm deletes as its shell (files_cred()). The console may change /sys,
 // and the layer's own write check lets it: as FS_USER it would refuse each entry.
 TEST(rm_deletes_as_its_shell) {
@@ -1601,6 +1630,7 @@ TEST_MAIN(
     RUN(rm_r_deletes_a_tree);
     RUN(rm_r_a_directory_bigger_than_a_step);
     RUN(rm_r_refusals_delete_nothing);
+    RUN(rm_refuses_a_home);
     RUN(rm_deletes_as_its_shell);
     RUN(a_colon_or_a_control_character_is_a_names_byte);
     RUN(rm_looks_a_path_up_once);

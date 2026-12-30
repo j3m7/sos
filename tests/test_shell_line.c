@@ -1089,6 +1089,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         fake_held = shell_output_held(sh) ? 1 : 0;
         return true;
     }
+    if (!strcmp(argv[0], "slow300")) {      // a command that takes 300 ms to start
+        fake_now_us += 300000;
+        return true;
+    }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
         shell_logout(sh);
         return true;
@@ -1442,7 +1446,7 @@ static const shell_cmd_t t_script[] = {
     H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
-    H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
+    {"rejoin", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_KEEPS}, {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
     H("rawnap"),
     {"time", NULL, NULL, NULL, SHELL_PREFIX | SHELL_HIDDEN},
@@ -1483,6 +1487,8 @@ static const struct {
     {"/case", {"README.TXT", "ReadMe.md", "x.Bin", "\xc3\x96l.txt", "Docs/"}},
     // Look like something they aren't: U+202E (right-to-left override), U+200B (zero-width
     // space), U+00A0 and U+3000 (spaces that don't separate words), U+FEFF; then a plain one.
+    {"/home/alice", {"notes.txt", "docs/"}},
+    {"/tilde", {"~odd"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -1509,6 +1515,21 @@ complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn,
         return strcmp(path, "/big") ? COMPLETE_DIR_ALL : COMPLETE_DIR_PART;
     }
     return COMPLETE_DIR_NONE;
+}
+
+// The home a ~ means (files.c's): /home/<name>, /root; none for bob. home_mounts counts the calls
+// that would mount a card, home_card false is a card that isn't mounted.
+static int home_mounts;
+static bool home_card = true;
+const char *shell_home(shell_t *s, uint16_t uid, const char *user, bool mount, char *out, size_t cap) {
+    (void)s;
+    home_mounts += mount;
+    if (!home_card && !mount)
+        return "~: the card isn't mounted";
+    if (!strcmp(user, "bob") || uid == SHELL_UID_NOBODY)
+        return "~: you have no home directory";
+    snprintf(out, cap, "%s%s", uid ? "/home/" : "/root", uid ? user : "");
+    return NULL;
 }
 
 // --- helpers ---------------------------------------------------------------------------------
@@ -7033,6 +7054,35 @@ TEST(width_change_redraws_the_line) {
     CHECK_EQ(sh.shown.width, 40);
 }
 
+// A terminal's answer that is a string leaves nothing in the line and runs nothing, in one read or
+// many; one without an end gives the keyboard back after a second.
+TEST(a_string_answer_is_not_typed) {
+    start(&io_plain);
+    n_executed = 0;
+    feed("ec\x1b]10;rgb:ff\recho no\r\x1b\\ho a");
+    CHECK_EQ(n_executed, 0);
+    feed("\x1bP1$r");
+    fake_now_us += 200000;
+    feed("echo no\r\x1b\\b\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "echo ab"));
+    feed("\x1b]0;never\r");
+    fake_now_us += 1100000;
+    feed("echo c\r");
+    CHECK_EQ(n_executed, 2);
+    CHECK(!strcmp(executed[1], "echo c"));
+    // A command in the same read, before it, took long: the string is as new as it is.
+    feed("slow300\r\x1b]");
+    feed("10;x\recho no\r\x07");
+    CHECK_EQ(n_executed, 2);
+    feed("\x1b]");                            // Alt+], then a digit when a hand gets to it
+    fake_now_us += 150000;
+    feed("7\r");
+    CHECK_EQ(n_executed, 3);
+    CHECK(!strcmp(executed[2], "7"));
+    shell_end(&sh);
+}
+
 TEST(tab_completes_at_the_cursor) {
     start(&io_crlf);
     type("cat r X");
@@ -8428,6 +8478,10 @@ TEST(a_root_capture_is_roots) {
 static const char *sc_no;               // why no answer would be checked
 static int sc_steps, sc_begun, sc_aborts;
 static bool sc_right, sc_runs;
+static const char *sc_off;              // why it is off for a remembered password too
+static uint64_t sc_stamp;
+const char *sudocheck_off(void) { return sc_off; }
+uint64_t sudocheck_stamp(void) { return sc_stamp; }
 static char sc_got[64];
 const char *sudocheck_refused(char why[SUDOCHECK_WHY_MAX]) { (void)why; return sc_no; }
 const char *sudocheck_begin(const char *answer, char why[SUDOCHECK_WHY_MAX]) {
@@ -8469,7 +8523,8 @@ static void start_sudo(const shell_io_t *io) {
     start_alice();
     sh.io = io;
     key_ok = true;
-    sc_no = NULL;
+    sc_no = sc_off = NULL;
+    sc_stamp = 7;
     sc_begun = sc_aborts = 0;
     sc_runs = false;
     sc_got[0] = '\0';
@@ -8509,6 +8564,196 @@ TEST(sudo_runs_one_line_after_the_password) {
         shell_end(&sh);
     }
     CHECK_HAS("only on the serial console");
+}
+
+// --- the home: ~ (#1771) ---------------------------------------------------------------------------
+
+static void home_is(const char *line, const char *want) {
+    n_executed = 0;
+    clear_out();
+    feed(line);
+    type("\r");
+    idle(6);
+    if (n_executed < 1 || strcmp(executed[0], want))
+        fprintf(stderr, "  %s: ran '%s'\n", line, n_executed ? executed[0] : "nothing");
+    CHECK(n_executed >= 1 && !strcmp(executed[0], want));
+}
+
+TEST(home_in_every_bare_word) {
+    start_alice();
+    home_is("echo ~", "echo /home/alice");
+    home_is("echo ~/", "echo /home/alice/");
+    home_is("echo a ~/x ~ b", "echo a /home/alice/x /home/alice b");
+    home_is("echo ~/'a  b'", "echo /home/alice/a  b");
+    home_is("cp ~/a ~/b", "cp /home/alice/a /home/alice/b");
+    home_is("echo '~' \"~/x\" \\~ a~ x/~ ~bob ./~ ~~", "echo ~ ~/x ~ a~ x/~ ~bob ./~ ~~");
+    CHECK(!strcmp(shell_last_command(&sh), "echo '~' \"~/x\" \\~ a~ x/~ ~bob ./~ ~~"));
+    CHECK(!sh.glob_line);                       // the block went with the line
+    home_is("echo hi > ~/f", "echo hi");
+    CHECK(!strcmp(tee_path, "/home/alice/f"));
+    home_is("echo hi | tee ~/g", "echo hi");
+    CHECK(!strcmp(tee_path, "/home/alice/g"));
+    // A program by its path.
+    bn_ran_n = 0;
+    type("~/tools/bn-x ~/data\r");
+    CHECK(bn_ran_n == 1 && !strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|/home/alice/data"));
+}
+
+TEST(home_before_the_patterns) {
+    static const char *const card[] = {"/home/", "/home/alice/", "/home/alice/a.txt",
+                                       "/home/alice/b.txt", NULL};
+    start_alice();
+    stub_glob_fs_set(card);
+    home_is("rm ~/*.txt", "rm /home/alice/a.txt /home/alice/b.txt");
+    CHECK(!sh.glob_line);
+    home_is("rm ~/x ~/*.none", "rm /home/alice/x /home/alice/*.none");
+    clear_out();
+    n_executed = 0;
+    stub_glob_fs_fail(true);
+    type("rm ~/*.txt\r");                       // the pattern refused: the home's block goes too
+    CHECK(!n_executed && !sh.glob_line);
+    stub_glob_fs_fail(false);
+}
+
+TEST(home_none_refuses_the_line) {
+    start_alice();
+    shell_set_user(&sh, 1001, "bob");
+    static const char *const lines[] = {"rm ~/x", "echo ~", "who > ~/f", "cat /x | tee ~/f", "~/plot"};
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        n_executed = 0;
+        clear_out();
+        feed(lines[i]);
+        type("\r");
+        CHECK(!n_executed);
+        CHECK_HAS("\n~: you have no home directory\n");
+    }
+    home_is("echo '~'", "echo ~");
+}
+
+// Only a line that takes a path there mounts a card for it.
+TEST(home_mounts_only_for_a_path) {
+    static const struct { const char *line; bool mounts; } t[] = {
+        {"cp ~/a /b", true}, {"cd ~", true}, {"who > ~/f", true}, {"who | tee ~/f", true},
+        {"echo ~", false}, {"who ~", false}, {"echo ~ > /f", false},
+    };
+    start_alice();
+    home_card = false;
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        home_mounts = 0;
+        clear_out();
+        feed(t[i].line);
+        type("\r");
+        CHECK_EQ(home_mounts, t[i].mounts);
+        if (!t[i].mounts)
+            CHECK_HAS("~: the card isn't mounted\n");
+    }
+    home_card = true;
+}
+
+// A line is never longer than one that can be typed.
+TEST(home_keeps_the_lines_limit) {
+    start_alice();
+    char line[SHELL_LINE_MAX + 1] = "echo ", want[2 * SHELL_LINE_MAX] = "echo";
+    for (int i = 0; i < 20; i++) {
+        strcat(line, i ? " ~" : "~");
+        strcat(want, " /home/alice");
+    }
+    home_is(line, want);                        // 4 + 20 * 12 bytes
+    n_executed = 0;
+    clear_out();
+    strcat(line, " ~ ~");
+    feed(line);
+    type("\r");
+    CHECK(!n_executed);
+    CHECK_HAS("the line is too long with the home in place of ~\n");
+}
+
+// A line kept for later keeps its bare ~, quoted ones stay quoted (watch, cron add).
+TEST(home_stays_in_a_line_kept_for_later) {
+    start_alice();
+    clear_out();
+    type("rejoin ls ~ ~/x ~/'a b' '~' '~/y' ~bob 'a&b'\r");
+    CHECK_HAS("\n[ls ~ ~/x ~/'a b' '~' '~/y' ~bob 'a&b']\n");
+    type("rejoin ls > ~/f\r");                  // the redirect is this line's own
+    CHECK(!strcmp(tee_path, "/home/alice/f"));
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    n_executed = 0;                             // and each run of it looks the home up
+    CHECK_EQ(capture("echo ~/x", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "echo /home/alice/x"));
+    heap_release(HEAP_EDIT, text);
+    CHECK(!sh.glob_capture);
+}
+
+// `sudo`: the home of whoever typed the line (sudo.md §3); a script's lines, of whom it runs as.
+TEST(home_with_sudo_and_in_a_script) {
+    start_sudo(&io_sudo);
+    n_executed = 0;
+    type("sudo cp ~/a /b\r");
+    type("right\r");
+    idle(6);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "cp /home/alice/a /b"));
+    start_sudo(&io_sudo);
+    ff_reset();
+    ff_put("/s", "cp ~/a /b\n~/tools/bn-x\n");
+    n_executed = 0;
+    bn_ran_n = 0;
+    type("sh /s\r");
+    idle(10);
+    CHECK(bn_ran_n == 1 && !strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x"));
+    bool hers = false, roots = false;
+    for (int i = 0; i < n_executed && i < 16; i++)
+        hers |= !strcmp(executed[i], "cp /home/alice/a /b");
+    CHECK(hers);
+    start_sudo(&io_sudo);
+    ff_reset();
+    ff_put("/s", "cp ~/a /b\n");
+    n_executed = 0;
+    type("sudo sh /s\r");
+    type("right\r");
+    idle(12);
+    for (int i = 0; i < n_executed && i < 16; i++)
+        roots |= !strcmp(executed[i], "cp /root/a /b");
+    CHECK(roots);
+    char why[120];
+    CHECK(shell_sub_check(&sh, "~/tools/bn-x a", true, why, sizeof(why)) == NULL);
+    const char *no = shell_sub_check(&sh, "~/tools/nosuch", false, why, sizeof(why));
+    CHECK(no && strstr(no, "unknown command"));
+    shell_set_user(&sh, 1001, "bob");
+    no = shell_sub_check(&sh, "~/tools/bn-x", false, why, sizeof(why));
+    CHECK(no && !strcmp(no, "~: you have no home directory"));
+}
+
+// Tab after ~/ looks in the home and leaves the ~; a name that starts with one is escaped.
+TEST(home_tab) {
+    start_alice();
+    type("cat ~\t");
+    CHECK(line_is("cat ~/"));
+    type("no\t");
+    CHECK(!strcmp(listed, "/home/alice/"));
+    CHECK(line_is("cat ~/notes.txt "));
+    start_alice();
+    type("who > ~/no\t");
+    CHECK(line_is("who > ~/notes.txt "));
+    start_alice();
+    type("cat '~/no\t");                        // quoted: a directory called ~
+    CHECK(!strcmp(listed, "~/"));
+    start_alice();
+    type("cat /tilde/\t");
+    CHECK(line_is("cat /tilde/~odd "));
+    start_alice();
+    snprintf(sh.cwd, sizeof(sh.cwd), "/tilde");
+    type("cat \t");
+    CHECK(line_is("cat \\~odd "));
+    start_alice();
+    bn_tab = true;                              // an app by its path: file names follow
+    type("~/tools/bn-x ~/no\t");
+    CHECK(line_is("~/tools/bn-x ~/notes.txt "));
+    shell_set_user(&sh, 1001, "bob");
+    type("\x15" "cat ~/no\t");
+    CHECK(line_is("cat ~/no"));
 }
 
 // Wrong, Ctrl-C at the question, nothing typed, Ctrl-C during the check, the session's end: no root.
@@ -8652,6 +8897,7 @@ TEST(what_came_with_the_sudo_line_is_not_its_answer) {
     type("right\r");                            // typed now: it is
     idle(6);
     CHECK_ACTED("r");
+    type("sudo -k\r");
     memset(acted, 0, sizeof(acted));
     sc_begun = 0;
     type("job\r");
@@ -8752,6 +8998,192 @@ TEST(sudo_in_a_root_shell_asks_nothing) {
     CHECK_ACTED("r");
     CHECK(!sh.ask.fn && !sh.job.elevated);
     CHECK_HAS("who: root 0");
+    shell_end(&sh);
+}
+
+// --- the password, remembered for a minute (docs/design/sudo.md §5.5) ----------------------------
+
+#define SUDO_MINUTE 60000000ull
+// alice gave the password at 1 s, and her root line has run.
+static void start_remembered(void) {
+    start_sudo(&io_sudo);
+    fake_now_us = 1000000;
+    type("sudo who\r");
+    type("right\r");
+    idle(6);
+    CHECK_ACTED("r");
+    memset(acted, 0, sizeof(acted));
+    clear_out();
+}
+// Does `sudo who` run now without a question? If it asks, nothing has run, and the question is closed.
+static bool runs_unasked(void) {
+    memset(acted, 0, sizeof(acted));
+    int begun = sc_begun;
+    type("sudo who\r");
+    bool asked = sh.ask.fn != NULL;
+    CHECK(asked == !*acted && sc_begun == begun);
+    if (asked)
+        type("\x03");
+    CHECK(!sh.job.elevated && !shell_is_root(&sh));
+    memset(acted, 0, sizeof(acted));
+    return !asked;
+}
+
+TEST(sudo_asks_nothing_for_a_minute_from_the_last_line) {
+    start_remembered();
+    CHECK_ALICES();                             // the line between is hers
+    fake_now_us = 1000000 + SUDO_MINUTE - 1;
+    CHECK(runs_unasked());
+    fake_now_us += SUDO_MINUTE - 1;                  // that one began the minute again
+    CHECK(runs_unasked());
+    fake_now_us += SUDO_MINUTE;
+    CHECK(!runs_unasked());
+    CHECK(!runs_unasked());                     // the question alone gives nothing
+    shell_end(&sh);
+    // From the line's start: a root job longer than a minute leaves nothing.
+    start_remembered();
+    job_steps = 3;
+    type("sudo job\r");
+    fake_now_us += SUDO_MINUTE;
+    idle(6);
+    CHECK(!sh.job.fn && !runs_unasked());
+    shell_end(&sh);
+    // A line that fails has begun it again, one that is refused hasn't.
+    start_remembered();
+    fake_now_us += SUDO_MINUTE - 1;
+    type("sudo nosuchcommand\r");
+    fake_now_us += SUDO_MINUTE - 1;
+    type("sudo cd /\r");
+    CHECK_HAS("session's own");
+    fake_now_us += 1;
+    CHECK(!runs_unasked());
+    shell_end(&sh);
+}
+
+static void f_k(void) { type("sudo -k\r"); }
+static void f_k_and(void) { type("sudo -k &\r"); CHECK_HAS("usage: sudo <command line>"); }
+static void f_logout(void) { feed("logout\rwho\r"); CHECK_EQ(fake.logouts, 1); memset(acted, 0, sizeof(acted)); }
+static void f_password(void) { sc_stamp++; }
+static void f_left(void) { shell_left(&sh); }
+static void f_rebind(void) { shell_rebind(&sh, &io_sudo, &fake); }
+static void f_user(void) { shell_set_user(&sh, 1001, "bob"); shell_set_user(&sh, 1000, "alice"); }
+static void f_session(void) {
+    shell_end(&sh);
+    shell_bind(&sh, &io_sudo, &fake);
+    shell_set_user(&sh, 1000, "alice");
+}
+static void f_end(void) { shell_end(&sh); }
+static void f_bind(void) { shell_bind(&sh, &io_sudo, &fake); shell_set_user(&sh, 1000, "alice"); }
+static void f_key(void) { key_ok = false; type("sudo who\r"); key_ok = true; }
+static void f_off(void) { sc_off = "off"; type("sudo who\r"); CHECK_HAS("sudo: off\n"); sc_off = NULL; }
+
+TEST(each_way_the_remembered_password_is_forgotten) {
+    static void (*const ways[])(void) = {f_k, f_k_and, f_logout, f_password, f_left,
+                                         f_rebind, f_user, f_session, f_end, f_bind, f_key, f_off};
+    for (unsigned i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
+        start_remembered();
+        CHECK(runs_unasked());
+        ways[i]();
+        CHECK_ACTED("");
+        bool forgot = !runs_unasked();
+        if (!forgot)
+            fprintf(stderr, "  way %u\n", i);
+        CHECK(forgot);
+        shell_end(&sh);
+    }
+}
+
+// Only a right answer is remembered: not a wrong one, a cancelled check, or one whose key lost its right.
+TEST(only_a_right_answer_is_remembered) {
+    for (int k = 0; k < 3; k++) {
+        start_sudo(&io_sudo);
+        type("sudo who\r");
+        feed(k == 0 ? "wrong\r" : "right\r");
+        if (k == 1)
+            feed("\x03");
+        key_ok = k != 2;
+        idle(6);
+        key_ok = true;
+        CHECK_ACTED("");
+        CHECK(!runs_unasked());
+        shell_end(&sh);
+    }
+}
+
+// Nothing but a line typed at this prompt has it: another session of the same user, a script, a line
+// in its middle, a background job.
+TEST(nothing_else_has_the_remembered_password) {
+    start_remembered();
+    static shell_t other;
+    shell_init(&other, &io_sudo, &fake);
+    shell_set_user(&other, 1000, "alice");
+    CHECK(!other.sudo_until_us && sh.sudo_until_us);
+    shell_end(&other);
+    shell_forget(&other);
+    ff_put("/x.sh", "sudo who\n");
+    type("sh x.sh\r");
+    idle(6);
+    CHECK_ACTED("");
+    type("time sudo who\r");
+    type("who | sudo who\r");
+    CHECK(!strchr(acted, 'r') && !sh.ask.fn);
+    memset(acted, 0, sizeof(acted));
+    job_steps = 3;
+    type("job &\r");
+    CHECK(runs_unasked());
+    idle(6);
+    CHECK(!strchr(acted, 'r'));
+    CHECK_ALICES();
+    // Without a terminal it is refused all the same.
+    sh.io = &io_sudo_noterm;
+    memset(acted, 0, sizeof(acted));
+    type("sudo who\r");
+    CHECK_HAS("needs a terminal");
+    CHECK_ACTED("");
+    shell_end(&sh);
+}
+
+// Within the minute a pasted block's `sudo` lines run as typed ones do (§7), each line its own user's.
+TEST(a_paste_within_the_minute_runs) {
+    start_remembered();
+    feed("sudo who\rwho\rsudo who\r");
+    idle(4);
+    CHECK_ACTED("rur");
+    shell_end(&sh);
+}
+
+// A wait after someone's wrong answer, or their check, holds up a password, not a remembered one.
+TEST(a_remembered_password_waits_for_nobody) {
+    start_remembered();
+    log_init(&log_hooks);
+    log_set_history_level(SOS_LOG_DEBUG);
+    sc_no = "too soon after a wrong password";
+    CHECK(runs_unasked());
+    CHECK_EQ(logged("sudo: who (password remembered)"), 1);     // the log tells the two apart
+    sc_no = NULL;
+    type("sudo -k\r");
+    type("sudo who\r");
+    type("right\r");
+    idle(6);
+    CHECK_EQ(logged("sudo: who"), 2);
+    CHECK_EQ(logged("(password remembered)"), 1);
+    shell_end(&sh);
+}
+
+TEST(sudo_k_says_nothing_and_a_root_shell_takes_it) {
+    start_sudo(&io_sudo);
+    type("sudo -k\r");
+    CHECK(!strstr(fake.out, "usage") && !sh.ask.fn && !sh.job.failed);
+    type("sudo -k who\r");
+    CHECK_HAS("sudo -k ");
+    CHECK(!sh.ask.fn);
+    CHECK_ACTED("");
+    shell_set_user(&sh, SHELL_UID_ROOT, "root");
+    clear_out();
+    type("sudo -k\r");
+    CHECK_LACKS("usage");
+    CHECK_LACKS("unknown");
+    CHECK(!sh.sudo_until_us);
     shell_end(&sh);
 }
 
@@ -12509,6 +12941,7 @@ TEST_MAIN(
     RUN(editing_deletes_and_kills);
     RUN(editing_on_a_wrapped_line);
     RUN(width_change_redraws_the_line);
+    RUN(a_string_answer_is_not_typed);
     RUN(tab_completes_at_the_cursor);
     RUN(history_then_edit_in_the_middle);
     RUN(secret_prompt_ignores_editing_keys);
@@ -12877,6 +13310,14 @@ TEST_MAIN(
     RUN(a_root_scripts_lines_are_roots);
     RUN(a_root_capture_is_roots);
     RUN(a_root_line_is_not_in_the_history);
+    RUN(home_in_every_bare_word);
+    RUN(home_before_the_patterns);
+    RUN(home_none_refuses_the_line);
+    RUN(home_mounts_only_for_a_path);
+    RUN(home_keeps_the_lines_limit);
+    RUN(home_stays_in_a_line_kept_for_later);
+    RUN(home_with_sudo_and_in_a_script);
+    RUN(home_tab);
     RUN(sudo_runs_one_line_after_the_password);
     RUN(sudo_without_the_right_password_runs_nothing);
     RUN(sudo_is_refused_before_it_asks);
@@ -12885,6 +13326,13 @@ TEST_MAIN(
     RUN(a_notice_does_not_take_the_place_of_the_sudo_line);
     RUN(a_paste_cut_by_the_output_budget_is_not_the_answer);
     RUN(sudo_in_a_root_shell_asks_nothing);
+    RUN(sudo_asks_nothing_for_a_minute_from_the_last_line);
+    RUN(each_way_the_remembered_password_is_forgotten);
+    RUN(only_a_right_answer_is_remembered);
+    RUN(nothing_else_has_the_remembered_password);
+    RUN(a_paste_within_the_minute_runs);
+    RUN(a_remembered_password_waits_for_nobody);
+    RUN(sudo_k_says_nothing_and_a_root_shell_takes_it);
     RUN(needs_root_names_sudo_where_it_works);
     RUN(a_dropped_connection_ends_what_a_root_line_could_be_told);
     RUN(killing_a_stopped_job_cancels_its_question);

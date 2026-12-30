@@ -234,7 +234,22 @@ QUOTING
 
     Unquoted, 'wall don't' says "unmatched quote" and runs nothing, and a '>'
     in Lua code or an '->' in a message would write a file. Nothing else is
-    special but wildcards (PATTERNS): no variables, ~, ;, & or #.
+    special but '~' (HOME) and wildcards (PATTERNS): no variables, ;, & or #.
+
+HOME
+    A '~' that is a whole word, or starts one and has a '/' after it, is your
+    home directory: 'cd ~/bin', 'cp a.txt ~', 'ls ~/logs/*.txt'. It works in
+    every word of the line, so 'echo ~' prints /home/<name> (/root for root).
+    In a script and in a cron task it is the home of the user it runs as; on
+    a 'sudo' line, of whoever typed it.
+
+    Quoted or after a backslash it is a plain character ('~', "~/x", \~), and
+    so is one anywhere else in a word: a~, x/~, ~bob. A file that is called ~
+    is typed './~': 'rm -r ./~', never 'rm -r ~' (which rm refuses).
+
+    With no home (none on the card, or not yours) the line is refused and
+    nothing runs: "~: you have no home directory". A command that takes paths
+    mounts the card first; another says "~: the card isn't mounted".
 
 PATTERNS
     In a path, '*' matches any run of characters (none too) and '?' one

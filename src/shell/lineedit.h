@@ -26,7 +26,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#ifndef LINEEDIT_MAX                // (a program on core 1 may have another: apps/irc)
 #define LINEEDIT_MAX 256            // bytes of text: SHELL_LINE_MAX (src/shell/shell.h)
+#endif
 
 typedef struct {
     char text[LINEEDIT_MAX];

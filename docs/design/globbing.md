@@ -48,7 +48,8 @@ Goals:
 Non-goals for this change:
 - `[...]` character classes. `[` and `]` **are** valid in FAT names, so making them special
   would change what existing lines mean. Can be added later behind quoting rules of its own.
-- `**`, `{a,b}`, `~`, variables. They have no meaning in the current grammar and stay literal.
+- `**`, `{a,b}`, variables. They have no meaning in the current grammar and stay literal. A bare `~`
+  (#1771) is replaced before the patterns are expanded, so `~/*.txt` works.
 - Expanding a glob in place with Tab, as zsh does. Tab on a word with a wildcard offers nothing,
   as now (no name contains `*`). This could be added later.
 - Making expansion a job that runs in steps. It is synchronous and capped (§4.5).

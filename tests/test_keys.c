@@ -178,6 +178,75 @@ TEST(alt_key_is_dropped) {
     CHECK_EQ(out[0], KEY_UP);
 }
 
+// A terminal's answer that is a string: dropped to its end, Enter included, and the next key counts.
+TEST(a_string_answer_is_dropped_whole) {
+    static const char *const t[] = {
+        "\x1b]10;rgb:ffff/ffff/ffff\x07", "\x1b]52;c;dGV4dA==\x1b\\", "\x1b]lone\rtwo\n\x1b\\",
+        "\x1b]Licon\x1b\\", "\x1bP1$r0m\x1b\\", "\x1bP>|XTerm(390)\r\x1b\\", "\x1bP!|00000000\x1b\\",
+        "\x1bP1+r544e=78\x1b\\", "\x1bP@kitty-cmd{\r}\x1b\\", "\x1b_Gi=31;OK\x1b\\", "\x1b^1x\x1b\\", "\x1b]4;1;a\x1b[Ab\rc\x1b\\",
+        "\x1b]0;caf\xc3\xa9\x1b\x1b\\",
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        keys_t k = KEYS_INIT;
+        int out[8];
+        CHECK_EQ(feed(&k, t[i], out, 8), 0);
+        CHECK_EQ(feed(&k, "x\r\x1b[24;80R", out, 8), 3);
+        CHECK_EQ(out[0], 'x');
+        CHECK_EQ(out[1], '\r');
+        CHECK_EQ(out[2], KEY_CURSOR_POS);
+    }
+}
+
+// Alt+] and its like typed by hand: nothing, and the next key counts.
+TEST(an_alt_key_that_could_begin_a_string_eats_nothing) {
+    static const char intro[] = "]P^_", next[] = "ax \r\x03\t\x7f\x1f";
+    for (unsigned i = 0; i < 4; i++) {
+        for (const char *n = next; *n; n++) {
+            keys_t k = KEYS_INIT;
+            CHECK_EQ(keys_feed(&k, 0x1b), KEYS_NONE);
+            CHECK_EQ(keys_feed(&k, (unsigned char)intro[i]), KEYS_NONE);
+            CHECK_EQ(keys_feed(&k, (unsigned char)*n), (unsigned char)*n);
+            CHECK_EQ(keys_feed(&k, '1'), '1');
+        }
+        // A digit could begin an answer, but not that late.
+        keys_t k = KEYS_INIT;
+        keys_time(&k, UINT32_MAX - 20);                     // over the wrap
+        keys_feed(&k, 0x1b);
+        keys_feed(&k, (unsigned char)intro[i]);
+        keys_time(&k, UINT32_MAX - 20 + KEYS_STRING_START_MS + 1);
+        CHECK_EQ(keys_feed(&k, '1'), '1');
+        CHECK_EQ(keys_feed(&k, '\r'), '\r');
+        int out[4];
+        CHECK_EQ(feed(&k, i == 1 ? "\x1bP\x1b[A" : "\x1b]\x1b[A", out, 4), 1);
+        CHECK_EQ(out[0], KEY_UP);
+    }
+}
+
+// One that never ends gives the keyboard back: by Ctrl-C, by its length and by the time.
+TEST(a_string_without_an_end_is_given_up) {
+    keys_t k = KEYS_INIT;
+    int out[4];
+    CHECK_EQ(feed(&k, "\x1b]0;x\x03y", out, 4), 2);
+    CHECK_EQ(out[0], 0x03);
+    CHECK_EQ(out[1], 'y');
+    CHECK_EQ(feed(&k, "\x1bP1x\x1b\x03y", out, 4), 2);     // after an ESC in it too
+    CHECK_EQ(out[0], 0x03);
+
+    CHECK_EQ(feed(&k, "\x1b]0", out, 4), 0);
+    for (int i = 1; i < KEYS_STRING_MAX; i++)
+        CHECK_EQ(keys_feed(&k, i % 7 ? 'z' : '\r'), KEYS_NONE);
+    CHECK_EQ(keys_feed(&k, 'z'), 'z');
+
+    keys_time(&k, 5000);
+    CHECK_EQ(feed(&k, "\x1b]0;", out, 4), 0);
+    for (uint32_t ms = 5000; ms <= 5000 + KEYS_STRING_MS; ms += 50) {
+        keys_time(&k, ms);                                  // keys that go on coming don't prolong it
+        CHECK_EQ(keys_feed(&k, 'z'), KEYS_NONE);
+    }
+    keys_time(&k, 5000 + KEYS_STRING_MS + 1);
+    CHECK_EQ(keys_feed(&k, 'z'), 'z');
+}
+
 TEST(intermediate_bytes_are_not_keys) {
     CHECK_EQ(one("\x1b[2 A"), KEYS_NONE);
     CHECK_EQ(one("\x1b[!p"), KEYS_NONE);            // soft reset
@@ -271,6 +340,9 @@ TEST_MAIN(
     RUN(cursor_position_report);
     RUN(private_sequences_are_not_keys);
     RUN(alt_key_is_dropped);
+    RUN(a_string_answer_is_dropped_whole);
+    RUN(an_alt_key_that_could_begin_a_string_eats_nothing);
+    RUN(a_string_without_an_end_is_given_up);
     RUN(intermediate_bytes_are_not_keys);
     RUN(control_character_abandons_sequence);
     RUN(escape_restarts_sequence);

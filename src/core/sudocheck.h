@@ -14,9 +14,18 @@
 #define SOS_SUDOCHECK_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #define SUDOCHECK_TRIES 10u
 #define SUDOCHECK_WHY_MAX 80
+
+// Why `sudo` is off for everyone, a session that gave the password within the last minute too: none is
+// set, or too many were wrong. NULL: it isn't.
+const char *sudocheck_off(void);
+
+// What a right answer is remembered with (sudo.c): it holds only while this number stays the same.
+// Another password changes it, and so does `sudo` going off, though the console turns it on again.
+uint64_t sudocheck_stamp(void);
 
 // Why no answer would be checked now, in why, or NULL: before the question is asked.
 const char *sudocheck_refused(char why[SUDOCHECK_WHY_MAX]);

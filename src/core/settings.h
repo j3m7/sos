@@ -105,6 +105,9 @@ bool settings_console_has_password(void);
 // There may be one: the record that would hold it couldn't be opened now. Nobody gets in as if there
 // were none.
 bool settings_console_password_unknown(void);
+// Which password is set: another number for each one set, the same words again too (its salt is new).
+// 0: none. For what may last only as long as the password does (sudocheck_stamp()).
+uint64_t settings_console_password_id(void);
 // Set and save it. NULL, or why not: the one before still counts. Takes a few hundred milliseconds
 // (the slow derivation).
 const char *settings_console_set_password(const char *password);
