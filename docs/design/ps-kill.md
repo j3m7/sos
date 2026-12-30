@@ -1,6 +1,6 @@
 # `ps` and `kill`
 
-Status (2026-12-29): **decided; step 1 (`ps`) is built, the rest isn't.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
+Status (2026-12-29): **decided; steps 1 (`ps`) and 2 (`kill`) are built, step 3 isn't.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
 program to program, are the rest of that step and not in this note. Read for it: main at ee703350e.
 
 ## 1. What is missing
@@ -13,7 +13,7 @@ neither covers everything:
 | `core1` | what core 1 runs, for the whole board | `core1 stop [<n>]` |
 | `jobs` | the background jobs of this shell | `kill %<n>`, for this shell only |
 
-- **`core1 stop 2` means a place, not a program.** If the second program ends and another starts between looking and typing, the new one is stopped.
+- **`core1 stop 2` meant a place, not a program.** If the second program ends and another starts between looking and typing, the new one is stopped.
 - **Nobody sees who uses the processor.** `core1` says how long a program has run, not how much it has computed. Only `time` knows, and only for its own line.
 - **A long command on core 0 can't be seen from outside.** A `tar` in the background of another session is in no list. "busy: tar is running in another shell" is all one learns.
 - **`core1` says where something runs.** What a user wants to know is what runs.
@@ -45,7 +45,7 @@ that explanation. `kill` returns at once, and the program's own shell says that 
 **`kill %<n>`** stays, for this shell's jobs only. **The `%` is needed from step 2 on:** a plain number is always an ID, as on Linux. `kill 2` stops nothing and says so: "no program 2; for job 2 of this shell: kill %2". A job of another shell is stopped by its ID. `fg` and `bg` take
 only jobs, so the `%` stays optional there.
 
-**`jobs`** shows the ID as well, so both lists can be matched.
+**`jobs`** shows the ID as well, as `(ID 107)` behind the line, so both lists can be matched.
 
 ## 3. The number
 
@@ -72,7 +72,7 @@ As `core1` has it today ([permissions.md](permissions.md) §8), by the same func
 - **A command line is more than a path** (step 3): it may hold a password. The user sees their own lines whole, root only the first word of others'.
 - **`sudo`.** [sudo.md](sudo.md) refuses `kill` as something of the session's own. That stays right for `%<n>`, but `sudo kill 109` is root's to do, as `sudo logout <n>` is. A job that runs under `sudo` counts as root's.
 - **In scripts, cron and `watch`** `kill %<n>` is refused. An ID has nothing to do with the session, so `kill <id>` and `ps` have to work there. Today
-  the shell refuses `kill` by its name (`SHELL_SCREEN`), before it sees the number: that check moves into the command. `watch ps` is then a simple `top`.
+  the shell refuses `kill` by its name (`SHELL_SCREEN`), before it sees the number: the check now looks at the word after it too. `watch ps` is then a simple `top`.
 
 ## 5. The time
 
@@ -121,7 +121,7 @@ Each is a pull request of its own.
 
 ## 8. Decisions (2026-12-29)
 
-1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`) stays there.
+1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`, `core1 user`) stays there.
 2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long.
 3. **Core 0's background jobs too (step 3).** Without them `ps` leaves out what most often runs for long: `tar`, `fetch`, `mail sync`. A person's commands in the foreground stay out: they have Ctrl-C, and their session is in `who`.
 4. **A plain number is always an ID, and a job needs the `%`,** as on Linux. The note had recommended to keep `kill 2` for job 2. Decided against: one number would have reached every shell and the other only one's own, with nothing to show the difference.
