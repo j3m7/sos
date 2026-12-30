@@ -350,7 +350,7 @@ Beside a program, a second SSH session open in every case, as it alone costs a r
 
 What PR 4 taught about speed:
 
-- **Where a script's memory starts in the cache decides how fast it computes.** Flash and PSRAM share 16 KB. Beside a program that only waited, a script started 32 bytes further down and computed sines 1.6 times slower, though the program did nothing. All arenas start at one place now; `core1_mem.h` says how it was chosen, and how to measure again. The figure for sines in the table above is mostly this.
+- **Where a script's memory starts in the cache decides how fast it computes.** Flash and PSRAM share 16 KB. Beside a program that only waited, a script started 32 bytes further down and computed sines 1.6 times slower, though the program did nothing. All arenas start at one place now; `core1_mem.h` says how it was chosen, and how to measure again. The gain for sines in the first table is probably this.
 - **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
 - **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
 
