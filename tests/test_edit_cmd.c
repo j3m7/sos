@@ -368,7 +368,7 @@ TEST(what_cannot_be_opened_is_refused) {
     reset();
     CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
     refused("/dir", "edit: /dir: is a directory\n");
-    refused("/none/x", "edit: /none/x: ");              // a missing directory on the way
+    refused("/none/x", "edit: /none/x: no such directory\n");  // a missing directory on the way
     CHECK(!there("/none/x"));
     char path[300];
     memset(path, 'a', sizeof(path));
@@ -388,13 +388,17 @@ TEST(a_failed_read_or_no_memory_leaves_the_file_alone) {
     refused("/x", "edit: /x: ");
     fs_mem_fail(FS_MEM_READ, 1, FS_IO);
     refused("/x", "edit: /x: ");
-    no_block = 1;                                       // the file side
-    refused("/x", "edit: out of memory\n");
-    no_block = 2;                                       // ... there, and no view
-    refused("/x", "edit: out of memory\n");
-    CHECK_EQ(no_block, 0);
+    // The host, its row scratch, the file side, the view: each refused in turn.
+    for (int i = 1; i <= 4; i++) {
+        no_block = i;
+        refused("/x", "edit: out of memory\n");
+        CHECK_EQ(no_block, 0);
+    }
     CHECK(!strcmp(text_of("/x"), "old\n"));
-    CHECK(edit("/x"));                                  // and then it opens
+    no_block = 5;                                       // there are no more than those four
+    CHECK(edit("/x"));
+    CHECK_EQ(no_block, 1);
+    no_block = 0;
     quit();
 }
 
