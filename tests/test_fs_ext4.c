@@ -2182,14 +2182,16 @@ TEST(listing_across_leaves_that_share_a_hash) {
 }
 
 // A directory without an index, as mke2fs leaves a card's root: it grows by a block without its
-// first one changing, and a listing just made remembers that one.
-TEST(listing_of_a_growing_directory_without_an_index) {
+// first one changing, on a volume without indexes, and a listing just made remembers that one; on
+// another it gets an index then, and the names are in other blocks.
+static void a_plain_directory_grows(bool gets_index) {
     setup();
     struct ext4_sblock *sb = &ext4_mount_fs("/")->sb;
     uint32_t features = sb->features_compatible;
     sb->features_compatible = features & ~(uint32_t)EXT4_FCOM_DIR_INDEX;
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
-    sb->features_compatible = features;
+    if (gets_index)
+        sb->features_compatible = features;
     char path[128];
     int wrong = 0;
     for (int i = 0; i < 120; i++) {
@@ -2202,11 +2204,17 @@ TEST(listing_of_a_growing_directory_without_an_index) {
     CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
     struct ext4_inode_ref ref;
     CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
-    CHECK(!ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX));
+    CHECK_EQ(ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX), gets_index);
     CHECK(ext4_inode_get_size(sb, ref.inode) > 4096);
     CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    sb->features_compatible = features;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);  // writes the superblock, with all its features
     fs_unmount();
     CHECK_EQ(fsck(), 0);
+}
+TEST(listing_of_a_growing_directory_without_an_index) {
+    a_plain_directory_grows(false);
+    a_plain_directory_grows(true);
 }
 
 // Files made in a leaf that was empty when the listing before passed it over: every file but
@@ -5852,6 +5860,63 @@ TEST(a_call_needs_no_more_than_it_holds) {
     large_card_done(small);
 }
 
+// The same for a directory that comes without an index, one block, and gets one.
+TEST(an_index_is_made_in_what_is_held) {
+    ramdisk_t small = card_of(60ull << 30);
+    enum { DIRS = 24, FULL = 37 };              // names of 100 bytes in a block with "." and ".."
+    char a[160], b[160];
+    struct ext4_sblock *sb = &ext4_mount_fs("/")->sb;
+    const uint32_t features = sb->features_compatible;
+    sb->features_compatible = features & ~(uint32_t)EXT4_FCOM_DIR_INDEX;
+    for (unsigned d = 0; d < DIRS; d++) {
+        snprintf(a, sizeof a, "/p%02u", d);
+        CHECK_EQ(fs_mkdir(&FS_USER, a), FS_OK);
+        for (unsigned i = 0; i < FULL; i++) {
+            snprintf(a, sizeof a, "/p%02u/%0100u", d, i);
+            CHECK_EQ(write_file(a, "", 0), FS_OK);
+        }
+    }
+    sb->features_compatible = features;
+    ext4_mem_set_budget(64u * 1024u);
+    scatter_rand = 78;
+    unsigned failed = 0;
+    size_t peak[3] = {0};
+    for (unsigned d = 0; d < DIRS; d++) {
+        CHECK_EQ(write_file("/s", "", 0), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_cache_trim("/", true);
+        ext4_mem_reset_peak();
+        scatter_apart = 1;
+        scatter = true;
+        ramdisk_heap_closes = true;
+        snprintf(b, sizeof b, "/p%02u/%0*u", d, d % 2 ? 130 : 100, 1000u);
+        failed += (d % 3 == 0 ? fs_mkdir(&FS_USER, b)
+                   : d % 3 == 1 ? write_file(b, "", 0)
+                                : fs_rename(&FS_USER, "/s", b, 0)) != FS_OK;
+        failed += fs_sync_all() != FS_OK;
+        ext4_mem_stats_t ms;
+        ext4_mem_stats(&ms);
+        if (ms.peak > peak[d % 3])
+            peak[d % 3] = ms.peak;
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        scatter = false;
+        scatter_apart = 0;
+        snprintf(a, sizeof a, "/p%02u", d);
+        struct ext4_inode_ref ref;
+        CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), inode_of(a), &ref), EOK);
+        CHECK(ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX));
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    }
+    printf("  a mkdir took %zu bytes, a create %zu, a move %zu\n", peak[0], peak[1], peak[2]);
+    CHECK_EQ(failed, 0u);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
 // And the calls that put a name into the removal directory: a file replaced, moved there or emptied
 // by a swap, while that directory's blocks of names fill and split.
 TEST(a_move_to_the_removal_directory_needs_no_more_than_is_held) {
@@ -6795,6 +6860,7 @@ TEST_MAIN(
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(writes_share_commits_under_the_boards_budget);
     RUN(a_call_needs_no_more_than_it_holds);
+    RUN(an_index_is_made_in_what_is_held);
     RUN(writes_join_a_group_that_holds_blocks);
     RUN(small_writes_keep_to_the_groups_settings);
     RUN(no_joining_call_is_refused_under_the_boards_budget);

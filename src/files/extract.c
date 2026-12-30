@@ -169,12 +169,23 @@ static const char *part_shown(const extract_t *x) {
     return x->far ? x->part : path_basename(x->part);
 }
 
-void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) {
+void extract_pass(shell_t *sh, extract_t *x, const char *name, const char *why) {
     // A name the reader refused for its length (a pax path or GNU long name over TAR_NAME_MAX)
     // never reaches us, so there is nothing to show; an archive can also give an empty one.
     const char *none = strcmp(why, "name too long") ? "(no name)" : "(a name too long to show)";
     say(sh, x, name[0] ? name : none, why);
     x->skipped++;
+}
+
+// An entry skipped that was to be extracted: the command fails at its end.
+static void count_failed(extract_t *x) {
+    x->skipped++;
+    x->failed = true;
+}
+
+void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why) {
+    extract_pass(sh, x, name, why);
+    x->failed = true;
 }
 
 #define STR_(n) #n
@@ -747,7 +758,7 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     if (!ours && !x->force) {
         char exists[32];
         snprintf(exists, sizeof(exists), "exists (%s replaces it)", x->force_flag);
-        extract_skip(sh, x, name, exists);
+        extract_pass(sh, x, name, exists);
         return WAY_SKIP;
     }
     x->replace = true;
@@ -877,7 +888,6 @@ void extract_entry(shell_t *sh, extract_t *x) {
     why = extract_too_deep(x->dest + 1, dir);
     if (why) {
         extract_skip(sh, x, name, why);
-        x->too_deep = true;
         return;
     }
     why = temporary_for(x, dir);
@@ -886,7 +896,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
         return;
     }
     if (!strcmp(x->dest, x->arc) || (x->part[0] && !strcmp(x->part, x->arc))) {
-        extract_skip(sh, x, name, "is the archive itself");
+        extract_pass(sh, x, name, "is the archive itself");
         return;
     }
     files_note_change(sh, x->dest);
@@ -949,10 +959,10 @@ static void place(shell_t *sh, extract_t *x) {
     if (err != FS_OK) {
         if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
             say_with(sh, x, name, part_shown(x), "exists (move or remove it)");
-            x->skipped++;
+            count_failed(x);
         } else if (x->far) {            // the target directory's reason, not the file's own
             say_far_not_made(sh, x, fs_strerror(err));
-            x->skipped++;
+            count_failed(x);
         } else {
             extract_skip(sh, x, name, fs_strerror(err));
         }
@@ -997,7 +1007,7 @@ static __attribute__((noinline)) bool far_still(shell_t *sh, extract_t *x) {
     fs_err_t err = far_ours(files_cred(sh), x);
     if (err == FS_NOENT) {
         say_with(sh, x, x->entry.name, x->part, "is no longer the file written for it: skipped");
-        x->skipped++;
+        count_failed(x);
     } else if (err != FS_OK) {
         not_placed(sh, x, fs_strerror(err));
     }

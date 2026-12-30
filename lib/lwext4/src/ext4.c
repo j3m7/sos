@@ -172,9 +172,16 @@ static bool ext4_is_dots(const uint8_t *name, size_t name_size)
 	return false;
 }
 
-static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): from *pos, an entry's place in
+ * the directory, and through at most `blocks` blocks; EAGAIN when there are
+ * more, with *pos where to go on. */
+static int ext4_has_children_from(bool *has_children,
+				  struct ext4_inode_ref *enode, uint64_t *pos,
+				  uint32_t blocks)
 {
 	struct ext4_sblock *sb = &enode->fs->sb;
+	const uint32_t bs = ext4_sb_get_block_size(sb);
+	uint64_t block = *pos / bs;
 
 	/* Check if node is directory */
 	if (!ext4_inode_is_type(sb, enode->inode, EXT4_INODE_MODE_DIRECTORY)) {
@@ -183,13 +190,21 @@ static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
 	}
 
 	struct ext4_dir_iter it;
-	int rc = ext4_dir_iterator_init(&it, enode, 0);
+	int rc = ext4_dir_iterator_init(&it, enode, *pos);
 	if (rc != EOK)
 		return rc;
 
 	/* Find a non-empty directory entry */
 	bool found = false;
 	while (it.curr != NULL) {
+		if (it.curr_off / bs != block) {
+			block = it.curr_off / bs;
+			if (--blocks == 0) {
+				*pos = it.curr_off;
+				rc = ext4_dir_iterator_fini(&it);
+				return rc != EOK ? rc : EAGAIN;
+			}
+		}
 		if (ext4_dir_en_get_inode(it.curr) != 0) {
 			uint16_t nsize;
 			nsize = ext4_dir_en_get_name_len(sb, it.curr);
@@ -199,7 +214,7 @@ static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
 			}
 		}
 
-		rc = ext4_dir_iterator_next(&it);
+		rc = ext4_dir_iterator_step(&it);
 		if (rc != EOK) {
 			ext4_dir_iterator_fini(&it);
 			return rc;
@@ -213,6 +228,12 @@ static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
 	*has_children = found;
 
 	return EOK;
+}
+
+static int ext4_has_children(bool *has_children, struct ext4_inode_ref *enode)
+{
+	uint64_t pos = 0;
+	return ext4_has_children_from(has_children, enode, &pos, UINT32_MAX);
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): creates and new names refused
@@ -1415,6 +1436,8 @@ static int ext4_generic_open_owned(ext4_file *f, const char *path, int flags,
 				r = ext4_room_to_add(fs, n, n);
 				if (r == EOK && (!is_goal || ftype == EXT4_DE_DIR))
 					r = ext4_room_for_subdir(&ref);
+				if (r == EOK)
+					r = ext4_dir_room_for(&ref, path, len);
 				if (r != EOK)
 					break;
 				room_checked = true;
@@ -1647,6 +1670,8 @@ static int ext4_create_hardlink(const char *path,
 			if (r == EOK && ext4_inode_is_type(sb, child_ref->inode,
 						EXT4_INODE_MODE_DIRECTORY))
 				r = ext4_room_for_subdir(&ref);
+			if (r == EOK)
+				r = ext4_dir_room_for(&ref, path, len);
 			if (r != EOK)
 				break;
 
@@ -1980,8 +2005,15 @@ int ext4_frename_replace(const char *path, const char *new_path,
 	/* The old file to the name the caller gave, the new one to its
 	 * place, the new one's old name gone: one transaction.
 	 * Changed by SOS (lib/lwext4/SOS-CHANGES.md): room for both new
-	 * names, before the first change. */
+	 * names, before the first change. In a directory without an index
+	 * the new file's name fits where the old one's was. */
 	r = ext4_room_to_add(&mp->fs, 0, 2);
+	if (r == EOK) {
+		bool is_goal;
+		const char *name = new_path + dname_off;
+		r = ext4_dir_dx_takes(&dparent_ref, name,
+				      ext4_path_check(name, &is_goal));
+	}
 	if (r != EOK)
 		goto Finish;
 	r = ext4_create_hardlink(displaced, &dest_ref, true, false, NULL);
@@ -2389,9 +2421,22 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 	/*Sync file size*/
 	file->fsize = ext4_inode_get_size(sb, ref.inode);
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): at the end, or past it
+	 * when the file was cut since. */
+	if (file->fpos >= file->fsize) {
+		r = EOK;
+		goto Finish;
+	}
+
 	block_size = ext4_sb_get_block_size(sb);
 	size = ((uint64_t)size > (file->fsize - file->fpos))
 		? ((size_t)(file->fsize - file->fpos)) : size;
+
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): as for a write. */
+	if (file->fpos + size > (uint64_t)EXT_MAX_BLOCKS * block_size) {
+		r = EIO;
+		goto Finish;
+	}
 
 	iblock_idx = (uint32_t)((file->fpos) / block_size);
 	iblock_last = (uint32_t)((file->fpos + size) / block_size);
@@ -2612,14 +2657,14 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	uint32_t block_size;
 
 	uint32_t fblock_count;
-	ext4_fsblk_t fblk;
+	ext4_fsblk_t fblk = 0;
 	ext4_fsblk_t fblock_start;
 
 	struct ext4_inode_ref ref;
 	const uint8_t *u8_buf = buf;
 	int r, rr = EOK;
 	bool commit = false;
-	bool first = true, ends = false;
+	bool first = true, ends = false, keep = false;
 	uint32_t tree;
 
 	ext4_assert(file && file->mp);
@@ -2674,6 +2719,17 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		return EINVAL;
 	}
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the format numbers a
+	 * file's blocks with 32 bits. */
+	const uint64_t most = (uint64_t)EXT_MAX_BLOCKS * block_size;
+	if (file->fsize > most || size > most - file->fpos) {
+		r = file->fsize > most ? EIO : EFBIG;
+		ext4_fs_put_inode_ref(&ref);
+		ext4_trans_abort(file->mp);
+		EXT4_MP_UNLOCK(file->mp);
+		return r;
+	}
+
 	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the file ends where this
 	 * write ends, or before: behind its last bytes nothing needs keeping. */
 	const bool to_end = file->fpos + size >= file->fsize;
@@ -2722,7 +2778,9 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	fblock_count = 0;
 	while (size >= block_size) {
 
-		while (iblk_idx < iblock_last) {
+		/* Changed by SOS: whole blocks of the request's rest. */
+		while (iblk_idx < iblock_last &&
+		       fblock_count < size / block_size) {
 			r = ext4_write_room(&ref, iblk_idx, ifile_blocks,
 					    first, &ends, &tree);
 			if (r == ENOSPC) {
@@ -2746,8 +2804,13 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 				if (r != EOK || rr != EOK)
 					break;
 			} else {
+				const uint32_t here = iblk_idx;
 				rr = ext4_fs_append_inode_dblk(&ref, &fblk,
 							       &iblk_idx);
+				if (rr == EOK && iblk_idx != here)
+					r = EIO;	/* not where it writes */
+				if (r != EOK)
+					break;
 				if (rr != EOK) {
 					/* Unable to append more blocks. But
 					 * some block might be allocated already
@@ -2795,6 +2858,7 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 			 * more blocks might be written. But node size
 			 * should be updated.*/
 			r = rr;
+			keep = true;
 			break;
 		}
 		if (ends)
@@ -2804,8 +2868,9 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	/*Stop write back cache mode*/
 	ext4_block_cache_write_back(file->mp->fs.bdev, 0);
 
-	/* No more blocks: keep what was written */
-	if (r != EOK && r == rr)
+	/* No more blocks: keep what was written. Changed by SOS
+	 * (lib/lwext4/SOS-CHANGES.md): only once it was. */
+	if (keep)
 		goto out_fsize;
 
 	if (r != EOK)
@@ -3995,11 +4060,8 @@ int ext4_dir_rm(const char *path)
 			if (r != EOK)
 				goto End;
 
-			/*Get up directory inode when ".." entry*/
-			if ((it.curr->name_len == 2) &&
-			    ext4_is_dots(it.curr->name, it.curr->name_len)) {
-				inode_up = ext4_dir_en_get_inode(it.curr);
-			}
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the
+			 * directory above is the one the path led through. */
 
 			/*If directory or file entry,  but not "." ".." entry*/
 			if (!ext4_is_dots(it.curr->name, it.curr->name_len)) {
@@ -4493,7 +4555,8 @@ Unlock:
 }
 
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4.h. */
-int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, bool *empty)
+int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, uint64_t *pos,
+		      bool *empty)
 {
 	struct ext4_mountpoint *mp = ext4_get_mount(mount_point);
 	struct ext4_inode_ref ref;
@@ -4511,7 +4574,8 @@ int ext4_dir_is_empty(const char *mount_point, uint32_t dir_ino, bool *empty)
 				EXT4_INODE_MODE_DIRECTORY))
 		r = ENOTDIR;
 	else
-		r = ext4_has_children(&has_children, &ref);
+		r = ext4_has_children_from(&has_children, &ref, pos,
+					   EXT4_DIR_EMPTY_BLOCKS);
 	if (r == EOK)
 		r = ext4_fs_put_inode_ref(&ref);
 	else

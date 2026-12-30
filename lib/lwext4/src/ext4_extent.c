@@ -1849,7 +1849,12 @@ int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
 			struct ext4_extent *first_ex, *last_ex;
 			ext4_lblk_t leaf_from, leaf_to;
 			eh = path[i].header;
-			ext4_assert(to_le16(eh->entries_count) > 0);
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not an
+			 * assert: the count is the card's. */
+			if (!eh->entries_count) {
+				ret = EIO;
+				goto out;
+			}
 			first_ex = EXT_FIRST_EXTENT(eh);
 			last_ex = EXT_LAST_EXTENT(eh);
 			leaf_from = to_le32(first_ex->first_block);
@@ -2243,14 +2248,11 @@ int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 		/* if found exent covers block, simple return it */
 		if (IN_RANGE(iblock, ee_block, ee_len)) {
 			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an
-			 * extent must point into the data area; a damaged one
-			 * pointing at block 0 or past the end would have the
-			 * file's data read from or written over the superblock
-			 * or outside the volume. */
+			 * extent must point where a file's data can be, not
+			 * at a superblock, a descriptor or outside the
+			 * volume. */
 			struct ext4_sblock *sb = &inode_ref->fs->sb;
-			if (ee_start <= ext4_get32(sb, first_data_block) ||
-			    ee_start >= ext4_sb_get_blocks_cnt(sb) ||
-			    ee_len > ext4_sb_get_blocks_cnt(sb) - ee_start) {
+			if (!ext4_balloc_can_be_files(sb, ee_start, ee_len)) {
 				err = EIO;
 				goto out2;
 			}

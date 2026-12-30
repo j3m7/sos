@@ -836,7 +836,10 @@ static int list(uint32_t dir, unsigned *names) {
     *names = below = 0;
     memset(seen, 0, sizeof seen);
     for (bool first = true; *names <= 2 * NAMES; first = false) {
-        r = ext4_dir_entry_after(MP, dir, first, &major, &minor, &ino, &type, name);
+        do {                                    // EAGAIN: past many empty leaves, on from there
+            r = ext4_dir_entry_after(MP, dir, first, &major, &minor, &ino, &type, name);
+            first = false;
+        } while (r == EAGAIN);
         if (r != EOK)
             break;
         if (name[0] == '.')

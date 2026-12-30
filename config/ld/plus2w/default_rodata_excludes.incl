@@ -1,0 +1,2 @@
+/* In place of the SDK's: AES's tables go to RAM too (default_text_excludes.incl). */
+*(EXCLUDE_FILE(*libgcc.a: *libm.a: *thumb2-aes-asm_c.c.o) .rodata*)
