@@ -591,7 +591,9 @@ set(SOS_SOURCES_FILES
     src/pkg/pkgarea.c
     src/pkg/pkgfile.c
     src/pkg/pkgkeys.c
+    src/pkg/pkgpack.c
     src/pkg/pkgplan.c
+    src/pkg/pkgrecipe.c
     src/pkg/sshsig.c
     src/files/gz.c
     src/files/gzip.c

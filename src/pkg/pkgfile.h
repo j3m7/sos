@@ -45,6 +45,8 @@ typedef struct {
 
 // Read the PKG file `text`. NULL, or why it can't be used (static text), with *line the line it is in.
 const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line);
+// The same for one that has no files yet: `pkg pack` checks what it will write before it reads them.
+const char *pkg_read_head(const char *text, size_t len, pkg_t *p, unsigned *line);
 
 // The files listed, in order: *at is 0 at first. False when there are no more. Only for a text that
 // pkg_read() took.

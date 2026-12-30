@@ -1,0 +1,11 @@
+name: tetris
+version: 1.0.0
+about: Tetris
+needs: files, tui >= 1.2
+board: psram
+files: *.lua ex/*.json
+not: bench.lua
+bin: tetris sdk/out/tetris
+tree: sdk/out/card/licences
+source: apps/tetris=. LICENSE
+source-with: cc

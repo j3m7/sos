@@ -34,8 +34,11 @@ bool psheap_owns(const void *p);
 void *psheap_alloc(size_t n);
 // The same from the end of the free block it finds, not its start, for a large block that comes and
 // goes (a script's arena): the small blocks that last, taken from the start, then don't end up
-// behind it and split the pool. It can serve what psheap_alloc() can.
+// behind it and split the pool. It can serve what psheap_alloc() can, and the hole that one of the
+// same size left.
 void *psheap_alloc_top(size_t n);
+// Whether it would serve n bytes now: exact, where psheap_largest_free() is a lower bound.
+bool psheap_top_fits(size_t n);
 void psheap_free(void *p);
 // The bytes a block really has (at least what was asked for).
 size_t psheap_usable(const void *p);
