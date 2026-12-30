@@ -283,7 +283,7 @@ Another session works on the turns and the programs' runner. PR 3 changes its fi
 
 | Measured on dev-4 | Expected | Stop and ask at |
 |---|---|---|
-| A script alone against main | the same | more than 3 % slower, beyond the spread between runs |
+| A script alone against main, **with the hot code at the same positions in the flash cache** (below) | the same | more than 3 % slower, beyond the spread between runs |
 | The start of a script, 2 MB | 0.23 s | more than 0.26 s |
 | A script beside one program that waits | 2 % slower | more than 5 % |
 | Two scripts that compute, each | 2.1 times as long, as programs | more than 2.4 times |
@@ -292,6 +292,20 @@ Another session works on the turns and the programs' runner. PR 3 changes its fi
 | SRAM for a script | 54 or 22 KB | more than 60 or 28 KB |
 | The place's 2 KB stack under a script | under 1 KB used | more than 1.5 KB |
 | Flash for all of it | a few KB | more than 12 KB |
+
+**The 3 % limit holds at equal code positions** (the user, 2026-12-30), for every step. A build moves the code behind each change, and where a loop lies in the 16 KB flash cache can cost more than any change
+here. PR 2 on a Pico 2 W, the string script (`lua.string_inner`, 150 MHz, medians of nine):
+
+| | Hot code at main's positions | Hot code at PR 2's positions |
+|---|---|---|
+| Main (1c8b95d10) | 766 ms | 1,032 ms |
+| PR 2 | 772 ms | 1,036 ms |
+
+So PR 2's own code costs under 1 %, and its positions 35 %. **As linked, string-heavy scripts take about a third longer on a Pico 2 W than with the main before it,** until a later change moves the code again. Main's own
+time went from 761 to 932 ms by linking it in another order. The Pico 2 W has no fixed places for hot code ([code-placement.md](code-placement.md) §5).
+
+How a step is measured: both builds as linked, timed by the board. Within 3 %: done. Over it: compare the positions of the hot functions, and measure again with them equal
+([code-placement.md](code-placement.md) §4). The PR states both figures, the one as linked too.
 
 **At once, whatever the figure:** a watcher finds a wrong value, core 1 has to be reset, or the board restarts. The work goes on only when the reason is known, repaired, and the whole test has passed again. "It happens
 rarely" is no reason.

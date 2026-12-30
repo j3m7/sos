@@ -123,6 +123,19 @@ Link each version in several orders and compare the ranges. An order: lines such
 `*lwext4/src/*(.text .text.*)` and `. = . + 5264;` before the last line of the list, which move whole
 libraries against each other. Only the link is repeated.
 
+**Is it the change or its place?** Orders give a range; the swap gives an answer, with four images:
+
+1. From both maps (`sos.elf.map`), list the hot functions the script runs and each one's position: its address modulo
+   8 KB (0x2000). All equal: the difference is the change's own. The bodies can be compared with `objdump -d`.
+2. Build main with its hot functions at the change's positions, and the change with its own at main's. A filler does it:
+   a function of `.space N` before the first one that is off, and one after the last that brings the rest back. The
+   linker drops a filler nobody calls, so name it with `-Wl,-u,name`. Check the positions in the new map.
+3. Time all four on one board, by the board's clock (`bench.py`'s `*_inner` figures, or `sos.uptime()` in the script): what the
+   PC times over Wi-Fi comes in steps of about 100 ms. Write down beforehand which result means what.
+
+If the time follows the position, and the two builds are level at equal positions, the change costs nothing. An example is in
+[scripts-beside-programs.md](scripts-beside-programs.md) §10.
+
 ## 5. Not done
 
 - **The Pico 2 W.** The same groups made the table script 12 % faster there, but the string script
