@@ -9,7 +9,7 @@ Some of the firmware's code reads bytes that come from outside: archives, TLS, S
 firmware's flash but runs on core 1 without privilege, each with memory of its own.
 
 - **Core 0 keeps** the card, the network, the Wi-Fi driver, keys, users and rights, and decides what a service may have.
-- **A mistake in a service stays there.** It costs one connection or one file, not the board.
+- **A mistake in a service stays there.** It reaches what passes through that service (for the web server, all of its pages' traffic), and not the board.
 - **The main loop does less.** That is welcome, but not the reason.
 
 **One mechanism for everything.** Programs, scripts and services are places on core 1. Services build on [scripts-beside-programs.md](scripts-beside-programs.md), which does the same for the interpreters. Unprivileged calls on core 0
@@ -31,7 +31,7 @@ knows who asks from the place, never from the request.
 | Coprocessor for doubles | open | closed |
 | Memory of the runner for it | with core 1, all the time | with the service, only while it runs |
 
-**The libraries need little for it.** wolfSSL, wolfSSH and zlib have almost no fixed variables that change (166 bytes in wolfSSL, set once; none in the others). A TLS connection and an SSH login ran without privilege in the
+**The libraries need little for it.** wolfSSL, wolfSSH and zlib have almost no fixed variables that change (166 bytes in wolfSSL, nearly all set once; none in the others). A TLS connection and an SSH login ran without privilege in the
 *emulator*, with the firmware's own compiled libraries. The C library's `time()` and `gmtime()` had to be replaced, and the allocator has to know whose memory it hands out.
 
 **Rules for core 0:**
@@ -51,9 +51,9 @@ knows who asks from the place, never from the request.
 | **SSH** | one whole connection: packets, key exchange, channels, file transfer's requests | the host key, the check of the login, the shell, file rights, limits, the log | for one connection |
 | **Web server** | requests, headers, directory pages | the port, the rules, whether a page is public | while it is on |
 
-- **Decompression** has one user at a time today, called as a function that answers at once: `gunzip`, `tar`, `unzip`, `pkg`, `man`, `http` and the time zones. They have to be able to wait for it.
+- **Decompression:** `gunzip`, `tar`, `unzip`, `pkg`, `man`, `http` and the time zones all call one decoder, which answers at once today. They have to be able to wait for it, and more than one can want it at a time.
 - **TLS:** `tls.c` keeps its functions, which can answer "not yet" already. Its users don't notice.
-- **SSH** follows the design in [processes.md](processes.md) §6.1: core 0 signs and core 0 checks the login. wolfSSH needs a patch for it.
+- **SSH** is planned after [processes.md](processes.md) §6.1, with the limits named there: core 0 signs and core 0 checks the login. wolfSSH needs a patch for it. Its design note settles it (§6.1's question is still open).
 - **Web server:** one process for all of its connections, since it handles public pages only.
 
 ## 4. Places, turns, memory
@@ -68,6 +68,7 @@ knows who asks from the place, never from the request.
 | An HTTPS request, at most | 350 ms | 1,750 ms | 700 ms |
 
 **Card jobs** ([card-jobs.md](card-jobs.md)) have core 1 alone today. Before TLS or SSH can move, they have to give way to others: between two blocks, and while they wait for room in their output.
+If they can't be made to, SSH doesn't move.
 
 **SRAM sets the limit.** Keys never lie in PSRAM ([psram.md](psram.md) §3.3), and a process can't give memory back, so its block has the size of its worst moment.
 
@@ -75,11 +76,12 @@ knows who asks from the place, never from the request.
 |---|---|---|
 | SSH session with its shell | 30 KB (*board*) | about 54 KB (*estimated*) |
 | TLS connection | up to 47 KB while it opens (*board*) | about 59 KB while it is open (*estimated*) |
-| Decompression | 7 KB, and 32 in PSRAM | about 16 KB, and 32 in PSRAM (*estimated*) |
+| Decompression | 7 KB, and 32 in PSRAM | about 20 KB, and 32 in PSRAM (*estimated*) |
+| Web server | small | about 20 KB (*estimated*) |
 
-About 312 KB are there to share when core 1 is up (*worked out*). So how many SSH sessions there can be is open (§9).
+About 312 KB are there when core 1 is up (*worked out*), of which the firmware keeps 64 free for logins and TLS. Six SSH sessions, as today, don't fit then. How many do is open (§9).
 
-**A request to core 0 and back takes 0.46 ms** (*board*), as it waits for a pass of the main loop. *Worked out*, if nothing overlaps: up to 6 % of an unpack, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
+**A request to core 0 and back takes 0.46 ms** on an idle board (*board*), as it waits for a pass of the main loop; longer when that is busy. *Worked out* for the idle board, if nothing overlaps: up to 6 % of an unpack, 5 to 12 ms of a TLS handshake, 1 ms for a typed key, 6 to 9 % of a transfer. As both cores
 work at once, some of it may come back.
 
 ## 5. The steps
@@ -99,7 +101,7 @@ Each leaves main working, and the work can stop after any of them. One at a time
 ## 6. The Pico 2 W
 
 **It keeps today's way, and with it today's exposure.** The Plus 2 W's code that reads bytes from outside will be shut in; the Pico 2 W's won't, and a mistake in it stays a mistake with all of the firmware's rights. The manual and
-[the security design](../security/design.md) say so from the first service on.
+[the security design](../security/design.md) will say so from the first service on.
 
 - **Why:** it has no switch into unprivileged code and no places, its scripts run with privilege and can't be interrupted, and it has no PSRAM.
 - **One source for both.** What a service asks of core 0 is a list of functions: plain calls on the Pico 2 W, calls to the runner on the Plus 2 W. The protocols are written once.
@@ -132,14 +134,14 @@ The user, 2026-12-29:
 
 1. **These services become processes on core 1,** no unprivileged calls on core 0. Core 0's idle time perhaps later.
 2. **Places of their own,** beside the four shared ones.
-3. **Services first, at most half of core 1** while programs or scripts want it too.
+3. **Services first, at most half of core 1** while programs or scripts want it too. Decompression counts as a user's work (§4).
 4. **The Pico 2 W keeps today's way,** from the same source, and the documentation says plainly what that means.
 5. **The order of §5.** TLS is decided on with step 1's figures.
 
 **Open, until there are figures. Nothing is built on either:**
 
 - How many SSH sessions there are at once when SSH has moved. Today six.
-- Whether SSH may depend on core 1. The console over USB doesn't in any case.
+- Whether SSH may depend on core 1: a reset of core 1 would then end all sessions. If not, SSH doesn't move. The console over USB doesn't depend on it in any case.
 
 ## 10. Not verified
 

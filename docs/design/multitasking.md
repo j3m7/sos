@@ -5,7 +5,7 @@ programs on core 1, on the Plus 2 W. SSH, the shell and every command stay on co
 its code. §8 says what is not verified.
 
 **Since 2026-12-29** the firmware's own services (decompression, TLS, SSH, the web server) are to become processes on core 1 too, one after the other:
-[services.md](services.md). For these four it replaces "SSH ... stays on core 0" above; the shell and the commands stay.
+[services.md](services.md). For these four it replaces "SSH ... stays on core 0" above; the shell and the commands stay. Its step 2 also has card jobs give way, which §2 below leaves alone on core 1.
 
 **Dropped or on hold:** boxed calls on core 0 (§4), and a kernel with everything else in processes ([processes.md](processes.md)). Two reviews of
 that study found several things that hold here too, and they are worked in.
