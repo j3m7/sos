@@ -18,7 +18,9 @@ DESCRIPTION
 
     A '~' in the line is your own home, not root's: 'sudo cp ~/app.conf
     /var/conf/' copies your file. In a script run with 'sudo sh <file>' it is
-    root's (/root).
+    root's (/root). A '*' or '?' is looked up with root's rights: 'sudo ls
+    /var/conf/*' lists what you alone can't. When it is in the command's own
+    name ('sudo ./pl*'), the log also has the name that ran.
 
     'sudo' is the line's first word, typed without quotes. Tab after it
     offers root's commands too.

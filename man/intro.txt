@@ -277,29 +277,40 @@ HOME
     mounts the card first; another says "~: the card isn't mounted".
 
 PATTERNS
-    In a path, '*' matches any run of characters (none too) and '?' one
-    character, within one part of the path: 'cat /sys/log/*.log',
-    'sha256sum backup/*', 'ls */'. The shell replaces the word with the names
-    on the card that match, sorted by their bytes (capitals before lower
-    case: B.log before a.log), before the command runs. Case counts, as when
-    a name is opened, and a name starting with '.' matches only a pattern
-    starting with '.'. A pattern ending in '/' matches only directories.
+    '*' matches any run of characters (none too) and '?' one character, within
+    one part of a path: 'cat /sys/log/*.log', 'sha256sum backup/*', 'ls */'.
+    The shell replaces the word with the names on the card that match, sorted
+    by their bytes (capitals before lower case: B.log before a.log), before
+    the command runs. Case counts, as when a name is opened, and a name
+    starting with '.' matches only a pattern starting with '.'. A pattern
+    ending in '/' matches only directories.
 
-    Patterns are expanded only where a path is expected: the paths of cat, cd,
-    cp, du, edit, grep, gunzip, gzip, head, ls, mkdir, more, mv, rm, sha1sum,
-    sha256sum, sha512sum, tail, tar, unzip, wc and zcat, and the file of
-    '>', '>>' and '| tee'. Elsewhere '*' and '?' are text: 'echo what?', a
-    URL, Lua code, grep's text, an option. Quote or escape one to keep it as
-    it is: 'cat "*"'.
+    It works in every word of the line, as on Linux: 'echo *' prints the
+    names, a script or a program gets them as its arguments, and './pl*' runs
+    the program it matches (the first match is the command, the others are
+    its first arguments). So quote or escape a '*' or '?' that is text, as in
+    grep's text, Lua code or a web address:
 
-    A pattern that matches nothing is passed on as typed, and the command
-    refuses it: 'cat: *.log: no such file'. A match that starts with '-' or
-    is all digits gets './' in front, so it is never taken as an option or a
-    count. The file of '>', '>>' and '| tee', tar's archive, tar's '-C'
-    directory and the last path of cp and mv must match one name; several
-    refuse the line ('ambiguous redirect: o*'). 'rm *' doesn't ask. A line
-    reads at most 1024 directory entries, and expands to at most 256 words
-    and 8 KB of names: past that it is refused, never cut short.
+        grep '2*3' notes.txt
+        fetch 'https://example.com/?q=1'
+
+    A pattern that matches nothing is passed on as typed: 'echo what?' prints
+    what?, and a file command refuses it: 'cat: *.log: no such file'. 'watch'
+    and 'cron add' keep it as typed and look it up at each run (but the file
+    after cron's 'lua', 'sh' and 'native' is typed whole). '?' alone as the
+    command is help.
+
+    A match that starts with '-' or is all digits gets './' in front, so it is
+    never taken as an option or a count. The file of '>', '>>' and '| tee',
+    tar's archive, tar's '-C' directory and the last path of cp and mv must
+    match one name; several refuse the line ('ambiguous redirect: o*'). 'rm *'
+    doesn't ask.
+
+    A line reads at most 1024 directory entries, and expands to at most 256
+    words and 8 KB of names. Past that, or when the card can't be read, a
+    command that takes paths is refused, never given a part of the names; any
+    other gets the word as typed. For a text (echo, wall, chat) no card is
+    mounted, and wall's or chat's is at most 256 bytes with the names in it.
 
 SEE ALSO
     help, man, which, sudo, logout, passwd, setup, edit, more, grep, lua, sh

@@ -97,8 +97,9 @@ typedef struct {
 #define SHELL_SCREEN   0x80    // runs only in the foreground: a full-screen program (edit, more,
                                // man), chat, logout, attach, the job commands. Refused with `&`,
                                // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
-#define SHELL_GLOB     0x100   // its argument words are paths: a pattern in one is expanded into
-                               // the names that match (docs/design/globbing.md §3.1)
+#define SHELL_GLOB     0x100   // its argument words are paths: a pattern that can't be looked up
+                               // refuses the line. In any other command it stays as typed then
+                               // (docs/design/globbing.md §3.1)
 #define SHELL_GLOB_DEST 0x200  // with SHELL_GLOB: its last path word is a destination that must
                                // match one name: cp and mv (globbing.md §3.1)
 #define SHELL_PREFIX   0x400   // a word in front of a command line, not a command: `time` (#1001).
