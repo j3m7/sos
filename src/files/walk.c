@@ -195,6 +195,11 @@ void walk_removed(walk_t *w) {
         w->level[w->depth - 1].read--;
 }
 
+void walk_prune(walk_t *w) {
+    if (w->state == ST_WALK && w->depth > 0)
+        pop(w);
+}
+
 void walk_stop(walk_t *w) {
     for (int d = 0; d < w->depth; d++)
         close_level(w, &w->level[d]);

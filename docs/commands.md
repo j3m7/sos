@@ -265,7 +265,7 @@ pasted are left out.
 | `cd [<dir>]` | any | change the working directory ([page](../man/cd.txt)) |
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...`<br>`<command> \| cat [-] [<file>...]` | any | print files ([page](../man/cat.txt)) |
-| `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
+| `cp [-r] <from> <to>`<br>`cp [-r] <from>... <dir>` | any | copy files and directories ([page](../man/cp.txt)) |
 | `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-fv] <path>...`<br>`rm -r [-fv] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir [-p] <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
