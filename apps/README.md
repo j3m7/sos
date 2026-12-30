@@ -73,8 +73,48 @@ pkg install web
 ```
 
 - **Only what is committed** goes in, and nothing with a path of your computer in it.
-- **Raise the version** in `PKG.in` for every change. A published archive is never changed: `pack.py` refuses.
+- **A published archive is never changed:** `pack.py` refuses. A changed app gets a new number ([below](#version-numbers)).
 - **Leave the old archives there:** a board that has just read the old index still finds them.
+
+### Version numbers
+
+A version in `PKG.in` is `major.minor.patch`.
+
+- **Major:** something that worked before stops working: a command, a setting, a saved file, a function another
+  app uses. Example: `tui` renames a function that `geom` calls. 1.4.2 becomes 2.0.0.
+- **Minor:** something new, and everything old still works. Example: `web` gets bookmarks. 1.4.2 becomes 1.5.0.
+- **Patch:** only repairs. Example: `foil` stops failing on an airfoil file with a blank line. 1.4.2 becomes 1.4.3.
+
+**Once per published version, not once per change.** All changes between two published versions make one new
+number, set by the biggest of them. Example: 1.4.2 is published. A repair makes `PKG.in` say 1.4.3. A new feature
+then makes it 1.5.0. A second feature before the next publish leaves it at 1.5.0. Before an app's first publish
+its number can stay as it is.
+
+**Avoid breaking changes in shared parts** (`files`, `tui`, `airfoils`, `foil`, `geom`: whatever another package
+`needs`). A package can only say "at least version X", with no upper limit, so an old app gets the new part too.
+Example: give `tui` a second function and keep the old one.
+
+**What counts** is what goes into the package. Documentation and tests that aren't in it need no new number:
+a new test in `web/tests/`, or a new paragraph in this file. A manual page in an app's `man/` is in the package.
+
+**Programs in C** (`tetris`, `mail`, `irc`, `cc`) also count their sources, `sdk/` among them: the C library is
+part of each program. Example: a repair in `sdk/libc` is a patch number for all four. A file of the firmware that a
+`source:` line names counts too: `mail` has `src/edit` and `src/shell/keys.c`. Tests (with `sdk/tools/run.py`, the
+emulator they use), `sdk/examples` and `*.md` files don't count (`sdk/LICENCES.md` does: it is in the packages).
+
+**The check:** `tools/lint-app-versions.py`, part of `just lint` and of CI. It compares each app with what the
+branch `packages` has under the same number. If they differ, or the number is lower than a published one and not
+published itself, it fails. While nothing is published it passes. Locally it sees what `git fetch origin packages`
+last brought. After a publish, a change that reached `main` without a new number fails every pull request until
+the number is raised, so publish from `main`'s newest commit.
+
+It can't see:
+
+- whether the new number is big enough: only that there is one;
+- the programs in C themselves, which it doesn't build: it compares their sources. It can ask for a number where
+  the program comes out the same, and it misses a file a program is built from that no `source:` line names;
+- a test or a document that is in a source package: `pack.py` may still ask for a new number of `cc` before it
+  packs a new Tetris, mail or irc.
 
 **Airfoils:** `airfoil-seed` fills the database with UIUC's 1,600 airfoils, on the board itself: it
 fetches their archive, unpacks it and imports it, in about 6 minutes. `airfoil-import <file or

@@ -1212,6 +1212,8 @@ if (BASH_EXE)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
+    # tools/lint-app-versions.py: a changed app has a new number, on a small tree of its own.
+    add_test(NAME lint_app_versions_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-app-versions-test.sh)
     # tools/test-changed.py: which sweeps a change runs, on a small tree of its own.
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
