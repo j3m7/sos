@@ -10,6 +10,7 @@
 
 #include "pico/stdlib.h"
 
+#include "core/health.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
@@ -200,6 +201,12 @@ static void make_key(shell_t *sh, const sshc_place_t *p, bool replace) {
     }
     if (!there && why) {
         keygen_failed(sh, p->key, why);
+        return;
+    }
+    const char *check = health_keys_ready(HEALTH_GATE_KEYS);
+    if (check) {
+        shell_eprintf(sh, "ssh-keygen: health check %s failed: no key is made (see 'health')\n", check);
+        shell_job_failed(sh);
         return;
     }
     char comment[SSHC_COMMENT_MAX + 1];

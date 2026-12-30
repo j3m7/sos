@@ -2665,6 +2665,23 @@ TEST(a_tilde_is_the_home_of_the_entrys_user) {
 
 // No home when it runs: refused, and logged where the entry's output goes; at the add only a
 // file that must be looked at. A table loads all the same.
+// A line with an operator the shell doesn't have: refused at adding; one stored earlier isn't loaded,
+// with why in the log. Quoted it is text, at the run too.
+TEST(a_line_with_an_operator_isnt_taken) {
+    fresh();
+    CHECK(as_says(0, "cron add every 1h -- 'say a && say b'", "&& isn't supported"));
+    CHECK(as_says(0, "cron add every 1h -- say 'a;b'", "entry 1 added"));
+    CHECK(lists(0, "say 'a;b'"));
+    snprintf(tab_file, sizeof(tab_file), "1 every 1h on say a; say b\n");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab:1: ; isn't supported"));
+    CHECK(lists(0, "not loaded, kept in the file: 1 every 1h on say a; say b"));
+    cron_reset();
+}
+
 TEST(a_tilde_without_a_home) {
     fresh();
     CHECK(as_says(0, "cron add -u bob every 1h -- say ~/x", "entry 1 added"));
@@ -3157,6 +3174,7 @@ TEST_MAIN(
     RUN(the_limits_of_a_users_entries);
     RUN(cron_off_and_the_text_of_a_line);
     RUN(a_tilde_is_the_home_of_the_entrys_user);
+    RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
     RUN(a_root_entry_running_a_file_others_can_write_warns);
     RUN(a_lua_task_is_its_users);
