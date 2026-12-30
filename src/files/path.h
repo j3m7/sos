@@ -15,6 +15,15 @@
 // "." or ".." components. Returns false if the result doesn't fit in `out` (size `n`).
 bool path_resolve(const char *cwd, const char *path, char *out, size_t n);
 
+// path_resolve() drops how a path ends, so a command asks these about the path as typed (#299's
+// text ".." stays; see asdir.h). True if it names a directory and nothing else, as on Linux: it
+// ends in '/', or its last component is "." or "..".
+bool path_names_dir(const char *path);
+
+// True if its last component, trailing '/' aside, is "." or "..": nothing may be removed or
+// moved by such a name.
+bool path_ends_in_dots(const char *path);
+
 // The last component of a normalized path ("" for "/").
 const char *path_basename(const char *path);
 

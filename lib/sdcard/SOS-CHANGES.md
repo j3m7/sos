@@ -45,8 +45,9 @@ Added, SOS's own (upstream has no erase): `sd_card_t` gains `erase_info()` and `
   then returns `SD_BLOCK_DEVICE_ERROR_ERASE_LATE` (added to `sd_card_constants.h`: it finished,
   and the caller stops erasing); one that doesn't, `SD_BLOCK_DEVICE_ERROR_ERASE_BUSY`. After
   that the caller must send the card nothing and never CMD0, which would reset a pending erase:
-  `src/files/sdcard.c` marks the card not initialized and refuses to initialize it until it is
-  taken out or the board is reset.
+  `src/files/sdcard.c` marks the card not initialized and refuses to initialize it until the
+  board has started again or card detect saw it taken out. The user is told to switch the board off:
+  a reset alone leaves the card its power.
 - **The wait** is the card's own figures, twice over, plus a second (ERASE_OFFSET + the units of
   ERASE_SIZE AUs to cover the range, times ERASE_TIMEOUT), at least 3 s and at most 120 s;
   `SD_ERASE_FALLBACK_MS` when the status gave none. `sd_cmd()`'s own 2 s wait for the busy line

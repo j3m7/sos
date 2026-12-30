@@ -46,6 +46,10 @@ struct netif *route_out_wifi(void);
 // counts as long as it has an address.
 bool route_out_source_ok(unsigned interface, uint32_t from);
 
+// An interface's own address and prefix. It has them without a link too, one that is set as well as a
+// lease, and routes and filter count with them then: nothing else may use the same. False: none.
+bool route_out_subnet(const struct netif *n, uint32_t *address, uint8_t *prefix);
+
 // The filter's and the table's number for an interface of lwIP's; FW_INTERFACES: neither knows it.
 unsigned route_out_number(const struct netif *n);
 

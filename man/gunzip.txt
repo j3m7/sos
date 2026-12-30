@@ -22,6 +22,12 @@ DESCRIPTION
     input is deleted after success unless -k is given. With several files,
     a file that fails is reported and the next one is decompressed.
 
+    The output gets the mode of the .gz file, without write permission for
+    group and others, also when -f replaces a file. Run by root, it gets
+    the owner and group of the .gz file too. For other users it is their
+    own file, and if the group of the .gz file isn't their own (one they
+    were added to doesn't count), its group gets no more than others do.
+
     Files made by joining gzip files ('cat a.gz b.gz > c.gz' on a computer)
     decompress to the parts one after the other. Zero bytes after the end
     (padding from tape and block tools) are skipped with a line saying

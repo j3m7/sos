@@ -30,6 +30,7 @@
 #include "files/files.h"
 #include "files/holds.h"
 #include "files/modes.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -315,6 +316,8 @@ static __attribute__((noinline)) void ls_arg(shell_t *sh, ls_job_t *j) {
     } else if (st.kind == FS_KIND_DIR) {
         j->next++;
         return;
+    } else if (path_names_dir(arg)) {
+        failed(sh, j, fs_strerror(FS_NOTDIR));
     } else if (room_for(j, strlen(arg))) {
         keep(j, &st, arg);
     } else if (print_part(sh, j)) {
@@ -367,7 +370,9 @@ static __attribute__((noinline)) void ls_read(shell_t *sh, ls_job_t *j) {
     fs_stat_t st;
     if (!room_for(j, sizeof(st.name) - 1) && print_part(sh, j))     // before the entry is read
         return;
-    fs_err_t err = fs_readdir(&j->dir, &st);
+    // Only -l and -F show more than the name. An entry's inode is a card read of its own, so
+    // plain ls doesn't ask for it (the kind is the directory's; the rest of st is zeros).
+    fs_err_t err = j->lng || j->mark ? fs_readdir(&j->dir, &st) : fs_readdir_name(&j->dir, &st);
     if (err == FS_OK && st.name[0]) {
         if (st.name[0] != '.' || j->all)
             keep(j, &st, st.name);

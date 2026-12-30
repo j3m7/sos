@@ -61,6 +61,7 @@ up to 63 characters, as for `fetch`.
 `~/.ssh/known_hosts` for a user with a home; `/var/conf/ssh/known_hosts` for root, whose
 settings are the board's. The directory is made 0700 and the file 0600, the user's. A file or directory
 that belongs to someone else, or that others may write, isn't used and the connection is refused.
+So is one larger than 128 KB (about a thousand hosts).
 Since the format is OpenSSH's, a file copied from a computer works:
 
 ```
@@ -129,7 +130,7 @@ two, works.
 ### 5.1 The password
 
 Asked without echo (`alice@nas.example.org's password: `), only when the server offers it and only
-after the host's key is settled. It is held in RAM until it is sent, then wiped; it is never
+after the host's key is settled. It is held in RAM until it is sent, then wiped, in the shell's line too; it is never
 stored, logged or taken from the command line. Keyboard-interactive isn't built: a server
 that takes only that (PAM's setting on some systems) is refused with the ways it named.
 

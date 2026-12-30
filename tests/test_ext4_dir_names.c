@@ -30,6 +30,7 @@ static const ext4_format_params_t *params;
 
 // The names' hash cut to the bits kept here (0: the real one), so that many names share one.
 static uint32_t weak_hash;
+static bool stated_hash;                // or a name "h<6 hex digits>..." says its hash itself
 int __real_ext2_htree_hash(const char *name, int len, const uint32_t *seed, int version,
                            uint32_t *major, uint32_t *minor);
 int __wrap_ext2_htree_hash(const char *name, int len, const uint32_t *seed, int version,
@@ -39,6 +40,12 @@ int __wrap_ext2_htree_hash(const char *name, int len, const uint32_t *seed, int 
     int r = __real_ext2_htree_hash(name, len, seed, version, major, minor);
     if (weak_hash)
         *major &= weak_hash;
+    if (stated_hash && len > 6 && name[0] == 'h') {
+        char hex[7] = { 0 };
+        memcpy(hex, name + 1, 6);
+        *major = (uint32_t)strtoul(hex, NULL, 16) << 8;
+        *minor = 0;
+    }
     return r;
 }
 
@@ -184,6 +191,115 @@ TEST(a_long_name_among_gaps) {
         }
 }
 
+// A block whose names were all cleared where they are, as e2fsck does with names of inodes that are
+// gone: it has only empty entries, none long enough for the new name.
+TEST(a_long_name_among_empty_entries) {
+    for (int small = 0; small <= 1; small++) {
+        start(small ? &ext4_format_small : &ext4_format_default, 0);
+        const unsigned n = small ? 9 : 37;
+        for (unsigned i = 0; i < n; i++)
+            CHECK_EQ(make(i, 100), FS_OK);
+        fs_unmount();
+        unsigned cleared = 0;
+        for (uint8_t *e = rd.image; e + 108 <= rd.image + rd.bytes; e += 4)
+            if (e[6] == 100 && e[7] == 1 && e[8] == 'x' && !memcmp(e + 8, e + 9, 96)) {
+                memset(e, 0, 4);
+                cleared++;
+            }
+        CHECK(cleared >= n);
+        memset(len, 0, sizeof(len));
+        mount_it();
+        CHECK_EQ(listed(), 0);
+        CHECK_EQ(make(500, 220), FS_OK);
+        CHECK_EQ(make(501, 255), FS_OK);
+        CHECK_EQ(make(502, 3), FS_OK);
+        CHECK_EQ(listed(), 3);
+        empty_it();
+    }
+}
+
+// A directory of several blocks, whose names say their hashes: ROW names in the order of their
+// hashes, then `more` between name `t` and the next one, in the block that holds those two.
+#define ROW 180u
+static const char *stated(unsigned hash, unsigned n) {
+    memset(path, 'x', sizeof(path));
+    snprintf(path, sizeof(path), "/d/h%06x", hash);
+    path[10] = 'x';
+    path[3 + n] = 0;
+    return path;
+}
+static unsigned hash_of(unsigned i, unsigned t) {
+    return i < ROW ? 0x1000 * (i + 1) : 0x1000 * (t + 1) + 0x10 * (i - ROW + 1);
+}
+static fs_err_t make_stated(unsigned hash, unsigned n) {
+    fs_file_t f;
+    fs_err_t e = fs_open(&f, &FS_USER, stated(hash, n), FS_O_WRITE | FS_O_CREATE);
+    return e == FS_OK ? fs_close(&f) : e;
+}
+static uint64_t dir_size(void) {
+    fs_dir_t d;
+    CHECK_EQ(fs_opendir(&d, &FS_USER, "/d"), FS_OK);
+    const uint64_t size = fs_dir_size(&d);
+    fs_closedir(&d);
+    return size;
+}
+static void several(unsigned t, unsigned more) {
+    start(&ext4_format_default, 0);
+    for (unsigned i = 0; i < ROW + more; i++)
+        CHECK_EQ(make_stated(hash_of(i, t), 100), FS_OK);
+}
+
+// One of several blocks, filled and then thinned evenly, and a long name for it: the names in the
+// other blocks are found as before.
+TEST(a_long_name_among_gaps_in_one_of_several_blocks) {
+    stated_hash = true;
+    for (unsigned t = 9; t < ROW; t += 34) {
+        // How many more names the block takes before it is divided.
+        several(t, 0);
+        const uint64_t size = dir_size();
+        CHECK(size >= 6 * 4096);
+        unsigned more = 0;
+        while (more < 40 && dir_size() == size)
+            CHECK_EQ(make_stated(hash_of(ROW + more++, t), 100), FS_OK);
+        CHECK(more > 2 && more < 40);
+        fs_unmount();
+
+        several(t, --more);
+        CHECK_EQ(dir_size(), size);
+        static bool there[ROW + 40];
+        unsigned want = 1;
+        for (unsigned i = 0; i < ROW + more; i++) {
+            there[i] = (i < ROW ? i : i - ROW) % 3 == 0 || i == ROW + more - 1;
+            want += there[i];
+            if (!there[i])
+                CHECK_EQ(fs_remove(&FS_USER, stated(hash_of(i, t), 100)), FS_OK);
+        }
+        const unsigned added = 0x1000 * (t + 1) + 1;
+        CHECK_EQ(make_stated(added, 220), FS_OK);
+        CHECK_EQ(dir_size(), size + 4096);      // (the block was divided for it)
+
+        static char out[4096];
+        fs_stat_t st;
+        for (int again = 0; again < 2; again++) {
+            for (unsigned i = 0; i < ROW + more; i++)
+                CHECK_EQ(fs_stat(&FS_USER, stated(hash_of(i, t), 100), &st),
+                         there[i] ? FS_OK : FS_NOENT);
+            CHECK_EQ(fs_stat(&FS_USER, stated(added, 220), &st), FS_OK);
+            CHECK_EQ(listed(), want);
+            fs_unmount();
+            CHECK_EQ(ramdisk_check(&rd, true, out, sizeof(out)), 0);
+            mount_it();
+        }
+        for (unsigned i = 0; i < ROW + more; i++)
+            if (there[i])
+                CHECK_EQ(fs_remove(&FS_USER, stated(hash_of(i, t), 100)), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, stated(added, 220)), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/d"), FS_OK);
+        fs_unmount();
+    }
+    stated_hash = false;
+}
+
 static unsigned some_length(unsigned kind) {
     switch (kind % 4) {
     case 0: return 1 + rand_below(255);
@@ -233,6 +349,8 @@ TEST_MAIN(
     if (!ramdisk_open(&rd, BYTES))
         return 1;
     RUN(a_long_name_among_gaps);
+    RUN(a_long_name_among_empty_entries);
+    RUN(a_long_name_among_gaps_in_one_of_several_blocks);
     RUN(names_of_every_length_come_and_go);
     RUN(names_that_share_a_hash_come_and_go);
 )

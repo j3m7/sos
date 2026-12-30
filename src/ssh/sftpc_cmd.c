@@ -420,7 +420,7 @@ static bool on_line(shell_t *sh, char *text, void *arg) {
         return false;
     }
     words_t w;
-    const char *why = words_split(text, &w);
+    const char *why = words_split_any(text, &w);
     x->local[0] = '\0';
     x->last_us = time_us_64();
     if (!why && !w.n)

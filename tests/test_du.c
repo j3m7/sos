@@ -162,10 +162,10 @@ bool shell_job_room(shell_t *s, int need) {
 
 static void run(const char *line) {
     char buf[512];
-    char *argv[12];
+    char *argv[32];
     int argc = 0;
     snprintf(buf, sizeof(buf), "%s", line);
-    for (char *w = strtok(buf, " "); w && argc < 11; w = strtok(NULL, " "))
+    for (char *w = strtok(buf, " "); w && argc < 31; w = strtok(NULL, " "))
         argv[argc++] = w;
     argv[argc] = NULL;
     out_len = 0;
@@ -402,8 +402,17 @@ static void lines(void) {
     run("du /nosuch");
     CHECK_OUT("du: /nosuch: no such file\n");
     CHECK_EQ(failed_calls, 1);
+    run("du /t/a/b/f/");                    // as du: cannot access 'f/': Not a directory
+    CHECK_OUT("du: /t/a/b/f/: not a directory\n");
+    CHECK_EQ(failed_calls, 1);
+    run("du -s /t/");
+    CHECK_HAS("  /t/ (1 file, 4 directories)\n");
     run("du -x");
     CHECK_OUT("usage: du [-s] [-b] [<path>...]\n");
+    run("du -s /t /t /t /t /t /t /t /t /t/a /t/c /t/a/b/f");    // as many as typed (`du -s *`)
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(out_lines(), 11);
+    CHECK_HAS("  /t/a/b/f (1 file, 0 directories)\n");
     card_end();
 }
 
