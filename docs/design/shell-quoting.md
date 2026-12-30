@@ -72,7 +72,11 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
   stage segment is a NULL-terminated slice of `v` that can be passed as `argv` without copying.
 - Quotes may open and close inside a word: `a"b c"d` is the one word `ab cd`. `""` and `''` are
   a word that is the empty string.
-- No variables, tilde, `#` comments, `;`, `&`, `<`, `2>`, backquotes or `$(...)`. Those
+- A bare `~` that is a whole word, or starts one and has a bare `/` after it, marks its word as
+  starting with the home (#1771). Quoted, escaped (`~"/x"` too, as in sh) or anywhere else it is an
+  ordinary character. So is the one in `~bob`, a file name for now: another user's home is wanted
+  later (#1947), and the mark leaves the word's text as typed so that it can be added.
+- No variables, `#` comments, `;`, `&`, `<`, `2>`, backquotes or `$(...)`. Those
   characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
   word as a pattern, which the shell expands where a path is expected
   ([globbing.md](globbing.md), #970).
