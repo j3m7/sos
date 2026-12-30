@@ -177,6 +177,8 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     size_t n = r->what->len - r->pos < len ? r->what->len - r->pos : len;
     if (!n)
         return -1;
+    if (n > 700)                        // in pieces, as from the network
+        n = 700;
     memcpy(buf, r->what->data + r->pos, n);
     r->pos += n;
     return (int)n;
@@ -384,7 +386,7 @@ static bool there(const char *path) {
 }
 
 static bool holds(const char *path, const char *text) {
-    char got[512];
+    static char got[1 << 15];
     size_t n = 0;
     return fs_mem_get(path, got, sizeof(got), &n) == FS_OK && n == strlen(text) && !memcmp(got, text, n);
 }
@@ -1241,6 +1243,42 @@ TEST(downloads) {
     CHECK_EQ(failed_calls, 0);
     HAS("installed foil 2.0.0");
     CHECK_EQ(whole_foil(), AS_NEW);
+    clean("/var");
+}
+
+// A download goes to the card a whole block at a time, whatever the pieces it comes in.
+TEST(a_download_is_written_in_blocks) {
+    static char data[20001];
+    uint32_t x = 1;
+    for (unsigned i = 0; i < sizeof(data) - 1; i++) {   // hardly compresses
+        x = x * 1664525u + 1013904223u;
+        data[i] = (char)('!' + (x >> 24) % 90);
+    }
+    const entry_t noisy[] = {{"apps/foil/foil.lua", data}, {NULL, NULL}};
+    setup();
+    index_text[0] = '\0';
+    offer("foil", "1.0", "", noisy, &key_mine);
+    CHECK(tgz_len > 3 * 4096 && tgz_len % 4096);
+    unsigned blocks = (unsigned)(tgz_len + 4095) / 4096;
+    strcpy(strstr(index_text, "size: "), "size: 99999\n");      // refused at its end: nothing else is written
+    serve_index();
+    unsigned before = fs_mem_calls(FS_MEM_WRITE);
+    run("pkg install foil");
+    HAS("foil-1.0.tgz: shorter than the index says");
+    CHECK_EQ(fs_mem_calls(FS_MEM_WRITE) - before, blocks);
+    for (unsigned nth = 1; nth <= blocks; nth++) {              // an error in any, the last one too, is told
+        fs_mem_fail(FS_MEM_WRITE, nth, FS_IO);
+        run("pkg install foil");
+        CHECK(!strstr(out, "shorter than") && strstr(out, "foil-1.0.tgz: "));
+        fs_mem_fail(FS_MEM_WRITE, 0, FS_OK);
+        clean("/var");
+    }
+    unserve_last();
+    snprintf(strstr(index_text, "size: "), 20, "size: %u\n", (unsigned)tgz_len);
+    serve_index();
+    run("pkg install foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/apps/foil/foil.lua", data));
     clean("/var");
 }
 
@@ -2169,6 +2207,6 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
-          RUN(downloads); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
+          RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)
