@@ -61,6 +61,8 @@ int yield_server_key_update_quiet(yield_server_t *s);       // one that asks for
 // handshake of a yield_server_new_plain() server, whose own state isn't changed. Its length.
 yield_server_t *yield_server_new_plain(const yield_cert_t *chain, int n);   // no session tickets
 int yield_server_packed_updates(yield_server_t *s, int n, unsigned char *out, int cap);
+// TLS 1.2: ask the client to negotiate again (a HelloRequest). 1, or 0 if OpenSSL refused.
+int yield_server_renegotiate(yield_server_t *s);
 void yield_server_free(yield_server_t *s);
 
 #endif

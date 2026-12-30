@@ -37,7 +37,6 @@
 #define SCRIPT_INPUT_PROMPT_MAX 80   // a question's prompt: a short line before what is typed
 #define SCRIPT_REBOOT_MIN_S 600        // sos.reboot() is refused before the board has been up this long
 #define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
-#define SCRIPT_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
 
 // Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in
 // script_own_t (below): script_left, script_req, script_out_head. What core 0 writes is in script_told_t,
@@ -133,7 +132,7 @@ typedef enum {
     LR_REBOOT,                      // data: why (may be empty) -> restarts the board, or an
                                     // error (up for less than SCRIPT_REBOOT_MIN_S)
     LR_WALL,                        // data: the message -> result: the shells it went to
-    LR_TIMESYNC,                    // start an NTS sync (at most one per SCRIPT_TIMESYNC_MIN_S)
+    LR_TIMESYNC,                    // start an NTS sync (at most one per TIMESYNC_GAP_S)
     LR_RANDOM,                      // offset: bytes wanted (up to SCRIPT_REQ_DATA) -> data/len
     // Like LR_HTTP_*, these take a while and are answered from the main loop once done:
     LR_SCAN,                        // -> data: script_info.h records, a list of {ssid, rssi}
