@@ -107,8 +107,8 @@ repairs)
     w a-turn-after-a-time core1_turns.c 'return turn_from + (more > CORE1_LEAST_US ? more : CORE1_LEAST_US);' 'return UINT64_MAX - !more;'
     w the-least-first core1_turns.c 'p->had < works->had' '0'
     w the-longest-wait-first core1_turns.c 'p->left_at < woke->left_at' '0'
-    w a-moment-between-two core1_turns.c '!(works && turn && turn->idle)' '1'
     test=two_programs
+    w a-moment-between-two core1_turns.c '!(works && turn && turn->idle)' '1'
     w the-turns-end core1_turns.c 'core1_tick_at(at, box_ring_own);' ''
     w news-for-one-that-waits core1_turns.c 'q->news ? 0 : q->until' 'q->until'
     w a-sleep-that-is-over core1_turns.c 'q->news ? 0 : q->until' 'q->news ? 0 : UINT64_MAX'
