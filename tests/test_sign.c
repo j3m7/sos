@@ -181,10 +181,10 @@ TEST(another_file_in_the_temporarys_place_is_left) {
     at_step = move_dirs;
     CHECK(!sign("sign in.bin in/out.bin a.pem"));
     at_step = NULL;
-    uint8_t got[8];
+    uint8_t kept[8];
     size_t n = 0;
-    CHECK_EQ(fs_mem_get("/in/out.bin.part", got, sizeof(got), &n), FS_OK);
-    CHECK(n == 6 && !memcmp(got, "theirs", 6));
+    CHECK_EQ(fs_mem_get("/in/out.bin.part", kept, sizeof(kept), &n), FS_OK);
+    CHECK(n == 6 && !memcmp(kept, "theirs", 6));
     CHECK(!there("/in/out.bin"));
     CHECK(dirs_moved && strstr(err, "sign: /in/out.bin.part is left: another file is in"));
 }
