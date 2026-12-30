@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Two programs on core 1 that take turns (docs/design/two-programs.md §2, §3). To core/core1.c they are one task;
+// Programs on core 1 that take turns, up to four (docs/design/two-programs.md §2, §3). To core/core1.c they are one task;
 // each has a place here, with a small stack for the privileged code that serves its calls (native/run_core1.c). Where
-// that code waits, it hands core 1 to the other place, and core 1 sleeps only when both wait. Plus 2 W only.
+// that code waits, it hands core 1 to another place, and core 1 sleeps only when all wait. Plus 2 W only.
 //
 // core1_turns.c is core 1's side, core1_places.c core 0's.
 
@@ -21,9 +21,9 @@
 #include "core/core1_regions.h"
 #include "core/meter.h"
 
-#define CORE1_PLACES       2u
+#define CORE1_PLACES       4u           // each costs 1 KB of RAM, and about 10 KB more while its program runs
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
-#define CORE1_TURN_US      10000u       // a program gives way after so long, if the other has something to do
+#define CORE1_TURN_US      10000u       // a program gives way after so long, if another has something to do
 
 #define CORE1_LEAST_US     100u         // ... and has at least so long before one whose wait is over has it back
 

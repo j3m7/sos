@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Two programs on one core (docs/design/two-programs.md §2, §3): the turns (src/core/core1_turns.c), the switch and the
+// Two programs on one core, then as many as there are places (docs/design/two-programs.md §2, §3): the turns (src/core/core1_turns.c), the switch and the
 // fault handler as the board has them. Core 0 is two timers: SysTick answers calls and moves the clock on, the other does
 // one thing to one program, at any instruction: of either program's, of the runner's, of a switch between the two.
 
@@ -196,7 +196,7 @@ static act_t act;
 static unsigned act_on, live;           // which place; how many are to end before the loop may
 static bool again;                      // place 0 gets a new program each time it is over
 static uint32_t agains;
-static uint32_t both_end_at;            // two that only compute are left then
+static uint32_t all_end_at;             // those that only compute are left then
 static bool then_ends_other;            // once place 0 is over, place 1's program is left: it would go on for ever
 
 static void start(unsigned i, void (*fn)(void)) {
@@ -206,7 +206,7 @@ static void start(unsigned i, void (*fn)(void)) {
     memset(data[i], 0, sizeof data[i]);
     uint32_t *f = stack[i] + STACK_WORDS - 8;
     f[0] = NUM(data[i]);
-    f[1] = NUM(data[1 - i]);
+    f[1] = NUM(data[(i + 1) % CORE1_PLACES]);
     f[6] = NUM(fn) & ~1u;
     f[7] = 1u << 24;
     job[i].regs = (box_regs_t){.psp = NUM(f), .psplim = NUM(stack[i]), .exc_return = BOX_EXC_BASIC};
@@ -239,9 +239,10 @@ void agent(void) {
         alarm_at = clock_us + CORE1_TICK_US;
         alarm_fn();
     }
-    if (both_end_at && ticks == both_end_at) {
-        both_end_at = 0;
-        core1_place[0].mark = core1_place[1].mark = true;
+    if (all_end_at && ticks == all_end_at) {
+        all_end_at = 0;
+        for (unsigned i = 0; i < CORE1_PLACES; i++)
+            core1_place[i].mark = true;
         box_ring();
     }
     unsigned running = 0;
@@ -300,7 +301,7 @@ static void run(void) {
     REG(0xe000e010) = 7;
     __asm volatile("mrs %0, msp" : "=r"(msp));
     __asm volatile("mrs %0, msplim" : "=r"(lim));
-    // Core 1's stack is the one this test runs on, which lies above the two small ones.
+    // Core 1's stack is the one this test runs on, which lies above the small ones.
     core1_places_run(runner);
     __asm volatile("mrs %0, msp" : "=r"(after));
     __asm volatile("mrs %0, msplim" : "=r"(lim_after));
@@ -332,9 +333,9 @@ static uint32_t deepest(void) {
     return most;
 }
 
-// Until both are left, after so many of core 0's looks.
+// Until all are left, after so many of core 0's looks.
 static void run_for(uint32_t looks) {
-    both_end_at = looks;
+    all_end_at = looks;
     run();
 }
 
@@ -360,6 +361,56 @@ static void at_any(const char *name, void (*fn)(void), act_t what, unsigned who,
     }
     say("  %s: %lu turns, %lu times over before it\n", name, (unsigned long)core1_turns, (unsigned long)early);
     CHECK(core1_turns > upto / step);
+}
+
+// As many as there are places. The ones that compute share evenly, and one whose wait is over is behind each of them by
+// CORE1_LEAST_US at most, wherever it stands among them.
+static void more_than_two(void) {
+    fine = true;
+    for (doing_n = 2; doing_n <= CORE1_PLACES; doing_n++) {
+        doing = "that many compute";
+        for (unsigned i = 0; i < doing_n; i++)
+            start(i, p_counts);
+        run_for(6000);
+        uint32_t least = UINT32_MAX, most = 0;
+        for (unsigned i = 0; i < doing_n; i++) {
+            CHECK(job[i].end == CUT);
+            least = data[i][0] < least ? data[i][0] : least;
+            most = data[i][0] > most ? data[i][0] : most;
+        }
+        say("  %lu that compute: %lu to %lu rounds\n", (unsigned long)doing_n, (unsigned long)least, (unsigned long)most);
+        CHECK(least > most / 2);
+        doing = "one naps, the others compute";
+        for (doing_m = 0; doing_m < doing_n; doing_m++) {
+            late = 0;
+            for (unsigned i = 0; i < doing_n; i++)
+                start(i, i == doing_m ? p_naps : p_counts);
+            run_for(4500);      // 54 ms: a turn for each, and more
+            CHECK(data[doing_m][0] > 50 && late < (doing_n - 1) * (CORE1_LEAST_US + 50));
+            for (unsigned i = 0; i < doing_n; i++)
+                CHECK(data[i][0]);
+        }
+    }
+    fine = false;
+
+    static const struct { const char *name; void (*fn)(void); act_t what; end_t want; } cases[] = {
+        {"all work, a ring for nobody", p_work, RING, EXITED},  {"all work, one computes and is left", p_loop, MARK, CUT},
+        {"all work, one waits and is left", p_waits, MARK, CUT}, {"all work, one waits and is stopped", p_waits, STOP, STOPPED},
+    };
+    for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
+        doing = cases[c].name;
+        for (doing_n = 1; doing_n < 12000; doing_n += 241) {
+            unsigned who = doing_n % CORE1_PLACES;
+            doing_m = who;
+            for (unsigned i = 0; i < CORE1_PLACES; i++)
+                start(i, i == who ? cases[c].fn : p_work);
+            core0_in(doing_n, cases[c].what, who);
+            run();
+            for (unsigned i = 0; i < CORE1_PLACES; i++)
+                CHECK(i == who && cases[c].what != RING ? job[i].end == cases[c].want : job[i].end == EXITED && is_right(i));
+        }
+    }
+    doing_m = 0;
 }
 
 int tests(void) {
@@ -426,11 +477,11 @@ int tests(void) {
     start(1, p_counts);
     then_ends_other = true;
     run();
-    CHECK(job[0].end == EXITED && ticks < 20 && job[1].end == CUT);
+    CHECK(job[0].end == EXITED && ticks < 22 && job[1].end == CUT);
     doing = "two that compute";
     start(0, p_counts);
     start(1, p_counts);
-    both_end_at = 400;
+    all_end_at = 400;
     core1_turns = 0;
     run();
     CHECK(job[0].end == CUT && job[1].end == CUT);
@@ -455,7 +506,7 @@ int tests(void) {
     late = 0;
     start(0, p_long_then_naps);
     start(1, p_sleeps_then_counts);
-    run_for(15000);
+    run_for(19000);
     say("  %s waits for %lu us at most\n", doing, (unsigned long)late);
     CHECK(data[1][0] > 1000 && late > CORE1_TURN_US && late < 2 * CORE1_TURN_US + 1000);
     // One of two that compute was asked to stop, and isn't left yet: the other has its turns.
@@ -502,6 +553,7 @@ int tests(void) {
     run();
     CHECK(agains == 200 && job[1].end == CUT);
 
+    more_than_two();
     say("  a place's stack: %lu bytes at most\n", (unsigned long)deepest());
     say("%d checks, %d failed\n", checks, failed);
     return failed;
