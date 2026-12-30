@@ -77,8 +77,8 @@ typedef struct {
 // download gets more of them: 32 whole records in all.
 #define TLS_PASS_TAKES      16
 #define TLS_PASS_DATA_TAKES 48
-// And the most bytes, as decrypting takes its time by the byte: five records of the largest size,
-// with what the pass before had of the first. More than the receive buffer holds.
+// And the most bytes, as decrypting takes its time by the byte: four whole records of the largest
+// size, with what the pass before had of the first. More than the receive buffer holds.
 #define TLS_PASS_BYTES      65536
 
 #define TLS_HOST_MAX  63
@@ -107,7 +107,7 @@ struct tls_conn {
     struct tcp_pcb *pcb;
     ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; rx_window bytes
     uint32_t rx_window;             // the TCP receive window (net/tcpwnd.h)
-    uint32_t takes_pass;            // the pass (loop_pass_now()) that takes_left is for
+    uint32_t takes_pass;            // the pass (loop_pass_now()) that the next three are for
     uint32_t bytes_left;            // what io_recv() may still take in it (TLS_PASS_BYTES)
     uint8_t takes_left;             // io_recv() calls that may still have data from it (TLS_PASS_TAKES)
     uint8_t data_takes_left;        // how many of them bringing data may still be given back

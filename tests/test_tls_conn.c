@@ -459,14 +459,14 @@ static void stream(uint32_t window, int len, int pad, int records, int *most, in
     close_it(c);
 }
 
-// Records with data count in a pass too, and the rest comes in the next ones. Of the largest, five:
+// Records with data count in a pass too, and the rest comes in the next ones. Of the largest, four:
 // 64 KB, and what the pass before had of one.
 TEST(data_records_share_a_pass) {
     // The small window holds less than one large record, so there each waits for the rest of it.
     static const struct { uint32_t window; int len, pad, records, most, passes; } t[] = {
-        {0, 1, 0, 2000, 32, 63},      {0, 1, 2048, 2000, 32, 65},     {TCP_WND, 1, 16384, 300, 5, 77},
+        {0, 1, 0, 2000, 32, 63},      {0, 1, 2048, 2000, 32, 65},     {TCP_WND, 1, 16384, 300, 4, 77},
         {0, 200, 0, 2000, 32, 63},    {TCP_WND, 1400, 0, 1000, 32, 32},
-        {0, 16384, 0, 100, 1, 101},   {TCP_WND, 16384, 0, 100, 5, 27},
+        {0, 16384, 0, 100, 1, 101},   {TCP_WND, 16384, 0, 100, 4, 27},
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         int most, passes;
