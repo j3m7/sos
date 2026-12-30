@@ -197,7 +197,7 @@ fw_action_t fw_refusal(const fw_packet_t *p) {
 
 fw_action_t fw_decide(const fw_set_t *s, fw_limit_t *l, const fw_packet_t *p, fw_socket_t socket,
                       bool for_us, uint32_t now_ms, int *rule) {
-    *rule = -1;
+    *rule = FW_NOT_JUDGED;
     if (socket == FW_ANSWERS)
         return FW_TAKE;
     fw_verdict_t v = fw_judge(s, p, rule);
