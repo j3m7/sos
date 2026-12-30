@@ -3721,9 +3721,8 @@ TEST(xf_remembers_what_mem_limit_tar_sets) {
     card_add("/m.tar", false, a, n);
     card_mk("/out", true, "", 0);
     run("tar xf /m.tar -C /out");
-    CHECK_HAS("tar: too many names to remember (1024): ");
-    CHECK_NOT("tar: d/f0005.txt");
-    CHECK_HAS("tar: d/f1060.txt: exists (-f replaces it)\n");
+    CHECK_NOT("too many names");                            // tar replaces, remembered or not
+    CHECK_HAS("1102 files, 1 directories, 0 skipped: ");
     CHECK(files_most <= job + 2 * hash_block() + 512);
     check_released();
     memlimit_reset();
