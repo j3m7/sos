@@ -8,7 +8,7 @@ Wi-Fi: wifi ping route fw wg
 Time and TLS: timectl nts tls
 HTTPS: http fetch httpd
 Copying over SSH: scp sftp
-Files and SD card: ls cd pwd cat cp mv rm mkdir rmdir chmod chown du df cmp echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
+Files and SD card: ls cd pwd cat cp mv rm mkdir rmdir chmod chown du df find cmp echo sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
 Packages: pkg
 Editor: edit
 Pager and pipes: more watch grep head tail tee wc

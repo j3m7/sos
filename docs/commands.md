@@ -274,6 +274,7 @@ pasted are left out.
 | `chown [-R] <user>[:<group>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
 | `du [-shb] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `df [-h \| -k] [<path>...]` | any | the card's size, what is used and what is free ([page](../man/df.txt)) |
+| `find [<dir>...] [-name <pattern>] [-type f\|d]` | any | the paths in directory trees, by name and kind ([page](../man/find.txt)) |
 | `cmp [-s] <file> <file>`<br>`<command> \| cmp [-s] <file>` | any | do two files have the same bytes? ([page](../man/cmp.txt)) |
 | `echo [-n] <text>` | any | print text ([page](../man/echo.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |

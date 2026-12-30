@@ -1658,6 +1658,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "chmod [-R] <mode> <path>...  change modes (the owner, root)\n");
     shell_printf(sh, "chown [-R] <user>[:<group>] <path>...  change owners (root)\n");
     shell_printf(sh, "du [-sh] [path]   sizes of directory trees: bytes, space on the card\n");
+    shell_printf(sh, "find [dir] [-name <pattern>] [-type f|d]  the paths below a directory\n");
     shell_printf(sh, "df [-h]           the card's size and free space\n");
     shell_printf(sh, "rmdir <dir>...    delete empty directories\n");
     shell_printf(sh, "cmp [-s] <a> <b>  do two files have the same bytes?\n");

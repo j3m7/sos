@@ -107,6 +107,7 @@
 #include "cron/cron.h"
 #include "files/cmp.h"
 #include "files/du.h"
+#include "files/find.h"
 #include "files/files.h"
 #include "files/ls.h"
 #include "files/gzip.h"
@@ -3475,7 +3476,7 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
 #if SOS_HAVE_FILES
                                                       sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
-                                                      du_commands, cmp_commands, modes_commands, tail_commands,
+                                                      du_commands, find_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
