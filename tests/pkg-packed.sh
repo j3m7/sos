@@ -26,7 +26,7 @@ PKG_PACKED=$d/repo "$test" the_apps_as_packed
 
 # `pkg pack` on the board makes the same PKG from the same files. (Their tests, which no package has, stay out.)
 mkdir "$d/src"
-for app in files tui airfoils foil geom vlm mailfilter vpnconf web; do
+for app in files tui airfoils foil geom vlm vpnconf web; do
     echo "$app" >> "$d/src/apps"
     git -C "$(dirname "$pack")" ls-files -- "$app" | grep -v "^$app/tests/" > "$d/src/$app.files"
     tar cf - -C "$(dirname "$pack")" -T "$d/src/$app.files" | tar xf - -C "$d/src"

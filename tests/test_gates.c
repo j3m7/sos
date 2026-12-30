@@ -172,15 +172,16 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
 static const count_t expected[] = {
     // The helpers themselves.
     {"shell/rights.c", 1, 1, 1, 1, 0},
-    {"shell/question.c", 0, 0, 2, 0, 1},           // names the console in "who has the question"; takes
+    {"shell/question.c", 0, 0, 1, 0, 1},           // names the console in "who has the question"; takes
                                                    // an idle question only between root shells
-    {"shell/record.c", 0, 0, 1, 1, 0},             // "on the console" in the record of a change; root's are never left out
+    {"shell/record.c", 0, 0, 3, 1, 0},             // "on the console" in the record of a change, "as root" when
+                                                   // the login isn't; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
     // --halt, bootkey add and revoke, secure, and crash keymode in test builds: 5 require_console, 6 is_console with the help text and Tab's lines for them).
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
-    {"shell/shell_core.c", 0, 0, 1, 0, 3},         // the prompt's # or >; the lock, logout with jobs, bind
+    {"shell/shell_core.c", 0, 0, 2, 0, 3},         // the prompt's # or >; whether a question is root's; the lock, logout with jobs, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel
@@ -190,7 +191,7 @@ static const count_t expected[] = {
     {"net/wifi_cmd.c", 14, 0, 1, 0, 0},            // is_root: `wifi connect` with a network of the board's own
     {"net/wifi_ap_cmd.c", 1, 1, 0, 0, 0},          // `wifi ap`: root; on, off and key: at the console too
     {"pkg/pkgcmd.c", 0, 0, 1, 0, 0},     // the system's area for root, else the user's own home
-    {"pkg/pkgpack.c", 0, 0, 1, 0, 0},    // where the installed cc is looked for: root has no own packages
+    {"pkg/pkgpack.c", 0, 0, 2, 0, 0},    // where the installed cc is looked for: root has no own packages; root builds nothing
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help

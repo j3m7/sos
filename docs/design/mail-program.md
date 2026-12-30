@@ -51,8 +51,8 @@ index.
 header only. The pending flags, DELETE, MOVE and their targets go.
 
 **The index** gets a bit in each record for "header only", which the reader takes from the state today,
-and is version 2 by that: the firmware takes it for no index. There is no `.idx.new`: the sync has all summaries in memory and writes
-them once, at a folder's end.
+and is version 2 by that: the firmware takes it for no index. The sync writes it once, at a
+folder's end; until then the new summaries that don't fit in memory wait in `<folder>.idx.new`.
 
 ## 4. Flags
 
@@ -264,13 +264,16 @@ that was meant for elsewhere. After a cut
 between the server's answer and that memory, or a lost answer, a second copy can still be made.
 **The index, as written** (`apps/mail/index.c`): a summary is made from the message as it comes, in memory, by the firmware's code
 (`src/mail/summary.c`). One that is missing, after a cut or for a file that another program put there, is made from the file
-at the next sync. An index that can't be read or written never fails a sync.
+at the next sync. An index that can't be read or written never fails a sync. The records stay on the card: in memory is which message has one and where
+(16 KB), and a few blocks of 4 KB. The file isn't kept open, so a sync can replace it while the reader shows it; a record that isn't where it was is
+looked for anew. The reader keeps all of them in memory too, up to 352 KB, while that much is free: it gives them back before it opens a message,
+syncs, sends or writes, and a limit on sender or subject takes them again. Without the memory it reads block by block. The new ones of a sync wait in one block, those beyond 23 in `<folder>.idx.new`, and all are merged at its end.
 **The program** (`apps/mail/pmail.c`, `build.sh`): `pmail sync <account> [<folder>]`, INBOX and the folder marked as Sent, or the one that
 is named. The settings are `/var/mail/<uid>/_accounts/<account>`, a text file (`settings.h`). `pmail add` asks for them and says which `secret add` line
 to type, `check` logs in, `accounts` lists them, and `remove` takes the settings away but leaves the mail, and says so. The firmware's
 session got a hook for a login that somebody else sends (`mail_session_start_login()`), so core 0 sends the secret between the
 command and its line's end. `tests/sync.sh` runs it in the emulator against a small server. It is 117 KB at `-O2`
-and takes 1.1 MB of memory, 0.5 MB of it the sync's tables. A message that comes in goes to `tmp/` in blocks of 4 KB and gets its name in
+and takes 0.8 MB of memory, 0.2 MB of it the sync's tables. A message that comes in goes to `tmp/` in blocks of 4 KB and gets its name in
 `cur/` when it is whole. (Until 2026-12-29 it was kept in memory until then, which took 1 MB more.)
 
 **The sync on a board** (dev-3, 2026-12-28, a real server; INBOX and Sent, 20 messages of each kept, of 24,281 and 572; two runs
@@ -326,8 +329,10 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 `server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
-memory together, 1.6 MB with the program, so the default of 2 MB is enough. A message whose text is close to 1 MB is shown without its end, and
-the pager says so.
+memory together, 1 MB with the program, so the default of 2 MB is enough. A text longer than what is left of it is shown without its
+end, and the pager says so. With 2,000 messages on dev-4 (2026-12-29, two
+runs) it is as fast as when all summaries always were in memory: the list in 1.5 s against 1.4 s, a limit by the subject 0.22 and 0.23 s against 0.24 and
+0.26 s; read from the card for each limit, that took 0.75 s.
 
 *Cron* starts it: `cron add every 15m -- native bin/pmail sync work`.
 
