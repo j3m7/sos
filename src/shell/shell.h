@@ -224,6 +224,8 @@ typedef struct {
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
     bool whole;                 // ... from shell_job_failed_whole(), now
+    bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
+                                // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
     // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
     bool timed, time_cancel;
@@ -922,7 +924,8 @@ void shell_job_failed(shell_t *sh);
 // The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
 // that differs, `cat` and one of its files missing): the line fails, but all it had to write is
 // written. So the commands after it read a normal end and a file of the line isn't said to be cut.
-// After a shell_job_failed() of the same command it changes nothing.
+// One whose input was cut counts as cut too. After a shell_job_failed() of the same command it changes
+// nothing.
 static inline void shell_job_failed_whole(shell_t *sh) {
     sh->job.whole = true;
     shell_job_failed(sh);

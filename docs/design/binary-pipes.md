@@ -330,7 +330,8 @@ command left running, every ring and stage freed) and no half-written file goes 
 - **A command ends with a bad result, its output written to the end** (`sha256sum -c` and a file that
   differs, `cat` and one of its files missing, a program's exit status; `shell_job_failed_whole()`,
   2026-12-30): the line has failed, as on Linux, but for the other commands and files it ended
-  cleanly: the next command reads a normal end, and no file is said to be incomplete. The `>` file of
+  cleanly: the next command reads a normal end, and no file is said to be incomplete. Not so when its own
+  input was cut, and one that fails at its start with nothing written still stops the line (#878). The `>` file of
   a script or of `make` is cut only if the line that failed was writing to it and was cut itself.
 - **A command ends cleanly**: the next one gets `SHELL_IN_END` after the last byte. A consumer
   that ends while its producer still runs (`... | head 3` is a filter, but `tar t` stops at the

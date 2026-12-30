@@ -531,7 +531,7 @@ static bool fake_rd(shell_t *s, void *arg, bool cancel) {
         }
         if (n == SHELL_IN_FAILED) {
             shell_eprintf(s, "rd: input failed\n");
-            shell_job_failed(s);
+            shell_job_failed_whole(s);      // cut all the same: its input was
             return false;
         }
         CHECK(rd_len + (size_t)n <= sizeof(rd_got));
@@ -656,6 +656,10 @@ static int chain_command(shell_t *s, const char *cmd) {
             char c = pattern_at(i);
             shell_write(s, &c, 1);
         }
+        return 1;
+    }
+    if (!strcmp(cmd, "syncno")) {           // ... and one with nothing to write
+        shell_job_failed_whole(s);
         return 1;
     }
     if (!strcmp(cmd, "syncbad")) {          // not a job: some output, and a bad result
@@ -8012,7 +8016,18 @@ TEST(a_failed_command_with_its_output_whole_before_a_reader) {
     CHECK_OUT("syncbad | rd\nrd: 5 bytes\nsos> ");
     CHECK(sh.job.failed);
     clear_out();
-    type("srcfail | rdecho > /f\r");        // one that was cut is still told on
+    tee_len = 0;                            // nothing written: it refused, and the file stays as it was
+    type("syncno | rd > /f\r");
+    run_out(10);
+    CHECK_EQ(tee_len, 0);
+    CHECK_OUT("syncno | rd > /f\nsos> ");
+    CHECK(sh.job.failed);
+    clear_out();
+    type("srcfail | rdecho | rd\r");        // one that was cut is told on, through each reader
+    run_out(10);
+    CHECK_LACKS(" bytes");
+    clear_out();
+    type("srcfail | rdecho > /f\r");
     run_out(10);
     CHECK_HAS("rd: input failed\n/f: incomplete, ");
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
@@ -8039,6 +8054,16 @@ TEST(a_failed_line_of_a_script_and_the_scripts_file) {
     type("sh x.sh > /f\r");
     run_out(30);
     CHECK_HAS("srcfail failed; stopped\n/f: incomplete, 1400 bytes written");
+    clear_out();
+    ff_put("/x.sh", "srcfail | wc\n");      // through a filter, and by a reader of a cut input
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcfail failed; stopped\n/f: incomplete, ");
+    clear_out();
+    ff_put("/x.sh", "srcfail | rdecho\n");
+    type("sh x.sh > /f\r");
+    run_out(30);
+    CHECK_HAS("srcfail failed; stopped\n/f: incomplete, ");
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 

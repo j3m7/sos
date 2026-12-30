@@ -263,6 +263,7 @@ typedef struct {
     bool running;               // its job runs
     bool failed;                // it called shell_job_failed()
     bool broken;                // ... before its output's end: what it wrote is cut
+    bool output;                // it has written some output (messages aren't)
     bool raw;                   // it asked for raw mode (refused in a line)
     // This step: shell_read_in() found its ring empty, not ended; it wrote or said something; it
     // was offered little room for its output. A command that did the first and neither of the
@@ -525,7 +526,7 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
     chain_t *c = sh->job.chain;
     chain_cmd_t *cur = len ? chain_cur(sh) : NULL;
     if (cur)
-        cur->wrote = true;
+        cur->wrote = cur->output = true;
     if (c && c->muted && chain_cur(sh))
         return;
     if (c && to_ring(sh))       // `c &&`: to_ring() checks it, but the analyzer loses track of it
@@ -1976,6 +1977,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     if (any)
         return true;
     sh->job.pipe.failed |= c->failed;
+    sh->job.cut |= c->broken;
     sh->job.pipe.broken |= c->broken;           // the last stage's file says it is incomplete
     chain_free(sh);
     return false;
@@ -2068,7 +2070,7 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
                                             // turns echo off (#537)
             sh->job.pipe.aside = aside;
             ok = false;
-        } else if (!m->running && (k > 0 || m->broken)) {
+        } else if (!m->running && (k > 0 || m->broken || (m->failed && !m->output))) {
             ok = false;                     // it refused (it said why): the readers are stopped
         }                                   // before they would report a failed input
     }
@@ -2189,7 +2191,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         return;
     sh->lines++;                            // for logout's "again, in a row"
     time_off(&sh->job);                     // `time` sets it below (#1001)
-    sh->job.failed = false;                 // the line's own, from here (a job it starts and
+    sh->job.failed = sh->job.cut = false;   // the line's own, from here (a job it starts and
     sh->job.pipe.failed = sh->job.pipe.broken = false;  // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
@@ -2569,6 +2571,8 @@ void shell_job_failed(shell_t *sh) {
     sh->job.failed = true;
     chain_t *c = sh->job.chain;
     chain_cmd_t *m = chain_cur(sh);
+    if (m && c->cur > 0 && c->ring[c->cur - 1].failed)
+        cut = true;                         // of an input that was cut
     if (m) {
         m->failed = c->failed = true;
         m->broken |= cut;
@@ -2577,6 +2581,7 @@ void shell_job_failed(shell_t *sh) {
     if (!m || c->cur == c->n - 1) {
         sh->job.pipe.failed = true;
         sh->job.pipe.broken |= cut;
+        sh->job.cut |= cut;
     }
 }
 
@@ -4111,7 +4116,7 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
         return SHELL_SUB_RUNS;
     if (sh->job.pipe.pending)
         pipe_finish(sh);                // the terminal sink (`more` is refused): the last lines
-    s->cut = s->wrote && sh->job.pipe.broken;
+    s->cut = s->wrote && sh->job.cut;
     sh->job.pipe.first = NULL;
     pipe_reset(&sh->job.pipe);
     if (sh->job.chain)                      // can't be: the chain's job frees it as it ends
