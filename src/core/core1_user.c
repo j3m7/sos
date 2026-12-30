@@ -255,12 +255,16 @@ static core1_user_end_t CORE1_FAST(serve)(core1_place_t *p, core1_user_t *u, uin
 
 // The task runs, from call to call. This, and what a call and a wait go through, is in RAM (core1_statics.h).
 static core1_user_end_t __attribute__((noinline)) CORE1_FAST(goes)(core1_place_t *p, core1_user_t *u, core1_span_t stack) {
+    tick_look(p, u);
     for (;;) {
-        tick_look(p, u);
+        // After a call only a stop, or one taken back, needs the look here: core1_place_go() comes back when the time is over.
+        if (p->stop || p->stop_seen)
+            tick_look(p, u);
         switch (core1_place_go(p, &u->regs)) {
         case BOX_LOOK:                  // it has asked for nothing: on it goes, unless it is marked
             if (p->mark)
                 return CORE1_USER_CUT;
+            tick_look(p, u);
             continue;
         case BOX_FAULT:
             u->fault = fault_taken();   // before another place's turn

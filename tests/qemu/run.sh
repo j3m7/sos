@@ -109,7 +109,8 @@ repairs)
     w the-mark-in-a-sleep core1_user.c 'while (!p->mark && !p->stop && time' 'while (!p->stop && time'
     w the-answer-waited-for core1_user.c 'wait_for(p, u->answered(u->mem), n, false);' '(void)n;'
     w the-room-waited-for core1_user.c 'wait_for(p, u->taken(u->mem), frame[0], true);' ''
-    w a-look-is-no-call core1_user.c $'return CORE1_USER_CUT;\n            continue;' $'return CORE1_USER_CUT;\n            break;'
+    w a-look-is-no-call core1_user.c $'return CORE1_USER_CUT;\n            tick_look(p, u);\n            continue;' $'return CORE1_USER_CUT;\n            tick_look(p, u);\n            break;'
+    w a-look-when-its-time-is-over core1_user.c $'            tick_look(p, u);\n            continue;' '            continue;'
     w a-stop-ends-a-sleep core1_user.c 'while (!p->mark && !p->stop && time' 'while (!p->mark && time'
     w a-stop-ends-the-wait-for-room core1_user.c ' && !(room && p->stop)' ''
     w a-stop-makes-a-tick core1_user.c 'if (now < p->look_at && stop == p->stop_seen)' 'if (now < p->look_at)'
@@ -127,7 +128,7 @@ repairs)
     test=one_that_stays
     w a-stop-is-news core1_turns.c $'if (p->mark)\n            return p;' $'if (p->mark || (p->idle && p->stop))\n            return p;'
     w a-stop-its-own-code-sees core1_turns.c ' || (p->stays && p->stop && !p->stop_seen)' ''
-    w its-own-look core1_turns.c $'if (p->look_at < at)\n        at = p->look_at;' ''
+    w its-own-look core1_turns.c $'if (p->look_at < at)\n        at = p->look_at;' '(void)p;'
     w the-doubles-of-the-place core1_turns.c 'box_doubles(p->doubles);' ''
     test=two_programs
     w a-moment-between-two core1_turns.c '!(works && turn && turn->idle)' '1'
@@ -137,6 +138,7 @@ repairs)
     w the-most-it-owes core1_turns.c 'p->had = q->had - 2 * CORE1_TURN_US;' '(void)0;'
     w a-moment-for-the-other core1_turns.c 'return at > turn_from + CORE1_LEAST_US ? at : turn_from + CORE1_LEAST_US;' 'return at;'
     w a-stop-for-one-that-computes core1_turns.c '|| q->mark)' '|| q->mark || q->stop)'
+    w an-alarm-that-is-over core1_turns.c 'turn_ends > now && turn_ends <= at' 'turn_ends <= at'
     w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
     w the-turn-that-goes-on core1_turns.c 'return on ? used + (time_us_64() - since) : used;' 'return on && !since ? 0 : used;'
     w the-turns-that-are-over core1_turns.c 'p->used += us;' ''

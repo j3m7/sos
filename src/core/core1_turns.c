@@ -28,7 +28,8 @@ CORE1_PRIV static uint64_t turn_from;
 CORE1_PRIV static const core1_place_t *counts;  // whose turn is going on, for core 0; NULL: nobody's
 CORE1_PRIV static volatile uint32_t changes;    // of that and of `used`: odd while they are made
 CORE1_PRIV static enum { OFF, FOR_IDLE, FOR_TURN } alarm;       // what core 1's timer is on for
-CORE1_PRIV static uint64_t turn_ends;           // FOR_TURN: the program that runs is left then, for the other one
+CORE1_PRIV static uint64_t turn_ends;           // FOR_TURN: when it rings, and the program that runs is left
+#define ALARM_FAR_US (1u << 29)
 CORE1_PRIV static volatile bool may_leave;      // core 0's
 
 #ifdef SOS_BOX_TEST
@@ -137,22 +138,24 @@ static void alarm_off(void) {
 }
 
 // Its own code wants core 1 back from what it runs.
-static bool CORE1_FAST(own_look)(const core1_place_t *p) {
-    return p->mark || (p->stays && p->stop && !p->stop_seen) || time_us_64() >= p->look_at;
+static bool CORE1_FAST(own_look)(const core1_place_t *p, uint64_t now) {
+    return p->mark || (p->stays && p->stop && !p->stop_seen) || now >= p->look_at;
 }
 
 // The timer takes the program out when the other one's sleep ends or its turn comes, just as core 0's bell does, and
 // when its own code is to look.
-static void CORE1_FAST(set_turns_end)(const core1_place_t *p) {
-    uint64_t at = other_due(p);
+static void CORE1_FAST(set_turns_end)(const core1_place_t *p, uint64_t at, uint64_t now) {
     if (p->look_at < at)
         at = p->look_at;
     if (at == UINT64_MAX) {
         alarm_off();
         return;
     }
-    if (alarm == FOR_TURN && turn_ends == at)
+    // One that is on and comes no later will do: too early a ring only makes this code look once more, and set the next.
+    if (alarm == FOR_TURN && turn_ends > now && turn_ends <= at)
         return;
+    if (at > now + ALARM_FAR_US)        // the timer's own limit is above this, so `turn_ends` is when it rings
+        at = now + ALARM_FAR_US;
     alarm = FOR_TURN;
     turn_ends = at;
     core1_tick_at(at, box_ring_own);
@@ -166,13 +169,16 @@ void core1_place_pause(core1_place_t *p) {
 box_back_t CORE1_FAST(core1_place_go)(core1_place_t *p, box_regs_t *regs) {
     for (;;) {
         uint32_t rings = box_rings();   // before the looks at what they are for
-        if (own_look(p))
+        // One look at the clock and at the others: each call of a script's comes through here.
+        uint64_t now = time_us_64();
+        if (own_look(p, now))
             return BOX_LOOK;
-        if (other_is_due(p)) {
+        uint64_t other = other_due(p);
+        if (now >= other) {
             to_loop(p, false);
             continue;
         }
-        set_turns_end(p);
+        set_turns_end(p, other, now);
         if (ready != p) {
             fault_contain((const void *)(uintptr_t)p->frames.start, p->frames.end - p->frames.start, true, true, p->stays);
             core1_mpu_box(&p->table);
@@ -212,7 +218,10 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
 static void CORE1_FAST(idle)(uint8_t waiting, uint64_t until) {
     core1_pulse.waiting = waiting;
     if (until == UINT64_MAX) {
-        alarm_off();
+        // What is on for a turn stays on: a program that asks core 0 is back before that in most cases, and a ring here only
+        // makes the loop look once more.
+        if (alarm == FOR_IDLE)
+            alarm_off();
         __wfe();
         return;
     }
