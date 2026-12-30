@@ -123,10 +123,23 @@ void updrun_boot(void) {
     }
 }
 
+// The settings were there and can't be used. Not known for now (no memory, say) is another matter;
+// without the identity the system record can't be tried at all, and that one is lost.
+static bool unread(void) {
+    setrec_status_t id = settings_record(SETREC_IDENTITY, NULL);
+    return !settings_readable() && id != SETREC_UNTRIED &&
+           (id != SETREC_OK || settings_record(SETREC_SYSTEM, NULL) != SETREC_UNTRIED);
+}
+
+// Settings that the image before couldn't read either are no fault of this one's.
+static bool config_read(void) {
+    return settings_readable() || (had & UPDTRIAL_HAD_UNREAD);
+}
+
 // Does the running image find less than `had` says: no owner secret, or no network record that can be
 // used? Nobody may keep such an image, by hand neither: what it saves would be another owner's.
 static bool lost_config(void) {
-    return (had & UPDTRIAL_HAD_CONFIG) && (!settings_readable() || !settings_has_owner_secret());
+    return (had & UPDTRIAL_HAD_CONFIG) && (!config_read() || !settings_has_owner_secret());
 }
 
 static bool lost_network(void) {
@@ -280,7 +293,7 @@ static updtrial_state_t state(void) {
     updtrial_state_t s = {
         .up_ms = loop_from_us ? (time_us_64() - loop_from_us) / 1000u : 0,
         .health_ok = true,
-        .config_ok = settings_readable() && !lost_config(),
+        .config_ok = config_read() && !lost_config(),
         .network_ok = !lost_network(),
         .ssh_wanted = c->key_count || (had & UPDTRIAL_HAD_SSH),
         .ssh_listening = sshd_running(),
@@ -340,6 +353,7 @@ void updrun_start(slot_id_t slot, const char *version) {
     // Also while `wifi ap set join on` still waits for this restart.
     bool joined = wifi_ap_on() ? wifi_up() : c->wifi[0].ssid[0] != '\0';
     r.had = (uint8_t)((settings_has_owner_secret() ? UPDTRIAL_HAD_CONFIG : 0u) |
+                      (unread() ? UPDTRIAL_HAD_UNREAD : 0u) |
                       (joined ? UPDTRIAL_HAD_WIFI : 0u) |
                       (c->key_count ? UPDTRIAL_HAD_SSH : 0u) |
                       (settings_record(SETREC_NETWORK, NULL) == SETREC_OK ? UPDTRIAL_HAD_NETWORK
