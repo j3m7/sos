@@ -324,6 +324,8 @@ TEST(blocks_past_the_size_come_back) {
     static const unsigned pasts[] = { 4, 128, 512, 1500 }, sizes[] = { 0, 10, 5000 };
     for (unsigned c = 0; c < 4 * 3 * 3; c++) {
         const unsigned past = pasts[c % 4], size = sizes[c / 4 % 3], how = c / 12;
+        if (how == 2 && (!size || past > 200))
+            continue;                           // nothing to cut, or refused: more than a step
         start(32 * MB);
         if (size)
             CHECK_EQ(write_file("/u", size, 'u'), FS_OK);
@@ -358,7 +360,7 @@ TEST(blocks_past_the_size_come_back) {
         } else if (how == 1) {
             CHECK_EQ(fs_open(&h, &FS_ROOT, "/u", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
             CHECK_EQ(fs_close(&h), FS_OK);
-        } else if (size && past < 200) {        // a longer cut is refused, as elsewhere
+        } else {
             CHECK_EQ(fs_open(&h, &FS_ROOT, "/u", FS_O_WRITE), FS_OK);
             CHECK_EQ(fs_seek(&h, 1), FS_OK);
             CHECK_EQ(fs_truncate(&h), FS_OK);
@@ -372,7 +374,9 @@ TEST(blocks_past_the_size_come_back) {
         CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
         CHECK_EQ(fs_sync_all(), FS_OK);
         CHECK_EQ(ext4_mount_point_stats("/", &after), EOK);
-        if (how < 2)                            // the removal directory takes two or three
+        if (how == 2)                           // the first block stays
+            CHECK_EQ(after.free_blocks_count, before.free_blocks_count + from - 1);
+        else                                    // the removal directory takes two or three
             CHECK(after.free_blocks_count + 3 >= before.free_blocks_count);
         fs_unmount();
         sound();

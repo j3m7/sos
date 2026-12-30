@@ -15,9 +15,10 @@
 // lie before the volume's first partition.
 //
 // A group whose descriptor says that its blocks were never used (BLOCK_UNINIT) is left alone: on
-// a volume of SOS's that comes from damage, and lwext4 goes by the bitmap all the same. A group whose bitmap doesn't show its own structures in use, or doesn't
-// agree with the descriptor's free count, makes the whole job refuse before anything is erased:
-// the volume is damaged and 'sd check' says so.
+// a volume of SOS's that comes from damage, and lwext4 goes by the bitmap all the same. A group
+// whose bitmap doesn't show its own structures in use, or doesn't agree with the descriptor's free
+// count, makes the whole job refuse before anything is erased: the volume is damaged and
+// 'sd check' says so.
 
 #ifndef SOS_FILES_TRIM_H
 #define SOS_FILES_TRIM_H
