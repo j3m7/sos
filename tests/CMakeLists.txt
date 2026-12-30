@@ -2200,6 +2200,19 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
             ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
         target_link_libraries(test_signkey PRIVATE wolfssl_host OpenSSL::Crypto)
         add_test(NAME signkey COMMAND test_signkey)
+        add_executable(test_sign test_sign.c ${SOS_ROOT}/src/files/sign.c ${SIGN_SRC})
+        target_include_directories(test_sign PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+        target_link_libraries(test_sign PRIVATE wolfssl_host OpenSSL::Crypto)
+        # The test's own k1key_sign(), which can make a wrong signature, around the real one.
+        target_link_options(test_sign PRIVATE -Wl,--wrap=k1key_sign)
+        add_test(NAME sign COMMAND test_sign)
+        # `sign` and `verify` on real files, for tools/sign-cross.sh: no test by itself.
+        add_executable(sign_host sign_host.c ${SOS_ROOT}/src/files/sign.c ${SOS_ROOT}/src/files/verify.c
+            ${SIGN_SRC})
+        target_include_directories(sign_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+        target_link_libraries(sign_host PRIVATE wolfssl_host OpenSSL::Crypto)
     endif()
 
     # The TLS handshake's per-certificate yield (#219, WOLFSSL_ASYNC_CERT_YIELD in
@@ -2680,7 +2693,7 @@ add_executable(test_mail_app_sync test_mail_app_sync.c mail_fake_server.c ${SOS_
     ${SOS_ROOT}/src/mail/maildir.c ${SOS_ROOT}/src/mail/session.c ${SOS_ROOT}/src/mail/mime_enc.c
     ${SOS_ROOT}/src/mail/imap_parse.c ${SOS_ROOT}/src/mail/imap_cmd.c)
 target_include_directories(test_mail_app_sync PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/mail)
-target_link_options(test_mail_app_sync PRIVATE -Wl,--wrap=open,--wrap=close,--wrap=write,--wrap=rename,--wrap=unlink,--wrap=mkdir,--wrap=opendir)
+target_link_options(test_mail_app_sync PRIVATE -Wl,--wrap=malloc,--wrap=open,--wrap=close,--wrap=read,--wrap=write,--wrap=rename,--wrap=unlink,--wrap=mkdir,--wrap=opendir)
 add_test(NAME mail_app_sync COMMAND test_mail_app_sync)
 add_executable(test_mail_app_box test_mail_app_box.c ${SOS_ROOT}/apps/mail/box.c ${SOS_ROOT}/apps/mail/store.c
     ${SOS_ROOT}/apps/mail/index.c ${MAIL_SUMMARY_SOURCES} ${SOS_ROOT}/src/mail/maildir.c)

@@ -54,7 +54,8 @@ static const char *shape_text(imgread_t *r, updimg_result_t shape) {
         if (why)
             return why;
         if (updimg_sealed_again(r->buf, have))
-            return "sealed again by picotool: seal the build's sos.unsealed.elf instead";
+            return "sealed again by picotool: seal the build's sos.unsealed.elf, or use 'sign' "
+                   "on the sos.bin from before";
     }
     return "an image, but not one of SOS's builds";
 }

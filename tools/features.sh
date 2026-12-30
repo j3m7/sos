@@ -70,7 +70,7 @@ combos=(
     "pico2w-ota:--preset minsize --features-of pico2w-ota"
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
     "permanent:-DSOS_PERMANENT_COMMANDS=ON"
-    # Both sets of extra commands in an update slot: no IRC, which others build, or it doesn't fit.
+    # Without IRC, which has nothing to do with either: all of it together is 2 KB more than a slot holds.
     "permanent-ota-test:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON -DSOS_FEATURE_IRC=OFF"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
@@ -248,6 +248,15 @@ if ! "${CC:-cc}" -std=c11 -Isrc -o "$shape" tests/image_shape.c src/core/updimg.
     exit 1
 fi
 
+# And what signs it as the board would, and has picotool check that, and the other way round
+# (tools/sign-cross.sh). An image without a card has no `sign`, but is signed all the same.
+sign_host=build-tests/sign_host
+if ! { tools/build-dir.sh build-tests && cmake -S tests -B build-tests -G Ninja &&
+        cmake --build build-tests --target sign_host; } >build-features/sign_host.log 2>&1; then
+    echo "features: tests/sign_host.c doesn't build: build-features/sign_host.log" >&2
+    exit 1
+fi
+
 printf '%-20s %10s %8s  %s\n' combination text bss features
 for entry in "${combos[@]}"; do
     name=${entry%%:*}
@@ -286,7 +295,7 @@ for entry in "${combos[@]}"; do
     warnings=$(grep -c 'warning:' "$log" || true)
     read -r text _ bss _ < <(arm-none-eabi-size "$dir/sos.elf" | tail -1)
     printf '%-20s %10s %8s  %s\n' "$name" "$text" "$bss" "$features"
-    if ! "$shape" "$dir/sos.bin"; then
+    if ! "$shape" "$dir/sos.bin" || ! tools/sign-cross.sh "$sign_host" "${PICOTOOL:-picotool}" "$dir"; then
         failed=1
     elif ((warnings)); then
         printf '%-20s %d warnings: %s\n' "" "$warnings" "$log"

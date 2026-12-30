@@ -37,11 +37,11 @@ DESCRIPTION
 
     "sealed again by picotool": 'picotool seal' on a finished sos.bin adds a
     second seal, which SOS doesn't take. Seal the build's sos.unsealed.elf
-    instead.
+    instead, or use 'sign' on the sos.bin from before.
 
 EXAMPLES
     verify sos.bin
     verify sos.bin release-key.pub.pem
 
 SEE ALSO
-    signkey, update, bootkey, version, sha256sum
+    sign, signkey, update, bootkey, version, sha256sum

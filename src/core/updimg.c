@@ -159,3 +159,54 @@ updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t 
     }
     return UPDIMG_OK;
 }
+
+static void put(updimg_signed_t *o, uint32_t v) {
+    for (unsigned i = 0; i < 4; i++)
+        o->block[o->len++] = (uint8_t)(v >> 8 * i);
+}
+
+static void put_bytes(updimg_signed_t *o, const uint8_t *p, uint32_t n) {
+    memcpy(o->block + o->len, p, n);
+    o->len += n;
+}
+
+void updimg_sign_start(const uint8_t *head, const uint8_t *old, const updimg_t *img,
+                       const uint8_t pubkey[64], updimg_signed_t *out) {
+    const uint32_t moved = img->is_signed ? 0 : 20;     // the load map comes that much later
+    const uint8_t *map = old + (img->is_signed ? 28 : 8);
+    uint32_t loads = map[3] <= LOADS_MAX ? map[3] : LOADS_MAX;
+    memset(out, 0, sizeof(*out));
+    out->at = img->flag_at - UPDIMG_FLAG_IN;
+    put(out, MARKER_START);
+    put(out, IMAGE_DEF_SIGNED);
+    put(out, VECTOR_TABLE);
+    put(out, FLASH_BASE);
+    put(out, ENTRY_POINT);
+    put_bytes(out, head + 4, 4);
+    put_bytes(out, head, 4);
+    put_bytes(out, map, 4);
+    for (uint32_t i = 0; i < loads; i++) {
+        const uint8_t *entry = map + 4 + 12 * i;
+        put(out, word(entry) - moved);
+        put_bytes(out, entry + 4, 8);
+    }
+    put(out, HASH_DEF);
+    put(out, out->len / 4 + 1);
+    out->hashed = out->len;
+    put(out, SIGNATURE);
+    put_bytes(out, pubkey, 64);
+    out->len += 64;
+    put(out, HASH_VALUE);
+    out->len += 32;
+    put(out, LAST | (out->len / 4 - 1) << 8);
+    // The first block links to this one, and this one back: by as much.
+    uint32_t first = 0;
+    first_block(head, &first);
+    put(out, first - out->at);
+    put(out, MARKER_END);
+}
+
+void updimg_sign_finish(updimg_signed_t *out, const uint8_t hash[32], const uint8_t sig[64]) {
+    memcpy(out->block + out->hashed + 4 + 64, sig, 64);
+    memcpy(out->block + out->hashed + 4 + 64 + 64 + 4, hash, 32);
+}

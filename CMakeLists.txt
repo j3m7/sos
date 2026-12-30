@@ -561,6 +561,7 @@ set(SOS_SOURCES_FILES
     src/files/sums.c
     src/files/sums_parse.c
     src/files/verify.c              # with the rest of docs/design/signing.md, in every build with a card
+    src/files/sign.c
     src/files/signkey.c
     src/files/imgread.c
     src/files/keyload.c

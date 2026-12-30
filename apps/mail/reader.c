@@ -83,6 +83,24 @@ static unsigned row_attr(void *ctx, size_t i) {
     return (r->flags & IMAP_FLAG_SEEN ? 0 : LIST_BOLD) | (r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED ? LIST_DIM : 0);
 }
 
+// The summaries of the rows on the screen: with a limit each may be in another block of the index, and all are drawn at every key.
+#define DRAWN 100                       // a longer screen asks the index again
+static mail_index_rec_t drawn[DRAWN];   // uid 0: none
+static unsigned drawn_next;
+
+static const mail_index_rec_t *summary_of(uint32_t uid) {
+    bool header_only;
+    for (unsigned i = 0; i < DRAWN; i++)
+        if (drawn[i].uid == uid)
+            return &drawn[i];
+    mail_index_rec_t found, *r = &drawn[drawn_next];
+    if (!index_get(&box->index, uid, &found, &header_only))
+        return NULL;
+    *r = found;
+    drawn_next = (drawn_next + 1) % DRAWN;
+    return r;
+}
+
 static void date_text(int64_t t, char *out, size_t cap) {
     static const char month[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     timeconv_cal_t c;
@@ -104,8 +122,7 @@ static size_t cell(char *out, size_t cap, size_t n, const char *text, size_t wid
 static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     (void)ctx;
     const box_row_t *r = row_at(i);
-    mail_index_rec_t rec;
-    bool header_only, known = index_get(&box->index, r->uid, &rec, &header_only);
+    const mail_index_rec_t *rec = summary_of(r->uid);
     char flags[5] = { r->flags & IMAP_FLAG_SEEN ? ' ' : 'N', r->flags & IMAP_FLAG_FLAGGED ? 'F' : ' ',
                       r->flags & IMAP_FLAG_ANSWERED ? 'A' : ' ', r->flags & IMAP_FLAG_DELETED ? 'D' : r->is & BOX_MOVED ? 'M' : ' ' };
     size_t n = cell(out, cap, 0, flags, 4), used = 5, sender = 20;
@@ -113,21 +130,22 @@ static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
         out[n - 1] = '*';
     if (cols >= 64) {
         char date[16] = "-";
-        if (known && rec.s.has_date)
-            date_text(rec.s.date, date, sizeof date);
+        if (rec && rec->s.has_date)
+            date_text(rec->s.date, date, sizeof date);
         n = cell(out, cap, n, date, 12);
         used += 13;
     } else {
         sender = cols < 35 ? 6 : cols > 49 ? 20 : cols - 29;
     }
-    n = cell(out, cap, n, known ? rec.s.from : "", sender);
+    n = cell(out, cap, n, rec ? rec->s.from : "", sender);
     used += sender + 1;
-    list_cell(out, cap, n, known ? rec.s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
+    list_cell(out, cap, n, rec ? rec->s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
 }
 
 static char unread_for[96];             // why the folder couldn't be read, as the list says it
 static void read_box(void) {
     box_load(box, &here.at);
+    memset(drawn, 0, sizeof drawn);
     int e = errno;
     unread_for[0] = '\0';
     if (box->status == BOX_ERROR)
@@ -141,13 +159,17 @@ static void read_box(void) {
 // Which messages the limit shows now, and `keep`. How many of the others only lack a summary to look at.
 static unsigned run_limit(uint32_t keep) {
     unsigned unknown = 0;
+    bool summaries = true;
+    (void)mail_limit_check(limit, &summaries);          // or no word asks for them
     matches.n = 0;
+    if (summaries)
+        index_hold(&box->index);                        // and it stays, until something needs the memory
     for (unsigned i = 0; i < box->n; i++) {
         const box_row_t *r = &box->row[i];
         mail_index_rec_t rec;
         bool header_only;
         mail_limit_msg_t m = { .flags = r->flags, .deleted = r->flags & IMAP_FLAG_DELETED, .tagged = in(&tags, r->uid),
-                               .s = index_get(&box->index, r->uid, &rec, &header_only) ? &rec.s : NULL };
+                               .s = summaries && index_get(&box->index, r->uid, &rec, &header_only) ? &rec.s : NULL };
         mail_limit_match_t is = mail_limit_match(limit, &m);
         if (is == MAIL_LIMIT_YES || r->uid == keep)
             matches.uid[matches.n++] = r->uid;
@@ -231,6 +253,7 @@ static int show_message(unsigned i) {
         return 0;
     }
     free_text();
+    index_let_go(&box->index);
     for_pager = malloc(PAGER_WINDOW + 1024);
     const char *why = for_pager ? render_message(fd, header_only ? MIME_TEXT_HEADER_ONLY : 0, 0, &text) : "not enough memory";
     close(fd);
@@ -397,6 +420,7 @@ static const account_ui_t *start_job(const char *doing) {
     static const account_ui_t ui = { .say = sync_says, .wait = sync_waits, .keys = true };
     memset(&job, 0, sizeof job);
     job.doing = doing;
+    index_let_go(&box->index);          // it needs the memory
     return &ui;
 }
 
@@ -756,6 +780,7 @@ static void ask_send(void) {
 static int write_draft(const char *note, bool fresh) {
     char path[STORE_PATH];
     const char *why;
+    index_let_go(&box->index);
     drafts_path(home, account, draft, path, sizeof path);
     switch (compose_edit(path, draft, note[0] ? note : "Ctrl-Q leaves and asks whether to send", &why)) {
     case COMPOSE_FAILED:
@@ -806,6 +831,7 @@ static int start_writing(int key, uint32_t uid) {
         list_message(&list, account_error());
         return 0;
     }
+    index_let_go(&box->index);
     const char *const self[2] = { s.from[0] ? s.from : NULL, s.user };
     const char *why = drafts_make(home, account, key == 'm' ? DRAFT_NEW : key == 'r' ? DRAFT_REPLY : key == 'g' ? DRAFT_REPLY_ALL : DRAFT_FORWARD,
                                   path, header_only, self, draft, note, sizeof note);
@@ -918,6 +944,7 @@ const char *reader_run(const char *mail, const char *name) {
     box = calloc(1, sizeof *box);
     if (!box)
         return "not enough memory";
+    box->hold = true;
     list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFtTlch?$mrgf");
     list_bind(&list, codes);
     folders_none(&folders, home, account);
@@ -987,6 +1014,7 @@ const char *reader_run(const char *mail, const char *name) {
         }
     }
     view_close();
+    index_let_go(&box->index);
     free(box);
     return trouble;
 }

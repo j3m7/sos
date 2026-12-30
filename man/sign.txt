@@ -1,0 +1,42 @@
+NAME
+    sign - sign a firmware image with your own key
+
+SYNOPSIS
+    sign <in> <out> <key.pem>
+
+DESCRIPTION
+    Writes a signed copy of a build's sos.bin, for either board, signed as
+    'picotool seal' signs one on a PC:
+
+        root@sos# sign sos.bin sos-signed.bin sos-sign.pem
+        sos.bin: SOS v0.3.0, for a Pico Plus 2 W with an Adalogger, not signed
+        sos-signed.bin: signed with <the key's hash>, and checked
+
+    <key.pem> is a private key made by 'signkey new', or by openssl on a PC.
+    If its group or others may read it, it is refused: 'chmod 600'.
+
+    <in> is checked first, and refused if it is damaged. If it is signed
+    already, that signature is replaced, and whose it was is shown.
+
+    <out> must not exist. It is called <out>.part until it has been read back
+    and checked, so a file called <out> is always a whole one. Ctrl-C stops
+    it, and nothing is left. After a power cut the .part stays: remove it.
+
+    The board stops for a moment, a few times, while it computes.
+    Each signature is in the log ('dmesg'): who, which image, which key.
+
+BEFORE YOU SIGN
+    - A board whose firmware is signed takes only that key's images from then
+      on: after the first signed one, each later one must be signed too.
+    - A key that this board trusts gets a warning. Someone who gets into the
+      board could sign with it. Better sign on another one.
+    - Don't sign an old release with a key that a secured board trusts: it
+      has the faults that were fixed since.
+
+EXAMPLES
+    signkey new sos-sign.pem
+    sign sos.bin sos-signed.bin sos-sign.pem
+    update install sos-signed.bin
+
+SEE ALSO
+    signkey, verify, update, bootkey

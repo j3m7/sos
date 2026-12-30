@@ -221,6 +221,9 @@ By hand, it is:
 (umask 077; openssl ecparam -name secp256k1 -genkey -noout -out <keys-dir>/sos-sign.pem)
 ```
 
+A board can make such a key too, and sign a `sos.bin` with it, without a PC:
+[signing-on-a-board.md](signing-on-a-board.md).
+
 Point the build at it with `SOS_SIGN_KEY`, in `local.cmake`, with `-DSOS_SIGN_KEY=...`, or in
 the environment (read when CMake configures):
 
