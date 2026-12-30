@@ -3,6 +3,8 @@
 
 #include "net/wifi_pick.h"
 
+#include <string.h>
+
 bool wifi_pick_seen(const wifi_ap_t *aps, unsigned n, unsigned net) {
     return wifi_pick_strongest(aps, n, net) >= 0;
 }
@@ -32,4 +34,8 @@ unsigned wifi_pick_round_delay_ms(unsigned rounds) {
     for (unsigned i = 1; i < rounds && ms < WIFI_RETRY_DELAY_MAX_MS; i++)
         ms *= 2;
     return ms < WIFI_RETRY_DELAY_MAX_MS ? ms : WIFI_RETRY_DELAY_MAX_MS;
+}
+
+bool wifi_pick_uses(bool looking, const char *on, const char *ssid) {
+    return looking || (on && !strcmp(on, ssid));
 }

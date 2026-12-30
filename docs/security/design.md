@@ -379,9 +379,7 @@ model:
 - **A root SSH session sees what the console sees**, including the key an encrypted `sd format`
   shows once: it is printed on the terminal the command was typed at, and travels inside the
   encrypted session, to whoever holds the root key.
-- **Also open:** an ordinary user can occupy every SSH session slot and so keep root out
-  remotely (the console is the way back), and a pin root set over SSH stays driven until it is
-  set again or the board restarts.
+- **Also open:** a pin root set over SSH stays driven until it is set again or the board restarts.
 - Two root shells that ask the same question (`key add`, `mail add`, `sd format`, ...) cannot
   both have it open; one idle for 5 minutes is taken over by the other and told so. An ordinary
   user's question (`mail add`, `mail remove`) is taken over by anyone who asks for the same command

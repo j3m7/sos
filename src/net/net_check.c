@@ -20,6 +20,7 @@
 #include "core/board.h"
 #include "core/countcheck.h"
 #include "net/wifi.h"
+#include "net/wifi_ap.h"
 #include "net/wifistat.h"
 
 static uint32_t uptime_s(void) {
@@ -51,7 +52,8 @@ static void wifi_gather(wifi_read_t *r, countcheck_window_t *win) {
     countcheck_window(win, now, v, d, &span);
     countcheck_wifi_t *in = &r->in;
     *in = (countcheck_wifi_t){
-        .state = !r->wc.configured ? COUNTCHECK_WIFI_UNSET
+        .state = wifi_ap_alone() ? COUNTCHECK_WIFI_OWN
+               : !r->wc.configured ? COUNTCHECK_WIFI_UNSET
                : !r->wc.running ? COUNTCHECK_WIFI_STOPPED
                : r->wc.up ? COUNTCHECK_WIFI_UP : COUNTCHECK_WIFI_DOWN,
         .down_s = now - r->wc.down_since_s,
@@ -73,6 +75,20 @@ health_step_t wifi_check_step(void **state, bool cancel, health_result_t *out) {
     }
     return HEALTH_DONE;
 }
+
+#if SOS_HAVE_AP
+health_step_t ap_check_step(void **state, bool cancel, health_result_t *out) {
+    (void)state;
+    if (!cancel) {
+        wifi_ap_status_t s;
+        wifi_ap_status(&s);
+        countcheck_judge_ap(&(countcheck_ap_t){.on = wifi_ap_on(), .up = s.up, .radio = wifi_chip_up(),
+                                               .failed = s.failed, .dhcp = s.dhcp, .dns = s.dns,
+                                               .channel = s.channel}, out);
+    }
+    return HEALTH_DONE;
+}
+#endif
 
 // --- net-pools -----------------------------------------------------------------------------------
 
@@ -173,13 +189,13 @@ void wifi_check_dump(health_print_fn print, void *arg) {
          (unsigned long)(w.ws.last_res ? now - w.ws.last_at_s : 0));
     // The down time only means something while the link is down (found on dev-1: "down for
     // 125 s" beside an up link read as a fault); the check judges it only then too.
-    static const char *const state_names[] = {"not set up", "stopped", "down", "up"};
+    static const char *const state_names[] = {"not set up", "stopped", "its own network only", "down", "up"};
     char link[32];
     if (w.in.state == COUNTCHECK_WIFI_DOWN)
         snprintf(link, sizeof(link), "down for %lu s", (unsigned long)w.in.down_s);
     else
         snprintf(link, sizeof(link), "%s",
-                 (unsigned)w.in.state < 4 ? state_names[w.in.state] : "?");
+                 (unsigned)w.in.state < sizeof(state_names) / sizeof(state_names[0]) ? state_names[w.in.state] : "?");
     dump(print, arg, "wifi: window %lu s: timeout %lu, io %lu, bus %lu; link %s; "
          "drops since boot %lu, in 24 h %u (last %lu s ago); join rssi %ld dBm",
          (unsigned long)w.in.span_s, (unsigned long)w.in.timeouts, (unsigned long)w.in.io,

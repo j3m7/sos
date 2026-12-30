@@ -118,6 +118,7 @@ for which it starts again (`start_again()`) with what it had but the address.
 
 `ap_dhcp.c` is its DHCP server's socket, `dhcpd.c` what that says: only clients that are on the chip's list
 get an answer, and that list is read by the main loop (`poll_clients()`), never in a callback.
+Its tables are on the heap from the network's start to its stop (`ap_dhcp_alloc()`).
 `ap_dns.c` and `dnsd.c` are the same for the DNS server, which takes its names from the leases;
 `dns_local.c` gives them to the board's own lookups, before lwIP asks a server.
 
@@ -620,6 +621,8 @@ no ioctl to the chip, no gate held.
   times, the chip's `ver` line) and `wifistat_get()` (the driver's errors above). The timeout,
   I/O and bus counts are judged over a window of about an hour (`countcheck_window()`), the
   drops over 24 hours.
+- **`wifi-ap`** (`ap_check_step()`, builds with the access point): `wifi_ap_status()`, that is whether
+  it runs, why its last start failed, and whether its DHCP and DNS servers have their sockets.
 - **`net-pools`:** lwIP's `lwip_stats`, copied under `cyw43_arch_lwip_begin()`: the failures
   of the packet pool, the TCP segment pool and lwIP's heap over the same kind of window, and the
   packet pool's peak against its size. lwIP's counters are 16 bits (`STAT_COUNTER`), so each
