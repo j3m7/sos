@@ -66,6 +66,17 @@ size_t heap_free(void) { return 300000; }
 size_t heap_largest_free(void) { return 200000; }
 void heap_reserve_opening(unsigned n) { opening = n; }
 int64_t cryptoheap_in_use(void) { return 0; }
+static uint32_t refused;                // allocations of wolfSSL's that failed
+uint32_t cryptoheap_refused(void) { return refused; }
+static unsigned allocs, fail_at;        // the fail_at-th from here on fails, once; 0: none
+static bool refuse(void) {
+    bool no = fail_at && ++allocs == fail_at;
+    refused += no;
+    return no;
+}
+static void *w_malloc(size_t n) { return refuse() ? NULL : malloc(n); }
+static void w_free(void *p) { free(p); }
+static void *w_realloc(void *p, size_t n) { return refuse() ? NULL : realloc(p, n); }
 cryptoheap_watch_fn cryptoheap_watch(cryptoheap_watch_fn fn) { (void)fn; return NULL; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
@@ -117,7 +128,7 @@ struct netif *route_out_wifi(void) { CHECK(lock > 0); return wifi; }
 void tcp_bind_netif(struct tcp_pcb *pcb, const struct netif *n) { (void)pcb; CHECK(lock > 0); tied = n; }
 size_t certstore_setup_cost(void) { return 0; }
 
-// --- one TCP connection --------------------------------------------------------------------------
+// --- the TCP connections: `tcp` is the one in use ------------------------------------------------
 
 static struct {
     struct tcp_pcb pcb;
@@ -129,34 +140,44 @@ static struct {
     char out[65536];                    // what the client wrote, and how much the server has had
     size_t out_len, out_taken;
     tcpwnd_size_t wnd_at_close;
-} tcp;
+} tcps[3], *cur = tcps;
+#define tcp (*cur)
+static void at(const struct tcp_pcb *p) {
+    for (int i = 0; i < 3; i++)
+        if (p == &tcps[i].pcb)
+            cur = &tcps[i];
+}
 
 #define LOCKED() CHECK(lock > 0)
 struct tcp_pcb *tcp_new_ip_type(u8_t type) {
     (void)type;
     LOCKED();
+    cur = tcps;
+    while (cur < &tcps[2] && cur->used && !cur->closed)
+        cur++;
     memset(&tcp, 0, sizeof(tcp));
     tcp.used = true;
     tcp.pcb.rcv_wnd = TCP_WND;
     return &tcp.pcb;
 }
-void tcp_arg(struct tcp_pcb *p, void *arg) { (void)p; LOCKED(); tcp.arg = arg; }
-void tcp_recv(struct tcp_pcb *p, tcp_recv_fn f) { (void)p; LOCKED(); tcp.recv = f; }
-void tcp_sent(struct tcp_pcb *p, tcp_sent_fn f) { (void)p; (void)f; LOCKED(); }
-void tcp_err(struct tcp_pcb *p, tcp_err_fn f) { (void)p; LOCKED(); tcp.err = f; }
-void tcp_nagle_disable(struct tcp_pcb *p) { (void)p; LOCKED(); }
+void tcp_arg(struct tcp_pcb *p, void *arg) { at(p); LOCKED(); tcp.arg = arg; }
+void tcp_recv(struct tcp_pcb *p, tcp_recv_fn f) { at(p); LOCKED(); tcp.recv = f; }
+void tcp_sent(struct tcp_pcb *p, tcp_sent_fn f) { at(p); (void)f; LOCKED(); }
+void tcp_err(struct tcp_pcb *p, tcp_err_fn f) { at(p); LOCKED(); tcp.err = f; }
+void tcp_nagle_disable(struct tcp_pcb *p) { at(p); LOCKED(); }
 void tcp_recved(struct tcp_pcb *p, u16_t len) { LOCKED(); p->rcv_wnd = (tcpwnd_size_t)(p->rcv_wnd + len); }
-u16_t tcp_sndbuf(const struct tcp_pcb *p) { (void)p; LOCKED(); return TCP_SND_BUF; }
-err_t tcp_output(struct tcp_pcb *p) { (void)p; LOCKED(); return ERR_OK; }
-void tcp_abort(struct tcp_pcb *p) { (void)p; LOCKED(); tcp.closed = true; }
+u16_t tcp_sndbuf(const struct tcp_pcb *p) { at(p); LOCKED(); return TCP_SND_BUF; }
+err_t tcp_output(struct tcp_pcb *p) { at(p); LOCKED(); return ERR_OK; }
+void tcp_abort(struct tcp_pcb *p) { at(p); LOCKED(); tcp.closed = true; }
 err_t tcp_close(struct tcp_pcb *p) {
+    at(p);
     LOCKED();
     tcp.closed = true;
     tcp.wnd_at_close = p->rcv_wnd;
     return ERR_OK;
 }
 err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *a, u16_t port, tcp_connected_fn f) {
-    (void)p;
+    at(p);
     (void)a;
     (void)port;
     LOCKED();
@@ -164,7 +185,7 @@ err_t tcp_connect(struct tcp_pcb *p, const ip_addr_t *a, u16_t port, tcp_connect
     return ERR_OK;
 }
 err_t tcp_write(struct tcp_pcb *p, const void *data, u16_t len, u8_t flags) {
-    (void)p;
+    at(p);
     LOCKED();
     CHECK(flags & TCP_WRITE_FLAG_COPY);
     CHECK(tcp.out_len + len <= sizeof(tcp.out));
@@ -578,6 +599,137 @@ TEST(closed_half_way_through_the_handshake) {
     }
 }
 
+// A handshake that failed holds no roots either, though its owner hasn't closed it: refused, reset,
+// timed out, or before it began.
+TEST(a_failed_handshake_holds_no_roots) {
+    static const yield_cert_t untrusted[] = {Y_LEAF_IMP, Y_IMP};
+    for (int how = 0; how < 4; how++) {
+        srv = how ? yield_server_new(chain, 3, false) : yield_server_new(untrusted, 2, false);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        CHECK(root_held());
+        if (how == 3) {
+            reset();
+        } else {
+            tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+            CHECK_EQ(tls_poll(c), TLS_HANDSHAKE);
+            CHECK(root_held());
+            if (how == 1)
+                reset();
+            if (how == 2)
+                now_us += 20000001;
+        }
+        CHECK_EQ(how ? tls_poll(c) : handshake(c), TLS_FAILED);
+        CHECK(!root_held());
+        CHECK_EQ(tls_stats(c)->untrusted, how == 0);
+        CHECK(tls_error(c)[0]);
+        close_it(c);
+    }
+}
+
+// One of wolfSSL's allocations fails in the handshake, every 17th in turn: that is what the error says, and
+// nothing is said about the certificate, which wasn't looked at to the end.
+static void short_of_memory(const yield_cert_t *certs, int n, bool trusted) {
+    unsigned k = 1, ready = 0, failed = 0;
+    for (bool more = true; more; k += 17) {
+        srv = yield_server_new(certs, n, false);
+        tls_conn_t *c = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+        CHECK_EQ(tls_poll(c), TLS_CONNECTING);
+        tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+        allocs = 0;
+        fail_at = k;
+        tls_state_t st = handshake(c);
+        more = allocs >= k;
+        fail_at = 0;
+        if (st == TLS_READY) {
+            CHECK(trusted);
+            ready++;
+        } else {
+            CHECK_EQ(st, TLS_FAILED);
+            bool memory = strstr(tls_error(c), "out of memory") != NULL;
+            if (more ? !memory && trusted : memory || trusted) {
+                printf("  allocation %u: %s\n", k, tls_error(c));
+                CHECK(false);
+            }
+            CHECK(!memory || (!tls_stats(c)->untrusted && !tls_stats(c)->dates_refused));
+            failed++;
+        }
+        close_it(c);
+    }
+    printf("  about %u allocations: %u handshakes done, %u failed\n", k - 17, ready, failed);
+    CHECK(failed > 3);
+}
+TEST(out_of_memory_in_the_handshake) {
+    static const yield_cert_t untrusted[] = {Y_LEAF_IMP, Y_IMP};
+    for (int v12 = 0; v12 < 2; v12++) {
+        CHECK(yield_server_versions(v12 ? Y_V12 : Y_V13, false));
+        short_of_memory(chain, 3, true);
+        short_of_memory(untrusted, 2, false);
+    }
+    CHECK(yield_server_versions(Y_V13, false));
+}
+
+// Three connections in each other's handshakes: what one gives up, by finishing or by failing, the
+// others still have. (After the security audit's test of 2026-12-30.)
+typedef struct { tls_conn_t *c; yield_server_t *s; int slot; } side_t;
+static void turn(const side_t *o) { cur = &tcps[o->slot]; srv = o->s; }
+static side_t begin(const yield_cert_t *certs, int n, tls_use_t use) {
+    side_t o = {.s = yield_server_new(certs, n, false), .c = tls_open(YIELD_HOST, 443, NULL, 20000, use)};
+    CHECK_EQ(tls_poll(o.c), TLS_CONNECTING);
+    o.slot = (int)(cur - tcps);
+    tcp.connected(tcp.arg, &tcp.pcb, ERR_OK);
+    CHECK_EQ(tls_poll(o.c), TLS_HANDSHAKE);
+    return o;
+}
+static bool steps(const side_t *o, int n) {     // still in the handshake after them?
+    turn(o);
+    for (int i = 0; i < n && tls_state(o->c) == TLS_HANDSHAKE; i++) {
+        pass++;
+        pump();
+        tls_poll(o->c);
+    }
+    return tls_state(o->c) == TLS_HANDSHAKE;
+}
+static void end(const side_t *o) {
+    turn(o);
+    tls_close(o->c);
+    CHECK_EQ(lock, 0);
+    yield_server_free(o->s);
+    srv = NULL;
+}
+TEST(handshakes_side_by_side) {
+    static const yield_cert_t untrusted[] = {Y_LEAF_IMP, Y_IMP};
+    int cut = 0;
+    for (int kind = 0; kind < 8; kind++) {
+        bool v12 = kind & 1, first_fails = kind & 2, close_first = kind & 4;
+        CHECK(yield_server_versions(v12 ? Y_V12 : Y_V13, false));
+        for (int k = 0; k < 6; k += 2) {
+            side_t a = first_fails ? begin(untrusted, 2, TLS_USER) : begin(chain, 3, TLS_USER);
+            side_t b = begin(chain, 3, TLS_USER), bad = begin(untrusted, 2, TLS_SYSTEM);
+            CHECK(a.slot != b.slot && b.slot != bad.slot && a.slot != bad.slot);
+            cut += steps(&b, k);
+            steps(&bad, k);
+            CHECK(!steps(&a, 200));
+            CHECK_EQ(tls_state(a.c), first_fails ? TLS_FAILED : TLS_READY);
+            if (close_first)
+                end(&a);
+            CHECK(!steps(&b, 200));
+            CHECK_EQ(tls_state(b.c), TLS_READY);
+            works(b.c);
+            CHECK(!steps(&bad, 200));
+            CHECK_EQ(tls_state(bad.c), TLS_FAILED);
+            CHECK(tls_stats(bad.c)->untrusted);
+            if (!close_first)
+                end(&a);
+            end(&b);
+            end(&bad);
+        }
+    }
+    printf("  %d of 24 were in the middle of theirs\n", cut);
+    CHECK(cut >= 8);
+    CHECK(yield_server_versions(Y_V13, false));
+}
+
 // The time sync's own connection: its dates count as unchecked while the clock isn't set and when it
 // asked for that, though the certificate's fit the clock here; as checked otherwise.
 TEST(waived_dates_count_as_unchecked) {
@@ -873,6 +1025,7 @@ TEST(an_ip_address_is_refused) {
 }
 
 TEST_MAIN(
+    CHECK_EQ(wolfSSL_SetAllocators(w_malloc, w_free, w_realloc), 0);
     yield_chain_make();
     anchor = Y_ROOT;
     tls_init();
@@ -883,6 +1036,9 @@ TEST_MAIN(
     RUN(a_key_update_ends_its_record);
     RUN(the_roots_go_after_the_handshake);
     RUN(closed_half_way_through_the_handshake);
+    RUN(a_failed_handshake_holds_no_roots);
+    RUN(out_of_memory_in_the_handshake);
+    RUN(handshakes_side_by_side);
     RUN(waived_dates_count_as_unchecked);
     RUN(no_roots_refuses_every_server);
     RUN(a_root_left_out_for_its_dates);
