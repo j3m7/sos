@@ -12,7 +12,8 @@
 // from <name>.part to <name> only when the input ended cleanly; any error, Ctrl-C or the session
 // ending deletes the .part. The input is deleted after success unless -k. An existing <name> is
 // not replaced without -f, and with -f the output takes its place in one step
-// (files_install_part()). gzip works the same way the other way round: <name> to
+// (files_install_part_as()). The output file gets the input's mode under the mask, and for root
+// its owner and group. gzip works the same way the other way round: <name> to
 // <name>.gz.part, renamed to <name>.gz at the end of the input.
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
@@ -91,6 +92,16 @@ typedef struct {
 
 // --- one file ------------------------------------------------------------------------------------
 
+// The input's mode and owner as they are now, from the open file. A frame of its own for the
+// fs_stat_t (what_at()).
+static __attribute__((noinline)) fs_err_t input_perm(const gzjob_t *j, files_perm_t *perm) {
+    fs_stat_t st;
+    fs_err_t err = fs_fstat(&j->in, &st);
+    if (err == FS_OK)
+        *perm = (files_perm_t){ st.mode, st.uid, st.gid };
+    return err;
+}
+
 // Close the file being decoded. Without `keep_output`, delete the .part (as the shell `sh`).
 static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     if (!j->from_pipe)
@@ -135,7 +146,13 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     bool zeros = !j->gzip && j->gz.trailing_zeros;
     uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->gz.in_total;
     uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->gz.out_total;
-    fs_err_t err = close_file(sh, j, true);
+    files_perm_t perm;
+    fs_err_t err = j->to_out ? FS_OK : input_perm(j, &perm);
+    if (err != FS_OK) {
+        file_failed(sh, j, fs_strerror(err));
+        return;
+    }
+    err = close_file(sh, j, true);
     if (j->to_out)
         return;
     if (err != FS_OK) {
@@ -144,8 +161,8 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         return;
     }
     const char *why;
-    files_install_t r = files_install_part(sh, j->cmd, "output", j->part_path, j->out_path,
-                                           j->force, FS_MODE_FILE, &why);
+    files_install_t r = files_install_part_as(sh, j->cmd, "output", j->part_path, j->out_path,
+                                              j->force, &perm, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             fs_remove(files_cred(sh), j->part_path);

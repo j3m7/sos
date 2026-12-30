@@ -276,7 +276,8 @@ TEST(the_fence) {
         bool lock_row = row == l + 8 || row == l + 10 || row == l + 12;
         CHECK_EQ(shredotp_allowed(row, 0xffffff, l), secret || lock_row);
         CHECK_EQ(shredotp_allowed(row, 0x3d3d3d, l), lock_row);
-        CHECK(!shredotp_allowed(row, 0x3c3c3c, l));
+        CHECK_EQ(shredotp_allowed(row, 0x3c3c3c, l), lock_row);
+        CHECK(!shredotp_allowed(row, 0x3c3c1c, l));
         CHECK(!shredotp_allowed(row, 0, l));
     }
 }

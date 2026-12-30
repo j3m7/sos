@@ -49,7 +49,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         int rule;
         fw_action_t a = fw_pass(&set, &flows, &limit[p.interface], &p, now, &rule);
         need(a == FW_TAKE || a == FW_SILENT || (a == FW_LIMITED && p.ttl == 1));
-        need(rule == -1 && (p.ttl || a == FW_SILENT));
+        need((rule == -1 || rule == FW_NOT_JUDGED) && (p.ttl || a == FW_SILENT));
         if (a != FW_TAKE)
             continue;
         need(p.protocol != 47);

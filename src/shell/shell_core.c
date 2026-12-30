@@ -207,40 +207,12 @@ static unsigned char arg_kind(const shell_t *sh, char **argv, int i) {
 
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size) {
     size_t n = 0;
-    for (int i = 0; i < argc; i++) {
-        const char *a = argv[i];
-        unsigned char k = arg_kind(sh, argv, i);
-        bool bare = (k & WORD_GLOB) && !(k & WORD_GLOB_QUOTED);     // its wildcards were bare
-        if (i && n + 1 < size)
-            out[n++] = ' ';
-        const bool tilde = a[0] == '~' && (!a[1] || a[1] == '/');
-        const bool home = tilde && (k & WORD_HOME);
-        for (int skip = home ? a[1] ? 2 : 1 : 0; skip > 0 && n + 1 < size; skip--)
-            out[n++] = *a++;                    // its ~ or ~/ was bare, and stays so
-        const bool rest = !*a && !home;         // an empty word
-        bool quote = rest || strpbrk(a, " '\"\\|>&\t") || (!bare && strpbrk(a, "*?")) ||
-                     (tilde && !home);
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        for (const char *c = a; *c; c++) {
-            if (*c == '\'' && quote) {          // ' -> '\''
-                if (n + 4 >= size)
-                    return false;
-                memcpy(out + n, "'\\''", 4);
-                n += 4;
-            } else if (n + 1 < size) {
-                out[n++] = *c;
-            } else {
-                return false;
-            }
-        }
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        if (n + 1 >= size)
+    for (int i = 0; i < argc; i++)
+        if (!words_unsplit(out, size, &n, argv[i], arg_kind(sh, argv, i)))
             return false;
-    }
-    out[n] = '\0';
-    return true;
+    if (!n && size)
+        *out = '\0';
+    return n < size;
 }
 
 static void glob_release(void **block) {
@@ -959,9 +931,12 @@ void shell_logout(shell_t *sh) {
         return;
     if (jobs)
         shell_end_background(sh, "the session ended");
-    if (sh->io->logout)
+    if (sh->io->logout) {
+        shell_sudo_forget(sh);              // first of all: the console's lines go on
         sh->io->logout(sh->ctx);
-    else {
+        if (!sh->io->console)           // the session is over: nothing typed or pasted behind it
+            shell_input_fresh(sh);      // runs. The console's goes on, to the lock's question
+    } else {
         shell_eprintf(sh, "logout: the %s session can't be ended\n", sh->io->name);
         shell_job_failed(sh);
     }
@@ -2226,6 +2201,11 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     if (!elevated)                          // `sudo`'s own line is there already
         history_add(sh, cmd);
     const char *rest = elevated ? NULL : sudo_rest(cmd);
+    const char *no = rest ? words_unsupported(rest) : NULL;     // said before the password is asked
+    if (no) {
+        shell_printf(sh, "%s\n", no);
+        return;
+    }
     if (rest) {                             // the whole line is `sudo`'s, its `|` and `>` too: taken
         if (!sudo_typed(sh, rest))          // before it is split
             return;
@@ -2237,7 +2217,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     pipeline_t *p = &sh->job.pipe;
     snprintf(p->name, sizeof(p->name), "%s%.*s", named, (int)sizeof(p->name) - 6, cmd);  // cut to fit
     // `<line> &` (jobs.md §3.4): `&` is the line's last word, unquoted. Its own word: the line
-    // ends in " &" (or is "&"), and the split's last word is "&" (`\ &` is the word " &").
+    // ends in " &" (or is "&"), and the split's last word is "&". It refuses a bare one elsewhere.
     size_t len = strlen(cmd);
     bool amp = shell_line_amp(cmd);
     char line[SHELL_JOB_LINE] = "";         // the line without it, for `jobs` and notices
@@ -2446,11 +2426,13 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    shell_sudo_forget(sh);
     sh->login_uid = uid;
     snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
+    shell_sudo_forget(sh);      // whoever attaches has shown only the key
     sh->io = io;
     sh->ctx = ctx;
     // The old channel may have gone in the middle of an escape sequence or a CR LF pair: its
@@ -2712,6 +2694,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     sh->end_why = NULL;
     time_off(&sh->job);         // a timed line the session ended: nothing to say
     not_elevated(sh);
+    shell_sudo_forget(sh);
     root_line_drop(sh);
     sh->in.fresh = false;
     sh->ask = (shell_question_t){0};
@@ -4734,11 +4717,11 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
     return true;
 }
 
-// Spell text[0..n) for the command line after what `at` says is typed, at out[0..room): outside
-// quotes, a space, quote, backslash, '|' or '>' gets a backslash (not the first byte when the
-// line already ends in one); inside '...' each byte as it is but a "'", which closes the quote,
-// escapes it and opens it again ('\''); a ~ that starts the word (`first`: nothing of it is typed
-// yet) gets one too, as it is a name's and not the home; inside "..." each as it is but '"' and '\', escaped.
+// Spell text[0..n) for the command line after what `at` says is typed, at out[0..room). Outside
+// quotes a space, quote, backslash or operator character gets a backslash (not the first byte when
+// the line already ends in one), and so does a ~ that starts the word (`first`: nothing of it is
+// typed yet), as it is a name's and not the home. Inside '...' each byte goes in as it is but a "'",
+// which closes the quote, is escaped and opens it again ('\''); inside "..." each but '"' and '\'.
 // The quote stays open. Returns the bytes, or SIZE_MAX when they don't fit.
 static size_t tab_spell(const complete_at_t *at, bool first, const char *text, size_t n, char *out,
                         size_t room) {
@@ -4753,7 +4736,7 @@ static size_t tab_spell(const complete_at_t *at, bool first, const char *text, s
             if (c == '"' || c == '\\')
                 pre = "\\";
         } else if (!(at->escape && i == 0) &&
-                   (strchr(" '\"\\|>", c) || (c == '~' && first && i == 0))) {
+                   (strchr(" '\"\\|>&;<", c) || (c == '~' && first && i == 0))) {
             pre = "\\";
         }
         size_t p = strlen(pre);
@@ -5202,6 +5185,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     }
                 }
                 prompt(sh);
+                if (sh->in.fresh)
+                    return;
             }
         } else if ((unsigned char)c >= 0x20 && c != 0x7f) {
             line_add(sh, (unsigned char)c);
@@ -5518,6 +5503,7 @@ static void left_end(shell_t *sh) {
 }
 
 void shell_left(shell_t *sh) {
+    shell_sudo_forget(sh);
     if (shell_user_is_root(shell_login_uid(sh)))    // root's own `sudo`: the key alone is root anyway
         return;
     root_line_drop(sh);

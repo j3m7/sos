@@ -52,10 +52,18 @@ void shell_log_change(const shell_t *sh, const char *fmt, ...) {
     (void)fmt;
     changes++;
 }
+static char logged[256];
+static int lines;
 void log_msg(int pri, const char *fmt, ...) {
     (void)pri;
-    (void)fmt;
-    went_back++;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged, sizeof(logged), fmt, ap);
+    va_end(ap);
+    if (!strncmp(logged, "fw: refused ", 12))
+        lines++;
+    else
+        went_back++;
 }
 void shell_job_failed(shell_t *sh) {
     (void)sh;
@@ -78,6 +86,22 @@ void fw_in_use(const fw_set_t *s) {
 fw_in_stats_t fw_in_stats(unsigned interface) {
     CHECK_EQ(lwip_locked, 1);
     return (fw_in_stats_t){.dropped = 100 + interface, .refused = 200, .limited = 300};
+}
+static uint32_t count[FW_NO_RULE + FW_INTERFACES];
+uint32_t fw_in_refusals(unsigned rule) {
+    CHECK_EQ(lwip_locked, 1);
+    CHECK(rule < FW_NO_RULE + FW_INTERFACES);
+    return count[rule];
+}
+static fw_refused_t refused;
+bool fw_in_any_refused(void) {
+    return refused.n;
+}
+bool fw_in_refused(fw_refused_t *r) {
+    CHECK_EQ(lwip_locked, 1);
+    *r = refused;
+    refused.n = 0;
+    return r->n;
 }
 static uint32_t passed_on;
 uint32_t fw_in_passed(unsigned interface) {
@@ -189,6 +213,91 @@ static void reset(void) {
     CHECK_EQ(used.rules, 0);
 }
 
+static const char *polled(fw_refused_t r) {
+    refused = r;
+    logged[0] = '\0';
+    fw_poll();
+    CHECK_EQ(lwip_locked, 0);
+    return logged;
+}
+#define LOGS(text, ...) do {                                    \
+        const char *said = polled((fw_refused_t){__VA_ARGS__}); \
+        if (strcmp(said, text))                                 \
+            printf("logged: %s\n", said);                       \
+        CHECK(!strcmp(said, text));                             \
+    } while (0)
+
+TEST(counts) {
+    reset();
+    SAYS(&root, "fw drop http", "rule 1 added");
+    SAYS(&root, "fw allow udp", "rule 2 added");
+    SAYS(&root, "fw reject ping", "rule 3 added");
+    count[0] = 12;
+    count[1] = 5;                           // never shown: it lets in
+    count[2] = 7;
+    count[FW_NO_RULE + FW_AP] = 3;
+    SAYS(&alice, "fw", " 1  drop http from any on any  (refused 12)\n 2  allow udp from any on any\n"
+                       " 3  reject ping from any on any  (refused 7)\n"
+                       "on ap no rule fits  (refused 3)\n");
+    CHECK(!strstr(out, "on wifi no rule"));
+    memset(count, 0, sizeof(count));
+    SAYS(&alice, "fw", " 1  drop http from any on any  (refused 0)\n");
+    CHECK(!strstr(out, "no rule fits"));
+    reset();
+}
+
+TEST(the_log_line) {
+    now += 10000 * S;
+    LOGS("");
+    LOGS("fw: refused tcp 22 from 192.168.1.9 port 51234 on wifi, by rule 2", .n = 1, .from = 0xc0a80109,
+         .from_port = 51234, .number = 22, .protocol = FW_TCP, .interface = FW_WIFI, .rule = 1);
+    now += 61 * S;
+    LOGS("fw: refused 37 since the last line; the last: icmp 8 from 10.99.0.7 on wg, no rule lets it in", .n = 37, .from = 0x0a630007,
+         .number = 8, .protocol = FW_ICMP, .interface = FW_WG, .rule = -1);
+    now += 121 * S;
+    LOGS("fw: refused proto 47 from 10.99.0.7 on ap, by rule 24 of then", .n = 1, .from = 0x0a630007,
+         .protocol = 47, .interface = FW_AP, .rule = 23, .before = true);
+    now += 241 * S;
+    LOGS("fw: refused tcp 22 from 10.99.0.7 port 9 on wg, no rule let it in then", .n = 1, .from = 0x0a630007,
+         .from_port = 9, .number = 22, .protocol = FW_TCP, .interface = FW_WG, .rule = -1, .before = true);
+    now += 481 * S;
+    LOGS("fw: refused 4294967295 since the last line; the last: udp 65535 from 255.255.255.255 port 65535 on wifi, by rule 24 of then",
+         .n = UINT32_MAX, .from = UINT32_MAX, .from_port = 65535, .number = 65535, .protocol = FW_UDP, .rule = 23,
+         .before = true);
+}
+
+// A flood: 7 lines in the first hour or so, then one in 64 minutes. It begins again an hour after such a gap.
+TEST(the_log_isnt_filled) {
+    const fw_refused_t r = {.n = 5, .protocol = FW_TCP, .rule = -1};
+    now += 10000 * S;
+    int at = lines;
+    uint64_t t0 = now, before = 0;
+    static const unsigned gaps[] = {1, 2, 4, 8, 16, 32, 64, 64, 64};
+    polled(r);
+    CHECK_EQ(lines, at + 1);
+    for (unsigned g = 0; g < sizeof(gaps) / sizeof(*gaps); g++) {
+        before = now;
+        int had = lines;
+        while (lines == had && now < t0 + 100000 * S) {
+            now += S;
+            polled(r);
+        }
+        CHECK_EQ((now - before) / S, gaps[g] * 60);
+    }
+    now += (64 + 59) * 60 * S;              // the gap, and nearly an hour more: it goes on as it was
+    polled(r);
+    before = (uint64_t)lines;
+    now += 63 * 60 * S;
+    polled(r);
+    CHECK_EQ(lines, (int)before);
+    now += (1 + 60) * 60 * S;
+    polled(r);
+    CHECK_EQ(lines, (int)before + 1);
+    now += 60 * S;
+    polled(r);
+    CHECK_EQ(lines, (int)before + 2);
+}
+
 TEST(status) {
     reset();
     SAYS(&alice, "fw", "no rules");
@@ -197,7 +306,7 @@ TEST(status) {
     CHECK(strstr(out, "ap         closed"));
     SAYS(&root, "fw drop http", "rule 1 added: drop http from any on any\n");
     SAYS(&root, "fw policy wg closed", "wg is closed");
-    SAYS(&alice, "fw", " 1  drop http from any on any\n");
+    SAYS(&alice, "fw", " 1  drop http from any on any  (refused 0)\n");
     CHECK(strstr(out, "wg         closed"));
     CHECK(!strstr(out, "trial"));
     CHECK(!used.open[FW_WG] && used.open[FW_WIFI] && used.rules == 1);
@@ -502,5 +611,5 @@ TEST(for_other_hosts) {
     CHECK(used.rules == 3 && !used.rule[0].passes && used.rule[1].number == 22);
 }
 
-TEST_MAIN(restart(); RUN(for_other_hosts); RUN(status); RUN(reset_with_networks_behind_the_tunnel); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
+TEST_MAIN(restart(); RUN(for_other_hosts); RUN(status); RUN(counts); RUN(the_log_line); RUN(the_log_isnt_filled); RUN(reset_with_networks_behind_the_tunnel); RUN(rights); RUN(not_from_a_script); RUN(deleting_can_lock_out); RUN(rules_and_places); RUN(would_it_get_in); RUN(on_trial);
           RUN(reset_replaces_a_damaged_record); RUN(restarts); RUN(unread);)

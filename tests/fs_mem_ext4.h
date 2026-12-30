@@ -45,6 +45,9 @@ uint64_t fs_mem_ext4_free_bytes(void);
 // fs_background(). Everything is written out first; the run stops if it can't be read.
 unsigned fs_mem_ext4_removing(void);
 
+// The reads of the RAM disk so far (test_files: what a listing costs).
+uint64_t fs_mem_ext4_reads(void);
+
 // The blocks ext4 holds for the entry at `path` (its i_blocks, in bytes): its data blocks, the
 // blocks of its extent tree past the four in the inode, and an extended-attribute block if it has
 // one (none in the tests): what no size shows. Everything is written

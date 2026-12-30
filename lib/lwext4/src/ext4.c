@@ -519,8 +519,10 @@ int ext4_umount(const char *mount_point)
 	int r;
 	struct ext4_mountpoint *mp = 0;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a mounted one. The slot of
+	 * a volume let go keeps its name, and its superblock isn't written. */
 	for (i = 0; i < CONFIG_EXT4_MOUNTPOINTS_COUNT; ++i) {
-		if (!strcmp(s_mp[i].name, mount_point)) {
+		if (s_mp[i].mounted && !strcmp(s_mp[i].name, mount_point)) {
 			mp = &s_mp[i];
 			break;
 		}
@@ -533,14 +535,19 @@ int ext4_umount(const char *mount_point)
 	 * writes can't take the superblock or the cache's blocks; the
 	 * unmount would fail halfway and leave the mount registered. It is
 	 * let go without writing, and says so. */
-	if (mp->mounted && mp->fs.bdev && mp->fs.bdev->write_error) {
+	if (mp->fs.bdev && mp->fs.bdev->write_error) {
 		r = ext4_umount_drop(mount_point);
 		return r == EOK ? EROFS : r;
 	}
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the same when the card
+	 * fails the superblock's write now. A mount left registered would be
+	 * taken for the next one, of another card too. */
 	r = ext4_fs_fini(&mp->fs);
-	if (r != EOK)
-		goto Finish;
+	if (r != EOK) {
+		ext4_umount_drop(mount_point);
+		return r;
+	}
 
 	mp->mounted = 0;
 
@@ -548,7 +555,6 @@ int ext4_umount(const char *mount_point)
 	ext4_bcache_fini_dynamic(mp->fs.bdev->bc);
 
 	r = ext4_block_fini(mp->fs.bdev);
-Finish:
 	mp->fs.bdev->fs = NULL;
 	return r;
 }
