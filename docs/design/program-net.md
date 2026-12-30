@@ -249,7 +249,7 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
 - The session got a hook for a login that somebody else sends (`irc_io_t.login`). The mail program's needs the same.
 - While a connection opens, `POLL` for writing says when it is open or has failed. That is enough.
 - **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:
-  the built-in `irc` names it and says how to trust it, while `CONN_INFO` has only the error's words.
+  the built-in `irc` named it and said how to trust it, while `CONN_INFO` has only the error's words.
 
 **On a board** (dev-3, 2026-12-27, commit eb7340137, against a test server with a Let's Encrypt certificate; single runs): logged in with a stored
 secret 1 s after the start. A wrong password, no secret, another server's secret, and `-p` with an account are each

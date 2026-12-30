@@ -41,12 +41,19 @@ static void reset(void) {
     have_owner = true;
 }
 
-// Each use's key is its own, and none is the one mail seals its accounts' passwords with.
+// Each use's key is its own, and none is the one mail seals its accounts' passwords with: an account sealed by
+// mailkey_seal() opens with that one.
 TEST(no_two_uses_share_a_key) {
     reset();
     uint8_t base[KEYPROV_KEY_LEN], key[MAILKEY_USES + 1][MAIL_KEY_LEN];
     CHECK(keyprov_derive(KEYPROV_MAIL_SEAL_BASE, base));
     CHECK(mailseal_account_key(base, owner_secret, sizeof(owner_secret), key[MAILKEY_USES]));
+    mail_account_t a = {.owner = 1000, .name = "work", .host = "imap.example.org", .port = 993,
+                        .user = "me@example.org", .from = "me@example.org",
+                        .smtp = "smtp.example.org", .smtp_port = 465, .cap = MAIL_CAP_DEFAULT};
+    char pw[MAIL_PASSWORD_MAX + 1];
+    CHECK(!mailkey_seal(&a, "secret pw", 9));
+    CHECK(!mailseal_open(key[MAILKEY_USES], &a, pw, sizeof(pw)) && !strcmp(pw, "secret pw"));
     for (unsigned i = 0; i < MAILKEY_USES; i++)
         CHECK(mailkey_derive((mailkey_use_t)i, key[i]));
     for (unsigned i = 0; i <= MAILKEY_USES; i++)
