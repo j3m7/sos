@@ -56,8 +56,12 @@ WHAT YOU TYPE
     you get into the channel you asked for. It never changes under a line you
     are typing for another one.
 
-    Ctrl-N and Ctrl-P go to the next conversation and the one before. PgUp and
-    PgDn scroll. Ctrl-U empties the line up to the cursor.
+    Ctrl-N and Ctrl-P go to the next conversation and the one before. Ctrl-O
+    lists them all, with how much is new in each: the arrows and Enter go to
+    one, 'q' goes back. PgUp, PgDn and the arrows scroll; Ctrl-End goes back
+    to the newest line. The line is edited as at the prompt ('man intro'), but
+    Ctrl-C ends the program and Ctrl-U clears the line up to the cursor. A
+    line has 510 bytes at most.
 
 WHAT IT SHOWS
     All conversations are in one window, each line with where it belongs:

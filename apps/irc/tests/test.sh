@@ -17,11 +17,12 @@ mkdir "$work/root"
 
 # session <name> <level> <login the server takes, or ""> <keys> <the program's words...>: its screen and what it said.
 session() {
-    local at=$work/$1$2 level=$2 login=$3 keys=$4 status=0 server
+    local mem=208 at=$work/$1$2 level=$2 login=$3 keys=$4 status=0 server
     shift 4
+    [ "$level" = -O2 ] || mem=256               # only the other is what a board gets
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
-    MEM=$((184 << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
+    MEM=$((mem << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
         "out/irc$level" "$@" > "$at.out" 2>&1 || status=$?
     kill "$server" 2> /dev/null || true
     wait "$server" 2> /dev/null || true
@@ -124,10 +125,21 @@ one() {
     has "plain$l.out" "ended with 0"
     hasnt "plain$l.log" "CAP"
     # Back to the oldest line, which stays there while three more come; and a short log, which pgup leaves as it is.
-    session back "$l" "" "?logged_in pgup ?logged_in pgdn $(spell '/join #sos')?red $(spell many)?line_59 $(spell later)pgup*6 ?Welcome_to .1200 ?Welcome_to ctrl-o ?-!-_#sos ?late_2 $(spell /quit)" \
+    session back "$l" "" "?logged_in pgup ?logged_in pgdn $(spell '/join #sos')?red $(spell many)?line_59 $(spell later)pgup*6 ?Welcome_to .1200 ?Welcome_to ctrl-end ?late_2 $(spell /quit)" \
         -p -n ann irc.example
     has "back$l.out" "ended with 0"
-    session drop "$l" "" "?logged_in $(spell '/join #sos')?red $(spell drop)?disconnected ctrl-o ?-!-_#sos ctrl-q" -p -n ann irc.example
+    # The list: empty, then two; news comes while it is open, and Enter goes to the other one. A word is killed and put back.
+    session list "$l" "" "?logged_in ctrl-o ?none_yet q ?(no_channel) $(spell '/join #sos')?red $(spell '/query zed')?_zed_| ctrl-o ?conversations home show enter ?_#sos_| \
+$(spell 'later')ctrl-n ?_zed_| ctrl-o ?new show q w o r d ctrl-w ctrl-y ctrl-y enter ?you_said_wordword $(spell /quit)" -p -n ann irc.example
+    has "list$l.out" "ended with 0"
+    has "list$l.log" "PRIVMSG #sos later"
+    has "list$l.log" "PRIVMSG zed wordword"
+    # A typed line as long as the program takes, and one byte more.
+    session long "$l" "" "?logged_in $(spell '/join #sos')?red x*400 enter ?you_said y*511 enter ?too_long ctrl-u $(spell /quit)" -p -n ann irc.example
+    has "long$l.out" "ended with 0"
+    has "long$l.log" "PRIVMSG #sos $(printf 'x%.0s' $(seq 400))"
+    hasnt "long$l.log" "yy"
+    session drop "$l" "" "?logged_in $(spell '/join #sos')?red $(spell drop)?disconnected ctrl-o ?conversations q ?disconnected_| ctrl-q" -p -n ann irc.example
     has "drop$l.out" "ended with 0"
     session mute "$l" mute "?logging_in ctrl-q" -p -n ann irc.example
     has "mute$l.out" "ended with 0"

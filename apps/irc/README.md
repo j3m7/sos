@@ -23,7 +23,7 @@ It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once i
 for everyone. It needs a firmware with the command `secret` and without the built-in `irc` (with it, `pkg`
 refuses the package), and root has to open `/sys/bin/native` for the user (`man native`).
 
-**Memory:** it takes 184 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
+**Memory:** it takes 208 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
 and older lines go.
 
 ## Building it on the board
@@ -71,8 +71,8 @@ A line goes to the conversation named at the bottom. A line that begins with `/`
 | `/help` | this list |
 | `//text` | send a line that begins with `/` |
 
-Ctrl-N and Ctrl-P go to the next conversation and the one before, PgUp and PgDn scroll, Ctrl-U empties the line up to the cursor.
-Ctrl-C ends the program. The conversation at the bottom changes only when you change it, or when you get into the channel you
+Ctrl-N and Ctrl-P go to the next conversation and the one before; Ctrl-O lists them all to choose from. PgUp, PgDn and the arrows
+scroll, Ctrl-End goes back to the newest line, and the line is edited as at the prompt. Ctrl-C ends the program. The conversation at the bottom changes only when you change it, or when you get into the channel you
 asked for. It never changes under a line you are typing for another one.
 
 ## `irc_conf.c` and `setup.c`: the saved settings
@@ -84,6 +84,13 @@ rest is used. Root's programs run as "nobody", without a home, so root has no sa
 
 A server whose root isn't trusted: a program is told so only by the words of the error, which `irc.c` looks for to name
 the `tls roots add` command. `tests/test.sh` compares them with the firmware's.
+
+## `irc_view.c`: the screen
+
+The lines wrapped, the newest at the bottom, a status row, and the typed line: the built-in client's, over the full-screen toolkit
+(`src/edit/screen.h`), which `sdk/view` shows. The typed line is the shell's (`src/shell/lineedit.h`), 510 bytes long here
+(`LINEEDIT_MAX`). The list of conversations is `src/edit/list.h`, shown over it by `irc.c` while the connection goes on. Host tests
+(`tests/test_irc_view.c`) run it on a terminal emulator.
 
 ## `irc_msg.c`: messages
 

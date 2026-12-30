@@ -1583,6 +1583,13 @@ set(IRC_CLIENT_SRC ${SOS_ROOT}/apps/irc/irc_client.c ${SOS_ROOT}/apps/irc/irc_se
 add_executable(test_irc_client test_irc_client.c ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_client COMMAND test_irc_client)
+# irc_view.c: its screen, on a terminal emulator, with the typed line as long as the program has it.
+set(IRC_VIEW_SRC ${SOS_ROOT}/apps/irc/irc_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/prompt.c
+    ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c)
+add_executable(test_irc_view test_irc_view.c ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
+target_include_directories(test_irc_view PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
+target_compile_definitions(test_irc_view PRIVATE LINEEDIT_MAX=510)
+add_test(NAME irc_view COMMAND test_irc_view)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
@@ -3176,7 +3183,12 @@ endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_conf ${SOS_ROOT}/apps/irc/irc_conf.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
-sos_fuzz(irc_client ${IRC_CLIENT_SRC})
+sos_fuzz(irc_client ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
+foreach(t replay_irc_client fuzz_irc_client)
+    if (TARGET ${t})
+        target_compile_definitions(${t} PRIVATE LINEEDIT_MAX=510)
+    endif()
+endforeach()
 sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_conf INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)

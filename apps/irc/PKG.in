@@ -4,5 +4,5 @@ about: an IRC client: TLS, SASL with a stored secret, saved settings
 board: psram
 bin: irc sdk/out/irc
 tree: sdk/out/card/licences
-source: apps/irc apps/irc/README.md=README.md LICENSE src/shell/charwidth.c src/shell/charwidth.h src/shell/charwidth_table.h src/shell/termtext.c src/shell/termtext.h src/files/openfiles_abi.h src/core/utf8cut.h src/edit/taskscreen_abi.h src/native/abi.h src/net/progconn_abi.h
+source: apps/irc apps/irc/README.md=README.md LICENSE sdk/view src/edit/list.c src/edit/list.h src/edit/prompt.c src/edit/prompt.h src/edit/screen.c src/edit/screen.h src/edit/taskscreen_abi.h src/shell/keys.c src/shell/keys.h src/shell/lineedit.c src/shell/lineedit.h src/core/heaptag.h src/core/memlimit.h src/shell/charwidth.c src/shell/charwidth.h src/shell/charwidth_table.h src/shell/termtext.c src/shell/termtext.h src/files/openfiles_abi.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h
 source-with: cc

@@ -4,9 +4,9 @@
 // irc [setup | show | forget]
 // irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
 //
-// IRC as a program: its session and conversations (irc_session.c, irc_client.c), over the calls on connections and the
-// screen's. It was the first client of those calls (docs/design/program-net.md §10, step 4), and is small: no colours,
-// no list of conversations, and nothing said is kept. Alone it connects with the saved settings (setup.h). The password is the user's secret of that name (`secret add`), which core 0
+// IRC as a program: its session and conversations (irc_session.c, irc_client.c), over the calls on connections, and its
+// screen (irc_view.c) over sdk/view. It was the first client of those calls (docs/design/program-net.md §10, step 4), and is small: no colours,
+// and nothing said is kept. Alone it connects with the saved settings (setup.h). The password is the user's secret of that name (`secret add`), which core 0
 // sends: the program never has it.
 
 #include <errno.h>
@@ -16,27 +16,23 @@
 #include <string.h>
 #include <time.h>
 
-#include "core/utf8cut.h"
+#include "edit/list.h"
 #include "irc_client.h"
+#include "irc_view.h"
 #include "net/progconn_abi.h"
 #include "files/openfiles_abi.h"
 #include "native/abi.h"
-#include "screen.h"
 #include "setup.h"
-#include "shell/charwidth.h"
+#include "view.h"
 
-#define CTRL(c) ((c) & 0x1f)
-#define ROWS    200                     // of the terminal, at most
 #define TICK_MS 1000                    // the session's own times are looked at this often
 
 static irc_client_t client;
 static char lines[32 * 1024];
 static int conn = -1;
-static char typed[IRC_LINE_MAX + 1];    // UTF-8
-static size_t typed_len, cursor;
-static size_t up;                       // rows scrolled back
-static size_t drawn;                    // the log's end then
-static const char *state = "connecting";
+static irc_view_t view;
+static list_t list;                     // the conversations, over it
+static bool picking;                    // ... which is shown
 static irc_conf_t conf;
 static sos_secret_send_t login;
 static int login_at;
@@ -114,222 +110,130 @@ static void conn_error(void) {
     }
 }
 
-// --- the screen --------------------------------------------------------------------------------------
+// --- the conversations: a list over the screen ---------------------------------------------------------
 
-static size_t seq(const char *s) { return utf8_seq_len(*s); }
+static size_t row_count(void *ctx) { return ((irc_client_t *)ctx)->targets; }
 
-static int width(const char *s) {
-    unsigned char c = (unsigned char)*s;
-    if (c < 0x80)
-        return 1;
-    uint32_t cp = c & (0xffu >> (seq(s) + 1));
-    for (size_t i = 1; i < seq(s); i++)
-        cp = cp << 6 | ((unsigned char)s[i] & 0x3f);
-    return charwidth(cp);
+static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    const irc_target_t *t = &((irc_client_t *)ctx)->target[i];
+    char name[IRC_NAME_MAX], news[24] = "";
+    irc_plain_name(name, sizeof name, t->name);
+    if (t->unread)
+        snprintf(news, sizeof news, "%u new", t->unread);
+    size_t n = list_cell(out, cap, 0, name, cols > 60 ? 32 : cols / 2);
+    snprintf(out + n, cap - n, " %s%s", news, t->in ? "" : "(not in it)");
 }
 
-// Where the row starting at `at` ends: behind the last space that fits, or where the columns do.
-static size_t row_end(const char *s, size_t at, int cols) {
-    int col = 0;
-    size_t space = 0, p = at;
-    while (s[p]) {
-        int w = width(s + p);
-        if (col + w > cols)
-            return space ? space : p > at ? p : p + seq(s + p);
-        col += w;
-        p += seq(s + p);
-        if (s[p - 1] == ' ')
-            space = p;
-    }
-    return p;
+static unsigned row_attr(void *ctx, size_t i) { return ((irc_client_t *)ctx)->target[i].unread ? LIST_BOLD : 0; }
+
+static void pick(void) {
+    list_source_t src = { .count = row_count, .row = row_text, .attr = row_attr, .ctx = &client };
+    list_init(&list, "conversations", src, "");
+    list_set_empty(&list, "none yet: /join #channel");
+    list_set_status(&list, "Enter: go there, q: back");
+    if (client.current > 0)
+        list_goto(&list, (size_t)client.current);
+    picking = true;
 }
 
-typedef struct { const char *at; size_t n; } row_t;
-
-static size_t rows_of(const char *s, int cols) {
-    size_t n = 1;
-    for (size_t p = row_end(s, 0, cols); s[p]; n++)
-        p = row_end(s, p, cols);
-    return n;
-}
-
-// The rows above the status row, from the newest line back.
-static void draw_log(int rows, int cols) {
-    static row_t shown[ROWS];
-    size_t want = (size_t)rows, n = 0, end = irc_log_end(&client.log), at;
-    if (up) {                           // scrolled back: what is shown stays, and no further than the oldest row
-        size_t total = 0;
-        for (at = client.log.first; at < end; at += strlen(irc_log_line(&client.log, at)) + 1) {
-            size_t k = rows_of(irc_log_line(&client.log, at), cols);
-            total += k;
-            if (at >= drawn)
-                up += k;
-        }
-        size_t most = total > want ? total - want : 0;
-        if (up > most)
-            up = most;
+// A step of the connection, with the list's cursor kept on its conversation: others may go.
+static irc_state_t session_step(void) {
+    size_t at = picking ? list_cursor(&list) : LIST_NO_ROW, end = irc_log_end(&client.log);
+    char name[IRC_NAME_MAX] = "";
+    if (at < client.targets)
+        strcpy(name, client.target[at].name);
+    irc_state_t s = irc_session_step(&client.s, now_ms());
+    if (irc_log_end(&client.log) == end)
+        return s;
+    irc_view_log_changed(&view);
+    if (picking) {
+        size_t i = 0;
+        while (i < client.targets && strcmp(client.target[i].name, name))
+            i++;
+        list_changed(&list, i < client.targets ? i : LIST_KEEP);
     }
-    drawn = end;
-    size_t skip = up;
-    at = end;
-    while (n < want) {
-        size_t before = irc_log_before(&client.log, at);
-        if (before == at)
-            break;
-        at = before;
-        const char *s = irc_log_line(&client.log, at);
-        size_t start[IRC_LOG_LINE / 8 + 2], k = 0, p = 0;
-        do {
-            start[k++] = p;
-            p = row_end(s, p, cols);
-        } while (s[p] && k < sizeof start / sizeof *start - 1);
-        start[k] = p;
-        while (k-- && n < want) {
-            if (skip)
-                skip--;
-            else
-                shown[n++] = (row_t){ s + start[k], start[k + 1] - start[k] };
-        }
-    }
-    static char text[1024];
-    for (size_t r = 0; r < want; r++) {
-        screen_row((int)r);
-        if (r + n < want)
-            continue;
-        row_t w = shown[want - 1 - r];
-        size_t len = w.n < sizeof text - 1 ? w.n : sizeof text - 1;
-        memcpy(text, w.at, len);
-        text[len] = '\0';
-        screen_text(0, text);
-    }
-}
-
-static void draw(void) {
-    int rows, cols;
-    screen_size(&rows, &cols);
-    if (rows > ROWS)
-        rows = ROWS;
-    if (rows < 3 || cols < 10)
-        return;
-    draw_log(rows - 2, cols);
-    char name[IRC_NAME_MAX] = "(no channel)", nick[IRC_NAME_MAX], status[3 * IRC_NAME_MAX + 100];
-    int unread = 0;
-    if (client.current >= 0)
-        irc_plain_name(name, sizeof name, client.target[client.current].name);
-    irc_plain_name(nick, sizeof nick, client.s.nick);
-    for (unsigned i = 0; i < client.targets; i++)
-        unread += client.target[i].unread != 0;
-    int n = snprintf(status, sizeof status, " %s | %s on %s%s%s", name, nick, conf.host, *state ? " | " : "", state);
-    if (unread)
-        n += snprintf(status + n, sizeof status - (size_t)n, " | %d with news: Ctrl-N", unread);
-    if (up)
-        snprintf(status + n, sizeof status - (size_t)n, " | PgDn: newer");
-    screen_row(rows - 2);
-    screen_text(SCREEN_REVERSE, status);
-    // The typed line, from where the cursor's column is on the screen.
-    size_t from = 0;
-    int col = 0;
-    for (size_t p = 0; p < cursor; p += seq(typed + p))
-        col += width(typed + p);
-    while (col > cols - 4) {
-        col -= width(typed + from);
-        from += seq(typed + from);
-    }
-    screen_row(rows - 1);
-    screen_text(0, "> ");
-    screen_text(0, typed + from);
-    screen_cursor(rows - 1, 2 + col);
+    return s;
 }
 
 // --- keys --------------------------------------------------------------------------------------------
-
-static size_t back(size_t p) {
-    while (p && ((unsigned char)typed[--p] & 0xc0) == 0x80) {}
-    return p;
-}
-
-static void cut(size_t from, size_t to) {
-    memmove(typed + from, typed + to, typed_len - to + 1);
-    typed_len -= to - from;
-    cursor = from;
-}
-
-static void insert(uint32_t cp) {
-    char c[4];
-    size_t n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    if (typed_len + n >= sizeof typed)
-        return;
-    for (size_t i = n; i-- > 1; cp >>= 6)
-        c[i] = (char)(0x80 | (cp & 0x3f));
-    c[0] = (char)(n == 1 ? cp : (0xf00u >> n & 0xff) | cp);
-    memmove(typed + cursor + n, typed + cursor, typed_len - cursor + 1);
-    memcpy(typed + cursor, c, n);
-    typed_len += n;
-    cursor += n;
-}
 
 // False: done with.
 static bool leave(void) {
     if (client.s.st != IRC_S_READY || conn < 0)
         return false;
     irc_session_quit(&client.s, NULL, now_ms());
-    state = "leaving";
+    irc_view_state(&view, "leaving");
     return true;
-}
-
-static void channels(void) {
-    if (!client.targets)
-        irc_client_say(&client, "no conversations yet: /join #channel");
-    for (unsigned i = 0; i < client.targets; i++) {
-        char name[IRC_NAME_MAX], text[IRC_NAME_MAX + 40];
-        irc_plain_name(name, sizeof name, client.target[i].name);
-        snprintf(text, sizeof text, "%s%s", name, client.target[i].unread ? ", with news" : "");
-        irc_client_say(&client, text);
-    }
 }
 
 static bool enter(void) {
-    static char line[sizeof typed];
-    if (!typed_len)
+    static char line[LINEEDIT_MAX + 1];
+    if (!irc_view_line(&view, line)) {
+        prompt_message(&view.prompt, "the line is too long: not sent (Ctrl-U clears it)");
         return true;
-    memcpy(line, typed, typed_len + 1);
+    }
+    if (!line[0])
+        return true;
     irc_did_t did = irc_client_input(&client, line, now_ms());
+    irc_view_log_changed(&view);
+    if (did != IRC_KEEP) {
+        irc_view_clear_line(&view);
+        view.follow = true;
+    }
     if (did == IRC_SHOW_CHANNELS)
-        channels();
-    if (did != IRC_KEEP)
-        cut(0, typed_len);
-    up = 0;
+        pick();
     if (did == IRC_LEAVE && client.s.st == IRC_S_QUIT)
-        state = "leaving";
+        irc_view_state(&view, "leaving");
     return did != IRC_LEAVE || client.s.st == IRC_S_QUIT;
 }
 
+static void list_took(int k) {
+    list_action_t did = list_key(&list, k);
+    if (did == LIST_OPEN)
+        irc_client_go(&client, (int)list_cursor(&list));
+    if (did == LIST_OPEN || did == LIST_QUIT) {
+        picking = false;
+        irc_view_log_changed(&view);
+    }
+}
+
 static bool key(int k) {
-    int rows;
-    screen_size(&rows, NULL);
-    size_t page = rows > 4 ? (size_t)rows - 3 : 1;
-    switch (k) {
-    case '\r': case '\n':     return enter();
-    case CTRL('Q'):           return leave();
-    case CTRL('O'):           channels(); up = 0; break;
-    case CTRL('N'):           irc_client_turn(&client, 1); break;
-    case CTRL('P'):           irc_client_turn(&client, -1); break;
-    case CTRL('U'):           cut(0, cursor); break;
-    case 0x7f: case '\b':     if (cursor) cut(back(cursor), cursor); break;
-    case SCREEN_DELETE:       if (cursor < typed_len) cut(cursor, cursor + seq(typed + cursor)); break;
-    case SCREEN_LEFT:         cursor = back(cursor); break;
-    case SCREEN_RIGHT:        if (cursor < typed_len) cursor += seq(typed + cursor); break;
-    case SCREEN_HOME: case CTRL('A'): cursor = 0; break;
-    case SCREEN_END: case CTRL('E'):  cursor = typed_len; break;
-    case SCREEN_PGUP:         up += page; break;
-    case SCREEN_PGDN:         up = up > page ? up - page : 0; break;
-    default:
-        if (k >= SCREEN_CHAR && k < SCREEN_RESIZED)
-            insert((uint32_t)(k - SCREEN_CHAR));
-        else if (k >= ' ' && k < 0x7f)
-            insert((uint32_t)k);
+    if (picking)
+        return list_took(k), true;
+    switch (irc_view_key(&view, k)) {
+    case IRC_VIEW_ENTER:    return enter();
+    case IRC_VIEW_LEAVE:    return leave();
+    case IRC_VIEW_NEXT:     irc_client_turn(&client, 1); break;
+    case IRC_VIEW_PREV:     irc_client_turn(&client, -1); break;
+    case IRC_VIEW_CHANNELS: pick(); break;
+    case IRC_VIEW_NONE:     break;
     }
     return true;
+}
+
+// The screen as it is now, and all the keys there are. False: done with, or `why`.
+static bool show_and_keys(void) {
+    for (;;) {
+        if (view.behind) {
+            view.behind = false;
+            screen_changed(&view.scr);
+        }
+        int k = view_key(picking ? &list.scr : &view.scr, 0);
+        if (k == VIEW_FAILED) {
+            snprintf(why, sizeof why, "the screen: %s", strerror(errno));
+            return false;
+        }
+        if (k == KEYS_NONE)
+            return true;
+        if (k != KEY_RESIZED) {
+            if (!key(k))
+                return false;
+        } else if (picking) {
+            list_resize(&list, view_rows(), view_cols());
+        } else {
+            irc_view_resize(&view, view_rows(), view_cols());
+        }
+    }
 }
 
 // --- the run -----------------------------------------------------------------------------------------
@@ -355,18 +259,18 @@ static bool step(bool *started, bool *ready) {
             return true;
         irc_io_t io = { io_read, io_write, NULL, io_login };
         *started = true;
-        state = "logging in";
+        irc_view_state(&view, "logging in");
         irc_client_start(&client, &io, conf.nick, conf.user[0] ? conf.user : NULL, NULL, 0, now_ms());
     }
-    irc_state_t s = irc_session_step(&client.s, now_ms());
+    irc_state_t s = session_step();
     if (s == IRC_S_READY && !*ready) {
         *ready = true;
-        state = "";
         irc_client_say(&client, "logged in: /join #channel, /help");
+        irc_view_state(&view, "");
     } else if (s == IRC_S_FAILED && *ready) {
         irc_client_say(&client, irc_session_error(&client.s));
         irc_client_say(&client, "disconnected: Ctrl-Q leaves");
-        state = "disconnected";
+        irc_view_state(&view, "disconnected");
         call(SOS_CALL_CLOSE, conn, 0, 0);
         conn = -1;
     } else if (s == IRC_S_FAILED) {
@@ -437,12 +341,14 @@ int main(int argc, char **argv) {
         strcpy((char *)login.text + 1, conf.user);
         login.before = (uint16_t)(strlen(conf.user) + 2);
     }
-    if (screen_open(NULL, NULL) < 0) {
+    if (view_open() < 0) {
         perror("irc: screen");
         return 1;
     }
     irc_client_init(&client, lines, sizeof lines);
     strcpy(client.s.nick, conf.nick);
+    irc_view_init(&view, &client, conf.host);
+    irc_view_state(&view, "connecting");
     conn = call(SOS_CALL_CONNECT, ptr(&to), sizeof to, 0);
     bool started = false, ready = false, go = conn >= 0;
     if (!go)
@@ -450,14 +356,14 @@ int main(int argc, char **argv) {
     login.handle = conn;
     while (go) {
         stamp();
-        client.typing = typed_len != 0;
+        client.typing = view.edit.len != 0;
         if (!step(&started, &ready))
             break;
-        draw();
-        if (screen_show() < 0) {
-            snprintf(why, sizeof why, "the screen: %s", strerror(errno));
+        if (picking && list_busy(&list))
+            list_step(&list, view_now_us());
+        go = show_and_keys();
+        if (!go)
             break;
-        }
         sos_poll_t on[2] = { { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ }, { .handle = conn, .want = SOS_POLL_READ } };
         // Until it is open every state is news: a look now and then. A line that didn't fit waits for room.
         if (!started)
@@ -465,20 +371,14 @@ int main(int argc, char **argv) {
         else if (client.s.wire_len || client.s.login_due)
             on[1].want |= SOS_POLL_WRITE;
         uint32_t ms = now_ms();
-        int wait = started && irc_session_busy(&client.s, ms) && conn >= 0 ? 0 : TICK_MS;
+        int wait = (started && irc_session_busy(&client.s, ms) && conn >= 0) || (picking && list_busy(&list)) ? 0 : TICK_MS;
         int n = call(SOS_CALL_POLL, ptr(on), conn >= 0 ? 2 : 1, wait);
         if (n < 0) {
             snprintf(why, sizeof why, "waiting for the server: %s", strerror(-n));
             break;
         }
-        if (on[0].got)
-            for (int k; go && (k = screen_key(0)) != SCREEN_NO_KEY;) {
-                go = k >= 0 && key(k);
-                if (k < 0)
-                    snprintf(why, sizeof why, "the keys: %s", strerror(errno));
-            }
     }
-    screen_close();
+    view_close();
     if (why[0]) {
         fprintf(stderr, "irc: %s:%u: %s\n", conf.host, (unsigned)conf.port, why);
         if (untrusted)
