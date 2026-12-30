@@ -59,8 +59,8 @@ waits for longer or not at all, and nobody else notices.
 second in a script that computes, by the same alarm. `health` then looks at each script's beats and waits, and not at one record for all of core 1. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
 
 **Core 1's own stack gets smaller.** It is 36 KB, because scripts and card jobs run on it. In places mode the lowest 8 KB are the four places', and the loop above them needs little. A script brings its own stack (§5), so
-places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. How much the loop and its interrupts use
-isn't measured yet; `core1_stack_peak()` will say (§9, PR 3).
+places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. Measured on dev-4
+(2026-12-30, PR 3) after two and four programs, hostile ones and flash writes: the loop and its interrupts 344 bytes of their 4 KB, the deepest place 1,164 of its 2 KB.
 
 **The runner's stack for a script** goes from 4 KB to a place's 2 KB, with interrupts on top. For programs that is enough. For scripts it is measured in PR 4.
 
@@ -347,7 +347,6 @@ All as recommended:
 ## 13. Not verified
 
 - Every time and size marked as estimated, and all of §10's expectations for scripts: they come from programs' figures or from the model.
-- That the loop on core 1 needs no more than 4 KB above the four places.
 - That the coprocessor's six instructions keep a half-done operation while another script uses it in between. The SDK relies on that for an interrupt. The test with 1 to 200 cycles is there for it.
 - That nothing else in the interpreters or the C library holds state for one script only. The check after the link sees names, not what a function keeps for itself; script-box.md §12 has what is known.
 - How long core 0's pass gets with four scripts that all ask.

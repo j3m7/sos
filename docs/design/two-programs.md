@@ -23,7 +23,7 @@ Two native programs run at once. While one waits for a key, a file, the network 
 
 ## 2. The runner takes turns
 
-**To `core1.c` it stays one task.** The kind `native` holds core 1 as long as any program runs, and has two *places* for programs. Scripts, card jobs and parking
+**To `core1.c` it stays one task.** The places' kind (`places_kind`, core1_places.c) holds core 1 as long as any program runs, and has two *places* for programs. Scripts, card jobs and parking
 keep the rules they have. A second program is put into the free place of the running task; `core1_start()` isn't called for it.
 
 **Each place has a small stack for the runner,** 2 KB, at the bottom of core 1's (12 KB in all since 2026-12-30, 36 before). The code that serves a program's calls (`run_core1.c`) keeps its shape, with its waits as

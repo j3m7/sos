@@ -60,8 +60,10 @@ void log_msg(int priority, const char *fmt, ...) {
     va_end(ap);
 }
 
-void multicore_reset_core1(void) { resets++; }
-void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t len) { (void)entry, (void)stack, (void)len; }
+static size_t launched_with;
+static unsigned resets_ever, launched_after, resets_at_give;
+void multicore_reset_core1(void) { resets++; resets_ever++; }
+void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t len) { (void)entry, (void)stack; launched_with = len; launched_after = resets_ever; }
 bool multicore_lockout_ready(void) { return true; }
 bool flash_safe_execute_core_init(void) { return true; }
 bool is_spin_locked(unsigned lock) { return lock_held && lock == 7; }
@@ -100,7 +102,13 @@ static size_t stack_asked;
 static unsigned stack_gives;
 static _Alignas(32) uint8_t stack[65536], block[64], arena[256];
 void *heap_alloc_reserved(heap_tag_t tag, size_t n) { (void)tag; CHECK(n <= sizeof stack); stack_asked = n; return stack; }
-void heap_release(heap_tag_t tag, void *p) { (void)tag; stack_gives += p == stack; }
+void heap_release(heap_tag_t tag, void *p) {
+    (void)tag;
+    if (p == stack) {
+        stack_gives++;
+        resets_at_give = resets_ever;
+    }
+}
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *m) {
     (void)want;
     *m = (core1_mem_t){ .block = block, .block_len = sizeof block, .arena = arena, .arena_len = sizeof arena };
@@ -123,6 +131,7 @@ void core1_tick_start(void (*fn)(void)) { (void)fn; }
 void core1_tick_nothing(void) {}
 void core1_tick_stop(void) {}
 void core1_tick_off(void) {}
+static char checked[HEALTH_TEXT_MAX];   // what the `core1` check says runs
 static core1_user_end_t user_end;
 void core1_user_forget(void) { user_end = CORE1_USER_FINE; script_marked = false; }
 void core1_user_leave(void) { script_marked = true; box_ring(); }
@@ -138,7 +147,10 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t l
     (void)k, (void)arg, (void)low, (void)priv, (void)m;
     return CORE1_USER_FINE;
 }
-void bgcheck_judge_core1(bgcheck_core1_state_t *s, const bgcheck_core1_in_t *in, health_result_t *out) { (void)s, (void)in, (void)out; }
+void bgcheck_judge_core1(bgcheck_core1_state_t *s, const bgcheck_core1_in_t *in, health_result_t *out) {
+    (void)s, (void)out;
+    snprintf(checked, sizeof checked, "%s", in->name ? in->name : "");
+}
 
 // --- the kinds ----------------------------------------------------------------------------------------
 
@@ -291,6 +303,10 @@ TEST(the_list_of_what_runs) {
     CHECK(!core1_row(1, &r));
     CHECK(!strcmp(core1_task_name(), "native"));
     core1_place_t *q = begin_place("/two", cut_text2);
+    health_result_t h = {0};
+    void *state = NULL;
+    core1_check_step(&state, false, &h);
+    CHECK(!strcmp(checked, "several programs"));
     q->waiting = CORE1_WAIT_CORE0;
     now += 2000000;
     CHECK(core1_row(1, &r) && r.id == one + 1 && r.state == CORE1_ROW_ASKS && r.age_s == 2 && !core1_row(2, &r));
@@ -301,6 +317,8 @@ TEST(the_list_of_what_runs) {
     CHECK(core1_row(0, &r) && r.id == one && r.state == CORE1_ROW_ENDS);
     core1_place_give(p);
     CHECK(core1_row(0, &r) && r.id == one + 1 && core1_kill(one));
+    core1_check_step(&state, false, &h);
+    CHECK(!strcmp(checked, "/two"));
     q->waiting = CORE1_WAIT_NONE;
     q->state = CORE1_DONE;
     core1_place_give(q);
@@ -592,8 +610,11 @@ TEST(two_sizes_of_stack) {
     CHECK_EQ(stack_asked, large);
     over();
     stack_gives = 0;
+    unsigned before = resets_ever;
     core1_place_t *p = begin_place("/prog", cut_text);
     CHECK(stack_asked == small && stack_gives == 1);
+    CHECK(resets_at_give == before + 1 && launched_after == before + 1);        // off it first, and up again on the new one
+    CHECK_EQ(launched_with, CORE1_PLACES_STACK);
     core1_place_t *q = begin_place("/two", cut_text2);
     CHECK(core1_stack_take() && stack_asked == small && stack_gives == 1);      // in use: nobody takes it away
     CHECK(!core1_memory_take(&(core1_mem_want_t){0}));
@@ -605,7 +626,8 @@ TEST(two_sizes_of_stack) {
     p->state = CORE1_DONE;
     core1_place_give(p);
     begin(&script);
-    CHECK(stack_asked == large && stack_gives == 2);
+    CHECK(stack_asked == large && stack_gives == 2 && resets_at_give == before + 2);
+    CHECK_EQ(launched_with, CORE1_STACK + CORE1_STACK_PRIV);
     over();
 }
 
