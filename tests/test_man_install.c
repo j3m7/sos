@@ -806,14 +806,18 @@ TEST(a_download_is_written_in_blocks) {
     CHECK(file_is(CARD_MAN_ARCHIVE, arc) && exists(CARD_MAN_DIR "/long.txt"));
     int last = kept_writes;
     finish();
-    start();                                            // the last piece fails, after the answer's end
-    serve(arc);
-    kept_writes_ok = last - 1;
-    man("install");
-    CHECK(strstr(out, "nothing installed") != NULL);
-    CHECK(!exists(CARD_MAN_ARCHIVE) && !exists(CARD_MAN_DIR "/long.txt"));
-    CHECK_EQ(staged_left(), 0);
-    finish();
+    for (int ok = 0; ok < last; ok++) {                 // each fails, the last one after the answer's end
+        start();
+        serve(arc);
+        kept_writes_ok = ok;
+        man("install");
+        CHECK(strstr(out, "nothing installed") != NULL);
+        CHECK_EQ(kept_writes, ok + 1);
+        CHECK(!exists(CARD_MAN_ARCHIVE) && !exists(CARD_MAN_DIR "/long.txt"));
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(staged_left(), 0);
+        finish();
+    }
     free(arc.data);
     free(long_text);
 }

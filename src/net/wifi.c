@@ -869,9 +869,18 @@ static __attribute__((noinline)) bool take_networks(const sos_config_t *c, unsig
     return changed;
 }
 
+// Their passphrases and keys go from here too: take_networks() has them again when they are needed.
+static void drop_networks(void) {
+    cyw43_arch_lwip_begin();
+    wifi_psk_wipe(nets, sizeof(nets));
+    net_count = 0;
+    cyw43_arch_lwip_end();
+}
+
 // While the board runs a network of its own, or has none saved, the station has none: no address either,
 // or the routes, the tunnel and the board's own network would still count with it.
 static void be_quiet(void) {
+    drop_networks();
     struct netif *n = sta();
     cyw43_arch_lwip_begin();
     dhcp_release_and_stop(n);
@@ -886,11 +895,8 @@ static void begin_attempt(void) {
     const sos_config_t *c = settings();
     unsigned count = config_wifi_count(c);
     psk_drop();                         // it reads nets, which changes below
-    if (!count) {                       // none left: their passphrases and keys go from here too
-        cyw43_arch_lwip_begin();
-        wifi_psk_wipe(nets, sizeof(nets));
-        net_count = 0;
-        cyw43_arch_lwip_end();
+    if (!count) {
+        drop_networks();
         state = W_OFF;
         if (!wifi_ap_alone()) {
             be_quiet();
