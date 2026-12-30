@@ -3,11 +3,9 @@
 //
 // Message file names in the Maildir (docs/design/email-sync.md §4, P2): "<uid>.<uidvalidity>.sos"
 // plus Maildir's info part ":2,<flags>", in ASCII order (D draft, F flagged, R replied, S seen,
-// T trashed). The flags are the message's as `mail list` shows them: the server's as last seen
-// with a local change not yet sent applied. A flag change
-// renames the file. The state file stays the truth: it is saved first, and a name left behind (a
-// cut, a rename that failed, a Maildir client's rename) is found all the same (mail_rec_file(),
-// change.h) and put right by the next complete sync. The UID in the name finds a message's file
+// T trashed). The flags are the server's as last seen with a local change not yet sent applied. A
+// flag change renames the file, and a name left behind (a cut, a rename that failed, a Maildir
+// client's rename) is put right by the next complete sync. The UID in the name finds a message's file
 // without scanning the directory. Pure C, host-tested.
 
 #ifndef SOS_MAIL_MAILDIR_H

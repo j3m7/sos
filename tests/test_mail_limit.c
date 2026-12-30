@@ -68,7 +68,6 @@ TEST(each_word_of_a_limit_has_to_hold) {
     CHECK(mail_limit_check(most, &reads) == NULL);
 }
 
-
 TEST_MAIN(
     RUN(each_word_of_a_limit_has_to_hold);
 )
