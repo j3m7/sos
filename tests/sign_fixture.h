@@ -155,7 +155,7 @@ static bool is_made(const fs_cred_t *who, const char *path, const fs_id_t *made)
 const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
     return is_made(who, path, made) ? NULL : "another file is in the temporary file's place";
 }
-bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const char *path,
+bool files_remove_made(shell_t *to, const char *cmd, const fs_cred_t *who, const char *path,
                        const fs_id_t *made) {
     if (is_made(who, path, made)) {
         fs_remove(who, path);
@@ -163,9 +163,9 @@ bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const
     }
     fs_stat_t st;
     if (fs_stat(who, path, &st) == FS_NOENT)
-        shell_eprintf(sh, "%s: %s: the temporary file is gone\n", cmd, path);
+        shell_eprintf(to, "%s: %s: the temporary file is gone\n", cmd, path);
     else
-        shell_eprintf(sh, "%s: %s is left: another file is in the temporary file's place\n", cmd,
+        shell_eprintf(to, "%s: %s is left: another file is in the temporary file's place\n", cmd,
                       path);
     return false;
 }
