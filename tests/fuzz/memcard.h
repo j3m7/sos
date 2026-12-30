@@ -17,9 +17,14 @@
 
 #include <stdint.h>
 
+// The home of a session that isn't root (uid 65534), and all it may write: the top, /home and the
+// rest are root's at 0755, as on a real card.
+#define MEMCARD_HOME "/home/me"
+
 // Back to the starting card, all files and directories closed: /sys/log/syslog,
-// /var/conf/tls/roots.pem, /var/mail/work, /home/notes.txt, /up.txt, every entry dated
-// 2026-11-28 12:00 UTC, as is every file written later. Then fs_init() with the oracle's backend.
+// /var/conf/tls/roots.pem, /var/mail/work, /home/notes.txt, /home/me/up.txt, /up.txt, every entry
+// dated 2026-11-28 12:00 UTC, as is every file written later. Then fs_init() with the oracle's
+// backend.
 void memcard_reset(void);
 
 // The time a file's stat gives (UTC seconds), in place of 2026-11-28 12:00. It aborts for a path

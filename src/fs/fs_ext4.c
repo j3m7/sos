@@ -497,7 +497,10 @@ static void group_join(group_use_t use, size_t reserve) {
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        bool short_of = !room_for(reserve) || !heap_hold(call_needs());
+        // The budget only says here whether the group is committed first: a call that joins isn't
+        // refused by it. What the call may take is what the heap holds for it.
+        const size_t room = reserve == FS_EXT4_RESERVE_JOIN ? FS_EXT4_ROOM_JOIN : reserve;
+        bool short_of = !room_for(room) || !heap_hold(call_needs());
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of) {
@@ -1676,6 +1679,10 @@ static size_t name_hold(uint32_t dir, const char *name, bool is_mkdir) {
     // A split adds a block at the directory's end: the blocks its extent tree may take for that.
     uint32_t tree = 0;
     uint64_t end = ext4_inode_get_size(&fs->sb, ref.inode) / block_size;
+    // One without an index gets it when its only block is full: counted as an index that grows. A
+    // mkdir there was measured at 83,624 bytes, 344 under what is held for a split alone.
+    if (!fits && end == 1)
+        index_full = true;
     int r = fits ? EOK : ext4_extent_new_blocks(&ref, (ext4_lblk_t)end, &tree);
     // Each lookup in a tree of more than one level under the inode reads that many blocks more.
     size_t deep = 0;

@@ -48,9 +48,9 @@ static tarread_event_t sniff(shell_t *sh, tarread_t *r) {
     r->gz = gzipped(r->in_buf, r->in_len);
     r->eof = r->in_len < 2;                 // a 0- or 1-byte input: the parser says what's wrong
     if (r->gz) {
-        if (!heap_admits(gz_heap_sram() + TARREAD_KEEP) || !gz_init(&r->gzs)) {
+        if (!heap_admits(unz_heap_sram() + TARREAD_KEEP) || !unz_init(&r->unz)) {
             r->gz = false;
-            gz_end(&r->gzs);
+            unz_end(&r->unz);
             return fail(r, "not enough memory for gzip");
         }
         r->in_pos = 0;                      // in_len stays: the bytes read wait for the decoder
@@ -71,18 +71,21 @@ static uint8_t *window(tarread_t *r) {
 static tarread_event_t refill(shell_t *sh, tarread_t *r) {
     if (!r->cur_len)
         r->cur = window(r);                 // (with bytes in it, it is there: `gather`)
-    if (r->gz && (r->in_pos < r->in_len || gz_pending(&r->gzs))) {
+    if (r->gz && (r->in_pos < r->in_len || unz_pending(&r->unz))) {
         const uint8_t *in = r->in_buf + r->in_pos;
         size_t left = r->in_len - r->in_pos, made;
-        bool ok = gz_feed(&r->gzs, &in, &left, r->gz_buf + r->cur_len,
-                          sizeof(r->gz_buf) - r->cur_len, &made);
+        unz_result_t got = unz_feed(&r->unz, &in, &left, r->gz_buf + r->cur_len,
+                                    sizeof(r->gz_buf) - r->cur_len, &made);
+        if (got == UNZ_WAIT)
+            return TARREAD_DECODING;
+        bool ok = got == UNZ_OK;
         r->in_pos = r->in_len - left;
         r->cur_len += made;
         // (Not past the file's last bytes: they are written when they are here.)
         r->gather = ok && r->writing && r->cur_len < sizeof(r->gz_buf) &&
                     r->cur_len < r->tar.left;
         if (!ok && !r->cur_len)
-            return fail(r, r->gzs.error);
+            return fail(r, r->unz.error);
         return TARREAD_MORE;
     }
     if (r->gather && r->eof) {              // the archive's last bytes: no more will come
@@ -91,8 +94,8 @@ static tarread_event_t refill(shell_t *sh, tarread_t *r) {
             return TARREAD_MORE;
     }
     if (r->eof) {
-        if (r->gz && !gz_finish(&r->gzs))
-            return fail(r, r->gzs.error);
+        if (r->gz && !unz_finish(&r->unz))
+            return fail(r, r->unz.error);
         if (!r->draining && !tar_finish(&r->tar))
             return bad_header(r);
         return TARREAD_END;                 // one zero block and the end (GNU accepts it)
@@ -136,15 +139,15 @@ tarread_event_t tarread_step(shell_t *sh, tarread_t *r) {
         // behind. (Not after a decode error: what is here goes to the parser, then the error
         // is said.)
         if (r->writing && r->cur_len < r->tar.entry.size && r->cur != window(r) &&
-            !(r->gz && r->gzs.state == GZ_FAILED)) {
+            !(r->gz && r->unz.error)) {
             memmove(window(r), r->cur, r->cur_len);
             r->cur = window(r);
             r->gather = true;
         }
     }
     if (!r->cur_len || r->gather) {
-        if (r->gz && r->gzs.state == GZ_FAILED && !r->cur_len)
-            return fail(r, r->gzs.error);
+        if (r->gz && r->unz.error && !r->cur_len)
+            return fail(r, r->unz.error);
         return refill(sh, r);
     }
     switch (tar_feed(&r->tar, &r->cur, &r->cur_len)) {
@@ -187,10 +190,10 @@ bool tarread_open(shell_t *sh, tarread_t *r, const char *cmd, const fs_cred_t *w
         return false;
     }
     r->gz = gzipped(r->in_buf, br);
-    size_t need = gz_heap_sram();
+    size_t need = unz_heap_sram();
     bool room = !r->gz || heap_admits(need + TARREAD_KEEP);
     size_t free_now = heap_free();
-    if (r->gz && (!room || !gz_init(&r->gzs))) {
+    if (r->gz && (!room || !unz_init(&r->unz))) {
         shell_eprintf(sh, "%s: not enough memory: gzip needs %u KB more and keeps %u KB free; "
                          "%u KB free\n", cmd, (unsigned)(need / 1024), TARREAD_KEEP / 1024,
                      (unsigned)(free_now / 1024));
@@ -212,7 +215,7 @@ bool tarread_open(shell_t *sh, tarread_t *r, const char *cmd, const fs_cred_t *w
 
 void tarread_close(tarread_t *r) {
     if (r->gz)
-        gz_end(&r->gzs);
+        unz_end(&r->unz);
     if (r->opened)
         fs_close(&r->in);
     r->gz = r->opened = false;

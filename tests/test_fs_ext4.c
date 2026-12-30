@@ -2182,14 +2182,16 @@ TEST(listing_across_leaves_that_share_a_hash) {
 }
 
 // A directory without an index, as mke2fs leaves a card's root: it grows by a block without its
-// first one changing, and a listing just made remembers that one.
-TEST(listing_of_a_growing_directory_without_an_index) {
+// first one changing, on a volume without indexes, and a listing just made remembers that one; on
+// another it gets an index then, and the names are in other blocks.
+static void a_plain_directory_grows(bool gets_index) {
     setup();
     struct ext4_sblock *sb = &ext4_mount_fs("/")->sb;
     uint32_t features = sb->features_compatible;
     sb->features_compatible = features & ~(uint32_t)EXT4_FCOM_DIR_INDEX;
     CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
-    sb->features_compatible = features;
+    if (gets_index)
+        sb->features_compatible = features;
     char path[128];
     int wrong = 0;
     for (int i = 0; i < 120; i++) {
@@ -2202,11 +2204,17 @@ TEST(listing_of_a_growing_directory_without_an_index) {
     CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
     struct ext4_inode_ref ref;
     CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
-    CHECK(!ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX));
+    CHECK_EQ(ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX), gets_index);
     CHECK(ext4_inode_get_size(sb, ref.inode) > 4096);
     CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    sb->features_compatible = features;
+    CHECK_EQ(fs_mkdir(&FS_USER, "/e"), FS_OK);  // writes the superblock, with all its features
     fs_unmount();
     CHECK_EQ(fsck(), 0);
+}
+TEST(listing_of_a_growing_directory_without_an_index) {
+    a_plain_directory_grows(false);
+    a_plain_directory_grows(true);
 }
 
 // Files made in a leaf that was empty when the listing before passed it over: every file but
@@ -3565,7 +3573,7 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     fill_big();
     CHECK_EQ(write_file("/a", big, 9000), FS_OK);
     CHECK_EQ(commits(), 0);
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_JOIN - 1);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_ROOM_JOIN - 1);
     fs_err_t err = fs_mkdir(&FS_USER, "/d");
     CHECK(err == FS_OK || err == FS_NOMEM);
     CHECK_EQ(commits(), 1);
@@ -3573,6 +3581,27 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     ext4_mem_set_budget(0);
     power_cut();
     CHECK(holds("/a", 9000));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// Creates and removes share commits within the Pico 2 W's budget too.
+TEST(small_calls_share_commits) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    fill_big();
+    ext4_mem_set_budget(64u * 1024u);
+    char path[] = "/00";
+    for (int gone = 0; gone < 2; gone++) {
+        const uint32_t before = commits();
+        for (int i = 0; i < 40; i++) {
+            path[1] = (char)('0' + i / 10), path[2] = (char)('0' + i % 10);
+            CHECK_EQ(gone ? fs_remove(&FS_USER, path) : write_file(path, big, 1000), FS_OK);
+        }
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK(commits() - before <= (gone ? 20 : 8));
+    }
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
     fs_unmount();
     CHECK_EQ(fsck(), 0);
 }
@@ -4734,6 +4763,56 @@ TEST(grouped_allocation_failures) {
     CHECK_EQ(read_only, 0u);
 }
 
+// The same with the memory of a board without PSRAM, in a call that finds a group open: the group's
+// files are there afterwards.
+static void small_open_group(void) {
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    ext4_mem_set_budget(64u * 1024u);
+    for (char *q = (char[]){ "/pre0" }; q[4] < '3'; q[4]++) {
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_USER, q, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+}
+TEST(small_grouped_failures) {
+    unsigned cases = 0, read_only = 0;
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        setup_default();
+        ops[i].prep();
+        small_open_group();
+        uint64_t before = ramdisk_allocs;
+        CHECK_EQ(ops[i].run(), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        uint64_t allocs = ramdisk_allocs - before;
+        ext4_mem_set_budget(0);
+        for (uint64_t k = 1; k <= allocs; k++) {
+            setup_default();
+            ops[i].prep();
+            small_open_group();
+            ramdisk_alloc_fail_at = ramdisk_allocs + k;
+            fs_err_t err = ops[i].run();
+            if (err == FS_OK)
+                err = fs_sync_all();
+            ramdisk_alloc_fail_at = 0;
+            cases++;
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE || (err != FS_OK && err != FS_NOMEM)) {
+                fprintf(stderr, "%s, allocation %llu: %s, read-only %d\n", ops[i].name,
+                        (unsigned long long)k, fs_strerror(err), (int)fs_ext4_read_only());
+                read_only++;
+            }
+            ext4_mem_set_budget(0);
+            fs_stat_t st;
+            for (char *q = (char[]){ "/pre0" }; q[4] < '3'; q[4]++)
+                CHECK_EQ(fs_stat(&FS_USER, q, &st), FS_OK);
+            CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+        }
+    }
+    printf("  small grouped allocation failures: %u cases\n", cases);
+    CHECK_EQ(read_only, 0u);
+}
+
 // --- a soak's mix under the board's budget --------------------------------------------------
 
 // The permissions soak that put dev-1 (a 64 KB budget, writes grouped at 8 blocks) read-only: a
@@ -5289,7 +5368,7 @@ TEST(a_short_heap_refuses_a_call_at_its_start) {
 // for memory (#1580).
 TEST(a_failed_write_is_not_said_to_be_memory) {
     fill_big();
-    unsigned failed = 0, again = 0;
+    unsigned failed = 0;
     for (size_t op = 0; op < sizeof short_ops / sizeof short_ops[0]; op++) {
         for (size_t kb = 1; kb <= 81; kb += 8) {
             setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
@@ -5313,9 +5392,6 @@ TEST(a_failed_write_is_not_said_to_be_memory) {
             heap_has_all();
             ext4_mem_set_budget(0);
             if (ro) {
-                // A call that emptied the cache partway has it emptied again, by the next read that
-                // needs room: what it left there may not be on the card (decision 32).
-                again += fs_ext4_drained() && !rd.bd.drained;
                 press_cache();
                 CHECK(rd.bd.drained);
                 CHECK_EQ(cache_differs(), 0);
@@ -5327,7 +5403,40 @@ TEST(a_failed_write_is_not_said_to_be_memory) {
         }
     }
     CHECK(failed > 0);
-    CHECK(again > 0);
+}
+
+// The group's commit fails at a call's start, and the call reads on, down a path that fills the
+// cache: it empties the cache partway. The next read that needs room empties it again: what the call
+// left there may not be on the card (decision 32).
+TEST(a_cache_emptied_partway_is_emptied_again) {
+    fill_big();
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    ext4_mem_set_budget(64u * 1024u);
+    char path[64] = "/d";
+    CHECK_EQ(fs_mkdir(&FS_USER, path), FS_OK);
+    CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
+    CHECK_EQ(write_file("/d/state", "before", 6), FS_OK);
+    CHECK_EQ(write_file("/r", big + 1, 64u << 10), FS_OK);
+    for (unsigned i = 0; i < 12; i++) {
+        strcat(path, "/e");
+        CHECK_EQ(fs_mkdir(&FS_USER, path), FS_OK);
+    }
+    strcat(path, "/new");
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/d/log"), FS_OK);     // so a call that may allocate commits first
+    card_fails_writes();
+    const fs_err_t err = fs_mkdir(&FS_USER, path);
+    CHECK(err != FS_OK && err != FS_NOMEM);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    CHECK(fs_ext4_drained() && !rd.bd.drained);
+    card_works();
+    press_cache();
+    CHECK(rd.bd.drained);
+    CHECK_EQ(cache_differs(), 0);
+    writes_refused();
+    reads_go_on();
+    ext4_mem_set_budget(0);
+    recover_and_check();
 }
 
 // A tree for the cases below, committed, and the heap at its reserve with the cache given back; what
@@ -5795,6 +5904,63 @@ TEST(a_call_needs_no_more_than_it_holds) {
     printf("  at most %zu bytes at once\n", ms.peak);
     CHECK_EQ(failed, 0u);
     CHECK(ms.peak > 64u * 1024u);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
+// The same for a directory that comes without an index, one block, and gets one.
+TEST(an_index_is_made_in_what_is_held) {
+    ramdisk_t small = card_of(60ull << 30);
+    enum { DIRS = 24, FULL = 37 };              // names of 100 bytes in a block with "." and ".."
+    char a[160], b[160];
+    struct ext4_sblock *sb = &ext4_mount_fs("/")->sb;
+    const uint32_t features = sb->features_compatible;
+    sb->features_compatible = features & ~(uint32_t)EXT4_FCOM_DIR_INDEX;
+    for (unsigned d = 0; d < DIRS; d++) {
+        snprintf(a, sizeof a, "/p%02u", d);
+        CHECK_EQ(fs_mkdir(&FS_USER, a), FS_OK);
+        for (unsigned i = 0; i < FULL; i++) {
+            snprintf(a, sizeof a, "/p%02u/%0100u", d, i);
+            CHECK_EQ(write_file(a, "", 0), FS_OK);
+        }
+    }
+    sb->features_compatible = features;
+    ext4_mem_set_budget(64u * 1024u);
+    scatter_rand = 78;
+    unsigned failed = 0;
+    size_t peak[3] = {0};
+    for (unsigned d = 0; d < DIRS; d++) {
+        CHECK_EQ(write_file("/s", "", 0), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_cache_trim("/", true);
+        ext4_mem_reset_peak();
+        scatter_apart = 1;
+        scatter = true;
+        ramdisk_heap_closes = true;
+        snprintf(b, sizeof b, "/p%02u/%0*u", d, d % 2 ? 130 : 100, 1000u);
+        failed += (d % 3 == 0 ? fs_mkdir(&FS_USER, b)
+                   : d % 3 == 1 ? write_file(b, "", 0)
+                                : fs_rename(&FS_USER, "/s", b, 0)) != FS_OK;
+        failed += fs_sync_all() != FS_OK;
+        ext4_mem_stats_t ms;
+        ext4_mem_stats(&ms);
+        if (ms.peak > peak[d % 3])
+            peak[d % 3] = ms.peak;
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        scatter = false;
+        scatter_apart = 0;
+        snprintf(a, sizeof a, "/p%02u", d);
+        struct ext4_inode_ref ref;
+        CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), inode_of(a), &ref), EOK);
+        CHECK(ext4_inode_has_flag(ref.inode, EXT4_INODE_FLAG_INDEX));
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    }
+    printf("  a mkdir took %zu bytes, a create %zu, a move %zu\n", peak[0], peak[1], peak[2]);
+    CHECK_EQ(failed, 0u);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     ext4_mem_set_budget(0);
     fs_unmount();
@@ -6743,8 +6909,10 @@ TEST_MAIN(
     RUN(grouped_loss_is_counted_when_the_rules_commit_fails);
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
+    RUN(small_calls_share_commits);
     RUN(writes_share_commits_under_the_boards_budget);
     RUN(a_call_needs_no_more_than_it_holds);
+    RUN(an_index_is_made_in_what_is_held);
     RUN(writes_join_a_group_that_holds_blocks);
     RUN(small_writes_keep_to_the_groups_settings);
     RUN(no_joining_call_is_refused_under_the_boards_budget);
@@ -6792,8 +6960,10 @@ TEST_MAIN(
     RUN(grouped_call_refused_for_room_leaves_the_group);
     RUN(grouped_one_failure_in_a_nonjoining_calls_commit);
     RUN(grouped_allocation_failures);
+    RUN(small_grouped_failures);
     RUN(a_short_heap_refuses_a_call_at_its_start);
     RUN(a_failed_write_is_not_said_to_be_memory);
+    RUN(a_cache_emptied_partway_is_emptied_again);
     RUN(the_heaps_reserve_is_given_back_after_a_call);
     RUN(the_heaps_reserve_is_given_back_by_a_read_only_card);
     RUN(a_listing_at_the_heaps_reserve_reads_little_twice);
