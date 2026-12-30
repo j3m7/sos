@@ -8,7 +8,7 @@
 //   auth     /sys/log/auth.log         logins, passwords, every configuration change
 //   daemon   /sys/log/daemon.log       Wi-Fi, SSH server, time, HTTPS, SD card, chat
 //   user     /sys/log/user.log         Lua scripts, `logger`
-//   none     /sys/log/syslog           messages with no facility: the last resort
+//   none     /sys/log/kern.log         messages with no facility: SOS has none
 //
 // Each message goes to one file. Lines read "2026-11-26T14:03:12.345Z notice console: logged in"
 // (UTC), or "+12.345 ..." (seconds since boot) while the clock isn't set. The first lines a file
@@ -48,6 +48,7 @@
 #define LOGFILE_FLUSH_MS  5000      // the longest a line waits in a buffer
 #define LOGFILE_LINE_MAX  208       // time, level, a full log line, newline
 #define LOGFILE_FLUSHES_PER_POLL 2  // file writes in one main-loop pass, at most
+#define LOGFILE_FLUSH_MOST_MS 2000  // logfile_flush() begins no other round after this long
 #define LOGFILE_RETRY_MS  60000     // with no card mounted, try mounting one this often
 #define LOGFILE_RETRY_TEMP_MS 5000  // after a temporary failure, write again this long after it
 #define LOGFILE_SIZE_MAX  (1u << 20) // a file this large goes to <name>.1, clock or not (#493)
