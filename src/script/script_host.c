@@ -751,11 +751,12 @@ static void files_end(job_t *j) {
 }
 #else
 static bool serve_call(job_t *j) {
+    (void)j;
     req_error("unknown request");
     return true;
 }
 
-static void files_end(job_t *j) {}
+static void files_end(job_t *j) { (void)j; }
 #endif
 
 // A request about the card's files: answered, and true; false if it isn't one.
@@ -782,17 +783,19 @@ static void serve_hash_file(job_t *j) {
     req_error(SCRIPT_NO_CARD);
 }
 
-static void held_before(job_t *j) {}
-static void held_drop(job_t *j) {}
-static void cred_drop(job_t *j) {}
-static void held_idle(job_t *j) {}
-static void files_end(job_t *j) {}
+static void held_before(job_t *j) { (void)j; }
+static void held_drop(job_t *j) { (void)j; }
+static void cred_drop(job_t *j) { (void)j; }
+static void held_idle(job_t *j) { (void)j; }
+static void files_end(job_t *j) { (void)j; }
 static bool serve_call(job_t *j) {
+    (void)j;
     req_error(SCRIPT_NO_CARD);
     return true;
 }
 
 static bool serve_file(job_t *j) {
+    (void)j;
     switch (script_ans.type) {
     case LR_READ: case LR_WRITE: case LR_LIST: case LR_DIR_CLOSE: case LR_REMOVE:
     case LR_RENAME: case LR_STAT: case LR_SAME:
@@ -2277,13 +2280,13 @@ const char *script_host_start_bg(const script_lang_t *l, const char *path, const
         bg_name = name;
         files_home_dir(uid, name, home, sizeof(home));
     }
-    job_t *j;
+    job_t *j = NULL;
     const char *err = start_job(l, NULL, NULL, path, 0, NULL, home, true, tag, opts, &j);
     bool user_task = bg_uid != SHELL_UID_NOBODY;
     bg_uid = SHELL_UID_NOBODY;
     bg_name = "";
-    if (err)
-        return err;
+    if (err || !j)                      // never NULL without an error
+        return err ? err : SCRIPT_START_REFUSED;
     // A user's script writes to their cron.log (§8.1); nothing it prints reaches the board's log.
     j->to_file = user_task;
     j->file_failed = false;
@@ -2377,7 +2380,7 @@ bool script_host_row(unsigned i, core1_row_t *r) {
     if (j->input_asked && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
         r->state = CORE1_ROW_ASKS;
     r->mem_bytes = script_job.mem_limit;
-    snprintf(r->what, sizeof r->what, "%s%s", j->desc, words);
+    snprintf(r->what, sizeof r->what, "%.*s%s", (int)sizeof j->desc - 1, j->desc, words);
     return true;
 }
 
@@ -2509,8 +2512,10 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     // The flag is the running job's, so it changes only once this job has started: a rejected
     // second `lua` must not touch the first script's input (#482).
     bool piped = !bg && (code || file) && shell_input_piped(sh);
-    job_t *j;
+    job_t *j = NULL;
     err = start_job(l, sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, &o, &j);
+    if (!err && !j)                     // never: a start gives an error or a script
+        err = SCRIPT_START_REFUSED;
     if (err) {
         shell_eprintf(sh, "%s: %s\n", l->name, err);
         shell_job_failed(sh);
