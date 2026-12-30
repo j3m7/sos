@@ -5276,12 +5276,12 @@ static void poll_fg(shell_t *sh) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
     }
-    // A channel whose output is used up for this pass gives no input either (sshd.c's
-    // session_read()): there may be more of what is to be dropped.
-    if (sh->in.fresh && sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) {
-        sh->in.cut = true;
-        loop_due_now();
-    }
+    // A channel whose output is used up for this pass, or waits for its client, gives no input either
+    // (session_read(), ssh_session_read()): there may be more of what is to be dropped. Its room wakes
+    // the loop (io->room_wake).
+    if (sh->in.fresh)
+        sh->in.cut = (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
+                     (sh->io->out_backlog && sh->io->out_backlog(sh->ctx));
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&
         shell_now_us() - sh->term.width_asked_us >= WIDTH_WAIT_US)

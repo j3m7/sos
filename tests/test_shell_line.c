@@ -8674,7 +8674,9 @@ TEST(a_notice_does_not_take_the_place_of_the_sudo_line) {
 // Input held back because the pass's output was used up is dropped too, when it can be read.
 static int tight_space;
 static int tight_read(void *ctx, char *buf, int len) { return tight_space > 0 ? fake_read(ctx, buf, len) : 0; }
-static int tight_room(void *ctx) { (void)ctx; return tight_space; }
+static bool tight_queued;                   // by output still going out, not by the budget
+static int tight_room(void *ctx) { (void)ctx; return tight_queued ? 100 : tight_space; }
+static bool tight_backlog(void *ctx) { (void)ctx; return tight_queued && !tight_space; }
 static void tight_write(void *ctx, const char *buf, int len) {
     if (len > 1 && !memcmp(buf + len - 2, ": ", 2))
         tight_space = 0;                        // the question took the rest of the pass
@@ -8683,23 +8685,28 @@ static void tight_write(void *ctx, const char *buf, int len) {
 TEST(a_paste_cut_by_the_output_budget_is_not_the_answer) {
     static const shell_io_t io = {
         .name = "ssh", .read = tight_read, .write = tight_write, .logout = fake_logout,
-        .columns = fake_columns, .write_space = tight_room, .may_sudo = key_may_sudo,
+        .columns = fake_columns, .write_space = tight_room, .out_backlog = tight_backlog,
+        .may_sudo = key_may_sudo,
     };
-    start_sudo(&io);
-    tight_space = 4096;
-    char paste[120];
-    snprintf(paste, sizeof(paste), "sudo who\r%060d\rright\r", 0);
-    feed(paste);
-    CHECK(sh.ask.fn && fake.in_pos < strlen(paste));
-    tight_space = 4096;
-    shell_poll(&sh);
-    CHECK_EQ(fake.in_pos, strlen(paste));
-    CHECK(sh.ask.fn && sc_begun == 0 && sh.le.len == 0);
-    feed("right\r");
-    idle(6);
-    CHECK_EQ(sc_begun, 1);
-    CHECK_ACTED("r");
-    shell_end(&sh);
+    for (int q = 0; q < 2; q++) {
+        tight_queued = q;
+        start_sudo(&io);
+        tight_space = 4096;
+        char paste[120];
+        snprintf(paste, sizeof(paste), "sudo who\r%060d\rright\r", 0);
+        feed(paste);
+        CHECK(sh.ask.fn && fake.in_pos < strlen(paste));
+        shell_poll(&sh);                        // still no room
+        tight_space = 4096;
+        shell_poll(&sh);
+        CHECK_EQ(fake.in_pos, strlen(paste));
+        CHECK(sh.ask.fn && sc_begun == 0 && sh.le.len == 0);
+        feed("right\r");
+        idle(6);
+        CHECK_EQ(sc_begun, 1);
+        CHECK_ACTED("r");
+        shell_end(&sh);
+    }
 }
 
 // Tab after `sudo` offers root's words (never the console's), also after `sudo time`; without it, not.
