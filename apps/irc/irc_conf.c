@@ -86,7 +86,7 @@ static bool take(const char **p, const char *end, const char *key, char *out, si
 static const char *read_lines(const char *text, size_t n, irc_conf_t *c, bool *old) {
     static const char bad[] = "a line is missing, out of order or not in its one spelling";
     const char *p = text, *end = text + n;
-    char v[IRC_CONF_FILE_MAX], host[IRC_HOST_MAX + 1], server[IRC_HOST_MAX + 9], port[8], again[8];
+    char v[IRC_CONF_FILE_MAX], host[128 + 1], server[sizeof host + 8], port[8], again[8];
     if (!take(&p, end, "v", v, sizeof v) || strcmp(v, "1") != 0)
         return "not a version 1 settings file";
     if (!take(&p, end, "host", host, sizeof host) || strchr(host, ':') || !take(&p, end, "port", port, sizeof port))

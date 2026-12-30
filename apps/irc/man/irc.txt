@@ -18,7 +18,9 @@ DESCRIPTION
 
     'irc setup' asks for the server, your nickname and your account, and saves
     them; then 'irc' alone connects. Enter keeps what is there. 'irc show'
-    says what is saved, 'irc forget' removes it. Each user has their own.
+    says what is saved, 'irc forget' removes it. Each user has their own. For
+    an account it asks for the name of a stored secret, and says how to store
+    it.
 
     The connection uses TLS, on port 6697 unless you give another, and the
     server's certificate is checked. -p connects without TLS (port 6667): then
@@ -76,7 +78,8 @@ THE SAVED SETTINGS
     They are in irc.conf in your home directory, which only you can read, and
     hold the secret's name, never a password. The irc that was part of the
     firmware kept a sealed password there: that can't be carried over, so
-    store it with 'secret add'. The rest of such a file is used.
+    store it with 'secret add'. The rest of such a file is used,
+    unless the server's name is longer than 63 characters.
 
     Without a home directory there is no place to save them: give the server
     and the nickname each time. Root's programs run as "nobody", so root has
