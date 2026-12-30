@@ -112,9 +112,9 @@ if (seen EQUAL 0 AND "${objects}" MATCHES "/lua(-[0-9a-f]+)?/lvm\\.c\\.o")   # (
 endif()
 
 # What runs with privilege for a script must not follow the script's own pointer to its memory: core 0's
-# side, but for the one store before a start (script_host.c), and what the runner calls.
+# side of a script, the runner and what it calls, and the fault handler.
 foreach(o IN LISTS all)
-    if (o MATCHES "/src/script/script_runner\\.c\\.o$|/src/core/core1[a-z_]*\\.c\\.o$" AND NOT o MATCHES "/core1_wait\\.c")
+    if (o MATCHES "/src/script/script_(runner|host|mem|files|held)\\.c\\.o$|/src/core/(core1[a-z_]*|fault)\\.c\\.o$|/src/native/[a-z_]*\\.c\\.o$" AND NOT o MATCHES "/core1_wait\\.c")
         execute_process(COMMAND "${NM}" -u "${o}" OUTPUT_VARIABLE follows RESULT_VARIABLE status)
         if (NOT status EQUAL 0)
             fail("${o} can't be read (${NM}: ${status})")
@@ -124,6 +124,12 @@ foreach(o IN LISTS all)
         endif()
     endif()
 endforeach()
+
+# A script reaches its own language's statics only. The C library's wrappers in lua_fp.c serve both, so nothing
+# of that file may lie in Lua's part.
+if (map MATCHES "\n \\.core1_statics\\.lua[^\n]*[ \n]+0x[0-9a-f]+ +0x[0-9a-f]+ [^\n]*lua_fp\\.c\\.o")
+    fail("\n  lua_fp.c.o has a static in Lua's part, and Python runs its code too")
+endif()
 
 execute_process(COMMAND "${NM}" -u ${objects} OUTPUT_VARIABLE wanted RESULT_VARIABLE status)
 if (NOT status EQUAL 0)

@@ -34,8 +34,9 @@ typedef struct {
     _Alignas(8) uint8_t reserve[LUA_FP_RESERVE];
 } lua_fp_t;
 
-CORE1_STATIC_LUA static lua_fp_t *volatile fp;  // the running script's; NULL while none runs
-CORE1_STATIC_LUA static size_t last_peak;
+// Both every script's: Python uses the wrappers below too, and Lua's own part is out of its reach.
+CORE1_STATIC_SCRIPT static lua_fp_t *volatile fp;       // the running script's; NULL while none runs
+CORE1_STATIC_SCRIPT static size_t last_peak;
 // For a boxed task without such a state: Python's maths. Among the scripts' statics, which are cleared
 // before each script: the last one's error number is not the next one's to read.
 CORE1_STATIC_SCRIPT static int core1_errno;

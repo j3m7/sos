@@ -325,10 +325,14 @@ extern script_own_t script_own_static;
 #else
 // For the script's own code only: it is one of the script's statics, so the script can make it point
 // anywhere. Code with privilege, on either core, finds a script's memory through its own record of it
-// (script_host.c's job_t, the runner's core1_mem_t) and never through this.
-extern script_told_t *script_me;        // script_core1.c; core 0 sets it before the start
+// (script_host.c's job_t, the runner's core1_mem_t) and never through this; a check after every link
+// (cmake/core1-reads.cmake) refuses the name there.
+extern script_told_t *script_me;        // script_core1.c
 #define script_mine (script_me->own)
 #endif
+
+// Core 0, before a start and once the scripts' statics are cleared: where the script finds its memory.
+void script_core1_told(script_told_t *told);
 
 // The names the script's side uses (script_core1.c, a language's files).
 #define script_job      (script_me->job)

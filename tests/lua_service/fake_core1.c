@@ -24,8 +24,15 @@ const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
 // Core 1's half of the mailbox (script_core1.c's on the board).
+#if SCRIPT_IN_PIECE
 CORE1_STATIC_SCRIPT script_told_t *script_me;
 static script_told_t **const me_at = &script_me;
+void script_core1_told(script_told_t *told) { script_me = told; }
+#else                                   // the Pico 2 W's form
+CORE1_STATIC_SCRIPT script_own_t script_own_static;
+static char *const me_at[1];            // nothing there
+void script_core1_told(script_told_t *told) { (void)told; }
+#endif
 
 // Lua's own part, which only Lua uses: here for the scribbles and the check at a start.
 CORE1_STATIC_LUA uint32_t fake_core1_lua_part[16];
@@ -33,7 +40,9 @@ CORE1_STATIC_LUA uint32_t fake_core1_lua_part[16];
 static core1_mem_t memory;
 // Core 1's side goes by the memory it was given: script_me is one of a script's statics, and what
 // fake_core1_scribble() leaves in it must not matter to core 0.
+#if SCRIPT_IN_PIECE
 #define script_me ((script_told_t *)(void *)memory.told)
+#endif
 static const core1_kind_t *kind;
 static uint8_t stack[256];                  // core 1's: a body may lie there
 static fake_core1_source_fn source;
@@ -55,7 +64,10 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
         return "core 1 is running lua";
     // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()): only where its
     // own memory is.
-    assert(*me_at == script_me && script_me->own && !script_req.seq && !script_ans.path[0]);
+#if SCRIPT_IN_PIECE
+    assert(*me_at == script_me);
+#endif
+    assert(script_me->own == &script_mine[0] && !script_req.seq && !script_ans.path[0]);
     for (const char *p = __core1_script_start; p < __core1_script_end; p++)
         assert(!*p || (p >= (const char *)me_at && p < (const char *)(me_at + 1)));
     for (const char *p = __core1_lua_start; p < __core1_lua_end; p++)

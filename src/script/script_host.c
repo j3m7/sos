@@ -1306,9 +1306,7 @@ static const core1_mem_t *take_memory(job_t *j, uint32_t limit, bool psram, size
     j->ans = &j->told->ans;
     j->req = &j->own->req;
     j->left = &j->own->left;
-#if SCRIPT_IN_PIECE
-    script_me = j->told;                // after core1_statics_clear_scripts()
-#endif
+    script_core1_told(j->told);         // after core1_statics_clear_scripts()
     j->job->data = j->lang->req_data(mem);
     j->job->out = j->lang->out_buf(mem);
     *at = (char *)mem->block + own;

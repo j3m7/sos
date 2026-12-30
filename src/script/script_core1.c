@@ -27,6 +27,14 @@ CORE1_STATIC_SCRIPT script_own_t script_own_static;
 CORE1_STATIC_SCRIPT static uint32_t out_from;       // where it was when this script started, or last asked
 CORE1_STATIC_SCRIPT static bool http_open;      // core 0 holds a request whose body isn't all read
 
+void script_core1_told(script_told_t *told) {
+#if SCRIPT_IN_PIECE
+    script_me = told;
+#else
+    (void)told;                         // it is where it always is
+#endif
+}
+
 // --- the mailbox -----------------------------------------------------------------------------------------
 
 // Send the filled-in script_req and wait for core 0's answer. Core 0 always answers, so this
