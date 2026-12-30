@@ -451,11 +451,11 @@ tests `SOS_HAVE_AP` with `#if`; `version`, `health` and `sos.features()` show it
 |---|---|
 | starting and stopping the access point, `wifi ap` | the `ap` interface in routing and the filter (§5), with `dns` and `dhcp` as rule names |
 | the DHCP and DNS servers, their two UDP sockets, the DNS hook's table | the settings' fields (§9) |
-| the access point's health checks | |
+| the access point's health check, `wifi-ap` | |
 
 `MEMP_NUM_UDP_PCB` (`config/lwipopts.h`) is 8 today, 9 with WireGuard. The option adds 2.
-RAM: the leases (at most 16 × about 60 bytes), the two message buffers, the two sockets, about 2.5 KB,
-and one answer's pbuf at a time from lwIP's heap. Measured once built, on the Pico 2 W too.
+RAM: the leases and the DHCP server's other tables and buffer (2.3 KB) come from the heap when the network starts and go
+back when it stops. Each answer's packet is from lwIP's heap.
 
 ## 11. Defaults put to the user
 

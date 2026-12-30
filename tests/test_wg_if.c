@@ -678,6 +678,26 @@ TEST(a_late_response_counts) {
     CHECK_EQ(stats().tx_packets, 1);        // and what waited for it went out
 }
 
+// A refused response is told until a session comes up, not for good.
+TEST(a_refused_response_is_forgotten) {
+    setup();
+    up();
+    CHECK_EQ(send_inside(), ERR_OK);
+    drain();
+    size_t n;
+    uint8_t m[92];
+    CHECK(wgp_initiation(&peer, sent_msg(0, &n)));
+    peer.psk[0] ^= 1;
+    wgp_response(&peer, m, 77, 0x33);
+    peer.psk[0] ^= 1;
+    from_network(m, sizeof(m), 7);
+    drain();
+    CHECK_EQ(stats().bad_responses, 1);
+    CHECK_EQ(stats().state, WG_IF_TRYING);
+    answer_handshake();
+    CHECK_EQ(stats().bad_responses, 0);
+}
+
 // After a long time without Wi-Fi the peer is called again, not given up at once.
 TEST(wifi_away_for_long) {
     setup();
@@ -869,7 +889,7 @@ TEST_MAIN(RUN(refusals); RUN(first_packet_brings_the_session); RUN(ping_from_the
           RUN(waits_for_the_clock); RUN(given_up_packets_are_dropped); RUN(wifi_goes_and_comes);
           RUN(a_wifi_network_with_the_same_addresses); RUN(claimed_before_it_is_up);
           RUN(a_lease_with_the_same_addresses);
-          RUN(a_late_response_counts); RUN(wifi_away_for_long);
+          RUN(a_late_response_counts); RUN(a_refused_response_is_forgotten); RUN(wifi_away_for_long);
           RUN(old_keys_go); RUN(stamps_go_up_from_tunnel_to_tunnel); RUN(junk_takes_no_place);
           RUN(the_peer_restarts);
           RUN(the_peer_moves); RUN(nothing_in_the_clear); RUN(not_past_the_tunnel);

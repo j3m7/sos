@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A signing key read from its file (core/keyfile.h), for `verify`, `signkey` and `sign`. Both halves are
-// there in the end, and belong together. The key and the file's text are in SRAM, and wiped.
+// there in the end, and belong together. The key and the file's text are in SRAM, and wiped; the text is
+// freed as soon as it is read.
 
 #ifndef SOS_KEYLOAD_H
 #define SOS_KEYLOAD_H
@@ -17,7 +18,6 @@
 typedef struct {
     keyfile_t key;
     bool shared;                        // a private key that its group or others may read
-    uint8_t text[KEYFILE_MAX];
 } keyload_t;
 
 // The file at `path`, an absolute one, read as `who`. NULL, and why in *why.

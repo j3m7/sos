@@ -14,6 +14,7 @@
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/hmac.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
@@ -119,6 +120,7 @@ struct yield_server {
     SSL_CTX *ctx;
     SSL *ssl;
     BIO *in, *out;      // memory BIOs: from the client, for the client
+    unsigned char secret[32];   // yield_server_new_plain(): the server's first traffic secret
 };
 
 // A copy of x with one byte of the signature (the end of the DER) flipped.
@@ -208,6 +210,16 @@ int yield_server_give(yield_server_t *s, const char *buf, int sz) {
     return BIO_write(s->in, buf, sz);
 }
 
+int yield_server_send_n(yield_server_t *s, const void *data, int n) {
+    OPENSSL_BLOCK();
+    return SSL_write(s->ssl, data, n);
+}
+
+void yield_server_pad(yield_server_t *s, int to) {
+    OPENSSL_BLOCK();
+    SSL_set_block_padding(s->ssl, (size_t)to);
+}
+
 int yield_server_send(yield_server_t *s, const char *text) {
     OPENSSL_BLOCK();
     return SSL_write(s->ssl, text, (int)strlen(text));
@@ -222,13 +234,80 @@ int yield_server_recv(yield_server_t *s, char *buf, int sz) {
     return n;
 }
 
-int yield_server_key_update(yield_server_t *s) {
+static int key_update(yield_server_t *s, int kind) {
     OPENSSL_BLOCK();
-    if (SSL_key_update(s->ssl, SSL_KEY_UPDATE_REQUESTED) != 1)
+    if (SSL_key_update(s->ssl, kind) != 1)
         return 0;
     int ok = SSL_do_handshake(s->ssl) == 1;      // sends it
     ERR_clear_error();
     return ok;
+}
+
+int yield_server_key_update(yield_server_t *s) { return key_update(s, SSL_KEY_UPDATE_REQUESTED); }
+int yield_server_key_update_quiet(yield_server_t *s) {
+    return key_update(s, SSL_KEY_UPDATE_NOT_REQUESTED);
+}
+
+// The server's traffic secret, from OpenSSL's key log ("SERVER_TRAFFIC_SECRET_0 <random> <secret>").
+static void keep_secret(const SSL *ssl, const char *line) {
+    yield_server_t *s = SSL_get_app_data(ssl);
+    static const char name[] = "SERVER_TRAFFIC_SECRET_0 ";
+    if (strncmp(line, name, sizeof(name) - 1))
+        return;
+    const char *hex = strrchr(line, ' ') + 1;
+    for (size_t i = 0; i < sizeof(s->secret); i++) {
+        unsigned v = 0;
+        sscanf(hex + 2 * i, "%2x", &v);
+        s->secret[i] = (unsigned char)v;
+    }
+}
+
+yield_server_t *yield_server_new_plain(const yield_cert_t *chain, int n) {
+    yield_server_t *s = yield_server_new(chain, n, false);
+    OPENSSL_BLOCK();
+    SSL_set_app_data(s->ssl, s);
+    SSL_CTX_set_keylog_callback(s->ctx, keep_secret);
+    SSL_set_num_tickets(s->ssl, 0);
+    SSL_set_ciphersuites(s->ssl, "TLS_AES_128_GCM_SHA256");
+    return s;
+}
+
+// HKDF-Expand-Label (RFC 8446, section 7.1) with no context, up to one block of SHA-256.
+static void expand(const unsigned char secret[32], const char *label, unsigned char *out, int n) {
+    unsigned char info[64], block[32];
+    int l = snprintf((char *)info + 3, sizeof(info) - 3, "tls13 %s", label), at = 3 + l;
+    info[0] = 0;
+    info[1] = (unsigned char)n;
+    info[2] = (unsigned char)l;
+    info[at++] = 0;                 // the context's length
+    info[at++] = 1;                 // the block's number
+    HMAC(EVP_sha256(), secret, 32, info, (size_t)at, block, NULL);
+    memcpy(out, block, (size_t)n);
+}
+
+int yield_server_packed_updates(yield_server_t *s, int n, unsigned char *out, int cap) {
+    OPENSSL_BLOCK();
+    unsigned char key[16], iv[12];              // the record's number is 0: iv as it is
+    expand(s->secret, "key", key, sizeof(key));
+    expand(s->secret, "iv", iv, sizeof(iv));
+    int inner = 5 * n + 1, body = inner + 16, got = 0;
+    if (5 + body > cap)
+        return 0;
+    const unsigned char head[5] = {23, 3, 3, (unsigned char)(body >> 8), (unsigned char)body};
+    static const unsigned char update[5] = {24, 0, 0, 1, 0}, type = 22;
+    memcpy(out, head, sizeof(head));
+    EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
+    EVP_EncryptInit_ex(c, EVP_aes_128_gcm(), NULL, key, iv);
+    EVP_EncryptUpdate(c, NULL, &got, head, sizeof(head));
+    unsigned char *at = out + sizeof(head);
+    for (int i = 0; i < n; i++, at += got)
+        EVP_EncryptUpdate(c, at, &got, update, sizeof(update));
+    EVP_EncryptUpdate(c, at, &got, &type, 1);
+    EVP_EncryptFinal_ex(c, at + got, &got);
+    EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_GET_TAG, 16, out + sizeof(head) + inner);
+    EVP_CIPHER_CTX_free(c);
+    OPENSSL_GAVE(out, (size_t)(5 + body));
+    return 5 + body;
 }
 
 int yield_server_renegotiate(yield_server_t *s) {

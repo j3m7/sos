@@ -23,15 +23,15 @@ Two native programs run at once. While one waits for a key, a file, the network 
 
 ## 2. The runner takes turns
 
-**To `core1.c` it stays one task.** The kind `native` holds core 1 as long as any program runs, and has two *places* for programs. Scripts, card jobs and parking
+**To `core1.c` it stays one task.** The places' kind (`places_kind`, core1_places.c) holds core 1 as long as any program runs, and has two *places* for programs. Scripts, card jobs and parking
 keep the rules they have. A second program is put into the free place of the running task; `core1_start()` isn't called for it.
 
-**Each place has a small stack for the runner,** 2 KB, out of the 32 KB core 1 has already. The code that serves a program's calls (`run_core1.c`) keeps its shape, with its waits as
+**Each place has a small stack for the runner,** 2 KB, at the bottom of core 1's (12 KB in all since 2026-12-30, 36 before). The code that serves a program's calls (`run_core1.c`) keeps its shape, with its waits as
 loops. A wait hands over to the other place instead of putting core 1 to sleep. (The first draft turned every wait into a state; this is less new code for the same.)
 
 - **What the hand-over saves:** r4 to r11, lr, s16 to s31, the stack pointer and its limit. The limit is lifted first, then the pointer moves, then the new limit is set: an interrupt in between would fault otherwise.
 - **The loop that started the task stays on core 1's own stack:** it gives the turns, so a hand-over goes through it. Only it returns to `core1.c`, with the limit core 1 got at its launch. The two small stacks are for the places.
-- **How deep they get** is measured for each by itself. `core1_stack_peak()` looks from the bottom up and would take a small stack down there for 32 KB in use, so it has to know them.
+- **How deep they get** is measured for each by itself: `core1_stack_use()` gives the loop's part and the deepest place's (`mem` shows both).
 
 **When a program gives way:** at a call that has to wait; when the other one begins, is to end, or gets what it waited for; and after 10 ms, if the other one has something to do. Not at each call. Core 0 rings for what it has
 (`core1_place_news()`), and core 1's own timer rings the same bell for the end of a sleep and of the 10 ms, so a program that never makes a call is taken out as well (step 6). While the other place is empty, or waits for core 0,

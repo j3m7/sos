@@ -1489,6 +1489,7 @@ static const struct {
     // space), U+00A0 and U+3000 (spaces that don't separate words), U+FEFF; then a plain one.
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
+    {"/signs", {"a&b;c<d"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -2972,6 +2973,24 @@ TEST(wait_until_holds_a_foreground_job_until_its_time) {
     type("\x03");
     CHECK_EQ(nap_cancels, 1);
     CHECK(!sh.job.fn);
+}
+
+// Nothing behind it in the same input runs, as nothing after `exit` does on Linux.
+TEST(no_line_runs_after_a_logout) {
+    start(&io_plain);
+    feed("logout\rsecond\rthird\r");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 0);                    // (`logout` itself isn't counted here)
+    start(&io_plain);
+    feed("\x04" "second\r");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(n_executed, 0);
+    start(&io_plain);                           // typed ahead of a job's end
+    job_steps = 2;
+    type("job\rlogout\rsecond\rthird\r");
+    idle(8);
+    CHECK_EQ(fake.logouts, 1);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "job"));
 }
 
 // Ctrl-C ends the wait at once, as input does; typeahead doesn't (the job doesn't read it).
@@ -8032,17 +8051,19 @@ TEST(a_background_job_is_held_until_its_notice) {
     shell_end(&sh);
 }
 
-// `&` is a word of its own at the end, unquoted; anything else is the command's.
+// `&` is a word of its own at the end, unquoted. Any other bare one refuses the line (words.h).
 TEST(only_a_last_unquoted_word_and_sends_to_the_background) {
     start(&io_plain);
-    type("echo a& \r");                         // trailing spaces are trimmed: "echo a&"
-    CHECK_HAS("<echo a&>");
+    type("echo a& \r");
+    CHECK_HAS("& works only at the end of a line, after a space");
+    CHECK_LACKS("<echo");
     clear_out();
     type("echo '&'\r");
     CHECK_HAS("<echo &>");
     clear_out();
-    type("echo \\ &\r");                        // the word " &"
-    CHECK_HAS("<echo  &>");
+    type("echo \\ &\r");                        // the space is a word's, the & right after it
+    CHECK_HAS("& works only at the end of a line, after a space");
+    CHECK_LACKS("<echo");
     clear_out();
     type("&\r");
     CHECK_HAS("usage: <command>");
@@ -8478,6 +8499,10 @@ TEST(a_root_capture_is_roots) {
 static const char *sc_no;               // why no answer would be checked
 static int sc_steps, sc_begun, sc_aborts;
 static bool sc_right, sc_runs;
+static const char *sc_off;              // why it is off for a remembered password too
+static uint64_t sc_stamp;
+const char *sudocheck_off(void) { return sc_off; }
+uint64_t sudocheck_stamp(void) { return sc_stamp; }
 static char sc_got[64];
 const char *sudocheck_refused(char why[SUDOCHECK_WHY_MAX]) { (void)why; return sc_no; }
 const char *sudocheck_begin(const char *answer, char why[SUDOCHECK_WHY_MAX]) {
@@ -8519,7 +8544,8 @@ static void start_sudo(const shell_io_t *io) {
     start_alice();
     sh.io = io;
     key_ok = true;
-    sc_no = NULL;
+    sc_no = sc_off = NULL;
+    sc_stamp = 7;
     sc_begun = sc_aborts = 0;
     sc_runs = false;
     sc_got[0] = '\0';
@@ -8743,6 +8769,9 @@ TEST(home_tab) {
     type("cat \t");
     CHECK(line_is("cat \\~odd "));
     start_alice();
+    type("cat /signs/\t");                      // what the line would refuse goes in escaped
+    CHECK(line_is("cat /signs/a\\&b\\;c\\<d "));
+    start_alice();
     bn_tab = true;                              // an app by its path: file names follow
     type("~/tools/bn-x ~/no\t");
     CHECK(line_is("~/tools/bn-x ~/notes.txt "));
@@ -8892,6 +8921,7 @@ TEST(what_came_with_the_sudo_line_is_not_its_answer) {
     type("right\r");                            // typed now: it is
     idle(6);
     CHECK_ACTED("r");
+    type("sudo -k\r");
     memset(acted, 0, sizeof(acted));
     sc_begun = 0;
     type("job\r");
@@ -8992,6 +9022,192 @@ TEST(sudo_in_a_root_shell_asks_nothing) {
     CHECK_ACTED("r");
     CHECK(!sh.ask.fn && !sh.job.elevated);
     CHECK_HAS("who: root 0");
+    shell_end(&sh);
+}
+
+// --- the password, remembered for a minute (docs/design/sudo.md §5.5) ----------------------------
+
+#define SUDO_MINUTE 60000000ull
+// alice gave the password at 1 s, and her root line has run.
+static void start_remembered(void) {
+    start_sudo(&io_sudo);
+    fake_now_us = 1000000;
+    type("sudo who\r");
+    type("right\r");
+    idle(6);
+    CHECK_ACTED("r");
+    memset(acted, 0, sizeof(acted));
+    clear_out();
+}
+// Does `sudo who` run now without a question? If it asks, nothing has run, and the question is closed.
+static bool runs_unasked(void) {
+    memset(acted, 0, sizeof(acted));
+    int begun = sc_begun;
+    type("sudo who\r");
+    bool asked = sh.ask.fn != NULL;
+    CHECK(asked == !*acted && sc_begun == begun);
+    if (asked)
+        type("\x03");
+    CHECK(!sh.job.elevated && !shell_is_root(&sh));
+    memset(acted, 0, sizeof(acted));
+    return !asked;
+}
+
+TEST(sudo_asks_nothing_for_a_minute_from_the_last_line) {
+    start_remembered();
+    CHECK_ALICES();                             // the line between is hers
+    fake_now_us = 1000000 + SUDO_MINUTE - 1;
+    CHECK(runs_unasked());
+    fake_now_us += SUDO_MINUTE - 1;                  // that one began the minute again
+    CHECK(runs_unasked());
+    fake_now_us += SUDO_MINUTE;
+    CHECK(!runs_unasked());
+    CHECK(!runs_unasked());                     // the question alone gives nothing
+    shell_end(&sh);
+    // From the line's start: a root job longer than a minute leaves nothing.
+    start_remembered();
+    job_steps = 3;
+    type("sudo job\r");
+    fake_now_us += SUDO_MINUTE;
+    idle(6);
+    CHECK(!sh.job.fn && !runs_unasked());
+    shell_end(&sh);
+    // A line that fails has begun it again, one that is refused hasn't.
+    start_remembered();
+    fake_now_us += SUDO_MINUTE - 1;
+    type("sudo nosuchcommand\r");
+    fake_now_us += SUDO_MINUTE - 1;
+    type("sudo cd /\r");
+    CHECK_HAS("session's own");
+    fake_now_us += 1;
+    CHECK(!runs_unasked());
+    shell_end(&sh);
+}
+
+static void f_k(void) { type("sudo -k\r"); }
+static void f_k_and(void) { type("sudo -k &\r"); CHECK_HAS("usage: sudo <command line>"); }
+static void f_logout(void) { feed("logout\rwho\r"); CHECK_EQ(fake.logouts, 1); memset(acted, 0, sizeof(acted)); }
+static void f_password(void) { sc_stamp++; }
+static void f_left(void) { shell_left(&sh); }
+static void f_rebind(void) { shell_rebind(&sh, &io_sudo, &fake); }
+static void f_user(void) { shell_set_user(&sh, 1001, "bob"); shell_set_user(&sh, 1000, "alice"); }
+static void f_session(void) {
+    shell_end(&sh);
+    shell_bind(&sh, &io_sudo, &fake);
+    shell_set_user(&sh, 1000, "alice");
+}
+static void f_end(void) { shell_end(&sh); }
+static void f_bind(void) { shell_bind(&sh, &io_sudo, &fake); shell_set_user(&sh, 1000, "alice"); }
+static void f_key(void) { key_ok = false; type("sudo who\r"); key_ok = true; }
+static void f_off(void) { sc_off = "off"; type("sudo who\r"); CHECK_HAS("sudo: off\n"); sc_off = NULL; }
+
+TEST(each_way_the_remembered_password_is_forgotten) {
+    static void (*const ways[])(void) = {f_k, f_k_and, f_logout, f_password, f_left,
+                                         f_rebind, f_user, f_session, f_end, f_bind, f_key, f_off};
+    for (unsigned i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
+        start_remembered();
+        CHECK(runs_unasked());
+        ways[i]();
+        CHECK_ACTED("");
+        bool forgot = !runs_unasked();
+        if (!forgot)
+            fprintf(stderr, "  way %u\n", i);
+        CHECK(forgot);
+        shell_end(&sh);
+    }
+}
+
+// Only a right answer is remembered: not a wrong one, a cancelled check, or one whose key lost its right.
+TEST(only_a_right_answer_is_remembered) {
+    for (int k = 0; k < 3; k++) {
+        start_sudo(&io_sudo);
+        type("sudo who\r");
+        feed(k == 0 ? "wrong\r" : "right\r");
+        if (k == 1)
+            feed("\x03");
+        key_ok = k != 2;
+        idle(6);
+        key_ok = true;
+        CHECK_ACTED("");
+        CHECK(!runs_unasked());
+        shell_end(&sh);
+    }
+}
+
+// Nothing but a line typed at this prompt has it: another session of the same user, a script, a line
+// in its middle, a background job.
+TEST(nothing_else_has_the_remembered_password) {
+    start_remembered();
+    static shell_t other;
+    shell_init(&other, &io_sudo, &fake);
+    shell_set_user(&other, 1000, "alice");
+    CHECK(!other.sudo_until_us && sh.sudo_until_us);
+    shell_end(&other);
+    shell_forget(&other);
+    ff_put("/x.sh", "sudo who\n");
+    type("sh x.sh\r");
+    idle(6);
+    CHECK_ACTED("");
+    type("time sudo who\r");
+    type("who | sudo who\r");
+    CHECK(!strchr(acted, 'r') && !sh.ask.fn);
+    memset(acted, 0, sizeof(acted));
+    job_steps = 3;
+    type("job &\r");
+    CHECK(runs_unasked());
+    idle(6);
+    CHECK(!strchr(acted, 'r'));
+    CHECK_ALICES();
+    // Without a terminal it is refused all the same.
+    sh.io = &io_sudo_noterm;
+    memset(acted, 0, sizeof(acted));
+    type("sudo who\r");
+    CHECK_HAS("needs a terminal");
+    CHECK_ACTED("");
+    shell_end(&sh);
+}
+
+// Within the minute a pasted block's `sudo` lines run as typed ones do (§7), each line its own user's.
+TEST(a_paste_within_the_minute_runs) {
+    start_remembered();
+    feed("sudo who\rwho\rsudo who\r");
+    idle(4);
+    CHECK_ACTED("rur");
+    shell_end(&sh);
+}
+
+// A wait after someone's wrong answer, or their check, holds up a password, not a remembered one.
+TEST(a_remembered_password_waits_for_nobody) {
+    start_remembered();
+    log_init(&log_hooks);
+    log_set_history_level(SOS_LOG_DEBUG);
+    sc_no = "too soon after a wrong password";
+    CHECK(runs_unasked());
+    CHECK_EQ(logged("sudo: who (password remembered)"), 1);     // the log tells the two apart
+    sc_no = NULL;
+    type("sudo -k\r");
+    type("sudo who\r");
+    type("right\r");
+    idle(6);
+    CHECK_EQ(logged("sudo: who"), 2);
+    CHECK_EQ(logged("(password remembered)"), 1);
+    shell_end(&sh);
+}
+
+TEST(sudo_k_says_nothing_and_a_root_shell_takes_it) {
+    start_sudo(&io_sudo);
+    type("sudo -k\r");
+    CHECK(!strstr(fake.out, "usage") && !sh.ask.fn && !sh.job.failed);
+    type("sudo -k who\r");
+    CHECK_HAS("sudo -k ");
+    CHECK(!sh.ask.fn);
+    CHECK_ACTED("");
+    shell_set_user(&sh, SHELL_UID_ROOT, "root");
+    clear_out();
+    type("sudo -k\r");
+    CHECK_LACKS("usage");
+    CHECK_LACKS("unknown");
+    CHECK(!sh.sudo_until_us);
     shell_end(&sh);
 }
 
@@ -10554,6 +10770,39 @@ TEST(a_chain_refused_before_it_starts_is_a_failed_line) {
     }
 }
 
+// An operator of sh's that isn't here: nothing of the line runs, wherever it would (words.h).
+TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
+    start_alice();
+    n_executed = 0;
+    type("cp a b && cp c d\r");
+    CHECK_HAS("&& isn't supported: one command a line");
+    type("cp a b; cp c d\rcp a b & cp c d\r");
+    type("cp a b 2>/dev/null\rcp < a\rcp a b || cp c d\r");
+    type("time cp a b; cp c d\r");
+    CHECK_EQ(n_executed, 0);
+    type("cp 'a;b' 'c&&d'\r");
+    CHECK(n_executed == 1 && !strcmp(executed[0], "cp a;b c&&d"));
+    clear_out();
+    type("rejoin say 'a;b' 'x<y' z\r");        // for watch and cron: quoted again
+    CHECK_HAS("\n[say 'a;b' 'x<y' z]\n");
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why = NULL;
+    CHECK_EQ(capture("cp a b; cp c d", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(why && strstr(why, "; isn't supported"));
+    script_run(&io_plain, "say a\nsay b && say c\n");  // before the script's first line
+    CHECK_HAS("sh: x.sh:2: && isn't supported");
+    CHECK_LACKS("<say a>");
+    shell_end(&sh);
+    start_sudo(&io_sudo);                       // before the password
+    n_executed = 0;
+    type("sudo cp a b; cp c d\r");
+    CHECK_HAS("; isn't supported");
+    CHECK_LACKS("password");
+    CHECK_EQ(n_executed, 0);
+}
+
 // A line starting with '-' may fail; the script goes on, and doesn't fail for it.
 TEST(a_dash_line_may_fail) {
     script_run(&io_plain, "-fails\n  -  fails\nsay after\n");
@@ -10575,7 +10824,7 @@ TEST(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch) {
     CHECK(shell_sub_check_as(false, "say \"&\"  ", why, sizeof(why)) == NULL);
     CHECK(shell_sub_check_as(false, "say a &", why, sizeof(why)) != NULL);
     CHECK(shell_sub_check_as(false, "say a &  ", why, sizeof(why)) != NULL);
-    CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) == NULL);  // the word " &"
+    CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) != NULL);  // sh's operator
     CHECK(shell_sub_check_as(false, "kill 104", why, sizeof(why)) == NULL);             // cron's look
     CHECK(shell_sub_check_as(false, "kill '%1'", why, sizeof(why)) != NULL);
     script_run(&io_plain, "kill 104\n");
@@ -12802,6 +13051,7 @@ TEST_MAIN(
     RUN(backspace_on_empty_line_does_nothing);
     RUN(ctrl_c_discards_the_line);
     RUN(ctrl_d_on_empty_line_logs_out);
+    RUN(no_line_runs_after_a_logout);
     RUN(ctrl_d_with_text_is_ignored);
     RUN(ctrl_d_on_console_explains);
     RUN(logout_uses_channel);
@@ -13125,6 +13375,7 @@ TEST_MAIN(
     RUN(home_keeps_the_lines_limit);
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
+    RUN(a_line_with_an_operator_we_dont_have_runs_nothing);
     RUN(home_tab);
     RUN(sudo_runs_one_line_after_the_password);
     RUN(sudo_without_the_right_password_runs_nothing);
@@ -13134,6 +13385,13 @@ TEST_MAIN(
     RUN(a_notice_does_not_take_the_place_of_the_sudo_line);
     RUN(a_paste_cut_by_the_output_budget_is_not_the_answer);
     RUN(sudo_in_a_root_shell_asks_nothing);
+    RUN(sudo_asks_nothing_for_a_minute_from_the_last_line);
+    RUN(each_way_the_remembered_password_is_forgotten);
+    RUN(only_a_right_answer_is_remembered);
+    RUN(nothing_else_has_the_remembered_password);
+    RUN(a_paste_within_the_minute_runs);
+    RUN(a_remembered_password_waits_for_nobody);
+    RUN(sudo_k_says_nothing_and_a_root_shell_takes_it);
     RUN(needs_root_names_sudo_where_it_works);
     RUN(a_dropped_connection_ends_what_a_root_line_could_be_told);
     RUN(killing_a_stopped_job_cancels_its_question);

@@ -138,9 +138,8 @@ File SHA-256: 15:71:A0:3B:4B:28:5E:28:10:62:93:CD:24:14:B2:18:72:4C:9C:68:DA:87:
   loses time sync and Let's Encrypt sites when it gets newer firmware. Make a new one and put it on
   the board (`just provision-files <host> --replace-roots`, then `tls roots approve` as root), or run
   `tls roots add` for each.
-- **It replaces the board's file.** `mv` refuses a name that's taken, so on a board that has
-  `/var/conf/tls/roots.pem`, `rm` it first (as root); roots added there with `tls roots
-  add` go with it, unless your list names them.
+- **It replaces the board's file.** `mv` takes the place of a `/var/conf/tls/roots.pem` that is
+  there, and roots added there with `tls roots add` go with it, unless your list names them.
 - The same computer, CA package and list give the same file and hash each time. After an
   update of the CA package, run it again to see whether a listed root has gone.
 - **Checked against the board's TLS code.** The host tests (`just test -R root_bundle`) load

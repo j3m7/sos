@@ -182,9 +182,9 @@ static const count_t expected[] = {
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/sudo.c", 0, 0, 1, 0, 0},               // a root login's `sudo` asks nothing
-    {"shell/shell_core.c", 0, 0, 4, 0, 3},         // the prompt's # or >; whether a question is root's;
+    {"shell/shell_core.c", 0, 0, 4, 0, 4},         // the prompt's # or >; whether a question is root's;
                                                    // `sudo <app>` says whose the app is; a root login's
-                                                   // `sudo` outlives its connection; the lock, logout with jobs, bind
+                                                   // `sudo` outlives its connection; the lock, logout with jobs, what is typed behind a logout, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
     {"shell/pin_cmd.c", 0, 0, 1, 1, 0},
     {"main.c", 0, 0, 0, 0, 1},                     // the console's channel
@@ -607,7 +607,7 @@ static int visit_savers(const char *path, const struct stat *st, int type, struc
         "settings_change(", "settings_set(", "settings_set_array(", "settings_set_bytes(",
         "settings_take_away(", "settings_make_owner(", "certstore_pin(",
         "settings_identity_change(", "settings_network_change(", "settings_network_replace(",
-        "settings_console_set_password(",
+        "settings_console_set_password(", "settings_save_again(",
     };
     char *code = code_of(path);
     CHECK(code != NULL);
@@ -780,7 +780,7 @@ typedef struct {
 } record_row_t;
 
 static const record_row_t record_expected[] = {
-    {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, NULL)"},
+    {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, (void *)(uintptr_t)health_job_id())"},
     {"shell/shell.c", "log: rotation asked", "logfile_rotate()"},
     {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
     {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},

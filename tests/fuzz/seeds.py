@@ -219,6 +219,7 @@ def words():
     write("words", "lua", b"lua -e 'print(\"hi\" .. 1 > 0)' > /out")
     write("words", "glob", b"cat /sys/log/*.log b?t '*.q' x\\* \"y?\"* caf\xc3\xa9* .*")
     write("words", "home", b"cp ~/a ~ '~/b' \\~ ~\"/c\" ~bob x/~ ./~|tee ~/d>~")
+    write("words", "operators", b"a 2>&1 ';' \\< x&y || b; c && d < e &")
     write("words", "errors", b"wall don't \\")
 
 

@@ -82,13 +82,13 @@ After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after
 any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
 goes on inside it); cd and mkdir offer directories only. After a '|' it completes the stage names
 (grep, head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is
-text, and quoted words count as what they spell. A name with a space (or a quote, '\', '|', '>') is
-inserted escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as it is
-and the quote is left open for you to close: "cat 'my f" Tab gives "cat 'my file.txt". Case counts,
-as on the card itself (a name is its bytes); names with control characters or invalid UTF-8, with a
-space at either end or two in a row, aren't offered (a wildcard reaches them: 'rm bad?name'), and
-Tab doesn't mount the card. In a directory of more than 256 entries it lists what it read and says
-there is more.
+text, and quoted words count as what they spell. A name with a space (or a quote, or one of \ | > <
+& ;) goes in escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as it
+is and the quote is left open for you to close: "cat 'my f" Tab gives "cat 'my file.txt". Case
+counts, as on the card itself (a name is its bytes); names with control characters or invalid
+UTF-8, with a space at either end or two in a row, aren't offered (a wildcard reaches them: 'rm
+bad?name'), and Tab doesn't mount the card. In a directory of more than 256 entries it lists what
+it read and says there is more.
 
 At the question for a Wi-Fi network's name ('wifi set', 'wifi add', setup), Tab completes the names
 of the networks around, strongest first, and a second Tab lists them with their signal. They come
@@ -171,7 +171,7 @@ pasted are left out.
 | `ssh`<br>`ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]`<br>`ssh -O exit    (whoever made the connection, root)` | any | a shell or a command on another machine; the SSH server's status ([page](../man/ssh.txt)) |
 | `ssh-keygen [-f]`<br>`ssh-keygen -y \| -l`<br>`ssh-keygen -F <host>[:<port>]`<br>`ssh-keygen -R <host>[:<port>]` | any | your key for logging in to other machines, and known hosts ([page](../man/ssh-keygen.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
-| `sudo <command line>` | any | run one command line as root, after the console password ([page](../man/sudo.txt)) |
+| `sudo <command line>`<br>`sudo -k` | any | run one command line as root, after the console password ([page](../man/sudo.txt)) |
 | `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
@@ -255,7 +255,7 @@ pasted are left out.
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...` | any | print files ([page](../man/cat.txt)) |
 | `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
-| `mv <from> <to>`<br>`mv <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
+| `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-v] <path>...`<br>`rm -r [-v] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
 | `chmod [-R] <mode> <path>...` | any | change the mode of files and directories on the SD card ([page](../man/chmod.txt)) |

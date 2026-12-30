@@ -16,6 +16,7 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssh/ssh.h>
 
+#include "core/health.h"
 #include "core/keyprov.h"
 #include "core/loopwake.h"
 #include "core/random.h"
@@ -236,6 +237,8 @@ bool random_bytes(void *ctx, uint8_t *o, size_t len) {
         *o++ = (uint8_t)(n += 37);
     return true;
 }
+static const char *check_failed;        // the self-check that allows no new keys
+const char *health_keys_ready(uint32_t gates) { return gates & HEALTH_GATE_KEYS ? check_failed : NULL; }
 void log_msg(int pri, const char *fmt, ...) { (void)pri; (void)fmt; }
 
 static const fs_cred_t cred_alice = {.uid = 1000, .gid = 1000}, cred_bob = {.uid = 1001, .gid = 1001};
@@ -383,6 +386,7 @@ static void answer_only(shell_t *sh, const char *a) {
         f(sh, buf, sh->ask.arg);
 }
 
+static bool kept;                           // the last answer was still in the shell's line afterwards
 static void answer(shell_t *sh, const char *a) {
     static char buf[200];
     shell_answer_fn f = sh->ask.fn;
@@ -395,6 +399,7 @@ static void answer(shell_t *sh, const char *a) {
     if (a)
         snprintf(buf, sizeof(buf), "%s", a);
     f(sh, a ? buf : NULL, sh->ask.arg);
+    kept = a && strstr(buf, a) != NULL;
     pump(sh);
 }
 
@@ -466,8 +471,10 @@ TEST(the_first_connection_asks_and_the_next_doesnt) {
     CHECK_EQ(mode(KNOWN, 1000), 0600);
     CHECK_EQ(mode("/home/alice/.ssh", 1000), 0700);
     answer(&alice, "wrong");
+    CHECK(!kept);
     SAYS("Wrong password.");
     answer(&alice, "sesame");
+    CHECK(!kept);
     CHECK_EQ(rig_logins, 1);
     CHECK(strstr(record, "ssh: to alice@nas.example.org: logged in (password)"));
     CHECK(!strstr(record, "sesame"));
@@ -571,6 +578,51 @@ TEST(a_file_that_cant_be_trusted_refuses) {
     CHECK(failed && !asked(&alice));
     SAYS("refused: its key can't be checked");
     LOGGED("refused: its key can't be checked");
+    CHECK_EQ(rig_open, 0);
+}
+
+// The known hosts are read whole: a file of 128 KB is, a larger one isn't used, and none grows over it.
+TEST(a_file_too_large_refuses) {
+    start();
+    static char big[SSHC_KNOWN_FILE_MAX + 2];
+    memset(big, '\n', sizeof(big) - 1);
+    memcpy(big, OTHER, sizeof(OTHER) - 1);
+    put_known(big, 0600);
+    type(&alice, "ssh nas.example.org true");
+    CHECK(failed && !asked(&alice));
+    SAYS("it is larger than 128 KB");
+    LOGGED("refused: its key can't be checked");
+    type(&alice, "ssh-keygen -F nas.example.org");
+    CHECK(failed && !out[0]);
+    SAYS("it is larger than 128 KB");
+    type(&alice, "ssh-keygen -R nas.example.org");
+    CHECK(failed);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, KNOWN, &st), FS_OK);
+    CHECK_EQ(st.size, sizeof(big) - 1);
+    CHECK(!file(KNOWN ".part")[0]);
+    CHECK_EQ(fs_mem_open_files(), 0);
+
+    big[SSHC_KNOWN_FILE_MAX] = '\0';
+    put_known(big, 0600);
+    type(&alice, "ssh-keygen -F nas.example.org");
+    CHECK(!failed && !strcmp(out, OTHER));
+    SERVER();
+    type(&alice, "ssh b.example.org true");         // not known, and there is no room for it
+    answer(&alice, "yes");
+    CHECK(failed && !asked(&alice));
+    SAYS("it is larger than 128 KB");
+    // The rest is kept as it is, and written in chunks of 512 bytes.
+    unsigned long writes = fs_mem_calls(FS_MEM_WRITE);
+    type(&alice, "ssh-keygen -R nas.example.org");
+    CHECK(!failed);
+    CHECK(fs_mem_calls(FS_MEM_WRITE) - writes <= SSHC_KNOWN_FILE_MAX / 512);
+    static char left[sizeof(big)];
+    size_t n = 0;
+    CHECK_EQ(fs_mem_get(KNOWN, left, sizeof(left), &n), FS_OK);
+    CHECK_EQ(n, SSHC_KNOWN_FILE_MAX - (sizeof(OTHER) - 1));
+    CHECK(!memcmp(left, big + sizeof(OTHER) - 1, n));
+    CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(rig_open, 0);
 }
 
@@ -938,6 +990,25 @@ TEST(a_key_is_made_once_and_only_shown_in_public) {
     CHECK(failed);
     SAYS("no owner secret");
     have_owner = true;
+}
+
+TEST(no_key_is_made_while_a_self_check_fails) {
+    start();
+    check_failed = "trng";
+    type(&alice, "ssh-keygen");
+    CHECK(failed && !file(KEY)[0]);
+    SAYS("health check trng failed: no key is made");
+    check_failed = NULL;
+    type(&alice, "ssh-keygen");
+    CHECK(!failed);
+    char first[600];
+    snprintf(first, sizeof(first), "%s", file(KEY));
+    check_failed = "trng";
+    type(&alice, "ssh-keygen -f");
+    CHECK(failed && !strcmp(first, file(KEY)));
+    type(&alice, "ssh-keygen -y");      // showing it needs no random numbers
+    CHECK(!failed);
+    check_failed = NULL;
 }
 
 TEST(a_key_logs_in_and_one_that_doesnt_open_is_said) {
@@ -1524,6 +1595,7 @@ TEST_MAIN(
     RUN(the_first_connection_asks_and_the_next_doesnt);
     RUN(a_changed_key_is_refused_whatever_is_typed);
     RUN(a_file_that_cant_be_trusted_refuses);
+    RUN(a_file_too_large_refuses);
     RUN(a_key_that_cant_be_kept_isnt_trusted);
     RUN(nobody_to_ask_is_a_refusal);
     RUN(without_a_card_only_root_on_the_console_goes_on);
@@ -1532,6 +1604,7 @@ TEST_MAIN(
     RUN(a_question_nobody_answers_ends_it);
     RUN(what_is_typed_wrong_is_said);
     RUN(a_key_is_made_once_and_only_shown_in_public);
+    RUN(no_key_is_made_while_a_self_check_fails);
     RUN(a_key_logs_in_and_one_that_doesnt_open_is_said);
     RUN(what_scp_doesnt_do_is_said);
     RUN(a_command_runs_on_a_real_server);

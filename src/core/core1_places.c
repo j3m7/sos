@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Core 0's side of core/core1_places.h: the memory, the stop and the end of each program on core 1. What the commands
+// Core 0's side of core/core1_places.h: the memory, the stop and the end of what is in each place. What the commands
 // that need core 1 for themselves call while they wait is core1_poll() alone, so all of it goes on from there.
 
 #include "core/core1_places.h"
 
 #ifdef CORE1_MPU
 
+#include <stdio.h>
 #include <string.h>
 
 #include "hardware/sync.h"
 #include "pico/time.h"
 
 #include "core/core1_stoprule.h"
+#include "core/core1_tick.h"
 #include "core/core1_user.h"
 #include "core/meter.h"
 
@@ -56,6 +58,64 @@ bool core1_places_stopping(void) {
     return running() != 0;
 }
 
+// --- the kind -------------------------------------------------------------------------------------------
+
+// The i-th that was started and isn't given back.
+static core1_place_t *held(unsigned i) {
+    for (core1_place_t *p = core1_place; p < core1_place + CORE1_PLACES; p++)
+        if (p->state != CORE1_IDLE && !i--)
+            return p;
+    return NULL;
+}
+
+const char *core1_places_name(void) {
+    const core1_place_t *p = held(0);
+    return p ? own[no(p)].job.kind->name : "a program";
+}
+
+static const char *places_detail(void) {
+    const core1_place_t *p = held(0);
+    return !p ? "a program" : held(1) ? "several programs" : own[no(p)].job.name;
+}
+
+static bool places_row(unsigned i, core1_row_t *r) {
+    const core1_place_t *p = held(i);
+    if (!p)
+        return false;
+    const core1_place_job_t *job = &own[no(p)].job;
+    r->id = job->id;
+    r->state = !core1_place_running(p) ? CORE1_ROW_ENDS
+               : p->stop               ? CORE1_ROW_STOPPING
+               : p->waiting != CORE1_WAIT_NONE ? CORE1_ROW_WAITS : CORE1_ROW_RUNS;
+    r->age_s = core1_place_seconds(p);
+    r->cpu_us = core1_place_used(p);
+    job->kind->row(job->of, r);
+    return true;
+}
+
+static const char *places_kill(uint32_t id) {
+    core1_place_t *p;
+    for (unsigned i = 0; (p = held(i)) != NULL; i++) {
+        const core1_place_job_t *job = &own[no(p)].job;
+        if (job->id != id)
+            continue;
+        if (job->kind->kill)
+            job->kind->kill(job->of);
+        core1_place_stop(p);
+        return NULL;
+    }
+    return "it has just ended";
+}
+
+static const core1_kind_t places_kind = {
+    .name = "programs", .entry = core1_places_run, .stack = CORE1_PLACES_STACK, .places = true,
+    .detail = places_detail, .tick = core1_tick_nothing, .row = places_row, .kill = places_kill,
+};
+
+bool core1_places_on(void) {
+    return core1_kind() == &places_kind;
+}
+
 // --- a program's memory and its start -------------------------------------------------------------------
 
 bool core1_places_ending(void) {
@@ -65,12 +125,11 @@ bool core1_places_ending(void) {
     return false;
 }
 
-const char *core1_places_refusal(const core1_kind_t *kind) {
-    const core1_kind_t *k = core1_kind();
-    if (!k)
+const char *core1_places_refusal(void) {
+    if (!core1_kind())
         return NULL;
-    if (!k->places)
-        return core1_ready(kind);       // says whose it is
+    if (!core1_places_on())
+        return core1_ready(&places_kind);       // says whose it is
     if (leaving || core1_stop_asked())
         return "core 1 is still stopping what ran there: try again";
     for (unsigned i = 0; i < CORE1_PLACES; i++)
@@ -81,17 +140,19 @@ const char *core1_places_refusal(const core1_kind_t *kind) {
 }
 
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {
-    const core1_kind_t *k = core1_kind();
-    if (k && (!k->places || leaving || core1_stop_asked()))
+    if (core1_kind() && (!core1_places_on() || leaving || core1_stop_asked()))
+        return NULL;
+    if (!core1_places_stack_take())     // first: what is asked of the heap then is what is left beside it
         return NULL;
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         if (own[i].mem.block)
             continue;
         if (!core1_mem_take(want, &own[i].mem))
-            return NULL;
+            break;
         memset(own[i].mem.block, 0, own[i].mem.block_len);
         return &core1_place[i];
     }
+    core1_memory_give();                // the stack, if it was taken for this one
     return NULL;
 }
 
@@ -99,8 +160,11 @@ const core1_mem_t *core1_place_memory(const core1_place_t *p) {
     return &own[no(p)].mem;
 }
 
-const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const core1_place_job_t *job) {
+const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job) {
     unsigned i = no(p);
+    if (core1_kind() && (!core1_places_on() || leaving || core1_stop_asked()))
+        return "core 1 is still stopping what ran there: try again";    // asked since it was taken
+    p->entry = job->kind->entry;
     p->stop = p->mark = p->news = false;    // the bell itself is never taken back: a ring too many does no harm
     own[i].job = *job;
     own[i].stopping = (core1_stop_t){0};
@@ -117,7 +181,7 @@ const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const 
     leaving = false;
     core1_places_leave(false);
     p->state = CORE1_START;
-    const char *why = core1_start(kind, (void *)(uintptr_t)core1_user_stack_low());
+    const char *why = core1_start(&places_kind, (void *)(uintptr_t)core1_user_stack_low());
     if (why)
         p->state = CORE1_IDLE;
     return why;
@@ -199,7 +263,7 @@ static bool stop_poll(unsigned i) {
     core1_stop_look_t look = {
         .asked = p->stop, .waiting = p->waiting, .waits = p->waits, .beats = p->beats, .now_us = time_us_64(),
     };
-    core1_stop_verdict_t v = core1_stop_judge(&own[i].stopping, &look, p->stop ? own[i].job.patience_s : 0);
+    core1_stop_verdict_t v = core1_stop_judge(&own[i].stopping, &look, p->stop ? own[i].job.kind->patience_s : 0);
     if (v == CORE1_STOP_GOES_ON)
         return false;
     own[i].rung_for = v;
@@ -228,8 +292,8 @@ void core1_places_cut(const char *why) {
         core1_place_t *p = &core1_place[i];
         if (!core1_place_running(p))
             continue;
-        if (own[i].job.cut)
-            own[i].job.cut(own[i].job.of, why);
+        if (own[i].job.kind->cut)
+            own[i].job.kind->cut(own[i].job.of, why);
         p->waiting = CORE1_WAIT_NONE;
         __dmb();
         p->state = CORE1_DONE;
@@ -238,11 +302,13 @@ void core1_places_cut(const char *why) {
 }
 
 void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap) {
-    core1_say_fault(own[no(p)].job.name, true, f, why, cap);
+    const core1_place_job_t *job = &own[no(p)].job;
+    core1_say_fault(job->name, job->kind->program, f, why, cap);
 }
 
 void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap) {
-    core1_say_cut(own[no(p)].job.name, true, own[no(p)].rung_for == CORE1_STOP_TOO_LONG, own[no(p)].job.patience_s, why, cap);
+    const core1_place_job_t *job = &own[no(p)].job;
+    core1_say_cut(job->name, job->kind->stops_by_cut, own[no(p)].rung_for == CORE1_STOP_TOO_LONG, job->kind->patience_s, why, cap);
 }
 
 size_t core1_places_deepest(const uint32_t *stack, uint32_t pattern) {

@@ -14,8 +14,9 @@
 // What follows `sudo` if `line` starts with that word as typed (unquoted), else NULL.
 const char *sudo_rest(const char *line);
 
-// `sudo <rest>` was typed. True: run it as root now (a root login's own). False: refused, saying why,
-// or the password is asked, and the line runs once it was right.
+// `sudo <rest>` was typed. True: run it as root now (a root login's own, or the password was right in
+// this session within the last minute). False: refused, saying why, or the password is asked, and the
+// line runs once it was right. `sudo -k` ends the minute.
 bool sudo_typed(shell_t *sh, const char *rest);
 
 // Is this command the session's own, which `sudo` never runs (fg, cd, logout without a number)?

@@ -155,9 +155,8 @@ static bool wipe_step(pkgput_t *p, fs_err_t *err) {
         p->walking = *err == FS_OK;
         return false;
     }
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone runs commands
     int werr = FS_OK;
-    walk_event_t e = walk_next(&p->walk, &st, &werr);
+    walk_event_t e = walk_next(&p->walk, &p->st, &werr);
     if (e == WALK_FILE || e == WALK_LEAVE) {
         *err = fs_remove(p->area->who, walk_path(&p->walk));
         if (*err == FS_OK)

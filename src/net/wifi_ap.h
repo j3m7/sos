@@ -18,6 +18,8 @@
 typedef struct {
     bool up;
     const char *state;                      // "running", "starting", or why it isn't
+    const char *failed;                     // why the last start failed; NULL once it is up or off
+    bool dhcp, dns;                         // up: its servers run
     unsigned max_clients;                   // the chip's; 0: not read
     // While it is up, what it started with: `wifi ap set` and `key new` count from the next start.
     const char *name, *domain;

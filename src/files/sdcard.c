@@ -67,6 +67,7 @@
 #include "files/sd_scan.h"
 #include "files/sd_check.h"
 #include "files/sdcrypt.h"
+#include "files/sdfail.h"
 #ifdef SOS_TEST_COMMANDS
 #include "core/polltime.h"
 #include "core/fault.h"
@@ -1167,7 +1168,8 @@ static card_open_t card_open(shell_t *sh) {
         if (sh && locked_no_memory)
             shell_eprintf(sh, "sd: %s\n", kind_why);
         else if (sh)
-            shell_eprintf(sh, "sd: %s; `sd format` erases it for use here\n", kind_why);
+            shell_eprintf(sh, "sd: %s; `sd format` erases it for use here%s\n", kind_why,
+                          detect_gpio < 0 ? " (if another card was put in: `sd mount`)" : "");
         return CARD_REFUSED;
     }
     return CARD_READY;
@@ -1370,8 +1372,7 @@ static bool mount_in_time(shell_t *sh) {
     }
     if (m == FS_MOUNT_FAILED && erase_stuck) {      // card_initialize() refused it (sd trim)
         if (sh)
-            shell_eprintf(sh, "sd: the card is still busy with an erase: power-cycle it (take it "
-                              "out and put it back, or reset the board)\n");
+            shell_eprintf(sh, "sd: the card is " SDCARD_ERASE_STUCK_WORDS "\n");
         return false;
     }
     if (m == FS_MOUNT_FAILED) {                     // the backend let the failed volume go
@@ -1608,8 +1609,7 @@ static void say_errors(shell_t *sh) {
 
 static void cmd_info(shell_t *sh) {
     if (erase_stuck) {                          // nothing is sent to it until it's powered off
-        shell_printf(sh, "card:   still busy with an erase: power-cycle it (take it out and "
-                         "put it back, or reset the board)\n");
+        shell_printf(sh, "card:   " SDCARD_ERASE_STUCK_WORDS "\n");
         say_errors(sh);
         return;
     }
@@ -2296,8 +2296,7 @@ static const char *format_erase_card(card_job_t *job) {
         return "the encryption header can't be read back";
     card_erased_t r = card_erase_all(&io, job->sectors, w->au_sectors);
     if (r == CARD_ERASE_LATE)
-        return sdcard_erase_stuck() ? "the card is still busy erasing: take it out and put it in, or "
-                                      "reset the board"
+        return sdcard_erase_stuck() ? "the card is " SDCARD_ERASE_STUCK_WORDS
                                     : "the card took longer to erase than it says it may";
     if (r != CARD_ERASED)
         return sdcard_hold_stopped() ? "stopped" : "the card failed to erase a part of itself";
@@ -2954,6 +2953,10 @@ static const char *busy_msg(void) {
     return msg;
 }
 
+static const char *no_card(void) {
+    return erase_stuck ? "the card is " SDCARD_ERASE_STUCK_WORDS : "no card";
+}
+
 bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
                        uint64_t *sectors, char *why, size_t why_len) {
     *sectors = 0;
@@ -2990,7 +2993,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
             hold_volume_sectors = get_num_sectors_layer(&card);
             hold_raw_sectors = get_num_sectors_cached(&card);
         }
-        no = open == CARD_NONE ? "no card"
+        no = open == CARD_NONE ? no_card()
            : open == CARD_READY && card_kind == KIND_UNKNOWN
                ? "the card's first sectors can't be read"
            : open == CARD_REFUSED && kind_why ? kind_why : "the card's size can't be read";
@@ -3007,7 +3010,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
             crypt_off();
             hold_raw_sectors = get_num_sectors_cached(&card);
         }
-        no = up ? "the card's size can't be read" : "no card";
+        no = up ? "the card's size can't be read" : no_card();
         *sectors = hold_raw_sectors;
     }
     card_wait_end(NULL, true);
@@ -3119,9 +3122,8 @@ static sdcard_erase_t erase_sectors(uint64_t first, uint32_t count, sdcard_erase
         erase_stuck = true;
         card.state.m_Status |= STA_NOINIT;
         card.state.sectors = 0;
-        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu: the card is still "
-               "busy: power-cycle it (take it out and put it in)", (unsigned long)count,
-               (unsigned long)first);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: erasing %lu sectors at %lu: the card is " SDCARD_ERASE_STUCK_WORDS,
+               (unsigned long)count, (unsigned long)first);
         return SDCARD_ERASE_ABORT;
     }
     if (r == SD_BLOCK_DEVICE_ERROR_ERASE_LATE) {
@@ -3176,8 +3178,6 @@ void sdcard_hold_pre_erase(uint32_t blocks) {
 }
 
 // `sd health`'s read (sdcard.h, files/vendor_read.h): the card's state and calls handed to it.
-static uint8_t vendor_probe[512] __attribute__((aligned(4)));
-
 static int vendor_driver_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
                               sdcard_unstick_t *unstick) {
     (void)ctx;
@@ -3201,9 +3201,9 @@ static void vendor_not_init(void *ctx) {
     card.state.sectors = 0;
 }
 
-static bool vendor_card_reads(void *ctx) {
+static bool vendor_card_reads(void *ctx, uint8_t *buf) {
     (void)ctx;
-    return lib_read_blocks(&card, vendor_probe, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
+    return lib_read_blocks(&card, buf, 0, 1) == SD_BLOCK_DEVICE_ERROR_NONE;
 }
 
 sdcard_vendor_t sdcard_hold_vendor_read(uint32_t arg, uint8_t *buf, bool unstick,
@@ -3888,6 +3888,10 @@ void sdcard_command(shell_t *sh, char *args) {
             return;
         }
         unmounted_by_hand = false;
+        // A card that was refused is started again: it may be another one, which nothing tells
+        // without card detect.
+        if (!card.state.mounted)
+            card.state.m_Status |= STA_NOINIT;
         shell_log_change(sh, "sd: mount asked");
         cmd_info(sh);                       // mounts it, and shows it (or why it didn't)
         if (!card.state.mounted)
