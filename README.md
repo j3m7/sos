@@ -5,10 +5,11 @@ headless computer you use over Wi-Fi. You log in with SSH, and from the shell yo
 - work with files on an encrypted microSD card;
 - download over HTTPS;
 - read and send e-mail (on the Pico Plus 2 W, with a program);
-- talk to the other people logged in;
+- talk to the other people logged in, and on IRC (also a program);
 - log in to other machines and copy files to and from them;
 - publish web pages from the card;
-- run Lua scripts, and schedule commands and scripts.
+- run Lua scripts, and schedule commands and scripts;
+- write, compile and run C programs (on the Pico Plus 2 W).
 
 A board has a root user and up to 7 others, each with their own SSH keys, home directory and
 files.
@@ -22,12 +23,15 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 
 ## What it does
 
-- **SSH shell:** up to 3 sessions at once (on a Pico Plus 2 W 4, and 2 for SFTP), public-key login (Ed25519 or ECDSA P-256 keys), and
-  SFTP and `scp` on the same port. The shell has:
+- **SSH shell:** up to 3 sessions at once (on a Pico Plus 2 W 4, and 2 for SFTP), public-key login
+  (Ed25519 or ECDSA P-256 keys), and SFTP and `scp` on the same port. The shell has:
   - line editing, history and Ctrl-R search, and tab completion;
+  - `~` for your home directory, and `*` and `?` in every word, as on Linux;
   - pipes and `>` redirection, and a pager (`more`), an editor (`edit`) and `watch` that work
     over SSH and on the console;
-  - background jobs (`&`, `jobs`, `fg`, `bg`, `kill`), and shell scripts (`sh`);
+  - background jobs (`&`, `jobs`, `fg`, `bg`), and shell scripts (`sh`);
+  - `ps` and `kill`, for the programs and scripts on the second core, whichever session started
+    them;
   - scripts, shell or Lua, run by their name from your `~/bin` or, for everyone, `/var/bin`;
   - `cron`, which runs command lines and scripts at set times.
 
@@ -39,7 +43,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
   (`key add <user>`), a home directory and their own saved secrets. Files have owners and modes
   (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.
-  Groups (`group`) share files between users, and can limit who may run Lua.
+  Groups (`group`) share files between users, and can limit who may run Lua or C programs.
+  `sudo` runs one line as root, for a key that root has marked, after the console password.
 - **Files on the SD card:**
   - `ls`, `cp`, `mv`, `rm -r`, `mkdir` and `du`;
   - `cat`, `grep`, `head`, `tail`, `tee` and `wc`;
@@ -50,18 +55,25 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,
   encrypted or plain), checks it (`sd check`) and takes over a card from another configuration
   (`sd adopt`); a damaged card is repaired with `e2fsck` on a computer.
-- **Packages:** `pkg` installs apps and what they need, from a repository or a file on the card, only if a key
-  that root trusts signed them; root's are everybody's, a user's are their own.
+- **Packages:** `pkg` installs apps and what they need, from a repository or a file on the card.
+  They must be signed with a key that root trusts, unless you name an unsigned file yourself. What
+  root installs is everybody's, what a user installs is their own. A board can also make packages
+  and sign them (`pkg build`, `pkg pack`). The [apps](apps/README.md) here include a text browser,
+  mail, IRC, Tetris and the C compiler.
 - **HTTPS:** a TLS client (1.3, and 1.2 for servers without it) that checks certificates
-  against a small list of trusted roots, to which you can add your own. `fetch` downloads to
-  the card or into a pipe, and `http` makes single requests.
-- **Network:** Wi-Fi with several saved networks (`wifi add`, `wifi prefer`), DHCP or a fixed
+  against the root certificates that root has approved on the card. The firmware brings none, so a
+  new board needs them first ([docs/tls.md](docs/tls.md#a-new-board-has-no-roots)). `fetch`
+  downloads to the card or into a pipe, and `http` makes single requests.
+- **Network:** Wi-Fi with WPA2 or WPA3, several saved networks (`wifi add`, `wifi prefer`), DHCP or a fixed
   address (`net ip`, `net dns`), and `ping`. Root can also set up:
   - a WireGuard tunnel to your server or router (`wg`), to reach the board from elsewhere without
     opening a port;
   - a filter for incoming traffic (`fw`), by service, port, sender and interface. As delivered it
     lets everything in;
-  - routes of its own (`route`): through another router, or nowhere.
+  - routes of its own (`route`): through another router, or nowhere;
+  - a Wi-Fi network of the board's own (`wifi ap`), alone or beside the joined one, with addresses
+    and names for its clients. It is an option of the build, off by default
+    ([docs/design/access-point.md](docs/design/access-point.md)).
 - **Web server:** `httpd` serves pages from users' `~/public_html` and root's `/var/www`, over
   plain HTTP and to anyone on the network. It is off until root turns it on.
 - **E-mail (Pico Plus 2 W):** [`mail`](apps/mail/README.md), a program the firmware doesn't
@@ -72,11 +84,14 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   (authenticated network time) checks it. Every stored time is UTC: file dates on the card,
   the logs, and what SFTP reports. Only what the shell prints is converted to your time zone,
   from a zone database you install on the card (`timectl zone install`).
-- **Compiled C programs** (Pico Plus 2 W): `native` runs a program from the card on the second core, in a
-  memory of its own that the processor keeps it to. Only root may start one until root allows others.
+- **C programs (Pico Plus 2 W):** compiled programs run from the card on the second core, by name or
+  with `native`, up to four at once. Each has a memory of its own that the processor keeps it to.
+  Only root may start one until root allows others. The compiler, `cc`, is itself such a program,
+  and `make` builds from a Makefile, so a program can be written, built and packed on the board.
 - **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, in the
-  foreground, in the background (`lua -b`), from `cron` or at boot. The `sos` library lets a
-  script:
+  foreground, in the background (`lua -b`), from `cron` or at boot, one at a time and not while a
+  C program runs. On a Pico Plus 2 W the processor keeps a script to its own memory too. The `sos`
+  library lets a script:
   - read, write and list files, and read what is piped into it;
   - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;
   - ask questions and draw a full screen with keys;
@@ -89,8 +104,9 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If
   it doesn't come up healthy, the board goes back to the firmware from before. A Pico 2 W is
   updated over USB.
-- **Signing firmware on the board:** `signkey` makes a signing key, `sign` signs an image for either board, and
-  `verify` checks one and says whose signature it has, with the files that picotool and openssl use.
+- **Signing firmware on the board:** `signkey` makes a signing key, `sign` signs an image for either
+  board, and `verify` checks one and says whose signature it has, with the files that picotool and
+  openssl use.
 - **Looking after itself:**
   - a system log, kept in memory and rotated to files on the card;
   - a watchdog and crash reports;
@@ -99,6 +115,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - `clocks` to show the clocks and set some of them, such as the SD card's;
   - a voltage-glitch detector;
   - chip temperature and supply voltage readings;
+  - `poweroff`, and on a Pico Plus 2 W its BOOTSEL button held for 3 seconds, to get ready to lose
+    power;
   - LED blink patterns that show a missing card, no Wi-Fi or an unchecked clock without
     logging in;
   - `pin` to read and drive the GPIO pins (root).
@@ -114,7 +132,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     firmware signed with your key starts.
   - Secrets leave the board only to a root shell: the USB serial console, or an SSH login as
     `root`, inside the encrypted session.
-  - Changes to configuration and system files need root (the console, or `ssh root@<host>`); a
+  - Changes to configuration and system files need root (the console, `ssh root@<host>` or `sudo`); a
     few, such as `setup`, `passwd` and `config reset`, only the serial console. Every change is
     recorded in the log with who made it.
   - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
@@ -126,7 +144,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
   - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua,
-    the web server, WireGuard and native programs can be left out; everything else is always built
+    the web server, WireGuard and C programs can be left out, and the board's own Wi-Fi network
+    and Python can be added; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.
@@ -146,12 +165,14 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Not offered:**
   - running a command on the board from outside with `ssh <board> <command>`: pipe commands into
     `ssh -T` instead;
-  - IMAP with STARTTLS (port 143): mail is read over TLS from the start (993). Sending has both (465 and 587);
+  - IMAP with STARTTLS (port 143): mail is read over TLS from the start (993). Sending has both
+    (465 and 587);
   - HTTPS from the web server: it serves plain HTTP only;
   - plain HTTP requests, except for `fetch` and for the certificate downloads of `tls roots add`
     (certificate URLs are often plain HTTP);
   - a graphical interface;
-  - running Linux or POSIX software;
+  - running Linux programs: a C program has to be compiled for SOS, with the part of the C library
+    that [`sdk/`](sdk/README.md) has;
   - serving more than a few users: 3 SSH sessions at once (6 on a Pico Plus 2 W), and 8 users in all.
 
 ## Hardware
@@ -197,6 +218,9 @@ network, the log shows its address and SSH host key fingerprint, and you can log
 ```sh
 ssh <device-ip>
 ```
+
+HTTPS and the time sync work once root has approved root certificates for them
+([a new board has no roots](docs/tls.md#a-new-board-has-no-roots)).
 
 `help` lists the commands. `man <command>` explains one once the manual pages are on the SD
 card; `man install` fetches them ([manual pages](docs/editor.md#manual-pages)). `just` lists

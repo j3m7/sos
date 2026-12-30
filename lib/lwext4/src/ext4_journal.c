@@ -457,6 +457,8 @@ static int jbd_write_sb(struct jbd_fs *jbd_fs)
 	return rc;
 }
 
+static void jbd_keep_place(struct jbd_fs *jbd_fs);
+
 /**@brief  Get reference to jbd filesystem.
  * @param  fs Filesystem to load journal of
  * @param  jbd_fs jbd filesystem
@@ -510,6 +512,7 @@ int jbd_get_fs(struct ext4_fs *fs,
 	if (rc == EOK)
 		jbd_fs->bdev = fs->bdev;
 
+	jbd_keep_place(jbd_fs);
 	return rc;
 Error:
 	memset(jbd_fs, 0, sizeof(struct jbd_fs));
@@ -534,12 +537,48 @@ int jbd_inode_bmap(struct jbd_fs *jbd_fs,
 		   ext4_lblk_t iblock,
 		   ext4_fsblk_t *fblock)
 {
-	int rc = ext4_fs_get_inode_dblk_idx(
-			&jbd_fs->inode_ref,
-			iblock,
-			fblock,
-			false);
-	return rc;
+	for (uint32_t i = 0; i < jbd_fs->run_count; i++) {
+		const struct jbd_run *run = &jbd_fs->runs[i];
+		if (iblock - run->iblock < run->count) {
+			*fblock = run->fblock + (iblock - run->iblock);
+			return EOK;
+		}
+	}
+
+	return ext4_fs_get_inode_dblk_idx(&jbd_fs->inode_ref, iblock, fblock,
+					  false);
+}
+
+/* The most blocks of the log looked up at the mount: 256 MB of 4 KB ones. */
+#define JBD_KEEP_MAX 65536u
+
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): keeps where the log lies. Its inode
+ * doesn't change while the journal is in use. What isn't kept (a lookup that
+ * fails, more runs than fit) is looked up when it is needed, as before. */
+static void jbd_keep_place(struct jbd_fs *jbd_fs)
+{
+	const uint32_t blocks = jbd_get32(&jbd_fs->sb, maxlen);
+	uint32_t n = 0;
+
+	for (uint32_t i = 0; i < blocks && i < JBD_KEEP_MAX; i++) {
+		struct jbd_run *run = n ? &jbd_fs->runs[n - 1] : NULL;
+		ext4_fsblk_t at;
+
+		/* (none is counted yet: this asks the inode) */
+		if (jbd_inode_bmap(jbd_fs, i, &at) != EOK)
+			break;
+		if (run && at == run->fblock + run->count) {
+			run->count++;
+			continue;
+		}
+		if (n == JBD_RUNS)
+			break;
+		jbd_fs->runs[n].iblock = i;
+		jbd_fs->runs[n].count = 1;
+		jbd_fs->runs[n].fblock = at;
+		n++;
+	}
+	jbd_fs->run_count = n;
 }
 
 /**@brief   jbd block get function (through cache).

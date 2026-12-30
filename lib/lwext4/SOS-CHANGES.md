@@ -78,9 +78,13 @@ the changes:
   Without flex_bg, which SOS's volumes don't have (§5.5 of docs/design/ext4.md), a group's
   structures are in the group, so the group's own are the ones to check.
 - `ext4_balloc_try_alloc_block()` reports such a block as not free, so the caller searches.
-- `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that
-  doesn't lie in the data area (after the first data block, before the end). This one is a
-  guard for reading: no input yet reaches it.
+- `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that isn't
+  where a file's blocks can be (`ext4_balloc_can_be_files()`: inside the volume, and no superblock
+  or group descriptor among them). The block map of a file without extents is held to the same, its
+  indirect blocks too. Not covered: bitmaps and inode tables (finding them takes a read), the
+  journal's blocks, and the pointers in an extent tree's index blocks.
+- `ext4_num_base_meta_clusters()` (`src/ext4_super.c`) counts all of a group's first blocks; at 4 KB
+  it gave a quarter of them.
 
 ### `src/ext4.c`, `src/ext4_fs.c`, `src/ext4_extent.c`: truncation steps over holes
 
@@ -118,10 +122,25 @@ Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as a
 A lookup in a directory without an index, or with one found damaged (lwext4 then clears the flag
 and searches linearly), read every block of the directory in one call: 13 s on the host for a
 damaged directory whose extent claimed thousands of blocks, minutes on the board. On the volumes
-SOS mounts a directory past one block always has an index: lwext4 indexes every directory it
-makes, and Linux indexes one when it grows a second block. So `ext4_dir_find_entry()` and
-`ext4_dir_add_entry()` refuse, with `EIO`, a linear walk of more than `EXT4_DIR_LINEAR_MAX` (64)
+SOS mounts a directory past one block has an index: lwext4 indexes every directory it makes, and
+Linux and SOS (the next section) index one when it grows a second block. So `ext4_dir_find_entry()`
+and `ext4_dir_add_entry()` refuse, with `EIO`, a linear walk of more than `EXT4_DIR_LINEAR_MAX` (64)
 blocks; indexed lookups are unchanged.
+
+### `src/ext4_dir_idx.c`, `src/ext4_dir.c`, `src/ext4.c`: a directory gets its index when its block is full
+
+Linux makes a directory without an index and gives it one with its second block; lwext4 added plain
+blocks to such a directory. Now `ext4_dir_add_entry()` gives it an index when its only block is full
+(`ext4_dir_dx_convert()`): the names go to a second block, the first becomes the root, and the new
+name is added through the index. A block that isn't sound is `EIO`, with nothing changed. One that
+doesn't begin with `.` and `..` or has a record in use without a name, and a volume without the
+feature, get a plain block as before. No block is added to a directory whose size isn't whole blocks:
+`EIO`. Offer upstream.
+
+A directory that has more plain blocks already stays without an index. With `EXT4_DIR_LINEAR_MAX` of
+them, all full, it takes no more names: `ENOSPC`. `ext4_dir_room_for()` says so before a create, a
+link or a rename changes anything, and asks `ext4_dir_dx_takes()` for a directory with an index. A
+file put in another's place needs no more room there than the old name had.
 
 ### `src/ext4_dir.c`: a hole in a directory is EIO
 
@@ -656,6 +675,17 @@ again: the same block written twice per transaction. Now the call returns when t
 memory isn't dirty and already holds the journal's start and sequence. A superblock that
 differs in either, or that something else has changed (`dirty`), is written as before.
 
+### `src/ext4_journal.c`, `include/ext4_journal.h`: where the log lies is kept
+
+SOS's change; offer upstream. `jbd_inode_bmap()` looked up the place of each block of the log in its
+inode as it was written. With a small block cache the block that says so was read from the card nearly
+every time, about eight times a commit on the Pico 2 W, and a read between two writes ends the card's
+write command. The place is now worked out once, when the journal is opened (`jbd_keep_place()`), and
+kept as up to `JBD_RUNS` (4) runs of blocks. SOS's own format makes three at most. What doesn't fit
+is looked up as before. What is written, and in which order, is the same.
+
+`tests/test_ext4_journal_place.c`.
+
 ### `src/ext4_journal.c`: a transaction that completes inside another's last write leaves the queue
 
 docs/design/ext4.md §16 (#1324). A fault upstream: offer the fix.
@@ -745,6 +775,17 @@ A call that is aborted counts no bytes and leaves the position where it was.
 `ext4_ext_split_extent_at()` puts an extent back as it was, its unwritten mark too, when the insert
 after it fails, and returns that error. `ext4_ext_insert_extent()` no longer uses the path a failed
 lookup has freed.
+
+### `src/ext4.c`: a file's size and what the format can count (`ext4_fwrite()`)
+
+SOS's change. The format numbers a file's blocks with 32 bits. A write to a file whose size is more than
+that counts is refused as damage (`EIO`), and one that would go past it is `EFBIG`, both before
+anything is changed. A read that would go past it is `EIO`. A block added at the file's end is the
+one the write is at, else `EIO`.
+
+`ext4_fread()` from a position past the size gives nothing, as at the end.
+
+`tests/test_ext4_alloc.c` (`a_size_the_format_cannot_count`, `a_read_past_the_size`).
 
 ### `src/ext4_dir_idx.c`, `src/ext4_dir.c`: a split known beforehand (`ext4_dir_dx_name_fits()`)
 
@@ -887,8 +928,10 @@ SOS's fix, a candidate for upstream.
 failure on the way to a leaf, a failed read or no memory too, and their callers then cleared the
 directory's index flag for good: a directory of more than 64 blocks could no longer be read. The
 error is now passed on and the directory left as it is. An index that names a block the directory
-hasn't got is still damage (`dx_named_block()`). A failure on the way from one leaf to the next, among
-names that share a hash, is an error too; it was "no such name".
+hasn't got, past its end or in a hole, is still damage in a directory of up to `EXT4_DIR_LINEAR_MAX`
+blocks, whose names are then found without it; in a larger one, only the names below that entry are
+`EIO` (`dx_named_block()`). A failure on the way from one leaf to the next, among names that share a
+hash, is an error too; it was "no such name".
 
 `tests/test_ext4_dir_reads.c`.
 

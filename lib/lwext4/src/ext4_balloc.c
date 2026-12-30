@@ -149,6 +149,27 @@ ext4_balloc_verify_bitmap_csum(struct ext4_sblock *sb,
 #define ext4_balloc_verify_bitmap_csum(...) true
 #endif
 
+bool ext4_balloc_can_be_files(struct ext4_sblock *sb, ext4_fsblk_t first,
+			      uint32_t count)
+{
+	const uint64_t blocks = ext4_sb_get_blocks_cnt(sb);
+
+	if (first <= ext4_get32(sb, first_data_block) || first >= blocks ||
+	    count > blocks - first)
+		return false;
+
+	uint32_t bgid = ext4_balloc_get_bgid_of_block(sb, first);
+	const uint32_t last =
+	    ext4_balloc_get_bgid_of_block(sb, first + count - 1);
+	if (first < ext4_balloc_get_block_of_bgid(sb, bgid) +
+			ext4_num_base_meta_clusters(sb, bgid))
+		return false;
+	while (bgid++ < last)
+		if (ext4_num_base_meta_clusters(sb, bgid))
+			return false;
+	return true;
+}
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether a block the bitmap
  * of group bgid shows free may be handed out. A damaged bitmap can show a
  * structure's block free; handing it out would have a file's data written

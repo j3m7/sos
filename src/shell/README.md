@@ -137,7 +137,12 @@ SFTP's, which has no shell) both ask, so one body decides for both.
 - **Raw input:** `shell_run_raw(sh, step, key, arg)` runs a job in raw input mode, for
   full-screen programs: every key typed goes to `key()` as it arrives (decoded by `keys.c`)
   instead of being kept for afterwards, and Enter is always `'\r'`. Ctrl-C is an ordinary key
-  there, so the program needs its own way out; the session ending still cancels it. At most 256
+  there, so the program needs its own way out; the session ending still cancels it. For one that
+  Ctrl-C does end (`shell_raw_ctrl_c_first()`: the pager, `watch`, a program's screen; not the
+  editor, where it copies), a Ctrl-C typed behind keys that still wait is given to it at once and
+  they are dropped, as on Linux. It is looked for in the type-ahead (256 bytes) and behind that in
+  what SSH has ready (1 KB, `io->drop_to`); one further back, and one while the program's output
+  is stuck, waits its turn. At most 256
   input bytes are handled a pass, then one `step()`. `shell_raw_mode()` says a shell is in it: then
   `shell_hide_input()`/`shell_show_input()` leave the screen alone, and the log holds console
   messages back (`log_hooks_t.hold`) until the program ends.

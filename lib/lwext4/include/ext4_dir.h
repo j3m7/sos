@@ -258,6 +258,21 @@ int ext4_dir_remove_entry(struct ext4_inode_ref *parent, const char *name,
 bool ext4_dir_block_has_room(struct ext4_sblock *sb, struct ext4_block *blk,
 			     uint32_t name_len);
 
+/**@brief Whether the record at `off_in_block` of a directory's block lies
+ *        within the block, its name within it, and names an inode the volume
+ *        can have. (SOS: no longer static)
+ */
+bool ext4_dir_en_is_valid(struct ext4_sblock *sb, uint32_t block_size,
+			  uint32_t off_in_block, struct ext4_dir_en *en);
+
+/**@brief Whether a directory can take one more name: ENOSPC for one without an
+ *        index whose blocks are full, and as many as are searched, or by
+ *        ext4_dir_dx_takes() for one with an index. Asked before a call
+ *        changes anything. (SOS)
+ */
+int ext4_dir_room_for(struct ext4_inode_ref *dir, const char *name,
+		      uint32_t name_len);
+
 /**@brief The same of the first four blocks of a directory without an index;
  *        false also when one can't be read. (SOS)
  */

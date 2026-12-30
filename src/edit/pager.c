@@ -24,6 +24,8 @@
 // pager_t.scan (#540): a count or a search stepped over the text, PAGER_SCAN_STEP bytes at a time.
 enum { SCAN_NONE, SCAN_COUNT, SCAN_FIND };
 enum { AFTER_END, AFTER_HIT };              // a count: then go to the end, or show the match
+// pager_t.goal: to the last screenful, or to goal_top if that is before it.
+enum { GOAL_NONE, GOAL_END, GOAL_SHOW };
 
 // --- the window ----------------------------------------------------------------------------------
 
@@ -54,6 +56,7 @@ static const unsigned char *at(pager_t *p, size_t off, size_t want, bool backwar
         if (n > p->win_cap)
             n = p->win_cap;
         size_t got = p->src.read(p->src.ctx, start, p->win, n);
+        p->read += got;
         p->win_off = start;
         p->win_len = got;
         if (got < n && start + got <= off) {    // what was asked for didn't come
@@ -191,34 +194,43 @@ static bool count_lines(pager_t *p, size_t from, size_t to, long *n, unsigned ch
 }
 
 
+// Whether this pass may read more for keys and moves.
+static bool within(const pager_t *p) {
+    return !p->pass_read || p->read < p->pass_read;
+}
+
 // The `top` that puts the last line on the bottom row (0 if the text fits), and how many lines
 // are then on screen: found by walking back from the end, so only the tail of the text is read.
-// Depends on the screen size: forgotten on resize.
-static size_t end_top(pager_t *p) {
+// False when this pass has read its share first: the next call goes on. Depends on the screen
+// size: forgotten on resize (forget_end()).
+static bool end_ready(pager_t *p) {
     if (p->end_top != NO_POS)
-        return p->end_top;
-    size_t size = p->src.size, start = 0;
-    int shown = 0;
-    if (size > 0) {
+        return true;
+    size_t size = p->src.size;
+    if (size > 0 && !p->walk_shown) {
+        if (!within(p))
+            return false;
         size_t avail, end = size;
         const unsigned char *s = at(p, size - 1, 1, true, &avail);
         if (s && s[0] == '\n')
             end = size - 1;
-        start = line_start(p, end);
-        shown = 1;
-        for (; shown < text_rows(p) && start > 0; shown++)
-            start = line_start(p, start - 1);
+        p->walk_top = line_start(p, end);
+        p->walk_shown = 1;
     }
-    p->end_top = start;
-    p->end_shown = shown;
+    for (; p->walk_shown < text_rows(p) && p->walk_top > 0; p->walk_shown++) {
+        if (!within(p))
+            return false;
+        p->walk_top = line_start(p, p->walk_top - 1);
+    }
+    p->end_top = size ? p->walk_top : 0;
+    p->end_shown = size ? p->walk_shown : 0;
     p->end_top_line = -1;
-    return start;
+    return true;
 }
 
-// The line number of end_top() into *line, once the lines are counted (pager_t.lines); false
-// until then: counting them is a scan (start_count()).
+// The line number of end_top (end_ready()) into *line, once the lines are counted
+// (pager_t.lines); false until then: counting them is a scan (start_count()).
 static bool end_line(pager_t *p, long *line) {
-    end_top(p);
     if (p->end_top_line < 0) {
         if (p->lines < 0)
             return false;
@@ -228,6 +240,12 @@ static bool end_line(pager_t *p, long *line) {
     }
     *line = p->end_top_line;
     return true;
+}
+
+static void forget_end(pager_t *p) {
+    p->end_top = NO_POS;
+    p->end_top_line = -1;
+    p->walk_shown = 0;
 }
 
 // --- setup ---------------------------------------------------------------------------------------
@@ -244,7 +262,7 @@ void pager_message(pager_t *p, const char *msg) {
 void pager_set_log_waiting(pager_t *p, int n) {
     if (n != p->log_waiting) {
         p->log_waiting = n;
-        changed(p);
+        screen_row_changed(&p->scr, p->scr.rows - 1);  // the status row only
     }
 }
 
@@ -252,6 +270,7 @@ static void begin_frame(void *ctx);
 static size_t render_row(void *ctx, int r, char *out);
 static void cursor_at(void *ctx, int *row, int *col, bool *shown);
 static void go_end(pager_t *p);
+static void advance(pager_t *p);
 
 bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window) {
     memset(p, 0, sizeof(*p));
@@ -290,9 +309,16 @@ void pager_free(pager_t *p) {
 
 void pager_resize(pager_t *p, int rows, int cols) {
     screen_resize(&p->scr, rows, cols);
-    p->end_top = NO_POS;
-    if (p->top > end_top(p))                // a taller terminal: rows past the end would show '~'
-        go_end(p);
+    forget_end(p);
+    // A taller terminal: rows past the end would show '~'. A view at the start stays there
+    // whatever the end is.
+    if (p->top > 0 && !p->goal) {
+        p->goal = GOAL_SHOW;
+        p->goal_top = p->top;
+        p->goal_line = p->top_line;
+        p->goal_msg[0] = '\0';
+    }
+    advance(p);
 }
 
 // The text now has `size` bytes. The line count is extended over the new bytes when it was known
@@ -311,8 +337,7 @@ void pager_grow(pager_t *p, size_t size) {
             p->lines = -1;
     }
     p->src.size = size;
-    p->end_top = NO_POS;
-    p->end_top_line = -1;
+    forget_end(p);
     if (p->lines >= 0) {
         long n = before != '\n' ? p->lines - 1 : p->lines;
         unsigned char last = '\n';
@@ -325,8 +350,10 @@ void pager_grow(pager_t *p, size_t size) {
     }
     if (pager_busy(p) && p->scan.stop == old && !(p->scan.kind == SCAN_FIND && p->scan.wrapped))
         p->scan.stop = size;                // a scan to the end goes on to the new end
-    if (p->follow && !pager_busy(p))
+    if (p->follow && !pager_busy(p)) {
         go_end(p);
+        advance(p);
+    }
     changed(p);                             // the end, or the percentage in the status row
 }
 
@@ -345,31 +372,73 @@ size_t pager_read_mem(void *ctx, size_t off, char *buf, size_t n) {
 // --- moving --------------------------------------------------------------------------------------
 
 static void move_down(pager_t *p, int k) {
-    size_t stop = end_top(p);
-    for (; k > 0 && p->top < stop; k--) {
-        p->top = next_line(p, p->top);
-        p->top_line++;
-    }
+    p->move = k;
 }
 
 static void move_up(pager_t *p, int k) {
-    for (; k > 0 && p->top > 0; k--) {
-        p->top = line_start(p, p->top - 1);
-        p->top_line--;
-    }
+    p->move = -k;
 }
 
 static void start_count(pager_t *p, int after, const char *msg);
 
 // To the last screenful: at once when the lines are counted, else once they are (a scan).
 static void go_end(pager_t *p) {
-    long line;
-    if (!end_line(p, &line)) {
-        start_count(p, AFTER_END, "");
+    p->goal = GOAL_END;
+}
+
+bool pager_moving(const pager_t *p) {
+    return p->goal != GOAL_NONE || p->move != 0;
+}
+
+bool pager_keys_wait(const pager_t *p) {
+    return !pager_busy(p) && (pager_moving(p) || p->scr.pause || !within(p));
+}
+
+// Where a goal leads, once the end is known. The line number of the last screenful needs the
+// lines counted: a scan first if they aren't, which shows goal_msg when it has them.
+static void reach_goal(pager_t *p) {
+    if (!end_ready(p))
         return;
+    int goal = p->goal;
+    p->goal = GOAL_NONE;
+    if (goal == GOAL_SHOW && p->goal_top <= p->end_top) {
+        p->top = p->goal_top;
+        p->top_line = p->goal_line;
+    } else {
+        long line;
+        if (!end_line(p, &line)) {
+            bool hit = goal == GOAL_SHOW && p->goal_msg[0];
+            start_count(p, hit ? AFTER_HIT : AFTER_END, hit ? p->goal_msg : "");
+            return;
+        }
+        p->top = p->end_top;
+        p->top_line = line;
     }
-    p->top = end_top(p);
-    p->top_line = line;
+    if (goal == GOAL_SHOW && p->goal_msg[0]) {
+        pager_message(p, p->goal_msg);
+    }
+}
+
+// What is left of a key's move, as far as this pass's share goes. Nothing is drawn meanwhile.
+static void advance(pager_t *p) {
+    if (p->goal && !pager_busy(p))          // after a scan: reaching it may need a count's
+        reach_goal(p);
+    if (p->move > 0 && !p->goal && end_ready(p)) {
+        for (; p->move > 0 && p->top < p->end_top && within(p); p->move--) {
+            p->top = next_line(p, p->top);
+            p->top_line++;
+        }
+        if (p->top >= p->end_top)
+            p->move = 0;
+    } else if (p->move < 0 && !p->goal) {
+        for (; p->move < 0 && p->top > 0 && within(p); p->move++) {
+            p->top = line_start(p, p->top - 1);
+            p->top_line--;
+        }
+        if (p->top == 0)
+            p->move = 0;
+    }
+    p->scr.pause = pager_moving(p) && !pager_busy(p);
 }
 
 static unsigned char fold_byte(unsigned char c) {
@@ -473,31 +542,13 @@ static int search(pager_t *p, size_t *off_io, size_t stop, size_t budget, size_t
 }
 
 // Show the line holding `hit`, with its number given by the '\n's before it, and say `msg`. In
-// the last screenful the view shows that, whose line number needs the lines counted: a scan
-// first, if they aren't yet.
+// the last screenful the view shows that (reach_goal()).
 static void show_line(pager_t *p, size_t hit, long line, const char *msg) {
-    size_t start = line_start(p, hit), stop = end_top(p);
-    if (start > stop) {                     // in the last screenful: show that
-        long end;
-        if (!end_line(p, &end)) {
-            start_count(p, AFTER_HIT, msg);
-            return;
-        }
-        p->top = stop;
-        p->top_line = end;
-    } else {
-        p->top = start;
-        p->top_line = line;
-    }
-    pager_message(p, msg);
-}
-
-// Just past the last line on screen (the end of the text if it is on screen).
-static size_t screen_end(pager_t *p) {
-    size_t pos = p->top;
-    for (int r = 0; r < text_rows(p) && pos < p->src.size; r++)
-        pos = next_line(p, pos);
-    return pos;
+    p->goal = GOAL_SHOW;
+    p->goal_top = line_start(p, hit);
+    p->goal_line = line;
+    snprintf(p->goal_msg, sizeof(p->goal_msg), "%s", msg);
+    advance(p);
 }
 
 // Search for what was typed at the prompt (from the top line shown), or for the last search
@@ -520,7 +571,9 @@ static void find_next(pager_t *p, bool again) {
     }
     size_t from = p->top;
     long from_line = p->top_line;
-    if (again && p->hit != NO_POS && p->hit >= p->top && p->hit < screen_end(p)) {
+    // By the line numbers: a walk down the rows would read each of a run without '\n'.
+    if (again && p->hit != NO_POS && p->hit >= p->top &&
+        p->hit_line - p->top_line < text_rows(p)) {
         from = p->hit + 1;                  // a match starting with '\n' ends its line
         from_line = p->hit_line + (q[0] == '\n' ? 1 : 0);
     }
@@ -574,17 +627,14 @@ static size_t count_step(pager_t *p, size_t budget) {
         n++;
     p->lines = n;
     scan_end(p);
-    long end;
-    if (!end_line(p, &end))
-        return to - from;
     if (p->scan.after == AFTER_END) {
-        p->top = end_top(p);
-        p->top_line = end;
-    } else {
-        p->top = end_top(p);                // the match is in the last screenful
-        p->top_line = end;
-        pager_message(p, p->scan.msg);
+        go_end(p);
+    } else {                                // the match is in the last screenful
+        p->goal = GOAL_SHOW;
+        p->goal_top = p->src.size;
+        snprintf(p->goal_msg, sizeof(p->goal_msg), "%s", p->scan.msg);
     }
+    advance(p);
     return to - from;
 }
 
@@ -637,10 +687,17 @@ static void scan_step(pager_t *p) {
     }
 }
 
+static void progress(pager_t *p, uint64_t now_us);
+
 void pager_step(pager_t *p, uint64_t now_us) {
     scan_step(p);
-    if (!pager_busy(p))
-        return;
+    advance(p);
+    p->read = p->drawn = 0;
+    if (pager_busy(p))
+        progress(p, now_us);
+}
+
+static void progress(pager_t *p, uint64_t now_us) {
     // The progress in the status row: the frame the key that started the scan drew showed it
     // first, then once a PAGER_PROGRESS_US (a count after a match starts its own timing).
     if (!p->scan.timed) {
@@ -648,7 +705,7 @@ void pager_step(pager_t *p, uint64_t now_us) {
         p->scan.shown_us = now_us;
     } else if (now_us - p->scan.shown_us >= PAGER_PROGRESS_US) {
         p->scan.shown_us = now_us;
-        changed(p);
+        screen_row_changed(&p->scr, p->scr.rows - 1);
     }
 }
 
@@ -668,13 +725,20 @@ static pager_action_t find_key(pager_t *p, int key) {
 
 static pager_action_t key(pager_t *p, int key);
 
+static bool quits(int k) {
+    return k == 'q' || k == 'Q' || k == CTRL('Q') || k == CTRL('X');
+}
+
 pager_action_t pager_key(pager_t *p, int k) {
-    changed(p);
+    if (pager_moving(p) && !pager_busy(p))  // the screen waits for it: only leaving counts
+        return quits(k) || k == CTRL('C') ? PAGER_QUIT : PAGER_NONE;
     if (pager_busy(p)) {                    // a scan: it can be stopped, or the pager left
+        changed(p);
         if (k == CTRL('C') || k == CTRL('G')) {
             scan_end(p);
             pager_message(p, "stopped");
-        } else if (k == 'q' || k == 'Q' || k == CTRL('Q') || k == CTRL('X')) {
+            advance(p);                     // a size seen during the scan
+        } else if (quits(k)) {
             scan_end(p);
             return PAGER_QUIT;
         } else if (k == CTRL('L')) {
@@ -683,7 +747,15 @@ pager_action_t pager_key(pager_t *p, int k) {
         }
         return PAGER_NONE;
     }
+    size_t top = p->top, col = p->col_off;
+    bool said = prompt_shown(&p->prompt), follow = p->follow;
     pager_action_t a = key(p, k);
+    advance(p);
+    // Only a key that changes what is shown starts a frame: each one reads every row, which on a
+    // run without '\n' is slow, and the keys behind it wait for it (space held at the end).
+    if (said || prompt_shown(&p->prompt) || top != p->top || col != p->col_off ||
+        follow != p->follow || pager_moving(p) || pager_busy(p))
+        changed(p);
     if (pager_busy(p))                      // the key started a scan: its first step now
         scan_step(p);
     return a;
@@ -901,6 +973,7 @@ static size_t status_row(pager_t *p, char *out, size_t n) {
 
 static size_t render_row(void *ctx, int r, char *out) {
     pager_t *p = ctx;
+    size_t read = p->read;
     size_t n = screen_row_start(r, out);
     if (r == 0) {
         p->draw_pos = p->top;
@@ -924,6 +997,10 @@ static size_t render_row(void *ctx, int r, char *out) {
     } else {
         n = status_row(p, out, n);
     }
+    p->drawn += p->read - read;             // counted apart from the keys' share
+    p->read = read;
+    if (p->pass_read && p->drawn >= p->pass_read)
+        p->scr.pause = true;
     return n;
 }
 
