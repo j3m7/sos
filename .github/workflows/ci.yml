@@ -45,7 +45,8 @@ jobs:
   # man/pages.tar.gz (the image holds its hash) and the scripts the build runs.
   # apps/ and sdk/ start only lint and their own jobs: `apps` for the apps in Lua, `sdk` for sdk/ and the
   # apps in C (the headers programs share with the firmware, and what
-  # the emulator takes from it, start it too). The justfile has both recipes: it starts both.
+  # the emulator takes from it, start it too). The justfile has both recipes: it starts both. An
+  # app's sources that the host tests build too start those, the Fortify job and clang-tidy.
   changes:
     name: what the PR changes
     runs-on: ubuntu-latest
@@ -75,7 +76,8 @@ jobs:
             for f in "${files[@]}"; do
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
-                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/*) sdk=true; continue ;;      # in nothing but
+                apps/irc/irc_*.[ch]) sdk=true ;;                        # host tests build them too
+                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/*) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \
@@ -102,7 +104,7 @@ jobs:
               case $f in
                 tools/features.sh | tools/build-dir.sh | tools/preset-dir.py | \
                 tools/seal-check.sh) firmware=true ;;
-                docs/* | man/*.txt | tests/* | tools/* | *.md | justfile) ;;
+                docs/* | man/*.txt | tests/* | apps/* | tools/* | *.md | justfile) ;;
                 *) firmware=true ;;
               esac
             done

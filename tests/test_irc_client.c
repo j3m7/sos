@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/irc/irc_client.c: what the server's messages show, what typed lines send, the
+// apps/irc/irc_client.c: what the server's messages show, what typed lines send, the
 // conversations, and how much a server can make it keep.
 
 #include <stdio.h>
 #include <string.h>
 
-#include "irc/irc_client.h"
+#include "irc_client.h"
 
 #include "test.h"
 

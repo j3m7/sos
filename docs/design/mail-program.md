@@ -239,7 +239,7 @@ row. The second needs a sending program of its own, once a program can start ano
 | 5 | The sync as a program, after steps 1 to 5 of program-net.md; cron | The fake server's tests; then the test account. Core 0's time against the firmware's sync |
 | 6 | The list, pager and editor as libraries | The emulator, with keys from a file. **Done 2026-12-28** (`sdk/view`): see below |
 | 7 | The reader, accounts, reply, send | Then daily use beside the firmware's |
-| 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `irc`'s and `ssh`'s saved secrets still open |
+| 8 | Mail leaves the Plus 2 W's image, `sos.mail` and `mailfilter` with it; the source moves; the option `SOS_FEATURE_MAIL` goes | The image's size; `secret`'s and `ssh`'s saved secrets still open |
 
 **Step 1, as measured:** the firmware's text code (`mime_text.c` and the decoders) builds unchanged as a program. 1,269
 messages, the MIME fixtures and the fuzzers' corpus for mail and MIME in seven forms each and 100 made at random, give the same text from the PC's compiler
@@ -383,7 +383,7 @@ for a script.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
-**`irc` keeps its password without mail too**, although the key is mail's: the key's code
+(`irc` left the firmware on 2026-12-29, #1886, and its saved password's use of the key with it.) **`irc` kept its password without mail too**, although the key is mail's: the key's code
 (`mailkey.c`) is in every image with a card, for the users' SSH keys as well. In step 8 it leaves `src/mail`, its
 derivation unchanged, or what is sealed no longer opens.
 

@@ -32,8 +32,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - `cron`, which runs command lines and scripts at set times.
 
   A shell whose connection drops is kept with its command still running, and `attach` picks it
-  up again. `who`, `wall` and `chat` let the people logged in talk to each other, and `irc` is a
-  client for IRC servers.
+  up again. `who`, `wall` and `chat` let the people logged in talk to each other.
 - **SSH client:** `ssh` opens a shell or runs a command on another machine, and `scp` and `sftp`
   copy files to and from it. `ssh-keygen` makes your key, which stays sealed on the board, and
   hosts are checked against your own list of known hosts.
@@ -131,7 +130,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
   - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua, mail,
-    the web server, WireGuard, IRC and native programs can be left out; everything else is always built
+    the web server, WireGuard and native programs can be left out; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.

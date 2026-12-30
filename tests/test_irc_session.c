@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/irc/irc_session.c against a scripted server: the exact lines of the login, with and without
+// apps/irc/irc_session.c against a scripted server: the exact lines of the login, with and without
 // SASL, a taken nickname, PING both ways, the sending rate, the time limits, how it ends, and that
 // the password is gone once sent.
 
@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "irc/irc_session.h"
+#include "irc_session.h"
 
 #include "test.h"
 

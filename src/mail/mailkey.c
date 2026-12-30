@@ -22,7 +22,7 @@ void mailkey_init(void) {
     have_base = keyprov_derive(KEYPROV_MAIL_SEAL_BASE, base);
     if (!have_base)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR,
-                "mail, irc, ssh: no key to seal passwords and keys with (see `rootsecret`): they "
+                "mail, ssh: no key to seal passwords and keys with (see `rootsecret`): they "
                 "can't be added or used");
 }
 
@@ -41,7 +41,6 @@ static bool account_key(uint8_t out[MAIL_KEY_LEN]) {
 
 // Each use's own name in the derivation. Mail's is in mailseal.c, "SOS v1 mail account key".
 static const char *const use_info[MAILKEY_USES] = {
-    [MAILKEY_IRC] = "SOS v1 irc account key",
     [MAILKEY_SSH_USER] = "SOS v1 ssh user key",
     [MAILKEY_SECRETS] = "SOS v1 server secret key",
 };

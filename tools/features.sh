@@ -45,7 +45,6 @@ combos=(
     "no-mail:--features-of plus2w -DSOS_FEATURE_MAIL=OFF"
     "no-httpd:-DSOS_FEATURE_HTTPD=OFF"
     "no-wireguard:-DSOS_FEATURE_WIREGUARD=OFF"
-    "no-irc:-DSOS_FEATURE_IRC=OFF"
     "ap:-DSOS_FEATURE_AP=ON"
     "forward:-DSOS_FEATURE_AP=ON -DSOS_FEATURE_FORWARD=ON"
     "full-test:-DSOS_TEST_COMMANDS=ON"
@@ -70,8 +69,7 @@ combos=(
     "pico2w-ota:--preset minsize --features-of pico2w-ota"
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
     "permanent:-DSOS_PERMANENT_COMMANDS=ON"
-    # Without IRC, which has nothing to do with either: all of it together is 2 KB more than a slot holds.
-    "permanent-ota-test:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON -DSOS_FEATURE_IRC=OFF"
+    "permanent-ota-test:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
