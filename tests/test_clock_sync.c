@@ -259,6 +259,7 @@ static struct {
     int64_t time_s;                 // what its NTS server answers; 0: the real time
     bool unreadable;                // its dates can't be read
     unsigned nak_at;                // the request, counted from 1, that gets an NTS NAK...
+    bool silent;                    // no query is answered
     unsigned nak_again;             // (then the one, counted from there, that gets another)
     int64_t next_time_s;            // ...and the time served after it (same rule)
 } peer;
@@ -424,6 +425,8 @@ static uint8_t *put_ef(uint8_t *p, uint16_t type, const uint8_t *body, size_t le
 }
 
 static void serve(const uint8_t *req, size_t len) {
+    if (peer.silent)
+        return;
     const uint8_t *uid = NULL, *cookie = NULL, *auth = NULL;
     size_t cookie_len = 0, auth_off = 0;
     for (size_t off = NTS_NTP_HEADER_LEN; off + 4 <= len;) {
@@ -548,7 +551,7 @@ static void run_until_idle(void) {
             timesync_poll();
             return;
         }
-        boot_us += 1000;
+        boot_us += peer.silent ? 250000 : 1000;
     }
     printf("    (the sync never ended)\n");
     test_failures++;
@@ -811,10 +814,27 @@ TEST(keys_are_kept_for_a_periodic_sync_only) {
     CHECK(heap_tag_used(HEAP_TIME) >= sizeof(nts_ke_result_t));
     CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 180));
     CHECK_EQ(tls_opens, opens + 3);
-    cfg.ntp_sync_hours = 0;
-    nts_forget_keys();                          // as `timectl auto off`
+    timesync_poll();
+    CHECK(heap_tag_used(HEAP_TIME) > 0);
+    cfg.ntp_sync_hours = 0;                     // `timectl auto off`
+    timesync_poll();
     CHECK_EQ(heap_tag_used(HEAP_TIME), 0);
 }
+
+// A clock with no time is synced again after a failure: with the keys there are, if the exchange
+// worked. A time set by hand ends that wait.
+static void story_keys_are_kept_for_a_retry(void) {
+    boot_with_aon(false, 0);
+    peer.silent = true;
+    CHECK(!sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW));
+    CHECK(heap_tag_used(HEAP_TIME) >= sizeof(nts_ke_result_t));
+    timesync_poll();
+    CHECK(heap_tag_used(HEAP_TIME) > 0);
+    CHECK_EQ(timesync_set_by_hand(TRUE_NOW), TIMESYNC_SET_NO_RTC);
+    timesync_poll();
+    CHECK_EQ(heap_tag_used(HEAP_TIME), 0);
+}
+TEST(keys_are_kept_for_a_retry) { in_a_child(story_keys_are_kept_for_a_retry); }
 
 // Everyone but root, and scripts, start one sync in five minutes at most; root's doesn't count.
 TEST(a_sync_without_root_has_a_gap) {
@@ -823,7 +843,7 @@ TEST(a_sync_without_root_has_a_gap) {
     const char *why = timesync_request_nts_limited();
     CHECK(why && strstr(why, "0 s ago"));
     run_until_idle();
-    boot_us += (TIMESYNC_GAP_S - 60) * 1000000ull;
+    boot_us += (TIMESYNC_GAP_S - 1) * 1000000ull;
     CHECK(timesync_request_nts_limited() != NULL);
     CHECK(sync_from(NEW_FROM, NEW_UNTIL, TRUE_NOW + 300));  // root's, at any time
     boot_us += 60 * 1000000ull;
@@ -847,7 +867,7 @@ TEST(keys_end_with_their_certificate) {
     CHECK_EQ(tls_opens, opens + 1);
     CHECK(clock_near(NEW_UNTIL + DAY));
     cfg.ntp_sync_hours = 0;
-    nts_forget_keys();
+    timesync_poll();
 }
 
 // Root forgets a floor that is wrong; a sync refused because of it works again.
@@ -880,6 +900,7 @@ TEST_MAIN(
     RUN(a_time_set_by_hand_ends_the_second_sync);
     RUN(a_sync_asked_for_is_the_second_one);
     RUN(a_sync_asked_for_takes_the_second_over);
+    RUN(keys_are_kept_for_a_retry);
     RUN(a_relaxed_retry_has_no_second_sync);
     RUN(the_first_sync_sets_the_clock_only);
     RUN(a_time_outside_the_certificates_dates);

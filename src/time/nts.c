@@ -105,8 +105,15 @@ static struct {
 static uint8_t *q_rx;                       // the reply, copied in lwIP context
 static uint8_t *q_tx;
 
+// Cookies and keys go wiped.
+static void wipe_release(void *p, size_t len) {
+    if (p)
+        keyprov_wipe(p, len);
+    heap_release(HEAP_TIME, p);
+}
+
 static void q_free_buffers(void) {
-    heap_release(HEAP_TIME, q_rx);          // one block: q_tx is its second half
+    wipe_release(q_rx, 2 * NTS_NTP_PACKET_MAX);     // one block: q_tx is its second half
     q_rx = q_tx = NULL;
 }
 
@@ -132,16 +139,16 @@ static bool siv_open(void *ctx, const uint8_t *ad, size_t adlen, const uint8_t *
                             pt) == 0;
 }
 
+static bool sync_active(void);
+
 static void forget_keys(void) {
-    if (keys)
-        keyprov_wipe(keys, sizeof(*keys));
-    heap_release(HEAP_TIME, keys);
+    wipe_release(keys, sizeof(*keys));
     keys = NULL;
     have_keys = false;
 }
 
 void nts_forget_keys(void) {
-    if (ke.state != KE_RUNNING && q.state != Q_RESOLVING && q.state != Q_WAITING)
+    if (ke.state != KE_RUNNING && q.state != Q_RESOLVING && q.state != Q_WAITING && !sync_active())
         forget_keys();
 }
 
@@ -153,9 +160,7 @@ static void finish(bool ok) {
         tls_close(ke.tls);
         ke.tls = NULL;
     }
-    if (ke.response)
-        keyprov_wipe(ke.response, NTS_KE_RESPONSE_MAX);     // the cookies came in it
-    heap_release(HEAP_TIME, ke.response);
+    wipe_release(ke.response, NTS_KE_RESPONSE_MAX);
     ke.response = NULL;
     ke.finished_us = time_us_64();
     ke.state = ok ? KE_DONE : KE_FAILED;
@@ -204,8 +209,6 @@ static void succeed(void) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates not checked (%s)",
                 ke.relax_dates ? "retry with the clock unverified" : "clock not set");
 }
-
-static bool sync_active(void);
 
 static bool ke_begin(const char *host, bool relax_dates) {
     if (ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
@@ -484,14 +487,14 @@ static void q_check_reply(void) {
         q.ignored++;
         q.last_reason = why;
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: ignored a reply from %s: %s", q.server, why);
-        heap_release(HEAP_TIME, r);
+        wipe_release(r, sizeof(*r));
         return;
     }
     if (st == NTS_NTP_NAK) {
         // A NAK isn't authenticated, so anyone who saw the request can send one. Keep waiting
         // for an authentic reply (RFC 8915 5.7); q_poll() acts on the NAK at the timeout.
         q.nak = true;
-        heap_release(HEAP_TIME, r);
+        wipe_release(r, sizeof(*r));
         return;
     }
 
@@ -512,7 +515,7 @@ static void q_check_reply(void) {
     else if (!r->receive || !r->transmit || t3 < t2)
         bad = "bad server timestamps";
     q.stratum = r->stratum;
-    heap_release(HEAP_TIME, r);
+    wipe_release(r, sizeof(*r));
     if (bad) {
         q_finish(false, bad);
         return;

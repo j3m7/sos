@@ -34,8 +34,8 @@ DESCRIPTION
     setting.
 
     'timectl sync' syncs the clock and the RTC from NTS now. Without root,
-    and from scripts, it is refused within 5 minutes of the last one started
-    so. The board also syncs by itself when the RTC has no valid time or
+    and from scripts, it is refused for 5 minutes after one they started.
+    The board also syncs by itself when the RTC has no valid time or
     disagrees with the floor at boot (see below; retrying with doubling
     delays), once more after a sync that set a clock with no time, and
     periodically if 'timectl auto <hours>' (1 to 720; default off) is set:

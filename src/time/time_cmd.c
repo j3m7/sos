@@ -53,10 +53,8 @@ static void cmd_time_auto(shell_t *sh, const char *value) {
         return;
     if (hours)
         shell_log_change(sh, "config: ntp sync every %lu h", hours);
-    else {
-        nts_forget_keys();                      // no sync to come (one that runs: timesync_poll())
+    else
         shell_log_change(sh, "config: ntp sync off");
-    }
     show_ntp_sync_hours(sh);
 }
 

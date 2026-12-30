@@ -23,7 +23,7 @@
 bool nts_ke_start(const char *host);
 
 // Wipe and free the keys and cookies (2.3 KB), so that the next sync makes a key exchange. Nothing
-// while an exchange or a query runs.
+// while an exchange, a query or a sync runs.
 void nts_forget_keys(void);
 
 // --- sync: what timesync uses ---------------------------------------------------------------

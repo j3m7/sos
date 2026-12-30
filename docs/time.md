@@ -16,8 +16,9 @@ console with `timectl server <name>`; the default is the build-time `SOS_NTS_SER
 card: SSL.com Root Certification Authority ECC for Cloudflare, ISRG Root X1 for Let's Encrypt, which
 most other NTS servers use. **A new board trusts no root**, so its first sync fails until one is
 added (see [A new board has no roots](tls.md#a-new-board-has-no-roots)). Without the card, or with
-its roots file changed, syncs go on only with the keys of an exchange already made, so not after a
-restart: the RTC alone keeps the time then.
+its roots file changed, only periodic syncs (`timectl auto`) go on, with the keys of the exchange
+already made and not after a restart. Every other sync makes a new exchange, as the keys are freed when
+no further sync is due: the RTC alone keeps the time then.
 
 SOS syncs in five cases:
 
