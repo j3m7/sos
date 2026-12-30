@@ -106,6 +106,11 @@ two sizes, holes included. With the changes:
   the new one, and the block map's release loop ran for about 4 billion blocks.
 A sparse file SOS made (none so far) is removed in fewer transactions the same way.
 
+A file's blocks may also reach past its size: another system preallocated them (`fallocate -n`). A
+truncation, an emptying open and a removal cut from where they end (`ext4_fs_cut_from()`), in the same
+steps; the size stays the smaller of the old and the new one. For a directory it is the size, as
+before. `tests/test_ext4_alloc.c`.
+
 ### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as an option.
@@ -750,6 +755,55 @@ more memory before a call that splits.
 The buffer in which a split sorts the names is one block, as the names' offsets take the place of
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
+
+### `src/ext4_balloc.c`: the place to look for a block first is a hint
+
+SOS's fix, a candidate for upstream.
+
+`ext4_balloc_alloc_block()` takes a goal, most often the block after the file's last one. A goal past
+the volume's last group was `EIO`: on a volume that ends with a whole group (32,768 blocks of 4 KB),
+that is the goal once the volume's last block belongs to the file. So the card was taken for damaged
+and became read-only where it was only full, or not even that. A file with holes from another system
+can have such a goal anywhere. The search now starts at the first data block then, and
+`ext4_balloc_try_alloc_block()` answers that such a block isn't free.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: "never used" counts only with checksums
+
+SOS's fix, a candidate for upstream.
+
+`ext4_fs_get_block_group_ref()` makes a group's bitmap, or its inode table, new and empty when the
+group's descriptor has `BLOCK_UNINIT` or `INODE_UNINIT`. The flags belong to volumes whose descriptors
+have checksums (`uninit_bg`, `metadata_csum`), and Linux passes over them elsewhere. On a volume
+without checksums, as SOS makes them, such a flag comes from a damaged descriptor, and obeying it
+emptied structures that were in use, at the mount already. The flags are now obeyed on volumes with
+one of the two features and while `ext4_mkfs()` makes a volume (`fs->formatting`: they are its note to
+itself, see below).
+
+`tests/test_ext4_alloc.c`, with a volume of Linux's `mkfs.ext4 -O uninit_bg` for the first kind.
+
+### `src/ext4_ialloc.c`: reserved inodes aren't given out
+
+SOS's fix, a candidate for upstream.
+
+`ext4_ialloc_alloc_inode()` took the first inode the bitmap showed free, also one of the reserved ones
+below the superblock's `s_first_ino`: with a damaged bitmap a new file could become the root or the
+journal. The search in the first group now starts after them, except in a format, which makes them.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_mkfs.c`: the backup superblocks' places in 64 bits (`write_sblocks()`)
+
+SOS's fix, a candidate for upstream.
+
+The place was a product of 32-bit numbers. On a volume of more than 6 GB (4 KB blocks) the backups of
+the groups from 49 on were written low in the volume, before anything else was there, and were missing
+in their groups. The main superblock was right, and the first backups, but for the group
+number in one or two of them on a volume of more than 90 GB. A volume made before the change keeps
+its missing backups; nothing else is wrong with it.
+
+`tests/test_ext4_alloc.c`.
 
 ### `src/ext4_dir_idx.c`: a full leaf is divided with the new name counted (`ext4_dir_dx_split_data()`)
 

@@ -295,7 +295,12 @@ int ext4_ialloc_alloc_inode(struct ext4_fs *fs, uint32_t *idx, bool is_dir)
 			uint32_t idx_in_bg;
 
 			inodes_in_bg = ext4_inodes_in_group_cnt(sb, bgid);
-			rc = ext4_bmap_bit_find_clr(b.data, 0, inodes_in_bg,
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the
+			 * reserved inodes (the root, the journal) are given
+			 * out by a format only. */
+			const uint32_t first = bgid == 0 && !fs->formatting
+				? ext4_get32(sb, first_inode) - 1 : 0;
+			rc = ext4_bmap_bit_find_clr(b.data, first, inodes_in_bg,
 						    &idx_in_bg);
 			/* Block group has not any free i-node */
 			if (rc == ENOSPC) {
