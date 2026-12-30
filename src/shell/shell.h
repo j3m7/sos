@@ -45,6 +45,11 @@ typedef struct {
     // foreground job's next step waits (as input does), so a job that keeps printing doesn't
     // fill the channel's buffer and leave a write to wait under it. NULL: never.
     bool (*out_backlog)(void *ctx);
+    // More is queued than leaves room for a long answer printed in one go (`help`), and going out: the
+    // next line waits. True whenever out_backlog is. NULL: never.
+    bool (*line_waits)(void *ctx);
+    // read(), but not held back while output is queued: for the Ctrl-C behind a line that waits. NULL: read().
+    int (*read_ahead)(void *ctx, char *buf, int len);
     // The wake classes (core/loopwake.h) that come when write_space() has more room: an SSH
     // session's WAKE_SSH_ROOM(slot). NULL: none, so a job short of room waits SHELL_ROOM_WAIT_US.
     uint32_t (*room_wake)(void *ctx);
