@@ -39,6 +39,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (at.start < len && !at.quote && !at.escape) {    // a whole word: as words_split() has it
         memcpy(before, line + at.start, len - at.start + 1);
         MUST(words_split(before, &w) == NULL && w.n == 1 && !strcmp(w.v[0], text));
+        MUST(at.home == !!(w.kind[0] & WORD_HOME));
     }
     if (words_split(line, &w))
         return 0;
@@ -55,7 +56,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             continue;
         }
         MUST(w.v[i] != NULL);
-        MUST(!(w.kind[i] & ~(WORD_KIND_MASK | WORD_GLOB | WORD_GLOB_QUOTED)));
+        MUST(!(w.kind[i] & ~(WORD_KIND_MASK | WORD_GLOB | WORD_GLOB_QUOTED | WORD_HOME)));
+        // The home's mark: the text still starts with its ~, alone or before a /.
+        MUST(!(w.kind[i] & WORD_HOME) ||
+             (w.v[i][0] == '~' && (!w.v[i][1] || w.v[i][1] == '/')));
         // A mark is set only when the word holds a wildcard, and a wildcard always sets one.
         MUST(glob_has_wildcard(w.v[i]) == !!(w.kind[i] & (WORD_GLOB | WORD_GLOB_QUOTED)));
         MUST(w.v[i] >= prev_end && w.v[i] <= line + len);

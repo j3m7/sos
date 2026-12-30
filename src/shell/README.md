@@ -149,6 +149,13 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   args)` gets them joined with single spaces (`words_join()`) as one flat string (free text such
   as `echo`, `wall`, and the commands not moved yet). `shell_tables_check()` (`cmdcheck.c`)
   checks the rule: in debug builds at startup, and in `tests/test_files.c`.
+- **The home** (#1771): `words_split()` marks a word that starts with a bare `~` (`WORD_HOME`), and
+  `line_expand()` in `shell_core.c` replaces it before the patterns, in all the places a line runs.
+  The words then lie in one block in line order, so `words_join()` works on them. `shell_home()`
+  (`files.c`) finds the home: with `mount` for a word where a path is expected, without a wait for
+  `echo` and other text. `SHELL_KEEPS` marks the commands that keep their line for later (`watch`,
+  `cron`) and get it as typed (`shell_args_line()`). Tab looks after `~/` in the home and leaves the
+  `~`; it writes a name that starts with one as `\~`.
 - **Captured lines** (`shell_capture_start()`/`shell_capture_feed()`, #718, for `watch`): a
   line run under a full-screen job with the sink `PIPE_SINK_CAPTURE`, a fixed block. It uses the
   pager's `paging`/`capturing` flags (the job's frames reach the terminal, the command's output
@@ -328,7 +335,10 @@ next pass. Messages and log lines wait while locked as always, never in the buff
 arrows, Home/End, Insert/Delete, PgUp/PgDn (CSI, SS3 and vt220 `~` forms, modifiers ignored),
 and the terminal's answer to a cursor position query (`KEY_CURSOR_POS`). Other bytes come back
 as themselves. A control character inside a sequence abandons it, so a stray ESC can't swallow
-Enter or Ctrl-C. Alt+B/F and Ctrl+arrows give `KEY_WORD_LEFT/RIGHT`, Alt+D and Alt+Backspace
+Enter or Ctrl-C. A terminal's answers that are strings (`ESC ]`, `ESC P`, `ESC ^` or `ESC _`, up to
+BEL or `ESC \`) are dropped whole, Enter included. One without an end is given up at Ctrl-C, after
+4096 bytes or after a second, by the time `keys_time()` is told before each byte. Alt+] and the
+like, typed, begin the same way: a string needs a character that answers begin with, read within 100 ms. Alt+B/F and Ctrl+arrows give `KEY_WORD_LEFT/RIGHT`, Alt+D and Alt+Backspace
 (ESC DEL or ESC Ctrl-H) `KEY_WORD_DELETE/BACKSPACE`; other Alt keys are dropped. The line editor
 uses them (line editing, above); the full-screen editor and the pager ignore codes they don't
 know.

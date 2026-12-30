@@ -552,6 +552,67 @@ TEST(cat_prints_several_files_and_goes_on_past_a_missing_one) {
     CHECK(failed_calls == 0);
 }
 
+// A file of CAT_BIG bytes (two blocks and a part of one), no two of its 512-byte pieces the same.
+#define CAT_BIG 10000
+static char cat_big[CAT_BIG];
+
+static void cat_big_add(const char *path) {
+    for (size_t i = 0; i < CAT_BIG; i++)
+        cat_big[i] = i % 50 == 49 ? '\n' : (char)('a' + (i / 50 + i) % 26);
+    CHECK_EQ(fs_mem_put(path, cat_big, CAT_BIG), FS_OK);
+}
+
+static bool same_as_big(const char *path) {
+    static char got[CAT_BIG + 1];
+    size_t n = 0;
+    return fs_mem_get(path, got, sizeof(got), &n) == FS_OK && n == CAT_BIG &&
+           !memcmp(got, cat_big, CAT_BIG);
+}
+
+// #1411: the card is read a block at a time though the output takes 512 bytes at a time; with no
+// room for the block, in small pieces. The bytes are the same.
+TEST(cat_reads_a_block_at_a_time) {
+    setup();
+    cat_big_add("/big");
+    unsigned before = fs_mem_calls(FS_MEM_READ);
+    run("cat /big > /copy");
+    CHECK_EQ(fs_mem_calls(FS_MEM_READ) - before, 4);        // three, and the end
+    CHECK(same_as_big("/copy"));
+    files_free = HEAP_RESERVE + 1000;                       // the names fit, the block doesn't
+    failed_calls = 0;
+    before = fs_mem_calls(FS_MEM_READ);
+    run("cat /big > /small");
+    files_free = SIZE_MAX;
+    CHECK_EQ(fs_mem_calls(FS_MEM_READ) - before, 21);
+    CHECK(same_as_big("/small"));
+    CHECK_EQ(failed_calls, 0);
+}
+
+// What a block read leaves waiting: dropped by Ctrl-C and by a stage that has enough of the file,
+// never shown as the next file's. A writer is kept out while the file is read (FS_BUSY), so it
+// can't change under what waits.
+TEST(cat_with_part_of_a_block_unwritten) {
+    setup();
+    cat_big_add("/big");
+    tick = 20000;                       // a step opens the file, or writes one piece
+    cancel_after = 4;
+    run("cat /big");
+    CHECK_EQ(out_len, 3 * 512);
+    CHECK(!memcmp(out, cat_big, out_len));
+    cancel_after = 0;
+    run("head 1 /big /plain");
+    char want[128];
+    snprintf(want, sizeof(want), "==> /big <==\n%.50s\n==> /plain <==\nplain\n", cat_big);
+    CHECK_OUT(want);
+    // A read that fails: what was read before it is written, then why.
+    failed_calls = 0;
+    fs_mem_fail(FS_MEM_READ, 2, FS_IO);
+    run("cat /big > /part");
+    fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+    CHECK_EQ(card_entry_len("/part"), 4096);
+    CHECK(strstr(out, "\ncat: the card failed a read") == out && failed_calls == 1);
+}
+
 // #986: the filters' file forms over several files, through the real stages (pipe.c): GNU's
 // markers, a missing file named for the filter, and head leaving the rest of a file unread.
 TEST(file_forms_over_several_files) {
@@ -671,6 +732,10 @@ TEST(cd_alone_goes_home) {
     run("cd");
     CHECK_OUT("");
     CHECK(!strcmp(sh.cwd, "/home/alice"));
+    // What a ~ on the shell's line means (#1771)
+    CHECK(!shell_home(&sh, 1000, "alice", false, home, sizeof(home)) && !strcmp(home, "/home/alice"));
+    const char *no = shell_home(&sh, 1001, "bob", false, home, sizeof(home));
+    CHECK(no && !strcmp(no, "~: you have no home directory"));
     fs_set_card_owners(FS_OWNERS_NONE);                             // not adopted: "/"
     files_home_dir(1000, "alice", home, sizeof(home));
     CHECK(!strcmp(home, "/"));
@@ -2537,6 +2602,8 @@ TEST_MAIN(
     RUN(cat_takes_files);
     RUN(cat_short_of_memory_says_so);
     RUN(cat_prints_several_files_and_goes_on_past_a_missing_one);
+    RUN(cat_reads_a_block_at_a_time);
+    RUN(cat_with_part_of_a_block_unwritten);
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);

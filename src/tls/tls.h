@@ -72,6 +72,10 @@ typedef struct {
     // is empty if it couldn't be read. That's the root to add (`tls roots approve`).
     bool untrusted;
     char untrusted_issuer[128];
+    // With untrusted: why none of the card's approved roots were in use ("no SD card"), so that adding
+    // the server's root isn't the remedy; tls_error() says it. NULL: they were, or none are approved,
+    // or the connection had an extra root (tls_opts_t), which is then what it was refused by.
+    const char *roots_unused;
 } tls_stats_t;
 
 typedef struct tls_conn tls_conn_t;

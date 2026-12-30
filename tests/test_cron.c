@@ -220,7 +220,12 @@ const fs_cred_t *cron_port_cred(uint16_t uid) {
         return &nobody;
     return uid >= 1000 && uid < 1004 ? &creds[uid - 1000] : NULL;
 }
+static int no_home_uid = -1;
 void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
+    if (uid == no_home_uid) {
+        snprintf(out, cap, "/");
+        return;
+    }
     snprintf(out, cap, "%s%s", uid ? "/home/" : "/root", uid ? name : "");
 }
 const char *cron_port_untrusted(uint16_t uid, const char *path) {
@@ -2622,6 +2627,70 @@ TEST(cron_off_and_the_text_of_a_line) {
     cron_reset();
 }
 
+// The shell's ~ (files.c's shell_home()): the same homes.
+const char *shell_home(shell_t *s, uint16_t uid, const char *user, bool mount, char *out, size_t cap) {
+    (void)s, (void)mount;
+    cron_port_home(uid, user, out, cap);
+    return strcmp(out, "/") ? NULL : "~: you have no home directory";
+}
+
+// A bare ~ in an entry stays as typed and is the home of the entry's user at each run (#1771),
+// whoever added it: root with -u, or an ordinary user with `sudo` (root's own entry then).
+TEST(a_tilde_is_the_home_of_the_entrys_user) {
+    fresh();
+    CHECK(as_says(0, "cron add -u alice every 1h -- say ~/x '~/y'", "entry 1 added"));
+    CHECK(lists(0, "say ~/x '~/y'"));
+    CHECK(as_says(0, "cron run 1", "queued"));
+    cron_poll();
+    CHECK(in_ulog("1000 /home/alice: cron 1: /home/alice/x ~/y\n"));
+    CHECK(as_says(0, "cron add -u alice every 1h -- lua ~/job.lua", "entry 2 added"));
+    CHECK(as_says(0, "cron run 2", "queued"));
+    cron_poll();
+    CHECK(!strcmp(lua_path, "/home/alice/job.lua") && lua_uid == 1000);
+    lua_state = CRON_LUA_OK;
+    pass(1);
+    // `sudo cron add`: the line acts as root, so the entry is root's, and so is its ~.
+    as_user(1000);
+    static char line[] = "cron add every 1h -- say ~/r";
+    char *root_line = heap_alloc(HEAP_SHELL, sizeof(line));
+    CHECK(root_line != NULL);
+    memcpy(root_line, line, sizeof(line));
+    shell_run_elevated(&ssh, root_line);
+    shell_poll(&ssh);
+    log_clear();
+    CHECK(run_now(3));
+    CHECK(in_log("cron 3: /root/r\n"));
+    cron_reset();
+}
+
+// No home when it runs: refused, and logged where the entry's output goes; at the add only a
+// file that must be looked at. A table loads all the same.
+TEST(a_tilde_without_a_home) {
+    fresh();
+    CHECK(as_says(0, "cron add -u bob every 1h -- say ~/x", "entry 1 added"));
+    CHECK(as_says(0, "cron add -u bob every 1h -- lua ~/job.lua", "entry 2 added"));
+    no_home_uid = 1001;
+    CHECK(as_says(0, "cron add -u bob every 1h -- lua ~/b.lua", "cron: ~: the entry's user has no home directory"));
+    ff_put("/s", "say s\n");
+    CHECK(as_says(0, "cron add -u bob every 1h -- sh ~/s", "cron: ~: the entry's user has no home directory"));
+    reboot();
+    CHECK(lists(0, "lua ~/job.lua"));
+    for (unsigned n = 1; n <= 2; n++) {
+        char cmd[16], want[64];
+        lua_path[0] = 0;
+        log_clear();
+        ulog[0] = 0;
+        snprintf(cmd, sizeof(cmd), "cron run %u", n);
+        CHECK(as_says(0, cmd, "queued"));
+        cron_poll();
+        snprintf(want, sizeof(want), "cron %u: ~: you have no home directory\n", n);
+        CHECK(in_ulog(want));
+        CHECK(in_log("ended: failed") && !lua_path[0]);
+    }
+    no_home_uid = -1;
+    cron_reset();
+}
+
 // A root entry that runs a file that someone else can change says so: at adding, and in the log at
 // each run of a Lua task (it has no shell to say it on); a user's own file only at adding.
 TEST(a_root_entry_running_a_file_others_can_write_warns) {
@@ -3087,6 +3156,8 @@ TEST_MAIN(
     RUN(a_task_needs_its_users_credential_and_a_user);
     RUN(the_limits_of_a_users_entries);
     RUN(cron_off_and_the_text_of_a_line);
+    RUN(a_tilde_is_the_home_of_the_entrys_user);
+    RUN(a_tilde_without_a_home);
     RUN(a_root_entry_running_a_file_others_can_write_warns);
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);

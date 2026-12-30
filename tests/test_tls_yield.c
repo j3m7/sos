@@ -35,6 +35,8 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
 #include "test.h"
+#include "net/http.h"
+#include "tls/certstore.h"
 #include "tls/tls_errtext.h"
 #include "tls/tls_versions.h"
 #include "tls_yield_server.h"
@@ -485,6 +487,15 @@ TEST(error_words) {
     CHECK(!strcmp(words(ASN_NO_SIGNER_E, protocol_version, false),  // an alert only counts for
                   "TLS handshake: the server's certificate isn't signed by a root this firmware "
                   "trusts (-188)"));                                // FATAL_ERROR
+    // The longest reason still leaves the text whole where http.c keeps it.
+    char list[TLS_ERROR_MAX], reason[CERTSTORE_UNUSED_MAX + 1];
+    memset(reason, 'r', sizeof(reason) - 1);
+    reason[sizeof(reason) - 1] = '\0';
+    tls_error_roots_unused(list, sizeof(list), "TLS handshake", ASN_NO_SIGNER_E, reason);
+    CHECK(strlen(list) < HTTP_ERROR_MAX);
+    tls_error_roots_unused(list, sizeof(list), "TLS handshake", ASN_NO_SIGNER_E, "no SD card");
+    CHECK(!strcmp(list, "TLS handshake: the approved root list wasn't used (no SD card); see 'tls "
+                        "roots' (-188)"));
     CHECK(!strcmp(words(-999, -1, false), "TLS handshake failed: wolfSSL error -999"));
     // A greeting or reply that isn't TLS, where the ServerHello should be (a STARTTLS port).
     CHECK(!strcmp(words(UNKNOWN_RECORD_TYPE, -1, false), "TLS handshake: the server's answer "

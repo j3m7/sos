@@ -73,6 +73,9 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
   $ tools/root-lookup.sh CBB522D7B7F127AD6A0113865BDF1CD4102E7D0759AF635A7CF4720DC963C53B
   GlobalSign  (/etc/ssl/certs/062cdee6.0, expires 2029-03-18)
   ```
+  A root that the computer trusts for another purpose only is not found, and the tool says why (where p11-kit's
+  `trust` is installed): `GlobalSign Root CA: trusted for email only, not server auth`. Don't add it; if
+  `tls roots add` names another root for the server, look that one up.
 - **Host names only:** `<host>` must be a DNS name. TLS to an IP address (here, or `https://`
   in `http`, `fetch` and Lua) is refused at once: an address can't be checked against a
   certificate's names. Plain `http://<address>` still works.
@@ -330,7 +333,8 @@ sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   file, over `ssh -T` and while detached only the summary.
 - **Roots:** many download hosts chain to roots the board doesn't have yet. The request then
   fails at the handshake and `fetch` names the issuer it couldn't verify: `tls roots add <host>`
-  as root adds that root ([above](#adding-a-sites-root-tls-roots-add)).
+  as root adds that root ([above](#adding-a-sites-root-tls-roots-add)). When the approved file itself couldn't be
+  used (no card, changed since its approval), the message says that and why instead: `tls roots` shows its state.
 - One `fetch` runs at a time across all shells; it counts as one of the two requests.
 
 See [man/fetch.txt](../man/fetch.txt).

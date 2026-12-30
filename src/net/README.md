@@ -691,7 +691,8 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
   the option (`http get`, `sos.http`) the caller sees the `3xx` and `Location`, as before.
 - **Untrusted roots:** when the handshake fails because no trusted root signs the chain,
   `tls/` notes the issuer it couldn't verify (`tls_stats_t.untrusted_issuer`), for messages
-  that say which root to add.
+  that say which root to add. When the card's approved list wasn't used, the error says so and
+  why, and `fetch` doesn't advise `tls roots add`.
 - **Not done yet:** keep-alive, compression other than gzip, proxies.
 
 `http get|head|post` (any shell, `docs/commands.md`) runs a request as a shell job, for

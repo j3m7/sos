@@ -180,10 +180,11 @@ static void report_hops(shell_t *sh, fetch_job_t *j) {
 }
 
 // After a failed request: if the handshake failed for want of a trusted root, say which and
-// what to do about it.
+// what to do about it. Not when the approved list wasn't used: the error has said so and why, and
+// the root may be in it.
 static void tls_hint(shell_t *sh, const fetch_job_t *j) {
     const tls_stats_t *ts = http_tls_stats(j->req);
-    if (!ts || !ts->untrusted)
+    if (!ts || !ts->untrusted || ts->roots_unused)
         return;
     if (ts->untrusted_issuer[0]) {
         shell_eprintf(sh, "fetch: no trusted root for ");

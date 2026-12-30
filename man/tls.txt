@@ -45,7 +45,8 @@ DESCRIPTION
          board proves that this is the root <host> uses, not that you should
          trust it. On a computer, tools/root-lookup.sh <fingerprint> (the
          whole one shown, or at least its first 16 hex digits) looks it up in
-         that computer's trusted roots.
+         that computer's trusted roots. One it trusts for email only, say,
+         counts as not found.
       5. After 'yes' it adds the root to /var/conf/tls/roots.pem (the file
          and its directories are made if missing) and approves the new file,
          as 'tls roots approve' would.
@@ -132,7 +133,8 @@ DESCRIPTION
     Only root can change anything under /var/conf, under any
     spelling. A changed file isn't used until approved again: TLS then logs
     a warning once and trusts no server, as it does when the file or the
-    card is missing. A private key, or any PEM block other than
+    card is missing; a connection then fails with "the approved root list
+    wasn't used" and the reason. A private key, or any PEM block other than
     a certificate, makes the file invalid. 'tls roots' shows the
     file's state; 'tls roots forget' stops trusting it.
 

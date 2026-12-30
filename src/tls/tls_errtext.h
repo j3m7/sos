@@ -44,6 +44,11 @@
 void tls_error_format(char *out, size_t cap, const char *what, int err, int alert,
                       bool handshake, bool tls13_only);
 
+// ASN_NO_SIGNER_E when a root list is approved and wasn't used (tls_stats_t.roots_unused, `why`):
+// the server's root may well be in it, so the text is about the list. It fits HTTP_ERROR_MAX,
+// net/http.h's, with the longest reason (CERTSTORE_UNUSED_MAX).
+void tls_error_roots_unused(char *out, size_t cap, const char *what, int err, const char *why);
+
 // A name from a certificate (n bytes, or up to a NUL) as one line of text, cut to fit cap: a line
 // break, a tab or another ASCII control character is '?'. Other bytes are as they came.
 void tls_name_text(char *out, size_t cap, const char *s, size_t n);

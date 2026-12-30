@@ -154,7 +154,9 @@ first one (#1185).
   - **`certstore_load()`:** with nothing approved it doesn't touch the card. Otherwise it reads
     the file (up to 64 KB), compares its hash with the pin, and loads each certificate. A file
     that's missing, changed or unreadable means no trusted roots; the change of state is
-    logged once, not per connection.
+    logged once, not per connection. The connection keeps the reason (`tls_stats_t.roots_unused`), and if it
+    fails for want of a root `tls_error()` says that the list wasn't used and why, so that nobody is told
+    to add a root that may be in it (#1831).
   - **Memory:** `certchain.c`'s DER, `certbundle.c`'s base64, and `certadd.c`'s job and
     question are `HEAP_BULK` (docs/design/psram.md §5): in the PSRAM pool on a Plus 2 W. The
     file's buffer, and `tls roots add`'s stage and new file, are too: the card layer sends a PSRAM

@@ -36,7 +36,8 @@ void log_msg(int priority, const char *fmt, ...) {
     (void)fmt;
 }
 
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+    *unused = NULL;
     (void)ctx;
     (void)dates_ok;
     return 0;

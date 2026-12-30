@@ -246,6 +246,18 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
         heap_release(HEAP_FILES, st);
 }
 
+const char *shell_home(shell_t *sh, uint16_t uid, const char *user, bool mount, char *out,
+                       size_t cap) {
+    if (!sdcard_mounted()) {
+        if (!mount)
+            return "~: the card isn't mounted";
+        if (!sdcard_mount(sh))
+            return "";                          // said why
+    }
+    files_home_dir(uid, user, out, cap);
+    return strcmp(out, "/") ? NULL : "~: you have no home directory";
+}
+
 // --- helpers ---------------------------------------------------------------------------------
 
 void files_put_name(shell_t *sh, int err, const char *name) {
@@ -832,6 +844,12 @@ char **files_copy_names(int n, const char *const *names) {
 // reported and the rest still printed; the job then ends as failed (shell_job_failed()), as
 // POSIX cat does. A file form's (`marks`) tells the line's first stage where each file starts
 // and ends (shell_file_mark()), and moves on when that stage wants no more of one.
+//
+// The card is read a block at a time, whatever room the output has: lwext4 reads a piece of a
+// block a sector at a time (docs/design/ext4.md §9.5), and many outputs offer 1 KB at a time
+// (shell_write_space()). What was read goes out in pieces of the room there is.
+#define CAT_CHUNK 4096
+#define CAT_SMALL 512
 typedef struct {
     fs_file_t f;
     bool open;                  // f is a file of names[], names[next]
@@ -841,7 +859,10 @@ typedef struct {
     char **names;               // as typed, copied (files_copy_names())
     char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
                                 // against it, never the shell's current one (jobs.md §3)
-    char buf[512];
+    char *buf;                  // what is read into: CAT_CHUNK bytes, or `small` with no room
+    size_t cap;                 // its size
+    size_t off, len;            // read and not yet written: buf[off .. len)
+    char small[CAT_SMALL];
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } cat_job_t;
 
@@ -868,6 +889,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
 static void cat_close(shell_t *sh, cat_job_t *j) {
     fs_close(&j->f);
     j->open = false;
+    j->off = j->len = 0;        // what a stage that has enough of the file left unwritten
     if (j->marks)
         shell_file_mark(sh, NULL, j->n > 1);
     j->next++;
@@ -896,9 +918,14 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
             shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
             return true;
         }
-        size_t n = space < (int)sizeof(j->buf) ? (size_t)space : sizeof(j->buf);
-        size_t br;
-        fs_err_t err = fs_read(&j->f, j->buf, n, &br);
+        fs_err_t err = FS_OK;
+        if (j->off == j->len) {
+            j->off = j->len = 0;
+            size_t br;
+            err = fs_read(&j->f, j->buf, j->cap, &br);
+            if (err == FS_OK)
+                j->len = br;
+        }
         if (err != FS_OK) {
             const char *why = fs_strerror(err);
             if (j->n > 1)                           // which file, when there are several
@@ -907,9 +934,11 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
                 shell_eprintf(sh, "\n%s: %s\n", j->who, why);
             shell_job_failed(sh);
         }
-        if (err == FS_OK && br > 0)
-            shell_write(sh, j->buf, br);
-        if (err != FS_OK || br == 0 || (j->marks && shell_file_skip(sh)))
+        size_t left = j->len - j->off, n = left < (size_t)space ? left : (size_t)space;
+        if (n)
+            shell_write(sh, j->buf + j->off, n);
+        j->off += n;
+        if (err != FS_OK || n == 0 || (j->marks && shell_file_skip(sh)))
             cat_close(sh, j);                       // error, end of file, or enough of it
     }
     if (!finished)
@@ -917,6 +946,8 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
     if (j->open)                                    // cancelled
         fs_close(&j->f);
     heap_release(HEAP_FILES, (void *)j->names);
+    if (j->buf != j->small)
+        heap_release(HEAP_FILES, j->buf);
     return job_done(j, j->hold);
 }
 
@@ -925,7 +956,7 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
                       bool marks) {
     if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
-    // Small (744 B): stays in SRAM, not worth the pool (psram.md §5)
+    // Small (under 1 KB): stays in SRAM, not worth the pool (psram.md §5)
     cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*j));
     char **copy = j ? files_copy_names(n, names) : NULL;
     if (!copy) {
@@ -939,6 +970,14 @@ static void cat_start(shell_t *sh, const char *who, int n, const char *const *na
     j->n = n;
     j->marks = marks;
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
+    // The block, in SRAM on every board, only from room above the reserve: short of memory, `cat`
+    // is slower, not refused.
+    j->buf = heap_alloc_reserved(HEAP_FILES, CAT_CHUNK);
+    j->cap = CAT_CHUNK;
+    if (!j->buf) {
+        j->buf = j->small;
+        j->cap = sizeof(j->small);
+    }
     job_start(sh, cat_step, j, &j->hold);
 }
 

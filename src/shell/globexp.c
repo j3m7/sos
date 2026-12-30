@@ -97,6 +97,7 @@ bool globexp_any(const words_t *w, const unsigned char *role) {
 #define GLOB_OFFS_MAX (2 * GLOB_WORDS_MAX)
 
 typedef struct {
+    void *under;                    // NULL, for the line runner (globexp.h)
     uint16_t off[GLOB_OFFS_MAX];    // each match's (or partial path's) start in names
     size_t len;                     // bytes of names used
     size_t cap;                     // bytes of names allocated
@@ -355,6 +356,7 @@ const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, vo
     r.b = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, offsetof(gbuf_t, names) + GBUF_FIRST);
     if (!r.b)
         return "not enough free memory to expand the line's patterns";
+    r.b->under = NULL;
     r.b->len = 0;
     r.b->cap = GBUF_FIRST;
     int first[SHELL_WORDS_MAX], count[SHELL_WORDS_MAX];

@@ -16,6 +16,10 @@ DESCRIPTION
     every time. It isn't shown as you type. What was pasted along with the
     line isn't taken for it.
 
+    A '~' in the line is your own home, not root's: 'sudo cp ~/app.conf
+    /var/conf/' copies your file. In a script run with 'sudo sh <file>' it is
+    root's (/root).
+
     'sudo' is the line's first word, typed without quotes. Tab after it
     offers root's commands too.
 
