@@ -2596,6 +2596,21 @@ TEST(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole) {
     CHECK(!shell_job_running(&sh));
 }
 
+// Keys waiting for a full-screen program that is ended are not the prompt's.
+TEST(keys_held_for_an_ended_program_go_with_it) {
+    start(&io_plain);
+    type("raw\r");
+    type("Fecho hi\r");
+    CHECK(sh.ahead.len > 0);
+    sh.job.elevated = SHELL_ELEVATED_LEFT;
+    clear_out();
+    type("");
+    type("");
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(sh.ahead.len, 0);
+    CHECK(strstr(fake.out, "echo") == NULL);
+}
+
 TEST(pipe_to_more_drops_input_typed_during_the_job) {
     start(&io_plain);
     paged_calls = 0;
@@ -13093,6 +13108,7 @@ TEST_MAIN(
     RUN(pipe_to_more_leaves_a_full_screen_program_alone);
     RUN(a_full_raw_pass_keeps_the_keys_after_it_for_the_next);
     RUN(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole);
+    RUN(keys_held_for_an_ended_program_go_with_it);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
     RUN(pipe_to_more_on_a_locked_console_runs_plain);

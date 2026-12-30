@@ -5506,6 +5506,7 @@ static bool left(uint8_t elevated) { return elevated == SHELL_ELEVATED_LEFT; }
 static void raw_end(shell_t *sh, const char *note) {
     end_job_quietly(sh);
     pipe_drop(sh);
+    shell_ahead_drop(sh);                       // keys still waiting were for that program
     sh->ask = (shell_question_t){0};            // nor what it asked on its way out
     shell_printf(sh, "%s\n", note);
     prompt(sh);

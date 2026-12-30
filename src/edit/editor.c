@@ -31,7 +31,8 @@ static void wipe(void *p, size_t n) {
         *v++ = 0;
 }
 
-// Columns walked along lines by the key being handled (editor_key() adds them up).
+// Text walked along (columns, and bytes scanned for a line's ends, a word or a match) by the key
+// being handled (editor_key() adds them up).
 static size_t walk;
 
 // --- gap buffer ----------------------------------------------------------------------------------
@@ -144,15 +145,18 @@ static size_t prev_pos(const editor_t *ed, size_t pos) {
 }
 
 static size_t line_start(const editor_t *ed, size_t pos) {
+    size_t from = pos;
     while (pos > 0 && at(ed, pos - 1) != '\n')
         pos--;
+    walk += from - pos;
     return pos;
 }
 
 static size_t line_end(const editor_t *ed, size_t pos) {
-    size_t len = editor_len(ed);
+    size_t len = editor_len(ed), from = pos;
     while (pos < len && at(ed, pos) != '\n')
         pos++;
+    walk += pos - from;
     return pos;
 }
 
@@ -574,6 +578,7 @@ static void word_right(editor_t *ed) {
         p++;
     while (p < len && word_byte(at(ed, p)))
         p++;
+    walk += p - ed->cursor;
     ed->cursor = p;
 }
 
@@ -583,6 +588,7 @@ static void word_left(editor_t *ed) {
         p--;
     while (p > 0 && word_byte(at(ed, p - 1)))
         p--;
+    walk += ed->cursor - p;
     ed->cursor = p;
 }
 
@@ -601,6 +607,7 @@ static void find_next(editor_t *ed) {
         size_t p = (start + k) % len, i = 0;
         while (i < qn && p + i < len && at(ed, p + i) == (unsigned char)ed->last_find[i])
             i++;
+        walk += i + 1;
         if (i == qn) {
             ed->cursor = p;
             ed->want_stale = true;
@@ -629,10 +636,11 @@ static editor_action_t find_key(editor_t *ed, int key) {
 #define REP_KEYS     "yna"
 
 static bool match_at(const editor_t *ed, size_t p, const char *q, size_t qn) {
-    for (size_t i = 0; i < qn; i++)
-        if (at(ed, p + i) != (unsigned char)q[i])
-            return false;
-    return true;
+    size_t i = 0;
+    while (i < qn && at(ed, p + i) == (unsigned char)q[i])
+        i++;
+    walk += i + 1;
+    return i == qn;
 }
 
 // The next match of last_find from *from: up to the end, then (once, *wrapped set) from the
@@ -958,8 +966,12 @@ static editor_action_t handle_key(editor_t *ed, int key) {
     case KEY_PGUP:
     case KEY_PGDN:
         want_now(ed);
-        for (int i = 0; i < text_rows(ed) - 1; i++)
+        for (int i = 0; i < text_rows(ed) - 1; i++) {
+            size_t was = ed->cursor;
             key == KEY_PGUP ? line_up(ed) : line_down(ed);
+            if (ed->cursor == was)          // the first or the last line: no further
+                break;
+        }
         keep_col = true;
         break;
     case KEY_HOME:
@@ -985,7 +997,8 @@ static editor_action_t handle_key(editor_t *ed, int key) {
 editor_action_t editor_key(editor_t *ed, int key) {
     walk = 0;
     editor_action_t action = handle_key(ed, key);
-    ed->walked += walk;
+    // A save writes the whole text to the card: a pass's share by itself.
+    ed->walked += action == EDITOR_SAVE ? EDITOR_PASS_WALK : walk;
     return action;
 }
 

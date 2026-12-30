@@ -69,7 +69,7 @@ typedef struct {
     size_t top;                 // offset of the first line on screen
     size_t want_col;            // column Up/Down aim for
     bool want_stale;            // ... which is the cursor's, not yet worked out
-    size_t walked;              // columns that keys walked, since editor_pass_full() said so
+    size_t walked;              // text that keys walked, since editor_pass_full() said so
     size_t col_off;             // first column shown (horizontal scrolling)
 
     bool modified;
@@ -151,11 +151,11 @@ void editor_free(editor_t *ed);             // the clipboard too
 // a single replacement is one undo step.
 editor_action_t editor_key(editor_t *ed, int key);
 
-// Whether the keys since the last time have walked EDITOR_PASS_WALK columns or more: on a very
-// long line a key may walk the whole of it, and the caller then leaves the keys after this one for
-// its next pass. Keys on lines of ordinary length never get that far in a pass.
+// Whether the keys since it last said so have walked EDITOR_PASS_WALK of text or more, or one of
+// them saves: the caller then leaves the keys after this one for its next pass. On a very long
+// line a key may walk the whole of it; typing a character walks nothing.
 bool editor_pass_full(editor_t *ed);
-#define EDITOR_PASS_WALK (128 * 1024)
+#define EDITOR_PASS_WALK (256 * 1024)
 
 // The terminal's size, from the cursor position report; clamped to the screen's limits.
 void editor_resize(editor_t *ed, int rows, int cols);
