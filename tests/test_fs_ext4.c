@@ -6305,6 +6305,171 @@ TEST(a_remembered_directory_is_of_its_card) {
     remembered_done();
 }
 
+// --- an unmount whose writes fail -----------------------------------------------------------
+//
+// Whatever the card refused, the volume is let go: the next mount reads the card that is there.
+
+enum { NEXT_SAME, NEXT_OTHER, NEXT_FORMAT, NEXT_N };
+
+static const uint8_t *image_uuid(const uint8_t *image) {
+    return image + 1024 + 0x68;
+}
+
+// The first card, with a file on it that is safe and changes that aren't yet.
+static void before_unmount(const uint8_t *first, fs_ext4_group_mode_t mode) {
+    memcpy(rd.image, first, IMAGE_BYTES);
+    fs_ext4_group_set(&(fs_ext4_group_t){ mode, FS_EXT4_GROUP_KB, FS_EXT4_GROUP_MS,
+                                          FS_EXT4_GROUP_BLOCKS });
+    mount_or_die();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a/new"), FS_OK);
+    CHECK_EQ(write_file("/a/new/f", "new", 3), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_USER, "/a/safe", 0600), FS_OK);
+}
+
+static void after_unmount(int next, const uint8_t *first, const uint8_t *other) {
+    fs_why_t why = { 0 };
+    if (next == NEXT_OTHER)
+        memcpy(rd.image, other, IMAGE_BYTES);
+    if (next == NEXT_FORMAT)
+        CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    mount_or_die();
+    CHECK_EQ(stat_as(&FS_SYSTEM, "/a/safe"), next == NEXT_SAME ? FS_OK : FS_NOPATH);
+    CHECK_EQ(stat_as(&FS_SYSTEM, "/b/safe"), next == NEXT_OTHER ? FS_OK : FS_NOPATH);
+    // The card takes changes, and they are there at the mount after.
+    CHECK_EQ(fs_mkdir(&FS_USER, "/later"), FS_OK);
+    CHECK_EQ(write_file("/later/f", "later", 5), FS_OK);
+    if (next != NEXT_FORMAT)
+        CHECK_EQ(fs_remove(&FS_SYSTEM, next == NEXT_SAME ? "/a/safe" : "/b/safe"), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    if (next != NEXT_FORMAT)
+        CHECK(!memcmp(image_uuid(rd.image), image_uuid(next == NEXT_SAME ? first : other), 16));
+    mount_or_die();
+    CHECK_EQ(stat_as(&FS_USER, "/later/f"), FS_OK);
+    fs_unmount();
+}
+
+TEST(an_unmount_whose_writes_fail_lets_go) {
+    setup();
+    uint8_t *first = malloc(IMAGE_BYTES), *other = malloc(IMAGE_BYTES);
+    if (!first || !other)
+        exit(1);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);
+    CHECK_EQ(write_file("/a/safe", "safe", 4), FS_OK);
+    fs_unmount();
+    memcpy(first, rd.image, IMAGE_BYTES);
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    memcpy(rd.image + (image_uuid(rd.image) - rd.image), "another card's id", 16);
+    mount_or_die();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/b"), FS_OK);
+    CHECK_EQ(write_file("/b/safe", "safe", 4), FS_OK);
+    fs_unmount();
+    memcpy(other, rd.image, IMAGE_BYTES);
+    CHECK(memcmp(image_uuid(first), image_uuid(other), 16) != 0);
+    for (int m = 0; m < 2; m++) {
+        before_unmount(first, two_modes[m]);
+        uint64_t from = rd.writes;
+        fs_unmount();
+        const unsigned writes = (unsigned)(rd.writes - from);
+        ext4_mem_stats_t held, now_held;
+        ext4_mem_stats(&held);                  // what an unmounted volume holds
+        CHECK(writes >= 3);
+        for (unsigned k = 1; k <= writes; k++) {
+            for (int c = 0; c < 2 * NEXT_N; c++) {
+                before_unmount(first, two_modes[m]);
+                rd.fail_write_from = rd.writes + k;
+                rd.fail_write_count = c < NEXT_N ? 1 : UINT64_MAX / 2;
+                fs_unmount();
+                CHECK(rd.writes >= rd.fail_write_from);     // the write that fails was asked for
+                rd.fail_write_from = rd.fail_write_count = 0;
+                ext4_mem_stats(&now_held);
+                CHECK_EQ(now_held.blocks, held.blocks);
+                CHECK_EQ(ext4_umount("/"), ENODEV);         // nothing is mounted
+                after_unmount(c % NEXT_N, first, other);
+            }
+        }
+        printf("  %u writes of an unmount, each failed\n", writes);
+    }
+    free(first);
+    free(other);
+    setup();
+}
+
+// The same for a mount, of a card let go cleanly and of one with a log to replay: each of its writes
+// fails in turn. It mounts or it doesn't, and the next one reads the card that is there.
+TEST(a_mount_whose_writes_fail_lets_go) {
+    setup();
+    uint8_t *first = malloc(IMAGE_BYTES), *cut = malloc(IMAGE_BYTES), *other = malloc(IMAGE_BYTES);
+    if (!first || !cut || !other)
+        exit(1);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/b"), FS_OK);
+    CHECK_EQ(write_file("/b/safe", "safe", 4), FS_OK);
+    fs_unmount();
+    memcpy(other, rd.image, IMAGE_BYTES);
+    memcpy(rd.image, formatted, IMAGE_BYTES);
+    memcpy(rd.image + (image_uuid(rd.image) - rd.image), "another card's id", 16);
+    mount_or_die();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/a"), FS_OK);
+    CHECK_EQ(write_file("/a/safe", "safe", 4), FS_OK);
+    fs_unmount();
+    memcpy(first, rd.image, IMAGE_BYTES);
+    // As a power cut leaves it: a write cut later and later, until its log is one to replay.
+    bool replays = false;
+    for (unsigned k = 1; k < 100 && !replays; k++) {
+        memcpy(rd.image, first, IMAGE_BYTES);
+        mount_or_die();
+        rd.fail_write_from = rd.writes + k;
+        rd.fail_write_count = UINT64_MAX / 2;
+        (void)write_file("/a/more", "more", 4);
+        fs_unmount();                           // read-only by then: writes nothing
+        rd.fail_write_from = rd.fail_write_count = 0;
+        memcpy(cut, rd.image, IMAGE_BYTES);
+        mount_or_die();
+        replays = fs_ext4_mount_info().recovered;
+        fs_unmount();
+    }
+    CHECK(replays);
+    ext4_mem_stats_t held, now_held;
+    ext4_mem_stats(&held);
+    for (int l = 0; l < 2; l++) {
+        const uint8_t *card = l ? cut : first;
+        memcpy(rd.image, card, IMAGE_BYTES);
+        uint64_t from = rd.writes;
+        mount_or_die();
+        const unsigned writes = (unsigned)(rd.writes - from);
+        CHECK_EQ(fs_ext4_mount_info().recovered, l == 1);
+        fs_unmount();
+        CHECK(writes > 0);
+        unsigned refused = 0;
+        for (unsigned k = 1; k <= writes; k++) {
+            for (int c = 0; c < 2 * NEXT_N; c++) {
+                memcpy(rd.image, card, IMAGE_BYTES);
+                rd.fail_write_from = rd.writes + k;
+                rd.fail_write_count = c < NEXT_N ? 1 : UINT64_MAX / 2;
+                fs_why_t why = { 0 };
+                const char *kind = "", *refusal = "";
+                if (fs_mount(&why, &kind, &refusal) != FS_MOUNTED) {
+                    refused++;
+                    ext4_mem_stats(&now_held);
+                    CHECK_EQ(now_held.blocks, held.blocks);
+                    CHECK_EQ(ext4_umount("/"), ENODEV);
+                }
+                fs_unmount();
+                rd.fail_write_from = rd.fail_write_count = 0;
+                after_unmount(c % NEXT_N, card, other);
+            }
+        }
+        printf("  %u writes of a mount, each failed: %u of %u didn't mount\n", writes, refused,
+               writes * 2 * NEXT_N);
+    }
+    free(first);
+    free(cut);
+    free(other);
+    setup();
+}
+
 // A directory made in a group that is lost: the read-only card doesn't have it once a read has
 // emptied the cache, and nothing says that it does.
 TEST(a_remembered_directory_of_a_lost_group_is_gone) {
@@ -6598,6 +6763,8 @@ TEST_MAIN(
     RUN(remembered_long_names_are_told_apart);
     RUN(a_remembered_directorys_inode_is_used_again);
     RUN(a_remembered_directory_is_of_its_card);
+    RUN(an_unmount_whose_writes_fail_lets_go);
+    RUN(a_mount_whose_writes_fail_lets_go);
     RUN(a_remembered_directory_of_a_lost_group_is_gone);
     RUN(files_in_one_directory_cost_few_reads);
     RUN(an_unpacked_file_costs_few_reads);
