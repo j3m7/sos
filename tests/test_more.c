@@ -44,6 +44,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
+void shell_raw_pass_full(shell_t *sh) { (void)sh; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;

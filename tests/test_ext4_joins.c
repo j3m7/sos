@@ -5,6 +5,7 @@
 // writes to them through the file layer: which blocks an extent joins (lib/lwext4's
 // ext4_extent.c). A plain copy says what the file has to read, at once, after another mount, and
 // by debugfs; e2fsck says whether the volume is sound.
+// Built twice: with JOINS_DEEP for long files, whose extents fill a tree of up to two levels.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -20,17 +21,26 @@
 
 #include "test.h"
 
+#ifdef JOINS_DEEP
+#define BYTES (64u << 20)
+#define BLOCKS 8192u                    // the longest file here
+#define NAME "ext4-joins-deep"
+#else
 #define BYTES (16u << 20)
-#define BLOCKS 160u                     // the longest file here
-#define IMAGE "ext4-joins.img"
-#define CMDS "ext4-joins.cmds"
-#define HOST "ext4-joins.host"
-#define DUMP "ext4-joins.dump"
+#define BLOCKS 160u
+#define NAME "ext4-joins"
+#endif
+#define IMAGE NAME ".img"
+#define CMDS NAME ".cmds"
+#define HOST NAME ".host"
+#define DUMP NAME ".dump"
+#define FILLER NAME ".filler"
 
 static ramdisk_t rd;
 static uint32_t bs;
 static uint8_t want[BLOCKS * 4096], got[BLOCKS * 4096 + 1], buf[BLOCKS * 4096];
 static size_t want_size;
+static uint32_t filler = 8;             // the free blocks before the file's first
 static fs_time_t now(void) { return fs_time_s(1700000000); }
 static uint32_t ticks(void) { return 0; }
 static bool flush(void) { return true; }
@@ -70,6 +80,14 @@ static void sound(void) {
     CHECK_EQ(bad, 0);
 }
 
+// The volume's free blocks, by its superblock.
+static uint32_t blocks_free(void) {
+    uint32_t n;
+    memcpy(&n, rd.image + 1024 + 12, sizeof(n));
+    return n;
+}
+static uint32_t free_blocks;            // of the volume without the file
+
 // /u with what `want` holds: the blocks of `data` written, the rest holes, and then what `more`
 // (debugfs commands) does to it. The blocks before its first on the volume are free.
 static void make(const ext4_format_params_t *params, const bool data[BLOCKS], const char *more) {
@@ -83,9 +101,10 @@ static void make(const ext4_format_params_t *params, const bool data[BLOCKS], co
     fs_init(&fs_ext4_backend);
     fs_why_t why = { 0 };
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    free_blocks = blocks_free();
 
-    memset(buf, 'f', 8 * bs);
-    put_file("ext4-joins.filler", buf, 8 * bs);
+    memset(buf, 'f', filler * bs);
+    put_file(FILLER, buf, filler * bs);
     FILE *f = fopen(HOST, "wb");
     for (uint32_t i = 0; f && i < BLOCKS; i++)
         if (data[i]) {
@@ -96,10 +115,10 @@ static void make(const ext4_format_params_t *params, const bool data[BLOCKS], co
     if (f)
         fclose(f);
     char cmds[2048];
-    snprintf(cmds, sizeof(cmds), "write ext4-joins.filler old\nwrite " HOST " u\nrm old\n%s"
+    snprintf(cmds, sizeof(cmds), "write " FILLER " old\nwrite " HOST " u\nrm old\n%s"
              "set_inode_field u size %zu\n", more, want_size);
     debugfs(cmds);
-    unlink("ext4-joins.filler");
+    unlink(FILLER);
     unlink(HOST);
     sound();
     mount_it();
@@ -150,12 +169,15 @@ static void finish(void) {
     mount_it();
     CHECK(reads_right());
     CHECK_EQ(fs_remove(&FS_ROOT, "/u"), FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/z"), FS_OK);
     bool more = true;
-    for (int i = 0; more && i < 50; i++)
+    for (int i = 0; more && i < 2000; i++)
         CHECK_EQ(fs_background(&more), FS_OK);
     CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
     fs_unmount();
     sound();
+    const uint32_t kept = free_blocks - blocks_free();      // the removal directory's, or none
+    CHECK(kept == 0 || kept == 2);
     ramdisk_close(&rd);
 }
 
@@ -167,6 +189,15 @@ static void begin(uint32_t block, size_t blocks) {
     want_size = blocks * block;
 }
 
+static uint32_t seed;
+static uint32_t rnd(uint32_t below) {
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed % below;
+}
+
+#ifndef JOINS_DEEP
 // Writes beside an unwritten range of blocks 0 to 15, or of 8 to 23, in a file of `size` blocks.
 // Each write: its place in blocks (-1: the file's end) and bytes after it, and its length.
 TEST(writes_beside_an_unwritten_range) {
@@ -242,14 +273,6 @@ TEST(writes_before_the_first_block_of_a_leaf) {
     }
 }
 
-static uint32_t seed;
-static uint32_t rnd(uint32_t below) {
-    seed ^= seed << 13;
-    seed ^= seed >> 17;
-    seed ^= seed << 5;
-    return seed % below;
-}
-
 TEST(writes_at_random_places) {
     for (uint32_t round = 0; round < 80; round++) {
         seed = 0x9E3779B9u * (round + 1);
@@ -297,13 +320,121 @@ TEST(writes_at_random_places) {
     }
 }
 
+// Block 5 of 12 is a hole, and the blocks on both sides lie next to it on the volume: a write there
+// can join either side, both, or none, by which of them are written.
+TEST(a_hole_between_two_extents) {
+    for (unsigned s = 0; s < 2; s++)
+        for (unsigned unwritten = 0; unwritten < 4; unwritten++) {
+            begin(sizes[s]->block_size, 12);
+            bool data[BLOCKS] = { false };
+            for (unsigned i = 0; i < 12; i++) {
+                data[i] = true;                 // all of it, so that it lies in one piece
+                memset(want + i * bs, 'A' + (int)i, bs);
+            }
+            char more[160] = "punch u 5 5\n";
+            if (unwritten & 1)
+                strcat(more, "punch u 0 4\nfallocate u 0 4\n");
+            if (unwritten & 2)
+                strcat(more, "punch u 6 11\nfallocate u 6 11\n");
+            make(sizes[s], data, more);
+            memset(want + 5 * bs, 0, bs);
+            if (unwritten & 1)
+                memset(want, 0, 5 * bs);
+            if (unwritten & 2)
+                memset(want + 6 * bs, 0, 6 * bs);
+            put(5 * bs, bs, 'm');
+            CHECK(reads_right());
+            put(4 * bs + 7, 9, 'n');
+            put(6 * bs + 7, 9, 'o');
+            finish();
+        }
+}
+#else
+// Every `step`th block from `first` to `blocks` written, `run` of them in a row.
+static void stripes(const ext4_format_params_t *params, uint32_t first, uint32_t blocks,
+                    uint32_t step, uint32_t run, const char *more, bool data[BLOCKS]) {
+    begin(params->block_size, blocks);
+    memset(data, 0, BLOCKS);
+    for (uint32_t i = first; i < blocks; i++)
+        if ((i - first) % step < run) {
+            data[i] = true;
+            memset(want + i * bs, 1 + (int)(i % 250), bs);
+        }
+    make(params, data, more);
+}
+
+// One block after the other before the first extent, in trees of one level and of two: with the
+// place before it on the volume free, so that each joins, and with little of it.
+TEST(writes_towards_the_front) {
+    static const uint32_t ends[] = { 140, 600, 7000 };
+    static bool data[BLOCKS];
+    for (unsigned c = 0; c < 12; c++) {
+        filler = c < 6 ? 110 : 8;
+        stripes(sizes[c % 2], 100, ends[c / 2 % 3], 3, 2, "", data);
+        for (uint32_t b = 100; b-- > 0; )
+            put(b * bs, bs, 'a' + (int)(b % 20));
+        finish();
+    }
+    filler = 8;
+}
+
+// All holes filled in random order, so that leaves fill up and divide.
+TEST(holes_filled_in_any_order) {
+    static bool data[BLOCKS];
+    static uint32_t order[BLOCKS];
+    for (uint32_t round = 1; round <= 4; round++) {
+        seed = round * 0x9E3779B9u + 1;
+        const ext4_format_params_t *params = sizes[round % 2];
+        const uint32_t blocks = params->block_size == 1024 ? 6000 : 2400;
+        char more[1024] = "";
+        for (uint32_t i = 0, at = 0; round > 2 && i < 20; i++) {
+            const uint32_t from = rnd(blocks - 40);
+            at += (uint32_t)snprintf(more + at, sizeof(more) - at, "fallocate u %u %u\n", from,
+                                     from + rnd(30));
+        }
+        stripes(params, round == 3 ? 1 : 200, blocks, round == 4 ? 3 : 2, 1, more, data);
+        for (uint32_t i = 0; i < blocks; i++)
+            order[i] = i;
+        for (uint32_t i = blocks - 1; i > 0; i--) {
+            const uint32_t j = rnd(i + 1), t = order[i];
+            order[i] = order[j];
+            order[j] = t;
+        }
+        for (uint32_t k = 0; k < blocks; k++) {
+            const uint32_t i = order[k];
+            if (data[i])
+                continue;
+            if (rnd(8) == 0)
+                put(i * bs + rnd(bs - 20), 1 + rnd(19), 1 + (int)rnd(255));
+            else
+                put(i * bs, bs, 1 + (int)rnd(255));
+            if (k % 997 == 0) {
+                CHECK(reads_right());
+                fs_unmount();
+                sound();
+                mount_it();
+            }
+            if (k % 331 == 0)
+                put(want_size, rnd(3) * bs + 1, 'A');
+        }
+        finish();
+    }
+}
+#endif
+
 TEST_MAIN(
     if (!ramdisk_have_e2fsck() || system("debugfs -V >/dev/null 2>&1") != 0) {
         printf("no e2fsprogs here: nothing checked\n");
         return 0;
     }
+#ifdef JOINS_DEEP
+    RUN(writes_towards_the_front);
+    RUN(holes_filled_in_any_order);
+#else
     RUN(writes_beside_an_unwritten_range);
     RUN(writes_before_the_first_block);
     RUN(writes_before_the_first_block_of_a_leaf);
     RUN(writes_at_random_places);
+    RUN(a_hole_between_two_extents);
+#endif
 )

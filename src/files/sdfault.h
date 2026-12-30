@@ -92,4 +92,16 @@ bool sdfault_stop(void);
 // The stop armed (0 at if none is), and the stops since arming.
 void sdfault_stop_state(uint32_t *at, uint32_t *stops);
 
+// Spoiled data (`sd fault spoil <N>`), counted apart from the others: every Nth block (512 bytes)
+// that a read gets from the card from now has a bit turned before its CRC is checked, as by noise on
+// the wire. It goes on until sdfault_off(). The card and the driver's recovery are real. False
+// (nothing changes) if n is 0 or over SDFAULT_MAX_N.
+bool sdfault_arm_spoil(uint32_t n);
+
+// A read got a block: true to spoil it.
+bool sdfault_spoil(void);
+
+// Every how many blocks (0: not armed), the blocks since arming, and how many of them were spoiled.
+void sdfault_spoil_state(uint32_t *every, uint32_t *blocks, uint32_t *spoiled);
+
 #endif

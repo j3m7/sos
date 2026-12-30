@@ -484,8 +484,11 @@ static int write_sblocks(struct ext4_blockdev *bd, struct fs_aux_info *aux_info,
 	/* write out the backup superblocks */
 	for (i = 1; i < aux_info->groups; i++) {
 		if (has_superblock(info, i)) {
-			offset = info->block_size * (aux_info->first_data_block
-				+ i * info->blocks_per_group);
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): in 64
+			 * bits; past 4 GB it was a place low in the volume. */
+			offset = info->block_size *
+				 (aux_info->first_data_block +
+				  (uint64_t)i * info->blocks_per_group);
 
 			aux_info->sb->block_group_index = to_le16(i);
 			r = ext4_block_writebytes(bd, offset, aux_info->sb,
@@ -882,6 +885,7 @@ int ext4_mkfs(struct ext4_fs *fs, struct ext4_blockdev *bd,
 	if (r != EOK)
 		goto cache_fini;
 
+	fs->formatting = true;
 	r = init_bgs(fs);
 	if (r != EOK)
 		goto fs_fini;

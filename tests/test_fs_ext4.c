@@ -1120,21 +1120,27 @@ TEST(queue_goes_past_an_entry_it_cannot_cut) {
     CHECK_EQ(fsck(), 0);
 }
 
-// Blocks more than a step past a queued file's size: damage, and the card read-only, rather than
-// freeing them all in one transaction (or, at a size of 0, not at all).
-TEST(blocks_past_the_size_are_damage) {
+// Blocks past a queued file's size go like the others, a step at a time: nothing of them is left,
+// and the card stays writable.
+TEST(blocks_past_the_size_go_with_the_file) {
     for (uint64_t size = 0; size <= 4096; size += 4096) {
         setup();
+        CHECK_EQ(write_file("/first", "x", 1), FS_OK);
+        CHECK_EQ(fs_remove(&FS_USER, "/first"), FS_OK);
+        run_background();
         CHECK_EQ(write_file("/a", mb3, sizeof mb3), FS_OK);
         CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
         char queued[sizeof "/.removing/" + 255];
         first_queued(queued, sizeof queued);
+        const uint64_t before = free_now();
         inode_edit(queued, 0, &size);
-        bool more = false;
-        CHECK_EQ(fs_background(&more), FS_CORRUPT);
-        CHECK(!more);
-        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_DAMAGE);
+        CHECK(run_background() >= 3);
+        CHECK(free_now() >= before + sizeof mb3);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        first_queued(queued, sizeof queued);
+        CHECK_EQ(queued[0], 0);
         fs_unmount();
+        CHECK_EQ(fsck(), 0);
     }
 }
 
@@ -6682,7 +6688,7 @@ TEST_MAIN(
     RUN(refused_steps_back_off);
     RUN(linked_file_is_unlinked);
     RUN(queue_goes_past_an_entry_it_cannot_cut);
-    RUN(blocks_past_the_size_are_damage);
+    RUN(blocks_past_the_size_go_with_the_file);
     RUN(directory_with_an_odd_name_is_not_empty);
     RUN(replace_displaces_to_the_background);
     RUN(long_truncating_open_swaps);

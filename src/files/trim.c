@@ -276,7 +276,7 @@ static trim_result_t one_group(trim_t *t, uint32_t g, uint32_t gdt_blocks, uint3
         return TRIM_FAILED;
     }
     if (le16(d + BG_FLAGS) & BG_BLOCK_UNINIT) {
-        t->uninit_groups++;                     // never allocated from: nothing to erase
+        t->uninit_groups++;                     // "never used", which damage says: left alone
         return TRIM_OK;
     }
     uint64_t gb = (uint64_t)g * t->blocks_per_group;
