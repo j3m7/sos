@@ -19,6 +19,7 @@
 #include "files/bench.h"
 #include "files/card_job.h"
 #include "files/sdcard.h"
+#include "files/sdfail.h"
 #include "files/trim.h"
 #include "shell/progline.h"
 
@@ -230,8 +231,7 @@ static void run(card_job_t *job) {
     else if (b->cleaned == BENCH_CLEAN_FAILED)
         card_job_say(job, "the erase of what was written failed%s: those blocks are left as the "
                           "bench wrote them (free to the file system)",
-                     sdcard_erase_stuck() ? "; the card is still busy: power-cycle it (take it "
-                                            "out, put it in)" : "");
+                     sdcard_erase_stuck() ? "; the card is " SDCARD_ERASE_STUCK_WORDS : "");
     else if (b->cleaned == BENCH_CLEAN_SKIPPED)
         card_job_say(job, "what was written is not erased: the card can't erase this region");
     bench_summary(b, emit, job);
@@ -281,17 +281,6 @@ static const card_job_ops_t bench_ops = {
 
 // --- core 0 ------------------------------------------------------------------------------------
 
-static void answered(shell_t *sh, char *answer, void *arg) {
-    card_job_t *job = arg;
-    if (!answer || strcmp(answer, "yes")) {
-        card_job_abandon(job);
-        shell_printf(sh, "not benchmarked\n");
-        return;
-    }
-    shell_printf(sh, "benchmarking the card\n");
-    card_job_run(sh, job);
-}
-
 static bool parse(const char *const *w, unsigned n, uint32_t *mb, bool *erase, bool *whole) {
     bool have_mb = false;
     *erase = *whole = false;
@@ -318,22 +307,22 @@ static bool parse(const char *const *w, unsigned n, uint32_t *mb, bool *erase, b
     return true;
 }
 
-void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
-    uint32_t mb = BENCH_DEFAULT_MB;
+typedef struct {
+    uint32_t mb;
     bool erase, whole;
-    if (n > 3 || !parse(words, n, &mb, &erase, &whole)) {
-        shell_eprintf(sh, "usage: sd bench [<MB>] [erase] [whole]\n");
-        shell_job_failed(sh);
-        return;
-    }
+} how_t;
+
+// The job for one run (*arg, a how_t). NULL when it said why not.
+static card_job_t *prepare(shell_t *sh, const void *arg) {
+    const how_t *how = arg;
+    bool erase = how->erase, whole = how->whole;
     card_job_t *job = card_job_begin(sh, &bench_ops, sizeof(bench_work_t));
     if (!job)
-        return;
+        return NULL;
     bench_work_t *w = job->work;
     bench_t *b = &w->bench;
     trim_t *t = &w->trim;
-    // What the card says of its erase, and what it is, asked here, before the question: the hold
-    // is ours.
+    // What the card says of its erase, and what it is.
     sdcard_erase_info_t info;
     sdcard_hold_card_t card;
     bool info_ok = sdcard_hold_erase_info(&info);
@@ -343,7 +332,7 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
         shell_eprintf(sh, "sd bench: the card can't be read\n");
         card_job_abandon(job);
         shell_job_failed(sh);
-        return;
+        return NULL;
     }
     // Where the volume starts on the card comes from what the card is, not from the erase info
     // (which is zero when the card can't give it, and an encrypted card's volume is not at 0).
@@ -353,19 +342,19 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
         shell_eprintf(sh, "sd bench: %s\n", why);
         card_job_abandon(job);
         shell_job_failed(sh);
-        return;
+        return NULL;
     }
     if (erase && !info.has_erase) {
         shell_eprintf(sh, "sd bench: the card has no erase command, so 'erase' can't be done\n");
         card_job_abandon(job);
         shell_job_failed(sh);
-        return;
+        return NULL;
     }
     w->whole = whole;
     w->erase = erase;
     w->can_erase = info.has_erase;
     w->au_known = info.au_sectors != 0;
-    w->want = (uint64_t)mb * 2048;
+    w->want = (uint64_t)how->mb * 2048;
     if (w->want > job->sectors)
         w->want = job->sectors;
     b->write = write_raw;
@@ -412,8 +401,25 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
             shell_eprintf(sh, "sd bench: %s\n", w->found.why);
             card_job_abandon(job);
             shell_job_failed(sh);
-            return;
+            return NULL;
         }
+    }
+    return job;
+}
+
+void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
+    how_t how = {.mb = BENCH_DEFAULT_MB};
+    if (n > 3 || !parse(words, n, &how.mb, &how.erase, &how.whole)) {
+        shell_eprintf(sh, "usage: sd bench [<MB>] [erase] [whole]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    card_job_t *job = prepare(sh, &how);
+    if (!job)
+        return;
+    const bench_work_t *w = job->work;
+    static const char going[] = "benchmarking the card", not[] = "not benchmarked";
+    if (how.whole) {
         sdcard_say_held(sh);
         shell_printf(sh, "EXPERIMENTAL. On the card:\n");
         for (unsigned i = 0; i < w->found.nfound; i++)
@@ -422,10 +428,12 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
                          "it.\n", (unsigned)BENCH_FIRST_SECTOR);
         shell_printf(sh, "Everything in that part of the card is lost, a file system there "
                          "included.\n");
-        shell_ask(sh, "Overwrite the card? Type 'yes': ", false, answered, job);
+        static const card_job_ask_t ask = {.prepare = prepare, .going = going, .not = not,
+                                           .question = "Overwrite the card? Type 'yes': "};
+        card_job_ask(sh, job, &ask, &how, sizeof(how));
         return;
     }
-    if (!card.encrypted) {
+    if (!w->bench.encrypted) {
         // A plain card's free blocks hold nothing a person needs: no question.
         shell_printf(sh, "benchmarking the card (experimental): test data in free blocks of "
                          "the volume\n");
@@ -439,5 +447,7 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
     shell_printf(sh, "The card is encrypted. The test data is plain, and an erased block reads as "
                      "garbage:\n");
     shell_printf(sh, "anyone with the card can tell which blocks were used.\n");
-    shell_ask(sh, "Benchmark the card? Type 'yes': ", false, answered, job);
+    static const card_job_ask_t ask = {.prepare = prepare, .going = going, .not = not,
+                                       .question = "Benchmark the card? Type 'yes': "};
+    card_job_ask(sh, job, &ask, &how, sizeof(how));
 }

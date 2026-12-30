@@ -4001,6 +4001,12 @@ if (TARGET wolfcrypt_host)
         a_format_with_erase_needs_an_erase_command
         a_format_says_where_the_card_stopped
         a_job_has_its_own_first_failure
+        a_question_leaves_the_card_to_others
+        a_question_answered_no_starts_nothing
+        a_question_is_for_the_card_it_was_asked_about
+        a_question_about_a_card_mounted_since
+        sd_mount_looks_at_a_refused_card_again
+        an_erase_that_never_ends_asks_for_the_power
         a_format_names_the_write_that_ended_it
         a_retry_keeps_the_first_failure
         a_card_taken_out_keeps_its_first_failure

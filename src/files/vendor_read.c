@@ -3,6 +3,7 @@
 //
 // The hold's CMD56 read (vendor_read.h).
 
+#include "files/sdfail.h"
 #include "files/vendor_read.h"
 
 #include <stdio.h>
@@ -80,8 +81,7 @@ void sdvendor_text(sdcard_vendor_t r, const sdcard_vendor_info_t *info, uint32_t
                  "('config reset') during it");
         return;
     case SDCARD_VENDOR_STUCK:
-        snprintf(summary, summary_len, "not sent: the card is still busy with an erase: "
-                 "power-cycle it (take it out and put it in)");
+        snprintf(summary, summary_len, "not sent: the card is " SDCARD_ERASE_STUCK_WORDS);
         return;
     case SDCARD_VENDOR_ILLEGAL:
         snprintf(why, sizeof(why), "answered illegal command (R1 0x%02x)", (unsigned)info->r1);

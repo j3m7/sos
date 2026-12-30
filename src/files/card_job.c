@@ -4,6 +4,7 @@
 // The card-job frame (docs/design/card-jobs.md §5): see card_job.h.
 
 #include "files/card_job.h"
+#include "files/cardid.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -254,6 +255,59 @@ void card_job_abandon(card_job_t *j) {
     job = NULL;
     release(j);
     sdcard_hold_end();
+}
+
+// --- the question before a job ------------------------------------------------------------------
+
+typedef struct {
+    const card_job_ask_t *ask;
+    uint8_t cid[CARDID_LEN];            // the card shown with the question
+    uint8_t how[] __attribute__((aligned(8)));
+} asked_t;
+
+static void ask_failed(shell_t *sh, const char *name, const char *why) {
+    shell_eprintf(sh, "%s: %s\n", name, why);
+    shell_job_failed(sh);
+}
+
+static void answered(shell_t *sh, char *answer, void *arg) {
+    asked_t *a = arg;
+    const card_job_ask_t *ask = a->ask;
+    if (!answer || strcmp(answer, "yes")) {
+        heap_release(HEAP_FILES, a);
+        shell_printf(sh, "%s\n", ask->not);
+        return;
+    }
+    card_job_t *j = ask->prepare(sh, a->how);       // the hold reads the card's CID again
+    sdcard_hold_card_t now;
+    bool same = j && sdcard_hold_card(&now) && cardid_same(a->cid, now.cid);
+    heap_release(HEAP_FILES, a);
+    if (!j)
+        return;                                     // said why
+    if (!same) {
+        const char *name = j->ops->name;
+        card_job_abandon(j);
+        ask_failed(sh, name, "not started: the card changed since the question");
+        return;
+    }
+    shell_printf(sh, "%s\n", ask->going);
+    card_job_run(sh, j);
+}
+
+void card_job_ask(shell_t *sh, card_job_t *j, const card_job_ask_t *ask, const void *how, size_t len) {
+    const char *name = j->ops->name;
+    sdcard_hold_card_t c;
+    bool up = sdcard_hold_card(&c);
+    card_job_abandon(j);
+    asked_t *a = up ? heap_alloc(HEAP_FILES, sizeof(*a) + len) : NULL;
+    if (!a) {
+        ask_failed(sh, name, up ? "not enough memory" : "the card can't be read");
+        return;
+    }
+    a->ask = ask;
+    memcpy(a->cid, c.cid, sizeof(a->cid));
+    memcpy(a->how, how, len);
+    shell_ask(sh, ask->question, false, answered, a);
 }
 
 // Pass the log ring's lines on to the log.

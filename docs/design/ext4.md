@@ -775,7 +775,9 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   twice over, else 30 s) aborts the job at once, and the driver waits up to 10 minutes more,
   heartbeat fed: a card that finishes then is fine; one that doesn't is marked lost with nothing
   sent to it, CMD0 least of all (it would reset a pending erase), and `card_initialize()` refuses
-  it until it is taken out and put in or the board is reset.
+  it until card detect sees it taken out or the board starts again. The message says to power the
+  board off and on: a reset leaves the card its power, and without card detect nothing tells
+  that the card was out.
 - **What an erased block reads as** is the card's choice (0x00 or 0xFF, or anything). Nothing
   reads a free block as data: lwext4 zeroes the blocks it takes without reading (directories,
   extent blocks, the journal) and the file layer zero-fills a seek past the end of a file.

@@ -115,7 +115,7 @@ heap_pool_t heap_pool_of(const void *p) {
 
 // --- the board's key for cards, its settings and its health ------------------------------------------
 
-static const uint8_t board_card_key[CARDKEY_LEN] = "this board's key for its cards!";
+static uint8_t board_card_key[CARDKEY_LEN] = "this board's key for its cards!";
 bool cardkey_possible(void) { return true; }
 const char *cardkey_ensure(void) { return NULL; }
 bool cardkey_owner_ready(void) { return true; }
@@ -286,13 +286,17 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     snprintf(told, sizeof(told), "%s", line);
 }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
+static void (*while_asked)(void);       // what happens while the question waits
+static bool say_no;
 static bool dies_asked;                 // the card stops answering while the question waits
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)prompt; (void)secret;
-    char yes[] = "yes";                 // the one question here is `sd format`'s
+    char yes[] = "yes", no[] = "no";    // `sd format`'s question, and card_job_ask()'s
     if (dies_asked)
         cfg.silent = true;
-    answer(sh, yes, arg);
+    if (while_asked)
+        while_asked();
+    answer(sh, say_no ? no : yes, arg);
 }
 const void *shell_job_owner(shell_t *sh) { return sh; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
@@ -1306,6 +1310,113 @@ TEST(a_job_has_its_own_first_failure) {
     CHECK(c.failed.who && !strcmp(c.failed.who, "sd scan"));
     sdcard_hold_end();
 }
+// --- a job that asks first (card_job_ask()) ------------------------------------------------------
+
+static void ask_run(card_job_t *j) { (void)j; }
+static const card_job_ops_t ask_ops = {.kind = CARD_JOB_KIND("sd try"), .name = "sd try",
+                                       .mode = SDCARD_HOLD_VOLUME, .run = ask_run};
+static unsigned prepares;
+static card_job_t *ask_prepare(shell_t *sh, const void *how) {
+    prepares++;
+    CHECK_EQ(*(const uint32_t *)how, 0x12345678);
+    return card_job_begin(sh, &ask_ops, 16);
+}
+static bool taken_while_asked;
+static void take_and_give(void) {               // another command, on another shell
+    static const core1_kind_t kind;
+    uint64_t sectors;
+    char why[96];
+    taken_while_asked = sdcard_hold_begin(SDCARD_HOLD_RAW, "sd scan", &kind, &sectors, why, sizeof(why));
+    if (taken_while_asked)
+        sdcard_hold_end();
+}
+static void swap_the_card(void) {
+    card_cid[9]++;
+    card_power_on();
+}
+static void mount_the_card(void) {              // `sd mount`: a job leaves the card unmounted
+    char args[] = "mount";
+    sdcard_command(&format_sh, args);
+    CHECK(sdcard_mounted());
+}
+
+static void ask_first(void (*meanwhile)(void), bool no) {
+    static const card_job_ask_t ask = {.prepare = ask_prepare, .question = "Try? Type 'yes': ",
+                                       .going = "trying", .not = "not tried"};
+    const uint32_t how = 0x12345678;
+    plain_card();
+    core1_answers = true;
+    prepares = 0;
+    job_step = NULL;
+    told[0] = shown[0] = '\0';
+    while_asked = meanwhile;
+    say_no = no;
+    card_job_t *j = ask_prepare(&format_sh, &how);
+    CHECK(j != NULL);
+    card_job_ask(&format_sh, j, &ask, &how, sizeof(how));
+    while_asked = NULL;
+    say_no = false;
+}
+TEST(a_question_leaves_the_card_to_others) {
+    ask_first(take_and_give, false);
+    CHECK(taken_while_asked);
+    CHECK_EQ(prepares, 2);
+    CHECK(job_step != NULL && strstr(shown, "trying") != NULL);
+}
+TEST(a_question_answered_no_starts_nothing) {
+    ask_first(NULL, true);
+    CHECK_EQ(prepares, 1);
+    CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    take_and_give();
+    CHECK(taken_while_asked);
+}
+TEST(a_question_is_for_the_card_it_was_asked_about) {
+    ask_first(swap_the_card, false);
+    CHECK(job_step == NULL);
+    CHECK(strstr(told, "sd try: not started: the card changed since the question") != NULL);
+    take_and_give();                            // the hold was given back
+    CHECK(taken_while_asked);
+}
+TEST(a_question_about_a_card_mounted_since) {
+    ask_first(mount_the_card, false);
+    CHECK(job_step == NULL && strstr(told, "mounted") != NULL);
+    CHECK(sdcard_mounted());
+}
+
+// A locked card changed for a good one without `sd unmount`, on a board without card detect: `sd
+// mount` starts the card again, and the refusal before it says so.
+TEST(sd_mount_looks_at_a_refused_card_again) {
+    encrypted_card();
+    board_card_key[0] ^= 1;
+    card_power_on();
+    told[0] = '\0';
+    CHECK(!sdcard_mount(&format_sh));
+    CHECK(strstr(told, "(if another card was put in: `sd mount`)") != NULL);
+    board_card_key[0] ^= 1;
+    plain_card();
+    card_power_on();
+    sd.unstarted = true;
+    char args[] = "mount";
+    sdcard_command(&format_sh, args);
+    CHECK(sdcard_mounted());
+}
+
+// An erase that never ends: the advice is one that works with no card detect, and `sd mount` sends
+// the card nothing.
+TEST(an_erase_that_never_ends_asks_for_the_power) {
+    plain_card();
+    fill();
+    cfg.erase_busy_ms = 1000 * 1000;
+    format_stops("plain erase",
+                 "not formatted: the card is still busy with an erase: power the board off and on");
+    CHECK(sdcard_erase_stuck());
+    unsigned cmds = sd.cmds;
+    char args[] = "mount";
+    shown[0] = '\0';
+    sdcard_command(&format_sh, args);
+    CHECK(strstr(shown, "still busy with an erase: power the board off and on") != NULL);
+    CHECK_EQ(sd.cmds, cmds);
+}
 // The write that ended the format is named, though some after it worked.
 TEST(a_format_names_the_write_that_ended_it) {
     plain_card();
@@ -1698,6 +1809,12 @@ int main(int argc, char **argv) {
     RUN(a_format_with_erase_needs_an_erase_command);
     RUN(a_format_says_where_the_card_stopped);
     RUN(a_job_has_its_own_first_failure);
+    RUN(a_question_leaves_the_card_to_others);
+    RUN(a_question_answered_no_starts_nothing);
+    RUN(a_question_is_for_the_card_it_was_asked_about);
+    RUN(a_question_about_a_card_mounted_since);
+    RUN(sd_mount_looks_at_a_refused_card_again);
+    RUN(an_erase_that_never_ends_asks_for_the_power);
     RUN(a_format_names_the_write_that_ended_it);
     RUN(a_retry_keeps_the_first_failure);
     RUN(a_card_taken_out_keeps_its_first_failure);
