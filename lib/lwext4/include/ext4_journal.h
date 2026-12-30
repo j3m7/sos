@@ -46,6 +46,15 @@ extern "C" {
 #include <misc/queue.h>
 #include <misc/tree.h>
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): blocks of the log that follow each
+ * other on the device. */
+#define JBD_RUNS 4
+struct jbd_run {
+	uint32_t iblock;
+	uint32_t count;
+	ext4_fsblk_t fblock;
+};
+
 struct jbd_fs {
 	struct ext4_blockdev *bdev;
 	/* Detached reference to the journal inode: it does not hold the
@@ -53,6 +62,11 @@ struct jbd_fs {
 	struct ext4_inode_ref inode_ref;
 	struct ext4_inode inode;
 	struct jbd_sb sb;
+
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): where the log lies, its
+	 * first JBD_RUNS runs. */
+	struct jbd_run runs[JBD_RUNS];
+	uint32_t run_count;
 
 	bool dirty;
 };

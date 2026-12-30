@@ -4742,6 +4742,56 @@ TEST(grouped_allocation_failures) {
     CHECK_EQ(read_only, 0u);
 }
 
+// The same with the memory of a board without PSRAM, in a call that finds a group open: the group's
+// files are there afterwards.
+static void small_open_group(void) {
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    ext4_mem_set_budget(64u * 1024u);
+    for (char *q = (char[]){ "/pre0" }; q[4] < '3'; q[4]++) {
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_USER, q, FS_O_WRITE | FS_O_CREATE), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+}
+TEST(small_grouped_failures) {
+    unsigned cases = 0, read_only = 0;
+    for (size_t i = 0; i < sizeof ops / sizeof ops[0]; i++) {
+        setup_default();
+        ops[i].prep();
+        small_open_group();
+        uint64_t before = ramdisk_allocs;
+        CHECK_EQ(ops[i].run(), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        uint64_t allocs = ramdisk_allocs - before;
+        ext4_mem_set_budget(0);
+        for (uint64_t k = 1; k <= allocs; k++) {
+            setup_default();
+            ops[i].prep();
+            small_open_group();
+            ramdisk_alloc_fail_at = ramdisk_allocs + k;
+            fs_err_t err = ops[i].run();
+            if (err == FS_OK)
+                err = fs_sync_all();
+            ramdisk_alloc_fail_at = 0;
+            cases++;
+            if (fs_ext4_read_only() != FS_EXT4_WRITABLE || (err != FS_OK && err != FS_NOMEM)) {
+                fprintf(stderr, "%s, allocation %llu: %s, read-only %d\n", ops[i].name,
+                        (unsigned long long)k, fs_strerror(err), (int)fs_ext4_read_only());
+                read_only++;
+            }
+            ext4_mem_set_budget(0);
+            fs_stat_t st;
+            for (char *q = (char[]){ "/pre0" }; q[4] < '3'; q[4]++)
+                CHECK_EQ(fs_stat(&FS_USER, q, &st), FS_OK);
+            CHECK_EQ(fs_mkdir(&FS_USER, "/after"), FS_OK);
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+        }
+    }
+    printf("  small grouped allocation failures: %u cases\n", cases);
+    CHECK_EQ(read_only, 0u);
+}
+
 // --- a soak's mix under the board's budget --------------------------------------------------
 
 // The permissions soak that put dev-1 (a 64 KB budget, writes grouped at 8 blocks) read-only: a
@@ -6858,6 +6908,7 @@ TEST_MAIN(
     RUN(grouped_call_refused_for_room_leaves_the_group);
     RUN(grouped_one_failure_in_a_nonjoining_calls_commit);
     RUN(grouped_allocation_failures);
+    RUN(small_grouped_failures);
     RUN(a_short_heap_refuses_a_call_at_its_start);
     RUN(a_failed_write_is_not_said_to_be_memory);
     RUN(the_heaps_reserve_is_given_back_after_a_call);

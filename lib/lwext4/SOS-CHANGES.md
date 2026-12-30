@@ -675,6 +675,17 @@ again: the same block written twice per transaction. Now the call returns when t
 memory isn't dirty and already holds the journal's start and sequence. A superblock that
 differs in either, or that something else has changed (`dirty`), is written as before.
 
+### `src/ext4_journal.c`, `include/ext4_journal.h`: where the log lies is kept
+
+SOS's change; offer upstream. `jbd_inode_bmap()` looked up the place of each block of the log in its
+inode as it was written. With a small block cache the block that says so was read from the card nearly
+every time, about eight times a commit on the Pico 2 W, and a read between two writes ends the card's
+write command. The place is now worked out once, when the journal is opened (`jbd_keep_place()`), and
+kept as up to `JBD_RUNS` (4) runs of blocks. SOS's own format makes three at most. What doesn't fit
+is looked up as before. What is written, and in which order, is the same.
+
+`tests/test_ext4_journal_place.c`.
+
 ### `src/ext4_journal.c`: a transaction that completes inside another's last write leaves the queue
 
 docs/design/ext4.md §16 (#1324). A fault upstream: offer the fix.
