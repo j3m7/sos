@@ -247,7 +247,7 @@ size_t screen_draw(screen_t *s, char *out, size_t cap) {
             if (s->row_sent < s->row_len)
                 return n;
         }
-        if (cap - n < 16)
+        if (s->pause || cap - n < 16)
             return n;
         if (s->begin && !s->from)
             s->begin(s->ctx);
@@ -262,6 +262,8 @@ size_t screen_draw(screen_t *s, char *out, size_t cap) {
     while (s->draw_row < s->rows) {
         int r = s->draw_row;
         if (s->row_sent == s->row_len) {    // not in the middle of a row: render this one
+            if (s->pause)
+                return n;
             size_t len = s->render(s->ctx, r, s->row);
             uint32_t h = hash(s->row, len);
             if (s->row_valid[r] && s->drawn[r] != h)
