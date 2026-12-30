@@ -292,7 +292,8 @@ def turns():
 
     alone = sorted(spins() for _ in range(3))[1]
     say(alone > 1000, f"computes alone: {alone} ms")
-    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.5),
+    # The second: 27 to 76 % for the same code, with where the linker puts it in flash (2026-12-29).
+    for line, name, most in (("native sleeps for-ever", "one that waits", 1.02), ("native sleeps", "one that sleeps 50 us at a time", 1.9),
                              ("native loop", "one that computes too", 2.2)):
         with Beside(line):
             took = spins()

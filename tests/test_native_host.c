@@ -2214,7 +2214,7 @@ TEST(core1_with_two) {
 
 // `ps`: one row for each, numbers that don't come back, and what each is at.
 TEST(the_rows_of_two) {
-    core1_row_t r, q;
+    core1_row_t r = {0}, q = {0};       // as core1_row() hands them over
     fresh();
     two();
     CHECK(kind->row(0, &r) && kind->row(1, &q) && !kind->row(2, &q) && kind->row(1, &q));
