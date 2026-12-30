@@ -996,6 +996,12 @@ add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_R
     ${SOS_ROOT}/src/script/script_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
+# src/shell/health_job.c: `health run` as a shell job, over the real checks' framework
+add_executable(test_health_job test_health_job.c ${SOS_ROOT}/src/shell/health_job.c
+    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/core/loopwake.c)
+target_include_directories(test_health_job PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME health_job COMMAND test_health_job)
 
 # src/core/rngmaster.c: the master DRBG's rules (#936): which source each seed comes from, the
 # refusals, and the hourly reseed on a fake clock, with wolfCrypt, the TRNG and the log stood in.
@@ -3595,6 +3601,10 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
+add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins COMMAND test_ext4_joins)
 # One directory with names of every length coming and going: how a full block of its index is
 # divided (test_ext4_dir_names.c). It also cuts the names' hash short.
 add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
@@ -3605,6 +3615,11 @@ add_test(NAME ext4_dir_names COMMAND test_ext4_dir_names)
 add_executable(test_ext4_dir_paths test_ext4_dir_paths.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_dir_paths PRIVATE sos_ext4_host)
 add_test(NAME ext4_dir_paths COMMAND test_ext4_dir_paths)
+# A big directory and a read, or an allocation, that fails once (test_ext4_dir_reads.c).
+add_executable(test_ext4_dir_reads test_ext4_dir_reads.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_reads PRIVATE sos_ext4_host)
+target_link_options(test_ext4_dir_reads PRIVATE -Wl,--wrap=ext2_htree_hash)
+add_test(NAME ext4_dir_reads COMMAND test_ext4_dir_reads)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).

@@ -19,6 +19,7 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
 
+#include "core/cryptoheap.h"
 #include "core/log.h"
 #include "time/timesync.h"
 #include "tls/certbundle.h"
@@ -36,7 +37,8 @@ void log_msg(int priority, const char *fmt, ...) {
     (void)fmt;
 }
 
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+uint32_t cryptoheap_refused(void) { return 0; }
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
     *unused = NULL;
     (void)ctx;
     (void)dates_ok;

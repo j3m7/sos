@@ -172,6 +172,18 @@ Found in review (#1513); offer upstream. `ext4_extent_remove_space()` did nothin
 lay in a hole, before the first extent or between two: a sparse file's blocks past it stayed
 mapped after a truncation, and leaked when the file was removed. It starts at the next extent now.
 
+### `src/ext4_extent.c`: which blocks are joined in one extent (`ext4_ext_insert_leaf()`)
+
+SOS's fix, a candidate for upstream.
+
+A new block joins the extent beside it when both are written, or both unwritten
+(`ext4_ext_can_append()`, `ext4_ext_can_prepend()`). An extent joined at its front starts at the new
+block, in the file and on the volume, and the keys in the index blocks above follow it, as they do for
+a new extent.
+
+`tests/test_ext4_joins.c`: files with holes and unwritten ranges made by e2fsprogs' `debugfs`,
+written at chosen and at random places and compared with a plain copy.
+
 ### `src/ext4.c`: a commit's error is returned
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-rm-name`); offer upstream.
@@ -783,6 +795,19 @@ SOS's fix, a candidate for upstream.
 mount to the next. When a larger card had got so many files that it was past the last group of a
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
+
+### `src/ext4_dir_idx.c`: a read that fails isn't a damaged index
+
+SOS's fix, a candidate for upstream.
+
+`ext4_dir_dx_find_entry()` and `ext4_dir_dx_add_entry()` answered `EXT4_ERR_BAD_DX_DIR` for any
+failure on the way to a leaf, a failed read or no memory too, and their callers then cleared the
+directory's index flag for good: a directory of more than 64 blocks could no longer be read. The
+error is now passed on and the directory left as it is. An index that names a block the directory
+hasn't got is still damage (`dx_named_block()`). A failure on the way from one leaf to the next, among
+names that share a hash, is an error too; it was "no such name".
+
+`tests/test_ext4_dir_reads.c`.
 
 ### `src/ext4.c`, `include/ext4.h`: a file opened by its inode (`ext4_fopen_inode()`)
 
