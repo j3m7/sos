@@ -82,6 +82,13 @@ bool http_status_complete(int status);
 // not fitting in out. The scheme isn't checked here: see http_redirect_target().
 const char *http_url_resolve(const http_url_t *base, const char *location, char *out, size_t size);
 
+// http_redirect_target()'s room for the next hop while it is checked: the caller's, as it is too
+// large for a frame and needed only for the call.
+typedef struct {
+    char text[HTTP_URL_MAX + 1];
+    http_url_t url;
+} http_redirect_t;
+
 // The next hop of a redirect: `url` holds the request's URL and gets the target's. Resolves
 // `location` (http_url_resolve(), text in `text`), checks the target's scheme, then parses it
 // (http_url_parse_any(): no user:password@, no IPv6, the limits). https is always allowed (from
@@ -90,7 +97,8 @@ const char *http_url_resolve(const http_url_t *base, const char *location, char 
 // Returns NULL, or what's wrong; on failure *url and text are left as they were (#514: the
 // request's URL, still to be logged, isn't half overwritten by a refused target).
 const char *http_redirect_target(http_url_t *url, const char *location, bool allow_plain,
-                                 bool allow_downgrade, char *text, size_t size);
+                                 bool allow_downgrade, char *text, size_t size,
+                                 http_redirect_t *work);
 
 // The file name a URL's path suggests: its last segment (before any query), percent-decoded,
 // into out. Returns NULL, or what's wrong: no segment ("https://h/" or ".../dir/"), bad

@@ -273,6 +273,9 @@ static void refusals(void) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
     run("tail /d");
     CHECK(strstr(out, "is a directory") != NULL && failed_calls == 1);
+    write_file("/n", "one\n");
+    run("tail /n/");                                // as tail: 'n/': Not a directory
+    CHECK_OUT("tail: /n/: not a directory\n");
     run("tail");
     CHECK(strstr(out, "usage: tail [-f]") != NULL && failed_calls == 1);
     run("tail 0 /x");

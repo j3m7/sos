@@ -20,6 +20,7 @@
 #include "core/repo_url.h"
 #include "core/version.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/stage.h"
 #include "files/sdcard.h"
@@ -715,7 +716,9 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     // The person's file, read as the console's shell (files_cred(): FS_ROOT).
     const fs_cred_t *who = files_cred(sh);
     uint64_t size = 0;
-    fs_err_t err = stat_given(who, src, &size);
+    fs_err_t err = asdir_check(who, arg, src);
+    if (err == FS_OK)
+        err = stat_given(who, src, &size);
     if (err == FS_OK && size > TZZONE_SIZE_MAX) {
         shell_eprintf(sh, "timectl zone install: %s: over " TZZONE_SIZE_TEXT ": not a zone bundle\n",
                       src);

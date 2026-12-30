@@ -246,9 +246,12 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
 // The kept copy's writes (man.c's weak man_kept_write()): the kept_writes_ok'th and later fail
 // (-1: none fail).
 static int kept_writes_ok = -1, kept_writes;
+static size_t kept_prev, kept_least;           // of the writes but the last, the least
 
 fs_err_t man_kept_write(fs_file_t *f, const void *buf, size_t n, size_t *wrote) {
-    if (kept_writes_ok >= 0 && kept_writes++ >= kept_writes_ok) {
+    kept_least = kept_prev && (!kept_least || kept_prev < kept_least) ? kept_prev : kept_least;
+    kept_prev = n;
+    if (kept_writes++ >= kept_writes_ok && kept_writes_ok >= 0) {
         *wrote = 0;
         return FS_IO;
     }
@@ -300,6 +303,8 @@ int http_read(http_req_t *r, void *buf, size_t len) {
     if (r->pos >= answer_len)
         return -1;
     size_t n = answer_len - r->pos < len ? answer_len - r->pos : len;
+    if (n > 700)                        // in pieces, as from the network
+        n = 700;
     memcpy(buf, (const uint8_t *)answer_body + r->pos, n);
     r->pos += n;
     return (int)n;
@@ -342,6 +347,7 @@ static void start(void) {
     heap_free_now = 1024 * 1024;
     kept_writes_ok = -1;
     kept_writes = 0;
+    kept_prev = kept_least = 0;
     src_reads_ok = -1;
     src_reads = 0;
     creds_as_user = false;
@@ -778,6 +784,36 @@ TEST(a_failed_kept_copy) {
         CHECK(strstr(out, "pages installed") == NULL);
         CHECK(untouched() && !exists(CARD_MAN_DIR "/long.txt"));
         CHECK(had ? file_is(CARD_MAN_ARCHIVE, pages) : !exists(CARD_MAN_ARCHIVE));
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(staged_left(), 0);
+        finish();
+    }
+    free(arc.data);
+    free(long_text);
+}
+
+// A download is written a whole block at a time, whatever the pieces it comes in.
+TEST(a_download_is_written_in_blocks) {
+    char *long_text = noise(30 * 1024, 1);
+    blob_t arc = TGZ({"long.txt", '0', long_text, 0}, LS, CAT);
+    CHECK(arc.len > 2 * 4096 && arc.len % 4096);
+    start();
+    serve(arc);
+    man("install");
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(kept_writes, (int)((arc.len + 4095) / 4096));
+    CHECK_EQ(kept_least, 4096);
+    CHECK(file_is(CARD_MAN_ARCHIVE, arc) && exists(CARD_MAN_DIR "/long.txt"));
+    int last = kept_writes;
+    finish();
+    for (int ok = 0; ok < last; ok++) {                 // each fails, the last one after the answer's end
+        start();
+        serve(arc);
+        kept_writes_ok = ok;
+        man("install");
+        CHECK(strstr(out, "nothing installed") != NULL);
+        CHECK_EQ(kept_writes, ok + 1);
+        CHECK(!exists(CARD_MAN_ARCHIVE) && !exists(CARD_MAN_DIR "/long.txt"));
         CHECK_EQ(failed_calls, 1);
         CHECK_EQ(staged_left(), 0);
         finish();
@@ -1535,6 +1571,7 @@ TEST_MAIN(
     RUN(from_a_file_that_is_not_an_archive);
     RUN(an_install_keeps_the_archive);
     RUN(a_failed_kept_copy);
+    RUN(a_download_is_written_in_blocks);
     RUN(a_refused_entry_installs_nothing);
     RUN(too_many_pages_are_refused);
     RUN(a_damaged_archive_installs_nothing);
