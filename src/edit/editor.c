@@ -991,6 +991,8 @@ static void scroll(editor_t *ed) {
     size_t cols = (size_t)ed->scr.cols;
     if (ed->top > editor_len(ed))
         ed->top = line_start(ed, editor_len(ed));
+    else if (ed->top > 0 && at(ed, ed->top - 1) != '\n')
+        ed->top = line_start(ed, ed->top);      // text above it changed length (replace, undo)
     if (ed->cursor < ed->top) {
         ed->top = line_start(ed, ed->cursor);
     } else {
