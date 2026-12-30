@@ -440,7 +440,7 @@ static void advance(pager_t *p) {
             p->move = 0;
     }
     p->scr.pause = pager_moving(p) && !pager_busy(p);
-    if (moved && !p->scr.pause)
+    if (moved && !pager_moving(p))
         changed(p);
 }
 
@@ -574,7 +574,7 @@ static void find_next(pager_t *p, bool again) {
     }
     size_t from = p->top;
     long from_line = p->top_line;
-        // By the line numbers: a walk down the rows would read each of a run without '\n'.
+    // By the line numbers: a walk down the rows would read each of a run without '\n'.
     if (again && p->hit != NO_POS && p->hit >= p->top &&
         p->hit_line - p->top_line < text_rows(p)) {
         from = p->hit + 1;                  // a match starting with '\n' ends its line

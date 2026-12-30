@@ -1451,6 +1451,16 @@ TEST(a_tall_terminal_reads_a_share_a_pass) {
     pager_resize(&pg, 100, 60);
     CHECK(pager_busy(&pg));
     CHECK(!pager_keys_wait(&pg));
+    // The frame goes on meanwhile, to its status row: the size's goal doesn't restart it.
+    t_reset(100, 60);
+    static char out[65536];
+    for (int i = 0; i < 100 && pager_busy(&pg); i++) {
+        pager_step(&pg, step_clock());
+        for (size_t n; !screen_drawn(&pg.scr) && (n = screen_draw(&pg.scr, out, sizeof(out))) > 0;)
+            t_feed(out, n);
+    }
+    CHECK(pager_busy(&pg));
+    CHECK(strstr(status(), "searching") != NULL);
     CHECK_EQ(pager_key(&pg, 0x03), PAGER_NONE);     // stops the scan, not the pager
     CHECK(!pager_busy(&pg));
     settle_passes(source.bytes);
