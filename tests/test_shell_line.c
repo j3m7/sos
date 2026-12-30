@@ -7835,6 +7835,46 @@ TEST(ctrl_c_drops_a_line_that_waits) {
     CHECK(!strstr(fake.out, "lost"));
 }
 
+// A command whose output is stuck isn't stepped, but Ctrl-C ends it at once, as on Linux, and Ctrl-Z
+// stops it. What is typed besides is type-ahead as far as that has room; the rest stays in the channel.
+TEST(ctrl_c_ends_a_command_whose_output_is_stuck) {
+    start(&io_backlog);
+    type("src 100000\r");
+    int steps = src_steps;
+    fake_backlog = true;
+    feed("l1\r");
+    shell_poll(&sh);
+    CHECK_EQ(src_steps, steps);
+    CHECK_EQ(src_cancels, 0);
+    feed("\x03l2\r");
+    CHECK_EQ(src_cancels, 1);
+    CHECK(!shell_job_running(&sh));
+    fake_backlog = false;
+    idle(3);
+    CHECK(n_executed && !strcmp(executed[n_executed - 1], "l2"));
+    for (int i = 0; i < n_executed; i++)
+        CHECK(strcmp(executed[i], "l1"));               // it went with the Ctrl-C
+    start(&io_backlog);
+    type("src 100000\r");
+    fake_backlog = true;
+    char many[1024] = "";
+    for (int i = 0; i < 100; i++)
+        snprintf(many + strlen(many), sizeof(many) - strlen(many), "l%d\r", i);
+    feed(many);
+    shell_poll(&sh);
+    CHECK(shell_job_running(&sh) && !sh.ahead.lost && sh.ahead.len <= sizeof(sh.ahead.buf));
+    fake_backlog = false;
+    type("\x03");
+    CHECK_EQ(src_cancels, 1);
+    start(&io_backlog);
+    type("src 100000\r");
+    fake_backlog = true;
+    feed("\x1a");
+    CHECK(!shell_job_running(&sh) && src_cancels == 0);
+    CHECK(sh.jobs.tab[0] != NULL);
+    fake_backlog = false;
+}
+
 // A terminal's answer isn't cut in two by either: its Enter is no line's.
 TEST(a_pass_ends_before_or_after_a_string_answer_not_in_it) {
     start(&io_backlog);
@@ -13497,6 +13537,7 @@ TEST_MAIN(
     RUN(a_pass_that_ends_keeps_the_meaning_of_what_follows);
     RUN(a_line_waits_for_the_output_before_it);
     RUN(ctrl_c_drops_a_line_that_waits);
+    RUN(ctrl_c_ends_a_command_whose_output_is_stuck);
     RUN(a_pass_ends_before_or_after_a_string_answer_not_in_it);
     RUN(history_keys_need_a_terminal);
     RUN(question_history_recalls_its_answers);
