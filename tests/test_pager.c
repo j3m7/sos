@@ -1407,6 +1407,11 @@ TEST(a_tall_terminal_reads_a_share_a_pass) {
     CHECK(press(' ') > 10);
     CHECK_EQ(pg.top, last * LM);
     CHECK_EQ(pg.top_line, last);
+    // A key that changes nothing reads nothing and starts no frame.
+    size_t at_end = source.bytes;
+    CHECK_EQ(pager_key(&pg, ' '), PAGER_NONE);
+    CHECK(screen_drawn(&pg.scr) && !pager_keys_wait(&pg));
+    CHECK_EQ(source.bytes, at_end);
     press('b');
     CHECK_EQ(pg.top, 0);
     press('j');

@@ -421,7 +421,6 @@ static void reach_goal(pager_t *p) {
 
 // What is left of a key's move, as far as this pass's share goes. Nothing is drawn meanwhile.
 static void advance(pager_t *p) {
-    bool moved = pager_moving(p);
     if (p->goal && !pager_busy(p))          // after a scan: reaching it may need a count's
         reach_goal(p);
     if (p->move > 0 && !p->goal && end_ready(p)) {
@@ -440,8 +439,6 @@ static void advance(pager_t *p) {
             p->move = 0;
     }
     p->scr.pause = pager_moving(p) && !pager_busy(p);
-    if (moved && !pager_moving(p))
-        changed(p);
 }
 
 static unsigned char fold_byte(unsigned char c) {
@@ -735,8 +732,8 @@ static bool quits(int k) {
 pager_action_t pager_key(pager_t *p, int k) {
     if (pager_moving(p) && !pager_busy(p))  // the screen waits for it: only leaving counts
         return quits(k) || k == CTRL('C') ? PAGER_QUIT : PAGER_NONE;
-    changed(p);
     if (pager_busy(p)) {                    // a scan: it can be stopped, or the pager left
+        changed(p);
         if (k == CTRL('C') || k == CTRL('G')) {
             scan_end(p);
             pager_message(p, "stopped");
@@ -749,8 +746,15 @@ pager_action_t pager_key(pager_t *p, int k) {
         }
         return PAGER_NONE;
     }
+    size_t top = p->top, col = p->col_off;
+    bool said = prompt_shown(&p->prompt), follow = p->follow;
     pager_action_t a = key(p, k);
     advance(p);
+    // Only a key that changes what is shown starts a frame: each one reads every row, which on a
+    // run without '\n' is slow, and the keys behind it wait for it (space held at the end).
+    if (said || prompt_shown(&p->prompt) || top != p->top || col != p->col_off ||
+        follow != p->follow || pager_moving(p) || pager_busy(p))
+        changed(p);
     if (pager_busy(p))                      // the key started a scan: its first step now
         scan_step(p);
     return a;
