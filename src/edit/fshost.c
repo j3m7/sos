@@ -236,6 +236,10 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
         v->ops->log_waiting(v->self, waiting);
     if (draw)
         fsterm_send(sh, &h->term, v->scr);
+    if (v->ops->keys_wait && v->ops->keys_wait(v->self)) {
+        fshost_pass_full(h);            // the next pass goes on before it takes a key
+        due = FSHOST_NOW;
+    }
     // Idle, the frame out: nothing to do before a key, the view's own time or the terminal's
     // (wake-on-event.md §3.4); FSHOST_IDLE_US at most, as any wait without a time of its own.
     // Also while a size question waits for its answer with the frame already out (a resize,

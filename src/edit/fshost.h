@@ -50,6 +50,9 @@ typedef struct {
     // a scan). Returns when it next has such work (shell_now_us()'s clock): FSHOST_NOW,
     // a time, or FSHOST_NONE. NULL: FSHOST_NONE.
     uint64_t (*step)(fshost_t *h, void *self);
+    // Asked after the step and the frame: true when it has work that must go on before it takes
+    // another key (the pager's frame or page move, part done). NULL: never.
+    bool (*keys_wait)(void *self);
     // The terminal's size (the answer to the size query): every view, so one uncovered later is
     // laid out for it.
     void (*resize)(void *self, int rows, int cols);

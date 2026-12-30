@@ -2508,6 +2508,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     shell_run_job(sh, step, arg);
+    sh->raw_full = false;                   // nothing of the job before holds its keys
     chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0)
         c->cmd[c->cur].raw = true;          // refused once it has started (run_chain())
@@ -5252,10 +5253,15 @@ bool shell_input_ended(shell_t *sh) {
 // Raw input mode: decode the bytes into keys for the job. Enter is '\r' whichever of CR, LF or
 // CRLF the terminal sends.
 // Returns the bytes used: all of them, or fewer when the job said its pass is full.
-static size_t raw_keys(shell_t *sh, const char *buf, size_t n) {
+// A pass of them ends too when it has run INPUT_PASS_US (`*took`: a key has been taken, so every
+// pass takes one), but never inside a sequence.
+static size_t raw_keys(shell_t *sh, const char *buf, size_t n, bool *took) {
     for (size_t i = 0; i < n && sh->job.key; i++) {
+        if (*took && !keys_midway(&sh->in.keys) && shell_now_us() - pass_from_us >= INPUT_PASS_US)
+            sh->raw_full = true;
         if (sh->raw_full)
             return i;
+        *took = true;
         char c = buf[i];
         if (c == '\n' && sh->in.last_was_cr) {
             sh->in.last_was_cr = false;
@@ -5280,13 +5286,13 @@ void shell_raw_pass_full(shell_t *sh) {
 static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
     bool keyed = sh->ahead.len > 0;
-    sh->raw_full = false;
+    bool took = false;
     // Typed after the command that started the job, in the same read, or left by a full pass.
     if (sh->ahead.len && !bytes) {
         size_t len = sh->ahead.len;
         sh->ahead.len = 0;
         sh->ahead.lost = false;
-        size_t used = raw_keys(sh, sh->ahead.buf, len);
+        size_t used = raw_keys(sh, sh->ahead.buf, len, &took);
         memmove(sh->ahead.buf, sh->ahead.buf + used, len - used);
         sh->ahead.len = len - used;
         wipe(sh->ahead.buf + sh->ahead.len, used);  // it may have held a password's bytes (#667)
@@ -5298,14 +5304,15 @@ static void poll_raw(shell_t *sh) {
     while (!bytes && !sh->raw_full && !sh->ahead.len && total < RAW_PASS_MAX &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
-        size_t used = raw_keys(sh, buf, (size_t)n);
+        size_t used = raw_keys(sh, buf, (size_t)n, &took);
         memcpy(sh->ahead.buf, buf + used, (size_t)n - used);
         sh->ahead.len = (size_t)n - used;
         total += (size_t)n;
     }
     wipe(buf, sizeof(buf));     // as above
-    if (total >= RAW_PASS_MAX || (sh->ahead.len && !bytes))
+    if (total >= RAW_PASS_MAX || sh->raw_full || (sh->ahead.len && !bytes))
         loop_due_now();         // more may wait, here or in the channel: the next pass takes it
+    sh->raw_full = false;       // the step may set it again, for the next pass
     if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
     if (!bytes && !keyed && !total && job_held(&sh->job)) {

@@ -403,7 +403,7 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
-    bool raw_full;              // shell_raw_pass_full() was called in this pass
+    bool raw_full;              // shell_raw_pass_full(): no more keys for the job in this pass
     shell_ahead_t ahead;        // input typed while a job ran
     shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
@@ -959,7 +959,8 @@ int shell_read_bytes(shell_t *sh, void *buf, size_t len);
 // that can go on (not one paused at its held-output limit). What keeps a detached shell alive.
 bool shell_busy(const shell_t *sh);
 // From a full-screen program's key handler: it has done a pass's work. The keys not yet given to it
-// wait for the next pass, which comes at once, in the order typed.
+// wait for the next pass, which comes at once, in the order typed. From its step: the next pass
+// gives it none before the step. A pass that has given keys for 100 ms ends so by itself.
 void shell_raw_pass_full(shell_t *sh);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
 // KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
