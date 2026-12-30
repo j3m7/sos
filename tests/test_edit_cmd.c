@@ -519,6 +519,12 @@ static const char *guard_old, *guard_new;
 static void guard(const char *after) {
     if (!guard_old)
         return;
+    // A .~edit is never part of a text (open_file() takes a newer one for a finished save).
+    if (there("/x.~edit") && strcmp(text_of("/x.~edit"), guard_old) &&
+        strcmp(text_of("/x.~edit"), guard_new)) {
+        fprintf(stderr, "x.~edit is not whole after %s\n", after);
+        CHECK(!"x.~edit whole");
+    }
     static const char *const names[] = {"/x", "/x.~edit", "/x.~save", "/x.~save2"};
     for (int i = 0; i < 4; i++)
         if (there(names[i]) && (!strcmp(text_of(names[i]), guard_old) ||

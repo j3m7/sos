@@ -56,8 +56,9 @@ KEYS
 NOTES
     Saving writes a copy first, <file>.~save, names it <file>.~edit once it is
     whole, and then replaces the file with it, so an interrupted save never
-    leaves half a file; after a power cut 'edit <file>' picks a whole copy up
-    from <file>.~edit and says so. If two people edit the same
+    leaves half a file. After a power cut 'edit <file>' opens <file>.~edit if
+    the copy got that far, and says so; a cut before that leaves the file as
+    it was and names the <file>.~save. If two people edit the same
     file, the last save wins. Text that is only in <file>.~edit (recovered,
     or after "only saved as") is replaced only by a whole newer copy. A
     <file>.~save is a save that didn't finish, and may be cut short: look
