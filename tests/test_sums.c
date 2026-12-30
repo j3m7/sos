@@ -617,7 +617,7 @@ TEST(check_reads_the_list_from_a_pipe) {
     run("sha256sum -c");
     CHECK_OUT("abc: OK\nbad: FAILED\ngone: missing\n/abc: unsafe path\n"
               "1 OK, 1 FAILED, 1 missing, 1 unsafe\n");
-    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(failed_calls, 1);
     CHECK(empty_reads > 0);             // it waited for the writer
     pipe_in(list, sizeof(list) - 1, false);
     run("sha256sum -c --ignore-missing -");
@@ -655,10 +655,11 @@ TEST(check_of_a_failed_piped_list_fails) {
     run("sha256sum -c");
     CHECK(strstr(out, "abc: OK\n") != NULL);
     CHECK(strstr(out, "sha256sum: -: input failed: the list is incomplete\n") != NULL);
-    CHECK_EQ(failed_calls, 1);
+    CHECK(failed_calls > 0);
     pipe_in("", 0, true);
     run("sha256sum -c");
     CHECK_OUT("sha256sum: -: input failed: the list is incomplete\n");
+    CHECK(failed_calls > 0);
     in_piped = false;
     run("sha256sum -c");                // no pipe: the usage (never the keyboard)
     CHECK(strstr(err, "usage: sha256sum") == err);
@@ -867,7 +868,49 @@ TEST(check_of_a_long_list_takes_many_steps) {
     CHECK(steps > 5);
 }
 
+// As coreutils' exit status (`man sh`: a script stops at the first line that fails).
+static bool fails(const char *line) {
+    failed_calls = 0;
+    run(line);
+    return failed_calls > 0;
+}
+
+TEST(a_file_not_verified_fails_the_command) {
+    setup();
+    card_add("/apps/bad", "not abc");
+    card_add("/apps/good", ABC256 "  abc\n");
+    card_add("/apps/differs", ABC256 "  abc\n" ABC256 "  bad\n");
+    card_add("/apps/gone", ABC256 "  abc\n" ABC256 "  nosuch\n");
+    card_add("/apps/allgone", ABC256 "  nosuch\n");
+    card_add("/apps/nolines", "garbage\n");
+    card_add("/apps/extra", ABC256 "  abc\ngarbage\n");
+    card_add("/apps/unsafe", ABC256 "  abc\n" ABC256 "  ../abc\n");
+    card_add("/apps/secrets", ABC256 "  abc\n" ABC256 "  secret\n");
+    card_add("/apps/secret", "abc");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/apps/secret", 0600), FS_OK);
+    CHECK(!fails("sha256sum -c /apps/good"));
+    CHECK(!fails("sha256sum /abc /apps/abc"));
+    CHECK(!fails("sha256sum -c /apps/extra"));         // as GNU without --strict
+    CHECK(!fails("sha256sum -c --ignore-missing /apps/gone"));
+    CHECK(fails("sha256sum -c /apps/differs"));
+    CHECK(fails("sha256sum -c /apps/gone"));
+    CHECK(fails("sha256sum -c /apps/allgone"));
+    CHECK(fails("sha256sum -c --ignore-missing /apps/allgone"));
+    CHECK(fails("sha256sum -c /apps/nolines"));
+    CHECK(fails("sha256sum -c /apps/unsafe"));
+    CHECK(fails("sha256sum /nosuch"));
+    CHECK(fails("sha256sum /abc /nosuch"));
+    CHECK(fails("sha256sum /nosuch /abc"));
+    CHECK(fails("sha256sum /apps"));
+    CHECK(fails("sha256sum -x /abc"));
+    sh.io = &io_ssh;
+    sh.login_uid = 1000;
+    CHECK(fails("sha256sum -c /apps/secrets"));
+    CHECK(fails("sha256sum /apps/secret"));
+}
+
 TEST_MAIN(
+    RUN(a_file_not_verified_fails_the_command);
     RUN(commands_follow_the_table_rule);
     RUN(each_algorithm_prints_the_fips_vector);
     RUN(a_card_change_stops_the_files_still_to_hash);

@@ -53,6 +53,13 @@ static const alg_t algs[] = {
     {"sha512sum", "SHA512", WC_HASH_TYPE_SHA512, 64},
 };
 
+// What only -c needs, after the job in its block: the list's buffer is 4 KB.
+typedef struct {
+    fs_file_t f;                // the list (unused with list_pipe)
+    sums_lines_t lines;
+    sums_line_t entry;
+} sums_list_t;
+
 typedef struct {
     const alg_t *alg;
     bool check;                 // -c
@@ -63,26 +70,25 @@ typedef struct {
     fs_file_t f;
     bool hw;                    // hashed on the SHA-256 block, not with `hash`
     wc_HashAlg hash;
-    const char *name;           // as given (an argument) or as listed (in lines.buf)
+    const char *name;           // as given (an argument) or as listed (in list->lines.buf)
     // Printing: the arguments left, copied into names[] one after another.
     int left;
     const char *next;
     // Checking.
-    fs_file_t list;
+    sums_list_t *list;          // NULL unless -c
     bool list_eof;
     bool list_pipe;             // the list is what is piped in (shell_read_in()), not a file
     bool list_failed;           // ... and the command before failed: the list is incomplete
     const char *list_name;      // as given ("-" for a pipe)
     char dir[PATH_LEN];         // names are relative to it: the list's directory, else the
                                 // working directory when the command started
-    sums_lines_t lines;
-    sums_line_t entry;
     unsigned ok, failed, missing, unreadable, unsafe, bad;
     unsigned ignored;           // missing, with --ignore-missing
     files_hold_t hold;          // the files hold (files.h), given back at the end
     _Alignas(4) uint8_t buf[CHUNK];     // the block takes aligned data a word at a time
-    char names[];
 } sums_job_t;
+
+_Static_assert(_Alignof(sums_list_t) <= _Alignof(sums_job_t), "the list sits right after the job");
 
 // Output, or a message (shell_ewrite(): never down a pipe).
 static void put(shell_t *sh, bool msg, const char *s, size_t len) {
@@ -109,11 +115,13 @@ static void put_name(shell_t *sh, bool msg, bool listed, const char *name) {
 }
 
 // "[<cmd>: ]<name>: <text>\n", the name shown safely (escaped and marked with '\', as GNU does).
-// With `cmd` it is a message (an error, said with shell_ewrite()); without, -c's result for a
-// file, which is output.
+// With `cmd` it is a message (an error, said with shell_ewrite()), and the command fails, as
+// coreutils exits 1; without, -c's result for a file, which is output (check_summary() fails the
+// command for those).
 static void say(shell_t *sh, const char *cmd, const char *name, const char *text) {
     bool msg = cmd != NULL;
     if (msg) {
+        shell_job_failed(sh);
         put(sh, msg, cmd, strlen(cmd));
         put(sh, msg, ": ", 2);
     }
@@ -248,7 +256,7 @@ static bool job_end(sums_job_t *j) {
     close_file(j);
     if (j->check)
         if (!j->list_pipe)
-            fs_close(&j->list);
+            fs_close(&j->list->f);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -291,9 +299,7 @@ static bool print_step(shell_t *sh, sums_job_t *j) {
         if (r == HASH_MORE)
             return true;
         if (r == HASH_ERROR) {
-            say(sh, j->alg->cmd, j->name, why);
-            if (j->from_pipe)
-                shell_job_failed(sh);       // no hash of a cut stream (binary-pipes.md §6)
+            say(sh, j->alg->cmd, j->name, why);     // no hash of a cut stream (binary-pipes.md §6)
             continue;
         }
         if (!room_for(sh, 2 * j->alg->size + 3 + sums_name_len(j->name)))
@@ -327,14 +333,15 @@ typedef enum {
 // checked is said and counted here. A list may be all lines that say nothing, so the caller's step
 // looks at the time after each (check_step()).
 static next_t check_next(shell_t *sh, sums_job_t *j) {
+    sums_list_t *list = j->list;
     char *line;
     size_t len;
-    sums_next_t n = sums_lines_next(&j->lines, j->list_eof, &line, &len);
+    sums_next_t n = sums_lines_next(&list->lines, j->list_eof, &line, &len);
     if (n == SUMS_NEXT_END)
         return NEXT_END;
     if (n == SUMS_NEXT_MORE) {
         size_t room;
-        char *to = sums_lines_room(&j->lines, &room);
+        char *to = sums_lines_room(&list->lines, &room);
         if (j->list_pipe) {             // room >= 1: after SUMS_NEXT_MORE the buffer is
             int got = shell_read_in(sh, to, room);  // never full (a long line is skipped)
             if (got == 0)
@@ -343,33 +350,33 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
                 j->list_failed = got != SHELL_IN_END;   // is all there will be
                 j->list_eof = true;
             } else {
-                j->lines.len += (size_t)got;
+                list->lines.len += (size_t)got;
             }
             return NEXT_AGAIN;
         }
         size_t br;
-        fs_err_t err = fs_read(&j->list, to, room, &br);
+        fs_err_t err = fs_read(&list->f, to, room, &br);
         if (err != FS_OK) {
             say(sh, j->alg->cmd, j->list_name, fs_strerror(err));
             return NEXT_END;
         }
-        j->lines.len += br;
+        list->lines.len += br;
         j->list_eof = br == 0;
         return NEXT_AGAIN;
     }
     if (n == SUMS_NEXT_LONG) {
-        shell_eprintf(sh, "line %u: too long\n", j->lines.line);
+        shell_eprintf(sh, "line %u: too long\n", list->lines.line);
         j->bad++;
         return NEXT_SAID;
     }
-    sums_line_kind_t k = sums_parse_line(line, len, j->alg->tag, j->alg->size, &j->entry);
+    sums_line_kind_t k = sums_parse_line(line, len, j->alg->tag, j->alg->size, &list->entry);
     if (k == SUMS_LINE_SKIP)
         return NEXT_AGAIN;
     if (k == SUMS_LINE_BAD) {
         j->bad++;
         return NEXT_AGAIN;
     }
-    const char *name = j->entry.name;
+    const char *name = list->entry.name;
     j->name = name;
     char path[PATH_LEN];
     if (!sums_name_safe(name)) {
@@ -400,9 +407,12 @@ static next_t check_next(shell_t *sh, sums_job_t *j) {
 
 static void check_summary(shell_t *sh, sums_job_t *j) {
     bool none = !j->ok && !j->failed && !j->missing && !j->unreadable && !j->unsafe;
+    // As coreutils: a listed file that didn't verify fails the command (and no file verified at
+    // all); lines that aren't checksum lines, among others that are, don't.
+    if (j->failed || j->missing || j->unreadable || j->unsafe)
+        shell_job_failed(sh);
     if (j->list_failed) {               // a cut list never reads as all verified
         say(sh, j->alg->cmd, j->list_name, "input failed: the list is incomplete");
-        shell_job_failed(sh);
         if (none)
             return;
     }
@@ -457,7 +467,7 @@ static bool check_step(shell_t *sh, sums_job_t *j) {
         if (!finish_file(j, digest)) {
             say(sh, NULL, j->name, "the hash failed");
             j->unreadable++;
-        } else if (memcmp(digest, j->entry.digest, j->alg->size)) {
+        } else if (memcmp(digest, j->list->entry.digest, j->alg->size)) {
             say(sh, NULL, j->name, "FAILED");
             j->failed++;
         } else {
@@ -473,6 +483,7 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {
         if (j->check)
             shell_eprintf(sh, "%s: stopped\n", j->alg->cmd);
+        shell_job_failed(sh);               // nothing was verified to the end
         return job_end(j);
     }
     // A card pulled and put back since the start (#446): the files still to hash (named on the
@@ -518,6 +529,7 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         } else {
             shell_eprintf(sh, "%s: unknown option %s\n", alg->cmd, argv[first]);
             usage(sh, alg);
+            shell_job_failed(sh);
             return;
         }
     }
@@ -565,7 +577,8 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     if (!sdcard_mount(sh))
         return;                             // said why and failed it
     // SRAM: the hash context is touched for every byte (as above, psram.md §5, §8.1)
-    sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + bytes);
+    size_t list_size = check ? sizeof(sums_list_t) : 0;
+    sums_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + list_size + bytes);
     if (!j) {
         shell_eprintf(sh, "%s: out of memory\n", alg->cmd);
         shell_job_failed(sh);
@@ -574,13 +587,15 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
     j->alg = alg;
     j->check = check;
     j->ignore_missing = ignore_missing;
-    char *w = j->names;                 // the words outlive the line they came in
+    j->list = check ? (sums_list_t *)(void *)(j + 1) : NULL;
+    char *names = (char *)(j + 1) + list_size;
+    char *w = names;                    // the words outlive the line they came in
     for (int i = first; i < argc; i++) {
         size_t n = strlen(argv[i]) + 1;
         memcpy(w, argv[i], n);
         w += n;
     }
-    j->next = j->names;
+    j->next = names;
     j->left = count;
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     if (list_pipe) {                    // names relative to the working directory
@@ -588,17 +603,16 @@ static void sums_command(shell_t *sh, int argc, char **argv) {
         j->list_name = "-";
     } else if (check) {
         char path[PATH_LEN];
-        j->list_name = j->names;
+        j->list_name = names;
         if (!path_resolve(sh->cwd, j->list_name, path, sizeof(path))) {
             shell_eprintf(sh, "path too long\n");
             shell_job_failed(sh);
             heap_release(HEAP_FILES, j);
             return;
         }
-        fs_err_t err = fs_open(&j->list, files_cred(sh), path, FS_O_READ);
+        fs_err_t err = fs_open(&j->list->f, files_cred(sh), path, FS_O_READ);
         if (err != FS_OK) {
             say(sh, alg->cmd, j->list_name, fs_strerror(err));
-            shell_job_failed(sh);
             heap_release(HEAP_FILES, j);
             return;
         }
