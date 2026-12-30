@@ -406,8 +406,8 @@ static void group_blocks(fscheck_t *c, uint32_t g, const group_t *gr) {
     uint32_t free = 0;
     for (uint32_t i = 0; i < gr->blocks; i++)
         free += !bit_set(bm, i);
-    // Without group checksums the two "never used" flags mean nothing, and Linux passes over them;
-    // but lwext4 makes the bitmap new when it sees one, which frees whatever the group holds.
+    // Without group checksums the two "never used" flags mean nothing, and Linux and lwext4 pass over
+    // them (lib/lwext4/SOS-CHANGES.md). They come from a damaged descriptor all the same.
     if ((gr->flags & BG_BLOCK_UNINIT) && free + gr->prefix + 2 + c->table_blocks < gr->blocks)
         problem(c, "group %u: its descriptor says its blocks were never used", (unsigned)g);
     if (free != gr->free_blocks)

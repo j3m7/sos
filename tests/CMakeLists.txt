@@ -3612,6 +3612,10 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Where blocks and inodes are given out, and a format's backup superblocks (test_ext4_alloc.c).
+add_executable(test_ext4_alloc test_ext4_alloc.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_alloc PRIVATE sos_ext4_host)
+add_test(NAME ext4_alloc COMMAND test_ext4_alloc)
 # Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
 add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
