@@ -210,6 +210,16 @@ int yield_server_give(yield_server_t *s, const char *buf, int sz) {
     return BIO_write(s->in, buf, sz);
 }
 
+int yield_server_send_n(yield_server_t *s, const void *data, int n) {
+    OPENSSL_BLOCK();
+    return SSL_write(s->ssl, data, n);
+}
+
+void yield_server_pad(yield_server_t *s, int to) {
+    OPENSSL_BLOCK();
+    SSL_set_block_padding(s->ssl, (size_t)to);
+}
+
 int yield_server_send(yield_server_t *s, const char *text) {
     OPENSSL_BLOCK();
     return SSL_write(s->ssl, text, (int)strlen(text));

@@ -98,6 +98,16 @@ struct card_job {
 card_job_t *card_job_begin(shell_t *sh, const card_job_ops_t *ops, size_t work_len);
 // Give back what card_job_begin() took, before card_job_run(): a refused argument.
 void card_job_abandon(card_job_t *job);
+// Ask for `yes` before running `j`, which `prepare(sh, how)` made: card_job_begin() and the command's own
+// checks, NULL when it said why not. The hold is given back while the question waits, so an unanswered
+// one keeps no other command from the card. On `yes`, `prepare` runs again and the card must be the one
+// asked about. `how` (copied, `len` bytes) is the command's arguments; the texts are static.
+typedef struct {
+    card_job_t *(*prepare)(shell_t *sh, const void *how);
+    const char *question;               // "Trim the card? Type 'yes': "
+    const char *going, *not;            // said on `yes` ("trimming the free blocks") and otherwise
+} card_job_ask_t;
+void card_job_ask(shell_t *sh, card_job_t *j, const card_job_ask_t *ask, const void *how, size_t len);
 // Start the task and the shell job that shows it.
 void card_job_run(shell_t *sh, card_job_t *job);
 // Between the two, for a job whose core 0 part changes the card before card_job_run(): NULL, and

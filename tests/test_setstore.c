@@ -261,6 +261,22 @@ TEST(a_sector_goes_bad) {
     CHECK(!s.stuck);
 }
 
-TEST_MAIN(RUN(saved_and_loaded); RUN(a_provisioned_record); RUN(harmless_fields_stay);
+// An erase that failed left an unsealed copy whole: not gone, though this build takes none of those.
+TEST(an_unsealed_copy_is_whole_everywhere) {
+    setrec_store_t none = store;
+    none.plain = false;
+    for (unsigned c = 0; c < 2; c++) {
+        setup();
+        CHECK(settab_encode(&settings_system_table, &cfg, false, list, sizeof(list), &len));
+        CHECK(setrec_plain(SETREC_SYSTEM, list, len, &how, flash[c]) > 0);
+        setstore_t one = SETSTORE(&none, &settings_system_table);
+        CHECK_EQ(setstore_load(&one, &got, NULL, buf), SETREC_DAMAGED);
+        CHECK(!setstore_gone(&one, buf) && one.status == SETREC_DAMAGED);
+        flash[c][0] ^= 1;
+        CHECK(setstore_gone(&one, buf));
+    }
+}
+
+TEST_MAIN(RUN(an_unsealed_copy_is_whole_everywhere); RUN(saved_and_loaded); RUN(a_provisioned_record); RUN(harmless_fields_stay);
           RUN(newer_or_damaged_inside); RUN(nothing_is_written);
           RUN(a_sector_goes_bad);)

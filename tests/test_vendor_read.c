@@ -294,7 +294,7 @@ TEST(the_cases_that_sent_nothing_each_have_their_own_words_and_no_verdict) {
             CHECK(strcmp(all[i], all[j]) != 0);
     }
     CHECK(strstr(all[2], "config reset"));
-    CHECK(strstr(all[3], "power-cycle"));
+    CHECK(strstr(all[3], "power the board off"));
     CHECK(strstr(all[1], "isn't up"));
     // A refusal says whether bit 0 was the reason.
     sdvendor_text(SDCARD_VENDOR_REFUSED, &info, 0x110005FAu, all[4], sizeof all[4], v, sizeof v);

@@ -129,16 +129,31 @@ static bool save(shell_t *sh, const char *text, size_t len) {
 
 typedef struct {
     files_card_t card;
+    uint8_t key[32];
     size_t len;
     char print[64];
     char name[SSHSIG_KEY_NAME_MAX + 1];
     char line[SSHSIG_KEY_NAME_MAX + 128];   // as it goes into the file, its '\n' too
 } adding_t;
 
+// Why this key can't join those in `k`, or NULL. A name is one key's.
+static const char *clash(const pkgkeys_t *k, const uint8_t key[32], const char *name) {
+    sshsig_key_t other;
+    if (k->text && sshsig_trusted(k->text, k->len, key, &other))
+        return "trusted already";
+    return by_name(k, name, &other) ? "another key has this name" : NULL;
+}
+
 static void add(shell_t *sh, const adding_t *a) {
     pkgkeys_t k;
     if (!load(sh, &k))
         return;
+    const char *why = clash(&k, a->key, a->name);       // as the file is now, after the question
+    if (why) {
+        refuse(sh, a->name, why);
+        pkgkeys_free(&k);
+        return;
+    }
     // Behind what is there; a last line cut short by an editor gets its end first.
     bool end = k.len && k.text[k.len - 1] != '\n';
     size_t len = k.len + end + a->len;
@@ -175,7 +190,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
 
 // Why the one key in `text` can't be added, or NULL with `a` filled in.
 static const char *take(const pkgkeys_t *k, const char *text, size_t len, adding_t *a) {
-    sshsig_key_t key = {0}, other;
+    sshsig_key_t key = {0};
     size_t at = 0;
     if (!sshsig_next_key(text, len, &at, &key) || !key.ok)
         return "not an ssh-ed25519 public key";
@@ -187,10 +202,9 @@ static const char *take(const pkgkeys_t *k, const char *text, size_t len, adding
         return "more than one key";
     if (!key.name[0])
         return "the key has no name: put one behind it, after a space";
-    if (k->text && sshsig_trusted(k->text, k->len, key.key, &other))
-        return "trusted already";
-    if (by_name(k, key.name, &other))
-        return "another key has this name";
+    const char *why = clash(k, key.key, key.name);
+    if (why)
+        return why;
     size_t from = end;                              // the key's own line, without its end
     while (from && (text[from - 1] == '\n' || text[from - 1] == '\r'))
         from--;
@@ -202,6 +216,7 @@ static const char *take(const pkgkeys_t *k, const char *text, size_t len, adding
     memcpy(a->line, text + from, end - from);
     a->line[end - from] = '\n';
     a->len = end - from + 1;
+    memcpy(a->key, key.key, sizeof(a->key));
     strcpy(a->name, key.name);
     pkgkeys_fingerprint(key.key, a->print, sizeof(a->print));
     return NULL;
@@ -245,24 +260,38 @@ static void cut_line(pkgkeys_t *k, unsigned line) {
     k->len -= next - at;
 }
 
-static void drop(shell_t *sh, const char *name) {
-    pkgkeys_t k;
+// Every key of that name out of `k` (an editor can give one name to several), each with every line that
+// has it: under a second name it would still be trusted. How many keys. With `sh`, each is logged.
+static unsigned take_out(pkgkeys_t *k, const char *name, shell_t *sh) {
     sshsig_key_t key, each;
-    if (!load(sh, &k))
-        return;
-    if (!by_name(&k, name, &key)) {
-        refuse(sh, name, "no such key");
-    } else {
-        // Every line that has it: under a second name it would still be trusted.
-        while (sshsig_trusted(k.text, k.len, key.key, &each))
-            cut_line(&k, each.line);
+    unsigned n = 0;
+    for (; by_name(k, name, &key); n++) {
+        while (sshsig_trusted(k->text, k->len, key.key, &each))
+            cut_line(k, each.line);
         char print[64];
         pkgkeys_fingerprint(key.key, print, sizeof(print));
-        if (save(sh, k.text, k.len)) {
+        if (sh)
             shell_log_change(sh, "pkg: key %s no longer trusted: %s", print, name);
-            shell_eprintf(sh, "removed; what it signed stays installed ('pkg list' marks it)\n");
-        }
     }
+    return n;
+}
+
+static void drop(shell_t *sh, const char *name) {
+    pkgkeys_t k, was = {0};             // `was`: for the log, once the file is saved
+    if (!load(sh, &k))
+        return;
+    unsigned n = take_out(&k, name, NULL);
+    if (!n) {
+        refuse(sh, name, "no such key");
+    } else if (load(sh, &was) && save(sh, k.text, k.len)) {
+        take_out(&was, name, sh);
+        if (n == 1)
+            shell_eprintf(sh, "removed; what it signed stays installed ('pkg list' marks it)\n");
+        else
+            shell_eprintf(sh, "%u keys removed; what they signed stays installed ('pkg list' marks "
+                              "it)\n", n);
+    }
+    pkgkeys_free(&was);
     pkgkeys_free(&k);
 }
 

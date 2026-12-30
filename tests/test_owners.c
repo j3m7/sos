@@ -642,6 +642,68 @@ TEST(adopt_is_root_alone) {
     CHECK_EQ(changes(), before);
 }
 
+// A read that fails at mount says nothing about whose the card is: root's alone until it is mounted
+// again, and `sd adopt` changes nothing.
+TEST(an_owners_file_that_cant_be_read_is_not_another_configurations) {
+    formatted(OURS);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(owners_unread(), FS_OK);
+    said[0] = '\0';
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_unread(), FS_IO);
+    CHECK_EQ(fs_card_owners(), FS_OWNERS_OTHER);
+    CHECK(strstr(said, "owners: /sys/owners can't be read (") != NULL);
+    CHECK(strstr(said, "'sd unmount', 'sd mount'") != NULL);
+    CHECK(strstr(said, "sd adopt") == NULL);
+    // `sd adopt`: the file reads as ours again, or not at all. Nothing is changed either way.
+    unsigned before = changes(), asked = cron_asked;
+    said[0] = '\0';
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_ALREADY);
+    fs_mem_fail(FS_MEM_READ, 1, FS_IO);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    CHECK(strstr(said, "nothing was changed") != NULL);
+    CHECK_EQ(changes(), before);
+    CHECK_EQ(cron_asked, asked);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(owners_unread(), FS_OK);
+}
+
+// A failure while a user's directory is made leaves none, so the next try makes it whole.
+TEST(a_users_directory_is_the_users_or_not_there) {
+    static const fs_cred_t CAROL = { .uid = 1002, .gid = 1002 };
+    static const fs_mem_op_t ops[] = { FS_MEM_MKDIR, FS_MEM_SET_OWNER, FS_MEM_RENAME };
+    owners_user_t carol = { 1002, "carol", &CAROL };
+    for (unsigned i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+        formatted(OURS);
+        CHECK_EQ(mount(), FS_OWNERS_OURS);
+        fs_mem_fail(ops[i], 1, FS_IO);
+        CHECK_EQ(owners_user_add(&carol, say, NULL), FS_IO);
+        fs_mem_fail(ops[i], 0, FS_OK);
+        CHECK(!there("/home/carol"));
+        CHECK(!there("/var/conf/tmp/new-dir"));
+        CHECK_EQ(owners_user_add(&carol, say, NULL), FS_OK);
+        CHECK(is_dir("/home/carol", 0700, 1002));
+        CHECK(is_dir("/var/mail/1002", 0700, 1002));
+        CHECK(is_dir("/var/tmp/1002", 0700, 1002));
+    }
+    // One left by a reset is in no one's way.
+    formatted(OURS);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf/tmp/new-dir"), FS_OK);
+    CHECK_EQ(owners_user_add(&carol, say, NULL), FS_OK);
+    CHECK(is_dir("/home/carol", 0700, 1002));
+    CHECK(!there("/var/conf/tmp/new-dir"));
+    // One that root made, empty and root's alone, stays root's.
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/carol"), FS_OK);
+    CHECK_EQ(fs_mkdir_flags(&FS_ROOT, "/home/carol", FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(owners_user_add(&carol, say, NULL), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/home/carol", 0700, 0));
+}
+
 // --- the runtimes' gates (docs/design/groups.md §5) -----------------------------------------------
 
 #define GATE "/sys/bin/lua"
@@ -981,6 +1043,8 @@ TEST_MAIN(
     RUN(adopt_writes_the_id_last);
     RUN(adopt_refuses_a_card_without_the_file);
     RUN(adopt_is_root_alone);
+    RUN(an_owners_file_that_cant_be_read_is_not_another_configurations);
+    RUN(a_users_directory_is_the_users_or_not_there);
     RUN(the_layout_makes_the_gate);
     RUN(a_directory_in_the_gates_way_fails_the_layout);
     RUN(the_repair_makes_a_missing_gate_and_keeps_one_root_changed);
