@@ -1439,6 +1439,14 @@ file on the host, with 8 blocks and the 64 KB budget, 300 files in `/var/tmp/d` 
 
 Writes are the same. 16 directories instead of 8 changed nothing here.
 
+*Since #1737* it is 16 directories with names up to 64 bytes, where names over 25 bytes weren't
+remembered: 1,280 bytes. That is for walks of trees some 10 levels deep and long names. Card reads
+on the host, 8 blocks, a tree of 10 levels with 40-byte names and 20 files in each: `du` 65 where it
+was 254, `chmod -R` 2,817 (8,509), `rm -r` 1,157 (3,628). A tree deeper than the set is walked as
+slowly as before, with the square of its depth. A walk that works from open directories instead of
+whole paths would end that, and was turned down: moved out of the tree by someone else while `rm -r`
+is in it, a directory would be deleted at its new place, where now its old path isn't found.
+
 *The library's own walks* (#1695). The backend has walked a path when it calls lwext4, which walked
 it again from the root, for a rename twice. For a file, the create, the removal and the rename now
 begin at the directory the backend's walk found (`struct ext4_walk_from`), and a mode or an owner is
