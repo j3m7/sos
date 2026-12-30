@@ -8,7 +8,7 @@ Apps as signed tar files, installed with what they need ([design](../../docs/des
 | `pkgarea.c` | an area (the system's, a user's home), and putting a package in place there by renames |
 | `pkgkeys.c` | the trusted keys: what a signature is worth, and `pkg key` |
 | `pkgfile.c` | the `PKG` file (name, version, needs, every file with its SHA-256) and the repository's index |
-| `pkgpack.c` | `pkg pack`: a package made from an app's directory, one shell job |
+| `pkgpack.c` | `pkg pack` and `pkg build`: a package made from an app's directory, one shell job; `make` is an inner line of it |
 | `pkgrecipe.c` | an app's `PKG.in`: which files its package takes |
 | `pkgplan.c` | whether every need is met after an install or removal, and the order to install in |
 | `sshsig.c` | signatures made by `ssh-keygen -Y sign`, and the file of trusted keys |

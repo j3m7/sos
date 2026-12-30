@@ -332,47 +332,53 @@ bool mime_view_render(shell_t *sh, const char *cmd, const char *msg_path, const 
     return true;
 }
 
-// --- one view file per shell ------------------------------------------------------------------------
+// --- one view file per shell and user --------------------------------------------------------------
 
 // Slots are held by live shells and given back when one ends (mime_view_forget(), from sshd's
-// teardown). Handing a ninth shell the next slot round (as before #530) could take one from a
+// teardown). Handing one more the next slot round (as before #530) could take one from a
 // live shell whose pager still had its view open (refused, busy) or overwrite its text.
-#define SLOTS 8
-static const shell_t *slots[SLOTS];
+#define SLOTS (2 * SHELL_MAX_SHELLS)            // every shell, as its login and as root
+// A slot is a shell's and one user's: what a line of root's put there is never the login's next line's
+// (docs/design/sudo.md §5.1).
+static struct {
+    const shell_t *sh;                  // NULL: free
+    uint16_t uid;                       // shell_uid() when it was taken
+} slots[SLOTS];
 
-// In the shell's user's staging directory, /var/tmp/<uid> (permissions.md §5).
-static void slot_file(const shell_t *sh, unsigned k, char *out) {
+// In that user's staging directory, /var/tmp/<uid> (permissions.md §5).
+static void slot_file(unsigned k, char *out) {
     char dir[16];                       // "/var/tmp/65535"
-    stage_user_dir(files_cred(sh), dir, sizeof(dir));
+    stage_user_dir(files_cred_of(slots[k].uid), dir, sizeof(dir));
     snprintf(out, MIME_VIEW_PATH_MAX, "%s/mail-view-%u.txt", dir, k);
 }
 
 bool mime_view_path(const shell_t *sh, char *out) {
     unsigned k = 0, free_k = SLOTS;
-    for (; k < SLOTS && slots[k] != sh; k++)
-        if (!slots[k] && free_k == SLOTS)
+    const uint16_t uid = sh->io ? shell_uid(sh) : SHELL_UID_NOBODY;      // as files_cred() has it
+    for (; k < SLOTS && (slots[k].sh != sh || slots[k].uid != uid); k++)
+        if (!slots[k].sh && free_k == SLOTS)
             free_k = k;
-    if (k == SLOTS) {                   // a shell not seen yet: the first free slot
+    if (k == SLOTS) {                   // not seen yet: the first free slot
         if (free_k == SLOTS) {
             out[0] = '\0';
             return false;
         }
         k = free_k;
-        slots[k] = sh;
+        slots[k].sh = sh;
+        slots[k].uid = uid;
     }
-    slot_file(sh, k, out);
+    slot_file(k, out);
     return true;
 }
 
 void mime_view_forget(const shell_t *sh) {
     for (unsigned k = 0; k < SLOTS; k++)
-        if (slots[k] == sh) {
-            slots[k] = NULL;
+        if (slots[k].sh == sh) {
             char path[MIME_VIEW_PATH_MAX];
-            slot_file(sh, k, path);
-            // A message's text: not left for the next session. As the shell that is ending, whose
-            // file it is.
-            fs_remove(files_cred(sh), path);
+            slot_file(k, path);
+            slots[k].sh = NULL;
+            // A message's text: not left for the next session. As the user whose file it is.
+            fs_remove(files_cred_of(slots[k].uid), path);
         }
 }
 

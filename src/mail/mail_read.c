@@ -803,11 +803,12 @@ void mail_flag_cmd(shell_t *sh, const char *account, const char *number, const c
 
 // D-2d-1 asks first in Trash. What each shell's question is about: the message by its UID and
 // the folder's UIDVALIDITY, not its number (another shell or a sync may renumber the list before
-// the answer). One slot per shell: a question replaces only that shell's last one, and a
-// question dropped without an answer leaves nothing held.
+// the answer). One slot for a shell and the user it acts as: a question replaces only the last one of
+// both, and one dropped without an answer leaves nothing held.
 #define ASK_SLOTS (3 + SOS_SSH_MAX_SHELLS)      // the console, the SSH shells, 2 detached ones
 static struct {
     const shell_t *sh;
+    uint16_t asker;                             // as whom it asked: root's isn't the login's
     char account[MAIL_SPEC_MAX], folder[IMAP_TOKEN_MAX + 1];
     bool has_folder;
     uint32_t uid, uidvalidity;
@@ -815,14 +816,14 @@ static struct {
 
 static int ask_slot(const shell_t *sh, bool take) {
     for (int i = 0; i < ASK_SLOTS; i++)
-        if (asks[i].sh == sh)
+        if (asks[i].sh == sh && asks[i].asker == shell_uid(sh))
             return i;
     if (!take)
         return -1;
     for (int i = 0; i < ASK_SLOTS; i++)
         if (!asks[i].sh)
             return i;
-    return 0;                               // all taken: the oldest's question is dropped
+    return 0;                               // all taken: the first one's question deletes nothing
 }
 
 static void delete_answer(shell_t *sh, char *answer, void *arg) {
@@ -859,6 +860,7 @@ static void delete_now(shell_t *sh, const char *account, const char *number, con
     if (r && j->st.trash) {
         int k = ask_slot(sh, true);
         asks[k].sh = sh;
+        asks[k].asker = shell_uid(sh);
         snprintf(asks[k].account, sizeof(asks[k].account), "%s", account);
         asks[k].has_folder = folder != NULL;
         snprintf(asks[k].folder, sizeof(asks[k].folder), "%s", folder ? folder : "");
