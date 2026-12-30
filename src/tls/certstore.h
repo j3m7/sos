@@ -25,8 +25,10 @@ struct WOLFSSL_CTX;
 // of state (e.g. the file changed since approval) once, not per connection. `dates_ok`: the
 // roots' own dates are ignored (tls_load_root_ex()). *unused: NULL, or when a file is approved and
 // none of its roots were loaded, why, in at most CERTSTORE_UNUSED_MAX characters ("no SD card").
+// MEMORY_E (negative) if memory ran out while the roots loaded: `ctx` may then hold some of them.
+// Without memory for the file itself, or its hash, none load and *unused says "out of memory".
 #define CERTSTORE_UNUSED_MAX 34
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused);
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused);
 
 // The SRAM certstore_load() takes at once, in one block, beyond the context: the approved file's
 // size (0: none approved, no card, or a file it won't read), or 0 when the PSRAM pool's largest

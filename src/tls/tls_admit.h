@@ -67,14 +67,22 @@ const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_u
 
 // The session's setup loads the approved roots file from the card (tls/certstore.c): the file
 // in one block of its size, `setup` bytes (0: none, or the file goes to the PSRAM pool and takes
-// no SRAM, certstore_setup_cost()), with the context and the roots loaded into it beside it,
-// TLS_SETUP_MARGIN at most (7.6 KB measured for 32 roots). It is freed before the handshake, so
-// it needs the larger of that and TLS_HEAP_NEEDED, not both. The context comes first and may take
-// its room from the largest block, so the file and TLS_SETUP_MARGIN must fit in that one block
-// together (#916). NULL if it fits after what `opening` connections still need (as tls_admit()),
-// otherwise why not (#760). With `setup` 0 it admits at once: TLS_SETUP_MARGIN is then within
-// the TLS_HEAP_NEEDED that tls_admit() already counted.
+// no SRAM, certstore_setup_cost()), with the context and the roots loaded into it beside it: up to
+// TLS_SETUP_BASE and TLS_ROOTS_HELD() of the file. The file is freed before the handshake, so it
+// needs the larger of that and TLS_HEAP_NEEDED, not both. The context comes first and may take its room
+// from the largest block, so the file and TLS_SETUP_MARGIN must fit in that one block together
+// (#916); the roots are blocks of some hundred bytes, which fit in holes. NULL if it fits after
+// what `opening` connections still need (as tls_admit()), otherwise why not (#760). With `setup` 0
+// it admits at once: the rest is then within the TLS_HEAP_NEEDED that tls_admit() already counted.
+// So are the roots during the handshake, which end with it: with the starter bundle about 47 KB in
+// all, 58 KB for fetch. Only the largest file and fetch's buffer together could need more.
 #define TLS_SETUP_MARGIN (16 * 1024)
+// The context (0.5 KB) and what loading a root takes for a moment (3.2 KB), with some headroom.
+#define TLS_SETUP_BASE (8 * 1024)
+// What wolfSSL keeps of the roots of a `file` of PEM text, up to the end of the handshake: about a
+// third of it, whatever their keys. Computed for a 32-bit build: 11.1 KB for the 24 roots of
+// tools/root-bundle.sh (33 KB), 21.8 KB for 32 with RSA-4096 keys (63 KB, near the largest file).
+#define TLS_ROOTS_HELD(file) ((file) / 8 * 3)
 const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t heap_free,
                             size_t heap_largest);
 

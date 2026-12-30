@@ -81,6 +81,7 @@ typedef struct {
     bool created;                   // this job created the .part (and still owns it)
     bool kept;                      // install() kept the .part and said where it is
     fs_file_t f;                    // the .part, through the file layer as `who`
+    fs_id_t part_id;                // and which file it is: only it is installed or deleted
     const fs_cred_t *who;           // files_cred() of the shell it started from, for the job
     char path[PATH_LEN];
     char part[PATH_LEN];
@@ -237,8 +238,8 @@ static fs_err_t flush(fetch_job_t *j) {
 // has said where the download is.
 static const char *install(shell_t *sh, fetch_job_t *j) {
     const char *why;
-    files_install_t r = files_install_part(sh, "fetch", "download", j->part, j->path, j->force,
-                                           FS_MODE_FILE, &why);   // permissions.md §5
+    files_install_t r = files_install_part(sh, "fetch", "download", j->part, &j->part_id, j->path,
+                                           j->force, FS_MODE_FILE, &why);   // permissions.md §5
     if (r == FILES_KEPT) {
         j->created = false;
         j->kept = true;
@@ -313,7 +314,7 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         j->open = false;
     }
     if (how != END_DONE && j->created && !files_card_changed(j->hold))
-        fs_remove(j->who, j->part);             // a cut download never looks finished (unless
+        files_remove_made(j->who, j->part, &j->part_id);  // a cut download never looks finished (unless
                                                 // the name is on another card now, #446)
     bool kept = j->kept;
 #else
@@ -358,8 +359,7 @@ static bool headers_in(shell_t *sh, fetch_job_t *j) {
     if (!j->to_out) {
         // A new file only: a .part already there is someone's file, not ours to truncate or
         // remove (#556).
-        fs_err_t err = fs_open(&j->f, j->who, j->part,       // private until installed
-                               FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+        fs_err_t err = files_open_new(&j->f, j->who, j->part, &j->part_id);  // private until installed
         if (err != FS_OK) {
             if (err == FS_EXIST)
                 files_part_exists(sh, "fetch", j->part);

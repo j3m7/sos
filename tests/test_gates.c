@@ -202,7 +202,7 @@ static const count_t expected[] = {
     {"net/route_cmd.c", 1, 0, 1, 0, 0},            // every change to the routes; help
     {"net/net_change.c", 0, 0, 0, 1, 1},           // both: the console can't be cut off; a change isn't piped
     {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
-    {"time/time_cmd.c", 9, 0, 2, 0, 0},
+    {"time/time_cmd.c", 9, 0, 4, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 11, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
@@ -417,10 +417,10 @@ static const fn_gate_t fn_expected[] = {
     {"time/time_cmd.c", "cmd_time_rtc_set", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_server", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_set", 1, 0, 0, 0},
-    {"time/time_cmd.c", "nts_command", 1, 0, 0, 0},
+    {"time/time_cmd.c", "nts_command", 1, 0, 1, 0},
     {"time/time_cmd.c", "tab_nts_hosts", 0, 0, 1, 0},
     {"time/time_cmd.c", "tab_time_server", 0, 0, 1, 0},
-    {"time/time_cmd.c", "timectl_command", 1, 0, 0, 0},
+    {"time/time_cmd.c", "timectl_command", 1, 0, 1, 0},
 };
 
 typedef struct {
