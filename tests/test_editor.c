@@ -861,6 +861,18 @@ TEST(random_edits_of_a_crlf_text_stay_within_the_limit) {
     editor_free(&ed);
 }
 
+// No way is known to hold more than the limit; were there one, nothing more goes in.
+TEST(a_text_past_the_limit_takes_no_more) {
+    open_text("a\r\nb\r\n", 7, 40);
+    ed.limit = 3;                           // saved as it is: 6 bytes
+    keys("x\r");
+    CHECK_EQ(editor_len(&ed), 4);
+    keys("\x12" "a\rlonger\r");
+    keys("ay");
+    CHECK_EQ(editor_len(&ed), 4);
+    editor_free(&ed);
+}
+
 TEST(random_keys_keep_invariants) {
     srand(1234);
     open_text("start\n\tof\xc3\xa9 text\n", 8, 30);
@@ -1665,5 +1677,6 @@ TEST_MAIN(
     RUN(wide_characters_in_the_status_and_search);
     RUN(a_crlf_text_grows_no_further_than_it_saves);
     RUN(random_edits_of_a_crlf_text_stay_within_the_limit);
+    RUN(a_text_past_the_limit_takes_no_more);
     RUN(random_keys_keep_invariants);
 )

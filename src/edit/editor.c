@@ -65,7 +65,8 @@ static void move_gap(editor_t *ed, size_t pos) {
 // The limit is on the text as saved, so that a file saved here opens here again: a CRLF file's
 // line ends take two bytes there, one in the buffer. How many more bytes fit:
 static size_t room(const editor_t *ed) {
-    return ed->limit - editor_len(ed) - (ed->crlf ? ed->newlines : 0);
+    size_t used = editor_len(ed) + (ed->crlf ? ed->newlines : 0);
+    return used < ed->limit ? ed->limit - used : 0;
 }
 
 static size_t newlines_in(const char *s, size_t n) {
