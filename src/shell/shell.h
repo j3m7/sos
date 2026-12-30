@@ -112,9 +112,6 @@ typedef struct {
 #define SHELL_KEEPS    0x2000  // its words are a command line it runs later (watch, cron add): a bare ~
                                // stays as typed (shell_args_line()), and is looked up at each run
 
-#define SHELL_NOSTOP   0x4000  // not stopped by Ctrl-Z, as others would wait for it: `health run`, whose checks the
-                               // background ones don't run beside. Otherwise like any: `&`, pipes, scripts
-
 // A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the
 // words that may follow this one (NULL: none, or free text Tab can't guess). Arrays of them end
 // with an entry whose name is NULL.

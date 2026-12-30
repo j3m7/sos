@@ -2904,10 +2904,16 @@ static void health_job_done(unsigned index, void *arg) {
 }
 
 static bool health_job(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
+    bool ours = health_job_is((uint32_t)(uintptr_t)arg);
     if (cancel) {
-        health_job_step(0, true);
+        if (ours)
+            health_job_step(0, true);
         shell_eprintf(sh, "stopped\n");
+        return false;
+    }
+    if (!ours) {                        // held for a minute, by Ctrl-Z or a terminal that didn't read
+        shell_eprintf(sh, "health: the run was held for a minute and has ended; run it again\n");
+        shell_job_failed(sh);
         return false;
     }
     if (!shell_job_room(sh, HEALTH_JOB_ROOM))
@@ -3139,7 +3145,7 @@ static void cmd_health(shell_t *sh, char *args) {
     health_job_t0 = time_us_64();
     health_format_header(row, sizeof(row));
     shell_printf(sh, "%s\n", row);
-    shell_run_job(sh, health_job, NULL);
+    shell_run_job(sh, health_job, (void *)(uintptr_t)health_job_id());
 }
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---
@@ -3374,7 +3380,7 @@ static const shell_cmd_t commands[] = {
     {"log", cmd_log, NULL, log_words, 0},
     {"config", cmd_config, NULL, config_words, 0},
     {"glitch", cmd_glitch, NULL, glitch_words, 0},
-    {"health", cmd_health, NULL, health_words, SHELL_NOSTOP},
+    {"health", cmd_health, NULL, health_words, 0},
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif

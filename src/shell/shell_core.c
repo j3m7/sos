@@ -3610,8 +3610,8 @@ static bool fg_install(shell_t *sh, shell_bg_t *e) {
 static bool fg_stop(shell_t *sh) {
     if (sh->job.key || sh->job.fn == show_step)
         return false;
-    // A command that runs only in the foreground (SHELL_SCREEN: chat's room, the job commands) or that
-    // others wait for (SHELL_NOSTOP) isn't stopped either: its name is the line's first word.
+    // A command that runs only in the foreground (SHELL_SCREEN: chat's room, the job commands)
+    // isn't stopped either: its name is the line's first word.
     char name[24];
     const char *first = sh->job.pipe.name;
     if (sh->job.elevated && !strncmp(first, "sudo ", 5))
@@ -3621,7 +3621,7 @@ static bool fg_stop(shell_t *sh) {
     size_t n = strcspn(first, " ");
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
              first);
-    if (cmd_flags(sh, name) & (SHELL_SCREEN | SHELL_NOSTOP)) {
+    if (cmd_flags(sh, name) & SHELL_SCREEN) {
         shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
         return false;
     }
