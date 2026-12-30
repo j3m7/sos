@@ -1,12 +1,15 @@
-# mail: mail, mail as a program
+# mail: mail as a program
 
 Reads, writes and sends mail, and syncs it with an IMAP server, on a Pico Plus 2 W. It runs without privilege on the
 second core and never has the password: SOS keeps that and sends it (`man secret`). The design is
 `docs/design/mail-program.md` in the repository. An account set up in the firmware's `mail`, which
 is gone, is added again here.
 
-It needs a firmware with the command `secret`, and root has to open `/sys/bin/native` for the user (`man native`). Root has
-no mail.
+It needs a firmware with the command `secret` and without a built-in `mail`, which would be started in its place, and root
+has to open `/sys/bin/native` for the user (`man native`). Root has no mail.
+
+**Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron list`) and
+scripts. Accounts, mail and secrets stay as they are.
 
 ```
 mail add work                                                   # asks for the servers and the address
@@ -33,8 +36,8 @@ With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/
 copy it to the board, and there:
 
 ```
-tar xf mail-1.0.0-source.tgz
-cd mail-1.0.0-source/apps/mail
+tar xf mail-1.1.0-source.tgz
+cd mail-1.1.0-source/apps/mail
 make
 ./mail accounts
 ```

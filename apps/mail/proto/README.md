@@ -1,7 +1,7 @@
 # mail: what the mail program is built from
 
 Email code that knows nothing of the board: IMAP and SMTP sessions, the files of a folder on the card, drafts,
-replies and MIME. The program is [`apps/mail`](../../apps/mail/README.md) (`mail`), which compiles these
+replies and MIME. The program is [`apps/mail`](../README.md) (`mail`), which compiles these
 (docs/design/mail-program.md). The firmware compiles none of them: its `mail` command, which did, is gone (#1865).
 All are pure C, host tested and, where they read someone else's bytes, fuzzed.
 
@@ -77,7 +77,7 @@ are printable ASCII only.
 
 ## `starttls.c`: asking for TLS in the clear (pure C, host tested, fuzzed)
 
-The whole conversation before TLS on port 587 ([docs/design/email.md](../../docs/design/email.md)
+The whole conversation before TLS on port 587 ([docs/design/email.md](../../../docs/design/email.md)
 §10): the greeting, `EHLO [127.0.0.1]`, `STARTTLS`, the server's 220. It writes those two fixed
 lines and nothing else, and it isn't given the account, so it can't leak it. No `STARTTLS` offered,
 any other answer, or bytes behind an answer in the same read end it, and `tls_start_tls()` refuses

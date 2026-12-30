@@ -584,7 +584,6 @@ add_executable(test_imap test_imap.c ${SOS_ROOT}/apps/mail/proto/imap_parse.c
     ${SOS_ROOT}/apps/mail/proto/imap_cmd.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_imap PRIVATE ${SOS_ROOT}/src)
 add_test(NAME imap COMMAND test_imap)
-# apps/mail/proto/mailpath.c: the resolver and the paths of a user's accounts (permissions.md §9).
 # src/net/progress.h: the progress floor of HTTP bodies and IMAP answers (#532).
 add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
