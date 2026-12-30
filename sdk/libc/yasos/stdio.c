@@ -1120,6 +1120,10 @@ int setvbuf(FILE *fp, char *buf, int mode, size_t size) {
   return 0;
 }
 int vdprintf(int fildes, const char *format, va_list ap) {
+  if (fildes < 0) { /* SOS: below 0 a stream is one in memory */
+    errno = EBADF;
+    return -1;
+  }
   char buf[BUFSIZ];
   FILE f = {fildes, EOF, NULL, buf, 0, sizeof(buf)};
   int ret = vfprintf(&f, format, ap);

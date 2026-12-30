@@ -442,6 +442,9 @@ static void buffers(void) {
     fclose(f);
     int fd = open("buffered", O_RDONLY);
     printf(" %d", dprintf(fd, "no"));
+    errno = 0;
+    printf(" %d", dprintf(-1, "no"));
+    printf(" %d", errno == EBADF);
     printf(" %d\n", dprintf(fd, "%300d", 1));
     close(fd);
     unlink("buffered");
