@@ -15,6 +15,7 @@
 #include <ext4_blockdev.h>
 #include <ext4_errno.h>
 
+#include "core/heaptag.h"
 #include "core/log.h"
 #include "core/memlimit.h"
 #include "files/sdcard.h"
@@ -143,8 +144,9 @@ bool ext4_card_attach(fs_why_t *why) {
     bdev.part_size = part.count * SECTOR;
     if (!params.block_size)                 // the first attach: no format has set a ratio
         params = ext4_format_default;
-    ext4_cache_blocks = memlimit_get(MEMLIMIT_EXT4_CACHE);
-    ext4_mem_set_budget(memlimit_get(MEMLIMIT_EXT4_BUDGET));
+    bool psram = heap_pool_ready(HEAP_POOL_PSRAM);
+    ext4_cache_blocks = memlimit_for(MEMLIMIT_EXT4_CACHE, psram);
+    ext4_mem_set_budget(memlimit_for(MEMLIMIT_EXT4_BUDGET, psram));
     fs_ext4_device_t d = {
         .bd = &bdev,
         .params = &params,
