@@ -131,7 +131,7 @@ static bool CORE1_FAST(other_is_due)(const core1_place_t *p) {
     return time_us_64() >= other_due(p);
 }
 
-static void alarm_off(void) {
+static void CORE1_FAST(alarm_off)(void) {
     if (alarm != OFF)
         core1_tick_stop();
     alarm = OFF;
