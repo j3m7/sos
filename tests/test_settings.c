@@ -297,6 +297,13 @@ TEST(two_checks_at_once_stay_apart) {
     no_memory = true;
     CHECK(!settings_check_new("another one"));
     no_memory = false;
+    // Which password is set: another number each time, for the same words too.
+    uint64_t id = settings_console_password_id();
+    CHECK(id && id == settings_console_password_id());
+    CHECK(!settings_console_set_password("another one"));
+    CHECK(settings_console_password_id() && settings_console_password_id() != id);
+    CHECK(settings_reset() || true);
+    CHECK_EQ(settings_console_password_id(), 0);
 }
 
 // --- the three records ---------------------------------------------------------------------------

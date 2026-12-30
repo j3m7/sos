@@ -171,7 +171,7 @@ pasted are left out.
 | `ssh`<br>`ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]`<br>`ssh -O exit    (whoever made the connection, root)` | any | a shell or a command on another machine; the SSH server's status ([page](../man/ssh.txt)) |
 | `ssh-keygen [-f]`<br>`ssh-keygen -y \| -l`<br>`ssh-keygen -F <host>[:<port>]`<br>`ssh-keygen -R <host>[:<port>]` | any | your key for logging in to other machines, and known hosts ([page](../man/ssh-keygen.txt)) |
 | `attach`<br>`attach d<n>`<br>`attach <n>` | any | get back a shell that an SSH connection left running ([page](../man/attach.txt)) |
-| `sudo <command line>` | any | run one command line as root, after the console password ([page](../man/sudo.txt)) |
+| `sudo <command line>`<br>`sudo -k` | any | run one command line as root, after the console password ([page](../man/sudo.txt)) |
 | `dmesg [-f <facility>]` *(root)*<br>`dmesg -w [-f <facility>]` *(root)* | root | the system log kept in memory ([page](../man/dmesg.txt)) |
 | `logger [-p <level>] <message>` | any | add a line to the system log ([page](../man/logger.txt)) |
 | `log`<br>`log console <level>` *(root)*<br>`log history <level>` *(root)*<br>`log file <level>` *(root)*<br>`log rotate` *(root)*<br>`log rotate every <N>d` *(root)*<br>`log rotate at <HH:MM>` *(root)* | any (marked forms: root) | the log levels, the log files on the card and their rotation ([page](../man/log.txt)) |
