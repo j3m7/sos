@@ -6,10 +6,15 @@
 #ifndef IRC_SETUP_H
 #define IRC_SETUP_H
 
+#include <stdio.h>
+
 #include "irc_conf.h"
 
 // What `irc` alone connects with. False: there is none, and it has said why.
 bool setup_load(irc_conf_t *c);
+
+// How the account's password is stored, as `mail add` says it. `other`: there is a secret of that name for another server.
+void setup_how_to_add(FILE *to, const irc_conf_t *c, bool other);
 
 // Each is the program's exit status.
 int setup_ask(void);

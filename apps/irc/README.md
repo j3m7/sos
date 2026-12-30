@@ -6,7 +6,7 @@ only while it runs, and keeps nothing of what is said. When its SSH session drop
 ```
 irc
 irc setup | show | forget
-irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
+irc [-p] [-u <account> [-s <secret>]] -n <nickname> <server>[:<port>]
 ```
 
 `irc setup` asks for the server, the nickname and the account and saves them; then `irc` alone connects. The manual page is
@@ -14,7 +14,8 @@ irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
 
 The connection uses TLS, on port 6697 unless another is given, and the server's certificate is checked. `-p` connects without TLS
 (port 6667): everybody on the way can read along. `-n` is the name others see; if it is taken, `_` is added to it. `-u` logs in to
-that account (SASL) with your stored secret named by `-s`: make it first with `secret add` (`man secret`). The firmware sends the
+that account (SASL) with your stored secret named `irc`, or by `-s`: make it first with `secret add` (`man secret`); `irc setup`, and a login
+that finds none, say the line to type. The program never asks for a password (the owner, 2026-12-30). The firmware sends the
 password, the program never has it, and it goes over TLS only.
 
 ## Installing

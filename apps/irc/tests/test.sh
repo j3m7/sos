@@ -58,22 +58,25 @@ settings() {
     has "cut$level" "ended with 1"
     [ -z "$(ls "$home")" ]
     # Wrong answers are asked for again.
-    asked "setup$level" 'a b\nirc.example\nmaybe\n\n1\nann\nann@example\nNo Name\nirc\n' setup
+    asked "setup$level" 'a b\nirc.example\nmaybe\n\n1\nann\nan account\nann@example\n' setup
     has "setup$level" "ended with 0"
-    has "setup$level" "secret add irc irc.example:6697"
+    has "setup$level" "    secret add irc irc.example:6697"
+    has "setup$level" "Then: irc"
+    hasnt "setup$level" "secret remove"
     want=$'v=1\nhost=irc.example\nport=6697\ntls=yes\nnick=ann\nuser=ann@example\nsecret=irc'
     [ "$(cat "$home/irc.conf")" = "$want" ]
     [ "$(stat -c %a "$home/irc.conf")" = 600 ]
     [ "$(ls "$home")" = irc.conf ]
     asked "show$level" "" show
-    has "show$level" "ann@example, password in the secret irc"
+    has "show$level" "ann@example  secret irc"
     # Enter keeps all; then another port, and no account any more.
-    asked "keep$level" '\n\n\n\n\n' setup
+    asked "keep$level" '\n\n\n\n' setup
     has "keep$level" "ended with 0"
     [ "$(cat "$home/irc.conf")" = "$want" ]
     # A port with more zeros than there is room for, and the secret's name that is offered.
-    asked "zeros$level" "irc.example:$(printf '%070d' 7001)\n\n\n\n\n" setup
-    has "zeros$level" "secret add irc irc.example:7001"
+    asked "zeros$level" "irc.example:$(printf '%070d' 7001)\n\n\n\n" setup
+    has "zeros$level" "    secret remove irc"
+    has "zeros$level" "    secret add irc irc.example:7001"
     asked "drop$level" 'irc.example:7000\nyes\n\n-\n' setup
     has "drop$level" "ended with 0"
     asked "show$level" "" show
@@ -89,12 +92,13 @@ settings() {
     has "forget$level" "there were no settings"
     # The built-in client's file: all but the password.
     printf '%s%058d\n' $'v=1\nhost=irc.example\nport=6697\ntls=yes\nnick=ann\nuser=ann\nsecret=' 0 > "$home/irc.conf"
-    asked "old$level" ""
-    has "old$level" "can't be carried over"
-    has "old$level" "ended with 1"
+    # ... which logs in as it is, once there is a secret.
+    (work_root=$home session older "$level" AGFubgBzM2NyZXQ= "?logged_in $(spell /quit)")
+    has "older$level.out" "can't be carried over"
+    has "older$level.out" "ended with 0"
     asked "old$level" "" show
-    has "old$level" "no stored secret named"
-    asked "old$level" '\n\n\n\n\n' setup
+    has "old$level" "ann  secret irc"
+    asked "old$level" '\n\n\n\n' setup
     has "old$level" "ended with 0"
     has "old$level" "can't be carried over"
     # `irc` alone: a login with what was saved.
@@ -126,7 +130,8 @@ one() {
     has "wrong$l.out" "the login name or password was refused"
     has "wrong$l.out" "ended with 1"
     session none "$l" AGFubgBzM2NyZXQ= "?nothing" -u ann -s nosuch -n ann irc.example
-    has "none$l.out" "nosuch: you have no such secret"
+    has "none$l.out" "the secret \"nosuch\": there is none of that name"
+    has "none$l.out" "    secret add nosuch irc.example:6697"
     has "none$l.out" "ended with 1"
     session plain "$l" "" "?logged_in $(spell /quit)" -p -n ann irc.example
     has "plain$l.out" "ended with 0"
