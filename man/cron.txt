@@ -115,11 +115,11 @@ WHAT RUNS
     with a file marked to run: its output goes to the log tagged 'cron
     <n>:', it has an interactive script's memory (-p, -s and -m as for
     'lua', see man lua), and the task ends when the script does. It is
-    refused, and logged, when another script runs (one at a time on the
-    board: yours, the autorun's, cron's), when programs have all four places
-    of core 1 or a card job has the core ('man ps'), when the memory isn't
-    there, or -p is given on a board without PSRAM. Programs that leave a
-    place free don't keep it out. The line is that and nothing else: no
+    refused, and the log says why, when core 1 has no place for it ('man
+    ps': four for scripts and programs together on a Pico Plus 2 W, one
+    script at a time on a Pico 2 W), when a card job has the core, when the
+    memory isn't there, or -p is given on a board without PSRAM. Several
+    entries may run at once. The line is that and nothing else: no
     'lua -e', no 'lua -b', no arguments after the file, and no lua after a
     '|'. A Lua script can't run commands: a task that needs them is a shell
     script. A script can't be run by its name in a schedule: a word that no

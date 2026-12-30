@@ -43,8 +43,8 @@ DESCRIPTION
 
     FOUR AT ONCE. Up to four programs can run: from several sessions, or
     started with '&'. While one waits for a key, a file, the network or a
-    time, the others work; those that compute share the core evenly. A Lua
-    script takes one of the four places while it runs. A fifth is refused,
+    time, the others work; those that compute share the core evenly. Each
+    Lua script that runs takes one of the four places. A fifth is refused,
     and so is one the memory has no room for: two compilers at once don't
     fit. A card job such as 'sd check' needs the core alone.
 

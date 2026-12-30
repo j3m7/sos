@@ -4,9 +4,9 @@ Lua 5.5 runs on the second core (core 1), so a script can compute flat out witho
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
 idle board doesn't pay for it (#657). On a Pico Plus 2 W that stack is 12 KB, and each script has
-one of its own beside it, 32 KB, given back as it ends. One script runs at a
-time; there it shares core 1 with up to three compiled programs (`man native`). Scripts live on
-the SD card:
+one of its own beside it, 32 KB, given back as it ends. A Pico 2 W
+runs one script at a time, a Pico Plus 2 W up to four at once, together with compiled programs
+(`man native`); with the default 2 MB each, three scripts fit. Scripts live on the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
@@ -55,7 +55,8 @@ history never offers a Lua line. The prompt's history holds about 1 KB of recent
 as long as the prompt does, a detach and attach included, and is wiped when the prompt ends.
 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
-session. One script runs at a time, on a Pico Plus 2 W beside up to three compiled programs.
+session. How many run at once: one on a Pico 2 W, up to four scripts and compiled programs together
+on a Pico Plus 2 W.
 
 ## Who may start Lua
 
@@ -124,7 +125,7 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
   `plot`, not `plot.lua`.
 - **The file** must be readable and marked to run for whoever runs it (`chmod +x`), as `lua
   <file>` needs (`man lua`; a new file is 0644). It runs as `lua <file>` does, with everything
-  that means: `arg`, Ctrl-C, one script at a time, the script's own directory first in
+  that means: `arg`, Ctrl-C, how many run at once, the script's own directory first in
   `package.path`.
 - **Lua skips the line.** A file whose first line starts with `#!` is loaded with that line as
   a comment, so error messages keep the file's line numbers. This holds for `lua <file>` too.
