@@ -274,6 +274,13 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         shell_job_failed(sh);
         return;
     }
+    // Nothing is removed by the name "." or "..": `rm -r d/typo/..` would take all of d, ".."
+    // being taken off as text.
+    if (path_ends_in_dots(arg)) {
+        say(sh, true, "rm: ", arg, ": '.' and '..' can't be removed", NULL);
+        shell_job_failed(sh);
+        return;
+    }
     // One look at the path answers both "is it the working directory or above it" and "what
     // is it" (#1011: in a large directory each lookup scans it). Not found (or too long to
     // compare), fs_stat() says why, as f_stat() did.
@@ -285,6 +292,8 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     bool dir = ps.found && ps.st.kind == FS_KIND_DIR;
     if (!ps.found)
         err = stat_dir(files_cred(sh), path, &dir);
+    if (err == FS_OK && !dir && path_names_dir(arg))
+        err = FS_NOTDIR;                    // `rm x/`, x a file: nothing is removed
     const char *who;
     const char *why = refusal(sh, path, rj->recursive, dir, in_cwd, &who);
     if (why) {

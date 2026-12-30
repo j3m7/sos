@@ -26,6 +26,7 @@
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "core/wdog.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/rm.h"
 #include "files/samepath.h"
@@ -564,8 +565,14 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    files_note_change(sh, path);
-    fs_err_t err = fs_mkdir(files_cred(sh), path);
+    // "x/." and "x/.." are never a new name: x/.. is there, or x isn't (as Linux says).
+    fs_err_t err;
+    if (path_ends_in_dots(arg)) {
+        err = kind_at(files_cred(sh), path) >= 0 || !strcmp(path, "/") ? FS_EXIST : FS_NOENT;
+    } else {
+        files_note_change(sh, path);
+        err = fs_mkdir(files_cred(sh), path);
+    }
     if (err != FS_OK) {
         files_say(sh, true, "mkdir: ", arg, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
@@ -612,8 +619,21 @@ static bool dest_for(shell_t *sh, const char *cmd, const char *cwd, const char *
         shell_job_failed(sh);
         return false;
     }
-    if (!many)
+    if (!many) {
+        // `cp f x/`: x must be a directory. Only a directory that moves may be named so while x
+        // is still missing (`mv d new/`). A source that is missing is the call's to report.
+        const fs_cred_t *who = files_cred(sh);
+        if (path_names_dir(to) && !is_dir(who, dst)) {
+            int from = kind_at(who, src), at = kind_at(who, dst);
+            if (from >= 0 && (at >= 0 || from != FS_KIND_DIR || path_ends_in_dots(to))) {
+                files_say(sh, true, cmd, ": ", to, ": ",
+                          fs_strerror(at >= 0 ? FS_NOTDIR : FS_NOENT), NULL);
+                shell_job_failed(sh);
+                return false;
+            }
+        }
         return into_dir(sh, src, dst, same, ss);
+    }
     char dir[PATH_LEN];
     strcpy(dir, dst);
     if (!path_join(dir, path_basename(src), dst, PATH_LEN)) {
@@ -659,6 +679,15 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     char src[PATH_LEN], dst[PATH_LEN];
     if (!path_resolve(cwd, a, src, sizeof(src))) {
         files_say(sh, true, "mv: ", a, ": path too long", NULL);
+        shell_job_failed(sh);
+        return;
+    }
+    // Nothing is moved by the name "." or "..": `mv d/typo/.. x` would move d.
+    fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), a, src);
+    if (as_typed != FS_OK) {
+        files_say(sh, true, "mv: ", a, ": ",
+                  as_typed == FS_INVAL ? "'.' and '..' can't be moved" : fs_strerror(as_typed),
+                  NULL);
         shell_job_failed(sh);
         return;
     }
@@ -752,6 +781,12 @@ bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uin
     char abs[PATH_LEN];
     if (!resolve(sh, name, abs))
         return false;
+    // `> x/` makes and writes no file, whatever is at x (Linux: "Is a directory").
+    if (path_names_dir(name)) {
+        files_say(sh, true, name, ": ", fs_strerror(FS_ISDIR), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
     files_note_change(sh, abs);
     if (strlen(abs) >= size) {
         shell_eprintf(sh, "path too long\n");
@@ -874,7 +909,8 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
     fs_err_t err = FS_INVAL;
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
         files_say(sh, true, j->who, ": ", arg, ": path too long", NULL);
-    else if ((err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
+    else if ((err = asdir_check(files_cred(sh), arg, path)) != FS_OK ||
+             (err = fs_open(&j->f, files_cred(sh), path, FS_O_READ)) != FS_OK)
         files_say(sh, true, j->who, ": ", arg, ": ", fs_strerror(err), NULL);
     if (err == FS_OK) {
         j->open = true;
@@ -1069,7 +1105,9 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
         shell_job_failed(sh);
         return false;
     }
-    fs_err_t err = fs_open(&j->src, who, src, FS_O_READ);
+    fs_err_t err = asdir_check(who, a, src);
+    if (err == FS_OK)
+        err = fs_open(&j->src, who, src, FS_O_READ);
     if (err != FS_OK) {
         files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);

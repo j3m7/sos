@@ -20,6 +20,7 @@
 #include "shell/keys.h"
 #if SOS_HAVE_FILES                  // `more <file>`: with no card, only the texts in RAM
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -277,6 +278,11 @@ void view_command(shell_t *sh, int argc, char **argv) {
     }
     if (shell_output_piped(sh)) {           // `more <file> | tail 5`: the text, not the pager
         files_cat(sh, "more", file);
+        return;
+    }
+    if (path_names_dir(file) && sdcard_mount(sh) && asdir_check(files_cred(sh), file, path) != FS_OK) {
+        shell_eprintf(sh, "more: %s\n", fs_strerror(FS_NOTDIR));
+        shell_job_failed(sh);
         return;
     }
     edit_view_file(sh, path, "more");

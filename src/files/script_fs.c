@@ -9,6 +9,7 @@
 #include "core/heaptag.h"
 #include "files/files.h"
 #include "files/holds.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -26,6 +27,10 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
     }
     if (!sdcard_mount(sh))
         return false;
+    if (asdir_check(files_cred(sh), name, path) != FS_OK) {
+        shell_eprintf(sh, "sh: %s\n", fs_strerror(FS_NOTDIR));
+        return false;
+    }
     files_warn_untrusted(sh, "sh", path);     // root's shell runs it with root's rights
     return true;
 }
