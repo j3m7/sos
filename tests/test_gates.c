@@ -25,7 +25,7 @@
 //
 // The counts are of the calls in each file with the comments left out. The behaviour of the
 // helpers themselves, and of the commands that can run on the host, is tested where they are
-// (test_user_cmd.c, test_shell_line.c, test_sshd_*.c, test_cron.c, test_mail_cmd.c...).
+// (test_user_cmd.c, test_shell_line.c, test_sshd_*.c, test_cron.c...).
 
 #define _XOPEN_SOURCE 700      // nftw()
 
