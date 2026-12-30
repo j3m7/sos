@@ -152,34 +152,12 @@ static const card_job_ops_t full_ops = {
 
 // --- core 0 ------------------------------------------------------------------------------------
 
-static void answered(shell_t *sh, char *answer, void *arg) {
-    card_job_t *job = arg;
-    if (!answer || strcmp(answer, "yes")) {
-        card_job_abandon(job);
-        shell_printf(sh, "not probed\n");
-        return;
-    }
-    probe_work_t *w = job->work;
-    char size[PROGLINE_FMT];
-    progline_size(size, job->sectors * PROBE_SECTOR);
-    if (w->probe.full)
-        shell_printf(sh, "probing every sector of the card: %s\n", size);
-    else
-        shell_printf(sh, "probing the card: %llu sectors spread over %s\n",
-                     (unsigned long long)w->probe.samples, size);
-    card_job_run(sh, job);
-}
-
-void sd_probe_command(shell_t *sh, const char *arg, bool extra) {
-    if (extra || (arg && strcmp(arg, "full"))) {
-        shell_eprintf(sh, "usage: sd probe [full]\n");
-        shell_job_failed(sh);
-        return;
-    }
-    bool full = arg != NULL;
+// The job for `sd probe`, or `sd probe full` (*how, a bool). NULL when it said why not.
+static card_job_t *prepare(shell_t *sh, const void *how) {
+    bool full = *(const bool *)how;
     card_job_t *job = card_job_begin(sh, full ? &full_ops : &probe_ops, sizeof(probe_work_t));
     if (!job)
-        return;
+        return NULL;
     probe_work_t *w = job->work;
     probe_t *p = &w->probe;
     p->write = write_raw;
@@ -197,6 +175,19 @@ void sd_probe_command(shell_t *sh, const char *arg, bool extra) {
     job->total = p->samples;
     job->passes = 2;
     job->pass = 1;
+    return job;
+}
+
+void sd_probe_command(shell_t *sh, const char *arg, bool extra) {
+    if (extra || (arg && strcmp(arg, "full"))) {
+        shell_eprintf(sh, "usage: sd probe [full]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    bool full = arg != NULL;
+    card_job_t *job = prepare(sh, &full);
+    if (!job)
+        return;
     // One line per shell_printf (its buffer is 256 bytes), as `sd format` asks.
     sdcard_say_held(sh);
     if (full) {
@@ -205,11 +196,17 @@ void sd_probe_command(shell_t *sh, const char *arg, bool extra) {
         shell_printf(sh, "to find a card that is smaller than it says (a counterfeit).\n");
     } else {
         shell_printf(sh, "This writes test data over %llu sectors spread across the whole card\n",
-                     (unsigned long long)p->samples);
+                     (unsigned long long)((const probe_work_t *)job->work)->probe.samples);
         shell_printf(sh, "and reads it back, to find a card that is smaller than it says (a "
                          "counterfeit).\n");
     }
     shell_printf(sh, "Everything on the card is lost, its encryption header too: format it "
                      "afterwards.\n");
-    shell_ask(sh, "Erase the card? Type 'yes': ", false, answered, job);
+    static const card_job_ask_t every = {.prepare = prepare, .question = "Erase the card? Type 'yes': ",
+                                         .going = "probing every sector of the card",
+                                         .not = "not probed"};
+    static const card_job_ask_t spread = {.prepare = prepare, .question = "Erase the card? Type 'yes': ",
+                                          .going = "probing sectors spread over the card",
+                                          .not = "not probed"};
+    card_job_ask(sh, job, full ? &every : &spread, &full, sizeof(full));
 }
