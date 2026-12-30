@@ -275,13 +275,23 @@ static void kept_clear(void) {
     st.kept_len = 0;
 }
 
+// A kept line's bytes for a person to read, up to size - 1: control bytes, a NUL too, as '.'.
+static const char *kept_text(const char *line, size_t len, char *buf, size_t size) {
+    size_t n = len < size - 1 ? len : size - 1;
+    for (size_t i = 0; i < n; i++)
+        buf[i] = (unsigned char)line[i] < 0x20 || line[i] == 0x7f ? '.' : line[i];
+    buf[n] = 0;
+    return buf;
+}
+
 // A kept line into the log as it is (in pieces, past a log line's length), as it is dropped.
 static void kept_log(const char *line, size_t len, const char *why) {
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: a line that didn't load dropped from "
             "/var/conf/cron.tab (%s); it was:", why);
     for (size_t at = 0; at < len || !at; at += CRON_OUT_MAX) {
-        size_t n = len - at < CRON_OUT_MAX ? len - at : CRON_OUT_MAX;
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron:   %.*s", (int)n, line + at);
+        char text[CRON_OUT_MAX + 1];
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron:   %s",
+                kept_text(line + at, len - at, text, sizeof(text)));
         if (!len)
             break;
     }
@@ -1326,8 +1336,9 @@ static void list(shell_t *sh) {
     // A line the table couldn't read is root's: only root sees it (§8.1).
     if (shell_is_root(sh))
         EACH_KEPT(k) {
-            size_t len = kept_line(k);
-            shell_printf(sh, "not loaded, kept in the file: %.*s\n", len > 100 ? 100 : (int)len, k);
+            char text[100 + 1];
+            shell_printf(sh, "not loaded, kept in the file: %s\n",
+                         kept_text(k, kept_line(k), text, sizeof(text)));
             any = true;
         }
     if (st.unread)
@@ -1921,7 +1932,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
             task_stop("cron off --stop");
         shell_eprintf(sh, "cron: %s%s\n", off ? "off" : "on",
                       !off || !run ? ""
-                      : own        ? " (this task finishes: it can't stop itself)"
+                      : own && stop ? " (this task finishes: it can't stop itself)"
                       : stop       ? " (the running task is stopping)"
                                    : " (the running task finishes: cron off --stop ends it)");
         return;

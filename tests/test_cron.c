@@ -2924,14 +2924,16 @@ TEST(a_nul_byte_in_the_table_loses_no_line) {
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:2: it has a NUL byte; not loaded"));
     CHECK(in_log("cron: 2 entries loaded"));
-    CHECK(lists(0, "not loaded, kept in the file: 2 every 1h on say two"));
+    CHECK(lists(0, "not loaded, kept in the file: 2 every 1h on say two.x\n"));
     CHECK(lists(0, "not loaded, kept in the file: # a comment"));
     CHECK(says(&con, &con_chan, "cron add every 2h -- say four", "entry 4 added"));   // 2 is kept
     static const char saved[] = "1 every 1h on say one\n3 every 1h on say three\n"
                                 "4 every 2h on say four\n2 every 1h on say two\0x\n# a comment\n";
     CHECK_EQ(tab_len, (int)sizeof(saved) - 1);
     CHECK(!memcmp(tab_file, saved, sizeof(saved) - 1));
+    log_clear();
     CHECK(says(&con, &con_chan, "cron del 2", "deleted 1 line numbered 2 that didn't load"));
+    CHECK(in_log("cron:   2 every 1h on say two.x"));
     CHECK(!strcmp(tab_file, "1 every 1h on say one\n3 every 1h on say three\n"
                             "4 every 2h on say four\n# a comment\n"));
     cron_reset();

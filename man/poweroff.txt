@@ -31,7 +31,9 @@ DESCRIPTION
 
     When the firmware in flash is damaged (an update that couldn't be put
     right), 'poweroff' warns that the board might not start again: flash it
-    over USB before you cut the power. It does all the rest as always.
+    over USB before you cut the power. It does all the rest as always, and so
+    do '--halt' and the shutdown button (its warning is in the log). 'reboot'
+    is refused then: 'sd mount' brings the card back.
 
     After 'poweroff' the board still runs, without its card: file commands,
     SFTP, scripts and the log files fail or wait as after 'sd unmount', and
