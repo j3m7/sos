@@ -136,7 +136,10 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   gets the same waiver on a set clock (`tls_dates_waived(use, clock_set, relax)`; the roots load
   with `WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY` through `tls_trust_load(..., dates_ok, ...)`). A
   `TLS_USER` connection never does. `verify_cb()` sets `stats.dates_refused` when it refused a
-  chain on dates alone: NTS's one relaxed retry with the clock unverified (#488).
+  chain on dates alone: NTS's one relaxed retry with the clock unverified (#488). A root whose own
+  dates don't fit the clock isn't loaded, so its servers are refused for want of a root. While one is left out so, a
+  `TLS_SYSTEM` connection counts any refusal for want of a root as one on dates (`roots_undated`),
+  and so does a build without a card when all its roots are out of their dates.
 - **Heap accounting:** `core/cryptoheap.c` installs wolfSSL allocators that track the heap in
   use by every wolfSSL user, SSH and the core's own crypto included (`cryptoheap_init()`, in
   every build); `tls_init()` registers TLS as its watcher. Each open connection records its own

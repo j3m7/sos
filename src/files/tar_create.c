@@ -111,6 +111,7 @@ typedef struct {
     int open;                       // and how many of them are open
     const char *stop;               // why the job stops (static text), or NULL
     fs_file_t in, out;              // the file being read, the archive's .part
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     const char *arg;                // the archive as typed (a copy, in `paths`' block)
     char arc[PATH_LEN];
     char part[PATH_LEN + sizeof(PART)];
@@ -565,7 +566,7 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
     } else {
         fs_close(&j->out);
         if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
-            fs_remove(files_cred(sh), j->part);
+            files_remove_made(files_cred(sh), j->part, &j->part_id);
         shell_eprintf(sh, "stopped: %s; %s not made\n", why, j->arg);
     }
     shell_job_failed(sh);
@@ -578,7 +579,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     if (!j->files && !j->dirs) {
         if (!j->to_out) {
             fs_close(&j->out);
-            fs_remove(files_cred(sh), j->part);
+            files_remove_made(files_cred(sh), j->part, &j->part_id);
         }
         shell_eprintf(sh, "tar: nothing to archive; %s not made\n", j->arg);
         shell_job_failed(sh);
@@ -601,18 +602,18 @@ static bool finish(shell_t *sh, tarc_t *j) {
     }
     fs_err_t err = fs_close(&j->out);
     if (err != FS_OK) {
-        fs_remove(files_cred(sh), j->part);
+        files_remove_made(files_cred(sh), j->part, &j->part_id);
         summary(sh, j, 0, fs_strerror(err));
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, fs_strerror(err));
         shell_job_failed(sh);
         return job_end(sh, j);
     }
     const char *why;
-    files_install_t r = files_install_part(sh, "tar", "archive", j->part, j->arc, j->force,
-                                           FS_MODE_FILE, &why);
+    files_install_t r = files_install_part(sh, "tar", "archive", j->part, &j->part_id, j->arc,
+                                           j->force, FS_MODE_FILE, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            fs_remove(files_cred(sh), j->part);
+            files_remove_made(files_cred(sh), j->part, &j->part_id);
         summary(sh, j, 0, why);
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, why);
         shell_job_failed(sh);
@@ -802,8 +803,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     if (to_out && !(j->q = heap_alloc(HEAP_FILES, QUEUE)))
         err = FS_NOMEM;
     else if (!to_out)
-        err = fs_open(&j->out, who, part,                   // never someone's .part (#556)
-                      FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+        err = files_open_new(&j->out, who, part, &j->part_id);  // never someone's .part (#556)
     if (err != FS_OK) {
         if (err == FS_EXIST)
             files_part_exists(sh, "tar", path_basename(part));

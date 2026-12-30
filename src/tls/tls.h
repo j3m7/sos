@@ -51,7 +51,8 @@ typedef struct {
     bool dates_unchecked;       // certificate dates waived (clock not set, or relax_dates), whether or not
                                 // they fit the clock
     // The handshake was refused on certificate dates alone (ASN_BEFORE_DATE_E or
-    // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed.
+    // ASN_AFTER_DATE_E, and no other certificate error): what NTS retries with dates relaxed. For a
+    // TLS_SYSTEM connection also when no root was found while one was left out for its own dates.
     bool dates_refused;
     // The server's own certificate (the chain's leaf), once the handshake accepted it. cert_known
     // is false if it couldn't be read; then the rest is empty.
