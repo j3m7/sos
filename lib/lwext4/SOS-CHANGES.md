@@ -739,6 +739,54 @@ The buffer in which a split sorts the names is one block, as the names' offsets 
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
 
+### `src/ext4_balloc.c`: the place to look for a block first is a hint
+
+SOS's fix, a candidate for upstream.
+
+`ext4_balloc_alloc_block()` takes a goal, most often the block after the file's last one. A goal past
+the volume's last group was `EIO`: on a volume that ends with a whole group (32,768 blocks of 4 KB),
+that is the goal once the volume's last block belongs to the file. So the card was taken for damaged
+and became read-only where it was only full, or not even that. A file with holes from another system
+can have such a goal anywhere. The search now starts at the first data block then, and
+`ext4_balloc_try_alloc_block()` answers that such a block isn't free.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: "never used" counts only with checksums
+
+SOS's fix, a candidate for upstream.
+
+`ext4_fs_get_block_group_ref()` makes a group's bitmap, or its inode table, new and empty when the
+group's descriptor has `BLOCK_UNINIT` or `INODE_UNINIT`. The flags belong to volumes whose descriptors
+have checksums (`uninit_bg`, `metadata_csum`), and Linux passes over them elsewhere. On a volume
+without checksums, as SOS makes them, such a flag comes from a damaged descriptor, and obeying it
+emptied structures that were in use, at the mount already. The flags are now obeyed on volumes with
+one of the two features and while `ext4_mkfs()` makes a volume (`fs->formatting`: they are its note to
+itself, see below).
+
+`tests/test_ext4_alloc.c`, with a volume of Linux's `mkfs.ext4 -O uninit_bg` for the first kind.
+
+### `src/ext4_ialloc.c`: reserved inodes aren't given out
+
+SOS's fix, a candidate for upstream.
+
+`ext4_ialloc_alloc_inode()` took the first inode the bitmap showed free, also one of the reserved ones
+below the superblock's `s_first_ino`: with a damaged bitmap a new file could become the root or the
+journal. The search in the first group now starts after them, except in a format, which makes them.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_mkfs.c`: the backup superblocks' places in 64 bits (`write_sblocks()`)
+
+SOS's fix, a candidate for upstream.
+
+The place was a product of 32-bit numbers. On a volume of more than 6 GB (4 KB blocks) the backups of
+the groups from 49 on were written low in the volume, before anything else was there, and were missing
+in their groups. The main superblock and the first backups were right. A volume made before the
+change keeps its missing backups; nothing else is wrong with it.
+
+`tests/test_ext4_alloc.c`.
+
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 
 SOS's fix, a candidate for upstream.

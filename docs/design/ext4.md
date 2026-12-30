@@ -761,7 +761,7 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   which parses them itself (pure C, tested with the host file layer's images). Each group's
   structures must lie inside it, clear of the superblock and descriptor copies, and be shown
   used in the bitmap; the bitmap's free count must equal the descriptor's. A group with
-  BLOCK_UNINIT is skipped (lwext4 clears the flag at every mount, so an SOS volume rarely has
+  BLOCK_UNINIT is skipped (a format clears the flag, so only a damaged SOS volume has
   one). The journal's blocks are allocated in the bitmap, so they are never erased; the header,
   its backup and the partition table lie outside the partition and are never in a range.
 - **Runs** of free blocks are made into sector ranges, aligned inward to the card's allocation

@@ -83,6 +83,9 @@ struct ext4_fs {
 	bool trans_hold;
 	bool group_open;
 	bool call_changed;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): ext4_mkfs() is making
+	 * this volume. */
+	bool formatting;
 
 	struct ext4_blockdev *bdev;
 	struct ext4_sblock sb;

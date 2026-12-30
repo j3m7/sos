@@ -489,7 +489,7 @@ and it builds for the host as `sd check` does today (`tests/fsck_disk.c`).
   test. Three kinds of damage that e2fsck passes over are reported: a directory's entry
   without a type (§8.2), a tree node of the wrong depth,
   which the kernel and lwext4 refuse, and a group in use flagged as never used (BLOCK_UNINIT),
-  whose bitmap lwext4 would make new and empty.
+  which comes from a damaged descriptor.
 - **The judge is `e2fsck -fn`.** Images are made by `ext4_mkfs()` with SOS's parameters, then
   damaged one structure at a time. Every damage that the full check reports, `e2fsck` reports
   too. The light check reports a subset of it.

@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// What the ext4 library gives out, and from where (ext4_balloc.c, ext4_ialloc.c, ext4_fs.c), and
+// where a format puts its backup superblocks (ext4_mkfs.c):
+//   - the place a new block is looked for first is a hint: one past the volume's end is no error,
+//     so a card whose last group is a whole one can be filled, and a file on it appended to;
+//   - "never used" in a group's descriptor counts only on a volume with checksums there;
+//   - a file never gets a reserved inode, the root's or the journal's, whatever the bitmap says;
+//   - on a volume of more than 6 GB every backup is in its group.
+
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <ext4.h>
+#include <ext4_balloc.h>
+#include <ext4_errno.h>
+#include <ext4_fs.h>
+#include <ext4_super.h>
+
+#include "ext4_ramdisk.h"
+#include "fs/ext4_format.h"
+#include "fs/fs.h"
+#include "fs/fs_ext4.h"
+#include "fs/fs_vol.h"
+
+#include "test.h"
+
+#define MB (1024ull * 1024)
+#define GROUP_BYTES (128 * MB)          // of 4 KB blocks
+
+static ramdisk_t rd;
+static char out[4096];
+static fs_time_t now(void) { return fs_time_s(1700000000); }
+static uint32_t ticks(void) { return 0; }
+static bool flush(void) { return true; }
+
+static uint32_t get32(uint64_t at) {
+    const uint8_t *p = rd.image + at;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void attach(void) {
+    static fs_ext4_device_t d;
+    d = (fs_ext4_device_t){ .bd = &rd.bd, .params = &ext4_format_default, .bytes = rd.bytes,
+        .read = ramdisk_shape_read, .read_ctx = &rd, .now = now, .ticks_ms = ticks,
+        .flush = flush };
+    fs_ext4_attach(&d);
+    fs_init(&fs_ext4_backend);
+}
+static void mount_it(void) {
+    fs_why_t why = { 0 };
+    const char *kind = "", *refusal = "";
+    CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
+    fs_set_card_owners(FS_OWNERS_OURS);
+}
+static void start(uint64_t bytes) {
+    CHECK(ramdisk_open(&rd, bytes));
+    attach();
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    mount_it();
+}
+static void sound(void) {
+    if (!ramdisk_have_e2fsck())
+        return;
+    const int bad = ramdisk_e2fsck(&rd, out, sizeof(out));
+    if (bad)
+        printf("e2fsck: %d\n%.600s\n", bad, out);
+    CHECK_EQ(bad, 0);
+}
+
+static fs_err_t write_file(const char *path, size_t len, uint8_t fill) {
+    static uint8_t buf[64 << 10];
+    memset(buf, fill, sizeof(buf));
+    fs_file_t f;
+    fs_err_t e = fs_open(&f, &FS_USER, path, FS_O_WRITE | FS_O_CREATE);
+    if (e != FS_OK)
+        return e;
+    for (size_t put; e == FS_OK && len; len -= put) {
+        put = len < sizeof(buf) ? len : sizeof(buf);
+        e = fs_write(&f, buf, put, &put);
+    }
+    const fs_err_t c = fs_close(&f);
+    return e == FS_OK ? c : e;
+}
+static bool holds(const char *path, size_t len, uint8_t fill) {
+    static uint8_t buf[64 << 10];
+    fs_file_t f;
+    if (fs_open(&f, &FS_USER, path, FS_O_READ) != FS_OK)
+        return false;
+    size_t at = 0, got;
+    bool ok = true;
+    while (ok && fs_read(&f, buf, sizeof(buf), &got) == FS_OK && got) {
+        for (size_t i = 0; i < got; i++)
+            ok = ok && buf[i] == fill;
+        at += got;
+    }
+    fs_close(&f);
+    return ok && at == len;
+}
+
+// One whole group; the same and a rest too small for a group, which the format leaves out; and a
+// volume that ends inside a group.
+TEST(a_card_is_filled_to_its_last_block) {
+    static const struct { uint64_t bytes; unsigned rest; } cards[] = {
+        { GROUP_BYTES, 0 }, { GROUP_BYTES + 64 * 1024, 0 }, { GROUP_BYTES + 16 * MB, 4096 },
+    };
+    static uint8_t buf[64 << 10];
+    for (unsigned c = 0; c < sizeof(cards) / sizeof(cards[0]); c++) {
+        start(cards[c].bytes);
+        CHECK_EQ(ext4_sb_get_blocks_cnt(&ext4_mount_fs("/")->sb) % 32768, cards[c].rest);
+        CHECK_EQ(write_file("/first", 1 << 20, 1), FS_OK);
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &FS_ROOT, "/big", FS_O_WRITE | FS_O_CREATE), FS_OK);
+        fs_err_t e;
+        size_t put;
+        do
+            e = fs_write(&f, buf, sizeof(buf), &put);
+        while (e == FS_OK);
+        CHECK_EQ(e, FS_NOSPC);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        // Room in front, and the file whose last block is the volume's goes on.
+        CHECK_EQ(fs_remove(&FS_USER, "/first"), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(fs_open(&f, &FS_ROOT, "/big", FS_O_WRITE | FS_O_APPEND), FS_OK);
+        CHECK_EQ(fs_write(&f, buf, 4096, &put), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_unmount();
+        sound();
+        ramdisk_close(&rd);
+    }
+}
+
+TEST(a_hint_outside_the_volume_is_no_error) {
+    static const ext4_format_params_t *const params[] = { &ext4_format_default,
+                                                          &ext4_format_small };
+    for (unsigned p = 0; p < 2; p++) {
+        CHECK(ramdisk_open(&rd, 64 * MB));
+        static const uint8_t uuid[16] = { 1 };
+        CHECK_EQ(ext4_format(&rd.bd, params[p], uuid, NULL), EOK);
+        CHECK_EQ(ext4_device_register(&rd.bd, "x"), EOK);
+        CHECK_EQ(ext4_mount("x", "/x/", false), EOK);
+        CHECK_EQ(ext4_dir_mk("/x/d"), EOK);
+        uint32_t ino;
+        struct ext4_inode inode;
+        struct ext4_inode_ref ref;
+        CHECK_EQ(ext4_raw_inode_fill("/x/d", &ino, &inode), EOK);
+        struct ext4_fs *fs = ext4_mount_fs("/x/");
+        CHECK_EQ(ext4_fs_get_inode_ref(fs, ino, &ref), EOK);
+        const uint64_t blocks = ext4_sb_get_blocks_cnt(&fs->sb);
+        const uint64_t hints[] = { 0, blocks - 1, blocks, blocks + 1, 1u << 20, UINT32_MAX,
+                                   1ull << 40 };
+        for (unsigned i = 0; i < sizeof(hints) / sizeof(hints[0]); i++) {
+            ext4_fsblk_t got = 0;
+            CHECK_EQ(ext4_balloc_alloc_block(&ref, hints[i], &got), EOK);
+            CHECK(got > 1 && got < blocks);
+            CHECK_EQ(ext4_balloc_free_block(&ref, got), EOK);
+            bool is_free = true;
+            if (hints[i] == 0 || hints[i] >= blocks) {
+                CHECK_EQ(ext4_balloc_try_alloc_block(&ref, hints[i], &is_free), EOK);
+                CHECK(!is_free);
+            }
+        }
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+        CHECK_EQ(ext4_umount("/x/"), EOK);
+        CHECK_EQ(ext4_device_unregister("x"), EOK);
+        sound();
+        ramdisk_close(&rd);
+    }
+}
+
+// The flags of a group's descriptor: 1 its inodes were never used, 2 its blocks, 4 its inode table
+// is made.
+TEST(a_group_in_use_that_says_never_used) {
+    static const uint8_t flags[] = { 1, 1 | 4, 2 | 4, 3, 3 | 4 };
+    for (unsigned g = 0; g < 2; g++)
+        for (unsigned i = 0; i < sizeof(flags); i++) {
+            start(GROUP_BYTES + 16 * MB);
+            CHECK_EQ(write_file("/a", 100000, 0xA1), FS_OK);
+            CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+            CHECK_EQ(write_file("/d/b", 100000, 0xB2), FS_OK);
+            fs_unmount();
+            uint8_t *flag = rd.image + 4096 + 32 * g + 0x12;
+            const uint8_t was = *flag;
+            *flag = flags[i];
+
+            mount_it();
+            for (int more = 0; more < 4; more++) {
+                char path[8];
+                snprintf(path, sizeof(path), "/n%d", more);
+                CHECK_EQ(write_file(path, 2 * MB, 0xEE), FS_OK);
+            }
+            CHECK(holds("/a", 100000, 0xA1));
+            CHECK(holds("/d/b", 100000, 0xB2));
+            CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+            fs_unmount();
+            CHECK_EQ(*flag, flags[i]);
+            *flag = was;
+            sound();
+            ramdisk_close(&rd);
+        }
+}
+
+// A volume whose descriptors have checksums, from Linux's mkfs: the unused groups say so, and
+// they are made when they are first looked at. (SOS doesn't mount such a card; the library does.)
+TEST(a_group_never_used_is_made_where_descriptors_have_checksums) {
+    static const char image[] = "ext4-alloc-mkfs.img";
+    const uint64_t bytes = 64 * MB;
+    FILE *f = fopen(image, "wb");
+    CHECK(f && ftruncate(fileno(f), (off_t)bytes) == 0);
+    fclose(f);
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "mkfs.ext4 -q -F -b 1024 -I 256 -O ^64bit,^flex_bg,^metadata_csum,"
+             "^metadata_csum_seed,^orphan_file,^has_journal,^resize_inode,uninit_bg %s "
+             ">/dev/null 2>&1", image);
+    CHECK_EQ(system(cmd), 0);
+    CHECK(ramdisk_open(&rd, bytes));
+    f = fopen(image, "rb");
+    CHECK(f && fread(rd.image, 1, (size_t)bytes, f) == bytes);
+    fclose(f);
+    unlink(image);
+
+    const unsigned groups = 8;
+    unsigned marked = 0;
+    for (unsigned g = 0; g < groups; g++)
+        marked += (rd.image[2048 + 32 * g + 0x12] & 3) != 0;
+    CHECK(marked > 0);
+    CHECK_EQ(ext4_device_register(&rd.bd, "x"), EOK);
+    CHECK_EQ(ext4_mount("x", "/x/", false), EOK);
+    for (unsigned g = 0; g < groups; g++) {
+        struct ext4_block_group_ref ref;
+        CHECK_EQ(ext4_fs_get_block_group_ref(ext4_mount_fs("/x/"), g, &ref), EOK);
+        CHECK_EQ(ext4_fs_put_block_group_ref(&ref), EOK);
+    }
+    CHECK_EQ(ext4_umount("/x/"), EOK);
+    CHECK_EQ(ext4_device_unregister("x"), EOK);
+    for (unsigned g = 0; g < groups; g++)
+        CHECK_EQ(rd.image[2048 + 32 * g + 0x12] & 3, 0);
+    sound();
+    ramdisk_close(&rd);
+}
+
+TEST(a_file_never_gets_a_reserved_inode) {
+    for (unsigned ino = 1; ino <= 10; ino++) {
+        start(64 * MB);
+        CHECK_EQ(write_file("/a", 5000, 0xA1), FS_OK);
+        fs_unmount();
+        uint8_t *bitmap = rd.image + (uint64_t)get32(4096 + 4) * 4096;
+        bitmap[(ino - 1) / 8] &= (uint8_t)~(1u << (ino - 1) % 8);
+        mount_it();
+        fs_stat_t st;
+        CHECK_EQ(write_file("/new", 1, 1), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, "/new", &st), FS_OK);
+        CHECK(st.id.ino >= 11);
+        CHECK_EQ(fs_stat(&FS_USER, "/dir", &st), FS_OK);
+        CHECK(st.id.ino >= 11);
+        CHECK(holds("/a", 5000, 0xA1));
+        fs_unmount();
+        mount_it();                             // the root and the journal are what they were
+        fs_unmount();
+        bitmap[(ino - 1) / 8] |= (uint8_t)(1u << (ino - 1) % 8);
+        sound();
+        ramdisk_close(&rd);
+    }
+}
+
+// Backups are in groups 1 and the powers of 3, 5 and 7: here up to group 49, 6.1 GB into the
+// volume. The image is a file with holes in the build directory.
+TEST(every_backup_superblock_is_in_its_group) {
+    if (sizeof(void *) < 8)
+        return;
+    static const char image[] = "ext4-alloc-big.img";
+    static const unsigned with_copy[] = { 1, 3, 5, 7, 9, 25, 27, 49 };
+    const uint64_t bytes = 50 * GROUP_BYTES;
+    const int fd = open(image, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && ftruncate(fd, (off_t)bytes) == 0);
+    unlink(image);
+    uint8_t *map = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(map != MAP_FAILED);
+    if (map == MAP_FAILED)
+        return;
+    ramdisk_wrap(&rd, map, bytes);
+    static const uint8_t uuid[16] = { 2 };
+    CHECK_EQ(ext4_format(&rd.bd, &ext4_format_default, uuid, NULL), EOK);
+    for (unsigned i = 0; i < sizeof(with_copy) / sizeof(with_copy[0]); i++) {
+        const uint8_t *sb = map + with_copy[i] * GROUP_BYTES;
+        CHECK_EQ(sb[0x38] | sb[0x39] << 8, 0xEF53);         // the magic number
+        CHECK_EQ(sb[0x5A] | sb[0x5B] << 8, with_copy[i]);   // and whose copy it is
+    }
+    munmap(map, bytes);
+    close(fd);
+}
+
+TEST_MAIN(
+    static const fs_ext4_group_t group_off = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB,
+                                               FS_EXT4_GROUP_MS, FS_EXT4_GROUP_BLOCKS };
+    fs_ext4_group_set(&group_off);
+    RUN(a_card_is_filled_to_its_last_block);
+    RUN(a_hint_outside_the_volume_is_no_error);
+    RUN(a_group_in_use_that_says_never_used);
+    RUN(a_group_never_used_is_made_where_descriptors_have_checksums);
+    RUN(a_file_never_gets_a_reserved_inode);
+    RUN(every_backup_superblock_is_in_its_group);
+)

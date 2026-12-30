@@ -77,6 +77,7 @@ int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the last mount's, whose
 	 * card may have had more block groups. */
 	fs->last_inode_bg_id = 0;
+	fs->formatting = false;		/* (ext4_mkfs() sets it) */
 
 	r = ext4_sb_read(fs->bdev, &fs->sb);
 	if (r != EOK)
@@ -670,6 +671,16 @@ int ext4_fs_get_block_group_ref(struct ext4_fs *fs, uint32_t bgid,
 			 "Block group index: %" PRIu32"\n",
 			 bgid);
 	}
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the UNINIT flags are
+	 * obeyed where they mean something, as by Linux: on a volume whose
+	 * descriptors have checksums, and in a format. Elsewhere a flag comes
+	 * from damage, and obeying it would empty a bitmap or an inode table
+	 * that is in use. */
+	if (!ref->fs->formatting &&
+	    !ext4_sb_feature_ro_com(&fs->sb, EXT4_FRO_COM_GDT_CSUM) &&
+	    !ext4_sb_feature_ro_com(&fs->sb, EXT4_FRO_COM_METADATA_CSUM))
+		return EOK;
 
 	if (ext4_bg_has_flag(bg, EXT4_BLOCK_GROUP_BLOCK_UNINIT)) {
 		rc = ext4_fs_init_block_bitmap(ref);
