@@ -545,11 +545,7 @@ add_executable(test_pin_cmd test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS
 target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
-# `core1` and `core1 stop` over fake tasks
-add_executable(test_core1_cmd test_core1_cmd.c ${SOS_ROOT}/src/shell/core1_cmd.c)
-target_include_directories(test_core1_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-add_test(NAME core1_cmd COMMAND test_core1_cmd)
-# `ps`: the table, and what of it whom is shown (docs/design/ps-kill.md).
+# `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
 add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/script/script_opts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)

@@ -1834,6 +1834,19 @@ TEST(logout_has_shell_c_flags) {
     CHECK(want & SHELL_SCREEN);
 }
 
+// `kill <id>` runs in scripts, cron and `watch` (docs/design/ps-kill.md §4): only the word after it can keep it at the
+// prompt, so shell.c's table has no SHELL_SCREEN for it.
+TEST(kill_may_run_anywhere) {
+    FILE *f = fopen(SHELL_C, "r");
+    char line[512];
+    bool found = false;
+    while (f && !found && fgets(line, sizeof(line), f))
+        found = strstr(line, "{\"kill\", NULL, kill_command, NULL, 0},") != NULL;
+    if (f)
+        fclose(f);
+    CHECK(found);
+}
+
 // The question gone from a locked console with nothing running: put back at the next poll, and
 // what is typed meanwhile is never shown.
 TEST(a_dropped_question_is_put_back) {
@@ -2081,6 +2094,7 @@ TEST_MAIN(
     RUN(logout_in_a_pipeline_is_refused);
     RUN(logout_in_the_background_is_refused);
     RUN(logout_has_shell_c_flags);
+    RUN(kill_may_run_anywhere);
     RUN(a_dropped_question_is_put_back);
     RUN(auto_lock_within_the_delay_holds_the_question);
     RUN(gate_within_the_delay_holds_the_question);

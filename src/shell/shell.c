@@ -10,7 +10,9 @@
 #include "shell/console_uart.h"
 #include "shell/login.h"
 #include "shell/clear_cmd.h"
+#ifdef SOS_TEST_COMMANDS
 #include "shell/core1_cmd.h"
+#endif
 #include "shell/ps_cmd.h"
 #include "shell/pin_cmd.h"
 #include "shell/update_cmd.h"
@@ -425,7 +427,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "load              how busy the two cores are, and the main loop's pass time\n");
     shell_printf(sh, "<command> &       run a command in the background (its output held)\n");
     shell_printf(sh, "jobs [-o %%<n>]    background jobs [show one's held output now]\n");
-    shell_printf(sh, "kill %%<n>         stop a background job\n");
+    shell_printf(sh, "kill <id>|%%<n>    stop a program or script ('ps'), or a background job\n");
     shell_printf(sh, "fg [%%<n>]         bring a job to the foreground (Ctrl-Z stops one)\n");
     shell_printf(sh, "bg [%%<n>]         let a stopped job run on in the background\n");
 #if SOS_HAVE_FILES
@@ -535,7 +537,6 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
     shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
-    shell_printf(sh, "core1 [stop [n]]  what runs on core 1 (a script, programs) / stop it\n");
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
@@ -3279,7 +3280,6 @@ static const shell_word_t lua_words[] = {W("-e"),
                                          {"-m", LUA_SIZES(lua_m_words), 0},
                                          END};
 #endif
-static const shell_word_t core1_words[] = {W("stop"), END};
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
     {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
@@ -3340,13 +3340,15 @@ static const shell_cmd_t commands[] = {
     {"uptime", run_uptime, NULL, uptime_words, 0},
     {"load", run_load, NULL, LOAD_WORDS, 0},
     {"jobs", NULL, shell_jobs_command, NULL, SHELL_SCREEN},     // job control: the foreground's
-    {"kill", NULL, shell_kill_command, NULL, SHELL_SCREEN},
+    {"kill", NULL, kill_command, NULL, 0},
     {"fg", NULL, shell_fg_command, NULL, SHELL_SCREEN},
     {"bg", NULL, shell_bg_command, NULL, SHELL_SCREEN},
     {"temp", cmd_temp, NULL, temp_words, 0},
     {"clocks", clocks_command, NULL, clocks_words, 0},
     {"ps", NULL, ps_command, NULL, 0},
-    {"core1", NULL, core1_command, core1_words, 0},
+#ifdef SOS_TEST_COMMANDS
+    {"core1", NULL, core1_command, NULL, SHELL_HIDDEN},
+#endif
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
     {"timectl", timectl_command, NULL, timectl_words, 0},

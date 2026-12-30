@@ -125,18 +125,15 @@ static void box_was_cut(const char *why) {
     cut_fault = fault_test_take();
 }
 
-static void box_show(shell_t *sh) {
-    shell_printf(sh, "the box: %s\n", prog->name);
-}
-
-static void box_stop(shell_t *sh) {
-    (void)sh;
+static const char *box_kill(uint32_t id) {
+    (void)id;
     core1_reset();
+    return NULL;
 }
 
 static const core1_kind_t box_kind = {
     .name = "box", .entry = box_entry, .stack = 2048, .resettable = true, .boxed = true,
-    .plan = box_plan, .cut = box_was_cut, .show = box_show, .stop = box_stop,
+    .plan = box_plan, .cut = box_was_cut, .kill = box_kill,
 };
 
 static const char *start(const box_prog_t *p) {

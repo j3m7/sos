@@ -31,11 +31,11 @@ bool script_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
 // with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, script_opts.h).
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
-// runs with that user's credential, starts in their home, is theirs for `core1 stop` and `core1`,
+// runs with that user's credential, starts in their home, is theirs for `kill` and `ps`,
 // and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
 // NULL with *handle set, or why it can't start (a script already runs, not enough memory, -p on a
 // board without PSRAM). Its state by handle until the next one ends: running,
-// then how it ended. script_host_bg_stop() asks it to stop, as `core1 stop` does; it ends at the next
+// then how it ended. script_host_bg_stop() asks it to stop, as `kill` does; it ends at the next
 // script_host_poll() passes.
 typedef enum { SCRIPT_BG_RUNNING, SCRIPT_BG_OK, SCRIPT_BG_FAILED, SCRIPT_BG_STOPPED } script_bg_state_t;
 const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
@@ -57,7 +57,7 @@ const char *script_host_cwd(const shell_t **sh);
 void script_host_forget(shell_t *sh);
 
 // `user del` (docs/design/permissions.md §8): stop the running script if `uid` started it, as
-// `core1 stop` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
+// `kill` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
 // and "nobody"'s scripts are never stopped this way.
 bool script_host_stop_user(uint16_t uid);
 

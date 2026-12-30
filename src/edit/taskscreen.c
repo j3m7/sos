@@ -190,7 +190,7 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
 
 static uint64_t lscr_step(fshost_t *h, void *self) {
     lscr_t *s = self;
-    if (!s->ops->there(s->job)) {       // freed by `core1 stop`: ops->then() says so
+    if (!s->ops->there(s->job)) {       // freed by `kill`: ops->then() says so
         s->closing = true;
         fshost_close(h, 0);
         return FSHOST_NOW;

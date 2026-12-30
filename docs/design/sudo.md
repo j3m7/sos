@@ -53,7 +53,7 @@ Console password:
   many wrong answers.
 - **Refused in a script, under cron and in `watch`,** root's too: nobody is there to answer.
   `sudo sh <file>` runs a script as root, and is the way to do several things.
-- **Refused for what is the session's own:** `sudo`, `attach`, `fg`, `bg`, `jobs`, `kill`, `cd`, `exit`,
+- **Refused for what is the session's own:** `sudo`, `attach`, `fg`, `bg`, `jobs`, `kill %<n>`, `cd`, `exit`,
   and `logout` without a number. `sudo logout <n>` ends another session, which is root's to do.
 - **Lua and native programs run as "nobody"** under `sudo`, as when root starts them (`script_uid()`).
   So `sudo <app>` has fewer rights than `<app>`, and may not reach `alice`'s files. It says so in one

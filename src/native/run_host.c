@@ -48,7 +48,7 @@
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
-#define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `core1 stop`
+#define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `kill`
 
 // All core 0 knows of one program.
 typedef struct {
@@ -67,7 +67,7 @@ typedef struct {
     uint32_t gen;                       // the job's argument, and `ps`'s number: which program it is of (core/runid.h)
     const void *job_line;               // shell_job_owner() of its line, for `ps`
     const void *line;                   // the pipeline it is part of, only to compare; NULL: none
-    bool stop_elsewhere;                // `core1 stop` was asked
+    bool stop_elsewhere;                // `kill` was asked
     uint64_t stop_free_at;
     uint16_t starter_uid;
     char starter_name[CONFIG_USER_NAME_MAX + 1];
@@ -161,10 +161,6 @@ static void native_cut(void *of, const char *why) {
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
-static unsigned number_of(const prog_t *p) {
-    return (unsigned)(p - progs) + 1;
-}
-
 static unsigned taken(void) {
     unsigned n = 0;
     for (const prog_t *p = progs; p < progs + PROGS; p++)
@@ -174,35 +170,11 @@ static unsigned taken(void) {
 
 static const char *native_detail(void) {
     if (taken() > 1)
-        return "two programs";
+        return "several programs";
     for (const prog_t *p = progs; p < progs + PROGS; p++)
         if (p->task)
             return p->desc;
     return "a program";
-}
-
-static const char *starter_text(const prog_t *p) {
-    return p->starter_name[0] ? p->starter_name : shell_user_is_root(p->starter_uid) ? "root" : "nobody";
-}
-
-static void show_one(shell_t *sh, const prog_t *p) {
-    unsigned long s = core1_place_seconds(p->place);
-    if (taken() > 1)                    // for `core1 stop <number>`
-        shell_printf(sh, "%u: ", number_of(p));
-    if (!script_may_control(sh, p->starter_uid)) {
-        shell_printf(sh, "a native program is running, started by %s, for %lu s\n", starter_text(p), s);
-        return;
-    }
-    char size[24];
-    shell_printf(sh, "%s: started by %s, %s, for %lu s, %s of memory\n", p->desc, starter_text(p),
-                 stopping(p) ? "stopping" : p->asking ? "waiting for a line" : "running", s,
-                 script_opts_size_text(p->task->at.mem.data.end - p->task->at.mem.code.start, size, sizeof size));
-}
-
-static void native_show(shell_t *sh) {
-    for (const prog_t *p = progs; p < progs + PROGS; p++)
-        if (p->task)
-            show_one(sh, p);
 }
 
 static bool native_row(unsigned i, core1_row_t *r) {
@@ -228,43 +200,20 @@ static bool native_row(unsigned i, core1_row_t *r) {
     return true;
 }
 
-static void stop_one(shell_t *sh, prog_t *p) {
-    if (!script_may_control(sh, p->starter_uid)) {
-        shell_eprintf(sh, "core1 stop: the program was started by %s: only they and root may stop it\n",
-                      starter_text(p));
-        shell_job_failed(sh);
-        return;
-    }
-    shell_eprintf(sh, "stopping %s\n", p->desc);
-    p->stop_elsewhere = true;
-    stop(p);
-}
-
-static void native_stop(shell_t *sh) {
-    if (taken() > 1) {
-        shell_eprintf(sh, "core1 stop: which one? 'core1 stop <number>' ('core1' lists them)\n");
-        shell_job_failed(sh);
-        return;
-    }
+static const char *native_kill(uint32_t id) {
     for (prog_t *p = progs; p < progs + PROGS; p++)
-        if (p->task)
-            stop_one(sh, p);
-}
-
-static void native_stop_nth(shell_t *sh, unsigned n) {
-    if (n <= PROGS && progs[n - 1].task) {
-        stop_one(sh, &progs[n - 1]);
-        return;
-    }
-    shell_eprintf(sh, "core1 stop: there is no program %u ('core1' lists them)\n", n);
-    shell_job_failed(sh);
+        if (p->task && p->gen == id) {
+            p->stop_elsewhere = true;
+            stop(p);
+            return NULL;
+        }
+    return "it has just ended";
 }
 
 #define PATIENCE_S 1                    // a program that never calls can't see a stop
 static const core1_kind_t native_kind = {
     .name = "native", .entry = core1_places_run, .stack = (CORE1_PLACES + 1) * CORE1_PLACE_STACK, .places = true,
-    .detail = native_detail, .tick = core1_tick_nothing, .show = native_show, .stop = native_stop,
-    .stop_nth = native_stop_nth, .row = native_row,
+    .detail = native_detail, .tick = core1_tick_nothing, .row = native_row, .kill = native_kill,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -827,13 +776,13 @@ static void poll_task(prog_t *p) {
     note_end(p);
     if (!files_closed(p))
         return;
-    // Ended while its shell waited for a line (`core1 stop`): no step runs there to notice it.
+    // Ended while its shell waited for a line (`kill`): no step runs there to notice it.
     if (p->asking && p->owner) {
         shell_t *sh = p->owner;
         shell_hide_input(sh);
         shell_question_drop_by(sh, input_answer, job_of(p));
         p->asking = false;
-        shell_eprintf(sh, "native: %s: %s\n", p->desc, p->cut_why[0] ? p->cut_why : "stopped ('core1 stop')");
+        shell_eprintf(sh, "native: %s: %s\n", p->desc, p->cut_why[0] ? p->cut_why : "stopped ('kill')");
         if (p->close_error[0])
             shell_eprintf(sh, "native: %s: %s\n", p->desc, p->close_error);
         shell_show_input(sh);
@@ -1147,7 +1096,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
         if (!cancel) {
-            shell_eprintf(sh, "native: the program was stopped ('core1 stop')\n");
+            shell_eprintf(sh, "native: the program was stopped ('kill')\n");
             shell_job_failed(sh);
         }
         return false;

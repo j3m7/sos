@@ -9,5 +9,7 @@
 #include "shell/shell.h"
 
 void ps_command(shell_t *sh, int argc, char **argv);
+// `kill <id>...` by the number `ps` gives, from any session; `kill %<n>` is the shell's own (shell_kill_command()).
+void kill_command(shell_t *sh, int argc, char **argv);
 
 #endif

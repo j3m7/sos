@@ -61,6 +61,19 @@ unsigned sshd_detached_number(const shell_t *sh) { return sh == &away ? 3 : 0; }
 bool cron_is_runner(const shell_t *sh) { return sh == &runner; }
 unsigned shell_job_number(const shell_t *sh, const void *line) { return line == &rows ? (sh == &second ? 1 : 2) : 0; }
 
+static uint32_t killed[4];
+static unsigned n_killed, n_jobs_killed;
+static const char *goes_on;
+const char *core1_kill(uint32_t id) {
+    if (!goes_on)
+        killed[n_killed++ % 4] = id;
+    return goes_on;
+}
+void shell_kill_command(shell_t *sh, int argc, char **argv) {
+    CHECK(sh == &me && argc == 2 && argv[1][0] == '%');
+    n_jobs_killed++;
+}
+
 enum { ALICE = 1000, BOB = 1001 };
 
 static void row(uint32_t id, uint16_t uid, const char *user, const char *what) {
@@ -234,7 +247,101 @@ TEST(a_terminal_cuts_the_line_and_a_pipe_does_not) {
     }
 }
 
+static void kill_(const char *a, const char *b, const char *c) {
+    char words[4][24];
+    char *argv[5] = {words[0]};
+    int argc = 1;
+    const char *const in[] = {a, b, c};
+    strcpy(words[0], "kill");
+    for (unsigned i = 0; i < 3 && in[i]; i++) {
+        snprintf(words[argc], sizeof words[0], "%s", in[i]);
+        argv[argc] = words[argc];
+        argc++;
+    }
+    argv[argc] = NULL;
+    out[0] = err[0] = '\0';
+    failed = 0;
+    n_killed = n_jobs_killed = 0;
+    kill_command(&me, argc, argv);
+}
+
+// Its user from any session, and root: nobody else (§4).
+TEST(who_may_kill) {
+    fresh(ALICE);
+    row(104, ALICE, "alice", "/var/bin/mail");
+    row(109, BOB, "bob", "/home/bob/secret");
+    row(110, 0, "", "sd check, 3 %");
+    rows[0].shell = &second;
+    kill_("104", NULL, NULL);
+    CHECK(n_killed == 1 && killed[0] == 104 && !failed && !strcmp(err, "stopping 104 /var/bin/mail\n") && !out[0]);
+    kill_("109", NULL, NULL);
+    CHECK(!n_killed && failed == 1 && !strcmp(err, "kill: 109 was started by bob: only they and root may stop it\n"));
+    kill_("110", NULL, NULL);
+    CHECK(!n_killed && failed == 1 && !strcmp(err, "kill: 110 was started by root: only they and root may stop it\n"));
+    me.login_uid = BOB;
+    kill_("109", NULL, NULL);
+    CHECK(n_killed == 1 && killed[0] == 109);
+    kill_("104", NULL, NULL);
+    CHECK(!n_killed && failed == 1);
+    me.login_uid = 0;
+    kill_("104", "109", "110");
+    CHECK(n_killed == 3 && killed[0] == 104 && killed[1] == 109 && killed[2] == 110 && !failed);
+}
+
+// A plain number is always an ID: job 2 of this shell stays, and it says how it is stopped.
+TEST(a_number_is_never_a_job) {
+    fresh(ALICE);
+    row(104, ALICE, "alice", "/prog");
+    rows[0].line = &rows;
+    kill_("2", NULL, NULL);
+    CHECK(!n_killed && !n_jobs_killed && failed == 1 && !strcmp(err, "kill: no program 2; for job 2 of this shell: kill %2\n"));
+    kill_("%2", NULL, NULL);
+    CHECK(!n_killed && n_jobs_killed == 1 && !err[0]);
+    kill_("107", NULL, NULL);           // it has ended
+    CHECK(!n_killed && failed == 1 && !strcmp(err, "kill: no program 107 ('ps')\n"));
+    kill_("107", "104", NULL);          // each by itself
+    CHECK(n_killed == 1 && killed[0] == 104 && failed == 1);
+    kill_("4294967400", NULL, NULL);    // 104, if it came round
+    CHECK(!n_killed && failed == 1 && strstr(err, "no program"));
+    kill_("99999999999999999999", NULL, NULL);
+    CHECK(!n_killed && failed == 1);
+}
+
+TEST(wrong_words_kill_nothing) {
+    static const char *const wrong[][2] = {{NULL, NULL}, {"104", "x"}, {"104x", NULL}, {"0", NULL}, {"0104", NULL}, {"", NULL},
+                                           {"+104", NULL}, {"104", "%1"}, {"%1", "104"}, {"-9", "104"}, {"-104", NULL}};
+    fresh(ALICE);
+    row(104, ALICE, "alice", "/prog");
+    for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        kill_(wrong[i][0], wrong[i][1], NULL);
+        CHECK(!n_killed && !n_jobs_killed && failed == 1 && strstr(err, "usage: kill <id>..."));
+        CHECK(!strstr(err, "there are no signals") == (i < 9));
+    }
+}
+
+TEST(what_cannot_be_stopped_goes_on) {
+    fresh(0);
+    row(104, 0, "", "sd\nformat");
+    goes_on = "it can't be stopped part way";
+    kill_("104", NULL, NULL);
+    CHECK(failed == 1 && !strcmp(err, "kill: 104 sd?format goes on: it can't be stopped part way\n"));
+    goes_on = NULL;
+}
+
+TEST(the_number_of_a_job) {
+    fresh(ALICE);
+    row(104, ALICE, "alice", "/a");
+    row(105, ALICE, "alice", "/b");
+    rows[1].line = &rows;               // job 2 of the console, by the stub
+    CHECK(shell_job_runid(&console, 2) == 105 && !shell_job_runid(&console, 1) && !shell_job_runid(&second, 2));
+}
+
 TEST_MAIN(
+    RUN(who_may_kill);
+    RUN(a_number_is_never_a_job);
+    RUN(wrong_words_kill_nothing);
+    RUN(what_cannot_be_stopped_goes_on);
+    RUN(the_number_of_a_job);
     RUN(the_list_as_the_note_has_it);
     RUN(nothing_runs_and_wrong_words);
     RUN(who_sees_the_path);

@@ -5,8 +5,13 @@ SYNOPSIS
     ps
 
 DESCRIPTION
-    Lists the scripts, programs and card jobs that run on core 1, whoever
-    started them and in whichever session:
+    The board has two cores. The first runs SOS itself: the shells, the
+    network, the files. The second, core 1, runs a Lua script ('man lua'), a
+    job on the SD card such as 'sd check', or compiled programs ('man
+    native'), up to two at once. While one kind runs, no other can start.
+
+    'ps' lists what runs on core 1, whoever started it and in whichever
+    session:
 
         alice$ ps
          ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT
@@ -34,9 +39,9 @@ DESCRIPTION
 
         alice$ ps | grep cc
 
-    'watch ps' repeats it. To stop what is in the list, use 'core1 stop'.
+    'watch ps' repeats it. 'kill <id>' stops what is in the list.
     Commands that run on the first core, such as 'tar', aren't listed: 'jobs'
     shows those of your own session.
 
 SEE ALSO
-    core1, jobs, kill, watch, who, time, load
+    kill, jobs, watch, who, time, load

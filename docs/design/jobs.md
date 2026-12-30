@@ -199,7 +199,7 @@ leave), and over SSH a second session is the way to watch and type at once.
   its held ring is printed first, then it is stepped as the foreground job and its output goes
   live. Default `%n`: the most recently stopped or started.
 - `jobs`: one line each, `[n] running|stopped|done  12 s  <line>`, and `(failed)` on done ones.
-- `kill %n` (or `kill n`): cancels the job (its step is called with `cancel = true`, as Ctrl-C
+- `kill %n` (the `%` is needed since 2026-12-29: [ps-kill.md](ps-kill.md)): cancels the job (its step is called with `cancel = true`, as Ctrl-C
   does), `[n] killed: <line>`. There is no signal model; this is the one operation.
 - **Questions.** A background job that calls `shell_ask()` is stopped at once with `[n]
   stopped: asks a question`; the question is kept and posed when `fg` brings it forward. Only
@@ -351,7 +351,7 @@ as an inner job, captures its output, and paints the screen.
 - Keys: `q` and Ctrl-C leave; Space runs the line now; `+`/`-` change the interval by 0.5 s
   (0.5 s to 60 s; default 2 s).
 - Refused inner lines: anything `&` would refuse (raw-mode programs, `| more`, the commands
-  flagged SHELL_SCREEN: `fg`, `bg`, `kill`, `jobs -o`, `logout`, `attach`, `chat`, `edit`),
+  flagged SHELL_SCREEN: `fg`, `bg`, `jobs -o`, `logout`, `attach`, `chat`, `edit`),
   checked before the line runs; `&` itself, and `watch`. Not refused: a plain `jobs` (it only
   reads the table), and `more <file>` and `man <topic>`, which print their text when captured.
   The job commands also refuse to run under the capture sink themselves. An inner command that
