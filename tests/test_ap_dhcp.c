@@ -669,10 +669,18 @@ TEST(its_memory_comes_and_goes) {
     ap_dhcp_free();
 }
 
-// lwIP's heap is full: nobody is answered, nothing is given away, and the next message is.
+// lwIP's heap is full: nobody is answered until there is room, but who leaves has left.
 TEST(no_room_for_an_answer) {
     start();
-    ap_dhcp_clients(clients, 1);
+    ap_dhcp_clients(clients, 2);
+    message(1, 2, 2, 0);
+    arrives(&ap);
+    uint32_t has = yours();
+    message(3, 2, 2, has);
+    arrives(&ap);
+    dhcpd_lease_t l;
+    CHECK(ap_dhcp_lease(clients[1], &l) && sent_n == 2);
+    sent_n = 0;
     struct pbuf *hold[64];
     unsigned n = 0;
     for (u16_t size = 1024; size >= 16; size /= 2)
@@ -681,11 +689,15 @@ TEST(no_room_for_an_answer) {
     CHECK(n && n < 64);
     message(1, 1, 1, 0);
     arrives(&ap);
+    message(7, 2, 2, has);                  // RELEASE, which is said once
+    const uint8_t from[4] = {(uint8_t)(has >> 24), (uint8_t)(has >> 16), (uint8_t)(has >> 8), (uint8_t)has};
+    memcpy(frame + 42 + 12, from, 4);       // ciaddr
+    arrives(&ap);
     CHECK_EQ(sent_n, 0);
-    dhcpd_lease_t l;
-    CHECK(!ap_dhcp_lease(clients[0], &l) && !ap_dhcp_waits());
+    CHECK(!ap_dhcp_lease(clients[1], &l) && !ap_dhcp_waits());
     while (n)
         pbuf_free(hold[--n]);
+    message(1, 1, 1, 0);
     arrives(&ap);
     CHECK_EQ(sent_n, 1);
 }

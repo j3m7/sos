@@ -24,11 +24,12 @@
 
 static struct udp_pcb *pcb;                 // NULL: closed
 static struct netif *on;
-// 2 KB of tables, while the network is to run (ap_dhcp_alloc()).
+// 2.3 KB, while the network is to run (ap_dhcp_alloc()).
 static struct {
     dhcpd_t server;
     uint8_t known[DHCPD_LEASES][6];         // the clients on the last list
     ap_dhcp_news_t news[NEWS];
+    uint8_t out[DHCPD_ANSWER];
 } *t;
 static unsigned known_n;
 static struct pbuf *waiting;
@@ -68,18 +69,17 @@ static void say(dhcpd_what_t what, const dhcpd_lease_t *who) {
 }
 
 static void handle(const struct pbuf *p, const uint8_t mac[6]) {
-    struct pbuf *a = pbuf_alloc(PBUF_TRANSPORT, DHCPD_ANSWER, PBUF_RAM);     // in one piece
-    if (!a)
-        return;                             // it asks again
-    uint8_t *out = a->payload;
+    uint8_t *out = t->out;
     const dhcpd_lease_t *who;
     dhcpd_what_t what = dhcpd_message(&t->server, now_s(), p->payload, p->len, mac, out, &who);
     if (what == DHCPD_NEW || what == DHCPD_FULL || what == DHCPD_IN_USE)
         say(what, who);
-    if (what != DHCPD_NEW && what != DHCPD_ANSWERED) {
-        pbuf_free(a);
+    if (what != DHCPD_NEW && what != DHCPD_ANSWERED)
         return;
-    }
+    struct pbuf *a = pbuf_alloc(PBUF_TRANSPORT, sizeof(t->out), PBUF_RAM);
+    if (!a)
+        return;                             // it asks again
+    pbuf_take(a, out, sizeof(t->out));
     ip_addr_t to = *IP_ADDR_BROADCAST;      // a client without an address answers no ARP
     uint32_t has = dhcpd_to(&t->server, out);
     if (has)
@@ -141,8 +141,9 @@ bool ap_dhcp_alloc(void) {
 void ap_dhcp_free(void) {
     if (pcb)                                // still open: in use
         return;
-    heap_release(HEAP_NET, t);
+    void *was = t;
     t = NULL;
+    heap_release(HEAP_NET, was);
 }
 
 bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name, const char *domain,

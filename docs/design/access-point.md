@@ -454,8 +454,8 @@ tests `SOS_HAVE_AP` with `#if`; `version`, `health` and `sos.features()` show it
 | the access point's health checks | |
 
 `MEMP_NUM_UDP_PCB` (`config/lwipopts.h`) is 8 today, 9 with WireGuard. The option adds 2.
-RAM: the leases and the servers' other tables (2 KB) come from the heap when the network starts and go
-back when it stops. Each answer is written in its packet, from lwIP's heap.
+RAM: the leases and the DHCP server's other tables and buffer (2.3 KB) come from the heap when the network starts and go
+back when it stops. Each answer's packet is from lwIP's heap.
 
 ## 11. Defaults put to the user
 
