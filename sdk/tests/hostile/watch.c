@@ -82,6 +82,7 @@ static int file(const char *path, char *to) {
 int main(int argc, char **argv) {
     const char *spoil = argc > 3 ? argv[3] : "";
     unsigned seconds = 0;
+    volatile unsigned kept;
     volatile double start = 0.3;        // computed anew each time, from memory
     if (argc < 3)
         return 2;
@@ -131,14 +132,16 @@ int main(int argc, char **argv) {
                 ;
             look();
         }
-        unsigned a = rounds * 7;
-        float b = (float)rounds * 0.5f;
+        kept = rounds;                  // what the registers are compared with comes from memory
+        unsigned a = kept * 7;
+        float b = (float)kept * 0.5f;
         look();
         sleep_us(rounds % 4 * 1000);
-        last = time_us();
+        last += rounds % 4 * 1000;      // what it was late counts
+        look();
         if (is(bad, "wait"))
             a++;
-        if (a != rounds * 7 || b != (float)rounds * 0.5f)
+        if (a != kept * 7 || b != (float)kept * 0.5f)
             return say("LOST values over a wait", 1);
     } while (time_us() - from < (long long)seconds * 1000000);
     return say("kept", 0);

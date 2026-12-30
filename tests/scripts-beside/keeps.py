@@ -99,8 +99,10 @@ while now() - began < seconds * 1000:
         look()
     a, b, c = rounds * 0.1, rounds * 7, "r" + str(rounds)
     look()
-    time.sleep(rounds % 4 / 1000)
-    last = now()
+    ms = rounds % 4
+    time.sleep(ms / 1000)
+    last += ms                          # what it was late counts
+    look()
     if bad == "wait":
         b += 1
     if a != rounds * 0.1 or b != rounds * 7 or c != "r" + str(rounds):

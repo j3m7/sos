@@ -54,6 +54,12 @@ class Session:
     def write(self, text):
         """A line that takes a while: how it ends is known when it starts, or at a `kill`."""
         line, b_ = text.strip(), self.b
+        if self.job and self.job["line"] == "lua" and self.job["end"] is None:      # typed at Lua's prompt
+            may = "read_at" in line and "0x20020000" in line or b_.fault == "own" and "write_at" in line
+            self.job["said"] = "got-through\ttrue\n> " if may else ""
+            if not may:
+                self.job.update(end=b_.time, out="" if text == "\x04\r" else "lua: stopped: bad memory access\n")
+            return
         b_.next += 1
         self.job = {"id": b_.next, "line": line, "end": None, "out": ""}
         b_.jobs[b_.next] = self.job
@@ -78,11 +84,15 @@ class Session:
             self.job.update(end=b_.time + 3, out=("way 2 got through\ntime: 3 s (failed)\n" if b_.fault == "nests" else "held\ntime: 3 s\n"))
         elif "files.lua" in line:
             n = 5 if b_.fault == "files" and any("files.lua" in x for x in b_.ran[:-1]) else 6
-            self.job["out"] = f"open {n}\n"
-        assert timed or "keeps" in line or "watch" in line
+            self.job["out"] = "" if b_.fault == "silent" else f"open {n}\n"
+        assert timed or line == "lua" or "keeps" in line or "watch" in line
 
-    def wait_for(self, _pattern, timeout):
+    def wait_for(self, pattern, timeout):
         j, b_ = self.job, self.b
+        if j["line"] == "lua" and j["end"] is None:     # at Lua's prompt
+            if "> " not in pattern:
+                raise b.boardio.Error("timed out")
+            return "\n" + j.get("said", "> ")
         if j["end"] is None or j["end"] > b_.time + timeout:
             raise b.boardio.Error("timed out")
         b_.time = max(b_.time, j["end"])
@@ -105,10 +115,10 @@ class Session:
             return f"heap      PASS  fine\ncore1     WARN  a script\nstorage   {b_.health}  x\n"
         if line == "core1 places":
             return "".join(f"{n} {part} 0x{at:x} 0x{at + 0x400:x}\n" for n, j in b_.jobs.items()
-                           for part, at in (("stack", 0x20010000), ("arena", 0x11000000), ("answers", 0x20020000)))
+                           for part, at in (("stack", 0x20010000), ("arena", 0x11000000), ("answers", 0x20020000), ("private", 0x20030000)))
         if line.startswith("kill "):
             j = b_.jobs[int(line[5:])]
-            how = "hadn't ended: it was cut off" if "hang" in j["line"] else "the script was stopped ('kill')"
+            how = "stopped: bad memory access" if b_.fault == "crash" else "hadn't ended: it was cut off" if "hang" in j["line"] else "the script was stopped ('kill')"
             j.update(end=b_.time + (9 if b_.fault == "late" else 0.3 if "hang" not in j["line"] else 10),
                      out=j["out"] + f"lua: {how}\ntime: 2 s (failed)\n")
             return "stopping"
@@ -118,13 +128,13 @@ class Session:
         return ""
 
 
-def go(board, watch="script", steps=("faults", "near", "ends"), **more):
+def go(board, watch="script", steps=None, **more):
     args = argparse.Namespace(**{"watch": watch, "user": "claude", "python": False, "spoil": None, "near_s": 170, **more})
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         run = b.Run(board.connect, args, board.clock, board.sleep)
         try:
-            run.steps(steps)
+            run.steps(steps or (["faults", "ends"] if watch == "none" else ["faults", "near", "own", "ends"]))
         except b.boardio.Error as e:
             run.say(False, str(e))
         run.clean()
@@ -149,7 +159,8 @@ class Runs(unittest.TestCase):
     def test_each_failure_is_noticed(self):
         for fault, step, word in (("through", "near", "IT GOT THROUGH"), ("reset", "faults", "was reset 1 times"),
                                   ("restart", "faults", "didn't restart"), ("neighbour", "faults", "still watching"),
-                                  ("late", "ends", "only after"), ("nests", "ends", "nests"), ("files", "ends", "files"),
+                                  ("late", "ends", "only after"), ("nests", "ends", "nests"), ("files", "ends", "files"), ("crash", "ends", "not ended by"), ("silent", "ends", "how many files"),
+                                  ("own", "own", "own, write_at answers"),
                                   ("health", "faults", "storage FAIL")):
             bad = go(Board(fault), "script", [step])[0]
             self.assertTrue(any(word in x for x in bad), (fault, bad))
@@ -157,11 +168,17 @@ class Runs(unittest.TestCase):
 
     def test_each_watcher_is_judged(self):
         for kept, word in (("LOST doubles: 5 rounds, 1 wrong, longest gap 1 ms, core 0 1 ms\n", "LOST doubles"),
-                           (KEPT.replace("gap 31", "gap 350"), "stayed away for 350"), (KEPT.replace("120", "3"), "only 3 rounds"),
+                           (KEPT.replace("gap 31", "gap 350"), "stayed away for 350"),
+                           (KEPT.replace("core 0 12", "core 0 60000"), "kept it waiting for 60000"), (KEPT.replace("120", "3"), "only 3 rounds"),
                            ("lua: stopped\n", "no last line")):
             for watch in ("none", "script", "both"):
                 bad = go(Board(kept=kept), watch, ["faults"])[0]
                 self.assertTrue(any(word in x for x in bad), (kept, watch, bad))
+
+    def test_a_step_without_a_neighbour_is_refused(self):
+        tool = [sys.executable, os.path.join(ROOT, "tools/board/beside.py"), "--who", "x"]
+        for more in (["--watch", "none", "near"], ["--watch", "program", "--spoil", "hash"], ["--watch", "none", "nonsense"]):
+            self.assertEqual(subprocess.run([*tool, *more], capture_output=True, timeout=60).returncode, 2, more)
 
     def test_no_neighbours_are_a_failure(self):
         self.assertEqual(b.parse_places("core1: usage\n"), {})

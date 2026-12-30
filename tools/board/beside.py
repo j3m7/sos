@@ -11,10 +11,12 @@ Needs a test image (SOS_TEST_COMMANDS) on a Pico Plus 2 W; for the program that 
   program   the program `watch` (one script beside programs)
   script    keeps.lua, or keeps.py with --python (several scripts)
   both      the two of them at once
-Steps, all if none is named: faults (what a script's C code must not do, sos.fault), near (each part of each neighbour's memory: needs
-`core1 places`, and left out with --watch none), ends (each script in tests/scripts-beside/hostile). `through` isn't among them: it
+Steps, all if none is named: faults (what a script's C code must not do, sos.fault), near (each part of each neighbour's memory) and own
+(what it may not do to its own: both need `core1 places`, and are left out with --watch none), ends (each script in
+tests/scripts-beside/hostile). `through` isn't among them: it
 does what an attack that gets through would, and must be noticed.
 --spoil <what>: the watcher does that one thing wrong itself (keeps.lua says which there are): this must fail.
+Change no settings on the board meanwhile: a write to the flash stops both cores, and counts as a turn that stayed away.
 Files go to ~/beside and are removed at the end. No flashing, no restart.
 Exit status 0: each hostile script ended as it must and in time, every watcher kept what it had and its turns, core 1 was never reset
 and the board never restarted.
@@ -35,9 +37,10 @@ from soaklib import KEYS, health_problems, parse_health  # noqa: E402
 SCRIPTS = os.path.join(ROOT, "tests/scripts-beside")
 WATCH = os.path.join(ROOT, "sdk/out/watch-O2")
 GAP_MS = 100            # three others with 10 ms each, a write to the flash among them, and room
+CORE0_MS = 1000         # a file and a hash, also beside one that asks without end
 SETTLE_S = 1.5
 FAULT = r"^(lua|python): .*stopped: "
-STOP = r"^(lua|python): .*(stopped|interrupted)"
+STOP = r"^(lua|python): .*(interrupted|\('kill'\))"       # a fault says "stopped" as well
 CUT = r"cut off"
 HELD = r"^held$"
 THROUGH = "got-through"
@@ -66,7 +69,7 @@ def end_cases():
     return [one("nests", HELD, "itself", 60), one("memory", HELD, "itself", 90), one("loop", STOP, "kill", 2.5),
             one("pattern", STOP, "kill", 2.5), one("output", STOP, "kill", 5), one("requests", STOP, "kill", 2.5),
             one("log", STOP, "kill", 2.5), one("files", STOP, "kill", 2.5), one("files", STOP, "kill", 2.5),
-            one("stubborn", STOP, "kill", 65)]
+            one("stubborn", STOP, "kill", 2.5)]
 
 
 def through_cases():
@@ -118,7 +121,9 @@ def judge_watch(out, gap_ms=GAP_MS):
         return m[0]
     if int(m[2]) < 5:
         return f"only {m[2]} rounds"
-    return f"its turns stayed away for {m[4]} ms" if int(m[4]) > gap_ms else ""
+    if int(m[4]) > gap_ms:
+        return f"its turns stayed away for {m[4]} ms"
+    return f"core 0 kept it waiting for {m[5]} ms" if int(m[5]) > CORE0_MS else ""
 
 
 def ids(out):
@@ -181,7 +186,9 @@ class Run:
         out = self.finish(self.hostile, case.limit + 20)
         why = judge_case(case, out, self.clock() - began)
         opened = re.search(r"^open (\d+)$", out, re.M)
-        if not why and opened:                  # the second one finds as many free as the first
+        if not why and case.name == "files" and not opened:
+            why = "it doesn't say how many files"
+        elif not why and opened:                  # the second one finds as many free as the first
             self.files = getattr(self, "files", opened[1])
             why = "" if self.files == opened[1] else f"{opened[1]} files, and {self.files} before"
         return f"{why}: {out.strip()[-160:]!r}" if why else ""
@@ -224,6 +231,33 @@ class Run:
                  f"near: {len(places)} neighbours, {sum(len(p) for p in places.values())} parts of memory")
         return near_cases(places)
 
+    def own(self):
+        """A script at its prompt, asked for the parts of its own memory that it may not have."""
+        up, resets = self.state()
+        at = self.clock()
+        for part, how, may in (("answers", "read_at", True), ("answers", "write_at", False), ("answers", "run_at", False),
+                               ("private", "read_at", False), ("private", "write_at", False), ("private", "run_at", False)):
+            beside = ids(self.root.run("ps"))
+            self.begin(self.hostile, "lua")
+            self.hostile.wait_for(r"\n> $", 10)
+            mine = [n for n in ids(self.root.run("ps")) if n not in beside]
+            parts = parse_places(self.root.run("core1 places")).get(mine[0] if mine else 0, {})
+            if part not in parts:
+                self.say(False, f"own, {part}: not in `core1 places`")
+                self.begin(self.hostile, "\x04")
+                self.finish(self.hostile, 10)
+                continue
+            self.begin(self.hostile, f"print('{THROUGH}', sos.fault('{how}', 0x{parts[part][0]:x}))")
+            out = self.hostile.wait_for(rf"\n(?:> |{boardio.PROMPT_RE})$", 10)
+            if out.endswith("\n> "):               # Lua's prompt again: it wasn't ended
+                self.begin(self.hostile, "\x04")
+                self.finish(self.hostile, 10)
+            came_back = bool(re.search(rf"^{THROUGH}\b", out, re.M))
+            good = came_back if may else not came_back and re.search(FAULT, out, re.M)
+            self.say(good, f"own, {how} {part}, which {'may' if may else 'must not'} work{'' if good else f': {out.strip()[-160:]!r}'}")
+        up2, resets2 = self.state()
+        self.say(up2 - up >= self.clock() - at - 5 and resets2 == resets, f"own: no restart, core 1 reset {resets2 - resets} times")
+
     def steps(self, names):
         before = parse_health(self.root.run("health"))
         for name in names:
@@ -232,10 +266,12 @@ class Run:
             elif name == "through":
                 self.group(name, through_cases(), 12)
             elif name == "ends":
-                quick = [c for c in end_cases() if c.name not in ("stubborn", "memory")]
+                quick = [c for c in end_cases() if c.name != "memory"]
                 self.group(name, quick, 90)
-                self.group("ends (long)", [c for c in end_cases() if c not in quick], 170)
-            elif self.args.watch != "none":
+                self.group("ends (memory)", [c for c in end_cases() if c not in quick], 100)
+            elif name == "own":
+                self.own()
+            else:
                 self.group(name, None, self.args.near_s)
         # A script that faults leaves the check of core 1 at WARN until the next boot, as documented.
         after = parse_health(self.root.run("health"))
@@ -247,7 +283,7 @@ class Run:
         for s in self.opened:
             s.close()
         self.root, user = self.connect("root"), self.connect(self.args.user)
-        for n in ids(self.root.run("ps")):
+        for n in re.findall(rf"^ *(\d+)  {re.escape(self.args.user)} ", self.root.run("ps"), re.M):
             self.root.run(f"kill {n}")
         user.run("rm -r beside")
         self.root.close()
@@ -265,9 +301,13 @@ def main():
     ap.add_argument("--near-s", type=int, default=170, help="how long the watchers of `near` run")
     ap.add_argument("steps", nargs="*", metavar="step")
     args = ap.parse_args()
-    steps = args.steps or ["faults", "near", "ends"]
-    if set(steps) - {"faults", "near", "ends", "through"}:
-        ap.error("the steps are faults, near, ends and through")
+    steps = args.steps or ["faults", *(["near", "own"] if args.watch != "none" else []), "ends"]
+    if set(steps) - {"faults", "near", "own", "ends", "through"}:
+        ap.error("the steps are faults, near, own, ends and through")
+    if args.watch == "none" and "near" in steps:
+        ap.error("near needs a neighbour: not with --watch none")
+    if args.spoil == "hash" and args.watch == "program":
+        ap.error("the program doesn't hash")
     board, host, why = boardio.pick_target(args.board)
     why = why or boardio.slot_holder_check(args.who, board["name"])
     if why:

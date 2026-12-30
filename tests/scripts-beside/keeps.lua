@@ -6,7 +6,7 @@
 -- doubles whose result is known, keeps values over a wait, reads a file, and has core 0 hash. Its last line is
 --     kept: <rounds> rounds, 0 wrong, longest gap <ms> ms, core 0 <ms> ms
 -- or, as soon as anything is wrong, the same with "LOST <what>" and 1 wrong, and it fails. The gap: the longest time between two
--- looks at the clock while it computes, so how long its turns stayed away. Core 0: the longest that one answer took.
+-- looks at the clock while it computes, or that a wait was too long, so how long its turns stayed away. Core 0: the longest that one answer took.
 -- <spoil>: memory, whole, double, wait, file, hash or turn. It does that one thing wrong itself, in its fifth round, to
 -- show that it notices ("turn": the gap is then 350 or more).
 
@@ -101,8 +101,10 @@ repeat
     end
     local a, b, c = round * 0.1, round * 7, "r" .. round
     look()
-    sleep(round % 4)
-    last = now()
+    local ms = round % 4
+    sleep(ms)
+    last = last + ms / 1000                     -- what it was late counts: the next look takes it
+    look()
     if bad == "wait" then b = b + 1 end
     if a ~= round * 0.1 or b ~= round * 7 or c ~= "r" .. round then lost("values over a wait") end
 until now() - from >= seconds
