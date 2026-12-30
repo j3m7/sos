@@ -181,12 +181,14 @@ static void on_floor_reset(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "kept\n");
+        shell_job_failed(sh);
         return;
     }
     char was[24];
     timeconv_format(timesync_floor(), was, sizeof(was));
     if (!timesync_floor_reset()) {
         shell_eprintf(sh, "not reset: writing to flash failed\n");
+        shell_job_failed(sh);
         return;
     }
     shell_log_change(sh, "config: the last verified time (%.10s UTC) forgotten", was);

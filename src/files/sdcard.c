@@ -2441,6 +2441,8 @@ static void format_after(shell_t *sh, bool failed) {
             if (lr == FS_OK && ow != FS_OK)
                 shell_printf(sh, "writing %s failed: the card is for root alone until it is "
                                  "formatted again\n", CARD_OWNERS);
+            if (lr != FS_OK || ow != FS_OK)
+                shell_job_failed_whole(sh);
             cmd_info(sh);
         }
     }
@@ -2563,6 +2565,7 @@ static void format_as_job(shell_t *sh) {
 static void format_answered(shell_t *sh, const char *answer) {
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "not formatted\n");
+        shell_job_failed(sh);                   // what follows on the line may count on it
         return;
     }
     if (checking) {
@@ -2638,6 +2641,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                          "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
                      EXT4_INODE_RATIO_MAX_KB,
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
+        shell_job_failed(sh);
         return;
     }
     // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it. A plain
@@ -2649,6 +2653,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     if (!format_plain && !cardkey_possible()) {
         shell_printf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "
                          "can't be encrypted: use `sd format plain`\n");
+        shell_job_failed(sh);
         return;
     }
     // Asked again in start_encrypted(), which is where it counts; here so a refusal comes
@@ -2660,6 +2665,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                "failed", held);
         shell_printf(sh, "the card can't be encrypted now: health check %s failed (see `health`; "
                          "`sd format plain` isn't refused)\n", held);
+        shell_job_failed(sh);
         return;
     }
 
@@ -3432,6 +3438,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_read(n)) {
             shell_printf(sh, "usage: sd fault read <N>  (N: 1 to %lu, counting card reads from "
                              "now)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_job_failed(sh);
             return;
         }
         shell_printf(sh, "armed: card read %lu from now fails, the card not read\n",
@@ -3445,6 +3452,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_cut(n, reset)) {
             shell_printf(sh, "usage: sd fault %s <N>  (N: 1 to %lu, counting blocks of 512 bytes "
                              "sent to the card from now)\n", what, (unsigned long)SDFAULT_MAX_N);
+            shell_job_failed(sh);
             return;
         }
         shell_printf(sh, "armed: block %lu from now is cut short%s\n", (unsigned long)n,
@@ -3457,6 +3465,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_stop(n)) {
             shell_printf(sh, "usage: sd fault stop <N>  (N: 1 to %lu, counting multi-block writes "
                              "ended from now)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_job_failed(sh);
             return;
         }
         shell_printf(sh, "armed: the end of multi-block write %lu from now is said to have "
@@ -3485,6 +3494,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                          "cut-reboot <N>|stop <N>|spoil <N>|off]  "
                          "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
+        shell_job_failed(sh);
         return;
     }
     if (mode == SDFAULT_FAIL)
