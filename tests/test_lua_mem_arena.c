@@ -427,21 +427,34 @@ TEST(a_take_that_fails_holds_nothing) {
 }
 
 static void parts(bool psram) {
-    core1_mem_want_t want = {.tag = HEAP_LUA, .priv = 100, .told = 33, .block = 1000, .arena = 4096,
+    core1_mem_want_t want = {.tag = HEAP_LUA, .priv = 100, .told = 33, .stack = 8000, .block = 1000, .arena = 4096,
                              .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM};
     CHECK(core1_mem_take(&want, &mem));
     CHECK_EQ((uintptr_t)mem.priv % CORE1_MEM_ALIGN, 0);
     CHECK_EQ(mem.priv_len, 128);
     CHECK(mem.told == mem.priv + 128);
     CHECK_EQ(mem.told_len, 64);
-    CHECK(mem.block == mem.told + 64);
+    CHECK(mem.stack == mem.told + 64 && mem.stack_len == 8000);
+    CHECK(mem.block == mem.stack + 8000);
     CHECK_EQ(mem.block_len, 1024);
     CHECK_EQ(mem.arena == mem.block + 1024, !psram);
     // All of it is the task's to fill: past its end the pool's check would find it.
     memset(mem.priv, 0xff, (size_t)(mem.block + mem.block_len - mem.priv));
     memset(mem.arena, 0xff, mem.arena_len);
+    // What core 0 may read for the task: its own three, whole or in part, and nothing past them.
+    const struct { const uint8_t *at; size_t len; } own[] = {
+        {mem.stack, mem.stack_len}, {mem.block, mem.block_len}, {mem.arena, mem.arena_len}};
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(core1_mem_owns(&mem, own[i].at, own[i].len) && core1_mem_owns(&mem, own[i].at + own[i].len - 1, 1));
+        CHECK(!core1_mem_owns(&mem, own[i].at, own[i].len + 1) && !core1_mem_owns(&mem, own[i].at + 4, SIZE_MAX));
+    }
+    CHECK(!core1_mem_owns(&mem, mem.stack - 1, 1) && !core1_mem_owns(&mem, mem.stack - 1, 2));
+    CHECK(!core1_mem_owns(&mem, mem.told, 1) && !core1_mem_owns(&mem, mem.priv, 1));
+    CHECK(!core1_mem_owns(&mem, mem.arena + mem.arena_len, 1));
+    CHECK(!core1_mem_owns(&mem, &mem, 1) && !core1_mem_owns(&mem, NULL, 1) && core1_mem_owns(&mem, NULL, 0));
     core1_mem_give(&mem);
-    CHECK(!mem.priv && !mem.told && !mem.block);
+    CHECK(!mem.priv && !mem.told && !mem.stack && !mem.block);
+    CHECK(!core1_mem_owns(&mem, own[1].at, 1) && !core1_mem_owns(&mem, NULL, 1));
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
     CHECK(psheap_check());
 }

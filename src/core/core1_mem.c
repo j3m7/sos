@@ -25,7 +25,7 @@ static bool sram_arena(const core1_mem_want_t *w) {
 
 // What lies in SRAM whatever the arena's pool, in this order.
 static size_t parts(const core1_mem_want_t *w) {
-    return round_up(w->priv) + round_up(w->told) + round_up(w->block);
+    return round_up(w->priv) + round_up(w->told) + round_up(w->stack) + round_up(w->block);
 }
 
 static size_t sram_piece(const core1_mem_want_t *w) {
@@ -87,6 +87,10 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
         out->told = at;
         at += out->told_len = round_up(want->told);
     }
+    if (want->stack) {
+        out->stack = at;
+        at += out->stack_len = round_up(want->stack);
+    }
     out->block = at;
     out->block_len = round_up(want->block);
     if (want->arena) {
@@ -94,6 +98,17 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
         out->arena_len = round_up(want->arena);
     }
     return true;
+}
+
+static bool within(uintptr_t p, size_t len, const uint8_t *part, size_t size) {
+    uintptr_t start = (uintptr_t)part;
+    return part && p >= start && p - start <= size && len <= size - (p - start);
+}
+
+bool core1_mem_owns(const core1_mem_t *m, const void *ptr, size_t len) {
+    uintptr_t p = (uintptr_t)ptr;
+    return !len || within(p, len, m->stack, m->stack_len) || within(p, len, m->block, m->block_len) ||
+           within(p, len, m->arena, m->arena_len);
 }
 
 void core1_mem_give(core1_mem_t *m) {
