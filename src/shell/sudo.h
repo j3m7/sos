@@ -22,6 +22,9 @@ bool sudo_typed(shell_t *sh, const char *rest);
 // Is this command the session's own, which `sudo` never runs (fg, cd, logout without a number)?
 bool sudo_session_word(int argc, char **argv);
 
+// A command's name was a pattern, which the line's own log entry has: logs what the line's commands are.
+void sudo_log_name(const shell_t *sh, const char *name);
+
 // Does the shell's foreground ask for the password, or check it?
 bool sudo_asking(const shell_t *sh);
 

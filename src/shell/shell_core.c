@@ -41,6 +41,7 @@ static void route_out(shell_t *sh, const char *buf, size_t len, bool msg);
 static void sub_enter(shell_t *sh, shell_sub_t *s);
 static void sub_leave(shell_t *sh, shell_sub_t *s);
 static unsigned cmd_flags(shell_t *sh, const char *name);
+static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 #if SOS_HAVE_FILES
 static const shell_cmd_t *cmd_find(const char *name);
 #endif
@@ -52,7 +53,9 @@ static void glob_release(void **block);
 static unsigned glob_what(void *ctx, const char *name, bool after_pipe) {
     if (after_pipe && pipe_is_stage(name))
         return GLOBEXP_STAGE;
-    return cmd_flags(ctx, name);
+    (void)ctx;
+    const shell_cmd_t *c = cmd_find(name);      // in all tables: a locked console's jobs run on
+    return c ? c->flags | GLOBEXP_KNOWN : 0;
 }
 #endif
 
@@ -65,16 +68,16 @@ __attribute__((weak)) const char *shell_home(shell_t *sh, uint16_t uid, const ch
 }
 
 // Does the command w->v[i], or the word of its table that follows it, take paths? `tee` is a stage.
-static bool takes_paths(shell_t *sh, const words_t *w, int i) {
+static bool takes_paths(const words_t *w, int i) {
 #if SOS_HAVE_FILES
-    if (cmd_flags(sh, w->v[i]) & (SHELL_PATH | SHELL_GLOB) || !strcmp(w->v[i], "tee"))
+    if (flags_in(shell_all_tables(), w->v[i]) & (SHELL_PATH | SHELL_GLOB) || !strcmp(w->v[i], "tee"))
         return true;
     const shell_cmd_t *c = w->v[i + 1] ? cmd_find(w->v[i]) : NULL;
     for (const shell_word_t *x = c ? c->words : NULL; x && x->name; x++)
         if (!strcmp(x->name, w->v[i + 1]))
             return x->flags & SHELL_PATH;
 #else
-    (void)sh, (void)w, (void)i;
+    (void)w, (void)i;
 #endif
     return false;
 }
@@ -88,7 +91,7 @@ static const char *line_home(shell_t *sh, bool mount, char *out, size_t cap) {
 
 // The words whose ~ is replaced, a bit each: all that are marked, but for those of a command that
 // keeps its line for later (SHELL_KEEPS). *mount: one of them is where a path is expected.
-static uint32_t home_words(shell_t *sh, const words_t *w, bool *mount) {
+static uint32_t home_words(const words_t *w, bool *mount) {
     _Static_assert(SHELL_WORDS_MAX <= 32, "a bit for each word");
     uint32_t bits = 0;
     int first = 0;                              // of the command, stage or redirect i is in
@@ -101,10 +104,10 @@ static uint32_t home_words(shell_t *sh, const words_t *w, bool *mount) {
             continue;
         const word_kind_t before = first ? word_kind(w, first - 1) : WORD_PLAIN;
         const bool redirect = before == WORD_REDIRECT || before == WORD_APPEND;
-        if (!redirect && cmd_flags(sh, w->v[first]) & SHELL_KEEPS)
+        if (!redirect && flags_in(shell_all_tables(), w->v[first]) & SHELL_KEEPS)
             continue;
         bits |= 1u << i;
-        *mount = *mount || redirect || takes_paths(sh, w, first);
+        *mount = *mount || redirect || takes_paths(w, first);
     }
     return bits;
 }
@@ -121,7 +124,7 @@ typedef struct {
 // typed: whatever a command expects of a line still holds. NULL, or why the line can't run.
 static __attribute__((noinline)) const char *home_expand(shell_t *sh, words_t *w, void **block) {
     bool mount = false;
-    const uint32_t bits = home_words(sh, w, &mount);
+    const uint32_t bits = home_words(w, &mount);
     if (!bits)
         return NULL;
     char home[SHELL_PATH_MAX];
@@ -159,36 +162,106 @@ static __attribute__((noinline)) const char *home_expand(shell_t *sh, words_t *w
     return NULL;
 }
 
+#if SOS_HAVE_FILES
+// The patterns of the words that role[] lets expand, on top of *block. NULL, or why the line can't run.
+static const char *expand_words(shell_t *sh, words_t *w, const unsigned char *role, void **block) {
+    const unsigned need = globexp_need(w, role);
+    if (need == GLOB_ROLE_NONE)
+        return NULL;
+    const char *why;
+    glob_fs_t *fs = glob_fs_begin(sh, need >= GLOB_ROLE_MANY  ? GLOB_CARD_NEEDED
+                                      : need == GLOB_ROLE_ARG ? GLOB_CARD_QUIET : GLOB_CARD_MOUNTED, &why);
+    if (!fs)
+        return why;
+    void *names;
+    why = globexp_run(w, role, fs, &names);
+    glob_fs_end(fs);
+    if (names) {                        // on top of what is there: both hold words of the line
+        *(void **)names = *block;
+        *block = names;
+    }
+    return need >= GLOB_ROLE_MANY ? why : NULL;     // no memory for it: as typed
+}
+
+// The words [*i, the result) of the next command of the line that gets them as one text (`run`), or 0: none.
+static int text_command(const words_t *w, int *i) {
+    for (int e; *i < w->n; *i = e + 1) {
+        e = *i;
+        while (e < w->n && w->v[e])
+            e++;
+        const word_kind_t before = *i ? word_kind(w, *i - 1) : WORD_PLAIN;
+        if (e == *i || before == WORD_REDIRECT || before == WORD_APPEND ||
+            (before == WORD_PIPE && pipe_is_stage(w->v[*i])))
+            continue;
+        const shell_cmd_t *c = cmd_find(w->v[*i]);
+        if (c && c->run)
+            return e;
+    }
+    return 0;
+}
+
+// Names lie anywhere in their block, and words_join() wants a command's words one after the other: those of the
+// commands that get one text, moved to a block of their own. Such a text is no longer than a typed line, as
+// those commands expect. NULL, or why the line can't run.
+static const char *lay_texts(words_t *w, void **block) {
+    size_t need = 0;
+    for (int i = 0, e; (e = text_command(w, &i)) != 0; i = e + 1) {
+        size_t len = 0;
+        for (int j = i; j < e; j++)
+            len += strlen(w->v[j]) + 1;
+        if (len > SHELL_LINE_MAX + 1)
+            return "too long for this command with the names in place of the patterns (256 bytes at most)";
+        need += len;
+    }
+    if (!need)
+        return NULL;
+    line_block_t *b = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, sizeof(*b) + need);
+    if (!b)
+        return "not enough free memory to expand the line's patterns";
+    char *out = b->text;
+    for (int i = 0, e; (e = text_command(w, &i)) != 0; i = e + 1)
+        for (int j = i; j < e; j++) {
+            const size_t n = strlen(w->v[j]) + 1;
+            w->v[j] = memcpy(out, w->v[j], n);
+            out += n;
+        }
+    b->under = *block;
+    *block = b;
+    return NULL;
+}
+
+// The commands' own names first (*named: one was a pattern and matched), so that what the other words
+// are is told by the command that will run.
+static __attribute__((noinline)) const char *glob_line(shell_t *sh, words_t *w, void **block, bool *named) {
+    unsigned char role[GLOB_WORDS_MAX];     // globexp_run() leaves no more words
+    void *const home = *block;
+    const char *why = globexp_names(w, glob_what, sh, role) ? expand_words(sh, w, role, block) : NULL;
+    *named = *block != home;
+    if (!why) {
+        globexp_roles(w, glob_what, sh, role);
+        why = expand_words(sh, w, role, block);
+    }
+    return why || *block == home ? why : lay_texts(w, block);
+}
+#endif
+
 // The split line's ~ and patterns expanded (globbing.md §4.3), before the file-form rewrite:
 // `grep x *.log` must reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
 // already); *argc is recounted. *block gets the expansion, for glob_release() once the line's
-// words are done with; it stays NULL for a line with no ~ and no pattern where one expands, which
-// reads nothing and allocates nothing.
-static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block) {
+// words are done with; it stays NULL for a line with no ~ and no pattern, which reads nothing and
+// allocates nothing. *named: a command's name came from a pattern, so what was checked of it before says nothing.
+static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block, bool *named) {
     *block = NULL;
+    *named = false;
     const char *why = home_expand(sh, w, block);
 #if !SOS_HAVE_FILES
     (void)argc;                         // no card: no names to match, a pattern stays as typed
     return why;
 #else
+    if (!why)
+        why = glob_line(sh, w, block, named);
     if (why)
-        return why;
-    unsigned char role[SHELL_WORDS_MAX];    // a split line has SHELL_WORDS_MAX words at most
-    globexp_roles(w, glob_what, sh, role);
-    if (!globexp_any(w, role))
-        return NULL;
-    glob_fs_t *fs = glob_fs_begin(sh, &why);
-    void *names = NULL;
-    if (fs) {
-        why = globexp_run(w, role, fs, &names);
-        glob_fs_end(fs);
-    }
-    if (names) {                        // on top of the home's: both hold words of the line
-        *(void **)names = *block;
-        *block = names;
-    } else if (why) {
         glob_release(block);
-    }
     for (*argc = 0; !why && *argc < w->n && w->v[*argc];)
         ++*argc;
     return why;
@@ -1204,8 +1277,7 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 // the options of the script's first line (-p or -s, -m <size>), `native <path> <words>` or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
-// start (#918). Room for a full line of SHELL_WORDS_MAX words, the words the long form
-// adds (one, and the options' three at most), and the closing NULL.
+// start (#918). The words the long form adds are one, and the options' three at most.
 static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
     if (argc < 1 || !argv[0])
         return false;
@@ -1219,7 +1291,13 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     char runner[8];
     snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
     char dash_pool[] = "-p", dash_m[] = "-m", limit[12];
-    char *v[SHELL_WORDS_MAX + 5];
+    // The handlers keep none of the words: gone after the start.
+    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 5) * sizeof(*v));
+    if (!v) {
+        shell_eprintf(sh, "%.32s: out of memory\n", argv[0]);
+        shell_job_failed(sh);
+        return true;
+    }
     int n = 0;
     v[n++] = runner;
     if (kind == BYNAME_LUA && (opts.psram || opts.sram)) {
@@ -1233,11 +1311,6 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     }
     v[n++] = path;
     if (byname_is_app(kind)) {                  // a shell script has been told it takes no words
-        if (argc > SHELL_WORDS_MAX) {           // expanded past what a line holds
-            shell_eprintf(sh, "%.32s: too many words\n", argv[0]);
-            shell_job_failed(sh);
-            return true;
-        }
         for (int i = 1; i < argc; i++)
             v[n++] = argv[i];
     }
@@ -1246,6 +1319,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
+    heap_release(HEAP_SHELL, (void *)v);
     return true;
 }
 
@@ -1314,8 +1388,6 @@ bool shell_line_amp(const char *text) {
         len--;
     return len && text[len - 1] == '&' && (len == 1 || text[len - 2] == ' ');
 }
-
-static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 
 // Does this command run only at the prompt? By its flag, and `kill %<n>`, which is about this shell's jobs: the rest of
 // `kill` isn't. `next`: the word after it, or NULL.
@@ -1532,7 +1604,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         return "a line ending in '&' can't be watched: it runs in the foreground";  // background
     // Expanded at each run, as the files are then (globbing.md §5); kept until the capture ends.
     glob_release(&sh->glob_capture);
-    why = line_expand(sh, &w, &argc, &sh->glob_capture);
+    bool named;                             // shell_capture_refused() looks at the words as they are then
+    why = line_expand(sh, &w, &argc, &sh->glob_capture, &named);
     if (why)
         return *why ? why : "its ~ or patterns need the card";
     // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
@@ -2189,6 +2262,17 @@ static bool time_prefix(shell_t *sh, bool typed, words_t *w) {
     return true;
 }
 
+// The commands a sudo line came to, once a pattern named one of them.
+static __attribute__((noinline)) void log_names(const shell_t *sh, const words_t *w) {
+    char names[80] = "";
+    for (int i = 0; i < w->n; i++)
+        if (w->v[i] && (!i || word_kind(w, i - 1) == WORD_PIPE)) {
+            size_t at = strlen(names);
+            snprintf(names + at, sizeof(names) - at, "%s%s", i ? " | " : "", w->v[i]);
+        }
+    sudo_log_name(sh, names);
+}
+
 static void run_line(shell_t *sh, char *cmd, bool elevated) {
     not_elevated(sh);
     glob_release(&sh->glob_line);           // the last line's words: `line` is the new one's
@@ -2265,15 +2349,18 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         return;
     }
     int argc = 0;                           // the command: the words before the first operator
+    bool by_pattern = false;
     while (!why && argc < w.n && w.v[argc])
         argc++;
     if (!why)
-        why = line_expand(sh, &w, &argc, &sh->glob_line);
+        why = line_expand(sh, &w, &argc, &sh->glob_line, &by_pattern);
     if (why) {                              // nothing runs
         if (*why)
             shell_printf(sh, "%s\n", why);
         return;
     }
+    if (by_pattern && elevated && !shell_user_is_root(shell_login_uid(sh)))   // the log has the pattern
+        log_names(sh, &w);
     fileform_rewrite(&w, &argc);            // `head 5 <file>`: `cat <file> | head 5` (#715)
     if (!argc) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
@@ -4071,6 +4158,8 @@ static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, con
     for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
+        if (w.kind[i] & WORD_GLOB && !cmd_find(w.v[i]))
+            continue;                   // which command isn't known until the line starts: names_checked()
         const char *r = sub_check_cmd(sh, granted, &w, i, i == 0, cwd_unsure, why, size);
         if (r)
             return r;
@@ -4089,7 +4178,7 @@ bool shell_line_unknown_word(const char *line, char *word, size_t size) {
     shell_words_alias(&w);
     for (int i = 0; i < w.n; i++) {
         const char *name = w.v[i];
-        if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
+        if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) || w.kind[i] & WORD_GLOB ||
             (i && pipe_is_stage(name)))
             continue;
         snprintf(word, size, "%s", name);
@@ -4143,6 +4232,22 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
     return sh->job.failed ? SHELL_SUB_FAILED : SHELL_SUB_DONE;
 }
 
+// The line's commands as sub_check() checks them, for names that came from a pattern. NULL, or "" when it
+// said why the line can't run.
+static __attribute__((noinline)) const char *names_checked(shell_t *sh, const words_t *w) {
+    char why[128];
+    for (int i = 0; i < w->n; i++) {
+        if (!w->v[i] || (i && w->kind[i - 1] != WORD_PIPE))
+            continue;
+        const char *bad = sub_check_cmd(sh, shell_rights(sh), w, i, i == 0, false, why, sizeof(why));
+        if (bad) {
+            shell_eprintf(sh, "%s\n", bad);
+            return "";
+        }
+    }
+    return NULL;
+}
+
 shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line) {
     snprintf(s->line, sizeof(s->line), "%s", line);
     memset(&s->inner, 0, sizeof(s->inner));
@@ -4167,9 +4272,12 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     bool ran = false;
     s->glob = NULL;                     // the last line's was released as it ended
     if (!why) {
-        why = line_expand(sh, &w, &argc, &s->glob);
+        bool named;
+        why = line_expand(sh, &w, &argc, &s->glob, &named);
         if (!why)
             fileform_rewrite(&w, &argc);
+        if (!why && named)              // the check before the start saw the pattern only
+            why = names_checked(sh, &w);
     }
     if (why) {                          // a pattern's limit (the split's can't be: checked)
         if (*why)                       // "": the mount said why

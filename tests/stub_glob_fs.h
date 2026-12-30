@@ -22,4 +22,7 @@ void stub_glob_fs_bad(const char *dir, int after);
 // Directories opened since the last stub_glob_fs_set().
 int stub_glob_fs_opens(void);
 
+// The card the last line's patterns asked for (glob_card_t), and forget it; -1: no line had any.
+int stub_glob_fs_asked(void);
+
 #endif
