@@ -32,8 +32,8 @@ Status (2026-12-29): **a design for the user to approve. No code before that,** 
 - **`unz_pending()` is true** as long as an answer is owed, input is given but not used up, output is there that the caller hasn't had, or zlib holds more. So nobody takes the input's end for the data's end.
 - **The caller's input counts as taken** when core 0 has copied it into the block.
 - **An end or an error shows last.** `unz_t`'s state and reason change, and `unz_feed()` fails, only once the caller has had all output from before it, as with `gz.c`.
-- **`unz_finish()`** answers "not yet" as well while `unz_pending()` is true.
-- **`unz_reset()`** may be called at any time. Answers to what came before are dropped: each has a number. New input goes into the block only once the service waits again.
+- **`unz_finish()`** answers "not yet" as well while `unz_pending()` is true. If no input came since the start or the last reset, there is no answer to look at, and core 0 says "empty file" itself, as today.
+- **`unz_reset()`** may be called at any time. It frees both output buffers, and answers to what came before are dropped: each has a number. The service answers the reset itself, with an empty answer, and new input goes into the block only after that.
 - **What callers read** from `gz_t` today they read from `unz_t`: totals, state, reason, "zeros at the end". Core 0 keeps all of these.
 
 **On the Pico 2 W** the same functions call `gz.c` directly and never say "not yet". The callers are the same for both. `unz_init_raw()`, for zip, is there in both forms too.
@@ -52,7 +52,7 @@ So an answer carries up to 4 KB of output even for `man` and `http`, which take 
 The service calls nothing but "my answer is there" and "wait for word n". It has no files, no network, no clock and no random numbers. **Whether there is an answer** core 0 learns from the runner's count, not from a word the service writes.
 
 **Waiting is right** when there is nothing to do: no input and nothing held by zlib, or no free buffer. That may last, if a download is slow. **It is a fault** when core 0 has given all its words, no answer lies unread, and input is still not used up or zlib still holds more: then each side would wait for the other for ever.
-Waiting for any word but the next is a fault too. Such a service is ended.
+Waiting for any word but the next is a fault too. Such a service is ended. Core 0 looks at the wait first and then, after a barrier, at the count of answers. The other way round, an honest service that answers and waits between the two looks would seem at fault.
 
 **It runs on while core 0 reads its answer,** unlike a service that waits for its call (services.md §2). So core 0 copies an answer's few words once and checks the copy, and copies the output once. If the service changes the output meanwhile, it only changes its own wrong output.
 
@@ -180,7 +180,7 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 |---|---|
 | PC | `test_gz` through the exchange, every size of piece; the same output and the same error as `gz.c` for each damaged file in the corpus. A fuzzer that plays the service and answers anything at any time: core 0 never reads or writes outside, and never waits for ever |
 | QEMU | the real switch: a service that reads and writes a neighbour, core 0, its own record; one that waits although it has work; one ended at every instruction; a reset with one at work |
-| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; a reset with answers owed; a pipe that stays silent for a minute; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
+| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; a reset with answers owed; an empty file; an answer and a wait between core 0's two looks (PC and QEMU); a pipe that stays silent for a minute; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
 
 **Each protection is taken out once** to see its test fail.
 
