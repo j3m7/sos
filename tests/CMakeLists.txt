@@ -1285,6 +1285,11 @@ add_executable(test_memlimit test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
 target_include_directories(test_memlimit PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_memlimit PRIVATE SOS_TEST_COMMANDS=1)
 add_test(NAME memlimit COMMAND test_memlimit)
+add_executable(test_memlimit_plus2 test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
+set_target_properties(test_memlimit_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
+target_include_directories(test_memlimit_plus2 PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_memlimit_plus2 PRIVATE SOS_TEST_COMMANDS=1)
+add_test(NAME memlimit_plus2 COMMAND test_memlimit_plus2)
 
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)

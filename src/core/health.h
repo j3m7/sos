@@ -130,6 +130,13 @@ const char *health_job_start(health_job_kind_t kind, const char *name, health_jo
 bool health_job_step(uint32_t budget_us, bool cancel);
 bool health_job_running(void);
 
+// The background checks wait for a job. One not stepped for this long (Ctrl-Z, output nobody reads) is
+// ended, as with cancel, so that they go on. Another may have started since: whoever steps a job keeps
+// its number from health_job_id() after the start, and steps or cancels it only while it is still that.
+#define HEALTH_JOB_IDLE_US 60000000u
+uint32_t health_job_id(void);
+bool health_job_is(uint32_t id);        // running, and that one
+
 // --- results -------------------------------------------------------------------------------------
 
 typedef struct {
