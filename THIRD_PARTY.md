@@ -69,7 +69,8 @@ Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from A
 
 | SOS path | Upstream path | SOS changes |
 |---|---|---|
-| `src/lua/lstrlib_sos.c` | `lstrlib.c` | A stop check in `match()` (#483); the change is `src/lua/patches/lstrlib-tick.patch`, and CMakeLists.txt checks the upstream file it applies to is unchanged |
+| `src/lua/lstrlib_sos.c` | `lstrlib.c` | A stop check in `match()` (#483); the change is `src/lua/patches/lstrlib-tick.patch`, and `cmake/lua-copies.cmake` checks the upstream file it applies to is unchanged |
+| `src/lua/lua_package.c` | `loadlib.c` | `require`, `package.preload`'s searcher and the table `package`, rewritten in SOS's style; the loaders of files and C libraries, `searchpath` and the paths from the environment left out. `cmake/lua-copies.cmake` checks the upstream file is unchanged |
 
 > Copyright (C) 1994-2026 Lua.org, PUC-Rio.
 >

@@ -171,6 +171,28 @@ static const struct {
                          "try(8, function() package.path = nil require('x') end)"}},
     {"nested-too-deep", {.code = "local function f(n) return pcall(f, n + 1) end print(f(1)) "
                                  "local s = 'a' local function g() return s:gsub('a', g) end print(pcall(g)) g()"}},
+    // What Lua's own loaders and bytecode functions leave a script: nothing of them, and these messages.
+    {"text-only", {.code = SHOW TRY "local bc = '\\27Lua\\x55\\0\\x19\\x93\\r\\n\\x1a\\n' "
+                                "for _, m in ipairs{'none', 't', 'b', 'bt', 'B', ''} do "
+                                "if m == 'none' then print(m, load(bc)) print(m, load(bc, '=c', nil, {})) "
+                                "else print(m, load(bc, '=c', m)) print(m, load('return 1', '=c', m) ~= nil) end end "
+                                "local i = 0 print(load(function() i = i + 1 return bc:sub(i, i) end)) "
+                                "print(load('(', '=c')) print(load(bc:sub(1, 1))) print(load('#!x\\nreturn 1')) "
+                                "print(dofile, loadfile, string.dump, ('').dump) try(1, string.dump, print) "
+                                "try(2, dofile, 'small') print(select('#', load('return ...')(1, 2)))"}},
+    {"package", {.code = SHOW TRY "local k = {} for n, v in pairs(package) do k[#k + 1] = n .. ' ' .. type(v) end table.sort(k) "
+                              "print(table.concat(k, ', ')) print(package.path) print(#package.cpath, (package.config:gsub('\\n', '|'))) "
+                              "print(#package.searchers, package.loadlib) print(package.loaded.string == string, package.loaded._G == _G) "
+                              "try(1, require, 'none') try(2, require, 'a.b-c') try(3, require) try(4, require, {}) "
+                              "try(5, package.searchers[1], 'x') try(6, package.searchers[1]) "
+                              "package.preload.p = function(...) print('p', ...) return nil end try(7, require, 'p') try(8, require, 'p') "
+                              "package.preload.q = function() return false end try(9, require, 'q') print(package.loaded.p, package.loaded.q) "
+                              "package.preload.e = function() error('mine') end try(10, require, 'e') "
+                              "package.preload.s = function(n) package.loaded[n] = 'set' end try(11, require, 's') "
+                              "package.searchers[3] = function(n) return 'third ' .. n end try(12, require, 'none') "
+                              "package.searchers[3] = function(n) return end try(13, require, 'none') "
+                              "package.searchers = {} try(14, require, 'none') package.searchers = nil try(15, require, 'none') "
+                              "package.searchers = 5 try(16, require, 'none')"}},
     {"require", {.home = "/home/ann",
                  .code = TRY "try(1, require, 'shared') try(2, require, 'mine') try(3, require, 'none') "
                              "try(4, require, 'broken') try(5, package.searchpath, 'shared', package.path) "
