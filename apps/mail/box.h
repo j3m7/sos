@@ -40,6 +40,7 @@ typedef struct {
     unsigned n;
     box_row_t row[STORE_FILES];
     index_t index;
+    bool hold;                          // the caller's: box_load() holds the index, and lets go of the one before
     // Only while it is read.
     store_state_t st;
     uint8_t buf[STATE_FILE_MAX];

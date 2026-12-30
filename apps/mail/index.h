@@ -22,6 +22,7 @@
 #define INDEX_FILE_MAX (MAIL_INDEX_HEADER + MAIL_INDEX_RECORD * STORE_MAX)
 #define INDEX_BLOCK    23               // records read or kept at once: what fits in 4 KB
 #define INDEX_TRIES    3                // a part of the card may be bad for good, and every row asks
+#define INDEX_SPARE    (64 * 1024)      // of the memory: left free by who takes all records
 #define INDEX_BLOCKS   4                // in memory: a screen of rows, or what a sync's end reads from side by side
 
 typedef struct {
@@ -47,7 +48,7 @@ typedef struct {
     unsigned made;                      // records made since it was read; the last ones, made % INDEX_BLOCK, are in `fresh`
     uint32_t uidvalidity;
     char path[STORE_PATH];              // "": no file
-    uint8_t *all;                       // its records, between index_hold() and index_let_go(); or NULL
+    uint8_t *all;                       // its records, until index_let_go(); or NULL
     unsigned all_n;
     index_entry_t e[STORE_MAX];
     unsigned clock;
@@ -58,14 +59,16 @@ typedef struct {
 void index_none(index_t *x);            // empty, and of no file
 // Empty if there is none of this uidvalidity. A record that isn't right is left out.
 void index_load(const char *path, uint32_t uidvalidity, index_t *x);
+void index_load_all(const char *path, uint32_t uidvalidity, index_t *x);        // and holds it, as index_hold()
 // In one step, and <path>.new is gone then; false: errno. Afterwards x is what index_load() would give.
 bool index_save(const char *path, uint32_t uidvalidity, index_t *x);
 void index_tidy(const char *path);      // removes the <path>.new of a sync that was cut: only for who syncs
 // The message's record: false if there is none, or it can't be read. Only for what index_load(), index_save() or index_sort() left sorted.
 bool index_get(index_t *x, uint32_t uid, mail_index_rec_t *r, bool *header_only);
 
-// Around many index_get() in a row, and nothing else of these: all records are read at once, into up to 352 KB that
-// index_let_go() gives back. Without that much memory, or when the card fails, index_get() reads its blocks as always.
+// All records in memory too, up to 352 KB, for many index_get() in a row; nothing if they are there. Without that much memory, or
+// when the card fails, index_get() reads its blocks as always. index_let_go() gives it back: before another index_load() or
+// index_none(), and before what needs memory. x may be all zeros for it.
 void index_hold(index_t *x);
 void index_let_go(index_t *x);
 

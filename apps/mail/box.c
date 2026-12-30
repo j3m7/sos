@@ -44,6 +44,7 @@ static bool list(box_t *b) {
 box_status_t box_load(box_t *b, const box_place_t *at) {
     b->at = *at;
     b->n = 0;
+    index_let_go(&b->index);
     index_none(&b->index);
     b->uidvalidity = 0;
     switch (store_state_load(at->state, &b->st, b->buf)) {
@@ -59,7 +60,7 @@ box_status_t box_load(box_t *b, const box_place_t *at) {
         return b->n = 0, b->status = BOX_OTHER;
     char path[STORE_PATH];
     if (mail_index_path(at->state, false, path, sizeof path))
-        index_load(path, b->uidvalidity, &b->index);
+        (b->hold ? index_load_all : index_load)(path, b->uidvalidity, &b->index);
     return b->status = BOX_OK;
 }
 

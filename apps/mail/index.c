@@ -145,8 +145,21 @@ void index_none(index_t *x) {
     no_blocks(x);
 }
 
-// The records of an open index; false: it is none of this uidvalidity.
-static bool take(index_t *x, int fd) {
+void index_let_go(index_t *x) {
+    free(x->all);
+    x->all = NULL;
+}
+
+// Memory for all records, if INDEX_SPARE is left then.
+static void room_for(index_t *x, uint32_t count) {
+    void *spare = malloc(INDEX_SPARE);
+    x->all = spare && count ? malloc(count * (size_t)MAIL_INDEX_RECORD) : NULL;
+    x->all_n = count;
+    free(spare);
+}
+
+// The records of an open index, which stay in memory with `all`; false: it is none of this uidvalidity.
+static bool take(index_t *x, int fd, bool all) {
     uint8_t head[MAIL_INDEX_HEADER], more;
     uint32_t count, last = 0;
     index_block_t *b = NULL;
@@ -154,6 +167,8 @@ static bool take(index_t *x, int fd) {
     x->unread = got < 0;
     if (got < (ssize_t)sizeof head || !header_of(head, x->uidvalidity, &count) || count > STORE_MAX)
         return false;
+    if (all)
+        room_for(x, count);
     for (unsigned i = 0; i < count; i++) {
         if (i % INDEX_BLOCK == 0) {
             size_t n = (count - i < INDEX_BLOCK ? count - i : INDEX_BLOCK) * (size_t)MAIL_INDEX_RECORD;
@@ -164,6 +179,8 @@ static bool take(index_t *x, int fd) {
             if (got < (ssize_t)n)
                 return false;
             memset(b->b + n, 0, sizeof b->b - n);
+            if (x->all)
+                memcpy(x->all + i * (size_t)MAIL_INDEX_RECORD, b->b, n);
             b->made = false;
             b->at = (int)(i / INDEX_BLOCK);         // the last ones stay: the newest messages, shown first
         }
@@ -181,7 +198,7 @@ static bool take(index_t *x, int fd) {
 }
 
 // Closes fd; below 0: there is no file.
-static void load(const char *path, uint32_t uidvalidity, index_t *x, int fd) {
+static void load(const char *path, uint32_t uidvalidity, index_t *x, int fd, bool all) {
     char of[STORE_PATH];                // path may be x's own
     snprintf(of, sizeof of, "%s", path);
     index_none(x);
@@ -189,7 +206,8 @@ static void load(const char *path, uint32_t uidvalidity, index_t *x, int fd) {
     x->uidvalidity = uidvalidity;
     if (fd < 0)
         return;
-    if (!take(x, fd)) {
+    if (!take(x, fd, all)) {
+        index_let_go(x);
         x->n = 0;
         x->changed = true;              // what isn't taken as it is gets written anew
     }
@@ -197,11 +215,14 @@ static void load(const char *path, uint32_t uidvalidity, index_t *x, int fd) {
     x->sorted = x->n;
 }
 
-void index_load(const char *path, uint32_t uidvalidity, index_t *x) {
+static void open_and_load(const char *path, uint32_t uidvalidity, index_t *x, bool all) {
     int fd = open(path, O_RDONLY), e = errno;
-    load(path, uidvalidity, x, fd);
+    load(path, uidvalidity, x, fd, all);
     x->unread |= fd < 0 && e != ENOENT;
 }
+
+void index_load(const char *path, uint32_t uidvalidity, index_t *x) { open_and_load(path, uidvalidity, x, false); }
+void index_load_all(const char *path, uint32_t uidvalidity, index_t *x) { open_and_load(path, uidvalidity, x, true); }
 
 static index_entry_t *find(const index_t *x, uint32_t uid) {
     unsigned lo = 0, hi = x->sorted;
@@ -217,22 +238,16 @@ static index_entry_t *find(const index_t *x, uint32_t uid) {
 
 bool index_has(const index_t *x, uint32_t uid) { return find(x, uid) != NULL; }
 
-void index_let_go(index_t *x) {
-    free(x->all);
-    x->all = NULL;
-}
-
 void index_hold(index_t *x) {
     uint8_t head[MAIL_INDEX_HEADER];
     uint32_t count;
-    index_let_go(x);
-    int fd = x->n ? open(x->path, O_RDONLY) : -1;
+    int fd = x->n && !x->all ? open(x->path, O_RDONLY) : -1;
     if (fd < 0)
         return;
-    if (read_all(fd, head, sizeof head) == (ssize_t)sizeof head && header_of(head, x->uidvalidity, &count) && count &&
-        count <= STORE_MAX && (x->all = malloc(count * (size_t)MAIL_INDEX_RECORD))) {
-        x->all_n = count;
-        if (read_all(fd, x->all, count * (size_t)MAIL_INDEX_RECORD) != (ssize_t)(count * MAIL_INDEX_RECORD))
+    if (read_all(fd, head, sizeof head) == (ssize_t)sizeof head && header_of(head, x->uidvalidity, &count) && count <= STORE_MAX) {
+        size_t n = count * (size_t)MAIL_INDEX_RECORD;
+        room_for(x, count);
+        if (x->all && read_all(fd, x->all, n) != (ssize_t)n)
             index_let_go(x);
     }
     close(fd);
@@ -240,11 +255,12 @@ void index_hold(index_t *x) {
 
 // As it is now, or as x has it if it can't be opened.
 static bool again(index_t *x) {
-    index_let_go(x);
+    bool all = x->all != NULL;
     int fd = open(x->path, O_RDONLY);
     if (fd < 0 && errno != ENOENT)
         return false;
-    load(x->path, x->uidvalidity, x, fd);
+    index_let_go(x);
+    load(x->path, x->uidvalidity, x, fd, all);
     return true;
 }
 

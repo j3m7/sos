@@ -163,7 +163,7 @@ static unsigned run_limit(uint32_t keep) {
     (void)mail_limit_check(limit, &summaries);          // or no word asks for them
     matches.n = 0;
     if (summaries)
-        index_hold(&box->index);
+        index_hold(&box->index);                        // and it stays, until something needs the memory
     for (unsigned i = 0; i < box->n; i++) {
         const box_row_t *r = &box->row[i];
         mail_index_rec_t rec;
@@ -176,7 +176,6 @@ static unsigned run_limit(uint32_t keep) {
         else
             unknown += is == MAIL_LIMIT_NO_SUMMARY;
     }
-    index_let_go(&box->index);
     return unknown;
 }
 
@@ -254,6 +253,7 @@ static int show_message(unsigned i) {
         return 0;
     }
     free_text();
+    index_let_go(&box->index);
     for_pager = malloc(PAGER_WINDOW + 1024);
     const char *why = for_pager ? render_message(fd, header_only ? MIME_TEXT_HEADER_ONLY : 0, 0, &text) : "not enough memory";
     close(fd);
@@ -420,6 +420,7 @@ static const account_ui_t *start_job(const char *doing) {
     static const account_ui_t ui = { .say = sync_says, .wait = sync_waits, .keys = true };
     memset(&job, 0, sizeof job);
     job.doing = doing;
+    index_let_go(&box->index);          // it needs the memory
     return &ui;
 }
 
@@ -779,6 +780,7 @@ static void ask_send(void) {
 static int write_draft(const char *note, bool fresh) {
     char path[STORE_PATH];
     const char *why;
+    index_let_go(&box->index);
     drafts_path(home, account, draft, path, sizeof path);
     switch (compose_edit(path, draft, note[0] ? note : "Ctrl-Q leaves and asks whether to send", &why)) {
     case COMPOSE_FAILED:
@@ -829,6 +831,7 @@ static int start_writing(int key, uint32_t uid) {
         list_message(&list, account_error());
         return 0;
     }
+    index_let_go(&box->index);
     const char *const self[2] = { s.from[0] ? s.from : NULL, s.user };
     const char *why = drafts_make(home, account, key == 'm' ? DRAFT_NEW : key == 'r' ? DRAFT_REPLY : key == 'g' ? DRAFT_REPLY_ALL : DRAFT_FORWARD,
                                   path, header_only, self, draft, note, sizeof note);
@@ -941,6 +944,7 @@ const char *reader_run(const char *mail, const char *name) {
     box = calloc(1, sizeof *box);
     if (!box)
         return "not enough memory";
+    box->hold = true;
     list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFtTlch?$mrgf");
     list_bind(&list, codes);
     folders_none(&folders, home, account);
@@ -1010,6 +1014,7 @@ const char *reader_run(const char *mail, const char *name) {
         }
     }
     view_close();
+    index_let_go(&box->index);
     free(box);
     return trouble;
 }

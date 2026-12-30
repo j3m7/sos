@@ -1020,6 +1020,19 @@ TEST(the_cards_reads) {
         index_let_go(&ix);
         CHECK_EQ(nfds, 0u);
     }
+    for (int how = 0; how < 3; how++) {             // all at once as it is loaded; or not, as above
+        no_memory = how == 0;
+        bad_read = how == 2 ? 4 : 0, bad_reads = how == 2;
+        index_load_all(path, 5, &ix);
+        no_memory = false;
+        CHECK(!ix.all == (how != 1));
+        bad_read = bad_reads = 0;
+        opened = 0;
+        for (uint32_t uid = 1000; uid; uid--)
+            CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
+        CHECK(how != 1 || !opened);
+        index_let_go(&ix);
+    }
     index_hold(&ix);                                // another in its place meanwhile, it has all of the old one
     CHECK(unlink(path) == 0);
     index_load(path, 5, &other_one);
@@ -1029,6 +1042,7 @@ TEST(the_cards_reads) {
     for (uint32_t uid = 1000; uid; uid--)
         CHECK(index_get(&ix, uid, &r, &header) && r.uid == uid);
     index_let_go(&ix);
+    index_load(path, 5, &ix);
     index_hold(&ix);
     ix.e[0].at = 900;                               // a record that isn't where it was: read anew, and nothing stays open
     CHECK(index_get(&ix, 1, &r, &header) && ix.n == 30);
