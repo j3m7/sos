@@ -283,7 +283,7 @@ static bool print_part(shell_t *sh, ls_job_t *j) {
 
 static void failed(shell_t *sh, ls_job_t *j, const char *why) {
     files_say(sh, true, "ls: ", j->names[j->next], ": ", why, NULL);
-    shell_job_failed(sh);
+    shell_job_failed_whole(sh);
 }
 
 // names[next]: a file is kept, under the name typed; a directory stays in names[] for LS_DIRS; the
@@ -378,8 +378,10 @@ static __attribute__((noinline)) void ls_read(shell_t *sh, ls_job_t *j) {
             keep(j, &st, st.name);
         return;
     }
-    if (err != FS_OK)                           // what was read is still listed
-        failed(sh, j, fs_strerror(err));
+    if (err != FS_OK) {                         // what was read is still listed
+        files_say(sh, true, "ls: ", j->names[j->next], ": ", fs_strerror(err), NULL);
+        shell_job_failed(sh);
+    }
     fs_closedir(&j->dir);
     j->open = false;
     j->next++;
