@@ -23,7 +23,8 @@ Status (2026-12-29): **a design for the user to approve. No code before that,** 
 |---|---|---|
 | `unz_init()` | takes the memory, starts the service | sets up zlib in its own block |
 | `unz_feed()` | gives input, takes output | `gz_feed()` |
-| `unz_finish()`, `unz_reset()` | asks | `gz_finish()`, `gz_reset()` |
+| `unz_finish()` | looks at the last answer | says in each answer whether the data may end there, and if not, why |
+| `unz_reset()` | gives the word | `gz_reset()` |
 | `unz_end()` | ends the service, at any moment | - |
 
 **The one new thing for callers: "not yet".** `unz_feed()` may take nothing and make nothing, and says so (`UNZ_WAIT`). The caller comes back in a later pass. Meanwhile:
@@ -39,17 +40,20 @@ Status (2026-12-29): **a design for the user to approve. No code before that,** 
 
 ### 2.1 One exchange
 
-**Two output buffers of 4 KB, one for input.** So the service decodes the next piece while core 0 writes the last one.
+**Two output buffers of 4 KB, each with an answer of its own beside it, and one buffer for input.** So the service decodes the next piece while core 0 writes the last one.
 
-1. Core 0 copies up to 4 KB of input into the service's block, writes how much it is, and says that there is news.
+1. Core 0 copies up to 4 KB of input into the service's block, writes how much it is, and gives a *word*: core 0 counts its words, and a word is new input, a buffer given back, or a reset.
 2. The service decodes until the input is used up or an output buffer is full. It writes what it took, what it made, whether zlib holds more, how it stands, and the answer's number. Then it wakes core 0.
-3. It goes on with the other buffer if that is free and there is input left. Otherwise it waits for core 0's word on the older answer.
-4. Core 0 takes the answers in order in `unz_feed()`: it checks each (§4) and copies the output to the caller, in several calls if the caller takes less. Then it gives the buffer back, with new input if the last was used up.
+3. It goes on with the other buffer if that is free, and there is input left or zlib holds more. Otherwise it waits for core 0's next word.
+4. Core 0 takes the answers in order in `unz_feed()`: it checks each (§4) and copies the output to the caller, in several calls if the caller takes less. Then it gives the buffer back. New input goes in when the last is used up and the caller has some, at once or much later.
 
 So an answer carries up to 4 KB of output even for `man` and `http`, which take 1 KB at a time.
 
-The service calls nothing but "my answer is there" and "wait for number n". It has no files, no network, no clock and no random numbers. **Whether there is an answer** core 0 learns from the runner's count, not from a word the service writes.
-**A service that waits while core 0 owes it nothing** is ended: nothing would ever wake it.
+The service calls nothing but "my answer is there" and "wait for word n". It has no files, no network, no clock and no random numbers. **Whether there is an answer** core 0 learns from the runner's count, not from a word the service writes.
+
+
+**Waiting is right** when there is nothing to do: no input and nothing held by zlib, or no free buffer. That may last, if a download is slow. **It is a fault** when core 0 has given all its words, no answer lies unread, and input is still not used up: then each side would wait for the other for ever.
+Waiting for any word but the next is a fault too. Such a service is ended.
 
 **It runs on while core 0 reads its answer,** unlike a service that waits for its call (services.md §2). So core 0 copies an answer's few words once and checks the copy, and copies the output once. If the service changes the output meanwhile, it only changes its own wrong output.
 
@@ -133,7 +137,7 @@ content into it anyway. Nothing else is within its reach.
 | it computes without end | after 1 s *of its own time on core 1* for one piece it is ended, with the same message. 4 KB of output take 1 to 2 ms (*board*), so a busy core 1 doesn't end a good one |
 | Ctrl-C, the end of the session, `user del` | the command ends as today, and the service with it |
 | core 1 has to be reset | all on it end. The command says so |
-| it waits, and hasn't answered | ended at once, the same message |
+| it waits although it has work and room (§2.1) | ended at once, the same message |
 | a card job wants core 1 | it is refused and named, as with programs, until step 2 |
 | the card is taken out | the command ends as today, and the service with it |
 
@@ -141,8 +145,8 @@ content into it anyway. Nothing else is within its reach.
 
 ## 6. Time
 
-With two buffers both cores work at once, so the slower side sets the time. For 208 KB that become 567 there are about 139 pieces of output, and 51 times the service waits for new input, 0.46 ms each on an idle board (*board*). *Worked out*, and what is unknown
-is how much the two cores slow each other:
+With two buffers both cores work at once, so the slower side sets the time. For 208 KB that become 567 there are about 139 pieces of output, and 51 times the service waits for new input, 0.46 ms each on an idle board (*board*). *Worked out* for the best case, in which their work
+overlaps fully. How well it does isn't known, nor how much the two cores slow each other:
 
 | | Today (*board*, dev-4, main c4d9f77bd) | Neither slows the other | Both 1.5 times slower | Both 2 times | Both 3 times | 10 % over today at |
 |---|---|---|---|---|---|---|
@@ -150,12 +154,12 @@ is how much the two cores slow each other:
 | `gunzip` to a file | 1.10 s | 0.85 s | 0.99 s | 1.13 s | 1.41 s | 2.3 times |
 | `tar xf`, 30 files | 1.40 s | 1.15 s | 1.29 s | 1.43 s | 1.71 s | 2.4 times |
 
-"Slower" holds only while the service runs. **Expected: 1.5 times,** so all three somewhat faster than today. That is a guess. A hash on core 0 took 3.4 times as long beside a computing script (*board*, 2026-12-08, in the slower flash mode), so it can also come out worse
+"Slower" holds only while the service runs. Full overlap is least likely in the first row, where both sides have about the same to do: without any it would be 0.63 s before the cores slow each other. **Expected: 1.5 times,** so all three somewhat faster than today. That is a guess. A hash on core 0 took 3.4 times as long beside a computing script (*board*, 2026-12-08, in the slower flash mode), so it can also come out worse
 than the limit. PR 3 measures it before anything else.
 
 **With one buffer** `gunzip -c` into `wc` would be 16 % slower even if nobody slowed the other. So the second one is there from the start.
 
-**Not in these figures:** the copies, a busy main loop (each exchange then waits longer), the start, and how much both cores slow each other through the flash's cache. Main has a faster flash mode since, so today's column is measured again first. Web answers and `man
+**Not in these figures:** the copies, a busy main loop (each exchange then waits longer), and the launch of core 1. Main has a faster flash mode since, so today's column is measured again first. Web answers and `man
 install` have no estimate; both are measured.
 
 **A start** clears 24 KB of SRAM and 32 of PSRAM: about 3 ms (*worked out*). Launching core 1 when it is parked comes on top and isn't measured. A command with many small files starts one service for all of them (`unz_reset()`).
@@ -176,8 +180,8 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 | Where | What |
 |---|---|
 | PC | `test_gz` through the exchange, every size of piece; the same output and the same error as `gz.c` for each damaged file in the corpus. A fuzzer that plays the service and answers anything at any time: core 0 never reads or writes outside, and never waits for ever |
-| QEMU | the real switch: a service that reads and writes a neighbour, core 0, its own record; one that waits without an answer; one ended at every instruction; a reset with one at work |
-| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; a reset with answers owed; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
+| QEMU | the real switch: a service that reads and writes a neighbour, core 0, its own record; one that waits although it has work; one ended at every instruction; a reset with one at work |
+| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; a reset with answers owed; a pipe that stays silent for a minute; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
 
 **Each protection is taken out once** to see its test fail.
 
