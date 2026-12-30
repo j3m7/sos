@@ -6169,6 +6169,84 @@ TEST(a_remembered_directory_is_renamed) {
     }
 }
 
+// `levels` directories below each other from "/", each name `len` bytes; the path into `p`.
+static void deep_dirs(char *p, unsigned levels, size_t len) {
+    *p = 0;
+    for (unsigned i = 0; i < levels; i++) {
+        size_t o = strlen(p);
+        p[o] = '/';
+        memset(p + o + 1, 'a' + (int)i, len);
+        p[o + 1 + len] = 0;
+        CHECK_EQ(fs_mkdir(&FS_USER, p), FS_OK);
+    }
+}
+
+// The card reads of asking for `path` again, with the Pico 2 W's cache.
+static unsigned reads_again(const char *path) {
+    CHECK_EQ(stat_as(&FS_USER, path), FS_OK);
+    uint64_t from = rd.reads;
+    CHECK_EQ(stat_as(&FS_USER, path), FS_OK);
+    return (unsigned)(rd.reads - from);
+}
+
+// How long a name and how deep a path is remembered (#1737): up to 64 bytes and 16 directories. Past
+// either, each directory is read again, and the answer is as right.
+TEST(remembered_directories_have_two_limits) {
+    static const struct { unsigned levels; size_t len; bool kept; } c[] = {
+        { 7, 25, true }, { 7, 26, true }, { 7, 64, true }, { 7, 65, false },
+        { 16, 1, true }, { 17, 1, false }, { 24, 1, false },
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+        setup();
+        char p[FS_EXT4_PATH_MAX], q[FS_EXT4_PATH_MAX];
+        deep_dirs(p, c[i].levels, c[i].len);
+        uint32_t blocks = rd.bd.bc->cnt;
+        rd.bd.bc->cnt = 8;
+        fs_ext4_check_names = false;            // its own reads aside
+        unsigned n = reads_again(p);            // the last is a directory too, and counts
+        printf("  %u levels, names of %u: %u reads\n", c[i].levels, (unsigned)c[i].len, n);
+        CHECK(c[i].kept ? n <= 2 : n >= c[i].levels - 1);
+        rd.bd.bc->cnt = blocks;
+        // A right taken near the top counts below at once, and the rename of that directory too.
+        size_t two = 2 * (c[i].len + 1);
+        snprintf(q, sizeof q, "%.*s", (int)two, p);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, q, 0700), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, p), FS_ACCES);
+        CHECK_EQ(stat_as(&FS_SYSTEM, p), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, q, 0755), FS_OK);
+        CHECK_EQ(stat_as(&OTHER_USER, p), FS_OK);
+        CHECK_EQ(fs_rename(&FS_USER, q, "/moved", 0), FS_OK);
+        CHECK_EQ(stat_as(&FS_USER, p), FS_NOPATH);
+        snprintf(q, sizeof q, "/moved%s", p + two);
+        CHECK_EQ(stat_as(&FS_USER, q), FS_OK);
+        remembered_done();
+    }
+}
+
+// Two names of 64 bytes that differ in the last one, and one of 65 that begins as they do.
+TEST(remembered_long_names_are_told_apart) {
+    setup();
+    fs_ext4_check_names = false;
+    char name[3][72], path[sizeof name + 16];
+    for (int i = 0; i < 3; i++) {
+        size_t len = i < 2 ? 64 : 65;
+        name[i][0] = '/';
+        memset(name[i] + 1, 'n', len);
+        name[i][len] = (char)('0' + i);
+        name[i][len + 1] = 0;
+        CHECK_EQ(fs_mkdir(&FS_USER, name[i]), FS_OK);
+        snprintf(path, sizeof path, "%s/f%d", name[i], i);
+        CHECK_EQ(write_file(path, "", 0), FS_OK);
+    }
+    for (int round = 0; round < 2; round++)
+        for (int i = 0; i < 3; i++)
+            for (int f = 0; f < 3; f++) {
+                snprintf(path, sizeof path, "%s/f%d", name[i], f);
+                CHECK_EQ(stat_as(&FS_USER, path), f == i ? FS_OK : FS_NOENT);
+            }
+    remembered_done();
+}
+
 // Removed, its inode goes to whatever is made next: a file, or a directory by another name.
 TEST(a_remembered_directorys_inode_is_used_again) {
     for (int m = 0; m < 2; m++) {
@@ -6516,6 +6594,8 @@ TEST_MAIN(
     RUN(a_remembered_directory_under_a_files_name);
     RUN(a_files_name_with_another_inode_is_refused);
     RUN(a_remembered_directory_is_renamed);
+    RUN(remembered_directories_have_two_limits);
+    RUN(remembered_long_names_are_told_apart);
     RUN(a_remembered_directorys_inode_is_used_again);
     RUN(a_remembered_directory_is_of_its_card);
     RUN(a_remembered_directory_of_a_lost_group_is_gone);
