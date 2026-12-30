@@ -12,7 +12,7 @@ _Static_assert(LOOP_PARTS <= 64, "a bit a part in `told`");
 
 const char *loophold_name(unsigned part) {
     static const char *const names[] = {
-#define LOOPHOLD_NAME(id, name) [LOOP_##id] = name,
+#define LOOPHOLD_NAME(id, name) [LOOP_##id] = (name),
         LOOPHOLD_PARTS(LOOPHOLD_NAME)
 #undef LOOPHOLD_NAME
     };
@@ -53,7 +53,7 @@ bool loophold_end(loophold_t *h, uint32_t now_us, uint32_t now_min, char line[LO
     loophold_mark(h, LOOP_SLEEP, now_us);
     if (h->held_us <= LOOPHOLD_US)
         return false;
-    unsigned p = h->most_part;
+    unsigned p = h->most_part < LOOP_PARTS ? h->most_part : LOOP_START;
     h->last_part = (uint8_t)p;
     h->last_ms = h->held_us / 1000;
     h->last_min = now_min;
