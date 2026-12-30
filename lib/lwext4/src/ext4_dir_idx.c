@@ -556,6 +556,19 @@ static bool dx_path_has(const struct ext4_dir_idx_block *dx_blks,
 	return false;
 }
 
+/* Where a directory's block `iblock` is, as its index names it. A block past
+ * the directory's end is a damaged index; any other error is passed on. */
+static int dx_named_block(struct ext4_inode_ref *ref, uint32_t iblock,
+			  ext4_fsblk_t *fblk)
+{
+	struct ext4_sblock *sb = &ref->fs->sb;
+
+	if (iblock >= ext4_inode_get_size(sb, ref->inode) /
+			      ext4_sb_get_block_size(sb))
+		return EXT4_ERR_BAD_DX_DIR;
+	return ext4_fs_get_inode_dblk_idx(ref, iblock, fblk, false);
+}
+
 /* The entries an index node has room for: the root's, or a lower one's. */
 static uint32_t dx_node_space(struct ext4_sblock *sb, bool root)
 {
@@ -664,7 +677,7 @@ static int ext4_dir_dx_get_leaf(struct ext4_hash_info *hinfo,
 
 		ind_level--;
 
-		r = ext4_fs_get_inode_dblk_idx(inode_ref, n_blk, &fblk, false);
+		r = dx_named_block(inode_ref, n_blk, &fblk);
 		if (r != EOK)
 			return r;
 		/* Changed by SOS: a node is in the path once. */
@@ -749,7 +762,7 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 	/* Fill new path */
 	while (num_handles--) {
 		uint32_t blk = ext4_dir_dx_entry_get_block(p->position);
-		r = ext4_fs_get_inode_dblk_idx(inode_ref, blk, &blk_adr, false);
+		r = dx_named_block(inode_ref, blk, &blk_adr);
 		if (r != EOK)
 			return r;
 		/* Changed by SOS: a node is in the path once. */
@@ -851,8 +864,10 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 	rc = ext4_dir_dx_get_leaf(&hinfo, inode_ref, &root_block, &dx_block,
 				  dx_blocks);
 	if (rc != EOK) {
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a failed read
+		 * or no memory is passed on, not taken for a damaged index. */
 		ext4_block_set(fs->bdev, &root_block);
-		return EXT4_ERR_BAD_DX_DIR;
+		return rc;
 	}
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no more leaves than the
@@ -912,7 +927,7 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 		/* check if the next block could be checked */
 		rc = ext4_dir_dx_next_block(inode_ref, hinfo.hash, dx_block,
 					    &dx_blocks[0]);
-		if (rc < 0)
+		if (rc != EOK && rc != ENOENT)
 			goto cleanup;
 	} while (rc == ENOENT);
 
@@ -1503,9 +1518,10 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 
 	r = ext4_dir_dx_get_leaf(&hinfo, parent, &root_blk, &dx_blk, dx_blks);
 	if (r != EOK) {
-		/* No path was set up, only the root is held */
+		/* No path was set up, only the root is held. Changed by SOS:
+		 * as in a lookup, the error is passed on. */
 		ext4_block_set(fs->bdev, &root_blk);
-		return EXT4_ERR_BAD_DX_DIR;
+		return r;
 	}
 
 	/* Try to insert to existing data block */
