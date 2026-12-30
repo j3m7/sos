@@ -92,6 +92,9 @@
 #include "core/settings.h"
 #include "core/slot.h"
 #include "core/stackmon.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/version.h"
 #include "core/wdog.h"
 #include "edit/edit.h"
@@ -2775,6 +2778,14 @@ static void run_reboot(shell_t *sh, char *args) {
     (void)args;
     if (!restart_allowed(sh, "reboot"))
         return;
+#ifdef SOS_UPDATE_INSTALL
+    const char *no = updrun_no_restart();
+    if (no) {
+        shell_eprintf(sh, "reboot: %s\n", no);
+        shell_job_failed(sh);
+        return;
+    }
+#endif
 #if SOS_HAVE_FILES
     unsigned up_s;
     if (cron_reboot_refused(sh, &up_s)) {      // a scheduled task, soon after boot (#769)

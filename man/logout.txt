@@ -8,13 +8,13 @@ SYNOPSIS
     logout <n> | d<n>    (root)
 
 DESCRIPTION
-    Over SSH, ends the session. On the console, locks it: it asks for the
-    console password again before taking any command (not possible while no
-    password is set). The console also locks itself when the USB terminal
-    stays disconnected for a second (the terminal program drops DTR or the
-    cable is unplugged; a shorter drop, as around a port being reopened,
-    doesn't lock) and after 10 minutes with nothing typed. The command
-    history of the session is wiped.
+    Over SSH, ends the session; lines typed or pasted behind it don't run.
+    On the console, locks it: it asks for the console password again before
+    taking any command (not possible while no password is set). The console
+    also locks itself when the USB terminal stays disconnected for a second
+    (the terminal program drops DTR or the cable is unplugged; a shorter
+    drop, as around a port being reopened, doesn't lock) and after 10
+    minutes with nothing typed. The command history of the session is wiped.
 
     A command still running when the console locks itself goes on behind
     the lock: a copy, tar, 'sd test', a Lua script, the chat, the editor, or

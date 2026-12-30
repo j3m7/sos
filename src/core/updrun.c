@@ -50,6 +50,11 @@ static uint8_t had;                     // UPDTRIAL_HAD_*, on trial
 bool updrun_on_trial(void) { return on_trial; }
 bool updrun_damaged(void) { return damaged; }
 
+const char *updrun_no_restart(void) {
+    return damaged ? "the firmware in flash is damaged, and a restart might find none: flash the "
+                     "board over USB" : NULL;
+}
+
 static uint32_t offset_of(slot_id_t slot) {
     return slot == SLOT_B ? SLOT_B_OFFSET : SLOT_A_OFFSET;
 }

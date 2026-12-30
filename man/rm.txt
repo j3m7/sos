@@ -50,8 +50,9 @@ DESCRIPTION
 
     Refused, each path before anything of it is deleted (the other paths
     still go):
-        /, the working directory and anything above it, in any spelling
-          ('.', '..');
+        a path whose last part is '.' or '..', as on Linux ('rm -r proj/old/..'
+          would be all of proj);
+        /, the working directory and anything above it, in any spelling;
         your home directory and anything above it, and with 'sudo' root's: a
           file or directory called ~ is removed with 'rm -r ./~';
         a directory (with -r, a tree) holding another session's working

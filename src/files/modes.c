@@ -321,7 +321,10 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
         switch (e) {
         case WALK_FILE:
         case WALK_ENTER:
-            if (top)
+            if (top && e == WALK_FILE && path_names_dir(j->arg[j->cur])) {
+                say(sh, j, j->arg[j->cur], fs_strerror(FS_NOTDIR));
+                j->failed = true;
+            } else if (top)
                 change_top(sh, j, &st);
             else
                 change(sh, j, walk_path(&j->walk), &st);
