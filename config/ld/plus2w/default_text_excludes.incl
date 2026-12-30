@@ -92,15 +92,12 @@ sos_hot_lua_start = .;
     *libc_a-strchr*.o(.text .text.*)
 sos_hot_lua_end = .;
 
-/* Reading and writing files, listing directories: the card, its cipher, ext4, ls */
+/* Reading and writing files, listing directories: the card, ext4, ls. (Its cipher is in RAM, see below.) */
 sos_hot_files_start = .;
-    *thumb2-aes-asm_c.c.o(.text.AES_decrypt_block .text.AES_decrypt_block.*)
-    *thumb2-aes-asm_c.c.o(.text.AES_ECB_decrypt .text.AES_ECB_decrypt.*)
-    *thumb2-aes-asm_c.c.o(.text.AES_encrypt_block .text.AES_encrypt_block.*)
-    *thumb2-aes-asm_c.c.o(.text.AES_ECB_encrypt .text.AES_ECB_encrypt.*)
-    *aes.c.o(.text.AesXtsDecryptUpdate_sw .text.AesXtsDecryptUpdate_sw.*)
-    *aes.c.o(.text.wc_AesXtsDecryptSector .text.wc_AesXtsDecryptSector.*)
-    *aes.c.o(.text.wc_AesXtsDecrypt .text.wc_AesXtsDecrypt.*)
+    /* AES was here, and at the end, until it went to RAM. The gaps keep its neighbours where they were in the cache, and
+     * the speeds measured for them (docs/design/code-placement.md §2). A function added to the group can take from a
+     * gap; when the groups are next laid out anew, the gaps can go. */
+    . = . + 3284;
     *sdcrypt.c.o(.text.sdcrypt_decrypt .text.sdcrypt_decrypt.*)
     *crc.c.o(.text.crc16ibm_3740_word .text.crc16ibm_3740_word.*)
     *timer.c.o(.text.time_us_64 .text.time_us_64.*)
@@ -144,11 +141,9 @@ sos_hot_files_start = .;
     *printf.c.o(.text._ntoa_format .text._ntoa_format.*)
     *ls.c.o(.text.long_text .text.long_text.*)
     *timeconv.c.o(.text.timeconv_to_cal .text.timeconv_to_cal.*)
-    /* Encrypting: last, so that the rest keeps its places, and clear of the AES block above in the cache */
-    *aes.c.o(.text.wc_AesXtsEncryptSector .text.wc_AesXtsEncryptSector.*)
-    *aes.c.o(.text.wc_AesXtsEncrypt .text.wc_AesXtsEncrypt.*)
+    . = . + 988;
     *sdcrypt.c.o(.text.sdcrypt_encrypt .text.sdcrypt_encrypt.*)
-    *thumb2-aes-asm_c.c.o(.rodata.L_AES_Thumb2_te_data .rodata.L_AES_Thumb2_te_data.*)
+    . = . + 1028;
 sos_hot_files_end = .;
 
 /* C's maths library goes to RAM (the next line, the SDK's). Not these files of it, which only Python uses
@@ -170,4 +165,10 @@ sos_hot_files_end = .;
 *libm.a:libm_a-wr_lgamma.o(.text .text.* .rodata .rodata.*)
 *libm.a:libm_a-w_tgamma.o(.text .text.* .rodata .rodata.*)
 
-*(EXCLUDE_FILE(*libgcc.a: *libm.a:) .text*)
+/* AES runs from RAM (docs/design/code-placement.md §2): what GCM and XTS do for every block. The rest of its two
+ * files stays in flash: here, all but the XTS functions of aes.c, and the parts of the assembly that neither needs.
+ * What isn't named goes to RAM; cmake/aes-place.cmake checks both. */
+*aes.c.o(.text .text.[!w]* .text.wc_[!A]* .text.wc_Aes[!X]* .text.wc_AesXts[!DE]*)
+*thumb2-aes-asm_c.c.o(.text .text.AES_set_encrypt_key .text.AES_invert_key .text.AES_CBC_* .text.AES_CTR_*)
+
+*(EXCLUDE_FILE(*libgcc.a: *libm.a: *aes.c.o *thumb2-aes-asm_c.c.o) .text*)
