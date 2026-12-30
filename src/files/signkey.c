@@ -158,6 +158,14 @@ static void cmd_signkey(shell_t *sh, int argc, char **argv) {
         heap_release(HEAP_FILES, j);
         return;
     }
+    // Before a key is made: `signkey new nosuch/../k` writes nothing.
+    fs_err_t walk = making ? asdir_dots(files_cred(sh), sh->cwd, name) : FS_OK;
+    if (walk != FS_OK) {
+        files_say(sh, 1, "signkey: ", name, ": ", fs_strerror(walk), NULL);
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
     memcpy(j->name, name, n);
     j->what = making ? NEW : public ? PUBLIC : HASH;
     j->state = making ? MAKE : READ;

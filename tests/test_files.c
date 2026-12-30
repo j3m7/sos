@@ -743,8 +743,7 @@ TEST(a_trailing_slash_means_a_directory) {
         {"echo hi | tee backup/", "backup/: is a directory\n"},
         // mkdir: cannot create directory 'new/.': No such file or directory
         {"mkdir new/.", "mkdir: new/.: no such file\n"},
-        // Not Linux's words (there is no nodir): ".." is taken off as text.
-        {"mkdir nodir/..", "mkdir: nodir/..: already exists\n"},
+        {"mkdir nodir/..", "mkdir: nodir/..: no such file\n"},
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         slash_card();
@@ -970,6 +969,8 @@ TEST(a_dotdot_after_what_is_no_directory_is_refused) {
         {"mv a a/../b", "mv: a/../b: not a directory\n"},
         {"mv nodir/../a new", "mv: nodir/../a: no such file\n"},
         {"cp a nodir/../b", "cp: nodir/../b: no such file\n"},
+        {"cp nodir/../a a", "cp: nodir/../a: no such file\n"},
+        {"mv a b nodir/../p", "mv: nodir/../p: no such file\n"},
         {"cp nodir/../a new", "cp: nodir/../a: no such file\n"},
         {"cat d/nodir/../../a", "cat: d/nodir/../../a: no such file\n"},
         {"mkdir nodir/../new", "mkdir: nodir/../new: no such file\n"},

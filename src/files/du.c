@@ -56,6 +56,7 @@ typedef struct {
     unsigned files, dirs, unread;   // this argument's
     files_hold_t hold;
     const fs_cred_t *who;       // the shell's (files_cred()): every walk is made as it
+    bool unchecked;             // the argument's ".." hasn't been looked at yet
 } du_job_t;
 
 static uint64_t round_up(uint64_t n, uint32_t cluster) {
@@ -125,6 +126,7 @@ static __attribute__((noinline)) void start_walk(du_job_t *j) {
     char path[PATH_LEN];
     path_resolve(j->cwd, j->arg[j->cur], path, sizeof(path));
     walk_start(&j->walk, j->who, path);
+    j->unchecked = true;
 }
 
 // Start the next argument's walk; false when there is none.
@@ -220,6 +222,18 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
     for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
         if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
+        if (j->unchecked) {
+            // A path whose ".." can't be followed (asdir.h) is said and left out, one a round.
+            j->unchecked = false;
+            fs_err_t walk = asdir_dots(j->who, j->cwd, j->arg[j->cur]);
+            if (walk != FS_OK) {
+                say_error(sh, j->arg[j->cur], NULL, fs_strerror(walk));
+                j->failed = true;
+                if (!next_arg(j))
+                    return du_end(sh, j, NULL);
+                continue;
+            }
+        }
         fs_stat_t st;
         int err;
         int before = walk_depth(&j->walk);
@@ -340,23 +354,6 @@ static void run_du(shell_t *sh, int argc, char **argv) {
     j->cluster = vol.unit;
     j->cur = 0;
     j->who = files_cred(sh);
-    // A path whose ".." can't be followed (asdir.h) is said and left out; the rest are walked.
-    int n = 0;
-    for (int k = 0; k < j->nargs; k++) {
-        fs_err_t walk = asdir_dots(j->who, j->cwd, j->arg[k]);
-        if (walk == FS_OK) {
-            j->arg[n++] = j->arg[k];
-        } else {
-            files_say(sh, true, "du: ", j->arg[k], ": ", fs_strerror(walk), NULL);
-            shell_job_failed(sh);
-        }
-    }
-    j->nargs = n;
-    if (!n) {
-        heap_release(HEAP_FILES, (void *)names);
-        heap_release(HEAP_FILES, j);
-        return;
-    }
     start_walk(j);
     j->hold = files_hold();
     shell_run_job(sh, du_step, j);

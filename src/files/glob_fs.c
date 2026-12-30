@@ -63,17 +63,18 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
         return GLOB_OPEN_NONE;              // too long to be a name anything could open
     if (too_slow(r))
         return GLOB_OPEN_FAILED;
-    if (asdir_dots(files_cred(r->sh), r->sh->cwd, path) != FS_OK)
-        return GLOB_OPEN_NONE;              // "nosuch/../*" matches nothing
     // Read as the shell: the cred says whose handle it is (§4.6 rule 4); reading needs no right.
-    fs_err_t err = fs_opendir(&r->dir, files_cred(r->sh), r->path);
+    const fs_cred_t *who = files_cred(r->sh);
+    fs_err_t err = asdir_dots(who, r->sh->cwd, path);   // "nosuch/../*" matches nothing
+    if (err == FS_OK)
+        err = fs_opendir(&r->dir, who, r->path);
     r->open = err == FS_OK;
     if (err == FS_OK)
         return GLOB_OPEN_OK;
     // Not there, or a file, itself or on the way (FS_NOTDIR); or a name the layer refuses
     // (FS_INVAL, FS_NAMETOOLONG), as FatFs's FR_INVALID_NAME was taken.
     if (err == FS_NOPATH || err == FS_NOTDIR || err == FS_NOENT || err == FS_INVAL ||
-        err == FS_NAMETOOLONG)
+        err == FS_NAMETOOLONG || (err == FS_ACCES && strstr(path, "..")))
         return GLOB_OPEN_NONE;
     failed(r, fs_strerror(err));
     return GLOB_OPEN_FAILED;

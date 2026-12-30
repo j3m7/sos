@@ -602,8 +602,7 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    // "x/." and "x/.." are never a new name. ('..' is taken off as text: "nodir/.." says the
-    // directory exists, where Linux says there is no nodir. Nothing is made either way.)
+    // "x/." and "x/.." are never a new name.
     fs_err_t err = asdir_dots(files_cred(sh), dir, arg);
     if (err != FS_OK) {
     } else if (path_ends_in_dots(arg)) {
@@ -706,7 +705,13 @@ static bool sources_fit(shell_t *sh, const char *cmd, int argc, char **argv) {
         shell_job_failed(sh);
         return false;
     }
-    if (asdir_dots(files_cred(sh), sh->cwd, to) != FS_OK || !is_dir(files_cred(sh), dir)) {
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, to);
+    if (walk != FS_OK) {
+        files_say(sh, true, cmd, ": ", to, ": ", fs_strerror(walk), NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    if (!is_dir(files_cred(sh), dir)) {
         files_say(sh, true, cmd, ": ", to, ": not a directory (several sources go into one)",
                   NULL);
         shell_job_failed(sh);
@@ -1180,6 +1185,13 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     char src[PATH_LEN];
     if (!path_resolve(j->dir, a, src, sizeof(src))) {
         files_say(sh, true, "cp: ", a, ": path too long", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    // The source's ".." first: what follows would speak of the path as resolved.
+    fs_err_t walk = asdir_dots(who, j->dir, a);
+    if (walk != FS_OK) {
+        files_say(sh, true, "cp: ", a, ": ", fs_strerror(walk), NULL);
         shell_job_failed(sh);
         return false;
     }

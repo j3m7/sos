@@ -61,20 +61,24 @@ static __attribute__((unused)) fs_err_t asdir_dots(const fs_cred_t *who, const c
     return FS_OK;
 }
 
-// asdir_dots(), then FS_NOTDIR if `typed` names a directory (path_names_dir()) and `path`, what it
-// resolved to, is there and isn't one (a symbolic link isn't: none is followed). A path that is
-// missing, or can't be looked up, is for the call that follows to report. Not inlined: the
-// fs_stat_t (296 bytes) is this frame's alone.
-static __attribute__((noinline, unused)) fs_err_t asdir_check(const fs_cred_t *who,
-                                                              const char *cwd, const char *typed,
-                                                              const char *path) {
+// asdir_names_dir()'s fs_stat_t (296 bytes) is its frame's alone, not under asdir_dots().
+static __attribute__((noinline, unused)) fs_err_t asdir_names_dir(const fs_cred_t *who,
+                                                                  const char *path) {
     fs_stat_t st;
-    fs_err_t err = asdir_dots(who, cwd, typed);
-    if (err != FS_OK)
-        return err;
-    if (!path_names_dir(typed) || fs_stat(who, path, &st) != FS_OK || st.kind == FS_KIND_DIR)
+    if (fs_stat(who, path, &st) != FS_OK || st.kind == FS_KIND_DIR)
         return FS_OK;
     return FS_NOTDIR;
+}
+
+// asdir_dots(), then FS_NOTDIR if `typed` names a directory (path_names_dir()) and `path`, what it
+// resolved to, is there and isn't one (a symbolic link isn't: none is followed). A path that is
+// missing, or can't be looked up, is for the call that follows to report.
+static __attribute__((unused)) fs_err_t asdir_check(const fs_cred_t *who, const char *cwd,
+                                                    const char *typed, const char *path) {
+    fs_err_t err = asdir_dots(who, cwd, typed);
+    if (err != FS_OK || !path_names_dir(typed))
+        return err;
+    return asdir_names_dir(who, path);
 }
 
 #endif
