@@ -160,8 +160,9 @@ status, and this note is what it needs first.
    unless it says `set -e`, and even then goes on after `a && b` whose `a` failed. `|| true` allows a failure;
    `true` and `false` become commands.
 4. **`$?` is the last status**, 0 or 1, and there is no other variable. `echo '$?'` prints the characters.
-5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Open; recommended: it doesn't start, as `b` may
-   delete what `a` was still writing.
+5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Here the rest of the line ends with it (the user's
+   decision), as `b` may delete what `a` was still writing. The notice says what was left out:
+   `[1] stopped: tar cf big.tar x; not run: rm -r x`.
 6. **`a &&` at the end of a line** is refused. A line is always one line.
 7. **A command, option or word that SOS doesn't have ends the whole line**, with a message (the user's decision). What comes after
    `||` or `;` doesn't run: SOS has fewer commands and options than Linux, so `cmp -s a b || rm b` copied from there
