@@ -818,6 +818,9 @@ TEST(mv_replaces_a_file_unless_n) {
     CHECK(strstr(out, "mv: nosuch") != NULL && failed_calls == 1);
     run("mv -n a a");
     CHECK_OUT("");
+    failed_calls = 0;
+    run("mv -n d d");                       // a directory into itself is refused, -n or not
+    CHECK(failed_calls == 1 && card_has("/d/f"));
     run("mv a a");                          // 'a' and 'a' are the same file
     CHECK_OUT("mv: a: source and destination are the same\n");
     CHECK(card_is("/a", "new"));
@@ -844,6 +847,25 @@ TEST(mv_several_into_a_directory_replaces_the_names_there) {
     run("mv a b p");
     CHECK_OUT("mv: a to /p/a: is a directory\n");
     CHECK(card_is("/a", "new") && card_is("/p/b", "old") && failed_calls == 1);
+}
+
+// Two sources of one name: the second would replace what the first put there, and that would be
+// nowhere. GNU mv: "will not overwrite just-created". One that didn't move is in no one's way.
+TEST(mv_several_of_one_name_keeps_both) {
+    mv_card();
+    card_add("/d/a", false, "second");
+    failed_calls = 0;
+    run("mv a d/a p");
+    CHECK_OUT("mv: d/a: not moved over /p/a, moved there just now\n");
+    CHECK(card_is("/p/a", "new") && card_is("/d/a", "second") && failed_calls == 1);
+    mv_card();
+    card_add("/d/a", false, "second");
+    run("mv nosuch/a d/a p");
+    CHECK(card_is("/p/a", "second") && !card_has("/d/a"));
+    mv_card();
+    card_add("/d/a", false, "second");
+    run("mv -n a d/a p");
+    CHECK(card_is("/p/a", "new") && card_is("/d/a", "second"));
 }
 
 TEST(mv_replaces_no_directory_and_no_file_by_one) {
@@ -2838,6 +2860,7 @@ TEST_MAIN(
     RUN(cp_into_a_directory_with_a_space);
     RUN(mv_replaces_a_file_unless_n);
     RUN(mv_several_into_a_directory_replaces_the_names_there);
+    RUN(mv_several_of_one_name_keeps_both);
     RUN(mv_replaces_no_directory_and_no_file_by_one);
     RUN(mv_that_fails_leaves_both_files);
     RUN(mv_replaces_by_the_directorys_permission);

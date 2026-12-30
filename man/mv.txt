@@ -34,8 +34,11 @@ DESCRIPTION
     power cut leaves the old file there or the new one. Nothing is asked,
     also for a file without write permission; -n keeps what is there, -f
     (the default) replaces. In a sticky directory such as /var/inbox only
-    its owner and root replace a file. A file another command has open
-    can't be replaced ('in use by another command').
+    its owner and root replace a file. A file another command is writing
+    can't be replaced ('in use by another command'), nor one it is
+    reading, but by root or the file's owner: then that reader loses it,
+    as with rm.
+    Of several sources with one name only the first is moved.
     A directory is never replaced, not even an empty one (Linux's mv does
     that one).
     A directory with all the subdirectories it can hold (64997) takes no

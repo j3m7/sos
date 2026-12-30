@@ -679,15 +679,32 @@ typedef struct {
     int n, next;                // sources names[0 .. n), the destination names[n]
     files_hold_t hold;          // the files hold (files.h), given back at the end
     bool keep;                  // -n: nothing that is there is replaced
+    uint32_t moved[8];          // the sources that moved, a bit each
 } mv_job_t;
 
-static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, bool many,
-                   bool keep) {
+#define MV_MARKS 256            // sources moved[] has a bit for
+
+// Whether a source before names[k] that moved, or may have, has `src`'s name: moved into the same
+// directory, what it put there would be replaced, and be nowhere.
+static __attribute__((noinline)) bool mv_name_taken(const mv_job_t *j, int k, const char *src) {
+    char other[PATH_LEN];
+    for (int i = 0; i < k; i++)
+        if ((i >= MV_MARKS || (j->moved[i / 32] >> (i % 32) & 1u)) &&
+            path_resolve(j->dir, j->names[i], other, sizeof(other)) &&
+            !strcmp(path_basename(other), path_basename(src)))
+            return true;
+    return false;
+}
+
+// Source `k` of the job; true if it moved.
+static bool mv_one(shell_t *sh, mv_job_t *j, int k) {
+    const char *cwd = j->dir, *a = j->names[k], *b = j->names[j->n];
+    bool many = j->n > 1, keep = j->keep;
     char src[PATH_LEN], dst[PATH_LEN];
     if (!path_resolve(cwd, a, src, sizeof(src))) {
         files_say(sh, true, "mv: ", a, ": path too long", NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     // Nothing is moved by the name "." or "..": `mv d/typo/.. x` would move d.
     fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), a, src);
@@ -696,17 +713,24 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
                   as_typed == FS_INVAL ? "'.' and '..' can't be moved" : fs_strerror(as_typed),
                   NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     samepath_t same;
     samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
     if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss))
-        return;
+        return false;
+    if (many && mv_name_taken(j, k, src)) {
+        // As GNU mv: "will not overwrite just-created".
+        files_say(sh, true, "mv: ", a, ": not moved over ", dst, ", moved there just now", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
     // -n: a name that is taken is left, and that is no failure (as GNU mv). A missing source
     // still is one, and so is a directory into itself.
-    if (keep && ss.found && (same == SAMEPATH_APART || same == SAMEPATH_SAME) &&
+    if (keep && ss.found &&
+        (same == SAMEPATH_APART || (same == SAMEPATH_SAME && ss.st.kind != FS_KIND_DIR)) &&
         kind_at(files_cred(sh), dst) >= 0)
-        return;
+        return false;
     files_note_change(sh, src);
     files_note_change(sh, dst);
     // A directory moved into itself would be lost (FatFs did so, #492; the layer refuses it as
@@ -716,7 +740,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     if (refused) {
         files_say(sh, true, "mv: ", a, ": ", refused, NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     // A directory someone works in, as rm refuses it: this shell's working directory or one
     // above it (`mv ../* /x` from /a/b), another shell's, a running script's.
@@ -727,7 +751,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
         files_say(sh, true, "mv: ", a, ": ", refused, who ? " (" : "", who ? who : "",
                   who ? ")" : "", NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     // A file at dst is replaced by the one rename, so that a cut or a failure leaves the old file
     // or the new one there. Nothing is asked, also for a file without write permission: it is the
@@ -735,7 +759,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     // rename itself refuses a name taken since the look above.
     fs_err_t err = fs_rename(files_cred(sh), src, dst, keep ? 0 : FS_RENAME_REPLACE);
     if (keep && err == FS_EXIST)
-        return;
+        return false;
     if (err != FS_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
         // resolved, so a move into a directory shows the name it would have taken.
@@ -745,6 +769,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
                   NULL);
         shell_job_failed(sh);
     }
+    return err == FS_OK;
 }
 
 static bool mv_step(shell_t *sh, void *arg, bool cancel) {
@@ -757,8 +782,9 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
          k++) {
         if (!shell_job_room(sh, 3 * PATH_LEN))
             return true;                    // wait for the client to read
-        const char *a = j->names[j->next++];
-        mv_one(sh, j->dir, a, j->names[j->n], j->n > 1, j->keep);
+        int at = j->next++;
+        if (mv_one(sh, j, at) && at < MV_MARKS)
+            j->moved[at / 32] |= 1u << (at % 32);
     }
     if (stop) {
         not_reached(sh, "mv", stop, j->n - j->next, "source", "sources");
