@@ -360,6 +360,7 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "not approved\n");
+        shell_job_failed(sh);
         return;
     }
     if (shell_change_failed(sh, certstore_pin(pending_hash)))

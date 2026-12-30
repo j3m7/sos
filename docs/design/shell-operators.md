@@ -91,7 +91,8 @@ split, looked up and checked for rights **when the part starts**, as sh does it.
 **At the prompt** the parts run one after another as lines typed in a row do, without a prompt between them.
 They count as lines for what one pass of the main loop may run, a part waits for a slow client's output as a typed line does,
 and Ctrl-C is read between two parts. So a question (`pkg update && pkg install x`) and a full-screen program (`make && edit log`) work in any
-part. The history, `jobs` and `ps` show the line as typed. `fg` works only as a line's last part, as it takes the
+part. The history has the line as typed; `jobs`, `ps` and the notice of
+a stopped job name the part that runs, as the rest never goes with it. `fg` works only as a line's last part, as it takes the
 place of the line that runs.
 
 What is typed while the line runs is kept for after it. When a later part asks a question, what was typed

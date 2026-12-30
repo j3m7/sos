@@ -1517,6 +1517,7 @@ static void adopt_now(shell_t *sh, bool lost);
 static void adopt_answered(shell_t *sh, char *answer, void *arg) {
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "not adopted\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_card_changed((uint32_t)(uintptr_t)arg)) {
