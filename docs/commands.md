@@ -199,6 +199,7 @@ pasted are left out.
 | `secure plan`<br>`secure` *(console only)* | any (marked forms: console only) | make an open board a secured one, for good (special builds only) ([page](../man/secure.txt)) |
 | `shred plan [lock] [full]` *(root)*<br>`shred [full]` *(root)*<br>`shred lock [full]` *(root)* | root | destroy everything the board keeps, for good (special builds only) ([page](../man/shred.txt)) |
 | `update` *(root)*<br>`update install <file>` *(root)*<br>`update keep` *(root)*<br>`update back` *(root)* | root | the board's two firmware slots, and new firmware from a file ([page](../man/update.txt)) |
+| `verify <image>`<br>`verify <image> <key.pem>` | any | check a firmware image, and see whose signature it has ([page](../man/verify.txt)) |
 | `rootsecret`<br>`rootsecret forget` *(console only)* | any (marked forms: console only) | the root secret the keys protecting stored data derive from ([page](../man/rootsecret.txt)) |
 | `passwd` *(console only)* | console only | set or change the console password ([page](../man/passwd.txt)) |
 | `setup` *(console only)* | console only | guided configuration of a new board ([page](../man/setup.txt)) |

@@ -82,6 +82,11 @@ uint32_t updimg_block_len(const uint8_t *block, uint32_t have) {
     return 0;
 }
 
+bool updimg_sealed_again(const uint8_t *block, uint32_t have) {
+    uint32_t len = updimg_block_len(block, have);
+    return len && have - len >= 4 && word(block + len) == MARKER_START;
+}
+
 updimg_result_t updimg_parse(const uint8_t *head, const uint8_t *tail, uint32_t size,
                              uint32_t limit, updimg_t *out) {
     if (size < UPDIMG_MIN || size > limit || size % 4)
