@@ -223,6 +223,61 @@ keyfile_result_t keyfile_parse(uint8_t *text, size_t len, keyfile_t *out) {
     return r;
 }
 
+// --- writing -------------------------------------------------------------------------------------
+
+static size_t put(char *to, const char *text) {
+    size_t n = strlen(text);
+    memcpy(to, text, n);
+    return n;
+}
+
+// PEM: lines of 64 characters between the markers.
+static size_t pem(char *to, const char *label, const uint8_t *der, size_t len) {
+    static const char set[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t n = put(to, BEGIN);
+    n += put(to + n, label);
+    n += put(to + n, "-----\n");
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t v = (uint32_t)der[i] << 16 | (i + 1 < len ? (uint32_t)der[i + 1] << 8 : 0) |
+                     (i + 2 < len ? der[i + 2] : 0);
+        to[n++] = set[v >> 18];
+        to[n++] = set[v >> 12 & 63];
+        to[n++] = i + 1 < len ? set[v >> 6 & 63] : '=';
+        to[n++] = i + 2 < len ? set[v & 63] : '=';
+        if (i % 48 == 45 && i + 3 < len)
+            to[n++] = '\n';
+    }
+    n += put(to + n, "\n" END);
+    n += put(to + n, label);
+    return n + put(to + n, "-----\n");
+}
+
+size_t keyfile_write_private(const uint8_t priv[32], const uint8_t pub[64], char out[KEYFILE_PRIVATE_LEN]) {
+    static const uint8_t before[] = {0x30, 0x74, 0x02, 0x01, 0x01, 0x04, 0x20};
+    static const uint8_t between[] = {0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a,
+                                      0xa1, 0x44, 0x03, 0x42, 0x00, 0x04};
+    uint8_t der[sizeof(before) + 32 + sizeof(between) + 64];
+    memcpy(der, before, sizeof(before));
+    memcpy(der + sizeof(before), priv, 32);
+    memcpy(der + sizeof(before) + 32, between, sizeof(between));
+    memcpy(der + sizeof(before) + 32 + sizeof(between), pub, 64);
+    size_t n = pem(out, "EC PRIVATE KEY", der, sizeof(der));
+    volatile uint8_t *wipe = der;
+    for (size_t i = 0; i < sizeof(der); i++)
+        wipe[i] = 0;
+    return n;
+}
+
+size_t keyfile_write_public(const uint8_t pub[64], char out[KEYFILE_PUBLIC_LEN]) {
+    static const uint8_t before[] = {
+        0x30, 0x56, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
+        0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a, 0x03, 0x42, 0x00, 0x04};
+    uint8_t der[sizeof(before) + 64];
+    memcpy(der, before, sizeof(before));
+    memcpy(der + sizeof(before), pub, 64);
+    return pem(out, "PUBLIC KEY", der, sizeof(der));
+}
+
 const char *keyfile_result_text(keyfile_result_t r) {
     switch (r) {
     case KEYFILE_OK:         return "a signing key";
