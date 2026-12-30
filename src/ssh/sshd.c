@@ -1122,6 +1122,11 @@ void sshd_attach(shell_t *sh, const char *arg) {
             shell_eprintf(sh, "attach: no detached shells of yours\n");
         return;
     }
+    if (shell_output_piped(sh)) {
+        shell_eprintf(sh, "attach: it moves the whole session: not in a pipe or a script\n");
+        shell_job_failed(sh);
+        return;
+    }
     char *end;
     if (arg[0] == 'd') {
         unsigned long n = strtoul(arg + 1, &end, 10);

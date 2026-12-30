@@ -472,6 +472,12 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         shell_printf(sh, "usage: edit <file>\n");
         return;
     }
+    // Before the screen is touched: a pipe's reader would end the editor with the terminal still its.
+    if (shell_output_piped(sh)) {
+        shell_eprintf(sh, "edit: it needs the whole screen: not in a pipe or a script\n");
+        shell_job_failed(sh);
+        return;
+    }
     // The host first: what the text may take (fsedit_open()) is counted with its memory gone.
     fshost_t *h = fshost_new();
     edit_t *e;

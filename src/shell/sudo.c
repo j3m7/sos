@@ -137,6 +137,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     char *line = arg;
     if (!answer || !*answer) {              // nothing typed: nothing to count
         heap_release(HEAP_SHELL, line);
+        shell_job_failed(sh);
         return;
     }
     char buf[SUDOCHECK_WHY_MAX];
