@@ -173,6 +173,24 @@ TEST(a_command_ends_its_session_with_its_status) {
     CHECK_EQ(sessions[1].exit_status, SHELL_FAILED);
 }
 
+// `false ; exit`: exit runs in the shell's poll, and the line is over in the same pass.
+static void exits(shell_t *sh) {
+    sh->job.before = SHELL_FAILED;
+    sh->io->logout(sh->ctx);
+    sessions[0].cstate = CS_CLOSING;            // as ssh_session_disconnect()
+    stub_exec_over = true;
+}
+
+TEST(exit_keeps_the_status_before_it) {
+    reset();
+    login_exec(0, "false ; exit");
+    stub_shell_poll = exits;
+    sshd_poll();
+    stub_shell_poll = NULL;
+    CHECK_EQ(stub_disconnects, 1);
+    CHECK_EQ(sessions[0].exit_status, SHELL_FAILED);
+}
+
 TEST(a_command_whose_output_was_cut_fails) {
     reset();
     ssh_shell_t *s = login_exec(0, "cat big");
@@ -493,6 +511,7 @@ int main(void) {
     RUN(the_motd_is_shown_on_a_terminal_only);
     RUN(a_command_is_run_without_a_greeting);
     RUN(a_command_ends_its_session_with_its_status);
+    RUN(exit_keeps_the_status_before_it);
     RUN(a_command_whose_output_was_cut_fails);
     RUN(a_restart_ends_a_command_without_a_note);
     RUN(a_command_that_cannot_run_is_refused);

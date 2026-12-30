@@ -92,8 +92,9 @@ ssh <device-ip> 'df -h | head -n 2' && echo fine
 ```
 
 The line runs as if typed at the prompt, without a prompt or a greeting, and its output comes
-byte for byte. Error messages come in the same stream, so check the status of a file fetched so. Quote what the PC's shell shouldn't touch (`*`, `|`, `>`). `ssh` ends with the
-line's status:
+byte for byte. Error messages come in the same stream, so check the status of a file fetched
+so. Quote what the PC's shell shouldn't touch (`*`, `|`, `>`). `ssh` ends with the line's
+status:
 
 | Status | Meaning |
 |---|---|

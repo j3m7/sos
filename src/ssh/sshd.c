@@ -1141,6 +1141,10 @@ void sshd_poll(void) {
             continue;
         }
         if (s->exec) {
+            if (ss->cstate != CS_CONNECT) {     // `exit`: it ends with the status exec_logout() gave
+                loop_due_now();
+                continue;
+            }
             unsigned status;
             if (shell_exec_over(&s->sh, &status)) {
                 if (status == SHELL_OK && ss->output_lost)
