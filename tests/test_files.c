@@ -752,8 +752,7 @@ TEST(a_trailing_slash_means_a_directory) {
         {"echo hi | tee backup/", "backup/: is a directory\n"},
         // mkdir: cannot create directory 'new/.': No such file or directory
         {"mkdir new/.", "mkdir: new/.: no such file\n"},
-        // Not Linux's words (there is no nodir): ".." is taken off as text.
-        {"mkdir nodir/..", "mkdir: nodir/..: already exists\n"},
+        {"mkdir nodir/..", "mkdir: nodir/..: no such file\n"},
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         slash_card();
@@ -969,6 +968,91 @@ TEST(mv_replaces_by_the_directorys_permission) {
     CHECK(strstr(out, "permission denied") != NULL && failed_calls == 1);
     CHECK(card_is("/own/b", "new") && card_is("/shared/theirs", "theirs"));
     sh.login_uid = SHELL_UID_ROOT;
+}
+
+// "nosuch/../x" and "file/../x" are errors, as on Linux, though path_resolve() takes ".." off as
+// text (asdir.h). Nothing is replaced, made or removed by such a path.
+TEST(a_dotdot_after_what_is_no_directory_is_refused) {
+    static const struct { const char *line, *said; } rows[] = {
+        {"mv a nodir/../b", "mv: nodir/../b: no such file\n"},
+        {"mv a a/../b", "mv: a/../b: not a directory\n"},
+        {"mv nodir/../a new", "mv: nodir/../a: no such file\n"},
+        {"cp a nodir/../b", "cp: nodir/../b: no such file\n"},
+        {"cp nodir/../a a", "cp: nodir/../a: no such file\n"},
+        {"mv a b nodir/../p", "mv: nodir/../p: no such file\n"},
+        {"cp nodir/../a new", "cp: nodir/../a: no such file\n"},
+        {"cat d/nodir/../../a", "cat: d/nodir/../../a: no such file\n"},
+        {"mkdir nodir/../new", "mkdir: nodir/../new: no such file\n"},
+        {"cd nodir/..", "cd: nodir/..: no such file\n"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        mv_card();
+        failed_calls = 0;
+        run(rows[i].line);
+        CHECK_OUT(rows[i].said);
+        CHECK_EQ(failed_calls, 1);
+        CHECK(card_is("/a", "new") && card_is("/b", "old") && !card_has("/new"));
+    }
+    // What is there is passed through: from the root, from below and by way of the parent.
+    mv_card();
+    run("mv d/../a p/../b");
+    CHECK_OUT("");
+    CHECK(card_is("/b", "new") && !card_has("/a"));
+    run("cd d");
+    run("mv ../b ../d/../c");
+    CHECK_OUT("");
+    CHECK(card_is("/c", "new"));
+    // A directory the user may not pass through.
+    mv_card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/p", 0700), FS_OK);
+    sh.login_uid = 1000;
+    run("cat p/../a");
+    CHECK(strstr(out, "cat: p/../a: permission denied") != NULL);
+    sh.login_uid = SHELL_UID_ROOT;
+}
+
+TEST(mv_by_root_or_the_owner_replaces_a_file_another_only_reads) {
+    for (int owner = 0; owner < 2; owner++) {
+        mv_card();
+        if (owner) {
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/", 1000, 1000), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/a", 1000, 1000), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/b", 1000, 1000), FS_OK);
+            sh.login_uid = 1000;
+        }
+        fs_cred_t other = FS_USER;
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &other, "/b", FS_O_READ), FS_OK);
+        failed_calls = 0;
+        run("mv a b");
+        CHECK_OUT("");
+        CHECK(card_is("/b", "new") && !card_has("/a") && failed_calls == 0);
+        char got[8];
+        size_t n = 0;
+        CHECK(fs_read(&f, got, sizeof(got), &n) != FS_OK);     // the reader's handle is revoked
+        fs_close(&f);
+        sh.login_uid = SHELL_UID_ROOT;
+    }
+}
+
+// On a full card mv replaces the file or leaves both as they were.
+TEST(mv_on_a_full_card_leaves_whole_files) {
+    mv_card();
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/fill", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    static const char block[4096] = {1};
+    size_t n;
+    while (fs_write(&f, block, sizeof(block), &n) == FS_OK) {}
+    while (fs_write(&f, block, 1, &n) == FS_OK) {}
+    fs_close(&f);
+    failed_calls = 0;
+    run("mv a b");
+    if (failed_calls) {
+        CHECK(strstr(out, "mv: a to /b: ") != NULL);
+        CHECK(card_is("/a", "new") && card_is("/b", "old"));
+    } else {
+        CHECK(card_is("/b", "new") && !card_has("/a"));
+    }
 }
 
 TEST(cp_into_a_directory_with_a_space) {
@@ -3321,6 +3405,9 @@ TEST_MAIN(
     RUN(mv_several_of_one_name_keeps_both);
     RUN(mv_replaces_no_directory_and_no_file_by_one);
     RUN(mv_that_fails_leaves_both_files);
+    RUN(a_dotdot_after_what_is_no_directory_is_refused);
+    RUN(mv_by_root_or_the_owner_replaces_a_file_another_only_reads);
+    RUN(mv_on_a_full_card_leaves_whole_files);
     RUN(mv_replaces_by_the_directorys_permission);
     RUN(cd_alone_goes_home);
     RUN(cd_takes_one_word);

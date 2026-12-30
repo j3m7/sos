@@ -392,7 +392,7 @@ void update_install(shell_t *sh, const char *name) {
     // SRAM: flash is programmed from it, and can't be from the PSRAM.
     size_t len = strlen(name) + 1;
     job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + len);
-    fs_err_t err = j ? asdir_check(files_cred(sh), name, path) : FS_OK;
+    fs_err_t err = j ? asdir_check(files_cred(sh), sh->cwd, name, path) : FS_OK;
     if (j && err == FS_OK)
         err = fs_open(&j->f, files_cred(sh), path, FS_O_READ);
     if (!j || err != FS_OK) {

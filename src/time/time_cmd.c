@@ -341,7 +341,7 @@ void timectl_command(shell_t *sh, char *args) {
     }
 }
 
-// `nts` / `nts ke [host]` / `nts query`: NTS key exchange and authenticated time queries
+// `nts` / `nts ke [host]` / `nts query` (root): NTS key exchange and authenticated time queries
 // (development: queries report the offset but don't set the clock yet).
 void nts_command(shell_t *sh, char *args) {
     if (!args) {
@@ -349,6 +349,9 @@ void nts_command(shell_t *sh, char *args) {
         return;
     }
     if (!strcmp(args, "query")) {
+        // Each one asks the server: root's, as it is for development.
+        if (!shell_require_root(sh))
+            return;
         const char *err = nts_query_start();
         if (err) {
             shell_eprintf(sh, "nts: %s\n", err);
@@ -425,6 +428,6 @@ const shell_word_t timectl_words[] = {
     {"rtc-set", NULL, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
-const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, W("query"), END};
+const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, {"query", NULL, SHELL_ROOT}, END};
 #undef W
 #undef END

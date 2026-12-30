@@ -6,6 +6,8 @@
 // another as well: a creation ends with an error and changes neither block, and lookups, listings
 // and removals end. Where the way itself can't be found, the index is given up. And a volume
 // whose bitmap has the root for a free block: a creation that would get it ends with an error.
+// Then an index of two levels as the library makes it, sound and changed by hand; and a directory
+// one of whose blocks is another structure of the volume as well: every call ends.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -259,14 +261,243 @@ TEST(the_root_is_taken_for_a_new_block) {
         }
 }
 
+// --- a large directory -------------------------------------------------------------------------
+
+#define NAMES 900u                      // of 200 bytes: two levels in blocks of 1 KB
+static uint32_t phys[2048], nblocks;
+
+static uint8_t *block(uint32_t n) {
+    return rd.image + (size_t)phys[n] * bs;
+}
+static uint32_t get16(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8;
+}
+static const char *name_of(unsigned i, unsigned n) {
+    static char path[3 + 255 + 1];
+    memset(path, 'x', sizeof(path));
+    memcpy(path, "/d/", 3);
+    char digits[8];
+    snprintf(digits, sizeof(digits), "%05u", i % 100000);
+    memcpy(path + 3, digits, 5);
+    path[3 + n] = 0;
+    return path;
+}
+static fs_err_t create(const char *path) {
+    fs_file_t f;
+    fs_err_t e = fs_open(&f, &FS_USER, path, FS_O_WRITE | FS_O_CREATE);
+    return e == FS_OK ? fs_close(&f) : e;
+}
+static void find_blocks(void) {
+    uint32_t ino = 0;
+    struct ext4_inode inode;
+    struct ext4_inode_ref ref;
+    OK(ext4_device_register(&rd.bd, "x"));
+    OK(ext4_mount("x", "/x/", false));
+    OK(ext4_raw_inode_fill("/x/d", &ino, &inode));
+    OK(ext4_fs_get_inode_ref(ext4_mount_fs("/x/"), ino, &ref));
+    nblocks = (uint32_t)(ext4_inode_get_size(&ext4_mount_fs("/x/")->sb, ref.inode) / bs);
+    CHECK(nblocks <= sizeof(phys) / sizeof(phys[0]));
+    for (uint32_t i = 0; i < nblocks; i++) {
+        ext4_fsblk_t b = 0;
+        OK(ext4_fs_get_inode_dblk_idx(&ref, i, &b, false));
+        phys[i] = (uint32_t)b;
+    }
+    OK(ext4_fs_put_inode_ref(&ref));
+    OK(ext4_umount("/x/"));
+    OK(ext4_device_unregister("x"));
+}
+// /d with `names` names, /o with one file, unmounted, and a copy of the image in `kept`.
+static uint8_t *kept;
+static void start_large(const ext4_format_params_t *p, unsigned names) {
+    start(p);
+    mount_it();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/o"), FS_OK);
+    CHECK_EQ(create("/o/kept"), FS_OK);
+    for (unsigned i = 0; i < names; i++)
+        CHECK_EQ(create(name_of(i, 200)), FS_OK);
+    fs_unmount();
+    find_blocks();
+    memcpy(kept, rd.image, rd.bytes);
+}
+
+// Look-ups, a listing, creations, removals and moves. How many creations worked. The volume may
+// become read-only on the way: mounted again then.
+static unsigned work(unsigned names, unsigned creations) {
+    unsigned made = 0;
+    fs_stat_t st;
+    fs_dir_t d;
+    static char some[16][3 + 256];
+    unsigned nsome = 0, listed = 0;
+    fs_why_t why = { 0 };
+    const char *kind = "", *refusal = "";
+    attach();
+    if (fs_mount(&why, &kind, &refusal) != FS_MOUNTED)
+        return 0;
+    fs_set_card_owners(FS_OWNERS_OURS);
+    for (unsigned i = 0; i < names; i += 71)
+        (void)fs_stat(&FS_USER, name_of(i, 200), &st);
+    if (fs_opendir(&d, &FS_USER, "/d") == FS_OK) {
+        while (listed < 20000 && fs_readdir(&d, &st) == FS_OK && st.name[0])
+            if (listed++ % 53 == 0 && nsome < 16)
+                snprintf(some[nsome++], sizeof(some[0]), "/d/%s", st.name);
+        fs_closedir(&d);
+    }
+    CHECK(listed < 20000);
+    for (unsigned i = 0; i < creations + nsome; i++) {
+        if (i < creations)
+            made += create(name_of(50000 + i, 6 + i * 37 % 240)) == FS_OK;
+        else if (i % 2)
+            (void)fs_remove(&FS_USER, some[i - creations]);
+        else
+            (void)fs_rename(&FS_USER, some[i - creations], name_of(70000 + i, 250), 0);
+        if (fs_ext4_read_only()) {
+            fs_unmount();
+            attach();
+            if (fs_mount(&why, &kind, &refusal) != FS_MOUNTED)
+                return made;
+            fs_set_card_owners(FS_OWNERS_OURS);
+        }
+    }
+    fs_unmount();
+    return made;
+}
+
+TEST(two_levels) {
+    start_large(&ext4_format_small, NAMES);
+    CHECK_EQ(block(0)[30], 1);
+    const uint32_t nodes = get16(block(0) + 34);
+    CHECK(nodes >= 2);
+    CHECK_EQ(work(NAMES, 900), 900);
+    find_blocks();
+    CHECK(get16(block(0) + 34) > nodes);        // a node was divided, below the root
+    static char out[4096];
+    if (ramdisk_have_e2fsck()) {
+        int bad = ramdisk_e2fsck(&rd, out, sizeof(out));
+        if (bad)
+            printf("e2fsck: %d\n%.600s\n", bad, out);
+        CHECK_EQ(bad, 0);
+    }
+}
+
+TEST(a_leaf_that_is_another_node) {
+    start_large(&ext4_format_small, NAMES);
+    const uint32_t a = get32(block(0) + 36), b = get32(block(0) + 44);
+    static uint8_t was[1024];
+    for (uint32_t i = 0; i < get16(block(a) + 10); i++)
+        put32(block(a) + 12 + 8 * i, b);
+    memcpy(was, block(b), bs);
+    mount_it();
+    unsigned refused = 0;
+    for (unsigned i = 0; i < 60; i++) {
+        if (create(name_of(50000 + i, 20)) == FS_OK)
+            continue;
+        refused++;
+        CHECK(fs_ext4_read_only());
+        fs_unmount();
+        mount_it();
+    }
+    CHECK(refused > 0 && refused < 60);         // the other node's names go in
+    fs_unmount();
+    CHECK(!memcmp(was, block(b), 8));           // still a node, with the entries it had
+    CHECK(get16(block(b) + 10) >= get16(was + 10));
+}
+
+TEST(a_leaf_named_twice) {
+    for (unsigned s = 0; s < 2; s++) {
+        const unsigned names = s ? 30 : 100;
+        start_large(sizes[s], names);
+        const uint32_t n = get16(block(0) + 34), twice = get32(block(0) + 36);
+        CHECK_EQ(block(0)[30], 0);
+        CHECK(n > 1);
+        put32(block(0) + 44, twice);
+        // A name in that block goes once, and is gone.
+        mount_it();
+        fs_stat_t st;
+        unsigned gone = 0;
+        for (unsigned i = 0; i < names; i++)
+            if (fs_remove(&FS_USER, name_of(i, 200)) == FS_OK) {
+                gone++;
+                CHECK_EQ(fs_stat(&FS_USER, name_of(i, 200), &st), FS_NOENT);
+            }
+        CHECK(gone > 0);
+        CHECK(!fs_ext4_read_only());
+        fs_unmount();
+        memcpy(rd.image, kept, rd.bytes);
+        for (uint32_t i = 1; i < n; i++)
+            put32(block(0) + 36 + 8 * i, twice);
+        (void)work(names, 200);
+    }
+}
+
+// The directory with a block map in place of its extents, in which its block `n` is the volume's
+// block `to`. `indirect`: that is the map's own indirect block too, and the directory has 13 blocks.
+static bool map_to(uint32_t n, uint32_t to, bool indirect) {
+    const uint32_t first = get32(rd.image + 1024 + 20);
+    uint8_t *groups = rd.image + (size_t)(first + 1) * bs;
+    uint8_t *inode = rd.image + (size_t)get32(groups + 8) * bs + (size_t)(dir_ino - 1) * 256;
+    uint8_t *map = inode + 40;
+    put32(inode + 32, get32(inode + 32) & ~0x80000u);       // a block map instead: 12 blocks
+    memset(map, 0, 60);
+    const uint32_t have = nblocks < 12 ? nblocks : 12;
+    for (uint32_t i = 0; i < have; i++)
+        put32(map + 4 * i, i == n ? to : phys[i]);
+    for (uint32_t i = have; indirect && i < 12; i++)
+        put32(map + 4 * i, phys[have - 1]);
+    if (indirect)
+        put32(map + 48, to);
+    put32(inode + 4, (indirect ? 13 : have) * bs);
+    return n < have;
+}
+TEST(a_block_that_is_something_else) {
+#ifdef FS_EXT4_CHECK_NAMES
+    fs_ext4_check_names = false;            // a name written may land in an inode that is remembered
+#endif
+    for (unsigned s = 0; s < 2; s++) {
+        const unsigned names = s ? 20 : 60;
+        start_large(sizes[s], names);
+        const uint32_t first = get32(rd.image + 1024 + 20);
+        const uint8_t *groups = rd.image + (size_t)(first + 1) * bs;
+        const uint32_t table = get32(groups + 8), own = table + (dir_ino - 1) * 256 / bs;
+        const uint32_t root_ino = table + 256 / bs, journal = table + 7 * 256 / bs;
+        const uint32_t targets[] = { get32(groups), get32(groups + 4), own, root_ino, journal,
+                                     first, first + 1, root_at, bs == 1024 ? 6000 : 3000 };
+        CHECK(nblocks > 2 && nblocks <= 12);
+        const unsigned ntargets = sizeof(targets) / sizeof(targets[0]);
+        for (unsigned t = 0; t < ntargets; t++)
+            for (unsigned shape = 0; shape < 4; shape++)
+                for (uint32_t n = 0; n < 3; n++) {
+                    memcpy(rd.image, kept, rd.bytes);
+                    if (!map_to(n, targets[t], t == ntargets - 1))
+                        continue;
+                    uint8_t *b = rd.image + (size_t)targets[t] * bs;
+                    // As it is; one record over the block, in use or not; or one over its first half.
+                    if (shape) {
+                        put32(b, shape == 2 ? 0 : 11);
+                        put16(b + 4, shape == 3 ? bs / 2 : bs);
+                        b[6] = 4;
+                        b[7] = 1;
+                    }
+                    (void)work(names, 40);
+                }
+    }
+#ifdef FS_EXT4_CHECK_NAMES
+    fs_ext4_check_names = true;
+#endif
+}
+
 TEST_MAIN(
     static const fs_ext4_group_t group_off = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB,
                                                FS_EXT4_GROUP_MS, FS_EXT4_GROUP_BLOCKS };
     fs_ext4_group_set(&group_off);
-    if (!ramdisk_open(&rd, BYTES))
+    if (!ramdisk_open(&rd, BYTES) || !(kept = malloc(BYTES)))
         return 1;
     RUN(a_node_is_not_its_own_leaf);
     RUN(the_root_is_not_a_leaf);
     RUN(the_root_is_not_the_node_below_it);
     RUN(the_root_is_taken_for_a_new_block);
+    RUN(two_levels);
+    RUN(a_leaf_that_is_another_node);
+    RUN(a_leaf_named_twice);
+    RUN(a_block_that_is_something_else);
+    free(kept);
 )

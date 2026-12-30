@@ -27,6 +27,7 @@
 // readers of a directory in the tree (ls, `tar c`, SFTP) may see it go from under them (their
 // handle says FS_STALE).
 
+#include "files/asdir.h"
 #include "files/rm.h"
 
 #include <stdarg.h>
@@ -280,6 +281,12 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     // being taken off as text.
     if (path_ends_in_dots(arg)) {
         say(sh, true, "rm: ", arg, ": '.' and '..' can't be removed", NULL);
+        shell_job_failed(sh);
+        return;
+    }
+    fs_err_t walk = asdir_dots(files_cred(sh), rj->dir, arg);
+    if (walk != FS_OK) {
+        say(sh, true, "rm: ", arg, ": ", fs_strerror(walk), NULL);
         shell_job_failed(sh);
         return;
     }

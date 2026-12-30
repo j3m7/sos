@@ -12,6 +12,7 @@
 // directory's own space isn't counted. The walk reads the card through the
 // file layer as the shell (files_cred()).
 
+#include "files/asdir.h"
 #include "files/du.h"
 
 #include <stdio.h>
@@ -56,6 +57,7 @@ typedef struct {
     unsigned files, dirs, unread;   // this argument's
     files_hold_t hold;
     const fs_cred_t *who;       // the shell's (files_cred()): every walk is made as it
+    bool unchecked;             // the argument's ".." hasn't been looked at yet
 } du_job_t;
 
 static uint64_t round_up(uint64_t n, uint32_t cluster) {
@@ -125,6 +127,7 @@ static __attribute__((noinline)) void start_walk(du_job_t *j) {
     char path[PATH_LEN];
     path_resolve(j->cwd, j->arg[j->cur], path, sizeof(path));
     walk_start(&j->walk, j->who, path);
+    j->unchecked = true;
 }
 
 // Start the next argument's walk; false when there is none.
@@ -222,6 +225,18 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
     for (int n = 0; n < STEP_MAX && loop_step_more(t0, time_us_64(), STEP_US, (unsigned)n); n++) {
         if (!shell_job_room(sh, LINE_MAX))
             return true;                    // wait for the client to read
+        if (j->unchecked) {
+            // A path whose ".." can't be followed (asdir.h) is said and left out, one a round.
+            j->unchecked = false;
+            fs_err_t walk = asdir_dots(j->who, j->cwd, j->arg[j->cur]);
+            if (walk != FS_OK) {
+                say_error(sh, j->arg[j->cur], NULL, fs_strerror(walk));
+                j->failed = true;
+                if (!next_arg(j))
+                    return du_end(sh, j, NULL);
+                continue;
+            }
+        }
         fs_stat_t st;
         int err;
         int before = walk_depth(&j->walk);

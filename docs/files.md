@@ -311,7 +311,10 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   path would be over 511 bytes, paths over 32 directories deep (the target's counted, so
   `rm -r` reaches everything a run unpacked; the command fails at its end), links, devices and
   FIFOs are skipped with the reason, and the rest is extracted. A path you may not write (by its owner and
-  mode) is skipped with `permission denied`, as for `cp`.
+  mode) is skipped with `permission denied`, as for `cp`. A sparse file is refused by name.
+- **The command fails** when an entry that should be there isn't, and the rest is still extracted or
+  archived. An existing file without `-f`, links, devices, FIFOs and the archive itself are not
+  such entries (`man tar`, RESULT).
 - **Nothing half-written, nothing replaced silently:** each file is written to `<name>.part`
   and renamed at its end; Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`,
   removing only the current `.part`. An existing file is skipped unless `-f` (which here means

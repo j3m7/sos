@@ -11,7 +11,8 @@ static bool is_sep(char c) {
 
 // path_resolve(), with ".." going up (dotdot_up) or staying where it is (the reading FatFs gave
 // it on exFAT, which had no ".." entries: path_is_protected() still takes both, to refuse more).
-static bool resolve(const char *cwd, const char *path, char *out, size_t n, bool dotdot_up) {
+static bool resolve(const char *cwd, const char *path, size_t plen, char *out, size_t n,
+                    bool dotdot_up) {
     if (n < 2)
         return false;
     size_t len = 0;                         // out holds "" for "/" while building
@@ -19,11 +20,12 @@ static bool resolve(const char *cwd, const char *path, char *out, size_t n, bool
     // left in the result (#299). Relative paths start from cwd, absolute ones from the root.
     for (int pass = is_sep(path[0]) ? 1 : 0; pass < 2; pass++) {
         const char *p = pass == 0 ? cwd : path;
-        while (*p) {
-            while (is_sep(*p))
+        const char *end = p + (pass == 0 ? strlen(cwd) : plen);
+        while (p < end) {
+            while (p < end && is_sep(*p))
                 p++;
             const char *start = p;
-            while (*p && !is_sep(*p))
+            while (p < end && !is_sep(*p))
                 p++;
             size_t clen = (size_t)(p - start);
             if (clen == 0 || (clen == 1 && start[0] == '.'))
@@ -51,7 +53,11 @@ static bool resolve(const char *cwd, const char *path, char *out, size_t n, bool
 }
 
 bool path_resolve(const char *cwd, const char *path, char *out, size_t n) {
-    return resolve(cwd, path, out, n, true);
+    return resolve(cwd, path, strlen(path), out, n, true);
+}
+
+bool path_resolve_n(const char *cwd, const char *path, size_t len, char *out, size_t n) {
+    return resolve(cwd, path, len, out, n, true);
 }
 
 bool path_ends_in_dots(const char *path) {
@@ -106,7 +112,7 @@ bool path_is_protected(const char *path) {
     for (int up = 0; up < 2; up++) {
         // norm zeroed: what's read always ends in a NUL, whatever resolve() leaves.
         char norm[512] = {0};
-        if (!resolve("/", path, norm, sizeof(norm), up))
+        if (!resolve("/", path, strlen(path), norm, sizeof(norm), up))
             return true;                        // too long to check: refuse
         if (norm_is_protected(norm))
             return true;
@@ -130,7 +136,7 @@ static bool norm_is_in_log_dir(const char *norm) {
 bool path_is_in_log_dir(const char *path) {
     for (int up = 0; up < 2; up++) {        // ".." both ways (path_is_protected)
         char norm[512] = {0};
-        if (!resolve("/", path, norm, sizeof(norm), up))
+        if (!resolve("/", path, strlen(path), norm, sizeof(norm), up))
             return false;
         if (norm_is_in_log_dir(norm))
             return true;

@@ -448,7 +448,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "timectl auto|server  periodic sync / NTS server settings\n");
     shell_printf(sh, "timectl cal [ppm] RTC calibration: how fast the RTC runs\n");
     shell_printf(sh, "nts [ke]          NTS status / key exchange (development)\n");
-    shell_printf(sh, "nts query         authenticated NTS time query; reports the offset\n");
+    shell_printf(sh, "nts query         authenticated NTS time query; reports the offset (root)\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "tls roots         trusted root certificates (built-in and SD card)\n");
 #else
