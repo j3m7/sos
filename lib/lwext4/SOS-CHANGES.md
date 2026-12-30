@@ -81,8 +81,17 @@ the changes:
 - `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that isn't
   where a file's blocks can be (`ext4_balloc_can_be_files()`: inside the volume, and no superblock
   or group descriptor among them). The block map of a file without extents is held to the same, its
-  indirect blocks too. Not covered: bitmaps and inode tables (finding them takes a read), the
-  journal's blocks, and the pointers in an extent tree's index blocks.
+  indirect blocks too, and so are the pointers in an extent tree's index blocks. An extent is asked
+  again before its blocks are freed.
+- `ext4_fs_can_be_blocks()` adds the bitmaps, the inode tables and, for every inode but the
+  journal's own, the log's blocks (`jbd_holds()`, as far as `struct jbd_fs` keeps their place). It
+  reads nothing: `ext4_fs_learn_layout()` reads each group's descriptor once, when the journal
+  is started, and sets `plain_layout` if every group begins with its superblock and descriptors,
+  the two bitmaps and the inode table, in that order, as each mkfs without flex_bg lays it out. On another
+  layout, or with one damaged descriptor, bitmaps and inode tables aren't covered.
+- From then on `ext4_fs_get_block_group_ref()` refuses, with `EIO`, a descriptor whose bitmaps or
+  inode table can't be where it says: outside its group, on the superblock or the descriptors, or
+  on one another. Not with flex_bg, and not in the recovery before it, so such a card still mounts.
 - `ext4_num_base_meta_clusters()` (`src/ext4_super.c`) counts all of a group's first blocks; at 4 KB
   it gave a quarter of them.
 
