@@ -21,7 +21,7 @@ session() {
     shift 4
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
-    MEM=$((184 << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
+    MEM=$((184 << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong old@7000=x" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
         "out/irc$level" "$@" > "$at.out" 2>&1 || status=$?
     kill "$server" 2> /dev/null || true
     wait "$server" 2> /dev/null || true
@@ -72,6 +72,7 @@ settings() {
     # Enter keeps all; then another port, and no account any more.
     asked "keep$level" '\n\n\n\n' setup
     has "keep$level" "ended with 0"
+    has "keep$level" "isn't stored yet"
     [ "$(cat "$home/irc.conf")" = "$want" ]
     # A port with more zeros than there is room for, and the secret's name that is offered.
     asked "zeros$level" "irc.example:$(printf '%070d' 7001)\n\n\n\n" setup
@@ -94,8 +95,16 @@ settings() {
     printf '%s%058d\n' $'v=1\nhost=irc.example\nport=6697\ntls=yes\nnick=ann\nuser=ann\nsecret=' 0 > "$home/irc.conf"
     # ... which logs in as it is, once there is a secret.
     (work_root=$home session older "$level" AGFubgBzM2NyZXQ= "?logged_in $(spell /quit)")
-    has "older$level.out" "can't be carried over"
     has "older$level.out" "ended with 0"
+    hasnt "older$level.out" "can't be carried over"
+    # Its secret has the usual name, for the server it had.
+    cp "$home/irc.conf" "$work/oldconf$level"
+    asked "old$level" 'other.example\n\n\n\n' setup
+    has "old$level" "    secret remove irc"
+    cp "$work/oldconf$level" "$home/irc.conf"
+    asked "old$level" "" forget
+    has "old$level" "secret remove irc"
+    cp "$work/oldconf$level" "$home/irc.conf"
     asked "old$level" "" show
     has "old$level" "ann  secret irc"
     asked "old$level" '\n\n\n\n' setup
@@ -133,6 +142,10 @@ one() {
     has "none$l.out" "the secret \"nosuch\": there is none of that name"
     has "none$l.out" "    secret add nosuch irc.example:6697"
     has "none$l.out" "ended with 1"
+    session elsewhere "$l" AGFubgBzM2NyZXQ= "?nothing" -u ann -s old -n ann irc.example
+    has "elsewhere$l.out" "the secret \"old\": it isn't for this server"
+    has "elsewhere$l.out" "    secret remove old"
+    has "elsewhere$l.out" "    secret add old irc.example:6697"
     session plain "$l" "" "?logged_in $(spell /quit)" -p -n ann irc.example
     has "plain$l.out" "ended with 0"
     hasnt "plain$l.log" "CAP"
