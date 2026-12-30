@@ -15,6 +15,7 @@ static sdfault_state_t st;
 static struct { uint32_t at, reads; } rd;     // the read fault: at 0 when none is armed
 static struct { uint32_t at, blocks; bool reset; } cut;     // the cut block: the same
 static struct { uint32_t at, stops; } stop;   // the stop that fails: the same
+static struct { uint32_t every, blocks, spoiled; } spoil;   // the spoiled blocks: 0 when not armed
 
 bool sdfault_arm(sdfault_mode_t mode, uint32_t n) {
     if ((mode != SDFAULT_FAIL && mode != SDFAULT_REBOOT) || n == 0 || n > SDFAULT_MAX_N)
@@ -31,6 +32,7 @@ void sdfault_off(void) {
     memset(&rd, 0, sizeof(rd));
     memset(&cut, 0, sizeof(cut));
     memset(&stop, 0, sizeof(stop));
+    memset(&spoil, 0, sizeof(spoil));
 }
 
 sdfault_action_t sdfault_write(void) {
@@ -111,4 +113,25 @@ bool sdfault_stop(void) {
 void sdfault_stop_state(uint32_t *at, uint32_t *stops) {
     *at = stop.at;
     *stops = stop.stops;
+}
+
+bool sdfault_arm_spoil(uint32_t n) {
+    if (n == 0 || n > SDFAULT_MAX_N)
+        return false;
+    spoil.every = n;
+    spoil.blocks = spoil.spoiled = 0;
+    return true;
+}
+
+bool sdfault_spoil(void) {
+    if (!spoil.every || ++spoil.blocks % spoil.every)
+        return false;
+    spoil.spoiled++;
+    return true;
+}
+
+void sdfault_spoil_state(uint32_t *every, uint32_t *blocks, uint32_t *spoiled) {
+    *every = spoil.every;
+    *blocks = spoil.blocks;
+    *spoiled = spoil.spoiled;
 }

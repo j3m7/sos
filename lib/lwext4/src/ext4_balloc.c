@@ -431,6 +431,13 @@ int ext4_balloc_alloc_block(struct ext4_inode_ref *inode_ref,
 	int r;
 	struct ext4_sblock *sb = &inode_ref->fs->sb;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the goal is a hint. The
+	 * block after the volume's last one, or one that a sparse file's
+	 * numbers lead to, is no error: the search starts at the front. */
+	if (goal < ext4_get32(sb, first_data_block) ||
+	    goal >= ext4_sb_get_blocks_cnt(sb))
+		goal = ext4_get32(sb, first_data_block);
+
 	/* Load block group number for goal and relative index */
 	uint32_t bg_id = ext4_balloc_get_bgid_of_block(sb, goal);
 	uint32_t idx_in_bg = ext4_fs_addr_to_idx_bg(sb, goal);
@@ -667,6 +674,14 @@ int ext4_balloc_try_alloc_block(struct ext4_inode_ref *inode_ref,
 
 	struct ext4_fs *fs = inode_ref->fs;
 	struct ext4_sblock *sb = &fs->sb;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): nor is one outside the
+	 * volume, the block after its last one. */
+	if (baddr < ext4_get32(sb, first_data_block) ||
+	    baddr >= ext4_sb_get_blocks_cnt(sb)) {
+		*free = false;
+		return EOK;
+	}
 
 	/* Compute indexes */
 	uint32_t block_group = ext4_balloc_get_bgid_of_block(sb, baddr);

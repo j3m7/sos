@@ -77,6 +77,7 @@ int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the last mount's, whose
 	 * card may have had more block groups. */
 	fs->last_inode_bg_id = 0;
+	fs->formatting = false;		/* (ext4_mkfs() sets it) */
 
 	r = ext4_sb_read(fs->bdev, &fs->sb);
 	if (r != EOK)
@@ -670,6 +671,16 @@ int ext4_fs_get_block_group_ref(struct ext4_fs *fs, uint32_t bgid,
 			 "Block group index: %" PRIu32"\n",
 			 bgid);
 	}
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the UNINIT flags are
+	 * obeyed where they mean something, as by Linux: on a volume whose
+	 * descriptors have checksums, and in a format. Elsewhere a flag comes
+	 * from damage, and obeying it would empty a bitmap or an inode table
+	 * that is in use. */
+	if (!ref->fs->formatting &&
+	    !ext4_sb_feature_ro_com(&fs->sb, EXT4_FRO_COM_GDT_CSUM) &&
+	    !ext4_sb_feature_ro_com(&fs->sb, EXT4_FRO_COM_METADATA_CSUM))
+		return EOK;
 
 	if (ext4_bg_has_flag(bg, EXT4_BLOCK_GROUP_BLOCK_UNINIT)) {
 		rc = ext4_fs_init_block_bitmap(ref);
@@ -1449,6 +1460,24 @@ static int ext4_fs_run_at(struct ext4_inode_ref *inode_ref, ext4_lblk_t at,
 	return r;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_fs.h. */
+int ext4_fs_cut_from(struct ext4_inode_ref *inode_ref, uint64_t *from)
+{
+	struct ext4_sblock *sb = &inode_ref->fs->sb;
+	uint32_t block_size = ext4_sb_get_block_size(sb);
+	*from = ext4_inode_get_size(sb, inode_ref->inode);
+	if (!ext4_inode_is_type(sb, inode_ref->inode, EXT4_INODE_MODE_FILE))
+		return EOK;
+
+	uint64_t end;
+	int r = ext4_fs_mapped_end(inode_ref, &end);
+	if (r != EOK)
+		return r;
+	if (end > *from / block_size + (*from % block_size != 0))
+		*from = end * block_size;
+	return EOK;
+}
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_fs.h. */
 int ext4_fs_truncate_step(struct ext4_inode_ref *inode_ref, uint64_t new_size,
 			  uint64_t *to)
@@ -1467,10 +1496,13 @@ int ext4_fs_truncate_step(struct ext4_inode_ref *inode_ref, uint64_t new_size,
 	int r = ext4_fs_mapped_end(inode_ref, &end);
 	if (r != EOK)
 		return r;
-	uint64_t size = ext4_inode_get_size(sb, inode_ref->inode);
-	uint64_t size_end = size / block_size + (size % block_size != 0);
-	if (end > size_end)
-		end = size_end;		/* damage: each step must lower the size */
+	uint64_t from;
+	r = ext4_fs_cut_from(inode_ref, &from);
+	if (r != EOK)
+		return r;
+	uint64_t from_end = from / block_size + (from % block_size != 0);
+	if (end > from_end)
+		end = from_end;		/* a directory: each step lowers its size */
 	uint64_t keep = new_size / block_size + (new_size % block_size != 0);
 	if (end <= keep)
 		return EOK;
@@ -1531,7 +1563,13 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 		return EINVAL;
 
 	/* If sizes are equal, nothing has to be done. */
-	uint64_t old_size = ext4_inode_get_size(sb, inode_ref->inode);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): blocks past the size are
+	 * cut too. */
+	uint64_t size = ext4_inode_get_size(sb, inode_ref->inode);
+	uint64_t old_size;
+	r = ext4_fs_cut_from(inode_ref, &old_size);
+	if (r != EOK)
+		return r;
 	if (old_size == new_size)
 		return EOK;
 
@@ -1630,7 +1668,8 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 	}
 
 	/* Update i-node */
-	ext4_inode_set_size(inode_ref->inode, new_size);
+	if (new_size < size)
+		ext4_inode_set_size(inode_ref->inode, new_size);
 	inode_ref->dirty = true;
 
 	return EOK;
