@@ -12,17 +12,39 @@ The connection uses TLS, on port 6697 unless another is given, and the server's 
 that account (SASL) with your stored secret named by `-s`: make it first with `secret add` (`man secret`). The firmware sends the
 password, the program never has it, and it goes over TLS only.
 
-## Building it
+## Installing
 
-There is no package yet. On a PC, at the repository's top, with the compiler made (`just test-sdk` makes it in `build-tcc`):
+It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once it is published, `pkg install irc`, as root
+for everyone. It needs a firmware with the command `secret` and without the built-in `irc`, which would be started in its
+place, and root has to open `/sys/bin/native` for the user (`man native`).
+
+## Building it on the board
+
+With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/irc-<version>-source.tgz`; copy it to the
+board, and there:
 
 ```
-sdk/tools/libc.sh build-tcc
-apps/irc/build.sh build-tcc -O2 irc
+tar xf irc-1.0.0-source.tgz
+cd irc-1.0.0-source/apps/irc
+make
+./irc
 ```
 
-Copy `irc` to `~/bin` on the board. The tests (`tests/test.sh`, part of `just test-sdk`) run it in the emulator against a small
-server; the parts below also have host tests (`tests/test_irc_*.c`) and fuzzers (`tests/fuzz/fuzz_irc_*.c`).
+After a change `make` compiles only what the change touches. `make clean` removes what it made.
+
+## Building it on a Linux PC
+
+This is how the package's own program is made: with the compiler and the C library built as cc's README
+(`apps/cc/README.md`) says (its first two steps), from the top of the repository, or of cc's source package with this one's
+files put into it:
+
+```
+apps/irc/build.sh ../tcc -O2 sdk/out/irc
+```
+
+The licences of the C library and of the compiler's runtime, parts of which are in the program, are in `sdk/LICENCES.md`.
+irc's own is the GNU GPL, version 3 or later. The tests (`tests/test.sh`, part of `just test-sdk`) run it in the emulator
+against a small server; the parts below also have host tests (`tests/test_irc_*.c`) and fuzzers (`tests/fuzz/fuzz_irc_*.c`).
 
 ## What you type
 

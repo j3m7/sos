@@ -30,6 +30,6 @@ Public License 2.1. A program that uses doubles, or divides 64-bit numbers, has 
 of the compiler's sources in two more places before it builds them (the script says which): whoever passes on
 `out/tcc` or `out/cc` has to pass on those sources and these changes as well.
 
-The packages `cc`, `tetris` and `mail` (../apps/README.md) have theirs in the repository they come from, beside them: all of this
-in `cc-<version>-source.tgz`, Tetris in `tetris-<version>-source.tgz` and pmail in
-`mail-<version>-source.tgz`, whose `README.md` says which of the former it goes with.
+The packages `cc`, `tetris`, `mail` and `irc` (../apps/README.md) have theirs in the repository they come from, beside them: all of this
+in `cc-<version>-source.tgz`, Tetris in `tetris-<version>-source.tgz` and mail in
+`mail-<version>-source.tgz` and irc in `irc-<version>-source.tgz`, whose `README.md` says which of the former it goes with.

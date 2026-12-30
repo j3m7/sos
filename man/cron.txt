@@ -14,7 +14,7 @@ SYNOPSIS
 DESCRIPTION
     Runs up to 16 entries on a schedule, unattended: housekeeping such as
     'man install' after a reflash, 'timectl zone install', a shell script, or
-    a user's 'pmail sync'. Each entry is somebody's: its user's, who adds it
+    a user's 'mail sync'. Each entry is somebody's: its user's, who adds it
     ('cron add' works for your own entries), or root's, which run as root.
 
         root@sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
@@ -123,7 +123,7 @@ WHAT RUNS
     the memory has no room for fails and says so. A program that reads what
     is typed finds the end of its input at once.
 
-        cron add every 15m -- native bin/pmail sync work
+        cron add every 15m -- native bin/mail sync work
 
     A task has no terminal. Each line of its output is tagged with the
     entry's number ('cron 3: ...'), ten lines a second at most; lines over
@@ -135,7 +135,7 @@ WHAT RUNS
     with its user for a user's:
 
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
-        cron: entry 4 of alice 'native bin/pmail sync work' ended: ok after 12 s
+        cron: entry 4 of alice 'native bin/mail sync work' ended: ok after 12 s
 
     Its working directory is its user's home (/root for root's). A shell
     script of root's runs from there. A Lua script or a program doesn't:

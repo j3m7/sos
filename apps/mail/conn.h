@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The program's one connection to a mail server, for account.c (IMAP) and send.c (SMTP): the calls of net/progconn_abi.h as the
-// sessions of src/mail want them. The password is the user's secret, which core 0 sends: the program never has it.
+// sessions of proto/ want them. The password is the user's secret, which core 0 sends: the program never has it.
 
 #ifndef MAIL_APP_CONN_H
 #define MAIL_APP_CONN_H

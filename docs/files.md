@@ -167,7 +167,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/conf/motd` | a message shown at every shell login, if root writes one ([Remote access](remote-access.md#a-message-at-login)) |
 | `/var/conf/tls/roots.pem` | the trusted TLS roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/` | root's: the accounts of the firmware's `mail`, which is gone, stay here with their sealed passwords until root removes them |
-| `/var/mail/<uid>/` | the mail program's ([`pmail`](../apps/mail/README.md)): accounts, mail (Maildir++), drafts, in the user's own directory |
+| `/var/mail/<uid>/` | the mail program's ([`mail`](../apps/mail/README.md)): accounts, mail (Maildir++), drafts, in the user's own directory |
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
 | `/var/python/lib/` | Python modules, root's; only an image built with Python makes it ([design](design/micropython.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
