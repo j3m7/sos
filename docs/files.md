@@ -48,8 +48,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
   error or a full card removes the `.part` and leaves an existing `<to>` as it was.
-- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar` (`x` and
-  `c` with `-f`), `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
+- **A file is replaced in one step.** `cp`, `fetch -f`, `gunzip -f`, `gzip -f`, `tar x`,
+  `tar c -f`, `unzip -o` and a download with `scp -f` or `sftp`'s `get -f` rename the
   finished `.part` over the old file. The name always has the old file or the new one, whole,
   also when the power goes in between; no other name is used on the way. A reset can leave the
   `.part`.

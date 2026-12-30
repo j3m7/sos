@@ -1173,8 +1173,8 @@ TEST(xf_fails_when_an_entry_is_missing_afterwards) {
     card_add("/c.tar", false, a, 512 * 3);
     failed_calls = 0;
     run("tar xkf c.tar");
-    CHECK_HAS("a file is in the way");
-    CHECK_EQ(failed_calls, 1);
+    CHECK_HAS("exists, kept (-k)");
+    CHECK_EQ(failed_calls, 0);
     memset(a, 0, sizeof(a));
     raw_header(a, "s", 'S', 0);
     card_add("/d.tar", false, a, 512 * 3);
@@ -1236,7 +1236,7 @@ TEST(existing_files_are_replaced_unless_k) {
     card_put("/u.tar", "tar/ustar.tar");
     card_add("/dir", false, "file", 4);
     run("tar xkf u.tar");
-    CHECK_HAS("tar: dir/: a file is in the way\n");
+    CHECK_HAS("tar: dir/: exists, kept (-k)\n");
     CHECK_HAS("tar: dir/lines.txt: a file is in the way of its directory\n");
     CHECK_HAS("0 files, 0 directories, 7 skipped: ");
     CHECK(card_text("/dir", "file"));
@@ -3992,7 +3992,8 @@ static size_t put_end(uint8_t *a, size_t n) {
 // What GNU tar 1.35 does with what is there, run as a user on a PC, and SOS the same:
 //   a file over a file: the old one removed, a new one made (status 0); -k: kept, "Cannot
 //     open: File exists", status 2, the other entries extracted
-//   a directory that exists: merged, its contents kept, 0; with -k too
+//   a directory that exists: merged, its contents kept, 0; with -k too, its mode left
+//   a directory over a file with -k: the file kept, 0
 //   a file over an empty directory: the file, 0. Over one with something in it: 2
 //   a directory over a file: the directory, 0
 //   a read-only file: replaced, with the archive's mode, 0
@@ -4032,7 +4033,7 @@ TEST(x_over_what_is_there_as_gnu_tar) {
         if (keep) {
             CHECK_HAS("tar: f: exists, kept (-k)\n");
             CHECK_HAS("tar: e: is a directory\n");
-            CHECK_HAS("tar: d/: a file is in the way\n");
+            CHECK_HAS("tar: d/: exists, kept (-k)\n");
             CHECK_HAS("tar: two: exists, kept (-k)\n");
             CHECK(card_text("/out/f", "old") && card_dir("/out/e") && card_text("/out/d", "was"));
             CHECK(card_text("/out/two", "one"));
@@ -4056,6 +4057,28 @@ TEST(x_over_what_is_there_as_gnu_tar) {
     CHECK_EQ(failed_calls, 1);
     CHECK(!card_has_part());
     check_released();
+    // An empty directory somebody works in stays, and a rename that fails for another reason
+    // removes nothing.
+    for (int io = 0; io < 2; io++) {
+        setup();
+        card_add("/a.tar", false, a, n);
+        card_add("/out", true, "", 0);
+        card_add("/out/e", true, "", 0);
+        if (io)
+            fs_mem_fail(FS_MEM_RENAME, 3, FS_IO);       // e's: after x/n's and f's
+        else
+            strcpy(sh.cwd, "/out/e");
+        failed_calls = 0;
+        run("tar xf /a.tar -C /out");
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        strcpy(sh.cwd, "/");
+        CHECK(card_dir("/out/e"));
+        CHECK_EQ(failed_calls, 1);
+        CHECK(!card_has_part());
+        if (!io)
+            CHECK_HAS("tar: e: is the current directory or above it\n");
+        check_released();
+    }
     // Another user's file, in a directory one may write: replaced, and one's own. In one that
     // may not be written: kept.
     for (int writable = 0; writable < 2; writable++) {

@@ -127,24 +127,27 @@ WHAT IS THERE ALREADY
     - a file is replaced. The new file takes the old one's place in one
       step, once it is whole, so an extraction that stops leaves the old
       one. It gets the archive's mode and date, and you as its owner, also
-      when the old one was read-only or another user's: what counts is
-      that you may write in its directory
-    - a file that a running command has open is kept: 'in use by another
-      command' (GNU tar replaces it)
+      when the old one was read-only or another user's: you need to be
+      allowed to write in its directory (and in a sticky directory,
+      another user's file stays)
+    - a file that a running command has open may be kept: 'in use by
+      another command' (GNU tar replaces it)
     - an empty directory gives way to a file of its name; one with
-      something in it stays: 'directory not empty'
+      something in it stays: 'directory not empty'. So does one that
+      'rm' would refuse as somebody's working directory
     - a file gives way to a directory entry of its name. A file where
       only a path needs a directory stays: 'a file is in the way of its
       directory'
     - a directory is merged into: what it holds stays, and if it is yours
       its mode is narrowed to the bits its entry allows (GNU tar sets the
       archive's mode)
-    With -k nothing that is there is replaced: a file is kept, 'exists,
-    kept (-k)', also one this archive made earlier; a file where a
-    directory entry goes is kept too. Each such entry makes the command
-    fail; a directory that is there does not. -f, which 'tar x' once
-    needed to replace files, is still taken and changes nothing ('unzip'
-    still keeps existing files without -o).
+    With -k nothing that is there is replaced or changed. A file is
+    kept, 'exists, kept (-k)', also one this archive made earlier, and
+    makes the command fail. A file where a directory entry goes is kept
+    too, and a directory that is there keeps its mode: neither is a
+    failure. -f, which 'tar x' once needed to replace files, is still
+    taken and changes nothing ('unzip' still keeps existing files
+    without -o).
 
     To know the directories it made itself from ones already there, tar
     remembers each path it creates: up to 4096 on the Pico 2 W and 16384

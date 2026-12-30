@@ -481,8 +481,10 @@ and the archive itself.
   file is replaced; an empty directory gives way to a file of its name, one with something in it
   stays; a file gives way to a directory entry of its name, and one where only a path needs a
   directory stays. An existing directory is fine (merged, its mode only narrowed). A file that is
-  open stays (`in use by another command`). With `-k` what is there stays, this run's own files
-  too, and each such entry fails the command.
+  open may stay (`in use by another command`); so does an empty directory that `rm` would refuse
+  as a working directory. With `-k` what is there stays as it is, this run's own files too. A
+  file kept from a file entry fails the command; one kept from a directory entry doesn't, and an
+  existing directory keeps its mode, as GNU tar.
 - Directories are created as needed, also those implied by a file's path. The last parent
   found whole is remembered so that the next file in it asks nothing: since #1427 by its
   path's length and its 64-bit hash under the run's key (`siphash24`, the key of the hashes of
@@ -810,7 +812,7 @@ Reviewer's review of #266 (2026-11-27):
 scope.
 
 - **Commands:** `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]`. `-o` replaces existing
-  files, as in Info-ZIP's; `-f` ("freshen" there, overwrite in SOS's `tar`) is refused with a hint.
+  files, as in Info-ZIP's; `-f` ("freshen" there; `tar c` overwrites with it) is refused with a hint.
   `-d` must exist, as `tar`'s `-C`.
 - **A file, not a pipe:** sizes and offsets come from the central directory at the archive's end.
   The local headers can leave the sizes to a record after the data (a .zip written to a pipe), so

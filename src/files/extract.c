@@ -89,6 +89,7 @@
 // file layer's test of owner and mode. Results are worded by fs_strerror().
 
 #include "files/extract.h"
+#include "files/rm.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -280,7 +281,7 @@ static bool seen_put(shell_t *sh, extract_t *x, uint64_t h) {
         if (b < x->seen_blocks)             // in SRAM only if it leaves heap_reserve()
             p = heap_alloc_in(HEAP_FILES, HEAP_BULK, EXTRACT_SEEN_BLOCK * sizeof(*p));
         if (!p) {
-            if (!x->said_seen && !x->tar && !x->force) {     // tar's choice doesn't turn on it
+            if (!x->said_seen && !x->tar) {      // tar's choice doesn't turn on it
                 progline_clear(&x->prog, sh);
                 shell_eprintf(sh, "%s: too many names to remember (%u): from here an existing "
                                   "file is replaced only with %s\n",
@@ -743,14 +744,16 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
     }
     bool ours = seen_has(x, x->dest);       // made by this run (a name is its bytes)
     bool is_dir = kind == FS_KIND_DIR;
-    bool swaps = x->tar && x->force;
+    bool swaps = x->tar && x->force, keeps = x->tar && !x->force;
     if (dir) {
         if (!is_dir && swaps)
             return WAY_REPLACE;             // place() removes it
         ours = ours && is_dir && dir_made(x);
-        if (!is_dir)
+        if (!is_dir && keeps)               // -k: kept, and no failure, as GNU tar
+            extract_pass(sh, x, name, "exists, kept (-k)");
+        else if (!is_dir)
             extract_skip(sh, x, name, "a file is in the way");
-        else if (!ours)                     // not one this run made: merged, narrowed
+        else if (!ours && !keeps)           // not one this run made: merged, narrowed
             narrow_existing(x, files_cred(sh), &x->entry);
         return ours ? WAY_OURS : WAY_SKIP;  // an existing directory: merged
     }
@@ -758,7 +761,7 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
         extract_skip(sh, x, name, "is a directory");
         return WAY_SKIP;
     }
-    if (x->tar && !x->force) {              // -k: also what this run wrote, as GNU tar
+    if (keeps) {                            // -k: also what this run wrote, as GNU tar
         extract_skip(sh, x, name, "exists, kept (-k)");
         return WAY_SKIP;
     }
@@ -1083,12 +1086,18 @@ void extract_file_end(shell_t *sh, extract_t *x) {
 }
 
 // The rename onto x->dest failed with `err`. For tar an empty directory there gives way, and the
-// file takes its place the next pass; one with something in it stays. Only asked after a failure,
-// so that a replacement costs no more lookups. In a frame of its own, as still_ours().
+// file takes its place the next pass; one with something in it stays, and so does one that rm
+// would refuse as somebody's working directory. Only asked after a failure, so that a replacement
+// costs no more lookups. In a frame of its own, as still_ours().
 static __attribute__((noinline)) void give_way(shell_t *sh, extract_t *x, fs_err_t err) {
     const fs_cred_t *who = files_cred(sh);
-    uint8_t kind;
-    if (x->tar && extract_kind_at(who, x->dest, &kind) == FS_OK && kind == FS_KIND_DIR) {
+    if (x->tar && err == FS_ISDIR) {
+        const char *user;
+        const char *in_use = rm_cwd_refusal(sh, x->dest, &user);
+        if (in_use) {
+            not_placed(sh, x, in_use);
+            return;
+        }
         err = fs_remove(who, x->dest);
         if (err == FS_OK) {
             next(x, EXTRACT_REPLACE);
