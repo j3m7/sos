@@ -378,7 +378,7 @@ for a script.
 
 **The Pico 2 W's mail is gone (2026-12-27):** the option's default is off for that board, whose attack surface shrank
 with it, and its Release image by 218 KB (2,489 to 2,272 KB; 3.9 KB of static RAM).
-**`irc` keeps its password without mail too**, although the key is mail's: the key's code
+(`irc` left the firmware on 2026-12-29, #1886, and its saved password's use of the key with it.) **`irc` kept its password without mail too**, although the key is mail's: the key's code
 (`mailkey.c`) is in every image with a card, for the users' SSH keys as well. In step 8 it leaves `src/mail`, its
 derivation unchanged, or what is sealed no longer opens.
 

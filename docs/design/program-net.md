@@ -241,7 +241,7 @@ takes care not to stand in its way:
 
 Every board run is asked for before, as [testing.md](../testing.md) has it.
 
-**Step 4, as written:** the firmware's own session and conversations (`src/irc/`) with a loop and a screen of 450 lines; 69 KB, and
+**Step 4, as written:** the session and conversations of the firmware's client of the time (now in `apps/irc`) with a loop and a screen of 450 lines; 69 KB, and
 122 KB of memory while it runs. What it asked of the interface:
 
 - `SOS_POLL_KEYS`, as planned: a question to `taskscreen.c`, and a full-screen host whose view can wait for core 1's next call
@@ -281,7 +281,8 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
 2. **A program that limits itself** (a call like `pledge`): not now, for the same reason.
 3. **Programs from cron:** yes, users' and root's entries; not the boot script (§6).
 4. **Plain connections:** yes. No stored secret ever goes over one.
-5. **The IRC client:** the firmware's `irc` stays for now (decided after step 4, 2026-12-27). To be looked at again when mail uses
+5. **The IRC client:** the firmware's `irc` was removed on 2026-12-29, once two programs could run at once (#1886);
+   the program is `irc` now. Before that: the firmware's `irc` stays for now (decided after step 4, 2026-12-27). To be looked at again when mail uses
    the same calls and they are in normal images.
 
 6. **A hostile program can learn a secret** (§3, "What is left"): accepted. A generic store now; what a program may do

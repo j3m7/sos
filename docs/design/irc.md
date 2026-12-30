@@ -1,7 +1,11 @@
 # An IRC client: design note (#949)
 
-Status (2026-12-24): **built**: `irc`, `irc setup`, `man irc`. The code is described in
-[src/irc/README.md](../../src/irc/README.md); this note has the decisions and their reasons.
+Status (2026-12-24): **built**: `irc`, `irc setup`, `man irc`, in the firmware.
+
+**Since 2026-12-29 the firmware has no IRC client** (#1886). `irc` is a program, [apps/irc](../../apps/irc/README.md), for a Pico
+Plus 2 W; it has the session and the conversations of the client described here, and so what §2 (rows 1 to 5a) and §3 say
+of them. The command's screen, its saved settings (§4) and its build option are gone; `~/irc.conf` files stay on cards,
+unread. §5 and §6 are the built-in client's.
 
 ## 1. What it is
 

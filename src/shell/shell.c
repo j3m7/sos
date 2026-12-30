@@ -161,9 +161,6 @@
 #if SOS_HAVE_WIREGUARD
 #include "net/wg_cmd.h"
 #endif
-#if SOS_HAVE_IRC
-#include "irc/irc_cmd.h"
-#endif
 
 // --- helpers -------------------------------------------------------------------------------------
 
@@ -502,9 +499,6 @@ static void cmd_help(shell_t *sh) {
     route_help(sh);
 #if SOS_HAVE_WIREGUARD
     wg_help(sh);
-#endif
-#if SOS_HAVE_IRC
-    irc_help(sh);
 #endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
@@ -3471,9 +3465,6 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
 #if SOS_HAVE_NATIVE
                                                       make_commands,
                                                       secret_commands,
-#endif
-#if SOS_HAVE_IRC
-                                                      irc_commands,
 #endif
                                                       NULL};
 

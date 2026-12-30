@@ -200,7 +200,6 @@ default (`MAIL` and `NATIVE` on the Pico Plus 2 W with a card only):
 | `SOS_FEATURE_MAIL` | `mail` (IMAP and SMTP): off by default on the Pico 2 W ([design/mail-program.md](design/mail-program.md) §11) |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
-| `SOS_FEATURE_IRC` | the IRC client, `irc` ([design/irc.md](design/irc.md)) |
 | `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
 
 One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
@@ -254,7 +253,7 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD IRC (off: MAIL NATIVE PYTHON AP)` on a Pico 2 W), and
+On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD (off: MAIL NATIVE PYTHON AP)` on a Pico 2 W), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 

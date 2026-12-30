@@ -3,7 +3,7 @@
 //
 // An IRC session (see irc_session.h).
 
-#include "irc/irc_session.h"
+#include "irc_session.h"
 
 #include <stdio.h>
 #include <string.h>

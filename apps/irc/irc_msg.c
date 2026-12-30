@@ -3,7 +3,7 @@
 //
 // IRC messages (see irc_msg.h).
 
-#include "irc/irc_msg.h"
+#include "irc_msg.h"
 
 #include <string.h>
 

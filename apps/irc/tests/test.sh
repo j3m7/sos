@@ -14,7 +14,6 @@ tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
-source=("$sos"/src/irc/irc_{client,session,msg}.c "$sos"/src/shell/{termtext,charwidth}.c "$app/irc.c")
 
 # session <name> <level> <login the server takes, or ""> <keys> <the program's words...>: its screen and what it said.
 session() {
@@ -23,7 +22,7 @@ session() {
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
     NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" \
-        "out/irc-app$level" "$@" > "$at.out" 2>&1 || status=$?
+        "out/irc$level" "$@" > "$at.out" 2>&1 || status=$?
     kill "$server" 2> /dev/null || true
     wait "$server" 2> /dev/null || true
     echo "ended with $status" >> "$at.out"
@@ -43,8 +42,7 @@ spell() {                                       # a line as keys, and Enter
 }
 one() {
     local l=$1
-    tools/cc.sh "$tcc" --libc "$l" "-I$sos/src" "${source[@]}" -o "out/irc-app$l"
-    python3 -I tools/apart.py "out/irc-app$l" > /dev/null
+    "$app/build.sh" "$tcc" "$l" "out/irc$l"
     # "\0ann\0s3cret"
     session login "$l" AGFubgBzM2NyZXQ= "?logged_in $(spell '/join #sos')?red $(spell 'hallo é')?you_said $(spell /quit)" \
         -u ann -s irc -n ann irc.example
@@ -75,7 +73,7 @@ one() {
     session mute "$l" mute "?logging_in ctrl-q" -p -n ann irc.example
     has "mute$l.out" "ended with 0"
     local status=0
-    NET=1 KEYS="?never" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/irc-app$l" -n ann irc.example > "$work/refused$l" 2>&1 || status=$?
+    NET=1 KEYS="?never" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/irc$l" -n ann irc.example > "$work/refused$l" 2>&1 || status=$?
     has "refused$l" "irc.example: connection refused"
     [ "$status" = 1 ]
     echo "$l: eight sessions as they should be"
