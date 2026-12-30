@@ -59,6 +59,9 @@ typedef struct sd_spi_if_state_t {
     // reported as done (0: it didn't). Every write and sync fails with it until the card is started
     // again, or the caller clears it.
     int lost_write;
+    // Changed by SOS (lib/sdcard/SOS-CHANGES.md): the card may be sending data: a read's, not whole
+    // yet or not stopped. Between calls: it failed, and the card didn't take the stop.
+    bool open_read;
 } sd_spi_if_state_t;
 
 typedef struct sd_spi_if_t {

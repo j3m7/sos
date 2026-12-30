@@ -216,7 +216,7 @@ static uint8_t *parse(uint8_t *file, size_t len, certbundle_cert_t *certs, size_
     return *count ? file : NULL;
 }
 
-int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused, bool *undated) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
@@ -242,9 +242,12 @@ int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) 
         } else if (r == MEMORY_E) {             // the board's state, not the file's: not noted
             heap_release(HEAP_CERTS, file);
             return r;
-        } else if (!sk.count++) {
-            sk.first = (unsigned)i + 1;
-            sk.why = tls_root_error(r);
+        } else {
+            *undated |= tls_root_undated(r);
+            if (!sk.count++) {
+                sk.first = (unsigned)i + 1;
+                sk.why = tls_root_error(r);
+            }
         }
     }
     heap_release(HEAP_CERTS, file);
