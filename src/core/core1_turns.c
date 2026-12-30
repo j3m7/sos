@@ -327,28 +327,20 @@ void CORE1_FAST(core1_places_run)(void *stack) {
             have_turn(p);
             continue;
         }
-        // All wait. Each looks once more by itself, and what comes after that wakes this core.
-        bool busy = false, any = false;
+        // All wait, for core 0's word (`news`) or for a time. The word that comes after next() has looked wakes this core
+        // at once, as core 0 gives it before its __sev().
+        bool any = false;
         uint8_t waiting = CORE1_WAIT_CORE0;
         uint64_t until = UINT64_MAX;
         for (p = core1_place; p < core1_place + CORE1_PLACES; p++) {
-            if (p->state != CORE1_RUNNING) {
-                busy |= p->state == CORE1_START;
+            if (p->state != CORE1_RUNNING)
                 continue;
-            }
-            have_turn(p);
-            if (p->state != CORE1_RUNNING || !p->idle) {
-                busy = true;
-                continue;
-            }
             if (!any)
                 waiting = p->waiting;
             any = true;
             if (p->until < until)
                 until = p->until;
         }
-        if (busy)
-            continue;
         if (!any && may_leave)
             break;
         idle(waiting, until);

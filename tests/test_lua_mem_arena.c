@@ -93,6 +93,33 @@ TEST(the_block_and_the_arena) {
     both(pieces);
 }
 
+// In PSRAM they all start at the same place in the cache, whatever their size and whoever came first, and the largest
+// one that is said to fit does.
+TEST(arenas_start_at_one_place_in_the_cache) {
+    fresh();
+    core1_mem_t a[3];
+    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .arena = 100 * 1024, .pool = HEAP_POOL_PSRAM};
+    for (unsigned i = 0; i < 3; i++, w.arena += 1000) {
+        CHECK(core1_mem_take(&w, &a[i]));
+        CHECK_EQ((uintptr_t)a[i].arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
+        CHECK(a[i].arena >= (uint8_t *)a[i].raw[1] &&
+              a[i].arena + a[i].arena_len <= (uint8_t *)a[i].raw[1] + psheap_usable(a[i].raw[1]));
+        CHECK(!i || a[i].arena + a[i].arena_len <= a[i - 1].arena);
+    }
+    for (unsigned i = 0; i < 3; i++)
+        core1_mem_give(&a[i]);
+    size_t most;
+    w.arena = 1u << 30;
+    CHECK_EQ(core1_mem_fits(&w, 0, &most), CORE1_MEM_NO_PSRAM);
+    CHECK(most > 0);
+    w.arena = most;
+    CHECK_EQ(core1_mem_fits(&w, 0, NULL), CORE1_MEM_FITS);
+    CHECK(core1_mem_take(&w, &a[0]));
+    CHECK_EQ((uintptr_t)a[0].arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
+    core1_mem_give(&a[0]);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
 static void blocks(bool psram) {
     begin(64 * 1024, psram);
     size_t held = heap_tag_used(HEAP_LUA);
@@ -464,6 +491,7 @@ TEST(parts_lie_side_by_side_on_borders_of_their_own) {
 
 TEST_MAIN(
     RUN(the_block_and_the_arena);
+    RUN(arenas_start_at_one_place_in_the_cache);
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
     RUN(a_freed_block_is_used_again);

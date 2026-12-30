@@ -279,7 +279,7 @@ static const char *size_said(size_t n, char *to, size_t cap) {
 static const char *no_memory(size_t arena) {
     static char why[128];
     char is[16], wants[16];
-    if (heap_psram_top_fits(core1_mem_piece(arena)))    // it is SRAM that lacks
+    if (heap_psram_top_fits(core1_mem_arena_piece(arena)))    // it is SRAM that lacks
         return "not enough memory";
     size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
     snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s (native -m <size> asks for less)",

@@ -27,6 +27,19 @@ static inline size_t core1_mem_piece(size_t n) {
     return ((n + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1)) + CORE1_MEM_ALIGN;
 }
 
+// An arena in PSRAM starts at the same place of each CORE1_ARENA_WAY bytes, whatever its size and whoever has one already.
+// Flash and PSRAM share a cache of 16 KB in two halves, so where an arena starts decides which of the interpreter's code
+// its first objects push out: a script beside a program that only waited computed sines 1.6 times slower, from a start
+// 32 bytes further down (docs/design/scripts-beside-programs.md §10). This start was a good one of six measured.
+#define CORE1_ARENA_WAY 8192u
+#define CORE1_ARENA_AT 0x0fe0u
+_Static_assert(CORE1_ARENA_AT % CORE1_MEM_ALIGN == 0 && CORE1_ARENA_AT < CORE1_ARENA_WAY, "a region's start, in the way");
+
+// What an arena of n bytes takes of the PSRAM.
+static inline size_t core1_mem_arena_piece(size_t n) {
+    return ((n + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1)) + CORE1_ARENA_WAY;
+}
+
 typedef struct {
     heap_tag_t tag;         // whose memory it is, for `mem`
     size_t priv;            // bytes for the runner and core 0 alone; 0: none
