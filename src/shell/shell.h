@@ -212,6 +212,14 @@ typedef struct {
     bool ready;
 } shell_wait_t;
 
+// How a line went, as sh's $? has it: that of its last command, or of the last filter behind it.
+enum {
+    SHELL_OK = 0,
+    SHELL_FAILED = 1,           // shell_job_failed()
+    SHELL_MISUSED = 2,          // shell_job_misused(), or a line that is wrong as typed
+    SHELL_NO_COMMAND = 127,     // there is no such command
+};
+
 // What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
 // background job's is parked in its entry and swapped in around its steps, so that inside a step
 // every shell call means what it always did (§3.1); a script's line parks the outer job's
@@ -231,6 +239,7 @@ typedef struct {
     bool failed;                // it called shell_job_failed()
     bool whole;                 // ... from shell_job_failed_whole(), now
     bool misused;               // ... from shell_job_misused()
+    unsigned char status;       // SHELL_OK and its like: what && and || go by
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -419,6 +428,7 @@ struct shell {
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     uint64_t answering_us;      // while an answer is being given: its question's started_us, or 0
     char *root_line;            // shell_run_elevated()'s, until the next pass runs it (HEAP_SHELL)
+    struct shell_list *list;    // the rest of a line of several parts (`a && b`), or NULL
     bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
@@ -948,6 +958,8 @@ static inline void shell_job_misused(shell_t *sh) {
     sh->job.misused = true;
     shell_job_failed(sh);
 }
+// The rest of a line such as `a; b` doesn't run: Ctrl-C ended a part that reads its own keys.
+void shell_list_end(shell_t *sh);
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);

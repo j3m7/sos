@@ -204,6 +204,10 @@ bool pipe_drain(pipeline_t *p);
 // doesn't cut the file: the stream is drained (binary-pipes.md §6).
 bool pipe_writes_file(const pipeline_t *p);
 
+// Does it hold a filter, `tee` or `more`? Then the last of them, not the command before it, says whether
+// the line went well, as in sh. A `>` is none.
+bool pipe_filters(const pipeline_t *p);
+
 // --- commands that read a pipe (binary-pipes.md §2) ----------------------------------------
 
 // The command stages of the line after its first command: w->v[start] is the first operator.

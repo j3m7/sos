@@ -634,13 +634,24 @@ static void tee_tick(pipe_stage_t *st);
 // down the line, where a later filter could drop it or a command take it for data, and not into
 // the file, which is closed by now. The line has failed: its file isn't what it was to be. The line
 // stops there, so what a later command or file gets is cut as well, if there was more (pipe_lost()).
+bool pipe_filters(const pipeline_t *p) {
+    if (p->sink == PIPE_SINK_PAGER)
+        return true;
+    for (const pipe_stage_t *s = p->first; s; s = s->next)
+        if (!IS_TEE(s) || !((const tee_t *)s)->quiet)
+            return true;
+    return false;
+}
+
 static void tee_say(tee_t *t, const char *what) {
     t->said = true;
     pipeline_t *p = t->st.pipe;
     p->failed = true;
     p->stopped = true;
-    if (p->sink != PIPE_SINK_CAPTURE)       // a capture's result is its pipeline's (`watch`)
+    if (p->sink != PIPE_SINK_CAPTURE) {     // a capture's result is its pipeline's (`watch`)
         p->sh->job.failed = true;
+        p->sh->job.status = SHELL_FAILED;
+    }
     shell_eprintf(t->st.pipe->sh, "tee: %s: %s\n", t->path, what);
 }
 
