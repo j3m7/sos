@@ -2698,6 +2698,7 @@ add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_RO
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_owners PRIVATE FS_MEM_ENTRIES=256)    # the staging tree of the adopt test
+target_link_options(test_owners PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for the owners file
 add_test(NAME owners COMMAND test_owners)
 
 # Started first on a first run (later runs use ctest's own timings).
