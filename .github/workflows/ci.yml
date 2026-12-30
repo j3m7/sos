@@ -165,6 +165,17 @@ jobs:
             echo "::error::$warnings compiler warning(s) in the host tests (see above)"
             exit 1
           fi
+      # What lint-app-versions.py compares the apps with. ls-remote's 2 is "no such branch": nothing
+      # is published then. Not knowing fails the job.
+      - name: the published packages, if any
+        run: |
+          rc=0
+          git ls-remote --exit-code origin refs/heads/packages >/dev/null || rc=$?
+          case $rc in
+            0) git fetch --no-tags --depth=1 origin +refs/heads/packages:refs/remotes/origin/packages ;;
+            2) echo "no branch packages" ;;
+            *) exit "$rc" ;;
+          esac
       - name: just lint
         run: just lint
 

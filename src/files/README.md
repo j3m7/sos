@@ -370,7 +370,10 @@ reader that never holds the file revoked by a rotation (`tests/test_logreaders_c
 `argv[0]`. A shell job like `cat`: 4 KB read and hashed (wolfCrypt's `wc_Hash*`, on core 0) per
 read, for `STEP_US` per pass, one file at a time, holding files (`files_hold()`). The job (two
 file handles of the layer, opened as the shell, `files_cred()`; the 4 KB read buffer, the
-list's line buffer, the hash state: about 10 KB) comes from `HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
+hash state: about 5 KB, and with `-c` the list's handle and line buffer, 4 KB more) comes from
+`HEAP_FILES`. The command fails (`shell_job_failed()`) where coreutils exits 1: a file not verified
+or not read, or a list with none.
+Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
 a block at a time into `sums_parse.c`'s line splitter (not `f_gets()`, whose UTF-8 build fills
 fewer bytes than asked), resolves each name against the list's directory, and counts each
 result. `tests/test_sums.c` runs it from typed lines over the layer's backend in memory
@@ -684,6 +687,9 @@ or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`
   resolved against the working directory.
+- **`path_names_dir()`, `path_ends_in_dots()`** look at a path as typed, since the resolver
+  drops how it ends: a trailing `/` means a directory, and nothing is removed or moved by the name
+  `.` or `..`, as on Linux. A command checks with them (`asdir.h`) before it uses the resolved path.
 - **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
   `/var` itself, `/var/conf` and what's in it) the way the card reads it: `/` alone separates,
   and a name is its bytes (`/SYS`, `/sys.` and `/sys\x` are other names, not protected), so

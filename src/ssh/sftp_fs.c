@@ -530,16 +530,23 @@ int sftp_fs_setstat_check(const char *path) {
     return changeable(path) ? 0 : -1;
 }
 
+// SFTP's one stat buffer, 296 bytes off the stack: it runs on core 0, one request at a time. Not
+// the file layer's own: a caller reads it after a call into the layer (sftp_fs_chmod()).
+static fs_stat_t scratch;
+
+fs_stat_t *sftp_fs_scratch(void) {
+    return &scratch;
+}
+
 // The path of an open file, if it still names that file; NULL if not. A file open to read can be
 // renamed, and another put in its place, which the client doesn't mean.
 static const char *path_of(int fd) {
-    static fs_stat_t st;            // as sftp_fs_chmod()'s
     const fs_cred_t *who = sftp_fs_cred();
     fs_file_t *f = get(fd);
     fs_id_t id;
-    if (!f || !who || fs_file_id(f, &id) != FS_OK || fs_stat(who, paths[fd], &st) != FS_OK)
+    if (!f || !who || fs_file_id(f, &id) != FS_OK || fs_stat(who, paths[fd], &scratch) != FS_OK)
         return NULL;
-    return st.id.ino == id.ino && st.id.gen == id.gen ? paths[fd] : NULL;
+    return scratch.id.ino == id.ino && scratch.id.gen == id.gen ? paths[fd] : NULL;
 }
 
 int sftp_fs_fsetstat_check(int fd) {
@@ -548,13 +555,12 @@ int sftp_fs_fsetstat_check(int fd) {
 
 // A client's chmod: the owner's and root's (fs_set_mode() says FS_ACCES to anyone else).
 int sftp_fs_chmod(const char *path, unsigned mode) {
-    static fs_stat_t st;            // 296 bytes; SFTP runs on core 0, one request at a time
     const fs_cred_t *who = sftp_fs_cred();
-    if (!changeable(path) || fs_stat(who, path, &st) != FS_OK)
+    if (!changeable(path) || fs_stat(who, path, &scratch) != FS_OK)
         return -1;
     if (fs_set_mode(who, path, mode & 07777) != FS_OK)
         return -1;
-    if (st.uid != 0 || path_is_protected(path)) {   // as the shell's chmod (files/modes.c)
+    if (scratch.uid != 0 || path_is_protected(path)) {   // as the shell's chmod (files/modes.c)
         char m[8];
         snprintf(m, sizeof m, "%o", mode & 07777);
         recorded("set the mode of", path, m);
@@ -569,11 +575,10 @@ int sftp_fs_fchmod(int fd, unsigned mode) {
 // A client's chown: root's alone. The owner and group the file has already are no change, and
 // pass for anyone (a client that sends them back with every SETSTAT).
 int sftp_fs_chown(const char *path, uint32_t uid, uint32_t gid) {
-    static fs_stat_t st;
     const fs_cred_t *who = sftp_fs_cred();
-    if (!changeable(path) || fs_stat(who, path, &st) != FS_OK)
+    if (!changeable(path) || fs_stat(who, path, &scratch) != FS_OK)
         return -1;
-    if (uid == st.uid && gid == st.gid)
+    if (uid == scratch.uid && gid == scratch.gid)
         return 0;
     if (uid > UINT16_MAX || gid > UINT16_MAX || !fs_cred_is_root(who) ||
         fs_set_owner(who, path, (uint16_t)uid, (uint16_t)gid) != FS_OK)
