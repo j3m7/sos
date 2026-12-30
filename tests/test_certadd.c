@@ -332,6 +332,7 @@ void log_msg(int priority, const char *fmt, ...) {
 
 static char out[16384];
 static bool job_failed;
+static const shell_t *failed_sh;          // whose line it was, last
 static shell_job_fn job;
 static void *job_arg;
 static shell_answer_fn asked;
@@ -347,7 +348,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 }
 
 void shell_job_failed(shell_t *sh) {
-    (void)sh;
+    failed_sh = sh;
     job_failed = true;
 }
 
@@ -495,6 +496,7 @@ TEST(no_writes_nothing) {
     pins = 0;
     written_len = 0;
     CHECK(add("no"));
+    CHECK(job_failed);
     CHECK(strstr(out, "not added") != NULL);
     CHECK_EQ(pins, 0);
     CHECK_EQ(written_len, 0);
@@ -649,7 +651,7 @@ static void an_idle_question_is_taken_over_by_another_root_shell(void) {
 
     nth_now_us += MIN;                          // 5:00: taken
     start_add(&ssh_root);
-    CHECK(!job_failed);
+    CHECK(job_failed && failed_sh == &sh);      // the dropped question's line, not this one
     CHECK(asked != NULL);                       // its own question, asked
     CHECK(sh.ask.fn == NULL);                   // the console's is gone, its callback told NULL
     CHECK(strstr(out, "took over the question of console") != NULL);
@@ -667,7 +669,7 @@ static void an_idle_question_is_taken_over_by_another_root_shell(void) {
     nth_now_us += 5 * MIN;
     nth_told[0] = '\0';
     start_add(&sh);
-    CHECK(!job_failed && asked && ssh_root.ask.fn == NULL);
+    CHECK(failed_sh == &ssh_root && asked && ssh_root.ask.fn == NULL);
     CHECK(strstr(nth_told, "console took over 'tls roots add'") != NULL);
     sh.ask.fn = asked;
     sh.ask.arg = asked_arg;

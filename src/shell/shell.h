@@ -309,6 +309,8 @@ typedef struct {
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
     bool fresh;                 // this pass's input is dropped (shell_input_fresh())
     bool cut;                   // and the next one's: this one couldn't read it all
+    bool dropped;               // some was: more of it may follow, until none has come for a while
+    uint32_t dropped_us;        // the last of it, shell_now_us()
 } shell_decode_t;
 
 // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's

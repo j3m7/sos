@@ -323,8 +323,11 @@ static bool ping_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (advance(sh, r))
         return true;
-    if (!r->failure)
+    if (!r->failure) {
         summary(sh, r);
+        if (!r->stats.received)     // no answer at all: failed, as on Linux
+            shell_job_failed_whole(sh);
+    }
     run_free(r);
     return false;
 }

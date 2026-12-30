@@ -745,6 +745,7 @@ add_test(NAME pwrbtn COMMAND test_pwrbtn)
 
 add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_poweroff PRIVATE SOS_UPDATE_INSTALL=1)
 add_test(NAME poweroff COMMAND test_poweroff)
 
 add_executable(test_restart test_restart.c ${SOS_ROOT}/src/core/restart.c)
@@ -4045,6 +4046,7 @@ if (TARGET wolfcrypt_host)
         a_slow_card_mounts_within_ten_minutes
         sd_mount_by_hand_has_the_whole_time
         after_an_empty_socket_a_retry_has_the_whole_time
+        a_slow_card_taken_out_is_no_card
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card

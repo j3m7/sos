@@ -37,6 +37,11 @@ typedef enum {
 #define POWEROFF_STALE_US 1000000u
 unsigned poweroff_begin(bool halt, uint64_t now_us);
 
+// What to say before the power is cut, or NULL: the firmware in flash is damaged (core/updrun.h), and
+// the board that still runs might not start again. Said, never a reason to refuse: the card is
+// safer unmounted whatever happens to the power.
+const char *poweroff_warning(void);
+
 // What it would wait for now, in words, in `buf`; false when nothing.
 bool poweroff_waits_for(char *buf, size_t len);
 

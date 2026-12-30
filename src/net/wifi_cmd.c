@@ -39,7 +39,8 @@
 static bool no_radio(shell_t *sh, const char *what) {
     if (board_radio_ok())
         return false;
-    shell_printf(sh, "%s: no network: the Wi-Fi chip didn't start at boot (see dmesg)\n", what);
+    shell_eprintf(sh, "%s: no network: the Wi-Fi chip didn't start at boot (see dmesg)\n", what);
+    shell_job_failed(sh);
     return true;
 }
 
@@ -378,6 +379,7 @@ static void wifi_stats(shell_t *sh, bool chip) {
         n = 128;
     if (!n) {
         shell_eprintf(sh, "chip counters: %s\n", c ? "not available" : "out of memory");
+        shell_job_failed(sh);
         heap_release(HEAP_NET, c);
         return;
     }

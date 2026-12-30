@@ -315,7 +315,8 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     answer(sh, session_ends ? NULL : say_no ? no : yes, arg);
 }
 const void *shell_job_owner(shell_t *sh) { return sh; }
-void shell_job_failed(shell_t *sh) { (void)sh; }
+static unsigned line_failed;
+void shell_job_failed(shell_t *sh) { (void)sh; line_failed++; }
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
     (void)sh; (void)cmd; (void)fns; (void)n;
     return false;
@@ -643,6 +644,22 @@ TEST(after_an_empty_socket_a_retry_has_the_whole_time) {
     host_sleep_us(60 * 1000000ull);
     run(BY_RETRY);
     CHECK(result.mounted);
+}
+
+// A card that didn't answer, taken out of a socket with card detect: the retry says there is none, and is
+// done with the slow one (cron_port_mount() asks both).
+TEST(a_slow_card_taken_out_is_no_card) {
+    bad_card(READ_NO_TOKEN);
+    run(BY_DETECT);
+    CHECK(!result.mounted && sdcard_last_mount_slow());
+    detect_level = true;
+    pass_top();
+    sdcard_poll();
+    host_sleep_us(60000);
+    pass_top();
+    sdcard_poll();
+    CHECK(!sdcard_mount_retry());
+    CHECK(sdcard_last_mount_no_card() && !sdcard_last_mount_slow());
 }
 
 // An encrypted card whose first sectors couldn't be read isn't taken for a plain one: once it
@@ -1390,6 +1407,7 @@ static void ask_first(void (*meanwhile)(void), bool no) {
     prepares = 0;
     job_step = NULL;
     told[0] = shown[0] = '\0';
+    line_failed = 0;
     while_asked = meanwhile;
     say_no = no;
     card_job_t *j = ask_prepare(&format_sh, &how);
@@ -1403,11 +1421,13 @@ TEST(a_question_leaves_the_card_to_others) {
     CHECK(taken_while_asked);
     CHECK_EQ(prepares, 2);
     CHECK(job_step != NULL && strstr(shown, "trying") != NULL);
+    CHECK_EQ(line_failed, 0);
 }
 TEST(a_question_answered_no_starts_nothing) {
     ask_first(NULL, true);
     CHECK_EQ(prepares, 1);
     CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    CHECK_EQ(line_failed, 1);
     take_and_give();
     CHECK(taken_while_asked);
 }
@@ -1416,6 +1436,7 @@ TEST(a_question_whose_session_ends) {
     ask_first(NULL, false);
     session_ends = false;
     CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    CHECK_EQ(line_failed, 1);
     take_and_give();
     CHECK(taken_while_asked);
 }
@@ -1865,6 +1886,7 @@ int main(int argc, char **argv) {
     RUN(a_slow_card_mounts_within_ten_minutes);
     RUN(sd_mount_by_hand_has_the_whole_time);
     RUN(after_an_empty_socket_a_retry_has_the_whole_time);
+    RUN(a_slow_card_taken_out_is_no_card);
     RUN(no_data_when_put_in);
     RUN(sector_0_of_a_plain_card);
     RUN(sector_0_of_an_encrypted_card);

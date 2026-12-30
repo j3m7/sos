@@ -480,10 +480,12 @@ static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
     if (!current) {
         shell_eprintf(sh, "man install --clean: another install ran since the list: nothing "
                           "removed\n");
+        shell_job_failed(sh);
         return;
     }
     if (!answer || strcmp(answer, "yes") != 0) {
         shell_eprintf(sh, "man install --clean: nothing removed\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_card_changed(asked.card)) {   // a card pulled while the question waited (#446)
@@ -531,6 +533,7 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
     if (asked.seq != j->seq) {              // another install started meanwhile (from SSH)
         shell_eprintf(sh, "man install --clean: another install ran meanwhile: nothing "
                           "removed ('man install --clean' again asks)\n");
+        shell_job_failed(sh);
         return job_free(j);
     }
     if (j->stale > asked.n)

@@ -26,5 +26,8 @@ DESCRIPTION
     and the board still answers pings itself meanwhile. Refused while Wi-Fi
     isn't connected.
 
+    A ping that ends without a single answer has failed, as on Linux: a
+    script stops there. One answer is enough for success.
+
 SEE ALSO
     net, wifi

@@ -65,9 +65,10 @@ static const shell_io_t io = {
     .name = "ssh", .read = fake_read, .write = fake_write, .crlf = false, .write_space = fake_space,
 };
 
+static const shell_cmd_t *const *cmd_tables;    // NULL but for the test with a pipe's reader
 const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
     (void)sh;
-    return NULL;
+    return cmd_tables;
 }
 
 complete_dir_t shell_list_dir(shell_t *s, const char *dir, complete_entry_fn fn, void *arg) {
@@ -99,6 +100,12 @@ void sshd_who_detached(shell_t *s) {
     who_detached_calls++;
 }
 
+static bool reader_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    char buf[64];
+    return !cancel && shell_read_in(sh, buf, sizeof(buf)) != SHELL_IN_END;
+}
+
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     const char *cmd = argv[0];
     char *args = words_join(argc, argv);    // as shell.c passes it
@@ -108,6 +115,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         chat_cmd_chat(sh, args);
     else if (!strcmp(cmd, "who"))
         chat_cmd_who(sh, args);
+    else if (!strcmp(cmd, "reader"))
+        shell_run_job(sh, reader_step, NULL);
     else
         shell_printf(sh, "<%s>\n", cmd);
     return true;
@@ -1084,7 +1093,26 @@ TEST(a_full_pool_sends_the_ring_to_sram) {
 #define POOL_CASES
 #endif
 
+// `chat | <a reader>` is refused before anyone hears that someone joined.
+TEST(chat_into_a_reader_joins_nobody) {
+    static const shell_cmd_t cmds[] = {{"chat", NULL, NULL, NULL, SHELL_SCREEN},
+                                       {"reader", NULL, NULL, NULL, SHELL_STDIN}, {0}};
+    static const shell_cmd_t *const tabs[] = {cmds, NULL};
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    type(0, "chat\r");
+    pass();
+    cmd_tables = tabs;
+    type(1, "chat | reader\r");
+    pass();
+    cmd_tables = NULL;
+    CHECK(has(1, "chat: it asks for lines: not in a pipe"));
+    CHECK(!has(0, "alice/1"));
+}
+
 TEST_MAIN(
+    RUN(chat_into_a_reader_joins_nobody);
     OVER_THE_POOL
     RUN(wall_reaches_everyone_else);
     RUN(wall_alone_and_usage);

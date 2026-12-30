@@ -141,6 +141,12 @@ TEST(attach_and_its_words_know_only_the_same_users_detached_shells) {
     sshd_attach(&bob->sh, NULL);
     CHECK(strstr(stub_printed, "d1  make all"));
     CHECK(!strstr(stub_eprinted, "attach:"));
+    stub_piped = true;                          // in a pipe: refused, nothing asked for
+    forget_output();
+    sshd_attach(&bob->sh, "d1");
+    CHECK(strstr(stub_eprinted, "not in a pipe or a script"));
+    CHECK_EQ(attach_request[2], 0);
+    stub_piped = false;
     sshd_attach(&bob->sh, "d1");
     CHECK_EQ(attach_request[2], 1);
 }

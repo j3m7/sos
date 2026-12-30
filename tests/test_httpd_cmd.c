@@ -207,7 +207,7 @@ TEST(reload) {
     changes = 0;
     CHECK(strstr(type(&alice, "reload", NULL), "needs root") != NULL);
     CHECK(strstr(type(&root, "reload", NULL), "not running") != NULL);
-    CHECK(!reloads && !failed);
+    CHECK(!reloads && failed);
     running = true;
     st.rules = HTTPD_FROM_FILE;
     CHECK(!strcmp(type(&root, "reload", NULL), "httpd: rules reloaded\n"));
