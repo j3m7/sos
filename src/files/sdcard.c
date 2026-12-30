@@ -1543,7 +1543,7 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
                          rep.entries_removed == 1 ? "y" : "ies", rep.gates_reset,
                          rep.gates_reset == 1 ? "" : "s");
         shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
-                         "(or remove it), and each mail directory too,\n");
+                         "(or remove it), and each mail directory too (and mv),\n");
         shell_printf(sh, "look at the entries 'cron' lists before 'cron enable', and hand out or "
                          "remove what 'sd adopt' named at the top of the card\n");
         return;
