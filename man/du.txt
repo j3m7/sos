@@ -12,7 +12,8 @@ DESCRIPTION
           104 KB    3.2 MB  /dut/dir01 (100 files, 2 directories)
     Without a path, the working directory. -s prints only each path's own
     line; -b gives exact byte counts instead of KB, MB and GB (for
-    scripts). A file as the path gets its one line.
+    scripts). A file as the path gets its one line. There is no limit on the
+    number of paths ('du -s *').
 
     The first figure is the bytes in the files. The second is the space
     they take on the card, which is what 'sd' counts free: each file

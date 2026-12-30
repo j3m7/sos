@@ -30,7 +30,6 @@
 
 #define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. The walk
                                 // below it reaches further (WALK_PATH_LEN, #1427).
-#define ARGS_MAX  8             // paths per command
 #define STEP_US   20000         // work per job step before letting the main loop run
 #define STEP_MAX  64            // and at most this many walk steps
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // a line at most: the sizes and a walked path;
@@ -47,9 +46,9 @@ typedef struct {
 typedef struct {
     walk_t walk;
     du_level_t level[WALK_LEVELS];
-    char path[ARGS_MAX][PATH_LEN];  // resolved
-    char arg[ARGS_MAX][PATH_LEN];   // as typed, for messages
+    char **arg;                 // the paths as typed (files_copy_names()), or the working directory
     int nargs, cur;
+    char cwd[SHELL_PATH_MAX];   // the one it started in: each path is resolved against it
     bool summary, exact, failed;
     bool shown;                 // this argument's own line is out
     uint32_t cluster;
@@ -119,13 +118,21 @@ static void counts(const du_job_t *j, char *buf, size_t n, const char *stopped) 
         snprintf(buf + len, n - (size_t)len, ")");
 }
 
+// Walk the argument j->cur: the walk keeps the resolved path, so the job keeps none. Not inlined:
+// the path is this frame's alone. It fits: run_du() resolved every argument.
+static __attribute__((noinline)) void start_walk(du_job_t *j) {
+    char path[PATH_LEN];
+    path_resolve(j->cwd, j->arg[j->cur], path, sizeof(path));
+    walk_start(&j->walk, j->who, path);
+}
+
 // Start the next argument's walk; false when there is none.
 static bool next_arg(du_job_t *j) {
     walk_stop(&j->walk);
     if (++j->cur >= j->nargs)
         return false;
     memset(&j->walk, 0, sizeof(j->walk));
-    walk_start(&j->walk, j->who, j->path[j->cur]);  // fits: path_resolve() kept it under PATH_LEN
+    start_walk(j);
     j->files = j->dirs = j->unread = 0;
     j->shown = false;
     return true;
@@ -147,6 +154,7 @@ static bool du_end(shell_t *sh, du_job_t *j, const char *stopped) {
     if (j->failed)
         shell_job_failed(sh);
     files_release(j->hold);
+    heap_release(HEAP_FILES, (void *)j->arg);
     heap_release(HEAP_FILES, j);
     return false;
 }
@@ -290,30 +298,31 @@ static void run_du(shell_t *sh, int argc, char **argv) {
         }
     }
     int nargs = argc - i;
-    if (nargs > ARGS_MAX) {
-        shell_eprintf(sh, "du: at most %d paths\n", ARGS_MAX);
-        shell_job_failed(sh);
-        return;
+    for (int k = i; k < argc; k++) {
+        char path[PATH_LEN];                    // every one is looked at before any is walked
+        if (!*argv[k] || !path_resolve(sh->cwd, argv[k], path, sizeof(path))) {
+            shell_eprintf(sh, *argv[k] ? "du: path too long\n" : "usage: " USAGE "\n");
+            shell_job_failed(sh);
+            return;
+        }
     }
     // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
     du_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
-    if (!j) {
+    const char *here = sh->cwd;                 // without a path
+    char **names = j ? files_copy_names(nargs ? nargs : 1,
+                                        nargs ? (const char *const *)argv + i : &here)
+                     : NULL;
+    if (!names) {
         shell_eprintf(sh, "du: out of memory\n");
         shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
         return;
     }
+    j->arg = names;
     j->nargs = nargs ? nargs : 1;
-    for (int k = 0; k < j->nargs; k++) {
-        const char *a = nargs ? argv[i + k] : ".";
-        if (!*a || !path_resolve(sh->cwd, a, j->path[k], PATH_LEN)) {
-            shell_eprintf(sh, *a ? "du: path too long\n" : "usage: " USAGE "\n");
-            shell_job_failed(sh);
-            heap_release(HEAP_FILES, j);
-            return;
-        }
-        snprintf(j->arg[k], PATH_LEN, "%s", nargs ? a : j->path[k]);
-    }
+    snprintf(j->cwd, sizeof(j->cwd), "%s", sh->cwd);
     if (!sdcard_mount(sh)) {
+        heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);
         return;                             // (it said why, and failed the command)
     }
@@ -324,7 +333,7 @@ static void run_du(shell_t *sh, int argc, char **argv) {
     j->cluster = vol.unit;
     j->cur = 0;
     j->who = files_cred(sh);
-    walk_start(&j->walk, j->who, j->path[0]);
+    start_walk(j);
     j->hold = files_hold();
     shell_run_job(sh, du_step, j);
 }

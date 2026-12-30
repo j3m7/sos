@@ -1171,13 +1171,19 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
                      (unsigned long long)j->done, (unsigned long long)j->size);
         shell_job_failed(sh);
     } else if (cancel || err != FS_OK) {
-        fs_remove(files_cred(sh), j->part_path);    // ours: the destination is untouched
+        // Ours: the destination is untouched. It can fail too (a card gone read-only).
+        fs_err_t gone_err = fs_remove(files_cred(sh), j->part_path);
         if (!cancel && many)
             files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         else if (!cancel)
             shell_eprintf(sh, "cp: %s\n", fs_strerror(err));
-        shell_eprintf(sh, "cp: stopped after %llu of %llu bytes; partial copy removed\n",
-                     (unsigned long long)j->done, (unsigned long long)j->size);
+        char at[80];
+        snprintf(at, sizeof(at), "cp: stopped after %llu of %llu bytes; partial copy ",
+                 (unsigned long long)j->done, (unsigned long long)j->size);
+        if (gone_err == FS_OK || gone_err == FS_NOENT)
+            files_say(sh, true, at, "removed", NULL);
+        else
+            files_say(sh, true, at, "left in ", j->part_path, ": ", fs_strerror(gone_err), NULL);
         shell_job_failed(sh);
     } else {
         const char *why;
