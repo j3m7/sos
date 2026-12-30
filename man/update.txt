@@ -63,4 +63,4 @@ EXAMPLES
     console, 'cd' goes there first.
 
 SEE ALSO
-    version, bootkey, config, reboot
+    verify, version, bootkey, config, reboot

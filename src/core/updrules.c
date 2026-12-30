@@ -82,3 +82,14 @@ updrules_key_t updrules_key(const updimg_t *img, bool secure_boot, const bootkey
     }
     return running == BOOTKEY_IMAGE_UNSIGNED ? UPDRULES_KEY_NONE : UPDRULES_KEY_UNKNOWN;
 }
+
+const char *updrules_kind_text(updrules_kind_t kind) {
+    return kind == UPDRULES_KIND_OTHER ? "it is for another board or carrier"
+                                       : "it is for a Pico 2 W, or too old for this: use USB";
+}
+
+const char *updrules_key_text(updrules_key_t key) {
+    return key == UPDRULES_KEY_UNSIGNED ? "it isn't signed, and this board's firmware is"
+         : key == UPDRULES_KEY_OTHER ? "it is signed with a key this board doesn't accept"
+                                     : "can't tell which key this board accepts";
+}
