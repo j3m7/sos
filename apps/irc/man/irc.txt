@@ -1,0 +1,103 @@
+NAME
+    irc - chat on an IRC server (Pico Plus 2 W; the package irc)
+
+SYNOPSIS
+    irc
+    irc setup | show | forget
+    irc [-p] [-u <account> [-s <secret>]] -n <nickname> <server>[:<port>]
+
+DESCRIPTION
+    Connects to an IRC server and shows it full screen: what is said, the
+    conversation you are in, and the line you type. Nothing that was said is
+    kept.
+
+        irc -n sosboard irc.example.org
+
+    '/quit' or Ctrl-Q leaves; Ctrl-C ends the program at once. When your SSH
+    session drops, irc stays connected: 'attach' brings you back to it.
+
+    'irc setup' asks for the server, your nickname and your account, and saves
+    them; then 'irc' alone connects. Enter keeps what is there. 'irc show'
+    says what is saved, 'irc forget' removes it. Each user has their own. For
+    an account it then says how to store the password; SOS asks for that.
+
+    The connection uses TLS, on port 6697 unless you give another, and the
+    server's certificate is checked. -p connects without TLS (port 6667): then
+    everybody on the way can read along.
+
+    -n is the name others see. If it is taken, '_' is added to it, up to three
+    times.
+
+    -u logs in to your account on that network (SASL). The password is kept by
+    SOS, which asks for it; irc never does. Store it once, for that server and
+    port, as a secret named irc, or by another name that -s then gives:
+
+        secret add irc irc.example.org:6697
+        irc -u sosboard -n sosboard irc.example.org
+
+    SOS sends the password: irc never has it ('man secret'). If the server
+    doesn't take it, irc doesn't connect without it: it says so and ends.
+
+WHAT YOU TYPE
+    A line goes to the conversation named at the bottom. A line that begins
+    with '/' is a command:
+
+        /join #channel [key]      go into a channel
+        /part [#channel [why]]    leave it, or close a conversation
+        /msg nick text            write to somebody
+        /query nick [text]        ... and stay in that conversation
+        /me text                  say what you do
+        /nick name                take another name
+        /channels                 the conversations you are in (also Ctrl-O)
+        /quit [why]               leave
+        /help                     this list
+        //text                    send a line that begins with '/'
+
+    The conversation at the bottom changes only when you change it, or when
+    you get into the channel you asked for. It never changes under a line you
+    are typing for another one.
+
+    Ctrl-N and Ctrl-P go to the next conversation and the one before. Ctrl-O
+    lists them all, with how much is new in each: the arrows and Enter go to
+    one, 'q' goes back. PgUp, PgDn and the arrows scroll; Ctrl-End goes back
+    to the newest line. The line is edited as at the prompt ('man intro'), but
+    Ctrl-C ends the program and Ctrl-U clears the line up to the cursor. A
+    line has 510 bytes at most.
+
+WHAT IT SHOWS
+    All conversations are in one window, each line with where it belongs:
+
+        14:03 #sos <ann> hello           said in a channel
+        14:03 #sos * ann waves           /me
+        14:03 *ann* are you there?       written to you alone
+        14:03 -> *ann* yes               written by you to one person
+        14:03 #sos -!- bob has joined    what happened
+
+    The last 24 to 32 KB of lines can be scrolled back. Colours and other
+    formatting are left out, and so is anything that could act on your
+    terminal.
+
+THE SAVED SETTINGS
+    They are in irc.conf in your home directory, which only you can read. The
+    line 'secret=' there has the secret's name; a password is never in it.
+    The irc that was part of the firmware kept a sealed password there: that
+    can't be carried over, and irc says how to store it. The rest of such a
+    file is used, unless the server's name is longer than 63 characters.
+
+    Without a home directory there is no place to save them: give the server
+    and the nickname each time. Root's programs run as "nobody", so root has
+    neither saved settings nor secrets.
+
+NOTES
+    What you type is shown on the screen, a password sent with /msg too.
+
+    Servers cut off who sends too fast, so after five lines at once one goes
+    out every 2 seconds. When too much is waiting, your line stays where it
+    is: press Enter again later.
+
+    'a root this firmware trusts': the server's certificate comes from an
+    authority the board doesn't know. The message says how root can add it
+    ('man tls').
+
+SEE ALSO
+    secret, attach, native, tls, chat

@@ -1,15 +1,21 @@
 # irc: an IRC client
 
 A small IRC client as a program ([program-net.md](../../docs/design/program-net.md)), in C, for a Pico Plus 2 W. It is connected
-only while it runs, and keeps nothing.
+only while it runs, and keeps nothing of what is said. When its SSH session drops it stays connected, until `attach` picks it up.
 
 ```
-irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
+irc
+irc setup | show | forget
+irc [-p] [-u <account> [-s <secret>]] -n <nickname> <server>[:<port>]
 ```
+
+`irc setup` asks for the server, the nickname and the account and saves them; then `irc` alone connects. The manual page is
+[man/irc.txt](man/irc.txt): `man irc` has it where root installed the package.
 
 The connection uses TLS, on port 6697 unless another is given, and the server's certificate is checked. `-p` connects without TLS
 (port 6667): everybody on the way can read along. `-n` is the name others see; if it is taken, `_` is added to it. `-u` logs in to
-that account (SASL) with your stored secret named by `-s`: make it first with `secret add` (`man secret`). The firmware sends the
+that account (SASL) with your stored secret named `irc`, or by `-s`: make it first with `secret add` (`man secret`); `irc setup`, and a login
+that finds none, say the line to type. The program never asks for a password (the owner, 2026-12-30). The firmware sends the
 password, the program never has it, and it goes over TLS only.
 
 ## Installing
@@ -18,7 +24,7 @@ It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once i
 for everyone. It needs a firmware with the command `secret` and without the built-in `irc` (with it, `pkg`
 refuses the package), and root has to open `/sys/bin/native` for the user (`man native`).
 
-**Memory:** it takes 180 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
+**Memory:** it takes 208 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
 and older lines go.
 
 ## Building it on the board
@@ -27,8 +33,8 @@ With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/
 board, and there:
 
 ```
-tar xf irc-1.0.0-source.tgz
-cd irc-1.0.0-source/apps/irc
+tar xf irc-1.1.0-source.tgz
+cd irc-1.1.0-source/apps/irc
 make
 ./irc
 ```
@@ -66,9 +72,26 @@ A line goes to the conversation named at the bottom. A line that begins with `/`
 | `/help` | this list |
 | `//text` | send a line that begins with `/` |
 
-Ctrl-N and Ctrl-P go to the next conversation and the one before, PgUp and PgDn scroll, Ctrl-U empties the line up to the cursor.
-Ctrl-C ends the program. The conversation at the bottom changes only when you change it, or when you get into the channel you
+Ctrl-N and Ctrl-P go to the next conversation and the one before; Ctrl-O lists them all to choose from. PgUp, PgDn and the arrows
+scroll, Ctrl-End goes back to the newest line, and the line is edited as at the prompt. Ctrl-C ends the program. The conversation at the bottom changes only when you change it, or when you get into the channel you
 asked for. It never changes under a line you are typing for another one.
+
+## `irc_conf.c` and `setup.c`: the saved settings
+
+`~/irc.conf`, mode 0600: a few lines in a fixed order, each with one spelling (`irc_conf.h`), so a file that reads is one the program
+could have written; any other is refused. It is written beside the old one and renamed over it. It names the stored secret and has no
+password. The built-in client's file (until 2026-12-29) had a sealed one, which no program can open: that is left out and said, the
+rest is used (but a server name of over 63 characters, which no program can connect to, is refused). Root's programs run as "nobody", without a home, so root has no saved settings.
+
+A server whose root isn't trusted: a program is told so only by the words of the error, which `irc.c` looks for to name
+the `tls roots add` command. `tests/test.sh` compares them with the firmware's.
+
+## `irc_view.c`: the screen
+
+The lines wrapped, the newest at the bottom, a status row, and the typed line: the built-in client's, over the full-screen toolkit
+(`src/edit/screen.h`), which `sdk/view` shows. The typed line is the shell's (`src/shell/lineedit.h`), 510 bytes long here
+(`LINEEDIT_MAX`). The list of conversations is `src/edit/list.h`, shown over it by `irc.c` while the connection goes on. Host tests
+(`tests/test_irc_view.c`) run it on a terminal emulator.
 
 ## `irc_msg.c`: messages
 
