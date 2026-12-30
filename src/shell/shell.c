@@ -938,11 +938,13 @@ static void cmd_mem(shell_t *sh) {
         shell_printf(sh, "trace: %u deepest instrumented, %u calls (mem stack trace)\n",
                      (unsigned)st.depth, (unsigned)st.frames);
 #endif
-    if (core1_stack_peak())
-        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack (last task: %s%s)\n",
-                     (unsigned)core1_stack_peak(), (unsigned)CORE1_STACK,
-                     core1_stack_peak_kind(),
-                     core1_up() ? "" : ", parked: the stack is given back");
+    core1_stack_use_t c1 = core1_stack_use();
+    if (c1.peak) {
+        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack", (unsigned)c1.peak, (unsigned)c1.size);
+        if (c1.place_size)
+            shell_printf(sh, ", %u of %u in a program's place", (unsigned)c1.place_peak, (unsigned)c1.place_size);
+        shell_printf(sh, " (last task: %s%s)\n", c1.kind, core1_up() ? "" : ", parked: the stack is given back");
+    }
 #ifdef SOS_TEST_COMMANDS
 #if SOS_HAVE_LUA && LUA_ARENA
     if (lua_fp_peak())

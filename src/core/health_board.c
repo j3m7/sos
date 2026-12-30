@@ -92,9 +92,11 @@ static health_step_t check_mpu(void **state, bool cancel, health_result_t *out) 
 // reads, well under a millisecond.
 static health_step_t check_stack(void **state, bool cancel, health_result_t *out) {
     (void)state;
-    if (!cancel)
-        health_judge_stack(stackmon_peak(), stackmon_size(), core1_stack_peak(), CORE1_STACK,
-                           out);
+    if (!cancel) {
+        core1_stack_use_t c1 = core1_stack_use();
+        size_t size, peak = core1_stack_peak(&c1, &size);
+        health_judge_stack(stackmon_peak(), stackmon_size(), peak, size, out);
+    }
     return HEALTH_DONE;
 }
 

@@ -815,7 +815,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | `lwip.used`, `lwip.peak`, `lwip.total` | lwIP's own heap |
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |
 | `stack.peak`, `stack.size` | core 0's stack |
-| `core1_stack.peak`, `core1_stack.size` | core 1's stack, which the running script uses |
+| `core1_stack.peak`, `core1_stack.size` | core 1's stack, which the running script uses. After native programs: the fuller of its two parts (`man health`, `stack`) |
 | `script.used`, `script.peak`, `script.limit` | what this script has allocated, out of its limit (128 KB on a Pico 2 W; on a Pico Plus 2 W 2 MB, or 64 KB with `lua -s`; or what `lua -m` gave) |
 
 **`sos.version()`**
