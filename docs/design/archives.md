@@ -180,7 +180,9 @@ sha256sum -c <list>
 - One line per file: `<name>: OK`, `<name>: FAILED`, `<name>: missing`, `<name>: <error>`.
 - Last line: `<n> OK` and, when any, `, <n> FAILED, <n> missing, <n> unreadable, <n> unsafe,
   <n> improperly formatted` (`unreadable`: a file there but not read, `<name>: <error>`;
-  `unsafe`: names refused). Since the shell has no exit status, the result is that line. A list
+  `unsafe`: names refused). That line is the result, and the command fails (`sh` stops there)
+  wherever coreutils exits 1: a file FAILED, missing, unreadable or unsafe, no file verified, or a
+  list not read to its end; `<cmd> <file>` with a file it can't read fails too. A list
   with no usable line says `no checksums found`; one whose files were all skipped by
   `--ignore-missing` says `no file was verified`. Ctrl-C prints `stopped` instead of the counts.
 - `--ignore-missing` (GNU's name): files not on the card are skipped and not counted. Useful for
@@ -254,6 +256,8 @@ gzip [-k] [-f] [-1..-9] <file>...
 - Output to `<name>.part`, renamed when the input ended cleanly. An existing `<name>` is not
   replaced without `-f`. The input is deleted after success unless `-k` (Unix behaviour).
 - The gzip header's file name and date are ignored: the output name comes from the input name.
+- The output gets the input's mode under the mask, and root's the input's owner and group, also
+  over an existing file ([permissions.md](permissions.md) §5). `gzip` does the same.
 - Per step: inflate until 4 KB of output or the input buffer (4 KB) is used, repeat until
   `STEP_US`. To a file the output is written when its 4 KB buffer is full, and what is left at the
   input's end, so every write but the last is a whole 4 KB (a write that doesn't begin at a
@@ -367,6 +371,7 @@ tar czf <archive> [-C <dir>] <path>...
 | `3`, `4`, `6` (devices, FIFO) | skipped: `<name>: <type> skipped` | no |
 | `L`, `K`, `x`, `g` | used as §6.1 | `x` for long names |
 | anything else | skipped with its type letter | no |
+| pax `GNU.sparse.*` (a file with holes, bsdtar's default for one) | refused: `<name>: sparse file (not supported)`, under `GNU.sparse.name` when given | no |
 
 A link is never written as a file holding the target's name, and never followed.
 
@@ -375,6 +380,12 @@ A link is never written as a file holding the target's name, and never followed.
 The archive comes from elsewhere; these rules hold for `x` and are checked before anything is
 created. A refused entry is skipped (its data read past), printed, and counted; extraction
 continues.
+
+**The line's result** (`tar x` and `unzip`): the command fails at its end when an entry that was
+to be extracted isn't: a refused name, a sparse file or other type, something in its way, a
+call the card or the file layer refused, bad data. These are skips that leave it a success:
+an existing file without the force flag, links, devices, FIFOs, sockets, a volume label (`V`),
+and the archive itself.
 
 - **Leading `/`** is removed, as GNU does, and said once (`removing leading /`). The name is then
   relative to the target directory (`-C`, or the working directory).
@@ -678,6 +689,8 @@ continues.
   back, which is fine at SD-card scales. Archiving a directory that changes during the walk (an
   SFTP upload into it, say) can miss or repeat an entry, as GNU tar can; a file being written is
   skipped.)
+- A link or a special file, which only a card written elsewhere has, is left out with a note and
+  doesn't fail the command.
 - Headers: ustar; a name over 100 bytes that `prefix` can't hold gets a pax `x` record (`path`).
   Size, mtime from the FAT date, mode `0644` files and `0755` directories, uid/gid 0, no user
   names. (Phase 7: `tar_write.c`, pure C. The FAT date is UTC already: the SD library's
@@ -704,6 +717,10 @@ continues.
   does, and said; the archive is made, and the command fails
   (in a pipe the next command is told that its input failed). Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
   nothing installed.
+- With `f <archive>`, every entry that was to go in and doesn't (those above, one too deep or
+  too long) makes the command fail; the archive is still made, and replaced with `-f`. Not the
+  archive itself and its `.part`. To the output (a pipe or `>`) a skipped entry is said and the
+  command succeeds: a failure there makes the next command drop the archive.
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without
   `-f`; with it, by that one rename. Ctrl-C or an error deletes the `.part`. Summary:
   `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>
@@ -778,7 +795,7 @@ other.
 ## 10. Settled in review
 
 Reviewer's review of #266 (2026-11-27):
-- `tar xf` doesn't overwrite by default (§6.4), unlike Unix tar. Kept: with no exit status and
+- `tar xf` doesn't overwrite by default (§6.4), unlike Unix tar. Kept: with
   `.part`-then-rename everywhere, "never silently replace" is the rule `fetch`, `gunzip` and
   `cp` follow too; `-f` gives Unix behaviour.
 - `gunzip` ignores trailing zeros with a note, as GNU does (§5.2), rather than refusing them.

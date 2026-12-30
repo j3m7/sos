@@ -276,9 +276,19 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
 // The mode and the rename, and the real one's words. `install_keeps`: an old file that can't be replaced, as
 // the real one answers it (the two lines, "not replaced", the .part to stay).
 static bool install_keeps;
+fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made) {
+    fs_err_t err = fs_open(f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    return err == FS_OK ? fs_file_id(f, made) : err;
+}
+bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    (void)made;
+    fs_remove(who, path);
+    return true;
+}
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part,
-                                   const char *dest, bool replace, unsigned fresh,
-                                   const char **why) {
+                                   const fs_id_t *made, const char *dest, bool replace,
+                                   unsigned fresh, const char **why) {
+    (void)made;
     if (install_keeps && replace) {
         files_say(sh, true, cmd, ": ", dest, ": ", fs_strerror(FS_BUSY), NULL);
         files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
@@ -1324,6 +1334,28 @@ TEST(what_scp_doesnt_do_is_said) {
     piped = false;
 }
 
+// More than one file needs a directory: refused before the other machine is even called.
+TEST(scp_of_several_files_needs_a_directory) {
+    start();
+    put_here("/home/alice/kept", "old", 3);
+    snprintf(alice.cwd, sizeof(alice.cwd), "/home/alice");
+    static const char *const bad[] = {
+        "scp h:a h:b kept", "scp -f h:a h:b kept", "scp h:a h:b nothing", "scp h:a h:b h:c kept",
+        "scp h:a h:b kept/",
+    };
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        type(&alice, bad[i]);
+        CHECK(failed && !asked(&alice));
+        SAYS("not a directory");
+        CHECK(same_here("/home/alice/kept", "old", 3));
+        CHECK_EQ(rig_open, 0);
+    }
+    have_card = false;
+    type(&alice, "scp h:a h:b kept");
+    CHECK(failed && !asked(&alice));
+    have_card = true;
+}
+
 TEST(sftp_has_a_prompt) {
     if (!with_sshd())
         return;
@@ -1613,6 +1645,7 @@ TEST_MAIN(
     RUN(a_download_ended_by_root_leaves_nothing);
     RUN(a_download_cut_short_is_said);
     RUN(a_servers_complaints_wait_for_nothing);
+    RUN(scp_of_several_files_needs_a_directory);
     RUN(sftp_has_a_prompt);
     RUN(a_session_has_a_terminal);
     RUN(a_session_without_a_terminal_there);

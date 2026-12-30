@@ -190,7 +190,8 @@ typedef struct {
     fs_file_t src;                          // what the passes read: --from's file, or the download
     bool src_open;
     char src_path[256];
-    char buf[1024];
+    char buf[4096];                         // a download is written to the card a whole block at a time
+    size_t have;                            // of a download, in buf: not yet written
     unpack_t *u;                            // the verify and write passes'
     stage_t st;                             // the page being written, staged in /sys/tmp
     bool f_open;
@@ -974,7 +975,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         return;
     snprintf(j->src_path, sizeof(j->src_path), "%s", src);
     // Read as root names it (above: --from is root's).
-    fs_err_t err = asdir_check(files_cred(sh), arg, j->src_path);
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, arg, j->src_path);
     if (err == FS_OK)
         err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
     if (err != FS_OK) {
@@ -1018,11 +1019,26 @@ __attribute__((weak)) const uint8_t *man_archive_sha256(void) {
     return hash;
 }
 
+// What was gathered of the download, into the stage and the hash. False: that is said, and it ends.
+static bool download_write(shell_t *sh, install_job_t *j) {
+    size_t n = j->have;
+    j->have = 0;
+    if (n && !keep_write(sh, j, j->buf, n)) {
+        shell_eprintf(sh, "man install: nothing installed\n");
+        shell_job_failed(sh);
+        return false;
+    }
+    wc_Sha256Update(&j->sha, (const byte *)j->buf, (word32)n);
+    return true;
+}
+
 // The download is complete in the stage: the connection closes, then, if it is the archive of
 // this firmware's commit byte for byte, the passes read the staged file.
 static bool download_done(shell_t *sh, install_job_t *j) {
     http_close(j->req);
     j->req = NULL;
+    if (!download_write(sh, j))
+        return install_end(sh, j, false);
     uint8_t digest[WC_SHA256_DIGEST_SIZE];
     bool same = wc_Sha256Final(&j->sha, digest) == 0 &&
                 !memcmp(digest, man_archive_sha256(), sizeof(digest));
@@ -1081,7 +1097,7 @@ static bool download_step(shell_t *sh, install_job_t *j) {
             }
             shell_eprintf(sh, "downloading %s\n", j->url);
         }
-        int n = http_read(j->req, j->buf, sizeof(j->buf));
+        int n = http_read(j->req, j->buf + j->have, sizeof(j->buf) - j->have);
         if (n < 0) {
             if (http_poll(j->req) != HTTP_DONE) {
                 shell_eprintf(sh, "man install: %s: %s\n", j->url, http_error(j->req));
@@ -1099,12 +1115,9 @@ static bool download_step(shell_t *sh, install_job_t *j) {
             shell_job_failed(sh);
             return install_end(sh, j, false);
         }
-        if (!keep_write(sh, j, j->buf, (size_t)n)) {
-            shell_eprintf(sh, "man install: nothing installed\n");
-            shell_job_failed(sh);
+        j->have += (size_t)n;
+        if (j->have == sizeof(j->buf) && !download_write(sh, j))
             return install_end(sh, j, false);
-        }
-        wc_Sha256Update(&j->sha, (const byte *)j->buf, (word32)n);
     }
     return true;
 }

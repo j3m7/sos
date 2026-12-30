@@ -41,6 +41,7 @@ static void route_out(shell_t *sh, const char *buf, size_t len, bool msg);
 static void sub_enter(shell_t *sh, shell_sub_t *s);
 static void sub_leave(shell_t *sh, shell_sub_t *s);
 static unsigned cmd_flags(shell_t *sh, const char *name);
+static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 #if SOS_HAVE_FILES
 static const shell_cmd_t *cmd_find(const char *name);
 #endif
@@ -52,7 +53,9 @@ static void glob_release(void **block);
 static unsigned glob_what(void *ctx, const char *name, bool after_pipe) {
     if (after_pipe && pipe_is_stage(name))
         return GLOBEXP_STAGE;
-    return cmd_flags(ctx, name);
+    (void)ctx;
+    const shell_cmd_t *c = cmd_find(name);      // in all tables: a locked console's jobs run on
+    return c ? c->flags | GLOBEXP_KNOWN : 0;
 }
 #endif
 
@@ -65,16 +68,16 @@ __attribute__((weak)) const char *shell_home(shell_t *sh, uint16_t uid, const ch
 }
 
 // Does the command w->v[i], or the word of its table that follows it, take paths? `tee` is a stage.
-static bool takes_paths(shell_t *sh, const words_t *w, int i) {
+static bool takes_paths(const words_t *w, int i) {
 #if SOS_HAVE_FILES
-    if (cmd_flags(sh, w->v[i]) & (SHELL_PATH | SHELL_GLOB) || !strcmp(w->v[i], "tee"))
+    if (flags_in(shell_all_tables(), w->v[i]) & (SHELL_PATH | SHELL_GLOB) || !strcmp(w->v[i], "tee"))
         return true;
     const shell_cmd_t *c = w->v[i + 1] ? cmd_find(w->v[i]) : NULL;
     for (const shell_word_t *x = c ? c->words : NULL; x && x->name; x++)
         if (!strcmp(x->name, w->v[i + 1]))
             return x->flags & SHELL_PATH;
 #else
-    (void)sh, (void)w, (void)i;
+    (void)w, (void)i;
 #endif
     return false;
 }
@@ -88,7 +91,7 @@ static const char *line_home(shell_t *sh, bool mount, char *out, size_t cap) {
 
 // The words whose ~ is replaced, a bit each: all that are marked, but for those of a command that
 // keeps its line for later (SHELL_KEEPS). *mount: one of them is where a path is expected.
-static uint32_t home_words(shell_t *sh, const words_t *w, bool *mount) {
+static uint32_t home_words(const words_t *w, bool *mount) {
     _Static_assert(SHELL_WORDS_MAX <= 32, "a bit for each word");
     uint32_t bits = 0;
     int first = 0;                              // of the command, stage or redirect i is in
@@ -101,10 +104,10 @@ static uint32_t home_words(shell_t *sh, const words_t *w, bool *mount) {
             continue;
         const word_kind_t before = first ? word_kind(w, first - 1) : WORD_PLAIN;
         const bool redirect = before == WORD_REDIRECT || before == WORD_APPEND;
-        if (!redirect && cmd_flags(sh, w->v[first]) & SHELL_KEEPS)
+        if (!redirect && flags_in(shell_all_tables(), w->v[first]) & SHELL_KEEPS)
             continue;
         bits |= 1u << i;
-        *mount = *mount || redirect || takes_paths(sh, w, first);
+        *mount = *mount || redirect || takes_paths(w, first);
     }
     return bits;
 }
@@ -121,7 +124,7 @@ typedef struct {
 // typed: whatever a command expects of a line still holds. NULL, or why the line can't run.
 static __attribute__((noinline)) const char *home_expand(shell_t *sh, words_t *w, void **block) {
     bool mount = false;
-    const uint32_t bits = home_words(sh, w, &mount);
+    const uint32_t bits = home_words(w, &mount);
     if (!bits)
         return NULL;
     char home[SHELL_PATH_MAX];
@@ -159,36 +162,106 @@ static __attribute__((noinline)) const char *home_expand(shell_t *sh, words_t *w
     return NULL;
 }
 
+#if SOS_HAVE_FILES
+// The patterns of the words that role[] lets expand, on top of *block. NULL, or why the line can't run.
+static const char *expand_words(shell_t *sh, words_t *w, const unsigned char *role, void **block) {
+    const unsigned need = globexp_need(w, role);
+    if (need == GLOB_ROLE_NONE)
+        return NULL;
+    const char *why;
+    glob_fs_t *fs = glob_fs_begin(sh, need >= GLOB_ROLE_MANY  ? GLOB_CARD_NEEDED
+                                      : need == GLOB_ROLE_ARG ? GLOB_CARD_QUIET : GLOB_CARD_MOUNTED, &why);
+    if (!fs)
+        return why;
+    void *names;
+    why = globexp_run(w, role, fs, &names);
+    glob_fs_end(fs);
+    if (names) {                        // on top of what is there: both hold words of the line
+        *(void **)names = *block;
+        *block = names;
+    }
+    return need >= GLOB_ROLE_MANY ? why : NULL;     // no memory for it: as typed
+}
+
+// The words [*i, the result) of the next command of the line that gets them as one text (`run`), or 0: none.
+static int text_command(const words_t *w, int *i) {
+    for (int e; *i < w->n; *i = e + 1) {
+        e = *i;
+        while (e < w->n && w->v[e])
+            e++;
+        const word_kind_t before = *i ? word_kind(w, *i - 1) : WORD_PLAIN;
+        if (e == *i || before == WORD_REDIRECT || before == WORD_APPEND ||
+            (before == WORD_PIPE && pipe_is_stage(w->v[*i])))
+            continue;
+        const shell_cmd_t *c = cmd_find(w->v[*i]);
+        if (c && c->run)
+            return e;
+    }
+    return 0;
+}
+
+// Names lie anywhere in their block, and words_join() wants a command's words one after the other: those of the
+// commands that get one text, moved to a block of their own. Such a text is no longer than a typed line, as
+// those commands expect. NULL, or why the line can't run.
+static const char *lay_texts(words_t *w, void **block) {
+    size_t need = 0;
+    for (int i = 0, e; (e = text_command(w, &i)) != 0; i = e + 1) {
+        size_t len = 0;
+        for (int j = i; j < e; j++)
+            len += strlen(w->v[j]) + 1;
+        if (len > SHELL_LINE_MAX + 1)
+            return "too long for this command with the names in place of the patterns (256 bytes at most)";
+        need += len;
+    }
+    if (!need)
+        return NULL;
+    line_block_t *b = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, sizeof(*b) + need);
+    if (!b)
+        return "not enough free memory to expand the line's patterns";
+    char *out = b->text;
+    for (int i = 0, e; (e = text_command(w, &i)) != 0; i = e + 1)
+        for (int j = i; j < e; j++) {
+            const size_t n = strlen(w->v[j]) + 1;
+            w->v[j] = memcpy(out, w->v[j], n);
+            out += n;
+        }
+    b->under = *block;
+    *block = b;
+    return NULL;
+}
+
+// The commands' own names first (*named: one was a pattern and matched), so that what the other words
+// are is told by the command that will run.
+static __attribute__((noinline)) const char *glob_line(shell_t *sh, words_t *w, void **block, bool *named) {
+    unsigned char role[GLOB_WORDS_MAX];     // globexp_run() leaves no more words
+    void *const home = *block;
+    const char *why = globexp_names(w, glob_what, sh, role) ? expand_words(sh, w, role, block) : NULL;
+    *named = *block != home;
+    if (!why) {
+        globexp_roles(w, glob_what, sh, role);
+        why = expand_words(sh, w, role, block);
+    }
+    return why || *block == home ? why : lay_texts(w, block);
+}
+#endif
+
 // The split line's ~ and patterns expanded (globbing.md §4.3), before the file-form rewrite:
 // `grep x *.log` must reach it as `grep x a.log b.log`. NULL, or why the line can't run ("" when that was said
 // already); *argc is recounted. *block gets the expansion, for glob_release() once the line's
-// words are done with; it stays NULL for a line with no ~ and no pattern where one expands, which
-// reads nothing and allocates nothing.
-static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block) {
+// words are done with; it stays NULL for a line with no ~ and no pattern, which reads nothing and
+// allocates nothing. *named: a command's name came from a pattern, so what was checked of it before says nothing.
+static const char *line_expand(shell_t *sh, words_t *w, int *argc, void **block, bool *named) {
     *block = NULL;
+    *named = false;
     const char *why = home_expand(sh, w, block);
 #if !SOS_HAVE_FILES
     (void)argc;                         // no card: no names to match, a pattern stays as typed
     return why;
 #else
+    if (!why)
+        why = glob_line(sh, w, block, named);
     if (why)
-        return why;
-    unsigned char role[SHELL_WORDS_MAX];    // a split line has SHELL_WORDS_MAX words at most
-    globexp_roles(w, glob_what, sh, role);
-    if (!globexp_any(w, role))
-        return NULL;
-    glob_fs_t *fs = glob_fs_begin(sh, &why);
-    void *names = NULL;
-    if (fs) {
-        why = globexp_run(w, role, fs, &names);
-        glob_fs_end(fs);
-    }
-    if (names) {                        // on top of the home's: both hold words of the line
-        *(void **)names = *block;
-        *block = names;
-    } else if (why) {
         glob_release(block);
-    }
     for (*argc = 0; !why && *argc < w->n && w->v[*argc];)
         ++*argc;
     return why;
@@ -207,40 +280,12 @@ static unsigned char arg_kind(const shell_t *sh, char **argv, int i) {
 
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size) {
     size_t n = 0;
-    for (int i = 0; i < argc; i++) {
-        const char *a = argv[i];
-        unsigned char k = arg_kind(sh, argv, i);
-        bool bare = (k & WORD_GLOB) && !(k & WORD_GLOB_QUOTED);     // its wildcards were bare
-        if (i && n + 1 < size)
-            out[n++] = ' ';
-        const bool tilde = a[0] == '~' && (!a[1] || a[1] == '/');
-        const bool home = tilde && (k & WORD_HOME);
-        for (int skip = home ? a[1] ? 2 : 1 : 0; skip > 0 && n + 1 < size; skip--)
-            out[n++] = *a++;                    // its ~ or ~/ was bare, and stays so
-        const bool rest = !*a && !home;         // an empty word
-        bool quote = rest || strpbrk(a, " '\"\\|>&;<\t") || (!bare && strpbrk(a, "*?")) ||
-                     (tilde && !home);
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        for (const char *c = a; *c; c++) {
-            if (*c == '\'' && quote) {          // ' -> '\''
-                if (n + 4 >= size)
-                    return false;
-                memcpy(out + n, "'\\''", 4);
-                n += 4;
-            } else if (n + 1 < size) {
-                out[n++] = *c;
-            } else {
-                return false;
-            }
-        }
-        if (quote && n + 1 < size)
-            out[n++] = '\'';
-        if (n + 1 >= size)
+    for (int i = 0; i < argc; i++)
+        if (!words_unsplit(out, size, &n, argv[i], arg_kind(sh, argv, i)))
             return false;
-    }
-    out[n] = '\0';
-    return true;
+    if (!n && size)
+        *out = '\0';
+    return n < size;
 }
 
 static void glob_release(void **block) {
@@ -290,6 +335,8 @@ typedef struct {
     void *arg;
     bool running;               // its job runs
     bool failed;                // it called shell_job_failed()
+    bool broken;                // ... before its output's end: what it wrote is cut
+    bool output;                // it has written some output (messages aren't)
     bool raw;                   // it asked for raw mode (refused in a line)
     // This step: shell_read_in() found its ring empty, not ended; it wrote or said something; it
     // was offered little room for its output. A command that did the first and neither of the
@@ -303,7 +350,7 @@ typedef struct chain {
     int cur;                    // the one running now (its start, its step), or -1: the shell
     bool starting;              // shell_run_job() attaches to cmd[cur]
     bool muted;                 // a command stopped silently: what it says goes nowhere
-    bool failed;                // a command failed
+    bool failed, broken;        // a command failed; and its output was cut
     chain_cmd_t cmd[PIPE_CMDS_MAX];
     pipeline_t seg[PIPE_CMDS_MAX - 1];
     pipe_ring_t ring[PIPE_CMDS_MAX - 1];
@@ -369,7 +416,7 @@ static void pipe_append(shell_t *sh, const char *buf, size_t len) {
 static void pipe_reset(pipeline_t *p) {
     p->buf = NULL;
     p->len = p->cap = 0;
-    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = false;
+    p->cut = p->oom = p->pending = p->done = p->aside = p->failed = p->broken = p->stopped = false;
     p->file_before = p->discard = p->drain = p->file_skip = false;
     p->paging = p->capturing = p->released = p->page_later = p->call = false;
     p->prod = NULL;
@@ -445,6 +492,7 @@ static void pipe_finish(shell_t *sh) {
 // A stage closed the stream (head) or the capture is full: end the producing job now, silently
 // (no ^C), as if it had finished.
 static void end_job_quietly(shell_t *sh) {
+    pipe_lost(&sh->job.pipe);
     shell_job_fn step = sh->job.fn;
     void *arg = sh->job.arg;
     sh->job.fn = NULL;
@@ -552,7 +600,7 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
     chain_t *c = sh->job.chain;
     chain_cmd_t *cur = len ? chain_cur(sh) : NULL;
     if (cur)
-        cur->wrote = true;
+        cur->wrote = cur->output = true;
     if (c && c->muted && chain_cur(sh))
         return;
     if (c && to_ring(sh))       // `c &&`: to_ring() checks it, but the analyzer loses track of it
@@ -577,7 +625,7 @@ static void ring_out(shell_t *sh, const char *buf, size_t len) {
     if (!m->failed)
         shell_eprintf(sh, "%s: output over %u KB for a pipe\n", m->name,
                       (unsigned)(SHELL_PIPE_MAX / 1024));
-    m->failed = true;
+    m->failed = m->broken = true;
     c->seg[c->cur].done = true;             // nothing more from it: chain_step() stops it
 }
 
@@ -1167,6 +1215,7 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
     if (how == SHELL_FEED_STEP) {           // every step of the pager, as before
         more = step(sh, arg, false);
         if (more && p->done && !sh->ask.fn) {   // head has its lines, or the capture is full:
+            pipe_lost(p);
             step(sh, arg, true);                // ended silently
             more = false;
         }
@@ -1228,8 +1277,7 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 // the options of the script's first line (-p or -s, -m <size>), `native <path> <words>` or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
-// start (#918). Room for a full line of SHELL_WORDS_MAX words, the words the long form
-// adds (one, and the options' three at most), and the closing NULL.
+// start (#918). The words the long form adds are one, and the options' three at most.
 static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
     if (argc < 1 || !argv[0])
         return false;
@@ -1243,7 +1291,13 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     char runner[8];
     snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
     char dash_pool[] = "-p", dash_m[] = "-m", limit[12];
-    char *v[SHELL_WORDS_MAX + 5];
+    // The handlers keep none of the words: gone after the start.
+    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 5) * sizeof(*v));
+    if (!v) {
+        shell_eprintf(sh, "%.32s: out of memory\n", argv[0]);
+        shell_job_failed(sh);
+        return true;
+    }
     int n = 0;
     v[n++] = runner;
     if (kind == BYNAME_LUA && (opts.psram || opts.sram)) {
@@ -1257,11 +1311,6 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     }
     v[n++] = path;
     if (byname_is_app(kind)) {                  // a shell script has been told it takes no words
-        if (argc > SHELL_WORDS_MAX) {           // expanded past what a line holds
-            shell_eprintf(sh, "%.32s: too many words\n", argv[0]);
-            shell_job_failed(sh);
-            return true;
-        }
         for (int i = 1; i < argc; i++)
             v[n++] = argv[i];
     }
@@ -1270,6 +1319,7 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
+    heap_release(HEAP_SHELL, (void *)v);
     return true;
 }
 
@@ -1338,8 +1388,6 @@ bool shell_line_amp(const char *text) {
         len--;
     return len && text[len - 1] == '&' && (len == 1 || text[len - 2] == ' ');
 }
-
-static unsigned flags_in(const shell_cmd_t *const *t, const char *name);
 
 // Does this command run only at the prompt? By its flag, and `kill %<n>`, which is about this shell's jobs: the rest of
 // `kill` isn't. `next`: the word after it, or NULL.
@@ -1556,7 +1604,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         return "a line ending in '&' can't be watched: it runs in the foreground";  // background
     // Expanded at each run, as the files are then (globbing.md §5); kept until the capture ends.
     glob_release(&sh->glob_capture);
-    why = line_expand(sh, &w, &argc, &sh->glob_capture);
+    bool named;                             // shell_capture_refused() looks at the words as they are then
+    why = line_expand(sh, &w, &argc, &sh->glob_capture, &named);
     if (why)
         return *why ? why : "its ~ or patterns need the card";
     // `watch head 5 <file>`, as on the line (#715, #986); after the '&' check, as run_line()
@@ -1639,6 +1688,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     if (next)                               // a step that replaced itself says "go on"
         more = false;                       // (shell.h): its job is the capture's now
     if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
+        pipe_lost(p);
         capture_end(sh, step, arg);
         more = false;
     }
@@ -1756,14 +1806,27 @@ static void output_ended(chain_t *c, int k, bool finished) {
     pipeline_t *s = &c->seg[k];
     int was = c->cur;
     c->cur = k;                             // what the filters flush still goes to ring[k]
-    s->failed = c->cmd[k].failed;
+    s->broken = c->cmd[k].broken;
     if (finished)
         pipe_end(s);
     else
         pipe_close(s);
+    c->failed |= s->failed;                 // its file couldn't be closed: the stream is whole
     c->cur = was;
     c->ring[k].end = true;
-    c->ring[k].failed = !finished || c->cmd[k].failed || c->ring[k].over;
+    c->ring[k].failed = !finished || c->cmd[k].broken || c->ring[k].over;
+}
+
+// The file of a tee after command k couldn't be written: the stream stopped there, so for what
+// follows it is as if the command had failed before its output's end: if there was more to come
+// (`runs`), or some was dropped.
+static void file_failed(chain_t *c, int k, bool runs) {
+    if (k >= c->n - 1 || k >= PIPE_CMDS_MAX - 1 || !c->seg[k].failed)
+        return;
+    if (runs)
+        pipe_lost(&c->seg[k]);
+    c->cmd[k].failed = true;
+    c->cmd[k].broken |= c->seg[k].broken;
 }
 
 // Stop command k without a word (a later command has ended or failed: the Unix SIGPIPE). `clean`:
@@ -1781,18 +1844,19 @@ static void stop_quietly(shell_t *sh, chain_t *c, int k, bool clean) {
     output_ended(c, k, clean);
 }
 
-// Command k has ended by itself. A failure stops the commands before it; a clean end before
+// Command k has ended by itself. A failure before its output's end stops the commands before it; a clean end before
 // theirs (tar at its archive's end) stops them too, except up to a file stage, which gets the
 // whole stream (binary-pipes.md §6).
 static void cmd_ended(shell_t *sh, chain_t *c, int k) {
     chain_cmd_t *m = &c->cmd[k];
-    output_ended(c, k, !m->failed);
-    if (m->failed)
-        c->failed = true;
+    file_failed(c, k, false);
+    output_ended(c, k, !m->broken);
+    c->failed |= m->failed;
+    c->broken |= m->broken;
     if (k == 0)
         return;
     int keep = -1;                          // the commands up to here run on: a file stage
-    if (!m->failed)                         // follows the last of them
+    if (!m->broken)                         // follows the last of them
         for (int j = k - 1; j >= 0 && keep < 0; j--)
             if (pipe_writes_file(&c->seg[j]))
                 keep = j;
@@ -1934,7 +1998,7 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         bool quiet = sh->job.pipe.done;         // head or a full capture ends it: no word from them
         for (int k = 0; k < chain_n(c); k++) {
             if (quiet) {
-                stop_quietly(sh, c, k, true);
+                stop_quietly(sh, c, k, !sh->job.pipe.broken);   // broken: the last file failed
                 continue;
             }
             chain_cmd_t *m = &c->cmd[k];
@@ -1991,8 +2055,9 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
             m->running = false;
             cmd_ended(sh, c, k);
         } else if (k < c->n - 1 && k < PIPE_CMDS_MAX - 1 && c->seg[k].done) {
-            // head in its filters, or its ring is over
-            stop_quietly(sh, c, k, !m->failed);
+            // head in its filters, a file that can't be written, or its ring is over
+            file_failed(c, k, true);
+            stop_quietly(sh, c, k, !m->broken);
             cmd_ended(sh, c, k);
             all_wait = false;
         }
@@ -2002,8 +2067,9 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         any |= c->cmd[k].running;
     if (any)
         return true;
-    if (c->failed)
-        sh->job.pipe.failed = true;             // the last stage's file says it is incomplete
+    sh->job.pipe.failed |= c->failed;
+    sh->job.cut |= c->broken;
+    sh->job.pipe.broken |= c->broken;           // the last stage's file says it is incomplete
     chain_free(sh);
     return false;
 }
@@ -2095,7 +2161,7 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
                                             // turns echo off (#537)
             sh->job.pipe.aside = aside;
             ok = false;
-        } else if (!m->running && (k > 0 || m->failed)) {
+        } else if (!m->running && (k > 0 || m->broken || (m->failed && !m->output))) {
             ok = false;                     // it refused (it said why): the readers are stopped
         }                                   // before they would report a failed input
     }
@@ -2196,6 +2262,17 @@ static bool time_prefix(shell_t *sh, bool typed, words_t *w) {
     return true;
 }
 
+// The commands a sudo line came to, once a pattern named one of them.
+static __attribute__((noinline)) void log_names(const shell_t *sh, const words_t *w) {
+    char names[80] = "";
+    for (int i = 0; i < w->n; i++)
+        if (w->v[i] && (!i || word_kind(w, i - 1) == WORD_PIPE)) {
+            size_t at = strlen(names);
+            snprintf(names + at, sizeof(names) - at, "%s%s", i ? " | " : "", w->v[i]);
+        }
+    sudo_log_name(sh, names);
+}
+
 static void run_line(shell_t *sh, char *cmd, bool elevated) {
     not_elevated(sh);
     glob_release(&sh->glob_line);           // the last line's words: `line` is the new one's
@@ -2216,8 +2293,8 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         return;
     sh->lines++;                            // for logout's "again, in a row"
     time_off(&sh->job);                     // `time` sets it below (#1001)
-    sh->job.failed = false;                 // the line's own, from here (a job it starts and
-    sh->job.pipe.failed = false;                // Ctrl-Z sends to the background takes them along;
+    sh->job.failed = sh->job.cut = false;   // the line's own, from here (a job it starts and
+    sh->job.pipe.failed = sh->job.pipe.broken = false;  // Ctrl-Z sends to the background takes them along;
                                             // a line without stages leaves pipe.failed set)
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
@@ -2272,15 +2349,18 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         return;
     }
     int argc = 0;                           // the command: the words before the first operator
+    bool by_pattern = false;
     while (!why && argc < w.n && w.v[argc])
         argc++;
     if (!why)
-        why = line_expand(sh, &w, &argc, &sh->glob_line);
+        why = line_expand(sh, &w, &argc, &sh->glob_line, &by_pattern);
     if (why) {                              // nothing runs
         if (*why)
             shell_printf(sh, "%s\n", why);
         return;
     }
+    if (by_pattern && elevated && !shell_user_is_root(shell_login_uid(sh)))   // the log has the pattern
+        log_names(sh, &w);
     fileform_rewrite(&w, &argc);            // `head 5 <file>`: `cat <file> | head 5` (#715)
     if (!argc) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
@@ -2592,15 +2672,22 @@ bool shell_input_piped(const shell_t *sh) {
 }
 
 void shell_job_failed(shell_t *sh) {
+    bool cut = !sh->job.whole;              // shell_job_failed_whole()
     sh->job.failed = true;
     chain_t *c = sh->job.chain;
     chain_cmd_t *m = chain_cur(sh);
+    if (m && c->cur > 0 && c->ring[c->cur - 1].failed)
+        cut = true;                         // of an input that was cut
     if (m) {
-        m->failed = true;
-        c->failed = true;
+        m->failed = c->failed = true;
+        m->broken |= cut;
+        c->broken |= cut;
     }
-    if (!m || c->cur == c->n - 1)
+    if (!m || c->cur == c->n - 1) {
         sh->job.pipe.failed = true;
+        sh->job.pipe.broken |= cut;
+        sh->job.cut |= cut;
+    }
 }
 
 bool shell_screen_held(const shell_t *sh) {
@@ -2951,6 +3038,7 @@ static void bg_settle(shell_t *sh, shell_bg_t *e, bool more, bool cancel) {
             pipe_drop(sh);
         else
             pipe_finish(sh);            // the terminal sink: the filters' last lines, held
+        e->failed |= sh->job.failed;    // a file that couldn't be closed
     }
     sh->job.pipe.first = NULL;              // closed above, or never opened
     pipe_reset(&sh->job.pipe);
@@ -3764,6 +3852,7 @@ static void route_out(shell_t *sh, const char *buf, size_t len, bool msg) {
         shell_ewrite(sh, buf, len);
     else
         write_out(sh, buf, len);
+    s->wrote |= !msg && len;
     sub_enter(sh, s);
 }
 
@@ -4069,6 +4158,8 @@ static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, con
     for (int i = 0; i < w.n; i++) {
         if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
             continue;
+        if (w.kind[i] & WORD_GLOB && !cmd_find(w.v[i]))
+            continue;                   // which command isn't known until the line starts: names_checked()
         const char *r = sub_check_cmd(sh, granted, &w, i, i == 0, cwd_unsure, why, size);
         if (r)
             return r;
@@ -4087,7 +4178,7 @@ bool shell_line_unknown_word(const char *line, char *word, size_t size) {
     shell_words_alias(&w);
     for (int i = 0; i < w.n; i++) {
         const char *name = w.v[i];
-        if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
+        if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) || w.kind[i] & WORD_GLOB ||
             (i && pipe_is_stage(name)))
             continue;
         snprintf(word, size, "%s", name);
@@ -4111,6 +4202,7 @@ static void sub_cancel_job(shell_t *sh) {
 
 // After the line's start or step, in its context: what became of it.
 static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
+    shell_sub_t *s = sh->job.route;
     if (sub_asked(sh)) {                // dropped as Ctrl-C drops a question: the callback hears
         if (sh->jobs.cur) {                  // NULL (it may ask again: a few times)
             bg_unask(sh, sh->jobs.cur);
@@ -4120,16 +4212,19 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
             shell_cancel_question(sh);
         }
         sub_cancel_job(sh);
+        s->cut = s->wrote;
         return SHELL_SUB_ASKED;
     }
     if (sh->job.fn && sh->job.key) {           // a full-screen program
         sub_cancel_job(sh);
+        s->cut = s->wrote;
         return SHELL_SUB_SCREEN;
     }
     if (more && sh->job.fn)
         return SHELL_SUB_RUNS;
     if (sh->job.pipe.pending)
         pipe_finish(sh);                // the terminal sink (`more` is refused): the last lines
+    s->cut = s->wrote && sh->job.cut;
     sh->job.pipe.first = NULL;
     pipe_reset(&sh->job.pipe);
     if (sh->job.chain)                      // can't be: the chain's job frees it as it ends
@@ -4137,9 +4232,26 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
     return sh->job.failed ? SHELL_SUB_FAILED : SHELL_SUB_DONE;
 }
 
+// The line's commands as sub_check() checks them, for names that came from a pattern. NULL, or "" when it
+// said why the line can't run.
+static __attribute__((noinline)) const char *names_checked(shell_t *sh, const words_t *w) {
+    char why[128];
+    for (int i = 0; i < w->n; i++) {
+        if (!w->v[i] || (i && w->kind[i - 1] != WORD_PIPE))
+            continue;
+        const char *bad = sub_check_cmd(sh, shell_rights(sh), w, i, i == 0, false, why, sizeof(why));
+        if (bad) {
+            shell_eprintf(sh, "%s\n", bad);
+            return "";
+        }
+    }
+    return NULL;
+}
+
 shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line) {
     snprintf(s->line, sizeof(s->line), "%s", line);
     memset(&s->inner, 0, sizeof(s->inner));
+    s->wrote = s->cut = false;
     pipe_reset(&s->inner.pipe);
     s->inner.route = s;
     s->inner.elevated = sh->job.elevated;   // the script's, as every line of it
@@ -4160,9 +4272,12 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     bool ran = false;
     s->glob = NULL;                     // the last line's was released as it ended
     if (!why) {
-        why = line_expand(sh, &w, &argc, &s->glob);
+        bool named;
+        why = line_expand(sh, &w, &argc, &s->glob, &named);
         if (!why)
             fileform_rewrite(&w, &argc);
+        if (!why && named)              // the check before the start saw the pattern only
+            why = names_checked(sh, &w);
     }
     if (why) {                          // a pattern's limit (the split's can't be: checked)
         if (*why)                       // "": the mount said why
@@ -5055,10 +5170,32 @@ static bool edit_key(shell_t *sh, int k) {
 // Line editing for `n` input bytes. Edits change the line; the screen follows in one render when
 // the bytes are done (edit_flush(), from shell_poll) or before anything is printed. Stops early
 // (stashing the rest) if a command starts a job.
-// Command lines run in one shell_poll() pass (#536): a long paste of commands runs a few a pass,
-// the rest kept as typeahead for the next, so the main loop (and the other sessions) keep going.
+// What one shell_poll() pass takes of the input (#536): a few command lines, and no further byte once
+// it has run INPUT_PASS_US (a line's patterns and a Tab read directories). The rest is kept as
+// typeahead for the next pass, in its order, so the main loop (and the other sessions) keep going. It
+// bounds what starts: a line or a key under way is finished.
 #define LINES_PER_PASS 4
+#define INPUT_PASS_US 100000
 static unsigned lines_this_pass;
+static uint64_t pass_from_us;
+static bool pass_waits_room;            // a line waits for the output before it (line_waits())
+
+// Never inside a sequence: a terminal's answer that began goes to its end (KEYS_STRING_MAX), as one that
+// waits there too long is taken for typed (keys_time()).
+static bool pass_over(const shell_t *sh) {
+    return !keys_midway(&sh->in.keys) &&
+           (lines_this_pass >= LINES_PER_PASS || shell_now_us() - pass_from_us >= INPUT_PASS_US);
+}
+
+// Enter while the channel still has much to send: the line starts once that has gone out, as a job's
+// next step does, so that lines typed ahead don't print more than a slow client takes in time.
+static bool line_waits(shell_t *sh, char c) {
+    if ((c != '\r' && (c != '\n' || sh->in.last_was_cr)) || keys_midway(&sh->in.keys) ||
+        !sh->io->line_waits || !sh->io->line_waits(sh->ctx))
+        return false;
+    pass_waits_room = true;
+    return true;
+}
 
 // Enter on a line that lost some of its bytes (lineedit_t.lost): none of it runs, as a script
 // refuses a line over SHELL_LINE_MAX. An answer is not used: the question is cancelled as Ctrl-C
@@ -5087,6 +5224,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         return;
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
+        if ((i && pass_over(sh)) || line_waits(sh, c)) {
+            stash(sh, buf + i, n - i);
+            return;
+        }
         if (c == '\n' && sh->in.last_was_cr) {      // swallow LF of a CRLF pair
             sh->in.last_was_cr = false;
             continue;
@@ -5172,10 +5313,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             prompt(sh);
             if (sh->in.fresh)               // not an answer to what this line asks
                 return;
-            if (++lines_this_pass >= LINES_PER_PASS) {      // enough for this pass
-                stash(sh, buf + i + 1, n - (i + 1));
-                return;
-            }
+            lines_this_pass++;
         } else if (c == 0x7f || c == '\b') {
             line_backspace(sh);
         } else if (c == 0x03) {                  // Ctrl-C: discard line, cancel a question
@@ -5240,8 +5378,11 @@ bool shell_input_ended(shell_t *sh) {
 
 // Raw input mode: decode the bytes into keys for the job. Enter is '\r' whichever of CR, LF or
 // CRLF the terminal sends.
-static void raw_keys(shell_t *sh, const char *buf, size_t n) {
+// Returns the bytes used: all of them, or fewer when the job said its pass is full.
+static size_t raw_keys(shell_t *sh, const char *buf, size_t n) {
     for (size_t i = 0; i < n && sh->job.key; i++) {
+        if (sh->raw_full)
+            return i;
         char c = buf[i];
         if (c == '\n' && sh->in.last_was_cr) {
             sh->in.last_was_cr = false;
@@ -5253,6 +5394,11 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
             continue;
         sh->job.key(sh, k == '\n' ? '\r' : k, sh->job.arg);
     }
+    return n;
+}
+
+void shell_raw_pass_full(shell_t *sh) {
+    sh->raw_full = true;
 }
 
 // While a raw-mode job runs: up to RAW_PASS_MAX input bytes go to the job as keys, then one step.
@@ -5261,24 +5407,32 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
 static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
     bool keyed = sh->ahead.len > 0;
-    if (sh->ahead.len && !bytes) {      // typed after the command that started the job, in the same read
+    sh->raw_full = false;
+    // Typed after the command that started the job, in the same read, or left by a full pass.
+    if (sh->ahead.len && !bytes) {
         size_t len = sh->ahead.len;
         sh->ahead.len = 0;
         sh->ahead.lost = false;
-        raw_keys(sh, sh->ahead.buf, len);
-        wipe(sh->ahead.buf, len);   // it may have held a password's bytes (the login's job, #667)
+        size_t used = raw_keys(sh, sh->ahead.buf, len);
+        memmove(sh->ahead.buf, sh->ahead.buf + used, len - used);
+        sh->ahead.len = len - used;
+        wipe(sh->ahead.buf + sh->ahead.len, used);  // it may have held a password's bytes (#667)
     }
     char buf[32];
     int n;
     size_t total = 0;
-    while (!bytes && total < RAW_PASS_MAX && (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+    // Nothing more is read while keys wait: they go first.
+    while (!bytes && !sh->raw_full && !sh->ahead.len && total < RAW_PASS_MAX &&
+           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
-        raw_keys(sh, buf, (size_t)n);
+        size_t used = raw_keys(sh, buf, (size_t)n);
+        memcpy(sh->ahead.buf, buf + used, (size_t)n - used);
+        sh->ahead.len = (size_t)n - used;
         total += (size_t)n;
     }
     wipe(buf, sizeof(buf));     // as above
-    if (total >= RAW_PASS_MAX)
-        loop_due_now();         // more may wait in the channel: the next pass reads it
+    if (total >= RAW_PASS_MAX || (sh->ahead.len && !bytes))
+        loop_due_now();         // more may wait, here or in the channel: the next pass takes it
     if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
     if (!bytes && !keyed && !total && job_held(&sh->job)) {
@@ -5404,11 +5558,43 @@ static void poll_job(shell_t *sh) {
     }
 }
 
+// A line waits for the output before it: what is typed meanwhile is type-ahead, as far as that has room
+// (the rest stays in the channel, so a paste loses nothing), and a Ctrl-C in it drops the line and all
+// typed before the Ctrl-C, as during a job.
+static void waiting_cancel(shell_t *sh) {
+    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+    char buf[32];
+    int n;
+    for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
+        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
+        if (n <= 0)
+            break;
+        sh->last_input_us = shell_now_us();
+    }
+    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
+    size_t gone = 0;                        // up to the last Ctrl-C
+    for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
+        if (sh->ahead.buf[i] == 0x03)
+            gone = i + 1;
+    if (!gone)
+        return;
+    const size_t left = sh->ahead.len - gone;
+    memmove(sh->ahead.buf, sh->ahead.buf + gone, left);
+    wipe(sh->ahead.buf + left, gone);
+    sh->ahead.len = left;
+    sh->ahead.lost = sh->ahead.lost && sh->ahead.lost_at >= gone;
+    sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
+    pass_waits_room = false;
+    process_input(sh, "\x03", 1);
+}
+
 // The foreground: input, the line editor, the job that owns the terminal.
 static void poll_fg(shell_t *sh) {
     char buf[32];
     int n;
     lines_this_pass = 0;
+    pass_from_us = shell_now_us();
+    pass_waits_room = false;
     sh->in.fresh = sh->in.fresh && sh->in.cut;
     sh->in.cut = false;
     if (root_line_run(sh))
@@ -5465,11 +5651,13 @@ static void poll_fg(shell_t *sh) {
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead.len && lines_this_pass < LINES_PER_PASS &&
+    while (!sh->job.fn && !sh->ahead.len && !pass_over(sh) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
     }
+    if (pass_waits_room && !sh->job.fn)
+        waiting_cancel(sh);
     // A channel whose output is used up for this pass, or waits for its client, gives no input either
     // (session_read(), ssh_session_read()): there may be more of what is to be dropped. Its room wakes
     // the loop (io->room_wake).
@@ -5483,8 +5671,9 @@ static void poll_fg(shell_t *sh) {
     else if (sh->term.width_query == WQ_ASKED)
         loop_due(sh->term.width_asked_us + WIDTH_WAIT_US);
     // Input left for the next pass: typed ahead during a job that ended, or past this pass's
-    // lines. Nothing else wakes the loop for it (it's been read, or the wake was taken).
-    if (!sh->job.fn && (sh->ahead.len || lines_this_pass >= LINES_PER_PASS))
+    // share. Nothing else wakes the loop for it (it's been read, or the wake was taken); a line that
+    // waits for the output is woken by its room.
+    if (!sh->job.fn && !pass_waits_room && (sh->ahead.len || pass_over(sh)))
         loop_due_now();
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }
@@ -5499,6 +5688,7 @@ static bool left(uint8_t elevated) { return elevated == SHELL_ELEVATED_LEFT; }
 static void raw_end(shell_t *sh, const char *note) {
     end_job_quietly(sh);
     pipe_drop(sh);
+    shell_ahead_drop(sh);                       // keys still waiting were for that program
     sh->ask = (shell_question_t){0};            // nor what it asked on its way out
     shell_printf(sh, "%s\n", note);
     prompt(sh);

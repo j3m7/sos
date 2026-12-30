@@ -481,7 +481,8 @@ TEST(open_in_two_steps_with_a_lower_limit) {
     CHECK_EQ(ed.cap, 2000);                 // allocated whole: no growth while typing
     for (int i = 0; i < 2100; i++)
         keys("x");
-    CHECK_EQ(editor_len(&ed), 2000);       // the limit holds where EDITOR_MAX_TEXT would not
+    CHECK_EQ(editor_saved_len(&ed), 2000);  // the limit holds where EDITOR_MAX_TEXT would not,
+    CHECK_EQ(editor_len(&ed), 1999);        // counting the CR that saving puts back
     CHECK(strstr(ed.prompt.msg, "2000 bytes") != NULL);
     editor_free(&ed);
 
@@ -809,6 +810,166 @@ TEST(wide_characters_in_the_status_and_search) {
     t_reset(5, 20);
     resize(5, 20);
     draw();
+    editor_free(&ed);
+}
+
+// On a very long line, typing doesn't walk the line, and a key that does is counted: the editor
+// says when a pass has had its share.
+TEST(a_pass_has_a_share_of_walking_on_a_long_line) {
+    static char text[100001];
+    memset(text, 'a', 100000);
+    open_text(text, 8, 40);
+    key(KEY_END);                           // a scan to the line's end
+    CHECK(!editor_pass_full(&ed));
+    ed.walked = 0;
+    for (int i = 0; i < 4096; i++)
+        key('b');
+    CHECK_EQ(ed.walked, 0);
+    key(0x7f);
+    CHECK_EQ(ed.walked, 2 * 104096);        // to the line's start, and along it
+    CHECK(!editor_pass_full(&ed));
+    key(0x7f);
+    CHECK(editor_pass_full(&ed));
+    CHECK_EQ(ed.walked, 0);
+    CHECK_EQ(editor_len(&ed), 104094);
+    editor_free(&ed);
+
+    text[200] = '\0';
+    open_text(text, 8, 40);
+    key(KEY_END);
+    for (int i = 0; i < 256; i++) {          // a pass of the keys that walk most
+        key(0x7f);
+        key('b');
+        key(KEY_LEFT);
+        key(KEY_RIGHT);
+    }
+    CHECK(!editor_pass_full(&ed));
+    editor_free(&ed);
+}
+
+// Every way a key can go through much text counts: scans for a line's ends, words and matches,
+// and a save.
+TEST(scans_and_saves_count_too) {
+    static char text[120001];
+    memset(text, 'a', 120000);
+    open_text(text, 8, 40);
+    static const int keys_that_scan[] = {KEY_END, KEY_HOME, KEY_WORD_RIGHT, KEY_WORD_LEFT,
+                                         KEY_PGDN, KEY_PGUP, KEY_DOWN};
+    for (size_t k = 0; k < sizeof(keys_that_scan) / sizeof(*keys_that_scan); k++) {
+        key(keys_that_scan[k] == KEY_HOME || keys_that_scan[k] == KEY_WORD_LEFT ||
+                    keys_that_scan[k] == KEY_PGUP ? KEY_CTRL_END : KEY_CTRL_HOME);
+        ed.walked = 0;
+        key(keys_that_scan[k]);
+        CHECK(ed.walked >= 120000 && ed.walked <= 3 * 120000);   // not once a row
+    }
+    ed.walked = 0;
+    key(0x06);
+    keys("zz\r");
+    CHECK(ed.walked >= 120000);
+    ed.walked = 0;
+    key(0x12);
+    keys("zz\rq\r");
+    CHECK(ed.walked >= 119000);             // every place the search can start
+    editor_free(&ed);
+
+    open_text("a", 8, 40);
+    CHECK(!editor_pass_full(&ed));
+    CHECK_EQ(editor_key(&ed, 0x13), EDITOR_SAVE);
+    CHECK(editor_pass_full(&ed));
+    editor_free(&ed);
+}
+
+// The column Up and Down aim for is where the last other key left the cursor, typing included.
+TEST(up_and_down_aim_for_the_column_after_typing) {
+    open_text("abcdefgh\nab\nabcdefgh", 8, 40);
+    key(KEY_DOWN);
+    keys("cdefg");                          // "cdefg|ab", column 5
+    key(KEY_UP);
+    keys("1");                              // at 5 of the first line, so aiming for 6 now
+    key(KEY_DOWN);
+    key(KEY_DOWN);
+    keys("2");
+    CHECK(!strcmp(saved(), "abcde1fgh\ncdefgab\nabcdef2gh"));
+    editor_free(&ed);
+}
+
+// Replace-all shortens a line far above the screen, and one on it: row 0 stays the start of a line.
+TEST(the_screen_starts_at_a_line_after_the_text_above_changes) {
+    static char t[4096];
+    size_t o = 0;
+    for (int i = 0; i < 60; i++)
+        o += (size_t)snprintf(t + o, sizeof(t) - o, "x line %02d %.*s\n", i, i % 7, "abcdefg");
+    memcpy(strstr(t, "line 03"), "WORD 03", 7);
+    memcpy(strstr(t, "line 29"), "WORD 29", 7);
+    open_text(t, 7, 40);                    // 5 text rows
+    for (int i = 0; i < 30; i++)
+        key(KEY_DOWN);
+    draw();
+    keys("\x12WORD\rw\r");                  // Ctrl-R: WORD -> w
+    keys("ay");
+    draw();
+    CHECK(ed.top == 0 || editor_at(&ed, ed.top - 1) == '\n');
+    CHECK(strncmp(t_line(0), "x line ", 7) == 0);
+    editor_free(&ed);
+}
+
+// The limit is on the file as saved: a CRLF file's line ends count two bytes each, however they
+// got there (typed, pasted, a cut undone), and the CRs that are there when it opens.
+TEST(a_crlf_text_grows_no_further_than_it_saves) {
+    CHECK(editor_open(&ed, "t", 8, 16, false) != NULL);
+    memcpy(ed.buf, "ab\r\ncd\r\n", 8);
+    editor_opened(&ed);
+    scratch_for(&ed.scr, 80);
+    resize(8, 40);
+    keys("1234\r\r\r");                    // 4 and two line ends fit; the third doesn't
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    CHECK(strstr(ed.prompt.msg, "can't grow") != NULL);
+    key(0x0b);                              // Ctrl-K: the line, and its room back
+    size_t cut_to = editor_saved_len(&ed);
+    CHECK(cut_to < 16);
+    key(0x15);                              // pasted where it was
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    key(0x15);                              // and once more: refused
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    key(0x7f);                              // a line end less, two bytes more
+    keys("xy");
+    CHECK_EQ(editor_saved_len(&ed), 16);
+    editor_free(&ed);
+}
+
+// The same under random edits, at the limit: the count of line ends stays right and the saved
+// size within the limit.
+TEST(random_edits_of_a_crlf_text_stay_within_the_limit) {
+    srand(77);
+    CHECK(editor_open(&ed, "t", 6, 64, false) != NULL);
+    memcpy(ed.buf, "a\r\nb\r\n", 6);
+    editor_opened(&ed);
+    scratch_for(&ed.scr, 80);
+    resize(8, 30);
+    static const int pool[] = {
+        'a', 'b', '\r', '\r', 0x7f, 0x04, 0x0b, 0x15, 0x1a, 0x03, 0x1e, 0x12, 'y', 'n',
+        KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_CTRL_HOME, KEY_CTRL_END,
+    };
+    for (int i = 0; i < 200000; i++) {
+        key(pool[rand() % (int)(sizeof(pool) / sizeof(pool[0]))]);
+        size_t lines = 0;
+        for (size_t p = 0; p < editor_len(&ed); p++)
+            lines += editor_at(&ed, p) == '\n';
+        CHECK_EQ(ed.newlines, lines);
+        CHECK(editor_saved_len(&ed) <= 64);
+    }
+    editor_free(&ed);
+}
+
+// No way is known to hold more than the limit; were there one, nothing more goes in.
+TEST(a_text_past_the_limit_takes_no_more) {
+    open_text("a\r\nb\r\n", 7, 40);
+    ed.limit = 3;                           // saved as it is: 6 bytes
+    keys("x\r");
+    CHECK_EQ(editor_len(&ed), 4);
+    keys("\x12" "a\rlonger\r");
+    keys("ay");
+    CHECK_EQ(editor_len(&ed), 4);
     editor_free(&ed);
 }
 
@@ -1614,5 +1775,12 @@ TEST_MAIN(
     RUN(a_row_cut_short_by_a_restart_is_sent_again);
     RUN(a_big_terminal_is_used_whole);
     RUN(wide_characters_in_the_status_and_search);
+    RUN(a_pass_has_a_share_of_walking_on_a_long_line);
+    RUN(scans_and_saves_count_too);
+    RUN(up_and_down_aim_for_the_column_after_typing);
+    RUN(the_screen_starts_at_a_line_after_the_text_above_changes);
+    RUN(a_crlf_text_grows_no_further_than_it_saves);
+    RUN(random_edits_of_a_crlf_text_stay_within_the_limit);
+    RUN(a_text_past_the_limit_takes_no_more);
     RUN(random_keys_keep_invariants);
 )

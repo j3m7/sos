@@ -1294,8 +1294,11 @@ TEST(mv_several_into_a_directory) {
     // Into a directory where the name is taken: said, nothing replaced (moved here from
     // test_rm_fatfs's FR_DENIED case, whose other checks were FAT's).
     put("/a");
-    run("mv /a /d");
-    CHECK_OUT("mv: /a to /d/a: already exists\n");
+    dir("/e");
+    dir("/e/a");
+    put("/a");
+    run("mv /a /e");                        // a directory has the name: said, nothing replaced
+    CHECK_OUT("mv: /a to /e/a: is a directory\n");
     CHECK(!strstr(out, "card"));
     CHECK(exists("/a"));
     char src[200] = "/", into[200] = "/", taken[512], line[512], want[1024];
@@ -1304,10 +1307,10 @@ TEST(mv_several_into_a_directory) {
     put(src);
     dir(into);
     snprintf(taken, sizeof(taken), "%s%s", into, src);
-    put(taken);
+    dir(taken);
     snprintf(line, sizeof(line), "mv %s %s", src, into);
     run(line);
-    snprintf(want, sizeof(want), "mv: %s to %s: already exists\n", src, taken);
+    snprintf(want, sizeof(want), "mv: %s to %s: is a directory\n", src, taken);
     CHECK_OUT(want);                        // the why survives
     CHECK(exists(src));
     card_end();

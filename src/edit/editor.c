@@ -31,6 +31,10 @@ static void wipe(void *p, size_t n) {
         *v++ = 0;
 }
 
+// Text walked along (columns, and bytes scanned for a line's ends, a word or a match) by the key
+// being handled (editor_key() adds them up).
+static size_t walk;
+
 // --- gap buffer ----------------------------------------------------------------------------------
 
 size_t editor_len(const editor_t *ed) {
@@ -62,8 +66,23 @@ static void move_gap(editor_t *ed, size_t pos) {
 // Room for n more bytes. The buffer is allocated at its limit when the editor opens, so it never
 // grows: a realloc would hold the old and the new block at once, twice the text, when the limit
 // (what the heap could spare, see edit.c) was set for one copy.
-static bool reserve(const editor_t *ed, size_t n) {
-    return ed->gap_end - ed->gap >= n;
+// The limit is on the text as saved, so that a file saved here opens here again: a CRLF file's
+// line ends take two bytes there, one in the buffer. How many more bytes fit:
+static size_t room(const editor_t *ed) {
+    size_t used = editor_len(ed) + (ed->crlf ? ed->newlines : 0);
+    return used < ed->limit ? ed->limit - used : 0;
+}
+
+static size_t newlines_in(const char *s, size_t n) {
+    size_t found = 0;
+    while (n--)
+        found += *s++ == '\n';
+    return found;
+}
+
+// Whether n more bytes, `lines` of them newlines, fit.
+static bool reserve(const editor_t *ed, size_t n, size_t lines) {
+    return n + (ed->crlf ? lines : 0) <= room(ed);
 }
 
 // The limit in words: whole KB once rounding down loses under a tenth, else bytes.
@@ -76,7 +95,8 @@ static const char *limit_words(const editor_t *ed, char *buf, size_t cap) {
 }
 
 static bool insert(editor_t *ed, const char *s, size_t n) {
-    if (!reserve(ed, n)) {
+    size_t lines = newlines_in(s, n);
+    if (!reserve(ed, n, lines)) {
         char m[80], l[24];
         snprintf(m, sizeof(m), "the text can't grow past %s", limit_words(ed, l, sizeof(l)));
         editor_message(ed, m);
@@ -86,12 +106,14 @@ static bool insert(editor_t *ed, const char *s, size_t n) {
     memcpy(ed->buf + ed->gap, s, n);
     ed->gap += n;
     ed->cursor += n;
+    ed->newlines += lines;
     ed->modified = true;
     return true;
 }
 
 static void delete(editor_t *ed, size_t pos, size_t n) {
     move_gap(ed, pos);
+    ed->newlines -= newlines_in(ed->buf + ed->gap_end, n);
     ed->gap_end += n;
     ed->modified = true;
 }
@@ -135,20 +157,24 @@ static size_t prev_pos(const editor_t *ed, size_t pos) {
     while (p < pos) {
         last = p;
         p = next_pos(ed, p);
+        walk++;
     }
     return last;
 }
 
 static size_t line_start(const editor_t *ed, size_t pos) {
+    size_t from = pos;
     while (pos > 0 && at(ed, pos - 1) != '\n')
         pos--;
+    walk += from - pos;
     return pos;
 }
 
 static size_t line_end(const editor_t *ed, size_t pos) {
-    size_t len = editor_len(ed);
+    size_t len = editor_len(ed), from = pos;
     while (pos < len && at(ed, pos) != '\n')
         pos++;
+    walk += pos - from;
     return pos;
 }
 
@@ -158,6 +184,7 @@ static size_t col_of(const editor_t *ed, size_t pos) {
         unit_t u = unit_at(ed, p, col);
         col += u.width;
         p += u.len;
+        walk++;
     }
     return col;
 }
@@ -171,6 +198,7 @@ static size_t pos_at_col(const editor_t *ed, size_t start, size_t want) {
             break;
         col += u.width;
         p += u.len;
+        walk++;
     }
     return p;
 }
@@ -252,6 +280,7 @@ void editor_opened(editor_t *ed) {
             crlf += i > 0 && t[i - 1] == '\r';
         }
     ed->crlf = lf > 0 && crlf == lf;
+    ed->newlines = lf;
     if (ed->crlf) {
         size_t o = 0;
         for (size_t i = 0; i < len; i++)
@@ -461,7 +490,7 @@ static void undo_replace(editor_t *ed) {
     const char *put = ed->undo_done ? ed->undo_new : ed->undo_old;
     size_t wn = strlen(was), pn = strlen(put), pos = ed->undo_pos;
     sel_clear(ed);
-    if (pn > wn && !reserve(ed, pn - wn)) {
+    if (pn > wn && !reserve(ed, pn - wn, 0)) {   // what Ctrl-R asks for has no newline
         char w[24], l[24], m[96];
         snprintf(m, sizeof(m), "can't %s: %s more doesn't fit the editor's %s",
                  ed->undo_done ? "replace again" : "undo the replacement",
@@ -494,7 +523,7 @@ static void undo(editor_t *ed) {
     size_t pos = ed->undo_pos, n = ed->undo_len;
     sel_clear(ed);
     if (put_back) {
-        if (!reserve(ed, n)) {
+        if (!reserve(ed, n, newlines_in(ed->clip, ed->clip_len))) {   // the record's text
             char w[24], m[96];
             snprintf(m, sizeof(m), "can't %s: %s more doesn't fit the editor's %zu KB",
                      cut_rec ? "undo the cut" : "paste again", size_words(n, w, sizeof(w)),
@@ -532,6 +561,15 @@ static bool movement(int key) {
 
 // --- keys ----------------------------------------------------------------------------------------
 
+// The column Up and Down aim for is the cursor's after the last key that wasn't one of them. It is
+// found when one of them needs it: finding it walks the line, too much to do for every key typed.
+static void want_now(editor_t *ed) {
+    if (ed->want_stale) {
+        ed->want_col = col_of(ed, ed->cursor);
+        ed->want_stale = false;
+    }
+}
+
 static void line_up(editor_t *ed) {
     size_t s = line_start(ed, ed->cursor);
     if (s > 0)
@@ -559,6 +597,7 @@ static void word_right(editor_t *ed) {
         p++;
     while (p < len && word_byte(at(ed, p)))
         p++;
+    walk += p - ed->cursor;
     ed->cursor = p;
 }
 
@@ -568,6 +607,7 @@ static void word_left(editor_t *ed) {
         p--;
     while (p > 0 && word_byte(at(ed, p - 1)))
         p--;
+    walk += ed->cursor - p;
     ed->cursor = p;
 }
 
@@ -586,9 +626,10 @@ static void find_next(editor_t *ed) {
         size_t p = (start + k) % len, i = 0;
         while (i < qn && p + i < len && at(ed, p + i) == (unsigned char)ed->last_find[i])
             i++;
+        walk += i + 1;
         if (i == qn) {
             ed->cursor = p;
-            ed->want_col = col_of(ed, p);
+            ed->want_stale = true;
             editor_message(ed, p < start ? "search wrapped around" : "");
             return;
         }
@@ -614,10 +655,11 @@ static editor_action_t find_key(editor_t *ed, int key) {
 #define REP_KEYS     "yna"
 
 static bool match_at(const editor_t *ed, size_t p, const char *q, size_t qn) {
-    for (size_t i = 0; i < qn; i++)
-        if (at(ed, p + i) != (unsigned char)q[i])
-            return false;
-    return true;
+    size_t i = 0;
+    while (i < qn && at(ed, p + i) == (unsigned char)q[i])
+        i++;
+    walk += i + 1;
+    return i == qn;
 }
 
 // The next match of last_find from *from: up to the end, then (once, *wrapped set) from the
@@ -643,7 +685,7 @@ static void rep_finish(editor_t *ed, const char *why) {
     sel_clear(ed);
     ed->replacing = EDITOR_REP_NONE;
     ed->cursor = ed->rep_done ? ed->rep_last : ed->rep_start_cursor;
-    ed->want_col = col_of(ed, ed->cursor);
+    ed->want_stale = true;
     char counts[48], m[PROMPT_MSG_MAX + 56];    // why, " (", counts, ")": whole
     if (!ed->rep_skipped)
         snprintf(counts, sizeof(counts), "replaced %u", ed->rep_done);
@@ -680,7 +722,7 @@ static void rep_advance(editor_t *ed) {
 // Replace the match at rep_at. False, after saying why, if the text can't grow by the difference.
 static bool rep_one(editor_t *ed) {
     size_t qn = strlen(ed->last_find), wn = ed->with_len, p = ed->rep_at;
-    if (wn > qn && !reserve(ed, wn - qn)) {
+    if (wn > qn && !reserve(ed, wn - qn, 0)) {
         char m[80], l[24];
         snprintf(m, sizeof(m), "can't replace: no room past %s",
                  limit_words(ed, l, sizeof(l)));
@@ -769,7 +811,7 @@ static editor_action_t replace_key(editor_t *ed, int key) {
             rep_advance(ed);
         } else if (c == 'a') {
             size_t n = rep_count(ed), qn = strlen(ed->last_find), wn = ed->with_len;
-            if (wn > qn && n > (ed->gap_end - ed->gap) / (wn - qn)) {
+            if (wn > qn && n > room(ed) / (wn - qn)) {
                 char m[128], l[24];
                 snprintf(m, sizeof(m), "can't replace all %zu: no room past %s", n,
                          limit_words(ed, l, sizeof(l)));
@@ -811,7 +853,7 @@ static editor_action_t replace_key(editor_t *ed, int key) {
     return EDITOR_NONE;
 }
 
-editor_action_t editor_key(editor_t *ed, int key) {
+static editor_action_t handle_key(editor_t *ed, int key) {
     changed(ed);
     if (ed->finding)
         return find_key(ed, key);
@@ -931,17 +973,24 @@ editor_action_t editor_key(editor_t *ed, int key) {
         ed->cursor = len;
         break;
     case KEY_UP:
+        want_now(ed);
         line_up(ed);
         keep_col = true;
         break;
     case KEY_DOWN:
+        want_now(ed);
         line_down(ed);
         keep_col = true;
         break;
     case KEY_PGUP:
     case KEY_PGDN:
-        for (int i = 0; i < text_rows(ed) - 1; i++)
+        want_now(ed);
+        for (int i = 0; i < text_rows(ed) - 1; i++) {
+            size_t was = ed->cursor;
             key == KEY_PGUP ? line_up(ed) : line_down(ed);
+            if (ed->cursor == was)          // the first or the last line: no further
+                break;
+        }
         keep_col = true;
         break;
     case KEY_HOME:
@@ -960,8 +1009,23 @@ editor_action_t editor_key(editor_t *ed, int key) {
         break;
     }
     if (!keep_col)
-        ed->want_col = col_of(ed, ed->cursor);
+        ed->want_stale = true;
     return EDITOR_NONE;
+}
+
+editor_action_t editor_key(editor_t *ed, int key) {
+    walk = 0;
+    editor_action_t action = handle_key(ed, key);
+    // A save writes the whole text to the card: a pass's share by itself.
+    ed->walked += action == EDITOR_SAVE ? EDITOR_PASS_WALK : walk;
+    return action;
+}
+
+bool editor_pass_full(editor_t *ed) {
+    if (ed->walked < EDITOR_PASS_WALK)
+        return false;
+    ed->walked = 0;
+    return true;
 }
 
 // --- screen --------------------------------------------------------------------------------------
@@ -972,6 +1036,8 @@ static void scroll(editor_t *ed) {
     size_t cols = (size_t)ed->scr.cols;
     if (ed->top > editor_len(ed))
         ed->top = line_start(ed, editor_len(ed));
+    else if (ed->top > 0 && at(ed, ed->top - 1) != '\n')
+        ed->top = line_start(ed, ed->top);      // text above it changed length (replace, undo)
     if (ed->cursor < ed->top) {
         ed->top = line_start(ed, ed->cursor);
     } else {

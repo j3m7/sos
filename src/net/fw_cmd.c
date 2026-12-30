@@ -49,12 +49,52 @@ void fw_boot(void) {
     fw_in_use(fw_live());                   // without lwIP's lock: there is no network yet
 }
 
+// What the filter refused, in the log: at once, then after a minute, two, four and so on up to about an hour for
+// as long as it goes on. The gaps begin at a minute again when one is over and an hour more passed without any.
+// The log's history has room for some 45 lines.
+#define SAY_FIRST_US    (60ull * 1000000)
+#define SAY_LAST_US     (64 * SAY_FIRST_US)
+#define SAY_QUIET_US    (60 * SAY_FIRST_US)
+static uint64_t say_at, say_gap;
+
+static void say_refused(uint64_t now) {
+    if (now < say_at || !fw_in_any_refused())
+        return;
+    fw_refused_t r;
+    cyw43_arch_lwip_begin();
+    bool any = fw_in_refused(&r);
+    cyw43_arch_lwip_end();
+    if (!any)
+        return;
+    say_gap = !say_gap || now >= say_at + SAY_QUIET_US ? SAY_FIRST_US
+              : say_gap < SAY_LAST_US ? say_gap * 2 : SAY_LAST_US;
+    say_at = now + say_gap;
+    char by[32], what[16], port[16] = "", many[48] = "";
+    if (r.rule < 0)
+        snprintf(by, sizeof(by), r.before ? "no rule let it in then" : "no rule lets it in");
+    else
+        snprintf(by, sizeof(by), "by rule %d%s", r.rule + 1, r.before ? " of then" : "");
+    if (r.protocol == FW_TCP || r.protocol == FW_UDP)
+        snprintf(port, sizeof(port), " port %u", (unsigned)r.from_port);
+    if (r.protocol == FW_ICMP || *port)
+        snprintf(what, sizeof(what), "%s %u", r.protocol == FW_ICMP ? "icmp" : r.protocol == FW_TCP ? "tcp" : "udp",
+                 (unsigned)r.number);
+    else
+        snprintf(what, sizeof(what), "proto %u", (unsigned)r.protocol);
+    if (r.n > 1)
+        snprintf(many, sizeof(many), "%lu since the last line; the last: ", (unsigned long)r.n);
+    log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE, "fw: refused %s%s from %lu.%lu.%lu.%lu%s on %s, %s", many, what,
+            (unsigned long)(r.from >> 24), (unsigned long)(r.from >> 16 & 255), (unsigned long)(r.from >> 8 & 255),
+            (unsigned long)(r.from & 255), port, fw_interface_name(r.interface), by);
+}
+
 void fw_poll(void) {
     if (unread && !settings_unread(SETREC_NETWORK)) {       // `setup` replaced damaged settings
         load();
         use();
     }
     uint64_t now = time_us_64(), left = fw_live_left(now);
+    say_refused(now);
     if (left)
         loop_due(now + left);
     if (!fw_live_over(now))
@@ -71,6 +111,13 @@ void fw_forget(void) {
 }
 
 // --- what it shows -------------------------------------------------------------------------------
+
+static uint32_t refusals(unsigned rule) {
+    cyw43_arch_lwip_begin();
+    uint32_t n = fw_in_refusals(rule);
+    cyw43_arch_lwip_end();
+    return n;
+}
 
 static void status(shell_t *sh) {
     const fw_set_t *s = fw_live();
@@ -98,7 +145,15 @@ static void status(shell_t *sh) {
     for (unsigned i = 0; i < s->rules; i++) {
         char text[FW_RULE_TEXT];
         fw_rule_text(&s->rule[i], text);
-        shell_printf(sh, "%2u  %s\n", i + 1, text);
+        shell_printf(sh, "%2u  %s", i + 1, text);
+        if (s->rule[i].verdict != FW_ALLOW)
+            shell_printf(sh, "  (refused %lu)", (unsigned long)refusals(i));
+        shell_printf(sh, "\n");
+    }
+    for (unsigned i = 0; i < FW_INTERFACES; i++) {
+        uint32_t n = refusals(FW_NO_RULE + i);
+        if (n)
+            shell_printf(sh, "on %s no rule fits  (refused %lu)\n", fw_interface_name(i), (unsigned long)n);
     }
     net_change_trial(sh);
 }

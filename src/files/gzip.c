@@ -12,7 +12,8 @@
 // from <name>.part to <name> only when the input ended cleanly; any error, Ctrl-C or the session
 // ending deletes the .part. The input is deleted after success unless -k. An existing <name> is
 // not replaced without -f, and with -f the output takes its place in one step
-// (files_install_part()). gzip works the same way the other way round: <name> to
+// (files_install_part_as()). The output file gets the input's mode under the mask, and for root
+// its owner and group. gzip works the same way the other way round: <name> to
 // <name>.gz.part, renamed to <name>.gz at the end of the input.
 //
 // The card through the file layer (src/fs/fs.h), as the shell (files_cred()), its results worded
@@ -26,6 +27,7 @@
 // Refused when that would leave less than HEAP_KEEP free, so time sync, a TLS handshake and an
 // `http` request still fit; and one at a time across the shells (files/bigjob.h).
 
+#include "files/asdir.h"
 #include "files/gzip.h"
 
 #include <stdio.h>
@@ -68,6 +70,8 @@ typedef struct {
     bool from_pipe;                 // the input is the pipe (shell_read_in()), not a file
     const char *arg;                // as typed, for messages
     fs_id_t in_id;                  // the input file: only this one is deleted at the end
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
+    bool part_left;                 // close_file(): something else was at its name
     fs_file_t in, out;              // the input (not from a pipe), the output's .part
     char out_path[PATH_LEN], part_path[PATH_LEN], in_path[PATH_LEN];
     union {
@@ -91,6 +95,16 @@ typedef struct {
 
 // --- one file ------------------------------------------------------------------------------------
 
+// The input's mode and owner as they are now, from the open file. A frame of its own for the
+// fs_stat_t (what_at()).
+static __attribute__((noinline)) fs_err_t input_perm(const gzjob_t *j, files_perm_t *perm) {
+    fs_stat_t st;
+    fs_err_t err = fs_fstat(&j->in, &st);
+    if (err == FS_OK)
+        *perm = (files_perm_t){ st.mode, st.uid, st.gid };
+    return err;
+}
+
 // Close the file being decoded. Without `keep_output`, delete the .part (as the shell `sh`).
 static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     if (!j->from_pipe)
@@ -98,9 +112,10 @@ static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     fs_err_t err = FS_OK;
     if (!j->to_out) {
         err = fs_close(&j->out);
-        if ((!keep_output || err != FS_OK) && !files_card_changed(j->hold))
-            fs_remove(files_cred(sh), j->part_path);    // (else the name is on another card
-                                                        // now, #446)
+        j->part_left = false;
+        if ((!keep_output || err != FS_OK) && !files_card_changed(j->hold))  // (else the name
+            j->part_left = !files_remove_made(files_cred(sh), j->part_path,  // is on another
+                                              &j->part_id);                  // card now, #446)
     }
     if (j->gzip)
         gzw_end(&j->gzw);
@@ -135,7 +150,13 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     bool zeros = !j->gzip && j->gz.trailing_zeros;
     uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->gz.in_total;
     uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->gz.out_total;
-    fs_err_t err = close_file(sh, j, true);
+    files_perm_t perm;
+    fs_err_t err = j->to_out ? FS_OK : input_perm(j, &perm);
+    if (err != FS_OK) {
+        file_failed(sh, j, fs_strerror(err));
+        return;
+    }
+    err = close_file(sh, j, true);
     if (j->to_out)
         return;
     if (err != FS_OK) {
@@ -144,11 +165,11 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         return;
     }
     const char *why;
-    files_install_t r = files_install_part(sh, j->cmd, "output", j->part_path, j->out_path,
-                                           j->force, FS_MODE_FILE, &why);
+    files_install_t r = files_install_part_as(sh, j->cmd, "output", j->part_path, &j->part_id,
+                                              j->out_path, j->force, &perm, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            fs_remove(files_cred(sh), j->part_path);
+            files_remove_made(files_cred(sh), j->part_path, &j->part_id);
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
         shell_job_failed(sh);
         return;                             // the input is kept
@@ -261,6 +282,12 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     if (!sdcard_mount(sh))
         return false;
+    // (The output's name is made from this one, so this look covers it too.)
+    fs_err_t walk = asdir_dots(files_cred(sh), j->dir, j->arg);
+    if (walk != FS_OK) {
+        shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, fs_strerror(walk));
+        return false;
+    }
     if (!j->to_out) {
         if (!output_names(sh, j))
             return false;
@@ -289,9 +316,8 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
         return false;
     }
     // A new .part only: one already there is someone's file (#556).
-    if (!j->to_out && (err = fs_open(&j->out, who, j->part_path,
-                                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL |
-                                         FS_O_PRIVATE)) != FS_OK) {
+    if (!j->to_out &&
+        (err = files_open_new(&j->out, who, j->part_path, &j->part_id)) != FS_OK) {
         if (err == FS_EXIST)
             files_part_exists(sh, j->cmd, path_basename(j->part_path));
         else
@@ -464,7 +490,8 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
             close_file(sh, j, false);
             if (!j->to_out)
                 shell_eprintf(sh, gone ? "%s: stopped; %s left (" FILES_CARD_CHANGED ")\n"
-                                       : "%s: stopped; %s removed\n", j->cmd,
+                              : j->part_left ? "%s: stopped; %s not removed\n"
+                                             : "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }
         return job_end(sh, j);

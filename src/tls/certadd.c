@@ -256,7 +256,7 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
     }
     char err[96];
     snprintf(err, sizeof(err), "%s", tls_error(j->conn));
-    bool untrusted = tls_stats(j->conn)->untrusted;
+    bool untrusted = tls_stats(j->conn)->untrusted, no_memory = tls_stats(j->conn)->no_memory;
     tls_close(j->conn);
     j->conn = NULL;
     if (j->chain_too_long)
@@ -264,6 +264,8 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
                     CHAIN_MAX_CERTS, CHAIN_MAX_BYTES / 1024);
     if (!j->chain_seen || j->chain_n == 0 || j->chain_n > CHAIN_MAX_CERTS)
         return fail(sh, j, "%s:%u: %s; no certificate received", j->host, j->port, err);
+    if (no_memory)
+        return fail(sh, j, "%s: %s", j->host, err);
     if (!untrusted)
         return fail(sh, j, "%s: %s; adding a root wouldn't change that", j->host, err);
     unsigned top = j->chain_n - 1;              // checked above: 1..CHAIN_MAX_CERTS certificates
@@ -686,8 +688,8 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
-    wc_Sha256Hash(out, (word32)n, hash);        // exactly the bytes written
-    const char *no = certstore_pin(hash);
+    const char *no = wc_Sha256Hash(out, (word32)n, hash)        // exactly the bytes written
+                         ? "out of memory" : certstore_pin(hash);
     if (no) {
         shell_eprintf(sh, CMD ": %s has it now, but isn't approved: %s\n"
                       "'tls roots approve' tries again\n", CERTSTORE_FILE, no);

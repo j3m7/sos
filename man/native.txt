@@ -18,7 +18,7 @@ DESCRIPTION
     <file> is a program in the format YAFF version 6, as the project's
     compiler on a PC writes it. It must be readable and marked to run
     ('chmod +x <file>') for the user it runs as. The words after it are the
-    program's arguments, 32 with its own name at most; options for 'native'
+    program's arguments, 256 with its own name at most; options for 'native'
     come before the file.
 
     A program runs by its name too, as a script does ('man intro'): one in

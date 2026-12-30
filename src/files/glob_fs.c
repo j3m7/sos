@@ -3,6 +3,7 @@
 //
 // See glob_fs.h.
 
+#include "files/asdir.h"
 #include "files/glob_fs.h"
 
 #include <string.h>
@@ -63,14 +64,17 @@ static glob_open_t dir_open(glob_fs_t *fs, const char *path) {
     if (too_slow(r))
         return GLOB_OPEN_FAILED;
     // Read as the shell: the cred says whose handle it is (§4.6 rule 4); reading needs no right.
-    fs_err_t err = fs_opendir(&r->dir, files_cred(r->sh), r->path);
+    const fs_cred_t *who = files_cred(r->sh);
+    fs_err_t err = asdir_dots(who, r->sh->cwd, path);   // "nosuch/../*" matches nothing
+    if (err == FS_OK)
+        err = fs_opendir(&r->dir, who, r->path);
     r->open = err == FS_OK;
     if (err == FS_OK)
         return GLOB_OPEN_OK;
     // Not there, or a file, itself or on the way (FS_NOTDIR); or a name the layer refuses
     // (FS_INVAL, FS_NAMETOOLONG), as FatFs's FR_INVALID_NAME was taken.
     if (err == FS_NOPATH || err == FS_NOTDIR || err == FS_NOENT || err == FS_INVAL ||
-        err == FS_NAMETOOLONG)
+        err == FS_NAMETOOLONG || (err == FS_ACCES && strstr(path, "..")))
         return GLOB_OPEN_NONE;
     failed(r, fs_strerror(err));
     return GLOB_OPEN_FAILED;
@@ -99,15 +103,20 @@ static void dir_close(glob_fs_t *fs) {
     r->open = false;
 }
 
-glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
+glob_fs_t *glob_fs_begin(shell_t *sh, glob_card_t card, const char **why) {
     *why = NULL;
-    if (!sdcard_mount(sh)) {                // said why
-        *why = "";
+    if (card == GLOB_CARD_NEEDED) {
+        if (!sdcard_mount(sh)) {            // said why
+            *why = "";
+            return NULL;
+        }
+    } else if (!sdcard_mounted() && (card == GLOB_CARD_MOUNTED || !sdcard_mount_retry())) {
         return NULL;
     }
     reader_t *r = heap_alloc_or_reclaim(HEAP_FILES, sizeof(*r));   // leaves HEAP_RESERVE (#541)
     if (!r) {
-        *why = "not enough free memory to expand the line's patterns";
+        if (card == GLOB_CARD_NEEDED)
+            *why = "not enough free memory to expand the line's patterns";
         return NULL;
     }
     memset(r, 0, sizeof(*r));

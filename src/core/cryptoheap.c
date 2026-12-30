@@ -20,6 +20,7 @@
 // application's own SSH, TLS and certificate blocks, and a connection's peak is wolfSSL's alone.
 static int64_t heap_now;
 static cryptoheap_watch_fn watcher;
+static uint32_t refused;
 
 static void note_peak(size_t block) {
     if (watcher)
@@ -32,6 +33,8 @@ static void *count_malloc(size_t n) {
         size_t got = malloc_usable_size(p);
         heap_now += (int64_t)got;
         note_peak(got);
+    } else {
+        refused++;
     }
     return p;
 }
@@ -71,6 +74,8 @@ static void *count_realloc(void *p, size_t n) {
         size_t got = q ? malloc_usable_size(q) : 0;
         heap_now += (int64_t)got - (int64_t)old;
         note_peak(got);
+    } else {
+        refused++;
     }
     return q;
 }
@@ -91,6 +96,10 @@ void cryptoheap_init(void) {
 
 int64_t cryptoheap_in_use(void) {
     return heap_now;
+}
+
+uint32_t cryptoheap_refused(void) {
+    return refused;
 }
 
 cryptoheap_watch_fn cryptoheap_watch(cryptoheap_watch_fn fn) {

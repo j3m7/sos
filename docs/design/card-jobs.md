@@ -489,7 +489,7 @@ and it builds for the host as `sd check` does today (`tests/fsck_disk.c`).
   test. Three kinds of damage that e2fsck passes over are reported: a directory's entry
   without a type (§8.2), a tree node of the wrong depth,
   which the kernel and lwext4 refuse, and a group in use flagged as never used (BLOCK_UNINIT),
-  whose bitmap lwext4 would make new and empty.
+  which comes from a damaged descriptor.
 - **The judge is `e2fsck -fn`.** Images are made by `ext4_mkfs()` with SOS's parameters, then
   damaged one structure at a time. Every damage that the full check reports, `e2fsck` reports
   too. The light check reports a subset of it.
@@ -507,6 +507,9 @@ meanwhile today. On core 1, the partition table, the encryption header and `ext4
 hold. The file system code then runs on core 1 for that one call, while nothing on core 0
 uses it. The mount after it, and the skeleton of directories made through the file layer,
 stay on core 0. The question and the `yes` stay on core 0, before the job starts.
+No command holds the card while its question waits: `sd probe`, `sd trim` and `sd bench` look at
+the card, give the hold back and ask (`card_job_ask()`), and on `yes` take it again, for the same
+card only, and only if it hasn't been mounted or had a card job since.
 
 These are not planned. Each is a card job that would fit the frame:
 
@@ -531,8 +534,8 @@ from the volume's free blocks as the unmounted, held card's block bitmaps say (t
 be one `sd trim` accepts: shape, empty journal, consistent bitmaps). The region is the start of
 the free run that holds the most whole erase units (aligned inward to the card's unit, the
 unit assumed 4 MB when the card gives none), so an erase of it never reaches a neighbour; with no
-whole unit in any run it is the longest free run, and nothing is erased. Groups never used
-(BLOCK_UNINIT) are left alone, as in trim. Writes and reads go through the raw hold, on the
+whole unit in any run it is the longest free run, and nothing is erased. Groups marked as
+never used (BLOCK_UNINIT) are left alone, as in trim. Writes and reads go through the raw hold, on the
 card's own sectors (`sdcard_hold_write_raw()`, `_read_raw()`), so there is no decryption: it
 measures the card. The file system never sees the blocks: they are free before, during and
 after. On an encrypted card the test data is plain and the erased blocks read as garbage, which
@@ -542,7 +545,8 @@ shows where the bench was; the command asks for `yes` first, as `sd trim` does.
 headers and tables before it are left alone), behind a typed `yes` (it destroys what is there).
 A new card is sold formatted (FAT32 or exFAT, under an MBR or a GPT), and benchmarking it is what
 `whole` is for, so those are not refused. What is refused, with no question, is an ext4 volume
-(a superblock at the card's start, or at a partition of the MBR or of the GPT; one whose counts,
+(a superblock at the card's start, or at a partition of the MBR, an extended one's logical
+partitions too, or of the GPT; one whose counts,
 block size or state look damaged too: it is somebody's) and an encryption header (at sector 0,
 or its backup at sector 4096), and so is an encrypted card (the hold's volume offset). Before
 the question the command says what it found, from raw sectors: an MBR with each partition's

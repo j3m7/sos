@@ -251,7 +251,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
     why = len ? load_layout(&p->task->at, head, arch, size, arena, native_fix_size(), len)
-              : "too many arguments (32 words, 4 KB)";
+              : "too many arguments (256 words, 4 KB)";
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
         if (!p->args)
@@ -830,8 +830,9 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->load_error[0]) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->load_error);
     } else if (p->task->end == NATIVE_EXITED) {
-        if (!p->task->status)
-            return;
+        if (p->task->status)                    // it ran to its own end
+            shell_job_failed_whole(sh);
+        return;
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"

@@ -109,6 +109,7 @@ int ssh_session_read(ssh_session_t *ss, char *buf, int length) {
     (void)ss; (void)buf; (void)length;
     return 0;
 }
+int ssh_session_read_now(ssh_session_t *ss, char *buf, int length) { return ssh_session_read(ss, buf, length); }
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
     (void)ss; (void)buf;
     return length;

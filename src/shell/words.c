@@ -160,6 +160,48 @@ const char *words_split_any(char *line, words_t *w) {
     return NULL;
 }
 
+bool words_unsplit(char *line, size_t size, size_t *len, const char *word, unsigned char kind) {
+    size_t n = *len;
+    const bool bare = (kind & WORD_GLOB) && !(kind & WORD_GLOB_QUOTED);     // its wildcards were
+    const bool tilde = word[0] == '~' && (!word[1] || word[1] == '/');
+    const bool home = tilde && (kind & WORD_HOME);
+    const char *rest = word + (home ? word[1] ? 2 : 1 : 0);     // its ~ or ~/ was bare, and stays so
+    const bool quote = !*word || strpbrk(rest, " '\"\\|>&;<\t") || (!bare && strpbrk(rest, "*?")) ||
+                       (tilde && !home);
+    // The most it takes: a space, two quotes, the NUL, three bytes more for each ', and two for each
+    // wildcard that stays outside the quotes.
+    size_t need = strlen(word) + (n > 0) + (quote ? 2 : 0) + 1;
+    for (const char *c = rest; *c; c++)
+        need += *c == '\'' ? 3 : quote && bare && (*c == '*' || *c == '?') ? 2 : 0;
+    if (n >= size || need > size - n)
+        return false;
+    if (n)
+        line[n++] = ' ';
+    while (word < rest)
+        line[n++] = *word++;
+    bool open = quote && !*word;            // in '...' now: an empty word is '' alone
+    if (open)
+        line[n++] = '\'';
+    for (; *word; word++) {
+        const bool out = !quote || (bare && (*word == '*' || *word == '?'));
+        if (open == out) {
+            line[n++] = '\'';
+            open = !out;
+        }
+        if (*word == '\'') {                // ' -> '\''
+            memcpy(line + n, "'\\''", 4);
+            n += 4;
+        } else {
+            line[n++] = *word;
+        }
+    }
+    if (open)
+        line[n++] = '\'';
+    line[n] = '\0';
+    *len = n;
+    return true;
+}
+
 char *words_join(int argc, char **argv) {
     if (argc < 2)
         return NULL;

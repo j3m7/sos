@@ -476,7 +476,7 @@ size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *bu
     return cap;
 }
 unsigned stub_syncs;
-bool timesync_request_nts(void) { stub_syncs++; return true; }
+const char *timesync_request_nts_limited(void) { stub_syncs++; return NULL; }
 static bool clock_set;
 bool timesync_clock_set(void) { return clock_set = !clock_set; }     // both answers, in turn
 const char *fault_last(void) { return NULL; }

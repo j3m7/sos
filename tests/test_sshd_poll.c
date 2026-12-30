@@ -279,6 +279,8 @@ TEST(input_held_back_for_output_isnt_waiting) {
     CHECK(!ssh_session_input_waiting(ss, true));    // rb_out past its reserve: held back
     CHECK(!ssh_session_input_waiting(ss, false));
     CHECK_EQ(ssh_session_read(ss, buf, sizeof(buf)), 0);
+    CHECK_EQ(ssh_session_read_now(ss, buf, sizeof(buf)), 1);    // but for a shell that looks for a Ctrl-C
+    CHECK_EQ(buf[0], 'x');
     end();
     (void)loop_pass_begin();
 }

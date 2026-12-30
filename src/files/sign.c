@@ -49,6 +49,7 @@ typedef struct {
     wc_Sha256 sha;                      // of what was copied
     bool hashing;
     fs_file_t in, part;
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     bool in_open, part_open;
     bool part_made;                     // <out>.part is ours, to remove
     uint64_t synced_at;
@@ -72,7 +73,7 @@ static bool end(shell_t *sh, sign_job_t *j) {
     if (j->part_open)
         fs_close(&j->part);
     if (j->part_made && !files_card_changed(j->hold))   // on another card nothing is ours
-        fs_remove(files_cred(sh), j->part_path);
+        files_remove_made(files_cred(sh), j->part_path, &j->part_id);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -143,8 +144,7 @@ static bool say_in(shell_t *sh, sign_job_t *j) {
     if (!r->record.found)
         shell_eprintf(sh, "sign: WARNING: this image names no board: 'update install' won't take it\n");
     keyload_warn(sh, "sign", j->key_name, j->key, &t);
-    fs_err_t err = fs_open(&j->part, files_cred(sh), j->part_path,
-                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    fs_err_t err = files_open_new(&j->part, files_cred(sh), j->part_path, &j->part_id);
     if (err == FS_EXIST) {
         files_part_exists(sh, "sign", j->part_path);
         shell_job_failed(sh);
@@ -261,6 +261,9 @@ static bool write_block(shell_t *sh, sign_job_t *j) {
     if (err != FS_OK)
         return failed(sh, j, j->part_path, fs_strerror(err));
     j->in_open = true;
+    fs_id_t id;                             // what is read back is the file written
+    if (fs_file_id(&j->in, &id) != FS_OK || id.ino != j->part_id.ino || id.gen != j->part_id.gen)
+        return failed(sh, j, j->part_path, "another file is in the temporary file's place");
     imgread_start(&j->r, &j->in);
     return go(sh, j, READ_BACK);
 }
@@ -281,6 +284,9 @@ static bool install(shell_t *sh, sign_job_t *j) {
         return true;
     fs_close(&j->in);
     j->in_open = false;
+    const char *why = files_not_made(who, j->part_path, &j->part_id);
+    if (why)
+        return failed(sh, j, j->part_path, why);
     fs_err_t err = fs_take_mode(who, j->part_path, j->out_path, FS_MODE_FILE);
     if (err == FS_OK)
         err = fs_rename(who, j->part_path, j->out_path, 0);
@@ -336,6 +342,9 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
     if (!path_resolve(sh->cwd, j->out_name, j->out_path, sizeof(j->out_path)) ||
         !part_name(j->part_path, sizeof(j->part_path), j->out_path))
         return refused(sh, j->out_name, "path too long");
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, j->out_name);
+    if (walk != FS_OK)
+        return refused(sh, j->out_name, fs_strerror(walk));
     if (fs_stat(files_cred(sh), j->out_path, &st) == FS_OK)
         return refused(sh, j->out_name, "exists; not replaced");
     if (path_names_dir(j->out_name))
@@ -343,15 +352,16 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
     j->key = path_resolve(sh->cwd, j->key_name, path, sizeof(path)) ? keyload_open(files_cred(sh), path, &why) : NULL;
     if (!j->key)
         return refused(sh, j->key_name, why ? why : "path too long");
-    if (asdir_check(files_cred(sh), j->key_name, path) != FS_OK)
-        return refused(sh, j->key_name, fs_strerror(FS_NOTDIR));
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, j->key_name, path);
+    if (err != FS_OK)
+        return refused(sh, j->key_name, fs_strerror(err));
     if (!j->key->key.has_private)
         return refused(sh, j->key_name, "only a public half: signing takes the private key");
     if (j->key->shared)
         return refused(sh, j->key_name, "others can read this private key: 'chmod 600' it first");
     if (!path_resolve(sh->cwd, j->names, path, sizeof(path)))
         return refused(sh, j->names, "path too long");
-    fs_err_t err = asdir_check(files_cred(sh), j->names, path);
+    err = asdir_check(files_cred(sh), sh->cwd, j->names, path);
     if (err == FS_OK)
         err = fs_open(&j->in, files_cred(sh), path, FS_O_READ);
     if (err != FS_OK)

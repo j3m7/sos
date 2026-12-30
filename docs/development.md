@@ -121,7 +121,10 @@ pr-ready: ready
 
 - **main merged:** whether `origin/main` (fetched first) is in the branch. When it isn't, a
   warning, or a failure on a conflict or when both changed the same file of the firmware or its
-  build ([testing.md](testing.md#merging)). It isn't merged for you.
+  build ([testing.md](testing.md#merging)). A failure ends the run here, with nothing checked. It isn't
+  merged for you.
+- **checkout left alone:** a failure at the end if the commit, a change that isn't committed, a new file
+  or `local.cmake` is another one than at the start: the results would be of a mixed tree.
 - **host tests** and **just lint**, always: the host tests are built first (`just test-build`),
   then their run, lint and clang-tidy go side by side, each with its own log. The suite's last
   minutes are a few long tests on a few cores, so lint and clang-tidy add no wall time. The slow
@@ -1002,6 +1005,7 @@ or resets the board just before one, the nearest thing to a power cut that can b
 | `sd fault cut <N>` | Block N (512 bytes) sent to the card from now has its DMA stopped part way, as a transfer that doesn't complete is (#1118). What the driver and the card do next is real. If the transfer had already ended, the log says "not cut": arm it again. |
 | `sd fault cut-reboot <N>` | The same, and the board resets at once, the card left inside the block with its power on. The next boot says "'sd fault cut-reboot' fired inside block N". |
 | `sd fault stop <N>` | The Nth multi-block write that the driver ends from now is said to have failed, as by a card that finds out while programming. Its blocks are on the card. Every write and sync after it fails until the next mount, so the card is read-only until then. |
+| `sd fault spoil <N>` | Every Nth block (512 bytes) read from the card from now has a bit turned before the driver checks its CRC, as by noise on the wire, until `sd fault off`. What the driver and the card do next is real: the block is read again, and `sd` counts a retried error. A read of N blocks or more has one in each of its three tries, and fails: take an N well over the longest reads (100 or more). |
 | `sd fault` | What's armed, or what fired, and the card writes counted since arming. |
 | `sd fault off` | Disarms them all and stops counting. |
 

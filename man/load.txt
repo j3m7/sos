@@ -37,7 +37,8 @@ DESCRIPTION
 
     The 'load' health check (see 'health') runs once a minute and warns when
     core 0's 1-minute figure is over 80 %; its text carries the last minute's
-    longest pass.
+    longest pass. It also warns after a pass of more than 2 s, which is logged
+    with the part of the loop that held it.
 
 SEE ALSO
     uptime, health, mem, lua

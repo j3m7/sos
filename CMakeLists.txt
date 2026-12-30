@@ -311,6 +311,7 @@ set(SOS_SOURCES
     src/core/random.c
     src/core/wdog.c
     src/core/load.c
+    src/core/loophold.c
     src/core/loopwake.c
     src/core/meter.c
     src/core/fault.c
@@ -393,6 +394,7 @@ set(SOS_SOURCES
     src/shell/record.c
     src/shell/sudo.c
     src/shell/question.c
+    src/shell/health_job.c
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c

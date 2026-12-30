@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "shell/shell.h"
+#include "shell/health_job.h"
 #include "shell/sudo.h"
 #include "core/board.h"
 #include "shell/fileform.h"
@@ -971,7 +972,8 @@ static void cmd_mem(shell_t *sh) {
         if (memlimit_changed((memlimit_t)i)) {
             const memlimit_info_t *in = memlimit_info((memlimit_t)i);
             shell_printf(sh, "limit: %s %u %s (test; default %u)\n", in->name,
-                         (unsigned)memlimit_get((memlimit_t)i), in->unit, (unsigned)in->def);
+                         (unsigned)memlimit_get((memlimit_t)i), in->unit,
+                         (unsigned)memlimit_default_for((memlimit_t)i, heap_pool_ready(HEAP_POOL_PSRAM)));
         }
 #endif
 }
@@ -1009,12 +1011,14 @@ static void mem_psram_summary(shell_t *sh) {
 // `mem limit [<name> <value> | <name> default | reset]` (docs/design/psram.md §7): in RAM only,
 // back to the defaults at the next boot.
 static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, const char *extra) {
+    const bool psram = heap_pool_ready(HEAP_POOL_PSRAM);
     if (!name) {
         shell_printf(sh, "  %-12s %8s %8s  %s\n", "limit", "now", "default", "range");
         for (unsigned i = 0; i < MEMLIMIT_COUNT; i++) {
             const memlimit_info_t *in = memlimit_info((memlimit_t)i);
             shell_printf(sh, "  %-12s %8u %8u  %u to %u %s%s\n", in->name,
-                         (unsigned)memlimit_get((memlimit_t)i), (unsigned)in->def,
+                         (unsigned)memlimit_for((memlimit_t)i, psram),
+                         (unsigned)memlimit_default_for((memlimit_t)i, psram),
                          (unsigned)in->min, (unsigned)in->max, in->unit,
                          memlimit_changed((memlimit_t)i) ? " (changed)" : "");
         }
@@ -1056,7 +1060,7 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
         return;
     }
     shell_printf(sh, "%s: %u %s (default %u), from the next start\n", name,
-                 (unsigned)memlimit_get(id), in->unit, (unsigned)in->def);
+                 (unsigned)memlimit_for(id, psram), in->unit, (unsigned)memlimit_default_for(id, psram));
 }
 
 #ifdef SOS_STACK_TRACE
@@ -2171,7 +2175,7 @@ static void setup_finish(shell_t *sh) {
     const sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
     settings_setup_begin();
-    const char *why = settings_change(setup_change, NULL);  // saves also if nothing was typed
+    const char *why = settings_change(setup_change, NULL);  // a first save also if nothing was typed
     settings_setup_end();
     memset(&setup_state, 0, sizeof(setup_state));
     if (shell_change_failed(sh, why))
@@ -2565,8 +2569,60 @@ static void run_logout(shell_t *sh, char *args) {
 }
 
 // echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
-static void cmd_echo(shell_t *sh, char *args) {
-    shell_printf(sh, "%s\n", args ? args : "");
+// The words with a space between them, as far as the output has room: names in place of a pattern can
+// be more than a slow client takes in one go. The text is the job's own, as the line's words are gone once
+// the next line runs beside it (`&`, Ctrl-Z).
+typedef struct {
+    size_t len, at;
+    char text[];
+} echo_t;
+
+static bool echo_step(shell_t *sh, void *arg, bool cancel) {
+    echo_t *e = arg;
+    if (!cancel && e->at < e->len) {
+        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
+        if (space < 64) {
+            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
+            return true;
+        }
+        size_t n = e->len - e->at < (size_t)space ? e->len - e->at : (size_t)space;
+        shell_write(sh, e->text + e->at, n);
+        e->at += n;
+        if (e->at < e->len)
+            return true;
+    }
+    heap_release(HEAP_SHELL, e);
+    return false;
+}
+
+static void cmd_echo(shell_t *sh, int argc, char **argv) {
+    size_t len = 1;
+    for (int i = 1; i < argc; i++)
+        len += strlen(argv[i]) + (i > 1);
+    if (len <= SHELL_LINE_MAX + 1) {        // what can be typed: at once
+        for (int i = 1; i < argc; i++) {
+            if (i > 1)
+                shell_write(sh, " ", 1);
+            shell_write(sh, argv[i], strlen(argv[i]));
+        }
+        shell_write(sh, "\n", 1);
+        return;
+    }
+    echo_t *e = heap_alloc(HEAP_SHELL, sizeof(*e) + len);
+    if (!e) {
+        shell_eprintf(sh, "echo: out of memory\n");
+        shell_job_failed(sh);
+        return;
+    }
+    *e = (echo_t){.len = len};
+    char *to = e->text;
+    for (int i = 1; i < argc; i++) {
+        size_t n = strlen(argv[i]);
+        memcpy(to, argv[i], n);
+        to[n] = i + 1 < argc ? ' ' : '\n';
+        to += n + 1;
+    }
+    shell_run_job(sh, echo_step, e);
 }
 
 static void run_hostname(shell_t *sh, char *args) {
@@ -2904,42 +2960,6 @@ static void run_poweroff(shell_t *sh, char *args) {
 
 // --- health: self-checks (core/health.h) ---
 
-#define HEALTH_JOB_STEP_US 20000        // work per job step, as files.c's STEP_US
-#define HEALTH_JOB_ROOM    256          // output room wanted before a step (a result line)
-
-static uint64_t health_job_t0;
-
-static void health_print_row(shell_t *sh, unsigned index) {
-    char row[HEALTH_ROW_MAX];
-    health_format_row(row, sizeof(row), index);
-    shell_printf(sh, "%s\n", row);
-}
-
-static void health_job_done(unsigned index, void *arg) {
-    health_print_row(arg, index);
-}
-
-static bool health_job(shell_t *sh, void *arg, bool cancel) {
-    bool ours = health_job_is((uint32_t)(uintptr_t)arg);
-    if (cancel) {
-        if (ours)
-            health_job_step(0, true);
-        shell_eprintf(sh, "stopped\n");
-        return false;
-    }
-    if (!ours) {                        // held for a minute, by Ctrl-Z or a terminal that didn't read
-        shell_eprintf(sh, "health: the run was held for a minute and has ended; run it again\n");
-        shell_job_failed(sh);
-        return false;
-    }
-    if (!shell_job_room(sh, HEALTH_JOB_ROOM))
-        return true;                    // wait for the terminal to take the lines so far
-    if (health_job_step(HEALTH_JOB_STEP_US, false))
-        return true;
-    shell_printf(sh, "done in %u ms\n", (unsigned)((time_us_64() - health_job_t0) / 1000));
-    return false;
-}
-
 #ifdef SOS_TEST_COMMANDS
 // `health inject <name> fail|clear` and `health inject gate keys|crypto`, test builds only: set
 // a result by hand, to see the refusals of docs/design/health.md §6 on the board.
@@ -2958,10 +2978,8 @@ static void health_inject_cmd(shell_t *sh, const char *what, const char *how) {
         shell_job_failed(sh);
         return;
     }
-    health_print_row(sh, (unsigned)health_find(!strcmp(what, "gate")
-                                               ? (!strcmp(how, "keys") ? "inj-keys"
-                                                                       : "inj-crypto")
-                                               : what));
+    const char *name = strcmp(what, "gate") ? what : !strcmp(how, "keys") ? "inj-keys" : "inj-crypto";
+    health_job_row(sh, (unsigned)health_find(name));
 }
 
 static void health_print_line(void *arg, const char *line) {
@@ -3006,7 +3024,7 @@ static void cmd_health(shell_t *sh, char *args) {
         health_format_header(row, sizeof(row));
         shell_printf(sh, "%s\n", row);
         for (unsigned i = 0; i < health_count(); i++)
-            health_print_row(sh, i);
+            health_job_row(sh, i);
         shell_printf(sh, "boot checks: %u ms\n", (unsigned)health_boot_ms());
         // A trng FAIL at boot leaves the master DRBG on pico_rand (#936): said here as well as
         // in the log, so a later PASS isn't read as "seeded from the TRNG" until it reseeds.
@@ -3149,19 +3167,7 @@ static void cmd_health(shell_t *sh, char *args) {
         return;
     }
 #endif
-    const char *err = health_job_start(full ? HEALTH_JOB_FULL : HEALTH_JOB_RUN, run ? w2 : NULL,
-                                       health_job_done, sh);
-    if (err) {
-        shell_eprintf(sh, "%s\n", err);
-        shell_job_failed(sh);
-        return;
-    }
-    shell_log_change(sh, "health: %s asked%s%.40s", full ? "full run" : "run", run && w2 ? " " : "",
-                     run && w2 ? w2 : "");
-    health_job_t0 = time_us_64();
-    health_format_header(row, sizeof(row));
-    shell_printf(sh, "%s\n", row);
-    shell_run_job(sh, health_job, (void *)(uintptr_t)health_job_id());
+    health_job_run(sh, full ? HEALTH_JOB_FULL : HEALTH_JOB_RUN, run ? w2 : NULL);
 }
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---
@@ -3459,7 +3465,7 @@ static const shell_cmd_t commands[] = {
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
-    {"echo", cmd_echo, NULL, NULL, 0},
+    {"echo", NULL, cmd_echo, NULL, 0},
 #if SOS_HAVE_FILES
     {"sync", run_sync, NULL, NULL, 0},
 #endif

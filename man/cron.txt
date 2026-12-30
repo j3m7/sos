@@ -61,6 +61,12 @@ SCHEDULES
     root's when it is added with 'sudo'. With no home the run fails, and its
     output says so.
 
+    Up to version 0.2.0 several words lost their quotes: an entry added as
+    -- rm 'report*' was kept as rm report*, which deletes every match at
+    each run. Such an entry can't be repaired. Look at yours with 'cron':
+    where a '*', '?' or '~' is meant as a plain character and stands without
+    quotes, take the entry out ('cron del <n>') and add it again.
+
 WHAT RUNS
     One task at a time on the whole board. An entry that comes due while a
     task runs waits for its turn ('cron status' lists those waiting, yours

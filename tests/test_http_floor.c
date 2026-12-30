@@ -149,8 +149,34 @@ TEST(the_callers_pauses_are_not_the_servers) {
     http_close(r);
 }
 
+// Held up past the 30 s idle timeout (a job stopped, a full channel), with the answer there or
+// on its way: the request goes on. A server that then says nothing still times out.
+TEST(a_long_pause_of_the_callers_is_no_timeout) {
+    uint8_t buf[64];
+    for (int here = 0; here < 2; here++) {
+        http_req_t *r = open_body();
+        waiting = here ? sizeof(buf) : 0;
+        now_us += 100 * 1000000ull;
+        CHECK_EQ(http_poll(r), HTTP_BODY);      // the caller polls before it reads
+        CHECK_EQ(http_read(r, buf, sizeof(buf)), here ? (int)sizeof(buf) : 0);
+        now_us += 1000000;
+        waiting = sizeof(buf);
+        CHECK_EQ(http_read(r, buf, sizeof(buf)), (int)sizeof(buf));
+        uint64_t t0 = now_us;
+        int n = 0;
+        while (n >= 0 && now_us - t0 < 3600ull * 1000000) {
+            now_us += 1000000;
+            n = http_poll(r) == HTTP_FAILED ? -1 : http_read(r, buf, sizeof(buf));
+        }
+        CHECK_EQ(now_us - t0, 31 * 1000000ull);
+        CHECK(!strcmp(http_error(r), "timed out reading the body"));
+        http_close(r);
+    }
+}
+
 TEST_MAIN(
     RUN(a_trickle_is_given_up_however_its_bytes_are_spaced);
     RUN(a_slow_server_above_the_floor_gets_through);
     RUN(the_callers_pauses_are_not_the_servers);
+    RUN(a_long_pause_of_the_callers_is_no_timeout);
 )

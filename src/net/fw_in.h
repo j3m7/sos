@@ -56,4 +56,24 @@ typedef struct {
 // Since boot. interface: fw_interface_t.
 fw_in_stats_t fw_in_stats(unsigned interface);
 
+// How many packets rule `rule` has refused, by its place in the set in use, answered or not; from
+// FW_NO_RULE + interface on: how many were refused because no rule fits. Since the last
+// fw_in_use(), so that a count never stands beside another rule.
+#define FW_NO_RULE      (FW_RULES + FW_PASS_RULES)
+uint32_t fw_in_refusals(unsigned rule);
+
+// What was refused since the last call, for the log: of what is sent to the board's own address,
+// and of TCP only what opens a connection. The rest is what a network says to everybody, and
+// stragglers of connections that are over.
+typedef struct {
+    uint32_t n;                             // how many; the rest is about the last one
+    uint32_t from;
+    uint16_t from_port, number;             // TCP and UDP: number is our port; ICMP: the type
+    uint8_t protocol, interface;
+    int8_t rule;                            // or -1: none fits
+    bool before;                            // the rules have changed since
+} fw_refused_t;
+bool fw_in_refused(fw_refused_t *r);        // false: nothing was
+bool fw_in_any_refused(void);               // the same, without lwIP's lock
+
 #endif
