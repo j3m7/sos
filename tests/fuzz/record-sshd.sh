@@ -73,17 +73,19 @@ record untrusted "${ssh_to[@]}" -T -i "$tmp/untrusted" "$host" </dev/null
 printf 'help\n' | record second-key "${ssh_to[@]}" -T -i "$tmp/untrusted" "${ed25519[@]}" "$host"
 # No rekey session: its second key exchange takes it past -max_len (the ssh target covers it).
 
-# SFTP on the card in tests/fuzz/memcard.c, including writes into the protected directories
+# SFTP on the card in tests/fuzz/memcard.c, including writes to the top and into the protected directories
 # (refused). '-' keeps the batch going.
 printf 'hello\n' >"$tmp/up.txt"
 cat >"$tmp/batch" <<EOF
 -pwd
 -ls -la /
--put $tmp/up.txt /up.txt
--get /up.txt $tmp/down.txt
--rename /up.txt /moved.txt
--rm /moved.txt
--put $tmp/up.txt /certs/up.txt
--rm /var/log/sos.log
+-put $tmp/up.txt /home/me/up.txt
+-get /home/me/up.txt $tmp/down.txt
+-rename /home/me/up.txt /home/me/moved.txt
+-rm /home/me/moved.txt
+-put $tmp/up.txt /up2.txt
+-rename /var /v
+-put $tmp/up.txt /var/conf/tls/up.txt
+-rm /sys/log/syslog
 EOF
 record batch sftp "${common[@]}" -P "$port" "${ed25519[@]}" -b "$tmp/batch" "$host"
