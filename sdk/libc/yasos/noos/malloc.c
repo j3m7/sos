@@ -254,6 +254,11 @@ void *realloc(void *p, size_t n) {
       } else if (f == NULL && chunk_end(c) == (char *)sbrk(0) &&
                  sbrk(size - c->size) != (void *)-1) {
         c->size = size;
+      } else if (f != NULL && f->next == NULL && (char *)f == chunk_end(c) && chunk_end(f) == (char *)sbrk(0) &&
+                 sbrk(size - c->size - f->size) != (void *)-1) {
+        /* SOS: the last free chunk is behind it, too small, and the break behind that */
+        *prev = NULL;
+        c->size = size;
       }
     }
     if (c->size >= size) {

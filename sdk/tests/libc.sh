@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, more.c and maths.c with the PC's library and, in the
+# libc.sh <compiler's directory>: tests/libc/check.c, more.c, ends.c and maths.c with the PC's library and, in the
 # emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
 set -euo pipefail
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
@@ -39,6 +39,45 @@ for level in -O0 -O2; do
         env ${zone:+"ZONE=$zone"} "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/more$level" > "$work/sos$level" || true
         diff "$work/pc" "$work/sos$level" || { echo "more, $level: '$zone' isn't UTC"; failed=1; }
     done
+done
+# What is in the files when a program has ended, and on a full card.
+gcc -w -D_GNU_SOURCE tests/libc/ends.c -o "$work/ends"
+ln -s /dev/full "$work/root/full"
+ends() {    # <part> <command...>: what it prints, its status, and the files it leaves
+    local part=$1 status=0; shift
+    rm -f "$work"/root/{a,b,c,d,gone,fine,pieces}
+    (cd "$work/root" && "$@" "$part" 2>&1) || status=$?
+    echo "$part: $status"
+    (cd "$work/root" && for f in a b c d gone pieces; do [ ! -e "$f" ] || cksum "$f"; done)
+}
+seq -f %02g 0 99 > "$work/all"
+for level in -O0 -O2; do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/ends.c -o "out/ends$level"
+    for part in return exit reopen closed rest grow0 grow16 grow100000 grow240000 grow300000; do
+        ends "$part" "$work/ends" > "$work/pc"
+        ends "$part" "${PYTHON:-python3}" "$PWD/tools/run.py" "$sos" "$work/root" "$PWD/out/ends$level" > "$work/sos$level"
+        diff "$work/pc" "$work/sos$level" && echo "ends, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
+    # <what it is to say> <what is to be in the file, a command> <variables...> <how it writes>
+    card() {
+        local want=$1 file=$2 how=${*: -1} said
+        rm -f "$work/root/pieces"
+        said=$(env "${@:3:$#-3}" "${PYTHON:-python3}" tests/fullcard.py "$sos" "$work/root" "out/ends$level" "pieces-$how")
+        if [ "$said" = "$want" ] && eval "$file" | cmp - "$work/root/pieces"; then return; fi
+        echo "ends, $level, ${*:3}: $said, $(wc -c < "$work/root/pieces") bytes"; failed=1
+    }
+    lost="ferror 1 fclose -1 errno 28"
+    for how in lines rewound bytes; do
+        for free in 0 50 290; do card "$lost" "head -c $free '$work/all'" CARD_FREE=$free $how; done
+        card "ferror 0 fclose 0 errno 0" "cat '$work/all'" CARD_FREE=300 $how
+    done
+    card "fwrite 0 $lost" "true" CARD_FREE=0 piece
+    card "fwrite 300 ferror 0 fclose -1 errno 28" "head -c 299 '$work/all'" CARD_FREE=299 piece
+    card "fwrite 0 $lost" "true" CARD_FREE=0 half
+    # One write fails, then there is room again: it says so all the same, and nothing is there twice.
+    card "$lost" "sed 17d '$work/all'" CARD_FREE=48 CARD_AGAIN=1 lines
+    card "$lost" "tail -c 299 '$work/all'" CARD_FREE=0 CARD_AGAIN=1 bytes
+    card "fwrite 0 $lost" "true" CARD_FREE=0 CARD_AGAIN=1 piece
 done
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"

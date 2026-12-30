@@ -313,8 +313,7 @@ void __libc_finalize_and_exit(int status) {
     --atexit_cnt;
     (atexit_func[atexit_cnt].as_exit)(status, atexit_arg[atexit_cnt]);
   }
-  fflush(stdout);
-  fflush(stderr);
+  fflush(NULL); /* SOS: every open stream */
   _exit(status);
 }
 
