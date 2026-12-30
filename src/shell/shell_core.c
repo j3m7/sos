@@ -5037,15 +5037,18 @@ static unsigned lines_this_pass;
 static uint64_t pass_from_us;
 static bool pass_waits_room;            // a line waits for the output before it (line_waits())
 
-static bool pass_over(void) {
-    return lines_this_pass >= LINES_PER_PASS || shell_now_us() - pass_from_us >= INPUT_PASS_US;
+// Never inside a sequence: a terminal's answer that began goes to its end (KEYS_STRING_MAX), as one that
+// waits there too long is taken for typed (keys_time()).
+static bool pass_over(const shell_t *sh) {
+    return !keys_midway(&sh->in.keys) &&
+           (lines_this_pass >= LINES_PER_PASS || shell_now_us() - pass_from_us >= INPUT_PASS_US);
 }
 
 // Enter while the channel still has much to send: the line starts once that has gone out, as a job's
 // next step does, so that lines typed ahead don't print more than a slow client takes in time.
 static bool line_waits(shell_t *sh, char c) {
-    if ((c != '\r' && (c != '\n' || sh->in.last_was_cr)) || !sh->io->out_backlog ||
-        !sh->io->out_backlog(sh->ctx))
+    if ((c != '\r' && (c != '\n' || sh->in.last_was_cr)) || keys_midway(&sh->in.keys) ||
+        !sh->io->out_backlog || !sh->io->out_backlog(sh->ctx))
         return false;
     pass_waits_room = true;
     return true;
@@ -5078,7 +5081,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         return;
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
-        if ((i && pass_over()) || line_waits(sh, c)) {
+        if ((i && pass_over(sh)) || line_waits(sh, c)) {
             stash(sh, buf + i, n - i);
             return;
         }
@@ -5459,7 +5462,7 @@ static void poll_fg(shell_t *sh) {
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead.len && !pass_over() &&
+    while (!sh->job.fn && !sh->ahead.len && !pass_over(sh) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
@@ -5479,7 +5482,7 @@ static void poll_fg(shell_t *sh) {
     // Input left for the next pass: typed ahead during a job that ended, or past this pass's
     // share. Nothing else wakes the loop for it (it's been read, or the wake was taken); a line that
     // waits for the output is woken by its room.
-    if (!sh->job.fn && !pass_waits_room && (sh->ahead.len || pass_over()))
+    if (!sh->job.fn && !pass_waits_room && (sh->ahead.len || pass_over(sh)))
         loop_due_now();
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }

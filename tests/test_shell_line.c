@@ -7805,6 +7805,30 @@ TEST(a_line_waits_for_the_output_before_it) {
     CHECK_EQ(sh.ahead.len, 0u);
 }
 
+// A terminal's answer isn't cut in two by either: its Enter is no line's.
+TEST(a_pass_ends_before_or_after_a_string_answer_not_in_it) {
+    start(&io_backlog);
+    fake_space = 4096;
+    fake_backlog = true;
+    feed("\x1b]10;abc\rrm x\r\x1b\\l1\r");
+    fake_now_us += 3000000;
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 0);
+    CHECK(line_is("l1"));
+    fake_backlog = false;
+    shell_poll(&sh);
+    CHECK(n_executed == 1 && !strcmp(executed[0], "l1"));
+    start(&io_plain);
+    line_takes_us = 150000;
+    feed("l1\r\x1b]10;a\rrm x\r\x1b\\l2\r");
+    for (int i = 0; i < 4; i++) {
+        fake_now_us += 3000000;
+        shell_poll(&sh);
+    }
+    CHECK(n_executed == 2 && !strcmp(executed[1], "l2"));
+    line_takes_us = 0;
+}
+
 // Without a terminal (ssh -T) Up and Down don't reach the history: the line stays as typed (F172).
 TEST(history_keys_need_a_terminal) {
     start(&io_noterm);
@@ -13442,6 +13466,7 @@ TEST_MAIN(
     RUN(slow_tabs_run_one_a_pass);
     RUN(a_pass_that_ends_keeps_the_meaning_of_what_follows);
     RUN(a_line_waits_for_the_output_before_it);
+    RUN(a_pass_ends_before_or_after_a_string_answer_not_in_it);
     RUN(history_keys_need_a_terminal);
     RUN(question_history_recalls_its_answers);
     RUN(question_history_drops_the_oldest_and_skips_eof_and_ctrl_c);
