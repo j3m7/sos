@@ -19,10 +19,12 @@ typedef enum {
     SD_BLOCK_DEVICE_ERROR_NONE = 0,
     SD_BLOCK_DEVICE_ERROR_PARAMETER = 1 << 2,
     SD_BLOCK_DEVICE_ERROR_NO_RESPONSE = 1 << 7,
+    SD_BLOCK_DEVICE_ERROR_CRC = 1 << 1,
+    SD_BLOCK_DEVICE_ERROR_READ = 1 << 15,
 } block_dev_err_t;
 typedef struct {
     struct {
-        bool ongoing_mlt_blk_wrt;
+        bool ongoing_mlt_blk_wrt, open_read;
     } state;
 } sd_spi_if_t;
 enum { STA_NOINIT = 1, STA_NODISK = 2 };
@@ -33,7 +35,6 @@ typedef struct {
     } state;
     sd_spi_if_t *spi_if_p;
 } sd_card_t;
-typedef enum { CMD12_STOP_TRANSMISSION = 12 } cmdSupported;
 #define TRACE_PRINTF(...) ((void)0)
 static struct {
     unsigned sd_command_retries;
@@ -49,6 +50,11 @@ static block_dev_err_t stop_open_write(sd_card_t *c) {  // none is open here (te
     (void)c;
     return SD_BLOCK_DEVICE_ERROR_NONE;
 }
+static block_dev_err_t stop_open_read(sd_card_t *c, bool owed) {
+    (void)owed;
+    c->spi_if_p->state.open_read = false;
+    return SD_BLOCK_DEVICE_ERROR_NONE;
+}
 
 // --- the card ------------------------------------------------------------------------------------
 
@@ -59,12 +65,6 @@ static struct {
     bool wedged;
     unsigned reads, multi_with_last;
 } card;
-
-static block_dev_err_t sd_cmd(sd_card_t *c, cmdSupported cmd, uint32_t arg, bool acmd,
-                              uint32_t *resp) {
-    (void)c, (void)cmd, (void)arg, (void)acmd, (void)resp;
-    return SD_BLOCK_DEVICE_ERROR_NONE;
-}
 
 // Fills each block with its sector number's low byte.
 static block_dev_err_t in_sd_read_blocks(sd_card_t *c, uint8_t *buf, uint32_t at, uint32_t n) {
