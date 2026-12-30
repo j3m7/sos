@@ -93,7 +93,7 @@ typedef struct {
     bool force, verbose;
     // tar's: with `force`, the entry takes the place of whatever has its name, as GNU tar's x does:
     // a file where it has a directory, an empty directory where it has a file. Without `force`
-    // (tar -k) what is there stays and the entry counts as failed.
+    // (tar -k) what is there stays: a file entry then counts as failed, a directory entry doesn't.
     bool tar;
     char arc[EXTRACT_TYPED_LEN];    // the archive, absolute; "" from a pipe
     char target[EXTRACT_TYPED_LEN]; // the directory to extract into: absolute, and it exists

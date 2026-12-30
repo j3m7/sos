@@ -65,10 +65,11 @@ RESULT
     'tar x' still extracts the rest, and 'tar cf' still makes the archive
     (with -f, in place of the old one).
 
-    These are skipped and the command still succeeds: for 'tar x', links,
-    devices, FIFOs, a volume label, and the archive itself (a file kept by
-    -k makes it fail, as on Linux); for 'tar cf', links, devices and FIFOs
-    (SOS archives none), the archive itself and its .part.
+    These are skipped and the command still succeeds: for 'tar x',
+    links, devices, FIFOs, a volume label, and the archive itself (of
+    what -k keeps, a file from a file entry makes it fail, as on Linux;
+    one from a directory entry doesn't); for 'tar cf', links, devices
+    and FIFOs (SOS archives none), the archive itself and its .part.
 
     'tar c' to its output (a pipe or '>') succeeds with entries skipped:
     failing would make the next command drop the archive. Read what it
@@ -114,8 +115,8 @@ WRITING
     open a private one, as a directory that is there is only narrowed:
     use 'chmod', or remove them first.
     A directory that was there
-    already, and is yours, is narrowed to the bits its entry allows; never
-    widened, and another's is left as it is.
+    already, and is yours, is narrowed to the bits its entry allows (not
+    with -k); never widened, and another's is left as it is.
     An entry whose date can't be read gets the time of extraction, and tar
     says so once: 'tar: an entry's date can't be read: such entries get
     the time of extraction'. 'tar tf' shows '(date unreadable)' for it.
