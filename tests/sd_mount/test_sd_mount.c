@@ -550,7 +550,8 @@ TEST(the_retries_of_a_failed_card_are_short) {
         held += result.call_ms;
     }
     CHECK(full >= 2 && full <= 3);
-    CHECK(held < 30 * 2000 + 3 * 5100);
+    // (60 ms on top: after each of six reads the driver waits until the card is quiet, 10 ms.)
+    CHECK(held < 30 * 2060 + 3 * 5000);
     CHECK_EQ(given_up, 1);              // the retries stay quiet
 }
 

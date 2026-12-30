@@ -421,8 +421,8 @@ static bool card_wait_end(shell_t *sh, bool log) {
 #define CARD_SHORT_WAIT_MS 1000
 
 // Outside a mount: what the waits that fail may take of one main-loop pass, whichever calls they are
-// in, by the watchdog's clock. A sector that can't be read takes 6 s (three tries of 2 s) unless the
-// card says so itself, and one pass may read several. A card that works is never cut: only waits
+// in, by the watchdog's clock. A sector that can't be read takes up to 6 s (three tries of 2 s,
+// less if the card says so itself), and one pass may read several. A card that works is never cut: only waits
 // that fail count, and after one the others still get what the SD specification gives a card.
 #define CARD_PASS_MS 7000
 #if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
@@ -3400,6 +3400,14 @@ bool sd_stop_fail_hook(void) {
     return true;
 }
 
+// The driver's hook: a read got a block. Not logged: the log would fill with it, and the card's error
+// counts say it.
+void sd_block_read_hook(uint8_t *block);
+void sd_block_read_hook(uint8_t *block) {
+    if (sdfault_spoil())
+        block[200] ^= 0x10;
+}
+
 static bool fault_count(const char *s, uint32_t *n) {
     size_t len = s ? strlen(s) : 0;
     if (!len || len > 9 || strspn(s, "0123456789") != len)
@@ -3429,8 +3437,13 @@ static void fault_show(shell_t *sh) {
     if (stop_at)
         shell_printf(sh, "armed: the end of multi-block write %lu fails; %lu ended since arming\n",
                      (unsigned long)stop_at, (unsigned long)stops);
+    uint32_t every, got, spoiled;
+    sdfault_spoil_state(&every, &got, &spoiled);
+    if (every)
+        shell_printf(sh, "armed: every block %lu read is spoiled; %lu of %lu since arming\n",
+                     (unsigned long)every, (unsigned long)spoiled, (unsigned long)got);
     if (!f->counting) {
-        if (!read_at && !cut_at && !stop_at)
+        if (!read_at && !cut_at && !stop_at && !every)
             shell_printf(sh, "no fault armed\n");
         return;
     }
@@ -3443,7 +3456,7 @@ static void fault_show(shell_t *sh) {
                      (unsigned long)f->at, (unsigned long)f->writes);
 }
 
-// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|off]`.
+// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|spoil <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
@@ -3497,12 +3510,24 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                "write %lu (test command)", (unsigned long)n);
         return;
     }
+    if (what && !strcmp(what, "spoil") && !extra) {
+        if (!fault_count(count, &n) || !sdfault_arm_spoil(n)) {
+            shell_printf(sh, "usage: sd fault spoil <N>  (N: 1 to %lu, every how many blocks of 512 "
+                             "bytes read from the card)\n", (unsigned long)SDFAULT_MAX_N);
+            return;
+        }
+        shell_printf(sh, "armed: every block %lu read from now is spoiled, until 'sd fault off'\n",
+                     (unsigned long)n);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: spoil armed for every block %lu read "
+               "(test command)", (unsigned long)n);
+        return;
+    }
     sdfault_mode_t mode = !what ? SDFAULT_OFF
                         : !strcmp(what, "fail") ? SDFAULT_FAIL
                         : !strcmp(what, "reboot") ? SDFAULT_REBOOT : SDFAULT_OFF;
     if (mode == SDFAULT_OFF || extra || !fault_count(count, &n) || !sdfault_arm(mode, n)) {
         shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|"
-                         "cut-reboot <N>|stop <N>|off]  "
+                         "cut-reboot <N>|stop <N>|spoil <N>|off]  "
                          "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
         return;
@@ -3516,7 +3541,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
            what, (unsigned long)n);
 }
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|off]|rbench [N|dir PATH]"
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|spoil N|off]|rbench [N|dir PATH]"
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //

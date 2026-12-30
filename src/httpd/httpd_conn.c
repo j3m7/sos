@@ -274,6 +274,7 @@ static bool send_head(httpd_conn_t *c, httpd_env_t *env, uint64_t now) {
     }
     if (!put(c, env, env->chunk, n, now))
         return false;
+    c->req = NULL;                      // not read again: its owner takes the memory back
     if (c->status != 200 || c->head)
         c->state = S_FINISH;
     else

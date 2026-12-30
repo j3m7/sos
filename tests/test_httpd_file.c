@@ -27,7 +27,7 @@ static httpd_file_result_t find_all(const httpd_path_t *p, httpd_file_t *file) {
         r = httpd_file_find(p, conf, gzip, file);
         CHECK(fs_mem_calls(FS_MEM_STAT) - stats <= 1);
         CHECK(r == HTTPD_FILE_LIST || !file->list);
-        CHECK(!file->open);
+        CHECK(!file->list || !file->open);
         CHECK(++calls < 200);
     } while (r == HTTPD_FILE_MORE && calls < 200);
     CHECK_EQ(file->step, 0);
@@ -42,7 +42,8 @@ static httpd_file_result_t find(const char *target) {
     httpd_path_t p;
     CHECK_EQ(httpd_path_parse(target, &p), 0);
     httpd_file_result_t r = find_all(&p, &f);
-    CHECK_EQ(fs_mem_open_files(), 0);                   // nothing stays open, whatever the answer
+    CHECK_EQ(f.open, r == HTTPD_FILE_OK);               // the file that is served, and nothing else
+    CHECK_EQ(fs_mem_open_files(), r == HTTPD_FILE_OK);
     if (r == HTTPD_FILE_NONE)
         CHECK(f.why != NULL);
     return r;
@@ -260,6 +261,36 @@ static httpd_file_result_t read_at(uint64_t at, size_t n, const char *want) {
     return r;
 }
 
+// The handle that found() opened is the one the file is read from: one open, and one more for a
+// ".gz" copy. What happens to the name before the first read is seen as before.
+TEST(a_file_is_opened_once) {
+    const char *path = "/home/alice/public_html/plots/a.txt";
+    card_new();
+    card_file(path, "plot a", ALICE_UID, 0644);
+    for (int k = 0; k < 3; k++) {               // gzip off; on, with no copy; on, with one
+        if (k == 2)
+            card_file("/home/alice/public_html/plots/a.txt.gz", "zz", ALICE_UID, 0644);
+        gzip = k > 0;
+        unsigned opens = fs_mem_calls(FS_MEM_OPEN);
+        CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
+        CHECK_EQ(read_at(0, 4, k == 2 ? "zz" : "plot"), HTTPD_FILE_OK);
+        CHECK_EQ(fs_mem_calls(FS_MEM_OPEN) - opens, k == 2 ? 2 : 1);
+        httpd_file_close(&f);
+    }
+    gzip = false;
+    // Removed, then replaced, between the look-up and the first read.
+    CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
+    CHECK_EQ(fs_remove(&card_creds[0], path), FS_OK);
+    CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
+    card_file(path, "plot a", ALICE_UID, 0644);
+    CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
+    card_file("/home/alice/public_html/plots/new", "plot b", ALICE_UID, 0644);
+    CHECK_EQ(fs_rename(&card_creds[0], "/home/alice/public_html/plots/new", path,
+                       FS_RENAME_REPLACE), FS_OK);
+    CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
+    CHECK_EQ(fs_mem_open_files(), 0);
+}
+
 TEST(reading) {
     const char *path = "/home/alice/public_html/plots/a.txt";
     card_new();
@@ -301,11 +332,14 @@ TEST(reading) {
     httpd_file_close(&f);
     httpd_file_close(&f);
     CHECK_EQ(fs_mem_open_files(), 0);
-    // Changed in place: another time, and removed.
+    // Changed in place: another time, and removed. The open handle reads on past a new time, so
+    // it is let go of, as when someone takes the file, and the file is opened by its name again.
     CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
+    httpd_file_close(&f);
     CHECK_EQ(fs_set_times(&FS_SYSTEM, path, fs_time_s(2000)), FS_OK);
     CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
     CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);           // within the same second
+    httpd_file_close(&f);
     CHECK_EQ(fs_set_times(&FS_SYSTEM, path, (fs_time_t){ .sec = 2000, .nsec = 1000 }), FS_OK);
     CHECK_EQ(read_at(0, 4, ""), HTTPD_FILE_CHANGED);
     CHECK_EQ(find("/~alice/plots/a.txt"), HTTPD_FILE_OK);
@@ -450,6 +484,7 @@ TEST(gz_copies) {
 }
 
 TEST_MAIN(
+    RUN(a_file_is_opened_once);
     RUN(served);
     RUN(not_there);
     RUN(owners_and_modes);
