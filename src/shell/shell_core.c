@@ -5027,10 +5027,29 @@ static bool edit_key(shell_t *sh, int k) {
 // Line editing for `n` input bytes. Edits change the line; the screen follows in one render when
 // the bytes are done (edit_flush(), from shell_poll) or before anything is printed. Stops early
 // (stashing the rest) if a command starts a job.
-// Command lines run in one shell_poll() pass (#536): a long paste of commands runs a few a pass,
-// the rest kept as typeahead for the next, so the main loop (and the other sessions) keep going.
+// What one shell_poll() pass takes of the input (#536): a few command lines, and no further byte once
+// it has run INPUT_PASS_US (a line's patterns and a Tab read directories). The rest is kept as
+// typeahead for the next pass, in its order, so the main loop (and the other sessions) keep going. It
+// bounds what starts: a line or a key under way is finished.
 #define LINES_PER_PASS 4
+#define INPUT_PASS_US 100000
 static unsigned lines_this_pass;
+static uint64_t pass_from_us;
+static bool pass_waits_room;            // a line waits for the output before it (line_waits())
+
+static bool pass_over(void) {
+    return lines_this_pass >= LINES_PER_PASS || shell_now_us() - pass_from_us >= INPUT_PASS_US;
+}
+
+// Enter while the channel still has much to send: the line starts once that has gone out, as a job's
+// next step does, so that lines typed ahead don't print more than a slow client takes in time.
+static bool line_waits(shell_t *sh, char c) {
+    if ((c != '\r' && (c != '\n' || sh->in.last_was_cr)) || !sh->io->out_backlog ||
+        !sh->io->out_backlog(sh->ctx))
+        return false;
+    pass_waits_room = true;
+    return true;
+}
 
 // Enter on a line that lost some of its bytes (lineedit_t.lost): none of it runs, as a script
 // refuses a line over SHELL_LINE_MAX. An answer is not used: the question is cancelled as Ctrl-C
@@ -5059,6 +5078,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         return;
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
+        if ((i && pass_over()) || line_waits(sh, c)) {
+            stash(sh, buf + i, n - i);
+            return;
+        }
         if (c == '\n' && sh->in.last_was_cr) {      // swallow LF of a CRLF pair
             sh->in.last_was_cr = false;
             continue;
@@ -5144,10 +5167,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             prompt(sh);
             if (sh->in.fresh)               // not an answer to what this line asks
                 return;
-            if (++lines_this_pass >= LINES_PER_PASS) {      // enough for this pass
-                stash(sh, buf + i + 1, n - (i + 1));
-                return;
-            }
+            lines_this_pass++;
         } else if (c == 0x7f || c == '\b') {
             line_backspace(sh);
         } else if (c == 0x03) {                  // Ctrl-C: discard line, cancel a question
@@ -5381,6 +5401,8 @@ static void poll_fg(shell_t *sh) {
     char buf[32];
     int n;
     lines_this_pass = 0;
+    pass_from_us = shell_now_us();
+    pass_waits_room = false;
     sh->in.fresh = sh->in.fresh && sh->in.cut;
     sh->in.cut = false;
     if (root_line_run(sh))
@@ -5437,7 +5459,7 @@ static void poll_fg(shell_t *sh) {
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead.len && lines_this_pass < LINES_PER_PASS &&
+    while (!sh->job.fn && !sh->ahead.len && !pass_over() &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
@@ -5455,8 +5477,9 @@ static void poll_fg(shell_t *sh) {
     else if (sh->term.width_query == WQ_ASKED)
         loop_due(sh->term.width_asked_us + WIDTH_WAIT_US);
     // Input left for the next pass: typed ahead during a job that ended, or past this pass's
-    // lines. Nothing else wakes the loop for it (it's been read, or the wake was taken).
-    if (!sh->job.fn && (sh->ahead.len || lines_this_pass >= LINES_PER_PASS))
+    // share. Nothing else wakes the loop for it (it's been read, or the wake was taken); a line that
+    // waits for the output is woken by its room.
+    if (!sh->job.fn && !pass_waits_room && (sh->ahead.len || pass_over()))
         loop_due_now();
     edit_flush(sh);                     // this pass's input in one render (and a new width)
 }

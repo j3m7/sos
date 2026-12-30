@@ -141,6 +141,9 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   messages back (`log_hooks_t.hold`) until the program ends.
 - **Output:** `shell_printf()` and `shell_write()` go to the channel. `write_space()` (SSH) lets
   a job slow down for a slow client instead of losing output.
+- **Input:** one `shell_poll()` pass runs at most four command lines and starts nothing more, no
+  line and no key, once it has run 100 ms (`pass_over()`); a line also waits while the channel has much
+  output still to send (`out_backlog`). The rest stays in `ahead`, in its order, for the next pass.
 - **Words:** `run_line()` splits the line with `words_split()` (`words.c`, pure C, host tested
   and fuzzed; design in `docs/design/shell-quoting.md`): sh-style quotes and backslashes, and
   `|`, `>`, `>>` outside quotes are operators. The command's words go to `shell_execute()`.
