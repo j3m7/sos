@@ -154,7 +154,7 @@ static void repair_layout(stage_say_fn fn, void *arg) {
 
 // The old shape's /var/mail/_state (an account's sync state at the top of the mail tree, from
 // before mail was per user, permissions.md §9) when it is empty: removed, so that a card with no
-// accounts is never refused. One that isn't empty is left, and mail says why it does nothing.
+// accounts is never refused. One that isn't empty is left.
 static void drop_old_state(stage_say_fn fn, void *arg) {
     fs_stat_t *st = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*st));
     if (!st)
@@ -474,7 +474,7 @@ static fs_err_t adopt_mail(adopt_t *a, const owners_user_t *users, unsigned n, s
             return err;
         }
         rep->mail_taken++;
-        say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): chown -R hands it out, "
+        say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): chown -R and mv hand it out, "
                      "rm -r removes it", a->path, (unsigned)was);
     }
 }

@@ -1192,8 +1192,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     }
     shell_eprintf(sh, "usage: mem hold <KB> | mem hold leave <KB> | mem hold holes <count> <KB> "
                       "| mem hold psram <KB> | mem hold psram leave <KB>\n");
-    shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset "
-                      "| mem stack sync\n");
+    shell_eprintf(sh, "       mem release [first [<seconds>]] | mem largest | mem stack reset\n");
     shell_eprintf(sh, "       mem limit [<name> <value> | <name> default | reset]\n");
 #ifdef SOS_STACK_TRACE
     shell_eprintf(sh, "       mem stack trace\n");

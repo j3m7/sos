@@ -62,7 +62,7 @@ void stack_trace_freeze(bool frozen);
 stack_trace_info_t stack_trace_info(stack_trace_kind_t kind);
 bool stack_trace_frame(stack_trace_kind_t kind, size_t i, stack_trace_frame_t *out);
 // Forget the snapshots: the next deepest points are taken from here on (stackmon_repaint() does
-// it, so `mem stack reset` and `mem stack sync` clear them with the paint).
+// it, so `mem stack reset` clears them with the paint).
 void stack_trace_reset(void);
 #endif
 

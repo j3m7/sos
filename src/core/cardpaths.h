@@ -48,13 +48,13 @@
 #define CARD_PKG_SOURCE     CARD_PKG_CONF "/source" // ... the repository's URL, if not the built-in one
 #define CARD_SECRETS        CARD_CONF "/secrets"    // users' secrets for servers: <this>/<uid>/<name> (core/secrets.h)
 #define CARD_CONF_TMP       CARD_CONF "/tmp"        // staging for /var/conf
-#define CARD_MAIL           CARD_VAR "/mail"        // a user's mail: <this>/<uid>/ (src/mail/mailpath.h)
+#define CARD_MAIL           CARD_VAR "/mail"        // a user's mail: <this>/<uid>/ (apps/mail/README.md)
 // What is inside one user's /var/mail/<uid>, one level down from the account's name (the
 // Maildir is <name>/ itself): <name>/, _state/<name>/, _drafts/<name>/, _out/<name>/, _saved/<name>/.
 #define CARD_MAIL_STATE_NAME  "_state"              // sync state: <name>/<folder>.state
 #define CARD_MAIL_DRAFTS_NAME "_drafts"             // drafts: <name>/<draft> (email-send §2)
 #define CARD_MAIL_OUT_NAME    "_out"                // sent messages' record: <name>/<id>.eml
-#define CARD_MAIL_SAVED_NAME  "_saved"              // `mail save`: <name>/<file> (email-mime §7)
+#define CARD_MAIL_SAVED_NAME  "_saved"              // saved attachments: <name>/<file> (email-mime §7)
 // The old shape's /var/mail/_state: an account's state at the top of the mail tree, from before
 // mail was per user. A card with one is refused, an empty one removed at mount (permissions.md §9).
 #define CARD_MAIL_OLD_STATE   CARD_MAIL "/" CARD_MAIL_STATE_NAME

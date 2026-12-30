@@ -801,6 +801,17 @@ add_executable(test_mime_parse test_mime_parse.c ${SOS_ROOT}/src/mail/mime_parse
 target_include_directories(test_mime_parse PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_mime_parse PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
 add_test(NAME mime_parse COMMAND test_mime_parse)
+# src/mail/mime_text.c: a stored message as text for reading (email-mime.md §7).
+add_executable(test_mime_text test_mime_text.c ${SOS_ROOT}/src/mail/mime_text.c ${SOS_ROOT}/src/mail/mime_parse.c
+    ${SOS_ROOT}/src/mail/mime_html.c ${SOS_ROOT}/src/mail/mime_hdr.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/mail/mime_qp.c ${SOS_ROOT}/src/mail/mime_b64.c ${SOS_ROOT}/src/mail/mime_cs.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_mime_text PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_mime_text PRIVATE MIME_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/mime")
+add_test(NAME mime_text COMMAND test_mime_text)
+# src/mail/limit.c: the words of the mail reader's limit (mail-reader-2.md §6).
+add_executable(test_mail_limit test_mail_limit.c ${SOS_ROOT}/src/mail/limit.c)
+target_include_directories(test_mail_limit PRIVATE ${SOS_ROOT}/src)
+add_test(NAME mail_limit COMMAND test_mail_limit)
 
 # src/shell/progline.c: the progress line of tar and fetch (#679, #677).
 add_executable(test_progline test_progline.c ${SOS_ROOT}/src/shell/progline.c

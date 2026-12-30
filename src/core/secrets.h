@@ -10,7 +10,7 @@
 //   server <host>:<port>                one to SECRET_SERVERS_MAX of them
 //   sealed <hex of the nonce, the sealed bytes and the tag>
 //
-// Sealed with AES-256-GCM (core/seal.h) under a key of this board and its owner (mail/mailkey.h), with the
+// Sealed with AES-256-GCM (core/seal.h) under a key of this board and its owner (core/mailkey.h), with the
 // format's line, the uid, the name and the servers as associated data: a file that was changed, renamed or given to
 // another user doesn't open, and after `config reset` none does.
 

@@ -25,7 +25,7 @@ bytes (ext4), so folders whose names differ only in case ("Work", "work") are tw
 
 The server's folders as the last LIST gave them, kept on the card (`folderlist.c`, docs/design/mail-reader-2.md §2);
 message file names and flags in a Maildir (`maildir.c`); one header field of a stored message and its date
-(`header.c`); the words of the reader's `l` (`limit.c`); what the card holds of one server folder (`state.h`).
+(`header.c`); the words of the reader's `l` (`limit.c`); how many messages a folder's records can hold (`state.h`).
 
 ## `summary.c`, `index.c`: a folder's summary index (#961; pure C, host tested, fuzzed)
 
