@@ -194,7 +194,8 @@ leave), and over SSH a second session is the way to watch and type at once.
   (clears the line).
 - **Ctrl-Z** on a foreground job that is *not* raw-mode stops it: `state = JOB_STOPPED`, `[n]
   stopped: <line>`, prompt back. A raw-mode program keeps Ctrl-Z as a key, as today: the editor
-  and the pager have their own ways out and cannot run unattended.
+  and the pager have their own ways out and cannot run unattended. A command others wait for
+  (`SHELL_NOSTOP`: `health run`, `health full`) isn't stopped either and says so; `&` works.
 - `bg [%n]` resumes a stopped job in the background; `fg [%n]` makes a job the foreground:
   its held ring is printed first, then it is stepped as the foreground job and its output goes
   live. Default `%n`: the most recently stopped or started.

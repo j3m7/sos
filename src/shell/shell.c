@@ -3374,7 +3374,7 @@ static const shell_cmd_t commands[] = {
     {"log", cmd_log, NULL, log_words, 0},
     {"config", cmd_config, NULL, config_words, 0},
     {"glitch", cmd_glitch, NULL, glitch_words, 0},
-    {"health", cmd_health, NULL, health_words, 0},
+    {"health", cmd_health, NULL, health_words, SHELL_NOSTOP},
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
 #endif

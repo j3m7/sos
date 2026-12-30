@@ -1296,7 +1296,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, wait_step, NULL);
         return true;
     }
-    if (!strcmp(cmd, "job") || !strcmp(argv[0], "jobg")) {  // jobg: job, its words expanded
+    if (!strcmp(cmd, "job") || !strcmp(cmd, "jobkeep") || !strcmp(argv[0], "jobg")) {  // jobg: job, its words expanded
         job_calls = job_cancels = 0;
         shell_run_job(sh, fake_job, &job_arg_token);
         return true;
@@ -1445,7 +1445,7 @@ static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
     H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
-    {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
+    {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB}, {"jobkeep", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_NOSTOP},
     {"rejoin", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_KEEPS}, {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("gen"), H("msgjob"), H("msgnow"), H("bigj"), H("heldq"), H("nap"), H("napev"), H("napr"),
     H("rawnap"),
@@ -9958,6 +9958,29 @@ TEST(foreground_only_commands_refuse_and_and_ctrl_z) {
     shell_end(&sh);
 }
 
+// A command others wait for: Ctrl-Z leaves it running, but it goes to the background and through pipes.
+TEST(a_command_others_wait_for_is_not_stopped) {
+    start(&io_plain);
+    job_steps = 40;
+    type("jobkeep\r");
+    idle(2);
+    clear_out();
+    type("\x1a");
+    CHECK_HAS("^Z: jobkeep can't be stopped");
+    CHECK(shell_job_running(&sh) && !bg_used(&sh));
+    type("\x03");
+    CHECK(!shell_job_running(&sh));
+    type("jobkeep | wc\r");
+    idle(2);
+    clear_out();
+    type("\x1a");
+    CHECK_HAS("^Z: jobkeep can't be stopped");
+    type("\x03");
+    type("jobkeep &\r");
+    CHECK_EQ(bg_used(&sh), 1);
+    shell_end(&sh);
+}
+
 // A job whose last step asks (and returns false) isn't stepped again: it stops with only its
 // question left; `kill` cancels the question, whose callback frees the state (ASan watches).
 TEST(a_question_asked_on_the_way_out_ends_cleanly) {
@@ -13351,6 +13374,7 @@ TEST_MAIN(
     RUN(ctrl_c_during_fg_replay_cancels_the_job);
     RUN(ctrl_z_with_a_question_marks_it_asking);
     RUN(foreground_only_commands_refuse_and_and_ctrl_z);
+    RUN(a_command_others_wait_for_is_not_stopped);
     RUN(a_prompt_is_as_wide_as_it_is_drawn);
     RUN(questions_and_jobs_are_found_in_background_entries);
     RUN(questions_are_told_apart_by_their_argument);

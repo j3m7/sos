@@ -1632,7 +1632,8 @@ the image is hashed by picotool on every build, signed or not.
   within the step that tests it). No check writes flash or the card.
 - **Ctrl-C** cancels the check that is running (§4). What each one leaves behind is in its
   part below; in short, nothing: the RAM test frees its blocks, the hash frees its context, and
-  `sd check` ends as `sd check` ends.
+  `sd check` ends as `sd check` ends. **Ctrl-Z** doesn't stop a run: the background checks wait
+  for its end, and the RAM test holds memory.
 - **Texts ASCII and under 63 characters** (§9.4), judged by pure functions, host tested: the
   march test in a new `src/core/memtest.c`, the judging of all three in `src/core/fullcheck.c`
   (`tests/test_fullcheck.c`), the image's hash items in `bootkey.c` beside the block loop it

@@ -210,7 +210,8 @@ ROOT ONLY
     other, and prints each result as it comes; 'health run <name>' runs one
     check. 'health full' runs every check, including the slow ones (ram,
     image, sd-check: about a second). Ctrl-C stops: the check being run keeps
-    its earlier result, those already done keep their new ones.
+    its earlier result, those already done keep their new ones. Ctrl-Z doesn't:
+    the background checks wait until the run is over.
 
 TEST BUILDS
     An image built with -DSOS_TEST_COMMANDS=ON has measurement commands for
