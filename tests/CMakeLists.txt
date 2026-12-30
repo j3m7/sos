@@ -590,6 +590,9 @@ add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progress COMMAND test_progress)
 
+add_executable(test_loophold test_loophold.c ${SOS_ROOT}/src/core/loophold.c)
+target_include_directories(test_loophold PRIVATE ${SOS_ROOT}/src)
+add_test(NAME loophold COMMAND test_loophold)
 add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
 target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
 add_test(NAME load COMMAND test_load)
@@ -3976,7 +3979,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/core/loophold.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c
@@ -4026,7 +4029,7 @@ if (TARGET wolfcrypt_host)
         a_pass_of_reads_without_data_late_in_the_pass
         a_pass_on_a_card_busy_for_good
         the_first_bad_read_of_a_pass_has_all_its_tries
-        a_long_command_keeps_its_time
+        what_fails_is_not_excused a_long_command_keeps_its_time
         core_1_has_no_limit
         a_long_command_on_a_card_that_stalls
         a_card_that_says_so_is_not_waited_for
