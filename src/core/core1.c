@@ -61,10 +61,11 @@ CORE1_READS static core1_mem_t memory;  // the task's, from core1_memory_take() 
 // runner of its own (a native program's) has all of it.
 #define STACK_ALL (CORE1_STACK + CORE1_STACK_PRIV)
 
-static uint32_t *stack;                 // STACK_ALL bytes from the heap; grows down to here,
+static uint32_t *stack;                 // `stack_all` bytes from the heap; grows down to here,
                                         // a boundary an MPU region can have
 static void *stack_raw;                 // as the heap gave it
-static size_t last_peak;                // the last task's, kept while the stack is given back
+static size_t stack_all;                // STACK_ALL, or CORE1_PLACES_STACK
+static core1_stack_use_t last_use;      // the last task's, kept while the stack is given back
 static const char *peak_kind;           // whose it is
 static bool peak_places;                // it has small stacks at the bottom (core/core1_places.h)
 static bool launched;                   // core 1 runs on it (not when only taken)
@@ -77,10 +78,10 @@ static bool task_user;                  // the task's entry runs without privile
 
 // What the task's own code has of the stack, from `stack` up.
 static size_t task_stack(void) {
-    return task_user ? CORE1_STACK : STACK_ALL;
+    return task_user ? CORE1_STACK : stack_all;
 }
 
-// Fill the unused part of the stack with a pattern, so core1_stack_peak() can see how deep the
+// Fill the unused part of the stack with a pattern, so core1_stack_use() can see how deep the
 // task goes. Leaves a margin below the current frame for this function and interrupts.
 static void __attribute__((noinline)) stack_paint(void) {
     uint32_t here;
@@ -89,26 +90,23 @@ static void __attribute__((noinline)) stack_paint(void) {
         *p = STACK_PATTERN;
 }
 
-size_t core1_stack_peak(void) {
+core1_stack_use_t core1_stack_use(void) {
     if (!stack || !painted)
-        return last_peak;
+        return last_use;
+    core1_stack_use_t u = {.size = CORE1_STACK, .kind = peak_kind};
     const uint32_t *p = stack, *top = stack + task_stack() / 4;
-    size_t more = 0;
 #ifdef CORE1_MPU
     if (peak_places) {
-        more = core1_places_deepest(stack, STACK_PATTERN);
+        u.place_peak = core1_places_deepest(stack, STACK_PATTERN);
+        u.place_size = CORE1_PLACE_STACK;
+        u.size = stack_all - CORE1_PLACES * CORE1_PLACE_STACK;
         p += CORE1_PLACES * CORE1_PLACE_STACK / 4;
     }
 #endif
     while (p < top && *p == STACK_PATTERN)
         p++;
-    size_t used = (size_t)((uintptr_t)top - (uintptr_t)p);
-    // Before the first task, only the runner's loop has run: nothing to report yet.
-    return peak_kind ? used + more : 0;
-}
-
-const char *core1_stack_peak_kind(void) {
-    return peak_kind;
+    u.peak = (size_t)((uintptr_t)top - (uintptr_t)p);
+    return u;
 }
 
 // --- core 1: the runner's loop -------------------------------------------------------------------
@@ -199,6 +197,14 @@ static bool has_places(const core1_kind_t *k) {
 #endif
 }
 
+static const char *name_of(const core1_kind_t *k) {
+#ifdef CORE1_MPU
+    if (has_places(k))
+        return core1_places_name();
+#endif
+    return k->name;
+}
+
 static bool stop_is_on(void) {
 #ifdef CORE1_MPU
     if (has_places(kind) && core1_places_stopping())
@@ -223,7 +229,7 @@ static void hold(void) {
 #endif
     core1_tick_off();
     if (painted)                        // not a launch that failed: its stack holds old heap
-        last_peak = core1_stack_peak();
+        last_use = core1_stack_use();
     painted = false;
     launched = false;
 }
@@ -241,14 +247,40 @@ static void park(void) {
     stack_give();
 }
 
-bool core1_stack_take(void) {
+static bool stack_take(size_t all) {
+    if (stack && stack_all != all && core1_task.state == CORE1_IDLE) {
+        if (launched)
+            park();                     // it waits in its loop
+        else
+            stack_give();
+    }
     if (!stack) {
         // Leaves HEAP_RESERVE (#710).
-        stack_raw = heap_alloc_reserved(HEAP_CORE1, core1_mem_piece(STACK_ALL));
+        stack_all = all;
+        stack_raw = heap_alloc_reserved(HEAP_CORE1, core1_mem_piece(all));
         stack = (uint32_t *)(((uintptr_t)stack_raw + CORE1_MEM_ALIGN - 1) &
                              ~(uintptr_t)(CORE1_MEM_ALIGN - 1));
     }
     return stack != NULL;
+}
+
+bool core1_stack_take(void) {
+    return stack_take(STACK_ALL);
+}
+
+#ifdef CORE1_MPU
+bool core1_places_stack_take(void) {
+    return stack_take(CORE1_PLACES_STACK);
+}
+#endif
+
+static bool stack_take_for(const core1_kind_t *k) {
+#ifdef CORE1_MPU
+    if (has_places(k))
+        return core1_places_stack_take();
+#endif
+    (void)k;
+    return core1_stack_take();
 }
 
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
@@ -319,16 +351,16 @@ const char *core1_ready(const core1_kind_t *k) {
         snprintf(busy, sizeof(busy),
                  ends ? "core 1 is still stopping %.24s: try again in a second"
                       : "core 1 is running %.24s",
-                 kind ? kind->name : "a task");
+                 kind ? core1_task_name() : "a task");
         return busy;
     }
     if (k->stack > CORE1_STACK)
         return "core 1's stack is too small for it";
-    if (!core1_stack_take())
+    if (!stack_take_for(k))
         return "no memory for core 1's stack";
     if (!launched) {
         launched = true;
-        multicore_launch_core1_with_stack(core1_main, stack, STACK_ALL);
+        multicore_launch_core1_with_stack(core1_main, stack, stack_all);
         // A flash op before core 1 has run flash_safe_execute_core_init() is refused
         // (PICO_ERROR_NOT_PERMITTED): wait for it.
         uint64_t until = time_us_64() + LAUNCH_WAIT_US;
@@ -416,7 +448,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
 #endif
     kind = k;
     task_arg = arg;
-    peak_kind = k->name;
+    peak_kind = name_of(k);
     peak_places = has_places(k);
     core1_task.stop = false;            // (beats run on across tasks: the check takes differences)
     painted = true;                     // core 1 paints the stack before the entry
@@ -464,7 +496,7 @@ bool core1_running(void) {
 }
 
 const char *core1_task_name(void) {
-    return core1_kind() ? kind->name : NULL;
+    return core1_kind() ? name_of(kind) : NULL;
 }
 
 uint32_t core1_task_seconds(void) {
