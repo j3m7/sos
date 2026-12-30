@@ -314,8 +314,8 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
         j->open = false;
     }
     if (how != END_DONE && j->created && !files_card_changed(j->hold))
-        files_remove_made(j->who, j->part, &j->part_id);  // a cut download never looks finished (unless
-                                                // the name is on another card now, #446)
+        // A cut download never looks finished (unless the name is on another card now, #446).
+        files_remove_made(sh, "fetch", j->who, j->part, &j->part_id);
     bool kept = j->kept;
 #else
     bool kept = false;

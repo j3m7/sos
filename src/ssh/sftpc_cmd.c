@@ -87,7 +87,7 @@ static void drop_file(xfer_t *x) {
     if (x->open)
         fs_close(&x->f);
     if (x->created && !files_card_changed(x->hold))
-        files_remove_made(x->who, x->part, &x->part_id);
+        files_remove_made(x->sh, x->cmd, x->who, x->part, &x->part_id);
     if (x->held)
         files_release(x->hold);
     x->open = x->created = x->held = false;

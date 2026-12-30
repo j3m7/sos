@@ -834,6 +834,17 @@ add_executable(test_fetchline test_fetchline.c ${SOS_ROOT}/src/net/fetchline.c
 target_include_directories(test_fetchline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fetchline COMMAND test_fetchline)
 
+# src/net/fetch.c: the temporary of a download (the request is the test's own).
+add_executable(test_fetch test_fetch.c ${SOS_ROOT}/src/net/fetch.c ${SOS_ROOT}/src/net/fetchline.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+target_include_directories(test_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/fetch
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_fetch PRIVATE SOS_HAVE_FILES=1)
+target_link_libraries(test_fetch PRIVATE wolfcrypt_host)
+add_test(NAME fetch COMMAND test_fetch)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)

@@ -550,7 +550,7 @@ static bool stopped(shell_t *sh, tarc_t *j, const char *why) {
     } else {
         fs_close(&j->out);
         if (!files_card_changed(j->hold))   // else the name is on another card now (#446)
-            files_remove_made(files_cred(sh), j->part, &j->part_id);
+            files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         shell_eprintf(sh, "stopped: %s; %s not made\n", why, j->arg);
     }
     shell_job_failed(sh);
@@ -563,7 +563,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     if (!j->files && !j->dirs) {
         if (!j->to_out) {
             fs_close(&j->out);
-            files_remove_made(files_cred(sh), j->part, &j->part_id);
+            files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         }
         shell_eprintf(sh, "tar: nothing to archive; %s not made\n", j->arg);
         shell_job_failed(sh);
@@ -586,7 +586,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
     }
     fs_err_t err = fs_close(&j->out);
     if (err != FS_OK) {
-        files_remove_made(files_cred(sh), j->part, &j->part_id);
+        files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         summary(sh, j, 0, fs_strerror(err));
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, fs_strerror(err));
         shell_job_failed(sh);
@@ -597,7 +597,7 @@ static bool finish(shell_t *sh, tarc_t *j) {
                                            j->force, FS_MODE_FILE, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            files_remove_made(files_cred(sh), j->part, &j->part_id);
+            files_remove_made(sh, "tar", files_cred(sh), j->part, &j->part_id);
         summary(sh, j, 0, why);
         shell_eprintf(sh, "tar: %s: %s\n", j->arg, why);
         shell_job_failed(sh);

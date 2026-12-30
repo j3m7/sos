@@ -2940,7 +2940,7 @@ TEST(cp_installs_only_the_part_it_wrote) {
     CHECK(strstr(out, "another file is in the temporary file's place"));
     // Stopped: it isn't removed either.
     copy_while_moved("s", false, 0600, 5);
-    CHECK(strstr(out, "partial copy not removed"));
+    CHECK(strstr(out, "partial copy left in /home/u/in/x.part: another file is in"));
 }
 
 TEST(a_temporary_is_installed_and_removed_only_as_itself) {
@@ -2955,9 +2955,10 @@ TEST(a_temporary_is_installed_and_removed_only_as_itself) {
     CHECK_EQ(fs_rename(&FS_ROOT, "/f.part", "/gone", 0), FS_OK);
     // Nothing there; then a directory; then another file.
     CHECK(files_not_made(&FS_ROOT, "/f.part", &made));
-    CHECK(files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(strstr(out, "cmd: /f.part: the temporary file is gone\n") != NULL);
     card_add("/f.part", true, NULL);
-    CHECK(!files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
     CHECK_EQ(fs_take_mode(&FS_ROOT, "/f.part", "/f", FS_MODE_FILE), FS_ISDIR);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
@@ -2972,7 +2973,7 @@ TEST(a_temporary_is_installed_and_removed_only_as_itself) {
     CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
     CHECK_EQ(st.uid, 0);
     CHECK(!strcmp(card_data("/f"), "old"));
-    CHECK(!files_remove_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
     CHECK(card_has("/f.part"));
 }
 

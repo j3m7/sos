@@ -113,8 +113,8 @@ static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
         err = fs_close(&j->out);
         j->part_left = false;
         if ((!keep_output || err != FS_OK) && !files_card_changed(j->hold))  // (else the name
-            j->part_left = !files_remove_made(files_cred(sh), j->part_path,  // is on another
-                                              &j->part_id);                  // card now, #446)
+            j->part_left = !files_remove_made(sh, j->cmd, files_cred(sh),    // is on another
+                                              j->part_path, &j->part_id);    // card now, #446)
     }
     if (j->gzip)
         gzw_end(&j->gzw);
@@ -168,7 +168,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
                                               j->out_path, j->force, &perm, &why);
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
-            files_remove_made(files_cred(sh), j->part_path, &j->part_id);
+            files_remove_made(sh, j->cmd, files_cred(sh), j->part_path, &j->part_id);
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->out_path, why);
         shell_job_failed(sh);
         return;                             // the input is kept

@@ -73,7 +73,7 @@ static bool end(shell_t *sh, sign_job_t *j) {
     if (j->part_open)
         fs_close(&j->part);
     if (j->part_made && !files_card_changed(j->hold))   // on another card nothing is ours
-        files_remove_made(files_cred(sh), j->part_path, &j->part_id);
+        files_remove_made(sh, "sign", files_cred(sh), j->part_path, &j->part_id);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
