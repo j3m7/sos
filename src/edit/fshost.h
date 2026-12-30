@@ -43,6 +43,9 @@ typedef bool (*fshost_then_fn)(shell_t *sh, void *arg, bool cancel);
 typedef struct fshost fshost_t;
 
 typedef struct {
+    // Ctrl-C ends the view or what it does: one typed behind keys that wait overtakes them, and they
+    // are dropped (shell_raw_ctrl_c_first()). Not the editor's, where Ctrl-C copies.
+    bool ctrl_c_first;
     // A key (keys.h) for the top view. The host has taken the terminal's own keys (a new
     // terminal, a resize, the size answer) first.
     void (*key)(fshost_t *h, void *self, int key);

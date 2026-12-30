@@ -2736,6 +2736,24 @@ int ssh_session_read(ssh_session_t *ss, char *buf, int length)
 	return ssh_session_read_now(ss, buf, length);
 }
 
+bool ssh_session_drop_to(ssh_session_t *ss, char c)
+{
+	if (!ss || ss->cstate != CS_CONNECT)
+		return false;
+
+	/* rb_in is filled by ssh_session_process_input(), also in thread context. */
+	size_t used = ssh_ringbuffer_used(&ss->rb_in), end = 0;
+	for (size_t i = 0; i < used; i++)
+		if (ss->rb_in.buf[(ss->rb_in.head + i) % ss->rb_in.size] == (uint8_t)c)
+			end = i + 1;
+	if (!end)
+		return false;
+	ssh_ringbuffer_read(&ss->rb_in, NULL, end);
+	ss->taken += (uint32_t)end;
+
+	return true;
+}
+
 int ssh_session_read_now(ssh_session_t *ss, char *buf, int length)
 {
 	size_t len;

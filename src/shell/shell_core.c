@@ -2621,6 +2621,7 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     shell_run_job(sh, step, arg);
     sh->raw_full = false;                   // nothing of the job before holds its keys
+    sh->job.ctrl_c_first = false;
     chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0)
         c->cmd[c->cur].raw = true;          // refused once it has started (run_chain())
@@ -5444,11 +5445,65 @@ void shell_raw_pass_full(shell_t *sh) {
     sh->raw_full = true;
 }
 
+void shell_raw_ctrl_c_first(shell_t *sh, bool on) {
+    sh->job.ctrl_c_first = on;
+}
+
+// What waits in the channel goes into the type-ahead, as far as that has room, though the channel holds
+// input back for its output; then how much of the type-ahead the last Ctrl-C in it ends (0: it has none).
+static size_t ahead_ctrl_c(shell_t *sh) {
+    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+    char buf[32];
+    int n;
+    for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
+        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
+        if (n <= 0)
+            break;
+        sh->last_input_us = shell_now_us();
+    }
+    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
+    size_t gone = 0;
+    for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
+        if (sh->ahead.buf[i] == 0x03)
+            gone = i + 1;
+    return gone;
+}
+
+// Drop the first `gone` bytes of the type-ahead.
+static void ahead_cut(shell_t *sh, size_t gone) {
+    const size_t left = sh->ahead.len - gone;
+    memmove(sh->ahead.buf, sh->ahead.buf + gone, left);
+    wipe(sh->ahead.buf + left, gone);
+    sh->ahead.len = left;
+    sh->ahead.lost = sh->ahead.lost && sh->ahead.lost_at >= gone;
+    sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
+}
+
+// For a program that Ctrl-C ends (shell_raw_ctrl_c_first()), with keys waiting: a Ctrl-C typed behind
+// them is its next key and they are dropped, as Linux does with what was typed before one. Looked for in
+// the type-ahead and, where it is full, further in the channel (io->drop_to).
+static bool raw_ctrl_c(shell_t *sh) {
+    size_t gone = ahead_ctrl_c(sh);
+    if (sh->io->drop_to && sh->io->drop_to(sh->ctx, 0x03)) {
+        shell_ahead_drop(sh);
+        stash(sh, "\x03", 1);
+    } else if (gone) {
+        ahead_cut(sh, gone - 1);
+    } else {
+        return false;
+    }
+    sh->in.keys = (keys_t)KEYS_INIT;        // nothing of what was dropped goes on
+    sh->in.last_was_cr = false;
+    return true;
+}
+
 // While a raw-mode job runs: up to RAW_PASS_MAX input bytes go to the job as keys, then one step.
 #define RAW_PASS_MAX 256
 
 static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
+    if (!bytes && sh->job.ctrl_c_first && (sh->raw_full || sh->ahead.len) && raw_ctrl_c(sh))
+        sh->raw_full = false;           // it doesn't wait for the work the other keys waited for
     bool keyed = sh->ahead.len > 0;
     bool took = false;
     // Typed after the command that started the job, in the same read, or left by a full pass.
@@ -5616,28 +5671,10 @@ static void poll_job(shell_t *sh, bool stuck) {
 // (the rest stays in the channel, so a paste loses nothing), and a Ctrl-C in it drops the line and all
 // typed before the Ctrl-C, as during a job.
 static void waiting_cancel(shell_t *sh) {
-    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
-    char buf[32];
-    int n;
-    for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
-        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
-        if (n <= 0)
-            break;
-        sh->last_input_us = shell_now_us();
-    }
-    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
-    size_t gone = 0;                        // up to the last Ctrl-C
-    for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
-        if (sh->ahead.buf[i] == 0x03)
-            gone = i + 1;
+    size_t gone = ahead_ctrl_c(sh);
     if (!gone)
         return;
-    const size_t left = sh->ahead.len - gone;
-    memmove(sh->ahead.buf, sh->ahead.buf + gone, left);
-    wipe(sh->ahead.buf + left, gone);
-    sh->ahead.len = left;
-    sh->ahead.lost = sh->ahead.lost && sh->ahead.lost_at >= gone;
-    sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
+    ahead_cut(sh, gone);
     pass_waits_room = false;
     process_input(sh, "\x03", 1);
 }

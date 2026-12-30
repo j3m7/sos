@@ -327,8 +327,8 @@ save.
 - **A pass's share** (`pager_t.pass_read`, set for a file on the card): a frame and a move stop
   after 48 KB read and go on in the next pass, so such a file or a very tall terminal doesn't
   hold the main loop. A move not yet done draws nothing until it is (`pager_moving()`), and keys
-  wait until the move and the frame are done (`keys_wait`), Ctrl-C and `q` too. During a scan
-  keys don't wait. A resize with the view at the start doesn't look for the end.
+  wait until the move and the frame are done (`keys_wait`), `q` too; a Ctrl-C behind them overtakes
+  and drops them (`ctrl_c_first`). During a scan keys don't wait. A resize with the view at the start doesn't look for the end.
 - `edit_view(sh, name, text, len)` copies the text to the heap and pages it: for any command with
   more to show than a screen (the manual pages, once there are some; nothing calls it yet).
   `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).

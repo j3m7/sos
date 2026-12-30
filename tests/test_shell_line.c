@@ -86,6 +86,19 @@ static void fake_write(void *ctx, const char *buf, int len) {
     f->out[f->out_len] = '\0';
 }
 
+// As ssh_session_drop_to(): of the `ready` bytes the channel has ready.
+static size_t fake_ready = SIZE_MAX;
+static bool fake_drop_to(void *ctx, char c) {
+    fake_t *f = ctx;
+    size_t end = 0;
+    for (size_t i = f->in_pos; i < f->in_len && i - f->in_pos < fake_ready; i++)
+        if (f->in[i] == c)
+            end = i + 1;
+    if (end)
+        f->in_pos = end;
+    return end != 0;
+}
+
 static void fake_logout(void *ctx) {
     ((fake_t *)ctx)->logouts++;
 }
@@ -1678,6 +1691,10 @@ static const shell_io_t io_room = {
 
 static bool fake_backlog;
 static bool fake_out_backlog(void *ctx) { (void)ctx; return fake_backlog; }
+static const shell_io_t io_drop = {        // as SSH: it can drop what waits up to a Ctrl-C
+    .name = "ssh", .read = fake_read, .drop_to = fake_drop_to, .write = fake_write, .logout = fake_logout,
+    .crlf = false,
+};
 static const shell_io_t io_backlog = {      // an SSH session whose output is still going out
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
     .write_space = fake_write_space, .out_backlog = fake_out_backlog, .line_waits = fake_out_backlog,
@@ -2750,6 +2767,81 @@ TEST(a_raw_pass_does_not_end_inside_a_sequence) {
     CHECK_EQ(raw_keys_got[31], KEY_UP);
     shell_poll(&sh);
     CHECK_EQ(n_raw_keys, 46);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// A program that Ctrl-C ends, with page keys that each take a pass: a Ctrl-C behind 256 of them is its
+// next key, and they are dropped. Behind more than the type-ahead holds, the channel is asked.
+static void ctrl_c_behind_page_keys(const shell_io_t *io, int keys) {
+    start(io);
+    type("raw\r");
+    shell_raw_ctrl_c_first(&sh, true);
+    raw_key_us = 200000;
+    static char in[2048];
+    int len = 0;
+    for (int i = 0; i < keys; i++, len += 4)
+        memcpy(in + len, "\x1b[6~", 4);
+    in[len++] = '\x03';
+    in[len++] = 'z';
+    fake.in = in;
+    fake.in_len = (size_t)len;
+    fake.in_pos = 0;
+    n_raw_keys = 0;
+    shell_poll(&sh);                        // one page key taken, the rest wait
+    CHECK_EQ(n_raw_keys, 1);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 2);
+    CHECK_EQ(raw_keys_got[1], 0x03);
+    raw_key_us = 0;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 3);
+    CHECK_EQ(raw_keys_got[2], 'z');
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+TEST(ctrl_c_overtakes_the_keys_that_wait) {
+    ctrl_c_behind_page_keys(&io_drop, 256);
+    ctrl_c_behind_page_keys(&io_plain, 40);     // all in the type-ahead: no drop_to needed
+}
+
+// The same while the program's work holds every key (a page of a very tall terminal): the next pass.
+TEST(ctrl_c_overtakes_work_that_holds_the_keys) {
+    start(&io_drop);
+    type("raw\r");
+    shell_raw_ctrl_c_first(&sh, true);
+    raw_holds = 100;
+    type("");
+    n_raw_keys = 0;
+    fake.in = "  \x03";
+    fake.in_len = 3;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 1);
+    CHECK_EQ(raw_keys_got[0], 0x03);
+    raw_holds = 0;
+    type("\x11");                            // the step before held: the pass after it
+    shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+}
+
+// Where Ctrl-C is an ordinary key (the editor copies with it), everything arrives in its turn.
+TEST(ctrl_c_waits_its_turn_in_other_programs) {
+    start(&io_drop);
+    type("raw\r");
+    raw_key_us = 200000;
+    n_raw_keys = 0;
+    fake.in = "ab\x03";
+    fake.in_len = 3;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    shell_poll(&sh);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 3);
+    CHECK_EQ(raw_keys_got[1], 'b');
+    CHECK_EQ(raw_keys_got[2], 0x03);
+    raw_key_us = 0;
     type("\x11");
     CHECK(!shell_job_running(&sh));
 }
@@ -14132,6 +14224,9 @@ TEST_MAIN(
     RUN(keys_held_for_an_ended_program_go_with_it);
     RUN(a_raw_pass_ends_after_100_ms_of_keys);
     RUN(a_raw_step_can_hold_the_keys_for_a_pass);
+    RUN(ctrl_c_overtakes_the_keys_that_wait);
+    RUN(ctrl_c_overtakes_work_that_holds_the_keys);
+    RUN(ctrl_c_waits_its_turn_in_other_programs);
     RUN(a_raw_pass_does_not_end_inside_a_sequence);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);

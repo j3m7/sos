@@ -164,6 +164,7 @@ static void view_log_waiting(void *self, int n) {
 }
 
 static const fsview_ops_t view_ops = {
+    .ctrl_c_first = true,
     .key = view_key,
     .step = view_step,
     .keys_wait = view_keys_wait,

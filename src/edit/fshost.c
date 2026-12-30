@@ -236,6 +236,7 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
         v->ops->log_waiting(v->self, waiting);
     if (draw)
         fsterm_send(sh, &h->term, v->scr);
+    shell_raw_ctrl_c_first(sh, v->ops->ctrl_c_first);
     if (v->ops->keys_wait && v->ops->keys_wait(v->self)) {
         fshost_pass_full(h);            // the next pass goes on before it takes a key
         due = FSHOST_NOW;
