@@ -1062,7 +1062,7 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
             shell_file_mark(sh, arg, j->n > 1);
         return;
     }
-    shell_job_failed(sh);
+    shell_job_failed_whole(sh);         // the other files are written
     j->next++;
 }
 
