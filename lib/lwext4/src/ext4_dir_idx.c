@@ -556,8 +556,8 @@ static bool dx_path_has(const struct ext4_dir_idx_block *dx_blks,
 	return false;
 }
 
-/* Where a directory's block `iblock` is, as its index names it. A block past
- * the directory's end is a damaged index; any other error is passed on. */
+/* Where a directory's block `iblock` is, as its index names it. A block the
+ * directory hasn't got is a damaged index; any other error is passed on. */
 static int dx_named_block(struct ext4_inode_ref *ref, uint32_t iblock,
 			  ext4_fsblk_t *fblk)
 {
@@ -566,7 +566,10 @@ static int dx_named_block(struct ext4_inode_ref *ref, uint32_t iblock,
 	if (iblock >= ext4_inode_get_size(sb, ref->inode) /
 			      ext4_sb_get_block_size(sb))
 		return EXT4_ERR_BAD_DX_DIR;
-	return ext4_fs_get_inode_dblk_idx(ref, iblock, fblk, false);
+	int r = ext4_fs_get_inode_dblk_idx(ref, iblock, fblk, false);
+	if (r == EOK && (!*fblk || *fblk >= ext4_sb_get_blocks_cnt(sb)))
+		return EXT4_ERR_BAD_DX_DIR;
+	return r;
 }
 
 /* The entries an index node has room for: the root's, or a lower one's. */
@@ -918,8 +921,10 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 
 		/* Not found, leave untouched */
 		rc2 = ext4_block_set(fs->bdev, &b);
-		if (rc2 != EOK)
+		if (rc2 != EOK) {
+			rc = rc2;
 			goto cleanup;
+		}
 
 		if (rc != ENOENT)
 			goto cleanup;

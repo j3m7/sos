@@ -1001,6 +1001,12 @@ add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_R
     ${SOS_ROOT}/src/script/script_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
+# src/shell/health_job.c: `health run` as a shell job, over the real checks' framework
+add_executable(test_health_job test_health_job.c ${SOS_ROOT}/src/shell/health_job.c
+    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/core/loopwake.c)
+target_include_directories(test_health_job PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME health_job COMMAND test_health_job)
 
 # src/core/rngmaster.c: the master DRBG's rules (#936): which source each seed comes from, the
 # refusals, and the hourly reseed on a fake clock, with wolfCrypt, the TRNG and the log stood in.

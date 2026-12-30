@@ -10,7 +10,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <ext4.h>
+#include <ext4_dir.h>
 #include <ext4_errno.h>
+#include <ext4_fs.h>
+#include <ext4_inode.h>
 
 #include "ext4_ramdisk.h"
 #include "fs/ext4_format.h"
@@ -50,13 +54,17 @@ static int bread(struct ext4_blockdev *bd, void *buf, uint64_t blk, uint32_t cnt
     return ++reads == fail_read ? EIO : real_bread(bd, buf, blk, cnt);
 }
 
-static void mount_it(void) {
+static void attach(void) {
     static fs_ext4_device_t d;
     d = (fs_ext4_device_t){ .bd = &rd.bd, .params = &ext4_format_small, .bytes = rd.bytes,
         .read = ramdisk_shape_read, .read_ctx = &rd, .now = now, .ticks_ms = ticks,
         .flush = flush };
     fs_ext4_attach(&d);
     fs_init(&fs_ext4_backend);
+}
+
+static void mount_it(void) {
+    attach();
     fs_why_t why = { 0 };
     const char *kind = "", *refusal = "";
     CHECK_EQ(fs_mount(&why, &kind, &refusal), FS_MOUNTED);
@@ -104,12 +112,7 @@ static void start(uint32_t weak) {
     weak_hash = weak;
     memset(rd.image, 0, rd.bytes);
     fail_read = 0;
-    static fs_ext4_device_t d;
-    d = (fs_ext4_device_t){ .bd = &rd.bd, .params = &ext4_format_small, .bytes = rd.bytes,
-        .read = ramdisk_shape_read, .read_ctx = &rd, .now = now, .ticks_ms = ticks,
-        .flush = flush };
-    fs_ext4_attach(&d);
-    fs_init(&fs_ext4_backend);
+    attach();
     fs_why_t why = { 0 };
     CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
     mount_it();
@@ -164,10 +167,15 @@ static bool once(int op, unsigned name, uint64_t nth, bool memory) {
     ramdisk_alloc_fail_at = 0;
     // An answer is the right one, whatever failed: never "no such name" for one that is there, nor
     // the other way round.
-    if (op == LOOK_UP || op == REMOVE)
-        CHECK(e != FS_NOENT);
+    const fs_err_t why = memory ? FS_NOMEM : FS_IO;
+    if (op == LOOK_UP || op == LIST)
+        CHECK(e == FS_OK || (reached && e == why));
     if (op == MISS)
-        CHECK(e != FS_OK && (reached || e == FS_NOENT));
+        CHECK(e == FS_NOENT || (reached && e == why));
+    if (op == LOOK_UP || op == MISS || op == LIST)
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    if (op == REMOVE)
+        CHECK(e != FS_NOENT);
     if (op == LIST && e == FS_OK)
         CHECK_EQ(n, NAMES);
     if (!reached && op != MISS)
@@ -182,10 +190,11 @@ static bool once(int op, unsigned name, uint64_t nth, bool memory) {
         more = fs_stat(&FS_USER, path_of(NAMES + name), &st) == FS_OK;
     if (op == CREATE && e == FS_OK)
         CHECK_EQ(more, 1);
-    if (op == REMOVE)
-        more = fs_stat(&FS_USER, path_of(name), &st) == FS_OK ? 0 : ~0u;
-    if (op == REMOVE && name % 37 == 0)     // as_before() looks this one up
-        CHECK(false);
+    if (op == REMOVE) {
+        const bool gone = fs_stat(&FS_USER, path_of(name), &st) == FS_NOENT;
+        CHECK_EQ(gone, e == FS_OK);
+        more = gone ? ~0u : 0;
+    }
     as_before(more);
     fs_unmount();
     return reached;
@@ -219,8 +228,76 @@ TEST(a_failed_read_among_names_that_share_a_hash) {
     for (unsigned o = 0; o < 2; o++) {
         uint64_t nth = 1;
         while (once(ops[o], names[0], nth, false))
-            nth += nth <= 6 ? 1 : 29;
+            // The step from the first node to the second is among 40 to 60.
+            nth += nth <= 6 || (o == 0 && nth >= 40 && nth <= 60) ? 1 : o == 0 && nth < 40 ? 11 : 53;
         CHECK(nth > 50);
+    }
+}
+
+// The library's own calls on a cache with nothing in it, so that each read of the index is one of
+// the card: a new name's too, which the file layer looks up first.
+TEST(a_name_added_with_a_failed_read) {
+    start(0);
+    unsigned failed = 0;
+    for (uint64_t nth = 1; nth < 12; nth++) {
+        memcpy(rd.image, whole, rd.bytes);
+        CHECK_EQ(ext4_device_register(&rd.bd, "x"), EOK);
+        CHECK_EQ(ext4_mount("x", "/x/", false), EOK);
+        uint32_t ino;
+        struct ext4_inode inode;
+        CHECK_EQ(ext4_raw_inode_fill("/x/d", &ino, &inode), EOK);
+        CHECK_EQ(ext4_umount("/x/"), EOK);
+        CHECK_EQ(ext4_mount("x", "/x/", false), EOK);
+        struct ext4_fs *fs = ext4_mount_fs("/x/");
+        struct ext4_inode_ref dir;
+        struct ext4_inode_ref child;
+        CHECK_EQ(ext4_fs_get_inode_ref(fs, ino, &dir), EOK);
+        CHECK_EQ(ext4_fs_get_inode_ref(fs, ino, &child), EOK);
+        reads = 0;
+        fail_read = nth;
+        const int r = ext4_dir_add_entry(&dir, "new", 3, &child);
+        const bool reached = reads >= nth;
+        fail_read = 0;
+        CHECK_EQ(r, reached ? EIO : EOK);
+        failed += reached;
+        CHECK(ext4_inode_has_flag(dir.inode, EXT4_INODE_FLAG_INDEX));
+        ext4_fs_put_inode_ref(&child);
+        ext4_fs_put_inode_ref(&dir);
+        CHECK_EQ(ext4_umount("/x/"), EOK);
+        CHECK_EQ(ext4_device_unregister("x"), EOK);
+    }
+    CHECK(failed >= 3 && failed < 11);          // the root, a node, a leaf
+}
+
+// A small directory whose index names a node past its end, or one in a hole: damage, and the names
+// are found without the index.
+TEST(an_index_that_names_a_block_that_is_not_there) {
+    static const uint32_t blocks[] = { 4, 5, 1000, 0x0FFFFFFF };
+    for (unsigned b = 0; b < 4; b++) {
+        memset(rd.image, 0, rd.bytes);
+        fs_why_t why = { 0 };
+        attach();
+        CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+        mount_it();
+        CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+        for (unsigned i = 0; i < 6; i++)
+            CHECK_EQ(create(i), FS_OK);
+        fs_unmount();
+        unsigned changed = 0;
+        for (uint8_t *p = rd.image; p < rd.image + rd.bytes; p += 1024)
+            if (p[6] == 1 && p[8] == '.' && p[29] == 8 && p[32] == 124 && p[34] > 1) {
+                p[30] = 1;                      // a level of nodes
+                for (unsigned i = 0; i < p[34]; i++)
+                    memcpy(p + 32 + 8 * i + 4, &blocks[b], 4);
+                changed++;
+            }
+        CHECK(changed > 0);
+        mount_it();
+        fs_stat_t st;
+        for (unsigned i = 0; i < 6; i++)
+            CHECK_EQ(fs_stat(&FS_USER, path_of(i), &st), FS_OK);
+        CHECK_EQ(fs_stat(&FS_USER, path_of(6), &st), FS_NOENT);
+        fs_unmount();
     }
 }
 
@@ -235,5 +312,7 @@ TEST_MAIN(
     rd.bd.bdif->bread = bread;
     RUN(a_failed_read_leaves_the_index);
     RUN(a_failed_read_among_names_that_share_a_hash);
+    RUN(a_name_added_with_a_failed_read);
+    RUN(an_index_that_names_a_block_that_is_not_there);
     free(whole);
 )
