@@ -298,7 +298,7 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
     fs_set_card_owners(o);
     if (unread != FS_OK) {
         // (Short: say()'s line is 160 bytes.)
-        say(fn, arg, "owners: %s can't be read (%s): root's alone; 'sd unmount', 'sd mount', "
+        say(fn, arg, "owners: %s can't be read (%.40s): root's alone; 'sd unmount', 'sd mount', "
                      "else 'sd adopt lost'", CARD_OWNERS, fs_strerror(unread));
         return o;
     }
@@ -667,6 +667,12 @@ static owners_adopt_result_t adopt_refusal(const fs_cred_t *who, const uint8_t *
         say(fn, arg, "adopt: the card is this configuration's: 'sd unmount', 'sd mount'");
         return OWNERS_ADOPT_ALREADY;
     }
+    // The mount couldn't read it, and now there is none: whether the card ever had one isn't
+    // known until a mount has looked.
+    if (unread != FS_OK && unreadable == FS_OK && now == FS_OWNERS_NONE) {
+        say(fn, arg, "adopt: nothing was changed: 'sd unmount', 'sd mount' and look again");
+        return OWNERS_ADOPT_FAILED;
+    }
     if (lost) {
         if (unreadable != FS_OK || now == FS_OWNERS_NONE)
             return OWNERS_ADOPT_DONE;
@@ -700,8 +706,9 @@ static void show_dir(adopt_t *a, const char *dir, stage_say_fn fn, void *arg) {
             say(fn, arg, "adopt: %s has more entries: not all shown", dir);
             return;
         }
-        say(fn, arg, "adopt: %s%s%s%s, uid %u's", dir, dir[1] ? "/" : "", a->ent.name,
-            a->ent.kind == FS_KIND_DIR ? "/" : "", (unsigned)a->ent.uid);
+        // The owner first: a long name is cut at say()'s line.
+        say(fn, arg, "adopt: uid %u's %s%s%s%s", (unsigned)a->ent.uid, dir, dir[1] ? "/" : "",
+            a->ent.name, a->ent.kind == FS_KIND_DIR ? "/" : "");
     }
     if (err != FS_OK)
         say(fn, arg, "adopt: %s can't be read: %s", dir, fs_strerror(err));

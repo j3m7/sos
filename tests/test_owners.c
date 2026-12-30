@@ -707,7 +707,7 @@ TEST(a_card_whose_owners_file_is_lost_is_taken_only_by_name) {
     CHECK_EQ(changes(), before);
     said[0] = '\0';
     CHECK_EQ(owners_adopt_lost_show(&FS_ROOT, OURS, say, NULL), OWNERS_ADOPT_DONE);
-    CHECK(strstr(said, "adopt: /home/, uid 0's") != NULL);
+    CHECK(strstr(said, "adopt: uid 0's /home/") != NULL);
     CHECK_EQ(changes(), before);
     CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
              OWNERS_ADOPT_DONE);
@@ -720,6 +720,25 @@ TEST(a_card_whose_owners_file_is_lost_is_taken_only_by_name) {
     CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
              OWNERS_ADOPT_NO_FILE);
     CHECK_EQ(changes(), before);
+}
+
+// A card with no file, unread at the mount for a passing reason: neither takes it, then or later.
+TEST(a_card_without_the_file_is_not_taken_for_one_unread_mount) {
+    formatted(THEIRS);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, CARD_OWNERS), FS_OK);
+    fs_mem_fail(FS_MEM_OPEN, 1, FS_IO);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_unread(), FS_IO);
+    unsigned before = changes();
+    said[0] = '\0';
+    CHECK_EQ(owners_adopt_lost_show(&FS_ROOT, OURS, say, NULL), OWNERS_ADOPT_FAILED);
+    CHECK_EQ(owners_adopt_lost(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL),
+             OWNERS_ADOPT_FAILED);
+    CHECK(strstr(said, "'sd unmount', 'sd mount'") != NULL);
+    CHECK_EQ(changes(), before);
+    CHECK_EQ(mount(), FS_OWNERS_NONE);
 }
 
 // No memory and a failed open leave the file unread too. No memory takes no card, by either name.
@@ -1133,6 +1152,7 @@ TEST_MAIN(
     RUN(adopt_is_root_alone);
     RUN(an_owners_file_that_cant_be_read_is_not_another_configurations);
     RUN(a_card_whose_owners_file_is_lost_is_taken_only_by_name);
+    RUN(a_card_without_the_file_is_not_taken_for_one_unread_mount);
     RUN(no_memory_or_a_failed_open_of_the_owners_file);
     RUN(a_users_directory_is_the_users_or_not_there);
     RUN(the_layout_makes_the_gate);
