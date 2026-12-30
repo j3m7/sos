@@ -1398,18 +1398,18 @@ typedef struct {
     shell_job_fn fn;
     void *arg;
     shell_key_fn key;
-    bool failed;
+    bool failed, misused;
     uint8_t elevated;                   // the capture's command is the same line's
     shell_wait_t wait;
 } host_job_t;
 
 static host_job_t host_aside(shell_t *sh) {
-    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.elevated,
+    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.misused, sh->job.elevated,
                     sh->job.wait};
     sh->job.fn = NULL;
     sh->job.arg = NULL;
     sh->job.key = NULL;
-    sh->job.failed = false;
+    sh->job.failed = sh->job.misused = false;
     return h;
 }
 
@@ -1418,6 +1418,7 @@ static void host_back(shell_t *sh, host_job_t h) {
     sh->job.arg = h.arg;
     sh->job.key = h.key;
     sh->job.failed = h.failed;
+    sh->job.misused = h.misused;
     sh->job.elevated = h.elevated;
     sh->job.wait = h.wait;
 }
@@ -2191,9 +2192,10 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         return;
     sh->lines++;                            // for logout's "again, in a row"
     time_off(&sh->job);                     // `time` sets it below (#1001)
-    sh->job.failed = sh->job.cut = false;   // the line's own, from here (a job it starts and
-    sh->job.pipe.failed = sh->job.pipe.broken = false;  // Ctrl-Z sends to the background takes them along;
-                                            // a line without stages leaves pipe.failed set)
+    // The line's own, from here: a job it starts and Ctrl-Z sends to the background takes them along; a
+    // line without stages leaves pipe.failed set.
+    sh->job.failed = sh->job.misused = sh->job.cut = false;
+    sh->job.pipe.failed = sh->job.pipe.broken = false;
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
     // command, which login.c knows by its whole line), never a message about quotes.

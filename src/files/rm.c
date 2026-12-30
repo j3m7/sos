@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// rm [-r] [-v] <path>...: delete files or empty directories; with -r whole trees (#675). One
+// rm [-r] [-f] [-v] <path>...: delete files or empty directories; with -r whole trees (#675). One
 // shell job over the paths (copied: globbing.md §4.6), a few a step, and over each tree with the
 // tree walker (walk.h): a bounded amount of work per main-loop pass, so a tree of thousands of
 // files, or a line of 256 names (globbing, #987), keeps SSH, the console and the watchdog going,
@@ -48,6 +48,7 @@
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
+#include "shell/options.h"
 #include "shell/script.h"
 
 #define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. The walk
@@ -57,7 +58,7 @@
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // one entry's line at most: a walked directory,
                                                 // a name (255 bytes), why
 _Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
-#define USAGE     "rm [-r [-v]] <path>..."
+#define USAGE     "rm [-rfv] <path>..."
 #define RM_STEP   8             // paths started in one step at most
 
 // A line of pieces (NULL-terminated), control characters shown as '?': shell_printf() cuts its lines at 256
@@ -87,6 +88,7 @@ typedef struct {
     char **names;               // as typed, copied (files_copy_names())
     int n, next;
     bool recursive, verbose;
+    bool force;                 // -f: a path that isn't there is no failure
     rmr_job_t *tree;            // NULL between paths
     char dir[SHELL_PATH_MAX];   // the working directory it started in: names resolve against
                                 // it, never the shell's current one (jobs.md §3)
@@ -331,6 +333,8 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
             say(sh, false, "deleted ", path, dir ? "/" : "", NULL);
         return;
     }
+    if (rj->force && (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR))
+        return;
     why = fs_strerror(err);
     bool full = err == FS_NOTEMPTY;
     say(sh, true, "rm: ", arg, ": ", why, full ? " (rm -r deletes it and what's in it)" : "",
@@ -393,31 +397,27 @@ static bool rm_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void run_rm(shell_t *sh, int argc, char **argv) {
-    bool recursive = false, verbose = false;
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        if (!strcmp(argv[i], "--")) {
-            i++;
-            break;
+    bool recursive = false, verbose = false, force = false;
+    options_t o;
+    options_begin(&o, argc, argv, "rRvf");
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            files_bad_option(sh, "rm", o.why, USAGE);
+            return;
         }
-        for (const char *o = argv[i] + 1; *o; o++) {
-            if (*o == 'r' || *o == 'R') {
-                recursive = true;
-            } else if (*o == 'v') {
-                verbose = true;
-            } else {
-                shell_eprintf(sh, "usage: " USAGE "\n");
-                shell_job_failed(sh);
-                return;
-            }
-        }
+        recursive |= c == 'r' || c == 'R';
+        verbose |= c == 'v';
+        force |= c == 'f';
     }
+    int i = o.at;
+    if (force && i == argc)
+        return;                             // nothing to remove, as on Linux
     bool ok = i < argc;                     // a path, none empty
     for (int k = i; ok && k < argc; k++)
         ok = *argv[k] != '\0';
     if (!ok) {
         shell_eprintf(sh, "usage: " USAGE "\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!sdcard_mount(sh))
@@ -435,6 +435,7 @@ static void run_rm(shell_t *sh, int argc, char **argv) {
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     j->recursive = recursive;
     j->verbose = verbose;
+    j->force = force;
     j->hold = files_hold();
     shell_run_job(sh, rm_step, j);
 }

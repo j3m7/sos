@@ -130,6 +130,11 @@ DESCRIPTION
     is not locked by idle time; the key vouches for it, and it ends with the
     connection, or at once when its key stops being listed ('key del').
 
+    Options are letters after a '-', as on Linux: joined or not ('ls -la',
+    'ls -l -a'), and with the file commands, head, tail, wc and dmesg before
+    or after the other words; '--' ends them ('rm -- -x' removes a file named
+    -x). An option the command doesn't have is refused and nothing is done.
+
     Paths given to the file commands are relative to the shell's working
     directory ('cd', 'pwd') unless they start with '/'. A name with spaces
     is given quoted or escaped ('cat "my file"', 'cp my\ file backup'), to
@@ -141,9 +146,9 @@ DESCRIPTION
     ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
 
     Pipes: a command's output can go through grep, head, tail and wc on its
-    way, each after a '|' ('dmesg | grep wifi', 'ls | tail 3', 'cat x | grep
-    error | more'). They take a file too ('grep error <file>', 'tail 3
-    <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows.
+    way, each after a '|' ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x |
+    grep error | more'). They take a file too ('grep error <file>', 'tail
+    -n 3 <file>'), and 'tail -f <file>' and 'dmesg -w' follow a log as it grows.
     'man more' says how pipes work. A '>' and a path at the end of a line
     write the command's output to that file instead of the screen ('dmesg >
     /d.txt'); '>>' appends to it.

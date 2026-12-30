@@ -904,7 +904,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"temp", "temp cal", "change"},
         // reboot, poweroff and the log (permissions.md §10)
         {"reboot", "reboot", "root"}, {"poweroff", "poweroff", "root"},
-        {"dmesg", "dmesg [-f <facility>]", "root"}, {"dmesg", "dmesg -w [-f <facility>]", "root"},
+        {"dmesg", "dmesg [-T] [-f <facility>]", "root"}, {"dmesg", "dmesg -w [-T] [-f <facility>]", "root"},
         // health run and full, the manual's installs
         {"health", "health run", "root"}, {"health", "health full", "root"},
         {"man", "man install [--clean] --from", "root"},

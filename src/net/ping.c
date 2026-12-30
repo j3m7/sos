@@ -413,7 +413,7 @@ void ping_command(shell_t *sh, char *args) {
     const char *bad = ping_parse_args(args, &host, &count);
     if (bad) {
         shell_eprintf(sh, "%s\n", bad);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *err;

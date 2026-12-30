@@ -32,6 +32,7 @@
 #include "files/samepath.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
+#include "shell/options.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 
@@ -351,9 +352,33 @@ static bool path_args(shell_t *sh, int argc, char **argv, int min, int max, cons
         ok = *argv[i] != '\0';
     if (!ok) {
         shell_eprintf(sh, "usage: %s\n", usage);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
     return ok;
+}
+
+void files_bad_option(shell_t *sh, const char *cmd, const char *why, const char *usage) {
+    shell_eprintf(sh, "%s: %s\nusage: %s\n", cmd, why, usage);
+    shell_job_misused(sh);
+}
+
+// The options of `known`, none with a value: each one's place in it as a bit of *given, the last one in
+// *last. The paths then start at (*argv)[1] again. False: said why not.
+static bool path_options(shell_t *sh, int *argc, char ***argv, const char *known, unsigned *given,
+                         int *last, const char *usage) {
+    options_t o;
+    options_begin(&o, *argc, *argv, known);
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            files_bad_option(sh, (*argv)[0], o.why, usage);
+            return false;
+        }
+        *given |= 1u << (strchr(known, c) - known);
+        *last = c;
+    }
+    *argc -= o.at - 1;
+    *argv += o.at - 1;
+    return true;
 }
 
 // The jobs here keep their files hold in `*hold` (a field of theirs).
@@ -623,7 +648,7 @@ static void not_reached(shell_t *sh, const char *cmd, const char *why, int rest,
     files_say(sh, true, cmd, ": stopped (", why, "): ", c, " not reached", NULL);
 }
 
-// mkdir <dir>...: a job, MKDIR_STEP directories a step. One fs_mkdir() in a large directory is a
+// mkdir [-p] <dir>...: a job, MKDIR_STEP directories a step (with -p, so many parts of a path). One fs_mkdir() in a large directory is a
 // scan, a cluster taken and that cluster cleared: a line of 256 of them (globbing, #987) mustn't
 // hold the main loop past the watchdog. A directory that can't be made is reported and the rest
 // still made; the command then fails, as POSIX mkdir does. Ctrl-C stops between directories.
@@ -634,6 +659,8 @@ typedef struct {
     char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
                                 // against it, never the shell's current one (jobs.md §3)
     int n, next;
+    bool parents;               // -p
+    size_t made;                // ... names[next] is there up to this byte of its resolved path
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } mkdir_job_t;
 
@@ -659,6 +686,37 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
     }
 }
 
+// -p: the next part of names[next] that isn't there. True when the path is done, or can't be made.
+static bool mkdir_parents(shell_t *sh, mkdir_job_t *j) {
+    const char *arg = j->names[j->next], *why = "path too long";
+    const fs_cred_t *who = files_cred(sh);
+    char path[PATH_LEN];
+    if (path_resolve(j->dir, arg, path, sizeof(path))) {
+        if (!j->made && is_dir(who, path))
+            return true;
+        char *end = strchr(path + j->made + 1, '/');
+        if (end)
+            *end = '\0';
+        int kind = kind_at(who, path);
+        fs_err_t err = kind == FS_KIND_DIR ? FS_OK : kind < 0 ? FS_NOENT : end ? FS_NOTDIR : FS_EXIST;
+        if (kind < 0) {
+            files_note_change(sh, path);
+            err = fs_mkdir(who, path);
+            if (err == FS_EXIST && is_dir(who, path))
+                err = FS_OK;                // another session was faster
+        }
+        if (err == FS_OK) {
+            j->made = end ? (size_t)(end - path) : 0;
+            return !end;
+        }
+        why = fs_strerror(err);
+    }
+    files_say(sh, true, "mkdir: ", arg, ": ", why, NULL);
+    shell_job_failed(sh);
+    j->made = 0;
+    return true;
+}
+
 static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
     mkdir_job_t *j = arg;
     const char *stop = cancel ? shell_stop_reason(sh)
@@ -669,7 +727,10 @@ static bool mkdir_step(shell_t *sh, void *arg, bool cancel) {
          k++) {
         if (!shell_job_room(sh, 2 * PATH_LEN))
             return true;                    // wait for the client to read
-        mkdir_one(sh, j->dir, j->names[j->next++]);
+        if (!j->parents)
+            mkdir_one(sh, j->dir, j->names[j->next++]);
+        else if (mkdir_parents(sh, j))
+            j->next++;
     }
     if (stop) {
         not_reached(sh, "mkdir", stop, j->n - j->next, "directory", "directories");
@@ -877,24 +938,10 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
 
 static void cmd_mv(shell_t *sh, int argc, char **argv) {
     static const char usage[] = "mv [-fn] <from> <to>, mv [-fn] <from>... <dir>";
-    bool keep = false;                      // of -f and -n the last one counts, as GNU mv's
-    int skip = 0;
-    while (skip + 1 < argc && argv[skip + 1][0] == '-' && argv[skip + 1][1]) {
-        const char *o = argv[++skip];
-        if (!strcmp(o, "--"))
-            break;
-        while (*++o) {
-            if (*o != 'f' && *o != 'n') {
-                shell_eprintf(sh, "usage: %s\n", usage);
-                shell_job_failed(sh);
-                return;
-            }
-            keep = *o == 'n';
-        }
-    }
-    argc -= skip;
-    argv += skip;                           // the paths start at argv[1] again
-    if (!path_args(sh, argc, argv, 2, argc - 1, usage) ||
+    unsigned given = 0;
+    int last = 0;                           // of -f and -n the last one counts, as GNU mv's
+    if (!path_options(sh, &argc, &argv, "fn", &given, &last, usage) ||
+        !path_args(sh, argc, argv, 2, argc - 1, usage) ||
         !sources_fit(sh, "mv", argc, argv))
         return;
     mv_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
@@ -907,7 +954,7 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - 2;
-    j->keep = keep;
+    j->keep = last == 'n';
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, mv_step, j, &j->hold);
 }
@@ -1032,6 +1079,7 @@ char **files_copy_names(int n, const char *const *names) {
 typedef struct {
     fs_file_t f;
     bool open;                  // f is a file of names[], names[next]
+    bool in;                    // ... or that is "-", what is piped in, and there is no f
     bool marks;                 // a file form's: shell_file_mark() around each file
     int next, n;                // names[next] is the file printed or opened next, of n
     const char *who;            // the command named in messages (cat, or the file form's filter)
@@ -1049,6 +1097,15 @@ typedef struct {
 // be opened takes a step each (cat_step()), not a burst of messages in one.
 static void cat_open_next(shell_t *sh, cat_job_t *j) {
     const char *arg = j->names[j->next];
+    if (!j->marks && !strcmp(arg, "-")) {
+        j->open = j->in = shell_input_piped(sh);
+        if (j->open)
+            return;
+        shell_eprintf(sh, "cat: -: nothing is piped in\n");
+        shell_job_failed(sh);
+        j->next++;
+        return;
+    }
     char path[PATH_LEN];
     fs_err_t err = FS_INVAL;
     if (!path_resolve(j->dir, arg, path, PATH_LEN))
@@ -1067,8 +1124,9 @@ static void cat_open_next(shell_t *sh, cat_job_t *j) {
 }
 
 static void cat_close(shell_t *sh, cat_job_t *j) {
-    fs_close(&j->f);
-    j->open = false;
+    if (!j->in)
+        fs_close(&j->f);
+    j->open = j->in = false;
     j->off = j->len = 0;        // what a stage that has enough of the file left unwritten
     if (j->marks)
         shell_file_mark(sh, NULL, j->n > 1);
@@ -1101,8 +1159,17 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
         fs_err_t err = FS_OK;
         if (j->off == j->len) {
             j->off = j->len = 0;
-            size_t br;
-            err = fs_read(&j->f, j->buf, j->cap, &br);
+            size_t br = 0;
+            if (j->in) {
+                int got = shell_read_in(sh, j->buf, j->cap);
+                if (!got)
+                    return true;                    // none yet: the next pass
+                if (got == SHELL_IN_FAILED)
+                    shell_job_failed(sh);           // cut: the command before said why
+                br = got > 0 ? (size_t)got : 0;
+            } else {
+                err = fs_read(&j->f, j->buf, j->cap, &br);
+            }
             if (err == FS_OK)
                 j->len = br;
         }
@@ -1123,7 +1190,7 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
     }
     if (!finished)
         return true;
-    if (j->open)                                    // cancelled
+    if (j->open && !j->in)                          // cancelled
         fs_close(&j->f);
     heap_release(HEAP_FILES, (void *)j->names);
     if (j->buf != j->small)
@@ -1134,7 +1201,10 @@ static bool cat_step(shell_t *sh, void *arg, bool cancel) {
 // `cat`'s job over n names (copied here); `marks` as in cat_job_t.
 static void cat_start(shell_t *sh, const char *who, int n, const char *const *names,
                       bool marks) {
-    if (!sdcard_mount(sh))                  // says why, and fails the command
+    bool card = marks;
+    for (int i = 0; i < n; i++)
+        card |= strcmp(names[i], "-") != 0;
+    if (card && !sdcard_mount(sh))          // says why, and fails the command
         return;
     // Small (under 1 KB): stays in SRAM, not worth the pool (psram.md §5)
     cat_job_t *j = heap_zalloc_in(HEAP_FILES, HEAP_FAST, sizeof(*j));
@@ -1412,7 +1482,11 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void cmd_cp(shell_t *sh, int argc, char **argv) {
-    if (!path_args(sh, argc, argv, 2, argc - 1, "cp <from> <to>, cp <from>... <dir>") ||
+    static const char usage[] = "cp <from> <to>, cp <from>... <dir>";
+    unsigned given = 0;
+    int last = 0;
+    if (!path_options(sh, &argc, &argv, "", &given, &last, usage) ||
+        !path_args(sh, argc, argv, 2, argc - 1, usage) ||
         !sources_fit(sh, "cp", argc, argv))
         return;
     // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
@@ -1467,7 +1541,15 @@ static void run_cd(shell_t *sh, int argc, char **argv) {
 }
 
 static void run_cat(shell_t *sh, int argc, char **argv) {
-    if (path_args(sh, argc, argv, 1, argc - 1, "cat <file>..."))
+    static const char usage[] = "cat <file>..., or <command> | cat [-] [<file>...]";
+    static const char *const pipe[] = {"-"};
+    unsigned given = 0;
+    int last = 0;
+    if (!path_options(sh, &argc, &argv, "", &given, &last, usage))
+        return;
+    if (argc == 1 && shell_input_piped(sh))
+        cat_start(sh, "cat", 1, pipe, false);
+    else if (path_args(sh, argc, argv, 1, argc - 1, usage))
         cat_start(sh, "cat", argc - 1, (const char *const *)argv + 1, false);
 }
 
@@ -1477,14 +1559,18 @@ static void run_cat(shell_t *sh, int argc, char **argv) {
 static void run_cat_files(shell_t *sh, int argc, char **argv) {
     if (argc < 3) {
         shell_eprintf(sh, "usage: cat-files <filter> <file>...\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     cat_start(sh, argv[1], argc - 2, (const char *const *)argv + 2, true);
 }
 
 static void run_mkdir(shell_t *sh, int argc, char **argv) {
-    if (!path_args(sh, argc, argv, 1, argc - 1, "mkdir <dir>..."))
+    static const char usage[] = "mkdir [-p] <dir>...";
+    unsigned parents = 0;
+    int last = 0;
+    if (!path_options(sh, &argc, &argv, "p", &parents, &last, usage) ||
+        !path_args(sh, argc, argv, 1, argc - 1, usage))
         return;
     if (!sdcard_mount(sh))                  // says why, and fails the command
         return;
@@ -1497,6 +1583,7 @@ static void run_mkdir(shell_t *sh, int argc, char **argv) {
         return;
     }
     j->names = copy;
+    j->parents = parents;
     j->n = argc - 1;
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, mkdir_step, j, &j->hold);
@@ -1507,7 +1594,7 @@ static void run_pwd(shell_t *sh, char *args) { (void)args; shell_printf(sh, "%s\
 const shell_cmd_t files_commands[] = {
     {"cd", NULL, run_cd, NULL, SHELL_PATH | SHELL_GLOB | SHELL_DIR},
     {"pwd", run_pwd, NULL, NULL, 0},
-    {"cat", NULL, run_cat, NULL, SHELL_PATH | SHELL_GLOB},
+    {"cat", NULL, run_cat, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN},
     {FILEFORM_CAT, NULL, run_cat_files, NULL, SHELL_HIDDEN},
     {"cp", NULL, cmd_cp, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
     {"mv", NULL, cmd_mv, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
@@ -1516,17 +1603,17 @@ const shell_cmd_t files_commands[] = {
 };
 
 void files_help(shell_t *sh) {
-    shell_printf(sh, "ls [-aAlhF1] [path...]  list directories (and files) on the SD card\n");
+    shell_printf(sh, "ls [-aAlnhFdtSr1] [path]  list directories (and files) on the SD card\n");
     shell_printf(sh, "cd [dir], pwd     change / show the working directory\n");
-    shell_printf(sh, "cat <file>...     print files, one after another (Ctrl-C stops)\n");
+    shell_printf(sh, "cat <file>...     print files, or after a '|' what comes in (Ctrl-C stops)\n");
     shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops); cp <from>... <dir>\n");
     shell_printf(sh, "mv <from> <to>    move or rename; mv <from>... <dir>\n");
-    shell_printf(sh, "rm [-r] <path>... delete files or empty directories; -r whole trees\n");
-    shell_printf(sh, "mkdir <dir>...    create directories\n");
+    shell_printf(sh, "rm [-rf] <path>... delete files or empty directories; -r whole trees\n");
+    shell_printf(sh, "mkdir [-p] <dir>...  create directories (-p: and those above)\n");
     shell_printf(sh, "chmod [-R] <mode> <path>...  change modes (the owner, root)\n");
     shell_printf(sh, "chown [-R] <user>[:<group>] <path>...  change owners (root)\n");
-    shell_printf(sh, "du [-s] [path]    sizes of directory trees: bytes, space on the card\n");
-    shell_printf(sh, "echo <text>       print the text (> file, >> file: into a file)\n");
+    shell_printf(sh, "du [-sh] [path]   sizes of directory trees: bytes, space on the card\n");
+    shell_printf(sh, "echo [-n] <text>  print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sh <file>         run a file of command lines (stops at a failed one)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");
     shell_printf(sh, "sha256sum -c <list> check files against a list of checksums\n");
