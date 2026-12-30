@@ -5048,7 +5048,7 @@ static bool pass_over(const shell_t *sh) {
 // next step does, so that lines typed ahead don't print more than a slow client takes in time.
 static bool line_waits(shell_t *sh, char c) {
     if ((c != '\r' && (c != '\n' || sh->in.last_was_cr)) || keys_midway(&sh->in.keys) ||
-        !sh->io->out_backlog || !sh->io->out_backlog(sh->ctx))
+        !sh->io->line_waits || !sh->io->line_waits(sh->ctx))
         return false;
     pass_waits_room = true;
     return true;

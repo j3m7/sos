@@ -70,6 +70,7 @@ static uint32_t session_poll_output[SOS_SSH_MAX_SESSIONS];
 // The budget, not the session's output buffer, gave a job less room in this pass, once more than
 // half of it was used: the room is back at the next pass (session_ready()).
 static bool session_budget_cut[SOS_SSH_MAX_SESSIONS];
+static bool session_line_waited[SOS_SSH_MAX_SESSIONS];     // in this pass: session_line_waits()
 static char hostkey_fingerprint[64];
 
 // --- helpers ---------------------------------------------------------------
@@ -455,7 +456,11 @@ static int session_write_space(void *ctx) {
 // (wake-on-event.md §3.1). Only after more than half the budget went out in this pass, so it
 // can't run on without progress, and a job that prints a little on every step still sleeps; not
 // when the buffer itself is short, as the job then waits for the client (the backlog hold).
+// A line that waited (session_line_waits()) starts at once too, when what it waited for has been sent.
+static bool more_queued(ssh_session_t *ss);
 static bool session_ready(ssh_session_t *ss, unsigned i) {
+    if (session_line_waited[i] && !more_queued(ss))
+        return true;
     bool stopped = session_budget_cut[i] || session_poll_output[i] >= SESSION_POLL_OUTPUT_BUDGET;
     return stopped && !ssh_session_output_backlog(ss) && ssh_session_write_space(ss) > 0;
 }
@@ -469,6 +474,21 @@ static uint32_t session_room_wake(void *ctx) {
 // The shell steps its foreground job only once this clears (shell_io_t.out_backlog).
 static bool session_out_backlog(void *ctx) {
     return ssh_session_output_backlog((ssh_session_t *)ctx);
+}
+
+// More than a line may find queued as it starts: the rest of the buffer holds the longest answer that
+// is printed in one go (`help`, 7 KB). A buffer that is full with nothing going out isn't waited for.
+#define LINE_QUEUED_MAX 1024
+static bool more_queued(ssh_session_t *ss) {
+    int room = ssh_session_write_space(ss);
+    return ssh_session_output_backlog(ss) || (room > 0 && room < SSHD_SHELL_OUT_BUF - LINE_QUEUED_MAX);
+}
+
+static bool session_line_waits(void *ctx) {
+    ssh_session_t *ss = ctx;
+    bool waits = more_queued(ss);
+    session_line_waited[ss->index] = session_line_waited[ss->index] || waits;
+    return waits;
 }
 
 static void session_logout(void *ctx) {
@@ -498,6 +518,7 @@ static const shell_io_t session_io = {
     .console = false,           // configuration changes only on the console
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
+    .line_waits = session_line_waits,
     .room_wake = session_room_wake,
     .columns = session_columns,
     .rows = session_rows,
@@ -1031,7 +1052,7 @@ void sshd_poll(void) {
         }
         if (s) {
             session_poll_output[i] = 0;
-            session_budget_cut[i] = false;
+            session_budget_cut[i] = session_line_waited[i] = false;
             uint32_t taken = ss->taken;
             loop_step_own(WAKE_SSH_IN(i));  // its own wakes don't end its steps
             shell_poll(&s->sh);

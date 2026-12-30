@@ -1609,7 +1609,7 @@ static bool fake_backlog;
 static bool fake_out_backlog(void *ctx) { (void)ctx; return fake_backlog; }
 static const shell_io_t io_backlog = {      // an SSH session whose output is still going out
     .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .crlf = false,
-    .write_space = fake_write_space, .out_backlog = fake_out_backlog,
+    .write_space = fake_write_space, .out_backlog = fake_out_backlog, .line_waits = fake_out_backlog,
 };
 
 // A pipeline is set up: filters, or a capture for the pager.
