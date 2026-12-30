@@ -217,6 +217,11 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
         walk_event_t e = walk_next(&j->walk, &st, &err);
         switch (e) {
         case WALK_FILE:
+            if (walk_depth(&j->walk) == 0 && path_names_dir(j->arg[j->cur])) {
+                say_error(sh, j->arg[j->cur], NULL, fs_strerror(FS_NOTDIR));
+                j->failed = true;
+                break;
+            }
             on_file(j, &st);
             if (walk_depth(&j->walk) == 0) {
                 char c[128];

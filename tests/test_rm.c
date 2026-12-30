@@ -506,7 +506,7 @@ TEST(rm_r_refusals_delete_nothing) {
     run("rm -r /t");
     CHECK_OUT("rm: /t: is the current directory or above it\n");
     run("rm -r .");
-    CHECK_OUT("rm: .: is the current directory or above it\n");
+    CHECK_OUT("rm: .: '.' and '..' can't be removed\n");
     strcpy(sh.cwd, "/");
     sh.io = &io_ssh;
     sh.login_uid = 1000;
@@ -979,7 +979,7 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     run("rm -r /t");
     CHECK_OUT("rm: /t: is the current directory or above it\n");
     run("rm -r ../d0/..");
-    CHECK_OUT("rm: ../d0/..: is the current directory or above it\n");
+    CHECK_OUT("rm: ../d0/..: '.' and '..' can't be removed\n");
     strcpy(sh.cwd, "/");
     static shell_t other;
     memset(&other, 0, sizeof(other));
@@ -1166,8 +1166,8 @@ TEST(rm_refuses_path_by_path) {
     dir("/var/conf");
     strcpy(sh.cwd, "/t/d0");
     run("rm -r . .. /t /x");                // the working directory and above it
-    CHECK_HAS("rm: .: is the current directory or above it\n");
-    CHECK_HAS("rm: ..: is the current directory or above it\n");
+    CHECK_HAS("rm: .: '.' and '..' can't be removed\n");
+    CHECK_HAS("rm: ..: '.' and '..' can't be removed\n");
     CHECK_HAS("rm: /t: is the current directory or above it\n");
     CHECK(!exists("/x") && exists("/t/d0/d1"));
     strcpy(sh.cwd, "/");
@@ -1190,6 +1190,47 @@ TEST(rm_refuses_path_by_path) {
     others[0] = NULL;
     sh.io = &io_console;
     sh.login_uid = SHELL_UID_ROOT;
+    card_end();
+}
+
+// As Linux's rm: a path that ends in '/' names a directory, and one whose last component is "."
+// or ".." is refused (POSIX; coreutils' "refusing to remove '.' or '..' directory"). rm resolves
+// ".." as text, so "proj/biuld/..", a typing mistake, was all of proj.
+TEST(rm_takes_a_trailing_slash_and_dots_as_linux_does) {
+    card();
+    dir("/proj");
+    put("/proj/work");
+    put("/notes");
+    static const char *const dots[] = {
+        "proj/biuld/..", "proj/..", "proj/.", "proj/./", "proj/work/..", "proj/biuld/.",
+    };
+    for (size_t i = 0; i < sizeof(dots) / sizeof(dots[0]); i++) {
+        char line[64], says[96];
+        snprintf(line, sizeof(line), "rm -r %s", dots[i]);
+        snprintf(says, sizeof(says), "rm: %s: '.' and '..' can't be removed\n", dots[i]);
+        run(line);
+        CHECK_OUT(says);
+        CHECK(exists("/proj/work") && exists("/notes"));
+    }
+    run("rm notes/");               // lstat("notes/") is ENOTDIR
+    CHECK_OUT("rm: notes/: not a directory\n");
+    run("rm -r notes/");
+    CHECK_OUT("rm: notes/: not a directory\n");
+    CHECK(exists("/notes"));
+    run("rm nodir/");
+    CHECK_OUT("rm: nodir/: no such file\n");
+    dir("/empty");
+    run("rm empty/");
+    CHECK(!exists("/empty"));
+    run("rm -r proj/");
+    CHECK(!exists("/proj"));
+    // Names that begin with dots are names.
+    dir("/..a");
+    put("/..a/.hid");
+    dir("/...");
+    put("/a..");
+    run("rm -r ..a/.hid ..a/ ... a..");
+    CHECK(!exists("/..a") && !exists("/...") && !exists("/a.."));
     card_end();
 }
 
@@ -1684,6 +1725,7 @@ TEST_MAIN(
     RUN(rm_a_path_gone_before_its_turn);
     RUN(rm_r_a_matched_directory_goes_whole);
     RUN(rm_refuses_path_by_path);
+    RUN(rm_takes_a_trailing_slash_and_dots_as_linux_does);
     RUN(rm_stops_between_paths);
     RUN(rm_many_paths_take_several_steps);
     RUN(mv_several_into_a_directory);

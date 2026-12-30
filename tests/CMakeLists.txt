@@ -1212,6 +1212,8 @@ if (BASH_EXE)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
+    # tools/lint-app-versions.py: a changed app has a new number, on a small tree of its own.
+    add_test(NAME lint_app_versions_check COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/lint-app-versions-test.sh)
     # tools/test-changed.py: which sweeps a change runs, on a small tree of its own.
     add_test(NAME test_changed COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/test-changed-test.sh)
     # tools/tidy-changed.sh: which sources a change checks.
@@ -1282,6 +1284,11 @@ add_executable(test_memlimit test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
 target_include_directories(test_memlimit PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_memlimit PRIVATE SOS_TEST_COMMANDS=1)
 add_test(NAME memlimit COMMAND test_memlimit)
+add_executable(test_memlimit_plus2 test_memlimit.c ${SOS_ROOT}/src/core/memlimit.c)
+set_target_properties(test_memlimit_plus2 PROPERTIES SOS_BOARD_PLUS2 ON)
+target_include_directories(test_memlimit_plus2 PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_memlimit_plus2 PRIVATE SOS_TEST_COMMANDS=1)
+add_test(NAME memlimit_plus2 COMMAND test_memlimit_plus2)
 
 # src/core/log.c: log levels, console output with input-line redraw, RAM history.
 add_executable(test_log test_log.c ${SOS_ROOT}/src/core/log.c)
@@ -3586,6 +3593,12 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# One directory with names of every length coming and going: how a full block of its index is
+# divided (test_ext4_dir_names.c). It also cuts the names' hash short.
+add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_names PRIVATE sos_ext4_host)
+target_link_options(test_ext4_dir_names PRIVATE -Wl,--wrap=ext2_htree_hash)
+add_test(NAME ext4_dir_names COMMAND test_ext4_dir_names)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).

@@ -54,6 +54,22 @@ bool path_resolve(const char *cwd, const char *path, char *out, size_t n) {
     return resolve(cwd, path, out, n, true);
 }
 
+bool path_ends_in_dots(const char *path) {
+    size_t end = strlen(path);
+    while (end && is_sep(path[end - 1]))
+        end--;
+    size_t at = end;
+    while (at && !is_sep(path[at - 1]))
+        at--;
+    size_t n = end - at;
+    return (n == 1 || n == 2) && !memcmp(path + at, "..", n);
+}
+
+bool path_names_dir(const char *path) {
+    size_t n = strlen(path);
+    return (n && is_sep(path[n - 1])) || path_ends_in_dots(path);
+}
+
 const char *path_basename(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;

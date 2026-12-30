@@ -623,6 +623,8 @@ encryption layer, the fault hook and the counters.
   takes the threshold as a number at mount (`ext4.c:426`). On a Plus 2 W the cache's blocks
   are in PSRAM and can be many; on a Pico 2 W a threshold of 4 lowers steady use by two or
   three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
+  A Plus 2 W whose PSRAM wasn't found takes the Pico 2 W's threshold and budget
+  (`memlimit_for()`), as its blocks are in SRAM then.
   The blocks a group may hold are per board too: 16 on the Plus 2 W, 8 on the Pico 2 W
   (§16; decision §12, 39).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
