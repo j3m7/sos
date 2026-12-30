@@ -40,7 +40,7 @@ the timer is off: a program alone loses nothing.
 **Its part for each.** "At once" has two limits, or a program that sleeps for a microsecond again and again would take all of core 1 (found in the review of step 6):
 
 - One that was given core 1 keeps it for 0.1 ms at least before the other's wait can end its turn.
-- The time each has had is counted. One that is 10 ms ahead comes back only when the other has caught up. A new program begins even with the other, and one that waited for long is owed 20 ms at most.
+- The time each has had is counted. (At first one that was 10 ms ahead came back only when the other had caught up; §11 has the order that replaced this.) A new program begins even with the other, and one that waited for long is owed 20 ms at most.
 
 **A program needs room on its stack** for what the chip puts there when it is taken out: 104 bytes. One that has less left at that moment ends with "stack overflow". A ring could do that before too, but now it can happen at any time while another
 program runs.
@@ -245,11 +245,12 @@ order goes by the time each has had (`had`):
 
 - Of those that compute, the one that has had least is next. It gives way once it is half a turn's length ahead of another, which makes turns of 10 ms. So those that compute have equal parts, however the others work and wait.
 - One whose wait is over comes before them. It counts as one that computes as soon as it is taken out of its work, so long work after short waits gains nothing. Of several such, the one that had its last turn longest ago.
-- After the turn of one that waits again, one that computes has a moment (0.1 ms). A short wait is over 0.15 ms late at most beside others that compute, 0.35 ms when a second one wakes as often, 0.5 ms with a third (QEMU).
+- After the turn of one that waits again, one that computes has a moment (0.1 ms). Beside others that compute, one that wakes has its turn after about 0.15 ms, 0.3 ms at most; 0.4 ms when a second one wakes as often, 0.6 ms with a third (QEMU).
+- A new program begins even with the one that has had most. One that is started again at once, over and over, therefore gets more than its part (also with the order before): core 0 needs milliseconds for a start, which keeps that small.
 - The debt of §2 is gone: with this order it changed nothing.
 - One that waited for long may be 20 ms behind at most: it can't save up time. One that computes keeps all it is short of.
 
-**Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places):
+**Cost, measured on dev-4** (218 MHz, main 9b4f57b3d with four places, before the order above and the faster flash mode):
 
 | | |
 |---|---|
