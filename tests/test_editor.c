@@ -812,6 +812,26 @@ TEST(wide_characters_in_the_status_and_search) {
     editor_free(&ed);
 }
 
+// Replace-all shortens a line far above the screen, and one on it: row 0 stays the start of a line.
+TEST(the_screen_starts_at_a_line_after_the_text_above_changes) {
+    static char t[4096];
+    size_t o = 0;
+    for (int i = 0; i < 60; i++)
+        o += (size_t)snprintf(t + o, sizeof(t) - o, "x line %02d %.*s\n", i, i % 7, "abcdefg");
+    memcpy(strstr(t, "line 03"), "WORD 03", 7);
+    memcpy(strstr(t, "line 29"), "WORD 29", 7);
+    open_text(t, 7, 40);                    // 5 text rows
+    for (int i = 0; i < 30; i++)
+        key(KEY_DOWN);
+    draw();
+    keys("\x12WORD\rw\r");                  // Ctrl-R: WORD -> w
+    keys("ay");
+    draw();
+    CHECK(ed.top == 0 || editor_at(&ed, ed.top - 1) == '\n');
+    CHECK(strncmp(t_line(0), "x line ", 7) == 0);
+    editor_free(&ed);
+}
+
 TEST(random_keys_keep_invariants) {
     srand(1234);
     open_text("start\n\tof\xc3\xa9 text\n", 8, 30);
@@ -1614,5 +1634,6 @@ TEST_MAIN(
     RUN(a_row_cut_short_by_a_restart_is_sent_again);
     RUN(a_big_terminal_is_used_whole);
     RUN(wide_characters_in_the_status_and_search);
+    RUN(the_screen_starts_at_a_line_after_the_text_above_changes);
     RUN(random_keys_keep_invariants);
 )
