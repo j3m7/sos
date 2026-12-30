@@ -73,6 +73,40 @@ TEST(refuses_the_operators_it_doesnt_have) {
     CHECK(words_split_any(line, &w) == NULL && w.n == 3 && !strcmp(w.v[1], "a;b"));
 }
 
+// The words of `line`, put back into a line: `want`, which splits into the same words again.
+TEST(puts_words_back_into_a_line) {
+    static const struct { const char *line, *want; } cases[] = {
+        {"rm 'report*'", "rm 'report*'"}, {"rm report\\*", "rm 'report*'"}, {"rm report* b?", "rm report* b?"},
+        {"rm a*'*'", "rm 'a**'"}, {"ls ~ ~/x '~' '~/y' ~bob a~", "ls ~ ~/x '~' '~/y' ~bob a~"},
+        {"ls ~/'a b' ~/*", "ls ~/'a b' ~/*"},
+        {"ls 'my dir'/*.txt", "ls 'my dir/'*'.txt'"}, {"ls *' '?", "ls *' '?"}, {"ls ~/' '*", "ls ~/' '*"},
+        {"say 'a;b' 'c&&d' '<' 'x|y' '>f' '&'", "say 'a;b' 'c&&d' '<' 'x|y' '>f' '&'"},
+        {"say '' \"it's\" \\\\", "say '' 'it'\\''s' '\\'"}, {"say $x #y 2", "say $x #y 2"}, {"a   b", "a b"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char buf[300], line[300], first[1024];
+        snprintf(buf, sizeof(buf), "%s", cases[i].line);
+        words_t w;
+        size_t n = 0;
+        CHECK(words_split(buf, &w) == NULL);
+        for (int k = 0; k < w.n; k++)
+            CHECK(words_unsplit(line, sizeof(line), &n, w.v[k], w.kind[k]));
+        CHECK_EQ(n, strlen(line));
+        snprintf(first, sizeof(first), "%s", split(cases[i].line));
+        if (strcmp(line, cases[i].want) || strcmp(first, split(line))) {
+            fprintf(stderr, "  %s\n    got: %s\n", cases[i].line, line);
+            CHECK(false);
+        }
+    }
+    char small[8] = "";
+    size_t n = 0;
+    CHECK(words_unsplit(small, sizeof(small), &n, "a", WORD_PLAIN));
+    CHECK(!words_unsplit(small, sizeof(small), &n, "b cde", WORD_PLAIN));    // 1 + 1 + 7 + the NUL
+    CHECK(n == 1 && !strcmp(small, "a"));
+    CHECK(words_unsplit(small, sizeof(small), &n, "b c", WORD_PLAIN) && !strcmp(small, "a 'b c'"));
+    CHECK(!words_unsplit(small, sizeof(small), &n, "", WORD_PLAIN) && n == 7);
+}
+
 TEST(splits_every_rule) {
     static const struct {
         const char *line, *want;
@@ -406,6 +440,7 @@ TEST(at_agrees_with_split) {
 
 TEST_MAIN(
     RUN(refuses_the_operators_it_doesnt_have);
+    RUN(puts_words_back_into_a_line);
     RUN(splits_every_rule);
     RUN(thirty_two_words_and_no_more);
     RUN(wildcards_are_marked);

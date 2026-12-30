@@ -86,6 +86,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         out += (size_t)(nul - w.v[i]) + 1;
     }
     MUST(out <= len + 1);                 // the output is never longer than the input
+    // The words back into a line: it splits, by the shell's own rules, into the same words, and each
+    // that is a pattern or starts with the home still does, unless it had a quoted wildcard too.
+    static char again[4 * sizeof(line)];
+    size_t used = 0;
+    int plain = 0;
+    for (int i = 0; i < w.n; i++)
+        if (w.v[i]) {
+            MUST(words_unsplit(again, sizeof(again), &used, w.v[i], w.kind[i]));
+            plain++;
+        }
+    if (plain) {
+        words_t r;
+        MUST(strlen(again) == used);
+        MUST(words_split(again, &r) == NULL && r.n == plain);
+        for (int i = 0, k = 0; i < w.n; i++) {
+            if (!w.v[i])
+                continue;
+            MUST(!strcmp(w.v[i], r.v[k]));
+            MUST((r.kind[k] & WORD_HOME) == (w.kind[i] & WORD_HOME));
+            MUST(!(r.kind[k] & WORD_GLOB) == !((w.kind[i] & WORD_GLOB) && !(w.kind[i] & WORD_GLOB_QUOTED)));
+            k++;
+        }
+    }
     // The matcher on the words: any pattern against any name ends (no recursion, so nothing for
     // a long pattern to exhaust). A word without wildcards matches itself and, unless it's a
     // dot name, `*` matches it; ordering is a total order.
