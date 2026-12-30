@@ -7,6 +7,6 @@ set -euo pipefail
 tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <file>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # The heap: only what the C library takes; all else is static. Also in link.opts.
-"$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=16384 "-I$sos/src" "$sos"/apps/irc/{irc,irc_client,irc_session,irc_msg}.c \
+"$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=16384 "-I$sos/src" "$sos"/apps/irc/{irc,setup,irc_conf,irc_client,irc_session,irc_msg}.c \
     "$sos"/src/shell/{termtext,charwidth}.c -o "$3"
 python3 -I "$sos/sdk/tools/apart.py" "$3" > /dev/null

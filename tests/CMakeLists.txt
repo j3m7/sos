@@ -1567,6 +1567,11 @@ add_test(NAME chat_psram COMMAND test_chat_psram)
 add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_msg COMMAND test_irc_msg)
+# irc_conf.c: the server, the names and the settings file.
+add_executable(test_irc_conf test_irc_conf.c ${SOS_ROOT}/apps/irc/irc_conf.c ${SOS_ROOT}/apps/irc/irc_msg.c
+               ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_conf PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
+add_test(NAME irc_conf COMMAND test_irc_conf)
 # irc_session.c: the login, PING, the sending rate, against a scripted server.
 add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c
     ${SOS_ROOT}/src/shell/termtext.c)
@@ -3169,9 +3174,11 @@ if (TARGET micropython_host)                        # any script: compiler, inte
     endforeach()
 endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_conf ${SOS_ROOT}/apps/irc/irc_conf.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_client ${IRC_CLIENT_SRC})
 sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)
+sos_fuzz_use(irc_conf INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)

@@ -13,6 +13,7 @@ a space between: a character, `space`, `left` and the like, `.500` for 500 ms wi
 Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret ..." are the user's,
+NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words"."""
 import base64
 import ctypes as C
@@ -321,7 +322,7 @@ class Program:
             return 0
         if n == 43:
             c = self.conns[a[0]]
-            state, error = (1, b"") if c[3] else (6, b"connection refused") if c[4] else (2 if c[6] else 4, b"")
+            state, error = (1, b"") if c[3] else (6, os.environ.get("NET_ERROR", "connection refused").encode()) if c[4] else (2 if c[6] else 4, b"")
             return self.put(a[1], struct.pack("<IHH128s192x", min(a[2], 328), state, 0, error)[:a[2]])
         if n == 2:
             self.conns.pop(a[0])[0].close()

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # test.sh <compiler's directory>: the client, at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
-# server.py on this PC, in the memory a board gives it: a login by a secret, a channel, what is said there, and leaving; then logins that fail.
+# server.py on this PC, in the memory a board gives it: a login by a secret, a channel, what is said there, and leaving; logins that fail; and the saved settings.
 set -euo pipefail
 export LC_ALL=C.UTF-8
 tcc=$(cd "${1:?usage: test.sh <compiler\'s directory>}" && pwd)
@@ -21,7 +21,7 @@ session() {
     shift 4
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
-    MEM=$((180 << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" \
+    MEM=$((184 << 10)) NET=$(cat "$at.port") SECRETS="irc=s3cret other=wrong" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
         "out/irc$level" "$@" > "$at.out" 2>&1 || status=$?
     kill "$server" 2> /dev/null || true
     wait "$server" 2> /dev/null || true
@@ -40,9 +40,68 @@ spell() {                                       # a line as keys, and Enter
     done
     printf 'enter '
 }
+# asked <name> <answers> <argument>...: `irc <argument>` with its home in $home; its words and status in $work/<name>.
+asked() {
+    local name=$1 answers=$2 status=0
+    shift 2
+    printf '%b' "$answers" | "${PYTHON:-python3}" tools/run.py "$sos" "$home" "out/irc$level" "$@" > "$work/$name" 2>&1 || status=$?
+    echo "ended with $status" >> "$work/$name"
+}
+settings() {
+    local level=$1 home=$work/home$1 want
+    mkdir "$home"
+    asked "no$level" ""
+    has "no$level" "not set up"
+    has "no$level" "ended with 1"
+    asked "cut$level" 'irc.example\nyes\nann\n' setup
+    has "cut$level" "nothing changed"
+    [ -z "$(ls "$home")" ]
+    # Wrong answers are asked for again.
+    asked "setup$level" 'a b\nirc.example\nmaybe\n\n1\nann\nann@example\nNo Name\nirc\n' setup
+    has "setup$level" "ended with 0"
+    has "setup$level" "secret add irc irc.example:6697"
+    want=$'v=1\nhost=irc.example\nport=6697\ntls=yes\nnick=ann\nuser=ann@example\nsecret=irc'
+    [ "$(cat "$home/irc.conf")" = "$want" ]
+    [ "$(stat -c %a "$home/irc.conf")" = 600 ]
+    [ "$(ls "$home")" = irc.conf ]
+    asked "show$level" "" show
+    has "show$level" "ann@example, password in the secret irc"
+    # Enter keeps all; then another port, and no account any more.
+    asked "keep$level" '\n\n\n\n\n' setup
+    [ "$(cat "$home/irc.conf")" = "$want" ]
+    asked "drop$level" 'irc.example:7000\nyes\n\n-\n' setup
+    has "drop$level" "ended with 0"
+    asked "show$level" "" show
+    has "show$level" "irc.example:7000"
+    has "show$level" "account:  none"
+    # Without TLS it has the other usual port, and there is no account.
+    asked "plain$level" 'irc.example\nno\n\n' setup
+    has "plain$level" "can read along"
+    grep -q '^port=6667$' "$home/irc.conf"
+    asked "forget$level" "" forget
+    [ -z "$(ls "$home")" ]
+    asked "forget$level" "" forget
+    has "forget$level" "there were no settings"
+    # The built-in client's file: all but the password.
+    printf '%s%058d\n' $'v=1\nhost=irc.example\nport=6697\ntls=yes\nnick=ann\nuser=ann\nsecret=' 0 > "$home/irc.conf"
+    asked "old$level" ""
+    has "old$level" "can't be carried over"
+    has "old$level" "ended with 1"
+    asked "old$level" '\n\n\n\nirc\n' setup
+    has "old$level" "can't be carried over"
+    # `irc` alone: a login with what was saved.
+    (work_root=$home session saved "$level" AGFubgBzM2NyZXQ= "?logged_in $(spell /quit)")
+    has "saved$level.out" "ended with 0"
+    has "saved$level.log" "AUTHENTICATE AGFubgBzM2NyZXQ="
+    echo "host=x" >> "$home/irc.conf"
+    asked "bad$level" ""
+    has "bad$level" "not in its one spelling"
+    has "bad$level" "ended with 1"
+}
 one() {
     local l=$1
     "$app/build.sh" "$tcc" "$l" "out/irc$l"
+    settings "$l" & local rest=$!
     # "\0ann\0s3cret"
     session login "$l" AGFubgBzM2NyZXQ= "?logged_in $(spell '/join #sos')?red $(spell 'hallo é')?you_said $(spell /quit)" \
         -u ann -s irc -n ann irc.example
@@ -74,9 +133,21 @@ one() {
     has "mute$l.out" "ended with 0"
     local status=0
     NET=1 KEYS="?never" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/irc$l" -n ann irc.example > "$work/refused$l" 2>&1 || status=$?
-    has "refused$l" "irc.example: connection refused"
+    has "refused$l" "irc.example:6697: connection refused"
     [ "$status" = 1 ]
-    echo "$l: eight sessions as they should be"
+    # A server whose root isn't known: how to trust it. The words are the firmware's.
+    status=0
+    local words
+    words=$(sed -n '/case ASN_NO_SIGNER_E:/{n;s/.*return "\(.*\)";/\1/p}' "$sos/src/tls/tls_errtext.c")
+    [ -n "$words" ]
+    NET=1 NET_ERROR=$words KEYS="?never" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/irc$l" -n ann irc.example:7000 \
+        > "$work/untrusted$l" 2>&1 || status=$?
+    has "untrusted$l" "irc.example:7000: $words"
+    has "untrusted$l" "'tls roots add irc.example:7000' as root"
+    [ "$status" = 1 ]
+    hasnt "refused$l" "tls roots add"
+    wait "$rest"
+    echo "$l: the sessions and the settings are as they should be"
 }
 one -O0 & first=$!
 one -O2 & second=$!

@@ -7,6 +7,8 @@
 
 OBJS = \
   irc.o \
+  setup.o \
+  irc_conf.o \
   irc_client.o \
   irc_session.o \
   irc_msg.o \

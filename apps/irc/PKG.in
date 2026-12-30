@@ -1,6 +1,6 @@
 name: irc
-version: 1.0.0
-about: an IRC client: TLS, SASL with a stored secret, channels and private messages
+version: 1.1.0
+about: an IRC client: TLS, SASL with a stored secret, saved settings
 board: psram
 bin: irc sdk/out/irc
 tree: sdk/out/card/licences

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
+// irc [setup | show | forget]
 // irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
 //
 // IRC as a program: its session and conversations (irc_session.c, irc_client.c), over the calls on connections and the
 // screen's. It was the first client of those calls (docs/design/program-net.md §10, step 4), and is small: no colours,
-// no list of conversations, nothing kept. The password is the user's secret of that name (`secret add`), which core 0
+// no list of conversations, and nothing said is kept. Alone it connects with the saved settings (setup.h). The password is the user's secret of that name (`secret add`), which core 0
 // sends: the program never has it.
 
 #include <errno.h>
@@ -21,6 +22,7 @@
 #include "files/openfiles_abi.h"
 #include "native/abi.h"
 #include "screen.h"
+#include "setup.h"
 #include "shell/charwidth.h"
 
 #define CTRL(c) ((c) & 0x1f)
@@ -34,10 +36,12 @@ static char typed[IRC_LINE_MAX + 1];    // UTF-8
 static size_t typed_len, cursor;
 static size_t up;                       // rows scrolled back
 static size_t drawn;                    // the log's end then
-static const char *state = "connecting", *host;
+static const char *state = "connecting";
+static irc_conf_t conf;
 static sos_secret_send_t login;
 static int login_at;
 static char why[200];                   // it failed for this
+static bool untrusted;                  // ... which was the server's certificate: no root for it here
 
 static int call(int number, int a, int b, int c) {
     register int r0 __asm__("r0") = a;
@@ -95,10 +99,14 @@ static int io_login(void *ctx) {
     return 1;
 }
 
+// A program is told of this in words only (src/tls/tls_errtext.c; tests/test.sh compares them).
+#define UNTRUSTED "isn't signed by a root this firmware trusts"
+
 static void conn_error(void) {
     static sos_conn_info_t i;
     char text[sizeof i.error];
     if (call(SOS_CALL_CONN_INFO, conn, ptr(&i), sizeof i) > 0 && i.error[0]) {
+        untrusted = strstr(i.error, UNTRUSTED) != NULL;
         irc_plain(text, sizeof text, i.error);
         snprintf(why, sizeof why, "%s", text);
     } else {
@@ -211,7 +219,7 @@ static void draw(void) {
     irc_plain_name(nick, sizeof nick, client.s.nick);
     for (unsigned i = 0; i < client.targets; i++)
         unread += client.target[i].unread != 0;
-    int n = snprintf(status, sizeof status, " %s | %s on %s%s%s", name, nick, host, *state ? " | " : "", state);
+    int n = snprintf(status, sizeof status, " %s | %s on %s%s%s", name, nick, conf.host, *state ? " | " : "", state);
     if (unread)
         n += snprintf(status + n, sizeof status - (size_t)n, " | %d with news: Ctrl-N", unread);
     if (up)
@@ -334,7 +342,7 @@ static void stamp(void) {
 }
 
 // One step of the connection. False: it is over, and `why` says it if it never got to a login.
-static bool step(const char *nick, const char *user, bool *started, bool *ready) {
+static bool step(bool *started, bool *ready) {
     if (conn < 0)
         return true;
     if (!*started) {
@@ -348,7 +356,7 @@ static bool step(const char *nick, const char *user, bool *started, bool *ready)
         irc_io_t io = { io_read, io_write, NULL, io_login };
         *started = true;
         state = "logging in";
-        irc_client_start(&client, &io, nick, user, NULL, 0, now_ms());
+        irc_client_start(&client, &io, conf.nick, conf.user[0] ? conf.user : NULL, NULL, 0, now_ms());
     }
     irc_state_t s = irc_session_step(&client.s, now_ms());
     if (s == IRC_S_READY && !*ready) {
@@ -370,59 +378,71 @@ static bool step(const char *nick, const char *user, bool *started, bool *ready)
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]\n");
+    fprintf(stderr, "usage: irc [setup | show | forget]\n"
+                    "       irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]\n");
     return 2;
 }
 
-int main(int argc, char **argv) {
-    static sos_connect_t to = { .bytes = sizeof to, .port = 6697, .flags = SOS_CONN_TLS, .timeout_ms = 30000 };
-    const char *nick = NULL, *user = NULL, *secret = NULL;
+// The typed line into conf. 0, or the exit status, with the reason said.
+static int arguments(int argc, char **argv) {
+    const char *err = NULL;
     int i = 1;
-    for (; i < argc && argv[i][0] == '-'; i++) {
-        if (!strcmp(argv[i], "-p")) {
-            to.flags = SOS_CONN_PLAIN;
-            to.port = 6667;
-        } else if (i + 1 < argc && !strcmp(argv[i], "-n")) {
-            nick = argv[++i];
-        } else if (i + 1 < argc && !strcmp(argv[i], "-u")) {
-            user = argv[++i];
-        } else if (i + 1 < argc && !strcmp(argv[i], "-s")) {
-            secret = argv[++i];
-        } else {
+    for (; i < argc && argv[i][0] == '-' && !err; i++) {
+        if (!strcmp(argv[i], "-p"))
+            conf.plain = true;
+        else if (i + 1 < argc && !strcmp(argv[i], "-n"))
+            err = irc_conf_nick(&conf, argv[++i]);
+        else if (i + 1 < argc && !strcmp(argv[i], "-u"))
+            err = irc_conf_user(&conf, argv[++i]);
+        else if (i + 1 < argc && !strcmp(argv[i], "-s"))
+            err = irc_conf_secret(&conf, argv[++i]);
+        else
             return usage();
-        }
     }
-    if (i + 1 != argc || !nick || !user != !secret)
+    if (!err && (i + 1 != argc || !conf.nick[0] || (conf.secret[0] && !conf.user[0])))
         return usage();
-    char *colon = strrchr(argv[i], ':');
-    if (colon) {
-        long port = strtol(colon + 1, NULL, 10);
-        if (port < 1 || port > 65535)
-            return usage();
-        to.port = (uint16_t)port;
-        *colon = '\0';
+    if (!err)
+        err = irc_conf_server(&conf, argv[i]);
+    if (!err && conf.user[0] && conf.plain)
+        err = "a password is sent over TLS only: leave out -p or -u";
+    if (err)
+        fprintf(stderr, "irc: %s\n", err);
+    return err ? 2 : 0;
+}
+
+int main(int argc, char **argv) {
+    static sos_connect_t to = { .bytes = sizeof to, .timeout_ms = 30000 };
+    if (argc == 2 && !strcmp(argv[1], "setup"))
+        return setup_ask();
+    if (argc == 2 && !strcmp(argv[1], "show"))
+        return setup_show();
+    if (argc == 2 && !strcmp(argv[1], "forget"))
+        return setup_forget();
+    if (argc == 1 && !setup_load(&conf))
+        return 1;
+    int bad = argc == 1 ? 0 : arguments(argc, argv);
+    if (bad)
+        return bad;
+    if (conf.user[0] && !conf.secret[0]) {
+        fprintf(stderr, "irc: store the password of %s first, 'secret add irc %s:%u', and name it with -s irc or in 'irc setup'\n", conf.user,
+                conf.host, (unsigned)conf.port);
+        return 1;
     }
-    host = argv[i];
-    if (!*host || strlen(host) >= sizeof to.host || !irc_nick_ok(nick) || (user && strlen(user) > IRC_USER_MAX) ||
-        (secret && strlen(secret) >= sizeof login.name))
-        return usage();
-    if (user && to.flags == SOS_CONN_PLAIN) {
-        fprintf(stderr, "irc: a password is sent over TLS only: leave out -p or -u\n");
-        return 2;
-    }
-    strcpy(to.host, host);
-    if (user) {                         // NUL, the name, NUL, and core 0 puts the password behind it
+    to.port = conf.port;
+    to.flags = conf.plain ? SOS_CONN_PLAIN : SOS_CONN_TLS;
+    strcpy(to.host, conf.host);
+    if (conf.user[0]) {                 // NUL, the name, NUL, and core 0 puts the password behind it
         login = (sos_secret_send_t){ .bytes = sizeof login, .form = SOS_SECRET_BASE64 };
-        strcpy(login.name, secret);
-        strcpy((char *)login.text + 1, user);
-        login.before = (uint16_t)(strlen(user) + 2);
+        strcpy(login.name, conf.secret);
+        strcpy((char *)login.text + 1, conf.user);
+        login.before = (uint16_t)(strlen(conf.user) + 2);
     }
     if (screen_open(NULL, NULL) < 0) {
         perror("irc: screen");
         return 1;
     }
     irc_client_init(&client, lines, sizeof lines);
-    strcpy(client.s.nick, nick);
+    strcpy(client.s.nick, conf.nick);
     conn = call(SOS_CALL_CONNECT, ptr(&to), sizeof to, 0);
     bool started = false, ready = false, go = conn >= 0;
     if (!go)
@@ -431,7 +451,7 @@ int main(int argc, char **argv) {
     while (go) {
         stamp();
         client.typing = typed_len != 0;
-        if (!step(nick, user, &started, &ready))
+        if (!step(&started, &ready))
             break;
         draw();
         if (screen_show() < 0) {
@@ -460,7 +480,9 @@ int main(int argc, char **argv) {
     }
     screen_close();
     if (why[0]) {
-        fprintf(stderr, "irc: %s: %s\n", host, why);
+        fprintf(stderr, "irc: %s:%u: %s\n", conf.host, (unsigned)conf.port, why);
+        if (untrusted)
+            fprintf(stderr, "irc: to trust its root, run 'tls roots add %s:%u' as root (man tls)\n", conf.host, (unsigned)conf.port);
         return 1;
     }
     return 0;
