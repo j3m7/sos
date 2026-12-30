@@ -1426,6 +1426,35 @@ TEST(a_tall_terminal_reads_a_share_a_pass) {
     CHECK(source.bytes - from <= PASS_MAX);     // the match is on screen: no walk down the rows
     settle_passes(from);
     CHECK(strstr(status(), "wrapped") != NULL);
+    // The view away from where the match was shown: still no walk down the rows.
+    press('g');
+    from = source.bytes;
+    CHECK_EQ(pager_key(&pg, 'n'), PAGER_NONE);
+    CHECK(source.bytes - from <= PASS_MAX);
+    settle_passes(from);
+    CHECK_EQ(pg.top_line, 5);
+
+    // A resize during a scan: the keys still reach the scan, and the size is seen to after it.
+    press('G');
+    press('g');
+    press('/');
+    keys("zz");
+    pager_key(&pg, '\r');
+    CHECK(pager_busy(&pg));
+    press('\x07');                          // stopped, then again from further down
+    press('G');
+    press('/');
+    keys("zz");
+    pager_key(&pg, '\r');
+    CHECK(pager_busy(&pg));
+    scratch_for(&pg.scr, 60);
+    pager_resize(&pg, 100, 60);
+    CHECK(pager_busy(&pg));
+    CHECK(!pager_keys_wait(&pg));
+    CHECK_EQ(pager_key(&pg, 0x03), PAGER_NONE);     // stops the scan, not the pager
+    CHECK(!pager_busy(&pg));
+    settle_passes(source.bytes);
+    scratch_for(&pg.scr, 60);
 
     // A shorter terminal, to its end, then taller again: the view is pulled back.
     press('g');

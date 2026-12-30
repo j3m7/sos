@@ -102,7 +102,6 @@ typedef struct {
     bool fold;                  // last_find has no capital letter: ASCII case is ignored
     size_t hit;                 // where the last match starts (SIZE_MAX: none), and its line
     long hit_line;
-    size_t hit_top;             // `top` as that match was shown (SIZE_MAX: not known)
 
     // The bytes a pass may read for keys and moves, and again for drawing (0: no limit).
     size_t pass_read;
@@ -158,7 +157,8 @@ pager_action_t pager_key(pager_t *p, int key);
 // A scan is in progress: call pager_step() once a pass until it isn't.
 bool pager_busy(const pager_t *p);
 // A move is in progress (`pass_read`): pager_step() goes on with it, and nothing is drawn until it
-// is done. Ctrl-C and q quit; other keys are ignored.
+// is done (a resize during a scan: after the scan). No key is to be handed over meanwhile; of one
+// that is, q and Ctrl-C quit and the rest are ignored.
 bool pager_moving(const pager_t *p);
 // Whether keys should wait for the next pass: a move is in progress, the pass has read its share,
 // or the frame stopped part way (never during a scan, which Ctrl-C must reach).

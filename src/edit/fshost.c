@@ -300,6 +300,9 @@ void fshost_key(shell_t *sh, int key, void *arg) {
                 h->stack[i].ops->resize(h->stack[i].self, rows, h->cols);
             // The heap had no bigger row scratch: said by the next step that can (say_refused()).
             h->cols_refused = h->cols < wanted ? wanted : 0;
+            v = top(h);
+            if (v->ops->keys_wait && v->ops->keys_wait(v->self))
+                fshost_pass_full(h);        // the new size's work goes before the next key
         }
         return;
     }

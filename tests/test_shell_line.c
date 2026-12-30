@@ -60,8 +60,14 @@ typedef struct {
     int logouts;
 } fake_t;
 
+static uint64_t slow_read_us, slow_read_at;  // the read from this offset on takes so long
+
+static void take_read_time(size_t at);
+
 static int fake_read(void *ctx, char *buf, int len) {
     fake_t *f = ctx;
+    if (slow_read_us && f->in_pos == slow_read_at)
+        take_read_time(f->in_pos);
     size_t n = f->in_len - f->in_pos;
     if (n > (size_t)len)
         n = (size_t)len;
@@ -129,6 +135,11 @@ static char executed[16][SHELL_LINE_MAX + 1];
 
 // The shell's clock (weak in shell_core.c): `time <line>` reads it (#1001).
 static uint64_t fake_now_us;
+static void take_read_time(size_t at) {
+    (void)at;
+    fake_now_us += slow_read_us;
+    slow_read_us = 0;
+}
 static uint32_t line_takes_us, tab_takes_us;    // what a command and a Tab move it on by
 uint64_t shell_now_us(void) {
     return fake_now_us;
@@ -1606,6 +1617,7 @@ static void start(const shell_io_t *io) {
     job_silent = 0;
     raw_key_us = 0;
     raw_holds = 0;
+    slow_read_us = 0;
     stub_glob_fs_set(NULL);
     shell_init(&sh, io, &fake);
     fake.out_len = 0;
@@ -2696,6 +2708,28 @@ TEST(a_raw_pass_ends_after_100_ms_of_keys) {
         CHECK_EQ(raw_keys_got[i], want[i]);
     CHECK_EQ(raw_keys_got[37], '9');
     raw_key_us = 0;
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// The time over in the middle of a sequence (its end is in a later read): the pass goes on to
+// that end, and stops there.
+TEST(a_raw_pass_does_not_end_inside_a_sequence) {
+    start(&io_plain);
+    type("raw\r");
+    char in[48];
+    memset(in, 'a', sizeof(in));
+    memcpy(in + 31, "\x1b[A", 3);           // ESC ends the first read of 32
+    fake.in = in;
+    fake.in_len = sizeof(in);
+    fake.in_pos = 0;
+    slow_read_at = 32;
+    slow_read_us = 200000;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 32);               // the 31 before it and the arrow whole
+    CHECK_EQ(raw_keys_got[31], KEY_UP);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 46);
     type("\x11");
     CHECK(!shell_job_running(&sh));
 }
@@ -13876,6 +13910,7 @@ TEST_MAIN(
     RUN(keys_held_for_an_ended_program_go_with_it);
     RUN(a_raw_pass_ends_after_100_ms_of_keys);
     RUN(a_raw_step_can_hold_the_keys_for_a_pass);
+    RUN(a_raw_pass_does_not_end_inside_a_sequence);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
     RUN(pipe_to_more_on_a_locked_console_runs_plain);

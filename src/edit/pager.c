@@ -284,7 +284,6 @@ bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window)
     p->lines = -1;
     p->end_top = NO_POS;
     p->hit = NO_POS;
-    p->hit_top = NO_POS;
     if (!window)
         window = PAGER_WINDOW;
     p->growing = src.growing;
@@ -311,7 +310,6 @@ void pager_free(pager_t *p) {
 void pager_resize(pager_t *p, int rows, int cols) {
     screen_resize(&p->scr, rows, cols);
     forget_end(p);
-    p->hit_top = NO_POS;
     // A taller terminal: rows past the end would show '~'. A view at the start stays there
     // whatever the end is.
     if (p->top > 0 && !p->goal) {
@@ -393,7 +391,7 @@ bool pager_moving(const pager_t *p) {
 }
 
 bool pager_keys_wait(const pager_t *p) {
-    return pager_moving(p) || (!pager_busy(p) && (p->scr.pause || !within(p)));
+    return !pager_busy(p) && (pager_moving(p) || p->scr.pause || !within(p));
 }
 
 // Where a goal leads, once the end is known. The line number of the last screenful needs the
@@ -417,7 +415,6 @@ static void reach_goal(pager_t *p) {
         p->top_line = line;
     }
     if (goal == GOAL_SHOW && p->goal_msg[0]) {
-        p->hit_top = p->top;
         pager_message(p, p->goal_msg);
     }
 }
@@ -425,7 +422,7 @@ static void reach_goal(pager_t *p) {
 // What is left of a key's move, as far as this pass's share goes. Nothing is drawn meanwhile.
 static void advance(pager_t *p) {
     bool moved = pager_moving(p);
-    if (p->goal)
+    if (p->goal && !pager_busy(p))          // after a scan: reaching it may need a count's
         reach_goal(p);
     if (p->move > 0 && !p->goal && end_ready(p)) {
         for (; p->move > 0 && p->top < p->end_top && within(p); p->move--) {
@@ -442,7 +439,7 @@ static void advance(pager_t *p) {
         if (p->top == 0)
             p->move = 0;
     }
-    p->scr.pause = pager_moving(p);
+    p->scr.pause = pager_moving(p) && !pager_busy(p);
     if (moved && !p->scr.pause)
         changed(p);
 }
@@ -557,20 +554,6 @@ static void show_line(pager_t *p, size_t hit, long line, const char *msg) {
     advance(p);
 }
 
-// Is the match at p->hit, at or past `top`, on the screen? Walks no further than the match, and
-// not at all while the view is where the match was shown.
-static bool hit_on_screen(pager_t *p) {
-    if (p->top == p->hit_top)
-        return true;
-    size_t pos = p->top;
-    for (int r = 0; r < text_rows(p) && pos < p->src.size; r++) {
-        pos = next_line(p, pos);
-        if (p->hit < pos)
-            return true;
-    }
-    return false;
-}
-
 // Search for what was typed at the prompt (from the top line shown), or for the last search
 // again (`again`: n, or Enter at an empty prompt) from just past its match while that is on
 // screen. Wraps around to the start.
@@ -582,7 +565,6 @@ static void find_next(pager_t *p, bool again) {
             if (*c >= 'A' && *c <= 'Z')
                 p->fold = false;
         p->hit = NO_POS;
-        p->hit_top = NO_POS;
         again = false;
     }
     const char *q = p->last_find;
@@ -592,7 +574,9 @@ static void find_next(pager_t *p, bool again) {
     }
     size_t from = p->top;
     long from_line = p->top_line;
-    if (again && p->hit != NO_POS && p->hit >= p->top && hit_on_screen(p)) {
+        // By the line numbers: a walk down the rows would read each of a run without '\n'.
+    if (again && p->hit != NO_POS && p->hit >= p->top &&
+        p->hit_line - p->top_line < text_rows(p)) {
         from = p->hit + 1;                  // a match starting with '\n' ends its line
         from_line = p->hit_line + (q[0] == '\n' ? 1 : 0);
     }
@@ -749,7 +733,7 @@ static bool quits(int k) {
 }
 
 pager_action_t pager_key(pager_t *p, int k) {
-    if (pager_moving(p))                    // the screen waits for it: only leaving counts
+    if (pager_moving(p) && !pager_busy(p))  // the screen waits for it: only leaving counts
         return quits(k) || k == CTRL('C') ? PAGER_QUIT : PAGER_NONE;
     changed(p);
     if (pager_busy(p)) {                    // a scan: it can be stopped, or the pager left
