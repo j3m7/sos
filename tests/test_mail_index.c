@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/summary.c and index.c (#961): the streaming header scan against mail_header_field()
+// apps/mail/proto/summary.c and index.c (#961): the streaming header scan against mail_header_field()
 // on the same bytes, cut into pieces every way; the summary `mail list` shows; the index file's
 // header, records, sizes and the .idx.new merge map.
 
@@ -9,9 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/header.h"
-#include "mail/index.h"
-#include "mail/summary.h"
+#include "proto/header.h"
+#include "proto/index.h"
+#include "proto/summary.h"
 
 #include "test.h"
 

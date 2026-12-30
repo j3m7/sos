@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# write.sh <compiler's directory>: writing in `pmail read` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
+# write.sh <compiler's directory>: writing in `mail read` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
 # smtp.py and server.py on this PC: a new message, a reply, one passed on, and what is on the card however it ends.
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -20,22 +20,22 @@ one() (
     trap '[ ${#servers[@]} = 0 ] || kill "${servers[@]}" 2> /dev/null || true' EXIT
     mkdir -p "$mail/_accounts"
     drafts=$mail/_drafts/work cur=$mail/work/cur
-    "$app/build.sh" "$tcc" "$level" "out/pmail-write$level"
+    "$app/build.sh" "$tcc" "$level" "out/mail-write$level"
     # "\0ann@example.com\0s3cret"
     login=AGFubkBleGFtcGxlLmNvbQBzM2NyZXQ=
     python3 -I "$app/tests/server.py" "$at/imap" "$at/imap.log" $login & servers+=($!)
     python3 -I "$app/tests/smtp.py" "$at/smtp" "$at/smtp.log" $login & servers+=($!)
     for _ in $(seq 100); do [ -e "$at/imap" ] && [ -e "$at/smtp" ] && break; sleep 0.05; done
     printf '%s\n' "imap = mail.example" "smtp = mail.example" "sent = server" "user = ann@example.com" > "$mail/_accounts/work"
-    pmail() {
+    mail() {
         NET="${NET-$(cat "$at/imap") 465=$(cat "$at/smtp")}" SECRETS="work=s3cret" MEM=$((2 << 20)) ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
-            "$sos" "$at/root" "out/pmail-write$level" "$@" > "$at/out" 2>&1
+            "$sos" "$at/root" "out/mail-write$level" "$@" > "$at/out" 2>&1
     }
     # keys <status> <keys>: what is shown is in $at/out
     keys() {
         local status=0
         : > "$at/smtp.log"
-        KEYS="100x14 $2" pmail read work || status=$?
+        KEYS="100x14 $2" mail read work || status=$?
         [ "$status" = "$1" ] || { echo "$level: '$2' ended with $status, not $1"; cat "$at/out"; return 1; }
         if grep -aqrF -e s3cret -e "$login" "$at/root" "$at/out"; then echo "$level: the password is there"; return 1; fi
     }
@@ -45,7 +45,7 @@ one() (
     is() { [ -e "$1" ] || { echo "$level: no $1:"; ls "$(dirname "$1")"; return 1; }; }
     none() { [ -z "$(ls -A "$drafts")" ] || { echo "$level: there is still:"; ls -A "$drafts"; return 1; }; }
 
-    pmail sync work
+    mail sync work
     printf '%s\r\n' 'From: Bo <bo@example.org>' 'To: ann@example.com, Eve <eve@example.net>' 'Cc: carl@example.org' 'Subject: Lunch' \
         'Date: Mon, 28 Dec 2026 10:03:00 -0800' 'Message-ID: <lunch@example.org>' 'Content-Type: text/plain; charset=utf-8' '' \
         'Grüße, at twelve?' '> or later' > "$cur/3.77.sos:2,"
@@ -81,7 +81,7 @@ one() (
     has "draft-1   bo@example.org +2  Re: Lunch"
     in_file "$drafts/draft-1" "MoreLater"
     is "$drafts/draft-1.re"
-    pmail drafts work
+    mail drafts work
     has "draft-1   bo@example.org +2  Re: Lunch"
     keys 0 "m ?new_message down d ?for_good n show d ?for_good y show q q"
     none
@@ -148,12 +148,12 @@ one() (
     # Ctrl-C at any moment: what was written is on the card.
     # Without the network the emulator's clock only passes while the program waits, for as long as it says.
     status=0
-    KEYS="100x14 m $(text bo@example.org) .1300" NET='' pmail read work || status=$?
+    KEYS="100x14 m $(text bo@example.org) .1300" NET='' mail read work || status=$?
     [ $status = 130 ]
     in_file "$drafts/draft-1" "To: bo@example.org"
     rm "$drafts/draft-1"
     status=0                                                            # and while the keys never stop for a second
-    KEYS="100x14 m $(for _ in $(seq 13); do printf 'x .900 '; done) z" NET='' pmail read work || status=$?
+    KEYS="100x14 m $(for _ in $(seq 13); do printf 'x .900 '; done) z" NET='' mail read work || status=$?
     [ $status = 130 ]
     in_file "$drafts/draft-1" "To: xxxxxxxxxx"
     if grep -q z "$drafts/draft-1"; then echo "$level: it saves at every key"; return 1; fi

@@ -17,14 +17,14 @@ fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
-mkdir -p "$tmp"/{tools,tests,src/{fs,mail,core},config/lwext4,docs}
+mkdir -p "$tmp"/{tools,tests,src/{fs,core},apps/mail/proto,config/lwext4,docs}
 cd "$tmp" || exit 1
 cp "$root/tools/test-changed.py" tools/
 echo 'int fs(void);' >src/fs/fs.h
 echo '#define SHELL 0' >src/core/shell.h
 echo '#define JOURNAL 1' >config/lwext4/ext4_config.h
 printf '#include "fs.h"\n#include "../../config/lwext4/ext4_config.h"\n#include "../core/shell.h"\nint fs(void) { return SHELL; }\n' >src/fs/fs.c
-echo 'int sync(void) { return 0; }' >src/mail/sync.c
+echo 'int sync(void) { return 0; }' >apps/mail/proto/sync.c
 printf '#include "../src/fs/fs.h"\nint main(void) { return fs(); }\n' >tests/cuts.c
 printf 'int sync(void);\nint main(void) { return sync(); }\n' >tests/mail.c
 echo 'int main(void) { return 0; }' >tests/plain.c
@@ -37,7 +37,7 @@ enable_testing()
 add_library(fs STATIC ../src/fs/fs.c)
 add_executable(cuts cuts.c)
 target_link_libraries(cuts PRIVATE fs)
-add_executable(mail mail.c ../src/mail/sync.c)
+add_executable(mail mail.c ../apps/mail/proto/sync.c)
 add_executable(plain plain.c)
 add_test(NAME cuts_0 COMMAND cuts)
 add_test(NAME cuts_1 COMMAND cuts)
@@ -67,7 +67,7 @@ echo >>src/fs/fs.c;                  ran "a source in a library" "cuts_0 cuts_1 
 echo >>src/fs/fs.h;                  ran "a storage header" "cuts_0 cuts_1 plain"
 echo >>config/lwext4/ext4_config.h;   ran "lwext4's configuration" "cuts_0 cuts_1 plain"
 echo >>src/core/shell.h;             ran "a header from elsewhere" "plain"
-echo >>src/mail/sync.c;              ran "a mail source" "mail_cuts plain"
+echo >>apps/mail/proto/sync.c;              ran "a mail source" "mail_cuts plain"
 echo >>tests/cuts.c;                 ran "a sweep's own test" "cuts_0 cuts_1 plain"
 echo >>tests/plain.c;                ran "another test" "plain"
 rm src/fs/gone.c;                    ran "a storage source removed" "$all"

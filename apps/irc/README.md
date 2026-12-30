@@ -15,8 +15,8 @@ password, the program never has it, and it goes over TLS only.
 ## Installing
 
 It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once it is published, `pkg install irc`, as root
-for everyone. It needs a firmware with the command `secret` and without the built-in `irc`, which would be started in its
-place, and root has to open `/sys/bin/native` for the user (`man native`).
+for everyone. It needs a firmware with the command `secret` and without the built-in `irc` (with it, `pkg`
+refuses the package), and root has to open `/sys/bin/native` for the user (`man native`).
 
 ## Building it on the board
 

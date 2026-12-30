@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_enc.c with any bytes. Input: [piece size][col][text...]. Checked:
+// apps/mail/proto/mime_enc.c with any bytes. Input: [piece size][col][text...]. Checked:
 //   - quoted-printable, the text's LF-separated lines fed in pieces of that size: the output is
 //     printable ASCII and CRLF, lines of at most 76, no space or tab before a line end, an =XX
 //     never cut, and it decodes back to exactly the text;
@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime_enc.h"
+#include "proto/mime_enc.h"
 
 #include "fuzz.h"
 

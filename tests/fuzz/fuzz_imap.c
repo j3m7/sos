@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/: what an IMAP server sends, and what a client builds from someone else's strings
+// apps/mail/proto/: what an IMAP server sends, and what a client builds from someone else's strings
 // (docs/design/email.md §3.1, §6; #374). Input: [split seed][the server's bytes...]. Checked:
 //   - the parser makes the same calls (a hash of every call and its arguments; for body
 //     sections the data bytes, however they were cut into calls) and fails the same way whether
@@ -18,8 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/imap.h"
-#include "mail/mutf7.h"
+#include "proto/imap.h"
+#include "proto/mutf7.h"
 
 #include "fuzz.h"
 

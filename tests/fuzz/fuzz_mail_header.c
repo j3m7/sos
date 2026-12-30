@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/header.c with any bytes as a stored message's header (anyone can send mail). Checked:
+// apps/mail/proto/header.c with any bytes as a stored message's header (anyone can send mail). Checked:
 // a field comes out NUL-terminated within its buffer, holds no CR or LF (unfolded), and has no
 // blank at either end; the date parser takes anything.
 
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/header.h"
+#include "proto/header.h"
 
 #include "fuzz.h"
 

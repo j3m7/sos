@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/limit.c: the words of the mail reader's limit, checked and matched against a message.
+// apps/mail/proto/limit.c: the words of the mail reader's limit, checked and matched against a message.
 
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/imap.h"
-#include "mail/limit.h"
+#include "proto/imap.h"
+#include "proto/limit.h"
 #include "test.h"
 
 static mail_limit_match_t match(const char *text, unsigned flags, bool deleted, bool tagged,

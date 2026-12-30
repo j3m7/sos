@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// check <list> <made>: messages as text (src/mail/mime_text.c), a line for each with the text's length and hash: every
+// check <list> <made>: messages as text (apps/mail/proto/mime_text.c), a line for each with the text's length and hash: every
 // file named in <list>, as a message and put into the parts of one that each decoder reads, then <made>
 // messages put together at random, the same each time. test.sh runs it as the PC's compiler and as ours made
 // it. Each text must be the same whatever the size of the pieces.
@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/mime_text.h"
+#include "proto/mime_text.h"
 
 #define MOST (96 * 1024)
 

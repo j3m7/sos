@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_hdr.c with any bytes as a header value (anyone can send mail). The first byte
+// apps/mail/proto/mime_hdr.c with any bytes as a header value (anyone can send mail). The first byte
 // picks the output buffer's size, the rest is the value. Checked, for RFC 2047 decoding and
 // each parameter: the output is NUL-terminated within its buffer, nothing is written past it,
 // it is valid UTF-8 with no control character (not even a line break or a tab), no DEL and no
@@ -13,7 +13,7 @@
 #include <string.h>
 
 #include "files/path.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 #include "fuzz.h"
 

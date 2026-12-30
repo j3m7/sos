@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/smtp_reply.c: SMTP replies, fed whole and split at every point, and the limits that
+// apps/mail/proto/smtp_reply.c: SMTP replies, fed whole and split at every point, and the limits that
 // make a reply a protocol error.
 
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 
-#include "mail/smtp_reply.h"
+#include "proto/smtp_reply.h"
 
 #include "test.h"
 

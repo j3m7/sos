@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/mime_html.c: HTML to text for display, over a stored part, which can hold anything.
+// apps/mail/proto/mime_html.c: HTML to text for display, over a stored part, which can hold anything.
 // The same input fed whole, a byte at a time and in pieces of a size chosen by the first byte
 // must give the same text; and that text is never longer than the input (mime_html.c's bound),
 // never holds a control byte other than LF, nor DEL, nor more than one blank line in a row, and
@@ -11,7 +11,7 @@
 #include <string.h>
 
 #include "fuzz.h"
-#include "mail/mime.h"
+#include "proto/mime.h"
 
 // Checked in every build (NDEBUG or not).
 #define MUST(x) do { if (!(x)) abort(); } while (0)

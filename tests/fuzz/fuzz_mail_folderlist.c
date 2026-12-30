@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/mail/folderlist.c with any bytes as the saved folder list (the owner's shells can write
+// apps/mail/proto/folderlist.c with any bytes as the saved folder list (the owner's shells can write
 // it). Checked: a file that parses is made of lines that write back to exactly its bytes. The
 // same bytes as a folder's name on the card: mail_folder_unmap() gives a name or "" as it says,
 // and never writes past its room.
@@ -9,8 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mail/folder.h"
-#include "mail/folderlist.h"
+#include "proto/folder.h"
+#include "proto/folderlist.h"
 
 #include "fuzz.h"
 

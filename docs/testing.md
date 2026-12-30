@@ -51,7 +51,7 @@ unless the user asked for that. When in doubt, take the shortest test that shows
 A change that is all in `apps/` or `sdk/` needs only its own tests, and `just lint`: `just test-apps` for the apps in
 Lua, `just test-sdk` for `sdk/` and the apps in C. A change to `src/native/`, to
 `src/core/core1_regions.*` (the emulator builds it) or to the headers C programs share needs `just test-sdk` too, and so does one to the
-sources mail's viewer is built from (`src/mail/mime*`, `src/files/path.*`, `src/shell/termtext.*`). The host tests build
+sources mail's viewer is built from (`apps/mail/proto/mime*`, `src/files/path.*`, `src/shell/termtext.*`). The host tests build
 some sources in `apps/` too (`apps/mail/*.c`, `apps/irc/irc_*.c`): a change to one needs those tests.
 
 ## The slow ext4 sweeps
@@ -67,7 +67,7 @@ longest ext4 suites (`fs_ext4`, `stage_ext4`). They are about 70% of the suite's
   `src/shell/shell.c` runs none. When it can't tell, all of them run.
 - **Every push to `main` and the nightly run do them all**, so a release's commit always has.
   What a pull request can miss is a sweep broken through a header outside `src/fs`,
-  `src/files`, `src/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
+  `src/files`, `apps/mail`, `config/lwext4`, `tests/` and `lib/`: `main`'s run shows it some 15 minutes after the
   merge. A red `main` is fixed or reverted before anything else merges.
 - The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
   each command's own tests over ext4 among them.

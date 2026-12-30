@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The program's one connection to a mail server, for account.c (IMAP) and send.c (SMTP): the calls of net/progconn_abi.h as the
-// sessions of src/mail want them. The password is the user's secret, which core 0 sends: the program never has it.
+// sessions of proto/ want them. The password is the user's secret, which core 0 sends: the program never has it.
 
 #ifndef MAIL_APP_CONN_H
 #define MAIL_APP_CONN_H
@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "mail/session.h"
+#include "proto/session.h"
 
 // For whoever asked. While it waits for the server it calls `wait`, if there is one: with `keys` also as soon as the open screen has
 // a key, and says so: `key`. True from it stops the work at the next point where that loses nothing, up to a few messages later.

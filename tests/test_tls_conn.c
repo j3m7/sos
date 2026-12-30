@@ -27,7 +27,7 @@
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
-#include "mail/starttls.h"
+#include "proto/starttls.h"
 #include "net/resolve.h"
 #include "net/route_out.h"
 #include "net/wg.h"
