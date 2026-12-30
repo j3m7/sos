@@ -62,6 +62,9 @@ needs with all of its own:
 is needed: `native -m 7M /var/bin/cc ...`. Firmware that doesn't know that wish yet gives a program started by its
 name 2 MB, too little for the compiler; there it is `native -m 4M /var/bin/cc hello.c -o hello`.
 
+A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
+`cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
+
 The math functions work out doubles in software; those for floats (`sinf`, `sqrtf`) are faster.
 
 #### The compiler compiles itself on a board
