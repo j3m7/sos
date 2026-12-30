@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/irc/irc_msg.c: lines out of a stream, lines taken apart and put together, and text made
+// apps/irc/irc_msg.c: lines out of a stream, lines taken apart and put together, and text made
 // plain.
 
 #include <string.h>
 
-#include "irc/irc_msg.h"
+#include "irc_msg.h"
 
 #include "test.h"
 

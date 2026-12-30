@@ -11,7 +11,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`mailfilter/`](mailfilter/README.md) | mail into folders, by rules |
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | [`mail/`](mail/README.md) | mail as a program, `pmail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
-| `irc/` | a small IRC client, the first program with connections of its own ([design](../docs/design/program-net.md)): for images with the test commands, no package yet |
+| [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W; no package yet |
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
@@ -43,7 +43,7 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 `PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
-On a board, `pkg pack <directory>` makes one from the same `PKG.in`, unsigned; `pkg build <directory>` runs `make <name>`
+On a board, `pkg pack <directory>` makes one from the same `PKG.in`, signed with `-s <key>`; `pkg build <directory>` runs `make <name>`
 there first, for a program in C (`man pkg`).
 
 `just packages` builds Tetris, `pmail` and `cc` first, makes all the packages, and ends with the new ones and their directory:

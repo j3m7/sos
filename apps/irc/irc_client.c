@@ -3,7 +3,7 @@
 //
 // The IRC client's state (see irc_client.h).
 
-#include "irc/irc_client.h"
+#include "irc_client.h"
 
 #include <stdarg.h>
 #include <stdio.h>

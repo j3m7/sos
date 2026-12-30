@@ -149,7 +149,7 @@ wanted = {os.path.abspath(f) for f in sys.argv[4:]}
 including = {h for h in os.environ["INCLUDING"].split("\n") if h}
 def ours(f):
     rel = os.path.relpath(f, root)
-    return (rel.startswith(("src/", "tools/host/")) and rel.endswith(".c")
+    return (rel.startswith(("src/", "tools/host/", "apps/irc/")) and rel.endswith(".c")
             and "pico-sshd" not in rel and rel != "src/ssh/sftp_wolf.c"
             and rel != "src/lua/lstrlib_sos.c")     # Lua's own code, copied (#483)
 def files(db):
@@ -269,7 +269,7 @@ if [[ ${#host[@]} -eq 0 && ${#fw[@]} -eq 0 && ${#opt[@]} -eq 0 ]]; then
 fi
 
 # The host tests' include path spells our headers tests/../src/...
-filter="^$root/(tests/\.\./)?(src|tools/host)/"
+filter="^$root/(tests/\.\./)?(src|tools/host|apps/irc)/"
 common=(--quiet "--header-filter=$filter" --extra-arg=-Wno-unknown-warning-option)
 
 # A batch of clang-tidy runs: xargs exits 0, or 123 when a run exited 1-125 (clang-tidy says 1

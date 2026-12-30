@@ -28,7 +28,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "irc/irc_msg.h"
+#include "irc_msg.h"
 
 #define IRC_LOGIN_MS   60000
 #define IRC_SILENT_MS  120000

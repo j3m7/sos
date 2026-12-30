@@ -7,6 +7,7 @@
 
 #include <wolfssl/wolfcrypt/settings.h>
 
+#include <wolfssl/wolfcrypt/coding.h>
 #include <wolfssl/wolfcrypt/ed25519.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
@@ -100,27 +101,79 @@ const char *sshsig_read(const char *text, size_t len, const char *ns, sshsig_t *
     return NULL;
 }
 
-bool sshsig_good(const sshsig_t *s, const char *ns, const void *msg, size_t len) {
-    // What is signed: the magic, the name of the use, a reserved string, the hash's name, the hash.
+#define SIGNED_MAX (MAGIC_LEN + 4 + NS_MAX + 4 + 4 + sizeof(HASH) + 4 + WC_SHA512_DIGEST_SIZE)
+
+// What is signed: the magic, the name of the use, a reserved string, the hash's name, the hash. 0: it failed.
+static size_t to_sign(const char *ns, const void *msg, size_t len, uint8_t out[SIGNED_MAX]) {
     uint8_t digest[WC_SHA512_DIGEST_SIZE];
-    uint8_t to_sign[MAGIC_LEN + 4 + NS_MAX + 4 + 4 + sizeof(HASH) + 4 + sizeof(digest)];
     if (strlen(ns) > NS_MAX || wc_Sha512Hash(msg, (word32)len, digest) != 0)
-        return false;
+        return 0;
     size_t n = MAGIC_LEN;
-    memcpy(to_sign, MAGIC, MAGIC_LEN);
-    n += put(to_sign + n, ns, strlen(ns));
-    n += put(to_sign + n, "", 0);
-    n += put(to_sign + n, HASH, sizeof(HASH) - 1);
-    n += put(to_sign + n, digest, sizeof(digest));
+    memcpy(out, MAGIC, MAGIC_LEN);
+    n += put(out + n, ns, strlen(ns));
+    n += put(out + n, "", 0);
+    n += put(out + n, HASH, sizeof(HASH) - 1);
+    n += put(out + n, digest, sizeof(digest));
+    return n;
+}
+
+bool sshsig_good(const sshsig_t *s, const char *ns, const void *msg, size_t len) {
+    uint8_t text[SIGNED_MAX];
+    size_t n = to_sign(ns, msg, len, text);
     ed25519_key key;
-    if (wc_ed25519_init(&key) != 0)
+    if (!n || wc_ed25519_init(&key) != 0)
         return false;
     int valid = 0;
     int ret = wc_ed25519_import_public(s->key, sizeof(s->key), &key);
     if (ret == 0)
-        ret = wc_ed25519_verify_msg(s->sig, sizeof(s->sig), to_sign, (word32)n, &valid, &key);
+        ret = wc_ed25519_verify_msg(s->sig, sizeof(s->sig), text, (word32)n, &valid, &key);
     wc_ed25519_free(&key);
     return ret == 0 && valid == 1;
+}
+
+// "ssh-ed25519" and `n` bytes, as a string of their own.
+static size_t put_ed25519(uint8_t *to, const uint8_t *data, size_t n) {
+    uint8_t in[4 + sizeof(KEY_TYPE) - 1 + 4 + 64];
+    size_t len = put(in, KEY_TYPE, sizeof(KEY_TYPE) - 1);
+    len += put(in + len, data, n);
+    return put(to, in, len);
+}
+
+size_t sshsig_make(const uint8_t seed[32], const uint8_t pub[32], const char *ns, const void *msg, size_t len,
+                   char text[SSHSIG_TEXT_MAX]) {
+    uint8_t signs[SIGNED_MAX], sig[64], blob[256];           // 206 bytes with the longest `ns`
+    word32 sig_len = sizeof(sig);
+    size_t n = to_sign(ns, msg, len, signs);
+    ed25519_key key;
+    if (!n || wc_ed25519_init(&key) != 0)
+        return 0;
+    int ret = wc_ed25519_import_private_key(seed, 32, pub, 32, &key);
+    if (ret == 0)
+        ret = wc_ed25519_sign_msg(signs, (word32)n, sig, &sig_len, &key);
+    wc_ed25519_free(&key);
+    if (ret != 0)
+        return 0;
+    memcpy(blob, MAGIC "\0\0\0\1", MAGIC_LEN + 4);
+    n = MAGIC_LEN + 4;
+    n += put_ed25519(blob + n, pub, 32);
+    n += put(blob + n, ns, strlen(ns));
+    n += put(blob + n, "", 0);
+    n += put(blob + n, HASH, sizeof(HASH) - 1);
+    n += put_ed25519(blob + n, sig, sizeof(sig));
+    char *b64 = text + SSHSIG_TEXT_MAX - B64_MAX;           // the lines stay before what is still to be read
+    word32 b64_len = B64_MAX;
+    if (Base64_Encode_NoNl(blob, (word32)n, (byte *)b64, &b64_len) != 0)
+        return 0;
+    size_t at = sizeof(ARMOR_BEGIN) - 1;
+    memcpy(text, ARMOR_BEGIN, at);
+    for (size_t i = 0; i < b64_len; i += 70) {          // ssh-keygen's lines
+        size_t part = b64_len - i < 70 ? b64_len - i : 70;
+        memmove(text + at, b64 + i, part);
+        at += part;
+        text[at++] = '\n';
+    }
+    memcpy(text + at, ARMOR_END "\n", sizeof(ARMOR_END "\n"));
+    return at + sizeof(ARMOR_END);
 }
 
 // --- the trusted keys ---------------------------------------------------------------------------

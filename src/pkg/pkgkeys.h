@@ -42,6 +42,9 @@ typedef struct {
 void pkgkeys_judge(const pkgkeys_t *k, const char *sig, size_t sig_len, const char *text, size_t len,
                    pkgsig_verdict_t *v);
 
+// As ssh-keygen -l shows it.
+void pkgkeys_fingerprint(const uint8_t key[32], char *out, size_t cap);
+
 // `pkg key [add <file> | remove <name>]`; argv[0] is "key". False: not one of these, and nothing was done.
 bool pkgkeys_command(shell_t *sh, int argc, char **argv);
 

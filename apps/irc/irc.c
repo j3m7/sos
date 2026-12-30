@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// irc-app [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
+// irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
 //
-// IRC as a program: the firmware's own session and conversations (src/irc/), over the calls on connections and the
-// screen's. It is the first client of those calls (docs/design/program-net.md §10, step 4), and small: no colours, no
-// list of conversations, nothing kept. The password is the user's secret of that name (`secret add`), which core 0
+// IRC as a program: its session and conversations (irc_session.c, irc_client.c), over the calls on connections and the
+// screen's. It was the first client of those calls (docs/design/program-net.md §10, step 4), and is small: no colours,
+// no list of conversations, nothing kept. The password is the user's secret of that name (`secret add`), which core 0
 // sends: the program never has it.
 
 #include <errno.h>
@@ -16,7 +16,7 @@
 #include <time.h>
 
 #include "core/utf8cut.h"
-#include "irc/irc_client.h"
+#include "irc_client.h"
 #include "net/progconn_abi.h"
 #include "files/openfiles_abi.h"
 #include "native/abi.h"
@@ -370,7 +370,7 @@ static bool step(const char *nick, const char *user, bool *started, bool *ready)
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: irc-app [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]\n");
+    fprintf(stderr, "usage: irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]\n");
     return 2;
 }
 
@@ -407,7 +407,7 @@ int main(int argc, char **argv) {
         (secret && strlen(secret) >= sizeof login.name))
         return usage();
     if (user && to.flags == SOS_CONN_PLAIN) {
-        fprintf(stderr, "irc-app: a password is sent over TLS only: leave out -p or -u\n");
+        fprintf(stderr, "irc: a password is sent over TLS only: leave out -p or -u\n");
         return 2;
     }
     strcpy(to.host, host);
@@ -418,7 +418,7 @@ int main(int argc, char **argv) {
         login.before = (uint16_t)(strlen(user) + 2);
     }
     if (screen_open(NULL, NULL) < 0) {
-        perror("irc-app: screen");
+        perror("irc: screen");
         return 1;
     }
     irc_client_init(&client, lines, sizeof lines);
@@ -460,7 +460,7 @@ int main(int argc, char **argv) {
     }
     screen_close();
     if (why[0]) {
-        fprintf(stderr, "irc-app: %s: %s\n", host, why);
+        fprintf(stderr, "irc: %s: %s\n", host, why);
         return 1;
     }
     return 0;

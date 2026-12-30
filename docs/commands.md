@@ -189,7 +189,6 @@ pasted are left out.
 | `who` | any | who is logged in, and who is in the chat ([page](../man/who.txt)) |
 | `wall <message>` | any | send a message to every other shell ([page](../man/wall.txt)) |
 | `chat` | any | talk with the others in the chat room ([page](../man/chat.txt)) |
-| `irc`<br>`irc setup \| show \| forget`<br>`irc [-p] [-u <account>] -n <nickname> <server>[:<port>]` | any | chat on an IRC server ([page](../man/irc.txt)) |
 
 ## Configuration
 
@@ -284,7 +283,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `pkg install [-f] <name>...`<br>`pkg install [-f] [--unsigned] <archive>...`<br>`pkg update [<name>...]`<br>`pkg available [<text>]`<br>`pkg remove <name>...`<br>`pkg list`<br>`pkg info <name>\|<archive>`<br>`pkg key [add <file> \| remove <name>]`<br>`pkg pack [-f] [<directory>]`<br>`pkg build [-f] [<directory>]` | any | install, update and remove packages: apps with what they need ([page](../man/pkg.txt)) |
+| `pkg install [-f] <name>...`<br>`pkg install [-f] [--unsigned] <archive>...`<br>`pkg update [<name>...]`<br>`pkg available [<text>]`<br>`pkg remove <name>...`<br>`pkg list`<br>`pkg info <name>\|<archive>`<br>`pkg key [add <file> \| remove <name> \| new <file> [<name>]]`<br>`pkg pack [-f] [-s <key>] [<directory>]`<br>`pkg build [-f] [-s <key>] [<directory>]` | any | install, update and remove packages: apps with what they need ([page](../man/pkg.txt)) |
 
 ## Editor
 

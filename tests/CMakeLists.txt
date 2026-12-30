@@ -55,7 +55,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA MAIL HTTPD WIREGUARD IRC NATIVE PYTHON AP FORWARD)
+foreach(f LUA MAIL HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
@@ -1579,39 +1579,22 @@ target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/l
 target_compile_definitions(test_chat_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CHAT_PSRAM=1)
 add_test(NAME chat_psram COMMAND test_chat_psram)
 
-# src/irc/irc_msg.c: IRC's lines and text (#949).
-add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
-target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src)
+# The irc program's parts that are pure C (apps/irc; its screen and loop: apps/irc/tests/test.sh, in the emulator).
+# irc_msg.c: IRC's lines and text (#949).
+add_executable(test_irc_msg test_irc_msg.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_irc_msg PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_msg COMMAND test_irc_msg)
-# src/irc/irc_session.c: the login, PING, the sending rate, against a scripted server.
-add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+# irc_session.c: the login, PING, the sending rate, against a scripted server.
+add_executable(test_irc_session test_irc_session.c ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c
     ${SOS_ROOT}/src/shell/termtext.c)
-target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src)
+target_include_directories(test_irc_session PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_session COMMAND test_irc_session)
-# src/irc/irc_client.c: messages shown, typed lines sent, the conversations.
-set(IRC_CLIENT_SRC ${SOS_ROOT}/src/irc/irc_client.c ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c
+# irc_client.c: messages shown, typed lines sent, the conversations.
+set(IRC_CLIENT_SRC ${SOS_ROOT}/apps/irc/irc_client.c ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c
     ${SOS_ROOT}/src/shell/termtext.c)
 add_executable(test_irc_client test_irc_client.c ${IRC_CLIENT_SRC})
-target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src)
+target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_client COMMAND test_irc_client)
-# src/irc/irc_view.c: its screen, on a terminal emulator.
-set(IRC_VIEW_SRC ${SOS_ROOT}/src/irc/irc_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/prompt.c
-    ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c)
-add_executable(test_irc_view test_irc_view.c ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
-target_include_directories(test_irc_view PRIVATE ${SOS_ROOT}/src)
-add_test(NAME irc_view COMMAND test_irc_view)
-add_executable(test_irc_conf test_irc_conf.c ${SOS_ROOT}/src/irc/irc_conf.c ${SOS_ROOT}/src/irc/irc_msg.c
-    ${SOS_ROOT}/src/shell/termtext.c)
-target_include_directories(test_irc_conf PRIVATE ${SOS_ROOT}/src)
-add_test(NAME irc_conf COMMAND test_irc_conf)
-# src/irc/irc_cmd.c: the command, over a scripted connection and the real full-screen host and list.
-add_executable(test_irc_cmd test_irc_cmd.c ${SOS_ROOT}/src/irc/irc_cmd.c ${SOS_ROOT}/src/irc/irc_conf.c
-    ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC} ${SOS_ROOT}/src/edit/fshost.c ${SOS_ROOT}/src/edit/fslist.c
-    ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/tzshow.c
-    ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
-target_include_directories(test_irc_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_irc_cmd PRIVATE -Wl,--wrap=heap_zalloc_in)
-add_test(NAME irc_cmd COMMAND test_irc_cmd)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
 # and cleanup, with the real shell_core.c (its shell_rebind() and friends); commands are faked.
@@ -1910,16 +1893,14 @@ if (TARGET wolfcrypt_host AND OpenSSL_FOUND)
     target_link_libraries(test_mailseal PRIVATE wolfcrypt_host)
     add_test(NAME mailseal COMMAND test_mailseal)
 
-    # `irc setup` (src/irc/irc_setup.c): the settings file, and its password sealed as mail's are.
-    add_executable(test_irc_setup test_irc_setup.c ${SOS_ROOT}/src/irc/irc_setup.c
-        ${SOS_ROOT}/src/irc/irc_store.c ${SOS_ROOT}/src/irc/irc_secret.c ${SOS_ROOT}/src/irc/irc_conf.c
-        ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/mail/mailkey.c
+    # src/mail/mailkey.c: the keys that seal the users' ssh keys and secrets.
+    add_executable(test_mailkey test_mailkey.c ${SOS_ROOT}/src/mail/mailkey.c
         ${SOS_ROOT}/src/mail/mailseal.c ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c
         ${SOS_ROOT}/src/core/seal.c ${SOS_ROOT}/src/core/keyprov.c ${SOS_ROOT}/src/core/rootsecret.c
-        ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
-    target_include_directories(test_irc_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_link_libraries(test_irc_setup PRIVATE wolfcrypt_host)
-    add_test(NAME irc_setup COMMAND test_irc_setup)
+        ${SOS_ROOT}/src/files/path.c)
+    target_include_directories(test_mailkey PRIVATE ${SOS_ROOT}/src)
+    target_link_libraries(test_mailkey PRIVATE wolfcrypt_host)
+    add_test(NAME mailkey COMMAND test_mailkey)
 
     # `secret` (src/core/secrets.c): the users' secrets for servers, sealed as mail's passwords are.
     add_executable(test_secrets test_secrets.c ${SOS_ROOT}/src/core/secrets.c ${SOS_ROOT}/src/mail/mailkey.c
@@ -3313,10 +3294,13 @@ sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_R
 # src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
-        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/shell/glob.c
+        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/pkg/opensshkey.c ${SOS_ROOT}/src/pkg/bcryptkdf.c
+        ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
         ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    # Slow by design, and the sanitizers make it ten times slower.
+    set_source_files_properties(${SOS_ROOT}/src/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)
     add_executable(test_pkg test_pkg.c ${PKG_SRC})
     target_include_directories(test_pkg PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_pkg PRIVATE wolfcrypt_host)
@@ -3325,7 +3309,7 @@ if (TARGET wolfcrypt_host)
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
-        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
+        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
@@ -3334,10 +3318,11 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
         stub_shell_waits.c stub_rm_cwd.c)
     target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400)
+    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
     set(PKG_ERRORS io_errors=an_update_with_an_io_error no_memory=an_update_short_of_memory
-        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error)
+        no_room=an_update_with_no_room removal_errors=a_removal_with_an_error
+        signing=signed_here,not_signed_and_why,a_key_stopped_anywhere,a_key_with_an_error,signing_stopped_anywhere)
     sos_split_test(pkg_cmd test_pkg_cmd ${PKG_ERRORS})
     # The apps' own packages: made by apps/pack.py, signed by ssh-keygen, installed by the command.
     add_test(NAME pkg_packed COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/pkg-packed.sh $<TARGET_FILE:test_pkg_cmd>)
@@ -3411,10 +3396,12 @@ if (TARGET micropython_host)                        # any script: compiler, inte
         endif()
     endforeach()
 endif()
-sos_fuzz(irc_msg ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
-sos_fuzz(irc_session ${SOS_ROOT}/src/irc/irc_session.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
-sos_fuzz(irc_conf ${SOS_ROOT}/src/irc/irc_conf.c ${SOS_ROOT}/src/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
-sos_fuzz(irc_client ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
+sos_fuzz(irc_msg ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_session ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
+sos_fuzz(irc_client ${IRC_CLIENT_SRC})
+sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)
+sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
+sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(mail_account ${SOS_ROOT}/src/mail/account.c ${SOS_ROOT}/src/mail/draft.c)
 sos_fuzz(mail_folder ${SOS_ROOT}/src/mail/folder.c ${SOS_ROOT}/src/mail/mutf7.c ${SOS_ROOT}/src/shell/termtext.c

@@ -51,7 +51,7 @@ named() {
     while IFS= read -r s; do
         # Not a file: one the change removes, or a dependency's (${SDCARD_DIR}/src/crc.c).
         if [[ -f $s ]]; then sources+=("$s"); fi
-    done < <(grep -E '^[-+]' <<<"$1" | grep -oE 'src/[A-Za-z0-9_/.-]+\.c\b' | sort -u)
+    done < <(grep -E '^[-+]' <<<"$1" | grep -oE '(src|apps/irc)/[A-Za-z0-9_/.-]+\.c\b' | sort -u)
 }
 full='' how=changed
 [[ ${#removed[@]} -eq 0 ]] || full=${removed[0]} how=removed
@@ -75,13 +75,13 @@ for f in "${changed[@]}"; do
         .clang-tidy | tools/tidy.sh | tools/tidy-reads.py | tools/tidy-changed.sh | \
         */CMakeLists.txt | CMakePresets.json | cmake/* | lib/*)
             full=$f how=changed ;;
-        src/*.h | tools/host/*.h | config/*.h | tests/*.h)
+        src/*.h | apps/irc/*.h | tools/host/*.h | config/*.h | tests/*.h)
             headers+=("$f") ;;
         *.h)        # anywhere else: what includes it isn't scanned for, so everything
             full=$f how=changed ;;
         config/*)
             full=$f how=changed ;;
-        src/*.c | tools/host/*.c)
+        src/*.c | apps/irc/*.c | tools/host/*.c)
             sources+=("$f") ;;
     esac
 done

@@ -49,4 +49,4 @@ EXAMPLES
     sign sos.bin sos-signed.bin sos-sign.pem
 
 SEE ALSO
-    sign, verify, bootkey, update, secret
+    sign, verify, bootkey, update, secret, pkg
