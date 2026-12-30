@@ -77,8 +77,9 @@ struct pipeline {
     pipe_stage_t *first;        // the filters, or NULL when the line has none
     bool done;                  // a stage closed the stream (head) or the capture is full: drop
                                 // what follows, end the producer
-    bool failed;                // a command of the line failed (shell_job_failed()): a tee or
-                                // `>` file says, at the end, that it is incomplete
+    bool failed;                // a command of the line failed (shell_job_failed())
+    bool broken;                // ... or was stopped, before its output's end: a tee or `>` file says, at
+                                // the end, that it is incomplete (not after shell_job_failed_whole())
     bool file_before;           // a file stage sits earlier in the line (between two commands):
                                 // head here doesn't end the line, which drains into the file
     bool discard;               // ... and has shut: what comes is dropped, the line goes on
@@ -215,7 +216,7 @@ typedef struct {
     char *buf;                  // HEAP_EDIT
     size_t cap, off, len;       // the bytes waiting are buf[off .. off + len)
     bool end;                   // the writer has ended: nothing more comes
-    bool failed;                // ... and failed, or was stopped (the reader gets PIPE_IN_FAILED)
+    bool failed;                // ... before its output's end (the reader gets PIPE_IN_FAILED)
     bool discard;               // the reader has ended: what is written goes nowhere
     bool over;                  // a write didn't fit even at SHELL_PIPE_MAX
 } pipe_ring_t;

@@ -691,8 +691,8 @@ host's wolfCrypt by `tests/test_selftest.c`).
   recorded as FAIL), and one log line sums the tier up with its time. `health_poll()`, after
   `sensors_poll()` in the main loop, does at most one step of one background check per pass,
   the most overdue first; a check with more work returns `HEALTH_MORE` and is stepped again on
-  later passes. `health run` and `health full` are a shell job over `health_job_step()`, with a
-  budget per call (20 ms); while it runs, `health_poll()` starts nothing, and starting it
+  later passes. `health run` and `health full` are a shell job (`src/shell/health_job.c`) over
+  `health_job_step()`, with a budget per call (20 ms); while it runs, `health_poll()` starts nothing, and starting it
   cancels a background check that was part-way through, so a check's state has one owner.
 - **Results and logging:** the latest result counts. A change of status is logged at `kern`:
   FAIL at err, WARN at warning, back to PASS at notice (`(was FAIL 3 min ago)`). NONE to PASS

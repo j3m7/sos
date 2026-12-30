@@ -656,7 +656,7 @@ static void tee_end(pipe_stage_t *st) {
     tee_finish(t, true);
     if (err)
         tee_say(t, err);
-    else if (st->pipe->failed)              // a command of the line failed
+    else if (st->pipe->broken)              // the output of a command of the line was cut
         tee_incomplete(t);
 }
 
@@ -801,7 +801,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
     p->done = p->discard = p->file_before = p->drain = false;
-    p->failed = false;          // a failure of an earlier line without stages must not linger
+    p->failed = p->broken = false;      // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     p->sh = sh;

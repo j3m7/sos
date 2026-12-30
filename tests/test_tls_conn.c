@@ -396,6 +396,8 @@ TEST(reads_in_a_row_share_a_pass) {
 static void stream(uint32_t window, int len, int pad, int records, int *most, int *passes) {
     static char data[16384], got[16384];
     srv = yield_server_new(chain, 3, false);
+    if (pad)
+        yield_server_pad(srv, pad);
     tls_opts_t o = {.rx_window = window};
     tls_conn_t *c = tls_open_ex(YIELD_HOST, 443, &o, 20000, TLS_USER);
     CHECK_EQ(tls_poll(c), TLS_CONNECTING);
@@ -404,9 +406,7 @@ static void stream(uint32_t window, int len, int pad, int records, int *most, in
     works(c);
     CHECK_EQ(tls_read(c, got, sizeof(got)), 0);
     const tcpwnd_size_t open = tcp.pcb.rcv_wnd;         // the window with nothing waiting
-    if (pad)
-        yield_server_pad(srv, pad);
-    int64_t sent = 0, had = 0, want = (int64_t)len * records;
+    int64_t on_wire = 0, sent = 0, had = 0, want = (int64_t)len * records;
     *most = *passes = 0;
     for (; had < want && *passes < 10 * records; ++*passes, pass++) {
         int64_t before = had;
@@ -416,6 +416,7 @@ static void stream(uint32_t window, int len, int pad, int records, int *most, in
                 int n = yield_server_take(srv, rec, room < (int)sizeof(rec) ? room : (int)sizeof(rec));
                 if (n > 0) {
                     arrive(rec, (size_t)n);
+                    on_wire += n;
                 } else if (sent < want) {
                     for (int i = 0; i < len; i++)
                         data[i] = (char)((sent + i) * 7);
@@ -443,16 +444,18 @@ static void stream(uint32_t window, int len, int pad, int records, int *most, in
             *most = in_pass;
     }
     CHECK_EQ(had, want);
+    CHECK(on_wire >= (int64_t)(len > pad ? len : pad) * records);       // the padding was there
     close_it(c);
 }
 
-// Records with data count in a pass too, and the rest comes in the next ones.
+// Records with data count in a pass too, and the rest comes in the next ones. Of the largest, four:
+// 64 KB, and what the pass before had of one.
 TEST(data_records_share_a_pass) {
     // The small window holds less than one large record, so there each waits for the rest of it.
     static const struct { uint32_t window; int len, pad, records, most, passes; } t[] = {
-        {0, 1, 0, 2000, 32, 63},      {0, 1, 2048, 2000, 32, 63},     {0, 1, 16384, 300, 32, 10},
+        {0, 1, 0, 2000, 32, 63},      {0, 1, 2048, 2000, 32, 65},     {TCP_WND, 1, 16384, 300, 4, 77},
         {0, 200, 0, 2000, 32, 63},    {TCP_WND, 1400, 0, 1000, 32, 32},
-        {0, 16384, 0, 100, 1, 101},   {TCP_WND, 16384, 0, 100, 32, 101},
+        {0, 16384, 0, 100, 1, 101},   {TCP_WND, 16384, 0, 100, 4, 27},
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         int most, passes;
