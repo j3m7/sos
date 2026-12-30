@@ -355,10 +355,10 @@ uint32_t ext4_num_base_meta_clusters(struct ext4_sblock *s,
 
 	uint32_t clustersize = 1024 << ext4_get32(s, log_cluster_size);
 	uint32_t cluster_ratio = clustersize / ext4_sb_get_block_size(s);
-	uint32_t v =
-	    (num + cluster_ratio - 1) >> ext4_get32(s, log_cluster_size);
 
-	return v;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): it was shifted by the
+	 * cluster size's exponent, not the ratio's. */
+	return (num + cluster_ratio - 1) / cluster_ratio;
 }
 
 /**

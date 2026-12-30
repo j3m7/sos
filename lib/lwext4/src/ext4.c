@@ -2421,9 +2421,22 @@ int ext4_fread(ext4_file *file, void *buf, size_t size, size_t *rcnt)
 	/*Sync file size*/
 	file->fsize = ext4_inode_get_size(sb, ref.inode);
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): at the end, or past it
+	 * when the file was cut since. */
+	if (file->fpos >= file->fsize) {
+		r = EOK;
+		goto Finish;
+	}
+
 	block_size = ext4_sb_get_block_size(sb);
 	size = ((uint64_t)size > (file->fsize - file->fpos))
 		? ((size_t)(file->fsize - file->fpos)) : size;
+
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): as for a write. */
+	if (file->fpos + size > (uint64_t)EXT_MAX_BLOCKS * block_size) {
+		r = EIO;
+		goto Finish;
+	}
 
 	iblock_idx = (uint32_t)((file->fpos) / block_size);
 	iblock_last = (uint32_t)((file->fpos + size) / block_size);
@@ -2644,7 +2657,7 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	uint32_t block_size;
 
 	uint32_t fblock_count;
-	ext4_fsblk_t fblk;
+	ext4_fsblk_t fblk = 0;
 	ext4_fsblk_t fblock_start;
 
 	struct ext4_inode_ref ref;
@@ -2706,6 +2719,17 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 		return EINVAL;
 	}
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the format numbers a
+	 * file's blocks with 32 bits. */
+	const uint64_t most = (uint64_t)EXT_MAX_BLOCKS * block_size;
+	if (file->fsize > most || size > most - file->fpos) {
+		r = file->fsize > most ? EIO : EFBIG;
+		ext4_fs_put_inode_ref(&ref);
+		ext4_trans_abort(file->mp);
+		EXT4_MP_UNLOCK(file->mp);
+		return r;
+	}
+
 	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the file ends where this
 	 * write ends, or before: behind its last bytes nothing needs keeping. */
 	const bool to_end = file->fpos + size >= file->fsize;
@@ -2754,7 +2778,9 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 	fblock_count = 0;
 	while (size >= block_size) {
 
-		while (iblk_idx < iblock_last) {
+		/* Changed by SOS: whole blocks of the request's rest. */
+		while (iblk_idx < iblock_last &&
+		       fblock_count < size / block_size) {
 			r = ext4_write_room(&ref, iblk_idx, ifile_blocks,
 					    first, &ends, &tree);
 			if (r == ENOSPC) {
@@ -2778,8 +2804,13 @@ int ext4_fwrite(ext4_file *file, const void *buf, size_t size, size_t *wcnt)
 				if (r != EOK || rr != EOK)
 					break;
 			} else {
+				const uint32_t here = iblk_idx;
 				rr = ext4_fs_append_inode_dblk(&ref, &fblk,
 							       &iblk_idx);
+				if (rr == EOK && iblk_idx != here)
+					r = EIO;	/* not where it writes */
+				if (r != EOK)
+					break;
 				if (rr != EOK) {
 					/* Unable to append more blocks. But
 					 * some block might be allocated already
