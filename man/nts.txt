@@ -5,7 +5,7 @@ SYNOPSIS
     nts
     nts ke
     nts ke <host>      (root)
-    nts query
+    nts query          (root)
 
 DESCRIPTION
     For diagnosing time sync. 'nts' shows the last key exchange (cookies held,

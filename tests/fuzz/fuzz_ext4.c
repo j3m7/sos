@@ -78,7 +78,10 @@ static void list(const char *dir)
     uint8_t type;
     char name[256];
     for (int i = 0; i < 400; i++) {
-        if (ext4_dir_entry_after(MP, dir_ino, i == 0, &major, &minor, &ino, &type, name) != EOK)
+        int r = ext4_dir_entry_after(MP, dir_ino, i == 0, &major, &minor, &ino, &type, name);
+        if (r == EAGAIN)                        // past many empty leaves: on from there
+            continue;
+        if (r != EOK)
             break;
     }
 }
