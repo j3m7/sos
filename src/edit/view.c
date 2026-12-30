@@ -84,6 +84,8 @@ static void view_key(fshost_t *h, void *self, int key) {
     case PAGER_NONE:
         break;
     }
+    if (pager_keys_wait(&v->pg))            // the keys after this one: in the next pass
+        fshost_pass_full(h);
 }
 
 // The view and its memory, at the end or when it can't start.
@@ -133,9 +135,8 @@ static uint64_t view_step(fshost_t *h, void *self) {
         fshost_close(h, 0);
         return FSHOST_NOW;
     }
-    if (pager_busy(&v->pg))
-        pager_step(&v->pg, shell_now_us());
-    return v->live || pager_busy(&v->pg) ? FSHOST_NOW : FSHOST_NONE;
+    pager_step(&v->pg, shell_now_us());
+    return v->live || pager_busy(&v->pg) || pager_moving(&v->pg) ? FSHOST_NOW : FSHOST_NONE;
 }
 
 // Closing: the command goes first, silently, with its text, while the pager is still on screen.
@@ -150,6 +151,10 @@ static void view_stop(fshost_t *h, void *self, bool cancel) {
     }
 }
 
+static bool view_keys_wait(void *self) {
+    return pager_keys_wait(&((view_t *)self)->pg);
+}
+
 static void view_resize(void *self, int rows, int cols) {
     pager_resize(&((view_t *)self)->pg, rows, cols);
 }
@@ -159,8 +164,10 @@ static void view_log_waiting(void *self, int n) {
 }
 
 static const fsview_ops_t view_ops = {
+    .ctrl_c_first = true,
     .key = view_key,
     .step = view_step,
+    .keys_wait = view_keys_wait,
     .resize = view_resize,
     .log_waiting = view_log_waiting,
     .stop = view_stop,
@@ -187,6 +194,10 @@ static bool run(shell_t *sh, view_t *v, const char *name, pager_source_t src) {
         fshost_discard(h);
         return false;
     }
+#if SOS_HAVE_FILES
+    if (v->file_open)                       // the card: a pass reads its share and no more
+        v->pg.pass_read = PAGER_PASS_READ;
+#endif
     fshost_run(h, sh, &view_ops, v, &v->pg.scr, &v->pg.prompt);
     return true;
 }

@@ -2,17 +2,18 @@ NAME
     rm - delete files, empty directories, or with -r directory trees
 
 SYNOPSIS
-    rm [-v] <path>...
-    rm -r [-v] <path>...
+    rm [-fv] <path>...
+    rm -r [-fv] <path>...
 
 DESCRIPTION
     Deletes each path in turn: the file, or the directory if it is empty. A
-    directory with something in it is refused ("directory not empty"); with
-    -r it goes with everything in it, depth first, without asking (as on
-    Unix). On a file, 'rm -r' is plain rm. -v prints each entry as it is
-    deleted. Plain rm says why it can't: 'directory not empty', 'read-only'
-    (a file or directory with the read-only attribute, set elsewhere), or
-    'in use by another command'.
+    directory with something in it is refused ("directory not empty"); with -r
+    it goes with everything in it, depth first, without asking (as on Unix).
+    On a file, 'rm -r' is plain rm. -v prints each entry as it is deleted.
+    With -f a path that isn't there is no failure and nothing is said of it;
+    rm never asks, with or without -f. Plain rm says why it can't: 'directory
+    not empty', 'read-only' (a file or directory with the read-only attribute,
+    set elsewhere), or 'in use by another command'.
 
     A path that is refused or can't go is reported and the rest are still
     deleted; the command then fails. A path deleted before rm reaches it

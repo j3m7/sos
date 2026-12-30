@@ -19,6 +19,8 @@ void user_command(shell_t *sh, char *args);
 void group_command(shell_t *sh, char *args);
 // `id [<user>]`: the uid, gid and groups
 void id_command(shell_t *sh, char *args);
+void whoami_command(shell_t *sh, int argc, char **argv);
+void groups_command(shell_t *sh, int argc, char **argv);
 // `config reset` (shell.c), before the users are erased: every user's Lua script is stopped and
 // every credential record becomes "nobody"'s, so that nothing runs on as a uid a new user will be
 // given (the uids start over: docs/design/permissions.md §8). The sessions end at sshd's next

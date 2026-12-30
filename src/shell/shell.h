@@ -50,6 +50,9 @@ typedef struct {
     bool (*line_waits)(void *ctx);
     // read(), but not held back while output is queued: for the Ctrl-C behind a line that waits. NULL: read().
     int (*read_ahead)(void *ctx, char *buf, int len);
+    // If `c` waits in the input the channel holds: drop everything up to and including its last one and
+    // say so. For a Ctrl-C further back than the type-ahead has room for. NULL: that one waits its turn.
+    bool (*drop_to)(void *ctx, char c);
     // The wake classes (core/loopwake.h) that come when write_space() has more room: an SSH
     // session's WAKE_SSH_ROOM(slot). NULL: none, so a job short of room waits SHELL_ROOM_WAIT_US.
     uint32_t (*room_wake)(void *ctx);
@@ -230,6 +233,7 @@ typedef struct {
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
     bool whole;                 // ... from shell_job_failed_whole(), now
+    bool misused;               // ... from shell_job_misused()
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -243,6 +247,7 @@ typedef struct {
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
                                 // shell_job_owner()); 0: not yet
     shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
+    bool ctrl_c_first;          // shell_raw_ctrl_c_first()
     uint8_t elevated;           // the line acts as root, whoever logged in (docs/design/sudo.md §5.1):
                                 // shell_uid(). It goes with the line, never to the next one. 0: no;
                                 // else SHELL_ELEVATED or SHELL_ELEVATED_LEFT
@@ -406,7 +411,7 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
-    bool raw_full;              // shell_raw_pass_full() was called in this pass
+    bool raw_full;              // shell_raw_pass_full(): no more keys for the job in this pass
     shell_ahead_t ahead;        // input typed while a job ran
     shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
@@ -940,6 +945,13 @@ static inline void shell_job_failed_whole(shell_t *sh) {
     shell_job_failed(sh);
     sh->job.whole = false;
 }
+// The same for a line typed wrong for SOS, whose command did nothing: an option it doesn't have, a word
+// too many or missing, a value that isn't one. Not for a file that isn't there, no permission, memory or
+// card: those ran and failed. The command has said it and its usage (shell_eprintf()).
+static inline void shell_job_misused(shell_t *sh) {
+    sh->job.misused = true;
+    shell_job_failed(sh);
+}
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);
@@ -962,8 +974,12 @@ int shell_read_bytes(shell_t *sh, void *buf, size_t len);
 // that can go on (not one paused at its held-output limit). What keeps a detached shell alive.
 bool shell_busy(const shell_t *sh);
 // From a full-screen program's key handler: it has done a pass's work. The keys not yet given to it
-// wait for the next pass, which comes at once, in the order typed.
+// wait for the next pass, which comes at once, in the order typed. From its step: the next pass
+// gives it none before the step. A pass that has given keys for 100 ms ends so by itself.
 void shell_raw_pass_full(shell_t *sh);
+// For the running full-screen program: Ctrl-C ends it or what it does, so one typed behind keys that
+// still wait is given to it at once, and they are dropped. Off when it starts.
+void shell_raw_ctrl_c_first(shell_t *sh, bool on);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
 // KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
 void shell_raw_key(shell_t *sh, int key);

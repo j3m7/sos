@@ -318,6 +318,8 @@ static bool ping_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {               // Ctrl-C, or the session ended (output then goes nowhere)
         if (r->state != P_RESOLVING)
             summary(sh, r);
+        if (!r->stats.received)     // no answer until then: failed, as on Linux
+            shell_job_failed_whole(sh);
         run_free(r);
         return false;
     }
@@ -416,7 +418,7 @@ void ping_command(shell_t *sh, char *args) {
     const char *bad = ping_parse_args(args, &host, &count);
     if (bad) {
         shell_eprintf(sh, "%s\n", bad);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *err;

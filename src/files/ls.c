@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// ls [-aAlhF1] [<path>...]: laid out as GNU ls does. Names alone, sorted, in columns on a terminal
+// ls [-aAlnhFdtSr1] [<path>...]: laid out as GNU ls does. Names alone, sorted, in columns on a terminal
 // and one a line into a pipe or a file; -l a line each with mode, owner, group, size and date, in
 // columns as wide as what is in them. The paths that are files come first, together, then each
 // directory, under a `<path>:` heading when there are several paths. A path that can't be listed
 // is reported and the rest still listed; the job then ends as failed.
+//
+// -t (the newest first) and -S (the largest) sort the paths typed too, files and directories each among
+// themselves; the same time or size: by name. -r turns any order round.
 //
 // Sorting and columns need a directory's entries at once, so they are read into memory (bulk: the
 // PSRAM pool where there is one) and the directory is closed before anything is printed. When the
@@ -36,9 +39,11 @@
 #include "fs/fs.h"
 #include "shell/charwidth.h"
 #include "shell/glob.h"
+#include "shell/options.h"
+#include "shell/progline.h"
 #include "time/tzshow.h"
 
-#define USAGE        "ls [-aAlhF1] [<path>...]"
+#define USAGE        "ls [-aAlnhFdtSr1] [<path>...]"
 #define PATH_LEN     256        // a path of up to 255 bytes, and its NUL
 #define LS_LINE_MAX  (PATH_LEN + TZSHOW_LEN + 128)  // -l's columns and a name; a message
 #define STEP_US      20000      // work per job step before letting the main loop run
@@ -51,9 +56,14 @@
 #define LS_GAP       2u         // blanks between two columns
 #define LS_RECENT_S  (31556952 / 2)     // GNU's six months: an older date shows its year
 
-typedef struct {
+typedef struct {                // what -t and -S sort by
     uint64_t size;
     int64_t mtime;
+    uint32_t nsec;
+} ls_key_t;
+
+typedef struct {
+    ls_key_t key;
     uint16_t mode, uid, gid;
     uint16_t cols;              // the terminal columns of the name, and of -F's mark
     uint8_t kind;               // fs_kind_t
@@ -82,6 +92,10 @@ typedef struct {
     bool open;                  // dir is names[next]'s
     bool all, dots;             // -a or -A: names with a leading '.'; -a: "." and ".." too
     bool lng, human, mark;      // -l, -h, -F
+    bool ids, self;             // -n: owners as numbers; -d: a directory itself, not what is in it
+    bool reverse;               // -r
+    char by;                    // 't', 'S', or 0: by name
+    ls_key_t *keys;             // with `by`: names[]'s own
     bool columns;               // names in columns: on a terminal, without -l or -1
     bool shown;                 // something was listed: a blank line before a heading
     bool parts;                 // the message about a listing in parts was given
@@ -110,6 +124,28 @@ __attribute__((weak)) int64_t ls_now(void) {
 }
 
 // --- what is kept --------------------------------------------------------------------------------
+
+static ls_key_t key_of(const fs_stat_t *st) {
+    return (ls_key_t){st->size, st->mtime.sec, st->mtime.nsec};
+}
+
+// The order things are listed in: below 0, a comes before b.
+static int order(const ls_job_t *j, const char *a, const ls_key_t *ka, const char *b,
+                 const ls_key_t *kb) {
+    int c = 0;
+    if (j->by == 't')
+        c = ka->mtime != kb->mtime ? (ka->mtime > kb->mtime ? -1 : 1)
+            : ka->nsec != kb->nsec ? (ka->nsec > kb->nsec ? -1 : 1) : 0;
+    else if (j->by == 'S')
+        c = ka->size != kb->size ? (ka->size > kb->size ? -1 : 1) : 0;
+    if (!c)
+        c = glob_compare(a, b);
+    return j->reverse ? -c : c;
+}
+
+static int entry_order(const ls_job_t *j, const ls_entry_t *a, const ls_entry_t *b) {
+    return order(j, a->name, &a->key, b->name, &b->key);
+}
 
 // The terminal columns a name takes. A byte that isn't UTF-8 counts as one.
 static unsigned name_columns(const char *s) {
@@ -174,31 +210,6 @@ static bool room_for(ls_job_t *j, size_t name_len) {
     return true;
 }
 
-// -h: a size in units of 1024 as GNU ls has it, rounded up: "120", "4.0K", "13M".
-static void human_size(uint64_t size, char *buf, size_t len) {
-    static const char units[] = "KMGTPE";
-    if (size < 1024) {
-        snprintf(buf, len, "%u", (unsigned)size);
-        return;
-    }
-    uint64_t div = 1024;
-    unsigned u = 0;
-    for (; size / div >= 1024; div *= 1024)
-        u++;
-    unsigned whole = (unsigned)(size / div);
-    uint64_t rest = size % div;                 // under 2^60: ten times it fits
-    unsigned tenths = whole * 10 + (unsigned)((rest * 10 + div - 1) / div);
-    whole += rest != 0;
-    if (whole == 1024 && units[u + 1]) {        // rounded up into the next unit
-        tenths = 10;
-        u++;
-    }
-    if (tenths < 100)
-        snprintf(buf, len, "%u.%u%c", tenths / 10, tenths % 10, units[u]);
-    else
-        snprintf(buf, len, "%u%c", whole, units[u]);
-}
-
 // The columns `ls -l` shows of an entry, as text.
 typedef struct {
     char owner[24], group[24], size[24], date[TZSHOW_LEN];
@@ -206,7 +217,7 @@ typedef struct {
 
 static void long_text(const ls_job_t *j, const ls_entry_t *e, ls_long_t *t) {
     // A uid that is no user's shows as its number, and a gid that is neither a user's nor a group's.
-    const char *on = files_user_name(e->uid), *gn = files_group_name(e->gid);
+    const char *on = j->ids ? NULL : files_user_name(e->uid), *gn = j->ids ? NULL : files_group_name(e->gid);
     if (on)
         snprintf(t->owner, sizeof(t->owner), "%s", on);
     else
@@ -216,13 +227,13 @@ static void long_text(const ls_job_t *j, const ls_entry_t *e, ls_long_t *t) {
     else
         snprintf(t->group, sizeof(t->group), "%u", (unsigned)e->gid);
     if (j->human)
-        human_size(e->size, t->size, sizeof(t->size));
+        progline_human(e->key.size, t->size, sizeof(t->size));
     else
-        snprintf(t->size, sizeof(t->size), "%llu", (unsigned long long)e->size);
+        snprintf(t->size, sizeof(t->size), "%llu", (unsigned long long)e->key.size);
     // The card keeps UTC; shown in the saved zone, named (#672). As GNU ls, a date more than six
     // months ago, or to come, has its year in place of the time.
-    bool recent = e->mtime <= j->now && e->mtime > j->now - LS_RECENT_S;
-    tzshow(e->mtime, recent ? TZSHOW_MONTH_TIME : TZSHOW_MONTH_YEAR, t->date, sizeof(t->date));
+    bool recent = e->key.mtime <= j->now && e->key.mtime > j->now - LS_RECENT_S;
+    tzshow(e->key.mtime, recent ? TZSHOW_MONTH_TIME : TZSHOW_MONTH_YEAR, t->date, sizeof(t->date));
 }
 
 static void widen(int *w, const char *s) {
@@ -238,8 +249,7 @@ static __attribute__((noinline)) void keep(ls_job_t *j, const fs_stat_t *st, con
     ls_block_t *b = j->blocks;
     ls_entry_t *e = (ls_entry_t *)(void *)(b->data + b->used);
     b->used += entry_size(len);
-    e->size = st->size;
-    e->mtime = st->mtime.sec;
+    e->key = key_of(st);
     e->mode = st->mode;
     e->uid = st->uid;
     e->gid = st->gid;
@@ -255,7 +265,7 @@ static __attribute__((noinline)) void keep(ls_job_t *j, const fs_stat_t *st, con
         widen(&j->w_date, t.date);
     }
     unsigned i = j->nv++;                       // up the heap to its place
-    for (; i && glob_compare(j->v[(i - 1) / 2]->name, e->name) < 0; i = (i - 1) / 2)
+    for (; i && entry_order(j, j->v[(i - 1) / 2], e) < 0; i = (i - 1) / 2)
         j->v[i] = j->v[(i - 1) / 2];
     j->v[i] = e;
 }
@@ -291,12 +301,19 @@ static void failed(shell_t *sh, ls_job_t *j, const char *why) {
 // frame's alone.
 static __attribute__((noinline)) void ls_arg(shell_t *sh, ls_job_t *j) {
     if (j->next == j->n) {
+        static const ls_key_t none;
         for (int i = 1; i < j->n; i++)          // the directories in order (a pattern's are)
             for (int k = i; k && j->names[k] && (!j->names[k - 1] ||
-                                 glob_compare(j->names[k - 1], j->names[k]) > 0); k--) {
+                                 order(j, j->names[k - 1], j->keys ? &j->keys[k - 1] : &none, j->names[k],
+                                       j->keys ? &j->keys[k] : &none) > 0); k--) {
                 char *t = j->names[k];
                 j->names[k] = j->names[k - 1];
                 j->names[k - 1] = t;
+                if (j->keys) {
+                    ls_key_t key = j->keys[k];
+                    j->keys[k] = j->keys[k - 1];
+                    j->keys[k - 1] = key;
+                }
             }
         j->next = 0;
         print_then(j, LS_DIRS);
@@ -310,15 +327,17 @@ static __attribute__((noinline)) void ls_arg(shell_t *sh, ls_job_t *j) {
         failed(sh, j, "path too long");
     } else if ((err = asdir_dots(files_cred(sh), j->cwd, arg)) != FS_OK) {
         failed(sh, j, fs_strerror(err));
-    } else if (!strcmp(path, "/")) {
+    } else if (!strcmp(path, "/") && !j->self && !j->keys) {
         j->next++;
         return;
     } else if ((err = fs_stat(files_cred(sh), path, &st)) != FS_OK) {
         failed(sh, j, fs_strerror(err));
-    } else if (st.kind == FS_KIND_DIR) {
+    } else if (st.kind == FS_KIND_DIR && !j->self) {
+        if (j->keys)
+            j->keys[j->next] = key_of(&st);
         j->next++;
         return;
-    } else if (path_names_dir(arg)) {
+    } else if (path_names_dir(arg) && st.kind != FS_KIND_DIR) {
         failed(sh, j, fs_strerror(FS_NOTDIR));
     } else if (room_for(j, strlen(arg))) {
         keep(j, &st, arg);
@@ -372,9 +391,9 @@ static __attribute__((noinline)) void ls_read(shell_t *sh, ls_job_t *j) {
     fs_stat_t st;
     if (!room_for(j, sizeof(st.name) - 1) && print_part(sh, j))     // before the entry is read
         return;
-    // Only -l and -F show more than the name. An entry's inode is a card read of its own, so
+    // Only -l and -F show more than the name, and -t and -S sort by more. An entry's inode is a card read of its own, so
     // plain ls doesn't ask for it (the kind is the directory's; the rest of st is zeros).
-    fs_err_t err = j->lng || j->mark ? fs_readdir(&j->dir, &st) : fs_readdir_name(&j->dir, &st);
+    fs_err_t err = j->lng || j->mark || j->by ? fs_readdir(&j->dir, &st) : fs_readdir_name(&j->dir, &st);
     if (err == FS_OK && st.name[0]) {
         if (st.name[0] != '.' || j->all)
             keep(j, &st, st.name);
@@ -428,9 +447,9 @@ static void ls_sort(ls_job_t *j) {
         v[j->left] = v[0];
         unsigned i = 0;                         // e down from the top to its place
         for (unsigned c; (c = 2 * i + 1) < j->left; i = c) {
-            if (c + 1 < j->left && glob_compare(v[c]->name, v[c + 1]->name) < 0)
+            if (c + 1 < j->left && entry_order(j, v[c], v[c + 1]) < 0)
                 c++;
-            if (glob_compare(e->name, v[c]->name) >= 0)
+            if (entry_order(j, e, v[c]) >= 0)
                 break;
             v[i] = v[c];
         }
@@ -488,6 +507,7 @@ static void ls_free(ls_job_t *j) {
     }
     heap_release(HEAP_FILES, (void *)j->v);
     heap_release(HEAP_FILES, (void *)j->names);
+    heap_release(HEAP_FILES, j->keys);
     heap_release(HEAP_FILES, j);
 }
 
@@ -520,38 +540,43 @@ static bool ls_step(shell_t *sh, void *arg, bool cancel) {
 
 // --- the command ---------------------------------------------------------------------------------
 
-// A word of options ("-la") into j; false for one ls doesn't have.
-static bool options(ls_job_t *j, const char *word, bool *one) {
-    for (const char *o = word + 1; *o; o++)
-        switch (*o) {
-        case 'a': j->all = j->dots = true; break;
-        case 'A': j->all = true; j->dots = false; break;
-        case 'l': j->lng = true; break;
-        case 'h': j->human = true; break;
-        case 'F': j->mark = true; break;
-        case '1': *one = true; break;
-        default: return false;
-        }
-    return true;
+static void option(ls_job_t *j, int c, bool *one) {
+    switch (c) {
+    case 'a': j->all = j->dots = true; break;
+    case 'A': j->all = true; j->dots = false; break;
+    case 'l': j->lng = true; break;
+    case 'n': j->lng = j->ids = true; break;
+    case 'h': j->human = true; break;
+    case 'F': j->mark = true; break;
+    case 'd': j->self = true; break;
+    case 't': case 'S': j->by = (char)c; break;
+    case 'r': j->reverse = true; break;
+    case '1': *one = true; break;
+    default: break;
+    }
 }
 
 static void run_ls(shell_t *sh, int argc, char **argv) {
     static const char *const here[] = {"."};
     ls_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     bool one = false, ok = true;
-    int i = 1;
-    for (; j && ok && i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        if (!strcmp(argv[i], "--")) {
-            i++;
-            break;
+    options_t o;
+    options_begin(&o, argc, argv, "aAlnhFdtSr1");
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            files_bad_option(sh, "ls", o.why, USAGE);
+            heap_release(HEAP_FILES, j);
+            return;
         }
-        ok = options(j, argv[i], &one);
+        if (j)
+            option(j, c, &one);
     }
+    int i = o.at;
     for (int k = i; ok && k < argc; k++)
         ok = *argv[k] != '\0';
     if (!ok) {
         shell_eprintf(sh, "usage: " USAGE "\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         heap_release(HEAP_FILES, j);
         return;
     }
@@ -564,11 +589,13 @@ static void run_ls(shell_t *sh, int argc, char **argv) {
         j->names = files_copy_names(j->n, i < argc ? (const char *const *)argv + i : here);
         j->v = (ls_entry_t **)heap_alloc(HEAP_FILES, LS_FIRST * sizeof(ls_entry_t *));
         j->cap = LS_FIRST;
+        if (j->by)
+            j->keys = heap_zalloc(HEAP_FILES, (size_t)j->n * sizeof(*j->keys));
         j->blocks = heap_alloc(HEAP_FILES, LS_BLOCK);
         if (j->blocks)
             *j->blocks = (ls_block_t){0};
     }
-    if (!j || !j->names || !j->v || !j->blocks) {
+    if (!j || !j->names || !j->v || !j->blocks || (j->by && !j->keys)) {
         shell_eprintf(sh, "ls: out of memory\n");
         shell_job_failed(sh);
         if (j)

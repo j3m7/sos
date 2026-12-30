@@ -20,6 +20,8 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
+#include "shell/fileform.h"
+#include "shell/options.h"
 
 #define PATH_LEN     256
 #define LINES_MAX    999999ul       // as `| tail <n>`
@@ -45,6 +47,8 @@ typedef struct {
 // The start of the last `want` lines of buf[0, len): a last line without "\n" counts.
 static size_t last_lines(const char *buf, size_t len, unsigned long want) {
     size_t i = len;
+    if (!want)
+        return len;
     if (i && buf[i - 1] == '\n')
         i--;
     unsigned long lines = 0;
@@ -258,29 +262,41 @@ static bool parse_count(const char *s, unsigned long *n) {
 static void run_tail(shell_t *sh, int argc, char **argv) {
     bool follow = false;
     unsigned long want = 10;
-    int i = 1;
-    if (i < argc && !strcmp(argv[i], "-f")) {
-        follow = true;
-        i++;
+    bool counted = false;
+    static const char usage[] = "tail [-f] [-n <lines>] <file>..., or <command> | tail [-n <lines>]  "
+                                "(0 to 999999, default 10)";
+    options_t o;
+    options_begin(&o, argc, argv, HEAD_OPTIONS "f");
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == 'f') {
+            follow = true;
+        } else if (c == OPTIONS_BAD || !options_count(&o, 0, &want)) {
+            files_bad_option(sh, "tail", o.why, usage);
+            return;
+        } else {
+            counted = true;
+        }
     }
+    int i = o.at;
+    counted |= i > 1 && !strcmp(argv[i - 1], "--");
     // A first word of digits followed by more is the count (as head's file form): `tail 0 a`
-    // is a bad count, not the files 0 and a. Alone it's a count without a file: `tail 5`.
-    bool ok = argc - i >= 1 && !all_digits(argv[i]);
-    if (argc - i >= 2 && all_digits(argv[i])) {
+    // is a bad count, not the files 0 and a. Alone it's a count without a file: `tail 5`. After -n
+    // or `--` it is a file.
+    bool ok = argc - i >= 1 && (counted || !all_digits(argv[i]));
+    if (!counted && argc - i >= 2 && all_digits(argv[i])) {
         ok = parse_count(argv[i], &want);
         i++;
     }
     for (int k = i; ok && k < argc; k++)
         ok = *argv[k] != '\0';
     if (!ok) {
-        shell_eprintf(sh, "usage: tail [-f] [<lines>] <file>..., or <command> | tail [<lines>]  "
-                          "(1 to 999999, default 10)\n");
-        shell_job_failed(sh);
+        shell_eprintf(sh, "usage: %s\n", usage);
+        shell_job_misused(sh);
         return;
     }
     if (follow && argc - i > 1) {
         shell_eprintf(sh, "tail: -f follows one file\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!sdcard_mount(sh))                  // says why

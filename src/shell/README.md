@@ -137,7 +137,12 @@ SFTP's, which has no shell) both ask, so one body decides for both.
 - **Raw input:** `shell_run_raw(sh, step, key, arg)` runs a job in raw input mode, for
   full-screen programs: every key typed goes to `key()` as it arrives (decoded by `keys.c`)
   instead of being kept for afterwards, and Enter is always `'\r'`. Ctrl-C is an ordinary key
-  there, so the program needs its own way out; the session ending still cancels it. At most 256
+  there, so the program needs its own way out; the session ending still cancels it. For one that
+  Ctrl-C does end (`shell_raw_ctrl_c_first()`: the pager, `watch`, a program's screen; not the
+  editor, where it copies), a Ctrl-C typed behind keys that still wait is given to it at once and
+  they are dropped, as on Linux. It is looked for in the type-ahead (256 bytes) and behind that in
+  what SSH has ready (1 KB, `io->drop_to`); one further back, and one while the program's output
+  is stuck, waits its turn. At most 256
   input bytes are handled a pass, then one `step()`. `shell_raw_mode()` says a shell is in it: then
   `shell_hide_input()`/`shell_show_input()` leave the screen alone, and the log holds console
   messages back (`log_hooks_t.hold`) until the program ends.
@@ -167,10 +172,15 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   the capture) and keeps a command that became a job in `pipe.prod`, stepped by the feed; the
   full-screen job's own `job`/`key` are put back around the command's start. Not in `piped()`
   (`to_pipe()` checks the sink), so `line_started()` never releases it.
-- **File forms** (`fileform.c`, pure C, host tested, #715): `head [<n>] <file>`, `grep ... <text>
-  <file>` and `wc <file>` are rewritten on the line's words, right after `words_split()`, into
+- **File forms** (`fileform.c`, pure C, host tested, #715): `head [-n <n>] <file>`, `grep ... <text>
+  <file>` and `wc [-lwc] <file>` are rewritten on the line's words, right after `words_split()`, into
   `cat <file> | <filter>` with any later stages kept, so they run as any pipeline. `tail <file>`
   and `tail -f` are a command of their own (`files/tail.c`: it reads only the file's end).
+- **`free`, `uname`, `date`, `sleep`, `df`** (`info_cmds.c`, host tested): laid out as on Linux.
+- **Options** (`options.c`, pure C, host tested): a command reads its options with `options_begin()` and
+  `options_next()`, as GNU's `getopt()` does, and refuses one it doesn't know: it says `o.why` and its
+  usage and calls `shell_job_misused()`, the call for a line typed wrong for SOS (a wrong word or
+  value too), which the shell tells from a command that ran and failed (`shell_job_failed()`).
 - **Running a script by its name** (`docs/design/run-by-name.md`): a first word no command
   table knows is looked for as a file (`byname.c`, pure C, host tested; the card behind
   callbacks, `files/byname_fs.c` over the file layer as the shell's user): in `/home/<name>/bin`
@@ -214,7 +224,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   `shell_hide_input()` and `shell_show_input()` (chat messages) skips the filters. A locked
   console runs the command without its stages.
 - **Commands that read a pipe** (#320, `docs/design/binary-pipes.md`): a command flagged
-  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `gzip`, `tar`, `lua`) may follow a `|`:
+  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `gzip`, `tar`, `lua`, `cat`) may follow a `|`:
   `fetch <url> - | gunzip | tar x`. `pipe_find_commands()` finds them; a command after `|`
   without the flag gets "`<name>`: doesn't read a pipe", and a line takes at most
   `PIPE_CMDS_MAX` (3) commands. Such a line is a chain (`shell_t.chain`, `run_chain()`): the

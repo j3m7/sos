@@ -351,6 +351,13 @@ static bool console_typing(uint32_t own) {
     return console_uart_typed();
 }
 
+// The pass just ended took too long. Not inlined: the line isn't on main()'s stack, under everything.
+static __attribute__((noinline)) void say_loop_held(void) {
+    char line[LOOPHOLD_LINE];
+    if (loophold_line(&sos_loophold, (uint32_t)(time_us_64() / 60000000u), line))
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s", line);
+}
+
 int main(void) {
     stackmon_paint();
     glitchdet_boot();                   // why we last reset, before anything else changes it
@@ -740,9 +747,8 @@ int main(void) {
         load_core1_add(&sos_load, core1_take());
         load_pass_end(&sos_load, time_us_64(), false);
         LOOP_WORD = LOOPHOLD_WORD(LOOP_SLEEP);
-        char held_line[LOOPHOLD_LINE];
-        if (loophold_end(&sos_loophold, time_us_32(), (uint32_t)(time_us_64() / 60000000u), held_line))
-            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s", held_line);
+        if (loophold_end(&sos_loophold, time_us_32()))
+            say_loop_held();
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());
 #endif
