@@ -1,0 +1,82 @@
+# `ssh board <command>`: design note
+
+Status (2026-12-30): **a proposal; nothing is built.** Today SOS refuses it: `exec request failed on channel 0`. §6 has
+the questions to decide.
+
+## 1. What it is for
+
+```
+ssh sos2 uptime                         one answer, and back at the PC's prompt
+ssh sos2 'df -h' && echo fine           the PC's shell goes by the board's result
+ssh sos2 cat /sys/log/daemon.log > log  a file or an output, byte for byte
+tar c site | ssh sos2 'tar x'           data into a command
+```
+
+`echo uptime | ssh -T sos2` works today, but gives no result: the PC can't tell whether the command failed.
+
+## 2. What a line does
+
+| On the PC | Linux | SOS as proposed |
+|---|---|---|
+| `ssh b cmd` | runs it without a prompt, a greeting or an echo, then ends | same |
+| the status of `ssh` | the command's, 0 to 255; 255 if the connection fails | 0, 1 or 2 (decision 1); 255 is ssh's own, so also for a board that restarts |
+| `ssh b 'a && b'`, `'a \| b > f'` | the remote shell's line | same: the line is one typed at SOS's prompt, with the operators once they are there |
+| `ssh b ls '*.txt'` | the words are joined, and the remote shell expands `*` | same |
+| `ssh b cat pic.jpg > pic.jpg` | exact bytes | same: no `\r` added, no control character replaced |
+| `ssh b 'ls /x' 2> err` | messages and output arrive apart | same (step 2) |
+| `x \| ssh b 'cat > f'` | the command reads what is piped in | same (step 3) |
+| `ssh b edit f` | "not a terminal", or a mess | refused: use `ssh -t` |
+| `ssh -t b edit f` | a terminal, and it works | same: a login that runs one line and ends |
+| `ssh b sudo reboot` | sudo refuses: no terminal to ask for the password | same |
+| Ctrl-C on the PC | ends `ssh`; the command may go on | the command ends (decision 2) |
+| `ssh b 'make &'` | goes on after `ssh` ends | refused: a background job ends with its session here |
+| `ssh b` with 2 lines in one argument | runs both | refused, as is a line over 256 bytes: write a file and `ssh b sh file` |
+
+## 3. The status
+
+The shell knows for each line whether it failed, and whether it was typed wrong for SOS
+([shell-operators.md](shell-operators.md) §2 and decision 7). The status is made from that:
+
+- **0** the line went well;
+- **1** a command ran and failed, was stopped, or the line couldn't start for a reason outside it (no memory);
+- **2** the line is wrong for SOS: a command, option or word it doesn't have. Nothing after it ran.
+
+It is only as good as what the commands say, so it needs step 1 of the operators first. `ping` without an answer counts as
+success until then.
+
+## 4. How it runs
+
+- **Same login, same rights.** The command runs as the user of the key, with the shell that user would get. Who may
+  type a line may run it this way, and nobody else. The locked console has no part in it.
+- **The session's shell gets the line** as if it had been typed, but shows no greeting and no prompt. When the line has ended, what
+  it wrote is sent to its end, then the status, then the channel closes. The server sends a status today already, always 0.
+- **Without a terminal** the output isn't changed: it is what a `>` file would get. A command that asks a question,
+  or needs the whole screen, is refused with "needs a terminal: ssh -t".
+- **With `ssh -t`** the line runs as at the prompt, with questions, colours and Ctrl-C.
+- **The log** has the login as today. The line itself isn't logged, as it may hold a password.
+- **A dropped connection** ends the command. It isn't kept for `attach`, which is for shells someone comes back to.
+- **Slots.** It takes a session as a login does: 3 at once on the Pico 2 W, 6 on the Plus 2 W, and the memory of one. A PC
+  that runs many in a row pays a whole login for each. OpenSSH can share a connection (`ControlMaster`), but SOS serves only a
+  connection's first channel. That stays so.
+- **SFTP and scp** don't change. `scp -O` and `rsync` need a program of their own on the board, and stay refused.
+
+## 5. Steps, one PR each
+
+1. **The command and its status**, without a terminal, messages and output together. After step 1 of the operators.
+2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them.
+3. **Data into the command** (`x | ssh b cmd`), for the commands that read a pipe.
+4. **`ssh -t b cmd`.**
+
+Each is useful alone. The flash and RAM they take is measured with step 1; no buffer is planned. The tests are the server's
+host tests and fuzzers, which send such requests today and expect the refusal, and one run on a board. `tools/board` can
+then ask for a command's status instead of reading it from the text.
+
+## 6. To decide
+
+1. **The numbers.** 0, 1 and 2 as in §3. Linux has 127 for an unknown command. *Proposed: 2 for all that is typed wrong*,
+   so that a script on the PC can tell "SOS doesn't have this" from "it failed" with one number.
+2. **When `ssh` ends early** (Ctrl-C, the PC sleeps, the network drops), *proposed: the command ends too.* On Linux it often
+   goes on unseen. Here it would hold one of the few sessions.
+3. **`ssh -t`** (step 4): build it, or leave it out? *Proposed: build it last*; until then it is refused with a message.
+4. **Before or after the operators?** Step 1 needs only their step 1. *Proposed: right after that*, without waiting for
+   `&&` on the board: `ssh b a && ssh b b` works on the PC's side.
