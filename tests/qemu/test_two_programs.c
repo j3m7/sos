@@ -434,6 +434,8 @@ static void agent_does(void) {
     if (then_ends_other && !again && !started[0] && started[1]) {
         then_ends_other = false;
         PLACE(1).mark = true;
+        if (started[2])
+            PLACE(2).mark = true;
         box_ring();
     }
     if (!running && !again)
@@ -697,6 +699,8 @@ static void end_once(const ends_t *e, void (*other)(void)) {
     put(0);
     if (other)
         start(1, other);
+    if (other == p_loop)                // one computes and one wakes: the loop looks whose turn was the last
+        start(2, p_naps);
     then_ends_other = other == p_waits || other == p_loop;
     freed_there = false;
     looks_later = true;                 // nobody frees it before the timer rings

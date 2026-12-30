@@ -151,6 +151,14 @@ repairs)
     w the-time-from-nothing core1_turns.c $'p->used = 0;\n' ''
     w the-table-taken-back core1_turns.c $'core1_mpu_own();\n        ready = NULL;' ''
     w the-limit-lifted core1_turns.c $'"msr msplim, r0\\n"' ''
+    test=slots
+    w the-end-on-the-loops-stack core1_turns.c $'static void __attribute__((noreturn)) first(void) {' $'static void ended(core1_place_t *p);\nstatic void __attribute__((noreturn)) first(void) {' core1_turns.c '    p->over = true;' '    ended(p);'
+    w the-slot-last core1_turns.c $'    p->state = CORE1_DONE;\n' '' core1_turns.c $'    core1_wake();\n}' $'    p->state = CORE1_DONE;\n    core1_wake();\n}'
+    w the-time-before-the-end core1_turns.c $'    turn_is_over(p);\n    if (p->over)\n        ended(p);' $'    if (p->over)\n        ended(p);\n    turn_is_over(p);'
+    w the-last-turn-forgotten core1_turns.c $'    turn = NULL;\n    __dmb();' '    __dmb();'
+    w the-fault-handlers-bounds core1_turns.c 'fault_contain(NULL, 0, false, false, false);' ''
+    w the-table-before-the-memory core1_turns.c $'    if (ready == p) {                   // its table goes' $'    if (0) {                   // its table goes'
+    w the-wake-after-the-end core1_turns.c $'    core1_wake();\n}' '}'
     }
     bad=0
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
