@@ -340,6 +340,24 @@ CASE(dir_dx_order) { w32(dirblk(indexed, 0) + 0x28, 0xFFFFFFFE); }
 CASE(dir_dx_node_limit) { w16(dirblk(deep, r32(dirblk(deep, 0) + 0x24)) + 8, 100); }
 CASE(dir_dx_node_fake) { w32(dirblk(deep, r32(dirblk(deep, 0) + 0x24)), plain); }
 
+// A name in a block of the index where a look-up doesn't go: its letters changed, two leaves
+// changed places, and a leaf that the index doesn't name, with the one before it named twice.
+CASE(dir_name_hash) {
+    uint8_t *e = dirblk(indexed, 1);
+    for (unsigned i = 0; i < 4; i++)            // of four changes one at least leaves the range
+        w8(e + 8 + i, 'Q'), e += r16(e + 4);
+}
+CASE(dir_leaves_swapped) {
+    uint8_t *en = dirblk(indexed, 0) + 0x20;
+    uint32_t first = r32(en + 4);
+    w32(en + 4, r32(en + 12));
+    w32(en + 12, first);
+}
+CASE(dir_leaf_unnamed) {
+    uint8_t *en = dirblk(indexed, 0) + 0x20;
+    w32(en + 12, r32(en + 4));
+}
+
 // The first entry of /d/sub's parent after the index's root: in /d's first leaf.
 static uint8_t *leaf(void) {
     return dirblk(dir, 1);
@@ -438,6 +456,9 @@ static const struct {
     C(dir_dx_count, "has 0 entries"),
     C(dir_dx_names_outside, "names block 60000"),
     C(dir_dx_order, "out of order"),
+    C(dir_name_hash, "aren't found"),
+    C(dir_leaves_swapped, "aren't found"),
+    C(dir_leaf_unnamed, "aren't found"),
     C(dir_dx_node_limit, "entries of 100"),
     C(dir_dx_node_fake, "is damaged"),
     C(de_rec_len, "is damaged at byte"),
