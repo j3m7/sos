@@ -1,6 +1,6 @@
 # `ps` and `kill`
 
-Status (2026-12-29): **a proposal, nothing of it is built.** An independent review is worked in. §8 has the questions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
+Status (2026-12-29): **decided, nothing of it is built.** An independent review is worked in. §8 has the decisions. It is the first part of step 4 of [multitasking.md](multitasking.md). Up to four programs, and pipes from
 program to program, are the rest of that step and not in this note. Read for it: main at ee703350e.
 
 ## 1. What is missing
@@ -42,14 +42,15 @@ The table fits 80 columns with short names, and each column is as wide as its lo
 **`kill <id> ...`** asks each to end, as Ctrl-C does. There are no signals and no `-9`: SOS takes a program out by itself if it hasn't ended after 1 s, so the stronger form has nothing to add. An option is refused with
 that explanation. `kill` returns at once, and the program's own shell says that it was stopped, as now. If its job is stopped by Ctrl-Z, that shell says so only at `fg` or `bg`.
 
-**`kill %<n>`** stays as it is, for this shell's jobs.
+**`kill %<n>`** stays, for this shell's jobs only. **The `%` is needed from step 2 on:** a plain number is always an ID, as on Linux. `kill 2` stops nothing and says so: "no program 2; for job 2 of this shell: kill %2". A job of another shell is stopped by its ID. `fg` and `bg` take
+only jobs, so the `%` stays optional there.
 
 **`jobs`** shows the ID as well, so both lists can be matched.
 
 ## 3. The number
 
 - **One count for the whole board,** from 100 upwards since the start of the board, in 32 bits. It never comes round, so a number is never used twice, and nothing has to look for a free one. A board that starts something every minute is at 10,000 after a week.
-- **From 100, because of `kill 2`.** The `%` may be left out today, and a job's number has one digit. So a number below 100 is a job of this shell, and the rest are IDs. Neither can be taken for the other.
+- **From 100, because of old habit.** `kill 2` has meant job 2 until now, and a job's number has one digit. As no ID is below 100, typing it from habit can't stop somebody's program.
 - **A small module of its own counts.** `core1.c` can't: the second program doesn't pass through it (`core1_place_start()`), and step 3's jobs never touch core 1. All three ask the module. A program's `gen`, by which its shell's job finds it, could be the same number: to be
   looked at in step 1.
 - **One row for each program,** also when several are in one line, as pipes between programs will make it. A job whose line is running a program or script isn't listed beside it: the row says `%1`. `kill <id>` ends that one only, and its line goes on as after `core1 stop` today: what
@@ -112,19 +113,19 @@ Each is a pull request of its own.
 | # | What | Judged by |
 |---|---|---|
 | 1 | The number, the time and `ps`, for core 1 | Two programs, one waiting and one computing: states and times are right, also for one that computes alone. Another user sees no path. A program alone is as fast as before |
-| 2 | `kill <id>`, also in scripts, cron and `watch`; the ID in `jobs`; then `core1` goes (§8, 1), and with it the messages and manual pages that name it | The number of a program that has ended stops nothing, also when another has its place. The tests that used `core1 stop` |
+| 2 | `kill <id>`, also in scripts, cron and `watch`; the `%` needed for a job; the ID in `jobs`; then `core1` goes (§8, 1), and with it the messages and manual pages that name it | The number of a program that has ended stops nothing, also when another has its place. The tests that used `core1 stop` |
 | 3 | Background jobs of core 0 and cron's lines in `ps`, and `kill` for them from any session of their user | A `tar` in one session, stopped from another; the first shows its notice, also when it is detached |
 
-**Tests on the PC:** every cell of §4's table; `kill 2`, `kill %2`, `kill 104`, `kill 104 107`, `kill -9 104`; a program that ends between `ps` and `kill`; the width of the table with long names.
+**Tests on the PC:** every cell of §4's table; `kill 2` (stops nothing, also when there is a job 2), `kill %2`, `kill 104`, `kill 104 107`, `kill -9 104`; a program that ends between `ps` and `kill`; the width of the table with long names.
 
 **On dev-4:** `sdk/tests/two-board.py` and `ends-board.py` with `kill` in place of `core1 stop`, and start times against main.
 
-## 8. Questions
+## 8. Decisions (2026-12-29)
 
-1. **Does the `core1` command go?** *Recommended: yes, with step 2.* `ps` and `kill` do all it does. Two ways to say the same have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`) stays there.
-2. **May everybody see everybody's state, time and memory?** *Recommended: yes,* but not the path or arguments. Today others see that something runs, whose it is and for how long.
-3. **Core 0's background jobs too (step 3)?** *Recommended: yes.* Without them `ps` leaves out what most often runs for long: `tar`, `fetch`, `mail sync`. A person's commands in the foreground stay out: they have Ctrl-C, and their session is in `who`.
-4. **`kill 2` for job 2 without the `%`:** *recommended: it stays,* since IDs start at 100.
+1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`) stays there.
+2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long.
+3. **Core 0's background jobs too (step 3).** Without them `ps` leaves out what most often runs for long: `tar`, `fetch`, `mail sync`. A person's commands in the foreground stay out: they have Ctrl-C, and their session is in `who`.
+4. **A plain number is always an ID, and a job needs the `%`,** as on Linux. The note had recommended to keep `kill 2` for job 2. Decided against: one number would have reached every shell and the other only one's own, with nothing to show the difference.
 
 ## 9. Left out
 
