@@ -4,7 +4,7 @@ NAME
 SYNOPSIS
     irc
     irc setup | show | forget
-    irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
+    irc [-p] [-u <account> [-s <secret>]] -n <nickname> <server>[:<port>]
 
 DESCRIPTION
     Connects to an IRC server and shows it full screen: what is said, the
@@ -19,8 +19,7 @@ DESCRIPTION
     'irc setup' asks for the server, your nickname and your account, and saves
     them; then 'irc' alone connects. Enter keeps what is there. 'irc show'
     says what is saved, 'irc forget' removes it. Each user has their own. For
-    an account it asks for the name of a stored secret, and says how to store
-    it.
+    an account it then says how to store the password; SOS asks for that.
 
     The connection uses TLS, on port 6697 unless you give another, and the
     server's certificate is checked. -p connects without TLS (port 6667): then
@@ -29,12 +28,12 @@ DESCRIPTION
     -n is the name others see. If it is taken, '_' is added to it, up to three
     times.
 
-    -u logs in to your account on that network (SASL), with the password you
-    have stored as the secret named by -s. Store it first, for that server and
-    port:
+    -u logs in to your account on that network (SASL). The password is kept by
+    SOS, which asks for it; irc never does. Store it once, for that server and
+    port, as a secret named irc, or by another name that -s then gives:
 
         secret add irc irc.example.org:6697
-        irc -u sosboard -s irc -n sosboard irc.example.org
+        irc -u sosboard -n sosboard irc.example.org
 
     SOS sends the password: irc never has it ('man secret'). If the server
     doesn't take it, irc doesn't connect without it: it says so and ends.
@@ -81,8 +80,8 @@ WHAT IT SHOWS
 THE SAVED SETTINGS
     They are in irc.conf in your home directory, which only you can read, and
     hold the secret's name, never a password. The irc that was part of the
-    firmware kept a sealed password there: that can't be carried over, so
-    store it with 'secret add'. The rest of such a file is used,
+    firmware kept a sealed password there: that can't be carried over: irc
+    says how to store it. The rest of such a file is used,
     unless the server's name is longer than 63 characters.
 
     Without a home directory there is no place to save them: give the server

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // irc [setup | show | forget]
-// irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]
+// irc [-p] [-u <account> [-s <secret>]] -n <nickname> <server>[:<port>]
 //
 // IRC as a program: its session and conversations (irc_session.c, irc_client.c), over the calls on connections, and its
 // screen (irc_view.c) over sdk/view. It was the first client of those calls (docs/design/program-net.md §10, step 4), and is small: no colours,
@@ -37,6 +37,7 @@ static irc_conf_t conf;
 static sos_secret_send_t login;
 static int login_at;
 static char why[200];                   // it failed for this
+static bool no_secret, other_secret;    // ... which was the stored secret: there is none, or it is another server's
 static bool untrusted;                  // ... which was the server's certificate: no root for it here
 
 static int call(int number, int a, int b, int c) {
@@ -71,9 +72,9 @@ static int io_write(void *ctx, const uint8_t *from, size_t n) {
 
 static const char *secret_error(int e) {
     switch (e) {
-    case -SOS_ENOENT: return "you have no such secret: secret add";
-    case -SOS_EACCES: return "the secret isn't for this server";
-    case -SOS_EIO:    return "the secret doesn't open any more, or the connection was lost";
+    case -SOS_ENOENT: return "there is none of that name";
+    case -SOS_EACCES: return "it isn't for this server";
+    case -SOS_EIO:    return "it doesn't open any more, or the connection was lost";
     default:          return "it can't be sent";
     }
 }
@@ -87,7 +88,11 @@ static int io_login(void *ctx) {
             return 0;
         if (r < 0) {
             if (login_at == 1)
-                snprintf(why, sizeof why, "%s: %s", login.name, secret_error(r));
+                {
+                snprintf(why, sizeof why, "the secret \"%s\": %s", login.name, secret_error(r));
+                no_secret = r == -SOS_ENOENT || r == -SOS_EACCES;
+                other_secret = r == -SOS_EACCES;
+            }
             return -1;
         }
         login_at++;
@@ -283,7 +288,7 @@ static bool step(bool *started, bool *ready) {
 
 static int usage(void) {
     fprintf(stderr, "usage: irc [setup | show | forget]\n"
-                    "       irc [-p] [-u <account> -s <secret>] -n <nickname> <server>[:<port>]\n");
+                    "       irc [-p] [-u <account> [-s <secret>]] -n <nickname> <server>[:<port>]\n");
     return 2;
 }
 
@@ -327,11 +332,8 @@ int main(int argc, char **argv) {
     int bad = argc == 1 ? 0 : arguments(argc, argv);
     if (bad)
         return bad;
-    if (conf.user[0] && !conf.secret[0]) {
-        fprintf(stderr, "irc: the account %s needs a stored password: 'secret add irc %s:%u', then name it with -s irc or in 'irc setup'\n", conf.user,
-                conf.host, (unsigned)conf.port);
-        return 1;
-    }
+    if (!conf.secret[0])
+        strcpy(conf.secret, IRC_SECRET);
     to.port = conf.port;
     to.flags = conf.plain ? SOS_CONN_PLAIN : SOS_CONN_TLS;
     strcpy(to.host, conf.host);
@@ -381,6 +383,8 @@ int main(int argc, char **argv) {
     view_close();
     if (why[0]) {
         fprintf(stderr, "irc: %s:%u: %s\n", conf.host, (unsigned)conf.port, why);
+        if (no_secret)
+            setup_how_to_add(stderr, &conf, other_secret);
         if (untrusted)
             fprintf(stderr, "irc: to trust its root, run 'tls roots add %s:%u' as root (man tls)\n", conf.host, (unsigned)conf.port);
         return 1;

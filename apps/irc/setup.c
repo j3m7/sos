@@ -85,12 +85,13 @@ static bool save(const char *path, const irc_conf_t *c) {
     return false;
 }
 
-static const char old_password[] = "irc: the password saved by the built-in irc can't be carried over: 'secret add' (man secret)\n";
+static const char old_password[] = "irc: the password saved by the built-in irc can't be carried over\n";
 
-static void how_to_add(const irc_conf_t *c) {
-    printf("Its password has to be stored for this server and port: secret add %s %s:%u\n"
-           "(If there is a secret %s for another one: secret remove %s first, or name another here.)\n",
-           c->secret, c->host, (unsigned)c->port, c->secret, c->secret);
+void setup_how_to_add(FILE *to, const irc_conf_t *c, bool other) {
+    fprintf(to, "The password is kept by SOS, which asks for it:\n");
+    if (other)
+        fprintf(to, "    secret remove %s\n", c->secret);
+    fprintf(to, "    secret add %s %s:%u\n", c->secret, c->host, (unsigned)c->port);
 }
 
 bool setup_load(irc_conf_t *c) {
@@ -207,8 +208,8 @@ static bool questions(irc_conf_t *c) {
     if (!c->user[0])
         c->secret[0] = '\0';
     else if (!c->secret[0])
-        strcpy(c->secret, "irc");
-    return !c->user[0] || ask_for(c, "Name of the stored secret with its password (man secret)", c->secret, false, irc_conf_secret);
+        strcpy(c->secret, IRC_SECRET);
+    return true;
 }
 
 int setup_ask(void) {
@@ -222,6 +223,7 @@ int setup_ask(void) {
         fprintf(stderr, "irc: the saved settings can't be read (%s): new ones\n", why);
     if (old)
         fprintf(stderr, "%s", old_password);
+    irc_conf_t was = c;
     if (!questions(&c)) {
         fprintf(stderr, "\nirc setup: cancelled, nothing changed\n");
         return 1;
@@ -229,8 +231,10 @@ int setup_ask(void) {
     if (!save(path, &c))
         return failed("not saved", strerror(errno));
     printf("Saved. 'irc' connects to %s as %s.\n", c.host, c.nick);
-    if (c.secret[0])
-        how_to_add(&c);
+    if (c.secret[0]) {                          // the one there was is for the server there was
+        setup_how_to_add(stdout, &c, was.secret[0] && (strcmp(was.host, c.host) || was.port != c.port));
+        printf("Then: irc\n");
+    }
     return 0;
 }
 
@@ -241,19 +245,25 @@ int setup_show(void) {
     printf("server:   %s:%u%s\nnickname: %s\n", c.host, (unsigned)c.port, c.plain ? " (no TLS)" : "", c.nick);
     if (!c.user[0])
         printf("account:  none\n");
-    else if (c.secret[0])
-        printf("account:  %s, password in the secret %s\n", c.user, c.secret);
     else
-        printf("account:  %s, no stored secret named for its password ('irc setup')\n", c.user);
+        printf("account:  %s  secret %s\n", c.user, c.secret[0] ? c.secret : IRC_SECRET);
     return 0;
 }
 
 int setup_forget(void) {
     char path[PATH];
+    const char *why;
+    irc_conf_t c;
+    bool old;
     if (!place(path))
         return 1;
-    if (unlink(path) == 0)
-        printf("irc: settings removed; a stored secret stays (secret list)\n");
+    load(path, &c, &old, &why);                 // for its secret's name; settings that can't be read go too
+    if (unlink(path) == 0) {
+        printf("Removed.");
+        if (c.secret[0])
+            printf(" Its secret stays until: secret remove %s", c.secret);
+        printf("\n");
+    }
     else if (errno == ENOENT)
         printf("irc: there were no settings\n");
     else

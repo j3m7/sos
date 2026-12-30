@@ -12,7 +12,7 @@
 //   tls=yes
 //   nick=sosboard
 //   user=                      the account's name; empty for none
-//   secret=                    the name of the stored secret (`secret add`) with its password; empty: none is named yet
+//   secret=                    the name of the stored secret (`secret add`) with its password; empty: "irc"
 //
 // There is no password in it. The client that was in the firmware until 2026-12-29 had one there, sealed, in hex: it is longer than
 // a secret's name can be. No program can open it, so such a file reads as one without a secret.
@@ -29,6 +29,7 @@
 
 #define IRC_HOST_MAX   63               // sos_connect_t.host
 #define IRC_SECRET_MAX 31               // sos_secret_send_t.name
+#define IRC_SECRET     "irc"            // its name when none is given
 #define IRC_PORT_TLS   6697
 #define IRC_PORT_PLAIN 6667
 #define IRC_CONF_FILE_MAX 640           // a file's bytes; the longest there is, an old one's too, stays under it
@@ -39,7 +40,7 @@ typedef struct {
     bool plain;                         // no TLS
     char nick[IRC_NICK_MAX + 1];
     char user[IRC_USER_MAX + 1];        // the account to log in to; "" for none
-    char secret[IRC_SECRET_MAX + 1];    // "": none named, as in an old file
+    char secret[IRC_SECRET_MAX + 1];    // the stored secret's name; "" in the file is IRC_SECRET
 } irc_conf_t;
 
 // "server", "server:port": into c's host and port (without one, the usual port, by c->plain). NULL, or what is wrong with it.
