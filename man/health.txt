@@ -59,8 +59,8 @@ DESCRIPTION
                     table can't be written, by the DMA either. FAIL if not
         stack       every minute: WARN when core 0's stack peak is over 75 %
                     of its size, or core 1's of its 32 KB; FAIL over 90 %.
-                    With native programs core 1's is that of 4 KB or of a
-                    program's 2 KB, whichever is fuller
+                    On a Pico Plus 2 W core 1's is that of 4 KB or of a
+                    place's 2 KB, whichever is fuller
         heap        every minute: WARN under 64 KB free (back to PASS only
                     above 96 KB); FAIL under 16 KB (see 'mem')
         chip-temp   every minute: WARN over 70 C, FAIL over 85 C (the die's

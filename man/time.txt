@@ -33,8 +33,9 @@ DESCRIPTION
             the board does meanwhile for others isn't in it, nor is receiving
             from the network between the steps; an interrupt during a step is.
             'core 1' follows only if the line ran something there, as 'lua'
-            does. It is sampled every 10 ms: 'core 1 under 0.010 s' means
-            that no sample found it busy.
+            does. On a Pico Plus 2 W it is exact for scripts and programs.
+            Else it is sampled every 10 ms: 'core 1 under 0.010 s' means that
+            no sample found it busy.
     card    what the SD card read and wrote during the line's steps, with the
             file system's own blocks and reading ahead. The file system keeps
             some blocks back: what it writes out in a step can be from
@@ -51,9 +52,9 @@ DESCRIPTION
             line's last step stays in it. The file system's own memory isn't
             in it: its cache and journal are shared by all commands ('mem'
             shows them as 'ext4'). Core 1's stack (32 KB; on a Pico
-            Plus 2 W 36 KB, or 12 KB for native programs) counts if the line
-            was the one to start core 1. A script's memory in PSRAM counts
-            whole.
+            Plus 2 W 12 KB) counts if the line was the one to start core 1,
+            and there a script's own of 32 KB always. A script's memory in
+            PSRAM counts whole.
 
     'card' and 'net' are left out when there was none. Times are always in
     seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe

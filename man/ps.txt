@@ -6,9 +6,10 @@ SYNOPSIS
 
 DESCRIPTION
     The board has two cores. The first runs SOS itself: the shells, the
-    network, the files. The second, core 1, runs a Lua script ('man lua'), a
-    job on the SD card such as 'sd check', or compiled programs ('man
-    native'), up to four at once. While one kind runs, no other can start.
+    network, the files. The second, core 1, runs a Lua script ('man lua') or
+    a job on the SD card such as 'sd check', one at a time. On a Pico Plus 2 W
+    it has four places for compiled programs ('man native') and one Lua
+    script among them, all at once; a card job needs the core for itself.
 
     'ps' lists what runs on core 1, whoever started it and in whichever
     session:
@@ -28,8 +29,8 @@ DESCRIPTION
             but its last output hasn't been taken yet.
     AGE     How long ago it started.
     CPU     How long it has computed on core 1. What SOS does for it on the
-            first core isn't in it ('man time'). For a script or card job it is
-            sampled, so less exact.
+            first core isn't in it ('man time'). For a card job, and for a
+            script on a Pico 2 W, it is sampled, so less exact.
     MEMORY  What it has been given: for a script, its limit.
     WHAT    A program's path, a script's path and arguments, or how far a card
             job has got; the first 95 bytes of a path. Only its user and root
