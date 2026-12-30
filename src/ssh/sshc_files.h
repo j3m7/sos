@@ -32,6 +32,8 @@ typedef struct {
 // (said already, *said set), or no home.
 const char *sshc_place(shell_t *sh, sshc_place_t *p, bool *said);
 
+#define SSHC_KNOWN_FILE_MAX (128u * 1024u)      // a larger known_hosts isn't used
+
 // What the file says about the host: known_start(), every byte, known_end(). A missing file is
 // KNOWN_NONE. NULL, or why it can't be used (nothing may be taken for unknown then).
 const char *sshc_known_look(const sshc_place_t *p, const char *host, uint16_t port,
