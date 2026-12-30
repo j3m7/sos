@@ -687,12 +687,11 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w);
 void shell_words_alias(words_t *w);
 
 // The arguments argv[0 .. argc) of the command now starting, as one line that splits back into
-// the same words (watch's line, #970): a word is put in '...' if it is empty or holds a space, a
-// quote, '\', '|', '>', '&', ';', '<' or a tab, or a * or ? that wasn't typed bare (quoted, escaped, or a word the
-// shell can't place), or starts with a ~ or ~/ that wasn't. A *, ? or ~ typed bare stays bare, so a
-// pattern is a pattern again when the line is run, and a ~ is the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never from a job's later
-// step, when the line's words are gone (every word is then taken as quoted). False if the line
-// doesn't fit in `size`.
+// the same words (watch's line, #970, and cron's): words_unsplit() on each, with how it was typed. A
+// *, ? or ~ typed bare stays bare, so a pattern is a pattern again when the line is run, and a ~ is
+// the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never
+// from a job's later step, when the line's words are gone (every word is then taken as quoted).
+// False if the line doesn't fit in `size`.
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size);
 
 typedef enum {

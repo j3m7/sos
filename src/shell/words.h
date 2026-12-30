@@ -92,6 +92,14 @@ const char *words_split_any(char *line, words_t *w);
 // and later are clobbered.
 char *words_join(int argc, char **argv);
 
+// The split's reverse: adds `word`, whose kind the split gave as `kind`, to the line in line[0..size),
+// *len bytes of it used so far (0 at first), with a space before it unless it is the first. It is
+// quoted wherever the shell would take something in it for special, so that the split gives the same
+// words back; a wildcard or a ~ that was typed bare stays bare, and means the same again. (One word
+// with a wildcard of each sort has both quoted.) False, with the line as it was, if there is no room.
+// For a plain word only. Whoever keeps a line made from words uses this (shell_args_line()).
+bool words_unsplit(char *line, size_t size, size_t *len, const char *word, unsigned char kind);
+
 // What comes before the word at the cursor (words_at()).
 typedef enum {
     WORD_AFTER_NOTHING,         // the line's first word: only spaces before it
