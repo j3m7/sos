@@ -5,7 +5,7 @@ second core and never has the password: SOS keeps that and sends it (`man secret
 `docs/design/mail-program.md` in the repository. An account set up in the firmware's `mail`, which
 is gone, is added again here.
 
-It needs a firmware with the command `secret` and without a built-in `mail`, which would be started in its place, and root
+It needs a firmware with the command `secret` and without a built-in `mail` (with one, `pkg` refuses the package), and root
 has to open `/sys/bin/native` for the user (`man native`). Root has no mail.
 
 **Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron` lists yours) and
