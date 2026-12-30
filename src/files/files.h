@@ -118,17 +118,29 @@ int files_group_gid(const char *name);
 // Returns fs_sync()'s result, or FS_OK when no sync was due.
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 
+// A new temporary file at `path`, opened to write, private (FS_O_EXCL | FS_O_PRIVATE: one that
+// is there is FS_EXIST), and its identity in *made. The one who writes a temporary across passes
+// of the main loop opens it so: by the time it is done, the directories above it may have been
+// renamed, and `path` may lead to another file.
+fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made);
+// NULL while `path` is still the file `made`, else why not (static text). Ask in the same pass as
+// the change made by that name.
+const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made);
+// Removes `path` while it is the file `made`. False: something else is there, and is left.
+bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made);
+
 // A finished `<dest>.part` (closed) put in place of `dest` by one rename: fetch's download,
 // gunzip's output. With `replace` a file at `dest` is replaced in the same step, so the name has
 // the old file or the new one whenever the power goes (FS_RENAME_REPLACE, fs.h).
 // Returns FILES_INSTALLED when `part` is `dest` now. On a failure *why says why (static text),
 // and the result says what becomes of `part`:
-// - FILES_NOT_INSTALLED: the caller deletes `part`; what was at `dest` is still there. `dest` is
-//   a directory, or exists and `replace` is false, or nothing is there and the rename failed.
+// - FILES_NOT_INSTALLED: the caller deletes `part` (files_remove_made()); what was at `dest` is
+//   still there. `dest` is a directory, or exists and `replace` is false, or nothing is there and
+//   the rename failed, or `part` is no longer the file `made` (nothing is changed then).
 // - FILES_KEPT: with `replace`, the old file at `dest` couldn't be replaced, whatever the reason
 //   (it is open, it isn't the caller's to replace, the card is full or failed), and is still
 //   there. `part` must not be deleted; why and where it is have been printed.
-// Before the rename `part` takes what it keeps of the old file (fs_take_mode(), which asks the
+// `made` is the identity files_open_new() gave for `part`. Before the rename `part` takes what it keeps of the old file (fs_take_mode(), which asks the
 // file at `dest`): its mode, and for root its owner and group; a new name gets `fresh` under the
 // mask (FS_MODE_FILE, or a copy's source's). The rename is made only when that was read and
 // given; a failure there is answered as the rename's. A reset between the two leaves the old
@@ -142,8 +154,8 @@ typedef enum {
     FILES_KEPT,
 } files_install_t;
 files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
-                                   const char *part, const char *dest, bool replace,
-                                   unsigned fresh, const char **why);
+                                   const char *part, const fs_id_t *made, const char *dest,
+                                   bool replace, unsigned fresh, const char **why);
 
 // The same for a file made from one input (gzip, gunzip): `part` takes the input's mode under the
 // mask, and for root its owner and group, whatever a file at `dest` has. Anybody else's `part` is
@@ -152,8 +164,8 @@ typedef struct {
     uint16_t mode, uid, gid;                // the input's
 } files_perm_t;
 files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what,
-                                      const char *part, const char *dest, bool replace,
-                                      const files_perm_t *from, const char **why);
+                                      const char *part, const fs_id_t *made, const char *dest,
+                                      bool replace, const files_perm_t *from, const char **why);
 
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists

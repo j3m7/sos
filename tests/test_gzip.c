@@ -106,6 +106,7 @@ uint64_t time_us_64(void) {
 // must be none (the names are the new card's): unlinks_after_swap() counts them.
 static int steps;
 static int swap_after;
+static int dirs_move_after;     // the directory is moved and another takes its name (0: never)
 static bool swapped;
 static unsigned removes_at_swap;
 
@@ -293,6 +294,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             swapped = true;
             fs_mem_card_change(true);
         }
+        if (dirs_move_after && steps == dirs_move_after) {
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/in", "/u/old", 0), FS_OK);
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/stash", "/u/in", 0), FS_OK);
+        }
         if (cd_after && steps == cd_after)
             strcpy(sh->cwd, cd_to);
         if (move_after && steps == move_after) {
@@ -354,6 +359,7 @@ static void setup(void) {
     cancel_after = cd_after = move_after = 0;
     swap_after = 0;
     swapped = false;
+    dirs_move_after = 0;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -1331,6 +1337,25 @@ TEST(the_output_keeps_the_inputs_mode_and_owner) {
     has_perm("/notes.gz", 0640, 1000, 1000);
 }
 
+// Another file in the temporary's place keeps its own mode and owner, and nothing is installed.
+TEST(another_file_in_the_temporarys_place_is_left_as_it_is) {
+    setup();
+    static uint8_t data[64 << 10];
+    memset(data, 'a', sizeof(data));
+    card_add("/u", true, NULL, 0);
+    card_add("/u/in", true, NULL, 0);
+    card_add("/u/stash", true, NULL, 0);
+    card_add("/u/in/x", false, data, sizeof(data));
+    card_add("/u/stash/x.gz.part", false, "of root", 7);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/u/in/x", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/u/stash/x.gz.part", 0600), FS_OK);
+    dirs_move_after = 1;
+    run("gzip -k /u/in/x");
+    CHECK(out && strstr(out, "another file is in the temporary file's place"));
+    has_perm("/u/in/x.gz.part", 0600, 0, 0);
+    CHECK(!card_has("/u/in/x.gz"));
+}
+
 // The mode and owner can't be given: the input stays and no .part is left; with -f over an
 // output, that one stays.
 TEST(an_output_that_cannot_take_the_mode_is_not_installed) {
@@ -1401,6 +1426,7 @@ TEST_MAIN(
     RUN(gzip_memory_protection_and_usage);
     RUN(the_output_keeps_the_inputs_mode_and_owner);
     RUN(an_output_that_cannot_take_the_mode_is_not_installed);
+    RUN(another_file_in_the_temporarys_place_is_left_as_it_is);
     fs_mem_reset();
     free(out);
 )

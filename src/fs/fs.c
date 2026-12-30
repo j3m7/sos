@@ -356,7 +356,7 @@ static bool not_found(fs_err_t err) {
 
 // The layer's one stat buffer, 296 bytes off the stack, as every call here runs whole on core 0:
 // the file's owner and kind from the backend for a call only its owner and root may make
-// (permissions.md §4), and fs_take_mode()'s look at its destination.
+// (permissions.md §4), and fs_take_mode()'s looks at its two names.
 static fs_stat_t owned_st;
 
 // Whether `who` is root or the owner of what owned_st was read from.
@@ -1050,6 +1050,13 @@ fs_err_t fs_set_mode(const fs_cred_t *who, const char *path, unsigned mode) {
 }
 
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh) {
+    // Only a regular file takes a mode or an owner here: nothing else is a `.part` or a `.new`.
+    // Nothing of this look is kept: the next one fills the buffer again.
+    fs_err_t made = fs_stat(who, path, &owned_st);
+    if (made != FS_OK)
+        return made;
+    if (owned_st.kind != FS_KIND_FILE)
+        return owned_st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
     // A new name only when the look says there is none (the name, or a directory on the way to
     // it). Any other answer is the caller's: nothing was changed, and it doesn't go on.
     fs_err_t look = fs_stat(who, dest, &owned_st);
