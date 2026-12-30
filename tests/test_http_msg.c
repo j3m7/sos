@@ -9,6 +9,8 @@
 #include "net/http_msg.h"
 #include "test.h"
 
+static http_redirect_t work;         // http_redirect_target()'s room
+
 // --- URLs ----------------------------------------------------------------------------------------
 
 TEST(url_basic) {
@@ -217,27 +219,27 @@ TEST(redirect_target) {
     char text[HTTP_URL_MAX + 1];
 
     CHECK(http_url_parse("https://a/dir/file", &u) == NULL);
-    CHECK(http_redirect_target(&u, "../other/f.tgz?x=1", false, false, text, sizeof(text)) ==
+    CHECK(http_redirect_target(&u, "../other/f.tgz?x=1", false, false, text, sizeof(text), &work) ==
           NULL);
     CHECK(!strcmp(text, "https://a/other/f.tgz?x=1"));
     CHECK(!strcmp(u.host, "a"));
     CHECK(!strcmp(u.path, "/other/f.tgz?x=1"));
 
     CHECK(http_redirect_target(&u, "https://cdn.example:444/x", false, false, text,
-                               sizeof(text)) == NULL);
+                               sizeof(text), &work) == NULL);
     CHECK(!strcmp(u.host, "cdn.example"));
     CHECK_EQ(u.port, 444);
 
     // Down to plain http: refused for a caller that doesn't take plain http, even with
     // allow_downgrade; refused without -k for one that does (fetch); followed with both.
     CHECK(http_url_parse("https://a/f", &u) == NULL);
-    const char *no_plain = http_redirect_target(&u, "http://a/f", false, true, text, sizeof(text));
+    const char *no_plain = http_redirect_target(&u, "http://a/f", false, true, text, sizeof(text), &work);
     CHECK(http_url_parse("https://a/f", &u) == NULL);
-    const char *no_k = http_redirect_target(&u, "http://a/f", true, false, text, sizeof(text));
+    const char *no_k = http_redirect_target(&u, "http://a/f", true, false, text, sizeof(text), &work);
     CHECK(no_plain && no_k && strcmp(no_plain, no_k));
     CHECK(strstr(no_k, "-k") != NULL);
     CHECK(http_url_parse("https://a/f", &u) == NULL);
-    CHECK(http_redirect_target(&u, "HTTP://a/f", true, true, text, sizeof(text)) == NULL);
+    CHECK(http_redirect_target(&u, "HTTP://a/f", true, true, text, sizeof(text), &work) == NULL);
     CHECK(u.plain);
     CHECK_EQ(u.port, 80);
     CHECK(!strcmp(text, "HTTP://a/f"));
@@ -248,9 +250,9 @@ TEST(redirect_target) {
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         CHECK(http_url_parse("https://a/f", &u) == NULL);
-        CHECK(http_redirect_target(&u, refused[i], false, false, text, sizeof(text)) != NULL);
+        CHECK(http_redirect_target(&u, refused[i], false, false, text, sizeof(text), &work) != NULL);
         CHECK(http_url_parse("https://a/f", &u) == NULL);
-        CHECK(http_redirect_target(&u, refused[i], true, true, text, sizeof(text)) != NULL);
+        CHECK(http_redirect_target(&u, refused[i], true, true, text, sizeof(text), &work) != NULL);
     }
     // A target whose path is over the parser's limit (the whole fits HTTP_URL_MAX).
     static char loc[HTTP_URL_MAX + 1];
@@ -258,7 +260,7 @@ TEST(redirect_target) {
     memset(loc + 1, 'p', HTTP_PATH_MAX);
     loc[HTTP_PATH_MAX + 1] = '\0';
     CHECK(http_url_parse("https://a/f", &u) == NULL);
-    CHECK(http_redirect_target(&u, loc, false, false, text, sizeof(text)) != NULL);
+    CHECK(http_redirect_target(&u, loc, false, false, text, sizeof(text), &work) != NULL);
 }
 
 // #514 (F130): a refused redirect leaves the request's URL and its text as they were (it's logged
@@ -277,7 +279,7 @@ TEST(a_refused_redirect_changes_nothing) {
         strcpy(text, "https://keep.example/orig?q=1");
         memcpy(&before, &u, sizeof(u));
         memcpy(text_before, text, sizeof(text));
-        CHECK(http_redirect_target(&u, refused[i], false, false, text, sizeof(text)) != NULL);
+        CHECK(http_redirect_target(&u, refused[i], false, false, text, sizeof(text), &work) != NULL);
         CHECK(!memcmp(&u, &before, sizeof(u)));
         CHECK(!memcmp(text, text_before, sizeof(text)));
     }
@@ -298,28 +300,28 @@ TEST(redirect_from_plain) {
 
     // http to https: always allowed, -k or not.
     CHECK(http_url_parse_any("http://a/f", &u, true) == NULL);
-    CHECK(http_redirect_target(&u, "https://a/f", true, false, text, sizeof(text)) == NULL);
+    CHECK(http_redirect_target(&u, "https://a/f", true, false, text, sizeof(text), &work) == NULL);
     CHECK(!u.plain);
     CHECK_EQ(u.port, 443);
 
     // http to http: no -k needed (nothing is downgraded). A relative Location keeps the scheme
     // and the port; one without the scheme keeps the scheme.
     CHECK(http_url_parse_any("http://a:8080/d/f", &u, true) == NULL);
-    CHECK(http_redirect_target(&u, "g?x=1", true, false, text, sizeof(text)) == NULL);
+    CHECK(http_redirect_target(&u, "g?x=1", true, false, text, sizeof(text), &work) == NULL);
     CHECK(!strcmp(text, "http://a:8080/d/g?x=1"));
     CHECK(u.plain);
     CHECK_EQ(u.port, 8080);
-    CHECK(http_redirect_target(&u, "//b/h", true, false, text, sizeof(text)) == NULL);
+    CHECK(http_redirect_target(&u, "//b/h", true, false, text, sizeof(text), &work) == NULL);
     CHECK(!strcmp(text, "http://b/h"));
     CHECK(u.plain);
     CHECK_EQ(u.port, 80);
-    CHECK(http_redirect_target(&u, "/x", true, false, text, sizeof(text)) == NULL);
+    CHECK(http_redirect_target(&u, "/x", true, false, text, sizeof(text), &work) == NULL);
     CHECK(!strcmp(text, "http://b/x"));
 
     // Then on to https, and back down to http: that hop is a downgrade again.
-    CHECK(http_redirect_target(&u, "https://c/y", true, false, text, sizeof(text)) == NULL);
+    CHECK(http_redirect_target(&u, "https://c/y", true, false, text, sizeof(text), &work) == NULL);
     CHECK(!u.plain);
-    CHECK(http_redirect_target(&u, "http://c/z", true, false, text, sizeof(text)) != NULL);
+    CHECK(http_redirect_target(&u, "http://c/z", true, false, text, sizeof(text), &work) != NULL);
 }
 
 TEST(url_plain) {
