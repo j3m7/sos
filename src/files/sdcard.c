@@ -40,6 +40,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/loopwake.h"
 #include "core/pins.h"
 #include "core/settings.h"
@@ -1346,6 +1347,8 @@ static bool mount_in_time(shell_t *sh) {
         long_call = true;
         m = fs_mount(&why, &kind, &refusal);
         long_call = was_long;
+        if (m == FS_MOUNTED)
+            loophold_expected(&sos_loophold);   // a long recovery is no fault; a failing card's wait is
     }
     if (m == FS_MOUNTED) {
         sdcard_count_mount();                   // sdcard_generation(): `card` health's
@@ -1471,6 +1474,7 @@ static void owners_step(void) {
     unsigned n = owners_users(users);
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);   // the sweep of what was left half-written
     owners_mount(have ? id : NULL, users, n, sweep_say, NULL);
     long_call = was_long;
 }
@@ -1524,6 +1528,7 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     owners_adopt_report_t rep;
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     owners_adopt_result_t r = owners_adopt(files_cred(sh), have ? id : NULL, users, n,
                                            cron_switch_all_off, adopt_say, sh, &rep);
     long_call = was_long;
@@ -1723,6 +1728,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         shell_job_failed(sh);
         return;
     }
+    loophold_expected(&sos_loophold);           // a measurement, in one step
     uint64_t t0 = time_us_64(), worst = 0;
     for (uint32_t i = 0; i < blocks && err == FS_OK; i++) {
         for (uint32_t l = 0; l < lines_per_block; l++)
@@ -2393,6 +2399,7 @@ static void format_after(shell_t *sh, bool failed) {
     bool was_long = long_call;
     long_call = true;
     formatting = true;
+    loophold_expected(&sos_loophold);
     bool mounted = mount(sh);
     formatting = false;
     if (mounted) {

@@ -600,6 +600,13 @@ as `logout` does, waits up to 3 s for their clients, and then restarts (`tests/t
 `wdog_halt()` is `poweroff --halt`'s end: core 0 stays in it, feeding the watchdog and blinking
 the LED five times a second, until a reset or a power cycle.
 
+## Which part holds the main loop (`loophold.c`)
+
+`POLL_MARK()` in `main.c` marks each part of a pass. A pass over 2 s is logged with the part that took most
+of it, `load` in `health` warns for 10 minutes, and after a watchdog reset the boot log says where the
+loop was. Work that takes long on purpose calls `loophold_expected()`. See
+[health.md](../../docs/design/health.md) §9.12.
+
 ## Powering off (`poweroff.c`, `pwrbtn.c`, `pwrbtn_board.c`)
 
 `poweroff.c` holds the steps that make it safe to cut the power: write what is held back, wait up to

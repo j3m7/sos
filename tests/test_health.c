@@ -702,7 +702,17 @@ TEST(judge_load) {
     CHECK(strcmp(r.text, "SSH not logged in drives 99999 of 99999 passes/s; core 0 999 %") == 0);
 }
 
+TEST(judge_held) {
+    health_result_t r;
+    health_judge_held(3450, "sshd", 5, 3, &r);
+    CHECK(r.status == HEALTH_WARN);
+    CHECK(!strcmp(r.text, "core 0 held 3.4 s by sshd 5 min ago, 3 in all"));
+    health_judge_held(UINT32_MAX, "timesync-start", 10, UINT32_MAX, &r);   // the longest fits
+    CHECK(!strcmp(r.text, "core 0 held 999.9 s by timesync-start 10 min ago, 999 in all"));
+}
+
 TEST_MAIN(
+    RUN(judge_held);
     RUN(judge_load);
     RUN(steady_board_logs_only_the_summary);
     RUN(changes_are_logged);
