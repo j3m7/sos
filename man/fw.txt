@@ -28,7 +28,27 @@ DESCRIPTION
 
     'fw' alone shows the policies, the rules with their numbers, and how many
     packets were dropped, refused, or left unanswered because of the limit
-    below.
+    below. Those numbers are since the start.
+
+    Beside each 'drop' and 'reject' rule stands how many packets it refused,
+    and below the rules, by interface, how many were refused because no rule
+    fits. These begin again at 0 at a start and whenever the rules or a policy
+    change, also when a change is on trial and when it goes back. So a number
+    is always about the rule it stands beside.
+
+    The log says what was refused ('dmesg'): what, from which address and
+    port, on which interface and by which rule. The first is logged at once.
+    While it goes on there is another line after a minute, then after 2, 4 and
+    so on up to 64: how many there were since the line before, and the last of
+    them, which may have come any time since then. When such a wait is over
+    and one more hour passes without any, the waits begin at a minute again.
+
+    A log that says nothing doesn't mean that nobody tried. 'fw' counts
+    these, but they are never logged:
+        - TCP packets that don't open a connection. Most are left over from
+          one that has ended, but some port scans use nothing else.
+        - What is sent to everybody, by broadcast or multicast.
+        - What was to pass through to another host (see below).
 
     Every change is saved at once and holds after a restart, but for one that is
     on trial (see below).
@@ -78,7 +98,10 @@ WHAT PASSES THROUGH
     It can name tcp, udp, ping and any. 'on' is where the packet comes in.
     These rules come after the others in the list. A new one doesn't end TCP
     connections that already run through the board. Nothing ever passes to or
-    from the tunnel. 'fw' counts what was let through.
+    from the tunnel. 'fw' counts what was let through. What 'wifi' tries to
+    begin towards a client of 'ap', and no rule fits, counts as 'on wifi no
+    rule fits', also if the policy of 'wifi' is open: that policy is about what
+    is for the board itself.
 
 NOT LOCKING YOURSELF OUT
     A change that would refuse a new SSH session like your own is on trial for
