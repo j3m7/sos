@@ -277,6 +277,13 @@ static bool du_step(shell_t *sh, void *arg, bool cancel) {
     return true;
 }
 
+// Whether `arg` is a path that fits; its buffer is off run_du()'s frame, which stays live under
+// the card's mount.
+static __attribute__((noinline)) bool resolves(const char *cwd, const char *arg) {
+    char path[PATH_LEN];
+    return *arg && path_resolve(cwd, arg, path, sizeof(path));
+}
+
 static void run_du(shell_t *sh, int argc, char **argv) {
     bool summary = false, exact = false;
     int i = 1;
@@ -298,9 +305,8 @@ static void run_du(shell_t *sh, int argc, char **argv) {
         }
     }
     int nargs = argc - i;
-    for (int k = i; k < argc; k++) {
-        char path[PATH_LEN];                    // every one is looked at before any is walked
-        if (!*argv[k] || !path_resolve(sh->cwd, argv[k], path, sizeof(path))) {
+    for (int k = i; k < argc; k++) {            // every one is looked at before any is walked
+        if (!resolves(sh->cwd, argv[k])) {
             shell_eprintf(sh, *argv[k] ? "du: path too long\n" : "usage: " USAGE "\n");
             shell_job_failed(sh);
             return;
