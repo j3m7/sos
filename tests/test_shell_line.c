@@ -477,6 +477,10 @@ static void answerjob_answer(shell_t *sh, char *answer, void *arg) {
 
 static int fake_answer_cancels;             // fake_answer() heard NULL
 
+static void deny_answer(shell_t *sh, char *answer, void *arg) {
+    (void)answer, (void)arg;
+    shell_job_failed(sh);
+}
 static void fake_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     fake_answer_cancels += !answer;
@@ -1287,6 +1291,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strcmp(cmd, "ask")) {
         shell_printf(sh, "before the question\n");
         shell_ask(sh, "Really? ", false, fake_answer, NULL);
+        return true;
+    }
+    if (!strcmp(cmd, "askdeny")) {          // any answer, and none, fails its line
+        shell_ask(sh, "Really? ", false, deny_answer, NULL);
         return true;
     }
     if (!strcmp(cmd, "askhere")) {          // a job that prints its question itself
@@ -8451,6 +8459,22 @@ static void idle(int passes) {
         feed("");
 }
 
+// Taken from a stopped job while another line runs: that line hasn't failed, nor has its output.
+TEST(a_stopped_jobs_question_taken_over_leaves_the_running_line_alone) {
+    start(&io_plain);
+    type("askdeny &\r");
+    idle(3);
+    job_steps = 6;
+    type("job | rd > /f\r");                         // two commands: a chain
+    CHECK(sh.job.fn != NULL && sh.job.chain != NULL);
+    CHECK(shell_question_cancel(&sh, deny_answer, "taken over"));
+    CHECK(sh.job.fn != NULL && !sh.job.failed && !sh.job.cut && !sh.job.pipe.failed && !sh.job.pipe.broken);
+    idle(12);
+    CHECK(!sh.job.fn && !sh.job.failed);
+    CHECK_LACKS("incomplete");
+    shell_end(&sh);
+}
+
 // A command with a bad result that wrote all it had to: its file is whole, and nothing is said of it.
 // The line has failed all the same.
 TEST(a_failed_command_with_its_output_whole) {
@@ -8608,6 +8632,25 @@ TEST(the_other_file_of_a_line_whose_file_cant_be_written) {
                 CHECK_EQ(said, good_len < whole);
                 tee_fails(TEE_OK);
             }
+}
+
+// A line at the prompt that couldn't start has failed; the next one starts afresh.
+TEST(a_line_that_cant_start_has_failed) {
+    static const char *const bad[] = {"nosuch\r", "nosuch > /f\r", "say 'a\r", "say a && say b\r", "| wc\r",
+                                      "say a | nosuch\r", "say a | head x\r", "time time x\r", "time nosuch\r",
+                                      "say a | tee /no\r", "nosuch | rd\r"};
+    start(&io_plain);
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        tee_refuse = strstr(bad[i], "/no\r") != NULL;
+        feed(bad[i]);
+        run_out(5);
+        tee_refuse = false;
+        if (!sh.job.failed)
+            fprintf(stderr, "not failed: %s\n", bad[i]);
+        CHECK(sh.job.failed);
+        feed("say fine\r");
+        CHECK(!sh.job.failed);
+    }
 }
 
 // A captured line (`watch`) reports it as its own, and the job that captures hasn't failed.
@@ -8793,9 +8836,11 @@ TEST(full_screen_programs_are_refused_with_and) {
     start(&io_plain);
     type("edit x &\r");
     CHECK_HAS("&: edit runs only in the foreground");
+    CHECK(sh.job.failed);
     clear_out();
     type("big | more &\r");
     CHECK_HAS("&: more runs only in the foreground");
+    CHECK(sh.job.failed);
     CHECK_EQ(n_executed, 0);
     CHECK_EQ(bg_used(&sh), 0);
     shell_end(&sh);
@@ -9506,6 +9551,7 @@ TEST(sudo_without_the_right_password_runs_nothing) {
         CHECK_ACTED("");
         CHECK_EQ(sc_begun, t[i].begun);
         CHECK_HAS(t[i].says);
+        CHECK(sh.job.failed);
         CHECK_ALICES();
         shell_end(&sh);
         CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
@@ -10852,6 +10898,7 @@ TEST(the_caps_count_running_and_unshown_jobs) {
     clear_out();
     type("gen 1 &\r");
     CHECK_HAS("&: this shell has 3 background jobs already");
+    CHECK(sh.job.failed);
     type_in(&sh2, &fake2, "gen 100000 &\r");
     // `fails` ends at once; in the same pass the foreground asks, so its notice waits.
     type_in(&sh2, &fake2, "fails &\rask\r");
@@ -13963,6 +14010,7 @@ TEST_MAIN(
     RUN(ctrl_c_cancels_question);
     RUN(a_question_taken_over_is_cancelled_as_ctrl_c_does);
     RUN(a_question_taken_over_leaves_a_search_and_hides_the_typed_line);
+    RUN(a_stopped_jobs_question_taken_over_leaves_the_running_line_alone);
     RUN(a_timed_line_whose_question_is_taken_prints_no_timing_line);
     RUN(ctrl_d_ends_input_for_eof_question);
     RUN(ctrl_d_on_plain_question_still_logs_out);
@@ -14007,6 +14055,7 @@ TEST_MAIN(
     RUN(pipe_to_tee_write_error_ends_the_job_once);
     RUN(a_file_that_cant_be_written_fails_the_line);
     RUN(the_other_file_of_a_line_whose_file_cant_be_written);
+    RUN(a_line_that_cant_start_has_failed);
     RUN(a_captured_line_whose_file_cant_be_written);
     RUN(pipe_to_tee_cancelled_by_ctrl_c_leaves_the_partial_file);
     RUN(pipe_to_more_on_a_command_that_ends_the_session);

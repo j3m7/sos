@@ -315,7 +315,8 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
     answer(sh, session_ends ? NULL : say_no ? no : yes, arg);
 }
 const void *shell_job_owner(shell_t *sh) { return sh; }
-void shell_job_failed(shell_t *sh) { (void)sh; }
+static unsigned line_failed;
+void shell_job_failed(shell_t *sh) { (void)sh; line_failed++; }
 bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *fns, unsigned n) {
     (void)sh; (void)cmd; (void)fns; (void)n;
     return false;
@@ -1390,6 +1391,7 @@ static void ask_first(void (*meanwhile)(void), bool no) {
     prepares = 0;
     job_step = NULL;
     told[0] = shown[0] = '\0';
+    line_failed = 0;
     while_asked = meanwhile;
     say_no = no;
     card_job_t *j = ask_prepare(&format_sh, &how);
@@ -1403,11 +1405,13 @@ TEST(a_question_leaves_the_card_to_others) {
     CHECK(taken_while_asked);
     CHECK_EQ(prepares, 2);
     CHECK(job_step != NULL && strstr(shown, "trying") != NULL);
+    CHECK_EQ(line_failed, 0);
 }
 TEST(a_question_answered_no_starts_nothing) {
     ask_first(NULL, true);
     CHECK_EQ(prepares, 1);
     CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    CHECK_EQ(line_failed, 1);
     take_and_give();
     CHECK(taken_while_asked);
 }
@@ -1416,6 +1420,7 @@ TEST(a_question_whose_session_ends) {
     ask_first(NULL, false);
     session_ends = false;
     CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    CHECK_EQ(line_failed, 1);
     take_and_give();
     CHECK(taken_while_asked);
 }

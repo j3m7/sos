@@ -2309,6 +2309,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     const char *no = rest ? words_unsupported(rest) : NULL;     // said before the password is asked
     if (no) {
         shell_printf(sh, "%s\n", no);
+        sh->job.failed = true;              // as every line that couldn't start (below too)
         return;
     }
     if (rest) {                             // the whole line is `sudo`'s, its `|` and `>` too: taken
@@ -2346,6 +2347,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         shell_words_alias(&w);
     if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
         shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
+        sh->job.failed = true;
         return;
     }
     int argc = 0;                           // the command: the words before the first operator
@@ -2357,6 +2359,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     if (why) {                              // nothing runs
         if (*why)
             shell_printf(sh, "%s\n", why);
+        sh->job.failed = true;
         return;
     }
     if (by_pattern && elevated && !shell_user_is_root(shell_login_uid(sh)))   // the log has the pattern
@@ -2366,6 +2369,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
                          "or <command> > <path>%s\n", background ? ", then & to run it in the "
                                                                     "background" : "");
+        sh->job.failed = true;
         return;
     }
     if (background) {
@@ -2379,8 +2383,10 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         meter_id_t was = meter_enter(sh->job.meter, sh->job.time_from_us);
         bool ran = run_words(sh, &w, argc);
         meter_leave(was, shell_now_us());
-        if (!ran)                           // nothing ran (an unknown command): nothing timed
+        if (!ran) {                         // nothing ran (an unknown command): nothing timed
             time_off(&sh->job);
+            sh->job.failed = true;
+        }
         if (!sh->job.fn && !sh->job.chain)         // nothing runs on: its words are done with
             glob_release(&sh->glob_line);
     }
@@ -3114,7 +3120,17 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
             continue;
         shell_hide_input(sh);               // to the terminal, not into what a line runs into
         shell_printf(sh, "%s\n", note);
+        // What its callback says of its line isn't the foreground's, which may be running.
+        shell_job_t *j = &sh->job;
+        chain_t *const chain = j->chain;
+        const bool failed = j->failed, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
+        j->chain = NULL;
         bg_unask(sh, e);
+        j->chain = chain;
+        j->failed = failed;
+        j->cut = cut;
+        j->pipe.failed = pfailed;
+        j->pipe.broken = broken;
         shell_show_input(sh);
         if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
             e->state = SHELL_BG_DONE;
@@ -3661,6 +3677,7 @@ void shell_kill_command(shell_t *sh, int argc, char **argv) {
         return;
     if (e->state == SHELL_BG_DONE) {
         shell_eprintf(sh, "kill: [%u] has ended already\n", e->id);
+        shell_job_failed(sh);
         return;
     }
     sh->stop_why = "killed";            // shell_stop_reason(): "stopped: killed"
@@ -4344,12 +4361,15 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
         const char *name = w->v[i];
         if (name && (!strcmp(name, "more") || prompt_only(cmd_flags(sh, name), name, i + 1 < w->n ? w->v[i + 1] : NULL))) {
             shell_eprintf(sh, "&: %s%s runs only in the foreground\n", name, strcmp(name, "kill") ? "" : " %<n>");
+            sh->job.failed = true;
             return;
         }
     }
     shell_bg_t *e = bg_admit(sh, "&");
-    if (!e)
+    if (!e) {
+        sh->job.failed = true;
         return;
+    }
     e->state = SHELL_BG_RUNNING;
     e->started_us = shell_now_us();
     e->touched = ++touch_count;

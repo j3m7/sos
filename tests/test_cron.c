@@ -990,6 +990,31 @@ TEST(sd_adopt_switches_every_entry_off) {
     cron_reset();
 }
 
+// What cron refuses fails the line; what it does, or had done already, doesn't.
+TEST(a_refusal_fails_the_line) {
+    static const struct { const char *line; bool fails; } l[] = {
+        {"cron", false}, {"cron status", false}, {"cron stop", false}, {"cron nosuch", true}, {"cron on x", true},
+        {"cron add", true}, {"cron add every 1x -- say a", true}, {"cron add -u nobody every 1m -- say a", true},
+        {"cron add every 1d -- say a", false}, {"cron del", true}, {"cron del 9", true}, {"cron run 9", true},
+        {"cron enable 1", false}, {"cron disable 1", false}, {"cron run 1", false}, {"cron run 1", true},
+        {"cron del 1", false}, {"cron del 1", true},
+    };
+    fresh();
+    for (size_t i = 0; i < sizeof(l) / sizeof(l[0]); i++) {
+        type(&con, &con_chan, l[i].line);
+        if (con.job.failed != l[i].fails)
+            fprintf(stderr, "%s: failed is %d\n", l[i].line, con.job.failed);
+        CHECK_EQ(con.job.failed, l[i].fails);
+    }
+    read_fails = "card error";
+    card = 3;
+    cron_poll();
+    type(&con, &con_chan, "cron");
+    CHECK(con.job.failed);
+    read_fails = NULL;
+    cron_reset();
+}
+
 // Nothing runs from a card that isn't adopted (permissions.md §6): a due entry, `cron run`, `at
 // boot`; said once for the card. Adopted again, the next tick runs it.
 TEST(nothing_runs_from_a_card_that_isnt_adopted) {
@@ -3302,6 +3327,7 @@ TEST_MAIN(
     RUN(add_checks);
     RUN(root_over_ssh_edits_the_table);
     RUN(a_due_entry_runs_with_its_output_in_the_log);
+    RUN(a_refusal_fails_the_line);
     RUN(nothing_runs_from_a_card_that_isnt_adopted);
     RUN(sd_adopt_switches_every_entry_off);
     RUN(sd_adopt_is_refused_while_lines_dont_load);
