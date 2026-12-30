@@ -282,6 +282,7 @@ static const char *no_memory(size_t arena) {
     if (heap_psram_top_fits(core1_mem_arena_piece(arena)))    // it is SRAM that lacks
         return "not enough memory";
     size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
+    most = most > CORE1_ARENA_WAY ? most - CORE1_ARENA_WAY : 0;     // what is left for an arena (core1_mem.h)
     snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s (native -m <size> asks for less)",
              size_said(most, is, sizeof is), size_said(arena, wants, sizeof wants));
     return why;

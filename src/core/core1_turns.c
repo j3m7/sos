@@ -218,9 +218,9 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
 static void CORE1_FAST(idle)(uint8_t waiting, uint64_t until) {
     core1_pulse.waiting = waiting;
     if (until == UINT64_MAX) {
-        // What is on for a turn stays on: a program that asks core 0 is back before that in most cases, and a ring here only
-        // makes the loop look once more.
-        if (alarm == FOR_IDLE)
+        // What is on for a turn stays on: a program that asks core 0 is back before that in most cases. One that has rung
+        // goes off here, or it would ring again every CORE1_TICK_US for as long as they all wait.
+        if (alarm == FOR_IDLE || (alarm == FOR_TURN && time_us_64() >= turn_ends))
             alarm_off();
         __wfe();
         return;

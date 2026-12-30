@@ -138,6 +138,7 @@ repairs)
     w the-most-it-owes core1_turns.c 'p->had = q->had - 2 * CORE1_TURN_US;' '(void)0;'
     w a-moment-for-the-other core1_turns.c 'return at > turn_from + CORE1_LEAST_US ? at : turn_from + CORE1_LEAST_US;' 'return at;'
     w a-stop-for-one-that-computes core1_turns.c '|| q->mark)' '|| q->mark || q->stop)'
+    w an-alarm-in-a-long-wait core1_turns.c ' || (alarm == FOR_TURN && time_us_64() >= turn_ends)' ''
     w an-alarm-that-is-over core1_turns.c 'turn_ends > now && turn_ends <= at' 'turn_ends <= at'
     w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
     w the-turn-that-goes-on core1_turns.c 'return on ? used + (time_us_64() - since) : used;' 'return on && !since ? 0 : used;'

@@ -29,10 +29,15 @@ static inline size_t core1_mem_piece(size_t n) {
 
 // An arena in PSRAM starts at the same place of each CORE1_ARENA_WAY bytes, whatever its size and whoever has one already.
 // Flash and PSRAM share a cache of 16 KB in two halves, so where an arena starts decides which of the interpreter's code
-// its first objects push out: a script beside a program that only waited computed sines 1.6 times slower, from a start
-// 32 bytes further down (docs/design/scripts-beside-programs.md §10). This start was a good one of six measured.
+// its first objects push out: with a start 32 bytes further down, a script beside a program that only waited computed sines
+// 1.6 times slower (docs/design/scripts-beside-programs.md §10).
+// How this start was chosen: 16 of them, 512 bytes apart, then the best stretch in steps of 32 and 64, timed with loops
+// over strings and math.sin() in two builds whose code lay differently. 3904 to 4160 was good throughout in both, and this
+// is its middle; the worst starts took 1.3 times (strings) and 1.9 times (sines) as long. Once the interpreter's hot code
+// changes much, measure again: `core1 arena <start>` in a build with test commands, whose code has to lie where the
+// release's does (docs/design/code-placement.md §4).
 #define CORE1_ARENA_WAY 8192u
-#define CORE1_ARENA_AT 0x0fe0u
+#define CORE1_ARENA_AT 4032u
 _Static_assert(CORE1_ARENA_AT % CORE1_MEM_ALIGN == 0 && CORE1_ARENA_AT < CORE1_ARENA_WAY, "a region's start, in the way");
 
 #ifdef SOS_TEST_COMMANDS

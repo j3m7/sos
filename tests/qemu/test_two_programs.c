@@ -56,6 +56,7 @@ uint64_t time_us_64(void) {
 }
 // The timer: agent() looks whether it is due.
 static uint64_t alarm_at;               // 0: off
+static uint32_t alarms;                 // how often it rang
 static void (*alarm_fn)(void);
 void core1_tick_nothing(void) {}
 void core1_tick_stop(void) { alarm_at = 0; }
@@ -302,6 +303,7 @@ void agent(void) {
     }
     if (alarm_at && clock_us >= alarm_at) {
         alarm_at = clock_us + CORE1_TICK_US;
+        alarms++;
         alarm_fn();
     }
     if (all_end_at && ticks == all_end_at) {
@@ -566,6 +568,13 @@ static void one_that_stays(void) {
     }
     fine = false;
     doing_n = 0;
+    // While it waits for core 0 alone, the timer that was on for its turn rings once more, and is off then.
+    doing = "the timer in a long wait";
+    alarms = 0;
+    start_staying(0, p_waits, 20000);
+    run_for(1000);                      // 3 s
+    say("  %s: rang %lu times\n", doing, (unsigned long)alarms);
+    CHECK(job[0].end == CUT && alarms > 0 && alarms < 4);
 }
 
 #ifdef SEVERAL                          // run.sh makes three images of this file, which run at the same time
