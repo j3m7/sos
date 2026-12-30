@@ -63,6 +63,7 @@ test-sdk tcc="build-tcc":
     sdk/tests/programs.sh {{ quote(tcc) }}
     sdk/tests/libc.sh {{ quote(tcc) }}
     sdk/tests/names.sh {{ quote(tcc) }}
+    sdk/tests/registers.sh {{ quote(tcc) }}
     sdk/tests/screen.sh {{ quote(tcc) }}
     sdk/tests/views.sh {{ quote(tcc) }}
     sdk/tests/card-source.sh {{ quote(tcc) }}
