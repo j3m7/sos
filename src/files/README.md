@@ -123,7 +123,8 @@ lwext4 ─► sdcard.c layer ──► driver          physical sector 0     hea
   that fails either isn't formatted.
 - **Speed:** AES is wolfSSL's Thumb-2 assembly (the inline version, `thumb2-aes-asm_c.c`,
   enabled for `aes.c` in `CMakeLists.txt`; issue #59): about 1.1 / 1.0 MB/s encrypted write and
-  read. Its two 1 KB tables stay in flash, and the XIP cache holds them. wolfCrypt's C AES
+  read. Its two 1 KB tables stay in flash on a Pico 2 W, and the XIP cache holds them; on the
+  Plus 2 W they are in RAM with the code (docs/design/code-placement.md §2). wolfCrypt's C AES
   managed about 690 / 650 KB/s with its 8.4 KB of tables in SRAM, and a third of that with them
   in flash, where varied data kept missing the XIP cache.
 - **Old data:** the format writes only the file system's structures, so formatting a used plain
@@ -332,10 +333,9 @@ its own working directory (`shell_t.cwd`).
   `pkg build`, `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
   `.part` takes the input's mode, and for root its owner, also over an existing output.
 - **A `.part` is known by its identity, not only its name.** `files_open_new()` makes it and gives
-  its `fs_id_t`. A job takes many passes of the main loop, and a directory above the `.part` may be
-  renamed in between, so the name is looked up again in the same pass as each change made by it:
-  `files_install_part()` installs, and `files_remove_made()` removes, only while the name still
-  is that file. `sign` also reads it back by that test.
+  its `fs_id_t`. `files_install_part()` installs, and
+  `files_remove_made()` removes, only while the name is that file; else the command says that it is left, and why, or
+  that it is gone. On a changed card nothing is touched. `sign` also reads it back by that test.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls

@@ -88,6 +88,14 @@ static int push(walk_t *w) {
     return FS_OK;
 }
 
+// push(), and once more if the caller could open what was shut (walk_t's `locked`).
+static int enter(walk_t *w, fs_stat_t *st) {
+    int r = push(w);
+    if (r == FS_ACCES && w->locked && w->locked(w->locked_ctx, w->path, st))
+        r = push(w);
+    return r;
+}
+
 // The innermost level, done or failed: closed, off the walk.
 static void pop(walk_t *w) {
     close_level(w, &w->level[--w->depth]);
@@ -107,7 +115,7 @@ static walk_event_t start(walk_t *w, fs_stat_t *st, int *err) {
     }
     if (st->kind != FS_KIND_DIR)
         return WALK_FILE;
-    int r = push(w);
+    int r = enter(w, st);
     if (r != FS_OK) {
         *err = r;
         return WALK_ERROR;
@@ -163,7 +171,7 @@ walk_event_t walk_next(walk_t *w, fs_stat_t *st, int *err) {
     memcpy(w->path + l->len + sep, st->name, name + 1);
     if (st->kind != FS_KIND_DIR)
         return WALK_FILE;
-    int r = push(w);
+    int r = enter(w, st);
     if (r != FS_OK) {
         *err = r;
         return WALK_ERROR;

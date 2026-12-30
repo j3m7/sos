@@ -279,7 +279,7 @@ stop the schedule.
 `cron off` (console) stops new tasks: entries that come due are skipped and not run later. The
 first skip of each entry in an off period is logged (`cron: entry 3 skipped: cron is off (said
 once until cron is on again)`), not every one. A running task finishes; `cron off --stop`
-also ends it, as `cron stop` does. `cron on` turns it back on.
+also ends it, as `cron stop` does. A task whose own line says so isn't ended: it finishes. `cron on` turns it back on.
 
 Off is a setting (`settings()->cron_off`, one byte in `sos_config_t`, which has 788 B spare), so
 it persists across reboots. The boot log says `cron: off (cron on turns it on)` while off, and

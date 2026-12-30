@@ -12,6 +12,7 @@
  * CORE1_READS (src/core/core1_statics.h), which core 0 writes and a task only reads. One piece,
  * aligned to 32 bytes at both ends and where the code ends (__core1_reads_data), the MPU's step: the
  * statics are a region of their own, so that what core 0 writes there for a task can't be run.
+ * AES's code and tables lie before it: they are no task's to read.
  * Everything after it in RAM, up to the statics core 1 writes (section_extra_post_data.incl), is in
  * no region of such a task's.
  *
@@ -32,6 +33,9 @@ SECTIONS
         __ram_code_start = .;
         *irq_handler_chain.S.o(.data .data.*)
         *hardware_flash/flash.c.o(.bss.boot2_copyout)
+        /* AES on the Plus 2 W, its tables with it (config/ld/plus2w/); on a Pico 2 W flash has taken it all */
+        *aes.c.o(.text .text.*)
+        *thumb2-aes-asm_c.c.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(32);
         __core1_reads_start = .;
         *(.time_critical*)

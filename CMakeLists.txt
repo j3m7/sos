@@ -183,8 +183,9 @@ target_include_directories(zlib SYSTEM INTERFACE ${ZLIB_ROOT})    # third-party:
 include(cmake/wolfssl_pico.cmake)
 include(cmake/wolfssh_pico.cmake)
 # AES: wolfSSL's Thumb-2 assembly, the inline-assembly version (thumb2-aes-asm_c.c; issue #59),
-# about 60% faster than the C code for encrypted SD cards, and its two 1 KB tables stay in flash
-# (the XIP cache holds them). Only the files below get WOLFSSL_ARMASM: globally it would switch
+# about 60% faster than the C code for encrypted SD cards. On the Plus 2 W what it does for every block
+# runs from RAM, tables included (config/ld/plus2w/, docs/design/code-placement.md §2); on a Pico 2 W all of
+# it stays in flash, where the XIP cache holds it. Only the files below get WOLFSSL_ARMASM: globally it would switch
 # SHA-2, SHA-3, ChaCha, Poly1305 and ML-KEM to assembly too, each with its own assembly file to
 # build and measure. WOLFSSL_ARMASM turns on WOLFSSL_USE_ALIGN, which changes struct Aes, so
 # config/user_settings.h defines that for every file: with it on aes.c only, the first SSH login
@@ -193,6 +194,10 @@ set(SOS_ARMASM_DEFS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE;
 set(SOS_AES_ASM_SRC ${WOLFSSL_ROOT}/wolfcrypt/src/port/arm/thumb2-aes-asm_c.c)
 set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES
     COMPILE_DEFINITIONS "${SOS_ARMASM_DEFS}")
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    # In every build: with -Og or -Os XTS calls helpers of aes.c for each block, and those are in flash.
+    set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES COMPILE_OPTIONS -O2)
+endif()
 # X25519 and Ed25519: the Thumb-2 field arithmetic (thumb2-curve25519_c.c; #219) in place of
 # fe_operations.c's C code: X25519 took 29 ms of a TLS handshake on the C code. Every file that
 # picks its field code by WOLFSSL_ARMASM gets it: curve25519.c and ge_operations.c call the
@@ -975,7 +980,7 @@ pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
 # The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
-        FILES default_text_excludes.incl)
+        FILES default_text_excludes.incl default_rodata_excludes.incl)
 endif()
 
 target_link_libraries(sos
@@ -1468,6 +1473,15 @@ add_custom_command(TARGET sos POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ram-code.cmake
     COMMENT "Checking that the code in RAM is in one place"
+    VERBATIM)
+set(sos_aes_place flash)
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    set(sos_aes_place ram)
+endif()
+add_custom_command(TARGET sos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> -DPLACE=${sos_aes_place}
+            "-DREMOVE=${sos_outputs}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/aes-place.cmake
+    COMMENT "Checking where AES is (${sos_aes_place})"
     VERBATIM)
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     add_custom_command(TARGET sos POST_BUILD

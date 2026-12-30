@@ -186,7 +186,8 @@ RUNS THAT DID NOT HAPPEN
 ON AND OFF
     'cron off' skips every entry until 'cron on', across reboots too (the
     log says so once per entry, not at every skip). A
-    task that runs finishes; 'cron off --stop' ends it as well. 'cron
+    task that runs finishes; 'cron off --stop' ends it as well
+    (typed in a task's own line it lets that task finish). 'cron
     disable <n>' and 'cron enable <n>' do the same for one entry. 'cron
     run <n>' runs an entry once, even when disabled or off: it's queued
     and starts a moment later (the log says when). Until it starts,

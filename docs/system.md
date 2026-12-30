@@ -269,7 +269,9 @@ every link ([design/code-placement.md](design/code-placement.md)).
 
 All code that runs from RAM is in one piece at the start of `.data`, on both boards, and the build
 fails if any lies elsewhere in RAM (`config/ld/section_default_data.incl`, `cmake/ram-code.cmake`;
-[design/core0-mpu.md](design/core0-mpu.md) §4).
+[design/core0-mpu.md](design/core0-mpu.md) §4). On the Pico Plus 2 W AES is there too, 8.9 KB with its
+tables, so that a busy core 1 doesn't slow it (`cmake/aes-place.cmake`;
+[design/code-placement.md](design/code-placement.md) §2).
 
 The core 0 stack is placed in the two scratch banks by the linker script overrides in
 `config/ld/` (#787), so the heap runs to the end of main RAM, straight under the stack. MSPLIM
