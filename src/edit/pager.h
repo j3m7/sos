@@ -53,7 +53,7 @@
 // The longest line shown as one (above): one window.
 #define PAGER_LINE_MAX PAGER_WINDOW
 // `pass_read` for a source that is slow to read (a file on the card).
-#define PAGER_PASS_READ (32 * 1024)
+#define PAGER_PASS_READ (3 * PAGER_WINDOW)     // 48 KB: an ordinary page move fits
 
 typedef struct {
     // Copy up to n bytes from off into buf; the count copied, fewer than asked only at the end of

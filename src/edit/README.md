@@ -325,7 +325,7 @@ save.
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
   a binary opened by mistake, reads itself again on each keystroke: slow, but correct.
 - **A pass's share** (`pager_t.pass_read`, set for a file on the card): a frame and a move stop
-  after 32 KB read and go on in the next pass, so such a file or a very tall terminal doesn't
+  after 48 KB read and go on in the next pass, so such a file or a very tall terminal doesn't
   hold the main loop. A move not yet done draws nothing until it is (`pager_moving()`), and keys
   wait until the move and the frame are done (`keys_wait`), Ctrl-C and `q` too. During a scan
   keys don't wait. A resize with the view at the start doesn't look for the end.
