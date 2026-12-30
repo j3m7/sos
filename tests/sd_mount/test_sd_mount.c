@@ -1407,9 +1407,38 @@ TEST(a_question_whose_session_ends) {
 TEST(a_question_is_for_the_card_it_was_asked_about) {
     ask_first(swap_the_card, false);
     CHECK(job_step == NULL);
-    CHECK(strstr(told, "sd try: not started: the card changed since the question") != NULL);
+    CHECK(strstr(told, "sd try: not started: the card has changed since the question: ask again") != NULL);
     take_and_give();                            // the hold was given back
     CHECK(taken_while_asked);
+}
+static void mount_and_unmount(void) {
+    mount_the_card();
+    CHECK(sdcard_unmount_by_hand("sd unmount"));
+    CHECK(!sdcard_mounted());
+}
+static void end_the_job(void) {                 // core 1 is done with it
+    core1_task.state = CORE1_DONE;
+    CHECK(job_step != NULL && !job_step(&format_sh, NULL, false));
+    job_step = NULL;
+}
+static void run_a_job(void) {                   // to its end, as a format of another shell's
+    const uint32_t how = 0x12345678;
+    card_job_t *j = ask_prepare(&format_sh, &how);
+    CHECK(j != NULL);
+    card_job_run(&format_sh, j);
+    end_the_job();
+}
+TEST(a_question_is_too_old_for_the_same_card) {
+    static void (*const since[])(void) = {mount_and_unmount, run_a_job};
+    for (int i = 0; i < 2; i++) {
+        ask_first(since[i], false);
+        CHECK(job_step == NULL);
+        CHECK(strstr(told, "sd try: not started: the card has changed since the question: ask again") != NULL);
+        take_and_give();
+        CHECK(taken_while_asked);
+        ask_first(NULL, false);                 // asked again
+        end_the_job();
+    }
 }
 TEST(a_question_about_a_card_mounted_since) {
     ask_first(mount_the_card, false);
@@ -1868,6 +1897,7 @@ int main(int argc, char **argv) {
     RUN(a_question_whose_session_ends);
     RUN(a_refusal_with_card_detect);
     RUN(a_question_is_for_the_card_it_was_asked_about);
+    RUN(a_question_is_too_old_for_the_same_card);
     RUN(a_question_about_a_card_mounted_since);
     RUN(sd_mount_looks_at_a_refused_card_again);
     RUN(an_erase_that_never_ends_asks_for_the_power);

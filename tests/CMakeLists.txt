@@ -4051,6 +4051,7 @@ if (TARGET wolfcrypt_host)
         a_question_whose_session_ends
         a_refusal_with_card_detect
         a_question_is_for_the_card_it_was_asked_about
+        a_question_is_too_old_for_the_same_card
         a_question_about_a_card_mounted_since
         sd_mount_looks_at_a_refused_card_again
         an_erase_that_never_ends_asks_for_the_power

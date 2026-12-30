@@ -101,7 +101,8 @@ void card_job_abandon(card_job_t *job);
 // Ask for `yes` before running `j`, which `prepare(sh, how)` made: card_job_begin() and the command's own
 // checks, NULL when it said why not. The hold is given back while the question waits, so an unanswered
 // one keeps no other command from the card. On `yes`, `prepare` runs again and the card must be the one
-// asked about. `how` (copied, `len` bytes) is the command's arguments; the texts are static.
+// asked about, with no mount of it and no card job (a reading one counts too) since. `how` (copied, `len`
+// bytes) is the command's arguments; the texts are static.
 typedef struct {
     card_job_t *(*prepare)(shell_t *sh, const void *how);
     const char *question;               // "Trim the card? Type 'yes': "
