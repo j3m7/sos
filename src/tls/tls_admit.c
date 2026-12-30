@@ -35,7 +35,7 @@ const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t h
     if (plain || !setup)
         return 0;
     size_t others = (size_t)opening * TLS_HEAP_NEEDED;
-    if (heap_free < others || heap_free - others < setup + TLS_SETUP_MARGIN)
+    if (heap_free < others || heap_free - others < setup + TLS_SETUP_BASE + TLS_ROOTS_HELD(setup))
         return "not enough free memory for a TLS connection (with the card's approved roots)";
     // The context is allocated before the file (tls.c setup_session()) and may come out of the same largest block: it must hold both, as tls_admit() counts its
     // own pair in the one largest piece (#916).
