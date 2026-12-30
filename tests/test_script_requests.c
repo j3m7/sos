@@ -243,6 +243,30 @@ TEST(the_next_script_starts_at_once) {
 
 // --- the rest -----------------------------------------------------------------------------------------
 
+// How a script that failed leaves its line: an error of its own came after all it printed; one that was killed
+// or cut off had more to print.
+TEST(a_failed_scripts_output_is_whole_unless_it_was_stopped) {
+    for (int how = 0; how < 3; how++) {
+        begin();
+        stub_failed = stub_failed_whole = false;
+        if (how == 1)
+            CHECK(!script_host_kill(0));
+        if (how == 2) {
+            fake_core1_cut("stopped: core 1 was reset");
+        } else {
+            script_left.ok = false;
+            snprintf(script_left.error, sizeof(script_left.error), "x:1: an error");
+            fake_core1_end();
+        }
+        stub_room = 512;
+        for (int i = 0; i < 20 && script_host_running(); i++)
+            stub_shell_step();
+        CHECK_EQ(stub_failed_whole, how == 0);
+        CHECK(stub_failed);
+        collect();
+    }
+}
+
 TEST(a_time_sync_needs_the_scripts_session) {
     begin();
     stub_shell_gone();
@@ -310,4 +334,5 @@ TEST_MAIN(RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);
+          RUN(a_failed_scripts_output_is_whole_unless_it_was_stopped);
           RUN(a_time_sync_needs_the_scripts_session); RUN(a_questions_prompt_is_one_line);)

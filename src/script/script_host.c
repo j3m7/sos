@@ -170,6 +170,7 @@ typedef struct {
 
     // Its end.
     bool stop_elsewhere;                // `kill` asked for it, until finish()
+    bool was_cut;                       // script_host_cut() took it off core 1, until finish()
     uint64_t stop_free_at;              // when the script is freed; 0: core 1 isn't done yet
     // How the last background script here ended. Read only by script_host_bg_state() (cron's, card-only).
     uint32_t done_gen;
@@ -399,6 +400,7 @@ void script_host_cut(const char *why) {
     j->taken = j->req->seq;
     j->ans->seq = j->req->seq;                  // no request of its is answered any more: one
                                                       // taken up is let go of at the next look (req_take())
+    j->was_cut = true;
     j->left->ok = false;
     j->left->mem_peak = 0;
     j->left->repl_done = j->job->repl_seq;
@@ -1345,7 +1347,7 @@ static void finish(job_t *j) {
         shell_question_drop_by(j->owner, repl_answer, job_arg(j)); // or in a stopped background job
     repl_hist_free(j);
     j->owner = NULL;
-    j->stop_elsewhere = false;
+    j->stop_elsewhere = j->was_cut = false;
     j->stop_free_at = 0;
     j->repl = false;
     j->background = false;
@@ -1766,6 +1768,16 @@ static bool serve_screen_open(job_t *j, shell_t *sh) {
     return !why;
 }
 
+// Why the script failed. What it printed before an error of its own is all there is, as on Linux; stopped or
+// cut off, it had more to print.
+static void say_error(job_t *j, shell_t *sh) {
+    shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));
+    if (j->was_cut || j->stop_elsewhere)
+        shell_job_failed(sh);
+    else
+        shell_job_failed_whole(sh);
+}
+
 // Shell job: show the script's output; when it's done, say how it ended.
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = job_of(arg);
@@ -1785,10 +1797,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;                           // starts this job again
     if (job_state(j) != CORE1_DONE || out_waiting(j))
         return true;
-    if (!j->left->ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
-        shell_job_failed(sh);
-    }
+    if (!j->left->ok)
+        say_error(j, sh);
     finish(j);
     return false;
 }
@@ -1879,10 +1889,8 @@ static bool repl_ended(job_t *j, shell_t *sh) {
     drain(j, sh);
     if (out_waiting(j))
         return true;
-    if (!j->left->ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
-        shell_job_failed(sh);
-    }
+    if (!j->left->ok)
+        say_error(j, sh);
     finish(j);
     return false;
 }
