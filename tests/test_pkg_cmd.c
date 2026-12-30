@@ -15,6 +15,9 @@
 #include <wolfssl/wolfcrypt/sha512.h>
 
 #include "pkg/pkgcmd.h"
+#include "core/health.h"
+#include "core/random.h"
+#include "pkg/opensshkey.h"
 #include "pkg/pkgpack.h"
 #include "ssh/sshd.h"
 #define HOST_COMMANDS pkg_commands
@@ -96,9 +99,11 @@ shell_sub_result_t shell_sub_step(shell_t *s, shell_sub_t *sub, bool cancel) {
 }
 
 static shell_answer_fn ask_fn;
+static bool ask_secret;
 static void *ask_arg;
 void shell_ask(shell_t *s, const char *prompt, bool secret, shell_answer_fn fn, void *arg) {
-    (void)s, (void)prompt, (void)secret;
+    (void)s, (void)prompt;
+    ask_secret = secret;
     ask_fn = fn;
     ask_arg = arg;
 }
@@ -109,8 +114,12 @@ static void answer(const char *text) {
     shell_answer_fn fn = ask_fn;
     ask_fn = NULL;
     CHECK(fn != NULL);
+    size_t n = strlen(line);
+    bool secret = ask_secret;
     if (fn)
         fn(&sh, text ? line : NULL, ask_arg);
+    for (size_t i = 0; secret && text && i < n; i++)
+        CHECK_EQ(line[i], 0);                   // the shell doesn't wipe its line: who asked for a secret does
 }
 
 void sshd_fingerprint(const uint8_t *blob, uint32_t len, char *o, size_t cap) {
@@ -1784,6 +1793,281 @@ TEST(packing_with_an_error) {
     CHECK(none > 20);
 }
 
+// --- signing -------------------------------------------------------------------------------------
+
+static const char *not_ready;
+const char *health_keys_ready(uint32_t gates) {
+    CHECK_EQ(gates, HEALTH_GATE_KEYS);
+    return not_ready;
+}
+
+static bool no_random;
+bool random_bytes(void *ctx, uint8_t *to, size_t len) {
+    static uint8_t next;
+    (void)ctx;
+    for (size_t i = 0; i < len; i++)
+        to[i] = next++;
+    return !no_random;
+}
+
+const char *shell_prompt(const shell_t *s, char buf[SHELL_PROMPT_MAX]) {
+    snprintf(buf, SHELL_PROMPT_MAX, shell_is_root(s) ? "root@sos# " : "alice@sos> ");
+    return buf;
+}
+
+static size_t card_file(const char *path, uint8_t *to, size_t cap) {
+    fs_file_t f;
+    size_t n = 0;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, path, FS_O_READ), FS_OK);
+    CHECK_EQ(fs_read(&f, to, cap, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    return n;
+}
+
+// `pkg key new <file>`, with the passphrase typed twice.
+static void new_key(const char *line, const char *pass, const char *again) {
+    run(line);
+    CHECK(ask_fn != NULL && !files_busy());
+    answer(pass);
+    if (ask_fn)
+        answer(again);
+    CHECK(!ask_fn);
+}
+
+static void sign_with(const char *line, const char *pass) {
+    run(line);
+    CHECK(ask_fn != NULL && !files_busy() && !bigjob_running());
+    if (ask_fn)
+        answer(pass);
+}
+
+TEST(signed_here) {
+    setup_app();
+    as_alice();
+    new_key("pkg key new k", "a passphrase", "a passphrase");
+    CHECK_EQ(failed_calls, 0);
+    HAS("  alice@sos\n");
+    HAS("/home/alice/k, for you alone");
+    CHECK_EQ(mode_of("/home/alice/k", ALICE), 0600);
+    CHECK_EQ(mode_of("/home/alice/k.pub", ALICE), 0644);
+    CHECK(released());
+    run("pkg key new k");                       // never over one that is there
+    HAS("/home/alice/k: exists; not replaced");
+    CHECK(failed_calls == 1 && !ask_fn);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/alice/k.pub"), FS_OK);
+
+    sign_with("pkg pack -s k /p/foil", "a passphrase");
+    CHECK_EQ(failed_calls, 0);
+    HAS("pkg: made /home/alice/foil-1.0.tgz: 1 KB, 5 files, signed by alice@sos\n");
+    CHECK(released());
+    CHECK(open_made("/home/alice/foil-1.0.tgz"));
+    CHECK(strstr((char *)tar + 512, "file: ") && memmem(tar, tar_len, "apps/foil/PKG.sig", 17));
+    // Nobody trusts it yet; then it is installed like any other.
+    sh.login_uid = SHELL_UID_ROOT;
+    strcpy(sh.cwd, "/home/alice");
+    run("pkg install foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 1);
+    new_key("pkg key new r root's", "a passphrase", "a passphrase");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg key add r.pub");
+    answer("yes");
+    HAS("packages signed by root's can be installed");
+    sign_with("pkg pack -f -s r /p/foil", "a passphrase");
+    HAS("signed by root's");
+    run("pkg install foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(foil_is_there());
+
+    // Before make, so that nothing is asked an hour later.
+    setup_build();
+    new_key("pkg key new k", "a passphrase", "a passphrase");
+    sign_with("pkg build -s k /p/foil", "a passphrase");
+    CHECK(failed_calls == 0 && makes == 1 && released());
+    HAS("signed by alice@sos");
+}
+
+TEST(not_signed_and_why) {
+    setup_app();
+    as_alice();
+    static const char *const no_file[] = {"pkg pack -s", "pkg pack -s k -s k /p/foil", "pkg key new", "pkg key new -x",
+                                          "pkg key new a b c"};
+    for (unsigned i = 0; i < sizeof(no_file) / sizeof(no_file[0]); i++) {
+        run(no_file[i]);
+        CHECK(failed_calls == 1 && !ask_fn);
+        HAS("usage: ");
+    }
+    run("pkg pack -s nokey /p/foil");
+    CHECK(failed_calls == 1 && !ask_fn && released());
+    HAS("pkg: nokey: ");
+    CHECK_EQ(fs_mem_put("/home/alice/k", "ssh-ed25519 AAAA\n", 17), FS_OK);
+    run("pkg pack -s k /p/foil");
+    CHECK(failed_calls == 1 && !ask_fn && released());
+    HAS("pkg: k: not an OpenSSH private key");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/alice/k"), FS_OK);
+    new_key("pkg key new k", "a passphrase", "a passphrase");
+    static const char *const wrong[] = {"not it", "", NULL};
+    for (unsigned i = 0; i < 3; i++) {
+        sign_with("pkg pack -s k /p/foil", wrong[i]);
+        CHECK(failed_calls == 1 && released() && !there("/home/alice/foil-1.0.tgz"));
+        if (!i)
+            HAS("/home/alice/k: wrong passphrase\npkg: nothing packed\n");
+    }
+    // The key made in the app's own directory, by a recipe that takes everything.
+    strcpy(sh.cwd, "/p/foil");
+    CHECK_EQ(fs_mem_put("/p/foil/PKG.in", "name: foil\nversion: 1.0\nfiles: *\n", 33), FS_OK);
+    uint8_t key[OPENSSHKEY_TEXT_MAX];
+    CHECK_EQ(fs_mem_put("/p/foil/k", key, card_file("/home/alice/k", key, sizeof(key))), FS_OK);
+    strcpy(sh.cwd, "/home/alice");
+    sign_with("pkg pack -s k /p/foil", "a passphrase");
+    HAS("/p/foil/k: a private key");
+    CHECK(failed_calls == 1 && released() && !there("/home/alice/foil-1.0.tgz"));
+    run("pkg pack /p/foil");
+    HAS("/p/foil/k: a private key");
+    static const struct {
+        const char *text;
+        bool refused;
+    } first[] = {{"-----BEGIN EC PRIVATE KEY-----\n", true}, {"-----BEGIN PRIVATE KEY-----", true},
+                 {"-----BEGIN PUBLIC KEY-----\nPRIVATE KEY-----\n", false}, {"-----BEGIN PRIVATE KEY----", false}};
+    for (unsigned i = 0; i < sizeof(first) / sizeof(first[0]); i++) {
+        CHECK_EQ(fs_mem_put("/p/foil/k", first[i].text, strlen(first[i].text)), FS_OK);
+        run("pkg pack -f /p/foil");
+        CHECK_EQ(failed_calls, first[i].refused);
+    }
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/alice/foil-1.0.tgz"), FS_OK);
+    // New keys: too short, not the same twice, given up, no random numbers, the board not fit to make one.
+    static const char *const pass[][3] = {{"short", NULL, "at least 8"}, {"a passphrase", "a passphrasE", "differ"},
+                                          {NULL, NULL, "stopped"}, {"a passphrase", NULL, "stopped"}};
+    for (unsigned i = 0; i < sizeof(pass) / sizeof(pass[0]); i++) {
+        new_key("pkg key new n", pass[i][0], pass[i][1]);
+        CHECK(failed_calls == 1 && released() && !there("/home/alice/n") && !there("/home/alice/n.pub"));
+        HAS(pass[i][2]);
+    }
+    no_random = true;
+    new_key("pkg key new n", "a passphrase", "a passphrase");
+    no_random = false;
+    HAS("no random numbers");
+    CHECK(failed_calls == 1 && !there("/home/alice/n") && released());
+    not_ready = "trng";
+    run("pkg key new n");
+    not_ready = NULL;
+    HAS("health check trng failed");
+    CHECK(failed_calls == 1 && !ask_fn);
+    run("pkg key new n ' x'");
+    CHECK(failed_calls == 1 && !ask_fn);
+    CHECK_EQ(fs_mem_put("/home/alice/n.pub", "x", 1), FS_OK);
+    run("pkg key new n");
+    HAS("/home/alice/n.pub: exists; not replaced");
+    CHECK(failed_calls == 1 && !ask_fn && released());
+}
+
+// Both files or neither, and nothing left behind.
+static void both_or_none(bool can_remove) {
+    CHECK(heap_tag_used(HEAP_FILES) == 0 && fs_mem_open_files() == 0);
+    if (can_remove) {
+        CHECK_EQ(there("/home/alice/k"), !failed_calls);
+        CHECK_EQ(there("/home/alice/k.pub"), !failed_calls);
+    }
+}
+
+#define KDF_STEPS 32                        // of a passphrase with one round: two hashes of 64 turns, four a step
+
+TEST(a_key_stopped_anywhere) {
+    unsigned none = 0;
+    for (unsigned way = 0; way < 2; way++)
+        for (int n = 1; n < 100; n = n == 3 ? KDF_STEPS - 1 : n + 1) {     // the steps between are all alike
+            setup_app();
+            as_alice();
+            tick = 30000;
+            cancel_after = way ? 0 : n;
+            swap_after = way ? n : 0;
+            new_key("pkg key new k", "a passphrase", "a passphrase");
+            cancel_after = swap_after = 0;
+            both_or_none(!way);                 // on another card it has no business
+            none += failed_calls != 0;
+            if (steps < n)
+                break;
+        }
+    CHECK(none > 8);
+}
+
+TEST(a_key_with_an_error) {
+    unsigned none = 0;
+    for (unsigned op = 0; op < FS_MEM_OPS; op++)
+        for (unsigned nth = 1; nth < 40; nth++) {
+            setup_app();
+            as_alice();
+            unsigned before = fs_mem_calls((fs_mem_op_t)op);
+            fs_mem_fail((fs_mem_op_t)op, nth, FS_IO);
+            run("pkg key new k");
+            if (ask_fn) {
+                answer("a passphrase");
+                answer("a passphrase");
+            }
+            bool reached = fs_mem_calls((fs_mem_op_t)op) - before >= nth;
+            fs_mem_fail((fs_mem_op_t)op, 0, FS_OK);
+            both_or_none(op != FS_MEM_REMOVE);
+            none += failed_calls != 0;
+            if (!reached)
+                break;
+        }
+    CHECK(none > 5);
+}
+
+// A key and a package signed with it, for ssh-keygen to look at (tests/pkg-packed.sh).
+TEST(signed_for_a_pc) {
+    static const char *const names[] = {"k", "k.pub", "foil-1.0.tgz"};
+    const char *dir = getenv("PKG_SIGNED");
+    if (!dir)
+        return;
+    setup_app();
+    as_alice();
+    new_key("pkg key new k made-on-a-board", "a passphrase", "a passphrase");
+    sign_with("pkg pack -s k /p/foil", "a passphrase");
+    CHECK_EQ(failed_calls, 0);
+    for (unsigned i = 0; i < 3; i++) {
+        static uint8_t buf[1 << 16];
+        char path[600], at[64];
+        snprintf(at, sizeof(at), "/home/alice/%s", names[i]);
+        snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+        size_t n = card_file(at, buf, sizeof(buf));
+        FILE *f = fopen(path, "wb");
+        CHECK(f && n && fwrite(buf, 1, n, f) == n && fclose(f) == 0);
+    }
+    // And one of ssh-keygen's own.
+    static char pc[OPENSSHKEY_TEXT_MAX];
+    CHECK_EQ(fs_mem_put("/home/alice/pc", pc, host_file(dir, "pc", pc, sizeof(pc))), FS_OK);
+    sign_with("pkg pack -f -s pc /p/foil", "from a PC");
+    CHECK_EQ(failed_calls, 0);
+    HAS("signed by a PC's key\n");
+}
+
+TEST(signing_stopped_anywhere) {
+    static uint8_t key[OPENSSHKEY_TEXT_MAX];
+    unsigned none = 0;
+    setup_app();
+    as_alice();
+    new_key("pkg key new k", "a passphrase", "a passphrase");
+    size_t len = card_file("/home/alice/k", key, sizeof(key));
+    for (unsigned way = 0; way < 2; way++)
+        for (int n = 1; n < 100; n = n == 3 ? KDF_STEPS - 1 : n + 1) {     // the steps between are all alike
+            setup_app();
+            as_alice();
+            CHECK_EQ(fs_mem_put("/home/alice/k", key, len), FS_OK);
+            tick = 30000;
+            cancel_after = way ? 0 : n;
+            swap_after = way ? n : 0;
+            sign_with("pkg pack -s k /p/foil", "a passphrase");
+            cancel_after = swap_after = 0;
+            CHECK(heap_tag_used(HEAP_FILES) == 0 && !bigjob_running() && fs_mem_open_files() == 0);
+            if (!way)
+                CHECK_EQ(there("/home/alice/foil-1.0.tgz"), !failed_calls);
+            none += failed_calls != 0;
+            if (steps < n)
+                break;
+        }
+    CHECK(none > 30);
+}
+
 // Each app's PKG made here is the one pack.py made (tests/pkg-packed.sh): <app>.files has its files' names.
 TEST(the_apps_packed_here) {
     const char *dir = getenv("PKG_SOURCES");
@@ -1835,7 +2119,8 @@ TEST(the_apps_packed_here) {
 }
 
 TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere);
-          RUN(packing_with_an_error); RUN(the_apps_packed_here);
+          RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
+          RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);

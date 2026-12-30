@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Signatures made by `ssh-keygen -Y sign` (OpenSSH's PROTOCOL.sshsig), and the file of keys trusted to make
+// Signatures as `ssh-keygen -Y sign` makes them (OpenSSH's PROTOCOL.sshsig), and the file of keys trusted to make
 // them (docs/design/packages.md §7). Ed25519 with SHA-512 only. No files and no allocation of its own.
 
 #ifndef SOS_SSHSIG_H
@@ -24,6 +24,10 @@ const char *sshsig_read(const char *text, size_t len, const char *ns, sshsig_t *
 
 // Whether s is its key's signature over the message, for `ns`. It doesn't say the key is trusted.
 bool sshsig_good(const sshsig_t *s, const char *ns, const void *msg, size_t len);
+
+// Sign the message for `ns` with a key: the signature file, NUL-terminated. Its length, or 0 if it failed.
+size_t sshsig_make(const uint8_t seed[32], const uint8_t pub[32], const char *ns, const void *msg, size_t len,
+                   char text[SSHSIG_TEXT_MAX]);
 
 // The keys file: a line each, "ssh-ed25519 <base64> [<name>]"; empty lines and ones starting with '#' are
 // passed over.

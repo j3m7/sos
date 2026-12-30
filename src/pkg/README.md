@@ -11,7 +11,9 @@ Apps as signed tar files, installed with what they need ([design](../../docs/des
 | `pkgpack.c` | `pkg pack` and `pkg build`: a package made from an app's directory, one shell job; `make` is an inner line of it |
 | `pkgrecipe.c` | an app's `PKG.in`: which files its package takes |
 | `pkgplan.c` | whether every need is met after an install or removal, and the order to install in |
-| `sshsig.c` | signatures made by `ssh-keygen -Y sign`, and the file of trusted keys |
+| `pkgsign.c` | `pkg key new`, and the key `pkg pack -s` signs with |
+| `opensshkey.c`, `bcryptkdf.c` | OpenSSH's private key files, and the key a passphrase gives |
+| `sshsig.c` | signatures as `ssh-keygen -Y sign` makes them, and the file of trusted keys |
 
 `pkgfile.c`, `pkgrecipe.c`, `pkgplan.c` and `sshsig.c` are pure C.
 
