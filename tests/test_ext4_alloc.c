@@ -9,6 +9,8 @@
 //   - a file never gets a reserved inode, the root's or the journal's, whatever the bitmap says;
 //   - blocks another system gave a file past its size are given back with the file, or when it is
 //     emptied;
+//   - a file's blocks are never a superblock, a group's descriptors or outside the volume;
+//   - a file's size is checked against what the format can count;
 //   - on a volume of more than 6 GB every backup is in its group.
 
 #include <fcntl.h>
@@ -23,6 +25,7 @@
 #include <ext4_balloc.h>
 #include <ext4_errno.h>
 #include <ext4_fs.h>
+#include <ext4_inode.h>
 #include <ext4_super.h>
 
 #include "ext4_ramdisk.h"
@@ -47,9 +50,10 @@ static uint32_t get32(uint64_t at) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+static const ext4_format_params_t *made_as = &ext4_format_default;
 static void attach(void) {
     static fs_ext4_device_t d;
-    d = (fs_ext4_device_t){ .bd = &rd.bd, .params = &ext4_format_default, .bytes = rd.bytes,
+    d = (fs_ext4_device_t){ .bd = &rd.bd, .params = made_as, .bytes = rd.bytes,
         .read = ramdisk_shape_read, .read_ctx = &rd, .now = now, .ticks_ms = ticks,
         .flush = flush };
     fs_ext4_attach(&d);
@@ -411,6 +415,201 @@ TEST(every_backup_superblock_is_in_its_group) {
     close(fd);
 }
 
+static void set_size(const char *path, uint64_t size) {
+    fs_stat_t st;
+    struct ext4_inode_ref ref;
+    CHECK_EQ(fs_stat(&FS_USER, path, &st), FS_OK);
+    CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+    ext4_inode_set_size(ref.inode, size);
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+}
+
+// A file of ten blocks whose size says 2^32 blocks or more is damaged: a write to it is refused, and
+// nothing in it is changed.
+static void too_large_to_count(const uint32_t B) {
+    const uint64_t most = (uint64_t)UINT32_MAX * B;
+    static const struct { uint64_t blocks, at; fs_err_t e; } cases[] = {
+        { 1ull << 32, 6, FS_CORRUPT },
+        { (1ull << 32) + 3, 6, FS_CORRUPT },
+        { (1ull << 32) + 9, 9, FS_CORRUPT },
+        { 1ull << 50, 2, FS_CORRUPT },
+        { UINT32_MAX, 2, FS_OK },
+    };
+    uint8_t *buf = malloc(2 * B);
+    memset(buf, 'n', 2 * B);
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++)
+        for (size_t len = B; len <= 2 * B; len += B) {
+            start(32 * MB);
+            CHECK_EQ(write_file("/a", 10 * B, 'a'), FS_OK);
+            set_size("/a", cases[c].blocks * B);
+            fs_file_t f;
+            size_t put = 1;
+            CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ | FS_O_WRITE), FS_OK);
+            CHECK_EQ(fs_seek(&f, cases[c].at * B), FS_OK);
+            CHECK_EQ(fs_write(&f, buf + 2 * B - len, len, &put), cases[c].e);
+            CHECK_EQ(put, cases[c].e == FS_OK ? len : 0);
+            fs_close(&f);
+            fs_unmount();
+            mount_it();
+            // Only what was written is another's now.
+            static uint8_t got[10 * 4096];
+            size_t n = 0;
+            CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_OK);
+            CHECK_EQ(fs_read(&f, got, 10 * B, &n), FS_OK);
+            CHECK_EQ(n, 10 * B);
+            const size_t from = cases[c].at * B, to = from + put;
+            size_t wrong = 0;
+            for (size_t i = 0; i < n; i++)
+                wrong += got[i] != (i >= from && i < to ? 'n' : 'a');
+            CHECK_EQ(wrong, 0);
+            fs_close(&f);
+            fs_unmount();
+            ramdisk_close(&rd);
+        }
+    // A write at the end of the largest file there can be, and of one a byte larger.
+    for (unsigned more = 0; more < 2; more++) {
+        start(32 * MB);
+        CHECK_EQ(write_file("/a", 10 * B, 'a'), FS_OK);
+        set_size("/a", most + more);
+        fs_file_t f;
+        size_t put = 1;
+        CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ | FS_O_WRITE), FS_OK);
+        size_t got = 0;
+        CHECK_EQ(fs_seek(&f, most - B), FS_OK);     // the last block that can be read
+        CHECK_EQ(fs_read(&f, buf, B, &got), FS_OK);
+        CHECK_EQ(got, B);
+        CHECK_EQ(fs_seek(&f, most), FS_OK);
+        got = 1;
+        CHECK_EQ(fs_read(&f, buf, B, &got), more ? FS_CORRUPT : FS_OK);
+        CHECK_EQ(got, 0);
+        const fs_err_t e = fs_write(&f, buf, 2 * B, &put);
+        CHECK(more ? e == FS_CORRUPT : e != FS_OK);
+        CHECK_EQ(put, 0);
+        fs_close(&f);
+        fs_unmount();
+        mount_it();
+        CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ), FS_OK);
+        fs_close(&f);
+        fs_unmount();
+        ramdisk_close(&rd);
+    }
+    // Such a file can be cut and removed, and nothing of it is left.
+    for (unsigned cut = 0; cut < 2; cut++) {
+        start(32 * MB);
+        CHECK_EQ(write_file("/a", 10 * B, 'a'), FS_OK);
+        set_size("/a", most + 5 * B);
+        fs_file_t f;
+        if (cut) {
+            CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+            CHECK_EQ(fs_close(&f), FS_OK);
+            CHECK(holds("/a", 0, 'a'));
+        } else
+            CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_unmount();
+        if (B != 2048)
+            sound();
+        else if (ramdisk_have_e2fsck())         // `sd check` takes no volume of 2 KB blocks
+            CHECK_EQ(ramdisk_e2fsck(&rd, out, sizeof out), RAMDISK_CHECK_DISAGREES);
+        ramdisk_close(&rd);
+    }
+    free(buf);
+}
+TEST(a_size_the_format_cannot_count) {
+    static ext4_format_params_t of_2k;
+    of_2k = ext4_format_small;
+    of_2k.block_size = 2048;
+    const ext4_format_params_t *const all[] = { &ext4_format_default, &ext4_format_small, &of_2k };
+    for (unsigned i = 0; i < 3; i++) {
+        made_as = all[i];
+        too_large_to_count(made_as->block_size);
+    }
+    made_as = &ext4_format_default;
+}
+
+// A file whose map or extent names a block that can't be a file's: reading it, writing in it and
+// removing it are refused, and the block is as it was.
+TEST(a_files_block_is_never_a_structure) {
+    enum { B = 4096, DIRECT, INDIRECT, DOUBLE, EXTENT, KINDS };
+    static const uint32_t bad[] = { 1, 32768, 32769, 0x00FFFFFF };
+    static uint8_t buf[B], got[B], was[B];
+    memset(buf, 'n', B);
+    start(260 * MB);
+    CHECK_EQ(write_file("/a", 20 * B, 'a'), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    fs_unmount();
+    uint8_t *clean = malloc(rd.bytes);
+    memcpy(clean, rd.image, rd.bytes);
+    for (int kind = DIRECT; kind < KINDS; kind++)
+        for (size_t n = 0; n < sizeof bad / sizeof bad[0]; n++)
+            for (int op = 0; op < 3; op++) {
+                memcpy(rd.image, clean, rd.bytes);
+                mount_it();
+                struct ext4_inode_ref ref;
+                CHECK_EQ(ext4_fs_get_inode_ref(ext4_mount_fs("/"), st.id.ino, &ref), EOK);
+                uint32_t *map = ref.inode->blocks;
+                if (kind == EXTENT)
+                    map[5] = bad[n];            // the first extent's start
+                else {
+                    ext4_inode_clear_flag(ref.inode, EXT4_INODE_FLAG_EXTENTS);
+                    memset(map, 0, 60);
+                    map[kind == DIRECT ? 3 : kind == INDIRECT ? 12 : 13] = bad[n];
+                }
+                const uint32_t at = kind == INDIRECT ? 14 : kind == DOUBLE ? 12 + 1024 : 3;
+                if (kind == DOUBLE)
+                    ext4_inode_set_size(ref.inode, (12ull + 1024 + 8) * B);
+                ref.dirty = true;
+                CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+                const uint64_t where = (uint64_t)bad[n] * B;
+                const bool inside = where + B <= rd.bytes;
+                if (inside)
+                    memcpy(was, rd.image + where, B);
+                fs_file_t f;
+                size_t did = 0;
+                if (op == 2)
+                    CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_CORRUPT);
+                else {
+                    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ | (op ? FS_O_WRITE : 0)), FS_OK);
+                    CHECK_EQ(fs_seek(&f, (uint64_t)at * B), FS_OK);
+                    CHECK_EQ(op ? fs_write(&f, buf, B, &did) : fs_read(&f, got, B, &did), FS_CORRUPT);
+                    CHECK_EQ(did, 0);
+                    fs_close(&f);
+                }
+                fs_unmount();
+                if (inside)
+                    CHECK(memcmp(was, rd.image + where, B) == 0);
+            }
+    free(clean);
+    ramdisk_close(&rd);
+}
+
+// A handle whose position is past the size the inode has now: the file ends there.
+TEST(a_read_past_the_size) {
+    start(32 * MB);
+    CHECK_EQ(write_file("/a", 40000, 'a'), FS_OK);
+    fs_file_t f;
+    uint8_t buf[100];
+    CHECK_EQ(fs_open(&f, &FS_USER, "/a", FS_O_READ | FS_O_WRITE), FS_OK);
+    CHECK_EQ(fs_seek(&f, 30000), FS_OK);
+    static const uint64_t sizes[] = { 30000, 29999, 10 };
+    for (unsigned i = 0; i < 3; i++) {
+        set_size("/a", sizes[i]);
+        size_t got = 1;
+        CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_OK);
+        CHECK_EQ(got, 0);
+    }
+    set_size("/a", 40000);
+    size_t got = 0;
+    CHECK_EQ(fs_read(&f, buf, sizeof buf, &got), FS_OK);
+    CHECK_EQ(got, sizeof buf);
+    fs_close(&f);
+    fs_unmount();
+    sound();
+    ramdisk_close(&rd);
+}
+
 TEST_MAIN(
     static const fs_ext4_group_t group_off = { FS_EXT4_GROUP_OFF, FS_EXT4_GROUP_KB,
                                                FS_EXT4_GROUP_MS, FS_EXT4_GROUP_BLOCKS };
@@ -422,5 +621,8 @@ TEST_MAIN(
     RUN(a_group_never_used_is_made_where_descriptors_have_checksums);
     RUN(a_file_never_gets_a_reserved_inode);
     RUN(blocks_past_the_size_come_back);
+    RUN(a_files_block_is_never_a_structure);
+    RUN(a_size_the_format_cannot_count);
+    RUN(a_read_past_the_size);
     RUN(every_backup_superblock_is_in_its_group);
 )

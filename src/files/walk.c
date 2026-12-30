@@ -82,7 +82,7 @@ static int push(walk_t *w) {
     l->slot = -1;
     fs_err_t err = open_level(w, l, NULL);
     if (err != FS_OK)
-        return err;
+        return (int)err;
     l->len = (uint16_t)strlen(w->path);
     w->depth++;
     return FS_OK;

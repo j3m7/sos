@@ -955,7 +955,7 @@ add_executable(test_more test_more.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROOT}/src
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_more PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_more PRIVATE -Wl,--wrap=heap_zalloc_in
-    -Wl,--wrap=heap_alloc_or_reclaim_in)
+    -Wl,--wrap=heap_alloc_or_reclaim_in -Wl,--wrap=fs_read)
 add_test(NAME more COMMAND test_more)
 # And over a PSRAM pool (psram.md §5, #1162, #1167): a file's window in the pool, the view in SRAM,
 # a full pool's fallback, and the pager's cases with their windows in the pool.
@@ -965,7 +965,7 @@ target_include_directories(test_more_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/s
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_more_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MORE_PSRAM=1)
 target_link_options(test_more_psram PRIVATE -Wl,--wrap=heap_zalloc_in
-    -Wl,--wrap=heap_alloc_or_reclaim_in)
+    -Wl,--wrap=heap_alloc_or_reclaim_in -Wl,--wrap=fs_read)
 add_test(NAME more_psram COMMAND test_more_psram)
 
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
@@ -3685,13 +3685,21 @@ target_link_libraries(test_ext4_bounds PRIVATE sos_ext4_host)
 target_link_options(test_ext4_bounds PRIVATE -Wl,--wrap=ext4_trans_block_get
                     -Wl,--wrap=ext4_balloc_alloc_block)
 add_test(NAME ext4_bounds COMMAND test_ext4_bounds)
+# A directory that comes without an index, and gets one (test_ext4_dir_plain.c).
+add_executable(test_ext4_dir_plain test_ext4_dir_plain.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_plain PRIVATE sos_ext4_host)
+add_test(NAME ext4_dir_plain COMMAND test_ext4_dir_plain)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
 target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
 # The two sweeps of every failed allocation (about 35 s each) beside the rest (about 180 s).
 sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
-    grouped_failures=grouped_allocation_failures)
+    grouped_failures=grouped_allocation_failures small_grouped_failures=small_grouped_failures)
+# Where the journal lies, kept from the mount on (test_ext4_journal_place.c).
+add_executable(test_ext4_journal_place test_ext4_journal_place.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_journal_place PRIVATE sos_ext4_host)
+add_test(NAME ext4_journal_place COMMAND test_ext4_journal_place)
 # Writes that don't begin or end at a sector's edge: what they cost the card, and that the files
 # read back (test_fs_ext4_ragged.c); and the block device's memory of the sector its buffer
 # holds, against a device that fails reads and writes (test_ext4_held.c).
@@ -3711,6 +3719,12 @@ target_link_libraries(test_fs_ext4_cuts PRIVATE sos_ext4_host)
 add_test(NAME fs_ext4_cuts_staged COMMAND test_fs_ext4_cuts)
 add_test(NAME fs_ext4_cuts_staged_8_blocks COMMAND test_fs_ext4_cuts --blocks 8)
 add_test(NAME fs_ext4_cuts_staged_close COMMAND test_fs_ext4_cuts --mode close)
+# With the memory of a board without PSRAM, 64 KB (the soak mix always has it), and 8 blocks to a
+# group.
+add_test(NAME fs_ext4_cuts_staged_small COMMAND test_fs_ext4_cuts --small --blocks 8)
+add_test(NAME fs_ext4_cuts_appends_small COMMAND test_fs_ext4_cuts --appends --small --blocks 8)
+add_test(NAME fs_ext4_cuts_rewrites_small COMMAND test_fs_ext4_cuts --rewrites --small --blocks 8)
+add_test(NAME fs_ext4_cuts_soak_small COMMAND test_fs_ext4_cuts --soak --blocks 8)
 add_test(NAME fs_ext4_cuts_staged_largest COMMAND test_fs_ext4_cuts --kb 4096 --blocks 64)
 foreach(o RANGE 3)
     add_test(NAME fs_ext4_cuts_staged_off_${o}
@@ -4173,7 +4187,7 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^fs_ext4_(grouped_)?failures$" "^stage_ext4$")
+    "^fs_ext4$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved
 # their trees from (cmake/deps.cmake).

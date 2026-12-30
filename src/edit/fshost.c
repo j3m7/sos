@@ -236,6 +236,11 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
         v->ops->log_waiting(v->self, waiting);
     if (draw)
         fsterm_send(sh, &h->term, v->scr);
+    shell_raw_ctrl_c_first(sh, v->ops->ctrl_c_first);
+    if (v->ops->keys_wait && v->ops->keys_wait(v->self)) {
+        fshost_pass_full(h);            // the next pass goes on before it takes a key
+        due = FSHOST_NOW;
+    }
     // Idle, the frame out: nothing to do before a key, the view's own time or the terminal's
     // (wake-on-event.md §3.4); FSHOST_IDLE_US at most, as any wait without a time of its own.
     // Also while a size question waits for its answer with the frame already out (a resize,
@@ -296,6 +301,9 @@ void fshost_key(shell_t *sh, int key, void *arg) {
                 h->stack[i].ops->resize(h->stack[i].self, rows, h->cols);
             // The heap had no bigger row scratch: said by the next step that can (say_refused()).
             h->cols_refused = h->cols < wanted ? wanted : 0;
+            v = top(h);
+            if (v->ops->keys_wait && v->ops->keys_wait(v->self))
+                fshost_pass_full(h);        // the new size's work goes before the next key
         }
         return;
     }
