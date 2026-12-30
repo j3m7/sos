@@ -57,8 +57,8 @@ void sos_lua_write(const char *s, size_t len);     // src/lua/lua_core1.c: the s
 // keep every real pattern working; beyond them the matcher raises "pattern too complex".
 #define MAXCCALLS                       40
 
-// require: modules come from the SD card (see src/lua/lua_core1.c, which replaces the file
-// searchers). "./" is the shell's working directory, as for other script paths. No C modules.
+// require: modules come from the SD card (see src/lua/lua_core1.c, which adds the
+// searcher for it). "./" is the shell's working directory, as for other script paths. No C modules.
 #define LUA_PATH_DEFAULT                CARD_LUA_LIB "/?.lua;" CARD_LUA_LIB "/?/init.lua;./?.lua;./?/init.lua"
 #define LUA_CPATH_DEFAULT               ""
 

@@ -3,8 +3,8 @@
 //
 // The package library (lua_package.h). After Lua 5.5's loadlib.c (MIT, Copyright (C) 1994-2026 Lua.org,
 // PUC-Rio): the same searcher of package.preload, `require` and messages, without what a board can't use,
-// the searchers that open files with C stdio and the loaders of C libraries. CMakeLists.txt checks that
-// loadlib.c is still the one this was made from.
+// the searchers that open files with C stdio and the loaders of C libraries. cmake/lua-copies.cmake checks
+// that loadlib.c is still the one this was made from.
 
 #include "lua/lua_port.h"               // first: the default path
 

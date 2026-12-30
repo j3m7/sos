@@ -149,8 +149,7 @@ foreach(f lapi lcode lctype ldebug ldo lfunc lgc llex lmem lobject lopcodes lpar
           lauxlib lbaselib lcorolib lmathlib ltablib lutf8lib)
     list(APPEND LUA_SOURCES ${LUA_ROOT}/${f}.c)
 endforeach()
-list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_package.c ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_bytecode.c)
+list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # Lua formats floats with snprintf("%.15g"), and "%.17g" when that doesn't read back as the same
 # number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
 # and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
@@ -637,6 +636,8 @@ set(SOS_SOURCES_LUA
     src/lua/lua_la.c            # sos.la
     src/lua/lua_sandbox.c
     src/lua/lua_libtick.c
+    src/lua/lua_package.c
+    src/lua/lua_bytecode.c
     src/lua/lua_script.c
     src/lua/lua_stdin.c
     src/lua/lua_headers.c
