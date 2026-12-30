@@ -2608,72 +2608,6 @@ static void run_logout(shell_t *sh, char *args) {
         shell_logout(sh);
 }
 
-// echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
-// The words with a space between them, as far as the output has room: names in place of a pattern can
-// be more than a slow client takes in one go. The text is the job's own, as the line's words are gone once
-// the next line runs beside it (`&`, Ctrl-Z).
-typedef struct {
-    size_t len, at;
-    char text[];
-} echo_t;
-
-static bool echo_step(shell_t *sh, void *arg, bool cancel) {
-    echo_t *e = arg;
-    if (!cancel && e->at < e->len) {
-        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
-        if (space < 64) {
-            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
-            return true;
-        }
-        size_t n = e->len - e->at < (size_t)space ? e->len - e->at : (size_t)space;
-        shell_write(sh, e->text + e->at, n);
-        e->at += n;
-        if (e->at < e->len)
-            return true;
-    }
-    heap_release(HEAP_SHELL, e);
-    return false;
-}
-
-static void cmd_echo(shell_t *sh, int argc, char **argv) {
-    bool newline;
-    const int first = options_echo(argc, argv, &newline);
-    if (first < 0) {
-        shell_eprintf(sh, "echo: -e: unknown option\nusage: echo [-n] <text>\n");
-        shell_job_misused(sh);
-        return;
-    }
-    size_t len = newline;
-    for (int i = first; i < argc; i++)
-        len += strlen(argv[i]) + (i > first);
-    if (len <= SHELL_LINE_MAX + 1) {        // what can be typed: at once
-        for (int i = first; i < argc; i++) {
-            if (i > first)
-                shell_write(sh, " ", 1);
-            shell_write(sh, argv[i], strlen(argv[i]));
-        }
-        if (newline)
-            shell_write(sh, "\n", 1);
-        return;
-    }
-    echo_t *e = heap_alloc(HEAP_SHELL, sizeof(*e) + len);
-    if (!e) {
-        shell_eprintf(sh, "echo: out of memory\n");
-        shell_job_failed(sh);
-        return;
-    }
-    *e = (echo_t){.len = len};
-    char *to = e->text;
-    for (int i = first; i < argc; i++) {
-        size_t n = strlen(argv[i]);
-        memcpy(to, argv[i], n);
-        to += n;
-        if (i + 1 < argc || newline)
-            *to++ = i + 1 < argc ? ' ' : '\n';
-    }
-    shell_run_job(sh, echo_step, e);
-}
-
 static void run_hostname(shell_t *sh, char *args) {
     if (!args || !*args) {
         shell_printf(sh, "hostname: %s\n", settings()->hostname);
@@ -3526,7 +3460,6 @@ static const shell_cmd_t commands[] = {
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
-    {"echo", NULL, cmd_echo, NULL, 0},
 #if SOS_HAVE_FILES
     {"sync", run_sync, NULL, NULL, 0},
 #endif

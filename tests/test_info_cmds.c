@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// free, uname, date, sleep and df (src/shell/info_cmds.c) over figures made up here: the columns are
+// echo, free, uname, date, sleep and df (src/shell/info_cmds.c) over figures made up here: the columns are
 // Linux's, an option or word that isn't known is refused, and sleep ends when it should.
 
 #include <stdarg.h>
@@ -61,7 +61,10 @@ void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
 int charwidth(uint32_t cp) { (void)cp; return 1; }
 bool shell_output_piped(const shell_t *s) { (void)s; return false; }
 uint64_t time_us_64(void) { return 0; }
-int shell_write_space(shell_t *s) { (void)s; return 4096; }
+static int space = 4096;
+int shell_write_space(shell_t *s) { (void)s; return space; }
+static int room_waits;
+void shell_job_wait_room(shell_t *s, uint64_t at) { (void)s, (void)at; room_waits++; space = 200; }
 
 static bool psram;
 static size_t largest = 300 * 1024;
@@ -261,6 +264,49 @@ TEST(what_is_typed_wrong_is_refused) {
     CHECK(strstr(out, "too long") && sh.job.misused);
 }
 
+static void echo(int argc, char **argv) {
+    out[0] = '\0';
+    failed = 0;
+    sh.job.misused = false;
+    for (const shell_cmd_t *c = info_commands; c->name; c++)
+        if (!strcmp(c->name, "echo"))
+            c->runv(&sh, argc, argv);
+}
+
+// More words than a typed line holds are names in place of a pattern: written by a job, in pieces.
+TEST(echo_prints_any_number_of_words) {
+    char name[] = "echo", n[] = "-n", e[] = "-e", word[250][8], want[2000];
+    char *argv[253] = {name};
+    for (int bare = 0; bare < 2; bare++)
+        for (int words = 0; words <= 250; words++) {
+            int argc = 1;
+            size_t len = 0;
+            want[0] = '\0';
+            if (bare)
+                argv[argc++] = n;
+            for (int i = 0; i < words; i++) {
+                snprintf(word[i], sizeof(word[i]), "w%d", i);
+                argv[argc++] = word[i];
+                len += (size_t)snprintf(want + len, sizeof(want) - len, "%s%s", i ? " " : "", word[i]);
+            }
+            if (!bare)
+                snprintf(want + len, sizeof(want) - len, "\n");
+            argv[argc] = NULL;
+            space = 100;                                // no room at first
+            echo(argc, argv);
+            CHECK(!strcmp(out, want) && !failed && !blocks);
+        }
+    CHECK(room_waits > 0);
+    space = 4096;
+    no_memory = true;
+    echo(252, argv);
+    CHECK(!strcmp(out, "echo: out of memory\n") && failed == 1);
+    no_memory = false;
+    argv[1] = e;
+    echo(3, argv);
+    CHECK(!strcmp(out, "echo: -e: unknown option\nusage: echo [-n] <text>\n") && sh.job.misused);
+}
+
 TEST_MAIN(
     tzshow_source(zone);
     RUN(free_has_linuxs_columns);
@@ -269,4 +315,5 @@ TEST_MAIN(
     RUN(sleep_ends_when_it_should);
     RUN(df_has_linuxs_columns);
     RUN(what_is_typed_wrong_is_refused);
+    RUN(echo_prints_any_number_of_words);
 )
