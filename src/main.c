@@ -739,9 +739,9 @@ int main(void) {
         load_core1_add(&sos_load, core1_take());
         load_pass_end(&sos_load, time_us_64(), false);
         LOOP_WORD = LOOPHOLD_WORD(LOOP_SLEEP);
-        char held[LOOPHOLD_LINE];
-        if (loophold_end(&sos_loophold, time_us_32(), (uint32_t)(time_us_64() / 60000000u), held))
-            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s", held);
+        char held_line[LOOPHOLD_LINE];
+        if (loophold_end(&sos_loophold, time_us_32(), (uint32_t)(time_us_64() / 60000000u), held_line))
+            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s", held_line);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());
 #endif
