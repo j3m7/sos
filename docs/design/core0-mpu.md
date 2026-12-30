@@ -73,6 +73,8 @@ The table is made with `core1_regions.c`, which touches no register and has host
 
 A search of the image for code in SRAM finds everything between `__core1_reads_start` and
 `__core1_reads_data`, but for two things of the SDK's. Either would fault with §3's table.
+(Since 2026-12-30 the Plus 2 W's AES is code in SRAM too, just before `__core1_reads_start`; region 4
+covers it: code-placement.md §2.)
 
 **`boot2_copyout`** (`hardware_flash/flash.c`), 256 bytes in `.bss`. The first flash operation copies
 the boot ROM's XIP setup code there, and every flash operation then runs it to turn XIP back on.

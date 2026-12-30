@@ -1979,6 +1979,42 @@ TEST(table_full_refuses_an_emptying_open_before_it_empties) {
     }
 }
 
+// The same for a file in /sys/log, whose readers are revoked and not waited for: the refusal
+// comes before that too, though one of them would never have given way.
+TEST(table_full_refuses_an_emptying_open_of_a_log_file) {
+    setup();
+    static fs_file_t f[TABLE_FILES], r, w;
+#ifdef FS_LAYER_TEST_HOOKS
+    static char data[FS_EXT4_STEP * 2];
+#else
+    static char data[100];
+#endif
+    memset(data, 'k', sizeof data);
+    size_t n = 0;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys/log"), FS_OK);
+    CHECK_EQ(fs_open(&w, &FS_ROOT, "/sys/log/old", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    CHECK_EQ(fs_write(&w, data, sizeof data, &n), FS_OK);
+    CHECK_EQ(fs_close(&w), FS_OK);
+    CHECK_EQ(fs_open(&r, &FS_ROOT, "/sys/log/old", FS_O_READ), FS_OK);
+    char path[32];
+    for (int i = 0; i < TABLE_FILES - 1; i++) {
+        snprintf(path, sizeof path, "/f%d", i);
+        CHECK_EQ(fs_open(&f[i], &FS_ROOT, path, FS_O_WRITE | FS_O_CREATE), FS_OK);
+    }
+    CHECK_EQ(fs_open(&w, &FS_ROOT, "/sys/log/old", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC),
+             FS_NFILE);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/sys/log/old", &st), FS_OK);
+    CHECK_EQ(st.size, sizeof data);
+    char c;
+    CHECK_EQ(fs_read(&r, &c, 1, &n), FS_OK);            // and its reader reads on
+    CHECK(n == 1 && c == 'k');
+    fs_close(&r);
+    for (int i = 0; i < TABLE_FILES - 1; i++)
+        fs_close(&f[i]);
+}
+
 // With nothing open, the layer asks no key before an open, a remove or a rename.
 TEST(table_empty_skips_lookup) {
     setup();
@@ -3246,6 +3282,7 @@ TEST_MAIN(
     RUN(rename_while_open_refused);
     RUN(table_full);
     RUN(table_full_refuses_an_emptying_open_before_it_empties);
+    RUN(table_full_refuses_an_emptying_open_of_a_log_file);
     RUN(ordinary_opens_leave_root_room);
 #if HOOK_BYTE_SPACE
     RUN(ordinary_writes_stop_at_the_reserve);

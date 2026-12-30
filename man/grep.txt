@@ -9,7 +9,10 @@ DESCRIPTION
     Passes on the lines of the command's output that hold the text, and drops
     the others ('dmesg | grep wifi', 'cat /log/sos.log | grep error | more').
     The text is a fixed string, not a pattern: no regular expressions and no
-    wildcards. It is one word after the options, at most 64 bytes: quote a
+    wildcards. The shell expands a '*' or '?' in it to the names of files,
+    as in any word (man intro): quote it to look for the character itself,
+    after a pipe too ('grep "2*3" notes.txt', 'dmesg | grep "ok?"').
+    It is one word after the options, at most 64 bytes: quote a
     text with spaces ('grep "no route"' looks for "no route"; 'grep no route'
     prints the usage).
 

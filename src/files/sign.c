@@ -343,6 +343,9 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
     if (!path_resolve(sh->cwd, j->out_name, j->out_path, sizeof(j->out_path)) ||
         !part_name(j->part_path, sizeof(j->part_path), j->out_path))
         return refused(sh, j->out_name, "path too long");
+    fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, j->out_name);
+    if (walk != FS_OK)
+        return refused(sh, j->out_name, fs_strerror(walk));
     if (fs_stat(files_cred(sh), j->out_path, &st) == FS_OK)
         return refused(sh, j->out_name, "exists; not replaced");
     if (path_names_dir(j->out_name))
@@ -350,15 +353,16 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
     j->key = path_resolve(sh->cwd, j->key_name, path, sizeof(path)) ? keyload_open(files_cred(sh), path, &why) : NULL;
     if (!j->key)
         return refused(sh, j->key_name, why ? why : "path too long");
-    if (asdir_check(files_cred(sh), j->key_name, path) != FS_OK)
-        return refused(sh, j->key_name, fs_strerror(FS_NOTDIR));
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, j->key_name, path);
+    if (err != FS_OK)
+        return refused(sh, j->key_name, fs_strerror(err));
     if (!j->key->key.has_private)
         return refused(sh, j->key_name, "only a public half: signing takes the private key");
     if (j->key->shared)
         return refused(sh, j->key_name, "others can read this private key: 'chmod 600' it first");
     if (!path_resolve(sh->cwd, j->names, path, sizeof(path)))
         return refused(sh, j->names, "path too long");
-    fs_err_t err = asdir_check(files_cred(sh), j->names, path);
+    err = asdir_check(files_cred(sh), sh->cwd, j->names, path);
     if (err == FS_OK)
         err = fs_open(&j->in, files_cred(sh), path, FS_O_READ);
     if (err != FS_OK)
