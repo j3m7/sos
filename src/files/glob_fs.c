@@ -99,15 +99,20 @@ static void dir_close(glob_fs_t *fs) {
     r->open = false;
 }
 
-glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
+glob_fs_t *glob_fs_begin(shell_t *sh, glob_card_t card, const char **why) {
     *why = NULL;
-    if (!sdcard_mount(sh)) {                // said why
-        *why = "";
+    if (card == GLOB_CARD_NEEDED) {
+        if (!sdcard_mount(sh)) {            // said why
+            *why = "";
+            return NULL;
+        }
+    } else if (!sdcard_mounted() && (card == GLOB_CARD_MOUNTED || !sdcard_mount_retry())) {
         return NULL;
     }
     reader_t *r = heap_alloc_or_reclaim(HEAP_FILES, sizeof(*r));   // leaves HEAP_RESERVE (#541)
     if (!r) {
-        *why = "not enough free memory to expand the line's patterns";
+        if (card == GLOB_CARD_NEEDED)
+            *why = "not enough free memory to expand the line's patterns";
         return NULL;
     }
     memset(r, 0, sizeof(*r));

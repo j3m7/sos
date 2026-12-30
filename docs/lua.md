@@ -31,8 +31,7 @@ print(arg[0], #arg)                      -- /scripts/report.lua  2
 ```
 
 A quoted word arrives whole (`lua report.lua 'my file.csv'` gives one argument), and a pattern
-arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `lfs.dir`
-lists a directory). `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
+arrives as the names it matches (`lua count.lua *.csv`), or as typed when it matches none. `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
 characters. A script started without any has an `arg` with only `arg[0]`: so do
 `/var/lua/autorun.lua` and cron's scripts, which can't be given any. `lua -e` and the prompt
 have no `arg`.
