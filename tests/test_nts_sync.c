@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <sys/time.h>
 
+#include "core/heaptag.h"
+#include "core/keyprov.h"
 #include "core/log.h"
 #include "core/random.h"
 #include "core/stackmon.h"
@@ -55,6 +57,19 @@ bool board_radio_ok(void) {
 // --- log capture ---------------------------------------------------------------------------------
 
 #define LOG_LINES 128
+static size_t wiped[64];                    // the sizes of what was wiped
+static unsigned n_wiped;
+void keyprov_wipe(void *p, size_t len) {
+    memset(p, 0, len);
+    wiped[n_wiped++ % 64] = len;
+}
+static unsigned wipes_of(size_t len) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < 64; i++)
+        n += wiped[i] == len;
+    return n;
+}
+
 static char log_lines[LOG_LINES][200];
 static unsigned log_count;
 
@@ -510,6 +525,7 @@ void udp_remove(struct udp_pcb *pcb) {
 // queries time out). Returns the sync's outcome once it's over.
 static unsigned sync_flags;          // the last sync's NTS_SYNC_* flags
 
+static bool forget_in_passes;               // someone asks to forget the keys all the time
 static nts_sync_state_t run_sync_ex(const char *host, bool relax, const char **error) {
     sync_flags = 0xff;
     if (!nts_sync_start(host, relax))
@@ -522,6 +538,8 @@ static nts_sync_state_t run_sync_ex(const char *host, bool relax, const char **e
             open_pcb->recv(open_pcb->arg, open_pcb, p, &server_addr, NTS_NTP_PORT);
         }
         nts_poll();
+        if (forget_in_passes)
+            nts_forget_keys();
         int64_t offset, delay;
         nts_sync_state_t st = nts_sync_result(&offset, &delay, error, &sync_flags);
         if (st != NTS_SYNC_RUNNING) {
@@ -634,6 +652,24 @@ TEST(failed_sync_keeps_unchecked_keys) {
 
 // A request's Unique Identifier, nonce and transmit timestamp go out in the clear: each is one
 // call to random_bytes() (wolfCrypt's DRBG on the board), three per request.
+TEST(forgetting_the_keys) {
+    const char *error = NULL;
+    reset_server();
+    fake_dates_unchecked = false;
+    memset(wiped, 0, sizeof(wiped));
+    // Asked for in every pass of an exchange and its queries, it leaves them their keys.
+    forget_in_passes = true;
+    CHECK_EQ(run_sync("forget.example", &error), NTS_SYNC_OK);
+    forget_in_passes = false;
+    // Freed afterwards, and all that held cookies was wiped: the answer, the packets.
+    nts_forget_keys();
+    CHECK_EQ(heap_tag_used(HEAP_TIME), 0);
+    CHECK_EQ(wipes_of(NTS_KE_RESPONSE_MAX), 1);
+    CHECK_EQ(wipes_of(2 * NTS_NTP_PACKET_MAX), NTS_SYNC_SAMPLES);
+    CHECK_EQ(wipes_of(sizeof(nts_ntp_reply_t)), NTS_SYNC_SAMPLES);
+    CHECK(n_wiped > 2 * NTS_SYNC_SAMPLES + 1);
+}
+
 TEST(request_fields_come_from_random_bytes) {
     const char *error = NULL;
     reset_server();
@@ -752,6 +788,7 @@ TEST_MAIN(
     RUN(dates_refused_then_relaxed);
     RUN(checked_keys_kept);
     RUN(failed_sync_keeps_unchecked_keys);
+    RUN(forgetting_the_keys);
     RUN(request_fields_come_from_random_bytes);
     RUN(no_random_bytes_sends_nothing_and_keeps_the_cookies);
 )

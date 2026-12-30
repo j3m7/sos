@@ -22,6 +22,7 @@
 #include <wolfssl/wolfcrypt/aes.h>
 
 #include "core/heaptag.h"
+#include "core/keyprov.h"
 #include "core/log.h"
 #include "core/random.h"
 #include "core/stackmon.h"
@@ -53,10 +54,18 @@ static struct {
 } ke;
 
 // The outcome of the last successful exchange: keys, NTP server and the cookie jar (used one
-// per query, replenished from each reply).
-static nts_ke_result_t result;
-static uint8_t key_c2s[NTS_KEY_LEN], key_s2c[NTS_KEY_LEN];
-static bool have_keys;
+// per query, replenished from each reply). 2.3 KB of heap from the start of an exchange until
+// forget_keys(); NULL: none.
+typedef struct {
+    nts_ke_result_t result;
+    uint8_t key_c2s[NTS_KEY_LEN], key_s2c[NTS_KEY_LEN];
+} nts_keys_t;
+static nts_keys_t *keys;
+static bool have_keys;                  // the exchange is complete: `keys` can be used
+
+static unsigned cookies(void) {
+    return have_keys ? keys->result.cookie_count : 0;
+}
 
 // --- query state ---------------------------------------------------------------------------------
 
@@ -96,8 +105,15 @@ static struct {
 static uint8_t *q_rx;                       // the reply, copied in lwIP context
 static uint8_t *q_tx;
 
+// Cookies and keys go wiped.
+static void wipe_release(void *p, size_t len) {
+    if (p)
+        keyprov_wipe(p, len);
+    heap_release(HEAP_TIME, p);
+}
+
 static void q_free_buffers(void) {
-    heap_release(HEAP_TIME, q_rx);          // one block: q_tx is its second half
+    wipe_release(q_rx, 2 * NTS_NTP_PACKET_MAX);     // one block: q_tx is its second half
     q_rx = q_tx = NULL;
 }
 
@@ -123,14 +139,17 @@ static bool siv_open(void *ctx, const uint8_t *ad, size_t adlen, const uint8_t *
                             pt) == 0;
 }
 
-static const nts_aead_t aead_c2s = {siv_seal, siv_open, key_c2s};
-static const nts_aead_t aead_s2c = {siv_seal, siv_open, key_s2c};
+static bool sync_active(void);
 
 static void forget_keys(void) {
-    memset(&result, 0, sizeof(result));
-    memset(key_c2s, 0, sizeof(key_c2s));
-    memset(key_s2c, 0, sizeof(key_s2c));
+    wipe_release(keys, sizeof(*keys));
+    keys = NULL;
     have_keys = false;
+}
+
+void nts_forget_keys(void) {
+    if (ke.state != KE_RUNNING && q.state != Q_RESOLVING && q.state != Q_WAITING && !sync_active())
+        forget_keys();
 }
 
 // --- key exchange --------------------------------------------------------------------------------
@@ -141,7 +160,7 @@ static void finish(bool ok) {
         tls_close(ke.tls);
         ke.tls = NULL;
     }
-    heap_release(HEAP_TIME, ke.response);
+    wipe_release(ke.response, NTS_KE_RESPONSE_MAX);
     ke.response = NULL;
     ke.finished_us = time_us_64();
     ke.state = ok ? KE_DONE : KE_FAILED;
@@ -151,13 +170,14 @@ static void fail(const char *why) {
     snprintf(ke.error, sizeof(ke.error), "%s (sent %u/%u, received %u bytes)", why,
              (unsigned)ke.request_sent, (unsigned)ke.request_len, (unsigned)ke.response_len);
     finish(false);
+    forget_keys();                              // what there was of them
     log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
             "nts: key exchange with %s failed: %s", ke.host, ke.error);
 }
 
 static bool export_key(WOLFSSL *ssl, bool s2c, uint8_t *key) {
     uint8_t ctx[5];
-    nts_ke_exporter_context(result.aead, s2c, ctx);
+    nts_ke_exporter_context(keys->result.aead, s2c, ctx);
     return wolfSSL_export_keying_material(ssl, key, NTS_KEY_LEN, NTS_KE_EXPORTER_LABEL,
                                           strlen(NTS_KE_EXPORTER_LABEL), ctx, sizeof(ctx),
                                           1) == WOLFSSL_SUCCESS;
@@ -165,21 +185,21 @@ static bool export_key(WOLFSSL *ssl, bool s2c, uint8_t *key) {
 
 static void succeed(void) {
     WOLFSSL *ssl = tls_session(ke.tls);
-    if (!export_key(ssl, false, key_c2s) || !export_key(ssl, true, key_s2c)) {
-        forget_keys();
+    if (!export_key(ssl, false, keys->key_c2s) || !export_key(ssl, true, keys->key_s2c)) {
         fail("exporting the keys failed");
         return;
     }
     have_keys = true;
     finish(true);                               // copies the connection's stats into ke.stats
+    const nts_ke_result_t *got = &keys->result;
     unsigned total = 0;
-    for (unsigned i = 0; i < result.cookie_count; i++)
-        total += result.cookie_len[i];
+    for (unsigned i = 0; i < got->cookie_count; i++)
+        total += got->cookie_len[i];
     // Two lines: the log truncates at LOG_LINE_MAX (160).
     log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE,
             "nts: key exchange with %s done: %u cookies (%u bytes), NTP at %s:%u",
-            ke.host, result.cookie_count, total, result.server[0] ? result.server : ke.host,
-            result.port ? result.port : NTS_NTP_PORT);
+            ke.host, got->cookie_count, total, got->server[0] ? got->server : ke.host,
+            got->port ? got->port : NTS_NTP_PORT);
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
             "nts: handshake %lu ms, longest step %lu ms, wolfSSL heap peak %u bytes, largest "
             "block %u", (unsigned long)(ke.stats.handshake_us / 1000),
@@ -189,8 +209,6 @@ static void succeed(void) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "nts: certificate dates not checked (%s)",
                 ke.relax_dates ? "retry with the clock unverified" : "clock not set");
 }
-
-static bool sync_active(void);
 
 static bool ke_begin(const char *host, bool relax_dates) {
     if (ke.state == KE_RUNNING || q.state == Q_RESOLVING || q.state == Q_WAITING)
@@ -203,13 +221,14 @@ static bool ke_begin(const char *host, bool relax_dates) {
     ke.relax_dates = relax_dates;
     ke.request_len = nts_ke_build_request(ke.request, sizeof(ke.request));
     // cookies and keys: secret (psram.md §3.3)
+    keys = heap_zalloc_in(HEAP_TIME, HEAP_INTERNAL, sizeof(*keys));
     ke.response = heap_alloc_in(HEAP_TIME, HEAP_INTERNAL, NTS_KE_RESPONSE_MAX);
     // TLS 1.3 or nothing (RFC 8915, section 3: "Implementations MUST NOT negotiate TLS
     // versions earlier than 1.3"), though the rest of SOS takes TLS 1.2 from a server without 1.3.
     tls_opts_t o = {.alpn = NTS_KE_ALPN, .relax_dates = relax_dates, .tls13_only = true,
                     .over_wifi = true};
     ke.tls = tls_open_ex(ke.host, NTS_KE_PORT, &o, KE_TIMEOUT_MS, TLS_SYSTEM);
-    if (!ke.response || !ke.tls) {
+    if (!keys || !ke.response || !ke.tls) {
         fail("out of memory");
         return true;
     }
@@ -272,7 +291,7 @@ static void ke_poll(void) {
         if (n > 0)
             ke.response_len += (size_t)n;
         const char *why = NULL;
-        nts_ke_status_t ps = nts_ke_parse(ke.response, ke.response_len, &result, &why);
+        nts_ke_status_t ps = nts_ke_parse(ke.response, ke.response_len, &keys->result, &why);
         if (ps == NTS_KE_OK) {
             succeed();
             return;
@@ -362,7 +381,7 @@ static const char *q_begin(void) {
         return "busy";
     if (!have_keys)
         return "no NTS keys: run 'nts ke' first";
-    if (result.cookie_count == 0)
+    if (cookies() == 0)
         return "no cookies left: run 'nts ke' again";
     q_free_buffers();                       // none: the last query freed them when it finished
     // carries cookies: secret (psram.md §3.3)
@@ -371,8 +390,9 @@ static const char *q_begin(void) {
         return "out of memory";
     q_tx = q_rx + NTS_NTP_PACKET_MAX;
     memset(&q, 0, sizeof(q));
-    snprintf(q.server, sizeof(q.server), "%s", result.server[0] ? result.server : ke.host);
-    q.port = result.port ? result.port : NTS_NTP_PORT;
+    const nts_ke_result_t *from = &keys->result;
+    snprintf(q.server, sizeof(q.server), "%s", from->server[0] ? from->server : ke.host);
+    q.port = from->port ? from->port : NTS_NTP_PORT;
     q.started_us = time_us_64();
     q.state = Q_RESOLVING;
 
@@ -396,9 +416,10 @@ static void q_send(void) {
     // Use the newest cookie and ask for enough new ones to have NTS_NTP_MAX_COOKIES again, as
     // many as fit in the packet: large cookies with several lost replies overflowed it, and the
     // cookie was spent on a request never sent (#513, audit F144).
-    unsigned i = result.cookie_count - 1;
+    nts_ke_result_t *jar = &keys->result;
+    unsigned i = jar->cookie_count - 1;
     unsigned placeholders = NTS_NTP_MAX_COOKIES - 1 - i;
-    unsigned fit = nts_ntp_max_placeholders(result.cookie_len[i], NTS_NTP_PACKET_MAX);
+    unsigned fit = nts_ntp_max_placeholders(jar->cookie_len[i], NTS_NTP_PACKET_MAX);
     if (placeholders > fit)
         placeholders = fit;
     // The three go out in the clear: from wolfCrypt's DRBG (core/random.h), like every other
@@ -409,14 +430,15 @@ static void q_send(void) {
         q_finish(false, "no random bytes for the request");     // the cookie is still unused
         return;
     }
-    size_t len = nts_ntp_build_request(q_tx, NTS_NTP_PACKET_MAX, q.xmt, q.uid, result.cookies[i],
-                                       result.cookie_len[i], placeholders, nonce, &aead_c2s);
+    const nts_aead_t aead_c2s = {siv_seal, siv_open, keys->key_c2s};
+    size_t len = nts_ntp_build_request(q_tx, NTS_NTP_PACKET_MAX, q.xmt, q.uid, jar->cookies[i],
+                                       jar->cookie_len[i], placeholders, nonce, &aead_c2s);
     if (!len) {
         q_finish(false, "building the request failed");     // the cookie is still unused
         return;
     }
-    result.cookie_count = i;                    // a cookie is used only once
-    memset(result.cookies[i], 0, sizeof(result.cookies[i]));
+    jar->cookie_count = i;                      // a cookie is used only once
+    memset(jar->cookies[i], 0, sizeof(jar->cookies[i]));
 
     cyw43_arch_lwip_begin();
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)len, PBUF_RAM);
@@ -459,6 +481,7 @@ static void q_check_reply(void) {
     // T4: the clock now, minus the time since the reply arrived.
     int64_t t4 = clock_now_us() - (int64_t)(time_us_64() - rx_boot_us);
     const char *why = NULL;
+    const nts_aead_t aead_s2c = {siv_seal, siv_open, keys->key_s2c};
     // The request has been sent: its buffer is free to decrypt the reply into.
     nts_ntp_status_t st = nts_ntp_parse_reply(rx, rx_len, q.xmt, q.uid, &aead_s2c, q_tx,
                                               NTS_NTP_PACKET_MAX, r, &why);
@@ -468,22 +491,23 @@ static void q_check_reply(void) {
         q.ignored++;
         q.last_reason = why;
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "nts: ignored a reply from %s: %s", q.server, why);
-        heap_release(HEAP_TIME, r);
+        wipe_release(r, sizeof(*r));
         return;
     }
     if (st == NTS_NTP_NAK) {
         // A NAK isn't authenticated, so anyone who saw the request can send one. Keep waiting
         // for an authentic reply (RFC 8915 5.7); q_poll() acts on the NAK at the timeout.
         q.nak = true;
-        heap_release(HEAP_TIME, r);
+        wipe_release(r, sizeof(*r));
         return;
     }
 
     // Authentic: take the new cookies whatever the time says.
-    for (unsigned i = 0; i < r->cookie_count && result.cookie_count < NTS_KE_MAX_COOKIES; i++) {
-        unsigned n = result.cookie_count++;
-        memcpy(result.cookies[n], r->cookies[i], r->cookie_len[i]);
-        result.cookie_len[n] = r->cookie_len[i];
+    nts_ke_result_t *jar = &keys->result;
+    for (unsigned i = 0; i < r->cookie_count && jar->cookie_count < NTS_KE_MAX_COOKIES; i++) {
+        unsigned n = jar->cookie_count++;
+        memcpy(jar->cookies[n], r->cookies[i], r->cookie_len[i]);
+        jar->cookie_len[n] = r->cookie_len[i];
     }
 
     int64_t t2 = nts_ntp_to_unix_us(r->receive), t3 = nts_ntp_to_unix_us(r->transmit);
@@ -495,7 +519,7 @@ static void q_check_reply(void) {
     else if (!r->receive || !r->transmit || t3 < t2)
         bad = "bad server timestamps";
     q.stratum = r->stratum;
-    heap_release(HEAP_TIME, r);
+    wipe_release(r, sizeof(*r));
     if (bad) {
         q_finish(false, bad);
         return;
@@ -513,7 +537,7 @@ static void q_check_reply(void) {
             "%u cookies",
             q.server, q.offset_us < 0 ? '-' : '+', (long long)(a / 1000000),
             (long long)(a % 1000000 / 1000), (long long)(q.delay_us / 1000), q.stratum,
-            result.cookie_count);
+            jar->cookie_count);
 }
 
 static void q_poll(void) {
@@ -623,7 +647,7 @@ bool nts_sync_start(const char *host, bool relax_dates) {
     sy.relax_dates = relax_dates;
     snprintf(sy.host, sizeof(sy.host), "%s", host ? host : NTS_DEFAULT_SERVER);
     // Keys outlive neither their cookies nor the certificates they came with.
-    if (relax_dates || !have_keys || result.cookie_count == 0 || strcmp(ke.host, sy.host) ||
+    if (relax_dates || cookies() == 0 || strcmp(ke.host, sy.host) ||
         !timetrust_in_dates(clock_now_us() / 1000000, ke.stats.chain_from, ke.stats.chain_until))
         sync_ke();
     else
@@ -664,7 +688,7 @@ static void sync_poll(void) {
             return;
         }
     }
-    if (sy.samples < NTS_SYNC_SAMPLES && have_keys && result.cookie_count > 0) {
+    if (sy.samples < NTS_SYNC_SAMPLES && cookies() > 0) {
         sync_query();
         return;
     }
@@ -767,14 +791,14 @@ void nts_status(shell_t *sh) {
     }
     if (have_keys) {
         unsigned total = 0;
-        for (unsigned i = 0; i < result.cookie_count; i++)
-            total += result.cookie_len[i];
-        shell_printf(sh, "cookies:   %u (%u bytes)\n", result.cookie_count, total);
+        const nts_ke_result_t *k = &keys->result;
+        for (unsigned i = 0; i < k->cookie_count; i++)
+            total += k->cookie_len[i];
+        shell_printf(sh, "cookies:   %u (%u bytes)\n", k->cookie_count, total);
         shell_printf(sh, "ntp:       %s:%u, AES-SIV-CMAC-256\n",
-                     result.server[0] ? result.server : ke.host,
-                     result.port ? result.port : NTS_NTP_PORT);
+                     k->server[0] ? k->server : ke.host, k->port ? k->port : NTS_NTP_PORT);
     } else if (ke.state == KE_DONE) {
-        shell_printf(sh, "keys:      discarded (server sent NTS NAK)\n");
+        shell_printf(sh, "keys:      not kept\n");
     }
     if (ke.stats.handshake_us)
         shell_printf(sh, "handshake: %lu ms, longest step %lu ms, wolfSSL heap peak %u bytes, "
