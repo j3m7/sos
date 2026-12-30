@@ -50,8 +50,8 @@ void fw_boot(void) {
 }
 
 // What the filter refused, in the log: at once, then after a minute, two, four and so on up to about an hour for
-// as long as it goes on; at once again when a gap is over and an hour more without any. The log's history has
-// room for some 45 lines.
+// as long as it goes on. The gaps begin at a minute again when one is over and an hour more passed without any.
+// The log's history has room for some 45 lines.
 #define SAY_FIRST_US    (60ull * 1000000)
 #define SAY_LAST_US     (64 * SAY_FIRST_US)
 #define SAY_QUIET_US    (60 * SAY_FIRST_US)

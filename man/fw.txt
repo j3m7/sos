@@ -41,10 +41,10 @@ DESCRIPTION
     While it goes on there is another line after a minute, then after 2, 4 and
     so on up to 64: how many there were since the line before, and the last of
     them, which may have come any time since then. When such a wait is over
-    and one more hour passes without any, the next is logged at once again.
+    and one more hour passes without any, the waits begin at a minute again.
 
-    A log that says nothing doesn't mean that nobody tried. These are counted
-    here, but never logged:
+    A log that says nothing doesn't mean that nobody tried. 'fw' counts
+    these, but they are never logged:
         - TCP packets that don't open a connection. Most are left over from
           one that has ended, but some port scans use nothing else.
         - What is sent to everybody, by broadcast or multicast.
@@ -98,9 +98,10 @@ WHAT PASSES THROUGH
     It can name tcp, udp, ping and any. 'on' is where the packet comes in.
     These rules come after the others in the list. A new one doesn't end TCP
     connections that already run through the board. Nothing ever passes to or
-    from the tunnel. 'fw' counts what was let through. What came from 'wifi'
-    and was no answer counts there as 'on wifi no rule fits', also if the
-    policy of 'wifi' is open: that is about what is for the board itself.
+    from the tunnel. 'fw' counts what was let through. What 'wifi' tries to
+    begin towards a client of 'ap', and no rule fits, counts as 'on wifi no
+    rule fits', also if the policy of 'wifi' is open: that policy is about what
+    is for the board itself.
 
 NOT LOCKING YOURSELF OUT
     A change that would refuse a new SSH session like your own is on trial for
