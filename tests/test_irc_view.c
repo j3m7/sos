@@ -160,6 +160,23 @@ TEST(scrolling_stays_where_it_is) {
     CHECK(v.follow);
 }
 
+// The list of conversations over it closes: the same size again.
+TEST(the_same_size_moves_nothing) {
+    begin(6, 20);
+    for (int i = 0; i < 6; i++)
+        add("the quick brown fox jumps");
+    key(KEY_PGUP);
+    while (!v.top.at)
+        key(KEY_UP);
+    irc_row_t top = v.top;
+    irc_view_resize(&v, 6, 20);
+    draw();
+    CHECK(v.top.line == top.line && v.top.at == top.at);
+    EQ(t_line(0), "  fox jumps");
+    size(6, 30);
+    CHECK_EQ(v.top.at, 0);
+}
+
 TEST(the_log_moves_on_under_a_frame) {
     begin(20, 40);
     for (int i = 0; i < 15; i++)
@@ -251,6 +268,7 @@ TEST_MAIN(
     RUN(lines_and_status);
     RUN(long_lines_wrap_at_words);
     RUN(scrolling_stays_where_it_is);
+    RUN(the_same_size_moves_nothing);
     RUN(the_log_moves_on_under_a_frame);
     RUN(typing);
     RUN(rows_keep_to_their_room);

@@ -204,8 +204,10 @@ void irc_view_init(irc_view_t *v, const irc_client_t *c, const char *where) {
 }
 
 void irc_view_resize(irc_view_t *v, int rows, int cols) {
+    int was = v->scr.cols;
     screen_resize(&v->scr, rows, cols);
-    v->top.at = 0;                      // another width has other rows
+    if (v->scr.cols != was)
+        v->top.at = 0;                  // another width has other rows
 }
 
 void irc_view_state(irc_view_t *v, const char *state) {

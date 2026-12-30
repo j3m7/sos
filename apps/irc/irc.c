@@ -174,7 +174,7 @@ static bool leave(void) {
 static bool enter(void) {
     static char line[LINEEDIT_MAX + 1];
     if (!irc_view_line(&view, line)) {
-        prompt_message(&view.prompt, "the line is too long: not sent (Ctrl-U clears it)");
+        prompt_message(&view.prompt, "the line is too long: not sent (Ctrl-E, then Ctrl-U clears it)");
         return true;
     }
     if (!line[0])
