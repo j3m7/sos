@@ -35,6 +35,10 @@ static inline size_t core1_mem_piece(size_t n) {
 #define CORE1_ARENA_AT 0x0fe0u
 _Static_assert(CORE1_ARENA_AT % CORE1_MEM_ALIGN == 0 && CORE1_ARENA_AT < CORE1_ARENA_WAY, "a region's start, in the way");
 
+#ifdef SOS_TEST_COMMANDS
+extern uint32_t core1_arena_start;      // `core1 arena <bytes>`: another one, for a measurement
+#endif
+
 // What an arena of n bytes takes of the PSRAM.
 static inline size_t core1_mem_arena_piece(size_t n) {
     return ((n + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1)) + CORE1_ARENA_WAY;

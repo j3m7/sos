@@ -19,10 +19,17 @@ static uint8_t *aligned(void *p) {
     return (uint8_t *)round_up((uintptr_t)p);
 }
 
+#ifdef SOS_TEST_COMMANDS
+uint32_t core1_arena_start = CORE1_ARENA_AT;
+#endif
+
 // The first place at or after p where an arena starts (core1_mem.h).
 static uint8_t *arena_at(void *p) {
-    uintptr_t a = (uintptr_t)p;
-    return (uint8_t *)(a + (CORE1_ARENA_AT - a) % CORE1_ARENA_WAY);
+    uintptr_t a = (uintptr_t)p, start = CORE1_ARENA_AT;
+#ifdef SOS_TEST_COMMANDS
+    start = core1_arena_start;
+#endif
+    return (uint8_t *)(a + (start - a) % CORE1_ARENA_WAY);
 }
 
 static bool sram_arena(const core1_mem_want_t *w) {

@@ -3,6 +3,7 @@
 
 #include "shell/core1_cmd.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/core1.h"
@@ -60,6 +61,17 @@ void core1_command(shell_t *sh, int argc, char **argv) {
     }
 #endif
 #ifdef SOS_TEST_COMMANDS
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "arena")) {    // where in the cache the next arenas start
+        uint32_t at = argc == 3 ? (uint32_t)strtoul(argv[2], NULL, 0) : core1_arena_start;
+        if (at >= CORE1_ARENA_WAY || at % CORE1_MEM_ALIGN) {
+            shell_eprintf(sh, "core1 arena: a multiple of %u below %u\n", CORE1_MEM_ALIGN, CORE1_ARENA_WAY);
+            shell_job_failed(sh);
+            return;
+        }
+        core1_arena_start = at;
+        shell_printf(sh, "arenas in PSRAM start at %lu of each %u bytes\n", (unsigned long)at, CORE1_ARENA_WAY);
+        return;
+    }
     if (argc == 2 && !strcmp(argv[1], "resets")) {
         unsigned no_limit, n = core1_resets(&no_limit);
         shell_printf(sh, "core 1 was reset %u times since boot, parking left out; %u tasks began without a stack limit\n", n,
@@ -68,6 +80,6 @@ void core1_command(shell_t *sh, int argc, char **argv) {
     }
 #endif
     (void)argc, (void)argv;
-    shell_eprintf(sh, "usage: core1 resets|places|box|user  (testing; what runs: 'ps')\n");
+    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user  (testing; what runs: 'ps')\n");
     shell_job_failed(sh);
 }
