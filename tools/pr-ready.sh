@@ -21,6 +21,9 @@
 # changed sources are touched before the host tests' build, and the Fortify and fuzz builds start
 # from nothing each time and are deleted after (ccache keeps both quick, warnings included).
 #
+# Leave the checkout alone while it runs: a merge or an edit then mixes programs built before it with
+# sources and test inputs from after it. A change is noticed at the end, and fails the whole run.
+#
 # Exits 0 when nothing failed, 1 otherwise. It changes no file's content in the checkout: merging
 # main, committing and flashing stay yours.
 
@@ -126,6 +129,9 @@ if [[ $branch == main ]]; then
     echo "pr-ready: on main; run it on your branch" >&2
     exit 2
 fi
+# The commit and what isn't committed, new files by name.
+tree_state() { git rev-parse HEAD; git diff HEAD --; git status --porcelain; }
+started=$(tree_state | git hash-object --stdin)
 if ! git diff --quiet || ! git diff --cached --quiet; then
     note WARN "working tree" "uncommitted changes: the checks see them, the PR won't"
 fi
@@ -227,6 +233,10 @@ if $ends; then
 fi
 if $man; then
     step "man pages" tools/man-bundle.sh --check
+fi
+
+if [[ $(tree_state | git hash-object --stdin) != "$started" ]]; then
+    note FAIL "checkout left alone" "it changed while this ran, so no result above counts: run it again"
 fi
 
 # 3. What comes next.

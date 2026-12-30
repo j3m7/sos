@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# Test of tools/pr-ready.sh's "main merged" line: what it says when main has moved, in a small
-# repository where every other check is a stub that passes. Exits with the number of failed checks.
+# Test of tools/pr-ready.sh: what its "main merged" line says when main has moved, and that it fails when
+# the checkout changes under it, in a small repository where every other check is a stub that passes. Exits with the number of failed checks.
 #
 # Usage: tools/test/pr-ready-main-test.sh
 
@@ -58,6 +58,22 @@ main_moved "a source moved on main" FAIL "src/a.c" "git mv src/a.c src/c.c" "end
 git update-ref refs/remotes/origin/main "$base"
 out=$(tools/pr-ready.sh --quick --no-fetch 2>&1) || fail "main is in the branch: exit $?"
 grep -q '^PASS  main merged' <<<"$out" || fail "main is in the branch: $out"
+
+# The checkout changes while it runs, during `just lint`: nothing counts, whatever the checks said.
+changed_by() {
+    local out rc=0
+    # shellcheck disable=SC2016  # the stub's own $1
+    printf '#!/bin/sh\n[ "$1" = lint ] || exit 0\n%s\n' "$2" >"$tmp/bin/just"
+    out=$(tools/pr-ready.sh --quick --no-fetch 2>&1) || rc=$?
+    [[ $rc == "$3" ]] || fail "$1: status $rc (want $3)"
+    [[ $3 == 0 ]] || grep -q '^FAIL  checkout left alone' <<<"$out" || fail "$1: $out"
+}
+changed_by "touched only"   "touch src/a.c"                                    0
+changed_by "a new commit"   "git commit -q --allow-empty -m more"              1
+changed_by "an edit"        "echo more >>src/a.c"                              1
+changed_by "edited already" "true"                                             0
+changed_by "a second edit"  "echo again >>src/a.c"                             1
+changed_by "a new file"     "echo new >src/new.c"                              1
 
 ((failed)) || echo "pr-ready, main moved: passed"
 exit "$failed"
