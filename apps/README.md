@@ -104,10 +104,11 @@ emulator they use), `sdk/examples` and `*.md` files don't count (`sdk/LICENCES.m
 
 **The check:** `tools/lint-app-versions.py`, part of `just lint` and of CI. It compares each app with what the
 branch `packages` has under the same number. If they differ, or the number is lower than a published one and not
-published itself, it fails. While nothing is published it passes. On a release branch, and for a pull request into
-one, it compares nothing. Locally it sees what
-`git fetch origin +refs/heads/packages:refs/remotes/origin/packages` last brought. After a publish, a change that reached `main` without a new number fails every pull request until
-the number is raised, so publish from `main`'s newest commit.
+published itself, it fails. While nothing is published it passes. On a branch named `release/*`, and in CI for a
+pull request into one, it compares nothing. Locally it sees what
+`git fetch origin +refs/heads/packages:refs/remotes/origin/packages` last brought. After a publish, a change that
+reached `main` without a new number fails every pull request until the number is raised, so publish from `main`'s
+newest commit.
 
 It can't see:
 
