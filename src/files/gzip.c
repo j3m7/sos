@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // gunzip, zcat and gzip (docs/design/archives.md §5): gzip files on the card, decoded by
-// files/gz.h (zlib's inflate) and made by files/gzw.h (zlib's deflate) as shell jobs.
+// files/unz.h (zlib's inflate) and made by files/gzw.h (zlib's deflate) as shell jobs.
 //
 // Each step does a bounded amount of work for STEP_US: a 4 KB read from the card, inflate or
 // deflate into a 4 KB buffer, or that buffer's write (gunzip: to <name>.part; gzip: to
@@ -23,7 +23,7 @@
 // decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The job stays in SRAM even on a board with PSRAM:
 // it holds the coder's state, touched for every byte (psram.md §5, §8.1). The decoder's 32 KB
 // window goes to the pool on such a board (gz.h), so the check counts only what lands in SRAM
-// (gz_heap_sram()); the encoder stays in SRAM (gzw.c).
+// (unz_heap_sram()); the encoder stays in SRAM (gzw.c).
 // Refused when that would leave less than HEAP_KEEP free, so time sync, a TLS handshake and an
 // `http` request still fit; and one at a time across the shells (files/bigjob.h).
 
@@ -41,11 +41,11 @@
 #include "core/loopwake.h"
 #include "files/bigjob.h"
 #include "files/files.h"
-#include "files/gz.h"
 #include "files/gzw.h"
 #include "files/partname.h"
 #include "files/path.h"
 #include "files/sdcard.h"
+#include "files/unz.h"
 #include "fs/fs.h"
 
 #define PATH_LEN    256             // a path of up to 255 bytes, and its NUL
@@ -75,12 +75,12 @@ typedef struct {
     fs_file_t in, out;              // the input (not from a pipe), the output's .part
     char out_path[PATH_LEN], part_path[PATH_LEN], in_path[PATH_LEN];
     union {
-        gz_t gz;                    // gunzip, zcat
+        unz_t unz;                  // gunzip, zcat: one for all the files
         gzw_t gzw;                  // gzip
     };
     const char *failed;             // zcat: the decoder's error, said once its output is printed
     bool eof;                       // the input file has been read to its end
-    bool ended;                     // gunzip: the input ended cleanly (gz_finish() said so)
+    bool ended;                     // gunzip: the input ended cleanly (unz_finish() said so)
     size_t in_pos, in_len;          // in_buf[in_pos..in_len): read, not yet decoded
     // out_buf[out_pos..out_len): decoded or encoded, not yet written. To a file it is gathered
     // until out_buf is full, so that every write but the last is a whole 4 KB and begins at a
@@ -117,10 +117,8 @@ static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
             j->part_left = !files_remove_made(sh, j->cmd, files_cred(sh),    // is on another
                                               j->part_path, &j->part_id);    // card now, #446)
     }
-    if (j->gzip)
+    if (j->gzip)                    // (gunzip's decoder is kept for the next file)
         gzw_end(&j->gzw);
-    else
-        gz_end(&j->gz);
     j->open = false;
     return err;
 }
@@ -147,9 +145,9 @@ static __attribute__((noinline)) const char *remove_input(const fs_cred_t *who, 
 
 // The input ended cleanly: gunzip and gzip rename the .part into place and delete the input.
 static void file_done(shell_t *sh, gzjob_t *j) {
-    bool zeros = !j->gzip && j->gz.trailing_zeros;
-    uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->gz.in_total;
-    uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->gz.out_total;
+    bool zeros = !j->gzip && j->unz.trailing_zeros;
+    uint64_t in_bytes = j->gzip ? j->gzw.in_total : j->unz.in_total;
+    uint64_t out_bytes = j->gzip ? j->gzw.out_total : j->unz.out_total;
     files_perm_t perm;
     fs_err_t err = j->to_out ? FS_OK : input_perm(j, &perm);
     if (err != FS_OK) {
@@ -237,16 +235,19 @@ static bool output_names(shell_t *sh, gzjob_t *j) {
 
 // Set up the decoder or encoder: all of zlib's heap, taken at once.
 static bool init_coder(gzjob_t *j) {
-    j->coder_ready = j->gzip ? gzw_init(&j->gzw, j->level) : gz_init(&j->gz);
+    j->coder_ready = j->gzip ? gzw_init(&j->gzw, j->level) : unz_init(&j->unz);
     return j->coder_ready;
 }
 
 // Ready the decoder or encoder for the file just opened (or the pipe): the one start() set up
-// for the first file; for a later one (each file's coder is freed at its end), after the heap
-// check start() made, made again (#761).
+// for the first file; for a later one gunzip's decoder starts again, and gzip's encoder (freed at
+// each file's end) or a decoder that is gone is made new, after the heap check start() made, made
+// again (#761).
 static bool start_coder(shell_t *sh, gzjob_t *j) {
-    if (!j->coder_ready) {
-        size_t need = j->gzip ? gzw_heap() : gz_heap_sram();
+    if (!j->coder_ready && (j->gzip || !unz_reset(&j->unz))) {
+        if (!j->gzip)
+            unz_end(&j->unz);
+        size_t need = j->gzip ? gzw_heap() : unz_heap_sram();
         bool room = heap_admits(need + HEAP_KEEP);
         size_t free_now = heap_free();
         char why[96];
@@ -256,7 +257,7 @@ static bool start_coder(shell_t *sh, gzjob_t *j) {
         if (!ok) {
             j->open = true;
             file_failed(sh, j, !room ? why
-                               : j->gzip ? j->gzw.error : j->gz.error);
+                               : j->gzip ? j->gzw.error : j->unz.error);
             return false;
         }
     }
@@ -400,8 +401,27 @@ static void encode(shell_t *sh, gzjob_t *j) {
         file_failed(sh, j, j->gzw.error);
 }
 
+// gunzip's: decode what is read into out_buf. False when the decoder isn't that far yet.
+static bool decode(shell_t *sh, gzjob_t *j) {
+    const uint8_t *in = j->in_buf + j->in_pos;
+    size_t left = j->in_len - j->in_pos, room, made;
+    uint8_t *out = out_room(j, &room);
+    unz_result_t r = unz_feed(&j->unz, &in, &left, out, room, &made);
+    if (r == UNZ_WAIT) {
+        shell_job_wait_event(sh, WAKE_CORE1, shell_now_us() + SHELL_WAIT_MAX_US);
+        return false;
+    }
+    j->in_pos = j->in_len - left;
+    j->out_len += made;
+    if (r == UNZ_FAILED && j->to_out)
+        j->failed = j->unz.error;           // after what came before the error
+    else if (r == UNZ_FAILED)
+        file_failed(sh, j, j->unz.error);
+    return true;
+}
+
 // One bounded piece of work on the open file: write, read, decode or encode. Returns false when
-// zcat must wait for the terminal.
+// it must wait: for the terminal, the pipe or the decoder.
 static bool advance(shell_t *sh, gzjob_t *j) {
     if (j->out_pos < j->out_len && (j->to_out || j->out_len == sizeof(j->out_buf))) {
         size_t before = j->out_pos;
@@ -442,23 +462,12 @@ static bool advance(shell_t *sh, gzjob_t *j) {
         encode(sh, j);
         return true;
     }
-    if (j->in_pos < j->in_len || gz_pending(&j->gz)) {
-        const uint8_t *in = j->in_buf + j->in_pos;
-        size_t left = j->in_len - j->in_pos, room, made;
-        uint8_t *out = out_room(j, &room);
-        bool ok = gz_feed(&j->gz, &in, &left, out, room, &made);
-        j->in_pos = j->in_len - left;
-        j->out_len += made;
-        if (!ok && j->to_out)
-            j->failed = j->gz.error;        // after what came before the error
-        else if (!ok)
-            file_failed(sh, j, j->gz.error);
-        return true;
-    }
+    if (j->in_pos < j->in_len || unz_pending(&j->unz))
+        return decode(sh, j);
     // The input's end is judged before the rest is written: an input cut short says so, and
     // writes nothing more.
-    if (!j->ended && !gz_finish(&j->gz)) {
-        file_failed(sh, j, j->gz.error);
+    if (!j->ended && !unz_finish(&j->unz)) {
+        file_failed(sh, j, j->unz.error);
         return true;
     }
     j->ended = true;
@@ -473,7 +482,7 @@ static bool job_end(shell_t *sh, gzjob_t *j) {
     if (j->gzip)                    // a coder no file used (or done twice: harmless)
         gzw_end(&j->gzw);
     else
-        gz_end(&j->gz);
+        unz_end(&j->unz);
     bigjob_end(j->big);             // the owner from its start, not now's
     (void)sh;
     files_release(j->hold);
@@ -516,7 +525,7 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
             if (!start_file(sh, j))
                 shell_job_failed(sh);
         } else if (!advance(sh, j)) {
-            return true;                    // zcat: the terminal is full
+            return true;                    // it waits, and has said for what
         }
     } while (loop_step_more(t0, time_us_64(), STEP_US, 1));
     shell_job_ready(sh);                    // the step's time is up, work isn't: no sleep (#1079)
@@ -554,7 +563,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         shell_job_failed(sh);
         return;
     }
-    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : gz_heap_sram());
+    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : unz_heap_sram());
     bool room = heap_admits(need + HEAP_KEEP);
     size_t free_now = heap_free();
     if (!room) {
@@ -582,7 +591,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     // zlib's heap is taken now, after the check above, not at the first step: a command started
     // after this one in the same line (run_chain() starts them all first) sees it gone (#761).
     if (!names || !init_coder(j)) {
-        const char *why = !names ? "out of memory" : gzip ? j->gzw.error : j->gz.error;
+        const char *why = !names ? "out of memory" : gzip ? j->gzw.error : j->unz.error;
         if (names)
             heap_release(HEAP_FILES, (void *)names);
         heap_release(HEAP_FILES, j);

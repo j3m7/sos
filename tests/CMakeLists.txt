@@ -1525,14 +1525,14 @@ add_test(NAME http_msg COMMAND test_http_msg)
 # http_read()'s progress floor, over a fake connection.
 add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c)
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c)
 target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
 target_link_libraries(test_http_floor PRIVATE zlib_host)    # http.c's decoder (defined below)
 add_test(NAME http_floor COMMAND test_http_floor)
 # A gzip answer through http_read() (docs/design/http-gzip.md), over a fake connection.
 add_executable(test_http_gzip test_http_gzip.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
     ${SOS_ROOT}/src/files/gzw.c)
 target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
 target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
@@ -2742,7 +2742,7 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c
+        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
     target_compile_definitions(test_man_install PRIVATE FS_MEM_ENTRIES=256)
@@ -2888,6 +2888,14 @@ target_compile_definitions(test_gz PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_compile_options(test_gz PRIVATE -O2)         # thousands of decodes, the sanitizers still on
 target_link_libraries(test_gz PRIVATE zlib_host)
 add_test(NAME gz COMMAND test_gz)
+# src/files/unz.c: what stands in front of it, against gz.c itself.
+add_executable(test_unz test_unz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_unz PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_unz PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_options(test_unz PRIVATE -O2)
+target_link_libraries(test_unz PRIVATE zlib_host)
+add_test(NAME unz COMMAND test_unz)
 
 # src/files/gzw.c: gzip's encoder, read back by gz.c and by GNU gunzip when the host has it.
 add_executable(test_gzw test_gzw.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
@@ -2917,7 +2925,7 @@ add_test(NAME gzw_psram COMMAND test_gzw_psram only_the_decoder_window_goes_to_t
 
 # src/files/gzip.c: gunzip, zcat and gzip as commands, over the file layer's backend in memory
 # (FS_MEM_SRC), with the real files.c, gz.c, gzw.c and bigjob.c.
-add_executable(test_gzip record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_gzip.c ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gz.c
+add_executable(test_gzip record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_gzip.c ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
     ${SOS_ROOT}/src/files/gzw.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
@@ -2961,7 +2969,7 @@ add_test(NAME tar_write COMMAND test_tar_write)
 add_executable(test_tar ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/rm.c ${SOS_ROOT}/src/files/walk.c
@@ -2975,7 +2983,7 @@ add_test(NAME tar COMMAND test_tar)
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/rm.c ${SOS_ROOT}/src/files/walk.c
@@ -2992,7 +3000,7 @@ add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar
 add_executable(test_tar_psram ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/rm.c ${SOS_ROOT}/src/files/walk.c
@@ -3010,7 +3018,7 @@ add_test(NAME tar_psram COMMAND test_tar_psram)
 # zip_parse.c, extract.c and gz.c; archives made by python's zipfile and bsdtar
 # (tests/data/archives/zip) and by the test. UNZIP_SRC is also the fuzz target's.
 set(UNZIP_SRC ${SOS_ROOT}/src/files/unzip.c ${SOS_ROOT}/src/files/zip_parse.c ${SOS_ROOT}/src/files/extract.c
-    ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
+    ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
     ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/shell/progline.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c
@@ -3139,7 +3147,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
         ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
-        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
         ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/loopwake.c
@@ -3819,6 +3827,38 @@ target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_log PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_memhold_psram PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+
+# The decoder's callers with one that says "not yet" (docs/design/service-places.md §2): the test built
+# a second time as <name>_late, with tests/unz_late.c in place of src/files/unz.c. Arguments after the
+# target are the test's own.
+function(sos_late_twin t)
+    get_target_property(srcs ${t} SOURCES)
+    list(FILTER srcs EXCLUDE REGEX "/src/files/unz\\.c$")
+    add_executable(${t}_late ${srcs} ${CMAKE_CURRENT_SOURCE_DIR}/unz_late.c)
+    foreach(p INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES LINK_OPTIONS)
+        get_target_property(v ${t} ${p})
+        if (v)
+            set_property(TARGET ${t}_late PROPERTY ${p} ${v})
+        endif()
+    endforeach()
+    string(REGEX REPLACE "^test_" "" name ${t})
+    add_test(NAME ${name}_late COMMAND ${t}_late ${ARGN})
+endfunction()
+sos_late_twin(test_unz)
+target_compile_definitions(test_unz_late PRIVATE UNZ_LATE_NO_WAIT)
+sos_late_twin(test_gzip)
+sos_late_twin(test_tar)
+sos_late_twin(test_unzip)
+sos_late_twin(test_http_gzip)
+target_compile_definitions(test_http_gzip_late PRIVATE UNZ_LATE_NO_WAIT)    # its callers wait
+if (TARGET test_man_install)
+    sos_late_twin(test_man_install)
+endif()
+if (TARGET test_pkg_cmd)
+    # Without the sweeps over every error and every stop: they take half a minute, and are about the card.
+    sos_late_twin(test_pkg_cmd --except an_update_with_an_io_error an_update_short_of_memory
+        an_update_with_no_room a_removal_with_an_error thrown_away_by_the_next_run)
+endif()
 
 # The callers' tests over ext4 (#1268; docs/design/ext4.md §8, item 3): a test written over the
 # file layer's backend in memory built a second time as <name>_ext4, with tests/fs_mem_ext4.c in

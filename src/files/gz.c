@@ -91,6 +91,7 @@ static bool start(gz_t *g, bool raw) {
     }
     g->inited = true;
     g->state = raw ? GZ_MEMBER : GZ_MAGIC;
+    g->z.avail_out = 1;                     // nothing is held yet: gz_pending()
     return true;
 }
 
@@ -117,6 +118,7 @@ bool gz_reset(gz_t *g) {
         return false;
     inflateReset(&g->z);                    // keeps the window (lent or not) and the state
     g->state = g->raw ? GZ_MEMBER : GZ_MAGIC;
+    g->z.avail_out = 1;                     // nor of the input before: gz_pending()
     g->magic_len = 0;
     g->trailing_zeros = false;
     g->members = 0;

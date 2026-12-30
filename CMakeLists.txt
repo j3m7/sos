@@ -596,6 +596,7 @@ set(SOS_SOURCES_FILES
     src/pkg/bcryptkdf.c
     src/pkg/pkgsign.c
     src/files/gz.c
+    src/files/unz.c
     src/files/gzip.c
     src/files/gzw.c
     src/files/extract.c

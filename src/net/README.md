@@ -655,7 +655,7 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
   `User-Agent: sos`, `Accept-Encoding: identity` and `Connection: close`. A caller that sets
   `http_opts_t.gzip` (scripts: `sos.http`'s `gzip` option) gets `Accept-Encoding: gzip` when a
   decoder's memory can be taken before the request goes out, and `http_read()` then gives a
-  gzip answer's data, decoded by `files/gz.c` ([docs/design/http-gzip.md](../../docs/design/http-gzip.md)).
+  gzip answer's data, decoded by `files/unz.c` ([docs/design/http-gzip.md](../../docs/design/http-gzip.md)).
   Extra headers can't override those or the framing headers, and can't contain control
   characters, so a header value can't inject a line.
 - **Responses** are parsed by `http_msg.c` (pure C, host tested). It's incremental: any split

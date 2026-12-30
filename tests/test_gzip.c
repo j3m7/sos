@@ -30,6 +30,7 @@
 #include "shell/complete.h"
 #include "shell/shell.h"
 #include "test.h"
+#include "unz_late.h"
 
 #ifndef ARCHIVES_DIR
 #error "ARCHIVES_DIR: tests/data/archives"
@@ -436,10 +437,14 @@ TEST(gunzip_stops_when_the_card_changes_and_deletes_nothing) {
         run("gunzip text.txt.gz");
         CHECK_HAS("gunzip: stopped: the card changed\n");
         CHECK_EQ(unlinks_after_swap(), 0);
+        check_released();
+        if (k == all - 1 && !card_has("/text.txt.gz")) {
+            CHECK(card_is("/text.txt", "text.txt"));    // its last step only ends the job
+            continue;
+        }
         CHECK(card_has("/text.txt.gz"));  // the input stays
         CHECK(!card_has("/text.txt"));
         CHECK(card_has("/text.txt.part"));
-        check_released();
     }
 }
 
@@ -637,14 +642,21 @@ TEST(zlib_heap_is_taken_at_the_start) {
     CHECK(zlib_at_start > 0 && zlib_at_start <= GZW_HEAP);
     check_released();
 
-    // The check is made again for each later file: each file's coder is freed at its end.
+    // gunzip has one decoder for all its files; gzip's encoder is freed at each file's end, and the
+    // check is made again for the next.
     card_put("/x.gz", "text.txt.gz");
     card_put("/y.gz", "text.txt.gz");
-    low_from_the_next_rename(100 * 1024);       // after x is in place: too little for y.gz
+    low_from_the_next_rename(100 * 1024);       // after x is in place: too little for a new one
     run("gunzip x.gz y.gz");
-    CHECK(card_has("/x") && !card_has("/x.gz"));
-    CHECK_HAS("gunzip: y.gz: not enough memory: needs 40 KB and keeps 64 KB free; 100 KB free\n");
-    CHECK(card_has("/y.gz") && !card_has("/y") && !card_has("/y.part"));
+    CHECK(card_is("/x", "text.txt") && card_is("/y", "text.txt"));
+    CHECK(!card_has("/x.gz") && !card_has("/y.gz"));
+    check_released();
+    heap_free_now = 300 * 1024;
+    low_from_the_next_rename(100 * 1024);
+    run("gzip x y");
+    CHECK(card_has("/x.gz") && !card_has("/x"));
+    CHECK_HAS("gzip: y: not enough memory: needs ");
+    CHECK(card_has("/y") && !card_has("/y.gz") && !card_has("/y.gz.part"));
     check_released();
     // A first file that never starts leaves the coder for the next.
     low_after_rename = 0;
@@ -653,6 +665,22 @@ TEST(zlib_heap_is_taken_at_the_start) {
     run("gunzip missing.gz c.gz");
     CHECK_HAS("gunzip: missing.gz: no such file\n");
     CHECK(card_has("/c"));
+    check_released();
+}
+
+// A decoder that is gone ends the file it had; the next one gets a new one.
+TEST(a_lost_decoder_ends_one_file) {
+    if (!unz_late_lose)
+        return;                                 // only the stand-in can lose one
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    card_put("/b.gz", "text.txt.gz");
+    card_put("/c.gz", "text.txt.gz");
+    unz_late_lose(3);
+    run("gunzip a.gz b.gz c.gz");
+    CHECK_HAS("gunzip: a.gz: the decoder was stopped\n");
+    CHECK(card_has("/a.gz") && !card_has("/a") && !card_has("/a.part"));
+    CHECK(card_is("/b", "text.txt") && card_is("/c", "text.txt"));
     check_released();
 }
 
@@ -1430,6 +1458,7 @@ TEST_MAIN(
     RUN(a_full_card_stops_with_card_full);
     RUN(zcat_prints_paced_by_the_terminal);
     RUN(zlib_heap_is_taken_at_the_start);
+    RUN(a_lost_decoder_ends_one_file);
     RUN(memory_and_one_at_a_time);
     RUN(connections_opening_raise_the_keep);
     RUN(protected_paths_and_usage);

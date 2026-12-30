@@ -15,27 +15,28 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #if SOS_HAVE_FILES
-#include "files/gz.h"
+#include "files/unz.h"
 #define HTTP_CAN_GZIP 1
 #else
 #define HTTP_CAN_GZIP 0
 // zlib comes with the card's commands (CMakeLists.txt): a build without them has no decoder,
 // so a request never asks for gzip there (take_decoder()). These keep the rest as it is.
+typedef enum { UNZ_OK, UNZ_WAIT, UNZ_FAILED } unz_result_t;
 typedef struct {
     const char *error;
     uint64_t in_total, out_total;
-} gz_t;
-static inline bool gz_init(gz_t *g) { (void)g; return false; }
-static inline bool gz_reset(gz_t *g) { (void)g; return false; }
-static inline void gz_end(gz_t *g) { (void)g; }
-static inline bool gz_pending(const gz_t *g) { (void)g; return false; }
-static inline bool gz_finish(gz_t *g) { (void)g; return false; }
-static inline size_t gz_heap_sram(void) { return 0; }
-static inline bool gz_feed(gz_t *g, const uint8_t **in, size_t *in_len, uint8_t *out, size_t cap,
-                           size_t *made) {
-    (void)g; (void)in; (void)in_len; (void)out; (void)cap;
+} unz_t;
+static inline bool unz_init(unz_t *u) { (void)u; return false; }
+static inline bool unz_reset(unz_t *u) { (void)u; return false; }
+static inline void unz_end(unz_t *u) { (void)u; }
+static inline bool unz_pending(const unz_t *u) { (void)u; return false; }
+static inline bool unz_finish(unz_t *u) { (void)u; return false; }
+static inline size_t unz_heap_sram(void) { return 0; }
+static inline unz_result_t unz_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_t *out,
+                                    size_t cap, size_t *made) {
+    (void)u; (void)in; (void)in_len; (void)out; (void)cap;
     *made = 0;
-    return false;
+    return UNZ_FAILED;
 }
 #endif
 #include "shell/termtext.h"
@@ -63,10 +64,10 @@ struct http_req {
 
     // A compressed answer (http_opts_t.gzip, docs/design/http-gzip.md).
     bool want_gzip;
-    gz_t *gz;                           // a decoder in hand: the request asked for gzip
-    bool decoding;                      // the answer is gzip: http_read() gives what gz makes
+    unz_t *unz;                         // a decoder in hand: the request asked for gzip
+    bool decoding;                      // the answer is gzip: http_read() gives what it makes
     bool raw_done;                      // decoding: the body off the connection has ended
-    const uint8_t *gz_in;               // body bytes, in rx, that gz hasn't taken yet
+    const uint8_t *gz_in;               // body bytes, in rx, that unz hasn't taken yet
     size_t gz_in_len;
 
     uint64_t start_us, deadline_us, headers_us, end_us;
@@ -96,7 +97,7 @@ static void finish(http_req_t *r) {
     if (r->decoding)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
                 "http: %s %s: %d, %llu bytes (%llu as gzip), %u ms", r->method, r->url.host,
-                r->resp.status, (unsigned long long)r->gz->out_total,
+                r->resp.status, (unsigned long long)r->unz->out_total,
                 (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
     else
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
@@ -114,10 +115,10 @@ static void body_ended(http_req_t *r) {
 }
 
 static void drop_decoder(http_req_t *r) {
-    if (r->gz) {
-        gz_end(r->gz);
-        heap_release(HEAP_HTTP, r->gz);
-        r->gz = NULL;
+    if (r->unz) {
+        unz_end(r->unz);
+        heap_release(HEAP_HTTP, r->unz);
+        r->unz = NULL;
     }
     r->decoding = r->raw_done = false;
     r->gz_in_len = 0;
@@ -138,18 +139,18 @@ static bool take_decoder(http_req_t *r) {
     r->gz_in_len = 0;
     if (!HTTP_CAN_GZIP)
         return false;
-    if (!r->gz) {
-        if (!heap_admits(gz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED))
+    if (!r->unz) {
+        if (!heap_admits(unz_heap_sram() + heap_reserve() + TLS_HEAP_NEEDED))
             return false;
-        r->gz = heap_zalloc(HEAP_HTTP, sizeof(*r->gz));
-        if (r->gz && !gz_init(r->gz))
+        r->unz = heap_zalloc(HEAP_HTTP, sizeof(*r->unz));
+        if (r->unz && !unz_init(r->unz))
             drop_decoder(r);
-    } else if (!heap_admits(heap_reserve() + TLS_HEAP_NEEDED) || !gz_reset(r->gz)) {
+    } else if (!heap_admits(heap_reserve() + TLS_HEAP_NEEDED) || !unz_reset(r->unz)) {
         drop_decoder(r);                        // a redirect's next hop: the same question again
     }
-    if (r->gz && heap_pool_largest_free(HEAP_POOL_SRAM) < GZIP_BLOCK_LEFT)
+    if (r->unz && heap_pool_largest_free(HEAP_POOL_SRAM) < GZIP_BLOCK_LEFT)
         drop_decoder(r);
-    return r->gz != NULL;
+    return r->unz != NULL;
 }
 
 static void refresh_deadline(http_req_t *r) {
@@ -352,7 +353,7 @@ static void read_headers(http_req_t *r) {
             // A decoder in hand is for a gzip body. Any other answer (no encoding, or one that
             // wasn't asked for) is read as it comes, and so is one with no body. The parser
             // says which: the Content-Encoding line may not be among the headers kept.
-            if (r->gz && r->resp.encoding == HTTP_ENC_GZIP && r->resp.state != HTTP_P_DONE)
+            if (r->unz && r->resp.encoding == HTTP_ENC_GZIP && r->resp.state != HTTP_P_DONE)
                 r->decoding = true;
             else
                 drop_decoder(r);
@@ -367,7 +368,7 @@ static void read_headers(http_req_t *r) {
 static void check_timeout(http_req_t *r) {
     // A gzip body with data in hand for the caller (in the decoder, in rx, or the body all
     // read) waits for the caller, not for the server.
-    if (r->decoding && (r->raw_done || r->gz_in_len || gz_pending(r->gz)))
+    if (r->decoding && (r->raw_done || r->gz_in_len || unz_pending(r->unz)))
         return;
     if (r->state < HTTP_DONE && time_us_64() > r->deadline_us) {
         static const char *const what[] = {"connecting", "sending the request",
@@ -416,9 +417,9 @@ http_state_t http_poll(http_req_t *r) {
 // anything more is read, so the body is still read only as fast as the caller takes the data.
 static int read_decoded(http_req_t *r, void *buf, size_t len) {
     for (int i = 0; i < 16; i++) {
-        if (r->gz_in_len || gz_pending(r->gz)) {
-            size_t made = 0;
-            bool ok = gz_feed(r->gz, &r->gz_in, &r->gz_in_len, buf, len, &made);
+        if (r->gz_in_len || unz_pending(r->unz)) {
+            size_t made = 0, had = r->gz_in_len;
+            unz_result_t got = unz_feed(r->unz, &r->gz_in, &r->gz_in_len, buf, len, &made);
             if (made) {
                 // The floor counts the data the caller gets: compressed bytes that make none
                 // (padding without end, say) are no progress.
@@ -426,18 +427,24 @@ static int read_decoded(http_req_t *r, void *buf, size_t len) {
                 refresh_deadline(r);            // as a piece of a plain body does
                 return (int)made;               // an error found after it is said by the next call
             }
-            if (!ok || r->gz_in_len) {
+            if (got == UNZ_WAIT) {              // the decoder isn't that far: no data yet, and
+                refresh_deadline(r);            // not by the server's fault (the floor goes on:
+                break;                          // it ends padding without end)
+            }
+            if (got == UNZ_FAILED || (r->gz_in_len && r->gz_in_len == had)) {
                 fail(r, "the compressed answer is damaged: %s",
-                     r->gz->error ? r->gz->error : "data after its end");
+                     r->unz->error ? r->unz->error : "data after its end");
                 return -1;
             }
+            if (r->gz_in_len || unz_pending(r->unz))
+                continue;                       // it took some: the body isn't over yet
         }
         if (r->raw_done) {
             // An empty body is no gzip data at all, and none is owed.
-            if (r->gz->in_total == 0 || gz_finish(r->gz))
+            if (r->unz->in_total == 0 || unz_finish(r->unz))
                 finish(r);
             else
-                fail(r, "the compressed answer is damaged: %s", r->gz->error);
+                fail(r, "the compressed answer is damaged: %s", r->unz->error);
             return -1;
         }
         int f = fill(r);

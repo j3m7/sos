@@ -35,6 +35,7 @@ typedef struct {
     // Damage: added to what the directory would say.
     uint32_t crc_add, size_add, packed_add, offset_add;
     int cut;                        // bytes the deflate stream loses
+    size_t junk;                    // or has behind its end, counted as its own
 } zspec_t;
 
 static uint8_t zip[1 << 20];
@@ -110,6 +111,8 @@ static void make(const zspec_t *s, size_t n) {
             const void *p = data;
             if (e->method == 8) {
                 plen = deflated(data, len, packed, sizeof(packed)) - (size_t)e->cut;
+                memset(packed + plen, 'J', e->junk);
+                plen += e->junk;
                 p = packed;
             }
             uint32_t crc = (uint32_t)crc32(0, (const Bytef *)data, (uInt)len);
@@ -558,6 +561,8 @@ TEST(bad_data_is_deleted_and_the_rest_extracted) {
         {{.size_add = (uint32_t)-1, .method = 8}, "damaged: its data and its size disagree"},
         {{.size_add = 1}, "damaged: its data and its size disagree"},
         {{.cut = 5, .method = 8}, "damaged: its data ends early"},
+        {{.junk = 1, .method = 8}, "damaged: its data and its size disagree"},
+        {{.junk = 9000, .method = 8}, "damaged: its data and its size disagree"},
         {{.offset_add = 1}, "damaged: its data isn't where it should be"},
     };
     for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
