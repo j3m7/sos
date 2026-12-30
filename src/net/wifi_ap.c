@@ -281,6 +281,7 @@ static void poll_clients(void) {
 
 static void take_down(void) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, cyw43_arch_get_country_code());
+    ap_dhcp_free();
 }
 
 static void use_dns(bool off) {
@@ -434,6 +435,10 @@ static void start(bool joined) {
     }
     if (!allowed_here(channel)) {
         later(not_here);
+        return;
+    }
+    if (!ap_dhcp_alloc()) {
+        later("no memory for its DHCP server");
         return;
     }
     memcpy(hex, wpa2_key, sizeof(hex));

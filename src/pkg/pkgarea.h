@@ -72,6 +72,7 @@ typedef struct {
     char *before, *after;           // the PKG replaced and the new one
     size_t before_len, after_len, file_at;
     walk_t walk;
+    fs_stat_t st;                   // for one call at a time, the owner's own between the steps too
 } pkgput_t;
 
 // Finish or undo what the working directories say was begun, and throw them away: with `all`, .new and .get too.
