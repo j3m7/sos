@@ -583,6 +583,9 @@ set(SOS_SOURCES_FILES
     src/pkg/pkgplan.c
     src/pkg/pkgrecipe.c
     src/pkg/sshsig.c
+    src/pkg/opensshkey.c
+    src/pkg/bcryptkdf.c
+    src/pkg/pkgsign.c
     src/files/gz.c
     src/files/gzip.c
     src/files/gzw.c

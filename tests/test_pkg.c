@@ -8,9 +8,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/coding.h>
+#include <wolfssl/wolfcrypt/ed25519.h>
+
 #include "pkg/pkgfile.h"
 #include "pkg/pkgplan.h"
 #include "pkg/pkgrecipe.h"
+#include "pkg/bcryptkdf.h"
+#include "pkg/opensshkey.h"
 #include "pkg/sshsig.h"
 #include "test.h"
 
@@ -434,6 +440,113 @@ TEST(recipes_refused) {
     RECIPE(big, "a path too long");
 }
 
+// --- keys and signatures made here ---------------------------------------------------------------
+
+static const uint8_t key_seed[32] = "a seed for this test, not a key";
+static const uint8_t key_salt[OPENSSHKEY_SALT] = "salt for a test";
+static const uint8_t key_kdf[OPENSSHKEY_KDF] = "what a passphrase would have been made into ...";
+static uint8_t key_pub[32];
+
+// A key file made here: the repository holds none (tools/lint-keys.sh).
+static size_t make_ssh_key(const char *name, char text[OPENSSHKEY_TEXT_MAX]) {
+    ed25519_key key;
+    CHECK(wc_ed25519_init(&key) == 0 && wc_ed25519_import_private_only(key_seed, 32, &key) == 0 &&
+          wc_ed25519_make_public(&key, key_pub, 32) == 0);
+    wc_ed25519_free(&key);
+    return opensshkey_write(key_seed, key_pub, name, key_salt, 0x01020304, key_kdf, text);
+}
+
+// bcrypt_pbkdf's published answer (OpenBSD's regress/lib/libutil/bcrypt_pbkdf), and that no byte is lost between blocks.
+TEST(the_key_of_a_passphrase) {
+    static const uint8_t want[32] = {0x5b, 0xbf, 0x0c, 0xc2, 0x93, 0x58, 0x7f, 0x1c, 0x36, 0x35, 0x55,
+                                     0x5c, 0x27, 0x79, 0x65, 0x98, 0xd4, 0x7e, 0x57, 0x90, 0x71, 0xbf,
+                                     0x42, 0x7e, 0x9d, 0x8f, 0xbe, 0x84, 0x2a, 0xba, 0x34, 0xd9};
+    static bcryptkdf_t k;
+    bool failed;
+    CHECK(bcryptkdf_start(&k, "password", 8, (const uint8_t *)"salt", 4, 4, 32));
+    while (bcryptkdf_step(&k, &failed))
+        ;
+    CHECK(!failed && !memcmp(k.out, want, 32));
+    CHECK(bcryptkdf_start(&k, "password", 8, (const uint8_t *)"salt", 4, 4, 64));
+    while (bcryptkdf_step(&k, &failed))
+        ;
+    for (unsigned i = 0; i < 32; i++)
+        CHECK_EQ(k.out[2 * i], want[i]);        // the first block's bytes, every second one
+    CHECK(!bcryptkdf_start(&k, "", 0, (const uint8_t *)"salt", 4, 4, 32));
+    CHECK(!bcryptkdf_start(&k, "p", 1, (const uint8_t *)"", 0, 4, 32));
+    CHECK(!bcryptkdf_start(&k, "p", 1, (const uint8_t *)"salt", 4, 0, 32));
+    CHECK(!bcryptkdf_start(&k, "p", 1, (const uint8_t *)"salt", 4, 1, BCRYPTKDF_OUT_MAX + 1));
+}
+
+// ssh-keygen's own files are read in tests/pkg-packed.sh, and it reads the ones written here.
+TEST(an_openssh_key_is_read_and_written) {
+    opensshkey_t k;
+    uint8_t seed[32];
+    char name[OPENSSHKEY_NAME_MAX + 1], text[OPENSSHKEY_TEXT_MAX], line[OPENSSHKEY_PUBLIC_MAX];
+    // Names of every length: the padding, and the lines.
+    for (size_t n = 0; n <= OPENSSHKEY_NAME_MAX + 1; n++) {
+        char long_name[OPENSSHKEY_NAME_MAX + 2];
+        memset(long_name, 'x', n);
+        long_name[n] = '\0';
+        size_t len = make_ssh_key(long_name, text);
+        CHECK((len != 0) == (n <= OPENSSHKEY_NAME_MAX));
+        if (!len)
+            continue;
+        CHECK(len == strlen(text) && !opensshkey_read(text, len, &k) && k.rounds == OPENSSHKEY_ROUNDS);
+        CHECK(!opensshkey_open(&k, key_kdf, seed, name) && !strcmp(name, long_name));
+        CHECK(!memcmp(seed, key_seed, 32) && !memcmp(k.pub, key_pub, 32) && !memcmp(k.salt, key_salt, 16));
+        len = opensshkey_public(k.pub, name, line);
+        sshsig_key_t back = {0};
+        size_t at = 0;
+        CHECK(len == strlen(line) && sshsig_next_key(line, len, &at, &back) && back.ok);
+        CHECK(!memcmp(back.key, key_pub, 32) && !strcmp(back.name, long_name));
+    }
+}
+
+TEST(an_openssh_key_that_is_refused) {
+    opensshkey_t k, bad;
+    uint8_t kdf[OPENSSHKEY_KDF], seed[32], none[32] = {0};
+    char name[OPENSSHKEY_NAME_MAX + 1], key[OPENSSHKEY_TEXT_MAX], text[OPENSSHKEY_TEXT_MAX];
+    size_t len = make_ssh_key("a name", key);
+    CHECK(len && !opensshkey_read(key, len, &k));
+    memcpy(kdf, key_kdf, sizeof(kdf));
+    kdf[0] ^= 1;
+    const char *why = opensshkey_open(&k, kdf, seed, name);
+    CHECK(why && !strcmp(why, "wrong passphrase") && !memcmp(seed, none, 32) && !name[0]);
+    // Cut anywhere (but for the end of the last line), or a bit changed: refused, or the same key under another name.
+    for (size_t n = 0; n + 1 < len; n++)
+        CHECK(opensshkey_read(key, n, &bad) != NULL);
+    for (size_t i = 0; i < 8 * len; i++) {
+        memcpy(text, key, len);
+        text[i / 8] = (char)(text[i / 8] ^ 1 << i % 8);
+        if (!opensshkey_read(text, len, &bad) && !opensshkey_open(&bad, key_kdf, seed, name))
+            CHECK(!memcmp(bad.pub, key_pub, 32));
+    }
+    // One without a passphrase, as far as that can be seen.
+    static const uint8_t plain[] = "openssh-key-v1\0\0\0\0\4none\0\0\0\4none\0\0\0\0\0\0\0\1\0\0\0\x33"
+                                   "\0\0\0\x0bssh-ed25519\0\0\0\x20" "0123456789abcdef0123456789abcdef" "\0\0\0\0";
+    size_t at = (size_t)sprintf(text, "-----BEGIN OPENSSH PRIVATE KEY-----\n");
+    word32 b64 = (word32)(sizeof(text) - at);
+    CHECK_EQ(Base64_Encode_NoNl(plain, sizeof(plain) - 1, (byte *)text + at, &b64), 0);
+    strcpy(text + at + b64, "\n-----END OPENSSH PRIVATE KEY-----\n");
+    why = opensshkey_read(text, strlen(text), &k);
+    CHECK(why && strstr(why, "no passphrase"));
+}
+
+TEST(a_signature_made_here) {
+    char sig[SSHSIG_TEXT_MAX], text[OPENSSHKEY_TEXT_MAX];
+    static const char msg[] = "name: hello\n";
+    CHECK(make_ssh_key("", text) != 0);         // key_pub
+    size_t n = sshsig_make(key_seed, key_pub, "sos-package", msg, strlen(msg), sig);
+    CHECK(n && n == strlen(sig));
+    sshsig_t s;
+    CHECK(sshsig_read(sig, n, "sos-package", &s) == NULL && !memcmp(s.key, key_pub, 32));
+    CHECK(sshsig_good(&s, "sos-package", msg, strlen(msg)));
+    CHECK(!sshsig_good(&s, "sos-package", msg, strlen(msg) - 1));
+    CHECK(sshsig_read(sig, n, "file", &s) != NULL);
+}
+
 TEST_MAIN(RUN(a_recipe); RUN(recipes_refused); RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
           RUN(what_is_needed_comes_first); RUN(needs_not_met); RUN(removals); RUN(circles_and_doubles);
-          RUN(a_signature_of_openssh); RUN(signatures_refused); RUN(the_keys_file);)
+          RUN(a_signature_of_openssh); RUN(signatures_refused); RUN(the_keys_file); RUN(the_key_of_a_passphrase); RUN(an_openssh_key_is_read_and_written);
+          RUN(an_openssh_key_that_is_refused); RUN(a_signature_made_here);)

@@ -9,9 +9,9 @@ SYNOPSIS
     pkg remove <name>...
     pkg list
     pkg info <name>|<archive>
-    pkg key [add <file> | remove <name>]
-    pkg pack [-f] [<directory>]
-    pkg build [-f] [<directory>]
+    pkg key [add <file> | remove <name> | new <file> [<name>]]
+    pkg pack [-f] [-s <key>] [<directory>]
+    pkg build [-f] [-s <key>] [<directory>]
 
 DESCRIPTION
     A package is an app in one signed file, a .tgz: its files, the programs
@@ -75,8 +75,22 @@ SIGNATURES
     fingerprint and asks for 'yes'. 'pkg key remove <name>' takes one out:
     what it signed stays installed, and 'pkg list' marks it.
 
-    To sign a package of your own, on a computer: see apps/README.md in the
-    sources.
+    'pkg key new <file>' makes a key to sign your own packages with: the
+    file, for you alone, and <file>.pub, its public half. It asks for a
+    passphrase twice. <name> is what 'pkg key' shows for it, you@board if it
+    isn't given. 'pkg pack -s <file>' and 'pkg build -s <file>' ask for the
+    passphrase, for some seconds of work, and sign:
+
+      alice@sos> pkg key new pack.key
+      alice@sos> pkg pack -s pack.key hello
+
+    Other boards take the package once root there has added pack.key.pub.
+
+    The key is a file as ssh-keygen makes it (Ed25519, with a passphrase), so
+    a computer's works here, and this one there: 'ssh-keygen -Y sign -n
+    sos-package'. Keep a copy elsewhere: without the key, or its passphrase,
+    nobody can sign an update that those boards trust. It isn't the key that
+    signs firmware, and SOS trusts neither for the other.
 
 MAKING ONE
     'pkg pack <directory>' makes a package from an app's directory, or from
@@ -107,7 +121,8 @@ MAKING ONE
     only if you would run their program: 'make -n' shows the commands.
 
     The files taken are listed, and hello-1.0.0.tgz is in the working
-    directory; -f replaces one that is there. It isn't signed:
+    directory; -f replaces one that is there. Without -s it
+    isn't signed:
 
       alice@sos> pkg pack hello
         apps/hello/hello.lua
@@ -146,7 +161,7 @@ FILES
 
 MEMORY
     About as much as 'tar x', and one of the two at a time. 'pkg pack' takes
-    as much as 'tar cz'.
+    as much as 'tar cz', and 7 KB more to sign.
 
 SEE ALSO
     lua, native, make, tar, fetch, which, man

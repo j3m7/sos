@@ -28,7 +28,7 @@ void pkgkeys_free(pkgkeys_t *k) {
     *k = (pkgkeys_t){0};
 }
 
-static void fingerprint(const uint8_t key[32], char *out, size_t cap) {
+void pkgkeys_fingerprint(const uint8_t key[32], char *out, size_t cap) {
     static const char type[] = "ssh-ed25519";
     uint8_t blob[4 + sizeof(type) - 1 + 4 + 32] = {0};
     blob[3] = sizeof(type) - 1;
@@ -56,7 +56,7 @@ void pkgkeys_judge(const pkgkeys_t *k, const char *sig, size_t sig_len, const ch
     if (trusted && key.name[0])
         strcpy(v->by, key.name);
     else
-        fingerprint(s.key, v->by, sizeof(v->by));
+        pkgkeys_fingerprint(s.key, v->by, sizeof(v->by));
 }
 
 // --- the command ---------------------------------------------------------------------------------
@@ -82,7 +82,7 @@ static void list(shell_t *sh) {
     for (size_t at = 0; k.text && sshsig_next_key(k.text, k.len, &at, &key); n++) {
         char print[64];
         if (key.ok) {
-            fingerprint(key.key, print, sizeof(print));
+            pkgkeys_fingerprint(key.key, print, sizeof(print));
             files_say(sh, 0, print, "  ", key.name[0] ? key.name : "(no name)", NULL);
         } else {
             snprintf(print, sizeof(print), "line %u", key.line);
@@ -203,7 +203,7 @@ static const char *take(const pkgkeys_t *k, const char *text, size_t len, adding
     a->line[end - from] = '\n';
     a->len = end - from + 1;
     strcpy(a->name, key.name);
-    fingerprint(key.key, a->print, sizeof(a->print));
+    pkgkeys_fingerprint(key.key, a->print, sizeof(a->print));
     return NULL;
 }
 
@@ -257,7 +257,7 @@ static void drop(shell_t *sh, const char *name) {
         while (sshsig_trusted(k.text, k.len, key.key, &each))
             cut_line(&k, each.line);
         char print[64];
-        fingerprint(key.key, print, sizeof(print));
+        pkgkeys_fingerprint(key.key, print, sizeof(print));
         if (save(sh, k.text, k.len)) {
             shell_log_change(sh, "pkg: key %s no longer trusted: %s", print, name);
             shell_eprintf(sh, "removed; what it signed stays installed ('pkg list' marks it)\n");
