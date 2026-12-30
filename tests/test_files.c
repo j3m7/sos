@@ -1008,6 +1008,10 @@ TEST(a_dotdot_after_what_is_no_directory_is_refused) {
     sh.login_uid = 1000;
     run("cat p/../a");
     CHECK(strstr(out, "cat: p/../a: permission denied") != NULL);
+    failed_calls = 0;
+    run("mkdir -p p/../never p/..");
+    CHECK_OUT("mkdir: p/../never: permission denied\nmkdir: p/..: permission denied\n");
+    CHECK(!card_has("/never") && failed_calls == 2);
     sh.login_uid = SHELL_UID_ROOT;
 }
 
@@ -1373,6 +1377,17 @@ TEST(mkdir_p_makes_what_is_missing) {
     card_add("/longdir/f", false, "x");
     run("mkdir -p /longdir/f/x /q1/r/s/t/u/v");
     CHECK(card_has("/q1/r/s/t/u/v"));
+    run("mkdir -p /v/w/../x/./y/ /v/new/..");      // by the path as typed: /v/w and /v/new too
+    CHECK_OUT("");
+    CHECK(card_has("/v/w") && card_has("/v/x/y") && card_has("/v/new"));
+    failed_calls = 0;
+    run("mkdir -p /plain/../never /v/..");
+    CHECK_OUT("mkdir: /plain/../never: not a directory\n");
+    CHECK(!card_has("/never") && failed_calls == 1);
+    run("ls -d /v/w/.. /v/none/..");
+    CHECK_OUT("ls: /v/none/..: no such file\n/v/w/..\n");
+    run("ls -t /v/none/.. /");                   // sorted by time, and the root looked at
+    CHECK(!strncmp(out, "ls: /v/none/..: no such file\n", 29));
     run("mkdir /q/r");                          // without -p as before
     CHECK(strstr(out, "mkdir: /q/r: ") == out && !card_has("/q"));
     char deep[200] = "mkdir -p ";               // more parts than one step makes

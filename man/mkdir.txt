@@ -15,8 +15,7 @@ DESCRIPTION
     A new directory is yours, 0755.
 
     -p makes the directories above it too where they are missing ('mkdir -p
-    a/b/c'), and a directory that is already there is no failure. A '..' in
-    the path goes back a name, whether or not that name is there (man intro).
+    a/b/c'), and a directory that is already there is no failure.
 
     A refusal says why: 'already exists' or 'the card is full' (also when
     the directory holds all the subdirectories it can).

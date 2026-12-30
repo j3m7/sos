@@ -269,6 +269,11 @@ static __attribute__((noinline)) fs_err_t stat_dir(const fs_cred_t *who, const c
     return err;
 }
 
+// Nothing is at the path: no failure with -f.
+static bool not_there(fs_err_t err) {
+    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
+}
+
 // One path: deleted now, or (-r, a directory) its tree started in j->tree.
 static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
     char path[PATH_LEN];
@@ -285,6 +290,8 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
         return;
     }
     fs_err_t walk = asdir_dots(files_cred(sh), rj->dir, arg);
+    if (rj->force && not_there(walk))
+        return;
     if (walk != FS_OK) {
         say(sh, true, "rm: ", arg, ": ", fs_strerror(walk), NULL);
         shell_job_failed(sh);
@@ -340,7 +347,7 @@ static void rm_path(shell_t *sh, rm_job_t *rj, const char *arg) {
             say(sh, false, "deleted ", path, dir ? "/" : "", NULL);
         return;
     }
-    if (rj->force && (err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR))
+    if (rj->force && not_there(err))
         return;
     why = fs_strerror(err);
     bool full = err == FS_NOTEMPTY;

@@ -667,7 +667,7 @@ typedef struct {
                                 // against it, never the shell's current one (jobs.md §3)
     int n, next;
     bool parents;               // -p
-    size_t made;                // ... names[next] is there up to this byte of its resolved path
+    size_t made;                // ... names[next] is there up to this byte, as typed
     files_hold_t hold;          // the files hold (files.h), given back at the end
 } mkdir_job_t;
 
@@ -693,19 +693,26 @@ static void mkdir_one(shell_t *sh, const char *dir, const char *arg) {
     }
 }
 
-// -p: the next part of names[next] that isn't there. True when the path is done, or can't be made.
+// -p: the next part of names[next] that isn't there, going by the path as typed: "a/q/../c" makes a/q
+// too, as on Linux. True when the path is done, or can't be made.
 static bool mkdir_parents(shell_t *sh, mkdir_job_t *j) {
     const char *arg = j->names[j->next], *why = "path too long";
     const fs_cred_t *who = files_cred(sh);
     char path[PATH_LEN];
-    if (path_resolve(j->dir, arg, path, sizeof(path))) {
-        if (!j->made && is_dir(who, path))
-            return true;
-        char *end = strchr(path + j->made + 1, '/');
-        if (end)
-            *end = '\0';
-        int kind = kind_at(who, path);
-        fs_err_t err = kind == FS_KIND_DIR ? FS_OK : kind < 0 ? FS_NOENT : end ? FS_NOTDIR : FS_EXIST;
+    if (!j->made && path_resolve(j->dir, arg, path, sizeof(path)) && is_dir(who, path) &&
+        asdir_dots(who, j->dir, arg) == FS_OK)
+        return true;
+    size_t from = j->made + strspn(arg + j->made, "/"), end = from + strcspn(arg + from, "/");
+    if (path_resolve_n(j->dir, arg, end, path, sizeof(path))) {
+        bool last = !arg[end + strspn(arg + end, "/")];
+        // What stands left of a "." or ".." is there by now, but may not let the user through.
+        bool dots = !strncmp(arg + from, "..", end - from) && end - from <= 2;
+        int kind = dots ? FS_KIND_DIR : kind_at(who, path);
+        fs_err_t err = dots && from          ? asdir_passes(who, j->dir, arg, from)
+                       : kind == FS_KIND_DIR ? FS_OK
+                       : kind < 0            ? FS_NOENT
+                       : last                ? FS_EXIST
+                                             : FS_NOTDIR;
         if (kind < 0) {
             files_note_change(sh, path);
             err = fs_mkdir(who, path);
@@ -713,8 +720,8 @@ static bool mkdir_parents(shell_t *sh, mkdir_job_t *j) {
                 err = FS_OK;                // another session was faster
         }
         if (err == FS_OK) {
-            j->made = end ? (size_t)(end - path) : 0;
-            return !end;
+            j->made = last ? 0 : end;
+            return last;
         }
         why = fs_strerror(err);
     }

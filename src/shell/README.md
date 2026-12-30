@@ -188,12 +188,18 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   shell script is refused as `sh` is) and in a script's check (`sub_check_name()`, from
   `shell_sub_check()` with its shell; `shell_sub_check_as()`, cron's, passes none and looks
   nothing up). `cron add` refuses a name or a word with a `/` (`shell_line_unknown_word()`).
+- **Several commands in a line** (`docs/design/shell-operators.md`): `a; b`, `a && b`, `a || b` at the
+  prompt. `run_line()` checks the whole line (`words_list_check()`) and keeps it in `sh->list`; one part
+  runs at a time as a line of its own, the next is started from `poll_fg()` in a later pass, when
+  `prompt()` would have been printed. `job.status` (0, 1, 2 typed wrong, 127 no such command) decides
+  which. Scripts, cron, make, `watch` and `&` still refuse the operators.
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
   must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the
   end is a quiet `tee`. `pipe_open()` checks
   the line and opens every stage from its words before the command runs (one that doesn't
-  parse prints why and nothing runs). The command is the only job; `write_out()`
+  parse prints why and nothing runs); the file of a `>` is opened just before its command
+  (`shell_redirect_open()`). The command is the only job; `write_out()`
   hands what it prints to the filters, on its call stack, and the last one emits to the sink:
   the terminal, or the capture for `more` (a HEAP_EDIT block up to `SHELL_PIPE_MAX` = 32 KB,
   paged through `shell_page()` when the command ends). A command that became a job is paged as
