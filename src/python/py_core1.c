@@ -166,6 +166,7 @@ const core1_kind_t py_kind = {
     .user = true,
     .tick = core1_tick_nothing,         // the alarm, for its sleeps: nothing to do in a tick
     .patience_s = 10,                   // as Lua's
+    .vars = CORE1_VARS_PYTHON,
     .answered = script_answered,
     .taken = script_taken,
     .cut = script_host_cut,

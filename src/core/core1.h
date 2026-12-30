@@ -80,6 +80,9 @@ typedef struct {
     // (core/core1_statics.h). On the Plus 2 W the runner runs it so, and in no other way: the entry sees only
     // its own memory. Core 1 isn't reset when it ends, however that is (core/core1_box.h).
     bool user;
+    // Which of core 1's statics such a task may write (core/core1_statics.h): what every task has, and one
+    // language's.
+    enum { CORE1_VARS_ALL, CORE1_VARS_LUA, CORE1_VARS_PYTHON } vars;
     // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
     // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
     // left. `mem` is the task's memory, the runner's record of it: of that it may read only `told`. NULL: the

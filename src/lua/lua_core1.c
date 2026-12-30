@@ -1905,6 +1905,7 @@ const core1_kind_t lua_kind = {
     .tick = lua_tick,
     .boxed = LUA_ARENA,
     .user = true,                       // where the build runs scripts so (core/core1_user.h)
+    .vars = CORE1_VARS_LUA,
     .line = script_line_sent,
     .answered = script_answered,
     .taken = script_taken,

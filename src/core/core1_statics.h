@@ -56,6 +56,7 @@ extern char __core1_priv_start[];                                   // 32-byte a
 #endif
 
 extern char __core1_statics_start[], __core1_statics_end[];         // the whole, 32-byte aligned
+extern char __core1_common_start[], __core1_common_end[];           // the runner's and every script's, 32-byte aligned
 extern char __core1_script_start[], __core1_script_end[];           // every script's
 extern char __core1_lua_start[], __core1_lua_end[];                 // Lua's part
 extern char __core1_python_start[], __core1_python_end[];           // Python's
@@ -68,7 +69,9 @@ static inline void core1_statics_clear(char *start, char *end) {
 // Core 0, before a script starts: every script's part and each language's, whichever starts. The last
 // script may have been in the other language, and what it left is not this one's to read.
 static inline void core1_statics_clear_scripts(void) {
-    core1_statics_clear(__core1_script_start, __core1_statics_end);
+    core1_statics_clear(__core1_script_start, __core1_script_end);
+    core1_statics_clear(__core1_lua_start, __core1_lua_end);
+    core1_statics_clear(__core1_python_start, __core1_python_end);
 }
 #else                                   // the host's tests: ordinary statics
 #define CORE1_STATIC

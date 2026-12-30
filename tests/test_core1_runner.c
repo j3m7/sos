@@ -31,7 +31,7 @@
 #include "test.h"
 
 char __core1_reads_start[1], __core1_reads_data[1], __core1_reads_end[1], __core1_priv_start[1];
-char __core1_statics_start[1], __core1_statics_end[1];
+char __core1_statics_start[1], __core1_statics_end[1], __core1_common_start[1], __core1_common_end[1];
 extern char __end__, __HeapLimit, __flash_binary_end;
 char __end__, __HeapLimit, __flash_binary_end;
 
