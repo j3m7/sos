@@ -288,7 +288,7 @@ void shell_which(shell_t *sh, int argc, char **argv) {
             missing = true;
     heap_release(HEAP_FILES, out);
     if (missing)
-        shell_job_failed(sh);
+        shell_job_failed_whole(sh);
 }
 
 #define APPS_ROWS (2 * BYNAME_TAB_MAX)  // the user's bin and /var/bin: each gives that many at most

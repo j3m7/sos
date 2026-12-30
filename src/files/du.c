@@ -154,8 +154,10 @@ static bool du_end(shell_t *sh, du_job_t *j, const char *stopped) {
         j->failed = true;
     }
     walk_stop(&j->walk);
-    if (j->failed)
+    if (stopped)
         shell_job_failed(sh);
+    else if (j->failed)
+        shell_job_failed_whole(sh);
     files_release(j->hold);
     heap_release(HEAP_FILES, (void *)j->arg);
     heap_release(HEAP_FILES, j);

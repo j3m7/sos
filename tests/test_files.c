@@ -179,6 +179,7 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
 // Messages: straight to the terminal, never into the line's stages, as shell_core.c does them;
 // counted, with the command's failures.
 static int messages, failed_calls;
+static bool failed_cut;                     // the last one: before its output's end
 
 void shell_ewrite(shell_t *s, const char *buf, size_t len) {
     longtree_room_wrote(&room, len);
@@ -197,8 +198,8 @@ void shell_eprintf(shell_t *s, const char *fmt, ...) {
 }
 
 void shell_job_failed(shell_t *s) {
-    (void)s;
     failed_calls++;
+    failed_cut = !s->job.whole;
 }
 
 // As shell_core.c: a file form's marks go to the line's stages.
@@ -545,7 +546,7 @@ TEST(cat_prints_several_files_and_goes_on_past_a_missing_one) {
     failed_calls = 0;
     run("cat /plain nothing '/my file'");
     CHECK_OUT("plain\ncat: nothing: no such file\nhello\n");
-    CHECK(failed_calls == 1);
+    CHECK(failed_calls == 1 && !failed_cut);    // the others are written whole
     failed_calls = 0;
     run("cat /plain | wc");
     CHECK_OUT("1 1 6\n");
@@ -610,7 +611,7 @@ TEST(cat_with_part_of_a_block_unwritten) {
     run("cat /big > /part");
     fs_mem_fail(FS_MEM_READ, 0, FS_OK);
     CHECK_EQ(card_entry_len("/part"), 4096);
-    CHECK(strstr(out, "\ncat: the card failed a read") == out && failed_calls == 1);
+    CHECK(strstr(out, "\ncat: the card failed a read") == out && failed_calls == 1 && failed_cut);
 }
 
 // #986: the filters' file forms over several files, through the real stages (pipe.c): GNU's
