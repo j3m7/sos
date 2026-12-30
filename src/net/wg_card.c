@@ -8,6 +8,7 @@
 #include "core/heaptag.h"
 #include "core/keyprov.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -27,7 +28,9 @@ char *wg_file_read(shell_t *sh, const char *arg, size_t *len) {
         say(sh, arg, "path too long");
         return NULL;
     }
-    fs_err_t err = fs_open(&f, files_cred(sh), path, FS_O_READ);
+    fs_err_t err = asdir_check(files_cred(sh), arg, path);
+    if (err == FS_OK)
+        err = fs_open(&f, files_cred(sh), path, FS_O_READ);
     if (err != FS_OK) {
         say(sh, arg, fs_strerror(err));
         return NULL;

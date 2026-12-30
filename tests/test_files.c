@@ -696,6 +696,87 @@ TEST(cp_and_mv_take_two_words_with_spaces) {
     CHECK_OUT("mv: c: not a directory (several sources go into one)\n");
 }
 
+// A path that ends in '/' (or in "." or "..") names a directory, as on Linux. Each row is what
+// GNU cp, mv, mkdir, cat, ls, chmod and redirection (bash) did with the same files on a
+// PC (coreutils, 2026-12-30): "refused" rows changed nothing there, and change nothing here.
+static void slash_card(void) {
+    setup();
+    card_add("/notes", false, "new notes");
+    card_add("/backup", false, "precious");
+    card_add("/d", true, NULL);
+    card_add("/d/f", false, "x");
+}
+
+static void slash_untouched(void) {
+    CHECK(card_has("/notes") && !strcmp(card_data("/notes"), "new notes"));
+    CHECK(card_has("/backup") && !strcmp(card_data("/backup"), "precious"));
+    CHECK(card_has("/d/f"));
+    CHECK(!card_has("/nodir") && !card_has("/new") && !card_has("/x"));
+}
+
+TEST(a_trailing_slash_means_a_directory) {
+    static const struct { const char *line, *says; } refused[] = {
+        // Linux: cannot stat 'backup/': Not a directory
+        {"cp notes backup/", "cp: backup/: not a directory\n"},
+        {"cp notes backup/.", "cp: backup/.: not a directory\n"},
+        {"mv notes backup/", "mv: backup/: not a directory\n"},
+        // cannot create regular file 'nodir/': Not a directory
+        {"cp notes nodir/", "cp: nodir/: not a directory\n"},
+        {"mv notes nodir/", "mv: nodir/: not a directory\n"},
+        {"cp notes nodir/.", "cp: nodir/.: no such file\n"},
+        {"cp notes/ x", "cp: notes/: not a directory\n"},
+        {"mv notes/ x", "mv: notes/: not a directory\n"},
+        {"mv notes/ d", "mv: notes/: not a directory\n"},
+        {"cp notes notes/", "cp: notes/: not a directory\n"},
+        {"mv d backup/", "mv: backup/: not a directory\n"},
+        // cannot move 'd/.' to 'new': Device or resource busy
+        {"mv d/. new", "mv: d/.: '.' and '..' can't be moved\n"},
+        {"mv d/typo/.. new", "mv: d/typo/..: '.' and '..' can't be moved\n"},
+        {"mv . x", "mv: .: '.' and '..' can't be moved\n"},
+        // cat: notes/: Not a directory
+        {"cat notes/", "cat: notes/: not a directory\n"},
+        {"cat notes/.", "cat: notes/.: not a directory\n"},
+        {"ls notes/", "ls: notes/: not a directory\n"},
+        {"ls notes/.", "ls: notes/.: not a directory\n"},
+        {"chmod 600 notes/", "chmod: notes/: not a directory\n"},
+        // bash: backup/: Is a directory
+        {"echo hi > backup/", "backup/: is a directory\n"},
+        {"echo hi >> backup/", "backup/: is a directory\n"},
+        {"echo hi > nodir/", "nodir/: is a directory\n"},
+        {"echo hi | tee backup/", "backup/: is a directory\n"},
+        // mkdir: cannot create directory 'new/.': No such file or directory
+        {"mkdir new/.", "mkdir: new/.: no such file\n"},
+        // Not Linux's words (there is no nodir): ".." is taken off as text.
+        {"mkdir nodir/..", "mkdir: nodir/..: already exists\n"},
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        slash_card();
+        run(refused[i].line);
+        CHECK_OUT(refused[i].says);
+        slash_untouched();
+    }
+}
+
+TEST(a_trailing_slash_on_a_directory_is_taken) {
+    slash_card();
+    run("cp notes d/");
+    CHECK(!strcmp(card_data("/d/notes"), "new notes"));
+    run("cp backup d/.");
+    CHECK(card_has("/d/backup"));
+    run("mkdir new/");                  // Linux makes it
+    CHECK(card_has("/new"));
+    run("ls new/");
+    CHECK_OUT("");
+    run("mv d/ e/");                    // a directory may be moved to a new name with a '/'
+    CHECK(card_has("/e/f") && !card_has("/d"));
+    run("mv e new/");
+    CHECK(card_has("/new/e/f"));
+    run("mv notes new/.");
+    CHECK(card_has("/new/notes"));
+    run("cat new/e/f");
+    CHECK_OUT("x");
+}
+
 TEST(cp_into_a_directory_with_a_space) {
     setup();
     card_add("/new dir", true, NULL);
@@ -2711,6 +2792,8 @@ TEST_MAIN(
     RUN(a_temporary_is_installed_and_removed_only_as_itself);
     RUN(the_commands_change_a_protected_path_as_the_console);
     RUN(a_colon_or_a_control_character_is_a_names_byte);
+    RUN(a_trailing_slash_means_a_directory);
+    RUN(a_trailing_slash_on_a_directory_is_taken);
     RUN(tab_lists_a_directory_through_the_layer);
     RUN(file_command_errors_are_messages);
     RUN(shared_refusals_are_messages_and_fail_the_command);

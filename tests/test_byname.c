@@ -107,6 +107,8 @@ static bool resolve(void *ctx, const char *word, char *path, size_t size) {
     (void)ctx;
     int n = word[0] == '/' ? snprintf(path, size, "%s", word)
                            : snprintf(path, size, "%s/%s", cwd, word + (word[0] == '.' ? 2 : 0));
+    if (n > 1 && (size_t)n < size && path[n - 1] == '/')     // as path_resolve() drops it
+        path[n - 1] = '\0';
     return n >= 0 && (size_t)n < size;
 }
 
@@ -266,6 +268,14 @@ TEST(a_directory_or_another_kind_is_passed_over) {
     dir("/var/bin/plot");
     CHECK_EQ(find("plot", NULL, 0), BYNAME_NOT);
     CHECK_EQ(heads, 0);
+}
+
+TEST(a_file_named_with_a_slash_after_it_is_not_run) {
+    reset();
+    file("/var/bin/plot", LUA_FILE);
+    cwd = "/var/bin";
+    CHECK_EQ(find("./plot/", NULL, 0), BYNAME_REFUSED);    // bash: Not a directory
+    CHECK(!strcmp(msg, "./plot/: not a directory"));
 }
 
 TEST(nothing_found) {
@@ -895,6 +905,7 @@ TEST_MAIN(
     RUN(a_users_bin_then_var_bin);
     RUN(root_and_a_shell_with_no_user_look_in_var_bin_only);
     RUN(never_the_working_directory);
+    RUN(a_file_named_with_a_slash_after_it_is_not_run);
     RUN(a_user_sees_nobody_elses_bin);
     RUN(the_first_regular_file_wins_even_if_it_may_not_run);
     RUN(a_directory_or_another_kind_is_passed_over);

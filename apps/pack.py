@@ -133,20 +133,29 @@ def source_name(r):
     return f"{r['name']}-{r['version']}-source"
 
 
-def source_entries(r):
-    """Every file of its source package: its path there, and its bytes."""
-    top = source_name(r)
+def source_files(r, made=True):
+    """The files of its source package: where each is there, under its top, and its bytes. made=False: without
+    what the build makes (the paths that end in /)."""
     entries = {}
     for path, place in source_paths(r):
+        if path[-1] == "/" and not made:
+            continue
         names = [path + rel for rel, _ in under(os.path.join(TOP, path))] if path[-1] == "/" else tracked(path)
         if not names:
             raise NotBuilt(f"{path} isn't made")
         for n in names:
             rel = os.path.relpath(n, path)
-            to = os.path.normpath(os.path.join(top, place, "" if rel == "." else rel))
+            to = os.path.normpath(os.path.join(place, "" if rel == "." else rel))
             if to in entries:
-                raise Bad(f"{top}: two files for {to}")
+                raise Bad(f"{source_name(r)}: two files for {to}")
             entries[to] = read(os.path.join(TOP, n))
+    return entries
+
+
+def source_entries(r):
+    """Every file of its source package: its path there, and its bytes."""
+    top = source_name(r)
+    entries = {f"{top}/{to}": data for to, data in source_files(r).items()}
     readme = f"{top}/README.md"
     if readme not in entries:
         raise Bad(f"{top}: no README.md at its top")
@@ -177,8 +186,8 @@ def leans(app):
         return False                    # pack() says what is wrong with it
 
 
-def contents(app, r):
-    """Every file of the package but PKG and PKG.sig: its path there, and its bytes."""
+def own_files(app, r):
+    """The package's files that are taken from the app's directory: its path there, and its bytes."""
     here = [(os.path.relpath(n, f"apps/{app}"), os.path.join(TOP, n)) for n in tracked(f"apps/{app}")]
     got = {}
     left_out = r.get("not", "").split()
@@ -193,6 +202,12 @@ def contents(app, r):
                 got[f"apps/{app}/{rel}"] = read(full)
         elif len(parts) == 2 and parts[0] in ("bin", "man"):
             got[rel] = read(full)
+    return got
+
+
+def contents(app, r):
+    """Every file of the package but PKG and PKG.sig: its path there, and its bytes."""
+    got = own_files(app, r)
     if "bin" in r:
         name, path = r["bin"].split()
         if not os.path.exists(os.path.join(TOP, path)):
