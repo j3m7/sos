@@ -78,9 +78,13 @@ the changes:
   Without flex_bg, which SOS's volumes don't have (§5.5 of docs/design/ext4.md), a group's
   structures are in the group, so the group's own are the ones to check.
 - `ext4_balloc_try_alloc_block()` reports such a block as not free, so the caller searches.
-- `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that
-  doesn't lie in the data area (after the first data block, before the end). This one is a
-  guard for reading: no input yet reaches it.
+- `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that isn't
+  where a file's blocks can be (`ext4_balloc_can_be_files()`: inside the volume, and no superblock
+  or group descriptor among them). The block map of a file without extents is held to the same, its
+  indirect blocks too. Not covered: bitmaps and inode tables (finding them takes a read), the
+  journal's blocks, and the pointers in an extent tree's index blocks.
+- `ext4_num_base_meta_clusters()` (`src/ext4_super.c`) counts all of a group's first blocks; at 4 KB
+  it gave a quarter of them.
 
 ### `src/ext4.c`, `src/ext4_fs.c`, `src/ext4_extent.c`: truncation steps over holes
 
@@ -745,6 +749,17 @@ A call that is aborted counts no bytes and leaves the position where it was.
 `ext4_ext_split_extent_at()` puts an extent back as it was, its unwritten mark too, when the insert
 after it fails, and returns that error. `ext4_ext_insert_extent()` no longer uses the path a failed
 lookup has freed.
+
+### `src/ext4.c`: a file's size and what the format can count (`ext4_fwrite()`)
+
+SOS's change. The format numbers a file's blocks with 32 bits. A write to a file whose size is more than
+that counts is refused as damage (`EIO`), and one that would go past it is `EFBIG`, both before
+anything is changed. A read that would go past it is `EIO`. A block added at the file's end is the
+one the write is at, else `EIO`.
+
+`ext4_fread()` from a position past the size gives nothing, as at the end.
+
+`tests/test_ext4_alloc.c` (`a_size_the_format_cannot_count`, `a_read_past_the_size`).
 
 ### `src/ext4_dir_idx.c`, `src/ext4_dir.c`: a split known beforehand (`ext4_dir_dx_name_fits()`)
 
