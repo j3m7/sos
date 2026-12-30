@@ -94,6 +94,8 @@ pkg info <name>|<archive>        PKG, who signed it, and for an archive what is 
 pkg key                          the trusted keys: name and fingerprint
 pkg key add <file>               root: shows the fingerprint, asks for 'yes'
 pkg key remove <name>            root
+pkg pack [-f] [<directory>]      a package made from an app's directory (`PKG.in`), unsigned
+pkg build [-f] [<directory>]     the same, with `make` run there first for a program in C; not root
 ```
 
 **Install:**
@@ -169,7 +171,8 @@ stays.
 
 - **No signed index, no key expiry, no revocation list:** removing a key is by hand.
 - **No upper version limits, alternatives, or removal of unused packages.**
-- **No `pkg pack` on the board** at first: a script in `apps/` makes, signs and lists the archives.
+- **`pkg pack` makes a package on the board** from an app's `PKG.in`, with the same `PKG` as `apps/pack.py`, but unsigned.
+  Source packages, and the index of a repository, are `pack.py`'s alone.
 
 ## 9. The apps there are
 

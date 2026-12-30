@@ -35,6 +35,7 @@
 #include "script/script_host.h"
 #include "shell/pipe.h"
 #include "make/make.h"
+#include "pkg/pkgpack.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "longtree.h"
@@ -224,6 +225,16 @@ const char *make_cwd_nth(unsigned i, const shell_t **s) {
         return NULL;
     *s = NULL;
     return make_cwd;
+}
+
+// A running `pkg build`'s (pkgpack.c's pkgpack_cwd_nth()).
+static const char *build_cwd;   // NULL: none
+
+const char *pkgpack_cwd_nth(unsigned i, const shell_t **s) {
+    if (i || !build_cwd)
+        return NULL;
+    *s = NULL;
+    return build_cwd;
 }
 
 // The running Lua script's (script_host.c's script_host_cwd()): its working directory, its shell.
@@ -938,6 +949,11 @@ TEST(rm_r_refuses_a_running_makes_directory) {
     CHECK_OUT("rm: /t: a running make's working directory is in it (?)\n");
     CHECK(exists("/t/d0/before"));
     make_cwd = NULL;
+    build_cwd = "/t/d0";
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: a running pkg build's working directory is in it (?)\n");
+    CHECK(exists("/t/d0/before"));
+    build_cwd = NULL;
     card_end();
 }
 

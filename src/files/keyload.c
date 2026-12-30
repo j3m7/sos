@@ -12,6 +12,7 @@
 
 #include "core/heaptag.h"
 #include "core/k1key.h"
+#include "files/files.h"
 
 void keyload_free(keyload_t *k) {
     if (k)
@@ -68,4 +69,14 @@ const char *keyload_check(keyload_t *k) {
     memcpy(k->key.pub, pub, sizeof(pub));
     k->key.has_public = true;
     return NULL;
+}
+
+void keyload_warn(shell_t *sh, const char *cmd, const char *name, const keyload_t *k, const updtrust_t *t) {
+    if (k->shared)
+        files_say(sh, 1, cmd, ": WARNING: others can read the private key in ", name, " ('chmod 600')", NULL);
+    if (t->dev)
+        shell_eprintf(sh, "%s: WARNING: a PUBLIC development key: anyone can sign with it\n", cmd);
+    if (k->key.has_private && updtrust_trusted(t))
+        shell_eprintf(sh, "%s: WARNING: this board trusts this key, so whoever reads the file can make firmware "
+                          "for it.\nFor a board that matters, keep the key and sign on another one\n", cmd);
 }

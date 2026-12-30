@@ -10,6 +10,8 @@ SYNOPSIS
     pkg list
     pkg info <name>|<archive>
     pkg key [add <file> | remove <name>]
+    pkg pack [-f] [<directory>]
+    pkg build [-f] [<directory>]
 
 DESCRIPTION
     A package is an app in one signed file, a .tgz: its files, the programs
@@ -76,6 +78,43 @@ SIGNATURES
     To sign a package of your own, on a computer: see apps/README.md in the
     sources.
 
+MAKING ONE
+    'pkg pack <directory>' makes a package from an app's directory, or from
+    the working directory. The file PKG.in there says what goes into it:
+
+        name: hello
+        version: 1.0.0
+        about: says hello
+        needs: files, tui >= 1.2
+        files: *.lua examples/*.txt
+        not: test.lua
+
+    'files' go to apps/hello/; '*' and '?' don't pass a '/'. 'not' leaves
+    some of them out, by name. What is in the directory's bin/ and man/ is
+    taken too, as the programs and pages. 'needs', 'files', 'not' and 'about'
+    may be left out. A file whose name starts with a '.' is taken only by a
+    pattern that does too. Whatever matches is taken: look at the list.
+
+    For a program in C, 'bin: <name> <file>' takes the program <name> beside
+    PKG.in: 'pkg build' runs 'make <name>' in the directory first and then
+    packs, on a board that has 'make'. <file> is where a computer's build has
+    it. 'pkg pack' takes the program as it is, but refuses one that is older
+    than a .c, .h or .S file there.
+    'tree: sdk/out/card/licences' adds the licences that have to go with the
+    program, from the package cc, which has to be installed.
+
+    Root doesn't build: a Makefile runs commands. Build another's sources
+    only if you would run their program: 'make -n' shows the commands.
+
+    The files taken are listed, and hello-1.0.0.tgz is in the working
+    directory; -f replaces one that is there. It isn't signed:
+
+      alice@sos> pkg pack hello
+        apps/hello/hello.lua
+        bin/hello
+      pkg: made /home/alice/hello-1.0.0.tgz: 1 KB, 2 files, not signed
+      alice@sos> pkg install --unsigned hello-1.0.0.tgz
+
 THE REPOSITORY
     https://raw.githubusercontent.com/j3m7/sos/packages/, or the https://
     address in the file /var/conf/pkg/source. It is a directory with a file
@@ -106,7 +145,8 @@ FILES
     /var/conf/pkg/source   the repository's address, if not the built-in one
 
 MEMORY
-    About as much as 'tar x', and one of the two at a time.
+    About as much as 'tar x', and one of the two at a time. 'pkg pack' takes
+    as much as 'tar cz'.
 
 SEE ALSO
-    lua, native, tar, fetch, which, man
+    lua, native, make, tar, fetch, which, man

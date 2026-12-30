@@ -124,6 +124,22 @@ TEST(every_form) {
     }
 }
 
+TEST(written_as_openssl_writes_them) {
+    for (int i = 0; i < 50; i++) {
+        EVP_PKEY *key = make(NID_secp256k1);
+        char ours[KEYFILE_PRIVATE_LEN];
+        write_key(key, SEC1);
+        CHECK_EQ(keyfile_write_private(priv, pub, ours), len);
+        CHECK_EQ(len, KEYFILE_PRIVATE_LEN);
+        CHECK(!memcmp(ours, text, len));
+        write_key(key, PUBLIC);
+        CHECK_EQ(keyfile_write_public(pub, ours), len);
+        CHECK_EQ(len, KEYFILE_PUBLIC_LEN);
+        CHECK(!memcmp(ours, text, len));
+        EVP_PKEY_free(key);
+    }
+}
+
 TEST(refused_for_what_they_are) {
     EVP_PKEY *key = make(NID_secp256k1);
     write_key(key, SEC1_PASSWORD);
@@ -187,4 +203,4 @@ TEST(cut_short_or_changed) {
     EVP_PKEY_free(key);
 }
 
-TEST_MAIN(RUN(every_form); RUN(refused_for_what_they_are); RUN(cut_short_or_changed);)
+TEST_MAIN(RUN(every_form); RUN(written_as_openssl_writes_them); RUN(refused_for_what_they_are); RUN(cut_short_or_changed);)
