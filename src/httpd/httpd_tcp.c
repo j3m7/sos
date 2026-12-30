@@ -261,7 +261,7 @@ bool httpd_tcp_receive(void *io) {
     cyw43_arch_lwip_begin();
     s->rx = rx;
     if (s->pcb && s->pcb->refused_data) // now, not at lwIP's next tick, up to 50 ms from here
-        tcp_process_refused_data(s->pcb);   // s->pcb may be NULL after it
+        tcp_process_refused_data(s->pcb);
     cyw43_arch_lwip_end();
     return true;
 }
