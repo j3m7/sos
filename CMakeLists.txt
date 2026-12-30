@@ -496,9 +496,7 @@ set(SOS_SOURCES
     src/ssh/sshc_term.c
     src/chat/chat.c
     src/edit/fshost.c
-    src/edit/fslist.c
     src/edit/fsterm.c
-    src/edit/list.c
     src/edit/pager.c
     src/edit/prompt.c
     src/edit/screen.c
@@ -1180,16 +1178,15 @@ endif()
 # on a board, `sd fault` (#213), which fails a card write or resets the board before one, and
 # `health trng-dump` (#936), raw TRNG samples for measuring their entropy on the host,
 # `mem limit` (docs/design/psram.md §7), memory limits changed in RAM for an experiment,
-# `load polls`, the main loop's time per section (core/polltime.h), `listdemo`, the list
-# view on made-up rows (edit/listdemo.c, #966), and `k1time`, what a firmware signature costs
-# (core/k1time.c).
+# `load polls`, the main loop's time per section (core/polltime.h), and `k1time`,
+# what a firmware signature costs (core/k1time.c).
 # Off by default; not for a board in use.
 option(SOS_TEST_COMMANDS "Add console commands for testing (mem hold, mem release, mem limit, sd fault)" OFF)
 if (SOS_TEST_COMMANDS)
     target_sources(sos PRIVATE src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
-        src/core/polltime.c src/edit/listdemo.c)
+        src/core/polltime.c)
     set_source_files_properties(src/core/memhold.c src/core/memlimit.c src/core/trng_dump.c
-        src/core/polltime.c src/edit/listdemo.c
+        src/core/polltime.c
         PROPERTIES
         COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     # `core1 box`: small unprivileged programs on core 1, and ways out of the box (docs/design/native.md

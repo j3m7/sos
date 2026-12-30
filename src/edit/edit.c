@@ -7,13 +7,10 @@
 //
 // The editor itself is a view of the full-screen host (fsedit.c, which also sizes its memory);
 // this is its client for files: the path, what a leftover <file>.~edit means, and the save.
-// `edit` runs it as the host's first view; edit_file_show() opens the same editor over the view
-// that is on top of a running host (a program that hands its user a file to edit), with the
-// same code to open, save and close.
+// `edit` runs it as the host's first view.
 
 #include "edit/edit.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -31,15 +28,6 @@
 #define PATH_LEN        256
 #define TMP_SUFFIX      ".~edit"
 
-// Where a refusal to open goes: the shell's output (`edit`), or, when the editor opens over
-// another view, words for the caller (`words`, `cap` bytes) to show on its own bottom line:
-// the shell's output is the screen then, and a line printed there would be drawn over.
-typedef struct {
-    shell_t *sh;
-    char *words;                    // NULL: the shell's output
-    size_t cap;
-} say_t;
-
 // The file side of one editor (the editor and its text are fsedit.c's).
 typedef struct {
     char path[PATH_LEN];
@@ -56,24 +44,6 @@ typedef struct {
     // session was opened from. Otherwise a file of that name is someone's, and stays (#539).
     bool tmp_ours;
 } edit_t;
-
-// The refusal's words, for the caller: the sentence `edit` prints, without its newline. A caller
-// with nowhere to put them (no buffer) gets none.
-static void put_words(const say_t *to, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void put_words(const say_t *to, const char *fmt, ...) {
-    if (!to->words || !to->cap)
-        return;
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(to->words, to->cap, fmt, ap);
-    va_end(ap);
-    size_t n = strlen(to->words);
-    if (n && to->words[n - 1] == '\n')
-        to->words[n - 1] = '\0';
-}
-
-#define REPORT(to, ...) \
-    ((to)->words ? put_words((to), __VA_ARGS__) : shell_printf((to)->sh, __VA_ARGS__))
 
 // The block back to the heap, zeroed first, as the editor's own are (fsedit.c).
 static void edit_release(edit_t *e) {
@@ -234,27 +204,27 @@ static const fsedit_client_t edit_client = {
 
 // Whether the file is there and can be edited, and its size. False after saying why; true with
 // *exists false for a file that isn't there (if that's allowed).
-static bool stat_file(const say_t *to, const char *path, bool quiet_missing, bool *exists, size_t *size) {
+static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *exists, size_t *size) {
     bool dir = false;
     uint64_t fsize = 0;
     fs_time_t mtime;
-    fs_err_t err = stat_at(files_cred(to->sh), path, &dir, &fsize, &mtime);
+    fs_err_t err = stat_at(files_cred(sh), path, &dir, &fsize, &mtime);
     *exists = err == FS_OK;
     *size = 0;
     if (err == FS_NOENT && quiet_missing)
         return true;                        // a new file
     if (err != FS_OK) {
-        REPORT(to, "edit: %s: %s\n", path, fs_strerror(err));
+        shell_printf(sh, "edit: %s: %s\n", path, fs_strerror(err));
         return false;
     }
     if (dir) {
-        REPORT(to, "edit: %s: is a directory\n", path);
+        shell_printf(sh, "edit: %s: is a directory\n", path);
         return false;
     }
     // Sizes are 64 bits: compared before the narrowing, so 4 GB + n doesn't pass as n.
     if (fsize > (uint64_t)editor_max_text()) {
-        REPORT(to, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
-               (unsigned long long)(fsize / 1024), (unsigned)(editor_max_text() / 1024));
+        shell_printf(sh, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
+                     (unsigned long long)(fsize / 1024), (unsigned)(editor_max_text() / 1024));
         return false;
     }
     *size = (size_t)fsize;
@@ -262,31 +232,31 @@ static bool stat_file(const say_t *to, const char *path, bool quiet_missing, boo
 }
 
 // Say why the editor has no room for the file. Not inlined: the words are in this frame only.
-static __attribute__((noinline)) void refuse(const say_t *to, const char *path,
+static __attribute__((noinline)) void refuse(shell_t *sh, const char *path,
                                             const fsedit_why_t *why) {
     char words[128];
-    REPORT(to, "edit: %s: %s\n", path, fsedit_why_text(why, words, sizeof(words)));
+    shell_printf(sh, "edit: %s: %s\n", path, fsedit_why_text(why, words, sizeof(words)));
 }
 
 // Open the editor on `size` bytes read from `path` (0 bytes and no path: a new file), straight
 // into the editor's buffer. The status bar shows e->path whichever file the text came from, and
 // so do the messages here. False after saying why: the view is the caller's to discard.
-static bool read_file(const say_t *to, edit_t *e, fsedit_t *v, const char *path, size_t size) {
+static bool read_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *path, size_t size) {
     fsedit_why_t why;
     // The text in the pool but for a protected path (/sys, /var/conf, or a spelling
     // path_is_protected() doubts): those stay in SRAM (psram.md §3.3). The editor has no
     // save-as: the path it opened is the one it saves, so the choice holds for the session.
     char *fill = fsedit_open(v, e->path, size, 0, !path_is_protected(e->path), &why);
     if (!fill) {
-        refuse(to, e->path, &why);
+        refuse(sh, e->path, &why);
         return false;
     }
     if (path) {
         size_t got = 0;
-        fs_err_t err = fs_open(&e->file, files_cred(to->sh), path, FS_O_READ);
+        fs_err_t err = fs_open(&e->file, files_cred(sh), path, FS_O_READ);
         if (err == FS_OK && fs_size(&e->file) != size) {    // grown since stat_file() (SFTP, HTTP)
             fs_close(&e->file);
-            REPORT(to, "edit: %s: changed while opening, try again\n", path);
+            shell_printf(sh, "edit: %s: changed while opening, try again\n", path);
             return false;
         }
         if (err == FS_OK) {
@@ -294,7 +264,7 @@ static bool read_file(const say_t *to, edit_t *e, fsedit_t *v, const char *path,
             fs_close(&e->file);
         }
         if (err != FS_OK || got != size) {
-            REPORT(to, "edit: %s: %s\n", path, err != FS_OK ? fs_strerror(err) : "short read");
+            shell_printf(sh, "edit: %s: %s\n", path, err != FS_OK ? fs_strerror(err) : "short read");
             return false;
         }
     }
@@ -302,28 +272,22 @@ static bool read_file(const say_t *to, edit_t *e, fsedit_t *v, const char *path,
     return true;
 }
 
-// Open the file in the editor, ready to show: what `edit` and edit_file_show() share. False after
-// saying why (to `to`): `e` and the view are the caller's to free.
-static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file) {
-    shell_t *sh = to->sh;
+// Open the file in the editor, ready to show. False after saying why: `e` and the view are the
+// caller's to free.
+static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     if (!path_resolve(sh->cwd, file, e->path, sizeof(e->path))) {
-        REPORT(to, "path too long\n");
+        shell_printf(sh, "path too long\n");
         return false;
     }
     if (strlen(e->path) + sizeof(TMP_SUFFIX) > PATH_LEN) {
-        REPORT(to, "edit: path too long\n");
+        shell_printf(sh, "edit: path too long\n");
         return false;
     }
     bool exists;
     size_t size;
-    // Over another view the shell is the screen: a card that won't mount is said in the words
-    // below (and in the log), not on its output.
-    if (!sdcard_mount(to->words ? NULL : sh)) {
-        if (to->words)
-            put_words(to, "edit: no card");
+    if (!sdcard_mount(sh))
         return false;
-    }
-    if (!stat_file(to, e->path, true, &exists, &size))
+    if (!stat_file(sh, e->path, true, &exists, &size))
         return false;
     e->card = files_card();
     // A save interrupted (power lost) between removing the old file and renaming the new one
@@ -348,9 +312,9 @@ static bool open_file(const say_t *to, edit_t *e, fsedit_t *v, const char *file)
     bool ok;
     if (recovered) {
         bool tmp_exists;
-        ok = stat_file(to, tmp, false, &tmp_exists, &size) && read_file(to, e, v, tmp, size);
+        ok = stat_file(sh, tmp, false, &tmp_exists, &size) && read_file(sh, e, v, tmp, size);
     } else {
-        ok = read_file(to, e, v, exists ? e->path : NULL, size);
+        ok = read_file(sh, e, v, exists ? e->path : NULL, size);
     }
     if (!ok) {
         return false;
@@ -394,27 +358,6 @@ static void session_drop(edit_t *e, fsedit_t *v) {
     edit_release(e);
 }
 
-bool edit_file_show(fshost_t *h, const char *path, char *why, size_t cap) {
-    say_t to = {.sh = fshost_shell(h), .words = why, .cap = cap};
-    edit_t *e;
-    fsedit_t *v;
-    // Before anything is allocated or read: a full stack is refused without touching the card.
-    if (fshost_depth(h) >= FSHOST_DEPTH) {
-        put_words(&to, "edit: can't open another view: too many open");
-        return false;
-    }
-    if (!session_new(&e, &v)) {
-        put_words(&to, "edit: out of memory");
-        return false;
-    }
-    if (!open_file(&to, e, v, path)) {
-        session_drop(e, v);
-        return false;
-    }
-    fsedit_show(v, h);                      // there is room: the stack was checked above
-    return true;
-}
-
 void edit_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
         shell_printf(sh, "usage: edit <file>\n");
@@ -429,8 +372,7 @@ void edit_command(shell_t *sh, int argc, char **argv) {
         fshost_discard(h);
         return;
     }
-    say_t to = {.sh = sh};
-    if (open_file(&to, e, v, argv[1])) {
+    if (open_file(sh, e, v, argv[1])) {
         fsedit_run(v, h, sh);
     } else {
         session_drop(e, v);

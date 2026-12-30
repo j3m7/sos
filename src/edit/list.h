@@ -14,8 +14,8 @@
 // A list for full-screen programs (#966): rows of text with a cursor row, scrolled and searched,
 // of any length. The list never holds its rows: it asks a source for the ones on screen, a row
 // at a time, so a folder of 20,000 messages costs a screenful. It keeps the cursor, the scroll
-// position, the search and the bottom row. Pure C, host tested; fslist.c makes it a view of the
-// full-screen host.
+// position, the search and the bottom row. Pure C, host tested. For C programs (sdk/view/view.h shows it; mail does so):
+// no command of the firmware uses it.
 //
 // The screen: rows of the list, the cursor's in reverse video, and one bottom row for the
 // status (the title, the program's own words, the position: 12/480), the search prompt, or a
