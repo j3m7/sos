@@ -1,6 +1,8 @@
 # `ssh board <command>`: design note
 
-Status (2026-12-30): **a proposal; nothing is built; two of the four questions in §6 are decided.** Today SOS refuses it: `exec request failed on channel 0`. 
+Status (2026-12-30): **settled; nothing is built yet.** Step 1 starts once step 1 of the operators
+([shell-operators.md](shell-operators.md) §6) is merged. Today SOS refuses such a command: `exec request failed on channel 0`.
+§6 has the decisions.
 
 ## 1. What it is for
 
@@ -69,9 +71,9 @@ success until then.
 1. **The command and its status**, without a terminal, messages and output together. After step 1 of the operators.
 2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them.
 3. **Data into the command** (`x | ssh b cmd`), for the commands that read a pipe.
-4. **`ssh -t b cmd`.**
+4. **`ssh -t b cmd`** (decision 3).
 
-Each is useful alone. The flash and RAM they take is measured with step 1; no buffer is planned. The tests are the server's
+Each is useful alone. The flash and RAM of step 1 are measured with it; no buffer is planned. The tests are the server's
 host tests and fuzzers, which send such requests today and expect the refusal, and one run on a board. `tools/board` can
 then ask for a command's status instead of reading it from the text.
 
@@ -81,6 +83,7 @@ then ask for a command's status instead of reading it from the text.
    Linux.
 2. **When `ssh` ends early** (Ctrl-C, the PC sleeps, the network drops): *decided (2026-12-30):* the command ends too. On Linux it
    often goes on unseen. Here it would hold one of the few sessions.
-3. **`ssh -t`** (step 4): build it, or leave it out? *Proposed: build it last*; until then it is refused with a message.
-4. **Before or after the operators?** Step 1 needs only their step 1. *Proposed: right after that*, without waiting for
-   `&&` on the board: `ssh b a && ssh b b` works on the PC's side.
+3. **`ssh -t`** is planned as the last step. Its flash on the Pico 2 W is measured before it is built: if it is more than about
+   2 KB, the user is asked again. Until then it is refused with a message.
+4. **The order:** right after step 1 of the operators, without waiting for `&&` on the board. `ssh b a && ssh b b` works on the
+   PC's side.
