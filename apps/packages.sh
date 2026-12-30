@@ -37,6 +37,7 @@ apps/mail/build.sh "$tcc" -O2 sdk/out/pmail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
 sdk/tools/card.sh "$tcc"
+sdk/tools/card-source.sh "$tcc"
 
 if ((!$#)); then                    # an app that changed has the same version: pack.py would refuse it
     for recipe in apps/*/PKG.in; do
