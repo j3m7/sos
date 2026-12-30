@@ -161,7 +161,7 @@ All as recommended:
 2. **Lua scripts beside programs:** not in the first step with two programs (now 2; since 2026-12-28 in 3), but nothing in the design rules it out. Until then a script needs
    core 1 to itself, as now.
 3. **The arena:** fixed sizes to begin with. The aim is that the program's file says what it needs (the user). The file's header
-   has fields for the heap and the stack already, and today they can only make the arena larger than 2 MB.
+   has fields for the heap and the stack already, and the arena is made to fit them; a file that doesn't say what heap it needs gets 2 MB.
 4. **How long one call may hold the loop:** set after it is measured (§6).
 5. **Boxed calls on the Pico 2 W too:** yes. (Dropped since.)
 

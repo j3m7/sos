@@ -28,14 +28,15 @@ one() {
         echo "$level: they differ, or it ended with $status"; return 1
     fi
     mkdir "$work/home$level"
-    tools/cc.sh "$tcc" --libc "$level" "$app/rules.c" "$app/tetris.c" -o "out/tetris$level"
+    tools/cc.sh "$tcc" --libc "$level" -heap-size=16384 "$app/rules.c" "$app/tetris.c" -o "out/tetris$level"
     python3 -I tools/apart.py "out/tetris$level" > /dev/null
-    KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 > "$work/game$level" ||
+    MEM=$mem KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 > "$work/game$level" ||
         { echo "$level: the game ended with $?"; return 1; }
     rm -rf "$work/home${level:?}" && mkdir "$work/home$level"
-    NO_TIME=1 KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 | diff "$work/game$level" - ||
+    NO_TIME=1 MEM=$mem KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 | diff "$work/game$level" - ||
         { echo "$level: the game needs the calendar"; return 1; }
 }
+mem=$((104 * 1024))      # less than a board gives it for that heap
 keys="left*3 up space .1500 right*4 z space down*2 x space left space right*2 space .700 p .9000 p .100 q"
 one -O0 & first=$!
 one -O2 & second=$!
