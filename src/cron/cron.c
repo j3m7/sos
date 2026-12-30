@@ -305,11 +305,11 @@ static size_t kept_line(const char *k) {
 }
 
 // for each kept line k
-#define EACH_KEPT(k) \
+#define EACH_KEPT_K \
     for (const char *k = st.kept; k && k < st.kept + st.kept_len; k += kept_line(k) + 1)
 
 static void kept_drop_all(const char *why) {
-    EACH_KEPT(k)
+    EACH_KEPT_K
         kept_log(k, kept_line(k), why);
     kept_clear();
 }
@@ -1335,7 +1335,7 @@ static void list(shell_t *sh) {
     }
     // A line the table couldn't read is root's: only root sees it (§8.1).
     if (shell_is_root(sh))
-        EACH_KEPT(k) {
+        EACH_KEPT_K {
             char text[100 + 1];
             shell_printf(sh, "not loaded, kept in the file: %s\n",
                          kept_text(k, kept_line(k), text, sizeof(text)));
@@ -1699,7 +1699,7 @@ static void add(shell_t *sh, int argc, char **argv) {
     unsigned num = 0;
     for (unsigned i = 1; i <= CRON_MAX && !num; i++) {
         bool kept = false;
-        EACH_KEPT(k)
+        EACH_KEPT_K
             kept |= kept_num(k) == i;
         if (!tab[i - 1].used && !(run && run->num == i) && !kept)
             num = i;
@@ -1772,7 +1772,7 @@ static void del(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: no entry %s\n", argv[2]);
             return;
         }
-        EACH_KEPT(k)
+        EACH_KEPT_K
             if (kept_num(k) == n) {
                 shell_eprintf(sh, "cron: entry %lu can't be deleted now: ask root ('cron' lists "
                                   "the lines that didn't load)\n", n);
@@ -1789,7 +1789,7 @@ static void del(shell_t *sh, int argc, char **argv) {
             shell_eprintf(sh, "cron: not enough memory\n");
             return;
         }
-        EACH_KEPT(k) {
+        EACH_KEPT_K {
             size_t len = kept_line(k) + 1;
             if (root && kept_num(k) == n)
                 dropped++;
