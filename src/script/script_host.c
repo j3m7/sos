@@ -271,8 +271,8 @@ static job_t *job_on_core1(void) {
     return NULL;
 }
 
-// The end of a shell job whose script has gone: said to its shell, unless it is being cancelled. Without the language's name: what is known
-// of the script may be the next one's by now.
+// The end of a shell job whose script has gone: said to its shell, unless it is being cancelled. Without the
+// language's name: what is known of the script may be the next one's by now.
 static bool job_gone_say(shell_t *sh, const char *what, bool cancel) {
     if (!cancel) {
         shell_eprintf(sh, "the %s was stopped ('kill')\n", what);
