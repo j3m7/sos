@@ -91,6 +91,8 @@ int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);  // o
 int sftp_fs_stat(const char *path, fs_stat_t *st);
 // FSTAT: of the open file, whatever its name is by now (fs_fstat()). 0 or -1.
 int sftp_fs_fstat(int fd, fs_stat_t *st);
+// SFTP's one stat buffer, for a caller that makes no other of these calls while it reads it.
+fs_stat_t *sftp_fs_scratch(void);
 int sftp_fs_closedir(fs_dir_t *dir, const void *session);
 int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tests)
 
