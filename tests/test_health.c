@@ -423,6 +423,43 @@ TEST(job_budget_and_multi_step) {
     CHECK_EQ(done_count, 1);
 }
 
+// `health run` stopped by Ctrl-Z, alone or in a script: a minute, then the checks go on.
+TEST(a_job_nobody_steps_is_ended) {
+    setup();
+    fakes[5].steps = 3;
+    CHECK(health_job_start(HEALTH_JOB_RUN, "ram", NULL, NULL) == NULL);
+    uint32_t id = health_job_id();
+    advance_s(200);                     // never stepped at all
+    health_poll();
+    CHECK(!health_job_is(id));
+
+    CHECK(health_job_start(HEALTH_JOB_RUN, "ram", NULL, NULL) == NULL);
+    id = health_job_id();
+    CHECK(health_job_step(0, false));   // part-way through
+    int cancels = fakes[5].cancels, others = fakes[2].calls + fakes[3].calls + fakes[4].calls;
+    advance_s(59);
+    health_poll();
+    CHECK(health_job_is(id));
+    CHECK(health_job_step(0, false));   // stepped again: another minute
+    advance_s(59);
+    health_poll();
+    CHECK(health_job_is(id));
+    advance_s(1);
+    health_poll();
+    CHECK(!health_job_is(id) && !health_job_running());
+    CHECK_EQ(fakes[5].cancels, cancels + 1);    // what it held is free
+    CHECK(fakes[2].calls + fakes[3].calls + fakes[4].calls > others);
+
+    CHECK(health_job_start(HEALTH_JOB_RUN, "ram", NULL, NULL) == NULL);
+    CHECK(!health_job_is(id));          // the held one's owner leaves the new one alone
+    advance_s(60);
+    CHECK(health_job_start(HEALTH_JOB_RUN, "ram", NULL, NULL) == NULL);   // no poll in between
+    CHECK(health_run_now("ram") != NULL);
+    advance_s(60);
+    health_run_now("ram");              // nor in between here
+    CHECK(!health_job_running());
+}
+
 TEST(nothing_polls_while_a_job_runs) {
     setup();
     fakes[5].steps = 3;
@@ -718,6 +755,7 @@ TEST_MAIN(
     RUN(run_job_covers_boot_and_background);
     RUN(full_job_and_one_check);
     RUN(job_budget_and_multi_step);
+    RUN(a_job_nobody_steps_is_ended);
     RUN(nothing_polls_while_a_job_runs);
     RUN(cancel_frees_state_and_keeps_results);
     RUN(job_cancels_a_background_check_part_way);

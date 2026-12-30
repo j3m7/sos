@@ -15,6 +15,7 @@
 #include "core/bootsel.h"
 #include "core/failflash.h"
 #include "core/glitchdet.h"
+#include "core/heaptag.h"
 #include "core/keyops_board.h"
 #include "core/keyprov.h"
 #include "core/log.h"
@@ -117,7 +118,12 @@ void keymode_run(const shell_io_t *io) {
         write_text("\nKey mode: the console's password can't be checked on this board.\n");
         restart(KEYMODE_STOPPED);
     }
-    keymode_start(op, &board_io);
+    keymode_work_t *work = heap_zalloc(HEAP_SHELL, sizeof(*work));     // until the restart
+    if (!work) {
+        write_text("\nKey mode: out of memory.\n");
+        restart(KEYMODE_STOPPED);
+    }
+    keymode_start(op, &board_io, work);
     keymode_end_t end;
     while ((end = keymode_step()) == KEYMODE_RUNNING) {
         wdog_feed();

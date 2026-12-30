@@ -267,11 +267,13 @@ reach it. Not reported upstream unless an item says so.
       (docs/design/ssh-client.md): the password callback may say that it has none yet
       (`WS_AUTH_PENDING`, and the request is made at a later call), and a client refuses a packet
       larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`).
-12. One change of SOS's own to wolfSSL (`cmake/wolfssl_patch.cmake`, checked against the file's
+12. Changes of SOS's own to wolfSSL (`cmake/wolfssl_patch.cmake`, checked against the file's
     SHA-256; the patched copy takes the place of upstream's file in the firmware and the host
     tests): `src/tls/patches/wolfssl-internal-tls12-curve.patch`, applied to `internal.c`: a TLS
     1.2 client refuses a ServerKeyExchange on an ECDHE curve it didn't offer
-    (`tests/test_tls_yield.c`). The two upstream commits SOS carried on 5.9.4 (ee392600, one
+    (`tests/test_tls_yield.c`); and `src/tls/patches/wolfssl-internal-key-update.patch`, also to
+    `internal.c`: a TLS 1.3 KeyUpdate must be the last message of its record
+    (`tests/test_tls_conn.c`). The two upstream commits SOS carried on 5.9.4 (ee392600, one
     response to several KeyUpdates; eee215bc, a carry in the Thumb-2 squaring) are in 5.9.6.
 
 ### SD card library (no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)

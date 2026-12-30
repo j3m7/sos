@@ -49,10 +49,17 @@ void yield_server_step(yield_server_t *s);                         // handshake 
 int yield_server_take(yield_server_t *s, char *buf, int sz);        // bytes for the client
 int yield_server_give(yield_server_t *s, const char *buf, int sz);  // bytes from the client
 int yield_server_send(yield_server_t *s, const char *text);         // application data
+int yield_server_send_n(yield_server_t *s, const void *data, int n);    // the same, a record per 16 KB
+void yield_server_pad(yield_server_t *s, int to);       // records padded to a multiple of this (TLS 1.3)
 int yield_server_recv(yield_server_t *s, char *buf, int sz);        // application data read
 // A KeyUpdate asking the client for one in return (tests/test_tls_keyupdate.c): 1, or 0 if
 // OpenSSL refused.
 int yield_server_key_update(yield_server_t *s);
+int yield_server_key_update_quiet(yield_server_t *s);       // one that asks for none in return
+// One record with n KeyUpdates in it, which OpenSSL itself never sends, in out: the first after the
+// handshake of a yield_server_new_plain() server, whose own state isn't changed. Its length.
+yield_server_t *yield_server_new_plain(const yield_cert_t *chain, int n);   // no session tickets
+int yield_server_packed_updates(yield_server_t *s, int n, unsigned char *out, int cap);
 void yield_server_free(yield_server_t *s);
 
 #endif

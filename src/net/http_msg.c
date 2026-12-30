@@ -289,13 +289,12 @@ bool http_status_complete(int status) {
 }
 
 const char *http_redirect_target(http_url_t *url, const char *location, bool allow_plain,
-                                 bool allow_downgrade, char *text, size_t size) {
-    // Resolved and parsed into scratch copies, put into the request only on success (static:
-    // http runs on core 0, one request at a time, and these are too large for a frame).
-    static char scratch[HTTP_URL_MAX + 1];
-    static http_url_t next;
+                                 bool allow_downgrade, char *text, size_t size,
+                                 http_redirect_t *work) {
+    // Resolved and parsed in `work`, put into the request only on success.
+    char *scratch = work->text;
     const char *err = http_url_resolve(url, location, scratch,
-                                       size < sizeof(scratch) ? size : sizeof(scratch));
+                                       size < sizeof(work->text) ? size : sizeof(work->text));
     if (err)
         return err;
     if (istarts(scratch, "http://")) {
@@ -306,10 +305,10 @@ const char *http_redirect_target(http_url_t *url, const char *location, bool all
     } else if (!istarts(scratch, "https://")) {
         return "not an https:// URL";
     }
-    if ((err = http_url_parse_any(scratch, &next, allow_plain)) != NULL)
+    if ((err = http_url_parse_any(scratch, &work->url, allow_plain)) != NULL)
         return err;
     memcpy(text, scratch, strlen(scratch) + 1);     // fits: resolved within `size`
-    *url = next;
+    *url = work->url;
     return NULL;
 }
 

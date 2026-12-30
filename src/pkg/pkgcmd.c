@@ -139,7 +139,8 @@ typedef struct {
     bool taking;                    // RECOVER is taking arg[at] out
     pkgput_t put;
     char path[PKGAREA_PATH];
-    uint8_t buf[2048];
+    uint8_t buf[4096];                  // a download is written to the card a whole block at a time
+    size_t gathered;                    // of a download, in buf: not yet written
 } job_t;
 
 // --- output --------------------------------------------------------------------------------------
@@ -363,19 +364,19 @@ static bool scanned(shell_t *sh, job_t *j) {
 
 // One entry of the area's apps/.
 static bool scan(shell_t *sh, job_t *j) {
-    static fs_stat_t st;            // 296 bytes off the stack; core 0 alone runs commands
+    fs_stat_t *st = &j->put.st;
     if (!j->dir_open)
         return scanned(sh, j);
-    fs_err_t err = fs_readdir(&j->dir, &st);
+    fs_err_t err = fs_readdir(&j->dir, st);
     if (err != FS_OK)
         return give_up(sh, j, "reading the packages", fs_strerror(err));
-    if (!st.name[0])
+    if (!st->name[0])
         return scanned(sh, j);
-    if (st.kind != FS_KIND_DIR || !pkg_name_ok(st.name) ||
-        (j->what == DO_INFO && !j->arg_at && strcmp(st.name, j->arg[0]) != 0))
+    if (st->kind != FS_KIND_DIR || !pkg_name_ok(st->name) ||
+        (j->what == DO_INFO && !j->arg_at && strcmp(st->name, j->arg[0]) != 0))
         return true;
     char name[PKG_NAME_MAX + 1];
-    strcpy(name, st.name);
+    strcpy(name, st->name);
     there_t *t = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*t));
     if (!t)
         return give_up(sh, j, "out of memory", NULL);
@@ -440,13 +441,14 @@ static bool ask_for(shell_t *sh, job_t *j, const char *file) {
     }
     snprintf(j->url + j->url_len, sizeof(j->url) - j->url_len, "%s", file);
     j->got = 0;
+    j->gathered = 0;
     const char *err = "failed";
     j->req = http_start(&(http_opts_t){.method = "GET", .url = j->url}, &err);
     return j->req ? true : give_up(sh, j, j->url, err);
 }
 
-// What came of the answer's body, in j->buf: > 0 bytes, 0 none yet (the step ends, and waits), -1 its end,
-// -2 it failed, and that is said.
+// What came of the answer's body, in j->buf after the j->gathered bytes there: > 0 bytes, 0 none yet (the step
+// ends, and waits), -1 its end, -2 it failed, and that is said.
 static int body(shell_t *sh, job_t *j) {
     http_state_t s = http_poll(j->req);
     if (s != HTTP_FAILED && s < HTTP_BODY)
@@ -458,7 +460,7 @@ static int body(shell_t *sh, job_t *j) {
         SAY(j->url, ": ", text);
         return -2;
     }
-    int n = s == HTTP_FAILED ? -1 : http_read(j->req, j->buf, sizeof(j->buf));
+    int n = s == HTTP_FAILED ? -1 : http_read(j->req, j->buf + j->gathered, sizeof(j->buf) - j->gathered);
     if (n < 0 && (s == HTTP_FAILED || http_poll(j->req) != HTTP_DONE)) {
         SAY(j->url, ": ", http_error(j->req));
         return -2;
@@ -567,6 +569,14 @@ static offer_result_t take_offer(shell_t *sh, job_t *j, const char *name, const 
     return r;
 }
 
+// What was gathered of the download goes to the card. Not each piece as it comes (1 KB at most): small ones
+// lie across sectors, and each costs several writes.
+static fs_err_t get_write(job_t *j) {
+    size_t put, n = j->gathered;
+    j->gathered = 0;
+    return n ? fs_write(&j->out, j->buf, n, &put) : FS_OK;
+}
+
 // The download of the package being checked, into .get.
 static bool get_step(shell_t *sh, job_t *j, bool *wait) {
     coming_t *c = j->coming[j->at];
@@ -593,20 +603,20 @@ static bool get_step(shell_t *sh, job_t *j, bool *wait) {
     }
     *wait = n == 0;
     if (n > 0) {
-        size_t put;
         if (j->got + (uint32_t)n > c->size)
             return give_up(sh, j, c->archive, "longer than the index says");
         j->got += (uint32_t)n;
-        fs_err_t err = fs_write(&j->out, j->buf, (size_t)n, &put);
+        j->gathered += (size_t)n;
+        fs_err_t err = j->gathered == sizeof(j->buf) ? get_write(j) : FS_OK;
         return err == FS_OK ? true : give_up(sh, j, c->archive, fs_strerror(err));
     }
     if (n == 0)
         return true;
     answered(j);
+    fs_err_t wrote = get_write(j), err = fs_close(&j->out);
     j->out_open = false;
-    fs_err_t err = fs_close(&j->out);
-    if (err != FS_OK)
-        return give_up(sh, j, c->archive, fs_strerror(err));
+    if (wrote != FS_OK || err != FS_OK)
+        return give_up(sh, j, c->archive, fs_strerror(wrote != FS_OK ? wrote : err));
     if (j->got != c->size)
         return give_up(sh, j, c->archive, "shorter than the index says");
     pkgarea_path(&j->area, c->path, "apps/", rest);
@@ -777,7 +787,7 @@ static void consider(job_t *j, const char *name) {
 
 // The directory of the archive that needs it, an entry a call.
 static bool beside(shell_t *sh, job_t *j) {
-    static fs_stat_t st;
+    fs_stat_t *st = &j->put.st;
     if (!j->dir_open) {
         const char *of = j->coming[j->at]->path;
         size_t n = (size_t)(strrchr(of, '/') - of);
@@ -789,9 +799,9 @@ static bool beside(shell_t *sh, job_t *j) {
             j->state = NEEDS;       // it can't be listed: the need stays unmet, and JUDGE says so
         return true;
     }
-    if (fs_readdir(&j->dir, &st) == FS_OK && st.name[0]) {
-        if (st.kind == FS_KIND_FILE)
-            consider(j, st.name);
+    if (fs_readdir(&j->dir, st) == FS_OK && st->name[0]) {
+        if (st->kind == FS_KIND_FILE)
+            consider(j, st->name);
         return true;
     }
     (void)fs_closedir(&j->dir);

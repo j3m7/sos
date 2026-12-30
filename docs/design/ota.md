@@ -236,7 +236,8 @@ not read settings saved since. If it can't, it is given up like any other that l
 **An image that can't read the settings** isn't well, and isn't kept, by `update keep` neither. The
 update record holds what the image before had: an owner secret, a network, a key, a network record
 (filter, tunnel). Without the owner secret or the network record `update keep` refuses; Wi-Fi or keys
-that are missing alone stop only the keeping by itself.
+that are missing alone stop only the keeping by itself. Settings that the image before couldn't read
+either (a damaged record) are no fault of this one, and stop neither.
 
 **What a failed trial leaves behind.** The update record holds the version tried, its slot, and
 what became of it: written before the restart, completed at confirmation, and by the deadline just

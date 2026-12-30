@@ -56,9 +56,10 @@ static int fake_read(void *ctx, uint32_t arg, uint8_t *buf, uint32_t *r1,
     return m.err;
 }
 
-static bool fake_probe(void *ctx) {
+static bool fake_probe(void *ctx, uint8_t *buf) {
     (void)ctx;
     m.probes++;
+    memset(buf, 0x11, 512);                     // sector 0, into the caller's own buffer
     return m.card_reads;
 }
 
@@ -293,7 +294,7 @@ TEST(the_cases_that_sent_nothing_each_have_their_own_words_and_no_verdict) {
             CHECK(strcmp(all[i], all[j]) != 0);
     }
     CHECK(strstr(all[2], "config reset"));
-    CHECK(strstr(all[3], "power-cycle"));
+    CHECK(strstr(all[3], "power the board off"));
     CHECK(strstr(all[1], "isn't up"));
     // A refusal says whether bit 0 was the reason.
     sdvendor_text(SDCARD_VENDOR_REFUSED, &info, 0x110005FAu, all[4], sizeof all[4], v, sizeof v);

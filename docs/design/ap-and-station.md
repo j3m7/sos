@@ -212,7 +212,7 @@ network joined lwIP has that network's servers, or the tunnel's, as on any board
 | SSH, the LED, `ping`, scripts | `wifi_network()`, as today: either is enough |
 | time sync, NTS, the tunnel, its lookups | `wifi_up()`, as today |
 | an update's trial | below |
-| health check `wifi` | the station, as on a board without an access point; `wifi ap`'s own state beside it |
+| health check `wifi` | the station, as on a board without an access point; `wifi-ap` is the board's own network's |
 
 **An update's trial** takes any network for joined today (`wifi_network()`, `src/core/updrun.c`). With both,
 an update that can't join any more would be kept, and a board that root reaches over the LAN would be gone.

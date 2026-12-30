@@ -91,6 +91,8 @@ int sftp_fs_opendir(fs_dir_t *dir, const char *path, const void *session);  // o
 int sftp_fs_stat(const char *path, fs_stat_t *st);
 // FSTAT: of the open file, whatever its name is by now (fs_fstat()). 0 or -1.
 int sftp_fs_fstat(int fd, fs_stat_t *st);
+// SFTP's one stat buffer, for a caller that makes no other of these calls while it reads it.
+fs_stat_t *sftp_fs_scratch(void);
 int sftp_fs_closedir(fs_dir_t *dir, const void *session);
 int sftp_fs_dirs_open(void);        // directory handles open, all sessions (tests)
 
@@ -108,7 +110,8 @@ int sftp_fs_rmdir(const char *path);
 // exist as an entry: not the root, nor a path ending in "." or "..". Each returns 0, or -1 on
 // failure. A mode is the owner's and root's to set, exactly as sent (an explicit chmod widens
 // past the mask); an owner root's alone, but the owner and group the file has pass for anyone.
-// Root's changes of owner, and of a mode of a file not root's, are recorded (users.md §8.4).
+// Root's changes of owner are recorded, and of a mode where the file isn't root's or its path is
+// protected (users.md §8.4, groups.md §5).
 // The checks alone: an entry there.
 int sftp_fs_setstat_check(const char *path);
 int sftp_fs_fsetstat_check(int fd);

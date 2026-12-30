@@ -51,7 +51,8 @@ syslog ones (`SOS_LOG_ERR` … `SOS_LOG_DEBUG`), with separate thresholds for th
 ## Log files (`logfile.c`, `logfile_board.c`)
 
 The log's messages also go to the SD card, one file per facility in `/sys/log` (`kern.log`,
-`auth.log`, `daemon.log`, `user.log`, and `syslog` for facility 0), each message to one file.
+`auth.log`, `daemon.log`, `user.log`), each message to one file. Facility 0 has none, as nothing logs
+without a facility: such a line would go to `kern.log`.
 
 - **A third cursor:** `log.c` keeps `written` beside `start` and `printed`. `log_file_next()`
   hands the writer the next entry (priority, time since boot parsed back from the stored
@@ -777,7 +778,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
     or since a format or the card being taken out. It reads nothing. No gate.
 - **The counters** (phase 6, docs/design/health.md §9.9), background checks every 10 minutes,
   judged in `countcheck.c` (`tests/test_countcheck.c`) and read by their subsystems
-  (`net/net_check.c`: `wifi`, `net-pools`; `files/card_check.c`: `sd-bus`); none
+  (`net/net_check.c`: `wifi`, `wifi-ap`, `net-pools`; `files/card_check.c`: `sd-bus`); none
   holds a gate, none touches the Wi-Fi chip or the card. Errors are judged over a window of an
   hour (`countcheck_window()`: a sample at most every 10 minutes, eight kept, from the newest
   at least an hour old):

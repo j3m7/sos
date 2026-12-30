@@ -15,7 +15,7 @@ lua -m 512K big.lua              # 512 KB for this run instead of the default (L
 ```
 
 Quote the code after `-e` with `'...'`: the shell splits a line into words and takes quotes,
-`|` and `>` for itself (QUOTING in `man intro`), so `lua -e print("hi")` would lose its quotes
+`|` and `>` for itself and refuses `;`, `<` and `&` (QUOTING in `man intro`), so `lua -e print("hi")` would lose its quotes
 and `lua -e print(2 > 1)` would write a file named `1)`. `lua -e 'print("hi")'` passes the
 code as typed.
 
