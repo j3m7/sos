@@ -55,6 +55,8 @@ void progline_clear(progline_t *p, shell_t *sh);
 unsigned progline_rate_kbs(uint64_t bytes, uint64_t us);
 // "812 bytes", "512 KB", "98.1 MB", "305 MB", "1.2 GB": a decimal below 100 of a unit.
 const char *progline_size(char buf[PROGLINE_FMT], uint64_t bytes);
+// As GNU's -h has it (`ls`, `df`, `free`): "812", "4.0K", "13M", rounded up.
+void progline_human(uint64_t size, char *buf, size_t len);
 // "0.4 s", "42.1 s"; from a minute "41:12", from an hour "1:02:03".
 const char *progline_time(char buf[PROGLINE_FMT], uint64_t us);
 // Items a second, for "files/s": "0.4", "1.7", "9.9" below 10 (a whole number there would read

@@ -40,6 +40,7 @@
 #include "shell/charwidth.h"
 #include "shell/glob.h"
 #include "shell/options.h"
+#include "shell/progline.h"
 #include "time/tzshow.h"
 
 #define USAGE        "ls [-aAlnhFdtSr1] [<path>...]"
@@ -209,31 +210,6 @@ static bool room_for(ls_job_t *j, size_t name_len) {
     return true;
 }
 
-// -h: a size in units of 1024 as GNU ls has it, rounded up: "120", "4.0K", "13M".
-static void human_size(uint64_t size, char *buf, size_t len) {
-    static const char units[] = "KMGTPE";
-    if (size < 1024) {
-        snprintf(buf, len, "%u", (unsigned)size);
-        return;
-    }
-    uint64_t div = 1024;
-    unsigned u = 0;
-    for (; size / div >= 1024; div *= 1024)
-        u++;
-    unsigned whole = (unsigned)(size / div);
-    uint64_t rest = size % div;                 // under 2^60: ten times it fits
-    unsigned tenths = whole * 10 + (unsigned)((rest * 10 + div - 1) / div);
-    whole += rest != 0;
-    if (whole == 1024 && units[u + 1]) {        // rounded up into the next unit
-        tenths = 10;
-        u++;
-    }
-    if (tenths < 100)
-        snprintf(buf, len, "%u.%u%c", tenths / 10, tenths % 10, units[u]);
-    else
-        snprintf(buf, len, "%u%c", whole, units[u]);
-}
-
 // The columns `ls -l` shows of an entry, as text.
 typedef struct {
     char owner[24], group[24], size[24], date[TZSHOW_LEN];
@@ -251,7 +227,7 @@ static void long_text(const ls_job_t *j, const ls_entry_t *e, ls_long_t *t) {
     else
         snprintf(t->group, sizeof(t->group), "%u", (unsigned)e->gid);
     if (j->human)
-        human_size(e->key.size, t->size, sizeof(t->size));
+        progline_human(e->key.size, t->size, sizeof(t->size));
     else
         snprintf(t->size, sizeof(t->size), "%llu", (unsigned long long)e->key.size);
     // The card keeps UTC; shown in the saved zone, named (#672). As GNU ls, a date more than six

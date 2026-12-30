@@ -1,0 +1,23 @@
+NAME
+    uname - the system's name and version
+
+SYNOPSIS
+    uname [-asnrvmo]
+
+DESCRIPTION
+    Without options 'SOS'. The options are Linux's, and what they show comes
+    in this order:
+
+    -s  the system: SOS
+    -n  the board's name ('hostname')
+    -r  the firmware's release: 'v0.3.0', or 'v0.3.0-14-gc5cecd6d7a43' for 14
+        commits after it
+    -v  the board the image is for, which may be several words: 'Pico 2 W'
+    -m  the processor: armv8m
+    -o  the operating system: SOS
+    -a  all of them
+
+    'version' says more: the serial number, the chip and how it is secured.
+
+SEE ALSO
+    version, hostname
