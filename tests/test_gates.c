@@ -224,6 +224,7 @@ static const count_t expected[] = {
     // shell_user_is_root(), the one rule, for shells and SFTP both; and files_note_change() records
     // only a root shell's change of a protected path.
     {"files/files.c", 0, 0, 3, 0, 0},
+    {"files/rm.c", 0, 0, 1, 0, 0},                       // which home rm refuses: root's is /root; no right hangs on it
     {"files/untrusted.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
     {"files/byname_fs.c", 0, 0, 1, 0, 0},                // root's run-by-name search has no home bin, only /var/bin
     {"shell/ps_cmd.c", 0, 0, 1, 0, 0},                   // whose a row is, in words; what is hidden, and who may `kill`, is script_may_control()'s
