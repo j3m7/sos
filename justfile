@@ -40,11 +40,11 @@ build-in dir *cmake_args:
 features *names:
     tools/features.sh "$@"
 
-# Eight feature combinations for a check before a PR: everything on, Lua off, mail off, the
+# Seven feature combinations for a check before a PR: everything on, Lua off, the
 # Pico Plus 2 W, everything with the test commands (code only they compile, as `health fault`),
 # and the optimised builds, whose warnings differ (release, minsize, the Plus as Release); CI builds them all (`just features`, the same lock)
 features-fast:
-    tools/features.sh full no-lua no-mail plus2w full-test release minsize plus2w-release
+    tools/features.sh full no-lua plus2w full-test release minsize plus2w-release
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R 'config|words'` (`just test -j1` runs them one at a time)

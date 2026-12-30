@@ -210,8 +210,6 @@ static const count_t expected[] = {
     {"script/script_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
                                                    // only a root entry's runner is "root's schedule"
     {"files/sdcard.c", 4, 0, 13, 0, 0},
-    {"mail/mail_cmd.c", 0, 0, 1, 0, 0},
-    {"mail/mail_owner.c", 0, 0, 1, 0, 0},          // a mail owner is moved by root, and by name
     {"man/man.c", 0, 0, 3, 0, 0},
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
@@ -278,7 +276,6 @@ static const flags_t expected_flags[] = {
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
     {"ssh/group_cmd.c", 4, 0, 0},                  // group add, del, join and leave
-    {"mail/mail_cmd.c", 1, 0, 0},                  // owner (add, remove and sent are their account owner's: permissions.md §9)
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
@@ -880,12 +877,10 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"timectl", "timectl zone install --from", "root"},
         {"timectl", "timectl zone list", "any"}, {"timectl", "timectl sync", "any"},
         {"timectl", "timectl zone install", "any"}, {"nts", "nts ke <host>", "root"},
-        // users and keys, the hostname, mail accounts, scheduled tasks
+        // users and keys, the hostname, scheduled tasks
         {"user", "user add", "root"}, {"user", "user del", "root"}, {"user", "user list", "any"},
         {"key", "key add", "root"}, {"key", "key del", "root"}, {"key", "key list", "any"},
         {"hostname", "hostname <name>", "root"},
-        {"mail", "mail add", "any"}, {"mail", "mail sent", "any"},
-        {"mail", "mail remove", "any"}, {"mail", "mail accounts", "any"},
         {"cron", "cron add", "any"}, {"cron", "cron del", "any"}, {"cron", "cron run", "any"},
         {"cron", "cron enable", "any"}, {"cron", "cron on", "root"},
         {"cron", "cron status", "any"}, {"cron", "cron stop", "any"},

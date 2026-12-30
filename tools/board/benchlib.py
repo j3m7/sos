@@ -492,7 +492,7 @@ def document(b, label, started, seconds, groups):
         "board": {"name": b.board_label, "card": b.image.get("card")},
         "image": {"version": b.image["version"], "commit": b.image["commit"]},
         "options": {"repeat": a.repeat, "size_kb": a.size, "text_kb": a.text, "files": a.files,
-                    "small": a.small, "messages": a.messages, "quick": a.quick,
+                    "small": a.small, "quick": a.quick,
                     "groups": groups},
         "group_seconds": b.seconds,
         "results": {bid: {"group": b.figures[bid][0], "unit": b.figures[bid][1],
@@ -563,7 +563,7 @@ def compare_notes(old, new):
     if old["board"]["name"] != new["board"]["name"]:
         notes.append(f"different boards ({old['board']['name']}; {new['board']['name']}): the "
                      "figures compare the boards and their cards too")
-    differ = [k for k in ("repeat", "size_kb", "text_kb", "files", "small", "messages", "quick")
+    differ = [k for k in ("repeat", "size_kb", "text_kb", "files", "small", "quick")
               if old["options"].get(k) != new["options"].get(k)]
     if differ:
         notes.append(f"the runs' options differ ({', '.join(differ)}): figures that depend on "
@@ -616,8 +616,7 @@ def report_text(doc, figures):
                + (f"; card: {board['card']}" if board.get("card") else "; no card"))
     out.append(f"- Run: {doc['started']}; it took {duration(doc['seconds'])}")
     out.append(f"- Options: {o['repeat']} samples of each; big file {o['size_kb']} KB, text "
-               f"{o['text_kb']} KB, directory of {o['files']} files, {o['small']} small files, "
-               f"{o.get('messages', '-')} messages"
+               f"{o['text_kb']} KB, directory of {o['files']} files, {o['small']} small files"
                + ("; a `--quick` run: not for comparison" if o.get("quick") else ""))
     out += ["", "## How long each group took", "", "| group | time |", "|---|---:|"]
     for g, s in doc.get("group_seconds", {}).items():

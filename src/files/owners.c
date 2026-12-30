@@ -474,8 +474,8 @@ static fs_err_t adopt_mail(adopt_t *a, const owners_user_t *users, unsigned n, s
             return err;
         }
         rep->mail_taken++;
-        say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): root's 'mail owner' hands out "
-                     "its accounts' mail, rm -r removes it", a->path, (unsigned)was);
+        say(fn, arg, "adopt: %s given to root, 0700 (was uid %u's): chown -R hands it out, "
+                     "rm -r removes it", a->path, (unsigned)was);
     }
 }
 

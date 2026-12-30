@@ -46,11 +46,8 @@ void stub_shell_gone(void);
 // Held by the service: HTTP requests, questions, jobs. 0 once a script is over and its shell idle.
 int stub_held(void);
 
-// The uid the running script may have the mail of: any other asked for aborts.
-extern uint16_t stub_mail_uid;
-// Time syncs started, and whether a mail move is under way.
+// Time syncs started.
 extern unsigned stub_syncs;
-bool stub_mail_moving(void);
 // The network: requests started, one under way, and with stub_net_waits one that isn't answered.
 extern bool stub_net_waits;
 extern unsigned stub_net_starts, stub_http_starts;

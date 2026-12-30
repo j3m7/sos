@@ -29,8 +29,6 @@
 #include "pico/stdlib.h"
 #include "script/script_health.h"
 #include "script/script_host.h"
-#include "script/script_mail.h"
-#include "script/script_mail_ask.h"
 #include "script/script_net.h"
 #include "time/timesync.h"
 
@@ -398,57 +396,8 @@ bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, 
 }
 void script_net_drop(void) { net_busy = false; }
 
-// sos.mail on core 0: a move takes three passes, its request copied and checked at the first, as
-// script_mail.c does.
-static unsigned mail_passes;
-uint16_t stub_mail_uid;
-static void whose_mail(uint16_t uid) {
-    if (uid != stub_mail_uid) {
-        fprintf(stderr, "a script asked for the mail of uid %u\n", uid);
-        abort();
-    }
-}
-size_t script_mail_list(const script_mail_req_t *q, uint8_t *out, size_t cap, const char **err) {
-    whose_mail(q->uid);
-    read_text(q->path);
-    *err = q->after % 2 ? "the folder was reset since" : NULL;
-    memset(out, 'm', cap);
-    return *err ? 0 : cap;
-}
-bool script_mail_move(const script_mail_req_t *q, uint8_t *out, size_t cap, size_t *len, const char **err) {
-    static script_mail_ask_t a;
-    static uint32_t count;
-    if (core1_stop_asked()) {
-        fprintf(stderr, "a stopped script's move goes on\n");
-        abort();
-    }
-    whose_mail(q->uid);
-    *len = 0;
-    *err = NULL;
-    if (!mail_passes) {
-        read_text(q->path);
-        if (!script_mail_unpack(&a, q->data, q->len, q->count)) {
-            *err = "not a request";
-            return true;
-        }
-        read_text(a.to);
-        count = q->count;
-    } else if (q->count != count) {
-        fprintf(stderr, "a move goes on for another request\n");
-        abort();
-    }
-    if (++mail_passes < 3)
-        return false;
-    mail_passes = 0;
-    memset(out, 'm', cap);
-    *len = cap;
-    return true;
-}
-void script_mail_drop(void) { mail_passes = 0; }
-bool stub_mail_moving(void) { return mail_passes; }
-
 int stub_held(void) {
-    return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy + !!mail_passes;
+    return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy;
 }
 
 // --- the card ----------------------------------------------------------------------------------------

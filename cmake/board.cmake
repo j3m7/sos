@@ -48,7 +48,7 @@ else()
     set(SOS_HAVE_FILES 0)
 endif()
 # Update slots (docs/design/ota.md §3): always on the Plus 2 W; on the Pico 2 W with SOS_OTA, whose
-# slots of 2,016 KB hold only an image built for size and without MAIL (the `pico2w-ota` preset).
+# slots of 2,016 KB hold only an image built for size (the `pico2w-ota` preset).
 option(SOS_OTA "Pico 2 W: two update slots, and `update`" OFF)
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     set(SOS_SLOTS slots_16mb.h)

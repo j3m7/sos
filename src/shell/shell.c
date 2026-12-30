@@ -150,9 +150,6 @@
 #include "time/tzzone.h"
 #include "tls/certstore.h"
 #include "tls/tls_cmd.h"
-#if SOS_HAVE_MAIL
-#include "mail/mail_cmd.h"
-#endif
 #if SOS_HAVE_HTTPD
 #include "httpd/httpd_cmd.h"
 #endif
@@ -488,9 +485,6 @@ static void cmd_help(shell_t *sh) {
     tar_help(sh);
     unzip_help(sh);
     pkg_help(sh);
-#endif
-#if SOS_HAVE_MAIL
-    mail_help(sh);
 #endif
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
@@ -1126,14 +1120,6 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         size_t before = stackmon_repaint();
         shell_printf(sh, "stack: peak was %u of %u bytes; counting again from %u\n",
                      (unsigned)before, (unsigned)stackmon_size(), (unsigned)stackmon_peak());
-        return;
-    }
-    // The next mail sync's own peak, without its TLS login's (decision 27, mail_cmd.c).
-    if (!strcmp(w1, "stack") && w2 && !strcmp(w2, "sync") && !w3) {
-        stackmon_arm();
-        shell_printf(sh, "stack: the next mail sync counts its own peak from its login's end and "
-                         "says it at its end (peak so far %u of %u bytes)\n",
-                     (unsigned)stackmon_peak(), (unsigned)stackmon_size());
         return;
     }
 #ifdef SOS_STACK_TRACE
@@ -3452,9 +3438,6 @@ static const shell_cmd_t *const command_tables[] = {commands, console_commands, 
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,
                                                       unzip_commands, pkg_commands,
-#endif
-#if SOS_HAVE_MAIL
-                                                      mail_commands,
 #endif
 #if SOS_HAVE_HTTPD
                                                       httpd_commands,

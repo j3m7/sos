@@ -37,7 +37,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   §8.1): `shell_set_user()` after the bind, the user's home as its working directory, the
   user's credential from `files_cred()`; a root entry's runner is root's (never the console's:
   `io->unattended`, so it never takes another shell's idle question, and records name it
-  "scheduled entry N"). Nothing in cron or mail treats the runner as "nobody" any more;
+  "scheduled entry N"). Nothing in cron treats the runner as "nobody" any more;
   `reboot` and `poweroff` are plain root's (`cron_restart_allowed()`), and Lua's `sos.reboot`
   and `sos.dmesg` ask `script_started_by_schedule_or_boot()`, which counts the runner only when it
   is root's.

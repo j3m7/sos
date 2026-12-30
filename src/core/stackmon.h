@@ -23,12 +23,6 @@ size_t stackmon_room(void);
 // boot, so that stackmon_peak() then reports the deepest point reached from here on. Returns the
 // peak before. Interrupts are off while it paints.
 size_t stackmon_repaint(void);
-// `mem stack sync` (docs/design/ext4.md §12, decision 27): a one-shot request that the next
-// `mail sync` repaints the stack when its login is done (stackmon_repaint()), so that the peak it
-// prints at its end is the sync's own, without the TLS login's. stackmon_arm() asks; the sync's
-// command takes the request with stackmon_take_arm() (true once, then false until armed again).
-void stackmon_arm(void);
-bool stackmon_take_arm(void);
 #endif
 
 #ifdef SOS_STACK_TRACE

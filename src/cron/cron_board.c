@@ -29,9 +29,6 @@
 #include "lua/lua_lang.h"
 #include "script/script_host.h"
 #endif
-#if SOS_HAVE_MAIL
-#include "mail/mime_view.h"
-#endif
 
 // POWMAN scratch 5: glitchdet.c owns 0-4 (its comment lists who has the others).
 #define REG_MARKER (powman_hw->scratch[5])
@@ -186,9 +183,6 @@ cron_core1_t cron_port_core1(void) {
 }
 
 void cron_port_shell_gone(shell_t *sh) {
-#if SOS_HAVE_MAIL
-    mime_view_forget(sh);
-#endif
 #if SOS_HAVE_LUA
     script_host_forget(sh);
 #endif

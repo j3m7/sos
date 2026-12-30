@@ -27,9 +27,8 @@ STORAGE = re.compile(r"^(src/(fs|files|mail)|config/lwext4|tests|lib)/")
 CMAKE = "tests/CMakeLists.txt"
 # Lines there that can change how the sweeps are built or run. Another suite's ext4 twin can't.
 CMAKE_LINES = re.compile(r"^[-+](?![-+]{2} )"
-                         r"(?!sos_ext4_twin\(test_(?!stage|mail_sync|mail_change|mail_reader))"
-                         r".*(sweep|ext4|sos_split_test|test_stage|mail_sync|"
-                         r"mail_change|mail_reader|"
+                         r"(?!sos_ext4_twin\(test_(?!stage))"
+                         r".*(sweep|ext4|sos_split_test|test_stage|"
                          r"add_compile_(definitions|options)|add_link_options)", re.M | re.I)
 
 

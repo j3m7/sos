@@ -49,7 +49,7 @@ ssh <device-ip>
   is kept for root: ordinary users hold at most 2 sessions on a Pico 2 W, and 3 shells and 2 SFTP
   sessions on a Plus 2 W. There, a shell too many is told so and closed, and for a third SFTP
   session the client says "subsystem request failed". With work in all six at once memory gets
-  short: `gzip`, `tar czf` and Lua scripts may be refused, and a TLS connection (mail, `https`) can
+  short: `gzip`, `tar czf` and Lua scripts may be refused, and a TLS connection (a program's, `https`) can
   be too. Each session gets its own shell, separate from the others and from the USB console.
 - Connections that don't log in can't hold the server. A connection has 30 s to log in, but
   only 5 s once another connection has been refused while it is still logging in (someone is

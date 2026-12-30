@@ -4,7 +4,7 @@ SOS is firmware that turns a Raspberry Pi Pico 2 W (or a Pimoroni Pico Plus 2 W)
 headless computer you use over Wi-Fi. You log in with SSH, and from the shell you can:
 - work with files on an encrypted microSD card;
 - download over HTTPS;
-- read and send e-mail (on the Pico Plus 2 W);
+- read and send e-mail (on the Pico Plus 2 W, with a program);
 - talk to the other people logged in;
 - log in to other machines and copy files to and from them;
 - publish web pages from the card;
@@ -37,7 +37,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   copy files to and from it. `ssh-keygen` makes your key, which stays sealed on the board, and
   hosts are checked against your own list of known hosts.
 - **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
-  (`key add <user>`), a home directory and their own mail accounts. Files have owners and modes
+  (`key add <user>`), a home directory and their own saved secrets. Files have owners and modes
   (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.
   Groups (`group`) share files between users, and can limit who may run Lua.
 - **Files on the SD card:**
@@ -64,13 +64,10 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - routes of its own (`route`): through another router, or nowhere.
 - **Web server:** `httpd` serves pages from users' `~/public_html` and root's `/var/www`, over
   plain HTTP and to anyone on the network. It is off until root turns it on.
-- **E-mail (Pico Plus 2 W):** IMAP and SMTP accounts over TLS, each owned by one user. You can:
-  - copy mail to the card, then read, flag, move and delete it, in a full-screen reader
-    (`mail`) or with one command at a time. The reader also browses folders, tags messages to
-    change them together, and limits the list to those that match;
-  - write, reply to and send plain-text mail.
-
-  Account passwords are stored sealed under the board's key.
+- **E-mail (Pico Plus 2 W):** [`pmail`](apps/mail/README.md), a program the firmware doesn't
+  hold: build or install it on the board. It syncs IMAP accounts to the card over TLS, reads mail
+  in a full-screen reader, and writes, replies to and sends it. The firmware keeps the password
+  (`secret add`) and sends it itself, so the program never sees it.
 - **Time:** a battery-backed RTC (on the Adalogger) keeps the time across power loss, and NTS
   (authenticated network time) checks it. Every stored time is UTC: file dates on the card,
   the logs, and what SFTP reports. Only what the shell prints is converted to your time zone,
@@ -82,7 +79,6 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   script:
   - read, write and list files, and read what is piped into it;
   - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;
-  - list the mail on the card and move messages between folders;
   - ask questions and draw a full screen with keys;
   - compute hashes, convert to and from base64 and JSON, and do dense linear algebra in C;
   - set timers, log, and read the clock and the board's health.
@@ -124,10 +120,10 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Small:**
   - The firmware image takes 2.2 to 2.3 MB of the Pico 2 W's 4 MB flash.
   - The shared heap is about 370 KB. Each subsystem's share is shown by `mem` and documented in
-    [system.md](docs/system.md). On a Pico Plus 2 W, Lua scripts, mail sync, archives
+    [system.md](docs/system.md). On a Pico Plus 2 W, Lua scripts, archives
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
-  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua, mail,
+  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua,
     the web server, WireGuard and native programs can be left out; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
@@ -168,7 +164,7 @@ slot:
 | Pimoroni Pico Plus 2 W | RP2350B | 16 MB | 8 MB | `plus2w`, `plus2w-release` |
 
 Without an Adalogger (the `pico2w-none` and `plus2w-none` presets and their `-release` twins), a
-board has no card and no RTC: no files, mail or web server, and the time comes from NTS at each
+board has no card and no RTC: no files or web server, and the time comes from NTS at each
 boot ([docs/design/board-plus2w.md](docs/design/board-plus2w.md),
 [docs/design/build-targets.md](docs/design/build-targets.md)).
 
@@ -209,7 +205,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 
 | Topic | |
 |---|---|
-| [Apps](apps/README.md) | a directory each: a text browser, aircraft geometry and analysis, mail rules, Tetris, the C compiler's command; installing them on a board |
+| [Apps](apps/README.md) | a directory each: a text browser, aircraft geometry and analysis, mail, Tetris, the C compiler's command; installing them on a board |
 | [Programs in C](sdk/README.md) | the C library, building the compiler that runs on a Pico Plus 2 W, example programs |
 | [Building, flashing and testing](docs/building.md) | software stack, setup, build presets, flashing, unit and hardware tests |
 | [Console and configuration](docs/configuration.md) | the serial console, `setup`, Wi-Fi and keys, the console password, provisioning a board from a file |
@@ -219,7 +215,7 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), time zones, RTC calibration |
 | [TLS and HTTPS](docs/tls.md) | trusted root certificates and adding one (`tls roots add`), the HTTPS client, downloading files (`fetch`) |
 | [Editor, pager and manual pages](docs/editor.md) | `edit`, `more` and `\| more`, `man` and installing the pages |
-| [Lua scripts](docs/lua.md) | running scripts, also by name, autorun, the `sos` library, modules, HTTPS and mail from Lua |
+| [Lua scripts](docs/lua.md) | running scripts, also by name, autorun, the `sos` library, modules and HTTPS from Lua |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
 | [Benchmarks](docs/benchmarks/README.md) | how fast each release is at logins, transfers, downloads, mail sync, file commands and Lua, per board |
 | [Design notes](docs/design/) | how each subsystem was designed and why: users and permissions, ext4, PSRAM, mail, the SSH client, the web server, WireGuard, the firewall, updates and more |

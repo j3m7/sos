@@ -1,7 +1,7 @@
 # Benchmarks, release by release
 
 How fast each release of SOS is at what a person waits for: an SSH login, a keystroke's echo, an
-SFTP transfer, a download, a mail sync, file commands on the card, Lua, a boot. One run of
+SFTP transfer, a download, file commands on the card, Lua, a boot. One run of
 `tools/board/bench.py` per release and board, kept here, and below a log of what changed from
 each release to the next.
 

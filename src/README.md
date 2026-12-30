@@ -21,7 +21,7 @@ subsystems is visible at the top of the file.
 | [`python/`](python/README.md) | MicroPython; only in the host tests so far |
 | [`cron/`](cron/README.md) | Scheduled tasks: the `cron` table, its tick, the runner that runs one task at a time with its output in the log |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |
-| [`mail/`](mail/README.md) | Email: the `mail` command (accounts so far), the IMAP session and login, the IMAP response parser and command builder, account files and sealed passwords, folder names (phases: #374) |
+| [`mail/`](mail/README.md) | Email code the mail program is built from: IMAP and SMTP sessions, the files of a folder, drafts, replies, MIME. No firmware code (#1865) |
 
 `main.c` sets everything up and runs the main loop.
 

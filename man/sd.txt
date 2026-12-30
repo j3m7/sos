@@ -38,7 +38,7 @@ DESCRIPTION
     too, and stay until the board restarts ('failed:' until the next such run).
     On an ext4 card its 'memory:' line is the file system's own:
     what it holds of its budget, its small blocks now and at most since boot,
-    and the SRAM it may still take, which mail counts before a sync or a send.
+    and the SRAM it may still take.
     Its 'cache:' line counts the small records of the blocks held in memory:
     those in the block set aside for them, and those made outside it because
     it was full.
@@ -47,7 +47,7 @@ DESCRIPTION
     'sd unmount' unmounts the card before it is taken out; refused while a
     file is open. The card then stays unmounted until 'sd mount' (root
     only) mounts it again: nothing else does, not a file command, SSH or
-    SFTP, a Lua script, mail, a TLS connection or the log files. They fail
+    SFTP, a Lua script, a TLS connection or the log files. They fail
     meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' as
     root mounts it again', and 'sd' says 'unmounted by hand'.
     'clocks sd <MHz>' sets the clock for the next mount; 'sd format' still
@@ -55,9 +55,7 @@ DESCRIPTION
     by default, so the board doesn't notice a swap: unmount, swap, then
     'sd mount'. Open files are a file command's, an SFTP transfer's, the
     pager's, a file a Lua script is reading (up to 2 s after its last
-    read), a file being saved (a man page, the time zone bundle, a mail
-    file) and mail's: a message being read, shown, saved from or replied
-    to, a draft being sent, and a sync's download or folder walk; the
+    read), a file being saved (a man page, the time zone bundle); the
     refusal says how many there are. 'tail -f' opens the file only to
     look, so it holds nothing and ends at the unmount.
 

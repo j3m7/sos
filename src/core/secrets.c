@@ -16,7 +16,7 @@
 #include "core/random.h"
 #include "core/seal.h"
 #include "fs/fs.h"
-#include "mail/mailkey.h"
+#include "core/mailkey.h"
 
 #define FORMAT     "SOS sealed secret 1\n"
 #define PATH_MAX_S 64                   // /var/conf/secrets/65535/ + a name + ".new"
@@ -27,7 +27,7 @@
 #define AAD_MAX    (sizeof FORMAT + 12 + 6 + SECRET_NAME_MAX + SERVERS_TEXT)
 
 _Static_assert(sizeof CARD_SECRETS + 1 + 5 + 1 + SECRET_NAME_MAX + 4 <= PATH_MAX_S, "paths fit");
-_Static_assert(MAIL_KEY_LEN == SEAL_KEY_LEN, "key sizes");
+_Static_assert(MAILKEY_LEN == SEAL_KEY_LEN, "key sizes");
 
 typedef struct {
     char host[SECRET_HOST_MAX + 1];     // lower case

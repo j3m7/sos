@@ -71,7 +71,7 @@ DESCRIPTION
     'tls roots approve' (below).
 
     TLS VERSIONS. SOS speaks TLS 1.3, and TLS 1.2 with a server that has
-    no TLS 1.3 (cdn.kernel.org, for one): 'http', 'fetch', mail, Lua's
+    no TLS 1.3 (cdn.kernel.org, for one): 'http', 'fetch', programs, Lua's
     sos.http and 'tls roots add' all do. Nothing older. When a connection
     ends up on TLS 1.2 the log says so ("tls: <host> has no TLS 1.3:
     connected with TLS 1.2"), 'http' shows it in its last line, and a
@@ -139,8 +139,8 @@ DESCRIPTION
     While the clock isn't set, certificate dates can't be checked: NTS's
     first key exchange accepts certificates whatever their dates (signatures
     and the host name are still checked) and logs it. Everything else that
-    uses TLS (fetch, http, Lua, mail) is refused until 'timectl sync' has set
-    the clock.
+    uses TLS (fetch, http, Lua, programs) is refused until 'timectl sync' has
+    set the clock.
 
     One question at a time, each kind by itself: while another shell has a
     'tls roots add' question open, a second 'tls roots add' says 'busy:

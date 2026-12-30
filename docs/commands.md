@@ -98,7 +98,7 @@ it completes names of globals and table fields ('string.fo'). Tab does nothing a
 other question.
 
 A command that asks a question keeps one question open at a time (the commands that change the
-configuration, 'key add', 'mail add', 'sd format', ...): a second asker is refused with 'busy:
+configuration, 'key add', 'user add', 'sd format', ...): a second asker is refused with 'busy:
 <who> has a question open: try again when it is answered' and how long until the question may be
 taken over. A question with nothing typed for 5 minutes is taken over by another root shell that
 asks for the same command: the first is cancelled as if Ctrl-C had been typed and told who took it
@@ -240,12 +240,6 @@ pasted are left out.
 |---|---|---|
 | `scp [-f] [-P <port>] <file>... [<user>@]<host>:[<path>]`<br>`scp [-f] [-P <port>] [<user>@]<host>:<file>... <path>` | any | copy files to and from another machine over SSH ([page](../man/scp.txt)) |
 | `sftp [-P <port>] [<user>@]<host>[:<dir>]` | any | look around on another machine and copy files, from a prompt ([page](../man/sftp.txt)) |
-
-## Mail
-
-| Command | Where | What it does |
-|---|---|---|
-| `mail`<br>`mail open <name> [<folder>]`<br>`mail accounts`<br>`mail add <name>`<br>`mail owner <user>/<name> <user>` *(root)*<br>`mail check <name>`<br>`mail folders <name>`<br>`mail sync <name> [<folder>]`<br>`mail list <name> [<folder>]`<br>`mail read [-r] <name> <n> [<folder>]`<br>`mail save <name> <n> <part> [-f] [<folder>]`<br>`mail flag <name> <n> seen\|unseen\|flagged\|unflagged [<folder>]`<br>`mail delete <name> <n> [<folder>]`<br>`mail move <name> <n> <to-folder> [<folder>]`<br>`mail compose <name> [<draft>]`<br>`mail drafts <name>`<br>`mail reply [-a] <name> <n> [<folder>]`<br>`mail send <name> <draft>`<br>`mail sent <name> server\|append`<br>`mail remove <name>`<br>`Every <name> is the caller's own account; root names another user's as`<br>`<user>/<name>, or <uid>/<name> for a user who is gone.` | any (marked forms: root) | e-mail accounts (IMAP over TLS) ([page](../man/mail.txt)) |
 
 ## Files and SD card
 

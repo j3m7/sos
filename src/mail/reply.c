@@ -6,10 +6,10 @@
 #include "mail/reply.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-#include "core/heaptag.h"
 #include "mail/mime.h"
 
 // --- addresses -----------------------------------------------------------------------------------
@@ -428,14 +428,14 @@ size_t mail_reply_head(const mail_reply_src_t *src, char *out, size_t cap,
     if (cap < MAIL_REPLY_HEAD_MAX)
         return 0;
     // Strings the head is built from, written to the caller's buffer, never to a file (psram.md §5)
-    head_work_t *w = heap_alloc_or_reclaim_in(HEAP_MAIL, HEAP_BULK, sizeof(*w));
+    head_work_t *w = malloc(sizeof(*w));
     if (!w) {
         info->oom = true;
         return 0;
     }
     buf_t b = {out, cap, 0};
     head_write(src, &b, info, w);
-    heap_release(HEAP_MAIL, w);
+    free(w);
     return b.len < cap ? b.len : 0;
 }
 

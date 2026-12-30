@@ -177,7 +177,8 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
 One raw-mode shell job (`shell_run_raw()`) that holds a stack of up to 4 views, so one
 full-screen program can open another (the pager on a message, the editor on a draft) and get
 back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
-the mail reader (#967) will be the first command to stack them.
+the firmware's mail reader, since removed, was the
+first command to stack them; the mail program's views do ([`sdk/view`](../../sdk/view/)).
 
 - **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
   host's messages go), and callbacks (`fsview_ops_t`): a key; a step once a pass while on top,
@@ -188,8 +189,8 @@ the mail reader (#967) will be the first command to stack them.
   (`KEY_ATTACHED`, the top view redrawn whole), a window change and the size answer. A new size
   goes to every view, so one uncovered later is already laid out for it. Ctrl-L stays a view's
   key: it asks the host for the size (`fshost_ask_size()`). A program may hold its views to
-  fewer rows than the terminal has (`fshost_max_rows()`: the mail reader's 65 on a board without
-  PSRAM, where each row of its list costs memory); the terminal below them stays blank.
+  fewer rows than the terminal has (`fshost_max_rows()`, for a board where each row of a list costs
+  memory); the terminal below them stays blank.
 - **Each pass** the host steps the top view, counts the console's held log messages for it, and
   sends as much of its frame as the channel takes. With the frame out and no work now, it makes
   the job's one wait (wake-on-event.md §3.4): the earliest of the view's own time, the terminal's
@@ -279,8 +280,7 @@ give back (`fsedit_discard()`), and `closed` isn't called.
   says so; save and open again for more. A text that leaves less than 1 KB of room in the heap,
   or is over its limit, is refused, with the sizes in `fsedit_why_t` and one wording for every
   client (`fsedit_why_text()`).
-- **The limit** is `EDITOR_MAX_TEXT` (128 KB; `mem limit edit` in a test build), or less if the client says so (the most a mail
-  body may be, say). A text with under 1 KB left to its limit opens with what is left.
+- **The limit** is `EDITOR_MAX_TEXT` (128 KB; `mem limit edit` in a test build), or less if the client says so. A text with under 1 KB left to its limit opens with what is left.
 - The view's block and the text's are zeroed when given back; a command takes the host's memory
   first (`fshost_new()`), so the text is sized with it gone.
 
@@ -299,7 +299,7 @@ program's goes to its **client** (`fslist_client_t`, every callback optional):
   then `list_spliced()` or `list_changed()`); it returns when it next has such work, as a
   view's step does. The host steps only the top view: under a message being read, neither the
   client's step nor a search runs.
-- **Work that must not pause** (decided with #1364, for the mail reader #967): the host keeps
+- **Work that must not pause** (decided with #1364): the host keeps
   stepping only the top view. A program whose list step drives something the user watches (the
   reader's sync, in the foreground) opens nothing on top while it runs: Enter and the keys that
   would open a view say "syncing: wait, or Ctrl-C stops it", with Ctrl-C bound to stop it.
@@ -368,7 +368,7 @@ save.
 
 - `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
   can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
-  as the shell that asked (`files_cred(sh)`; `man` and `mail read` pass their shell too).
+  as the shell that asked (`files_cred(sh)`; `man` passes its shell too).
   Reads happen inside the job's step, so a search through a large file holds the main loop for
   as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
 - **Memory:** about 20 KB while it runs on an 80-column terminal (5 KB more on the widest),
@@ -386,8 +386,8 @@ save.
   more to show than a screen (the manual pages, once there are some; nothing calls it yet).
   `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).
 - **On top of another view** (`edit_view_file_show()`, `fspager.h`), as `fsedit_show()` is to
-  `fsedit_run()`: a program that is already running a host (the mail reader's list, which
-  shows a message) opens the pager on a file of the card over its current view, from that
+  `fsedit_run()`: a program that is already running a host (a list that shows one of its
+  rows) opens the pager on a file of the card over its current view, from that
   view's key or step. It is the same view `more` runs, reading the file as the host's shell
   does, with a **client** (`fspager_client_t`, both callbacks optional) that `more`, `man` and
   the pipe pager don't have:
@@ -440,8 +440,8 @@ at the widest: the row scratch and the terminal buffer) plus the frame shown and
 way: two captures,
 so up to 2 × rows × (cols + 1), 32 KB at most.
 
-The capture is not watch's alone: a view that runs the shell's work under its screen (the mail
-reader's sync and render) uses the same machinery, started by `shell_capture_call(sh, fn, arg,
+The capture is not watch's alone: a view that runs the shell's work under its screen uses the same
+machinery, started by `shell_capture_call(sh, fn, arg,
 cap)` for a C entry in place of a command line (`shell_capture_start()` is the same two halves
 behind a line: open the block, launch the work with the host's job aside, park what it started).
 `shell_capture_feed()` puts the host's job (`sh->job.fn/arg/key`) aside around every step, so a
