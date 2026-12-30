@@ -191,6 +191,7 @@ static bool fake_dates_unchecked;   // what the next connection's stats will say
 static bool fake_refuse_dates;      // the next connection's handshake is refused on dates, unless
                                     // it asked for relax_dates
 static bool fake_untrusted;         // the next connection's handshake finds no trusted root
+static const char *fake_unused;     // ... because the approved root list wasn't used
 static bool last_relax_dates;       // what the last connection asked for
 static unsigned exported;           // keys exported (both directions count)
 
@@ -239,6 +240,7 @@ tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o,
     }
     if (fake_untrusted)
         c->fails = c->stats.untrusted = true;
+    c->stats.roots_unused = fake_unused;
     const uint8_t proto[2] = {0, NTS_PROTOCOL_NTPV4}, aead[2] = {0, NTS_AEAD_AES_SIV_CMAC_256};
     put_record(c, NTS_KE_NEXT_PROTOCOL, true, proto, 2);
     put_record(c, NTS_KE_AEAD, false, aead, 2);
@@ -730,6 +732,11 @@ TEST(no_trusted_root_says_what_to_run) {
     host[sizeof(host) - 1] = '\0';
     CHECK_EQ(run_sync(host, &error), NTS_SYNC_FAILED);
     CHECK(error && strstr(error, "hhh:4460' as root") != NULL);
+    // An approved list that wasn't used: the connection's own words, not the advice (#1831).
+    fake_unused = "no SD card";
+    CHECK_EQ(run_sync("u.example", &error), NTS_SYNC_FAILED);
+    CHECK(error && !strstr(error, "tls roots add"));
+    fake_unused = NULL;
     fake_untrusted = false;
 }
 

@@ -278,12 +278,14 @@ static cert_t load(const char *name) {
 
 static cert_t root_a, inter_a, dev_n, evil_n, ku_n;
 
+static const char *unused;               // what the last certstore_load() said
+
 // wolfSSL's verdict on `cert` with the CAs certstore_load() put in a new context.
 static int verify_with_card(const cert_t *cert, unsigned *loaded) {
     WOLFSSL_CTX *ctx = wolfSSL_CTX_new(wolfTLSv1_3_client_method());
     if (!ctx)
         return -1;
-    *loaded = certstore_load(ctx, false);
+    *loaded = certstore_load(ctx, false, &unused);
     WOLFSSL_CERT_MANAGER *cm = wolfSSL_CTX_GetCertManager(ctx);
     int r = wolfSSL_CertManagerVerifyBuffer(cm, cert->der, (long)cert->len, WOLFSSL_FILETYPE_ASN1);
     wolfSSL_CTX_free(ctx);
@@ -490,6 +492,34 @@ TEST(load_skips_device_cert_approved_before) {
     logged[0] = '\0';
     CHECK(verify_with_card(&evil_n, &loaded) != WOLFSSL_SUCCESS);
     CHECK(strstr(logged, "skipped") == NULL);
+}
+
+// #1831: an approved file whose roots aren't in use says why, for the message of a connection that
+// fails for want of a root; one that is used, or none approved, says nothing.
+TEST(load_says_why_the_list_is_unused) {
+    const char *names[] = {"root_a", "dev_n", NULL}, *none[] = {"dev_n", NULL};
+    unsigned loaded;
+    memset(config.certs_hash, 0, sizeof(config.certs_hash));
+    card_put(names);
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK(unused == NULL);                              // not approved
+    pin_as_is();
+    CHECK_EQ(verify_with_card(&inter_a, &loaded), WOLFSSL_SUCCESS);
+    CHECK(unused == NULL);                              // used, one certificate skipped
+    card_put(none);
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK(unused && !strcmp(unused, "changed since approval"));
+    pin_as_is();
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK(unused && !strcmp(unused, "no certificate in it can be used"));
+    CHECK(unused && strlen(unused) <= CERTSTORE_UNUSED_MAX);
+    card_write(0);
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK(unused && !strcmp(unused, "empty"));
+    card_remove();
+    CHECK(verify_with_card(&inter_a, &loaded) != WOLFSSL_SUCCESS);
+    CHECK(unused && !strcmp(unused, "no such file"));
+    CHECK_EQ(loaded, 0);
 }
 
 // #487: approve names why a root can't be used; one that expired after approval is skipped
@@ -771,6 +801,7 @@ int main(void) {
     RUN(approve_refuses_no_keycertsign);
     RUN(approve_serial_zero_root);
     RUN(load_skips_device_cert_approved_before);
+    RUN(load_says_why_the_list_is_unused);
     RUN(approve_names_expired);
     RUN(approve_clock_not_set);
     RUN(load_skips_expired);

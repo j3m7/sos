@@ -210,13 +210,16 @@ static uint8_t *parse(uint8_t *file, size_t len, certbundle_cert_t *certs, size_
     return *count ? file : NULL;
 }
 
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused) {
     uint8_t *file;
     size_t len;
     const char *why = NULL;
     certs_state_t st = read_checked(&file, &len, &why);
+    *unused = NULL;
     if (st != ST_OK) {
         note(st, why, 0, NULL);
+        if (st != ST_NOT_APPROVED)
+            *unused = st == ST_CHANGED ? "changed since approval" : why;
         return 0;
     }
     static certbundle_cert_t certs[CERTBUNDLE_MAX_CERTS];
@@ -239,6 +242,8 @@ unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok) {
     if (!der && !why)
         why = "no certificates";
     note(der ? ST_OK : ST_UNREADABLE, why, loaded, &sk);
+    if (!loaded)
+        *unused = der ? "no certificate in it can be used" : "its certificates can't be read";
     return loaded;
 }
 

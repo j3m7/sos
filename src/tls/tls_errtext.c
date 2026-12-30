@@ -87,6 +87,11 @@ void tls_error_format(char *out, size_t cap, const char *what, int err, int aler
         snprintf(out, cap, "%s failed: wolfSSL error %d", what, err);
 }
 
+void tls_error_roots_unused(char *out, size_t cap, const char *what, int err, const char *why) {
+    snprintf(out, cap, "%s: the approved root list wasn't used (%s); see 'tls roots' (%d)", what, why,
+             err);
+}
+
 void tls_name_text(char *out, size_t cap, const char *s, size_t n) {
     size_t i = 0;
     for (; i < n && i < cap - 1 && s[i]; i++) {

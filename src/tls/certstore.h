@@ -23,8 +23,10 @@ struct WOLFSSL_CTX;
 // Add the approved SD roots to a TLS context. Returns how many were loaded: 0 when none are
 // approved (the card isn't touched then) or the file doesn't match its approval. Logs changes
 // of state (e.g. the file changed since approval) once, not per connection. `dates_ok`: the
-// roots' own dates are ignored (tls_load_root_ex()).
-unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok);
+// roots' own dates are ignored (tls_load_root_ex()). *unused: NULL, or when a file is approved and
+// none of its roots were loaded, why, in at most CERTSTORE_UNUSED_MAX characters ("no SD card").
+#define CERTSTORE_UNUSED_MAX 34
+unsigned certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused);
 
 // The SRAM certstore_load() takes at once, in one block, beyond the context: the approved file's
 // size (0: none approved, no card, or a file it won't read), or 0 when the PSRAM pool's largest
