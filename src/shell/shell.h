@@ -230,6 +230,7 @@ typedef struct {
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
     bool whole;                 // ... from shell_job_failed_whole(), now
+    bool misused;               // ... from shell_job_misused()
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -939,6 +940,13 @@ static inline void shell_job_failed_whole(shell_t *sh) {
     sh->job.whole = true;
     shell_job_failed(sh);
     sh->job.whole = false;
+}
+// The same for a line typed wrong for SOS, whose command did nothing: an option it doesn't have, a word
+// too many or missing, a value that isn't one. Not for a file that isn't there, no permission, memory or
+// card: those ran and failed. The command has said it and its usage (shell_eprintf()).
+static inline void shell_job_misused(shell_t *sh) {
+    sh->job.misused = true;
+    shell_job_failed(sh);
 }
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.

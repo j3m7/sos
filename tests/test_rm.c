@@ -529,9 +529,9 @@ TEST(rm_r_refusals_delete_nothing) {
     run("rm -r /nosuch");
     CHECK_OUT("rm: /nosuch: no such file\n");
     run("rm -x /t");
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("rm: -x: unknown option\nusage: rm [-rfv] <path>...\n");
     run("rm -r");                           // only options: still the usage (#987)
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("usage: rm [-rfv] <path>...\n");
     card_end();
 }
 

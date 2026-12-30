@@ -512,6 +512,28 @@ TEST(wc_counts_as_unix_wc) {
     CHECK_STR(run("wc", "caf\xc3\xa9 ol\xc3\xa9\n"), "1 2 11\n");   // bytes, not characters
 }
 
+// As GNU's: lines, words, bytes, in that order whatever the options' order.
+TEST(wc_shows_the_counts_asked_for) {
+    CHECK_STR(run("wc -l", "x y\nz"), "1\n");
+    CHECK_STR(run("wc -w", "x y\nz"), "3\n");
+    CHECK_STR(run("wc -c", "x y\nz"), "5\n");
+    CHECK_STR(run("wc -cl", "x y\nz"), "1 5\n");
+    CHECK_STR(run("wc -c -w -l", "x y\nz"), "1 3 5\n");
+}
+
+TEST(head_and_tail_take_options) {
+    CHECK_STR(run("head -n 2", "a\nb\nc\n"), "a\nb\n");
+    CHECK_STR(run("head -2", "a\nb\nc\n"), "a\nb\n");
+    CHECK_STR(run("tail -n2", "a\nb\nc\n"), "b\nc\n");
+    CHECK_STR(run("tail -2", "a\nb\nc\n"), "b\nc\n");
+    CHECK_STR(run("head -n 0", "a\nb\nc\n"), "");
+    CHECK_STR(run("tail -n 0", "a\nb\nc"), "");
+    CHECK(open_stages("head -n 0"));
+    pipe_write(&p, "a", 1);                     // the command ends at once
+    CHECK(p.done);
+    pipe_close(&p);
+}
+
 TEST(stages_chain) {
     CHECK_STR(run("grep o | head 2", "one\ntwo\nthree\nfour\n"), "one\ntwo\n");
     CHECK_STR(run("head 2 | wc", "one two\nthree\nfour\n"), "2 3 14\n");
@@ -548,11 +570,17 @@ TEST(stages_that_do_not_parse_say_why) {
         {"grep -v -n", "usage: <command> | grep"},
         {"grep 01234567890123456789012345678901234567890123456789012345678901234",
          "grep: the text is longer than 64 bytes\n"},
-        {"head x", "usage: <command> | head [<lines>]"},
+        {"head x", "usage: <command> | head [-n <lines>]"},
         {"head 0", "usage: <command> | head"},
         {"head 1000000", "usage: <command> | head"},
-        {"tail -3", "usage: <command> | tail"},
-        {"wc -l", "usage: <command> | wc\n"},
+        {"head 5 6", "usage: <command> | head"},
+        {"head -n 5 6", "usage: <command> | head"},
+        {"head -c 5", "head: -c: unknown option\n"},
+        {"head -n x", "head: x: not a number from 0 to 999999\n"},
+        {"tail -n", "tail: -n: a value is missing\n"},
+        {"tail -n +3", "tail: +3: not a number from 0 to 999999\n"},
+        {"wc -x", "wc: -x: unknown option\n"},
+        {"wc x", "usage: <command> | wc [-lwc]\n"},
         {"more x", "usage: <command> | more\n"},
         {"more | wc", "more: only at the end of the line\n"},
         {"head | wc | tail | head | grep x", "grep: 4 filters in a line at most\n"},
@@ -560,15 +588,17 @@ TEST(stages_that_do_not_parse_say_why) {
     };
     size_t used = heap_tag_used(HEAP_EDIT);
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        out[out_len = 0] = '\0';
         if (open_stages(bad[i].stages)) {
             fprintf(stderr, "  \"%s\" parsed\n", bad[i].stages);
             CHECK(false);
             pipe_close(&p);
             continue;
         }
-        if (strncmp(said, bad[i].says, strlen(bad[i].says)))
-            fprintf(stderr, "  \"%s\" said \"%s\"\n", bad[i].stages, said);
-        CHECK(!strncmp(said, bad[i].says, strlen(bad[i].says)));
+        const char *what = said[0] ? said : out;    // printed, or a message (shell_eprintf())
+        if (strncmp(what, bad[i].says, strlen(bad[i].says)))
+            fprintf(stderr, "  \"%s\" said \"%s\"\n", bad[i].stages, what);
+        CHECK(!strncmp(what, bad[i].says, strlen(bad[i].says)));
         CHECK(p.first == NULL && p.sink == PIPE_SINK_TERMINAL);
     }
     CHECK_EQ(heap_tag_used(HEAP_EDIT), used);   // what parsed before the bad stage is freed
@@ -861,6 +891,8 @@ TEST_MAIN(
     RUN(tail_keeps_the_last_lines);
     RUN(tail_evicts_whole_lines_at_the_ring_cap);
     RUN(wc_counts_as_unix_wc);
+    RUN(wc_shows_the_counts_asked_for);
+    RUN(head_and_tail_take_options);
     RUN(stages_chain);
     RUN(close_drops_what_is_held);
     RUN(stages_that_do_not_parse_say_why);

@@ -2,7 +2,7 @@ NAME
     du - the size of directory trees on the card
 
 SYNOPSIS
-    du [-s] [-b] [<path>...]
+    du [-shb] [<path>...]
 
 DESCRIPTION
     Adds up a directory tree, depth first: a line for each directory, its
@@ -11,10 +11,10 @@ DESCRIPTION
           103 KB    224 KB  /dut/dir01/inner
           104 KB    3.2 MB  /dut/dir01 (100 files, 2 directories)
     Without a path, the working directory. -s prints only each path's own
-    line; -b gives exact byte counts instead of KB, MB and GB (for
-    scripts). A file as the path gets its one line. du has no limit of its
-    own on the number of paths; a line's patterns have one (man intro,
-    PATTERNS).
+    line; -b gives exact byte counts instead of KB, MB and GB (for scripts);
+    -h is KB, MB and GB, as without it. A file as the path gets its one line.
+    du has no limit of its own on the number of paths; a line's patterns have
+    one (man intro, PATTERNS).
 
     The first figure is the bytes in the files. The second is the space
     they take on the card, which is what 'sd' counts free: each file

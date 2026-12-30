@@ -30,7 +30,8 @@ static unsigned stuck_row = ROWS;       // a cell of it never takes
 static uint32_t stuck_bit;
 static unsigned seed = 1;
 static bool no_random;                  // the self-checks allow no new keys
-static unsigned refuse_row = ROWS;      // its next write is refused, once
+static unsigned refuse_row = ROWS;      // its next writes are refused, `refusals` of them
+static unsigned refusals = 1;
 static bool (*fence)(unsigned row, uint32_t old, uint32_t bits);
 
 static uint32_t rnd(void) { seed = seed * 1103515245u + 12345u; return seed >> 8; }
@@ -50,7 +51,10 @@ static bool program(unsigned row, uint32_t bits) {
     if (!p)
         return true;
     if (row == refuse_row) {
-        refuse_row = ROWS;
+        if (!--refusals) {
+            refuse_row = ROWS;
+            refusals = 1;
+        }
         return false;
     }
     if ((otp[row] & ~bits) || !roototp_secure_can_write(otp[SECURE_LOCK1_ROW(page)]))
@@ -485,6 +489,61 @@ TEST(two_cuts_around_the_new_secret) {
         }
 }
 
+TEST(waiting_says_for_what) {
+    char text[SHREDRUN_WAITING_MAX];
+    shred_report_t rep;
+    for (unsigned kind = 0; kind < 2; kind++) {
+        board(true, true);
+        begin(0);
+        if (kind == 0)
+            no_random = true;
+        else
+            refuse_row = ROOTOTP_ROW(1, 0);
+        CHECK(start(&rep) && rep.again);
+        no_random = false;
+        shredrun_waiting(text, &rep, NULL);
+        CHECK(strstr(text, "waits for a new root secret"));
+        CHECK(strstr(text, kind ? "A write to the chip didn't take." : "no good random numbers for it."));
+        shredrun_waiting(text, &rep, "crypto-ssh");
+        CHECK(strstr(text, "has failed: crypto-ssh."));
+    }
+}
+
+// What the console says at the end is what the board can do then.
+TEST(the_ending_is_true) {
+    shred_report_t rep;
+    uint8_t s[32];
+    for (unsigned secured = 0; secured < 2; secured++) {
+        board(secured, true);
+        begin(0);
+        CHECK(start(&rep));
+        CHECK(!rep.no_keys && strstr(shredrun_ending(&rep), "run `setup`"));
+    }
+    board(true, true);                      // the old secret's marker, refused twice
+    begin(0);
+    refuse_row = ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW);
+    refusals = 2;
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && rep.no_keys && !rep.again && !secret(s));
+    CHECK(!strstr(shredrun_ending(&rep), "Done") && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
+    destroyed();
+    // The same on an open board that has a secret in OTP.
+    board(true, true);
+    begin(0);                               // its record has the secret's key all the same
+    console_only = false;
+    refuse_row = ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW);
+    refusals = 2;
+    CHECK(start(&rep));
+    CHECK(rep.no_keys && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
+    // One whose page was locked for good keeps its secret and works on.
+    board(true, true);
+    otp[SECURE_LOCK1_ROW(4)] |= 0x3d3d3d;
+    begin(0);
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && !rep.no_keys && secret(s));
+    CHECK(strstr(shredrun_ending(&rep), "run `setup`"));
+}
+
 // Page 4 spent (a `secure` cut short), the secret in page 5.
 static void board_with_spent_page(void) {
     rootburn_report_t rep;
@@ -536,6 +595,8 @@ TEST(a_cut_with_a_spent_page) {
 TEST_MAIN(
     RUN(no_new_secret_the_first_time);
     RUN(two_cuts_around_the_new_secret);
+    RUN(waiting_says_for_what);
+    RUN(the_ending_is_true);
     RUN(a_cut_with_a_spent_page);
     RUN(from_start_to_end);
     RUN(a_cut_in_every_write);

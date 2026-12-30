@@ -286,11 +286,13 @@ void shred_board_finish(const shell_io_t *io) {
         }
         wait_unplugged(r.lock_failed, ".\nThe data is gone, but the board still starts.");
     }
-    if (r.again)
-        wait_unplugged("", "The data is gone, but without a new root secret this board can't be used.");
+    if (r.again) {
+        char text[SHREDRUN_WAITING_MAX];
+        shredrun_waiting(text, &r, health_gate(HEALTH_GATE_KEYS));
+        wait_unplugged("", text);
+    }
     report_save(&r);
-    say(r.locked_out ? "Done, but without a root secret this board can't be used again.\n"
-                     : "Done. Restarting: run `setup` to use the board again.\n");
+    say(shredrun_ending(&r));
     sleep_ms(200);
     shred_board_restart();
 }

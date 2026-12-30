@@ -717,7 +717,7 @@ the name a URL suggests, `path_name_check()`) are host tested and fuzzed (`fuzz_
 
 ## Ping
 
-`ping.c` runs `ping <host> [<count>]` (`docs/commands.md`) as a shell job, from any shell.
+`ping.c` runs `ping [-c <count>] <host>` (`docs/commands.md`) as a shell job, from any shell.
 `ping_msg.c` holds the parts without lwIP: the arguments, the echo request and the check of a
 reply, and the statistics and their text (pure C, host tested).
 

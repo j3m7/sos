@@ -24,6 +24,9 @@ void files_help(shell_t *sh);
 // directory); messages start with `who` (the calling command's name).
 void files_cat(shell_t *sh, const char *who, const char *arg);
 
+// An option word `cmd` can't take (options.h: `why`), then its usage: the command has failed.
+void files_bad_option(shell_t *sh, const char *cmd, const char *why, const char *usage);
+
 // A job's own copy of names (argv lives only as long as the command's line): one HEAP_FILES
 // block, names[n] NULL, freed with heap_release(HEAP_FILES, ...). NULL when out of memory.
 char **files_copy_names(int n, const char *const *names);
