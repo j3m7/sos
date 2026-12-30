@@ -273,6 +273,57 @@ TEST(one_after_the_other) {
     CHECK_EQ(calls, 0);
 }
 
+static void asks_again(const char *name, const ip_addr_t *a, void *arg) {
+    CHECK(!strcmp(name, "one.example"));
+    answered(name, a, arg);
+    CHECK_EQ(dns_wifi_ask("again.example", answered, NULL), ERR_INPROGRESS);
+}
+
+// Asked from in an answer: behind who waits already, and without one too.
+TEST(asked_from_in_an_answer) {
+    for (int others = 0; others < 2; others++) {
+        setup();
+        CHECK_EQ(dns_wifi_ask("one.example", asks_again, NULL), ERR_INPROGRESS);
+        if (others)
+            CHECK_EQ(dns_wifi_ask("two.example", answered, NULL), ERR_INPROGRESS);
+        pass(50);
+        reply(&wifi, out.to, out.id, "one.example", 0, 0x01010101);
+        CHECK_EQ(calls, 1);
+        pass(50);
+        if (others) {
+            CHECK(!strcmp(out.name, "two"));
+            reply(&wifi, out.to, out.id, "two.example", 0, 0x02020202);
+            pass(50);
+        }
+        CHECK(!strcmp(out.name, "again"));
+        reply(&wifi, out.to, out.id, "again.example", 0, 0x03030303);
+        CHECK_EQ(calls, 2 + others);
+        CHECK_EQ(found, 0x03030303);
+        pass(3000);
+        CHECK_EQ(out.n, 2 + others);
+    }
+}
+
+static err_t third;
+static void asks_a_fourth(const char *name, const ip_addr_t *a, void *arg) {
+    answered(name, a, arg);
+    third = dns_wifi_ask("four.example", answered, NULL);
+}
+
+// The one that is answered still has its place while its callback runs.
+TEST(no_place_from_in_an_answer) {
+    setup();
+    CHECK_EQ(dns_wifi_ask("one.example", asks_a_fourth, NULL), ERR_INPROGRESS);
+    CHECK_EQ(dns_wifi_ask("two.example", answered, NULL), ERR_INPROGRESS);
+    CHECK_EQ(dns_wifi_ask("three.example", answered, NULL), ERR_INPROGRESS);
+    pass(50);
+    reply(&wifi, out.to, out.id, "one.example", 0, 0x01010101);
+    CHECK_EQ(third, ERR_MEM);
+    pass(50);
+    CHECK(!strcmp(out.name, "two"));
+    CHECK_EQ(dns_wifi_ask("four.example", answered, NULL), ERR_INPROGRESS);
+}
+
 TEST(whose_servers) {
     setup();
     CHECK_EQ(lwip_server(0), DNS1);
@@ -350,5 +401,6 @@ static void start(void) {
     netif_set_default(NULL);
 }
 
-TEST_MAIN(start(); RUN(over_wifi_whatever_the_routes); RUN(tries); RUN(one_after_the_other);
+TEST_MAIN(start(); RUN(over_wifi_whatever_the_routes); RUN(tries); RUN(one_after_the_other); RUN(asked_from_in_an_answer);
+          RUN(no_place_from_in_an_answer);
           RUN(whose_servers);)

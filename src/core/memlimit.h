@@ -33,6 +33,12 @@ typedef enum {
     MEMLIMIT_COUNT
 } memlimit_t;
 
+// The Pico 2 W's, for what a mounted card keeps, in PSRAM on the Plus 2 W: also for a Plus 2 W whose PSRAM
+// wasn't found, where it comes from the same SRAM (memlimit_for()). tar's paths need none: a run takes them
+// from SRAM only while the reserve stays free, and gives them back.
+#define MEMLIMIT_EXT4_CACHE_SMALL     8u
+#define MEMLIMIT_EXT4_BUDGET_SMALL    (64u * 1024u)
+
 // In SRAM. On the Plus 2 W this is an arena taken whole (docs/design/lua-arena.md §5.2): 128 KB
 // wouldn't start beside three SSH sessions; and scripts go to PSRAM there unless `lua -s`.
 #if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
@@ -71,8 +77,8 @@ typedef enum {
 #define MEMLIMIT_EXT4_CACHE_DEFAULT   64u
 #define MEMLIMIT_EXT4_BUDGET_DEFAULT  (512u * 1024u)
 #else
-#define MEMLIMIT_EXT4_CACHE_DEFAULT   8u
-#define MEMLIMIT_EXT4_BUDGET_DEFAULT  (64u * 1024u)
+#define MEMLIMIT_EXT4_CACHE_DEFAULT   MEMLIMIT_EXT4_CACHE_SMALL
+#define MEMLIMIT_EXT4_BUDGET_DEFAULT  MEMLIMIT_EXT4_BUDGET_SMALL
 #endif
 #define MEMLIMIT_EXT4_CACHE_MIN       2u
 #define MEMLIMIT_EXT4_CACHE_MAX       256u
@@ -140,5 +146,20 @@ static inline uint32_t memlimit_get(memlimit_t id) {
 }
 
 #endif
+
+// The limit on a board with or without a PSRAM pool (heap_pool_ready()): without one, the Pico 2 W's in
+// place of a default. Another set by hand (`mem limit`, test
+// builds) counts on both; the default's own value can't be told from none set.
+static inline uint32_t memlimit_default_for(memlimit_t id, bool psram) {
+    if (!psram && id == MEMLIMIT_EXT4_CACHE)
+        return MEMLIMIT_EXT4_CACHE_SMALL;
+    if (!psram && id == MEMLIMIT_EXT4_BUDGET)
+        return MEMLIMIT_EXT4_BUDGET_SMALL;
+    return memlimit_default(id);
+}
+static inline uint32_t memlimit_for(memlimit_t id, bool psram) {
+    uint32_t v = memlimit_get(id);
+    return v != memlimit_default(id) ? v : memlimit_default_for(id, psram);
+}
 
 #endif

@@ -88,7 +88,7 @@ DESCRIPTION
     mkdir offer directories only. After a '|' it completes the stage names
     (grep, head, ...). Tab reads the line as the shell does (QUOTING): a '|'
     or '>' inside quotes is text, and quoted words count as what they spell.
-    A name with a space (or a quote, '\', '|', '>') is inserted escaped:
+    A name with a space (or a quote, or one of \ | > < & ;) goes in escaped:
     'cat my' Tab gives 'cat my\ file.txt '; typed inside a quote it goes in as
     it is and the quote is left open for you to close: "cat 'my f" Tab gives
     "cat 'my file.txt". Case counts, as on the card itself (a name is its
@@ -151,9 +151,12 @@ DESCRIPTION
     Some commands also read a pipe: after a '|' they take what the command
     before writes, bytes and all ('cat f.bin | sha256sum', 'fetch <url> - |
     sha256sum'); up to three commands in a line. Their messages and errors
-    go to the terminal, not down the pipe. When one fails, the one after it
-    is told (sha256sum then prints no hash), and a '>' or tee file of the
-    line says it is incomplete. 'man <command>' says which read a pipe.
+    go to the terminal, not down the pipe. When one stops before its output's
+    end, the one after it is told (sha256sum then prints no hash), and a '>'
+    or tee file of the line is said to be incomplete. Not so when it only had
+    a bad result: 'sha256sum -c SUMS > report' with a file that differs
+    writes the whole report, and the line fails. 'man <command>' says which
+    read a pipe.
 
     What reaches the terminal is text, whatever the command: controls, escape
     sequences, invalid UTF-8 and invisible or bidi characters show as '.'. A
@@ -223,6 +226,13 @@ QUOTING
     quoted path is one argument however many spaces it holds, and 'cd a b'
     is two (a usage error).
 
+    A path that ends in '/' means a directory, as on Linux: 'cp notes backup/'
+    and 'cat notes/' are refused when backup and notes are files ('not a
+    directory'), and nothing is written by '> log/'. A '/.' or '/..' at the
+    end means the same. ('..' is taken off the path as text: 'x/../a' is 'a',
+    whether or not there is an x.) 'gzip', 'tar', 'unzip', 'pkg', 'make',
+    'python', 'native', a cron task's script, scp and sftp don't look at this.
+
     '|', '>' and '>>' are always the shell's (a pipe, a redirect) unless they
     are quoted or after a backslash. So quote text that holds them, or an
     apostrophe, or repeated spaces:
@@ -234,7 +244,16 @@ QUOTING
 
     Unquoted, 'wall don't' says "unmatched quote" and runs nothing, and a '>'
     in Lua code or an '->' in a message would write a file. Nothing else is
-    special but '~' (HOME) and wildcards (PATTERNS): no variables, ;, & or #.
+    special but '~' (HOME) and wildcards (PATTERNS): no variables, no #.
+
+    ';', '&&', '||', '<', '2>' and '>&' aren't supported. A line with one
+    outside quotes is refused and nothing of it runs: type one command a
+    line. As plain words they would be arguments, and 'rm a && cp b c' would
+    delete b and c. '&' works only as the last word of a line, after a space
+    ('man jobs'). In a text, a web address or Lua code, quote them:
+
+        http get 'https://example.com/?a=1&b=2'
+        lua -e 'x = 2; print(x < 3)'
 
 HOME
     A '~' that is a whole word, or starts one and has a '/' after it, is your

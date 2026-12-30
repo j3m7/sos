@@ -138,9 +138,8 @@ File SHA-256: 15:71:A0:3B:4B:28:5E:28:10:62:93:CD:24:14:B2:18:72:4C:9C:68:DA:87:
   loses time sync and Let's Encrypt sites when it gets newer firmware. Make a new one and put it on
   the board (`just provision-files <host> --replace-roots`, then `tls roots approve` as root), or run
   `tls roots add` for each.
-- **It replaces the board's file.** `mv` refuses a name that's taken, so on a board that has
-  `/var/conf/tls/roots.pem`, `rm` it first (as root); roots added there with `tls roots
-  add` go with it, unless your list names them.
+- **It replaces the board's file.** `mv` takes the place of a `/var/conf/tls/roots.pem` that is
+  there, and roots added there with `tls roots add` go with it, unless your list names them.
 - The same computer, CA package and list give the same file and hash each time. After an
   update of the CA package, run it again to see whether a listed root has gone.
 - **Checked against the board's TLS code.** The host tests (`just test -R root_bundle`) load
@@ -274,6 +273,10 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   (#687; `mem` shows it), 29.4 KB for most connections, 40.8 KB for an https `fetch`, the
   buffer alone for plain http. The message then says "in one piece". See also
   [what runs together in the heap](system.md#what-runs-together-in-the-heap).
+- The trusted roots are loaded for each connection and held until its handshake is done, about a
+  third of the file's size: 11 KB for the [starter bundle](#a-starter-bundle-from-your-computers-roots)'s
+  24, 22 KB for a file of 64 KB. A connection that is open and carrying data holds none of them. If
+  memory runs out while they load, the connection fails with "out of memory".
 - While a TLS connection is opening (DNS lookup, connect, handshake, up to its time limit),
   what the shell's buffers and Lua scripts must leave free grows by 64 KB for it, on top of
   the usual 64 KB reserve (#763): a capture or a script growing meanwhile can't take the room

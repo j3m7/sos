@@ -20,6 +20,10 @@ void cryptoheap_init(void);
 // Bytes the libraries hold in SRAM now (malloc_usable_size of each block).
 int64_t cryptoheap_in_use(void);
 
+// How many allocations of theirs have failed so far (it wraps). What a library then returns isn't
+// always its out-of-memory error, so a caller that must tell compares this before and after.
+uint32_t cryptoheap_refused(void);
+
 // One watcher, told the new total after each allocation or reallocation, and the usable size of
 // the block it made: TLS keeps each open connection's peak and largest block with it
 // (tls/tls.c). NULL: none. Returns the one it replaces.

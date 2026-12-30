@@ -31,6 +31,7 @@ typedef struct {
     int next, n;                // names[next] is being read, of n
     unsigned long want;         // lines from each
     bool failed;                // a file couldn't be read: the job ends as failed
+    bool cut;                   // ... though it is there and may be read: its lines are missing
     bool shown;                 // a file has been shown: a blank line before the next header
     bool follow;
     files_card_t card;          // the card mounted at the start: another one ends -f
@@ -89,8 +90,10 @@ static fs_err_t read_at(const fs_cred_t *who, tail_job_t *j, uint64_t pos, size_
 }
 
 static bool tail_end(tail_job_t *j, bool ok, shell_t *sh) {
-    if (!ok || j->failed)
+    if (!ok || j->cut)
         shell_job_failed(sh);
+    else if (j->failed)                     // a file that isn't there: the others are shown
+        shell_job_failed_whole(sh);
     heap_release(HEAP_FILES, (void *)j->names);
     heap_release(HEAP_FILES, j);
     return false;
@@ -115,6 +118,8 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     fs_err_t err = stat_at(who, j->path, &dir, &size);
     if (err == FS_OK && dir)
         err = FS_ISDIR;
+    else if (err == FS_OK && path_names_dir(j->name))
+        err = FS_NOTDIR;
     size_t got = 0;
     uint64_t from = 0;
     if (err == FS_OK) {
@@ -124,6 +129,7 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     if (err != FS_OK) {
         files_say(sh, true, "tail: ", j->name, ": ", fs_strerror(err), NULL);
         j->failed = true;
+        j->cut |= err != FS_NOENT && err != FS_NOPATH && err != FS_ISDIR && err != FS_NOTDIR && err != FS_ACCES;
         return LOAD_SKIPPED;
     }
     if (j->n > 1)

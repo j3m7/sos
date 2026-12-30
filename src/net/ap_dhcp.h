@@ -21,6 +21,11 @@ struct netif;
 // n has its address. clients: how many the chip takes. domain: what the names there end in. routes: the board
 // is their way to other networks. False: no
 // socket or memory for one.
+// Its tables, for as long as the network is to run: taken before the driver adds the interface, given back
+// after it removed it, both from the main loop and not under lwIP's lock. Calling either again is harmless.
+bool ap_dhcp_alloc(void);
+void ap_dhcp_free(void);
+
 bool ap_dhcp_open(struct netif *n, unsigned clients, const char *own_name, const char *domain,
                   bool routes);
 // Before n is removed: a socket left over could answer on another interface that gets its number.

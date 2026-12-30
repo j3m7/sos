@@ -80,10 +80,23 @@ static int hexval(char c) {
     return p ? (int)(p - hexd) : -1;
 }
 
-fs_owners_t owners_read(const uint8_t *ours) {
+// Why the last mount couldn't read /sys/owners (FS_OK: it could, or there is none).
+static fs_err_t unread;
+
+fs_err_t owners_unread(void) {
+    return unread;
+}
+
+// owners_read(), and in *why the failure that kept the file from being read: then what it says
+// isn't known, and FS_OWNERS_OTHER only closes the card. A directory or a file of another shape
+// under the name was read: it is no id of ours.
+static fs_owners_t read_owners(const uint8_t *ours, fs_err_t *why) {
+    *why = FS_OK;
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
-    if (!f)
+    if (!f) {
+        *why = FS_NOMEM;
         return FS_OWNERS_OTHER;
+    }
     char text[2 * OWNERS_ID_LEN + 2];
     size_t got = 0;
     fs_err_t err = fs_open(f, &FS_SYSTEM, CARD_OWNERS, FS_O_READ);
@@ -96,6 +109,8 @@ fs_owners_t owners_read(const uint8_t *ours) {
         fs_close(f);
     }
     heap_release(HEAP_FILES, f);
+    if (err != FS_ISDIR)
+        *why = err;
     // Exactly the id's 16 digits, and a newline.
     if (err != FS_OK || got != 2 * OWNERS_ID_LEN + 1 || text[2 * OWNERS_ID_LEN] != '\n' || !ours)
         return FS_OWNERS_OTHER;
@@ -105,6 +120,11 @@ fs_owners_t owners_read(const uint8_t *ours) {
             return FS_OWNERS_OTHER;
     }
     return FS_OWNERS_OURS;
+}
+
+fs_owners_t owners_read(const uint8_t *ours) {
+    fs_err_t why;
+    return read_owners(ours, &why);
 }
 
 // --- the repair -----------------------------------------------------------------------------
@@ -171,9 +191,10 @@ static fs_err_t user_dir(work_t *w, const char *path, uint16_t uid, const char *
                          const char *what, stage_say_fn fn, void *arg) {
     fs_err_t err = fs_stat(&FS_SYSTEM, path, &w->st);
     if (missing(err)) {
-        err = fs_mkdir_flags(&FS_SYSTEM, path, FS_O_PRIVATE);
-        if (err == FS_OK)
-            err = stage_put_right(&FS_SYSTEM, path, FS_MODE_DIR_PRIVATE, uid, NULL);
+        if (uid)
+            err = stage_make_user_dir(path, uid, uid);
+        else                                    // root's own are root's from the start
+            err = fs_mkdir_flags(&FS_SYSTEM, path, FS_O_PRIVATE);
         if (err == FS_OK)
             say(fn, arg, "owners: %s's %s %s made", who, what, path);
         else
@@ -273,8 +294,13 @@ static void sweep(work_t *w, const owners_user_t *users, unsigned n, stage_say_f
 
 fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsigned n,
                          stage_say_fn fn, void *arg) {
-    fs_owners_t o = owners_read(ours);
+    fs_owners_t o = read_owners(ours, &unread);
     fs_set_card_owners(o);
+    if (unread != FS_OK) {
+        say(fn, arg, "owners: %s can't be read (%s): root's alone until 'sd unmount', "
+                     "'sd mount'", CARD_OWNERS, fs_strerror(unread));
+        return o;
+    }
     if (o != FS_OWNERS_OURS) {
         say(fn, arg, "owners: not adopted, for root alone: %s",
             o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY);
@@ -629,6 +655,19 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
     if (!ours) {
         say(fn, arg, "adopt: this board has no configuration id (owner secret) to write");
         return OWNERS_ADOPT_FAILED;
+    }
+    // What the mount found may not be so: a card is taken only when its file reads, now, as
+    // another configuration's.
+    fs_err_t unreadable;
+    fs_owners_t now = read_owners(ours, &unreadable);
+    if (unreadable != FS_OK) {
+        say(fn, arg, "adopt: %s can't be read (%s): nothing was changed; 'sd unmount', 'sd mount' "
+                     "and look again", CARD_OWNERS, fs_strerror(unreadable));
+        return OWNERS_ADOPT_FAILED;
+    }
+    if (now == FS_OWNERS_OURS) {
+        say(fn, arg, "adopt: the card is this configuration's: 'sd unmount', 'sd mount'");
+        return OWNERS_ADOPT_ALREADY;
     }
     adopt_t *a = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*a));
     if (!a) {

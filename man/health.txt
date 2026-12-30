@@ -58,7 +58,9 @@ DESCRIPTION
                     boot: data can't be run, and the code and the interrupt
                     table can't be written, by the DMA either. FAIL if not
         stack       every minute: WARN when core 0's stack peak is over 75 %
-                    of its size, or core 1's of its 32 KB; FAIL over 90 %
+                    of its size, or core 1's of its 32 KB; FAIL over 90 %.
+                    With native programs core 1's is that of 4 KB or of a
+                    program's 2 KB, whichever is fuller
         heap        every minute: WARN under 64 KB free (back to PASS only
                     above 96 KB); FAIL under 16 KB (see 'mem')
         chip-temp   every minute: WARN over 70 C, FAIL over 85 C (the die's
@@ -90,7 +92,11 @@ DESCRIPTION
                     hour, FAIL at 30 (the chip isn't answering); WARN at 4 link
                     drops in a day not asked for ('wifi connect' doesn't
                     count), and after 30 minutes without a connection. SKIP
-                    while Wi-Fi isn't set up. 'wifi stats' gives the counts
+                    while Wi-Fi isn't set up, or the board runs only its own
+                    network. 'wifi stats' gives the counts
+        wifi-ap     the board's own network ('wifi ap'), in images that have
+                    it: WARN when it couldn't start (dmesg has the reason), or
+                    runs without its DHCP or DNS server. SKIP while it is off
         sd-bus      the SD card's SPI bus since the card was last started:
                     WARN on a read or write that failed after the driver's
                     retries ('sd check' it), FAIL at 10; WARN when a start
@@ -163,7 +169,8 @@ DESCRIPTION
     warning, the way back to PASS at notice. A board that stays healthy logs
     one line per boot: the summary of the boot checks. A FAIL also refuses
     what depends on the check: making keys (the root secret, the owner secret,
-    the SSH host key, an encrypted card, a console password's salt) or
+    the SSH host key, 'ssh-keygen', the passphrase of 'wifi ap', an
+    encrypted card, a console password's salt) or
     encrypting new data (saving the configuration). The refusal names the
     check, and the latest run counts: a check that passes again lifts it
     ('health run'). A refused configuration change fails its command.
@@ -204,7 +211,9 @@ ROOT ONLY
     other, and prints each result as it comes; 'health run <name>' runs one
     check. 'health full' runs every check, including the slow ones (ram,
     image, sd-check: about a second). Ctrl-C stops: the check being run keeps
-    its earlier result, those already done keep their new ones.
+    its earlier result, those already done keep their new ones. The background
+    checks wait for a run. One held for a minute, by Ctrl-Z or by a terminal
+    that doesn't read, is ended so that they go on.
 
 TEST BUILDS
     An image built with -DSOS_TEST_COMMANDS=ON has measurement commands for

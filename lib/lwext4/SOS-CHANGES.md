@@ -172,6 +172,18 @@ Found in review (#1513); offer upstream. `ext4_extent_remove_space()` did nothin
 lay in a hole, before the first extent or between two: a sparse file's blocks past it stayed
 mapped after a truncation, and leaked when the file was removed. It starts at the next extent now.
 
+### `src/ext4_extent.c`: which blocks are joined in one extent (`ext4_ext_insert_leaf()`)
+
+SOS's fix, a candidate for upstream.
+
+A new block joins the extent beside it when both are written, or both unwritten
+(`ext4_ext_can_append()`, `ext4_ext_can_prepend()`). An extent joined at its front starts at the new
+block, in the file and on the volume, and the keys in the index blocks above follow it, as they do for
+a new extent.
+
+`tests/test_ext4_joins.c`: files with holes and unwritten ranges made by e2fsprogs' `debugfs`,
+written at chosen and at random places and compared with a plain copy.
+
 ### `src/ext4.c`: a commit's error is returned
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-rm-name`); offer upstream.
@@ -308,8 +320,12 @@ refusal before any change (the budget's hook, a name that exists) leaves the car
 next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
 return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
 lets the mount go with `ext4_umount_drop()` (below) if it is set. `ext4_umount()` does the same
-itself when the device refuses writes, and returns `EROFS`: it would otherwise fail halfway and
-leave the mount registered.
+itself when the device refuses writes (it returns `EROFS`), and when the card fails the
+superblock's write, its last one (it returns that error): it would otherwise fail halfway and leave
+the mount registered.
+The next `ext4_mount()` took that one for its own, whatever card was in by then, and wrote the old
+card's superblock to it. A volume that isn't mounted is `ENODEV`. Offer upstream: letting go on
+that failure. The test is `an_unmount_whose_writes_fail_lets_go` in `tests/test_fs_ext4.c`.
 
 A full card mustn't count as an error. A create allocated its inode before finding no block for
 the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse
@@ -735,6 +751,42 @@ The buffer in which a split sorts the names is one block, as the names' offsets 
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
 
+### `src/ext4_dir_idx.c`: a full leaf is divided with the new name counted (`ext4_dir_dx_split_data()`)
+
+SOS's fix, a candidate for upstream.
+
+A leaf of a directory's index was divided where its names, in hash order, pass half of a block. A leaf
+can be too full for a name with less than that in it: after deletions its free bytes lie between the
+names, and none of the gaps is long enough. No place was found then, all names were copied to the new
+block, and they stayed in the old one as well: each was in the directory twice, though a listing
+showed it once, and the directory couldn't be removed once it was emptied. (The search also read
+the hash before the first one.) `sd check` finds such a directory ("a link count of 1, and 2 names
+found"), and `e2fsck` repairs it.
+
+The new name is now one of those that are divided, and the leaf is divided where the two parts are
+nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
+names of any length in blocks of 1 KB or more. The division also says which block the new name goes
+to. A leaf whose names are all gone, but whose empty entries are each too short (`e2fsck` clears names
+in place), isn't divided: it becomes one empty entry.
+
+`ext4_dir_dx_add_entry()` returned success when the name found no room after the division, which
+could happen in blocks of 1 KB. It now returns the first error, and gives all its blocks back.
+
+`tests/test_ext4_dir_names.c`: names of 1 to 255 bytes that come and go in one directory, in blocks
+of 4 KB and 1 KB, with the real hash (judged by `sd check` and `e2fsck`) and with one that many names
+share.
+
+### `src/ext4_dir_idx.c`: each block on the way through an index is there once
+
+The way to a name leads from the index's root through at most one node below it to a leaf. The walk
+now takes a node only if it isn't on the way already (`dx_path_has()`), and an addition only a leaf
+that isn't. A node on the way twice is a damaged index, as a wrong limit is; a leaf that is one of the
+nodes is `EIO`. Before an entry is put into a node, its count is compared with the size of a block
+(`dx_node_takes()`), and nothing is moved when there is no place for it. A lookup looks at no more
+leaves than the directory has blocks, as a listing does.
+
+`tests/test_ext4_dir_paths.c`; `tests/fuzz/corpus/ext4/seed-4k-clean-dir-node`.
+
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 
 SOS's fix, a candidate for upstream.
@@ -743,6 +795,19 @@ SOS's fix, a candidate for upstream.
 mount to the next. When a larger card had got so many files that it was past the last group of a
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
+
+### `src/ext4_dir_idx.c`: a read that fails isn't a damaged index
+
+SOS's fix, a candidate for upstream.
+
+`ext4_dir_dx_find_entry()` and `ext4_dir_dx_add_entry()` answered `EXT4_ERR_BAD_DX_DIR` for any
+failure on the way to a leaf, a failed read or no memory too, and their callers then cleared the
+directory's index flag for good: a directory of more than 64 blocks could no longer be read. The
+error is now passed on and the directory left as it is. An index that names a block the directory
+hasn't got is still damage (`dx_named_block()`). A failure on the way from one leaf to the next, among
+names that share a hash, is an error too; it was "no such name".
+
+`tests/test_ext4_dir_reads.c`.
 
 ### `src/ext4.c`, `include/ext4.h`: a file opened by its inode (`ext4_fopen_inode()`)
 

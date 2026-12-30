@@ -263,7 +263,7 @@ its own working directory (`shell_t.cwd`).
   `resolve()` makes each word absolute against the working directory. `pwd` and `echo` take the
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
-  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir()`,
+  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir_name()`,
   `cat` and `cp` read and write `fs_file_t` handles in their
   jobs (`cp`'s in the PSRAM pool on the Plus 2 W, `FS_HEAP_FILES` in `fs/fs.h`; a handle holds
   no buffer and is no DMA target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
@@ -328,7 +328,9 @@ its own working directory (`shell_t.cwd`).
   (`FILES_KEPT`); a directory there, or nothing, and the caller deletes the `.part`. Before the
   rename the `.part` takes the old file's mode, and for root its owner (`fs_take_mode()`, with
   the caller's mode for a new name); the rename is made only when that was read and given, and
-  a failure there is answered as the rename's. Its callers: `cp`, `gzip`/`gunzip`, `tar c`, `fetch`, `scp`/`sftp` downloads.
+  a failure there is answered as the rename's. Its callers: `cp`, `tar c`, `fetch`, `scp`/`sftp` downloads. `gzip` and `gunzip` use
+  `files_install_part_as()`: the `.part` takes the input's mode, and for root its owner, also
+  over an existing output.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls
@@ -370,7 +372,10 @@ reader that never holds the file revoked by a rotation (`tests/test_logreaders_c
 `argv[0]`. A shell job like `cat`: 4 KB read and hashed (wolfCrypt's `wc_Hash*`, on core 0) per
 read, for `STEP_US` per pass, one file at a time, holding files (`files_hold()`). The job (two
 file handles of the layer, opened as the shell, `files_cred()`; the 4 KB read buffer, the
-list's line buffer, the hash state: about 10 KB) comes from `HEAP_FILES`. Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
+hash state: about 5 KB, and with `-c` the list's handle and line buffer, 4 KB more) comes from
+`HEAP_FILES`. The command fails (`shell_job_failed()`) where coreutils exits 1: a file not verified
+or not read, or a list with none.
+Each output line waits for `shell_write_space()` (up to 1 KB). `-c` reads the list
 a block at a time into `sums_parse.c`'s line splitter (not `f_gets()`, whose UTF-8 build fills
 fewer bytes than asked), resolves each name against the list's directory, and counts each
 result. `tests/test_sums.c` runs it from typed lines over the layer's backend in memory
@@ -452,7 +457,7 @@ includes, no SOS warnings).
 - **`gzip.c`:** the commands, as shell jobs: each step reads 4 KB, inflates or deflates into
   4 KB, or writes that out (gunzip: to `<name>.part`, gzip: to `<name>.gz.part`, synced once a
   second; zcat: as `shell_write_space()` allows), until `STEP_US`, at least one of them a step.
-  The .part is installed (`files_install_part()`) only after `gz_finish()` or `gzw_done()`; an
+  The .part is installed (`files_install_part_as()`) only after `gz_finish()` or `gzw_done()`; an
   error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
   64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
   (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded by `fs_strerror()`; the
@@ -685,6 +690,9 @@ or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
 
 - **`path_resolve()`** turns a path typed in a shell into an absolute one, with `.` and `..`
   resolved against the working directory.
+- **`path_names_dir()`, `path_ends_in_dots()`** look at a path as typed, since the resolver
+  drops how it ends: a trailing `/` means a directory, and nothing is removed or moved by the name
+  `.` or `..`, as on Linux. A command checks with them (`asdir.h`) before it uses the resolved path.
 - **`path_is_protected()`** decides whether a path is protected (`/sys` and what's in it,
   `/var` itself, `/var/conf` and what's in it) the way the card reads it: `/` alone separates,
   and a name is its bytes (`/SYS`, `/sys.` and `/sys\x` are other names, not protected), so

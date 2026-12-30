@@ -153,16 +153,18 @@ DESCRIPTION
     'sd info' and 'sd trim' say whether the card advertises it), and the summary
     says the MB erased and the time; a card with no erase command is refused. An
     erase that outlasts the card's own time stops the trim at once, and a card
-    still busy after a further 10 minutes is left alone until it is taken out
-    and put in. On an encrypted card it first warns that a trim shows which
-    blocks are in use (the erased ones read as garbage) and asks for 'yes'; on a
-    plain card it just runs. What the erased blocks read as afterwards is the
-    card's choice (0x00 or 0xFF, garbage on an encrypted card): nothing reads a
-    free block as data. Like 'sd scan' it runs on core 1, unmounted, root only,
-    in the background with '&'. Ctrl-C or 'kill' stops it between chunks, safely
-    (only free blocks have been erased), saying where it got to; run it again to
-    go on. Afterwards the card stays unmounted until 'sd mount'. Experimental:
-    tried on few cards; a card that is slow to erase makes it long.
+    still busy after a further 10 minutes is left alone until the board has
+    been off (or, with 'sd detect' set, the card has been taken out). On an
+    encrypted card it first warns that a trim shows which blocks are in use
+    (the erased ones read as garbage) and asks for 'yes'; on a plain card it
+    just runs. What the erased blocks read as afterwards is the card's
+    choice (0x00 or 0xFF, garbage on an encrypted card): nothing reads a
+    free block as data. Like 'sd scan' it runs on core 1, unmounted, root
+    only, in the background with '&'. Ctrl-C or 'kill' stops it between
+    chunks, safely (only free blocks have been erased), saying where it got
+    to; run it again to go on. Afterwards the card stays unmounted until 'sd
+    mount'. Experimental: tried on few cards; a card that is slow to erase
+    makes it long.
 
     'sd health' (EXPERIMENTAL) reads a card's vendor health block: some
     industrial and high-endurance cards answer CMD56 (GEN_CMD) with 512 bytes
@@ -310,6 +312,9 @@ DESCRIPTION
     (/var/tmp/<uid>) if missing, and empties the staging directories; the
     log ('dmesg') says what it changed. A home whose owner is someone else
     is left alone, and logged.
+
+    A /sys/owners that can't be read at a mount leaves the card root's alone
+    until the next mount ('sd unmount', 'sd mount'); 'sd info' says so.
 
     'sd adopt' (root) takes a card whose file names another configuration for
     this one, in this order: a home (a directory of /home) is kept only if a

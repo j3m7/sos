@@ -16,8 +16,13 @@ TEST(defaults_until_set) {
         CHECK_EQ(memlimit_get((memlimit_t)i), memlimit_info((memlimit_t)i)->def);
         CHECK(!memlimit_changed((memlimit_t)i));
     }
+#if SOS_BOARD_PLUS2
+    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 64 * 1024);
+    CHECK_EQ(memlimit_get(MEMLIMIT_TAR_PATHS), 16384);
+#else
     CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 128 * 1024);
     CHECK_EQ(memlimit_get(MEMLIMIT_TAR_PATHS), 4096);
+#endif
     CHECK_EQ(memlimit_get(MEMLIMIT_EDIT_TEXT), 128 * 1024);         // the editor's, as before
     CHECK(memlimit_info(MEMLIMIT_COUNT) == NULL);
     CHECK_EQ(memlimit_get(MEMLIMIT_COUNT), 0);
@@ -141,7 +146,31 @@ TEST(values_as_typed) {
     CHECK_EQ(v, 77);                                            // untouched on a refusal
 }
 
+// A Plus 2 W whose PSRAM isn't found has the Pico 2 W's memory, and its limits.
+TEST(without_psram) {
+    static const struct { memlimit_t id; const char *name; uint32_t small, plus; } t[] = {
+        {MEMLIMIT_EXT4_CACHE, "ext4-cache", 8, 64},
+        {MEMLIMIT_EXT4_BUDGET, "ext4-budget", 64 * 1024, 512 * 1024},
+    };
+    memlimit_reset();
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        const char *why;
+        CHECK_EQ(memlimit_for(t[i].id, false), t[i].small);
+        CHECK_EQ(memlimit_for(t[i].id, true), SOS_BOARD_PLUS2 ? t[i].plus : t[i].small);
+        CHECK(memlimit_set(t[i].name, t[i].small * 2, NULL, &why));     // by hand: that, on both
+        CHECK_EQ(memlimit_for(t[i].id, false), t[i].small * 2);
+        CHECK_EQ(memlimit_for(t[i].id, true), t[i].small * 2);
+        CHECK_EQ(memlimit_default_for(t[i].id, false), t[i].small);     // what `mem limit` shows beside it
+        CHECK_EQ(memlimit_default_for(t[i].id, true), memlimit_default(t[i].id));
+    }
+    memlimit_reset();
+    for (unsigned i = 0; i < MEMLIMIT_COUNT; i++)
+        CHECK_EQ(memlimit_for((memlimit_t)i, true), memlimit_default((memlimit_t)i));
+    CHECK_EQ(memlimit_for(MEMLIMIT_EDIT_TEXT, false), memlimit_get(MEMLIMIT_EDIT_TEXT));
+}
+
 TEST_MAIN(
+    RUN(without_psram);
     RUN(defaults_until_set);
     RUN(set_by_name_within_range);
     RUN(the_editors_limit);

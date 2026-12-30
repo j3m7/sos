@@ -10,8 +10,12 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 
-static const char *const paths[SOS_LOG_FACILITIES] = {
-    LOGFILE_DIR "/syslog", LOGFILE_DIR "/kern.log", LOGFILE_DIR "/auth.log",
+// A file, and a buffer, for each facility but "none": nothing in SOS logs without one, and what did would
+// go to the first.
+#define FILES (SOS_LOG_FACILITIES - 1)
+
+static const char *const paths[FILES] = {
+    LOGFILE_DIR "/kern.log", LOGFILE_DIR "/auth.log",
     LOGFILE_DIR "/daemon.log", LOGFILE_DIR "/user.log",
 };
 
@@ -25,7 +29,7 @@ typedef struct {
 } buffer_t;
 
 static const logfile_hooks_t *hooks;
-static buffer_t bufs[SOS_LOG_FACILITIES];
+static buffer_t bufs[FILES];
 static logfile_state_t state;
 static int file_level = SOS_LOG_INFO;
 static uint32_t stopped_generation;
@@ -50,7 +54,7 @@ void logfile_init(const logfile_hooks_t *h) {
     bytes = lines = lost = 0;
     rotated_known = false;
     seen_generation = 0;
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++)
+    for (int f = 0; f < FILES; f++)
         bufs[f].marker = "boot";
     last_retry_us = h ? h->now_us() : 0;    // logfile_start() has just tried
 }
@@ -65,6 +69,10 @@ static int64_t next_rotation(void) {
     int64_t day = rotated - ((rotated % 86400) + 86400) % 86400;
     return day + (int64_t)rotate_days * 86400 + (int64_t)rotate_minute * 60;
 }
+
+// More than a full history needs: a round takes over 600 bytes as they are in the files (LOGFILE_BUF less two
+// lines, a marker among them), and the history's 4 KB become at most four times as many there.
+#define FLUSH_ROUNDS 32
 
 static void take(void);
 static const char *rotate(bool take_first);
@@ -83,7 +91,9 @@ void logfile_set_level(int level) {
     file_level = level;
 }
 
-// Before a reset (wdog_reboot(), the crash tests). Paused for a while (a temporary failure), it
+// Before a reset (wdog_reboot(), the crash tests): until the history has nothing more, which may take
+// several rounds, as a round ends with the first full buffer. A failed write ends it, and so do
+// LOGFILE_FLUSH_MOST_MS and FLUSH_ROUNDS, for lines that keep coming: the watchdog runs on. Paused for a while (a temporary failure), it
 // tries once anyway: the cause may be gone, and the reset would lose what waits in RAM. A write
 // that works there ends the pause, as logfile_poll() would: the reset may not come (a crash test
 // that doesn't reset), and flush() has already taken stopped_temporary away (#888).
@@ -92,26 +102,39 @@ void logfile_flush(void) {
         return;
     if (state == LOGFILE_STOPPED && !stopped_temporary)
         return;
-    take();
-    bool wrote = false;
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++) {
-        if (!bufs[f].len)
-            continue;
-        if (!flush(f))
+    uint64_t from = hooks->now_us();
+    for (unsigned round = 0; round < FLUSH_ROUNDS; round++) {
+        take();
+        bool wrote = false;
+        for (int f = 0; f < FILES; f++) {
+            if (!bufs[f].len)
+                continue;
+            if (!flush(f))
+                return;
+            wrote = true;
+        }
+        if (!wrote)
             return;
-        wrote = true;
-    }
-    if (wrote && state == LOGFILE_STOPPED) {
-        state = LOGFILE_WRITING;
-        error = error_path = NULL;
+        if (state == LOGFILE_STOPPED) {
+            state = LOGFILE_WRITING;
+            error = error_path = NULL;
+        }
+        if (hooks->now_us() - from >= LOGFILE_FLUSH_MOST_MS * 1000ull)
+            return;
     }
 }
 
 int logfile_level(void) { return file_level; }
 
+// The number of a facility's file; FILES or more: there is no such facility.
+static unsigned file_of(int priority) {
+    unsigned f = (unsigned)(priority & SOS_LOG_FACILITY_MASK) >> 3;
+    return f ? f - 1 : 0;
+}
+
 const char *logfile_path(int facility) {
-    unsigned f = (unsigned)(facility & SOS_LOG_FACILITY_MASK) >> 3;
-    return f < SOS_LOG_FACILITIES ? paths[f] : NULL;
+    unsigned f = file_of(facility);
+    return f < FILES ? paths[f] : NULL;
 }
 
 void logfile_status(logfile_status_t *st) {
@@ -124,7 +147,7 @@ void logfile_status(logfile_status_t *st) {
     st->lines = lines;
     st->lost = lost;
     st->buffered = 0;
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++)
+    for (int f = 0; f < FILES; f++)
         st->buffered += bufs[f].len;
     st->rotate_days = rotate_days;
     st->rotate_minute = rotate_minute;
@@ -202,7 +225,7 @@ static bool full(const buffer_t *b) {
 
 // Room in every buffer for the next line, whichever file it's for: one more entry can be taken.
 static bool room_everywhere(void) {
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++)
+    for (int f = 0; f < FILES; f++)
         if (full(&bufs[f]))
             return false;
     return true;
@@ -289,7 +312,7 @@ static void poll_due(void) {
         }
         return;
     }
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++) {
+    for (int f = 0; f < FILES; f++) {
         const buffer_t *b = &bufs[f];
         if (b->len)
             loop_due(due(b, now) ? 0 : b->first_us + (uint64_t)LOGFILE_FLUSH_MS * 1000);
@@ -343,7 +366,7 @@ static void poll_once(void) {
     uint32_t gen = hooks->card_generation();
     if (gen != seen_generation) {
         seen_generation = gen;
-        for (int f = 0; f < SOS_LOG_FACILITIES; f++)
+        for (int f = 0; f < FILES; f++)
             if (bufs[f].started) {
                 bufs[f].started = false;
                 bufs[f].marker = "mounted";
@@ -381,7 +404,7 @@ static void poll_once(void) {
 
     // Write out what's due, a few files per pass.
     uint64_t now = hooks->now_us();
-    for (int f = 0, done = 0; f < SOS_LOG_FACILITIES && done < LOGFILE_FLUSHES_PER_POLL; f++) {
+    for (int f = 0, done = 0; f < FILES && done < LOGFILE_FLUSHES_PER_POLL; f++) {
         if (!due(&bufs[f], now))
             continue;
         if (!flush(f))
@@ -399,7 +422,7 @@ static void take(void) {
             char text[80];
             snprintf(text, sizeof(text), "[log: %u message%s lost before they were written]",
                      dropped, dropped == 1 ? "" : "s");
-            for (int f = 0; f < SOS_LOG_FACILITIES; f++)
+            for (int f = 0; f < FILES; f++)
                 put_line(f, hooks->now_us() / 1000, "warning", text);
             lost += dropped;
             continue;
@@ -409,16 +432,17 @@ static void take(void) {
         int level = e.priority & SOS_LOG_LEVEL_MASK;
         if (level > file_level)
             continue;
-        int f = (e.priority & SOS_LOG_FACILITY_MASK) >> 3;
-        if (f >= SOS_LOG_FACILITIES)
+        unsigned f = file_of(e.priority);
+        if (f >= FILES)
             f = 0;
-        put_line(f, e.uptime_ms, log_level_name(level), e.text);
+        put_line((int)f, e.uptime_ms, log_level_name(level), e.text);
         if (level <= SOS_LOG_WARNING)
             bufs[f].urgent = true;
     }
 }
 
-// By hand: what's been logged until now belongs to the old files.
+// By hand: what's been logged until now belongs to the old files. One take(): with more than the buffers
+// hold waiting in the history, the rest goes to the new ones.
 const char *logfile_rotate(void) {
     return rotate(true);
 }
@@ -434,14 +458,14 @@ static const char *rotate(bool take_first) {
     // What's buffered belongs to the old files.
     if (take_first)
         take();
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++)
+    for (int f = 0; f < FILES; f++)
         if (!flush(f))
             return error;
     // A rename failing part-way leaves the files before it rotated and .rotated as it was, so
     // after the next mount the rotation is due again and those files are rotated a second time
     // (their fresh .1 replaced by an almost empty one). Only on a card failing mid-operation, and
     // at most one period's lines: accepted rather than tracking each file's rotation.
-    for (int f = 0; f < SOS_LOG_FACILITIES; f++) {
+    for (int f = 0; f < FILES; f++) {
         const char *why = "rename failed";
         if (!hooks->rotate_file(paths[f], &why)) {
             stop("rotating", paths[f], why);

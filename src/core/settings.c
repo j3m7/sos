@@ -40,6 +40,7 @@ static bool reset_this_run;             // settings_reset() ran: the ids start o
 static bool provisioned;                // the system record in use is the unsealed one
 static bool taking;                     // and `me` is the identity being made for it
 static bool replacing;                  // `setup` runs: a damaged record may be replaced
+static bool unsaved;                    // `live` has what flash hasn't (settings_take_away())
 static uint8_t buf[SETREC_SECTOR];      // for every load, save and check; wiped after each
 
 // --- the records in flash ------------------------------------------------------------------------
@@ -249,6 +250,26 @@ static const char *write_record(setstore_t *s, const void *rec, bool replace) {
     return why;
 }
 
+// Is what is in use in both copies of the record? Then a value it has already needs no save: each one
+// wears the flash. Flash is asked, as a copy may have gone bad since.
+static bool stored(const setstore_t *s) {
+    setrec_info_t now;
+    return !s->stuck && setstore_check(s, &now, buf) == SETREC_OK && !now.unequal &&
+           now.copy[now.use] == SETREC_COPY_GOOD;
+}
+
+// Erase what an earlier owner left in a record that is sealed under the owner secret. One bad sector
+// doesn't stop the new owner, if nothing whole is left in it.
+static bool clear(setstore_t *s) {
+    if (setstore_erase(s))
+        return true;
+    if (!setstore_gone(s, buf))
+        return false;
+    log_msg(SOS_LOG_AUTH | SOS_LOG_WARNING, "config: a sector of %s can't be erased; what was in it "
+            "can't be used any more", s->table->name);
+    return true;
+}
+
 // Give `id` an owner secret. What an earlier owner left can't be opened any more, and must not come
 // back: it is erased first, but for the unsealed record that is being taken over.
 static const char *new_owner(settings_identity_t *id) {
@@ -266,9 +287,9 @@ static const char *new_owner(settings_identity_t *id) {
         keyprov_wipe(id->owner_secret, sizeof(id->owner_secret));
         return OUT_OF_BOUNDS;
     }
-    bool ok = setstore_erase(&identity_rec) && setstore_erase(&network_rec);
+    bool ok = setstore_erase(&identity_rec) && clear(&network_rec);
     if (!provisioned)
-        ok = setstore_erase(&system_rec) && ok;
+        ok = clear(&system_rec) && ok;
     if (ok)
         return NULL;
     keyprov_wipe(id->owner_secret, sizeof(id->owner_secret));
@@ -308,7 +329,8 @@ const char *settings_identity_change(settings_identity_fn fn, void *arg) {
         return why;
     settings_identity_t copy = me;
     why = fn(&copy, arg);
-    if (!why)
+    bool same = has_owner(&me) && !memcmp(&copy, &me, sizeof(copy)) && stored(&identity_rec);
+    if (!why && !same)
         why = save_identity(&copy);
     keyprov_wipe(&copy, sizeof(copy));
     return why;
@@ -330,9 +352,14 @@ static const char *save(const sos_config_t *cfg) {
     const char *why = settings_may_save();
     if (!why && !fits(&system_rec, cfg))
         why = OUT_OF_BOUNDS;
+    bool first = !has_owner(&me);               // what is left of an earlier owner's may be replaced
     if (!why)
         why = settings_make_owner();
-    return why ? why : write_record(&system_rec, cfg, replacing);
+    if (!why)
+        why = write_record(&system_rec, cfg, replacing || first);
+    if (!why)
+        unsaved = false;
+    return why;
 }
 
 // --- the console password ------------------------------------------------------------------------
@@ -364,6 +391,15 @@ bool settings_console_has_password(void) {
 
 bool settings_console_password_unknown(void) {
     return persistent && identity_rec.status == SETREC_UNTRIED;
+}
+
+uint64_t settings_console_password_id(void) {
+    uint64_t id = 0;
+    _Static_assert(sizeof(me.console_salt) >= sizeof(id), "part of the salt");
+    if (!settings_console_has_password())
+        return 0;
+    memcpy(&id, me.console_salt, sizeof(id));
+    return id ? id : 1;
 }
 
 // The password's verifier, into id.
@@ -576,7 +612,7 @@ void settings_init(void) {
     defaults();
     memset(&me, 0, sizeof(me));
     memset(&network, 0, sizeof(network));
-    provisioned = taking = replacing = false;
+    provisioned = taking = replacing = unsaved = false;
     for (unsigned i = 0; i < RECORDS; i++)
         records[i]->status = SETREC_UNTRIED;
     // The lowest of the six sectors.
@@ -651,7 +687,8 @@ const char *settings_change(settings_change_fn fn, void *arg) {
         return "not enough free memory";
     *copy = live;
     why = fn(copy, arg);
-    if (!why)
+    bool same = !unsaved && !memcmp(copy, &live, sizeof(*copy)) && stored(&system_rec);
+    if (!why && !same)
         why = save(copy);
     if (!why)
         live = *copy;
@@ -664,17 +701,23 @@ static const char *network_change(settings_network_fn fn, void *arg, bool replac
     const char *why = may_save(&network_rec, replace);
     if (why)
         return why;
-    settings_network_t copy = network;          // zero if the record is damaged
-    why = fn(&copy, arg);
-    if (!why && !fits(&network_rec, &copy))
-        why = OUT_OF_BOUNDS;
-    if (!why)
-        why = settings_make_owner();
-    if (!why)
-        why = write_record(&network_rec, &copy, replace);
-    if (!why)
-        network = copy;
-    keyprov_wipe(&copy, sizeof(copy));
+    // Its own network's password is in it: never in PSRAM, and wiped.
+    settings_network_t *copy = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*copy));
+    if (!copy)
+        return "not enough free memory";
+    *copy = network;                            // zero if the record is damaged
+    why = fn(copy, arg);
+    bool same = !memcmp(copy, &network, sizeof(*copy)) && stored(&network_rec);
+    if (!why && !same) {
+        bool first = !has_owner(&me);           // as in save()
+        why = fits(&network_rec, copy) ? settings_make_owner() : OUT_OF_BOUNDS;
+        if (!why)
+            why = write_record(&network_rec, copy, replace || first);
+        if (!why)
+            network = *copy;
+    }
+    keyprov_wipe(copy, sizeof(*copy));
+    heap_release(HEAP_SHELL, copy);
     return why;
 }
 
@@ -705,7 +748,7 @@ const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
     const char *why = settings_may_save();
     if (!why)
         why = finish();
-    if (why)
+    if (why || (!unsaved && !memcmp((const uint8_t *)&live + offset, from, len) && stored(&system_rec)))
         return why;
     memcpy(was, (const uint8_t *)&live + offset, len);
     put_bytes(&live, &b);
@@ -715,13 +758,20 @@ const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
     return why;
 }
 
+const char *settings_save_again(void) {
+    const char *why = settings_may_save();
+    if (!why)
+        why = finish();
+    return why ? why : save(&live);
+}
+
 const char *settings_take_away(settings_change_fn fn, void *arg, bool *held) {
     *held = false;
     const char *why = fn(&live, arg);
     if (why)
         return why;
     why = save(&live);
-    *held = why != NULL;
+    *held = unsaved = why != NULL;
     return why;
 }
 
@@ -740,7 +790,7 @@ bool settings_reset(void) {
     keyprov_wipe(&me, sizeof(me));
     keyprov_wipe(&network, sizeof(network));
     owner_keys();
-    provisioned = taking = replacing = false;
+    provisioned = taking = replacing = unsaved = false;
     defaults();
     log_msg(SOS_LOG_AUTH | SOS_LOG_NOTICE,
             "config: reset%s", ok ? "" : " (erasing the saved one failed)");

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 
 #include "shell/shell.h"
+#include "shell/health_job.h"
 #include "shell/sudo.h"
 #include "core/board.h"
 #include "shell/fileform.h"
@@ -92,6 +93,9 @@
 #include "core/settings.h"
 #include "core/slot.h"
 #include "core/stackmon.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/version.h"
 #include "core/wdog.h"
 #include "edit/edit.h"
@@ -938,11 +942,13 @@ static void cmd_mem(shell_t *sh) {
         shell_printf(sh, "trace: %u deepest instrumented, %u calls (mem stack trace)\n",
                      (unsigned)st.depth, (unsigned)st.frames);
 #endif
-    if (core1_stack_peak())
-        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack (last task: %s%s)\n",
-                     (unsigned)core1_stack_peak(), (unsigned)CORE1_STACK,
-                     core1_stack_peak_kind(),
-                     core1_up() ? "" : ", parked: the stack is given back");
+    core1_stack_use_t c1 = core1_stack_use();
+    if (c1.peak) {
+        shell_printf(sh, "core1: %u peak of %u bytes of core 1 stack", (unsigned)c1.peak, (unsigned)c1.size);
+        if (c1.place_size)
+            shell_printf(sh, ", %u of %u in a program's place", (unsigned)c1.place_peak, (unsigned)c1.place_size);
+        shell_printf(sh, " (last task: %s%s)\n", c1.kind, core1_up() ? "" : ", parked: the stack is given back");
+    }
 #ifdef SOS_TEST_COMMANDS
 #if SOS_HAVE_LUA && LUA_ARENA
     if (lua_fp_peak())
@@ -961,7 +967,8 @@ static void cmd_mem(shell_t *sh) {
         if (memlimit_changed((memlimit_t)i)) {
             const memlimit_info_t *in = memlimit_info((memlimit_t)i);
             shell_printf(sh, "limit: %s %u %s (test; default %u)\n", in->name,
-                         (unsigned)memlimit_get((memlimit_t)i), in->unit, (unsigned)in->def);
+                         (unsigned)memlimit_get((memlimit_t)i), in->unit,
+                         (unsigned)memlimit_default_for((memlimit_t)i, heap_pool_ready(HEAP_POOL_PSRAM)));
         }
 #endif
 }
@@ -999,12 +1006,14 @@ static void mem_psram_summary(shell_t *sh) {
 // `mem limit [<name> <value> | <name> default | reset]` (docs/design/psram.md §7): in RAM only,
 // back to the defaults at the next boot.
 static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, const char *extra) {
+    const bool psram = heap_pool_ready(HEAP_POOL_PSRAM);
     if (!name) {
         shell_printf(sh, "  %-12s %8s %8s  %s\n", "limit", "now", "default", "range");
         for (unsigned i = 0; i < MEMLIMIT_COUNT; i++) {
             const memlimit_info_t *in = memlimit_info((memlimit_t)i);
             shell_printf(sh, "  %-12s %8u %8u  %u to %u %s%s\n", in->name,
-                         (unsigned)memlimit_get((memlimit_t)i), (unsigned)in->def,
+                         (unsigned)memlimit_for((memlimit_t)i, psram),
+                         (unsigned)memlimit_default_for((memlimit_t)i, psram),
                          (unsigned)in->min, (unsigned)in->max, in->unit,
                          memlimit_changed((memlimit_t)i) ? " (changed)" : "");
         }
@@ -1046,7 +1055,7 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
         return;
     }
     shell_printf(sh, "%s: %u %s (default %u), from the next start\n", name,
-                 (unsigned)memlimit_get(id), in->unit, (unsigned)in->def);
+                 (unsigned)memlimit_for(id, psram), in->unit, (unsigned)memlimit_default_for(id, psram));
 }
 
 #ifdef SOS_STACK_TRACE
@@ -2161,7 +2170,7 @@ static void setup_finish(shell_t *sh) {
     const sos_config_t *c = settings();
     bool wifi_changed = setup_state.wifi_changed;
     settings_setup_begin();
-    const char *why = settings_change(setup_change, NULL);  // saves also if nothing was typed
+    const char *why = settings_change(setup_change, NULL);  // a first save also if nothing was typed
     settings_setup_end();
     memset(&setup_state, 0, sizeof(setup_state));
     if (shell_change_failed(sh, why))
@@ -2773,6 +2782,14 @@ static void run_reboot(shell_t *sh, char *args) {
     (void)args;
     if (!restart_allowed(sh, "reboot"))
         return;
+#ifdef SOS_UPDATE_INSTALL
+    const char *no = updrun_no_restart();
+    if (no) {
+        shell_eprintf(sh, "reboot: %s\n", no);
+        shell_job_failed(sh);
+        return;
+    }
+#endif
 #if SOS_HAVE_FILES
     unsigned up_s;
     if (cron_reboot_refused(sh, &up_s)) {      // a scheduled task, soon after boot (#769)
@@ -2886,36 +2903,6 @@ static void run_poweroff(shell_t *sh, char *args) {
 
 // --- health: self-checks (core/health.h) ---
 
-#define HEALTH_JOB_STEP_US 20000        // work per job step, as files.c's STEP_US
-#define HEALTH_JOB_ROOM    256          // output room wanted before a step (a result line)
-
-static uint64_t health_job_t0;
-
-static void health_print_row(shell_t *sh, unsigned index) {
-    char row[HEALTH_ROW_MAX];
-    health_format_row(row, sizeof(row), index);
-    shell_printf(sh, "%s\n", row);
-}
-
-static void health_job_done(unsigned index, void *arg) {
-    health_print_row(arg, index);
-}
-
-static bool health_job(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
-    if (cancel) {
-        health_job_step(0, true);
-        shell_eprintf(sh, "stopped\n");
-        return false;
-    }
-    if (!shell_job_room(sh, HEALTH_JOB_ROOM))
-        return true;                    // wait for the terminal to take the lines so far
-    if (health_job_step(HEALTH_JOB_STEP_US, false))
-        return true;
-    shell_printf(sh, "done in %u ms\n", (unsigned)((time_us_64() - health_job_t0) / 1000));
-    return false;
-}
-
 #ifdef SOS_TEST_COMMANDS
 // `health inject <name> fail|clear` and `health inject gate keys|crypto`, test builds only: set
 // a result by hand, to see the refusals of docs/design/health.md §6 on the board.
@@ -2934,10 +2921,8 @@ static void health_inject_cmd(shell_t *sh, const char *what, const char *how) {
         shell_job_failed(sh);
         return;
     }
-    health_print_row(sh, (unsigned)health_find(!strcmp(what, "gate")
-                                               ? (!strcmp(how, "keys") ? "inj-keys"
-                                                                       : "inj-crypto")
-                                               : what));
+    const char *name = strcmp(what, "gate") ? what : !strcmp(how, "keys") ? "inj-keys" : "inj-crypto";
+    health_job_row(sh, (unsigned)health_find(name));
 }
 
 static void health_print_line(void *arg, const char *line) {
@@ -2982,7 +2967,7 @@ static void cmd_health(shell_t *sh, char *args) {
         health_format_header(row, sizeof(row));
         shell_printf(sh, "%s\n", row);
         for (unsigned i = 0; i < health_count(); i++)
-            health_print_row(sh, i);
+            health_job_row(sh, i);
         shell_printf(sh, "boot checks: %u ms\n", (unsigned)health_boot_ms());
         // A trng FAIL at boot leaves the master DRBG on pico_rand (#936): said here as well as
         // in the log, so a later PASS isn't read as "seeded from the TRNG" until it reseeds.
@@ -3125,19 +3110,7 @@ static void cmd_health(shell_t *sh, char *args) {
         return;
     }
 #endif
-    const char *err = health_job_start(full ? HEALTH_JOB_FULL : HEALTH_JOB_RUN, run ? w2 : NULL,
-                                       health_job_done, sh);
-    if (err) {
-        shell_eprintf(sh, "%s\n", err);
-        shell_job_failed(sh);
-        return;
-    }
-    shell_log_change(sh, "health: %s asked%s%.40s", full ? "full run" : "run", run && w2 ? " " : "",
-                     run && w2 ? w2 : "");
-    health_job_t0 = time_us_64();
-    health_format_header(row, sizeof(row));
-    shell_printf(sh, "%s\n", row);
-    shell_run_job(sh, health_job, NULL);
+    health_job_run(sh, full ? HEALTH_JOB_FULL : HEALTH_JOB_RUN, run ? w2 : NULL);
 }
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---

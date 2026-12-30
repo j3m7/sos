@@ -223,6 +223,9 @@ typedef struct {
     // between them and the rings that join them (shell_core.c). NULL otherwise.
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
+    bool whole;                 // ... from shell_job_failed_whole(), now
+    bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
+                                // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
     // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
     bool timed, time_cancel;
@@ -426,6 +429,10 @@ struct shell {
     // with the shell when it moves to another channel (shell_rebind()). Read through shell_uid() or
     // shell_login_uid(), and shell_user() or shell_login_user(), never here: they say which is meant.
     uint16_t login_uid;
+    // The console password was right here: until when `sudo` doesn't ask again (shell_now_us()), and
+    // sudocheck_stamp() then (sudo.c). In no job or question, so nothing that runs has it.
+    uint64_t sudo_until_us;             // 0: it asks
+    uint64_t sudo_stamp;
     char login_user[SHELL_USER_MAX + 1];
     // The SSH session slot it is served on, from 1 (set by sshd.c); 0 on the console, for a
     // detached shell and for shells that aren't sessions. Only for naming it (shell_who()).
@@ -667,7 +674,7 @@ bool shell_captured_for_view(const shell_t *sh);
 
 // Whether a typed line asks for the background: its text (trailing spaces aside) ends in a word
 // '&' of its own, " &" or the whole line "&". A quoted or escaped '&' (`say '&'`, `say \&`) is a
-// word like any other. The split's last word must also be "&" (`\ &` is the word " &").
+// word like any other. A bare '&' anywhere else the split refuses (words_unsupported()).
 bool shell_line_amp(const char *text);
 
 // Whether watch may run a line (shell_capture_start() asks too): NULL, or why not. Refused, as
@@ -683,12 +690,11 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w);
 void shell_words_alias(words_t *w);
 
 // The arguments argv[0 .. argc) of the command now starting, as one line that splits back into
-// the same words (watch's line, #970): a word is put in '...' if it is empty or holds a space, a
-// quote, '\', '|', '>', '&' or a tab, or a * or ? that wasn't typed bare (quoted, escaped, or a word the
-// shell can't place), or starts with a ~ or ~/ that wasn't. A *, ? or ~ typed bare stays bare, so a
-// pattern is a pattern again when the line is run, and a ~ is the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never from a job's later
-// step, when the line's words are gone (every word is then taken as quoted). False if the line
-// doesn't fit in `size`.
+// the same words (watch's line, #970, and cron's): words_unsplit() on each, with how it was typed. A
+// *, ? or ~ typed bare stays bare, so a pattern is a pattern again when the line is run, and a ~ is
+// the home of whoever runs it then. Only during a handler's synchronous start, from its argv: never
+// from a job's later step, when the line's words are gone (every word is then taken as quoted).
+// False if the line doesn't fit in `size`.
 bool shell_args_line(shell_t *sh, int argc, char **argv, char *out, size_t size);
 
 typedef enum {
@@ -915,6 +921,16 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len);
 // and the ones after it read SHELL_IN_FAILED; a `tee` or `>` file of the line says it is
 // incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
 void shell_job_failed(shell_t *sh);
+// The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
+// that differs, `cat` and one of its files missing): the line fails, but all it had to write is
+// written. So the commands after it read a normal end and a file of the line isn't said to be cut.
+// One whose input was cut counts as cut too. After a shell_job_failed() of the same command it changes
+// nothing.
+static inline void shell_job_failed_whole(shell_t *sh) {
+    sh->job.whole = true;
+    shell_job_failed(sh);
+    sh->job.whole = false;
+}
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);
@@ -1026,6 +1042,8 @@ void shell_input_fresh(shell_t *sh);
 // programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
 // they ask or want the screen later (§5.3).
 void shell_left(shell_t *sh);
+// The next `sudo` asks for the password again (sudo.c).
+static inline void shell_sudo_forget(shell_t *sh) { sh->sudo_until_us = sh->sudo_stamp = 0; }
 // Is anything in this shell elevated: a job, a question, a line about to run?
 bool shell_any_elevated(const shell_t *sh);
 
@@ -1139,6 +1157,8 @@ typedef struct shell_sub {
     unsigned depth;             // scripts around the line, this one included (1 at the prompt)
     char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
+    bool wrote;                 // some of the line's output went where the outer job's goes
+    bool cut;                   // ... and the line ended before that output's end
 } shell_sub_t;
 
 typedef enum {

@@ -28,6 +28,8 @@
 static fw_set_t set;                        // closed until it is given the saved rules
 static fw_limit_t limits[FW_INTERFACES];
 static fw_in_stats_t stats[FW_INTERFACES];
+static uint32_t refusals[FW_NO_RULE + FW_INTERFACES];
+static fw_refused_t last;
 static bool (*pings)(uint16_t id, uint32_t to);
 
 #if SOS_HAVE_FORWARD
@@ -36,6 +38,8 @@ static fw_flows_t flows;
 
 void fw_in_use(const fw_set_t *s) {
     set = *s;
+    memset(refusals, 0, sizeof(refusals));
+    last.before = true;
 #if SOS_HAVE_FORWARD
     memset(&flows, 0, sizeof(flows));       // answers wait for the new rules' word too
 #endif
@@ -51,6 +55,33 @@ void fw_in_pings(bool (*ours)(uint16_t id, uint32_t to)) {
 
 fw_in_stats_t fw_in_stats(unsigned interface) {
     return interface < FW_INTERFACES ? stats[interface] : (fw_in_stats_t){0};
+}
+
+uint32_t fw_in_refusals(unsigned rule) {
+    return rule < FW_NO_RULE + FW_INTERFACES ? refusals[rule] : 0;
+}
+
+bool fw_in_any_refused(void) {
+    return *(const volatile uint32_t *)&last.n != 0;
+}
+
+bool fw_in_refused(fw_refused_t *r) {
+    *r = last;
+    last.n = 0;
+    return r->n != 0;
+}
+
+// The packet wasn't let through: was it a rule, or that none fits?
+static void count_refusal(const fw_packet_t *p, fw_action_t a, int rule, bool for_us) {
+    if (rule >= 0 ? set.rule[rule].verdict == FW_ALLOW : rule == FW_NOT_JUDGED || a != FW_SILENT)
+        return;                             // let in, but the answer would be over the limit
+    refusals[rule >= 0 ? (unsigned)rule : FW_NO_RULE + p->interface]++;
+    if (!for_us || (p->protocol == FW_TCP && (p->tcp_flags & (FW_TCP_SYN | FW_TCP_ACK)) != FW_TCP_SYN))
+        return;
+    const bool ports = p->protocol == FW_TCP || p->protocol == FW_UDP;
+    last = (fw_refused_t){.n = last.n + 1, .from = p->from, .from_port = ports ? p->from_port : 0,
+                          .number = ports ? p->to_port : p->protocol == FW_ICMP ? p->icmp_type : 0,
+                          .protocol = p->protocol, .interface = p->interface, .rule = (int8_t)rule};
 }
 
 // --- the addresses ------------------------------------------------------------------------------
@@ -332,7 +363,7 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
     bool from_ok = asks_for_address(&pkt, socket) ||
                    (source_ok(&from, inp) && (route_out_source_ok(i, pkt.from) ||
                                               (i != FW_AP && answers_tied(&pkt, inp))));
-    int rule;
+    int rule = FW_NOT_JUDGED;
     fw_action_t a = FW_SILENT;
     if (for_us || ip4_addr_isbroadcast(&to, inp) || ip4_addr_ismulticast(&to)) {
         if (from_ok)
@@ -349,9 +380,12 @@ bool fw_in(struct pbuf *p, struct netif *inp) {
         }
     }
 #endif
+    if (a == FW_TAKE)
+        return true;
+    count_refusal(&pkt, a, rule, for_us);
     switch (a) {
     case FW_TAKE:
-        return true;
+        break;
     case FW_SILENT:
         stats[i].dropped++;
         return drop(p);

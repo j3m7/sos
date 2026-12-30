@@ -623,6 +623,8 @@ encryption layer, the fault hook and the counters.
   takes the threshold as a number at mount (`ext4.c:426`). On a Plus 2 W the cache's blocks
   are in PSRAM and can be many; on a Pico 2 W a threshold of 4 lowers steady use by two or
   three blocks and leaves the peaks as they are, and 2 did no better than 4 (§9.1).
+  A Plus 2 W whose PSRAM wasn't found takes the Pico 2 W's threshold and budget
+  (`memlimit_for()`), as its blocks are in SRAM then.
   The blocks a group may hold are per board too: 16 on the Plus 2 W, 8 on the Pico 2 W
   (§16; decision §12, 39).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
@@ -775,7 +777,9 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   twice over, else 30 s) aborts the job at once, and the driver waits up to 10 minutes more,
   heartbeat fed: a card that finishes then is fine; one that doesn't is marked lost with nothing
   sent to it, CMD0 least of all (it would reset a pending erase), and `card_initialize()` refuses
-  it until it is taken out and put in or the board is reset.
+  it until card detect sees it taken out or the board starts again. The message says to power the
+  board off and on: a reset leaves the card its power, and without card detect nothing tells
+  that the card was out.
 - **What an erased block reads as** is the card's choice (0x00 or 0xFF, or anything). Nothing
   reads a free block as data: lwext4 zeroes the blocks it takes without reading (directories,
   extent blocks, the journal) and the file layer zero-fills a seek past the end of a file.
@@ -1438,6 +1442,16 @@ file on the host, with 8 blocks and the 64 KB budget, 300 files in `/var/tmp/d` 
 | remove | 31.4 | 24.4 |
 
 Writes are the same. 16 directories instead of 8 changed nothing here.
+
+*Since #1737* it is 16 directories with names up to 64 bytes, where names over 25 bytes weren't
+remembered: 1,280 bytes. That is for walks of trees some 10 levels deep and long names. Card reads
+on the host, 8 blocks, a tree of 10 levels with 40-byte names and 20 files in each: `du` 65 where it
+was 254, `chmod -R` 2,817 (8,509), `rm -r` 1,157 (3,628). The same tree on a Pico 2 W with an
+encrypted card: `tar xf` 50 s (107), `du` 0.4 s (1.4), `chmod -R` 5.4 s (35.9), `rm -r` 27.9 s
+(43.6); a tree of 2 levels with short names takes as long as before. A tree deeper than the set is walked as
+slowly as before, with the square of its depth. A walk that works from open directories instead of
+whole paths would end that, and was turned down: moved out of the tree by someone else while `rm -r`
+is in it, a directory would be deleted at its new place, where now its old path isn't found.
 
 *The library's own walks* (#1695). The backend has walked a path when it calls lwext4, which walked
 it again from the root, for a rename twice. For a file, the create, the removal and the rename now

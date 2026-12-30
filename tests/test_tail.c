@@ -73,10 +73,11 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
 }
 
 static int failed_calls;
+static bool failed_cut;                     // the last one: before its output's end
 
 void shell_job_failed(shell_t *s) {
-    (void)s;
     failed_calls++;
+    failed_cut = !s->job.whole;
 }
 
 #define SHELL_PIPE_STUB_OWN_MESSAGES
@@ -258,6 +259,12 @@ static void several_files(void) {
     while (step(0)) {}
     CHECK(!job && failed_calls == 1);
     CHECK_OUT("tail: /none.txt: no such file\ntail: /none.txt: no such file\n");
+    CHECK(!failed_cut);
+    fs_mem_fail_from(FS_MEM_READ, 1, FS_CORRUPT);    // one that is there and can't be read
+    run("tail /a.txt");
+    while (step(0)) {}
+    CHECK(failed_calls == 1 && failed_cut);
+    fs_mem_fail_from(FS_MEM_READ, 0, FS_OK);
     run("tail -f /a.txt /b.txt");
     CHECK(strstr(out, "tail: -f follows one file") != NULL && !job && failed_calls == 1);
     run("tail 5 /a.txt");                           // a count, then one file: no header
@@ -273,6 +280,9 @@ static void refusals(void) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/d"), FS_OK);
     run("tail /d");
     CHECK(strstr(out, "is a directory") != NULL && failed_calls == 1);
+    write_file("/n", "one\n");
+    run("tail /n/");                                // as tail: 'n/': Not a directory
+    CHECK_OUT("tail: /n/: not a directory\n");
     run("tail");
     CHECK(strstr(out, "usage: tail [-f]") != NULL && failed_calls == 1);
     run("tail 0 /x");
