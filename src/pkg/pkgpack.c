@@ -695,8 +695,10 @@ static void on_passphrase(shell_t *sh, char *answer, void *arg) {
     const char *why = answer ? pkgsign_passphrase(j->key, answer) : "stopped";
     if (why)
         give_up(sh, j, j->from, why);
-    else
+    else {
+        SAY("opening the key: about ten seconds");
         shell_run_job(sh, pack_step, j);        // state KEY; the card is looked at first
+    }
 }
 
 bool pkgpack_command(shell_t *sh, int argc, char **argv) {

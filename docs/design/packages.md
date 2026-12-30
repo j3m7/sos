@@ -171,7 +171,8 @@ stays.
   it, Ed25519 under a passphrase (bcrypt, AES-256-CTR), so that it can be backed up and used on a computer too.
   It isn't sealed to the board: a lost board would end every update its packages could get. The passphrase is asked
   for each time and nothing keeps it; the open key is in SRAM until `PKG` is signed, which with `pkg build` is after
-  `make`. A key without a passphrase is refused.
+  `make`. A key without a passphrase is refused. Opening a key takes 13 s on a Pico 2 W at 150 MHz, with the 32 rounds
+  `ssh-keygen` writes; another session's answers meanwhile took 31 ms at the median (13 when idle) and 0.5 s at most.
 
 ## 8. What it doesn't do
 

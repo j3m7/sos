@@ -79,7 +79,8 @@ SIGNATURES
     file, for you alone, and <file>.pub, its public half. It asks for a
     passphrase twice. <name> is what 'pkg key' shows for it, you@board if it
     isn't given. 'pkg pack -s <file>' and 'pkg build -s <file>' ask for the
-    passphrase, for some seconds of work, and sign:
+    passphrase and sign. Each time a key is made or opened takes about ten
+    seconds: what makes guessing a passphrase slow makes this slow too.
 
       alice@sos> pkg key new pack.key
       alice@sos> pkg pack -s pack.key hello

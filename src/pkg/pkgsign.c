@@ -246,6 +246,7 @@ static void on_again(shell_t *sh, char *answer, void *arg) {
         return;
     }
     n->hold = files_hold();
+    files_say(sh, 1, "pkg key: making it: about ten seconds", NULL);
     shell_run_job(sh, new_step, n);
 }
 
