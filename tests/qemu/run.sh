@@ -91,6 +91,9 @@ repairs)
     w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
     test=script_end
     w the-ring-at-a-prompt core1_user.c 'if (marked)                     //' 'if (0) //'
+    w the-ring-in-a-wait core1_user.c 'while (!marked && (*at' 'while ((*at'
+    w the-answer-waited-for core1_user.c 'wait_for(k->answered(mem), frame[0], false);' ''
+    w the-room-waited-for core1_user.c 'wait_for(k->taken(mem), frame[0], true);' ''
     w the-ring-is-no-call core1_user.c 'if (back == BOX_LOOK)' 'if (0)'
     w the-mark-taken-back core1_user.c 'marked = false;' ''
     w the-tick-stopped core1_user.c $'if (k->tick)\n        core1_tick_stop();' ''
