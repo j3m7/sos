@@ -20,6 +20,7 @@ recommendation.
 | `a; b &` | `a` runs in front, only `b` in the background | same: `&` takes the last `&&`/`\|\|` chain before it |
 | `a & b` | `a` in the background, `b` in front | refused, as today: `&` stays the line's last word |
 | `nosuch && b` | "not found", `b` doesn't run | same |
+| `nosuch \|\| b`, `nosuch; b` | "not found", and `b` runs | `b` doesn't run (question 7) |
 | `a &&`, `&& a`, `; a`, `a ;; b` | a syntax error, and nothing runs. (At a prompt, `a &&` asks for more.) | refused, and nothing runs; `a &&` too, as a line can't go on in a second one |
 | `mkdir q && cd q && pwd` | each part sees what the one before did | same |
 | `touch z1 && echo z*` | prints `z1`: names are looked up as each part starts | same, `~` too |
@@ -36,13 +37,14 @@ recommendation.
 | `echo 2 > f`, `echo a2>f` | the `2` is text, as it isn't right before the `>` or isn't a word of its own | same |
 | `echo a 2> /nosuch/f && b` | says why, `a` doesn't run, `b` doesn't either | same |
 | `echo $?` | the last status | question 4 |
-| `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for` | work | left out: a line that has one is refused whole |
-| `$x`, `$(a)`, backquotes | replaced | left out: ordinary characters, as today |
+| `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for`, `$(a)`, `[ -f x ]` | work | left out: a line that has one is refused whole |
+| `$x`, backquotes | replaced | left out: ordinary characters, as today |
 
 **Why some lines are refused.** Cut at its `;`, `a || { echo no; rm f; }` would be the parts `a`,
 `{ echo no`, `rm f` and `}`, and `rm f` would run even when `a` went well. `! grep x f || rm f` would always run
 `rm f`, as `!` is an unknown command. So a part that starts with `(`, `{`, `}`, `!` or a word such as `if`,
-`for` or `while` refuses the whole line, and so does a `(` or `)` outside quotes.
+`for`, `while`, `test` or `[` refuses the whole line, and so does a `(` or `)` outside quotes. This changes lines without
+an operator too: `echo done (ok)` works today, and will need quotes as it does on Linux.
 
 ## 2. When has a command failed?
 
@@ -55,6 +57,8 @@ becomes something people rely on, so the commands that don't tell have to be rep
   write `&&` at all. In a script this will newly stop a line such as `dmesg | grep x` (question 2).
 - **A `>`, `>>` or `tee` file that can't be written to its end** (a full card): SOS says so, but the command
   counts as successful. `cat a b > all && rm a b` would delete both and leave half a copy. This one comes first.
+- `grep` takes any word for the text to look for, an option it doesn't have too: `grep -q x f || rm f` would look
+  for `-q`, find nothing and delete `f`. It gets `-q`, and refuses options it doesn't know.
 - A line that couldn't start (an unknown command, a pattern that has to match exactly one file and doesn't)
   counts as failed in a script but not at the prompt.
 - `tar`, `sha256sum` and `scp` were being repaired on 2026-12-30.
@@ -88,7 +92,7 @@ that runs a script's line, while the background and `watch` have code of their o
 stops until `fg` and then goes on with its list.
 
 - A script stops at the first failure (question 3). That holds inside a list too: a part that fails before a `;`
-  stops it, as with `sh -e`. If not, `cd /nosuch; rm *` would delete in the wrong directory. `||` allows a failure,
+  stops it. If not, `cd /nosuch; rm *` would delete in the wrong directory. `||` allows a failure,
   and so does a `-` in front of the line, for all its parts.
 - A script is checked before its first line runs. After a `cd` in a list, as after one in an earlier line, a relative
   path can only be checked when its part starts.
@@ -99,7 +103,7 @@ stops until `fg` and then goes on with its list.
   runs `rm b` at once, as it would on Linux. Today that line is refused.
 
 **`sudo a && b`**: only `a` is root's, as on Linux, because `sudo` ends at the operator. The password's check
-happens when that part starts, so `a && sudo b` works. A wrong or cancelled password is a failure of that
+happens when that part starts, so `a && sudo b` works. A wrong or empty password is a failure of that
 part: `|| b` and `; b` run, as on Linux; Ctrl-C at the question ends the whole line. For a list that is all root's: `sudo sh <file>`.
 One difference stays as it is today: the `|`, `>` and `2>` of a `sudo` part are root's too, so `sudo a > f` can
 overwrite a file that Linux would refuse to.
@@ -136,9 +140,9 @@ the rest of its line, and each session one byte for `$?` if question 4 is a yes.
 
 ## 6. Steps, one PR each
 
-1. **Status:** files of `>` and `tee` that can't be written, `ping`, `grep`, lines that can't start, and the search through the other commands. Useful without the rest,
+1. **Status:** files of `>` and `tee` that can't be written, `ping`, `grep` with `-q`, lines that can't start, wrong usage (question 7), and the search through the other commands. Useful without the rest,
    as scripts and `time` go by it already.
-2. **`;`, `&&` and `||` at the prompt**, with `sudo`, questions, `logout`, `#`, the refused words, Ctrl-C and Ctrl-Z.
+2. **`;`, `&&` and `||` at the prompt**, with `sudo`, questions, `logout`, `#`, `true` and `false`, the refused words, Ctrl-C and Ctrl-Z.
    Everywhere else they are still refused.
 3. **The same in the background, scripts, cron, `watch` and `make`**, in two or three PRs.
 4. **Messages on the right side** (§4), without any new operator.
@@ -157,12 +161,17 @@ status, and this note is what it needs first.
 2. **Should `grep` fail when nothing matched?** *Recommendation:* yes, as on Linux. A script line that ends in
    `| grep x` then stops the script when nothing matches; `-` in front of the line, or `|| echo none`, allows it.
 3. **What stops a script?** On Linux a script goes on after a failed line unless it says `set -e`; SOS always
-   stops. *Recommendation:* keep that, also at a `;` inside a line. One difference from `sh -e`: a line `a && b` whose `a`
-   fails stops the script here, and doesn't there. Whoever wants to go on writes `a && b || true`; for that,
-   `true` and `false` become commands.
+   stops. *Recommendation:* keep that, also at a `;` inside a line. It isn't quite `sh -e`: when `a` fails in `a && b`, or in
+   `a && b; c`, the script stops here and goes on there. Whoever wants to go on writes `a && b || true`; for that,
+   `true` and `false` become commands (step 2).
 4. **`$?`, the last status, 0 or 1?** *Recommendation:* yes, `$?` alone and no other variable: `echo $?` is
    how scripts and people see whether something worked. `echo '$?'` prints the characters.
 5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. *Recommendation:* don't start it. Whoever stops `a`
    seldom wants `b`, and `b` may delete what `a` was still writing.
 6. **`a &&` at the end of a line:** at a Linux prompt it asks for the rest on a new line.
    *Recommendation:* refuse it. Here a line is always one line.
+7. **What if a part names a command that SOS doesn't have, or gives one words it doesn't take?** On Linux that is a
+   failure like any other, so `b` runs in `nosuch || b` and `nosuch; b`. But SOS has fewer commands and options than
+   Linux, so a line copied from there would run its `||` part where Linux wouldn't: `cmp -s a b || rm b`.
+   *Recommendation:* such a mistake ends the whole line, with a message. A command that ran and failed is what `||` is for.
+   It takes one common call for the usage messages of all commands, which is part of step 1.
