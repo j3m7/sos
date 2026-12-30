@@ -17,6 +17,7 @@
 static const char *const *card;     // NULL-terminated; a trailing '/' marks a directory
 static bool card_fails;             // the mount fails ("" said)
 static int opens;
+static int asked = -1;
 static const char *bad_dir;         // a directory that can't be read (absolute, ending in '/')
 static int bad_after;               // -1: its open fails; n: its read fails after n entries
 
@@ -34,6 +35,12 @@ void stub_glob_fs_bad(const char *dir, int after) {
 
 void stub_glob_fs_fail(bool fail) {
     card_fails = fail;
+}
+
+int stub_glob_fs_asked(void) {
+    int was = asked;
+    asked = -1;
+    return was;
 }
 
 int stub_glob_fs_opens(void) {
@@ -106,8 +113,11 @@ static void fake_close(glob_fs_t *fs) {
     (void)fs;
 }
 
-glob_fs_t *glob_fs_begin(shell_t *sh, const char **why) {
+glob_fs_t *glob_fs_begin(shell_t *sh, glob_card_t need, const char **why) {
     *why = NULL;
+    asked = (int)need;
+    if (card_fails && need != GLOB_CARD_NEEDED)
+        return NULL;
     if (card_fails) {
         shell_eprintf(sh, "no card\n");
         *why = "";

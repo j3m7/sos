@@ -41,9 +41,9 @@ DESCRIPTION
     other one in before it is done: it would be erased.
 
     If a secured board can't make its new root secret at once, the console
-    says so: unplug it and plug it in to try again. While a self-check forbids
-    new keys (see 'health'), such a board refuses 'shred', but not
-    'shred lock'.
+    says so, and why: unplug it and plug it in to try again. While a
+    self-check forbids new keys (see 'health'), such a board refuses 'shred',
+    but not 'shred lock'.
 
     Afterwards 'dmesg' says how it went, until the board has a password.
 

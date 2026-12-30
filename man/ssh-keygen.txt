@@ -33,7 +33,10 @@ FILES
     used. A known_hosts file copied from a computer works, with its hashed
     names, wildcards and @revoked lines. Certificates (@cert-authority)
     aren't supported. A file larger than 128 KB isn't used, by -F and -R
-    neither: take out hosts you don't need with 'edit'.
+    neither, and is too large for 'edit' too. Fetch it from a computer
+    (there: 'scp <you>@<board>:.ssh/known_hosts .'), take out hosts you don't
+    need, and send it back from there. Or remove it: each host's key is asked
+    about anew.
 
     The private half is sealed for this board and this owner. The file is of
     no use on another board or a computer, and there is no way to get the key

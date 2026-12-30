@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "files/asdir.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -66,7 +67,11 @@ static int head(void *ctx, const char *path, char *buf, size_t cap, const char *
 
 static bool resolve(void *ctx, const char *word, char *path, size_t size) {
     const lookup_t *l = ctx;
-    return path_resolve(l->sh->cwd, word, path, size);
+    if (!path_resolve(l->sh->cwd, word, path, size))
+        return false;
+    if (asdir_dots(l->who, l->sh->cwd, word) != FS_OK)
+        path[0] = '\0';                     // "nosuch/../x" names no file
+    return true;
 }
 
 // The regular files of `dir` that a name can be looked up by and that start with `prefix`
@@ -266,8 +271,8 @@ static __attribute__((noinline)) bool which_one(shell_t *sh, const char *word, c
 }
 
 void shell_which(shell_t *sh, int argc, char **argv) {
-    if (argc < 2) {
-        shell_eprintf(sh, "usage: which <name>...\n");
+    if (argc < 2 || argc > SHELL_WORDS_MAX) {      // each is looked for on the card, in one go
+        shell_eprintf(sh, argc < 2 ? "usage: which <name>...\n" : "which: at most 31 names\n");
         shell_job_failed(sh);
         return;
     }

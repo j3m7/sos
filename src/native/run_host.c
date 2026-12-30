@@ -251,7 +251,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
     why = len ? load_layout(&p->task->at, head, arch, size, arena, native_fix_size(), len)
-              : "too many arguments (32 words, 4 KB)";
+              : "too many arguments (256 words, 4 KB)";
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
         if (!p->args)

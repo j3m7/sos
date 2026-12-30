@@ -716,7 +716,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     // The person's file, read as the console's shell (files_cred(): FS_ROOT).
     const fs_cred_t *who = files_cred(sh);
     uint64_t size = 0;
-    fs_err_t err = asdir_check(who, arg, src);
+    fs_err_t err = asdir_check(who, sh->cwd, arg, src);
     if (err == FS_OK)
         err = stat_given(who, src, &size);
     if (err == FS_OK && size > TZZONE_SIZE_MAX) {
