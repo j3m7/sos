@@ -7940,13 +7940,14 @@ TEST(what_is_dropped_is_read_to_its_end_in_a_slow_pass) {
         CHECK(!strstr(fake.out, "answered"));
         CHECK_EQ(n_executed, 2);                     // l1 and the question
         line_takes_us = 0;
+        fake_now_us += 100000;
         type("pw\r");
         CHECK(strstr(fake.out, "answered <pw>") != NULL);
     }
 }
 
-// So is a paste that comes in over several passes, as one longer than SSH's buffer does: it ends with a pass that
-// brings nothing.
+// So is a paste that comes in over several passes, as one longer than SSH's buffer does: it ends when
+// nothing has come for 100 ms.
 static int pass_left;                       // what a pass may still read
 static int part_read(void *ctx, char *buf, int len) {
     int n = fake_read(ctx, buf, len < pass_left ? len : pass_left);
@@ -7969,13 +7970,54 @@ TEST(what_is_dropped_may_come_in_over_several_passes) {
         pass_left = 100;
         shell_poll(&sh);
     }
-    pass_left = 100;
+    for (int i = 0; i < 3; i++) {                   // the network's pauses
+        fake_now_us += 90000;
+        shell_poll(&sh);
+        pass_left = 100;
+        feed("and more of it\r");
+        CHECK(sh.ask.fn != NULL);
+    }
     shell_poll(&sh);                                // this one brings nothing
     CHECK_EQ(n_executed, 1);
+    fake_now_us += 100000;
+    pass_left = 100;
     CHECK(!strstr(fake.out, "answered"));
     (void)hurry_take();
     feed("pw\r");
     CHECK(strstr(fake.out, "answered <pw>") != NULL);
+    CHECK(!hurry_take());
+}
+
+// The bytes behind the Enter in one read count too: what comes in a pass later is dropped with them.
+TEST(what_is_dropped_goes_on_after_the_rest_of_one_read) {
+    start(&io_parts);
+    pass_left = 100;
+    feed("askfresh\rtail");
+    pass_left = 100;
+    feed(" and its end\r");
+    CHECK(!strstr(fake.out, "answered"));
+    CHECK(sh.ask.fn != NULL);
+    start(&io_parts);                               // nothing behind it: the answer counts at once
+    pass_left = 100;
+    feed("askfresh\r");
+    pass_left = 100;
+    feed("pw\r");
+    CHECK(strstr(fake.out, "answered <pw>") != NULL);
+}
+
+// The client has ended its input behind the paste: the question is cancelled, and the loop sleeps again.
+TEST(what_is_dropped_ends_with_the_clients_input) {
+    start(&io_parts);
+    pass_left = 100;
+    feed("askfresh\rmore\r");
+    CHECK(shell_input_ended(&sh));
+    CHECK(sh.ask.fn == NULL);
+    CHECK(!strstr(fake.out, "answered <more>"));
+    (void)hurry_take();
+    for (int i = 0; i < 3; i++) {
+        shell_poll(&sh);
+        CHECK(!shell_input_ended(&sh));
+    }
     CHECK(!hurry_take());
 }
 
@@ -9540,6 +9582,7 @@ TEST(what_came_with_the_sudo_line_is_not_its_answer) {
     idle(4);
     CHECK(sh.ask.fn && sc_begun == 0);
     CHECK_ACTED("");
+    fake_now_us += 100000;
     type("right\r");                            // typed now: it is
     idle(6);
     CHECK_ACTED("r");
@@ -9552,6 +9595,7 @@ TEST(what_came_with_the_sudo_line_is_not_its_answer) {
     CHECK(sh.ask.fn && sc_begun == 0);
     CHECK_ACTED("uuu");
     char big[400];
+    fake_now_us += 100000;
     type("\x03");
     snprintf(big, sizeof(big), "sudo who\r%0300d\rright\r", 0);
     feed(big);
@@ -9609,6 +9653,7 @@ TEST(a_paste_cut_by_the_output_budget_is_not_the_answer) {
         CHECK(sh.ask.fn && sc_begun == 0 && sh.le.len == 0);
         CHECK(hurry_take());
         shell_poll(&sh);                        // nothing more of it
+        fake_now_us += 100000;
         feed("right\r");
         idle(6);
         CHECK_EQ(sc_begun, 1);
@@ -9710,7 +9755,7 @@ TEST(sudo_asks_nothing_for_a_minute_from_the_last_line) {
 
 static void f_k(void) { type("sudo -k\r"); }
 static void f_k_and(void) { type("sudo -k &\r"); CHECK_HAS("usage: sudo <command line>"); }
-static void f_logout(void) { feed("logout\rwho\r"); CHECK_EQ(fake.logouts, 1); memset(acted, 0, sizeof(acted)); }
+static void f_logout(void) { feed("logout\rwho\r"); idle(1); fake_now_us += 100000; CHECK_EQ(fake.logouts, 1); memset(acted, 0, sizeof(acted)); }
 static void f_password(void) { sc_stamp++; }
 static void f_left(void) { shell_left(&sh); }
 static void f_rebind(void) { shell_rebind(&sh, &io_sudo, &fake); }
@@ -12800,6 +12845,28 @@ TEST(input_lost_waits_for_a_job_started_before_it) {
     shell_end(&sh);
 }
 
+// A line before the loss asks a question that takes nothing typed before it: the loss went with the rest, and the
+// answer is whole.
+TEST(input_lost_is_no_part_of_a_fresh_answer) {
+    char first[SHELL_LINE_MAX];
+    memcpy(first, "askfresh\r", 9);
+    memset(first + 9, 'y', sizeof(first) - 9);
+    start(&io_noterm);
+    job_steps = 100;
+    job_partial = false;
+    type("job\r");
+    type_n(first, sizeof(first));
+    feed("zz\r");
+    job_steps = 0;
+    idle(3);
+    CHECK(sh.ask.fn != NULL);
+    fake_now_us += 100000;
+    type("pw\r");
+    CHECK_HAS("answered <pw>");
+    CHECK_LACKS("not used");
+    shell_end(&sh);
+}
+
 // At a terminal: Ctrl-U back to the start, or Ctrl-C, and the line is whole again.
 TEST(an_emptied_line_is_whole_again) {
     char in[SHELL_LINE_MAX + 10];
@@ -13831,6 +13898,7 @@ TEST_MAIN(
     RUN(input_lost_after_a_newline_refuses_only_the_next_line);
     RUN(input_dropped_by_the_job_takes_its_loss_along);
     RUN(input_lost_waits_for_a_job_started_before_it);
+    RUN(input_lost_is_no_part_of_a_fresh_answer);
     RUN(an_emptied_line_is_whole_again);
     RUN(control_and_high_bytes_are_ignored);
     RUN(byte_at_a_time_matches_bulk);
@@ -14134,6 +14202,8 @@ TEST_MAIN(
     RUN(a_paste_of_lines_runs_a_few_a_pass);
     RUN(what_is_dropped_is_read_to_its_end_in_a_slow_pass);
     RUN(what_is_dropped_may_come_in_over_several_passes);
+    RUN(what_is_dropped_goes_on_after_the_rest_of_one_read);
+    RUN(what_is_dropped_ends_with_the_clients_input);
     RUN(slow_lines_run_one_a_pass);
     RUN(slow_tabs_run_one_a_pass);
     RUN(a_pass_that_ends_keeps_the_meaning_of_what_follows);
