@@ -37,7 +37,7 @@ volatile uint32_t core1_turns;
 
 // From one stack to the other, thread mode, privileged. No limit while the pointer moves: an interrupt could come in
 // between. The rest of the registers is the caller's to lose.
-static void __attribute__((naked, noinline, no_instrument_function)) core1_turn(core1_stand_t *from,
+static void __attribute__((naked, noinline, no_instrument_function)) CORE1_FAST(core1_turn)(core1_stand_t *from,
                                                                                 const core1_stand_t *to) {
     (void)from, (void)to;
     __asm volatile(
@@ -60,7 +60,7 @@ _Static_assert(offsetof(core1_stand_t, limit) == 0 && offsetof(core1_stand_t, sp
 
 // --- a place's own code -------------------------------------------------------------------------------
 
-static void to_loop(core1_place_t *p, bool idle) {
+static void CORE1_FAST(to_loop)(core1_place_t *p, bool idle) {
     p->idle = idle;
     core1_turn(&p->stand, &loop);
     p->news = false;                    // before the look for what it waits for
@@ -84,7 +84,7 @@ static void __attribute__((noreturn)) first(void) {
     __builtin_unreachable();
 }
 
-void core1_place_wait(core1_place_t *p, uint64_t until) {
+void CORE1_FAST(core1_place_wait)(core1_place_t *p, uint64_t until) {
     p->until = until;
     to_loop(p, true);
 }
@@ -95,7 +95,7 @@ static bool has_program(const core1_place_t *q) {
 }
 
 // It waits, and what it waits for may be there: core 0 has news, or its time is over.
-static bool may_go_on(const core1_place_t *q) {
+static bool CORE1_FAST(may_go_on)(const core1_place_t *q) {
     return q->idle && (q->news || q->until <= time_us_64());
 }
 
@@ -103,7 +103,7 @@ static bool may_go_on(const core1_place_t *q) {
 // has it at once; one whose wait is over (a stop is news too) once `p` has had a moment, so that many short waits don't take all of
 // core 1. One that computes has it by what each has had (`had`), when `p` is half a turn's length ahead: that makes turns
 // of a whole one, and nobody comes too short, however the rest work and wait.
-static uint64_t due(const core1_place_t *p, const core1_place_t *q) {
+static uint64_t CORE1_FAST(due)(const core1_place_t *p, const core1_place_t *q) {
     if (!has_program(q))
         return UINT64_MAX;
     if (q->state == CORE1_START || q->mark)
@@ -116,7 +116,7 @@ static uint64_t due(const core1_place_t *p, const core1_place_t *q) {
     return at > turn_from + CORE1_LEAST_US ? at : turn_from + CORE1_LEAST_US;
 }
 
-static uint64_t other_due(const core1_place_t *p) {
+static uint64_t CORE1_FAST(other_due)(const core1_place_t *p) {
     uint64_t at = UINT64_MAX;
     for (core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++) {
         uint64_t t = q == p ? UINT64_MAX : due(p, q);
@@ -126,7 +126,7 @@ static uint64_t other_due(const core1_place_t *p) {
     return at;
 }
 
-static bool other_is_due(const core1_place_t *p) {
+static bool CORE1_FAST(other_is_due)(const core1_place_t *p) {
     return time_us_64() >= other_due(p);
 }
 
@@ -137,13 +137,13 @@ static void alarm_off(void) {
 }
 
 // Its own code wants core 1 back from what it runs.
-static bool own_look(const core1_place_t *p) {
+static bool CORE1_FAST(own_look)(const core1_place_t *p) {
     return p->mark || (p->stays && p->stop && !p->stop_seen) || time_us_64() >= p->look_at;
 }
 
 // The timer takes the program out when the other one's sleep ends or its turn comes, just as core 0's bell does, and
 // when its own code is to look.
-static void set_turns_end(const core1_place_t *p) {
+static void CORE1_FAST(set_turns_end)(const core1_place_t *p) {
     uint64_t at = other_due(p);
     if (p->look_at < at)
         at = p->look_at;
@@ -163,7 +163,7 @@ void core1_place_pause(core1_place_t *p) {
         to_loop(p, false);
 }
 
-box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
+box_back_t CORE1_FAST(core1_place_go)(core1_place_t *p, box_regs_t *regs) {
     for (;;) {
         uint32_t rings = box_rings();   // before the looks at what they are for
         if (own_look(p))
@@ -209,7 +209,7 @@ static void put_on_stack(core1_place_t *p, uint32_t low) {
 
 // Nothing to do until core 0 wakes this core, or the first of those who sleep is due. A wake that came since the places
 // had their turns is kept, and ends the wait at once.
-static void idle(uint8_t waiting, uint64_t until) {
+static void CORE1_FAST(idle)(uint8_t waiting, uint64_t until) {
     core1_pulse.waiting = waiting;
     if (until == UINT64_MAX) {
         alarm_off();
@@ -225,7 +225,7 @@ static void idle(uint8_t waiting, uint64_t until) {
 
 // One that waited for long may not take as much now: two turns' length at most. One that computes keeps all it is
 // short of.
-static void turn_begins(core1_place_t *p) {
+static void CORE1_FAST(turn_begins)(core1_place_t *p) {
     for (const core1_place_t *q = core1_place; q < core1_place + CORE1_PLACES; q++)
         if (q != p && p->idle && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
             p->had = q->had - 2 * CORE1_TURN_US;
@@ -237,7 +237,7 @@ static void turn_begins(core1_place_t *p) {
     changes++;
 }
 
-static void turn_is_over(core1_place_t *p) {
+static void CORE1_FAST(turn_is_over)(core1_place_t *p) {
     uint64_t us = time_us_64() - turn_from;
     p->had += us;
     p->left_at = turn_from + us;
@@ -252,7 +252,7 @@ static void turn_is_over(core1_place_t *p) {
 // Whose turn is next, of those that can go on; NULL: none can. The order is due()'s; of several whose wait is over it is
 // the one that had its last turn longest ago. After the turn of one that waits again it is one that computes, for its
 // moment: else short waits could follow each other for ever.
-static core1_place_t *next(uint32_t low) {
+static core1_place_t *CORE1_FAST(next)(uint32_t low) {
     core1_place_t *works = NULL, *woke = NULL;
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         core1_place_t *p = &core1_place[i];
@@ -273,7 +273,7 @@ static core1_place_t *next(uint32_t low) {
     return woke && !(works && turn && turn->idle) ? woke : works;
 }
 
-static void have_turn(core1_place_t *p) {
+static void CORE1_FAST(have_turn)(core1_place_t *p) {
 #ifdef SOS_BOX_TEST
     core1_turns += turn != p;
 #endif
@@ -302,7 +302,7 @@ uint64_t core1_place_used(const core1_place_t *p) {
     return used;
 }
 
-void core1_places_run(void *stack) {
+void CORE1_FAST(core1_places_run)(void *stack) {
     uint32_t low = (uint32_t)(uintptr_t)stack, limit;
     core1_tick_stop();                  // core 1's loop has just started it
     box_switch_init(false);

@@ -162,7 +162,7 @@ static void tick_enter(core1_user_t *u) {
 }
 
 // Before the task goes on: is a tick due? A stop it hasn't been told of makes one, unless its last one still runs.
-static void tick_look(core1_place_t *p, core1_user_t *u) {
+static void CORE1_FAST(tick_look)(core1_place_t *p, core1_user_t *u) {
     bool stop = p->stop;
     if (!stop)
         p->stop_seen = false;           // the last one was taken back (core1_place_stop_clear())
@@ -179,14 +179,14 @@ static void tick_look(core1_place_t *p, core1_user_t *u) {
         tick_enter(u);
 }
 
-static void waits(core1_place_t *p, uint8_t what) {
+static void CORE1_FAST(waits)(core1_place_t *p, uint8_t what) {
     p->waits++;
     __dmb();
     p->waiting = what;
 }
 
 // The task waits for core 0: until `*at` is `n` (ASK), or isn't any more (ROOM, which a stop ends too).
-static void wait_for(core1_place_t *p, const volatile uint32_t *at, uint32_t n, bool room) {
+static void CORE1_FAST(wait_for)(core1_place_t *p, const volatile uint32_t *at, uint32_t n, bool room) {
     waits(p, room ? CORE1_WAIT_OUTPUT : CORE1_WAIT_CORE0);
     __dmb();                            // the word that it waits, before the look: core 0 rings for one that waits
     while (!p->mark && (*at == n) == room && !(room && p->stop))
@@ -195,7 +195,7 @@ static void wait_for(core1_place_t *p, const volatile uint32_t *at, uint32_t n, 
 }
 
 // A stop ends the sleep, and one asked before it is looked for by the task.
-static void sleep_to(core1_place_t *p, uint64_t until) {
+static void CORE1_FAST(sleep_to)(core1_place_t *p, uint64_t until) {
     waits(p, CORE1_WAIT_SLEEP);
     while (!p->mark && !p->stop && time_us_64() < until)
         core1_place_wait(p, until);
@@ -221,7 +221,7 @@ static void wait_for_line(core1_place_t *p, core1_user_t *u) {
 }
 
 // One call of the task's, whose frame has been checked.
-static core1_user_end_t serve(core1_place_t *p, core1_user_t *u, uint32_t *frame) {
+static core1_user_end_t CORE1_FAST(serve)(core1_place_t *p, core1_user_t *u, uint32_t *frame) {
     uint32_t what = frame[4];                           // r12
     if (what == CALL_NOW) {
         uint64_t now = time_us_64();
@@ -251,6 +251,37 @@ static core1_user_end_t serve(core1_place_t *p, core1_user_t *u, uint32_t *frame
         return CORE1_USER_BAD_CALL;     // a tick's return with no tick among them (rule 5)
     }
     return CORE1_USER_FINE;
+}
+
+// The task runs, from call to call. This, and what a call and a wait go through, is in RAM (core1_statics.h).
+static core1_user_end_t __attribute__((noinline)) CORE1_FAST(goes)(core1_place_t *p, core1_user_t *u, core1_span_t stack) {
+    for (;;) {
+        tick_look(p, u);
+        switch (core1_place_go(p, &u->regs)) {
+        case BOX_LOOK:                  // it has asked for nothing: on it goes, unless it is marked
+            if (p->mark)
+                return CORE1_USER_CUT;
+            continue;
+        case BOX_FAULT:
+            u->fault = fault_taken();   // before another place's turn
+            return CORE1_USER_FAULTED;
+        case BOX_CALL:
+            break;
+        }
+        // Its stack pointer is its own to set: the frame is read only once it is known to lie in
+        // the stack.
+        if (!box_frame(stack, u->regs.psp, u->regs.exc_return))
+            return CORE1_USER_BAD_STACK;
+        uint32_t *frame = (uint32_t *)(uintptr_t)u->regs.psp;
+        u->stats.calls++;
+        if (frame[4] == CALL_END) {
+            u->stats.status = frame[0];
+            return CORE1_USER_FINE;
+        }
+        core1_user_end_t end = serve(p, u, frame);
+        if (end != CORE1_USER_FINE)
+            return end;
+    }
 }
 
 static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
@@ -287,33 +318,7 @@ static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
     u->regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC, .psplim = stack.start};
     if (u->tick)
         p->look_at = time_us_64() + CORE1_USER_TICK_US;
-    for (;;) {
-        tick_look(p, u);
-        switch (core1_place_go(p, &u->regs)) {
-        case BOX_LOOK:                  // it has asked for nothing: on it goes, unless it is marked
-            if (p->mark)
-                return CORE1_USER_CUT;
-            continue;
-        case BOX_FAULT:
-            u->fault = fault_taken();   // before another place's turn
-            return CORE1_USER_FAULTED;
-        case BOX_CALL:
-            break;
-        }
-        // Its stack pointer is its own to set: the frame is read only once it is known to lie in
-        // the stack.
-        if (!box_frame(stack, u->regs.psp, u->regs.exc_return))
-            return CORE1_USER_BAD_STACK;
-        frame = (uint32_t *)(uintptr_t)u->regs.psp;
-        u->stats.calls++;
-        if (frame[4] == CALL_END) {
-            u->stats.status = frame[0];
-            return CORE1_USER_FINE;
-        }
-        core1_user_end_t end = serve(p, u, frame);
-        if (end != CORE1_USER_FINE)
-            return end;
-    }
+    return goes(p, u, stack);
 }
 
 void core1_user_entry(core1_place_t *p) {

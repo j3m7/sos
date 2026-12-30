@@ -416,7 +416,13 @@ static int l_fault(lua_State *L) {
         lua_pushboolean(L, true);
         return 1;
     case 1: p = (volatile uint32_t *)&core1_task.state; break;
-    case 2: p = (volatile uint32_t *)(void *)(m->block - 4); break;
+    case 2:
+#if SCRIPT_IN_PIECE                                 // (its own stack is below the block there)
+        p = (volatile uint32_t *)(void *)(m->told - 4);     // the runner's record of it
+#else
+        p = (volatile uint32_t *)(void *)(m->block - 4);
+#endif
+        break;
     case 3: p = past_stack(); break;
     case 4:
         if (m->arena < (uint8_t *)XIP_BASE + 0x01000000u || m->arena >= (uint8_t *)SRAM_BASE)

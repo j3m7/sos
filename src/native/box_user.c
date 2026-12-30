@@ -316,6 +316,7 @@ static const char *start(const u_prog_t *p) {
     for (unsigned i = 0; i < count_of(target); i++)
         target[i] = TARGET_WORD + i;
     cut_why[0] = '\0';
+    cut_fault = (fault_info_t){0};
     fault_test_take();                  // an older one
     interrupted = paused_ok = stopping = false;
     prog = p;
