@@ -177,6 +177,9 @@ static void fail(tls_conn_t *c, const char *fmt, ...) {
     vsnprintf(c->error, sizeof(c->error), fmt, ap);
     va_end(ap);
     c->state = TLS_FAILED;
+    // No handshake follows: its roots go now, not when the owner closes it.
+    if (c->ctx)
+        wolfSSL_CTX_UnloadCAs(c->ctx);
 }
 
 // The words are tls_errtext.c's. A fatal alert is told by what the server sent, which wolfSSL
@@ -806,6 +809,7 @@ static void handshake_step(tls_conn_t *c) {
     uint64_t t0 = time_us_64();
     verifying = c;
     step_begin(c);
+    uint32_t refused = cryptoheap_refused();
     int r = wolfSSL_connect(c->ssl);
     step_end(c, false);
     verifying = NULL;
@@ -858,6 +862,14 @@ static void handshake_step(tls_conn_t *c) {
         loop_wake(WAKE_NET);
     if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE || err == WC_PENDING_E)
         return;
+    if (cryptoheap_refused() != refused) {
+        // wolfSSL has other errors for some of these, a bad certificate among them. The certificate
+        // may not have been checked to the end, so nothing is said about it.
+        err = MEMORY_E;
+        c->stats.no_memory = true;
+        c->stats.untrusted = false;
+        c->stats.dates_refused = false;
+    }
     wolf_error(c, "TLS handshake", err);
 #ifdef SOS_TLS_PROFILE
     prof_report(c, "failed");
