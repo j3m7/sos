@@ -10,6 +10,7 @@ tcc=$(cd "${1:?usage: write.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/mail
 cd "$sos/sdk"
+mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -28,7 +29,7 @@ one() (
     for _ in $(seq 100); do [ -e "$at/imap" ] && [ -e "$at/smtp" ] && break; sleep 0.05; done
     printf '%s\n' "imap = mail.example" "smtp = mail.example" "sent = server" "user = ann@example.com" > "$mail/_accounts/work"
     mail() {
-        NET="${NET-$(cat "$at/imap") 465=$(cat "$at/smtp")}" SECRETS="work=s3cret" MEM=$((2 << 20)) ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
+        NET="${NET-$(cat "$at/imap") 465=$(cat "$at/smtp")}" SECRETS="work=s3cret" MEM=$mem ZONE=PST8PDT,M3.2.0,M11.1.0 CLOCK=1798000000 timeout 60 "${PYTHON:-python3}" tools/run.py \
             "$sos" "$at/root" "out/mail-write$level" "$@" > "$at/out" 2>&1
     }
     # keys <status> <keys>: what is shown is in $at/out

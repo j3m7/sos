@@ -199,7 +199,7 @@ from the same libraries:
   the largest piece of work.
 - **The code moved** from `src/mail` to `apps/mail/proto` when the firmware's mail was gone, and the host's tests
   and fuzzers build it from there.
-- **Memory:** 2 MB of PSRAM, the default. No heap of core 0's but for the connection.
+- **Memory:** 1.4 MB of PSRAM, which its file asks for (a heap of 768 KB; 2 MB, the default, until 2026-12-29). No heap of core 0's but for the connection.
 
 **Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
 2026-12-27). Sorting mail by rules becomes a later feature of the mail program, not part of this work.
@@ -329,7 +329,7 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 `server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
-memory together, 1 MB with the program, so the default of 2 MB is enough. A text longer than what is left of it is shown without its
+memory together, 1 MB with the program, so the 1.4 MB it asks for are enough. A text longer than what is left of it is shown without its
 end, and the pager says so. With 2,000 messages on dev-4 (2026-12-29, two
 runs) it is as fast as when all summaries always were in memory: the list in 1.5 s against 1.4 s, a limit by the subject 0.22 and 0.23 s against 0.24 and
 0.26 s; read from the card for each limit, that took 0.75 s.
@@ -349,7 +349,7 @@ deleted, undeleted, flagged and unflagged in 2.1 to 2.5 s each.
 **Sending (`apps/mail/{conn,send}.c`, 2026-12-28):** `mail send <account> <draft>` shows everything that goes out, asks for `yes`, and sends
 it, with the firmware's code for the draft, the message, SMTP and STARTTLS (email-send.md §3 to §5, email.md §10), over TLS from the start or after STARTTLS. Other than there:
 
-- **The message stays in memory** from the question to its last byte, up to 0.9 MB with the draft. So what goes out is what was shown, and
+- **The message stays in memory** from the question to its last byte, up to 0.7 MB with the draft (a longer one is refused and kept). So what goes out is what was shown, and
   no hash and no file in between are needed. `_out` only has a message that was sent and whose copy isn't in the server's Sent yet.
 - **The password** goes as with IMAP: `smtp.c` asks a hook to send it (`smtp_start_login()`), and core 0 does. The secret needs both servers.
 - **STARTTLS:** the program reads 4 KB ahead, so it looks itself whether anything came behind the server's agreement. Core 0 only knows

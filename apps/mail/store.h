@@ -88,7 +88,7 @@ typedef struct {
     uint32_t uid;
     bool purge;
     bool copied;                        // to `target`
-    char target[STORE_NAME_MAX + 1];    // "" with purge
+    const char *target;                 // "" with purge; in the same block of memory as the requests
 } store_req_t;
 
 // Ask for a move to `target`, or with NULL for a delete for good (with the file's T). In one step; false: errno.

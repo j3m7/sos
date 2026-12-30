@@ -10,6 +10,7 @@ tcc=$(cd "${1:?usage: send.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/mail
 cd "$sos/sdk"
+mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -34,7 +35,7 @@ one() (
         shift
         : > "$at/smtp.log"
         : > "$at/imap.log"
-        NET="$(cat "$at/imap") 465=$(cat "$at/smtp") 587=$(cat "$at/smtp") 25=1" SECRETS="work=s3cret other=wrong" MEM=$((2 << 20)) \
+        NET="$(cat "$at/imap") 465=$(cat "$at/smtp") 587=$(cat "$at/smtp") 25=1" SECRETS="work=s3cret other=wrong" MEM=$mem \
             ZONE=PST8PDT,M3.2.0,M11.1.0 "${PYTHON:-python3}" tools/run.py "$sos" "$at/root" "out/mail-send$level" "$@" > "$at/out" 2>&1 < <(typed) || status=$?
         [ "$status" = "$wanted" ] || { echo "$level: mail $*: ended with $status, not $wanted"; cat "$at/out"; return 1; }
         if grep -aqrF -e s3cret -e czNjcmV0 -e "$login" "$at/root" "$at/out"; then echo "$level: the password is there"; return 1; fi
@@ -234,6 +235,21 @@ assert m.get_payload(decode=True).decode().replace("\r\n", "\n") == "Übergröß
     says "secret add work imap.example:993 smtp.example:465"
     mail 0 accounts
     says "sends by smtp.example:465 as ann@example.com"
+
+    # The longest text it takes, 256 KB, with its message in memory. Of one in Chinese the message is three times as long:
+    # that doesn't fit, and the draft stays.
+    much() { python3 -c 'import sys; print("To: bo@example.org\nSubject: Much\n\n" + (sys.argv[1] + "\n") * int(sys.argv[2]), end="")' "$@" > "$draft"; }
+    account "smtp = mail.example"
+    answer=yes
+    touch "$at/smtp.much"
+    much "Grüße aus München, bis bald Grüße aus München, bis bald" 4228
+    mail 0 send work a
+    gone
+    much "你好你好你好你好你好你好" 7081
+    mail 1 send work a
+    says "not enough memory"
+    kept
+    [ ! -s "$at/smtp.log" ]
     echo "$level: the program sends, and keeps what wasn't sent"
 )
 one -O0 & first=$!
