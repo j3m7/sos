@@ -138,6 +138,14 @@ static int n_executed;
 // "job": starts a job that prints "step N" for job_steps steps (without a final newline when
 // job_partial), then finishes. Records cancels.
 static int job_steps, job_calls, job_cancels;
+// As whom each command, step and answer below acted (shell_uid()), in order: 'r' root, 'u' the login.
+static char acted[256];
+static void act(const shell_t *s) {
+    size_t n = strlen(acted);
+    CHECK(shell_is_root(s) == !strcmp(shell_user(s), "root"));
+    if (n + 1 < sizeof(acted))
+        acted[n] = shell_is_root(s) ? 'r' : 'u';
+}
 static uint32_t job_step_us;            // each call of its step takes this long (#1014)
 static uint32_t job_sectors, job_bytes; // each call of its step moves these (#1015)
 static uint32_t card_sectors;
@@ -177,6 +185,7 @@ static bool wait_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static bool fake_job(shell_t *sh, void *arg, bool cancel) {
+    act(sh);
     fake_now_us += job_step_us;
     card_sectors += job_sectors;
     meter_net_in(job_bytes);
@@ -246,7 +255,7 @@ static void fake_raw_key(shell_t *sh, int key, void *arg) {
 }
 
 static bool fake_raw_step(shell_t *sh, void *arg, bool cancel) {
-    (void)sh;
+    act(sh);
     CHECK(arg == &job_arg_token);
     raw_steps++;
     if (cancel) {
@@ -424,11 +433,19 @@ static void gp_reset(void) {
     memset(&gp, 0, sizeof(gp));
 }
 
+static void answerjob_answer(shell_t *sh, char *answer, void *arg) {
+    (void)answer, (void)arg;
+    act(sh);
+    job_calls = job_cancels = 0;
+    shell_run_job(sh, fake_job, &job_arg_token);
+}
+
 static int fake_answer_cancels;             // fake_answer() heard NULL
 
 static void fake_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     fake_answer_cancels += !answer;
+    act(sh);
     shell_printf(sh, "answered <%s>\n", answer ? answer : "(cancelled)");
 }
 
@@ -707,6 +724,7 @@ static int askend_steps;
 static void askend_answer(shell_t *s, char *answer, void *arg) {
     askend_t *x = arg;
     CHECK_EQ(x->magic, 42);
+    act(s);
     shell_printf(s, "askend: %s\n", answer ? answer : "(cancelled)");
     free(x);
 }
@@ -729,6 +747,7 @@ static int askagain_calls;
 
 static void askagain_answer(shell_t *s, char *answer, void *arg) {
     (void)answer;
+    act(s);
     askagain_calls++;
     shell_ask(s, "Again? ", false, askagain_answer, arg);
 }
@@ -789,6 +808,7 @@ static bool fake_msgjob(shell_t *s, void *arg, bool cancel) {
     shell_hide_input(s);
     shell_printf(s, "MSG from outside\n");
     shell_show_input(s);
+    act(s);
     shell_printf(s, "own\n");
     return false;
 }
@@ -1144,6 +1164,15 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     n_executed++;
     if (!strcmp(cmd, "quiet"))
         return true;
+    if (!strcmp(argv[0], "who")) {          // as whom it acts
+        act(sh);
+        shell_printf(sh, "who: %s %u\n", shell_user(sh), shell_uid(sh));
+        return true;
+    }
+    if (!strcmp(cmd, "answerjob")) {        // a question whose answer starts a job
+        shell_ask(sh, "Start? ", false, answerjob_answer, NULL);
+        return true;
+    }
     if (!strcmp(argv[0], "clear")) {        // the real command (src/shell/clear_cmd.c)
         char text[SHELL_LINE_MAX + 1];      // its arguments as shell.c hands them: writable
         if (args)
@@ -1398,7 +1427,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_script[] = {
-    H("sh"), H("make"), H("say"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     H("rejoin"), {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -8047,6 +8076,344 @@ TEST(a_background_full_screen_program_stops_until_fg) {
 }
 
 // A stopped job with a question, killed: the question's callback hears NULL, then the job ends.
+// --- a line as root (docs/design/sudo.md §5.1) ---------------------------------------------------
+
+static void start_alice(void) {
+    start(&io_plain);
+    shell_set_user(&sh, 1000, "alice");
+    ff_reset();
+    job_steps = 3;
+    job_ask_step = 0;
+    job_partial = false;
+    acted[0] = '\0';
+    memset(acted, 0, sizeof(acted));
+}
+
+static void as_root(const char *line) {
+    snprintf(sh.line, sizeof(sh.line), "%s", line);
+    shell_run_elevated(&sh, sh.line);
+}
+
+// Nothing runs or asks in the foreground: the next line is alice's, and so is what it starts.
+#define CHECK_ALICES() do {                                                                         \
+        CHECK(!sh.job.fn && !sh.ask.fn && !sh.job.elevated && !shell_is_root(&sh));                 \
+        CHECK_EQ(shell_uid(&sh), 1000);                                                             \
+        CHECK_EQ(shell_rights(&sh), 0u);                                                            \
+        job_steps = 3;                                                                              \
+        job_ask_step = 0;                                                                           \
+        memset(acted, 0, sizeof(acted));                                                            \
+        type("who\r");                                                                              \
+        type("job\r");                                                                              \
+        idle(4);                                                                                    \
+        CHECK(!strcmp(acted, "uuuu"));                                                              \
+    } while (0)
+#define CHECK_ACTED(s) do {                                                                         \
+        if (strcmp(acted, (s)))                                                                     \
+            fprintf(stderr, "  acted \"%s\", expected \"%s\"\n", acted, (s));                        \
+        CHECK(!strcmp(acted, (s)));                                                                 \
+    } while (0)
+
+// Each way a root line ends by itself, or by what is typed at it: `acted`, whole, and then alice's line.
+TEST(a_root_line_leaves_nothing_to_the_next) {
+    static const struct { const char *line, *keys, *acted; } t[] = {
+        {"who", "", "r"},
+        {"who | grep who", "", "r"},
+        {"who > /f", "", "r"},
+        {"time who", "", "r"},
+        {"nosuch", "", ""},
+        {"who | nosuch", "", ""},
+        {"who \"x", "", ""},
+        {"", "", ""},
+        {"fails", "", ""},
+        {"job", "", "rrr"},
+        {"job | grep step", "", "rrr"},
+        {"time job", "", "rrr"},
+        {"job", "\x03", "r"},                       // Ctrl-C at its first step
+        {"job | more", "", "rrr"},
+        {"who | more", "", "r"},
+        {"ask", "y\r", "r"},
+        {"ask", "\x03", "r"},
+        {"asksecret", "pw\r", "r"},
+        {"askend", "y\r", "r"},
+        {"askend", "\x03", "r"},
+        {"answerjob", "y\r", "rrrr"},
+        {"answerjob", "\x03", "rrrr"},
+        {"raw", "\x11", "r"},
+        {"msgnow", "", "r"},                        // a message draws the prompt while it starts
+        {"msgjob", "", "r"},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start_alice();
+        as_root(t[i].line);
+        if (!strcmp(t[i].line, "askend"))
+            idle(1);                                // its first step asks
+        if (t[i].keys[0])
+            feed(t[i].keys);
+        idle(6);
+        if (strstr(t[i].line, "job | more")) {      // the pager is the line's: root's until it quits
+            CHECK(gp.on && sh.job.elevated);
+            feed("q");
+            idle(6);
+        }
+        if (strcmp(acted, t[i].acted))
+            fprintf(stderr, "  case %u: %s\n", i, t[i].line);
+        CHECK_ACTED(t[i].acted);
+        CHECK_ALICES();
+        shell_end(&sh);
+    }
+    // An answer longer than a line cancels the question; the callback is still root's.
+    start_alice();
+    as_root("ask");
+    char big[SHELL_LINE_MAX + 20];
+    memset(big, 'a', sizeof(big) - 2);
+    big[sizeof(big) - 2] = '\r';
+    big[sizeof(big) - 1] = '\0';
+    feed(big);
+    idle(20);
+    CHECK_ACTED("r");
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// While it asks, the shell itself is alice's: only the answer is root's. One that asks again keeps it.
+TEST(a_root_question_is_roots_and_the_shell_is_not) {
+    start_alice();
+    as_root("askagain");
+    CHECK(sh.ask.fn && sh.ask.elevated && !sh.job.elevated && !shell_is_root(&sh));
+    CHECK(shell_question_is_root(&sh, askagain_answer) && !shell_question_is_root(&sh, fake_answer));
+    CHECK(!shell_question_is_root(&sh, NULL));
+    type("x\r");
+    type("\x03");
+    CHECK_ACTED("rr");
+    CHECK(sh.ask.fn && sh.ask.elevated && !shell_is_root(&sh));
+    type("\x1a");                                   // not a job: Ctrl-Z at a question does nothing here
+    shell_question_drop(&sh, askagain_answer);
+    CHECK_ALICES();
+    type("askagain\r");
+    CHECK(!sh.ask.elevated && !shell_question_is_root(&sh, askagain_answer));
+    shell_question_drop(&sh, askagain_answer);
+    // The session's end hears it as root, and leaves nothing.
+    as_root("ask");
+    memset(acted, 0, sizeof(acted));
+    shell_end(&sh);
+    CHECK_ACTED("r");
+    CHECK(!sh.job.elevated);
+    start_alice();
+    as_root("job");
+    shell_end(&sh);
+    CHECK_ACTED("r");
+    CHECK(!sh.job.elevated);
+}
+
+// `&`: the job is root's at each step, the foreground alice's at once, in both directions.
+TEST(root_and_the_login_side_by_side) {
+    start_alice();
+    job_steps = 6;
+    as_root("job &");
+    CHECK(!sh.job.elevated && bg_at(&sh, 0)->job.elevated);
+    CHECK_ACTED("");
+    memset(acted, 0, sizeof(acted));
+    for (int i = 0; i < 8; i++)
+        type("who\r");                             // each pass: her line, then a step of root's
+    CHECK(!strncmp(acted, "urururururu", 11));
+    idle(4);
+    CHECK_EQ(bg_used(&sh), 0);
+    CHECK_ALICES();
+    job_steps = 6;
+    type("job &\r");
+    memset(acted, 0, sizeof(acted));
+    for (int i = 0; i < 4; i++) {
+        as_root("who");
+        idle(1);
+    }
+    CHECK(!strncmp(acted, "rururu", 6));
+    CHECK(!bg_at(&sh, 0)->job.elevated);
+    idle(8);
+    CHECK_ALICES();
+    // A message during the background job's step draws alice's prompt; the job goes on as root.
+    as_root("msgjob &");
+    memset(acted, 0, sizeof(acted));
+    clear_out();
+    idle(1);
+    CHECK_ACTED("r");
+    CHECK_HAS("alice@sos> ");
+    CHECK_LACKS("root@");
+    idle(4);
+    // An unknown command and a refused start leave nothing either.
+    as_root("nosuch &");
+    idle(4);
+    as_root("raw | more &");
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// Ctrl-Z, `bg`, `fg`, `kill`: the flag goes with the job, whoever typed those.
+TEST(a_stopped_root_job_stays_roots) {
+    start_alice();
+    job_steps = 8;
+    as_root("job");
+    idle(1);
+    type("\x1a");
+    CHECK(bg_at(&sh, 0)->state == SHELL_BG_STOPPED && bg_at(&sh, 0)->job.elevated);
+    CHECK(!sh.job.elevated && !shell_is_root(&sh));
+    memset(acted, 0, sizeof(acted));
+    type("who\r");
+    CHECK_ACTED("u");
+    type("bg\r");
+    idle(2);
+    CHECK(!strncmp(acted, "urr", 3) && !strchr(acted + 1, 'u'));
+    type("fg\r");
+    idle(2);
+    CHECK(sh.job.elevated && shell_is_root(&sh));
+    type("\x03");
+    CHECK(!strchr(acted + 1, 'u'));
+    idle(2);
+    CHECK_ALICES();
+    // Killed while stopped at its question: both hear it as root.
+    job_steps = 5;
+    job_ask_step = 2;
+    as_root("job &");
+    idle(4);
+    CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_STOPPED);
+    CHECK(bg_at(&sh, 0)->ask.elevated && shell_question_is_root(&sh, fake_answer));
+    memset(acted, 0, sizeof(acted));
+    type("kill %1\r");
+    CHECK_ACTED("rr");
+    idle(4);
+    job_ask_step = 0;
+    CHECK_ALICES();
+    // Brought back by `fg`, which only then asks: answered as root; the prompt after it is alice's.
+    as_root("ask &");
+    idle(3);
+    type("fg\r");
+    idle(3);
+    CHECK(sh.ask.fn && sh.ask.elevated && !shell_is_root(&sh));
+    memset(acted, 0, sizeof(acted));
+    type("y\r");
+    CHECK_ACTED("r");
+    CHECK_ALICES();
+    // Alice's own stopped job doesn't become root's.
+    job_steps = 6;
+    type("job\r");
+    type("\x1a");
+    as_root("who");
+    memset(acted, 0, sizeof(acted));
+    type("fg\r");
+    idle(8);
+    CHECK(acted[0] == 'u' && !strchr(acted, 'r'));
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// A stopped job's question is cancelled from outside while another line runs in the foreground: the
+// callback is the question's, and the line goes on as whoever's it is. Both ways round.
+TEST(a_question_cancelled_beside_a_line_of_the_other_user) {
+    for (int roots = 0; roots < 2; roots++) {
+        start_alice();
+        if (roots)
+            as_root("ask &");
+        else
+            type("ask &\r");
+        idle(3);
+        CHECK_EQ(bg_at(&sh, 0)->state, SHELL_BG_STOPPED);
+        job_steps = 4;
+        if (roots)
+            type("job\r");
+        else
+            as_root("job");
+        idle(1);
+        memset(acted, 0, sizeof(acted));
+        CHECK(shell_question_cancel(&sh, fake_answer, "taken"));
+        CHECK_ACTED(roots ? "r" : "u");
+        CHECK(sh.job.elevated == !roots);
+        idle(8);
+        CHECK(strlen(acted) > 1 && !strchr(acted + 1, roots ? 'r' : 'u'));
+        CHECK_ALICES();
+        shell_end(&sh);
+    }
+    // The foreground's own question, with a job of the line's still running beside it.
+    start_alice();
+    job_steps = 6;
+    as_root("askjob");
+    memset(acted, 0, sizeof(acted));
+    CHECK(shell_question_cancel(&sh, fake_answer, "taken"));
+    idle(8);
+    CHECK(acted[0] == 'r' && !strchr(acted, 'u'));
+    shell_end(&sh);
+}
+
+// Every line of a script is its shell's: root's under a root line, and the script's question too.
+TEST(a_root_scripts_lines_are_roots) {
+    start_alice();
+    ff_put("/x.sh", "who\njob\nwho | grep who\n");
+    as_root("sh x.sh");
+    idle(12);
+    CHECK_ACTED("rrrrr");
+    CHECK_ALICES();
+    ff_put("/y.sh", "admincmd\n");
+    memset(acted, 0, sizeof(acted));
+    clear_out();
+    as_root("sh y.sh");
+    idle(4);
+    CHECK_LACKS("needs root");
+    type("sh y.sh\r");
+    idle(4);
+    CHECK_HAS("needs root");
+    ff_put("/z.sh", "ask\n");
+    memset(acted, 0, sizeof(acted));
+    as_root("sh z.sh &");
+    idle(6);
+    CHECK_ACTED("r");
+    CHECK_ALICES();
+    ff_put("/x.sh", "job\njob\n");
+    as_root("sh x.sh");
+    idle(1);
+    type("\x03");
+    idle(3);
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// What a full-screen root program captures is root's (watch), and it stays root's after a question
+// in the capture was dropped.
+TEST(a_root_capture_is_roots) {
+    start_alice();
+    as_root("raw");
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    memset(acted, 0, sizeof(acted));
+    CHECK_EQ(capture("ask", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK_ACTED("r");
+    CHECK(sh.job.fn == fake_raw_step && sh.job.elevated);
+    CHECK_EQ(capture("answerjob", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
+    CHECK(!strchr(acted, 'u') && sh.job.elevated);
+    type("\x11");
+    idle(2);
+    CHECK_ALICES();
+    // The guard: not beside a line or a question, and a new session starts as nobody's root.
+    type("ask\r");
+    memset(acted, 0, sizeof(acted));
+    as_root("who");
+    CHECK_ACTED("");
+    CHECK(sh.ask.fn == fake_answer);
+    shell_end(&sh);
+    sh.job.elevated = true;
+    shell_bind(&sh, &io_plain, &fake);
+    CHECK(!sh.job.elevated);
+    shell_end(&sh);
+}
+
+// It goes into no history, and `!`-like recall gives alice the line before.
+TEST(a_root_line_is_not_in_the_history) {
+    start_alice();
+    type("who a\r");
+    as_root("who b");
+    CHECK(!strcmp(shell_last_command(&sh), "who a"));
+    shell_end(&sh);
+}
+
 TEST(killing_a_stopped_job_cancels_its_question) {
     start(&io_plain);
     job_steps = 5;
@@ -11985,6 +12352,14 @@ TEST_MAIN(
     RUN(a_background_question_stops_and_fg_poses_it);
     RUN(a_background_job_that_printed_its_question);
     RUN(a_background_full_screen_program_stops_until_fg);
+    RUN(a_root_line_leaves_nothing_to_the_next);
+    RUN(a_root_question_is_roots_and_the_shell_is_not);
+    RUN(root_and_the_login_side_by_side);
+    RUN(a_stopped_root_job_stays_roots);
+    RUN(a_question_cancelled_beside_a_line_of_the_other_user);
+    RUN(a_root_scripts_lines_are_roots);
+    RUN(a_root_capture_is_roots);
+    RUN(a_root_line_is_not_in_the_history);
     RUN(killing_a_stopped_job_cancels_its_question);
     RUN(ctrl_z_stops_the_foreground_job_bg_and_fg_resume_it);
     RUN(one_question_at_a_time_over_the_real_shell_list);

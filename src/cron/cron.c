@@ -1825,7 +1825,7 @@ static void del(shell_t *sh, int argc, char **argv) {
 static void cron_command(shell_t *sh, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : NULL;
     // The caller's own entries: a user, or root (§8.1). A shell with no user has none.
-    if (!shell_is_root(sh) && (!sh->io || shell_uid(sh) == SHELL_UID_NOBODY)) {
+    if (!sh->io || (!shell_is_root(sh) && shell_uid(sh) == SHELL_UID_NOBODY)) {
         shell_eprintf(sh, "cron: scheduled tasks are a user's\n");
         shell_job_failed(sh);
         return;

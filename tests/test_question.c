@@ -14,12 +14,14 @@
 #include "shell_nth_stub.h"
 #include "test.h"
 
-static char logged[1024];
+static char logged[4096];
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
     size_t n = strlen(logged);
     va_list ap;
     va_start(ap, fmt);
+    if (n + 256 > sizeof(logged))               // full: the first lines are what a test looks at
+        n = strlen(logged) - 200, logged[n] = '\0';
     vsnprintf(logged + n, sizeof(logged) - n - 1, fmt, ap);
     va_end(ap);
     strcat(logged, "\n");
@@ -155,7 +157,60 @@ TEST(an_unattended_shell_never_takes_a_users_question_over) {
                          "root on the console\n") != NULL);
 }
 
+// A question an elevated line of alice's left open is root's, though her shell isn't: she can't take
+// it from another session, root can when it was idle, and the record says as whom.
+TEST(an_elevated_question_is_roots) {
+    start();
+    static shell_t alice;
+    memset(&alice, 0, sizeof(alice));
+    alice.io = ssh_sh.io;
+    alice.login_uid = ssh_sh.login_uid = 1000;
+    snprintf(alice.login_user, sizeof(alice.login_user), "alice");
+    snprintf(ssh_sh.login_user, sizeof(ssh_sh.login_user), "alice");
+    nth_bind(&alice);
+    ssh_sh.ask.fn = step_a;
+    ssh_sh.ask.elevated = true;
+    ssh_sh.ask.started_us = nth_now_us;
+    CHECK(!shell_is_root(&ssh_sh));
+    nth_now_us += 30ull * 60 * 1000000;
+    CHECK(shell_question_taken(&alice, "wifi set", SHELL_QUESTIONS(steps)));
+    CHECK(ssh_sh.ask.fn == step_a && !logged[0]);
+    ssh_sh.last_input_us = nth_now_us - 1000000;            // typed at: not idle, however long open
+    CHECK(shell_question_taken(&con, "wifi set", SHELL_QUESTIONS(steps)));
+    CHECK(ssh_sh.ask.fn == step_a);
+    ssh_sh.last_input_us = nth_now_us - 6ull * 60 * 1000000;
+    alice.job.elevated = true;                              // her own elevated line is root's
+    CHECK(!shell_question_taken(&alice, "wifi set", SHELL_QUESTIONS(steps)));
+    CHECK(!ssh_sh.ask.fn);
+    CHECK(strstr(logged, "taken over, by alice as root (SHA256:abc laptop) from 192.168.1.5\n"));
+}
+
+// What is recorded from outside the line says as whom it acted then, not as the line in place now.
+TEST(a_record_from_outside_the_line) {
+    start();
+    ssh_sh.login_uid = 1000;
+    snprintf(ssh_sh.login_user, sizeof(ssh_sh.login_user), "alice");
+    shell_log_change_as(&ssh_sh, SHELL_UID_ROOT, "x");
+    CHECK(strstr(logged, "x, by alice as root (SHA256:abc laptop) from 192.168.1.5\n"));
+    logged[0] = '\0';
+    ssh_sh.job.elevated = true;
+    shell_log_change_as(&ssh_sh, 1000, "y");
+    CHECK(strstr(logged, "y, by alice (SHA256:abc laptop) from 192.168.1.5\n"));
+    // Root's own login is no "as root", and alice's many lines are limited, her root lines not.
+    logged[0] = '\0';
+    shell_log_change(&con, "z");
+    CHECK(strstr(logged, "z, by root on the console\n"));
+    for (unsigned i = 0; i < 500; i++)
+        shell_log_change_as(&ssh_sh, 1000, "many");
+    CHECK(strstr(logged, "most are left out"));
+    logged[0] = '\0';
+    shell_log_change(&ssh_sh, "roots");
+    CHECK(strstr(logged, "roots, by alice as root"));
+}
+
 int main(void) {
+    RUN(an_elevated_question_is_roots);
+    RUN(a_record_from_outside_the_line);
     RUN(an_unattended_shell_never_takes_a_users_question_over);
     RUN(an_unattended_root_never_takes_a_question_over);
     RUN(a_takeover_is_recorded_by_the_taker_and_names_the_questions_command);

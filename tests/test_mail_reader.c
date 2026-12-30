@@ -113,6 +113,10 @@ bool files_card_changed(files_card_t card) {
     return !mounted || card != card_id;
 }
 static const fs_cred_t owner_cred;
+const fs_cred_t *files_cred_of(uint16_t uid) {
+    (void)uid;
+    return &owner_cred;
+}
 const fs_cred_t *files_cred(const shell_t *sh) {
     (void)sh;
     return &owner_cred;
