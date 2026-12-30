@@ -2,12 +2,13 @@ NAME
     ping - is a host reachable?
 
 SYNOPSIS
-    ping <host> [<count>]
+    ping [-c <count>] <host>
 
 DESCRIPTION
     Sends ICMP echo requests to a name or an IPv4 address, one a second: 4 of
-    them, or <count> (1 to 65535). Each reply prints a line with the address
-    it came from, its sequence number, TTL and round-trip time:
+    them, or <count> (1 to 65535; 'ping <host> <count>' works too). Each reply
+    prints a line with the address it came from, its sequence number, TTL and
+    round-trip time:
 
         reply from 192.168.1.1: seq=1 ttl=64 time=4.2 ms
 

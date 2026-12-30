@@ -32,7 +32,7 @@ endfunction()
 # The script side: a language's library, its folder here (whole: the few functions of core 0's in
 # it are held to the same rule), the allocator, and the mailbox's core 1 half with the packing code
 # both halves share.
-set(side "/lua(-[0-9a-f]+)?/l[a-z]+\\.c\\.o$|/src/lua/|/src/python/|/micropython/|/tlsf|/src/core/core1_wait\\.c\\.o$")
+set(side "/lua(-[0-9a-f]+)?/l[a-z]+\\.c\\.o$|/src/lua/|/src/python/|/micropython/|/tlsf|/src/time/datefmt\\.c\\.o$|/src/core/core1_wait\\.c\\.o$")
 set(side "${side}|/src/script/script_(core1|codec|http_ask)\\.c\\.o$")
 # Names the script side holds without reading what is there:
 #   __sf         the C library's three streams: lua_fp.c stores their addresses in its own state,

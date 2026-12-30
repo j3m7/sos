@@ -27,6 +27,7 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 #include "fs/fs.h"
+#include "shell/options.h"
 #include "shell/progline.h"
 
 #define PATH_LEN  256           // a typed path, resolved: up to 255 bytes, and its NUL. The walk
@@ -36,7 +37,7 @@
 #define LINE_MAX  (WALK_PATH_LEN + 256 + 64)    // a line at most: the sizes and a walked path;
                                                 // or a walked directory, a name (255 bytes), why
 _Static_assert(LINE_MAX <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
-#define USAGE     "du [-s] [-b] [<path>...]"
+#define USAGE     "du [-shb] [<path>...]"
 
 typedef struct {
     uint64_t bytes, used;       // the files below it, and what they and the directories below
@@ -303,29 +304,24 @@ static __attribute__((noinline)) bool resolves(const char *cwd, const char *arg)
 
 static void run_du(shell_t *sh, int argc, char **argv) {
     bool summary = false, exact = false;
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        if (!strcmp(argv[i], "--")) {
-            i++;
-            break;
+    options_t o;
+    options_begin(&o, argc, argv, "shb");
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            files_bad_option(sh, "du", o.why, USAGE);
+            return;
         }
-        for (const char *o = argv[i] + 1; *o; o++) {
-            if (*o == 's') {
-                summary = true;
-            } else if (*o == 'b') {
-                exact = true;
-            } else {
-                shell_eprintf(sh, "usage: " USAGE "\n");
-                shell_job_failed(sh);
-                return;
-            }
-        }
+        if (c == 's')
+            summary = true;
+        else
+            exact = c == 'b';               // -h: KB and MB, which is what it shows anyway
     }
+    int i = o.at;
     int nargs = argc - i;
     for (int k = i; k < argc; k++) {            // every one is looked at before any is walked
         if (!resolves(sh->cwd, argv[k])) {
             shell_eprintf(sh, *argv[k] ? "du: path too long\n" : "usage: " USAGE "\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
     }

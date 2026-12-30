@@ -101,6 +101,9 @@ struct screen {
     bool drawing;               // a frame is under way
     bool dirty;                 // the screen needs a frame
     bool clear;                 // the next frame starts by clearing the whole screen
+    // No further row is rendered while set (a row under way goes out to its end): the owner's
+    // rows are slow to make and this pass has made enough. It clears it on a later pass.
+    bool pause;
     // Scratch for one row, the caller's, with room for row_cols columns: screen_set_row(). The
     // full-screen host (fshost.c) gives every view's screen its one buffer, as only the top view
     // draws, and sizes it to the terminal's width.
@@ -146,6 +149,7 @@ void screen_new_terminal(screen_t *s);
 // true; a screen_changed() in between restarts the frame (a row sent in part is first sent to
 // its end, so the terminal never sees a cut sequence). Returns 0 only when `cap` (at least 16 to
 // start a frame, about 32 to end one) is too small to make progress: call again with more room.
+// It returns 0 too while `pause` is set and no row is under way.
 size_t screen_draw(screen_t *s, char *out, size_t cap);
 bool screen_drawn(const screen_t *s);
 
