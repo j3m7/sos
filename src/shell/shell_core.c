@@ -5439,11 +5439,10 @@ static void waiting_cancel(shell_t *sh) {
         sh->last_input_us = shell_now_us();
     }
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
-    size_t gone = sh->ahead.len;            // up to the last Ctrl-C
-    if (gone > sizeof(sh->ahead.buf))       // never: for the analyzer
-        gone = sizeof(sh->ahead.buf);
-    while (gone && sh->ahead.buf[gone - 1] != 0x03)
-        gone--;
+    size_t gone = 0;                        // up to the last Ctrl-C
+    for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
+        if (sh->ahead.buf[i] == 0x03)
+            gone = i + 1;
     if (!gone)
         return;
     const size_t left = sh->ahead.len - gone;
