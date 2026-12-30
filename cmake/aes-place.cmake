@@ -7,7 +7,8 @@
 #
 #   cmake -DNM=<nm> -DELF=<sos.elf> -DPLACE=ram|flash [-DREMOVE=<files to delete on failure>] -P aes-place.cmake
 #
-# On the Plus 2 W the rest of the two files must be in flash: a function that a new wolfSSL adds would go to RAM unseen.
+# On the Plus 2 W the rest of the two files must be in flash: a function that a new wolfSSL adds would go to RAM unseen. And
+# the helpers XTS would call for each block must be inside its functions, not on their own in flash (CMakeLists.txt's -O2).
 
 set(blocks AES_encrypt_block AES_decrypt_block AES_ECB_encrypt AES_ECB_decrypt AES_GCM_encrypt GCM_gmult_len
     wc_AesXtsEncrypt wc_AesXtsDecrypt wc_AesXtsEncryptSector wc_AesXtsDecryptSector
@@ -51,6 +52,12 @@ foreach(name IN LISTS blocks)
     endforeach()
 endforeach()
 if (PLACE STREQUAL "ram")
+    string(REGEX MATCHALL "\n[013-9][0-9a-f]+ [Tt] (AesXts[A-Za-z]*_sw|wc_Aes(En|De)crypt)(\\.[a-z_]+\\.[0-9]+)*\n" rows
+           "${symbols}")
+    foreach(row IN LISTS rows)
+        string(REGEX REPLACE "^\n[0-9a-f]+ [A-Za-z] ([A-Za-z0-9_]+).*" "\\1" name "${row}")
+        list(APPEND bad "${name}, which XTS calls for each block, is in flash")
+    endforeach()
     # Labels inside a function (L_AES_..._loop_12) lie where it does.
     string(REGEX MATCHALL "\n20[0-9a-f]+ [TtRrDd] (wc_)?(L_)?(AES|Aes|GCM|GHASH|GMULT)[A-Za-z0-9_.]*" rows "${symbols}")
     foreach(row IN LISTS rows)

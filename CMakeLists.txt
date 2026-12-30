@@ -194,6 +194,10 @@ set(SOS_ARMASM_DEFS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE;
 set(SOS_AES_ASM_SRC ${WOLFSSL_ROOT}/wolfcrypt/src/port/arm/thumb2-aes-asm_c.c)
 set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES
     COMPILE_DEFINITIONS "${SOS_ARMASM_DEFS}")
+if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    # In every build: with -Og or -Os XTS calls helpers of aes.c for each block, and those are in flash.
+    set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES COMPILE_OPTIONS -O2)
+endif()
 # X25519 and Ed25519: the Thumb-2 field arithmetic (thumb2-curve25519_c.c; #219) in place of
 # fe_operations.c's C code: X25519 took 29 ms of a TLS handshake on the C code. Every file that
 # picks its field code by WOLFSSL_ARMASM gets it: curve25519.c and ge_operations.c call the

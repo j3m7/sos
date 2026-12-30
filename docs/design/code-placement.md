@@ -97,7 +97,8 @@ Both ways of XTS also use `AES_encrypt_block` and the encryption table, and read
 CTR, CBC, setting a key and what runs once for each call stay in flash. The heap is 9,152 bytes smaller for it.
 
 From flash AES waits for the bus while core 1 is busy in PSRAM (psram.md, section 8.1, M4). Measured on dev-4 (2026-12-30),
-both places in one image, each figure for 16 KB on core 0:
+both places in one image, each figure for 16 KB on core 0. GCM is decryption; encryption has the same code for a
+block and wasn't timed, nor were short records, where what runs once for each call, still in flash, counts for more:
 
 | Core 1 | | AES-128-GCM | AES-256-GCM | XTS, writing | XTS, reading |
 |---|---|---|---|---|---|
@@ -122,8 +123,10 @@ flash and its cache. With GCM alone in RAM the download beside the streaming too
 How: the two lists in `config/ld/plus2w/` keep these functions and tables out of flash, and
 `config/ld/section_default_data.incl` puts them at the start of the code in RAM, which is write-protected (core0-mpu.md §4) and
 in front of what a script's task may read. `cmake/aes-place.cmake` checks every link, on both boards.
-In the files group gaps of the same size are left where AES was, 5.2 KB of flash: so every other function of both
-groups has the address it had, and the times above still hold for them.
+The two files are built with `-O2` in every build for the Plus 2 W: with `-Og` or `-Os` the compiler leaves XTS's work for
+a block in functions of its own, in flash.
+In the files group gaps of the same size are left where AES was, 5.2 KB of flash: so in a Release
+build every other function of both groups has the address it had, and the times above still hold for them.
 
 ## 3. Keeping the list
 
