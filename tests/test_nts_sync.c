@@ -21,6 +21,7 @@
 #include <sys/time.h>
 
 #include "core/heaptag.h"
+#include "core/keyprov.h"
 #include "core/log.h"
 #include "core/random.h"
 #include "core/stackmon.h"

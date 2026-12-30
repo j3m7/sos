@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "core/heaptag.h"
+#include "core/keyprov.h"
 #include "core/board.h"
 #include "core/history.h"
 #include "core/log.h"
