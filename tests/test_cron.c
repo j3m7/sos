@@ -2634,6 +2634,28 @@ const char *shell_home(shell_t *s, uint16_t uid, const char *user, bool mount, c
     return strcmp(out, "/") ? NULL : "~: you have no home directory";
 }
 
+// What was quoted in the words of a line is quoted in the entry: 'report*' is one name at each run too,
+// and a bare one stays a pattern.
+TEST(a_line_of_several_words_keeps_its_quotes) {
+    static const char *const same[] = {
+        "say 'report*' b?", "say '~' '~/x' ~", "say 'a;b' 'c&&d' '<' 'x|y' '>f'", "say '' 'a  b' 'it'\\''s'",
+        "say 'report '* ~/'a b'?",
+    };
+    fresh();
+    for (unsigned i = 0; i < sizeof(same) / sizeof(same[0]); i++) {
+        char cmd[128], want[32];
+        snprintf(cmd, sizeof(cmd), "cron add every 1h -- %s", same[i]);
+        snprintf(want, sizeof(want), "entry %u added", i + 1);
+        CHECK(as_says(0, cmd, want));
+        CHECK(lists(0, same[i]));
+    }
+    CHECK(as_says(0, "cron add every 1h -- say report\\* \"a?\"", "entry 6 added"));
+    CHECK(lists(0, "say 'report*' 'a?'"));
+    reboot();
+    CHECK(lists(0, "say 'report*' b?"));
+    cron_reset();
+}
+
 // A bare ~ in an entry stays as typed and is the home of the entry's user at each run (#1771),
 // whoever added it: root with -u, or an ordinary user with `sudo` (root's own entry then).
 TEST(a_tilde_is_the_home_of_the_entrys_user) {
@@ -2660,6 +2682,23 @@ TEST(a_tilde_is_the_home_of_the_entrys_user) {
     log_clear();
     CHECK(run_now(3));
     CHECK(in_log("cron 3: /root/r\n"));
+    cron_reset();
+}
+
+// A line with an operator the shell doesn't have: refused at adding; one stored earlier isn't loaded,
+// with why in the log. Quoted it is text, at the run too.
+TEST(a_line_with_an_operator_isnt_taken) {
+    fresh();
+    CHECK(as_says(0, "cron add every 1h -- 'say a && say b'", "&& isn't supported"));
+    CHECK(as_says(0, "cron add every 1h -- say 'a;b'", "entry 1 added"));
+    CHECK(lists(0, "say 'a;b'"));
+    snprintf(tab_file, sizeof(tab_file), "1 every 1h on say a; say b\n");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: /var/conf/cron.tab:1: ; isn't supported"));
+    CHECK(lists(0, "not loaded, kept in the file: 1 every 1h on say a; say b"));
     cron_reset();
 }
 
@@ -2785,6 +2824,38 @@ TEST(sd_adopt_removes_the_entries_that_arent_roots) {
     CHECK(!memcmp(kept, tab_file, sizeof(kept)));
     tab_write_fails = NULL;
     not_adopted = false;
+    cron_reset();
+}
+
+static const char *pipe_opens_not;          // pipe_file_open() fails with this
+bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card_id) {
+    (void)s;
+    *card_id = 1;
+    snprintf(path, size, "%s", name);
+    return true;
+}
+pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card_id, const char **why) {
+    static int file;
+    (void)s; (void)path; (void)append; (void)card_id;
+    *why = pipe_opens_not;
+    return pipe_opens_not ? NULL : (pipe_file_t *)&file;
+}
+
+// A task whose `>` file can't be written has failed.
+TEST(a_task_whose_file_cant_be_written_failed) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1h -- 'say a > /f'", "entry 1 added"));
+    pipe_opens_not = "card full";
+    log_clear();
+    CHECK(run_now(1));
+    pass(1);
+    CHECK(in_log("tee: /f: card full"));
+    CHECK(in_log("cron: entry 1 'say a > /f' ended: failed"));
+    pipe_opens_not = NULL;                      // opened, but a write fails (pipe.c's stand-in)
+    log_clear();
+    CHECK(run_now(1));
+    pass(1);
+    CHECK(in_log("cron: entry 1 'say a > /f' ended: failed"));
     cron_reset();
 }
 
@@ -3156,11 +3227,14 @@ TEST_MAIN(
     RUN(a_task_needs_its_users_credential_and_a_user);
     RUN(the_limits_of_a_users_entries);
     RUN(cron_off_and_the_text_of_a_line);
+    RUN(a_line_of_several_words_keeps_its_quotes);
     RUN(a_tilde_is_the_home_of_the_entrys_user);
+    RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
     RUN(a_root_entry_running_a_file_others_can_write_warns);
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);
+    RUN(a_task_whose_file_cant_be_written_failed);
     RUN(user_del_removes_the_entries_and_stops_the_task);
     RUN(a_waiting_entry_runs_at_its_turn_not_skipped);
     RUN(users_take_turns_after_root);

@@ -29,6 +29,9 @@ static unsigned stuck_area = SHRED_AREAS;
 static unsigned stuck_row = ROWS;       // a cell of it never takes
 static uint32_t stuck_bit;
 static unsigned seed = 1;
+static bool no_random;                  // the self-checks allow no new keys
+static unsigned refuse_row = ROWS;      // its next writes are refused, `refusals` of them
+static unsigned refusals = 1;
 static bool (*fence)(unsigned row, uint32_t old, uint32_t bits);
 
 static uint32_t rnd(void) { seed = seed * 1103515245u + 12345u; return seed >> 8; }
@@ -47,6 +50,13 @@ static bool program(unsigned row, uint32_t bits) {
     unsigned page = row >= 0xf80 ? (row - 0xf80) / 2 : row / 64;
     if (!p)
         return true;
+    if (row == refuse_row) {
+        if (!--refusals) {
+            refuse_row = ROWS;
+            refusals = 1;
+        }
+        return false;
+    }
     if ((otp[row] & ~bits) || !roototp_secure_can_write(otp[SECURE_LOCK1_ROW(page)]))
         return false;
     otp[row] |= (p > 0 ? bits : bits & rnd()) & (row == stuck_row ? ~stuck_bit : 0xffffffu);
@@ -67,6 +77,8 @@ static uint32_t f_lock1(void *c, unsigned page) { (void)c; return otp[SECURE_LOC
 static bool f_wlock1(void *c, unsigned page, uint32_t v) { (void)c; return program(SECURE_LOCK1_ROW(page), v); }
 static bool f_random(void *c, uint8_t *out, size_t len) {
     (void)c;
+    if (no_random)
+        return false;
     while (len--)
         *out++ = (uint8_t)rnd();
     return true;
@@ -168,7 +180,7 @@ static bool start(shred_report_t *rep) {
         return false;
     (void)shredrec_whole(record, &flags);
     shredrun_finish(&ops, flags, rep);
-    if (cut_at < 0 || writes <= cut_at)
+    if ((cut_at < 0 || writes <= cut_at) && !rep->again && !rep->lock_failed)
         memset(record, 0xff, sizeof(record));
     return true;
 }
@@ -425,7 +437,167 @@ TEST(the_locks_fence) {
         }
 }
 
+// The new secret can't be made in this start: the record stays, and the next one makes it.
+TEST(no_new_secret_the_first_time) {
+    for (unsigned kind = 0; kind < 2; kind++) {
+        shred_report_t rep;
+        uint8_t s[32];
+        board(true, true);
+        begin(0);
+        if (kind == 0)
+            no_random = true;
+        else
+            refuse_row = ROOTOTP_ROW(1, 0);
+        CHECK(start(&rep));
+        CHECK(rep.locked_out && rep.again && !rep.new_secret && !secret(s));
+        CHECK(counts());
+        no_random = false;
+        CHECK(start(&rep));
+        CHECK(rep.new_secret && !rep.locked_out && !rep.again && secret(s));
+        CHECK(memcmp(s, old_secret, 32));
+        CHECK_EQ(record[0], 0xff);
+        destroyed();
+    }
+}
+
+// One cut in the new secret and a second one in any write after it: no page is closed in a way that
+// keeps the next secret out.
+TEST(two_cuts_around_the_new_secret) {
+    shred_report_t rep;
+    uint8_t s[32];
+    board(true, true);
+    begin(0);
+    CHECK(start(&rep));
+    int total = writes;
+    for (int first = total - 60; first < total; first++)
+        for (int second = 1; second < 60; second++) {
+            board(true, true);
+            cut_at = first;
+            begin(0);
+            if (writes <= cut_at)
+                start(&rep);
+            writes = 0;
+            cut_at = second;
+            start(&rep);
+            writes = 0;
+            cut_at = -1;
+            start(&rep);
+            CHECK(!rep.again);
+            CHECK(secret(s) || rep.locked_out);
+            unsigned i;
+            CHECK(secret(s) || roototp_find(&root.reader, &i) != ROOTOTP_NONE_YET);
+        }
+}
+
+TEST(waiting_says_for_what) {
+    char text[SHREDRUN_WAITING_MAX];
+    shred_report_t rep;
+    for (unsigned kind = 0; kind < 2; kind++) {
+        board(true, true);
+        begin(0);
+        if (kind == 0)
+            no_random = true;
+        else
+            refuse_row = ROOTOTP_ROW(1, 0);
+        CHECK(start(&rep) && rep.again);
+        no_random = false;
+        shredrun_waiting(text, &rep, NULL);
+        CHECK(strstr(text, "waits for a new root secret"));
+        CHECK(strstr(text, kind ? "A write to the chip didn't take." : "no good random numbers for it."));
+        shredrun_waiting(text, &rep, "crypto-ssh");
+        CHECK(strstr(text, "has failed: crypto-ssh."));
+    }
+}
+
+// What the console says at the end is what the board can do then.
+TEST(the_ending_is_true) {
+    shred_report_t rep;
+    uint8_t s[32];
+    for (unsigned secured = 0; secured < 2; secured++) {
+        board(secured, true);
+        begin(0);
+        CHECK(start(&rep));
+        CHECK(!rep.no_keys && strstr(shredrun_ending(&rep), "run `setup`"));
+    }
+    board(true, true);                      // the old secret's marker, refused twice
+    begin(0);
+    refuse_row = ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW);
+    refusals = 2;
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && rep.no_keys && !rep.again && !secret(s));
+    CHECK(!strstr(shredrun_ending(&rep), "Done") && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
+    destroyed();
+    // The same on an open board that has a secret in OTP.
+    board(true, true);
+    begin(0);                               // its record has the secret's key all the same
+    console_only = false;
+    refuse_row = ROOTOTP_ROW(0, ROOTOTP_MARKER_ROW);
+    refusals = 2;
+    CHECK(start(&rep));
+    CHECK(rep.no_keys && strstr(shredrun_ending(&rep), "NOT ALL DONE"));
+    // One whose page was locked for good keeps its secret and works on.
+    board(true, true);
+    otp[SECURE_LOCK1_ROW(4)] |= 0x3d3d3d;
+    begin(0);
+    CHECK(start(&rep));
+    CHECK(rep.otp.secret_left && !rep.no_keys && secret(s));
+    CHECK(strstr(shredrun_ending(&rep), "run `setup`"));
+}
+
+// Page 4 spent (a `secure` cut short), the secret in page 5.
+static void board_with_spent_page(void) {
+    rootburn_report_t rep;
+    board(true, true);
+    memset(otp, 0, sizeof(otp));
+    otp[SECURE_LOCK1_ROW(0)] = 0x151515;
+    fence = shredrun_burn_allowed;
+    rootburn_run(&root, true, &rep);
+    CHECK_EQ(rep.result, ROOTBURN_REHEARSED);
+    rootburn_run(&root, false, &rep);
+    CHECK_EQ(rep.result, ROOTBURN_OK);
+    CHECK_EQ(rep.page, 5);
+    CHECK(secret(old_secret));
+    writes = 0;
+}
+
+// Cut in every write, with a spent page before the secret's: the next start goes on, or all is done.
+TEST(a_cut_with_a_spent_page) {
+    shred_report_t rep;
+    uint8_t s[32];
+    board_with_spent_page();
+    begin(0);
+    CHECK(start(&rep));
+    CHECK(secret(s));
+    destroyed();
+    int total = writes;
+    for (int at = 1; at < total; at++)
+        for (unsigned go = 0; go < 10; go++) {
+            unsigned flags;
+            board_with_spent_page();
+            cut_at = at;
+            begin(0);
+            if (writes <= cut_at)
+                start(&rep);
+            writes = 0;
+            cut_at = -1;
+            if (!shredrec_whole(record, &flags))
+                continue;               // cut before it was written, or all done
+            CHECK(counts() || secret(s));
+            if (!counts())
+                continue;
+            CHECK(start(&rep));
+            // A page that a cut spoiled is used up, and there is one more here: the last.
+            CHECK(secret(s) || rep.locked_out);
+            destroyed();
+        }
+}
+
 TEST_MAIN(
+    RUN(no_new_secret_the_first_time);
+    RUN(two_cuts_around_the_new_secret);
+    RUN(waiting_says_for_what);
+    RUN(the_ending_is_true);
+    RUN(a_cut_with_a_spent_page);
     RUN(from_start_to_end);
     RUN(a_cut_in_every_write);
     RUN(a_dead_board_is_closed);

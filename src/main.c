@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <time.h>
 
+#include "hardware/structs/watchdog.h"
 #include "hardware/sync.h"
 #include "pico/cyw43_arch.h"
 #include "pico/stdio/driver.h"
@@ -27,6 +28,7 @@
 #include "core/health.h"
 #include "core/keyprov.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/failflash.h"
 #include "core/rngkeys.h"
 #include "core/otplock.h"
@@ -101,12 +103,22 @@
 #include "time/tzshow.h"
 #include "tls/tls.h"
 
-// A section of the main loop starts: in test builds, timed (core/polltime.h, `load polls`).
+// Where the main loop is, kept over a watchdog reset (core/loophold.h). The crash record has scratch
+// registers 0-3, the SDK's reboots 4, and 5-7 only for one to an address, which SOS doesn't use.
+#define LOOP_WORD watchdog_hw->scratch[7]
+
+// A part of the main loop starts: marked, and in test builds timed too (core/polltime.h, `load polls`).
 #ifdef SOS_TEST_COMMANDS
-#define POLL_MARK(name) polltime_mark(&sos_polltime, name, time_us_64())
+#define POLL_TIME(part) polltime_mark(&sos_polltime, loophold_name(LOOP_##part), time_us_64())
 #else
-#define POLL_MARK(name) ((void)0)
+#define POLL_TIME(part) ((void)0)
 #endif
+#define POLL_MARK(part) \
+    do { \
+        LOOP_WORD = LOOPHOLD_WORD(LOOP_##part); \
+        loophold_mark(&sos_loophold, LOOP_##part, time_us_32()); \
+        POLL_TIME(part); \
+    } while (0)
 
 // Minutes without a key typed after which an open console locks itself. 0: never. A CMake
 // setting (-DSOS_CONSOLE_IDLE_LOCK_MIN=..., or local.cmake).
@@ -224,13 +236,19 @@ static const chat_hooks_t chat_hooks = { chat_now, chat_stamp, 0 };  // 0: CHAT_
 // The reasons worth a line of their own (core/resetwhy.h): a power-on, a reboot or the reset pin
 // is ordinary, and the glitch detector's reset is reported by glitchdet_start() with what it kept.
 static void log_last_reset(void) {
+    const char *kept = loophold_kept(LOOP_WORD);
+    LOOP_WORD = LOOPHOLD_WORD(LOOP_START);          // until the loop runs
     switch (resetwhy()) {
     case RESETWHY_FAULT:
     case RESETWHY_STACK_SMASH:
         log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "last reset: %s", resetwhy_text());
         break;
     case RESETWHY_WATCHDOG:
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "last reset: watchdog timeout");
+        if (kept && kept != loophold_name(LOOP_START))      // else before the loop ran
+            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "last reset: watchdog timeout; the main loop was "
+                    "in %s", kept);
+        else
+            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "last reset: watchdog timeout");
         break;
     case RESETWHY_BROWNOUT:
         log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "last reset: brownout (core supply under 0.95 V)");
@@ -526,21 +544,22 @@ int main(void) {
         sdcard_pass_begin();            // what a failing card may keep this pass waiting
 #endif
         load_pass_begin(&sos_load, time_us_64());
+        loophold_begin(&sos_loophold, time_us_32());
         if (woke && !(woke & ~WAKE_STRANGERS))  // a peer not logged in drives it (decision 5)
             load_pass_peer(&sos_load);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_begin(&sos_polltime, time_us_64());
 #endif
-        POLL_MARK("wifi");
+        POLL_MARK(WIFI);
         wifi_poll();
         wifi_ap_poll();                 // the board's own network, if it is to run one
         fw_poll();                      // a change to the filter on trial: is its time up?
         route_poll();                   // or to the routes
 #if SOS_HAVE_WIREGUARD
-        POLL_MARK("wg");
+        POLL_MARK(WG);
         wg_poll();                      // packets through the tunnel, a handshake a step a pass
 #endif
-        POLL_MARK("sshd-start");
+        POLL_MARK(SSHD_START);
         // Serve SSH once there's a network and someone to let in (keys may be added later).
         if (!sshd_running() && wifi_network() && settings()->key_count &&
             time_reached(sshd_retry_at)) {
@@ -562,36 +581,36 @@ int main(void) {
         if (!sshd_running() && wifi_network() && settings()->key_count &&
             !time_reached(sshd_retry_at))
             loop_due(to_us_since_boot(sshd_retry_at));
-        POLL_MARK("timesync-start");
+        POLL_MARK(TIMESYNC_START);
         // Without the Wi-Fi chip or a network to join, no boot check of the RTC will come.
         timesync_network_possible(board_radio_ok() && settings()->wifi[0].ssid[0] != '\0' &&
                                   !wifi_ap_alone());
         if (wifi_up())
             timesync_network_up();      // starts an NTS sync when one is due (SNTP: on request only)
-        POLL_MARK("sensors");
+        POLL_MARK(SENSORS);
         sensors_poll();                 // before glitchdet_poll, which keeps the latest readings
-        POLL_MARK("health");
+        POLL_MARK(HEALTH);
         health_poll();                  // one step of a background check, when one is due
-        POLL_MARK("rngkeys");
+        POLL_MARK(RNGKEYS);
         rngkeys_poll();                 // the master DRBG's hourly reseed (and trng after it)
 #ifdef SOS_UPDATE_INSTALL
-        POLL_MARK("update");
+        POLL_MARK(UPDATE);
         updrun_poll();                  // an installed image's trial: kept, or given up
 #endif
-        POLL_MARK("glitchdet");
+        POLL_MARK(GLITCHDET);
         clocks_poll();                  // a new system clock's trial
         glitchdet_poll();
-        POLL_MARK("timesync");
+        POLL_MARK(TIMESYNC);
         timesync_poll();
-        POLL_MARK("nts");
+        POLL_MARK(NTS);
         nts_poll();
-        POLL_MARK("tls-tick");
+        POLL_MARK(TLS_TICK);
         tls_tick();                     // connections still opening, for the heap's reserve
-        POLL_MARK("console");
+        POLL_MARK(CONSOLE);
         shell_poll(&console_shell);
-        POLL_MARK("console-hold");
+        POLL_MARK(CONSOLE_HOLD);
         console_hold_poll();            // the password shell, while a command is held (#701)
-        POLL_MARK("usb-state");
+        POLL_MARK(USB_STATE);
         // The console locks itself when the USB terminal goes away (for a second: shorter drops
         // happen around a port being reopened, #153), and when nothing was typed for
         // SOS_CONSOLE_IDLE_LOCK_MIN minutes. (The UART has no connection signal: for it there is
@@ -611,7 +630,7 @@ int main(void) {
             log_msg(SOS_LOG_AUTH | SOS_LOG_DEBUG, "console: terminal %s",
                     usb ? "connected" : "disconnected");
         }
-        POLL_MARK("login");
+        POLL_MARK(LOGIN);
         login_poll(&console_shell, usb, SOS_CONSOLE_IDLE_LOCK_MIN * 60000u);
         // The terminal's line state has no interrupt: looked at this often while logged in,
         // so a terminal that goes away locks the console about on time (login.h).
@@ -621,54 +640,54 @@ int main(void) {
         if (login_locked() && !locked_was)
             pin_release_all();          // pins `pin` drove: back to input, no pull (#442)
         locked_was = login_locked();
-        POLL_MARK("chat");
+        POLL_MARK(CHAT);
         if (!login_locked())            // a locked console shows nothing
             chat_deliver(&console_shell);   // wall and chat messages from SSH sessions
         chat_poll();                    // the message ring back to the heap once it's unused
-        POLL_MARK("sshd");
+        POLL_MARK(SSHD);
         sshd_poll();
         sshc_run_poll();                // an outgoing connection whose question nobody answers
 #if SOS_HAVE_HTTPD
-        POLL_MARK("httpd");
+        POLL_MARK(HTTPD);
         httpd_poll();                   // the web server: a chunk of a file at most
 #endif
 #if SOS_HAVE_LUA
-        POLL_MARK("lua");
+        POLL_MARK(LUA);
         script_host_poll(true);            // requests from a Lua script on core 1
 #endif
 #if SOS_HAVE_NATIVE
-        POLL_MARK("native");
+        POLL_MARK(NATIVE);
         native_poll();                  // a native program: loads its file, collects it
         make_poll();                    // what a stopped `make` left half-written (make/make.h)
 #endif
 #if SOS_HAVE_FILES
-        POLL_MARK("card job");
+        POLL_MARK(CARD_JOB);
         card_job_poll();                // a card job its shell let go of (files/card_job.h)
 #endif
-        POLL_MARK("core1");
+        POLL_MARK(CORE1);
         core1_poll();                   // core 1 parked once idle CORE1_PARK_S (core/core1.h)
 #if SOS_HAVE_FILES
-        POLL_MARK("cron");
+        POLL_MARK(CRON);
         cron_poll();                    // scheduled tasks: the minute's tick, the running task
 #endif
-        POLL_MARK("log");
+        POLL_MARK(LOG);
         log_flush();                    // messages logged in interrupt context
 #if SOS_HAVE_FILES
-        POLL_MARK("sdcard");
+        POLL_MARK(SDCARD);
         sdcard_poll();                  // a card taken out or put in, or one that stopped answering
-        POLL_MARK("logfile");
+        POLL_MARK(LOGFILE);
         if (!sdcard_put_off())
             logfile_poll();             // new messages to the log files
 #endif
 #ifdef SOS_TEST_COMMANDS
-        POLL_MARK("memhold");
+        POLL_MARK(MEMHOLD);
         memhold_poll();                 // a delayed `mem release first <s>`
 #endif
 #if SOS_BOARD_PLUS2
-        POLL_MARK("pwrbtn");
+        POLL_MARK(PWRBTN);
         pwrbtn_poll();                  // held long enough: shuts down and halts
 #endif
-        POLL_MARK("led");
+        POLL_MARK(LED);
         // The LED: the heartbeat, or the most important thing wrong (core/ledpat.h, #709). Here,
         // after the pass's work, as the heartbeat always was: one change per step at most.
 #if SOS_BOARD_PLUS2
@@ -708,7 +727,7 @@ int main(void) {
             next_blink = make_timeout_time_ms(ms);
         }
         loop_due(to_us_since_boot(next_blink));
-        POLL_MARK("restart");
+        POLL_MARK(RESTART);
         // One that a command asked for: closes the SSH sessions first.
 #if SOS_HAVE_WIREGUARD
         restart_poll(wg_poll);
@@ -719,6 +738,10 @@ int main(void) {
         // sampled on its own timer: a task that runs and isn't waiting for anything is busy.
         load_core1_add(&sos_load, core1_take());
         load_pass_end(&sos_load, time_us_64(), false);
+        LOOP_WORD = LOOPHOLD_WORD(LOOP_SLEEP);
+        char held_line[LOOPHOLD_LINE];
+        if (loophold_end(&sos_loophold, time_us_32(), (uint32_t)(time_us_64() / 60000000u), held_line))
+            log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s", held_line);
 #ifdef SOS_TEST_COMMANDS
         polltime_pass_end(&sos_polltime, time_us_64());
 #endif

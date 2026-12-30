@@ -180,7 +180,9 @@ sha256sum -c <list>
 - One line per file: `<name>: OK`, `<name>: FAILED`, `<name>: missing`, `<name>: <error>`.
 - Last line: `<n> OK` and, when any, `, <n> FAILED, <n> missing, <n> unreadable, <n> unsafe,
   <n> improperly formatted` (`unreadable`: a file there but not read, `<name>: <error>`;
-  `unsafe`: names refused). Since the shell has no exit status, the result is that line. A list
+  `unsafe`: names refused). That line is the result, and the command fails (`sh` stops there)
+  wherever coreutils exits 1: a file FAILED, missing, unreadable or unsafe, no file verified, or a
+  list not read to its end; `<cmd> <file>` with a file it can't read fails too. A list
   with no usable line says `no checksums found`; one whose files were all skipped by
   `--ignore-missing` says `no file was verified`. Ctrl-C prints `stopped` instead of the counts.
 - `--ignore-missing` (GNU's name): files not on the card are skipped and not counted. Useful for

@@ -15,6 +15,7 @@
 
 #include "files/card_job.h"
 #include "files/sdcard.h"
+#include "files/sdfail.h"
 #include "files/trim.h"
 #include "shell/progline.h"
 
@@ -105,7 +106,7 @@ static void run(card_job_t *job) {
     card_job_say(job, "%u free runs, %s free; %s can be erased (%s)%s", (unsigned)t->runs,
                  progline_size(a, t->free_sectors * TRIM_SECTOR),
                  progline_size(b, t->erasable_sectors * TRIM_SECTOR), unit,
-                 t->uninit_groups ? "; groups never used are left alone" : "");
+                 t->uninit_groups ? "; groups marked as never used are left alone" : "");
     if (w->dry) {
         snprintf(job->summary, sizeof(job->summary), "dry run: nothing erased; %s of %s free "
                  "would be", progline_size(a, t->erasable_sectors * TRIM_SECTOR),
@@ -131,7 +132,7 @@ static void run(card_job_t *job) {
     if (t->aborted) {
         snprintf(job->summary, sizeof(job->summary), "stopped at once at sector %llu: the card "
                  "outlasted its erase time; %s", (unsigned long long)(t->next + t->card_offset),
-                 sdcard_erase_stuck() ? "it is still busy: power-cycle it (take it out, put it in)"
+                 sdcard_erase_stuck() ? "it is " SDCARD_ERASE_STUCK_WORDS
                                       : what);
         job->failed = true;
         return;
@@ -163,37 +164,22 @@ static const card_job_ops_t trim_ops = {
 
 // --- core 0 ------------------------------------------------------------------------------------
 
-static void answered(shell_t *sh, char *answer, void *arg) {
-    card_job_t *job = arg;
-    if (!answer || strcmp(answer, "yes")) {
-        card_job_abandon(job);
-        shell_printf(sh, "not trimmed\n");
-        return;
-    }
-    shell_printf(sh, "trimming the free blocks\n");
-    card_job_run(sh, job);
-}
-
-void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
-    if (extra || (arg && strcmp(arg, "dry"))) {
-        shell_eprintf(sh, "usage: sd trim [dry]\n");
-        shell_job_failed(sh);
-        return;
-    }
+// The job for `sd trim`, or `sd trim dry` (*how, a bool). NULL when it said why not.
+static card_job_t *prepare(shell_t *sh, const void *how) {
     card_job_t *job = card_job_begin(sh, &trim_ops, sizeof(trim_work_t));
     if (!job)
-        return;
+        return NULL;
     trim_work_t *w = job->work;
     trim_t *t = &w->trim;
-    // What the card says of its erase, asked here, before the question: the hold is ours.
+    // What the card says of its erase.
     sdcard_erase_info_t info;
     if (!sdcard_hold_erase_info(&info) || !info.has_erase) {
         shell_eprintf(sh, "sd trim: the card has no erase command\n");
         card_job_abandon(job);
         shell_job_failed(sh);
-        return;
+        return NULL;
     }
-    w->dry = arg != NULL;
+    w->dry = *(const bool *)how;
     w->encrypted = info.volume_offset != 0;
     w->au_known = info.au_sectors != 0;
     w->advertises = info.ssr_ok ? (info.discard ? (info.fule ? "discard and FULE" : "discard")
@@ -210,6 +196,20 @@ void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
     t->card_offset = info.volume_offset;
     t->align = info.au_sectors ? info.au_sectors : TRIM_UNKNOWN_AU;
     t->chunk = t->align > TRIM_CHUNK_SECTORS ? t->align : TRIM_CHUNK_SECTORS / t->align * t->align;
+    return job;
+}
+
+void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
+    if (extra || (arg && strcmp(arg, "dry"))) {
+        shell_eprintf(sh, "usage: sd trim [dry]\n");
+        shell_job_failed(sh);
+        return;
+    }
+    bool dry = arg != NULL;
+    card_job_t *job = prepare(sh, &dry);
+    if (!job)
+        return;
+    trim_work_t *w = job->work;
     if (w->dry) {
         shell_printf(sh, "listing the free blocks of the volume; nothing is erased\n");
         card_job_run(sh, job);
@@ -229,5 +229,7 @@ void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
     shell_printf(sh, "The card is encrypted. A trim shows which blocks are in use: the erased "
                      "ones read as\n");
     shell_printf(sh, "garbage, the used ones as data. Anyone with the card can tell.\n");
-    shell_ask(sh, "Trim the card? Type 'yes': ", false, answered, job);
+    static const card_job_ask_t ask = {.prepare = prepare, .question = "Trim the card? Type 'yes': ",
+                                       .going = "trimming the free blocks", .not = "not trimmed"};
+    card_job_ask(sh, job, &ask, &dry, sizeof(dry));
 }

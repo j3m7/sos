@@ -127,7 +127,10 @@ If `main` has moved since that CI run, look at what it gained (`git log -p HEAD.
   files), or a conflict: related.
 - **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
 
-`just pr-ready` warns when `main` has moved, and fails on a conflict or a file changed on both
-sides that needs a new CI round.
+`just pr-ready` warns when `main` has moved. On a conflict, or a file changed on both sides that needs a
+new CI round, it fails at once and checks nothing.
+
+Leave the checkout alone while `just pr-ready` runs: a merge, a commit or an edit in between
+gives results of a mixed tree. It fails if the checkout is another one at its end.
 
 Watch `main`'s run after merging: a failure there comes first.

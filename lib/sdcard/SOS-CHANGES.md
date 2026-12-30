@@ -45,8 +45,9 @@ Added, SOS's own (upstream has no erase): `sd_card_t` gains `erase_info()` and `
   then returns `SD_BLOCK_DEVICE_ERROR_ERASE_LATE` (added to `sd_card_constants.h`: it finished,
   and the caller stops erasing); one that doesn't, `SD_BLOCK_DEVICE_ERROR_ERASE_BUSY`. After
   that the caller must send the card nothing and never CMD0, which would reset a pending erase:
-  `src/files/sdcard.c` marks the card not initialized and refuses to initialize it until it is
-  taken out or the board is reset.
+  `src/files/sdcard.c` marks the card not initialized and refuses to initialize it until the
+  board has started again or card detect saw it taken out. The user is told to switch the board off:
+  a reset alone leaves the card its power.
 - **The wait** is the card's own figures, twice over, plus a second (ERASE_OFFSET + the units of
   ERASE_SIZE AUs to cover the range, times ERASE_TIMEOUT), at least 3 s and at most 120 s;
   `SD_ERASE_FALLBACK_MS` when the status gave none. `sd_cmd()`'s own 2 s wait for the busy line
@@ -218,6 +219,38 @@ token, and no data after it. `sd_wait_token()` passed over it and waited its 2 s
 three tries. It now returns at once, with `SD_BLOCK_DEVICE_ERROR_READ` (added); the tries stay three.
 The time until the token counts as a failed wait. The debug line is the same one, so it is counted
 as before (`timeout`, docs/design/health.md §9.9). Not reported upstream.
+
+### `sd_driver/SPI/sd_card_spi.c`, `sd_card.h`: a read that failed ends with the card idle
+
+Upstream checks a block's CRC16 while the DMA brings the next block, and on a mismatch returned
+at once, the DMA still running. The CMD12 sent next got in among the transfer's bytes, so the card
+passed over it and went on sending. What came after (the retry, or the next read, write or status
+command) was passed over too, and could take the card's data for its answer: a read could return
+other sectors as good. Also, `sd_read_blocks()` tried again only if the card answered CMD12 with no
+error. A card that isn't sending any more (after a CMD17, or a CMD18 stopped before its last
+block's CRC was checked) answers "illegal command", so one bad CRC there failed the read.
+
+- The mismatch is returned once the running transfer has ended.
+- `open_read` (`sd_spi_if_state_t`) says that the card may be sending: from CMD17 or CMD18 until the
+  block has come, or the stop was taken. CMD12 is sent only then, by `stop_open_read()`. Its
+  answer isn't trusted, since it may be a byte of the data: the card must then be quiet for
+  10 ms (`SD_QUIET_MS`), and for as long as one block takes, or the stop is sent again, three times in
+  all. Only failed reads pay for this. Two cases are left, in which the next read can still take
+  the card's data for its own: the stop is lost and the card then pauses for longer than that; and
+  the stop that ends a good read is lost, which isn't looked at.
+- A read is tried again, three times in all, after a bad CRC or a data error token. After any other
+  error it is, as before, only if the card took the stop, so a card that sends nothing has no more 2 s waits.
+- A card that takes none of the stops is left marked. `sd_cmd()` then sends it one before anything
+  else, waits at most 250 ms (`SD_OWED_STOP_MS`), and sends nothing more if it is still sending. A
+  start of the card (CMD0) clears the mark. `sd_spi_test_com()` says of such a card that it is there.
+- `read_answer()`, for the data that a command answers with (CSD, CID, SD Status, ACMD22), stops a
+  card whose data didn't come in time, and that may still send them. The vendor read has its
+  own way (`sd_vendor_recover()`).
+
+`tests/test_sd_recover.c` spoils blocks, tokens, answers and stops in a card that sends until it is
+stopped, with a DMA that runs until it is waited for. `sd_block_read_hook()`, weak, is called with
+each block read before its CRC is checked: `sd fault spoil`, test builds only. Not reported
+upstream; remove this entry when a release has the same.
 
 ### `sd_driver/SPI/sd_card_spi.c`: a block cut short on purpose (`sd fault cut`, test builds)
 

@@ -403,6 +403,79 @@ TEST(reject_says_no) {
     CHECK(tcp_active_pcbs == NULL);
 }
 
+// Each refusal counts for the rule it was, or for none; the log hears of what is for the board and opens something.
+TEST(what_each_rule_refused) {
+    EACH_SIDE {
+        SIDE;
+        fw_refused_t r;
+        fw_set_t s = {.open = {true, true}, .ssh_port = 22};
+        s.open[i] = false;
+        CHECK(!fw_rule_parse(&s.rule[0], "allow ssh"));
+        CHECK(!fw_rule_parse(&s.rule[1], "drop tcp"));
+        CHECK(!fw_rule_parse(&s.rule[2], "reject udp"));
+        s.rules = 3;
+        fw_in_use(&s);
+        fw_in_refused(&r);
+        now_ms += 1000;
+        CHECK(!fw_in_any_refused() && !fw_in_refused(&r));
+        tcp(them, us, 4000, 23, TCP_SYN, 1, 0, 0);
+        CHECK_EQ(receive(n), 0);
+        CHECK(fw_in_any_refused() && fw_in_refused(&r));
+        CHECK(r.n == 1 && r.rule == 1 && r.interface == i && r.protocol == FW_TCP && r.from == them);
+        CHECK(r.from_port == 4000 && r.number == 23 && !r.before);
+        CHECK(!fw_in_any_refused() && !fw_in_refused(&r));
+        // A straggler, and what goes to everybody: counted only.
+        tcp(them, us, 4000, 23, TCP_ACK | TCP_FIN, 1, 1, 0);
+        CHECK_EQ(receive(n), 0);
+        udp(them, i ? 0xffffffff : 0x0a0000ff, 5000, 137);
+        CHECK_EQ(receive(n), 0);
+        udp(them, 0xe00000fb, 5353, 5353);
+        CHECK_EQ(receive(n), 0);
+        CHECK(!fw_in_any_refused());
+        CHECK_EQ(fw_in_refusals(1), 2);
+        CHECK_EQ(fw_in_refusals(2), 2);
+        // Answered refusals, then those over the limit, count alike.
+        for (int k = 0; k < 15; k++) {
+            udp(them, us, 5000, 9);
+            CHECK_EQ(receive(n), k < 10);
+        }
+        CHECK_EQ(fw_in_refusals(2), 17);
+        icmp(them, us, ICMP_ECHO, 9);
+        CHECK_EQ(receive(n), 0);
+        CHECK_EQ(fw_in_refusals(FW_NO_RULE + i), 1);
+        CHECK(fw_in_refused(&r));
+        CHECK(r.n == 16 && r.rule == -1 && r.protocol == FW_ICMP && r.number == ICMP_ECHO && !r.from_port);
+        // No refusal: what is broken, from a wrong source, or let in with its answer over the limit.
+        icmp(them, us, ICMP_ECHO, 9);
+        pkt[10] ^= 1;
+        CHECK_EQ(receive(n), 0);
+        icmp(us, us, ICMP_ECHO, 9);
+        CHECK_EQ(receive(n), 0);
+        tcp(them, us, 4000, 22, TCP_ACK, 1, 1, 0);
+        CHECK_EQ(receive(n), 0);
+        CHECK_EQ(fw_in_refusals(0) + fw_in_refusals(FW_NO_RULE + i), 1);
+        CHECK_EQ(fw_in_refusals(1) + fw_in_refusals(2), 19);
+        CHECK(!fw_in_any_refused());
+        // New rules: every number begins again, and the log's last one is of the rules before.
+        udp(them, us, 5000, 9);
+        CHECK_EQ(receive(n), 0);
+        fw_in_use(&s);
+        for (unsigned k = 0; k <= FW_NO_RULE + FW_INTERFACES; k++)
+            CHECK_EQ(fw_in_refusals(k), 0);
+        CHECK(fw_in_refused(&r) && r.before && r.rule == 2 && r.n == 1);
+        // On an open interface without rules nothing is refused, though not every ping has its answer.
+        policy(true, NULL);
+        uint32_t limited = fw_in_stats(i).limited;
+        for (int k = 0; k < 25; k++) {
+            icmp(them, us, ICMP_ECHO, 9);
+            receive(n);
+        }
+        CHECK_EQ(fw_in_stats(i).limited - limited, 5);
+        CHECK_EQ(fw_in_refusals(FW_NO_RULE + i), 0);
+        CHECK(!fw_in_any_refused());
+    }
+}
+
 // Out of the interface the packet came in on, though the route to its sender is another.
 TEST(refusals_go_back_where_it_came_from) {
     policy(true, "reject any");
@@ -985,6 +1058,25 @@ TEST(passed_on) {
     }
 }
 
+// What was to pass through counts for its rule, or for none; it isn't for the board, so the log says nothing.
+TEST(passing_is_counted) {
+    fw_refused_t r;
+    forwarding("drop tcp 23 to any");
+    fw_in_refused(&r);
+    tcp(AP_THEM, LAN, 4000, 23, TCP_SYN, 1, 0, 0);
+    lost(&ap, FW_AP);
+    CHECK_EQ(fw_in_refusals(0), 1);
+    tcp(LAN, AP_THEM, 4000, 22, TCP_SYN, 1, 0, 0);
+    lost(&wifi, FW_WIFI);
+    CHECK_EQ(fw_in_refusals(FW_NO_RULE + FW_WIFI), 1);
+    tcp(AP_THEM, LAN, 4000, 22, TCP_ACK, 1, 1, 0);
+    pkt[8] = 0;                                     // its time is up: no rule's doing
+    sum_ip();
+    lost(&ap, FW_AP);
+    CHECK_EQ(fw_in_refusals(0) + fw_in_refusals(FW_NO_RULE + FW_AP), 1);
+    CHECK(!fw_in_any_refused());
+}
+
 TEST(its_time_is_up) {
     forwarding(NULL);
     now_ms += 1000;
@@ -1134,6 +1226,7 @@ int main(int argc, char **argv) {
     RUN(open_answers_as_before);
     RUN(closed_says_nothing);
     RUN(reject_says_no);
+    RUN(what_each_rule_refused);
     RUN(refusals_go_back_where_it_came_from);
     RUN(closed_lets_tcp_answers_in);
     RUN(a_connection_outlives_the_rule_that_let_it_in);
@@ -1151,6 +1244,7 @@ int main(int argc, char **argv) {
     RUN(own_network_dhcp);
     RUN(nothing_is_passed_on_unasked);
     RUN(passed_on);
+    RUN(passing_is_counted);
     RUN(its_time_is_up);
     RUN(openings_from_the_lan);
     RUN(what_never_passes);

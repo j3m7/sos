@@ -149,8 +149,11 @@ void wifi_scan_stop(void);
 
 // The SSID of the network connected to, or NULL while not connected.
 const char *wifi_ssid(void);
-// Is this saved network in use, or looked for or being joined right now?
+// Is this saved network in use, looked for or being joined, or waited for between two tries? After its
+// removal call wifi_reconnect() then, which lets go of it.
 bool wifi_uses(const char *ssid);
+// One that isn't was removed: its passphrase and key go from RAM now, not at the next connection.
+void wifi_forget(const char *ssid);
 // Connected: how, "WPA2", "WPA3" or "open"; else NULL.
 const char *wifi_security(void);
 // The saved network isn't joined as only less than WPA3 is on offer, with which it was joined before.

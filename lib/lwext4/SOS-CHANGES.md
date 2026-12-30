@@ -106,6 +106,11 @@ two sizes, holes included. With the changes:
   the new one, and the block map's release loop ran for about 4 billion blocks.
 A sparse file SOS made (none so far) is removed in fewer transactions the same way.
 
+A file's blocks may also reach past its size: another system preallocated them (`fallocate -n`). A
+truncation, an emptying open and a removal cut from where they end (`ext4_fs_cut_from()`), in the same
+steps; the size stays the smaller of the old and the new one. For a directory it is the size, as
+before. `tests/test_ext4_alloc.c`.
+
 ### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
 
 Found by fuzzing (`tests/fuzz/corpus/ext4/slow-dir-linear`); offer upstream as an option.
@@ -171,6 +176,18 @@ its index, above: the caller moves it out of reach first.) Offer upstream as an 
 Found in review (#1513); offer upstream. `ext4_extent_remove_space()` did nothing when `from`
 lay in a hole, before the first extent or between two: a sparse file's blocks past it stayed
 mapped after a truncation, and leaked when the file was removed. It starts at the next extent now.
+
+### `src/ext4_extent.c`: which blocks are joined in one extent (`ext4_ext_insert_leaf()`)
+
+SOS's fix, a candidate for upstream.
+
+A new block joins the extent beside it when both are written, or both unwritten
+(`ext4_ext_can_append()`, `ext4_ext_can_prepend()`). An extent joined at its front starts at the new
+block, in the file and on the volume, and the keys in the index blocks above follow it, as they do for
+a new extent.
+
+`tests/test_ext4_joins.c`: files with holes and unwritten ranges made by e2fsprogs' `debugfs`,
+written at chosen and at random places and compared with a plain copy.
 
 ### `src/ext4.c`: a commit's error is returned
 
@@ -739,6 +756,91 @@ The buffer in which a split sorts the names is one block, as the names' offsets 
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
 
+### `src/ext4_balloc.c`: the place to look for a block first is a hint
+
+SOS's fix, a candidate for upstream.
+
+`ext4_balloc_alloc_block()` takes a goal, most often the block after the file's last one. A goal past
+the volume's last group was `EIO`: on a volume that ends with a whole group (32,768 blocks of 4 KB),
+that is the goal once the volume's last block belongs to the file. So the card was taken for damaged
+and became read-only where it was only full, or not even that. A file with holes from another system
+can have such a goal anywhere. The search now starts at the first data block then, and
+`ext4_balloc_try_alloc_block()` answers that such a block isn't free.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_fs.c`, `src/ext4_mkfs.c`, `include/ext4_fs.h`: "never used" counts only with checksums
+
+SOS's fix, a candidate for upstream.
+
+`ext4_fs_get_block_group_ref()` makes a group's bitmap, or its inode table, new and empty when the
+group's descriptor has `BLOCK_UNINIT` or `INODE_UNINIT`. The flags belong to volumes whose descriptors
+have checksums (`uninit_bg`, `metadata_csum`), and Linux passes over them elsewhere. On a volume
+without checksums, as SOS makes them, such a flag comes from a damaged descriptor, and obeying it
+emptied structures that were in use, at the mount already. The flags are now obeyed on volumes with
+one of the two features and while `ext4_mkfs()` makes a volume (`fs->formatting`: they are its note to
+itself, see below).
+
+`tests/test_ext4_alloc.c`, with a volume of Linux's `mkfs.ext4 -O uninit_bg` for the first kind.
+
+### `src/ext4_ialloc.c`: reserved inodes aren't given out
+
+SOS's fix, a candidate for upstream.
+
+`ext4_ialloc_alloc_inode()` took the first inode the bitmap showed free, also one of the reserved ones
+below the superblock's `s_first_ino`: with a damaged bitmap a new file could become the root or the
+journal. The search in the first group now starts after them, except in a format, which makes them.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_mkfs.c`: the backup superblocks' places in 64 bits (`write_sblocks()`)
+
+SOS's fix, a candidate for upstream.
+
+The place was a product of 32-bit numbers. On a volume of more than 6 GB (4 KB blocks) the backups of
+the groups from 49 on were written low in the volume, before anything else was there, and were missing
+in their groups. The main superblock was right, and the first backups, but for the group
+number in one or two of them on a volume of more than 90 GB. A volume made before the change keeps
+its missing backups; nothing else is wrong with it.
+
+`tests/test_ext4_alloc.c`.
+
+### `src/ext4_dir_idx.c`: a full leaf is divided with the new name counted (`ext4_dir_dx_split_data()`)
+
+SOS's fix, a candidate for upstream.
+
+A leaf of a directory's index was divided where its names, in hash order, pass half of a block. A leaf
+can be too full for a name with less than that in it: after deletions its free bytes lie between the
+names, and none of the gaps is long enough. No place was found then, all names were copied to the new
+block, and they stayed in the old one as well: each was in the directory twice, though a listing
+showed it once, and the directory couldn't be removed once it was emptied. (The search also read
+the hash before the first one.) `sd check` finds such a directory ("a link count of 1, and 2 names
+found"), and `e2fsck` repairs it.
+
+The new name is now one of those that are divided, and the leaf is divided where the two parts are
+nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
+names of any length in blocks of 1 KB or more. The division also says which block the new name goes
+to. A leaf whose names are all gone, but whose empty entries are each too short (`e2fsck` clears names
+in place), isn't divided: it becomes one empty entry.
+
+`ext4_dir_dx_add_entry()` returned success when the name found no room after the division, which
+could happen in blocks of 1 KB. It now returns the first error, and gives all its blocks back.
+
+`tests/test_ext4_dir_names.c`: names of 1 to 255 bytes that come and go in one directory, in blocks
+of 4 KB and 1 KB, with the real hash (judged by `sd check` and `e2fsck`) and with one that many names
+share.
+
+### `src/ext4_dir_idx.c`: each block on the way through an index is there once
+
+The way to a name leads from the index's root through at most one node below it to a leaf. The walk
+now takes a node only if it isn't on the way already (`dx_path_has()`), and an addition only a leaf
+that isn't. A node on the way twice is a damaged index, as a wrong limit is; a leaf that is one of the
+nodes is `EIO`. Before an entry is put into a node, its count is compared with the size of a block
+(`dx_node_takes()`), and nothing is moved when there is no place for it. A lookup looks at no more
+leaves than the directory has blocks, as a listing does.
+
+`tests/test_ext4_dir_paths.c`; `tests/fuzz/corpus/ext4/seed-4k-clean-dir-node`.
+
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 
 SOS's fix, a candidate for upstream.
@@ -747,6 +849,19 @@ SOS's fix, a candidate for upstream.
 mount to the next. When a larger card had got so many files that it was past the last group of a
 smaller card mounted after it, the search there ended at once, and every new file or directory was
 `ENOSPC` until a restart. It is 0 at each mount.
+
+### `src/ext4_dir_idx.c`: a read that fails isn't a damaged index
+
+SOS's fix, a candidate for upstream.
+
+`ext4_dir_dx_find_entry()` and `ext4_dir_dx_add_entry()` answered `EXT4_ERR_BAD_DX_DIR` for any
+failure on the way to a leaf, a failed read or no memory too, and their callers then cleared the
+directory's index flag for good: a directory of more than 64 blocks could no longer be read. The
+error is now passed on and the directory left as it is. An index that names a block the directory
+hasn't got is still damage (`dx_named_block()`). A failure on the way from one leaf to the next, among
+names that share a hash, is an error too; it was "no such name".
+
+`tests/test_ext4_dir_reads.c`.
 
 ### `src/ext4.c`, `include/ext4.h`: a file opened by its inode (`ext4_fopen_inode()`)
 

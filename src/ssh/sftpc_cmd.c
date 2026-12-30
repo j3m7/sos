@@ -420,7 +420,7 @@ static bool on_line(shell_t *sh, char *text, void *arg) {
         return false;
     }
     words_t w;
-    const char *why = words_split(text, &w);
+    const char *why = words_split_any(text, &w);
     x->local[0] = '\0';
     x->last_us = time_us_64();
     if (!why && !w.n)
@@ -783,6 +783,25 @@ static void scp(shell_t *sh, int argc, char **argv) {
     x->count = (unsigned)(argc - i - 1);
     x->to_remote = up;
     x->force = force;
+    if (!up && x->count > 1) {          // said before anything is asked of the other machine
+        uint8_t kind;
+        fs_err_t err = FS_OK;
+        x->sh = sh;
+        bool card = sdcard_mount(sh);   // it says why not
+        if (!path_resolve(x->lcwd, x->target, x->part, sizeof(x->part)))
+            why = "path too long";
+        else if (card && !is_dir(x, x->part)) {
+            err = kind_of(x, x->part, &kind);
+            why = err == FS_OK || err == FS_NOENT ? "not a directory" : fs_strerror(err);
+        }
+        if (why || !card) {
+            if (why)
+                failed(x, x->target, why);
+            shell_job_failed(sh);
+            xfer_done(x);
+            return;
+        }
+    }
     run(sh, x, &to, port);
 }
 

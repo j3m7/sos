@@ -210,6 +210,16 @@ int yield_server_give(yield_server_t *s, const char *buf, int sz) {
     return BIO_write(s->in, buf, sz);
 }
 
+int yield_server_send_n(yield_server_t *s, const void *data, int n) {
+    OPENSSL_BLOCK();
+    return SSL_write(s->ssl, data, n);
+}
+
+void yield_server_pad(yield_server_t *s, int to) {
+    OPENSSL_BLOCK();
+    SSL_set_block_padding(s->ssl, (size_t)to);
+}
+
 int yield_server_send(yield_server_t *s, const char *text) {
     OPENSSL_BLOCK();
     return SSL_write(s->ssl, text, (int)strlen(text));
@@ -298,6 +308,15 @@ int yield_server_packed_updates(yield_server_t *s, int n, unsigned char *out, in
     EVP_CIPHER_CTX_free(c);
     OPENSSL_GAVE(out, (size_t)(5 + body));
     return 5 + body;
+}
+
+int yield_server_renegotiate(yield_server_t *s) {
+    OPENSSL_BLOCK();
+    if (SSL_renegotiate(s->ssl) != 1)
+        return 0;
+    int ok = SSL_do_handshake(s->ssl) == 1;     // sends it
+    ERR_clear_error();
+    return ok;
 }
 
 void yield_server_free(yield_server_t *s) {

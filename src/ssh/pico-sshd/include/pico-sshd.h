@@ -318,6 +318,10 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index);
    buffer has drained. */
 int ssh_session_read(ssh_session_t *ss, char *buf, int length);
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length);
+/* ssh_session_read() without its output flow control: for a shell that looks for a Ctrl-C while
+   output is queued, and keeps the rest for later. */
+int ssh_session_read_now(ssh_session_t *ss, char *buf, int length);
+
 /* Bytes ssh_session_write() takes now without waiting (0 if the client isn't reading). */
 int ssh_session_write_space(ssh_session_t *ss);
 /* More output is queued than the input side's reserve (as when ssh_session_read() holds input

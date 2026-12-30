@@ -441,7 +441,8 @@ static void take(void) {
     }
 }
 
-// By hand: what's been logged until now belongs to the old files.
+// By hand: what's been logged until now belongs to the old files. One take(): with more than the buffers
+// hold waiting in the history, the rest goes to the new ones.
 const char *logfile_rotate(void) {
     return rotate(true);
 }

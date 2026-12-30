@@ -86,7 +86,10 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   runs on without it, over the console and SSH, and says `mount failed: card not ready (19)`.
   Unplug the board for some seconds, or take the card out and put it in again.
 - After a watchdog reset the boot log shows `last reset: watchdog timeout` and `uptime`
-  appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count.
+  appends `(last reset: watchdog timeout)`. Power-on and the `reboot` command don't count. The boot
+  log also says where the main loop was: `...; the main loop was in sshd`.
+- A pass of the main loop over 2 s is logged, with the part that took most of it: `main loop held
+  for 3.6 s, 3.4 s of it by console`. `health`'s `load` warns for 10 minutes. See `man health`.
 - A hard fault (bad memory access, undefined instruction, stack overflow, on either core) or
   an SDK panic doesn't wait for the watchdog: it stores what happened and resets at once. The
   boot log and `uptime` then show it, e.g. `last reset: hard fault on core 0 at 0x1000a3c4,
@@ -105,7 +108,8 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
 - `ssh` shows the longest single SSH work step (`longest ... ms`), a guide to how much margin
   the timeout has.
 - Set the timeout when configuring, e.g. `cmake --preset debug -DSOS_WATCHDOG_MS=12000`; the
-  RP2350 maximum is 16777 ms and `0` disables the watchdog. It pauses while a debugger halts
+  RP2350 maximum is 16777 ms and `0` disables the watchdog. Less than 8000 is refused in a build with a
+  card, which can hold up one pass for 7 s, and on a Pico Plus 2 W; 6000 is the least on a Pico 2 W without one. It pauses while a debugger halts
   the core.
 
 ## The LED

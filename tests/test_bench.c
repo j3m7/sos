@@ -988,6 +988,66 @@ TEST(whole_refuses_an_ext4_volume_and_an_encrypted_card_and_says_the_rest) {
     CHECK(w.why[0] != '\0');
 }
 
+// A table of an extended partition's chain at `at`: its logical partition from `at`, and the next
+// table from the extended partition's start (0: the last).
+static void ebr(uint64_t at, uint32_t start, uint32_t len, uint32_t next) {
+    uint8_t *s = card + at * 512;
+    s[446 + 4] = 0x83;
+    put32(s + 446 + 8, start);
+    put32(s + 446 + 12, len);
+    if (next) {
+        s[462 + 4] = 0x05;
+        put32(s + 462 + 8, next);
+        put32(s + 462 + 12, 64);
+    }
+    s[510] = 0x55;
+    s[511] = 0xAA;
+}
+
+TEST(whole_looks_into_the_logical_partitions) {
+    bench_whole_t w;
+    for (unsigned t = 0; t < 2; t++) {
+        blank_card();
+        mbr_entry(0, t ? 0x0F : 0x05, 100, 4000);
+        ebr(100, 64, 64, 300);
+        ebr(100 + 300, 64, 64, 0);
+        // No ext4: both are listed, after the extended one.
+        CHECK(look(&w));
+        CHECK(!w.refuse);
+        CHECK(said(&w, "partition 2: type 0x83 (Linux), 0 MB, from sector 164"));
+        CHECK(said(&w, "partition 3: type 0x83 (Linux), 0 MB, from sector 464"));
+        // A volume in the second: refused.
+        put_superblock(464, true);
+        CHECK(look(&w));
+        CHECK(w.refuse);
+        CHECK(strstr(w.why, "ext4") != NULL && strstr(w.why, "464") != NULL);
+    }
+    // A GPT's entry past the sixteen that are listed.
+    blank_card();
+    mbr_entry(0, 0xEE, 1, 0xFFFFFFFF);
+    uint8_t *h = card + 512;
+    memcpy(h, "EFI PART", 8);
+    put64(h + 72, 2);
+    put32(h + 80, 128);
+    put32(h + 84, 128);
+    for (unsigned e = 0; e < 20; e++) {
+        uint8_t *ent = card + 2 * 512 + 128 * e;
+        ent[0] = 1;
+        put64(ent + 32, 100 + 20 * e);
+        put64(ent + 40, 100 + 20 * e + 10);
+    }
+    CHECK(look(&w) && !w.refuse);
+    put_superblock(100 + 20 * 19, true);
+    CHECK(look(&w) && w.refuse && strstr(w.why, "ext4") != NULL);
+    // A chain that loops ends.
+    blank_card();
+    mbr_entry(0, 0x05, 100, 4000);
+    ebr(100, 64, 64, 300);
+    ebr(400, 64, 64, 300);
+    CHECK(look(&w));
+    CHECK(!w.refuse);
+}
+
 TEST(whole_goes_ahead_on_a_card_with_fat_or_exfat_and_says_what_it_found) {
     bench_whole_t w;
     // Nothing recognisable: said.
@@ -1537,6 +1597,7 @@ int main(int argc, char **argv) {
     RUN(the_data_comes_from_the_seed_and_the_sector_and_a_wrong_sector_is_found);
     RUN(the_result_line_is_one_line_in_a_stable_order_and_form);
     RUN(whole_refuses_an_ext4_volume_and_an_encrypted_card_and_says_the_rest);
+    RUN(whole_looks_into_the_logical_partitions);
     RUN(whole_goes_ahead_on_a_card_with_fat_or_exfat_and_says_what_it_found);
     RUN(the_offset_must_fit_the_card_and_the_erase_info);
     RUN(only_free_sectors_in_the_region_are_written_or_erased_and_the_volume_goes_on_working);

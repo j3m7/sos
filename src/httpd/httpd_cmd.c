@@ -77,7 +77,7 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
         shell_job_ready(sh);
         return true;
     }
-    httpd_file_close(&c->f);            // the list, if it is one
+    httpd_file_close(&c->f);            // the file or the list, left open
     if (cancel) {
         check_end(c);
         return false;

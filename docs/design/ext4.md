@@ -761,7 +761,7 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   which parses them itself (pure C, tested with the host file layer's images). Each group's
   structures must lie inside it, clear of the superblock and descriptor copies, and be shown
   used in the bitmap; the bitmap's free count must equal the descriptor's. A group with
-  BLOCK_UNINIT is skipped (lwext4 clears the flag at every mount, so an SOS volume rarely has
+  BLOCK_UNINIT is skipped (a format clears the flag, so only a damaged SOS volume has
   one). The journal's blocks are allocated in the bitmap, so they are never erased; the header,
   its backup and the partition table lie outside the partition and are never in a range.
 - **Runs** of free blocks are made into sector ranges, aligned inward to the card's allocation
@@ -777,7 +777,9 @@ after it. It is a core 1 card job (card-jobs.md §9), not part of the mounted fi
   twice over, else 30 s) aborts the job at once, and the driver waits up to 10 minutes more,
   heartbeat fed: a card that finishes then is fine; one that doesn't is marked lost with nothing
   sent to it, CMD0 least of all (it would reset a pending erase), and `card_initialize()` refuses
-  it until it is taken out and put in or the board is reset.
+  it until card detect sees it taken out or the board starts again. The message says to power the
+  board off and on: a reset leaves the card its power, and without card detect nothing tells
+  that the card was out.
 - **What an erased block reads as** is the card's choice (0x00 or 0xFF, or anything). Nothing
   reads a free block as data: lwext4 zeroes the blocks it takes without reading (directories,
   extent blocks, the journal) and the file layer zero-fills a seek past the end of a file.
@@ -2335,8 +2337,9 @@ backends.
   replace there is `FS_NOSPC`, since both of its names need room. A file whose flags forbid
   cutting it (append-only, immutable: another system's) is never queued, and lwext4 refuses its
   removal as before; one that gets such a flag after it was queued is passed over, so one entry
-  can't hold up the rest. Any other step failure but memory, the card or room, and blocks more
-  than a step past a queued file's size, are damage: the card goes read-only (decision 34).
+  can't hold up the rest. Any other step failure but memory, the card or room, and blocks
+  still there past where a step cut, are damage: the card goes read-only (decision 34). Blocks past a
+  file's size, which another system preallocated, are cut like the others.
   A non-directory named `/.removing` is damage likewise (SOS formats its cards). A replace is
   `FS_OK` once its rename commits, whatever removing a short displaced file then meets.
   `fs_rename()`'s `FS_RENAME_REPLACE` replaces a file through `ext4_frename_replace()`, and the
