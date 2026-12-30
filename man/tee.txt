@@ -19,8 +19,10 @@ DESCRIPTION
     While a long command runs, the file is synced to the card about once a
     second (at the first output after each second mark), so 'ls -l' shows its
     size meanwhile and a reset loses at most the output since the last sync.
-    If the card refuses a write (it is full, say) tee says so once and stops
-    the command, as head does.
+    If the file can't be opened, or the card refuses a write (it is full,
+    say), tee says so once and stops the command. The line has failed then,
+    as on Linux: a script stops there, so in one that joins two files with
+    'cat a b > all' and then deletes them, they aren't deleted.
 
 NOTES
     tee works only after a '|': typed on its own it says so. It takes one

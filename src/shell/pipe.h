@@ -77,9 +77,12 @@ struct pipeline {
     pipe_stage_t *first;        // the filters, or NULL when the line has none
     bool done;                  // a stage closed the stream (head) or the capture is full: drop
                                 // what follows, end the producer
-    bool failed;                // a command of the line failed (shell_job_failed())
+    bool failed;                // a command of the line failed (shell_job_failed()), or a tee or `>` file
+                                // couldn't be written
     bool broken;                // ... or was stopped, before its output's end: a tee or `>` file says, at
                                 // the end, that it is incomplete (not after shell_job_failed_whole())
+    bool stopped;               // a tee or `>` file couldn't be written, and what comes after that is
+                                // dropped: broken as soon as something is
     bool file_before;           // a file stage sits earlier in the line (between two commands):
                                 // head here doesn't end the line, which drains into the file
     bool discard;               // ... and has shut: what comes is dropped, the line goes on
@@ -170,6 +173,10 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start);
 // Bytes from the producer, into the first stage (or the sink when there is none). Dropped once
 // `done`.
 void pipe_write(pipeline_t *p, const char *buf, size_t len);
+
+// The command is ended before its output's end, or some of that was dropped: broken, if that is because a
+// file couldn't be written.
+void pipe_lost(pipeline_t *p);
 
 // The producer has finished: end() each filter in order (what they hold goes on to the sink),
 // then close() them. `first` is NULL and `done` false afterwards; the sink is the caller's.

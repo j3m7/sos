@@ -40,6 +40,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/loopwake.h"
 #include "core/pins.h"
 #include "core/settings.h"
@@ -327,6 +328,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
+        if (get_core_num() == 0)
+            loophold_fault(&sos_loophold);
         note_first(SDFAIL_SYNC, 0, 0, r, khz);
         readahead_drop(&ra);
     }
@@ -403,6 +406,7 @@ static bool card_wait_end(shell_t *sh, bool log) {
     wait_limited = false;
     if (!spent)
         return true;
+    loophold_fault(&sos_loophold);
     if (sh)
         shell_eprintf(sh, "sd: the card kept the board waiting %u s: not waited for any longer\n",
                       (unsigned)(wait_ms / 1000));
@@ -417,8 +421,8 @@ static bool card_wait_end(shell_t *sh, bool log) {
 #define CARD_SHORT_WAIT_MS 1000
 
 // Outside a mount: what the waits that fail may take of one main-loop pass, whichever calls they are
-// in, by the watchdog's clock. A sector that can't be read takes 6 s (three tries of 2 s) unless the
-// card says so itself, and one pass may read several. A card that works is never cut: only waits
+// in, by the watchdog's clock. A sector that can't be read takes up to 6 s (three tries of 2 s,
+// less if the card says so itself), and one pass may read several. A card that works is never cut: only waits
 // that fail count, and after one the others still get what the SD specification gives a card.
 #define CARD_PASS_MS 7000
 #if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
@@ -515,6 +519,8 @@ static bool detect_says_empty(void) {
 }
 
 static void note_failure(block_dev_err_t r) {
+    if (get_core_num() == 0)
+        loophold_fault(&sos_loophold);      // a part of the main loop held by this isn't excused
     if (detect_gpio >= 0)
         return;                             // the switch says whether the card is there
     if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
@@ -1348,6 +1354,8 @@ static bool mount_in_time(shell_t *sh) {
         long_call = true;
         m = fs_mount(&why, &kind, &refusal);
         long_call = was_long;
+        if (m == FS_MOUNTED)
+            loophold_expected(&sos_loophold);   // a long recovery is no fault; a failing card's wait is
     }
     if (m == FS_MOUNTED) {
         sdcard_count_mount();                   // sdcard_generation(): `card` health's
@@ -1472,6 +1480,7 @@ static void owners_step(void) {
     unsigned n = owners_users(users);
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);   // the sweep of what was left half-written
     owners_mount(have ? id : NULL, users, n, sweep_say, NULL);
     long_call = was_long;
 }
@@ -1482,6 +1491,7 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     owners_user_t u = { .uid = uid, .name = name, .cred = files_cred_own(uid) };
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     fs_err_t err = owners_user_add(&u, sweep_say, NULL);
     long_call = was_long;
     return err;
@@ -1525,6 +1535,7 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     owners_adopt_report_t rep;
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     owners_adopt_result_t r = owners_adopt(files_cred(sh), have ? id : NULL, users, n,
                                            cron_switch_all_off, adopt_say, sh, &rep);
     long_call = was_long;
@@ -1726,6 +1737,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         shell_job_failed(sh);
         return;
     }
+    loophold_expected(&sos_loophold);           // a measurement, in one step
     uint64_t t0 = time_us_64(), worst = 0;
     for (uint32_t i = 0; i < blocks && err == FS_OK; i++) {
         for (uint32_t l = 0; l < lines_per_block; l++)
@@ -2395,8 +2407,11 @@ static void format_after(shell_t *sh, bool failed) {
     bool was_long = long_call;
     long_call = true;
     formatting = true;
+    loophold_expected(&sos_loophold);
     bool mounted = mount(sh);
     formatting = false;
+    if (!mounted)
+        loophold_fault(&sos_loophold);
     if (mounted) {
         // The layout's directories (docs/design/permissions.md §5): /home, /sys and /var with
         // the stores' places, the staging directories and the inbox, each root's at its mode,
@@ -3340,6 +3355,14 @@ bool sd_stop_fail_hook(void) {
     return true;
 }
 
+// The driver's hook: a read got a block. Not logged: the log would fill with it, and the card's error
+// counts say it.
+void sd_block_read_hook(uint8_t *block);
+void sd_block_read_hook(uint8_t *block) {
+    if (sdfault_spoil())
+        block[200] ^= 0x10;
+}
+
 static bool fault_count(const char *s, uint32_t *n) {
     size_t len = s ? strlen(s) : 0;
     if (!len || len > 9 || strspn(s, "0123456789") != len)
@@ -3369,8 +3392,13 @@ static void fault_show(shell_t *sh) {
     if (stop_at)
         shell_printf(sh, "armed: the end of multi-block write %lu fails; %lu ended since arming\n",
                      (unsigned long)stop_at, (unsigned long)stops);
+    uint32_t every, got, spoiled;
+    sdfault_spoil_state(&every, &got, &spoiled);
+    if (every)
+        shell_printf(sh, "armed: every block %lu read is spoiled; %lu of %lu since arming\n",
+                     (unsigned long)every, (unsigned long)spoiled, (unsigned long)got);
     if (!f->counting) {
-        if (!read_at && !cut_at && !stop_at)
+        if (!read_at && !cut_at && !stop_at && !every)
             shell_printf(sh, "no fault armed\n");
         return;
     }
@@ -3383,7 +3411,7 @@ static void fault_show(shell_t *sh) {
                      (unsigned long)f->at, (unsigned long)f->writes);
 }
 
-// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|off]`.
+// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|spoil <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
@@ -3437,12 +3465,24 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                "write %lu (test command)", (unsigned long)n);
         return;
     }
+    if (what && !strcmp(what, "spoil") && !extra) {
+        if (!fault_count(count, &n) || !sdfault_arm_spoil(n)) {
+            shell_printf(sh, "usage: sd fault spoil <N>  (N: 1 to %lu, every how many blocks of 512 "
+                             "bytes read from the card)\n", (unsigned long)SDFAULT_MAX_N);
+            return;
+        }
+        shell_printf(sh, "armed: every block %lu read from now is spoiled, until 'sd fault off'\n",
+                     (unsigned long)n);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: spoil armed for every block %lu read "
+               "(test command)", (unsigned long)n);
+        return;
+    }
     sdfault_mode_t mode = !what ? SDFAULT_OFF
                         : !strcmp(what, "fail") ? SDFAULT_FAIL
                         : !strcmp(what, "reboot") ? SDFAULT_REBOOT : SDFAULT_OFF;
     if (mode == SDFAULT_OFF || extra || !fault_count(count, &n) || !sdfault_arm(mode, n)) {
         shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|"
-                         "cut-reboot <N>|stop <N>|off]  "
+                         "cut-reboot <N>|stop <N>|spoil <N>|off]  "
                          "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
         return;
@@ -3456,7 +3496,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
            what, (unsigned long)n);
 }
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|off]|rbench [N|dir PATH]"
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|spoil N|off]|rbench [N|dir PATH]"
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //

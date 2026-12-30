@@ -31,8 +31,7 @@ print(arg[0], #arg)                      -- /scripts/report.lua  2
 ```
 
 A quoted word arrives whole (`lua report.lua 'my file.csv'` gives one argument), and a pattern
-arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `lfs.dir`
-lists a directory). `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
+arrives as the names it matches (`lua count.lua *.csv`), or as typed when it matches none. `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
 characters. A script started without any has an `arg` with only `arg[0]`: so do
 `/var/lua/autorun.lua` and cron's scripts, which can't be given any. `lua -e` and the prompt
 have no `arg`.
@@ -286,7 +285,7 @@ for root either ("permission denied"): keep root's scripts where "nobody" can re
 | `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), or `nil` and why while the clock isn't set; seconds since boot |
 | `sos.time(table)`, `sos.zone()` | the time of a date in UTC, where `os.time` takes local time; the board's time zone (`timectl zone`), its name and rule (see [Dates and the clock](#dates-and-the-clock)) |
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
-| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
+| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script or a user other than root started one less than 5 minutes ago). `sos.clock()` shows the result |
 | `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT |
 | `sos.ssh.status()` | what `ssh` shows (`detached` is the number of detached shells, see `attach`): `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, detached=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
 | `sos.tls.roots()` | the roots TLS trusts, as `tls roots` shows them: `{file = {path=, state=, used=, count=, why=}}` (a build without a card has `{builtin = {names...}}` instead) |

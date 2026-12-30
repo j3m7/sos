@@ -379,7 +379,11 @@ anything says so once, through `shell_eprintf()`:
 dir.tar.gz: incomplete, 81920 bytes written (the line was stopped)
 ```
 
-The file stays. An early clean end never triggers it: after a file stage, the stream is drained
+The file stays. A file that can't be opened, written or closed has its own message, and the line has
+failed: a script or `make` stops there, `time` and a background job's notice say so. A command that
+reads the pipe behind that `tee` gets `SHELL_IN_FAILED`, and another file of the line is said to be
+incomplete, only if some of the stream was lost to them (`pipe_lost()`): not when the close failed, or the
+last write. An early clean end never triggers it: after a file stage, the stream is drained
 so the file is complete; before one, the file holds what the earlier stage passed on, by design
 (the two rules above).
 

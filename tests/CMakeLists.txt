@@ -22,6 +22,11 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# The libFuzzer programs (SOS_FUZZ, below) try several times as many inputs a second with -O1 as
+# without. The host tests' build stays without: there each seed runs with every check in place.
+if (SOS_FUZZ)
+    add_compile_options(-O1)
+endif()
 # MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
 # only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
 # that link the system's OpenSSL (not instrumented: every byte it writes would look
@@ -590,6 +595,9 @@ add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progress COMMAND test_progress)
 
+add_executable(test_loophold test_loophold.c ${SOS_ROOT}/src/core/loophold.c)
+target_include_directories(test_loophold PRIVATE ${SOS_ROOT}/src)
+add_test(NAME loophold COMMAND test_loophold)
 add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
 target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
 add_test(NAME load COMMAND test_load)
@@ -3601,10 +3609,19 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Where blocks and inodes are given out, and a format's backup superblocks (test_ext4_alloc.c).
+add_executable(test_ext4_alloc test_ext4_alloc.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_alloc PRIVATE sos_ext4_host)
+add_test(NAME ext4_alloc COMMAND test_ext4_alloc)
 # Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
 add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
 add_test(NAME ext4_joins COMMAND test_ext4_joins)
+# And into long files, whose extents take a tree of two levels.
+add_executable(test_ext4_joins_deep test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_compile_definitions(test_ext4_joins_deep PRIVATE JOINS_DEEP)
+target_link_libraries(test_ext4_joins_deep PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins_deep COMMAND test_ext4_joins_deep)
 # One directory with names of every length coming and going: how a full block of its index is
 # divided (test_ext4_dir_names.c). It also cuts the names' hash short.
 add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
@@ -3615,6 +3632,11 @@ add_test(NAME ext4_dir_names COMMAND test_ext4_dir_names)
 add_executable(test_ext4_dir_paths test_ext4_dir_paths.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_dir_paths PRIVATE sos_ext4_host)
 add_test(NAME ext4_dir_paths COMMAND test_ext4_dir_paths)
+# A big directory and a read, or an allocation, that fails once (test_ext4_dir_reads.c).
+add_executable(test_ext4_dir_reads test_ext4_dir_reads.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_reads PRIVATE sos_ext4_host)
+target_link_options(test_ext4_dir_reads PRIVATE -Wl,--wrap=ext2_htree_hash)
+add_test(NAME ext4_dir_reads COMMAND test_ext4_dir_reads)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
@@ -3971,7 +3993,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/core/loophold.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c
@@ -4021,7 +4043,7 @@ if (TARGET wolfcrypt_host)
         a_pass_of_reads_without_data_late_in_the_pass
         a_pass_on_a_card_busy_for_good
         the_first_bad_read_of_a_pass_has_all_its_tries
-        a_long_command_keeps_its_time
+        what_fails_is_not_excused a_long_command_keeps_its_time
         core_1_has_no_limit
         a_long_command_on_a_card_that_stalls
         a_card_that_says_so_is_not_waited_for
@@ -4043,6 +4065,7 @@ if (TARGET wolfcrypt_host)
         a_question_whose_session_ends
         a_refusal_with_card_detect
         a_question_is_for_the_card_it_was_asked_about
+        a_question_is_too_old_for_the_same_card
         a_question_about_a_card_mounted_since
         sd_mount_looks_at_a_refused_card_again
         an_erase_that_never_ends_asks_for_the_power

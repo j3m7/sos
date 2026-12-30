@@ -37,6 +37,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/pins.h"
@@ -396,6 +397,7 @@ static struct {
     bool mounted;
     double call_ms, longest_unfed_ms, expired_at_ms;
     unsigned feeds;
+    bool excused;                       // the call's time doesn't count as holding the main loop
 } result;
 
 static void pass_top(void) {            // src/main.c, the top of each main-loop pass
@@ -427,6 +429,7 @@ static void run(by_t by) {
            : "sdcard_poll(), which sees the card put in");
     pass_top();
     t0_ns = now_ns;
+    loophold_begin(&sos_loophold, 0);
     if (by == BY_BOOT)
         result.mounted = sdcard_mount(NULL);
     else if (by == BY_RETRY)
@@ -436,6 +439,7 @@ static void run(by_t by) {
         result.mounted = sdcard_mounted();
     }
     result.call_ms = t_ms();
+    result.excused = sos_loophold.expected && !sos_loophold.fault;
     result.longest_unfed_ms = ms_of(longest_unfed_ns);
     result.feeds = feeds;
     result.expired_at_ms = expired ? ms_of(expired_at_ns - t0_ns) : 0;
@@ -483,6 +487,7 @@ TEST(a_good_card_mounts_in_milliseconds) {
     CHECK(result.mounted);
     CHECK(attached == 1);
     CHECK(result.feeds >= 2);           // the reads inside fs_mount()
+    CHECK(result.excused);
     CHECK(result.call_ms < 100);
     CHECK_EQ(given_up, 0);
 }
@@ -531,7 +536,8 @@ TEST(the_retries_of_a_failed_card_are_short) {
         held += result.call_ms;
     }
     CHECK(full >= 2 && full <= 3);
-    CHECK(held < 30 * 2000 + 3 * 5100);
+    // (60 ms on top: after each of six reads the driver waits until the card is quiet, 10 ms.)
+    CHECK(held < 30 * 2060 + 3 * 5000);
     CHECK_EQ(given_up, 1);              // the retries stay quiet
 }
 
@@ -749,6 +755,7 @@ TEST(the_card_dies_in_the_owners_step) {
     CHECK_NO_RESET();
     CHECK(result.call_ms < 9000);
     CHECK_EQ(given_up, 1);
+    CHECK(result.mounted && !result.excused);
 }
 
 // A card job's start of the card, and its command's look at it from core 0, have the same limit; the
@@ -968,6 +975,25 @@ TEST(the_first_bad_read_of_a_pass_has_all_its_tries) {
     CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, io));
     CHECK(sdcard_volume_sync());
     CHECK(!expired);
+}
+
+// A card's failed read and failed sync count as holding the main loop, also in work that may take long.
+TEST(what_fails_is_not_excused) {
+    mounted_card();
+    loophold_begin(&sos_loophold, 0);
+    CHECK(sdcard_volume_read(SB_SECTOR + 900, 8, io) && sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+    CHECK(sdcard_volume_sync());
+    CHECK(!sos_loophold.fault);
+    cfg.read_as = READ_NO_TOKEN;
+    cfg.bad[cfg.n_bad++] = SB_SECTOR + 800;
+    CHECK(!sdcard_volume_read(SB_SECTOR + 800, 8, io));
+    CHECK(sos_loophold.fault);
+    loop_pass();
+    loophold_begin(&sos_loophold, 0);
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+    cfg.stop_busy_ms = 60000;
+    CHECK(!sdcard_volume_sync());
+    CHECK(sos_loophold.fault);
 }
 
 // A command that holds one pass and feeds the watchdog itself: a bad place, however often it is met,
@@ -1382,9 +1408,38 @@ TEST(a_question_whose_session_ends) {
 TEST(a_question_is_for_the_card_it_was_asked_about) {
     ask_first(swap_the_card, false);
     CHECK(job_step == NULL);
-    CHECK(strstr(told, "sd try: not started: the card changed since the question") != NULL);
+    CHECK(strstr(told, "sd try: not started: the card has changed since the question: ask again") != NULL);
     take_and_give();                            // the hold was given back
     CHECK(taken_while_asked);
+}
+static void mount_and_unmount(void) {
+    mount_the_card();
+    CHECK(sdcard_unmount_by_hand("sd unmount"));
+    CHECK(!sdcard_mounted());
+}
+static void end_the_job(void) {                 // core 1 is done with it
+    core1_task.state = CORE1_DONE;
+    CHECK(job_step != NULL && !job_step(&format_sh, NULL, false));
+    job_step = NULL;
+}
+static void run_a_job(void) {                   // to its end, as a format of another shell's
+    const uint32_t how = 0x12345678;
+    card_job_t *j = ask_prepare(&format_sh, &how);
+    CHECK(j != NULL);
+    card_job_run(&format_sh, j);
+    end_the_job();
+}
+TEST(a_question_is_too_old_for_the_same_card) {
+    static void (*const since[])(void) = {mount_and_unmount, run_a_job};
+    for (int i = 0; i < 2; i++) {
+        ask_first(since[i], false);
+        CHECK(job_step == NULL);
+        CHECK(strstr(told, "sd try: not started: the card has changed since the question: ask again") != NULL);
+        take_and_give();
+        CHECK(taken_while_asked);
+        ask_first(NULL, false);                 // asked again
+        end_the_job();
+    }
 }
 TEST(a_question_about_a_card_mounted_since) {
     ask_first(mount_the_card, false);
@@ -1820,6 +1875,7 @@ int main(int argc, char **argv) {
     RUN(a_pass_of_reads_without_data_late_in_the_pass);
     RUN(a_pass_on_a_card_busy_for_good);
     RUN(the_first_bad_read_of_a_pass_has_all_its_tries);
+    RUN(what_fails_is_not_excused);
     RUN(a_long_command_keeps_its_time);
     RUN(core_1_has_no_limit);
     RUN(a_long_command_on_a_card_that_stalls);
@@ -1842,6 +1898,7 @@ int main(int argc, char **argv) {
     RUN(a_question_whose_session_ends);
     RUN(a_refusal_with_card_detect);
     RUN(a_question_is_for_the_card_it_was_asked_about);
+    RUN(a_question_is_too_old_for_the_same_card);
     RUN(a_question_about_a_card_mounted_since);
     RUN(sd_mount_looks_at_a_refused_card_again);
     RUN(an_erase_that_never_ends_asks_for_the_power);

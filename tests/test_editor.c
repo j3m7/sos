@@ -813,6 +813,86 @@ TEST(wide_characters_in_the_status_and_search) {
     editor_free(&ed);
 }
 
+// On a very long line, typing doesn't walk the line, and a key that does is counted: the editor
+// says when a pass has had its share.
+TEST(a_pass_has_a_share_of_walking_on_a_long_line) {
+    static char text[100001];
+    memset(text, 'a', 100000);
+    open_text(text, 8, 40);
+    key(KEY_END);                           // a scan to the line's end
+    CHECK(!editor_pass_full(&ed));
+    ed.walked = 0;
+    for (int i = 0; i < 4096; i++)
+        key('b');
+    CHECK_EQ(ed.walked, 0);
+    key(0x7f);
+    CHECK_EQ(ed.walked, 2 * 104096);        // to the line's start, and along it
+    CHECK(!editor_pass_full(&ed));
+    key(0x7f);
+    CHECK(editor_pass_full(&ed));
+    CHECK_EQ(ed.walked, 0);
+    CHECK_EQ(editor_len(&ed), 104094);
+    editor_free(&ed);
+
+    text[200] = '\0';
+    open_text(text, 8, 40);
+    key(KEY_END);
+    for (int i = 0; i < 256; i++) {          // a pass of the keys that walk most
+        key(0x7f);
+        key('b');
+        key(KEY_LEFT);
+        key(KEY_RIGHT);
+    }
+    CHECK(!editor_pass_full(&ed));
+    editor_free(&ed);
+}
+
+// Every way a key can go through much text counts: scans for a line's ends, words and matches,
+// and a save.
+TEST(scans_and_saves_count_too) {
+    static char text[120001];
+    memset(text, 'a', 120000);
+    open_text(text, 8, 40);
+    static const int keys_that_scan[] = {KEY_END, KEY_HOME, KEY_WORD_RIGHT, KEY_WORD_LEFT,
+                                         KEY_PGDN, KEY_PGUP, KEY_DOWN};
+    for (size_t k = 0; k < sizeof(keys_that_scan) / sizeof(*keys_that_scan); k++) {
+        key(keys_that_scan[k] == KEY_HOME || keys_that_scan[k] == KEY_WORD_LEFT ||
+                    keys_that_scan[k] == KEY_PGUP ? KEY_CTRL_END : KEY_CTRL_HOME);
+        ed.walked = 0;
+        key(keys_that_scan[k]);
+        CHECK(ed.walked >= 120000 && ed.walked <= 3 * 120000);   // not once a row
+    }
+    ed.walked = 0;
+    key(0x06);
+    keys("zz\r");
+    CHECK(ed.walked >= 120000);
+    ed.walked = 0;
+    key(0x12);
+    keys("zz\rq\r");
+    CHECK(ed.walked >= 119000);             // every place the search can start
+    editor_free(&ed);
+
+    open_text("a", 8, 40);
+    CHECK(!editor_pass_full(&ed));
+    CHECK_EQ(editor_key(&ed, 0x13), EDITOR_SAVE);
+    CHECK(editor_pass_full(&ed));
+    editor_free(&ed);
+}
+
+// The column Up and Down aim for is where the last other key left the cursor, typing included.
+TEST(up_and_down_aim_for_the_column_after_typing) {
+    open_text("abcdefgh\nab\nabcdefgh", 8, 40);
+    key(KEY_DOWN);
+    keys("cdefg");                          // "cdefg|ab", column 5
+    key(KEY_UP);
+    keys("1");                              // at 5 of the first line, so aiming for 6 now
+    key(KEY_DOWN);
+    key(KEY_DOWN);
+    keys("2");
+    CHECK(!strcmp(saved(), "abcde1fgh\ncdefgab\nabcdef2gh"));
+    editor_free(&ed);
+}
+
 // Replace-all shortens a line far above the screen, and one on it: row 0 stays the start of a line.
 TEST(the_screen_starts_at_a_line_after_the_text_above_changes) {
     static char t[4096];
@@ -1695,6 +1775,9 @@ TEST_MAIN(
     RUN(a_row_cut_short_by_a_restart_is_sent_again);
     RUN(a_big_terminal_is_used_whole);
     RUN(wide_characters_in_the_status_and_search);
+    RUN(a_pass_has_a_share_of_walking_on_a_long_line);
+    RUN(scans_and_saves_count_too);
+    RUN(up_and_down_aim_for_the_column_after_typing);
     RUN(the_screen_starts_at_a_line_after_the_text_above_changes);
     RUN(a_crlf_text_grows_no_further_than_it_saves);
     RUN(random_edits_of_a_crlf_text_stay_within_the_limit);
