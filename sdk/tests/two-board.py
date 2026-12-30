@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""Two programs, and four, at once on a board (docs/design/two-programs.md sections 8 and 11), about 7 minutes. By hand only.
+"""Two programs, and four, at once on a board (docs/design/two-programs.md sections 8 and 11), about 8 minutes. By hand only.
 
     sdk/tests/two-board.py --board <name> --who <who holds its slot> [--runs 1000] [<step>...]
 
@@ -379,6 +379,12 @@ def four():
         for n in left:
             r.run(f"kill {n}")
         time.sleep(1.5)
+    with Beside("native keeps 20"):                 # it wakes every millisecond or so
+        for i in range(2):
+            p.run(f"native spins 40 > kept{i} &")
+        time.sleep(15)
+        took = [int(x) for x in re.findall(r"^ms (\d+)", p.run("cat kept0 kept1"), re.M)]
+        say(len(took) == 2 and max(took) < 1.25 * min(took), f"two compute beside one that wakes all the time, in equal parts: {took} ms")
     say(free(), "all are gone")
 
 
