@@ -110,7 +110,7 @@ typedef struct {
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end
     bool said_strip, said_seen;     // "removing leading /" and the hashes' limit said once
-    bool too_deep;                  // an entry was, and is skipped: at its end the command fails
+    bool failed;                    // an entry couldn't be extracted: at its end the command fails
     bool said_dates;                // a directory didn't fit the pool, logged once
     bool said_undated;              // an entry with no readable date extracted, said once
     bool far;                       // the current file's temporary is in the target directory
@@ -172,8 +172,11 @@ void extract_file_drop(shell_t *sh, extract_t *x, const char *why);
 // than EXTRACT_DEPTH_MAX, its own counted if it is one.
 const char *extract_too_deep(const char *path, bool dir);
 
-// "<cmd>: <name>: <why>", and the entry counted as skipped.
+// "<cmd>: <name>: <why>", and the entry counted as skipped: it was to be extracted and isn't, so
+// the command fails at its end (x->failed). extract_pass() is the same without that, for a skip
+// the archive or the user chose (a link, an existing file without the force flag).
 void extract_skip(shell_t *sh, extract_t *x, const char *name, const char *why);
+void extract_pass(shell_t *sh, extract_t *x, const char *name, const char *why);
 
 // The end, clean or not: an open .part deleted, the directories given their dates and modes, one a
 // call; true once all are done. `now` (the job is being stopped): this call is the last, and it
