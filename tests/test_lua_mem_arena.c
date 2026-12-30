@@ -282,6 +282,12 @@ TEST(a_lua_state_runs_in_the_arena) {
     both(script);
 }
 
+// What `w` takes in SRAM, with `arena` more bytes of it: each part on a border of its own.
+static size_t sram_of(const core1_mem_want_t *w, size_t arena) {
+    size_t step = CORE1_MEM_ALIGN - 1;
+    return core1_mem_piece(((w->told + step) & ~step) + ((w->block + step) & ~step) + arena);
+}
+
 static const char *admit(uint32_t limit, bool psram) {
     return lua_mem_start_admit(limit, psram);
 }
@@ -289,7 +295,7 @@ static const char *admit(uint32_t limit, bool psram) {
 TEST(a_psram_start_asks_each_pool_for_its_part) {
     fresh();
     core1_mem_want_t want = lua_mem_want(2 * 1024 * 1024, true);
-    size_t block = core1_mem_piece(want.block);
+    size_t block = sram_of(&want, 0);
     sram_free = block + HEAP_RESERVE;
     sram_largest = block;
     CHECK(admit(2 * 1024 * 1024, true) == NULL);          // no SRAM for the arena
@@ -394,7 +400,7 @@ TEST(an_sram_start_that_doesnt_fit_says_what_would) {
 TEST(a_connection_opening_keeps_its_room) {
     fresh();
     core1_mem_want_t want = lua_mem_want(64 * 1024, false);
-    sram_free = core1_mem_piece(want.block + want.arena) + 64 + HEAP_RESERVE;
+    sram_free = sram_of(&want, want.arena) + 64 + HEAP_RESERVE;
     CHECK(admit(64 * 1024, false) == NULL);
     heap_reserve_opening(1);
     CHECK(admit(64 * 1024, false) != NULL);

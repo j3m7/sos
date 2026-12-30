@@ -82,8 +82,9 @@ typedef struct {
     bool user;
     // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
     // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
-    // left. It may read only what the task can't write (CORE1_READS). NULL: the kind has no prompt.
-    uint32_t (*line)(bool *leave);
+    // left. `mem` is the task's memory, the runner's record of it: of that it may read only `told`. NULL: the
+    // kind has no prompt.
+    uint32_t (*line)(const core1_mem_t *mem, bool *leave);
     // Core 0's own answer to "is this task at a prompt of mine, waiting for a line?", for the
     // heartbeat's CORE1_WAIT_LINE, which the task writes and core 0 doesn't believe by itself
     // (core/core1_stoprule.h). NULL: it never is.

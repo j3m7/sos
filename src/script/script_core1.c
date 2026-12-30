@@ -19,9 +19,11 @@
 #include "script/script_http_ask.h"
 #include "edit/taskscreen_abi.h"
 
-CORE1_STATIC_SCRIPT script_left_t script_left;
-CORE1_STATIC_SCRIPT script_req_t script_req;
-CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
+#if SCRIPT_IN_PIECE
+CORE1_STATIC_SCRIPT script_told_t *script_me;
+#else
+CORE1_STATIC_SCRIPT script_own_t script_own_static;
+#endif
 CORE1_STATIC_SCRIPT static uint32_t out_from;       // where it was when this script started, or last asked
 CORE1_STATIC_SCRIPT static bool http_open;      // core 0 holds a request whose body isn't all read
 
@@ -584,13 +586,6 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
     script_left.ok = ok;
     script_left.mem_peak = mem_peak;
     script_left.run_ms = run_ms;
-}
-
-// The runner's look for a task without privilege (core1_kind_t.line), with privilege on core 1: only
-// script_job, which core 0 writes and a script can't.
-uint32_t script_line_sent(bool *leave) {
-    *leave = script_job.repl_quit;
-    return script_job.repl_seq;
 }
 
 script_prompt_t script_prompt_next(void) {

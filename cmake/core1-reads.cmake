@@ -111,6 +111,20 @@ if (seen EQUAL 0 AND "${objects}" MATCHES "/lua(-[0-9a-f]+)?/lvm\\.c\\.o")   # (
     fail("the map ${MAP} names nothing of the script side's in RAM: has its form changed?")
 endif()
 
+# What runs with privilege for a script must not follow the script's own pointer to its memory: core 0's
+# side, but for the one store before a start (script_host.c), and what the runner calls.
+foreach(o IN LISTS all)
+    if (o MATCHES "/src/script/script_runner\\.c\\.o$|/src/core/core1[a-z_]*\\.c\\.o$" AND NOT o MATCHES "/core1_wait\\.c")
+        execute_process(COMMAND "${NM}" -u "${o}" OUTPUT_VARIABLE follows RESULT_VARIABLE status)
+        if (NOT status EQUAL 0)
+            fail("${o} can't be read (${NM}: ${status})")
+        endif()
+        if (follows MATCHES " script_me\n")
+            fail("\n  ${o} runs with privilege and uses script_me, which a script can change")
+        endif()
+    endif()
+endforeach()
+
 execute_process(COMMAND "${NM}" -u ${objects} OUTPUT_VARIABLE wanted RESULT_VARIABLE status)
 if (NOT status EQUAL 0)
     fail("the script side's objects can't be read (${NM}: ${status})")

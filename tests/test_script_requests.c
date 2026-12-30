@@ -48,7 +48,7 @@ static void collect(void) {
     CHECK_EQ(stub_held(), 0);
 }
 
-static bool answered(void) { return script_ans.seq == script_req.seq; }
+static bool answered(void) { return script_ans.seq == script_req.seq; }     // (script_me: core 0 set it)
 
 // --- the requests that take a while -------------------------------------------------------------------
 

@@ -35,6 +35,7 @@
 #include "files/partname.h"
 #include "script/script_bridge.h"
 #include "script/script_core1.h"
+#include "script/script_runner.h"
 #include "lua/lua_complete.h"
 #include "lua/lua_guard.h"
 #include "lua/lua_repl.h"
@@ -1875,12 +1876,15 @@ static void lua_entry(void *arg) {
 
 // What the `core1` health check calls the task: the prompt, `lua -e`, or the script's file.
 static const char *lua_detail(void) {
-    if (script_job.repl)
+    const script_job_t *job = script_host_job();
+    if (!job)
+        return "lua";
+    if (job->repl)
         return "lua prompt";
-    if (script_job.code)
+    if (job->code)
         return "lua -e";
-    const char *slash = strrchr(script_job.path, '/');
-    return slash ? slash + 1 : script_job.path;
+    const char *slash = strrchr(job->path, '/');
+    return slash ? slash + 1 : job->path;
 }
 
 // Core 1 was reset under the script; on core 0.

@@ -145,10 +145,13 @@ static void py_entry(void *arg) {
 
 // What the `core1` health check calls the task: `python -e`, or the script's file.
 static const char *detail(void) {
-    if (script_job.code)
+    const script_job_t *job = script_host_job();
+    if (!job)
+        return "python";
+    if (job->code)
         return "python -e";
-    const char *slash = strrchr(script_job.path, '/');
-    return slash ? slash + 1 : script_job.path;
+    const char *slash = strrchr(job->path, '/');
+    return slash ? slash + 1 : job->path;
 }
 
 const core1_kind_t py_kind = {

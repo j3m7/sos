@@ -39,10 +39,9 @@
 #define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
 #define SCRIPT_TIMESYNC_MIN_S 300      // sos.clock_sync(): at most one sync started per 5 minutes
 
-// Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in the
-// scripts' part of core 1's statics (core/core1_statics.h): script_left, script_req, script_out_head. What core 0
-// writes is not, so nothing on core 1 can change it once the rest of the memory is protected:
-// script_job, script_ans, script_out_tail. A bug on core 1 can leave anything at all in the first kind and
+// Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in
+// script_own_t (below): script_left, script_req, script_out_head. What core 0 writes is in script_told_t,
+// which nothing on core 1 can change: script_job, script_ans, script_out_tail. A bug on core 1 can leave anything at all in the first kind and
 // in the two buffers, at any moment: core 0 copies what it is about to use once, checks the copy
 // and uses only that.
 
@@ -85,8 +84,6 @@ typedef struct {
     bool repl_complete;
 } script_job_t;
 
-extern script_job_t script_job;
-
 // Core 1's: what the script leaves for core 0.
 typedef struct {
     volatile uint32_t repl_done;    // the last repl_seq done
@@ -99,8 +96,6 @@ typedef struct {
     uint32_t run_ms;
 } script_left_t;
 
-extern script_left_t script_left;
-
 // lua_kind's `cut` (core/core1.h), on core 0: in script_host.c.
 void script_host_cut(const char *why);
 // A script's line in `ps`, and its end by `kill`: whom each is for is shell/ps_cmd.c's to decide.
@@ -111,13 +106,8 @@ const char *script_host_kill(uint32_t id);
 // The kinds' at_prompt (core/core1.h): the owner's shell has the prompt's question open, so the
 // script is where a line is waited for as far as core 0 itself knows.
 bool script_host_at_prompt(void);
-
-// The prompt's line, or its Tab, is with core 1.
-static inline bool script_repl_busy(void) {
-    return script_job.repl_seq != script_left.repl_done;
-}
-
-
+// What the script on core 1 was started with; NULL: none runs. For core 0, whose word it is (a kind's `detail`).
+const script_job_t *script_host_job(void);
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------
 
@@ -232,8 +222,6 @@ typedef struct {
     uint32_t len;
 } script_req_t;
 
-extern script_req_t script_req;
-
 // Core 0's: the answer, which it also works in: the request's fields are copied here once, when it
 // is taken up (req_take(), script_host.c), the path terminated, and those with an answer of
 // their own (path, place, arg, mark, len) are changed in place.
@@ -253,8 +241,6 @@ typedef struct {
     int64_t result;                 // < 0: failed (error has why); SCRIPT_REQ_NOT_FOUND: no such file
     char error[128];                // any message from core 0: see the assert in script_host.c
 } script_ans_t;
-
-extern script_ans_t script_ans;
 
 // LR_READ result when the file or a directory on its path doesn't exist (require tries the next
 // path; any other failure, such as no SD card, stops the search).
@@ -301,8 +287,60 @@ typedef struct {
 
 // --- output: core 1 writes, core 0 reads -------------------------------------------------------
 
-// The ring is script_job.out. Bytes put in and taken out since the start: they wrap.
-extern volatile uint32_t script_out_head;      // core 1's
-extern volatile uint32_t script_out_tail;      // core 0's
+// The ring is script_job.out. How much was put in (out_head, core 1's) and taken out (out_tail, core 0's)
+// since the start: bytes, and they wrap.
+
+// --- a script's two parts of its memory (docs/design/scripts-beside-programs.md §3.1) ----------------------
+
+// What the script writes: in its block, beside the payload and the ring.
+typedef struct {
+    script_left_t left;
+    script_req_t req;
+    volatile uint32_t out_head;
+} script_own_t;
+
+// What core 0 tells it: a part of its own, which it reads and can't write.
+typedef struct {
+    script_job_t job;
+    script_ans_t ans;
+    volatile uint32_t out_tail;
+    script_own_t *own;
+} script_told_t;
+
+// On the Plus 2 W, and in the host's tests, both parts are in the piece of memory the runner takes for the
+// script (script_mem_want()). On the Pico 2 W, where a script runs with privilege, they are statics.
+// (A test of the Pico 2 W's form sets SCRIPT_IN_PIECE itself.)
+#ifndef SCRIPT_IN_PIECE
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE && !(defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2)
+#define SCRIPT_IN_PIECE 0
+#else
+#define SCRIPT_IN_PIECE 1
+#endif
+#endif
+#if !SCRIPT_IN_PIECE
+extern script_told_t script_told_static;
+extern script_own_t script_own_static;
+#define script_me (&script_told_static)
+#define script_mine (&script_own_static)
+#else
+// For the script's own code only: it is one of the script's statics, so the script can make it point
+// anywhere. Code with privilege, on either core, finds a script's memory through its own record of it
+// (script_host.c's job_t, the runner's core1_mem_t) and never through this.
+extern script_told_t *script_me;        // script_core1.c; core 0 sets it before the start
+#define script_mine (script_me->own)
+#endif
+
+// The names the script's side uses (script_core1.c, a language's files).
+#define script_job      (script_me->job)
+#define script_ans      (script_me->ans)
+#define script_out_tail (script_me->out_tail)
+#define script_left     (script_mine->left)
+#define script_req      (script_mine->req)
+#define script_out_head (script_mine->out_head)
+
+// The prompt's line, or its Tab, is with core 1.
+static inline bool script_repl_busy(void) {
+    return script_job.repl_seq != script_left.repl_done;
+}
 
 #endif

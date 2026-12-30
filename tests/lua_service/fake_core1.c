@@ -24,13 +24,16 @@ const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
 // Core 1's half of the mailbox (script_core1.c's on the board).
-CORE1_STATIC_SCRIPT script_left_t script_left;
-CORE1_STATIC_SCRIPT script_req_t script_req;
-CORE1_STATIC_SCRIPT volatile uint32_t script_out_head;
+CORE1_STATIC_SCRIPT script_told_t *script_me;
+static script_told_t **const me_at = &script_me;
+
 // Lua's own part, which only Lua uses: here for the scribbles and the check at a start.
 CORE1_STATIC_LUA uint32_t fake_core1_lua_part[16];
 
 static core1_mem_t memory;
+// Core 1's side goes by the memory it was given: script_me is one of a script's statics, and what
+// fake_core1_scribble() leaves in it must not matter to core 0.
+#define script_me ((script_told_t *)(void *)memory.told)
 static const core1_kind_t *kind;
 static uint8_t stack[256];                  // core 1's: a body may lie there
 static fake_core1_source_fn source;
@@ -50,9 +53,11 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     (void)arg;
     if (core1_task.state != CORE1_IDLE)
         return "core 1 is running lua";
-    // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()).
+    // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()): only where its
+    // own memory is.
+    assert(*me_at == script_me && script_me->own && !script_req.seq && !script_ans.path[0]);
     for (const char *p = __core1_script_start; p < __core1_script_end; p++)
-        assert(!*p);
+        assert(!*p || (p >= (const char *)me_at && p < (const char *)(me_at + 1)));
     for (const char *p = __core1_lua_start; p < __core1_lua_end; p++)
         assert(!*p);
     kind = k;
@@ -92,7 +97,7 @@ void fake_core1_reset(fake_core1_source_fn s) {
 }
 
 bool fake_core1_quiet(void) {
-    return !every && script_req.seq == script_ans.seq;
+    return !every && (!fake_core1_alive() || script_req.seq == script_ans.seq);
 }
 
 bool fake_core1_alive(void) {
@@ -325,6 +330,8 @@ void fake_core1_turn(void) {
 void fake_core1_forget_request(void) {
     every = 0;
     in_turn = false;
+    if (!memory.block)
+        return;
     script_req.type = (script_req_type_t)0;
     script_req.seq++;                          // core 0 has its own copy of the last one
 }

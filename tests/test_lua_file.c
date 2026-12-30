@@ -36,7 +36,8 @@ static unsigned calls[SOS_CALL_CLOSEDIR + 1];
 static unsigned stop_at, asked;                 // Ctrl-C at that call; 0: never
 static bool stop;
 
-script_job_t script_job = {.data = payload, .cwd = "/home"};
+static script_told_t told = {.job = {.data = payload, .cwd = "/home"}};
+script_told_t *script_me = &told;
 static const char *why;
 
 static bool at_end;

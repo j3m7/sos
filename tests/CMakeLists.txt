@@ -2333,6 +2333,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
+    target_compile_definitions(test_lua_mem PRIVATE SCRIPT_IN_PIECE=0)      # as on the Pico 2 W
     target_link_libraries(test_lua_mem PRIVATE lua_host)
     add_test(NAME lua_mem COMMAND test_lua_mem)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
@@ -2375,7 +2376,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
     add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
         $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
-        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/core/core1_wait.c
+        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
         ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
         
         ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c

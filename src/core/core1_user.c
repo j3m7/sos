@@ -308,7 +308,7 @@ core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t s
             __wfe();
             for (;;) {
                 bool leave = false;
-                uint32_t line = k->line(&leave);
+                uint32_t line = k->line(mem, &leave);
                 if (line != tk.line || leave) {
                     tk.line = line;
                     break;
