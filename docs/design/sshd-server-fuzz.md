@@ -316,8 +316,8 @@ checks now apply to `ssh` and `sftp` too.
   in `server.c` itself (the harness's "stays busy" check). The bug is now fuzzed where it
   lives.
 - The recorder and the harness count a fourth state, `auth` (a key accepted and verified, from
-  `server.c`'s `auth_key`, but no session), so `sshd_tcp`'s exec recording is
-  `seed-rec-auth-exec`.
+  `server.c`'s `auth_key`, but no session), as `sshd_tcp`'s exec recording was until SOS ran
+  commands.
 - `server.c`'s host-only warning flags are per compiler (`-Wtype-limits` and `-Wconversion` are
   gcc's names for what clang calls range and 64-to-32).
 

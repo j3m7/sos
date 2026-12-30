@@ -1072,6 +1072,8 @@ static void session_take(ssh_session_t *ss, struct tcp_pcb *pcb)
 	ss->eof_received = false;
 	ss->sftp = false;
 	ss->sftp_refused = false;
+	ss->exec = false;
+	ss->exit_status = 0;
 	ss->busy = false;
 	ss->exit_sent = false;
 	ss->output_stalled = false;
@@ -1583,12 +1585,25 @@ static int channel_req_subsys_cb(WOLFSSH_CHANNEL *channel, void *ctx)
 static int channel_req_exec_cb(WOLFSSH_CHANNEL *channel, void *ctx)
 {
 	ssh_session_t *ss = ctx;
-	ssh_server_t *st = ss ? ss->server : NULL;
 
-	LOG_MSG(LOG_INFO, "SSH exec not implemented: %s",
-		wolfSSH_ChannelGetSessionCommand(channel));
+	/* The session's first channel, while logging in, as for sftp. The command isn't logged: it may
+	   hold a password. `busy`: the client's EOF may come with the request, and doesn't end the
+	   session before the command has run. Status 1 until the command has ended by itself. */
+	if (!ss || channel != wolfSSH_ChannelNext(ss->ssh, NULL) || ss->cstate != CS_ACCEPT)
+		return WS_ERROR;
+	ss->exec = true;
+	ss->busy = true;
+	ss->exit_status = 1;
+	return WS_SUCCESS;
+}
 
-	return WS_ERROR;
+
+const char *ssh_session_command(ssh_session_t *ss)
+{
+	WOLFSSH_CHANNEL *ch = ss->exec ? wolfSSH_ChannelFind(ss->ssh, 0, WS_CHANNEL_ID_SELF) : NULL;
+	const char *cmd = ch ? wolfSSH_ChannelGetSessionCommand(ch) : NULL;
+
+	return cmd && strlen(cmd) == wolfSSH_ChannelGetSessionCommandSz(ch) ? cmd : NULL;
 }
 
 
@@ -1747,7 +1762,7 @@ static bool ssh_session_tcp_acked(ssh_session_t *ss)
 
 /* First phase of a graceful disconnect (CS_CLOSING, exit not sent yet): keep wolfSSH running
    (window adjusts, output flushing) until everything the session produced has gone out, then
-   send exit status 0, EOF and channel close, once. Client input is discarded. */
+   send the exit status, EOF and channel close, once. Client input is discarded. */
 static void ssh_session_finish(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
@@ -1804,7 +1819,7 @@ static void ssh_session_finish(ssh_session_t *ss)
 		return;	/* checked every pass; the recv or sent callback (or the poll, while a
 			   send is stalled) runs the worker */
 
-	if ((res = wolfSSH_stream_exit(ss->ssh, 0)) != WS_SUCCESS)
+	if ((res = wolfSSH_stream_exit(ss->ssh, ss->exit_status)) != WS_SUCCESS)
 		LOG_MSG(LOG_NOTICE, "SSH session %u: sending exit status failed: %d",
 			ss->index + 1, res);
 	/* Second phase: wait for the client to close. From here interrupt context may reclaim
@@ -2233,7 +2248,7 @@ static void ssh_session_service(ssh_session_t *ss)
 				/* wolfSSH_accept() returns WS_SFTP_COMPLETE once it has also done the
 				   SFTP version exchange (it calls wolfSSH_SFTP_accept() itself). */
 				LOG_MSG(LOG_INFO, "SSH session %u: sftp", ss->index + 1);
-			} else {	/* SFTP is a binary protocol: no greeting there */
+			} else if (!ss->exec) {	/* SFTP is a binary protocol: no greeting there, nor before a command's output */
 				ssh_ringbuffer_add(&ss->rb_out, connected_text, strlen(connected_text), true);
 			}
 		} else {

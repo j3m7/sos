@@ -46,6 +46,7 @@ static void reset(void) {
 
 static uint32_t next_id = 100;
 static bool with_pty;                           // the next login asks for a terminal
+static bool with_exec;                          // the next login gives a command
 static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_t uid) {
     ssh_session_t *ss = &sessions[slot];
     memset(ss, 0, sizeof(*ss));
@@ -57,6 +58,8 @@ static ssh_shell_t *login(unsigned slot, const uint8_t *key, size_t len, uint16_
     ss->auth_key_len = (uint16_t)len;
     ss->auth_user = uid;
     ss->pty = with_pty;
+    ss->exec = ss->busy = with_exec;            // as channel_req_exec_cb()
+    ss->exit_status = with_exec;
     sshd_poll();
     CHECK(slot_shell[slot] != NULL);
     CHECK_EQ(sshd_detached_number(&slot_shell[slot]->sh), 0);
@@ -122,6 +125,77 @@ TEST(the_motd_is_shown_on_a_terminal_only) {
     with_pty = false;
     const char *who = strstr(stub_printed, "logged in as alice");
     CHECK(who && strstr(who, "(motd)"));
+}
+
+static ssh_shell_t *login_exec(unsigned slot, const char *command) {
+    stub_command = command;
+    stub_exec_line[0] = stub_exec_refused[0] = '\0';
+    stub_exec_over = false;
+    stub_exec_status = 0;
+    with_exec = true;
+    ssh_shell_t *s = login(slot, key_a, sizeof(key_a), alice_uid);
+    with_exec = false;
+    return s;
+}
+
+// `ssh board <command>` (docs/design/ssh-exec.md): its output is the command's alone.
+TEST(a_command_is_run_without_a_greeting) {
+    bob_detached();
+    forget_output();
+    login_exec(1, "cat notes.txt");
+    CHECK(!strcmp(stub_exec_line, "cat notes.txt"));
+    CHECK(!strcmp(stub_exec_refused, ""));
+    CHECK(!strcmp(stub_printed, ""));
+    CHECK(!strcmp(stub_eprinted, ""));
+    for (unsigned i = 0; i < sizeof(stub_chat_on) / sizeof(stub_chat_on[0]); i++)
+        CHECK(stub_chat_on[i] != &slot_shell[1]->sh);   // nor others' messages
+}
+
+TEST(a_command_ends_its_session_with_its_status) {
+    reset();
+    login_exec(0, "nosuch");
+    sshd_poll();
+    CHECK_EQ(stub_disconnects, 0);
+    CHECK(sessions[0].busy);                    // the client's EOF doesn't end it
+    CHECK_EQ(sessions[0].exit_status, 1);       // ended before the command: failed
+    stub_exec_over = true;
+    stub_exec_status = 127;
+    sshd_poll();
+    CHECK_EQ(stub_disconnects, 1);
+    CHECK_EQ(sessions[0].exit_status, 127);
+    CHECK(!sessions[0].busy);
+    ssh_shell_t *s = login_exec(1, "exit");
+    s->sh.io->logout(s->sh.ctx);
+    CHECK_EQ(stub_disconnects, 2);
+    CHECK_EQ(sessions[1].exit_status, 0);
+}
+
+TEST(a_command_that_cannot_run_is_refused) {
+    reset();
+    with_pty = true;
+    login_exec(0, "edit a");
+    with_pty = false;
+    CHECK(!strcmp(stub_exec_line, ""));
+    CHECK(strstr(stub_exec_refused, "ssh -t"));
+    login_exec(1, NULL);
+    CHECK(!strcmp(stub_exec_line, ""));
+    CHECK(strstr(stub_exec_refused, "control character"));
+}
+
+// The user's decision: a command ends with its connection; a login that drops is kept as before.
+TEST(a_command_is_not_kept_and_a_login_still_is) {
+    reset();
+    login_exec(0, "make all");
+    forget_output();
+    login(1, key_a, sizeof(key_a), alice_uid);
+    sshd_attach(&slot_shell[1]->sh, "1");       // nor taken over while it runs
+    CHECK(strstr(stub_eprinted, "nothing to keep"));
+    drop(0);
+    CHECK_EQ(detach_count(), 0);
+    CHECK(slot_shell[0] == NULL);
+    drop(1);
+    CHECK_EQ(detach_count(), 1);
+    CHECK(!detach_get(0)->exec);
 }
 
 // Sites: `attach` (the list), `attach d<n>`, and the completion words (sshd_attach_values()).
@@ -393,6 +467,10 @@ int main(void) {
     RUN(the_greeting_lists_only_the_same_users_detached_shells);
     RUN(the_greeting_lists_nothing_for_the_same_user_on_another_key);
     RUN(the_motd_is_shown_on_a_terminal_only);
+    RUN(a_command_is_run_without_a_greeting);
+    RUN(a_command_ends_its_session_with_its_status);
+    RUN(a_command_that_cannot_run_is_refused);
+    RUN(a_command_is_not_kept_and_a_login_still_is);
     RUN(attach_and_its_words_know_only_the_same_users_detached_shells);
     RUN(the_words_of_attach_are_the_same_users);
     RUN(attach_takes_over_only_the_same_users_live_session);

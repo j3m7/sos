@@ -73,6 +73,9 @@ typedef struct {
     // never takes over another shell's question (docs/design/permissions.md §8.1), whoever's
     // entry it runs.
     bool unattended;
+    // One line's output and nothing else (`ssh board <command>`, docs/design/ssh-exec.md §4): no prompt, every byte as
+    // it is, no screen, and a line that asks a question ends. Its line comes from shell_exec(), never from read().
+    bool plain;
     // May this session's login use `sudo`, by its key, now (docs/design/sudo.md §4.1)? NULL: never.
     bool (*may_sudo)(const shell_t *sh);
 } shell_io_t;
@@ -527,6 +530,12 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx);
 // firmware version. Follow with shell_show_input() for the prompt.
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_greet(shell_t *sh);
+
+// A plain channel's one line, as if it had been typed. shell_exec_over(): it has ended, and *status is SHELL_OK or
+// its like.
+void shell_exec(shell_t *sh, const char *line);
+void shell_exec_refuse(shell_t *sh, const char *why);
+bool shell_exec_over(const shell_t *sh, unsigned *status);
 
 // Who the bound shell is: an SSH session's user, after shell_bind() (which makes the console's
 // shell root and any other nobody). `name` is cut to SHELL_USER_MAX characters.

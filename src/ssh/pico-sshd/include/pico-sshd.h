@@ -172,6 +172,8 @@ typedef struct ssh_session_t {
 	volatile bool setup_pending;       /* (irq) accepted; wolfSSH session not created yet */
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
 	bool sftp;                         /* the client asked for the sftp subsystem (no shell) */
+	bool exec;                         /* the client gave a command (ssh_session_command()) */
+	uint8_t exit_status;               /* what the client is told as the session ends */
 	bool busy;                         /* (app) still working on input: EOF waits for it */
 	uint32_t write_waited_us;          /* what this pass's writes have waited for room */
 	bool output_stalled;               /* client stopped reading: writes drop until rb_out drains */
@@ -347,6 +349,8 @@ bool ssh_session_input_ended(const ssh_session_t *ss);
 void ssh_session_send_output(ssh_session_t *ss);
 
 /* End a session gracefully (exit status 0, channel close, then wait for the client). */
+/* The command of an exec session, NUL-terminated, or NULL: no exec session, its channel has gone, or a NUL in it. */
+const char *ssh_session_command(ssh_session_t *ss);
 err_t ssh_session_disconnect(ssh_session_t *ss);
 
 err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t *port);

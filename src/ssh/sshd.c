@@ -550,6 +550,39 @@ static int attach_request[SOS_SSH_MAX_SESSIONS];
 // The session of each slot that root ended (`logout <n>`), by its session_id; 0 = none. end_asked().
 static uint32_t end_request[SOS_SSH_MAX_SESSIONS];
 
+// `ssh board <command>` (docs/design/ssh-exec.md §4): what the client sends isn't read by anyone yet, and is dropped.
+static int exec_read(void *ctx, char *buf, int len) {
+    while (ssh_session_read(ctx, buf, len) > 0)
+        ;
+    return 0;
+}
+
+static int exec_columns(void *ctx) {
+    (void)ctx;
+    return -1;
+}
+
+static void exec_logout(void *ctx) {        // `ssh board exit`: it did what was asked
+    ((ssh_session_t *)ctx)->exit_status = 0;
+    session_logout(ctx);
+}
+
+static const shell_io_t exec_io = {
+    .name = "ssh",
+    .read = exec_read,
+    .write = session_write,
+    .logout = exec_logout,
+    .write_space = session_write_space,
+    .out_backlog = session_out_backlog,
+    .line_waits = session_line_waits,
+    .room_wake = session_room_wake,
+    .columns = exec_columns,
+    .identity = session_identity,
+    .may_sudo = session_may_sudo,
+    .unattended = true,
+    .plain = true,
+};
+
 static ssh_shell_t *shell_of(const shell_t *sh) {
     for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++)
         if (slot_shell[i] && &slot_shell[i]->sh == sh)
@@ -791,6 +824,17 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
     return false;
 }
 
+// The command of `ssh board <command>`: its line starts, or it was said why not.
+static void exec_start(shell_t *sh, ssh_session_t *ss) {
+    const char *line = ssh_session_command(ss);
+    if (ss->pty)
+        shell_exec_refuse(sh, "ssh -t with a command: not yet; log in with ssh and type it there");
+    else if (!line)
+        shell_exec_refuse(sh, "a control character in the command");
+    else
+        shell_exec(sh, line);
+}
+
 // A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
 // say so and end the session.
 static void session_start(unsigned i, ssh_session_t *ss) {
@@ -816,13 +860,18 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     slot_shell[i] = s;
     // The login was valid a moment ago (session_login_ok()): its user is in the configuration.
     const char *user = config_user_name(settings(), ss->auth_user);
-    shell_bind(&s->sh, &session_io, ss);
+    s->exec = ss->exec;
+    shell_bind(&s->sh, s->exec ? &exec_io : &session_io, ss);
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
 #if SOS_HAVE_FILES
     // The user's home, or "/" (no card, a card that isn't adopted: files_home_dir()).
     files_home_dir(shell_login_uid(&s->sh), shell_login_user(&s->sh), s->sh.cwd, sizeof(s->sh.cwd));
 #endif
     set_who(s, i);
+    if (s->exec) {                          // no greeting, and no messages from others
+        exec_start(&s->sh, ss);
+        return;
+    }
     // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.
     char label[CONFIG_KEY_COMMENT_MAX + 16];
     key_label(s->key, s->key_len, label, sizeof(label));
@@ -1079,6 +1128,21 @@ void sshd_poll(void) {
         if (!s) {                           // no memory for it, or taken over: being disconnected
             ss->busy = false;
             continue;
+        }
+        if (s->exec) {
+            unsigned status;
+            if (shell_exec_over(&s->sh, &status)) {
+                ss->exit_status = (uint8_t)status;
+                ss->busy = false;
+                ssh_session_disconnect(ss);     // once what it wrote has gone out
+                continue;
+            }
+            char drop[64];
+            exec_read(ss, drop, sizeof(drop));
+            ssh_session_send_output(ss);
+            if (session_ready(ss, i))
+                loop_wake(WAKE_SSH_ROOM(i));
+            continue;                           // `busy` stays: its EOF ends nothing
         }
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
         // The client's input is over (`ssh -T` with a script) and a question is open: nobody will

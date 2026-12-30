@@ -85,12 +85,34 @@ every `scp`.
 
 ### Running commands without logging in
 
-SOS doesn't run a command given on the `ssh` command line: it refuses exec requests, so
-`ssh <device-ip> version` fails with `exec request failed on channel 0`. Pipe the lines in
-instead:
+```sh
+ssh <device-ip> version
+ssh <device-ip> cat /sys/log/daemon.log > daemon.log
+ssh <device-ip> 'df -h | head -n 2' && echo fine
+```
+
+The line runs as if typed at the prompt, without a prompt or a greeting, and its output comes
+byte for byte. Quote what the PC's shell shouldn't touch (`*`, `|`, `>`). `ssh` ends with the
+line's status:
+
+| Status | Meaning |
+|---|---|
+| 0 | it worked |
+| 1 | it failed, or was stopped |
+| 2 | an option or a word SOS doesn't have |
+| 127 | no such command |
+| 255 | `ssh`'s own: no connection, or it broke |
+
+A command that asks a question or needs the whole screen (`edit`, `sudo` when it wants the
+password) says that it needs a terminal and fails: log in and type it there. `ssh -t` with a
+command is refused too, for now. The command gets no input: what is piped into `ssh` is dropped.
+It takes one line of at most 256 bytes; put more in a file and run `ssh <device-ip> sh <file>`.
+When `ssh` ends early (Ctrl-C, a lost connection), the command ends with it, and `&` is refused:
+only a login's shell is kept for `attach`.
+
+Lines can also be piped in, without their status:
 
 ```sh
-echo version | ssh -T <device-ip>
 printf 'version\nuptime\n' | ssh -T <device-ip>
 ```
 
@@ -109,8 +131,7 @@ scp <device-ip>:/review/r.bin .
 ```
 
 `scp` works because OpenSSH 9.0 and later copy over SFTP. `scp -O` (the old protocol) doesn't:
-it runs `scp -t` on the device through an exec request, which SOS refuses (`exec request failed
-on channel 0`, `lost connection`). `scp -p` keeps the modification time. See
+it runs the command `scp -t` on the device, which SOS doesn't have. `scp -p` keeps the modification time. See
 [Files: file transfer](files.md#file-transfer-sftp) for speeds and what can be written.
 
 ## Detached sessions
