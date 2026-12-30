@@ -307,8 +307,8 @@ pasted are left out.
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `grep [-v] [-i] [-n] <text> <file>...`<br>`<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
-| `head [-n <n>] <file>...`<br>`<command> \| head [-n <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
-| `tail [-n <n>] <file>...`<br>`tail -f [-n <n>] <file>`<br>`<command> \| tail [-n <n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
+| `head [-n <n> \| -c <n>] <file>...`<br>`<command> \| head [-n <n> \| -c <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
+| `tail [-n [+]<n> \| -c [+]<n>] <file>...`<br>`tail -f [-n [+]<n> \| -c [+]<n>] <file>`<br>`<command> \| tail [-n [+]<n> \| -c [+]<n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
 | `<command> \| tee [-a] <path>` | any | write a command's output to a file and pass it on ([page](../man/tee.txt)) |
 | `wc [-lwc] <file>...`<br>`<command> \| wc [-lwc]` | any | count the lines, words and bytes of a command's output ([page](../man/wc.txt)) |
 

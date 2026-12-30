@@ -2460,7 +2460,7 @@ static void run_grep(shell_t *sh, int argc, char **argv) {
     run_filter(sh, argc, argv, "grep [-v] [-i] [-n] <text>");
 }
 static void run_head(shell_t *sh, int argc, char **argv) {
-    run_counter(sh, argc, argv, HEAD_OPTIONS, "head [-n <lines>]");
+    run_counter(sh, argc, argv, HEAD_OPTIONS, "head [-n <lines> | -c <bytes>]");
 }
 static void run_wc(shell_t *sh, int argc, char **argv) {
     run_counter(sh, argc, argv, WC_OPTIONS, "wc [-lwc]");

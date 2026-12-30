@@ -21,7 +21,7 @@
 #define FILEFORM_CAT "cat-files"
 
 // The options of head and wc (options.h): here and in the filters (pipe.c).
-#define HEAD_OPTIONS "#n:"
+#define HEAD_OPTIONS "#n:c:"
 #define WC_OPTIONS   "lwc"
 
 // If the line's command (its first *argc words) is head, grep or wc with files after the

@@ -2,8 +2,8 @@ NAME
     head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
-    head [-n <n>] <file>...
-    <command> | head [-n <n>]
+    head [-n <n> | -c <n>] <file>...
+    <command> | head [-n <n> | -c <n>]
 
 DESCRIPTION
     Passes on the first n lines of the command's output (10 without -n; 0 to
@@ -12,6 +12,8 @@ DESCRIPTION
     without '^C': 'cat big.log | head -n 3' doesn't read the rest of the file.
     A command that isn't a job (dmesg, help) runs to its end, its further
     output dropped.
+
+    -c takes the first n bytes instead of lines (0 to 999999).
 
     Stages after it still get their turn: 'dmesg | head -n 5 | wc' counts the
     five lines.

@@ -161,21 +161,22 @@ static void end_nothing(pipe_stage_t *st) {
     (void)st;
 }
 
-// A count of lines for head and tail: 10 without one, `-n <n>` or `-<n>` (0 to 999999), or one word
-// alone (1 to 999999). False after saying why not.
+// What head and tail show: 10 lines without a word, `-n <n>` or `-<n>` lines, `-c <n>` bytes (0 to 999999), or
+// one word alone (1 to 999999). False after saying why not.
 static bool bare_count(const char *args, unsigned long *n);
-static bool parse_lines(shell_t *sh, int argc, char **argv, unsigned long *n) {
+static bool parse_part(shell_t *sh, int argc, char **argv, options_part_t *part) {
+    const bool tail = argv[0][0] == 't';
     options_t o;
-    *n = 10;
+    *part = (options_part_t){.n = 10};
     options_begin(&o, argc, argv, HEAD_OPTIONS);
     for (int c; (c = options_next(&o)) != OPTIONS_END;)
-        if (c == OPTIONS_BAD || !options_count(&o, 0, n)) {
+        if (!options_part(&o, c, tail, part)) {
             shell_eprintf(sh, "%s: %s\n", argv[0], o.why);
             return false;
         }
-    if (o.at == argc || (argc == 2 && bare_count(argv[1], n)))
+    if (o.at == argc || (argc == 2 && bare_count(argv[1], &part->n)))
         return true;
-    shell_eprintf(sh, "usage: <command> | %s [-n <lines>]\n", argv[0]);
+    shell_eprintf(sh, "usage: <command> | %s [-n <lines> | -c <bytes>]\n", argv[0]);
     return false;
 }
 
@@ -331,12 +332,13 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
 static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free,
                                          NULL, grep_file};
 
-// --- head [-n <n>] ------------------------------------------------------------------------------
+// --- head [-n <n> | -c <n>] ------------------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
-    unsigned long left;         // lines still to pass
-    unsigned long n;            // lines per file (a file form's)
+    unsigned long left;         // lines (or bytes) still to pass
+    unsigned long n;            // ... per file (a file form's)
+    bool bytes;
     bool files;                 // a file form's first stage: at n lines, on to the next file
     bool started;               // a file has been shown: a blank line before the next header
 } head_t;
@@ -348,6 +350,10 @@ static void head_write(pipe_stage_t *st, const char *buf, size_t len) {
     if (!h->left && h->n)
         return;
     size_t n = 0;                           // (`head -n 0`: shut at the first write)
+    if (h->bytes) {
+        n = h->left < len ? (size_t)h->left : len;
+        h->left -= n;
+    }
     while (n < len && h->left)
         if (buf[n++] == '\n')
             h->left--;
@@ -379,23 +385,26 @@ static void head_file(pipe_stage_t *st, const char *name, bool many) {
 }
 
 static pipe_stage_t *head_open(shell_t *sh, int argc, char **argv) {
-    unsigned long n;
-    if (!parse_lines(sh, argc, argv, &n))
+    options_part_t part;
+    if (!parse_part(sh, argc, argv, &part))
         return NULL;
     head_t *h = stage_new(sh, &head_filter, sizeof(head_t));
-    if (h)
-        h->left = h->n = n;
+    if (h) {
+        h->left = h->n = part.n;
+        h->bytes = part.bytes;
+    }
     return h ? &h->st : NULL;
 }
 
 static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free,
                                          NULL, head_file};
 
-// --- tail [-n <n>] ------------------------------------------------------------------------------
+// --- tail [-n [+]<n> | -c [+]<n>] ------------------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
-    unsigned long want;         // lines to keep
+    unsigned long want;         // lines (or bytes) to keep; with `from`, still to skip
+    bool bytes, from;
     unsigned long newlines;     // '\n's in the ring
     size_t start, len;          // the ring's bytes: ring[start], ... (wrapping), len of them
     char ring[TAIL_MAX];
@@ -418,7 +427,22 @@ static void tail_drop_line(tail_t *t) {
 
 static void tail_write(pipe_stage_t *st, const char *buf, size_t len) {
     tail_t *t = (tail_t *)st;
+    if (t->from) {
+        size_t skip = options_part_skip(buf, len, t->bytes, &t->want);
+        pipe_emit(st, buf + skip, len - skip);
+        return;
+    }
     for (size_t i = 0; i < len; i++) {
+        if (t->bytes) {                     // no line is counted
+            if (!t->want)
+                return;
+            if (t->len == t->want) {
+                t->start = (t->start + 1) % TAIL_MAX;
+                t->len--;
+            }
+            t->ring[(t->start + t->len++) % TAIL_MAX] = buf[i];
+            continue;
+        }
         if (t->len == TAIL_MAX) {           // full: make room by whole lines
             if (t->newlines) {
                 tail_drop_line(t);
@@ -448,12 +472,19 @@ static void tail_end(pipe_stage_t *st) {
 }
 
 static pipe_stage_t *tail_open(shell_t *sh, int argc, char **argv) {
-    unsigned long n;
-    if (!parse_lines(sh, argc, argv, &n))
+    options_part_t part;
+    if (!parse_part(sh, argc, argv, &part))
         return NULL;
+    if (part.bytes && !part.from && part.n > TAIL_MAX) {
+        shell_eprintf(sh, "tail: -c %lu: %d at most after a '|' (a file has no such limit)\n", part.n, TAIL_MAX);
+        return NULL;
+    }
     tail_t *t = stage_new(sh, &tail_filter, sizeof(tail_t));
-    if (t)
-        t->want = n;
+    if (t) {
+        t->bytes = part.bytes;
+        t->from = part.from;
+        t->want = part.n - (part.from && part.n);   // from the n-th on: n - 1 skipped (+0 is +1)
+    }
     return t ? &t->st : NULL;
 }
 
