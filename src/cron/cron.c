@@ -27,6 +27,7 @@
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
 #define MARKER_MASK 0xFFFF0000u
+#define MOUNT_RETRY_US 60000000u    // a card that is in and can't be mounted
 #define CORE1_RETRY_US 100000u      // a program that was stopped is gone after about this
 #define CRON_LUA_GRACE_S 30        // a Lua task asked to stop has this long, then is let go
 #define WHAT_SHOWN 60               // the longest part of a task's line in a log message
@@ -125,6 +126,8 @@ static struct {
     size_t kept_len;                //   are, each with its '\n': written back after the entries
     uint8_t queue[CRON_MAX];        // entries due in the same tick, to start in turn
     unsigned queued;
+    bool no_card;                   // this poll found no card in the socket (table_follow())
+    uint64_t mount_us;              // a card is in, but couldn't be mounted: when to try again; 0: no
     uint8_t asked;                  // `cron run`'s entry: started by the next cron_poll(), at the
                                     //   main loop's depth rather than under the typed line
     uint32_t refused_card;          // the card not adopted that the log has said so for
@@ -626,11 +629,17 @@ bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
     return cron_is_runner(sh) && up < CRON_REBOOT_MIN_S;
 }
 
-// The crash marker of entry n: the magic, 8 bits of its line's FNV-1a hash and its number.
-static uint32_t marker_of(unsigned n) {
+// The FNV-1a hash of entry n's line.
+static uint32_t line_hash(unsigned n) {
     uint32_t h = 2166136261u;
     for (const char *c = tab[n - 1].what ? tab[n - 1].what : ""; *c; c++)
         h = (h ^ (unsigned char)*c) * 16777619u;
+    return h;
+}
+
+// The crash marker of entry n: the magic, 8 bits of its line's hash and its number.
+static uint32_t marker_of(unsigned n) {
+    uint32_t h = line_hash(n);
     return MARKER_MAGIC | ((h ^ h >> 8 ^ h >> 16 ^ h >> 24) & 0xffu) << 8 | n;
 }
 
@@ -1038,6 +1047,68 @@ static bool core1_ending(void) {
     return true;
 }
 
+// Reads the table of the card that is mounted. What waits keeps its turn if that table has it with the same line,
+// for the same user, and on; the rest is dropped, and logged.
+static void table_reload(uint32_t card) {
+    st.mount_us = 0;
+    struct { uint32_t line; uint16_t uid; } was[CRON_MAX];
+    uint8_t queue[CRON_MAX];
+    const unsigned queued = st.queued, asked = st.asked;
+    memcpy(queue, st.queue, sizeof(queue));
+    for (unsigned i = 0; i < CRON_MAX; i++) {
+        was[i].line = tab[i].used ? line_hash(i + 1) : 0;
+        was[i].uid = tab[i].uid;
+    }
+    st.unread = NULL;
+    st.card = card;
+    table_load();
+    for (unsigned i = 0; i <= queued; i++) {    // the last is `cron run`'s, which may be off
+        unsigned n = i < queued ? queue[i] : asked;
+        if (!n)
+            continue;
+        const entry_t *e = &tab[n - 1];
+        if (!e->used || line_hash(n) != was[n - 1].line || e->uid != was[n - 1].uid || (i < queued && !e->on))
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: entry %u not started: %s", n,
+                    st.unread ? "the card's table can't be read" : "the card's table has it no more, or off");
+        else if (i < queued)
+            st.queue[st.queued++] = queue[i];
+        else
+            st.asked = (uint8_t)asked;
+    }
+}
+
+// Before anything starts: the table is that of the card in the socket. With no card mounted (it failed, or was
+// taken out) the one that is in is mounted first, as an entry's own line would do, and its table read.
+// False: nothing may start now. A card is in but can't be mounted: what waits goes on waiting (tried
+// again after MOUNT_RETRY_US). With no card at all entries start: their lines may need none.
+static bool table_follow(void) {
+    uint32_t card = cron_port_card();
+    if (!st.card || card == st.card || (!card && st.no_card))
+        return true;
+    if (!card) {
+        uint64_t now = shell_now_us();
+        if (st.mount_us && now < st.mount_us)
+            return false;
+        cron_mount_t m = cron_port_mount();
+        st.no_card = m == CRON_MOUNT_NONE;      // one try a poll
+        if (st.no_card) {
+            st.mount_us = 0;
+            return true;
+        }
+        if (m == CRON_MOUNT_FAILED) {
+            if (!st.mount_us)
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
+                        "cron: entries wait: the card can't be mounted (tried every %u s)",
+                        (unsigned)(MOUNT_RETRY_US / 1000000u));
+            st.mount_us = shell_now_us() + MOUNT_RETRY_US;
+            return false;
+        }
+        card = cron_port_card();
+    }
+    table_reload(card);
+    return !st.unread;
+}
+
 // Entry n's turn. Its program may have nothing to run on: skipped, as an entry is that comes due while it runs.
 static void start_or_skip(unsigned n) {
     if (cron_port_core1() != CRON_CORE1_TAKEN || !line_of_program(tab[n - 1].what)) {
@@ -1051,7 +1122,9 @@ static void start_or_skip(unsigned n) {
 // The next of the waiting entries, while nothing runs: still there and on, cron still on.
 static void queue_start(void) {
     while (!run && st.queued) {
-        if (core1_ending())
+        if (core1_ending() || !table_follow())
+            return;
+        if (!st.queued)
             return;
         unsigned n = queue_next();
         queue_drop(n);
@@ -1093,6 +1166,8 @@ static void check_marker(void) {
 static void poll_due(void) {
     if (st.unread && cron_port_card())      // without a card there is nothing to read again
         loop_due(st.unread_us + st.retry_us);
+    if (st.mount_us && !run && !cron_port_card() && (st.queued || st.asked))
+        loop_due(st.mount_us);
     if (!run)
         return;
     if (run->lua && run->stop[0])           // asked to stop already: the limit may be past
@@ -1103,13 +1178,14 @@ static void poll_due(void) {
 
 void cron_poll(void) {
     latch_marker();
+    st.no_card = false;
     uint32_t card = cron_port_card();
     if (card && (card != st.card ||
                  (st.unread && shell_now_us() - st.unread_us >= st.retry_us))) {
-        if (card != st.card)
-            st.unread = NULL;       // another card: said again if it can't be read either
-        st.card = card;
-        table_load();
+        if (card != st.card)        // another card: said again if it can't be read either
+            table_reload(card);
+        else
+            table_load();
         if (!st.marker_checked && !st.unread) {
             st.marker_checked = true;
             check_marker();
@@ -1118,9 +1194,11 @@ void cron_poll(void) {
     if (run)
         task_step();
     if (!run && st.asked && !core1_ending()) {      // `cron run`, even when the entry or cron is off
-        unsigned n = st.asked;
-        st.asked = 0;
-        start_or_skip(n);
+        unsigned n = table_follow() ? st.asked : 0;
+        if (n) {
+            st.asked = 0;
+            start_or_skip(n);
+        }
     }
     queue_start();
     if (!cron_port_off())
