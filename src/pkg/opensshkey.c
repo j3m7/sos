@@ -90,14 +90,13 @@ static bool crypt(const uint8_t kdf[OPENSSHKEY_KDF], const uint8_t *in, uint8_t 
 // --- reading --------------------------------------------------------------------------------------
 
 // The base64 between the two lines. 0: it isn't such a file.
-static size_t unarmor(const char *text, size_t len, uint8_t blob[BLOB_MAX]) {
+static size_t unarmor(const char *text, size_t len, char b64[OPENSSHKEY_TEXT_MAX], uint8_t blob[BLOB_MAX]) {
     const size_t begin = sizeof(BEGIN) - 1, end = sizeof(END) - 2;      // without its '\n'
     while (len && (text[len - 1] == '\n' || text[len - 1] == '\r'))
         len--;
     if (len > OPENSSHKEY_TEXT_MAX || len < begin + end || memcmp(text, BEGIN, begin - 1) != 0 ||
         memcmp(text + len - end, END, end) != 0)
         return 0;
-    char b64[OPENSSHKEY_TEXT_MAX];
     size_t n = 0;
     for (size_t i = begin - 1; i < len - end; i++)
         if (text[i] != '\n' && text[i] != '\r')
@@ -112,7 +111,7 @@ const char *opensshkey_read(const char *text, size_t len, opensshkey_t *k) {
     memset(k, 0, sizeof(*k));
     if (len > OPENSSHKEY_TEXT_MAX)
         return "too long for an Ed25519 key";
-    size_t n = unarmor(text, len, blob);
+    size_t n = unarmor(text, len, k->b64, blob);
     if (n < sizeof(MAGIC) || memcmp(blob, MAGIC, sizeof(MAGIC)) != 0)
         return not_one;
     bytes_t in = {blob + sizeof(MAGIC), n - sizeof(MAGIC)};

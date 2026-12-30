@@ -29,6 +29,7 @@ typedef struct {
     uint32_t rounds;
     uint8_t sealed[320];
     size_t sealed_len;
+    char b64[OPENSSHKEY_TEXT_MAX];      // while it is read: too much for the stack
 } opensshkey_t;                         // no secret in it
 
 // Read a file. NULL, or why it can't be used (static text).
