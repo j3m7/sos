@@ -248,8 +248,11 @@ static bool chunky_step(shell_t *sh, void *arg, bool cancel) {
 // "raw": starts a raw-mode job that records its keys and finishes after Ctrl-Q, on its next step.
 static int raw_keys_got[64], n_raw_keys, raw_steps, raw_cancels;
 static bool raw_quit;
+static uint64_t raw_key_us;                 // what each key takes
+static int raw_holds;                       // steps that say the next pass gives no key
 
 static void fake_raw_key(shell_t *sh, int key, void *arg) {
+    fake_now_us += raw_key_us;
     (void)sh;
     CHECK(arg == &job_arg_token);
     if (n_raw_keys < 64)
@@ -265,6 +268,10 @@ static bool fake_raw_step(shell_t *sh, void *arg, bool cancel) {
     act(sh);
     CHECK(arg == &job_arg_token);
     raw_steps++;
+    if (raw_holds > 0) {
+        raw_holds--;
+        shell_raw_pass_full(sh);
+    }
     if (cancel) {
         raw_cancels++;
         return false;
@@ -1597,6 +1604,8 @@ static void start(const shell_io_t *io) {
     tee_full_at = 0;
     gp_reset();
     job_silent = 0;
+    raw_key_us = 0;
+    raw_holds = 0;
     stub_glob_fs_set(NULL);
     shell_init(&sh, io, &fake);
     fake.out_len = 0;
@@ -2663,6 +2672,54 @@ TEST(keys_behind_a_line_that_waits_reach_its_program) {
     CHECK_EQ(n_executed, 1);
     CHECK_EQ(sh.ahead.len, 0);
     CHECK_EQ(sh.le.len, 0);
+}
+
+// Keys that take long end a pass after 100 ms: the rest wait and arrive in order, a sequence
+// whole.
+TEST(a_raw_pass_ends_after_100_ms_of_keys) {
+    start(&io_plain);
+    type("raw\r");
+    raw_key_us = 40000;
+    static const char in[] = "abc\x1b[Ade\x1b[Bfghijklmnopqrstuvwxyz0123456789";
+    fake.in = in;
+    fake.in_len = sizeof(in) - 1;
+    fake.in_pos = 0;
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 3);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 6);
+    for (int i = 0; i < 30 && fake.in_pos + sh.ahead.len > 0 && n_raw_keys < 42; i++)
+        shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 42);
+    static const int want[] = {'a', 'b', 'c', KEY_UP, 'd', 'e', KEY_DOWN, 'f'};
+    for (int i = 0; i < 8; i++)
+        CHECK_EQ(raw_keys_got[i], want[i]);
+    CHECK_EQ(raw_keys_got[41], '9');
+    raw_key_us = 0;
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
+}
+
+// A step that says so gets no key in the next pass: its work goes first.
+TEST(a_raw_step_can_hold_the_keys_for_a_pass) {
+    start(&io_plain);
+    type("raw\r");
+    raw_holds = 2;
+    type("");                               // the step holds
+    int steps = raw_steps;
+    fake.in = "ab";
+    fake.in_len = 2;
+    fake.in_pos = 0;
+    shell_poll(&sh);                        // no key, the step holds again
+    CHECK_EQ(n_raw_keys, 0);
+    CHECK_EQ(fake.in_pos, 0);
+    CHECK_EQ(raw_steps, steps + 1);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 0);
+    shell_poll(&sh);
+    CHECK_EQ(n_raw_keys, 2);
+    type("\x11");
+    CHECK(!shell_job_running(&sh));
 }
 
 // Keys waiting for a full-screen program that is ended are not the prompt's.
@@ -13817,6 +13874,8 @@ TEST_MAIN(
     RUN(a_full_raw_pass_holds_typeahead_and_escape_sequences_whole);
     RUN(keys_behind_a_line_that_waits_reach_its_program);
     RUN(keys_held_for_an_ended_program_go_with_it);
+    RUN(a_raw_pass_ends_after_100_ms_of_keys);
+    RUN(a_raw_step_can_hold_the_keys_for_a_pass);
     RUN(pipe_to_more_drops_input_typed_during_the_job);
     RUN(pipe_to_more_lets_a_jobs_question_through);
     RUN(pipe_to_more_on_a_locked_console_runs_plain);

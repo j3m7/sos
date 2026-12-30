@@ -1357,6 +1357,101 @@ TEST(worst_case_rows_fit_the_scratch_of_their_width) {
     }
 }
 
+// --- a share a pass (pager_t.pass_read) ---------------------------------------------------------
+
+// What a pass may read: a share for the keys and one for the frame, each past its limit by a row
+// or a line at most; a scan's step is within the keys' share.
+#define PASS_MAX (2 * (PAGER_PASS_READ + 2 * PAGER_WINDOW))
+#define TALL 200
+
+// The passes a caller makes after a key until nothing is left: a step, then the frame as far as
+// it goes. Each reads at most PASS_MAX; the key's own reads (from `from` on) are the first's.
+static int settle_passes(size_t from) {
+    static char out[65536];
+    int passes = 0;
+    do {
+        pager_step(&pg, step_clock());
+        size_t n;
+        while (!screen_drawn(&pg.scr) && (n = screen_draw(&pg.scr, out, sizeof(out))) > 0)
+            t_feed(out, n);
+        CHECK(source.bytes - from <= PASS_MAX);
+        from = source.bytes;
+    } while (++passes < 2000 &&
+             (pager_keys_wait(&pg) || pager_busy(&pg) || !screen_drawn(&pg.scr)));
+    CHECK(passes < 2000);
+    return passes;
+}
+
+static int press(int k) {
+    size_t from = source.bytes;
+    CHECK_EQ(pager_key(&pg, k), PAGER_NONE);
+    return settle_passes(from);
+}
+
+// A 4 MB run without '\n' on a terminal of 200 rows, from a file on the card: no key and no frame
+// reads more than a pass's share at once.
+TEST(a_tall_terminal_reads_a_share_a_pass) {
+    char *text = malloc(RUN_LEN + 1);
+    memset(text, 'A', RUN_LEN);
+    text[RUN_LEN] = '\0';
+    memcpy(text + 5 * LM + 10, "needle", 6);
+    open_text(text, 6, 60, 0);
+    pg.pass_read = PAGER_PASS_READ;
+    t_reset(TALL, 60);
+    source.bytes = 0;
+    resize(TALL, 60);                       // the view at the start: the end isn't looked for
+    CHECK_EQ(source.bytes, 0);
+    CHECK(settle_passes(source.bytes) > 10);
+    const size_t last = RUN_LEN / LM - (TALL - 1);
+
+    CHECK(press(' ') > 10);
+    CHECK_EQ(pg.top, last * LM);
+    CHECK_EQ(pg.top_line, last);
+    press('b');
+    CHECK_EQ(pg.top, 0);
+    press('j');
+    CHECK_EQ(pg.top, LM);
+    press('G');                             // counts the lines first
+    CHECK_EQ(pg.top_line, last);
+    CHECK_EQ(pg.lines, RUN_LEN / LM);
+
+    press('g');
+    press('/');
+    keys("needle");
+    press('\r');
+    CHECK_EQ(pg.top_line, 5);
+    CHECK(strstr(status(), "found on line 6") != NULL);
+    size_t from = source.bytes;
+    CHECK_EQ(pager_key(&pg, 'n'), PAGER_NONE);
+    CHECK(source.bytes - from <= PASS_MAX);     // the match is on screen: no walk down the rows
+    settle_passes(from);
+    CHECK(strstr(status(), "wrapped") != NULL);
+
+    // A shorter terminal, to its end, then taller again: the view is pulled back.
+    press('g');
+    t_reset(100, 60);
+    from = source.bytes;
+    resize(100, 60);
+    settle_passes(from);
+    press('G');
+    CHECK_EQ(pg.top_line, RUN_LEN / LM - 99);
+    t_reset(TALL, 60);
+    from = source.bytes;
+    resize(TALL, 60);
+    settle_passes(from);
+    CHECK_EQ(pg.top_line, last);
+
+    // While a move is under way only leaving counts.
+    press('g');
+    pager_key(&pg, ' ');
+    CHECK(pager_moving(&pg) && pager_keys_wait(&pg));
+    CHECK_EQ(pager_key(&pg, 'b'), PAGER_NONE);
+    CHECK_EQ(pager_key(&pg, 'q'), PAGER_QUIT);
+    CHECK_EQ(pager_key(&pg, 0x03), PAGER_QUIT);
+    pager_free(&pg);
+    free(text);
+}
+
 TEST_MAIN(
     RUN(worst_case_rows_fit_the_scratch_of_their_width);
     RUN(shows_text_and_status);
@@ -1395,6 +1490,7 @@ TEST_MAIN(
     RUN(the_window_leaves_the_heap_reserve);
     RUN(long_names_and_messages_keep_whole_characters);
     RUN(a_long_run_without_newlines_reads_a_bounded_amount_a_key);
+    RUN(a_tall_terminal_reads_a_share_a_pass);
     RUN(split_lines_walk_and_count_as_the_rule_says);
     RUN(growth_counts_split_lines_as_the_rule_says);
     RUN(a_search_counts_split_lines);
