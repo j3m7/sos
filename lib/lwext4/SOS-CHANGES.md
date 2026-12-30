@@ -308,8 +308,12 @@ refusal before any change (the budget's hook, a name that exists) leaves the car
 next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
 return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
 lets the mount go with `ext4_umount_drop()` (below) if it is set. `ext4_umount()` does the same
-itself when the device refuses writes, and returns `EROFS`: it would otherwise fail halfway and
-leave the mount registered.
+itself when the device refuses writes (it returns `EROFS`), and when the card fails the
+superblock's write, its last one (it returns that error): it would otherwise fail halfway and leave
+the mount registered.
+The next `ext4_mount()` took that one for its own, whatever card was in by then, and wrote the old
+card's superblock to it. A volume that isn't mounted is `ENODEV`. Offer upstream: letting go on
+that failure. The test is `an_unmount_whose_writes_fail_lets_go` in `tests/test_fs_ext4.c`.
 
 A full card mustn't count as an error. A create allocated its inode before finding no block for
 the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse

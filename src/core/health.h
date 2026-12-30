@@ -25,7 +25,7 @@
 
 #define HEALTH_TEXT_MAX  64             // a result's text, with its terminator
 #define HEALTH_NAME_MAX  12             // a check's name: [a-z0-9-]{1,12}
-#define HEALTH_MAX       32             // checks in the registry, test-only ones included
+#define HEALTH_MAX (32 + SOS_HAVE_AP)   // checks in the registry, test-only ones included
 
 typedef enum {
     HEALTH_NONE,    // not run yet
@@ -129,6 +129,13 @@ const char *health_job_start(health_job_kind_t kind, const char *name, health_jo
 // job ends: false. Checks finished before keep their new results.
 bool health_job_step(uint32_t budget_us, bool cancel);
 bool health_job_running(void);
+
+// The background checks wait for a job. One not stepped for this long (Ctrl-Z, output nobody reads) is
+// ended, as with cancel, so that they go on. Another may have started since: whoever steps a job keeps
+// its number from health_job_id() after the start, and steps or cancels it only while it is still that.
+#define HEALTH_JOB_IDLE_US 60000000u
+uint32_t health_job_id(void);
+bool health_job_is(uint32_t id);        // running, and that one
 
 // --- results -------------------------------------------------------------------------------------
 

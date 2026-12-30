@@ -190,7 +190,9 @@ int ext4_mount(const char *dev_name,
 	       const char *mount_point,
 	       bool read_only);
 
-/**@brief   Umount operation.
+/**@brief   Umount operation. Changed by SOS (lib/lwext4/SOS-CHANGES.md): the
+ *          volume is let go whatever the result; an error says that not
+ *          everything was written.
  *
  * @param   mount_point Mount point.
  *

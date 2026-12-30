@@ -959,9 +959,10 @@ void shell_logout(shell_t *sh) {
         return;
     if (jobs)
         shell_end_background(sh, "the session ended");
-    if (sh->io->logout)
+    if (sh->io->logout) {
+        shell_sudo_forget(sh);              // now: lines typed ahead may still run in this pass
         sh->io->logout(sh->ctx);
-    else {
+    } else {
         shell_eprintf(sh, "logout: the %s session can't be ended\n", sh->io->name);
         shell_job_failed(sh);
     }
@@ -2446,11 +2447,13 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
 }
 
 void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
+    shell_sudo_forget(sh);
     sh->login_uid = uid;
     snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 
 void shell_rebind(shell_t *sh, const shell_io_t *io, void *ctx) {
+    shell_sudo_forget(sh);      // whoever attaches has shown only the key
     sh->io = io;
     sh->ctx = ctx;
     // The old channel may have gone in the middle of an escape sequence or a CR LF pair: its
@@ -2712,6 +2715,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     sh->end_why = NULL;
     time_off(&sh->job);         // a timed line the session ended: nothing to say
     not_elevated(sh);
+    shell_sudo_forget(sh);
     root_line_drop(sh);
     sh->in.fresh = false;
     sh->ask = (shell_question_t){0};
@@ -5518,6 +5522,7 @@ static void left_end(shell_t *sh) {
 }
 
 void shell_left(shell_t *sh) {
+    shell_sudo_forget(sh);
     if (shell_user_is_root(shell_login_uid(sh)))    // root's own `sudo`: the key alone is root anyway
         return;
     root_line_drop(sh);

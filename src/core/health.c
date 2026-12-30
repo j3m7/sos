@@ -35,6 +35,8 @@ static struct {
     int current;                        // the check being stepped, or -1
     health_job_done_fn done;
     void *arg;
+    uint32_t id;                        // which job this is
+    uint64_t stepped_us;                // its last step, or its start
 } job;
 
 static uint64_t now_us(void) {
@@ -332,8 +334,21 @@ static void poll_due(void) {
             loop_due(due_us[i]);
 }
 
+static void job_end(void) {
+    if (job.current >= 0)
+        cancel((unsigned)job.current);
+    job.active = false;
+}
+
+// A job nobody steps any more is ended (HEALTH_JOB_IDLE_US).
+static bool job_holds(void) {
+    if (job.active && now_us() - job.stepped_us >= HEALTH_JOB_IDLE_US)
+        job_end();
+    return job.active;
+}
+
 void health_poll(void) {
-    if (job.active)
+    if (job_holds())
         return;                         // `health run`: its job's steps; then the checks again
     if (busy >= 0) {
         if (step_once((unsigned)busy))
@@ -358,7 +373,7 @@ const char *health_run_now(const char *name) {
     int i = health_find(name);
     if (i < 0)
         return "no such check";
-    if (job.active)
+    if (job_holds())
         return "checks are already running";
     if (busy == i) {
         cancel((unsigned)i);
@@ -381,7 +396,7 @@ static bool in_job(unsigned i) {
 const char *health_job_start(health_job_kind_t kind, const char *name, health_job_done_fn done,
                              void *arg) {
     static char why[32 + HEALTH_NAME_MAX];
-    if (job.active)
+    if (job_holds())
         return "checks are already running";
     int only = -1;
     if (name) {
@@ -396,6 +411,8 @@ const char *health_job_start(health_job_kind_t kind, const char *name, health_jo
         busy = -1;
     }
     job.active = true;
+    job.id++;
+    job.stepped_us = now_us();
     job.kind = kind;
     job.only = only;
     job.next = 0;
@@ -409,12 +426,11 @@ bool health_job_step(uint32_t budget_us, bool cancelled) {
     if (!job.active)
         return false;
     if (cancelled) {
-        if (job.current >= 0)
-            cancel((unsigned)job.current);
-        job.active = false;
+        job_end();
         return false;
     }
     uint64_t t0 = now_us();
+    job.stepped_us = t0;
     for (;;) {
         if (job.current < 0) {
             while (job.next < count && !in_job(job.next))
@@ -438,6 +454,14 @@ bool health_job_step(uint32_t budget_us, bool cancelled) {
 
 bool health_job_running(void) {
     return job.active;
+}
+
+uint32_t health_job_id(void) {
+    return job.id;
+}
+
+bool health_job_is(uint32_t id) {
+    return job.active && job.id == id;
 }
 
 // --- text ------------------------------------------------------------------------------------

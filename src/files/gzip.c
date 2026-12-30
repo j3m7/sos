@@ -483,7 +483,7 @@ static bool gz_step(shell_t *sh, void *arg, bool cancel) {
             close_file(sh, j, false);
             if (!j->to_out)
                 shell_eprintf(sh, gone ? "%s: stopped; %s left (" FILES_CARD_CHANGED ")\n"
-                              : j->part_left ? "%s: stopped; %s not found\n"
+                              : j->part_left ? "%s: stopped; %s not removed\n"
                                              : "%s: stopped; %s removed\n", j->cmd,
                              path_basename(j->part_path));
         }

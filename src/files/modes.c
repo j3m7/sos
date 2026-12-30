@@ -329,7 +329,11 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
         switch (e) {
         case WALK_FILE:
         case WALK_ENTER:
-            change(sh, j, top ? j->path[j->cur] : walk_path(&j->walk), &st);
+            if (top && e == WALK_FILE && path_names_dir(j->arg[j->cur])) {
+                say(sh, j, j->arg[j->cur], fs_strerror(FS_NOTDIR));
+                j->failed = true;
+            } else
+                change(sh, j, top ? j->path[j->cur] : walk_path(&j->walk), &st);
             if (top && e == WALK_ENTER && !j->recursive && !next_arg(sh, j))
                 return modes_end(sh, j, NULL);
             break;

@@ -66,6 +66,14 @@ TEST(retry_delay_backs_off_to_a_cap) {
     CHECK_EQ(wifi_pick_round_delay_ms(1000), 300000);    // capped, no overflow
 }
 
+// Removing a saved network ends a join of it, and a scan, which could end in one.
+TEST(what_a_saved_network_is_used_for) {
+    CHECK(wifi_pick_uses(true, NULL, "home"));
+    CHECK(wifi_pick_uses(false, "home", "home"));
+    CHECK(!wifi_pick_uses(false, "home", "home2") && !wifi_pick_uses(false, "home", "Home"));
+    CHECK(!wifi_pick_uses(false, NULL, "home"));
+}
+
 TEST_MAIN(
     RUN(retry_delay_backs_off_to_a_cap);
     RUN(no_networks);
@@ -74,4 +82,5 @@ TEST_MAIN(
     RUN(unseen_networks_after_seen_ones);
     RUN(strongest_within_a_network);
     RUN(net_count_is_bounded);
+    RUN(what_a_saved_network_is_used_for);
 )

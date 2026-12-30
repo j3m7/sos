@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Programs on core 1 that take turns, up to four (docs/design/two-programs.md §2, §3). To core/core1.c they are one task;
+// What takes turns on core 1, up to four (docs/design/two-programs.md §2, §3): programs, so far. To core/core1.c they are one task;
 // each has a place here, with a small stack for the privileged code that serves its calls (native/run_core1.c). Where
 // that code waits, it hands core 1 to another place, and core 1 sleeps only when all wait. Plus 2 W only.
 //
@@ -23,6 +23,8 @@
 
 #define CORE1_PLACES       4u           // each costs 1 KB of RAM, and about 10 KB more while its program runs
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
+// Core 1's whole stack while the places have it: theirs, and above them the loop's that gives the turns, with its interrupts.
+#define CORE1_PLACES_STACK (CORE1_PLACES * CORE1_PLACE_STACK + 4096u)
 #define CORE1_TURN_US      10000u       // a program gives way after so long, if another has something to do
 
 #define CORE1_LEAST_US     100u         // ... and has at least so long before one whose wait is over has it back
@@ -84,22 +86,39 @@ extern volatile uint32_t core1_turns;   // how often one place has followed the 
 
 // --- core 0 (core1_places.c) --------------------------------------------------------------------------
 
+// What a place can run: one for each sort of thing. All of it is core 0's but `entry`.
 typedef struct {
-    const char *name;                   // for messages
+    const char *name;                   // of the sort, for messages: "native"
+    void (*entry)(core1_place_t *p);    // see core1_place_t
+    uint8_t patience_s;                 // a stop may be ignored for so long
+    bool program;                       // a fault is its own mistake; else the firmware's, which `health` counts
+    bool stops_by_cut;                  // it may never look at a stop: being cut off is how it ends then, nothing it did wrong
     void (*cut)(void *of, const char *why);     // it was ended by a reset of core 1; its memory is still there
+    // `ps`: whose it is, its memory and what it is. The number, times and state are filled in; of the state it may
+    // make CORE1_ROW_ASKS out of RUNS or WAITS.
+    void (*row)(void *of, core1_row_t *r);
+    void (*kill)(void *of);             // `kill` was asked, and the stop comes next; NULL: nothing to note
+} core1_place_kind_t;
+
+typedef struct {
+    const core1_place_kind_t *kind;
+    const char *name;                   // its own, for messages; stays until core1_place_give()
+    uint32_t id;                        // core/runid.h
     void *of;
-    unsigned patience_s;                // a stop may be ignored for so long
 } core1_place_job_t;
 
-// A free place and its memory, for its client to lay out before core1_place_start(); NULL when there is none, no memory,
-// or the task is stopping. core1_place_give() gives it back, whether its program ran (DONE) or never started.
+// Core 1 is the places' now.
+bool core1_places_on(void);
 // Why core1_place_take() can't have one now, whatever the memory; NULL: it can.
-const char *core1_places_refusal(const core1_kind_t *kind);
+const char *core1_places_refusal(void);
 // Whether a program was told to stop and still has its place and memory.
 bool core1_places_ending(void);
+// A free place and its memory, and core 1's stack if this is the first, for its client to lay out before
+// core1_place_start(): NULL when there is none, no memory, or the task is stopping. core1_place_give() gives it back,
+// whether what it is for ran (DONE) or never started.
 core1_place_t *core1_place_take(const core1_mem_want_t *want);
 const core1_mem_t *core1_place_memory(const core1_place_t *p);
-const char *core1_place_start(const core1_kind_t *kind, core1_place_t *p, const core1_place_job_t *job);
+const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job);
 void core1_place_give(core1_place_t *p);
 
 bool core1_place_running(const core1_place_t *p);       // started, and not over
@@ -111,6 +130,7 @@ void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char 
 void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap);
 
 // For core/core1.c.
+const char *core1_places_name(void);    // of the sort that runs
 bool core1_places_running(void);        // any of them
 bool core1_places_stopping(void);       // one runs, and all that do were asked to stop
 void core1_places_stop(void);           // all: the task is to end

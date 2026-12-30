@@ -330,7 +330,7 @@ share:
   (§8, 12). `*` never matches a dot name (§3.2), so `rm -r *` leaves them; `.*` matches them
   and never `.` or `..`: the file layer lists neither, and the walk joins `.` and `..` only
   where they are typed (`test_glob_fs`'s `dot_names_and_rm`, over ext4 too). rm refuses `.` and `..`
-  anyway, as the working directory or above it.
+  anyway: rm removes nothing by a path whose last part is `.` or `..`.
 - **cp and mv with several sources** (`<from>... <dir>`, POSIX): the last path must be a
   directory already there, or the line does nothing ("not a directory (several sources go into
   one)"); each source keeps its name in it. A source that is the destination, or contains it,
