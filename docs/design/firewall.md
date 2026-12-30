@@ -175,7 +175,7 @@ out. The search in lwIP's lists is a function it is given.
 
 ## 7. Commands and settings
 
-    fw                                  policies, rules and what they refused
+    fw                                  policies, rules and what each refused
     fw test ssh from 10.1.2.3 on wg     what would happen, and by which rule
     fw policy wg closed                 (root)
     fw allow ssh from 192.168.1.0/24 on wifi    (root) at the end, or 'at 2'
@@ -187,6 +187,21 @@ out. The search in lwIP's lists is a function it is given.
 Changes are taken from the console and from SSH sessions, not from scripts, `watch` or `cron`: nobody would
 be there to be locked out, or to type `fw keep`. `fw close` ends the connections to the board's services
 that the rules in use wouldn't let in any more, and refuses if one's own is among them.
+
+**What was refused.** The filter counts for each rule the packets it refused, answered or not, and for
+each interface those that no rule fits; 4 bytes each, 108 in all. An `allow` rule refuses nothing, also
+when lwIP's answer would be over the limit. The counts are zeroed with every set of rules the filter is
+given (`fw_in_use()`): at a change, a trial and its end. So a number never stands beside another rule.
+
+The log has a line of it, from the main loop (`fw_poll()`); in lwIP's interrupt a refused packet costs a
+count and a note of 16 bytes, the last one's. The first comes at once, the next after 1 minute, then 2,
+4 and so on up to 64, and after an hour without any it begins again: the log's history is 4 KB, about 45
+lines, and a line every minute would soon be all of it. Only packets to the board's own address are
+logged, and of TCP only what opens a connection. Left out, and counted all the same:
+
+- broadcast and multicast: NetBIOS, mDNS, SSDP, other hosts' DHCP. That is most of what a board hears;
+- TCP without a SYN: what is left of a connection that is over, and scans that use such packets;
+- what was to pass through to another host.
 
 Saved in the network record (settings-store.md §4): 16 rules of 12 bytes, and 2 bytes of policy for
 each of up to 4 interfaces; 208 bytes with the fields' headers. The 8 rules with `to` have a field of

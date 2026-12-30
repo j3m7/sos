@@ -28,7 +28,21 @@ DESCRIPTION
 
     'fw' alone shows the policies, the rules with their numbers, and how many
     packets were dropped, refused, or left unanswered because of the limit
-    below.
+    below. Those numbers are since the start.
+
+    Beside each 'drop' and 'reject' rule stands how many packets it refused,
+    and below the rules, by interface, how many were refused because no rule
+    fits. These begin again at 0 at a start and whenever the rules or a policy
+    change, a change on trial and its end included. So a number is always
+    about the rule it stands beside.
+
+    The log says what was refused ('dmesg'): what, from which address and
+    port, on which interface and by which rule. There is one line at once,
+    and while it goes on another after a minute, then after 2, 4 and so on up
+    to an hour, with how many it were and the last of them. Only what is sent
+    to the board's own address is logged, and of TCP only what opens a
+    connection: broadcasts and the like are counted, not logged. Nor is what
+    was to pass through to another host.
 
     Every change is saved at once and holds after a restart, but for one that is
     on trial (see below).
