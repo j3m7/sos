@@ -193,6 +193,7 @@ typedef struct {
 } tkey_t;
 
 static size_t pem_of(EVP_PKEY *key, bool priv, char *to, size_t cap) {
+    OPENSSL_BLOCK();
     BIO *b = BIO_new(BIO_s_mem());
     char *at;
     CHECK((priv ? PEM_write_bio_PrivateKey_traditional(b, key, NULL, NULL, 0, NULL, NULL)
@@ -212,7 +213,9 @@ __attribute__((unused)) static void put_key(const tkey_t *k, bool priv, const ch
 }
 
 __attribute__((unused)) static tkey_t make_key(void) {
+    OPENSSL_BEGINS();
     tkey_t k = {.pkey = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "secp256k1")};
+    OPENSSL_ENDS();
     char pem[1024];
     keyfile_t f;
     size_t n = pem_of(k.pkey, true, pem, sizeof(pem));
@@ -225,6 +228,7 @@ __attribute__((unused)) static tkey_t make_key(void) {
 
 // `of`'s private number with `with`'s public half.
 __attribute__((unused)) static EVP_PKEY *mixed_key(const tkey_t *of, const tkey_t *with) {
+    OPENSSL_BLOCK();
     uint8_t point[65] = {4};
     memcpy(point + 1, with->pub, 64);
     BIGNUM *d = BN_bin2bn(of->priv, 32, NULL);

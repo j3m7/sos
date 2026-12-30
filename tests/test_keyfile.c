@@ -28,7 +28,13 @@ static uint8_t priv[32], pub[64];       // of the last key made
 static char text[KEYFILE_MAX + 1];
 static size_t len;
 
+static void set_text(EVP_PKEY *key, const char *param, const char *value) {
+    OPENSSL_BLOCK();
+    CHECK(EVP_PKEY_set_utf8_string_param(key, param, value) == 1);
+}
+
 static EVP_PKEY *make(int nid) {
+    OPENSSL_BLOCK();
     EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
     EVP_PKEY *key = NULL;
     CHECK(EVP_PKEY_keygen_init(c) == 1 && EVP_PKEY_CTX_set_ec_paramgen_curve_nid(c, nid) == 1);
@@ -49,6 +55,7 @@ static EVP_PKEY *make(int nid) {
 }
 
 static void write_key(EVP_PKEY *key, form_t form) {
+    OPENSSL_BLOCK();
     BIO *b = BIO_new(BIO_s_mem());
     char *at, word[] = "word";
     int ok = form == SEC1 ? PEM_write_bio_PrivateKey_traditional(b, key, NULL, NULL, 0, NULL, NULL)
@@ -115,7 +122,9 @@ TEST(every_form) {
             text[len - 1] = '\0';               // no line end after the last line
             taken(text, f != PUBLIC, true);
         }
+        OPENSSL_BEGINS();
         CHECK(EVP_PKEY_set_int_param(key, OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC, 0) == 1);
+        OPENSSL_ENDS();
         for (form_t f = SEC1; f <= PKCS8; f++) {
             write_key(key, f);
             taken(text, true, false);
@@ -146,7 +155,7 @@ TEST(refused_for_what_they_are) {
     refused(KEYFILE_PASSWORD);
     write_key(key, PKCS8_PASSWORD);
     refused(KEYFILE_PASSWORD);
-    CHECK(EVP_PKEY_set_utf8_string_param(key, OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT, "compressed") == 1);
+    set_text(key, OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT, "compressed");
     for (form_t f = SEC1; f <= PUBLIC; f++) {
         write_key(key, f);
         refused(KEYFILE_COMPRESSED);
@@ -163,13 +172,15 @@ TEST(refused_for_what_they_are) {
         EVP_PKEY_free(key);
     }
     key = make(NID_secp256k1);                  // our curve, but written out
-    CHECK(EVP_PKEY_set_utf8_string_param(key, OSSL_PKEY_PARAM_EC_ENCODING, "explicit") == 1);
+    set_text(key, OSSL_PKEY_PARAM_EC_ENCODING, "explicit");
     for (form_t f = SEC1; f <= PUBLIC; f++) {
         write_key(key, f);
         refused(KEYFILE_CURVE);
     }
     EVP_PKEY_free(key);
+    OPENSSL_BEGINS();
     key = EVP_PKEY_Q_keygen(NULL, NULL, "ED25519");
+    OPENSSL_ENDS();
     write_key(key, PKCS8);
     refused(KEYFILE_CURVE);
     write_key(key, PUBLIC);
