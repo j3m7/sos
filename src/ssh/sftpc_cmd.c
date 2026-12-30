@@ -87,7 +87,7 @@ static void drop_file(xfer_t *x) {
     if (x->open)
         fs_close(&x->f);
     if (x->created && !files_card_changed(x->hold))
-        files_remove_made(x->who, x->part, &x->part_id);
+        files_remove_made(x->sh, x->cmd, x->who, x->part, &x->part_id);
     if (x->held)
         files_release(x->hold);
     x->open = x->created = x->held = false;
@@ -686,7 +686,7 @@ static void usage(shell_t *sh, const char *cmd, const char *why) {
                           "       scp [-f] [-P <port>] [<user>@]<host>:<file>... <path>\n");
     else
         shell_eprintf(sh, "usage: sftp [-P <port>] [<user>@]<host>[:<dir>]\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 // The options both take. The first word after them, or -1 after saying what is wrong.

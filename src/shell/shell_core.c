@@ -2415,9 +2415,7 @@ static char *line_begin(shell_t *sh, char *cmd) {
             break;
         cmd += skip;
     }
-    char *end = cmd + strlen(cmd);
-    while (end > cmd && end[-1] == ' ')
-        *--end = '\0';
+    words_trim(cmd);
     if (!*cmd)
         return cmd;
     sh->lines++;                            // for logout's "again, in a row"
@@ -2452,9 +2450,10 @@ static bool takes_the_line(const char *part, size_t len) {
 // first part is kept for later. False: nothing runs, and it was said why.
 static bool list_begin(shell_t *sh, char *cmd) {
     size_t len = words_comment(cmd);
-    while (cmd[len] && len && cmd[len - 1] == ' ')  // `a & # why`: the & is the last word
-        len--;
-    cmd[len] = '\0';
+    if (cmd[len]) {                         // `a & # why`: the & is the last word
+        cmd[len] = '\0';
+        words_trim(cmd);
+    }
     if (!cmd[strspn(cmd, " ")])
         return false;
     const char *why = words_list_check(cmd);
@@ -2510,9 +2509,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         history_add(sh, cmd);
         if (!list_begin(sh, cmd))
             return;
-        size_t n = strlen(cmd);             // the first part, without what is behind it
-        while (n && cmd[n - 1] == ' ')
-            cmd[--n] = '\0';
+        words_trim(cmd);                    // the first part: `a && b` leaves "a "
     }
     run_part(sh, cmd, elevated);
 }
@@ -3385,11 +3382,12 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         // What its callback says of its line isn't the foreground's, which may be running.
         shell_job_t *j = &sh->job;
         chain_t *const chain = j->chain;
-        const bool failed = j->failed, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
+        const bool failed = j->failed, misused = j->misused, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
         j->chain = NULL;
         bg_unask(sh, e);
         j->chain = chain;
         j->failed = failed;
+        j->misused = misused;
         j->cut = cut;
         j->pipe.failed = pfailed;
         j->pipe.broken = broken;
@@ -3888,7 +3886,7 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
     }
     if (argc != 1) {
         shell_eprintf(sh, "usage: jobs [-o %%<n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     uint64_t now = shell_now_us();
@@ -3929,7 +3927,7 @@ void shell_jobs_command(shell_t *sh, int argc, char **argv) {
 void shell_kill_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2) {
         shell_eprintf(sh, "usage: kill %%<n>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!in_foreground(sh, argv[0]))
@@ -4046,7 +4044,7 @@ static shell_bg_t *job_latest(shell_t *sh, bool stopped_only) {
 void shell_fg_command(shell_t *sh, int argc, char **argv) {
     if (argc > 2) {
         shell_eprintf(sh, "usage: fg [%%<n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!in_foreground(sh, argv[0]))
@@ -4079,7 +4077,7 @@ void shell_fg_command(shell_t *sh, int argc, char **argv) {
 void shell_bg_command(shell_t *sh, int argc, char **argv) {
     if (argc > 2) {
         shell_eprintf(sh, "usage: bg [%%<n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!in_foreground(sh, argv[0]))
@@ -5638,8 +5636,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             pend_drop(sh);
             shown_forget(sh);
             sh->job.time_cancel = sh->job.timed && sh->ask.fn;
-            if (!sh->input_over)
-                list_end(sh);
+            list_end(sh);
             answer_question(sh, NULL);
             if (sh->job.fn) {                      // the answer started a job (the console's
                 stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
@@ -5690,8 +5687,8 @@ bool shell_input_ended(shell_t *sh) {
     shown_forget(sh);
     sh->in.keys = (keys_t)KEYS_INIT;          // nor half an escape sequence, which would take the key
     char key = sh->ask.eof ? 0x04 : 0x03;
-    sh->input_over = true;
     sh->in.fresh = false;               // nothing more comes that is to be dropped, and this key counts
+    sh->input_over = true;
     process_input(sh, &key, 1);
     sh->input_over = false;
     return true;

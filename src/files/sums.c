@@ -518,6 +518,7 @@ static bool sums_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command ---------------------------------------------------------------------------------
 
 static void usage(shell_t *sh, const alg_t *alg) {
+    shell_job_misused(sh);
     shell_eprintf(sh, "usage: %s <file>...\n       %s -c [--ignore-missing] <list>\n"
                       "       <command> | %s [-c [--ignore-missing]]\n", alg->cmd, alg->cmd,
                   alg->cmd);

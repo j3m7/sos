@@ -17,7 +17,9 @@
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
+#include "shell/options.h"
 #include "shell/shell.h"
+#include "shell/words.h"
 #include "ssh/ssh_cmd.h"
 
 #define GROUP_USAGE "usage: group | group add <name> | group del <name> | group join <group> " \
@@ -268,7 +270,7 @@ void id_command(shell_t *sh, char *args) {
     char *name = args ? strtok(args, " ") : NULL;
     if (name && strtok(NULL, " ")) {
         shell_eprintf(sh, "usage: id [<user>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!name) {
@@ -282,6 +284,70 @@ void id_command(shell_t *sh, char *args) {
         return;
     }
     id_print(sh, (uint16_t)uid);
+}
+
+// `whoami`: the user commands act as, root under sudo.
+void whoami_command(shell_t *sh, int argc, char **argv) {
+    if (argc > 1) {
+        shell_eprintf(sh, "whoami: %s: not expected\nusage: whoami\n", argv[1]);
+        shell_job_misused(sh);
+        return;
+    }
+    const char *name = id_name(settings(), shell_uid(sh));
+    if (!name) {
+        shell_eprintf(sh, "whoami: no user has the uid %u\n", (unsigned)shell_uid(sh));
+        shell_job_failed(sh);
+        return;
+    }
+    shell_printf(sh, "%s\n", name);
+}
+
+// A user's groups by name, their own first.
+static void groups_print(shell_t *sh, uint16_t uid) {
+    const sos_config_t *c = settings();
+    uint16_t gids[CONFIG_MAX_GROUPS];
+    unsigned n = uid == SHELL_UID_NOBODY ? 0 : config_user_groups(c, uid, gids);
+    const char *name = id_name(c, uid);
+    if (name)
+        shell_printf(sh, "%s", name);
+    else
+        shell_printf(sh, "%u", (unsigned)uid);
+    for (unsigned i = 0; i < n; i++) {
+        name = config_group_name(c, gids[i]);
+        if (name)
+            shell_printf(sh, " %s", name);
+        else
+            shell_printf(sh, " %u", (unsigned)gids[i]);
+    }
+    shell_printf(sh, "\n");
+}
+
+// `groups [<user>...]`: without a user, those of the shell; else a line each, "alice : alice dev".
+void groups_command(shell_t *sh, int argc, char **argv) {
+    options_t o;
+    options_begin(&o, argc, argv, "");
+    if (options_next(&o) == OPTIONS_BAD) {
+        shell_eprintf(sh, "groups: %s\nusage: groups [<user>...]\n", o.why);
+        shell_job_misused(sh);
+        return;
+    }
+    if (argc > SHELL_WORDS_MAX) {           // a pattern's names: more than one go has room to print
+        shell_eprintf(sh, "groups: too many users\nusage: groups [<user>...]\n");
+        shell_job_misused(sh);
+        return;
+    }
+    if (o.at == argc)
+        groups_print(sh, shell_uid(sh));
+    for (int i = o.at; i < argc; i++) {
+        int uid = config_user_find(settings(), argv[i]);
+        if (uid < 0) {
+            shell_eprintf(sh, "groups: %s: no such user\n", argv[i]);
+            shell_job_failed(sh);
+            continue;
+        }
+        shell_printf(sh, "%s : ", argv[i]);
+        groups_print(sh, (uint16_t)uid);
+    }
 }
 
 // --- Tab -----------------------------------------------------------------------------------------

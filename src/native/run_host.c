@@ -1132,7 +1132,7 @@ void native_command(shell_t *sh, int argc, char **argv) {
     }
     if (!why && (argc <= at || !argv[at][0] || argv[at][0] == '-')) {
         shell_eprintf(sh, "usage: native [-m <size>] <file> [<arg>...]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!why) {

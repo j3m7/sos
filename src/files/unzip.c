@@ -532,7 +532,7 @@ static bool unzip_step(shell_t *sh, void *arg, bool cancel) {
 // --- the command --------------------------------------------------------------------------------
 
 static void usage(shell_t *sh) {
-    shell_job_failed(sh);
+    shell_job_misused(sh);
     shell_eprintf(sh, "usage: unzip -l <archive>\n");
     shell_eprintf(sh, "       unzip [-o] <archive> [-d <dir>]\n");
 }

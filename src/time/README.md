@@ -113,6 +113,8 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   `<name> <rule>` is skipped, and a rule is used only once `tzrule_parse()` takes it.
   `tzbundle_find()` matches a name case aside, with a space taken as `_`, and when there is no
   match offers the closest names (`tzbundle_distance()`, `madrid` is 0 from `Europe/Madrid`).
+- **`datefmt.c`** (pure C, host tested) is a date by a format, as `strftime()` makes it: `date +<format>` and
+  Lua's `os.date`.
 - **`tzshow.c`** (pure C, host tested) is every time shown to a person (#672): chat and wall
   stamps, `ls -l`, `tar tf`, certificate dates, `sd test`, `uptime history`. `tzshow_format()`
   turns a UTC time into local text with the zone's abbreviation, in four forms (date and time,

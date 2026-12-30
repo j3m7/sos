@@ -304,7 +304,7 @@ static bool script_step(shell_t *sh, void *arg, bool cancel) {
 void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs) {
     if (argc != 2 || !*argv[1]) {
         shell_eprintf(sh, "usage: sh <file>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     unsigned depth = shell_sub_depth(sh);

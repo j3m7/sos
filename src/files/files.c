@@ -491,12 +491,22 @@ const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t
                               : fs_strerror(err);
 }
 
-bool files_remove_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const char *path,
+                       const fs_id_t *made) {
     fs_err_t err;
     int at = made_at(who, path, made, &err);
-    if (at == MADE_SAME)
-        fs_remove(who, path);
-    return at == MADE_SAME || at == MADE_GONE;
+    if (at == MADE_SAME) {
+        err = fs_remove(who, path);
+        if (err == FS_OK || no_name(err))
+            return true;
+    }
+    if (at == MADE_GONE)
+        files_say(sh, true, cmd, ": ", path, ": the temporary file is gone", NULL);
+    else
+        files_say(sh, true, cmd, ": ", path, " is left: ",
+                  at == MADE_OTHER ? "another file is in the temporary file's place"
+                                   : fs_strerror(err), NULL);
+    return false;
 }
 
 // files_install_part_as()'s step before the rename: `part` is private until here. The owner
@@ -544,8 +554,7 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
                                     unsigned fresh, const files_perm_t *from, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    // Nothing is changed by the name `part` unless it is still the caller's file. From here to the
-    // rename no other work runs.
+    // `part` is changed and renamed only while it is the file `made`.
     // A look that fails, the .part gone among them, is answered as the rename's failure.
     fs_err_t err;
     if (made_at(who, part, made, &err) == MADE_OTHER) {
@@ -1419,6 +1428,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         int at_part = made_at(files_cred(sh), j->part_path, &j->part_id, &gone_err);
         if (at_part == MADE_SAME)
             gone_err = fs_remove(files_cred(sh), j->part_path);
+        bool removed = gone_err == FS_OK || no_name(gone_err);
         if (!cancel && many)
             files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
         else if (!cancel)
@@ -1426,12 +1436,14 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         char at[80];
         snprintf(at, sizeof(at), "cp: stopped after %llu of %llu bytes; partial copy ",
                  (unsigned long long)j->done, (unsigned long long)j->size);
-        if (at_part == MADE_OTHER)
-            files_say(sh, true, at, "not removed", NULL);
-        else if (at_part == MADE_GONE || gone_err == FS_OK || gone_err == FS_NOENT)
+        if (at_part == MADE_GONE)
+            files_say(sh, true, at, "not found: ", j->part_path, NULL);
+        else if (at_part != MADE_OTHER && removed)
             files_say(sh, true, at, "removed", NULL);
         else
-            files_say(sh, true, at, "left in ", j->part_path, ": ", fs_strerror(gone_err), NULL);
+            files_say(sh, true, at, "left in ", j->part_path, ": ",
+                      at_part == MADE_OTHER ? "another file is in the temporary file's place"
+                                            : fs_strerror(gone_err), NULL);
         shell_job_failed(sh);
     } else {
         const char *why;
@@ -1441,7 +1453,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
                                                j->dst_path, true, j->src_mode, &why);
         if (r != FILES_INSTALLED) {
             if (r == FILES_NOT_INSTALLED)
-                files_remove_made(files_cred(sh), j->part_path, &j->part_id);
+                files_remove_made(sh, "cp", files_cred(sh), j->part_path, &j->part_id);
             files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
             return;
@@ -1646,6 +1658,9 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "chmod [-R] <mode> <path>...  change modes (the owner, root)\n");
     shell_printf(sh, "chown [-R] <user>[:<group>] <path>...  change owners (root)\n");
     shell_printf(sh, "du [-sh] [path]   sizes of directory trees: bytes, space on the card\n");
+    shell_printf(sh, "df [-h]           the card's size and free space\n");
+    shell_printf(sh, "rmdir <dir>...    delete empty directories\n");
+    shell_printf(sh, "cmp [-s] <a> <b>  do two files have the same bytes?\n");
     shell_printf(sh, "echo [-n] <text>  print the text (> file, >> file: into a file)\n");
     shell_printf(sh, "sh <file>         run a file of command lines (stops at a failed one)\n");
     shell_printf(sh, "sha256sum <file>  print a file's SHA-256 (also sha1sum, sha512sum)\n");

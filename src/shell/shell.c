@@ -15,6 +15,7 @@
 #ifdef SOS_TEST_COMMANDS
 #include "shell/core1_cmd.h"
 #endif
+#include "shell/info_cmds.h"
 #include "shell/ps_cmd.h"
 #include "shell/pin_cmd.h"
 #include "shell/update_cmd.h"
@@ -104,6 +105,7 @@
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
 #include "cron/cron.h"
+#include "files/cmp.h"
 #include "files/du.h"
 #include "files/files.h"
 #include "files/ls.h"
@@ -312,7 +314,7 @@ static void run_secure(shell_t *sh, char *args) {
     }
     if (args && *args) {
         shell_eprintf(sh, "usage: secure [plan]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     into_key_mode(sh, (keymode_req_t){ KEYMODE_SECURE, 0 });
@@ -329,7 +331,7 @@ static void cmd_bootkey(shell_t *sh, const char *args) {
             into_key_mode(sh, (keymode_req_t){ KEYMODE_REVOKE, (unsigned)(slot[0] - '0') });
         } else {
             shell_eprintf(sh, "usage: bootkey [add | revoke <slot 0 to 3>]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
         }
         return;
     }
@@ -454,6 +456,9 @@ static void cmd_help(shell_t *sh) {
 #else
     shell_printf(sh, "tls roots         trusted root certificates (built-in)\n");
 #endif
+    shell_printf(sh, "free, uname -a    memory and system as on Linux (details: mem, version)\n");
+    shell_printf(sh, "date [+<format>]  the date and time (timectl sets them)\n");
+    shell_printf(sh, "sleep <seconds>   wait; Ctrl-C ends it\n");
     shell_printf(sh, "mem               heap (by feature) and stack usage\n");
     shell_printf(sh, "net               Wi-Fi and IP status\n");
     shell_printf(sh, "ping [-c <n>] <host>  is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
@@ -483,6 +488,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "user [list]       the users and their uids\n");
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
+    shell_printf(sh, "whoami, groups    your name; your groups, or a user's\n");
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     console_help(sh);
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
@@ -845,7 +851,7 @@ static void cmd_temp(shell_t *sh, char *args) {
             cmd_temp_cal(sh, args + 3);
         else {
             shell_eprintf(sh, "usage: temp [cal [off | <degrees>]]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
         }
         return;
     }
@@ -1052,7 +1058,7 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
                               "the names: lua lua-psram tar gzip-window gzip-mem ext4-cache "
                               "ext4-budget edit\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     shell_printf(sh, "%s: %u %s (default %u), from the next start\n", name,
@@ -1209,7 +1215,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
 #ifdef SOS_STACK_TRACE
     shell_eprintf(sh, "       mem stack trace\n");
 #endif
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 #endif
 
@@ -1363,7 +1369,7 @@ static void cmd_logger(shell_t *sh, char *args) {
     }
     if (level < 0 || !msg || !*msg) {
         shell_eprintf(sh, "usage: logger [-p err|warning|notice|info|debug] <message>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // "console", or "ssh <name>" (the session's user and slot, as messages show it).
@@ -1449,7 +1455,7 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
         shell_log_change(sh, "config: log rotation at %02lu:%02lu UTC", h, m);
     } else {
         shell_eprintf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     logfile_apply_settings();
@@ -1707,7 +1713,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
         glitchdet_simulate();
     } else {
         shell_eprintf(sh, "usage: glitch [watch <0-3> | on <0-3> | off | default | trig]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
@@ -1849,7 +1855,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
     bool plan = !strcmp(what, "plan");
     if (*what && !plan && strcmp(what, "rehearse")) {
         shell_eprintf(sh, "usage: rootsecret burn [plan | rehearse]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     rootburn_report_t rep;
@@ -1952,7 +1958,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
     }
     if (strcmp(args, "forget")) {
         shell_eprintf(sh, "usage: rootsecret [forget]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_is_console(sh)) {
@@ -1994,7 +2000,7 @@ static void cmd_config(shell_t *sh, char *args) {
     }
     if (args && *args) {
         shell_eprintf(sh, "usage: config [reset]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const sos_config_t *c = settings();
@@ -2536,7 +2542,7 @@ static void cmd_uptime_history(shell_t *sh) {
 static void run_time(shell_t *sh, char *args) {
     (void)args;
     shell_eprintf(sh, "usage: time <command line>\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 static void run_uptime(shell_t *sh, char *args) {
@@ -2544,7 +2550,7 @@ static void run_uptime(shell_t *sh, char *args) {
         cmd_uptime_history(sh);
     else if (args) {
         shell_eprintf(sh, "usage: uptime [history]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     } else
         cmd_uptime(sh);
 }
@@ -2575,13 +2581,13 @@ static void run_load(shell_t *sh, char *args) {
     }
     if (w1) {
         shell_eprintf(sh, "usage: load [polls [reset]]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
 #endif
     if (args && *args) {
         shell_eprintf(sh, "usage: load\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     cmd_load(sh);
@@ -2596,7 +2602,7 @@ static void run_mem(shell_t *sh, char *args) {
     cmd_mem_test(sh, args);
 #else
     shell_eprintf(sh, "usage: mem\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 #endif
 }
 static void run_bootkey(shell_t *sh, char *args) { cmd_bootkey(sh, args); }
@@ -2610,72 +2616,6 @@ static void run_logout(shell_t *sh, char *args) {
         sshd_logout(sh, args);
     else
         shell_logout(sh);
-}
-
-// echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
-// The words with a space between them, as far as the output has room: names in place of a pattern can
-// be more than a slow client takes in one go. The text is the job's own, as the line's words are gone once
-// the next line runs beside it (`&`, Ctrl-Z).
-typedef struct {
-    size_t len, at;
-    char text[];
-} echo_t;
-
-static bool echo_step(shell_t *sh, void *arg, bool cancel) {
-    echo_t *e = arg;
-    if (!cancel && e->at < e->len) {
-        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
-        if (space < 64) {
-            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
-            return true;
-        }
-        size_t n = e->len - e->at < (size_t)space ? e->len - e->at : (size_t)space;
-        shell_write(sh, e->text + e->at, n);
-        e->at += n;
-        if (e->at < e->len)
-            return true;
-    }
-    heap_release(HEAP_SHELL, e);
-    return false;
-}
-
-static void cmd_echo(shell_t *sh, int argc, char **argv) {
-    bool newline;
-    const int first = options_echo(argc, argv, &newline);
-    if (first < 0) {
-        shell_eprintf(sh, "echo: -e: unknown option\nusage: echo [-n] <text>\n");
-        shell_job_misused(sh);
-        return;
-    }
-    size_t len = newline;
-    for (int i = first; i < argc; i++)
-        len += strlen(argv[i]) + (i > first);
-    if (len <= SHELL_LINE_MAX + 1) {        // what can be typed: at once
-        for (int i = first; i < argc; i++) {
-            if (i > first)
-                shell_write(sh, " ", 1);
-            shell_write(sh, argv[i], strlen(argv[i]));
-        }
-        if (newline)
-            shell_write(sh, "\n", 1);
-        return;
-    }
-    echo_t *e = heap_alloc(HEAP_SHELL, sizeof(*e) + len);
-    if (!e) {
-        shell_eprintf(sh, "echo: out of memory\n");
-        shell_job_failed(sh);
-        return;
-    }
-    *e = (echo_t){.len = len};
-    char *to = e->text;
-    for (int i = first; i < argc; i++) {
-        size_t n = strlen(argv[i]);
-        memcpy(to, argv[i], n);
-        to += n;
-        if (i + 1 < argc || newline)
-            *to++ = i + 1 < argc ? ' ' : '\n';
-    }
-    shell_run_job(sh, echo_step, e);
 }
 
 // For lines such as `rm x || true`. They take any words, as elsewhere.
@@ -2869,7 +2809,7 @@ static void run_crash(shell_t *sh, char *args) {
         fault_test(args);
     }
     shell_eprintf(sh, "usage: crash fault|stack|panic|hang  (testing: stops the firmware)\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 // `reboot` and `poweroff` are root's (permissions.md §10). Until each scheduled entry has its own
@@ -2938,7 +2878,7 @@ static void run_reboot(shell_t *sh, char *args) {
 static void run_sync(shell_t *sh, char *args) {
     if (args) {
         shell_eprintf(sh, "usage: sync\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *why = sdcard_commit();
@@ -2996,7 +2936,7 @@ static void run_poweroff(shell_t *sh, char *args) {
     bool halt = args && !strcmp(args, "--halt");
     if (args && !halt) {
         shell_eprintf(sh, "usage: poweroff [--halt]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (halt && !shell_is_console(sh)) {
@@ -3046,7 +2986,7 @@ static void health_inject_cmd(shell_t *sh, const char *what, const char *how) {
         ok = false;
     if (!ok) {
         shell_eprintf(sh, "usage: health inject <name> fail|clear | health inject gate keys|crypto\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *name = strcmp(what, "gate") ? what : !strcmp(how, "keys") ? "inj-keys" : "inj-crypto";
@@ -3147,7 +3087,7 @@ static void cmd_health(shell_t *sh, char *args) {
 #else
         shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
 #endif
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // They take the CPU for a while (and later phases' full checks, the card): root's.
@@ -3170,7 +3110,7 @@ static void cmd_health(shell_t *sh, char *args) {
         else {
             shell_eprintf(sh, "usage: health fault ram once|twice | health fault image | "
                               "health fault wifi timeout|bus <n>\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
         }
         return;
     }
@@ -3206,7 +3146,7 @@ static void cmd_health(shell_t *sh, char *args) {
         if ((w2 && (!*w2 || *end || n > UINT32_MAX)) || !trng_dump_start(&trng_dump, (uint32_t)n)) {
             shell_eprintf(sh, "usage: health trng-dump [<samples>]  (1 to %u, default %u)\n",
                           TRNG_DUMP_MAX, TRNG_DUMP_DEFAULT);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         shell_run_job(sh, trng_dump_job, NULL);
@@ -3492,6 +3432,8 @@ static const shell_cmd_t commands[] = {
     {"user", user_command, NULL, user_words, 0},
     {"group", group_command, NULL, group_words, 0},
     {"id", id_command, NULL, SHELL_VALUES_OF(user_name_values), 0},
+    {"whoami", NULL, whoami_command, NULL, 0},
+    {"groups", NULL, groups_command, SHELL_VALUES_OF(user_name_values), 0},
 #if SOS_HAVE_FILES
     {"which", NULL, shell_which, NULL, 0},      // what a name runs: a built-in or a script (run-by-name.md §8)
 #endif
@@ -3538,7 +3480,6 @@ static const shell_cmd_t commands[] = {
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
-    {"echo", NULL, cmd_echo, NULL, 0},
     {"true", NULL, cmd_true, NULL, 0},
     {"false", NULL, cmd_false, NULL, 0},
 #if SOS_HAVE_FILES
@@ -3550,13 +3491,13 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands, console_commands, fw_commands,
+static const shell_cmd_t *const command_tables[] = {commands, info_commands, console_commands, fw_commands,
                                                       route_commands,
                                                       sshc_commands,
 #if SOS_HAVE_FILES
                                                       sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
-                                                      du_commands, modes_commands, tail_commands,
+                                                      du_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,

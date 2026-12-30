@@ -116,6 +116,18 @@ words_op_t words_part(const char *line, size_t from, size_t *end, size_t *next) 
     return WORDS_LAST;
 }
 
+void words_trim(char *line) {
+    size_t n = strlen(line);
+    while (n && line[n - 1] == ' ') {
+        size_t slashes = 0;
+        while (slashes + 1 < n && line[n - 2 - slashes] == '\\')
+            slashes++;
+        if (slashes % 2)
+            break;
+        line[--n] = '\0';
+    }
+}
+
 size_t words_comment(const char *line) {
     const char *p = line;
     for (bool in_word = false; *p && (*p != '#' || in_word);) {

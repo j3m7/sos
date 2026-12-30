@@ -264,8 +264,7 @@ void edit_view_file(shell_t *sh, const char *path, const char *name) {
 void view_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
         shell_eprintf(sh, "usage: more <file>\n");
-
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *file = argv[1];

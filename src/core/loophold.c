@@ -49,10 +49,12 @@ void loophold_fault(loophold_t *h) {
     h->fault = true;
 }
 
-bool loophold_end(loophold_t *h, uint32_t now_us, uint32_t now_min, char line[LOOPHOLD_LINE]) {
+bool loophold_end(loophold_t *h, uint32_t now_us) {
     loophold_mark(h, LOOP_SLEEP, now_us);
-    if (h->held_us <= LOOPHOLD_US)
-        return false;
+    return h->held_us > LOOPHOLD_US;
+}
+
+bool loophold_line(loophold_t *h, uint32_t now_min, char line[LOOPHOLD_LINE]) {
     unsigned p = h->most_part < LOOP_PARTS ? h->most_part : LOOP_START;
     h->last_part = (uint8_t)p;
     h->last_ms = h->held_us / 1000;

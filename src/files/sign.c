@@ -73,7 +73,7 @@ static bool end(shell_t *sh, sign_job_t *j) {
     if (j->part_open)
         fs_close(&j->part);
     if (j->part_made && !files_card_changed(j->hold))   // on another card nothing is ours
-        files_remove_made(files_cred(sh), j->part_path, &j->part_id);
+        files_remove_made(sh, "sign", files_cred(sh), j->part_path, &j->part_id);
     files_release(j->hold);
     heap_release(HEAP_FILES, j);
     return false;
@@ -284,9 +284,10 @@ static bool install(shell_t *sh, sign_job_t *j) {
         return true;
     fs_close(&j->in);
     j->in_open = false;
-    const char *why = files_not_made(who, j->part_path, &j->part_id);
-    if (why)
-        return failed(sh, j, j->part_path, why);
+    if (files_not_made(who, j->part_path, &j->part_id)) {
+        shell_job_failed(sh);
+        return end(sh, j);                  // which says that it is left, or gone
+    }
     fs_err_t err = fs_take_mode(who, j->part_path, j->out_path, FS_MODE_FILE);
     if (err == FS_OK)
         err = fs_rename(who, j->part_path, j->out_path, 0);
@@ -373,7 +374,7 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
 static void cmd_sign(shell_t *sh, int argc, char **argv) {
     if (argc != 4 || argv[1][0] == '-') {
         shell_eprintf(sh, "usage: sign <in> <out> <key.pem>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!sdcard_mount(sh))
