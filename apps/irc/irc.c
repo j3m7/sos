@@ -328,7 +328,7 @@ int main(int argc, char **argv) {
     if (bad)
         return bad;
     if (conf.user[0] && !conf.secret[0]) {
-        fprintf(stderr, "irc: store the password of %s first, 'secret add irc %s:%u', and name it with -s irc or in 'irc setup'\n", conf.user,
+        fprintf(stderr, "irc: the account %s needs a stored password: 'secret add irc %s:%u', then name it with -s irc or in 'irc setup'\n", conf.user,
                 conf.host, (unsigned)conf.port);
         return 1;
     }

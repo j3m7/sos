@@ -56,6 +56,7 @@ settings() {
     has "no$level" "ended with 1"
     asked "cut$level" 'irc.example\nyes\nann\n' setup
     has "cut$level" "nothing changed"
+    has "cut$level" "ended with 1"
     [ -z "$(ls "$home")" ]
     # Wrong answers are asked for again.
     asked "setup$level" 'a b\nirc.example\nmaybe\n\n1\nann\nann@example\nNo Name\nirc\n' setup
@@ -69,7 +70,11 @@ settings() {
     has "show$level" "ann@example, password in the secret irc"
     # Enter keeps all; then another port, and no account any more.
     asked "keep$level" '\n\n\n\n\n' setup
+    has "keep$level" "ended with 0"
     [ "$(cat "$home/irc.conf")" = "$want" ]
+    # A port with more zeros than there is room for, and the secret's name that is offered.
+    asked "zeros$level" "irc.example:$(printf '%070d' 7001)\n\n\n\n\n" setup
+    has "zeros$level" "secret add irc irc.example:7001"
     asked "drop$level" 'irc.example:7000\nyes\n\n-\n' setup
     has "drop$level" "ended with 0"
     asked "show$level" "" show
@@ -88,7 +93,10 @@ settings() {
     asked "old$level" ""
     has "old$level" "can't be carried over"
     has "old$level" "ended with 1"
-    asked "old$level" '\n\n\n\nirc\n' setup
+    asked "old$level" "" show
+    has "old$level" "no stored secret named"
+    asked "old$level" '\n\n\n\n\n' setup
+    has "old$level" "ended with 0"
     has "old$level" "can't be carried over"
     # `irc` alone: a login with what was saved.
     (work_root=$home session saved "$level" AGFubgBzM2NyZXQ= "?logged_in $(spell /quit)")

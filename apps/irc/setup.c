@@ -68,6 +68,10 @@ static bool save(const char *path, const irc_conf_t *c) {
         at += (size_t)k;
     int e = k ? errno : ENOSPC;
     bool ok = n && at == n;
+    if (ok && fsync(fd) < 0) {
+        ok = false;
+        e = errno;
+    }
     if (close(fd) < 0 && ok) {
         ok = false;
         e = errno;
@@ -84,7 +88,9 @@ static bool save(const char *path, const irc_conf_t *c) {
 static const char old_password[] = "irc: the password saved by the built-in irc can't be carried over: 'secret add' (man secret)\n";
 
 static void how_to_add(const irc_conf_t *c) {
-    printf("Store its password, if you haven't: secret add %s %s:%u\n", c->secret, c->host, (unsigned)c->port);
+    printf("Its password has to be stored for this server and port: secret add %s %s:%u\n"
+           "(If there is a secret %s for another one: secret remove %s first, or name another here.)\n",
+           c->secret, c->host, (unsigned)c->port, c->secret, c->secret);
 }
 
 bool setup_load(irc_conf_t *c) {
@@ -163,8 +169,10 @@ static bool ask_server(irc_conf_t *c, char *server, size_t cap) {
             printf("%s\n", err);
             continue;
         }
-        if (*a)
-            snprintf(server, cap, "%s", a);
+        if (*a && strchr(a, ':'))               // not as typed: the port may have any number of zeros in front
+            snprintf(server, cap, "%s:%u", t.host, (unsigned)t.port);
+        else if (*a)
+            snprintf(server, cap, "%s", t.host);
         break;
     }
     for (;;) {
@@ -198,11 +206,9 @@ static bool questions(irc_conf_t *c) {
         return false;
     if (!c->user[0])
         c->secret[0] = '\0';
-    else if (!ask_for(c, c->secret[0] ? "Name of the stored secret with its password ('-': ask each time)"
-                                      : "Name of the stored secret with its password (empty: ask each time)", c->secret, true,
-                      irc_conf_secret))
-        return false;
-    return true;
+    else if (!c->secret[0])
+        strcpy(c->secret, "irc");
+    return !c->user[0] || ask_for(c, "Name of the stored secret with its password (man secret)", c->secret, false, irc_conf_secret);
 }
 
 int setup_ask(void) {
@@ -238,7 +244,7 @@ int setup_show(void) {
     else if (c.secret[0])
         printf("account:  %s, password in the secret %s\n", c.user, c.secret);
     else
-        printf("account:  %s, password asked for each time\n", c.user);
+        printf("account:  %s, no stored secret named for its password ('irc setup')\n", c.user);
     return 0;
 }
 

@@ -129,7 +129,13 @@ TEST(other_files_are_refused) {
         CHECK_EQ(c.host[0], 0);
         CHECK_EQ(c.secret[0], 0);
     }
+    // The old client took names of up to 128 characters: said as what it is.
+    char far[IRC_CONF_FILE_MAX] = "v=1\nhost=";
+    memset(far + strlen(far), 'a', 128);
+    strcat(far, "\nport=1\ntls=yes\nnick=me\nuser=\nsecret=\n");
     irc_conf_t c;
+    const char *why = parse(far, &c, NULL);
+    CHECK(why && strstr(why, "up to 63 characters"));
     CHECK(irc_conf_parse("v=1\nhost=a\0b\n", 13, &c, NULL) != NULL);
 }
 
