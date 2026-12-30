@@ -735,6 +735,30 @@ The buffer in which a split sorts the names is one block, as the names' offsets 
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
 
+### `src/ext4_dir_idx.c`: a full leaf is divided with the new name counted (`ext4_dir_dx_split_data()`)
+
+SOS's fix, a candidate for upstream.
+
+A leaf of a directory's index was divided where its names, in hash order, pass half of a block. A leaf
+can be too full for a name with less than that in it: after deletions its free bytes lie between the
+names, and none of the gaps is long enough. No place was found then, all names were copied to the new
+block, and they stayed in the old one as well: each was in the directory twice, though a listing
+showed it once, and the directory couldn't be removed once it was emptied. (The search also read
+the hash before the first one.) `sd check` finds such a directory ("a link count of 1, and 2 names
+found"), and `e2fsck` repairs it.
+
+The new name is now one of those that are divided, and the leaf is divided where the two parts are
+nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
+names of any length in blocks of 1 KB or more. The division also says which block the new name goes
+to. A leaf that has no name and yet no room for one is damaged: `EIO`, before anything is changed.
+
+`ext4_dir_dx_add_entry()` returned success when the name found no room after the division, which
+could happen in blocks of 1 KB. It now returns the first error, and gives all its blocks back.
+
+`tests/test_ext4_dir_names.c`: names of 1 to 255 bytes that come and go in one directory, in blocks
+of 4 KB and 1 KB, with the real hash (judged by `sd check` and `e2fsck`) and with one that many names
+share.
+
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 
 SOS's fix, a candidate for upstream.
