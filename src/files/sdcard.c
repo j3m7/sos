@@ -2953,6 +2953,10 @@ static const char *busy_msg(void) {
     return msg;
 }
 
+static const char *no_card(void) {
+    return erase_stuck ? "the card is " SDCARD_ERASE_STUCK_WORDS : "no card";
+}
+
 bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kind_t *task,
                        uint64_t *sectors, char *why, size_t why_len) {
     *sectors = 0;
@@ -2989,7 +2993,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
             hold_volume_sectors = get_num_sectors_layer(&card);
             hold_raw_sectors = get_num_sectors_cached(&card);
         }
-        no = open == CARD_NONE ? "no card"
+        no = open == CARD_NONE ? no_card()
            : open == CARD_READY && card_kind == KIND_UNKNOWN
                ? "the card's first sectors can't be read"
            : open == CARD_REFUSED && kind_why ? kind_why : "the card's size can't be read";
@@ -3006,7 +3010,7 @@ bool sdcard_hold_begin(sdcard_hold_mode_t mode, const char *who, const core1_kin
             crypt_off();
             hold_raw_sectors = get_num_sectors_cached(&card);
         }
-        no = up ? "the card's size can't be read" : "no card";
+        no = up ? "the card's size can't be read" : no_card();
         *sectors = hold_raw_sectors;
     }
     card_wait_end(NULL, true);
@@ -3886,9 +3890,9 @@ void sdcard_command(shell_t *sh, char *args) {
             return;
         }
         unmounted_by_hand = false;
-        // A refused card is started again: it may be another one, which nothing tells without
-        // card detect.
-        if (card_kind == KIND_LOCKED || card_kind == KIND_UNSUPPORTED)
+        // A card that was refused is started again: it may be another one, which nothing tells
+        // without card detect.
+        if (!card.state.mounted)
             card.state.m_Status |= STA_NOINIT;
         shell_log_change(sh, "sd: mount asked");
         cmd_info(sh);                       // mounts it, and shows it (or why it didn't)

@@ -229,8 +229,7 @@ static void run(card_job_t *job) {
     if (b->cleaned == BENCH_CLEAN_OK)
         card_job_say(job, "erased what was written: %s", progline_time(a, b->cleanup_us));
     else if (b->cleaned == BENCH_CLEAN_FAILED)
-        card_job_say(job, "the erase of what was written failed%s: those blocks are left as the "
-                          "bench wrote them (free to the file system)",
+        card_job_say(job, "the erase of what was written failed: free blocks keep test data%s",
                      sdcard_erase_stuck() ? "; the card is " SDCARD_ERASE_STUCK_WORDS : "");
     else if (b->cleaned == BENCH_CLEAN_SKIPPED)
         card_job_say(job, "what was written is not erased: the card can't erase this region");

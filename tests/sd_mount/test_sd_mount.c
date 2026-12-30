@@ -287,7 +287,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 static void (*while_asked)(void);       // what happens while the question waits
-static bool say_no;
+static bool say_no, session_ends;
 static bool dies_asked;                 // the card stops answering while the question waits
 void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn answer, void *arg) {
     (void)prompt; (void)secret;
@@ -296,7 +296,7 @@ void shell_ask(shell_t *sh, const char *prompt, bool secret, shell_answer_fn ans
         cfg.silent = true;
     if (while_asked)
         while_asked();
-    answer(sh, say_no ? no : yes, arg);
+    answer(sh, session_ends ? NULL : say_no ? no : yes, arg);
 }
 const void *shell_job_owner(shell_t *sh) { return sh; }
 void shell_job_failed(shell_t *sh) { (void)sh; }
@@ -1370,6 +1370,14 @@ TEST(a_question_answered_no_starts_nothing) {
     take_and_give();
     CHECK(taken_while_asked);
 }
+TEST(a_question_whose_session_ends) {
+    session_ends = true;                        // Ctrl-C as well
+    ask_first(NULL, false);
+    session_ends = false;
+    CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    take_and_give();
+    CHECK(taken_while_asked);
+}
 TEST(a_question_is_for_the_card_it_was_asked_about) {
     ask_first(swap_the_card, false);
     CHECK(job_step == NULL);
@@ -1401,6 +1409,18 @@ TEST(sd_mount_looks_at_a_refused_card_again) {
     CHECK(sdcard_mounted());
 }
 
+// With card detect a card changed is noticed, so the refusal has no such hint.
+TEST(a_refusal_with_card_detect) {
+    encrypted_card();
+    board_card_key[0] ^= 1;
+    run(BY_DETECT);
+    CHECK(!result.mounted);
+    told[0] = '\0';
+    CHECK(!sdcard_mount(&format_sh));
+    CHECK(strstr(told, "`sd format` erases it for use here\n") != NULL);
+    board_card_key[0] ^= 1;
+}
+
 // An erase that never ends: the advice is one that works with no card detect, and `sd mount` sends
 // the card nothing.
 TEST(an_erase_that_never_ends_asks_for_the_power) {
@@ -1410,6 +1430,13 @@ TEST(an_erase_that_never_ends_asks_for_the_power) {
     format_stops("plain erase",
                  "not formatted: the card is still busy with an erase: power the board off and on");
     CHECK(sdcard_erase_stuck());
+    for (int raw = 0; raw < 2; raw++) {         // a job says so too, not "no card"
+        static const core1_kind_t kind;
+        uint64_t sectors;
+        char why[96];
+        CHECK(!sdcard_hold_begin(raw ? SDCARD_HOLD_RAW : SDCARD_HOLD_VOLUME, "sd scan", &kind, &sectors, why, sizeof(why)));
+        CHECK(!strcmp(why, "the card is still busy with an erase: power the board off and on"));
+    }
     unsigned cmds = sd.cmds;
     char args[] = "mount";
     shown[0] = '\0';
@@ -1523,7 +1550,7 @@ TEST(a_format_stops_when_an_erase_is_refused) {
 TEST(a_format_stops_when_an_erase_is_late) {
     plain_card();
     fill();
-    cfg.erase_busy_ms = 130000;
+    cfg.erase_busy_ms = 40000;          // past its time, within SD_ERASE_BUSY_LIMIT_MS
     format_stops("plain erase", "not formatted: the card took longer to erase than it says it may");
     CHECK_EQ(sd.erases, 1);
 }
@@ -1811,6 +1838,8 @@ int main(int argc, char **argv) {
     RUN(a_job_has_its_own_first_failure);
     RUN(a_question_leaves_the_card_to_others);
     RUN(a_question_answered_no_starts_nothing);
+    RUN(a_question_whose_session_ends);
+    RUN(a_refusal_with_card_detect);
     RUN(a_question_is_for_the_card_it_was_asked_about);
     RUN(a_question_about_a_card_mounted_since);
     RUN(sd_mount_looks_at_a_refused_card_again);
