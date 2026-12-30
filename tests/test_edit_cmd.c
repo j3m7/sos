@@ -510,6 +510,184 @@ TEST(a_window_change_goes_to_the_terminal_side) {
     quit();
 }
 
+// --- the last saved text survives a save (failures and power cuts) ------------------------------
+
+// While `guard_old` is set, one of x, x.~edit and x.~save holds it or `guard_new`, whole, after
+// every call a save makes that changes the card: the card as a power cut there would leave it.
+static const char *guard_old, *guard_new;
+static void guard(const char *after) {
+    if (!guard_old)
+        return;
+    static const char *const names[] = {"/x", "/x.~edit", "/x.~save"};
+    for (int i = 0; i < 3; i++)
+        if (there(names[i]) && (!strcmp(text_of(names[i]), guard_old) ||
+                                !strcmp(text_of(names[i]), guard_new)))
+            return;
+    fprintf(stderr, "no whole copy after %s\n", after);
+    CHECK(!"a whole copy of the text");
+}
+
+fs_err_t __real_fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
+fs_err_t __wrap_fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags);
+fs_err_t __wrap_fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
+    fs_err_t err = __real_fs_open(f, who, path, flags);
+    guard("open");
+    return err;
+}
+fs_err_t __real_fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put_n);
+fs_err_t __wrap_fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put_n);
+fs_err_t __wrap_fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put_n) {
+    fs_err_t err = __real_fs_write(f, buf, n, put_n);
+    guard("write");
+    return err;
+}
+fs_err_t __real_fs_remove(const fs_cred_t *who, const char *path);
+fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path);
+fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path) {
+    fs_err_t err = __real_fs_remove(who, path);
+    guard("remove");
+    return err;
+}
+fs_err_t __real_fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
+fs_err_t __wrap_fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags);
+fs_err_t __wrap_fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags) {
+    fs_err_t err = __real_fs_rename(who, from, to, flags);
+    guard("rename");
+    return err;
+}
+
+// How the editor comes to hold text: x as saved; the text only in x.~edit after a failed rename;
+// only x.~edit there (recovered); a newer x.~edit beside x (a finished save).
+enum { PLAIN, ONLY_SAVED_AS, RECOVERED, FINISHED, STARTS };
+
+static void save_start(int how) {
+    reset();
+    if (how != RECOVERED)
+        put("/x", "old\n", DAY + 2 * HOUR);
+    if (how == RECOVERED)
+        put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    if (how == FINISHED) {
+        put("/x", "older\n", DAY + 2 * HOUR);
+        put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    }
+    CHECK(edit("/x"));
+    if (how == ONLY_SAVED_AS) {
+        key('S');
+        fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+        key(CTRL_S);
+        CHECK(!strcmp(text_of("/x.~edit"), "Sold\n"));
+    }
+    key('N');
+    guard_old = how == ONLY_SAVED_AS ? "Sold\n" : "old\n";
+    guard_new = how == ONLY_SAVED_AS ? "SNold\n" : "Nold\n";
+    guard("the start");
+}
+
+// After a save with whatever failed: a copy is there; a later save, nothing failing, puts the
+// text in place and leaves no temporary file.
+static void save_end(void) {
+    guard("the save");
+    key(CTRL_S);
+    if (strstr(message(), "changed on the card"))   // the look after a save failed: it asks
+        key(CTRL_S);
+    CHECK(!strncmp(message(), "saved", 5));
+    CHECK(!strcmp(text_of("/x"), guard_new));
+    CHECK(!there("/x.~edit"));
+    CHECK(!there("/x.~save"));
+    guard_old = guard_new = NULL;
+    quit();
+}
+
+TEST(a_save_that_fails_anywhere_keeps_a_whole_copy) {
+    static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_WRITE, FS_MEM_CLOSE, FS_MEM_STAT,
+                                      FS_MEM_REMOVE, FS_MEM_RENAME, FS_MEM_SET_MODE};
+    for (int how = 0; how < STARTS; how++)
+        for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); i++)
+            for (unsigned nth = 1; nth <= 4; nth++)
+                for (int from = 0; from < 2; from++) {      // once, or from then on
+                    save_start(how);
+                    if (from)
+                        fs_mem_fail_from(ops[i], nth, FS_IO);
+                    else
+                        fs_mem_fail(ops[i], nth, FS_IO);
+                    key(CTRL_S);
+                    guard("the failed save");
+                    fs_mem_fail(ops[i], 0, FS_OK);
+                    save_end();
+                }
+}
+
+// Two failed saves in a row, whatever each fails at.
+TEST(two_failed_saves_keep_a_whole_copy) {
+    static const fs_mem_op_t ops[] = {FS_MEM_OPEN, FS_MEM_WRITE, FS_MEM_RENAME, FS_MEM_REMOVE};
+    for (int how = 0; how < STARTS; how++)
+        for (size_t i = 0; i < 4; i++)
+            for (size_t j = 0; j < 4; j++)
+                for (unsigned n = 1; n <= 2; n++)
+                    for (unsigned m = 1; m <= 2; m++) {
+                        save_start(how);
+                        fs_mem_fail_from(ops[i], n, FS_IO);
+                        key(CTRL_S);
+                        fs_mem_fail(ops[i], 0, FS_OK);
+                        fs_mem_fail_from(ops[j], m, FS_IO);
+                        key(CTRL_S);
+                        fs_mem_fail(ops[j], 0, FS_OK);
+                        save_end();
+                    }
+}
+
+// A full card: the recovered text stays where it is.
+TEST(a_full_card_keeps_the_recovered_text) {
+    reset();
+    put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    CHECK(edit("/x"));
+    key('N');
+    card_room(2);
+    key(CTRL_S);
+    CHECK(!strcmp(message(), "not saved: the card is full"));
+    CHECK(!strcmp(text_of("/x.~edit"), "old\n"));
+    CHECK(!there("/x.~save"));
+    fs_mem_set_capacity(FS_MEM_CAPACITY);
+    key(CTRL_S);
+    CHECK(!strcmp(text_of("/x"), "Nold\n"));
+    quit();
+}
+
+// A x.~save that isn't ours stays, and the save says it is in the way.
+TEST(someone_elses_tilde_save_is_left_alone) {
+    reset();
+    put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    put("/x.~save", "mine\n", DAY);
+    CHECK(edit("/x"));
+    key(CTRL_S);
+    CHECK(strstr(message(), "x.~save is in the way") != NULL);
+    CHECK(!strcmp(text_of("/x.~save"), "mine\n"));
+    CHECK(!strcmp(text_of("/x.~edit"), "old\n"));
+    quit();
+}
+
+// A CRLF file typed up to the limit saves to a file that opens again.
+TEST(a_crlf_file_saved_at_the_limit_opens_again) {
+    reset();
+    static char t[120001];
+    size_t n = 0;
+    while (n + 30 <= sizeof(t) - 1) {
+        memset(t + n, 'a', 28);
+        memcpy(t + n + 28, "\r\n", 2);
+        n += 30;
+    }
+    put("/c", t, DAY + 2 * HOUR);
+    CHECK(edit("/c"));
+    for (unsigned typed = 0; typed < 40000 && !strstr(message(), "can't grow"); typed++)
+        key(typed % 80 == 79 ? '\r' : 'z');
+    CHECK(strstr(message(), "can't grow") != NULL);
+    key(CTRL_S);
+    CHECK(strstr(message(), "saved") != NULL);
+    quit();
+    CHECK(edit("/c"));
+    quit();
+}
+
 // A short write is the card full: the save says so in those words, the old file stays and the
 // partial .~edit goes.
 TEST(a_short_write_says_the_card_is_full) {
@@ -749,6 +927,11 @@ TEST_MAIN(
     RUN(a_window_change_goes_to_the_terminal_side);
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);
     RUN(a_short_write_says_the_card_is_full);
+    RUN(a_crlf_file_saved_at_the_limit_opens_again);
+    RUN(a_save_that_fails_anywhere_keeps_a_whole_copy);
+    RUN(two_failed_saves_keep_a_whole_copy);
+    RUN(a_full_card_keeps_the_recovered_text);
+    RUN(someone_elses_tilde_save_is_left_alone);
     RUN(the_card_is_reached_as_the_shells_cred);
     RUN(the_root_is_an_invalid_name);
 #ifndef SOS_EDIT_PSRAM
@@ -767,6 +950,11 @@ TEST_MAIN(
     RUN(nothing_of_the_text_is_left_in_what_is_given_back);
     RUN(someone_elses_tilde_edit_survives_a_save);
     RUN(a_short_write_says_the_card_is_full);
+    RUN(a_crlf_file_saved_at_the_limit_opens_again);
+    RUN(a_save_that_fails_anywhere_keeps_a_whole_copy);
+    RUN(two_failed_saves_keep_a_whole_copy);
+    RUN(a_full_card_keeps_the_recovered_text);
+    RUN(someone_elses_tilde_save_is_left_alone);
     psheap_reset_for_test();
 #endif
 )

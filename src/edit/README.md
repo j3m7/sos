@@ -292,11 +292,14 @@ save.
 - **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
   (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
 - **Saving:** through the file layer's test of owner and mode (so `/sys` and `/var/conf` are root's), into `<file>.~edit`,
-  then the old file is removed and the new one renamed into place. The file isn't held open
-  between saves. If the rename fails the text stays "modified", so quitting warns and Ctrl-S
-  tries again. Power lost between the two leaves only `<file>.~edit`: `edit <file>` then opens
-  that, and says it may be incomplete (it is if the power went while a new file's first save was
-  being written); if both exist it says the leftover is incomplete and will be replaced.
+  which is then renamed over the file in one step. The file isn't held open between saves. If the
+  rename fails the text stays "modified", so quitting warns and Ctrl-S tries again. `edit <file>`
+  opens `<file>.~edit` when the file isn't there, or is older: a finished save that wasn't renamed,
+  or one cut short, which the message says may be incomplete.
+- **A `<file>.~edit` that alone holds text** (recovered, or left by a failed rename) is not written
+  again: the next save goes into `<file>.~save`, and `.~edit` is removed once that is in place. So
+  the last text saved is whole under one name or another, whatever fails. A `.~save` that a power
+  cut left is someone's file to the next session, which says it is in the way.
 
 ## `view.c`: the `more` command, `edit_view()`
 
