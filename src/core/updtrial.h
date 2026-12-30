@@ -50,6 +50,7 @@ typedef enum {
 #define UPDTRIAL_HAD_WIFI   2u          // a network in it; beside its own network: joined
 #define UPDTRIAL_HAD_SSH    4u          // someone who could log in
 #define UPDTRIAL_HAD_NETWORK 8u         // a network record that could be used: filter, tunnel
+#define UPDTRIAL_HAD_UNREAD 16u         // settings that it couldn't read either
 
 typedef struct {
     updtrial_outcome_t outcome;

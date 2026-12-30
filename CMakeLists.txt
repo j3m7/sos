@@ -394,6 +394,7 @@ set(SOS_SOURCES
     src/shell/record.c
     src/shell/sudo.c
     src/shell/question.c
+    src/shell/health_job.c
     src/shell/fileform.c
     src/shell/pipe.c
     src/shell/words.c

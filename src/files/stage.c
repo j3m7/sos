@@ -145,6 +145,26 @@ static fs_err_t close_new(stage_t *s) {
     return r;
 }
 
+// Where a user's directory is made before it has its owner: a root-only place, one name.
+#define NEW_DIR CARD_CONF_TMP "/new-dir"
+
+fs_err_t stage_make_user_dir(const char *path, uint16_t uid, uint16_t gid) {
+    fs_err_t err = fs_mkdir_flags(&FS_SYSTEM, NEW_DIR, FS_O_PRIVATE);
+    if (err == FS_EXIST) {                      // left by a reset
+        err = fs_remove(&FS_SYSTEM, NEW_DIR);
+        if (err == FS_OK)
+            err = fs_mkdir_flags(&FS_SYSTEM, NEW_DIR, FS_O_PRIVATE);
+    }
+    if (err != FS_OK)
+        return err;
+    err = fs_set_owner(&FS_SYSTEM, NEW_DIR, uid, gid);
+    if (err == FS_OK)
+        err = fs_rename(&FS_SYSTEM, NEW_DIR, path, 0);
+    if (err != FS_OK)
+        fs_remove(&FS_SYSTEM, NEW_DIR);
+    return err;
+}
+
 // A user's staging directory /var/tmp/<uid>, made if it is missing (the mount and `user add`
 // make it with the home, §5): /var/tmp is root's, so the firmware makes it, a path it named itself
 // from the uid, private and given to the user. One that is there is left alone: whose it is is
@@ -154,10 +174,17 @@ static fs_err_t make_own_dir(const fs_cred_t *who, const char *dir) {
     fs_err_t r = kind_at(&FS_SYSTEM, dir, &kind, NULL);
     if (r != FS_NOENT && r != FS_NOPATH)
         return r;
-    r = make_dirs(&FS_SYSTEM, dir, FS_O_PRIVATE, NULL, 0);
-    if (r == FS_OK && !fs_cred_is_root(who))
-        r = fs_set_owner(&FS_SYSTEM, dir, who->uid, who->gid);
-    return r;
+    if (fs_cred_is_root(who))
+        return make_dirs(&FS_SYSTEM, dir, FS_O_PRIVATE, NULL, 0);
+    // Both places are the layout's, and there on a card that has been mounted as it should.
+    r = make_dirs(&FS_SYSTEM, CARD_VAR_TMP, 0, NULL, 0);
+    if (r == FS_OK)
+        r = make_dirs(&FS_SYSTEM, CARD_CONF, 0, NULL, 0);
+    if (r == FS_OK)
+        r = make_dirs(&FS_SYSTEM, CARD_CONF_TMP, FS_O_PRIVATE, NULL, 0);
+    if (r == FS_OK)
+        r = stage_make_user_dir(dir, who->uid, who->gid);
+    return r == FS_EXIST ? FS_OK : r;           // there now: stage_user_dir_check() says whose
 }
 
 fs_err_t stage_user_dir_make(const fs_cred_t *who) {

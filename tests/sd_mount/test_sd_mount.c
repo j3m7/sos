@@ -219,6 +219,7 @@ fs_owners_t owners_mount(const uint8_t *ours, const owners_user_t *users, unsign
     }
     return FS_OWNERS_OURS;
 }
+fs_err_t owners_unread(void) { return FS_OK; }
 bool files_busy(void) { return false; }
 int files_holders(void) { return 0; }
 const fs_cred_t FS_SYSTEM;

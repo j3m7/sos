@@ -1656,6 +1656,9 @@ static void cmd_info(shell_t *sh) {
     fs_owners_t o = fs_card_owners();
     if (o == FS_OWNERS_OURS)
         shell_printf(sh, "owners: this configuration's (adopted)\n");
+    else if (o == FS_OWNERS_OTHER && owners_unread() != FS_OK)
+        shell_printf(sh, "owners: /sys/owners can't be read (%s): root's alone; 'sd unmount', "
+                         "'sd mount'\n", fs_strerror(owners_unread()));
     else if (o == FS_OWNERS_NONE || o == FS_OWNERS_OTHER)
         shell_printf(sh, "owners: not adopted, root's alone, nothing runs from it: %s\n",
                      o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY);

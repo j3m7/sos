@@ -32,20 +32,22 @@ bool shredrun_begin(const shredrun_ops_t *ops, const uint8_t rec[SHREDREC_LEN]) 
     return true;
 }
 
-static bool has_secret(const shredrun_ops_t *ops) {
+static roototp_find_t find(const shredrun_ops_t *ops) {
     unsigned i;
-    return roototp_find(&ops->root->reader, &i) == ROOTOTP_FOUND;
+    return roototp_find(&ops->root->reader, &i);
 }
 
 // A page that goes wrong is overwritten, and the next one tried: without a secret the board is
 // locked out, so there is nothing to keep the pages for.
-static bool new_secret(const shredrun_ops_t *ops) {
+static bool new_secret(const shredrun_ops_t *ops, bool *in_the_way) {
+    *in_the_way = false;
     for (unsigned n = 0; n < ROOTOTP_PAGES; n++) {
         rootburn_report_t rep;
         ops->fence(ops->ctx, shredrun_burn_allowed);
         rootburn_run(ops->root, false, &rep);
         if (rep.result == ROOTBURN_OK || rep.result == ROOTBURN_RELOCKED || rep.result == ROOTBURN_HAS_SECRET)
             return true;
+        *in_the_way = rep.result == ROOTBURN_EARLIER_LOCK;
         if (rep.nothing_landed || !rep.wrote)
             return false;
         shredotp_report_t again;
@@ -92,10 +94,13 @@ void shredrun_finish(const shredrun_ops_t *ops, unsigned flags, shred_report_t *
         return;
     }
     // Last: once it is there, all else is done, and the record no longer fits.
-    if (ops->console_only(ops->ctx) && !rep->otp.secret_left && !has_secret(ops)) {
+    if (ops->console_only(ops->ctx) && !rep->otp.secret_left && find(ops) != ROOTOTP_FOUND) {
         ops->say("a new root secret... ");
-        rep->new_secret = new_secret(ops);
+        bool in_the_way;                // an earlier page that can't be locked: no start changes that
+        rep->new_secret = new_secret(ops, &in_the_way);
         rep->locked_out = !rep->new_secret;
-        ops->say(rep->new_secret ? "done\n" : "FAILED: this board's console stays locked\n");
+        rep->again = rep->locked_out && !in_the_way && find(ops) == ROOTOTP_NONE_YET;
+        ops->say(rep->new_secret ? "done\n" : rep->again ? "FAILED\n"
+                 : "FAILED: this board's console stays locked\n");
     }
 }
