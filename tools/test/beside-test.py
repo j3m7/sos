@@ -120,8 +120,12 @@ class Session:
             j = b_.jobs[int(line[5:])]
             how = "stopped: bad memory access" if b_.fault == "crash" else "hadn't ended: it was cut off" if "hang" in j["line"] else "the script was stopped ('kill')"
             swallowed = b_.fault == "swallowed" and "stubborn.py" in j["line"]
+            said = f"lua: {how}"
+            if ".py" in j["line"]:              # as the board's Python says it, unless the script caught it
+                said = ("python: interrupted" if "stubborn" in j["line"] else "python: Traceback (most recent call last):\n"
+                        '  File "x.py", line 6, in <module>\nKeyboardInterrupt: ')
             j.update(end=b_.time + (9 if swallowed or b_.fault == "late" else 0.3 if "hang" not in j["line"] else 10),
-                     out=j["out"] + f"lua: {how}\ntime: 2 s (failed)\n")
+                     out=j["out"] + said + "\ntime: 2 s (failed)\n")
             return "stopping"
         if "keeps" in line:
             b_.time += 1

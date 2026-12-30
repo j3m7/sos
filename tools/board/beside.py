@@ -41,6 +41,7 @@ CORE0_MS = 1000         # a file and a hash, also beside one that asks without e
 SETTLE_S = 1.5
 FAULT = r"^(lua|python): .*stopped: "
 STOP = r"^(lua|python): .*(interrupted|\('kill'\))"       # a fault says "stopped" as well
+STOP_PY = STOP + r"|^KeyboardInterrupt:"          # not caught: a traceback, whose last line this is
 CUT = r"cut off"
 HELD = r"^held$"
 THROUGH = "got-through"
@@ -76,8 +77,8 @@ def python_cases():
     """What Python does with a stop differs: the script may catch it once, and is ended two seconds later (src/python/py_core1.c)."""
     def one(name, want, ends, limit):
         return Case(name + ".py", f"python {name}.py", want, ends, ends == "kill", limit)
-    return [one("nests", HELD, "itself", 60), one("memory", HELD, "itself", 90), one("loop", STOP, "kill", 2.5),
-            one("output", STOP, "kill", 5), one("stubborn", STOP, "kill", 4.5)]
+    return [one("nests", HELD, "itself", 60), one("memory", HELD, "itself", 90), one("loop", STOP_PY, "kill", 2.5),
+            one("output", STOP_PY, "kill", 5), one("stubborn", STOP, "kill", 4.5)]
 
 
 def through_cases():

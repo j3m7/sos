@@ -15,7 +15,7 @@ def inside(n):
 
 
 def nested():
-    exec("x = " + "(" * 3000 + "1" + ")" * 3000)
+    exec("x = " + "[" * 3000 + "]" * 3000)          # round ones are dropped as they are read
 
 
 for way in (deep, inside, lambda _: nested()):
