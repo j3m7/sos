@@ -1069,6 +1069,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_jobs_command(sh, argc, argv);
         return true;
     }
+    if (!strcmp(argv[0], "kill") && argc > 1 && argv[1][0] != '%') {    // shell/ps_cmd.c's
+        shell_printf(sh, "<kill %s>\n", argv[1]);
+        return true;
+    }
     if (!strcmp(argv[0], "kill")) {
         shell_kill_command(sh, argc, argv);
         return true;
@@ -4069,6 +4073,9 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
           !strcmp(why, "jobs -o can't be watched: it runs only at the prompt"));
     CHECK(capture("kill %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
           !strcmp(why, "kill %1 can't be watched: it runs only at the prompt"));
+    CHECK_EQ(capture("kill 104", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);    // no job of this shell's
+    CHECK(text && strstr(text, "<kill 104>") != NULL);
+    heap_release(HEAP_EDIT, text);
     // The plain list runs, and so does a filter on it.
     CHECK_EQ(capture("jobs", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     CHECK(text && strstr(text, "[1] running") != NULL);
@@ -10066,6 +10073,9 @@ TEST(kill_stops_a_background_job) {
     clear_out();
     type("kill %1 &\r");
     CHECK_HAS("&: kill %<n> runs only in the foreground");
+    type("kill 104 &\r");
+    idle(20);
+    CHECK_HAS("<kill 104>");
     static shell_sub_t sub;
     CHECK_EQ(shell_sub_start(&sh, &sub, "kill %1"), SHELL_SUB_FAILED);      // without the look before it
     CHECK_HAS("kill: a shell's jobs are its own: not in a script");
@@ -10326,6 +10336,11 @@ TEST(a_quoted_ampersand_is_a_word_in_a_script_and_under_watch) {
     CHECK(shell_sub_check_as(false, "say a &", why, sizeof(why)) != NULL);
     CHECK(shell_sub_check_as(false, "say a &  ", why, sizeof(why)) != NULL);
     CHECK(shell_sub_check_as(false, "say a\\ &", why, sizeof(why)) == NULL);  // the word " &"
+    CHECK(shell_sub_check_as(false, "kill 104", why, sizeof(why)) == NULL);             // cron's look
+    CHECK(shell_sub_check_as(false, "kill '%1'", why, sizeof(why)) != NULL);
+    script_run(&io_plain, "kill 104\n");
+    CHECK_HAS("<kill 104>\n");
+    shell_end(&sh);
     script_run(&io_plain, "say '&'\nsay \\&\n");
     CHECK_HAS("<say &>\n<say &>\n");
     shell_end(&sh);

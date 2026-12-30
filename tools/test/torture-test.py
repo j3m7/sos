@@ -411,7 +411,7 @@ class Shell:
         b = self.b
         if not b.core1 or args != [str(b.core1_id)]:
             return f"kill: no program {args[0]} ('ps')".encode()
-        path = b.core1[1]
+        path = " ".join([b.core1[1], *b.core1[2]])
         if not b.nostop:
             b.core1 = None
         return f"stopping {b.core1_id} {path}".encode()

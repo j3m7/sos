@@ -1283,7 +1283,7 @@ class Core1Lane(ShellLane):
         m = re.search(rf"^ *(\d+)  .*/{re.escape(script)}(?: |$)", self.line("ps"), re.M)
         if not m:
             raise Unexpected("ps", f"{script} isn't listed")
-        self.line(f"kill {m[1]}", lambda out: re.search(rf"^stopping {m[1]} \S*/{re.escape(script)}$", out, re.M))
+        self.line(f"kill {m[1]}", lambda out: re.search(rf"^stopping {m[1]} \S*/{re.escape(script)}(?: |$)", out, re.M))
         if not self.ended(script, 30):
             self.r.limit("`kill` didn't end a script in 30 s", self.name, script)
 

@@ -154,10 +154,12 @@ static bool script_row(unsigned i, core1_row_t *r) {
     r->uid = 1000;
     return true;
 }
+static uint32_t killed;
+static const char *kill_(uint32_t id) { killed = id; return id == 7 ? "it goes on" : NULL; }
 static const core1_kind_t placed = { .name = "native", .entry = core1_places_run, .places = true, .detail = detail, .row = two_rows };
 static const core1_kind_t staying = { KIND };
 static const core1_kind_t script = { .name = "lua", .entry = entry, .boxed = true, .user = true, .patience_s = 10,
-                                     .cut = was_cut, .detail = script_label, .row = script_row };
+                                     .cut = was_cut, .detail = script_label, .row = script_row, .kill = kill_ };
 
 static void begin(const core1_kind_t *k) {
     core1_mem_want_t want = {0};
@@ -244,12 +246,13 @@ TEST(an_end_needs_no_reset) {
 // `ps`: a task that is alone has its number, state and times from the runner; programs say all of it themselves.
 TEST(the_list_of_what_runs) {
     core1_row_t r;
-    CHECK(!core1_row(0, &r));
+    CHECK(!core1_row(0, &r) && core1_kill(100));
     begin(&staying);
     CHECK(core1_row(0, &r));
     uint32_t first = r.id;
     CHECK(first >= 100 && !r.uid && !r.shell && !r.cpu_us && r.state == CORE1_ROW_RUNS && !strcmp(r.what, "native"));
     CHECK(!core1_row(1, &r));
+    CHECK(core1_kill(first) && !core1_task.stop);   // this kind has no way to stop
     now += 3000000;
     core1_sampled(10000);
     core1_sampled(10000);
@@ -267,6 +270,7 @@ TEST(the_list_of_what_runs) {
     CHECK(!core1_row(0, &r));
     begin(&script);                     // the next has another number, and none of the time
     CHECK(core1_row(0, &r) && r.id == first + 1 && !r.cpu_us && r.uid == 1000);
+    CHECK(!core1_kill(r.id) && killed == r.id && !strcmp(core1_kill(7), "it goes on"));     // its kind's to do
     CHECK(!core1_row(1, &r));
     over();
     core1_place_t *p = begin_place("/prog", cut_text);
