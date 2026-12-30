@@ -44,6 +44,7 @@
 #include "core/version.h"
 #include "edit/edit.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/stage.h"
 #include "files/sdcard.h"
@@ -973,7 +974,9 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         return;
     snprintf(j->src_path, sizeof(j->src_path), "%s", src);
     // Read as root names it (above: --from is root's).
-    fs_err_t err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
+    fs_err_t err = asdir_check(files_cred(sh), arg, j->src_path);
+    if (err == FS_OK)
+        err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
     if (err != FS_OK) {
         shell_eprintf(sh, "man install: %s: %s\n", j->src_path,
                       fs_strerror(err));

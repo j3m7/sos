@@ -21,6 +21,7 @@
 #include "edit/fsedit.h"
 #include "edit/fshost.h"
 #include "files/files.h"
+#include "files/asdir.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
@@ -370,6 +371,10 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
         return false;
     if (!stat_file(sh, e->path, true, &exists, &size))
         return false;
+    if (path_names_dir(file)) {             // `edit x/`: no file is opened or made by that name
+        shell_printf(sh, "edit: %s\n", fs_strerror(exists ? FS_NOTDIR : FS_ISDIR));
+        return false;
+    }
     e->card = files_card();
     // A save interrupted (power lost) between removing the old file and renaming the new one
     // leaves the text only in <file>.~edit: open that instead of an empty file. If the first

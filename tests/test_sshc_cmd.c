@@ -16,6 +16,7 @@
 #include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssh/ssh.h>
 
+#include "core/health.h"
 #include "core/keyprov.h"
 #include "core/loopwake.h"
 #include "core/random.h"
@@ -236,6 +237,8 @@ bool random_bytes(void *ctx, uint8_t *o, size_t len) {
         *o++ = (uint8_t)(n += 37);
     return true;
 }
+static const char *check_failed;        // the self-check that allows no new keys
+const char *health_keys_ready(uint32_t gates) { return gates & HEALTH_GATE_KEYS ? check_failed : NULL; }
 void log_msg(int pri, const char *fmt, ...) { (void)pri; (void)fmt; }
 
 static const fs_cred_t cred_alice = {.uid = 1000, .gid = 1000}, cred_bob = {.uid = 1001, .gid = 1001};
@@ -989,6 +992,25 @@ TEST(a_key_is_made_once_and_only_shown_in_public) {
     have_owner = true;
 }
 
+TEST(no_key_is_made_while_a_self_check_fails) {
+    start();
+    check_failed = "trng";
+    type(&alice, "ssh-keygen");
+    CHECK(failed && !file(KEY)[0]);
+    SAYS("health check trng failed: no key is made");
+    check_failed = NULL;
+    type(&alice, "ssh-keygen");
+    CHECK(!failed);
+    char first[600];
+    snprintf(first, sizeof(first), "%s", file(KEY));
+    check_failed = "trng";
+    type(&alice, "ssh-keygen -f");
+    CHECK(failed && !strcmp(first, file(KEY)));
+    type(&alice, "ssh-keygen -y");      // showing it needs no random numbers
+    CHECK(!failed);
+    check_failed = NULL;
+}
+
 TEST(a_key_logs_in_and_one_that_doesnt_open_is_said) {
     start();
     type(&alice, "ssh-keygen");
@@ -1582,6 +1604,7 @@ TEST_MAIN(
     RUN(a_question_nobody_answers_ends_it);
     RUN(what_is_typed_wrong_is_said);
     RUN(a_key_is_made_once_and_only_shown_in_public);
+    RUN(no_key_is_made_while_a_self_check_fails);
     RUN(a_key_logs_in_and_one_that_doesnt_open_is_said);
     RUN(what_scp_doesnt_do_is_said);
     RUN(a_command_runs_on_a_real_server);
