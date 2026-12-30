@@ -77,6 +77,9 @@ typedef struct {
 // download gets more of them: 32 whole records in all.
 #define TLS_PASS_TAKES      16
 #define TLS_PASS_DATA_TAKES 48
+// And the most bytes, as decrypting takes its time by the byte: four whole records of the largest
+// size, with what the pass before had of the first. More than the receive buffer holds.
+#define TLS_PASS_BYTES      65536
 
 #define TLS_HOST_MAX  63
 #define TLS_ALPN_MAX  31
@@ -104,7 +107,8 @@ struct tls_conn {
     struct tcp_pcb *pcb;
     ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; rx_window bytes
     uint32_t rx_window;             // the TCP receive window (net/tcpwnd.h)
-    uint32_t takes_pass;            // the pass (loop_pass_now()) that takes_left is for
+    uint32_t takes_pass;            // the pass (loop_pass_now()) that the next three are for
+    uint32_t bytes_left;            // what io_recv() may still take in it (TLS_PASS_BYTES)
     uint8_t takes_left;             // io_recv() calls that may still have data from it (TLS_PASS_TAKES)
     uint8_t data_takes_left;        // how many of them bringing data may still be given back
     uint8_t takes_were;             // takes_left as the running step began
@@ -288,7 +292,7 @@ static void tcp_err_cb(void *arg, err_t err) {
 static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     (void)ssl;
     tls_conn_t *c = ctx;
-    if (!c->takes_left) {
+    if (!c->takes_left || !c->bytes_left) {
         c->took_all = true;
         return WOLFSSL_CBIO_ERR_WANT_READ;
     }
@@ -308,11 +312,14 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     }
     if (n > (size_t)sz)
         n = (size_t)sz;
+    if (n > c->bytes_left)
+        n = c->bytes_left;
     ssh_ringbuffer_read(&c->rx, (uint8_t *)buf, n);
     if (c->pcb)
         tcp_recved(c->pcb, (u16_t)n);           // n <= rx size < 64K
     cyw43_arch_lwip_end();
     c->takes_left--;
+    c->bytes_left -= (uint32_t)n;
 #ifdef SOS_TLS_PROFILE
     c->prof.bytes += (uint32_t)n;
 #endif
@@ -324,6 +331,7 @@ static void takes_begin(tls_conn_t *c, uint32_t pass) {
     c->takes_pass = pass;
     c->takes_left = TLS_PASS_TAKES;
     c->data_takes_left = TLS_PASS_DATA_TAKES;
+    c->bytes_left = TLS_PASS_BYTES;
 }
 
 // Around each call into wolfSSL that reads: what they take in a pass is limited (TLS_PASS_TAKES). If one

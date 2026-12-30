@@ -70,8 +70,10 @@ static bool exec_work(shell_t *sh, sshc_t *c, sshc_state_t state, void *arg) {
                     shell_eprintf(sh, "ssh: the command ended without a status\n");
                 else if (status)
                     shell_eprintf(sh, "ssh: the command's status is %d\n", status);
-                if (status)
+                if (status < 0)
                     shell_job_failed(sh);
+                else if (status)                // the command there ended by itself
+                    shell_job_failed_whole(sh);
                 return false;
             }
         }

@@ -84,6 +84,22 @@ SFTP download was 1.60, 1.62 and 1.70 ms in three orders of one commit, one run 
 After the groups the same file names the C maths library's files that only Python uses, which would go to RAM
 otherwise (micropython.md §4). They aren't hot code; an image without Python has none of them.
 
+**AES's places** (a Release image of 2026-12-30; all of it in flash, the key and GHASH's own table are in SRAM
+with each key):
+
+| For | Code | Tables |
+|---|---|---|
+| GCM (TLS, and SSH with GCM), both ways | 3.2 KB: `GCM_gmult_len` 2,036 bytes, `AES_encrypt_block` 790, `AES_GCM_encrypt` 440 | 1.1 KB: the encryption table 1,024, GHASH's reduction 64 |
+| XTS, reading the card | 2.1 KB: `wc_AesXtsDecrypt` 990, `AES_decrypt_block` 776, `AES_ECB_decrypt` 328, `wc_AesXtsDecryptSector` 84 | 1.3 KB: the decryption tables, 1,024 and 256 |
+| XTS, writing the card | 1.3 KB: `wc_AesXtsEncrypt` 902, `AES_ECB_encrypt` 312, `wc_AesXtsEncryptSector` 84 | none of its own |
+
+Both ways of XTS also use `AES_encrypt_block` and the encryption table, and reading `AES_ECB_encrypt`, for the
+tweak. Together 6.6 KB of code and 2.3 KB of tables.
+
+With core 1 busy in PSRAM, AES-GCM takes 11 to 12 times as long as with core 1 idle (psram.md, section 8.1, M4).
+A block of GCM goes through about 370 cache lines of code and about 100 of tables (counted from the sizes). So the
+tables alone in SRAM would probably take away the smaller part of the wait; that wasn't measured.
+
 ## 3. Keeping the list
 
 `cmake/hot-code.cmake` runs after every link for the Plus 2 W. **It fails the build when a listed
