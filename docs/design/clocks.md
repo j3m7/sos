@@ -172,10 +172,11 @@ groups.
 ## 10. The flash's clock and read mode
 
 The boot ROM leaves the flash at the system clock over 3, with a command byte (8 clocks) before each read
-that doesn't follow the last. **A Plus 2 W image sets up its own mode at boot,** `config/flash/boot2_plus2w.S`
-(the SDK's `boot2_w25q080.S`, linked in by `PICO_EMBED_XIP_SETUP`, with two changes): the system clock over 2, and no command byte ("continuous
-read"). At 218 MHz that is 109 MHz, of the chip's 133. The Pico 2 W keeps the boot ROM's.
+that doesn't follow the last. **A Plus 2 W image sets up its own mode at boot:** the system clock over 2, and no
+command byte ("continuous read"). At 218 MHz that is 109 MHz, of the chip's 133. The Pico 2 W keeps the boot ROM's.
 
+- **The code** is `config/flash/boot2_plus2w.S`: the SDK's `boot2_w25q080.S` with two changes, a longer rest between
+  reads and a more careful write of the chip's status register. `PICO_EMBED_XIP_SETUP` makes it run at start.
 - **The chip rests between two reads** for half a clock of its bus and two system clocks, 13.8 ns at 218 MHz. It
   needs 10 (tSHSL1, Winbond W25Q128JV-DTR data sheet, revision C). The SDK's own setup gives it 4.6 there.
 - **At boot** the start-up code runs it from RAM, before `main()` and before the clocks are set. The divider is the same at
@@ -190,17 +191,24 @@ without it, each in three link orders, the mean of the three medians):
 
 | | Boot ROM's mode | This one |
 |---|---|---|
-| Random read of 4 bytes, cached, the loop's own 130 ns included | 674 ns | 403 ns |
+| Random read of 4 bytes, cached, the loop's own 130 ns included | 674 ns | 412 ns |
 | The same from PSRAM | 438 ns | 434 ns |
 | 1 MB in order | 29.6 MB/s | 41.7 MB/s |
-| `ls -l` of 1,000 files | 1.17 s | 0.87 s |
-| `ls` of them | 0.86 s | 0.70 s |
-| Lua, a string script | 1.19 s | 0.93 s |
-| Lua, a table script | 0.70 s | 0.54 s |
+| `ls -l` of 1,000 files | 1.17 s | 0.85 s |
+| `ls` of them | 0.86 s | 0.68 s |
+| Lua, a string script | 1.19 s | 0.94 s |
+| Lua, a table script | 0.70 s | 0.55 s |
 | Lua, a float loop | 0.69 s | 0.61 s |
 | `sha256sum` of 2 MB | 1.61 s | 1.43 s |
 
 It was faster in every order. 2 MB of the image, read past the cache 48 times in each of the images,
 was the same every time. Times from before and after this can't be compared.
+
+**How much room the receive delay has** (`RXDELAY`, in half system clocks): 200,000 random reads with each value.
+0 to 3 read right at 150 MHz, 1 to 4 at 218. It is 2, which has a step on both sides at both.
+
+**With updates,** on the same board: `update install` from an image in the boot ROM's mode to one in this and
+between two in this, `update back` to the first, and one that never joined Wi-Fi and was given up. The mode, the reads,
+the settings and the card were right after each. Not tested: a start from power off, a hot or cold board, a second one.
 
 **To turn it off,** build with `-DSOS_FAST_FLASH=OFF`. `clocks` shows which one runs: `sys / 2` or `sys / 3`.
