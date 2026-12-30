@@ -194,7 +194,7 @@ set(SOS_ARMASM_DEFS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE;
 set(SOS_AES_ASM_SRC ${WOLFSSL_ROOT}/wolfcrypt/src/port/arm/thumb2-aes-asm_c.c)
 set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES
     COMPILE_DEFINITIONS "${SOS_ARMASM_DEFS}")
-if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
     # In every build: with -Og or -Os XTS calls helpers of aes.c for each block, and those are in flash.
     set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES COMPILE_OPTIONS -O2)
 endif()

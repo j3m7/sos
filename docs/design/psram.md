@@ -1038,8 +1038,9 @@ every flash operation, (c) core 1 writing PSRAM throughout:
   | Chasing pointers over 1 MB | 216 KB/s | 182 KB/s | 322 KB/s |
 
   So AES took 11 to 12 times as long. Its code and its tables were both in flash. Code there is enough for such a
-  factor: SHA-256's table is in SRAM, and it slows by 10. **Since then AES's work for each
-  block runs from SRAM** on the Plus 2 W, and these loads no longer slow GCM and XTS over 16 KB: [code-placement.md](code-placement.md), section 2.
+  factor: SHA-256's table is in SRAM, and it slows by 10. **Since then the work of
+  GCM and XTS for each block runs from SRAM** on the Plus 2 W, and these loads no longer slow GCM's
+  decryption and XTS over 16 KB: [code-placement.md](code-placement.md), section 2.
 - The SSH throughput figure wasn't taken: no file on dev-3's card could be fetched without
   writing one, and the card holds the user's mail.
 

@@ -33,7 +33,8 @@ execute_process(COMMAND "${NM}" "${ELF}" OUTPUT_VARIABLE symbols ERROR_VARIABLE 
 if (NOT status EQUAL 0 OR NOT symbols MATCHES " [Tt] main\n")
     fail("the image's symbols can't be read (${NM}: ${status} ${error})")
 endif()
-set(symbols "\n${symbols}")
+# Each line with newlines of its own: a match takes both, and `nm` lists X and X.part.0 one after the other.
+string(REPLACE "\n" "\n\n" symbols "\n${symbols}")
 set(bad "")
 foreach(name IN LISTS blocks)
     string(REGEX MATCHALL "\n[0-9a-f]+ [A-Za-z] ${name}(\\.[a-z_]+\\.[0-9]+)*\n" copies "${symbols}")
