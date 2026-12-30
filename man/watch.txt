@@ -27,8 +27,8 @@ DESCRIPTION
     one starts when it ends. Output past a screen's worth is not kept, and
     a command still running then is stopped, as head does. That is counted
     in bytes, rows x (columns + 1), 16 KB at most: a line wider than the
-    screen is cut on the screen but counts whole, so wide output shows fewer
-    lines than there are rows.
+    screen is cut on the screen but counts whole, so output with much wider
+    lines may not fill the screen.
     While a run fills its screen's worth, the last one stays on screen: watch
     holds up to twice that (32 KB at most), and about 4 KB besides on an
     80-column terminal (9 KB on the widest).
