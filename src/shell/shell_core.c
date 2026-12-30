@@ -4920,6 +4920,12 @@ static void line_lost(shell_t *sh) {
     answer_question(sh, NULL);
 }
 
+// The time goes with every byte: what an earlier one of the same read started may have taken long.
+static int key_in(shell_t *sh, char c) {
+    keys_time(&sh->in.keys, (uint32_t)(shell_now_us() / 1000));
+    return keys_feed(&sh->in.keys, (unsigned char)c);
+}
+
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     if (sh->in.fresh)                       // dropped to the end of the pass (shell_input_fresh())
         return;
@@ -4932,7 +4938,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
         sh->in.last_was_cr = (c == '\r');
 
         // Shift+key is the key here: only the editor selects with it (keys.h, #748).
-        int k = keys_unshift(keys_feed(&sh->in.keys, (unsigned char)c));
+        int k = keys_unshift(key_in(sh, c));
         bool tab_again = sh->in.tab_pressed;       // any other key in between starts over
         sh->in.tab_pressed = false;
         if (k == KEY_CURSOR_POS) {              // the console's width, if it was asked
@@ -5084,7 +5090,7 @@ static void raw_keys(shell_t *sh, const char *buf, size_t n) {
             continue;
         }
         sh->in.last_was_cr = (c == '\r');
-        int k = keys_feed(&sh->in.keys, (unsigned char)c);
+        int k = key_in(sh, c);
         if (k == KEYS_NONE)
             continue;
         sh->job.key(sh, k == '\n' ? '\r' : k, sh->job.arg);

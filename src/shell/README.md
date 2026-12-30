@@ -328,7 +328,10 @@ next pass. Messages and log lines wait while locked as always, never in the buff
 arrows, Home/End, Insert/Delete, PgUp/PgDn (CSI, SS3 and vt220 `~` forms, modifiers ignored),
 and the terminal's answer to a cursor position query (`KEY_CURSOR_POS`). Other bytes come back
 as themselves. A control character inside a sequence abandons it, so a stray ESC can't swallow
-Enter or Ctrl-C. Alt+B/F and Ctrl+arrows give `KEY_WORD_LEFT/RIGHT`, Alt+D and Alt+Backspace
+Enter or Ctrl-C. A terminal's answers that are strings (`ESC ]`, `ESC P`, `ESC ^` or `ESC _`, up to
+BEL or `ESC \`) are dropped whole, Enter included. One without an end is given up at Ctrl-C, after
+4096 bytes or after a second, by the time `keys_time()` is told before each byte. Alt+] and the
+like, typed, begin the same way: a string needs a character that answers begin with, read within 100 ms. Alt+B/F and Ctrl+arrows give `KEY_WORD_LEFT/RIGHT`, Alt+D and Alt+Backspace
 (ESC DEL or ESC Ctrl-H) `KEY_WORD_DELETE/BACKSPACE`; other Alt keys are dropped. The line editor
 uses them (line editing, above); the full-screen editor and the pager ignore codes they don't
 know.

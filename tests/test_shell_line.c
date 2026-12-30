@@ -1089,6 +1089,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         fake_held = shell_output_held(sh) ? 1 : 0;
         return true;
     }
+    if (!strcmp(argv[0], "slow300")) {      // a command that takes 300 ms to start
+        fake_now_us += 300000;
+        return true;
+    }
     if (!strcmp(argv[0], "logout")) {       // as shell.c's
         shell_logout(sh);
         return true;
@@ -7033,6 +7037,35 @@ TEST(width_change_redraws_the_line) {
     CHECK_EQ(sh.shown.width, 40);
 }
 
+// A terminal's answer that is a string leaves nothing in the line and runs nothing, in one read or
+// many; one without an end gives the keyboard back after a second.
+TEST(a_string_answer_is_not_typed) {
+    start(&io_plain);
+    n_executed = 0;
+    feed("ec\x1b]10;rgb:ff\recho no\r\x1b\\ho a");
+    CHECK_EQ(n_executed, 0);
+    feed("\x1bP1$r");
+    fake_now_us += 200000;
+    feed("echo no\r\x1b\\b\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(!strcmp(executed[0], "echo ab"));
+    feed("\x1b]0;never\r");
+    fake_now_us += 1100000;
+    feed("echo c\r");
+    CHECK_EQ(n_executed, 2);
+    CHECK(!strcmp(executed[1], "echo c"));
+    // A command in the same read, before it, took long: the string is as new as it is.
+    feed("slow300\r\x1b]");
+    feed("10;x\recho no\r\x07");
+    CHECK_EQ(n_executed, 2);
+    feed("\x1b]");                            // Alt+], then a digit when a hand gets to it
+    fake_now_us += 150000;
+    feed("7\r");
+    CHECK_EQ(n_executed, 3);
+    CHECK(!strcmp(executed[2], "7"));
+    shell_end(&sh);
+}
+
 TEST(tab_completes_at_the_cursor) {
     start(&io_crlf);
     type("cat r X");
@@ -12509,6 +12542,7 @@ TEST_MAIN(
     RUN(editing_deletes_and_kills);
     RUN(editing_on_a_wrapped_line);
     RUN(width_change_redraws_the_line);
+    RUN(a_string_answer_is_not_typed);
     RUN(tab_completes_at_the_cursor);
     RUN(history_then_edit_in_the_middle);
     RUN(secret_prompt_ignores_editing_keys);
