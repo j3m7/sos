@@ -75,8 +75,8 @@ static const char *card_unused;         // why the card's approved file isn't us
 static bool undated;                    // the last tls_trust_load()'s
 static uint32_t refused;
 uint32_t cryptoheap_refused(void) { return refused; }
-int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused, bool *undated) {
-    (void)undated;
+int certstore_load(struct WOLFSSL_CTX *ctx, bool dates_ok, const char **unused, bool *is_undated) {
+    (void)is_undated;
     *unused = card_unused;
     (void)dates_ok;
     (void)ctx;
