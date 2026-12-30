@@ -54,12 +54,14 @@ KEYS
                                 again: redo it
 
 NOTES
-    Saving writes <file>.~edit first, then replaces the file with it, so an
-    interrupted save never leaves half a file; after a power cut 'edit <file>'
-    picks the text up from the copy and says so. If two people edit the same
+    Saving writes a copy first, <file>.~save, names it <file>.~edit once it is
+    whole, and then replaces the file with it, so an interrupted save never
+    leaves half a file; after a power cut 'edit <file>' picks a whole copy up
+    from <file>.~edit and says so. If two people edit the same
     file, the last save wins. Text that is only in <file>.~edit (recovered,
     or after "only saved as") is replaced only by a whole newer copy. A
-    <file>.~save is a save that never got its name: look before removing it.
+    <file>.~save is a save that didn't finish, and may be cut short: look
+    before removing it.
 
     Files with CRLF line ends keep them. Control characters, invalid UTF-8 and
     invisible or bidi characters show as '?' and are kept as they are. Wide
