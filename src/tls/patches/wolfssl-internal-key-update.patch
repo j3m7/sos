@@ -1,0 +1,26 @@
+SOS's own change to wolfSSL v5.9.6-stable (not an upstream commit), applied to internal.c.
+
+What it changes: a TLS 1.3 KeyUpdate must be the last message of its record, as the other messages
+before a change of keys are (RFC 8446, section 5.1); another ends the connection (OUT_OF_ORDER_E).
+tests/test_tls_conn.c: a_key_update_ends_its_record.
+
+Drop this once wolfSSL holds KeyUpdate to it too.
+
+--- src/internal.c
++++ src/internal.c
+@@ -14840,6 +14840,7 @@
+                 case hello_retry_request:
+                 case finished:
+                 case end_of_early_data:
++                case key_update:    /* SOS: RFC 8446, section 5.1 */
+                     if (!isLastMsg(ssl, msgSz)) {
+                         WOLFSSL_MSG("Message type is not last in record");
+                         WOLFSSL_ERROR_VERBOSE(OUT_OF_ORDER_E);
+@@ -14854,7 +14855,6 @@
+                 case certificate_verify:
+                 case client_key_exchange:
+                 case certificate_status:
+-                case key_update:
+                 case change_cipher_hs:
+                 case request_connection_id:
+                 case new_connection_id:

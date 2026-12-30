@@ -7,6 +7,7 @@
 
 #include "files/sign.h"
 
+#include "core/heaptag.h"
 #include "core/k256.h"
 #include "sign_fixture.h"
 
@@ -18,6 +19,7 @@ static int spoil;                       // the next signature: 1 wrong, 2 not ma
 
 k1key_result_t __wrap_k1key_sign(const uint8_t *priv, const uint8_t *hash, uint8_t *sig) {
     k1key_result_t r = __real_k1key_sign(priv, hash, sig);
+    CHECK(heap_tag_used(HEAP_FILES) < 12 * 1024);       // the files, not the key's text (4 KB) too
     if (spoil)
         sig[50] ^= 1;
     return spoil == 2 ? K1KEY_FAILED : r;

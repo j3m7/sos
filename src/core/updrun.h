@@ -27,6 +27,8 @@ void updrun_poll(void);
 bool updrun_on_trial(void);
 // Confirming it left its flash sector wrong: still on trial, and a restart might find no image.
 bool updrun_damaged(void);
+// Why a restart someone asks for (`reboot`, `update back`) is refused: it is damaged. NULL if it isn't.
+const char *updrun_no_restart(void);
 // On trial: the seconds until it is given up, and what it waits for (NULL: only for time).
 unsigned updrun_time_left_s(const char **waits_for);
 

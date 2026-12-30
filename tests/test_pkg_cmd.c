@@ -61,6 +61,7 @@ static int make_steps;
 static shell_sub_result_t make_ends;
 static void (*make_does)(void);
 static unsigned makes, makes_stopped;
+static size_t held_at_make;
 static char make_cwd[SHELL_PATH_MAX];
 
 const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
@@ -80,6 +81,7 @@ shell_sub_result_t shell_sub_start(shell_t *s, shell_sub_t *sub, const char *lin
     CHECK(!bigjob_running());                   // free for what the recipes run
     snprintf(make_cwd, sizeof(make_cwd), "%s", s->cwd);
     makes++;
+    held_at_make = heap_tag_used(HEAP_FILES);
     return SHELL_SUB_RUNS;
 }
 
@@ -831,6 +833,44 @@ TEST(what_is_typed) {
     run("pkg list");
     HAS("not enough memory");
     CHECK(released());
+}
+
+// A hand-made directory under the package's name stays, also when looking at it fails once.
+TEST(what_cant_be_looked_at_is_not_replaced) {
+    static const fs_err_t with[] = {FS_IO, FS_NOMEM};
+    bool refused = false;
+    for (unsigned w = 0; w < 2; w++) {
+        for (unsigned nth = 1; nth <= 40; nth++) {
+            setup();
+            pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+            fs_mem_put("/var/apps/foil/notes.txt", "mine", 4);
+            fs_mem_fail(FS_MEM_STAT, nth, with[w]);
+            run("pkg install /p/foil-1.0.tgz");
+            fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+            CHECK(holds("/var/apps/foil/notes.txt", "mine") && released());
+            CHECK(failed_calls > 0);
+            refused |= strstr(out, "foil: /var/apps/foil: ") != NULL;
+        }
+    }
+    CHECK(refused);
+}
+
+// Room for what opens no archive isn't room for gzip and the archive's reader.
+TEST(a_removal_needs_no_room_for_archives) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    heap_free_now = 112 * 1024;             // enough for gzip, not for the reader beside it
+    run("pkg install -f /p/foil-1.0.tgz");
+    HAS("not enough memory: needs ");
+    CHECK(released());
+    heap_free_now = 95 * 1024;
+    failed_calls = 0;
+    run("pkg remove foil");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!holds("/var/apps/foil/foil.lua", "return 1\n") && released());
+    heap_free_now = 300 * 1024;
 }
 
 // --- stopped at every step -------------------------------------------------------------------------
@@ -1884,6 +1924,11 @@ TEST(signed_here) {
     sign_with("pkg build -s k /p/foil", "a passphrase");
     CHECK(failed_calls == 0 && makes == 1 && released());
     HAS("signed by alice@sos");
+    // While make runs, an hour maybe, a signed build holds the open key and room for the signature, not more.
+    size_t signing = held_at_make;
+    make_steps = 3;
+    run("pkg build -f /p/foil");
+    CHECK(failed_calls == 0 && makes == 2 && signing > held_at_make && signing - held_at_make < 2048);
 }
 
 TEST(not_signed_and_why) {
@@ -2125,7 +2170,9 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
-          RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
+          RUN(what_cant_be_looked_at_is_not_replaced);
+    RUN(a_removal_needs_no_room_for_archives);
+    RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);

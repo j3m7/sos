@@ -308,8 +308,12 @@ refusal before any change (the budget's hook, a name that exists) leaves the car
 next mount clears it. Since lwext4 drops some results (a flush's, among others), a call can
 return `EOK` after its writes were refused: the caller reads `write_error` after each call, and
 lets the mount go with `ext4_umount_drop()` (below) if it is set. `ext4_umount()` does the same
-itself when the device refuses writes, and returns `EROFS`: it would otherwise fail halfway and
-leave the mount registered.
+itself when the device refuses writes (it returns `EROFS`), and when the card fails the
+superblock's write, its last one (it returns that error): it would otherwise fail halfway and leave
+the mount registered.
+The next `ext4_mount()` took that one for its own, whatever card was in by then, and wrote the old
+card's superblock to it. A volume that isn't mounted is `ENODEV`. Offer upstream: letting go on
+that failure. The test is `an_unmount_whose_writes_fail_lets_go` in `tests/test_fs_ext4.c`.
 
 A full card mustn't count as an error. A create allocated its inode before finding no block for
 the directory or the parent's growth, so `ENOSPC` came after a change and the card would refuse
@@ -734,6 +738,31 @@ more memory before a call that splits.
 The buffer in which a split sorts the names is one block, as the names' offsets take the place of
 pointers: it was a third larger on a 64-bit machine, more than any block the backend holds for a
 call.
+
+### `src/ext4_dir_idx.c`: a full leaf is divided with the new name counted (`ext4_dir_dx_split_data()`)
+
+SOS's fix, a candidate for upstream.
+
+A leaf of a directory's index was divided where its names, in hash order, pass half of a block. A leaf
+can be too full for a name with less than that in it: after deletions its free bytes lie between the
+names, and none of the gaps is long enough. No place was found then, all names were copied to the new
+block, and they stayed in the old one as well: each was in the directory twice, though a listing
+showed it once, and the directory couldn't be removed once it was emptied. (The search also read
+the hash before the first one.) `sd check` finds such a directory ("a link count of 1, and 2 names
+found"), and `e2fsck` repairs it.
+
+The new name is now one of those that are divided, and the leaf is divided where the two parts are
+nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
+names of any length in blocks of 1 KB or more. The division also says which block the new name goes
+to. A leaf whose names are all gone, but whose empty entries are each too short (`e2fsck` clears names
+in place), isn't divided: it becomes one empty entry.
+
+`ext4_dir_dx_add_entry()` returned success when the name found no room after the division, which
+could happen in blocks of 1 KB. It now returns the first error, and gives all its blocks back.
+
+`tests/test_ext4_dir_names.c`: names of 1 to 255 bytes that come and go in one directory, in blocks
+of 4 KB and 1 KB, with the real hash (judged by `sd check` and `e2fsck`) and with one that many names
+share.
 
 ### `src/ext4_fs.c`: the inode search starts anew at a mount (`ext4_fs_init()`)
 

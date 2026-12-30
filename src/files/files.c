@@ -429,6 +429,22 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
     return err == FS_OK ? (int)st.kind : no_name(err) ? DEST_NONE : DEST_UNKNOWN;
 }
 
+// files_install_part_as()'s step before the rename: `part` is private until here. The owner
+// first, then the mode, as fs_take_mode().
+static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_perm_t *from) {
+    unsigned mode = from->mode & 0777u & ~FS_UMASK;
+    if (fs_cred_is_root(who)) {
+        if (from->uid || from->gid) {
+            fs_err_t err = fs_set_owner(who, part, from->uid, from->gid);
+            if (err != FS_OK)
+                return err;
+        }
+    } else if (from->gid != who->gid) {
+        mode = (mode & ~0070u) | (mode & (mode << 3) & 0070u);
+    }
+    return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, part, mode);
+}
+
 // One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
 // file at `dest` gives way in the same change to the card, so the name has the old file or the
 // new one whenever the power goes, and no other name is used on the way. Without it the rename
@@ -445,18 +461,19 @@ static __attribute__((noinline)) int dest_at(const fs_cred_t *who, const char *d
 //   failure (the file is open, isn't the caller's to replace in a sticky directory, the card is
 //   full or failed): a long download isn't thrown away. Why, and where the new file is, are
 //   printed (FILES_KEPT). A look that fails counts as a file there. The .part is private
-//   still, or has the old file's mode and owner already;
+//   still, or has the mode and owner it was to take already;
 // - with `replace` and nothing there: the caller deletes it.
 // The words are fs_strerror()'s.
 // The rename walks to both names, a second or two on a slow card a hundred directories down, so
 // the watchdog is fed before it (after the mode was taken, which is card calls too), and after
 // it for what the caller does next.
-files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
-                                   const char *part, const char *dest, bool replace,
-                                   unsigned fresh, const char **why) {
+// `from` NULL: what `part` takes is the file at `dest`'s, or `fresh`.
+static files_install_t install_part(shell_t *sh, const char *cmd, const char *what,
+                                    const char *part, const char *dest, bool replace,
+                                    unsigned fresh, const files_perm_t *from, const char **why) {
     const fs_cred_t *who = files_cred(sh);
     call_ahead();
-    fs_err_t err = fs_take_mode(who, part, dest, fresh);
+    fs_err_t err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
         call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);
@@ -477,6 +494,18 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     files_say(sh, true, cmd, ": the ", what, " is in ", part, NULL);
     *why = "not replaced";
     return FILES_KEPT;
+}
+
+files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what,
+                                   const char *part, const char *dest, bool replace,
+                                   unsigned fresh, const char **why) {
+    return install_part(sh, cmd, what, part, dest, replace, fresh, NULL, why);
+}
+
+files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what,
+                                      const char *part, const char *dest, bool replace,
+                                      const files_perm_t *from, const char **why) {
+    return install_part(sh, cmd, what, part, dest, replace, 0, from, why);
 }
 
 // --- users and groups by name (without modes.c) ---------------------------------------------------
@@ -678,14 +707,33 @@ typedef struct {
                                 // against it, never the shell's current one (jobs.md §3)
     int n, next;                // sources names[0 .. n), the destination names[n]
     files_hold_t hold;          // the files hold (files.h), given back at the end
+    bool keep;                  // -n: nothing that is there is replaced
+    uint32_t moved[8];          // the sources that moved, a bit each
 } mv_job_t;
 
-static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, bool many) {
+#define MV_MARKS 256            // sources moved[] has a bit for
+
+// Whether a source before names[k] that moved, or may have, has `src`'s name: moved into the same
+// directory, what it put there would be replaced, and be nowhere.
+static __attribute__((noinline)) bool mv_name_taken(const mv_job_t *j, int k, const char *src) {
+    char other[PATH_LEN];
+    for (int i = 0; i < k; i++)
+        if ((i >= MV_MARKS || (j->moved[i / 32] >> (i % 32) & 1u)) &&
+            path_resolve(j->dir, j->names[i], other, sizeof(other)) &&
+            !strcmp(path_basename(other), path_basename(src)))
+            return true;
+    return false;
+}
+
+// Source `k` of the job; true if it moved.
+static bool mv_one(shell_t *sh, mv_job_t *j, int k) {
+    const char *cwd = j->dir, *a = j->names[k], *b = j->names[j->n];
+    bool many = j->n > 1, keep = j->keep;
     char src[PATH_LEN], dst[PATH_LEN];
     if (!path_resolve(cwd, a, src, sizeof(src))) {
         files_say(sh, true, "mv: ", a, ": path too long", NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     // Nothing is moved by the name "." or "..": `mv d/typo/.. x` would move d.
     fs_err_t as_typed = path_ends_in_dots(a) ? FS_INVAL : asdir_check(files_cred(sh), a, src);
@@ -694,12 +742,24 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
                   as_typed == FS_INVAL ? "'.' and '..' can't be moved" : fs_strerror(as_typed),
                   NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     samepath_t same;
     samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
     if (!dest_for(sh, "mv", cwd, src, b, many, dst, &same, &ss))
-        return;
+        return false;
+    if (many && mv_name_taken(j, k, src)) {
+        // As GNU mv: "will not overwrite just-created".
+        files_say(sh, true, "mv: ", a, ": not moved over ", dst, ", moved there just now", NULL);
+        shell_job_failed(sh);
+        return false;
+    }
+    // -n: a name that is taken is left, and that is no failure (as GNU mv). A missing source
+    // still is one, and so is a directory into itself.
+    if (keep && ss.found &&
+        (same == SAMEPATH_APART || (same == SAMEPATH_SAME && ss.st.kind != FS_KIND_DIR)) &&
+        kind_at(files_cred(sh), dst) >= 0)
+        return false;
     files_note_change(sh, src);
     files_note_change(sh, dst);
     // A directory moved into itself would be lost (FatFs did so, #492; the layer refuses it as
@@ -709,7 +769,7 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
     if (refused) {
         files_say(sh, true, "mv: ", a, ": ", refused, NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
     // A directory someone works in, as rm refuses it: this shell's working directory or one
     // above it (`mv ../* /x` from /a/b), another shell's, a running script's.
@@ -720,15 +780,25 @@ static void mv_one(shell_t *sh, const char *cwd, const char *a, const char *b, b
         files_say(sh, true, "mv: ", a, ": ", refused, who ? " (" : "", who ? who : "",
                   who ? ")" : "", NULL);
         shell_job_failed(sh);
-        return;
+        return false;
     }
-    fs_err_t err = fs_rename(files_cred(sh), src, dst, 0);
+    // A file at dst is replaced by the one rename, so that a cut or a failure leaves the old file
+    // or the new one there. Nothing is asked, also for a file without write permission: it is the
+    // directory's permission that counts (GNU mv asks then, only at a terminal). With -n the
+    // rename itself refuses a name taken since the look above.
+    fs_err_t err = fs_rename(files_cred(sh), src, dst, keep ? 0 : FS_RENAME_REPLACE);
+    if (keep && err == FS_EXIST)
+        return false;
     if (err != FS_OK) {
         // Both sides: a missing source and a taken destination fail here alike; dst is
         // resolved, so a move into a directory shows the name it would have taken.
-        files_say(sh, true, "mv: ", a, " to ", dst, ": ", fs_strerror(err), NULL);
+        // FS_EXIST: a directory onto a directory, empty or not: the layer replaces files only.
+        files_say(sh, true, "mv: ", a, " to ", dst, ": ",
+                  err == FS_EXIST ? "a directory is there, and mv replaces none" : fs_strerror(err),
+                  NULL);
         shell_job_failed(sh);
     }
+    return err == FS_OK;
 }
 
 static bool mv_step(shell_t *sh, void *arg, bool cancel) {
@@ -741,8 +811,9 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
          k++) {
         if (!shell_job_room(sh, 3 * PATH_LEN))
             return true;                    // wait for the client to read
-        const char *a = j->names[j->next++];
-        mv_one(sh, j->dir, a, j->names[j->n], j->n > 1);
+        int at = j->next++;
+        if (mv_one(sh, j, at) && at < MV_MARKS)
+            j->moved[at / 32] |= 1u << (at % 32);
     }
     if (stop) {
         not_reached(sh, "mv", stop, j->n - j->next, "source", "sources");
@@ -756,7 +827,25 @@ static bool mv_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void cmd_mv(shell_t *sh, int argc, char **argv) {
-    if (!path_args(sh, argc, argv, 2, argc - 1, "mv <from> <to>, mv <from>... <dir>") ||
+    static const char usage[] = "mv [-fn] <from> <to>, mv [-fn] <from>... <dir>";
+    bool keep = false;                      // of -f and -n the last one counts, as GNU mv's
+    int skip = 0;
+    while (skip + 1 < argc && argv[skip + 1][0] == '-' && argv[skip + 1][1]) {
+        const char *o = argv[++skip];
+        if (!strcmp(o, "--"))
+            break;
+        while (*++o) {
+            if (*o != 'f' && *o != 'n') {
+                shell_eprintf(sh, "usage: %s\n", usage);
+                shell_job_failed(sh);
+                return;
+            }
+            keep = *o == 'n';
+        }
+    }
+    argc -= skip;
+    argv += skip;                           // the paths start at argv[1] again
+    if (!path_args(sh, argc, argv, 2, argc - 1, usage) ||
         !sources_fit(sh, "mv", argc, argv))
         return;
     mv_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
@@ -769,6 +858,7 @@ static void cmd_mv(shell_t *sh, int argc, char **argv) {
     }
     j->names = copy;
     j->n = argc - 2;
+    j->keep = keep;
     snprintf(j->dir, sizeof(j->dir), "%s", sh->cwd);
     job_start(sh, mv_step, j, &j->hold);
 }
@@ -1302,7 +1392,7 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
     complete_dir_t r = COMPLETE_DIR_ALL;
     fs_stat_t st;
     for (unsigned n = 0;; n++) {
-        if (fs_readdir(&d, &st) != FS_OK || !st.name[0])
+        if (fs_readdir_name(&d, &st) != FS_OK || !st.name[0])     // no inode read: names only
             break;
         if (n == TAB_DIR_MAX) {
             r = COMPLETE_DIR_PART;
