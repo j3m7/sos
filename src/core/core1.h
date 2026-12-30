@@ -162,7 +162,10 @@ extern core1_pulse_t core1_pulse;
 // core1_stack_take() comes first, before the client looks at what the heap has left
 // (core1_mem_fits()): it takes core 1's stack if core 1 is parked, false when it can't be had.
 // core1_memory_give() gives that back too when core 1 wasn't launched on it.
+// The places take theirs with core1_places_stack_take(): it has another size (core/core1_places.h). Core 1 idle on the
+// other's is parked first.
 bool core1_stack_take(void);
+bool core1_places_stack_take(void);
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want);
 void core1_memory_give(void);
 // Core 0, before it reads `len` bytes at an address the running task gave it: all of them are in
@@ -242,9 +245,19 @@ unsigned core1_resets(unsigned *no_limit);
 
 // Is core 1 up (launched on its stack), not parked?
 bool core1_up(void);
-// Deepest use of core 1's stack by the running or last task, in bytes; 0 before the first. Kept
-// while core 1 is parked. The last task's kind, or NULL before the first.
-size_t core1_stack_peak(void);
-const char *core1_stack_peak_kind(void);
+// How deep the running or last task went into core 1's stack, in bytes. Kept while core 1 is parked. For the places in
+// two parts, as each has its own limit: `peak` of the loop's, and `place_peak` of the place's that went deepest.
+typedef struct {
+    size_t peak, size;                  // peak 0: nothing has run yet
+    size_t place_peak, place_size;      // place_size 0: the task had no places
+    const char *kind;
+} core1_stack_use_t;
+core1_stack_use_t core1_stack_use(void);
+// Of the two parts the one nearer to its limit.
+static inline size_t core1_stack_peak(const core1_stack_use_t *u, size_t *size) {
+    bool place = u->place_peak * u->size > u->peak * u->place_size;
+    *size = place ? u->place_size : u->size;
+    return place ? u->place_peak : u->peak;
+}
 
 #endif

@@ -145,3 +145,9 @@ const ip4_addr_t *sos_ip4_gateway(const struct netif *n, const ip4_addr_t *dest)
     gateway.addr = lwip_htonl(route_gateway(&t, route_out_number(n), lwip_ntohl(dest->addr)));
     return ip4_addr_isany_val(gateway) ? NULL : &gateway;
 }
+
+bool route_out_subnet(const struct netif *n, uint32_t *address, uint8_t *prefix) {
+    *address = lwip_ntohl(netif_ip4_addr(n)->addr);
+    *prefix = (uint8_t)__builtin_popcount(netif_ip4_netmask(n)->addr);
+    return *address != 0;
+}

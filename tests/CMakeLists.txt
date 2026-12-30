@@ -262,12 +262,12 @@ if (DEFINED PICO_SDK_PATH AND EXISTS ${LWIP_HOST_ROOT}/src/core/tcp_in.c)
     # The DHCP server's socket on the board's own network.
     add_executable(test_ap_dhcp test_ap_dhcp.c ${SOS_ROOT}/src/net/ap_dhcp.c ${SOS_ROOT}/src/net/dhcpd.c
         ${SOS_ROOT}/src/net/ap_dns.c ${SOS_ROOT}/src/net/dns_relay.c ${SOS_ROOT}/src/net/dnsd.c
-        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     target_include_directories(test_ap_dhcp PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_ap_dhcp PRIVATE lwip_host)
     add_test(NAME ap_dhcp COMMAND test_ap_dhcp)
     # src/net/route_out.c, the routes in place of lwIP's own choice.
-    add_executable(test_route_out test_route_out.c)
+    add_executable(test_route_out test_route_out.c ${SOS_ROOT}/src/net/ap_conf.c)
     target_include_directories(test_route_out PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_route_out PRIVATE lwip_host)
     add_test(NAME route_out COMMAND test_route_out)
@@ -1231,6 +1231,8 @@ if (BASH_EXE)
     add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
     # tools/board/provision-board.py against a board in memory: what it sends, refuses and trusts.
     add_test(NAME provision_board COMMAND python3 ${SOS_ROOT}/tools/test/provision-board-test.py)
+    # tools/board/beside.py against a board in memory, and the watcher scripts with each check spoiled.
+    add_test(NAME board_beside COMMAND python3 ${SOS_ROOT}/tools/test/beside-test.py)
     # tools/board/bench.py: the comparison's verdicts, the test data, the guards before a run.
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
