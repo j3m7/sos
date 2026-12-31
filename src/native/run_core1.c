@@ -17,27 +17,13 @@
 #include "core/core1_places.h"
 #include "core/fault.h"
 
-// load_fix(), alone in its section (load_fix.c), and after it the call it returns to.
+// load_fix(), alone in its section, and in it the call it returns to (load_fix.c).
 extern const uint8_t __start_native_fix[], __stop_native_fix[];
-#define SVC_0 0xdf00u                   // svc #0
+extern const uint8_t native_fix_back[];
 #define CLEAR_STEP (64 * 1024u)
 
-static uint32_t fix_bytes(void) {
-    return (uint32_t)((uintptr_t)__stop_native_fix - (uintptr_t)__start_native_fix);
-}
-
-static uint32_t fix_len(void) {
-    return (fix_bytes() + 3) & ~3u;
-}
-
-uint32_t native_fix_size(void) {
-    return fix_len() + 4;
-}
-
-void native_fix_copy(uint8_t *to) {
-    memcpy(to, __start_native_fix, fix_bytes());
-    uint32_t back = SVC_0 << 16 | SVC_0;
-    memcpy(to + fix_len(), &back, 4);
+core1_span_t native_fix_at(void) {
+    return (core1_span_t){ (uint32_t)(uintptr_t)__start_native_fix, (uint32_t)(uintptr_t)__stop_native_fix };
 }
 
 // Until core 0 has done something, or asks for a stop.
@@ -206,19 +192,23 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     __isb();                            // the code was written as data
 
     // The addresses, put in by load_fix() as the program would run. Its description lies on the stack,
-    // and the first call is its end: the program's own code hasn't run.
+    // and the first call is its end: the program's own code hasn't run. The program never sees the routine's region.
     uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
     load_fix_t *f = (load_fix_t *)(uintptr_t)top;
     *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
-    begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[4]){ top }, 0);
+    begin(t, (uint32_t)(uintptr_t)load_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
     if (!go(p, t, &end))
         return end;
     if (*(uint32_t *)(uintptr_t)t->regs.psp)
         return NATIVE_DAMAGED;
+    uint32_t r9 = f->r9;                // the box may have written anything here: a register of its own, which nothing else reads
+    if (!box_regions(&p->table, &l->mem, (core1_span_t){0}))
+        return NATIVE_BAD_CHIP;         // never: it was made with one more
+    core1_place_table(p);
     if (!clear(p, l->stack_low, l->stack_top))
         return NATIVE_STOPPED;
 
-    begin(t, l->entry, l->stack_top, 0, (uint32_t[4]){ t->argc, t->argv, t->envp, p->doubles ? SOS_HAS_DOUBLES : 0 }, l->table_at);
+    begin(t, l->entry, l->stack_top, 0, (uint32_t[4]){ t->argc, t->argv, t->envp, p->doubles ? SOS_HAS_DOUBLES : 0 }, r9);
     for (;;) {
         if (core1_place_leaves(p))
             return NATIVE_STOPPED;

@@ -433,7 +433,7 @@ has a fuzzer from its first PR.
 
 | Region | Contents |
 |---|---|
-| Code | code, PLT, the fix-up routine |
+| Code | code, PLT |
 | Data | constants, data, `.bss`, GOT, the file's tables until they are used, heap, stack |
 
 **Refused:**
@@ -479,10 +479,14 @@ thing that runs, unprivileged, under the program's own MPU table. In the format'
 An offset into **code** counts from the start of the code, PLT included. An offset into **data**, of a value
 or of the place to patch, counts from the start of the constants. A place needn't be on a word: a pointer
 in a packed structure isn't. A code address has its Thumb bit already. A local relocation names
-its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables, sets r9 and jumps
-to the entry. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
+its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables and gives back r9, with which
+privileged code starts the program. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
 would. It checks its bounds all the same, to say "damaged" and not "fault".
-- **It may use nothing outside itself**, not even a `memcpy` the compiler puts in: the firmware's code
+- **It runs in flash, where it lies in the firmware**, and isn't copied. For it alone the program's table has a third region, read and
+  run, over exactly its section (`native_fix`, whole lines of 32 bytes, filled with `udf`). Privileged code takes that region away
+  again when the routine has ended, before the program's first instruction, and a program that faults or is stopped inside the
+  routine never gets there. The routine's last instruction is a call, so it ends in privileged code whatever it found.
+- **It may use nothing outside itself**, not even a `memcpy` the compiler puts in: the rest of the firmware's code
   can't be reached from the box. The build checks that its object refers to nothing else.
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
@@ -490,7 +494,7 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
 `FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
 clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
 straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, a block of the file
-at a time (a read across two blocks takes three card commands instead of one), with the routine and the
+at a time (a read across two blocks takes three card commands instead of one), with the
 arguments, and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or
 its memory meanwhile, and a stop works as at any other time.
 

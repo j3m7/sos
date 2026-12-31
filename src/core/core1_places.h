@@ -43,6 +43,7 @@ struct core1_held;
 struct core1_place {
     struct core1_held *held;            // core 0's alone: what it knows of it (below)
     // Core 0 writes these before CORE1_START, and nothing of it but `stop`, `news` and `mark` until CORE1_DONE.
+    // (Its own code may change `table`: core1_place_table().)
     void (*entry)(core1_place_t *p);    // on core 1, on the place's own stack; returns when its program is over
     void *arg;
     core1_regions_t table;              // the MPU's, while it is its turn
@@ -122,6 +123,9 @@ void core1_place_wait(core1_place_t *p, uint64_t until);
 // `mark` not set, `look_at` has come or there is a stop its own code hasn't seen. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
+
+// Its own code has changed its `table`: the MPU has the new one before anything of its program runs again.
+void core1_place_table(core1_place_t *p);
 
 // It has long work of its own to do: another place has its turn first if that is due.
 void core1_place_pause(core1_place_t *p);

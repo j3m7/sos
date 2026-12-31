@@ -100,8 +100,7 @@ typedef struct {
 
 void native_entry(core1_place_t *p);    // core 1, in the program's place; `arg` is its native_task_t
 
-// The bytes of code load_layout() has to leave room for, and those bytes put at `to` (core 0).
-uint32_t native_fix_size(void);
-void native_fix_copy(uint8_t *to);
+// Where load_fix() lies in the firmware, for the table of a start: whole regions' lines with nothing else in them.
+core1_span_t native_fix_at(void);
 
 #endif

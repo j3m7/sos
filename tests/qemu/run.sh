@@ -10,12 +10,13 @@ out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
 # The examples and the programs that try to get out, as files, and the list of them: by GCC always, and by our compiler
-# when SOS_TCC says where it is (sdk/README.md).
-make_programs() {
-    local dir=$out/programs c level f name
+# when SOS_TCC says where it is (sdk/README.md). SOS_TCC_TWO: one that makes files in two parts (-mfdpic). The two lie
+# far apart here (LOAD_APART), as nothing else would show an address taken from the wrong one. One such file is always there.
+make_programs() {      # <what the names of all it makes begin with>
+    local dir=$1.programs c level f name
     mkdir -p "$dir"
-    for c in "$root"/sdk/examples/{hello,tables,doubles,args}.c \
-             "$root"/sdk/tests/hostile/{bad_calls,bad_spans,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,run_data,loop,flood}.c; do
+    for c in "$root"/sdk/examples/{hello,tables,pointers,doubles,args}.c \
+             "$root"/sdk/tests/hostile/{bad_calls,bad_spans,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,write_constant,run_data,loop,flood}.c; do
         name=$(basename "$c" .c)
         for level in -O0 -O2; do
             [ "$name$level" != dirty-O0 ] || continue       # over a minute here
@@ -23,8 +24,10 @@ make_programs() {
             [ "$name$level" != tables-O2 ] || ! command -v ld.lld > /dev/null ||     # LLVM's linker: more parts, in another order
                 "$root/sdk/tools/gcc.sh" "$level" -fuse-ld=lld "$c" -o "$dir/$name.lld$level"
             [ -z "${SOS_TCC:-}" ] || "$root/sdk/tools/cc.sh" "$SOS_TCC" "$level" "$c" -o "$dir/$name.tcc$level"
+            [ -z "${SOS_TCC_TWO:-}" ] || "$root/sdk/tools/cc.sh" "$SOS_TCC_TWO" "$level" "$c" -o "$dir/$name.two$level"
         done
     done
+    cp "$root/tests/data/native/tables-two.elf" "$dir/tables.kept"
     {
         echo '.section .rodata.programs,"a"'
         for f in "$dir"/*; do
@@ -34,12 +37,13 @@ make_programs() {
         echo '.balign 4'
         echo '.global programs_end'
         echo 'programs_end:'
-    } > "$out/programs.body"
-    printf '.section .rodata.list,"a"\n.balign 4\n.global programs\nprograms:\n' | cat - "$out/programs.body" > "$out/programs.S"
+    } > "$1.body"
+    printf '.section .rodata.list,"a"\n.balign 4\n.global programs\nprograms:\n' | cat - "$1.body" > "$1.S"
 }
 
 build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots, programs or nmi0 to nmi5>
-    local src=$root/src elf=$out/$2.elf more=() file=$3
+    local src=$root/src elf=$out/$2.elf more=() file=$3 native=$root/src/native
+    [ ! -f "$1/run_core1.c" ] || native=$1      # without()'s
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
         more=("$1/core1_user.c" ../stub_core1_clear.c "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u
@@ -63,8 +67,8 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         more=("-DCASE=${3#nmi}")
         file=nmi
     elif [ "$3" = programs ]; then
-        make_programs
-        more=("$out/programs.S" "$src"/native/{run_core1,run_call,box_check,load,load_elf,load_fix}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1)
+        make_programs "${elf%.elf}"
+        more=("${elf%.elf}.S" "$native"/{run_core1,box_check,load_fix}.c "$src"/native/{run_call,load,load_elf}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1 -DLOAD_APART=36864u)
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
         -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST \
@@ -95,7 +99,7 @@ fp_heap() {             # <the directory of lua_fp_heap.c>
 without() {             # <name> then, once or more: <file> <this> <what to put in its place>
     local dir=$out/$1
     mkdir -p "$dir"
-    cp "$root"/src/core/{core1_box,fault,core1_user,core1_turns}.c "$dir/"
+    cp "$root"/src/core/{core1_box,fault,core1_user,core1_turns}.c "$root"/src/native/{run_core1,box_check,load_fix}.c "$dir/"
     python3 - "$dir" "${@:2}" <<'PY'
 import sys
 dir, *rest = sys.argv[1:]
@@ -217,7 +221,17 @@ repairs)
     w the-time-before-the-start core1_turns.c 'if (p->state == CORE1_START)        //' 'if (0) //'
     w the-time-from-nothing core1_turns.c $'p->used = 0;\n' ''
     w the-table-taken-back core1_turns.c $'core1_mpu_own();\n        ready = NULL;' ''
+    w a-table-that-changes core1_turns.c $'if (ready == p)                     // else it is loaded with the next turn\n        core1_mpu_box(&p->table);' '(void)p;'
     w the-limit-lifted core1_turns.c $'"msr msplim, r0\\n"' ''
+    test=programs
+    w the-routines-region box_check.c 'core1_regions_add(t, routine, CORE1_MAY_USER | CORE1_MAY_RUN);' '(void)routine;'
+    w the-routines-region-taken-back run_core1.c 'box_regions(&p->table, &l->mem, (core1_span_t){0})' 'box_regions(&p->table, &l->mem, native_fix_at())'
+    w the-mpu-told-of-it run_core1.c 'core1_place_table(p);' ''
+    w the-routines-answer run_core1.c 'if (*(uint32_t *)(uintptr_t)t->regs.psp)' 'if (0)'
+    w the-routines-r9 run_core1.c 'uint32_t r9 = f->r9;' 'uint32_t r9 = l->table_at;'
+    w no-23-in-two-parts load_fix.c 'e.two ? R_ARM_WITH_CODE : R_ARM_RELATIVE' 'e.two && again(kind) != R_ARM_RELATIVE ? R_ARM_WITH_CODE : R_ARM_RELATIVE'
+    w the-datas-base load_fix.c 'to->v += e.data_base;' 'to->v += e.base;'
+    [ -z "${SOS_TCC_TWO:-}" ] || w a-descriptors-r9 load_fix.c 'to[1].v = f->r9;' ''
     test=slots
     w the-end-on-the-loops-stack core1_turns.c $'static void __attribute__((noreturn)) first(void) {' $'static void ended(core1_place_t *p);\nstatic void __attribute__((noreturn)) first(void) {' core1_turns.c '    p->over = true;' '    ended(p);'
     w the-slot-last core1_turns.c $'    p->state = CORE1_DONE;\n' '' core1_turns.c $'    core1_wake();\n}' $'    p->state = CORE1_DONE;\n    core1_wake();\n}'

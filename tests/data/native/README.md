@@ -4,3 +4,6 @@ optimisation in their names. Made there with `tools/cc.sh` and the TinyCC fork m
 
 The `.elf` files are for `test_native_elf` and the other tests of the loader, and the corpus of `fuzz_native_elf`: hello.c and
 tables.c at -O2, args.c at -O0, of `sdk/examples`, made with `sdk/tools/gcc.sh` and GCC 16.2.
+
+`tables-two.elf` is one in two parts (OS/ABI 65): tables.c at -O2 by our compiler with `-mfdpic` (`sdk/tools/cc.sh`). It is there so that
+the tests of the loader have such a file wherever they run; `SOS_TCC_TWO` gives `tests/qemu/run.sh` more of them.

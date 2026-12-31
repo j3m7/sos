@@ -19,7 +19,6 @@
 #endif
 
 #define BASE    0x11200000u             // the arena, as a program would see it
-#define ROUTINE 300u
 #define ARGS    512u
 
 // The header's fields, by where they are.
@@ -68,7 +67,7 @@ static const char *lay_in(uint32_t bytes) {
     uint32_t len, arch_at = load_more_at(file, file_len, &len, &why);
     if (!arch_at)
         return why;
-    return load_layout(&l, file, file + arch_at, file_len, (core1_span_t){ BASE, BASE + bytes }, ROUTINE, ARGS);
+    return load_layout(&l, file, file + arch_at, file_len, (core1_span_t){ BASE, BASE + bytes }, ARGS);
 }
 
 static const char *lay(void) {
@@ -99,7 +98,7 @@ TEST(hello) {
     CHECK_EQ(l.mem.data.end, BASE + sizeof arena);
     CHECK_EQ(l.mem.code.end % 32, 0);
     CHECK(in(l.mem.code, l.entry) && (l.entry & 1));
-    CHECK(in(l.mem.code, l.routine_at) && l.routine_at % 8 == 0 && l.mem.code.end - l.routine_at >= ROUTINE);
+    CHECK(l.mem.code.end - BASE - l.piece[LOAD_TEXT].len < 32);
     CHECK_EQ(l.stack_top, BASE + sizeof arena - ARGS);
     CHECK_EQ(l.stack_top - l.stack_low, LOAD_STACK);
     CHECK(l.heap <= l.stack_low);
@@ -245,7 +244,7 @@ TEST(each_field_spoiled) {
     CHECK(says(lay(), DAMAGED));
     read_file("tables-O2");
     CHECK(load_layout(&l, file, file + get(file + ARCH_AT), file_len, (core1_span_t){ BASE, BASE - 4096 },
-                      ROUTINE, ARGS) != NULL);
+                      ARGS) != NULL);
     file_len = 100;
     CHECK(says(lay(), NOT_OURS));
     read_file("tables-O2");
@@ -346,29 +345,29 @@ TEST(heap_wishes) {
         for (size_t i = 0; i < sizeof HEAPS / sizeof *HEAPS; i++)
             for (int k = 0; k < 4; k++) {
                 read_file(FILES[f]);
-                CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), 0);       // it asks for nothing
+                CHECK_EQ(load_wish(file, file, file_len, ARGS, MB8), 0);       // it asks for nothing
                 put32(HEAP, HEAPS[i]);
                 put32(STACK, k & 1 ? 10001 : 0xFFFFFFFF);
                 if (k & 2) {
                     put32(DATA_ALIGN, 4096);
                     put32(DATA_PHASE, 8);
                 }
-                uint32_t n = load_wish(file, file, file_len, ROUTINE, ARGS, MB8);
+                uint32_t n = load_wish(file, file, file_len, ARGS, MB8);
                 CHECK(n && n % 4096 == 0 && n <= sizeof arena);
                 CHECK(!lay_in(n));
                 CHECK(l.stack_low - l.heap >= HEAPS[i] && l.stack_low - l.heap < HEAPS[i] + 16384);
             }
     read_file("hello-O2");
     put32(HEAP, 0xFFFFFFFE);
-    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), MB8);
+    CHECK_EQ(load_wish(file, file, file_len, ARGS, MB8), MB8);
     put32(CODE, 0xFFFFFFFF);
     put32(BSS, 0xFFFFFFFF);
     put32(DATA_RELOCS, 0xFFFFFFFF);
-    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), MB8);
+    CHECK_EQ(load_wish(file, file, file_len, ARGS, MB8), MB8);
     file[VERSION] = 5;
-    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), 0);
+    CHECK_EQ(load_wish(file, file, file_len, ARGS, MB8), 0);
     file[0] = 'Z';
-    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), 0);
+    CHECK_EQ(load_wish(file, file, file_len, ARGS, MB8), 0);
 }
 
 // Constants followed by data that asks for an alignment: data gets it, and stays their neighbour.

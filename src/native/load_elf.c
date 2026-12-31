@@ -36,6 +36,7 @@ enum { RUN = 1, WRITE = 2 };
 #define EABI        0xff000000u
 #define EABI5       0x05000000u
 #define ALIGN_MOST  4096u
+#define FDPIC       65u                 // the OS/ABI of files in two parts: code and constants, and what is written
 
 #define DAMAGED "the program file is damaged"
 #define NOT_OURS "the program isn't built for SOS"
@@ -59,7 +60,7 @@ static const char *header(elf_t *h, const uint8_t *head, uint64_t file) {
         return "the program file is too large";
     if (h->bits != 1 || h->order != 1 || h->machine != ARM || (h->flags & EABI) != EABI5)
         return "not a program for this board";
-    if (h->abi)
+    if ((h->abi && h->abi != FDPIC) || h->abi_version)
         return NOT_OURS;
     if (h->type != SHARED_KIND)
         return "the program can't be moved: link it with -pie";
@@ -155,7 +156,7 @@ static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64
         return DAMAGED;
     if (!written)                       // no data at all: its region starts after the code
         p->data = p->data_file = p->data_end = (uint32_t)up(p->text, CORE1_REGION_STEP);
-    if ((p->data & ~(CORE1_REGION_STEP - 1)) < p->text)
+    if (h->abi != FDPIC && (p->data & ~(CORE1_REGION_STEP - 1)) < p->text)
         return "the program's data is too close to its code: link it with -z max-page-size=32";
     // The dynamic section, which the fix-up reads, is whole in one piece of the file.
     bool in_one = !p->dynamic_len;
@@ -164,25 +165,32 @@ static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64
                             p->dynamic_len <= p->piece[i].len - (p->dynamic - p->piece[i].to));
     if (p->dynamic % 4 || p->dynamic_len % 8 || !in_one)
         return DAMAGED;
+    if (h->abi == FDPIC && (!p->dynamic_len || p->dynamic >= p->text))
+        return DAMAGED;                 // it says where r9 is, and copies of a program can share it
     if (p->stack < LOAD_STACK_MIN)
         p->stack = LOAD_STACK_MIN;
     return NULL;
 }
 
-uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t routine, uint32_t args, uint32_t most) {
+static uint32_t region_of(uint32_t at) { return at & ~(CORE1_REGION_STEP - 1); }
+
+uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t args, uint32_t most) {
     elf_t h;
     note_t n;
     parts_t p;
     if (header(&h, head, file) || note(&n, more) || parts(&p, &h, head, file) || !n.heap)
         return 0;
     // elf_layout()'s parts, and what the alignment can cost.
-    uint64_t all = (uint64_t)routine + p.align + p.data_end + n.heap + p.stack + args + 64;
+    uint64_t program = p.data_end;
+    if (h.abi == FDPIC)
+        program = up(p.text, CORE1_REGION_STEP) + LOAD_APART + p.align + (p.data_end - region_of(p.data));
+    uint64_t all = p.align + program + n.heap + p.stack + args + 64;
     all = up(all, 4096);
     return all < most ? (uint32_t)all : most;
 }
 
 const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, core1_span_t arena,
-                       uint32_t routine, uint32_t args) {
+                       uint32_t args) {
     elf_t h;
     note_t n;
     parts_t p;
@@ -194,9 +202,17 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
     if (why)
         return why;
 
-    // The arena: the routine, then the program as it was linked, heap, stack, arguments.
-    uint64_t base = up((uint64_t)arena.start + routine, p.align);
-    uint64_t heap = up(base + p.data_end, 8);
+    // The arena: the program as it was linked, heap, stack, arguments. One in two parts: its second begins right behind
+    // the first, whatever distance the file has, and as far into an alignment as there.
+    uint64_t base = up(arena.start, p.align);
+    uint32_t data_base = (uint32_t)base;
+    uint64_t data_region = base + region_of(p.data);
+    if (h.abi == FDPIC) {
+        uint64_t behind = base + p.text + LOAD_APART;
+        data_base = (uint32_t)up(behind - region_of(p.data), p.align);
+        data_region = behind + (uint32_t)(data_base + region_of(p.data) - (uint32_t)behind);    // less than an alignment more
+    }
+    uint64_t heap = up(data_region + (p.data_end - region_of(p.data)), 8);
     uint64_t top = ((uint64_t)arena.end - (args < arena.end ? args : arena.end)) & ~7ull;
     uint64_t stack = up(p.stack, 8);
     if (top < stack || heap > top - stack)
@@ -204,17 +220,15 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
 
     for (unsigned i = 0; i < p.pieces; i++) {
         l->piece[i] = p.piece[i];
-        l->piece[i].to += (uint32_t)base;
+        l->piece[i].to += p.piece[i].to < p.data ? (uint32_t)base : data_base;
     }
-    uint32_t data_region = (uint32_t)(base + p.data) & ~(CORE1_REGION_STEP - 1);
-    l->mem.code = (core1_span_t){ arena.start, data_region };
-    l->mem.data = (core1_span_t){ data_region, arena.end };
-    l->routine_at = arena.start;
+    l->mem.code = (core1_span_t){ arena.start, (uint32_t)data_region };
+    l->mem.data = (core1_span_t){ (uint32_t)data_region, arena.end };
     l->entry = (uint32_t)base + h.entry;
     l->heap = (uint32_t)heap;
     l->stack_low = (uint32_t)(top - stack);
     l->stack_top = (uint32_t)top;
-    l->elf = (load_elf_t){ .base = (uint32_t)base, .dynamic = p.dynamic, .dynamic_len = p.dynamic_len, .text = p.text,
+    l->elf = (load_elf_t){ .base = (uint32_t)base, .data_base = data_base, .two = h.abi == FDPIC, .dynamic = p.dynamic, .dynamic_len = p.dynamic_len, .text = p.text,
                            .data = p.data, .data_file = p.data_file, .data_end = p.data_end };
     return NULL;
 }
