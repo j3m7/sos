@@ -183,7 +183,7 @@ repairs)
     w the-variables-kept core1_turns.c $'    if (was)\n        copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, was->vars.end - was->vars.start);\n' '    (void)was;'
     w the-variables-of-each core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, p->vars.end - p->vars.start);' ''
     w the-variables-of-one-that-is-over core1_turns.c $'    if (loaded == p)\n        loaded = NULL;\n' ''
-    w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->doubles_kept);' ''
+    w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->doubles_kept);' '(void)was;'
     w the-coprocessor-of-each core1_turns.c 'box_doubles_in(p->doubles_kept);' ''
     w the-coprocessor-of-one-that-is-over core1_turns.c $'    if (computes == p)\n        computes = NULL;\n' ''
     w the-coprocessor-without-variables core1_turns.c 'if (!p->doubles || computes == p)' 'if (!p->kept || computes == p)'
