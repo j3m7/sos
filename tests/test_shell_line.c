@@ -1118,11 +1118,7 @@ static void mk_note(const char *path, const char *why) {
 static uint32_t mk_card(void) {
     return 1;
 }
-static bool mk_warn(shell_t *sh, const char *path) {
-    (void)sh, (void)path;
-    return false;
-}
-static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_warn, mk_remove, mk_now,
+static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now,
                                 mk_stopping, shell_now_us, mk_note};
 
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
@@ -10087,7 +10083,7 @@ static int sudo_ran;
 static void sudo_ran_run(shell_t *s, int argc, char **argv) { (void)s, (void)argc, (void)argv; sudo_ran++; }
 static const shell_cmd_t t_dispatch[] = {
     {"fg", NULL, sudo_ran_run, NULL, SHELL_SCREEN}, {"cd", NULL, sudo_ran_run, NULL, 0},
-    {"lua", NULL, sudo_ran_run, NULL, 0}, {0}};
+    {"lua", NULL, sudo_ran_run, NULL, 0}, {"native", NULL, sudo_ran_run, NULL, 0}, {0}};
 static const shell_cmd_t *const sudo_tables[] = {t_dispatch, NULL};
 
 TEST(sudo_is_refused_before_it_asks) {
@@ -10127,7 +10123,7 @@ TEST(sudo_is_refused_before_it_asks) {
     type("time sudo who\r");
     CHECK(!sh.ask.fn);
     // In quotes it passes that look, and the dispatch refuses it when the line runs. A script's line may
-    // `cd`: it has a directory of its own. A program is told it isn't root.
+    // `cd`: it has a directory of its own. A Lua script is told it isn't root.
     static char fg_word[] = "fg", cd_word[] = "cd", lua_word[] = "lua", file[] = "x.lua";
     char *fg_argv[] = {fg_word, NULL}, *cd_argv[] = {cd_word, NULL}, *lua_argv[] = {lua_word, file, NULL};
     sh.job.elevated = SHELL_ELEVATED;
@@ -10139,15 +10135,18 @@ TEST(sudo_is_refused_before_it_asks) {
     CHECK(shell_dispatch(&sh, sudo_tables, 1, cd_argv));
     sh.job.route = NULL;
     CHECK_EQ(sudo_ran, 1);
-    CHECK_LACKS("sudo: a program");
+    static char native_word[] = "native";
+    char *native_argv[] = {native_word, file, NULL};
+    CHECK(shell_dispatch(&sh, sudo_tables, 2, native_argv));    // a program is root
+    CHECK_LACKS("\"nobody\"");
     CHECK(shell_dispatch(&sh, sudo_tables, 2, lua_argv));
-    CHECK_HAS("sudo: a program runs as \"nobody\", not as root\n");
+    CHECK_HAS("sudo: a Lua script runs as \"nobody\", not as root\n");
     sh.job.elevated = 0;
     clear_out();
     CHECK(shell_dispatch(&sh, sudo_tables, 1, fg_argv));
     CHECK(shell_dispatch(&sh, sudo_tables, 2, lua_argv));
     CHECK_LACKS("sudo");
-    CHECK_EQ(sudo_ran, 4);
+    CHECK_EQ(sudo_ran, 5);
     shell_end(&sh);
     start_sudo(&io_sudo_noterm);
     type("sudo who\r");

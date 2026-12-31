@@ -133,9 +133,9 @@ void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
     files_home_dir(uid, name, out, cap);
 }
 
-const char *cron_port_untrusted(uint16_t uid, const char *path) {
+const char *cron_port_untrusted(uint16_t uid, const char *path, char *at, size_t at_size) {
     const fs_cred_t *who = files_cred_own(uid);
-    return who ? files_untrusted_why(who, uid, path) : NULL;
+    return who ? files_untrusted_why(who, uid, path, at, at_size) : NULL;
 }
 
 const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,

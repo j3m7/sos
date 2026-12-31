@@ -47,7 +47,6 @@ typedef struct make {
     char *included;                     // ... and the file it includes
     mk_file_t *self;                    // ... and as a file
     const mk_name_t *made;              // the included file to look for a rule for next
-    bool untrusted;                     // root was warned of one of the files
     clean_t *clean;
     at_t at;
     bool dry, all;                      // -n, -B
@@ -616,9 +615,8 @@ static bool add_goal(make_t *j, mk_file_t *f) {
     return true;
 }
 
-// The file at j->path, a Makefile or one it includes. Root is told once when others can change what it runs.
-static const char *load(shell_t *sh, make_t *j, char **text, size_t *len) {
-    j->untrusted = j->untrusted || j->fs->warn(sh, j->path);
+// The file at j->path, a Makefile or one it includes.
+static const char *load(make_t *j, char **text, size_t *len) {
     return j->fs->load(j->who, j->path, MK_TEXT_MAX, text, len);
 }
 
@@ -628,7 +626,7 @@ static bool include_step(shell_t *sh, make_t *j) {
     make_stat_t st;
     size_t len = 0;
     if (look_at(j, name, &st, &why) && st.exists)
-        why = st.is_file ? load(sh, j, &j->included, &len) : "not a file";
+        why = st.is_file ? load(j, &j->included, &len) : "not a file";
     if (why) {
         shell_eprintf(sh, "make: %s: %s\n", name, why);
         return end(sh, j, true);
@@ -860,7 +858,7 @@ void make_command(shell_t *sh, int argc, char **argv, const make_fs_t *fs) {
     const char *why = find_makefile(j, file);
     size_t len = 0;
     if (!why)
-        why = load(sh, j, &j->text, &len);
+        why = load(j, &j->text, &len);
     if (!why && !(j->self = mk_file(j->mk, file ? file : j->file)))
         why = "out of memory";
     if (why) {

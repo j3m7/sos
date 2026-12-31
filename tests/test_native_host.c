@@ -19,6 +19,7 @@
 #include "core/settings.h"
 #include "edit/fshost.h"
 #include "edit/taskscreen.h"
+#include "cron/cron.h"
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
@@ -438,12 +439,23 @@ void log_msg(int pri, const char *fmt, ...) {
     vsnprintf(logged, sizeof logged, fmt, ap);
     va_end(ap);
 }
+static char recorded[4][256];           // the changes to protected paths
+static unsigned records;
+static int recorded_as = -1;
+void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
+    recorded_as = uid;
+    CHECK(s == &sh && records < 4);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(recorded[records++], sizeof recorded[0], fmt, ap);
+    va_end(ap);
+}
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
-uint16_t script_uid(const shell_t *s) { return s->login_uid ? s->login_uid : SHELL_UID_NOBODY; }
+uint16_t program_uid(const shell_t *s) { return s->login_uid; }
 uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->login_uid; }
+static fs_cred_t own;                   // the record of who started the last one
 const fs_cred_t *files_cred_own(uint16_t uid) {
-    static fs_cred_t own;
     own = uid ? FS_USER : FS_ROOT;
     own.uid = uid;
     return no_cred ? NULL : &own;
@@ -455,9 +467,10 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
     return &of;
 }
 void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
-    (void)uid;
-    snprintf(to, cap, "/home/%s", name);
+    snprintf(to, cap, uid ? "/home/%s" : "/%s", name);
 }
+static bool scheduled;
+bool cron_refuses(const shell_t *s, const char *path) { (void)s; return scheduled && !strcmp(path, "/prog"); }
 bool files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; return false; }
 static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
@@ -948,14 +961,10 @@ TEST(refusals) {
                 nothing_held();
             }
         }
-    for (int root = 0; root < 2; root++) {      // someone else's, for them alone: root's runs as nobody
+    {                                   // someone else's, for them alone
         fresh();
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
-        if (root) {
-            sh.login_uid = 0;
-            strcpy(sh.login_user, "root");
-        }
         native("native /prog");
         CHECK(failed && !job && strstr(said, fs_strerror(FS_ACCES)));
         nothing_held();
@@ -1123,6 +1132,113 @@ TEST(user_del_and_a_second_start) {
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
+    nothing_held();
+}
+
+static void by_root(void) {
+    fresh();
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
+    records = 0;
+}
+
+static bool has_env(const char *want) {
+    for (uint32_t i = 0;; i++) {
+        uint32_t at;
+        memcpy(&at, arena + (t->envp - BASE) + 4 * i, 4);
+        if (!at)
+            return false;
+        if (!strcmp((char *)arena + (at - BASE), want))
+            return true;
+    }
+}
+
+TEST(roots_program_has_roots_rights) {
+    by_root();
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);     // someone else's, for them alone
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
+    CHECK_EQ(fs_mem_put("/theirs", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/theirs", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/theirs", 0600), FS_OK);
+    native("native /prog");
+    CHECK(!failed && job);
+    loaded();
+    CHECK(has_env("USER=root") && has_env("HOME=/root") && !has_env("USER=nobody"));
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/theirs").value, 3);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0600, "/new").value, 4);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(records, 0);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+    by_root();                          // others can change it: not from root's schedule
+    scheduled = true;
+    native("native /prog");
+    CHECK(failed && !job && strstr(said, "native: /prog: refused"));
+    scheduled = false;
+    by_root();                          // no mark to run: not root's either
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0600), FS_OK);
+    native("native /prog");
+    CHECK(failed && !job);
+    nothing_held();
+}
+
+// The record is kept, no copy of it: a program whose user is deleted goes on as "nobody" (files_cred_removed()).
+TEST(a_program_whose_user_is_deleted) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    CHECK_EQ(fs_mem_put("/mine", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/mine", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/mine", 0600), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/mine").value, 3);
+    CHECK_EQ(call(SOS_CALL_CLOSE, 3, 0, NULL).value, 0);
+    own = FS_USER;
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/mine").value, -SOS_EACCES);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0600, "/new").value, 3);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
+    CHECK_EQ(st.uid, SHELL_UID_NOBODY);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+}
+
+TEST(roots_changes_to_protected_paths_are_recorded) {
+    by_root();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf"), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/var/conf/motd").value, -SOS_ENOENT);       // a look isn't a change
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "/ordinary").value, 3);
+    CHECK_EQ(records, 0);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "var/conf/motd").value, 4);
+    CHECK_EQ(call(SOS_CALL_CHMOD, 0600, 0, "/var/conf/motd").value, 0);
+    CHECK(records == 1 && !strcmp(recorded[0], "native: /prog: asks to change /var/conf/motd") && recorded_as == 0);
+    CHECK_EQ(call(SOS_CALL_MKDIR, 0700, 0, "/var/conf/a").value, 0);
+    CHECK_EQ(call(SOS_CALL_RMDIR, 0, 0, "/var/conf/a").value, 0);
+    CHECK_EQ(call(SOS_CALL_UNLINK, 0, 0, "/var/conf/none").value, -SOS_ENOENT);
+    CHECK(records == 2 && !strcmp(recorded[1], "native: /prog: asks to change more protected paths: /var/conf/a"));
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+    fresh();                            // an ordinary user's: refused, and nothing to record
+    records = 0;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_MKDIR, 0700, 0, "/var/a").value, -SOS_EACCES);
+    CHECK_EQ(records, 0);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
     nothing_held();
 }
 
@@ -2807,7 +2923,8 @@ TEST_MAIN(
     RUN(ctrl_c);
     RUN(stopped_from_elsewhere);
     RUN(user_del_and_a_second_start);
-    RUN(files);
+    RUN(roots_program_has_roots_rights); RUN(a_program_whose_user_is_deleted);
+    RUN(roots_changes_to_protected_paths_are_recorded); RUN(files);
     RUN(files_of_a_stopped_one);
     RUN(messages);
     RUN(much_output);

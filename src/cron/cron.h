@@ -33,6 +33,11 @@ bool cron_is_runner(const shell_t *sh);
 #define CRON_ALL_USERS 0xffffu
 unsigned cron_user_removed(uint16_t uid, bool *stopped);
 
+// Root's schedule runs no program and no `sh` script that someone else can change, a script's own lines included:
+// true if `sh` is its runner and `path` (resolved) is such a file. The log has said so then, once a run, and the
+// entry's list says it.
+bool cron_refuses(const shell_t *sh, const char *path);
+
 // May `sh` run `reboot` or `poweroff`: root (a root entry's runner is root's). Otherwise refuses,
 // naming `what`, and fails the job; false.
 bool cron_restart_allowed(shell_t *sh, const char *what);

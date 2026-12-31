@@ -136,6 +136,11 @@ static fs_err_t file_there(openfiles_t *c, openfile_t *n, unsigned access, bool 
     return err == FS_OK ? fs_open(&n->f, c->who, c->path, access | FS_O_CREATE | FS_O_TRUNC) : err;
 }
 
+static void tell(const openfiles_t *c, const char *path) {
+    if (c->changes)
+        c->changes(c->changes_of, path);
+}
+
 static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mode) {
     static const uint8_t access_of[] = { FS_O_READ, FS_O_WRITE, FS_O_READ | FS_O_WRITE };
     uint32_t way = flags & 3;
@@ -157,6 +162,8 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
     openfile_t *n = &c->files[i];
     memset(n, 0, sizeof *n);
     fs_err_t err = FS_EXIST;
+    if (way != SOS_O_RDONLY || (flags & SOS_O_CREAT))
+        tell(c, c->path);
     if (flags & SOS_O_CREAT)
         err = file_make(c, n, access_of[way], mode);
     if (err == FS_ISDIR && (flags & SOS_O_EXCL))
@@ -374,6 +381,8 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t len, const uin
         return -e;
     if (from == END_DOT || to == END_DOT)
         return -SOS_EINVAL;
+    tell(c, c->path);
+    tell(c, c->path2);
     fs_stat_t st;
     fs_err_t err = stat_as(c, from == END_NAME ? to : from, &st);       // either slash: a directory moves
     return answer(c, err == FS_OK ? fs_rename(c->who, c->path, c->path2, FS_RENAME_REPLACE)
@@ -387,6 +396,9 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     int32_t e = path_in(c, data, req->len, c->path, &end);
     if (e)
         return -e;
+    if (req->number == SOS_CALL_UNLINK || req->number == SOS_CALL_RMDIR || req->number == SOS_CALL_MKDIR ||
+        req->number == SOS_CALL_CHMOD)
+        tell(c, c->path);
     switch (req->number) {
     case SOS_CALL_OPEN:    return do_open(c, end, arg[0], arg[1]);
     case SOS_CALL_ACCESS:  return do_access(c, end, arg[0]);

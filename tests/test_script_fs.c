@@ -15,6 +15,7 @@
 
 #include "core/heaptag.h"
 
+#include "cron/cron.h"
 #include "files/files.h"
 #include "files/holds.h"
 #include "files/script_fs.h"
@@ -399,6 +400,13 @@ static const run_row_t run_rows[] = {
     {SHELL_UID_ROOT, 1000, 0700, NULL},
 };
 
+// cron.c's, for its runner.
+static bool scheduled;
+bool cron_refuses(const shell_t *s, const char *path) {
+    (void)s;
+    return scheduled && files_untrusted_why(&FS_ROOT, 0, path, NULL, 0);
+}
+
 static void shell_of(uint16_t uid) {
     sh.io = uid == SHELL_UID_ROOT ? &console_io : &ssh_io;
     sh.login_uid = uid;
@@ -426,6 +434,12 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
                    rows[i].mode, said);
             CHECK(0);
         }
+        char at[32];
+        CHECK((files_untrusted_why(&FS_ROOT, 0, "/s.sh", at, sizeof at) != NULL) == rows[i].warns);
+        CHECK(!strcmp(at, rows[i].warns ? "/s.sh" : ""));
+        scheduled = true;                                // root's schedule refuses it, and says nothing here
+        CHECK((resolved("/s.sh") == NULL) == rows[i].warns && !said[0]);
+        scheduled = false;
         shell_of(1000);                                  // an ordinary user's shell: no word
         CHECK(resolved("/s.sh") != NULL);
         CHECK_EQ(said[0], '\0');
@@ -450,16 +464,18 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice/a"), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice/a/b"), FS_OK);
     put_as(0, 0644, "/home/alice/a/b/s.sh", "echo\n");
-    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh") == NULL);
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh", NULL, 0) == NULL);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
-    CHECK(files_untrusted_why(&FS_ROOT, 1000, "/home/alice/a/b/s.sh") == NULL);     // for that user's own entry
-    const char *above = files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh");
+    CHECK(files_untrusted_why(&FS_ROOT, 1000, "/home/alice/a/b/s.sh", NULL, 0) == NULL);     // for that user's own entry
+    char at[32];
+    const char *above = files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh", at, sizeof at);
+    CHECK(!strcmp(at, "/home/alice"));
     CHECK(above && !strcmp(above, "is below a directory that isn't root's alone"));
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 0, 0), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home", 0777), FS_OK);
-    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh") != NULL);
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh", NULL, 0) != NULL);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home", 01777), FS_OK);
-    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh") == NULL);
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh", NULL, 0) == NULL);
     card_end();
     card();                                              // ... and none in a sticky one
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
@@ -475,6 +491,41 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
     shell_of(SHELL_UID_ROOT);
     CHECK(resolved("/missing.sh") != NULL);              // not there: the read says so, not this
     CHECK_EQ(said[0], '\0');
+    card_end();
+}
+
+// `sh` looks at the file when the line starts and reads it a pass later: one that isn't there yet is asked for who could
+// put it there meanwhile. A sticky directory lets everybody.
+TEST(a_file_that_is_not_there_yet) {
+    card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/ann"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/ann", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/inbox"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/inbox/roots"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/inbox", 01777), FS_OK);
+    char at[32];
+    static const struct { const char *path, *at; } t[] = {
+        {"/x.sh", ""}, {"/ann/x.sh", "/ann"}, {"/ann/none/x.sh", "/ann"}, {"/inbox/x.sh", "/inbox"},
+        {"/inbox/none/x.sh", "/inbox"}, {"/inbox/roots/x.sh", ""}, {"/ann", ""}, {"/inbox/roots", "/inbox"},
+    };
+    shell_of(SHELL_UID_ROOT);
+    scheduled = true;
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+        const char *no = files_untrusted_why(&FS_ROOT, 0, t[i].path, at, sizeof at);
+        CHECK(!strcmp(at, t[i].at) && !no == !*t[i].at);
+        CHECK((resolved(t[i].path) == NULL) == (no != NULL));
+    }
+    scheduled = false;
+    CHECK(resolved("/ann/x.sh") != NULL && said[0] == '\0');     // by hand: the read says that it isn't there
+    // What can't be looked at isn't vouched for: the file, then its directory.
+    put_as(0, 0644, "/x.sh", "echo\n");
+    for (unsigned nth = 1; nth < 3; nth++) {
+        fs_mem_fail(FS_MEM_STAT, nth, FS_IO);
+        CHECK(files_untrusted_why(&FS_ROOT, 0, "/x.sh", NULL, 0) != NULL);
+        fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+    }
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/x.sh", NULL, 0) == NULL);
     card_end();
 }
 
@@ -495,9 +546,9 @@ TEST(a_file_in_a_directory_past_255_bytes_is_not_vouched_for) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
     snprintf(path, sizeof(path), "%s/s.sh", dir);
     put_as(0, 0644, path, "echo\n");
-    CHECK(files_untrusted_why(&FS_ROOT, 0, path) == NULL);
+    CHECK(files_untrusted_why(&FS_ROOT, 0, path, NULL, 0) == NULL);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, dir, 1000, 1000), FS_OK);
-    const char *said_why = files_untrusted_why(&FS_ROOT, 0, path);
+    const char *said_why = files_untrusted_why(&FS_ROOT, 0, path, NULL, 0);
     CHECK(said_why && !strcmp(said_why, "is in a directory that isn't root's alone"));
     card_end();
 
@@ -511,7 +562,7 @@ TEST(a_file_in_a_directory_past_255_bytes_is_not_vouched_for) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, dir), FS_OK);
     snprintf(path, sizeof(path), "%s/s.sh", dir);
     put_as(0, 0644, path, "echo\n");
-    said_why = files_untrusted_why(&FS_ROOT, 0, path);
+    said_why = files_untrusted_why(&FS_ROOT, 0, path, NULL, 0);
     CHECK(said_why && !strcmp(said_why, "is in a directory whose path is too long to check"));
     card_end();
 }
@@ -594,6 +645,7 @@ TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
 TEST_MAIN(
     RUN(any_path_resolves_for_every_shell);
     RUN(root_is_warned_about_a_file_that_is_not_roots_alone);
+    RUN(a_file_that_is_not_there_yet);
     RUN(a_file_in_a_directory_past_255_bytes_is_not_vouched_for);
     RUN(a_script_is_read_to_run_by_owner_and_mode);
     RUN(the_way_to_a_script_needs_search_on_each_directory);
