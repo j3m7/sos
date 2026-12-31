@@ -10,7 +10,7 @@ the manual pages ([signkey](../man/signkey.txt), [sign](../man/sign.txt), [verif
   board that keeps a key it trusts can make firmware for it.
 - Without secure boot, a board that runs a signed image takes only images signed with the same key by `update install`. The
   way back is USB. A board with secure boot takes, and starts, only images signed with a key in its boot key slots.
-- Installing on a board (step 3) needs a Pico Plus 2 W, or a Pico 2 W with the `pico2w-ota` build. A standard Pico 2 W can make keys, sign and
+- Installing on a board (step 3) needs a Pico Plus 2 W (the Pico 2 W's `pico2w-ota` build isn't built or tested for now). A Pico 2 W can make keys, sign and
   check, but has no `update install`: its firmware goes in over USB.
 - Over SSH, root's shell starts in `/root`, where `scp <file> root@<device-ip>:` puts files. **On the console, type `cd` first** to get there.
 - This turns no secure boot on, and writes nothing that can't be undone.
