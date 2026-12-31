@@ -1201,7 +1201,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
   192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
   for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (12 KB), the script's (32 KB, or it is in PSRAM) and a
-  block of about 22 KB (the allocator's state, the request and output buffers, what core 0 answers, and 8 KB for converting
+  block of about 21 KB (the allocator's state, the request and output buffers, what core 0 answers, and 8 KB for converting
   floats), above the reserve
   below. The arena is cleared before the script starts, so a start takes longer the larger the
   limit: about 0.1 s for each megabyte (0.2 s with the default 2 MB, 0.4 s with 4 MB, 0.7 s with 7 MB), and nothing that
@@ -1219,7 +1219,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
-  buffers (6 KB; with an arena about 54 KB, the script's stack included, or 22 KB with that in PSRAM) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
+  buffers (6 KB; with an arena about 53 KB, the script's stack included, or 21 KB with that in PSRAM) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block

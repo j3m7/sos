@@ -176,16 +176,17 @@ SRAM for each script, from the sizes in the code:
 | | KB |
 |---|---|
 | stack | 32 |
-| payload 4, output 2, Lua's allocator 3.2, reserve for printing numbers 8.5 | 18 |
+| payload 4, output 2, Lua's allocator 2.4, reserve for printing numbers 8.5 | 17 |
 | answers, request, private part, core 0's record (1.5, estimated) | 4 |
-| **with its stack in SRAM** | **54** |
-| **with its stack in PSRAM** | **22** |
+| **with its stack in SRAM** | **53** |
+| **with its stack in PSRAM** | **21** |
 
 Core 1's own 12 KB come on top, once. dev-4 has 245 KB free with nothing running, of which 64 must stay free for logins and TLS (`heap_reserve()`).
 
 **The stack stays 32 KB:** `LUAI_MAXCCALLS`, how deep a script may nest calls in C, is set for it. A smaller one would break scripts that run today.
 
-**SRAM or PSRAM: the board decides at the start.** In SRAM if 64 KB above the reserve are left afterwards, which is what one more TLS connection needs. Else in PSRAM. On an otherwise idle board that means the first script has a fast stack
+**SRAM or PSRAM: the board decides at the start.** In SRAM if 64 KB above the reserve are left afterwards, which is what one more TLS connection needs. Else in PSRAM,
+in one piece with the arena and right below it, so that the arena starts at its place in the cache all the same. If a large `-m` leaves no room for it there, it is in SRAM after all, as long as the reserve stays. On an otherwise idle board that means the first script has a fast stack
 and the others a slower one. A model says 1.1 to 1.3 times slower for Lua and 1.0 to 1.4 for Python, not measured on a board. Programs have their stacks in PSRAM too. `-s` asks for fast memory, so there the stack is in SRAM, or the script is refused.
 `ps` shows when a script has the slower kind: `slow stack` beside its memory.
 
