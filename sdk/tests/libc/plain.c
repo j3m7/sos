@@ -23,9 +23,9 @@ static void add(uint32_t v) { sum = (sum ^ v) * 16777619u; sum ^= sum >> 13; cas
 static void add_bytes(const void *p, size_t n) { const unsigned char *s = p; uint32_t h = 1; while (n--) h = h * 31 + *s++; add(h); }
 static void add_place(const void *p, const void *from) { add(p ? (uint32_t)((const char *)p - (const char *)from) : 0xffffffffu); }
 static void add_sign(int v) { add(v > 0 ? 1 : v < 0 ? 2 : 0); }
-static void said(const char *name) { printf("%s: %u cases, %08x\n", name, cases, (unsigned)sum); sum = 0; cases = 0; }
-
 static uint32_t state = 1;
+static void said(const char *name) { printf("%s: %u cases, %08x\n", name, cases, (unsigned)sum); sum = 0; cases = 0; state = 1; }  // each line on its own
+
 static uint32_t any(void) { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state; }
 static void fill(unsigned char *p, size_t n) { while (n--) *p++ = (unsigned char)any(); }
 // A string of n bytes at p, of few different ones, 0x80 and more among them.
@@ -85,12 +85,14 @@ static void searches(void) {
     a[200] = 9; memset(a, 1, 200);
     for (int x = 0; x < 8; x++) add_place(memchr(a + x, 9, SIZE_MAX - 2 * LONG), a);     // it stops where it finds it
     said("memchr");
+#ifndef TODAY                           // yasos's library declares this one and doesn't have it
     EACH(n, x, y) { fill(a, n + 16); add_place(memrchr(a + x, y < 6 && n ? a[x + any() % n] : 0x141, n), a); }
     said("memrchr");
+#endif
     EACH(n, x, y) {
         fill(a, n + 16); memcpy(b + y, a + x, n);
         add_sign(memcmp(a + x, b + y, n));
-        if (n) { b[y + any() % n] ^= (unsigned char)(1u << (any() & 7)); add_sign(memcmp(a + x, b + y, n)); }
+        if (n) { size_t at = any() % n; b[y + at] ^= (unsigned char)(1u << (any() & 7)); add_sign(memcmp(a + x, b + y, n)); }
     }
     said("memcmp");
     EACH(n, x, y) { text(a + x, n); a[x + n + 1] = 'q'; add(strlen((char *)a + x)); (void)y; }
@@ -163,7 +165,9 @@ static void strings(void) {
             for (int i = 0; i < 4; i++) {
                 size_t len = i == 3 ? SIZE_MAX : n ? any() % (n + 2) : (size_t)i;
                 add_sign(which == 0 ? strcmp(s, t) : which == 1 ? strncmp(s, t, len) : which == 2 ? strcasecmp(s, t) : strncasecmp(s, t, len));
-                if (n) t[any() % n] ^= i ? 1 << (any() & 7) : 0x20;     // the other case, then any bit: an end among them
+                if (!n) continue;
+                size_t at = any() % n;
+                t[at] ^= i ? 1 << (any() & 7) : 0x20;               // the other case, then any bit: an end among them
             }
         }
         said((const char *[]){ "strcmp", "strncmp", "strcasecmp", "strncasecmp" }[which]);

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, more.c, ends.c and maths.c with the PC's library and, in the
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, more.c, ends.c and maths.c with the PC's library and, in the
 # emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
 # edges.c, ours alone, must print edges.txt.
 set -euo pipefail
@@ -25,6 +25,14 @@ for level in -O0 -O2; do
     else
         echo "$level: they differ, or it ended with $status instead of 3"; failed=1
     fi
+done
+# The functions of string.h, ctype.h and stdlib.h without system calls, at their edges.
+gcc -w -O1 -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "$work/plain"
+"$work/plain" > "$work/pc"
+for level in -O0 -O2; do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/plain.c -o "out/plain$level"
+    "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
+    diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done
 gcc -w -std=gnu11 -O1 tests/libc/more.c -o "$work/more" -lm
 for level in -O0 -O2; do
