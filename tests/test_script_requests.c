@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/heaptag.h"
 #include "edit/taskscreen_abi.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
@@ -17,6 +18,7 @@
 #include "lua_service/service_stubs.h"
 #include "script/script_bridge.h"
 #include "script/script_host.h"
+#include "script/script_hash.h"
 #include "script/script_run.h"
 #include "script/script_http_ask.h"
 #include "test.h"
@@ -50,6 +52,7 @@ static void collect(void) {
     }
     CHECK(!script_host_running());
     CHECK_EQ(stub_held(), 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);       // nothing is kept for a place without a script
 }
 
 #if SCRIPT_IN_PIECE
@@ -589,6 +592,119 @@ TEST(each_has_its_own_requests) {
     }
 }
 
+// What core 0 keeps for a script is that script's: the file it reads on in and the hash it computes, asked in turns.
+TEST(each_has_its_own_file_and_hash) {
+    if (!SEVERAL)
+        return;
+    begin();
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle));
+    static uint8_t text[2][2 * SCRIPT_REQ_DATA];
+    static const char *const names[] = {"/a", "/b"};
+    for (unsigned i = 0; i < 2; i++) {
+        for (size_t n = 0; n < sizeof(text[i]); n++)
+            text[i][n] = (uint8_t)(n / 7 + 100 * i);
+        CHECK_EQ(fs_mem_put(names[i], text[i], sizeof(text[i])), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, names[i], 0644), FS_OK);
+    }
+    script_file_mark_t mark[2];
+    for (unsigned part = 0; part < 2; part++) {
+        for (unsigned i = 0; i < 2; i++) {
+            fake_core1_who(i);
+            fake_core1_ask(LR_READ, names[i], part * SCRIPT_REQ_DATA, 0, NULL, 0);
+            if (part)
+                script_req.mark = mark[i];
+        }
+        script_host_poll(true);
+        for (unsigned i = 0; i < 2; i++) {
+            fake_core1_who(i);
+            CHECK(answered() && script_ans.result == SCRIPT_REQ_DATA);
+            CHECK(!memcmp(fake_core1_job()->data, text[i] + part * SCRIPT_REQ_DATA, SCRIPT_REQ_DATA));
+            mark[i] = script_ans.mark;
+        }
+    }
+    uint8_t whole[2][SCRIPT_HASH_MAX];
+    for (int turns = 0; turns < 2; turns++) {   // one after the other, then in turns: the same digests
+        for (unsigned n = 0; n < 6; n++) {
+            unsigned i = turns ? n % 2 : n / 3, step = turns ? n / 2 : n % 3;
+            fake_core1_who(i);
+            fake_core1_ask(LR_HASH, "", step, SCRIPT_HASH_SHA256, names[i], step == SCRIPT_HASH_UPDATE ? 2 : 0);
+            script_host_poll(true);
+            CHECK(answered() && !script_ans.error[0]);
+            if (step == SCRIPT_HASH_FINAL && turns)
+                CHECK(!memcmp(whole[i], fake_core1_job()->data, 32));
+            else if (step == SCRIPT_HASH_FINAL)
+                memcpy(whole[i], fake_core1_job()->data, 32);
+        }
+    }
+    CHECK(memcmp(whole[0], whole[1], 32));
+    end_all();
+}
+
+// A script stopped from elsewhere while its question is open, and one whose session ends there: the question goes before
+// its text does, and another script goes on.
+TEST(a_question_goes_with_its_script) {
+    for (int gone = 0; gone < 2; gone++) {
+        begin();
+        uint32_t handle = 0;
+        if (SEVERAL)
+            CHECK(!start_task(1000, "ann", &handle));
+        fake_core1_who(0);
+        fake_core1_ask(LR_INPUT, "", 0, 0, "name? ", 7);
+        stub_shell_step();
+        CHECK(stub_shell_question() && !strcmp(stub_asked, "name? "));
+        if (gone)
+            stub_shell_gone();
+        else
+            fake_core1_kill();
+        CHECK(fake_core1_stopping());
+        script_host_poll(true);
+        CHECK(answered());
+        fake_core1_end();
+        for (int i = 0; i < 4; i++) {
+            script_host_poll(true);
+            stub_pass_us(1000000);
+        }
+        CHECK(!fake_core1_alive() && !stub_shell_question());
+        if (SEVERAL) {
+            CHECK_EQ(script_host_bg_state(handle), SCRIPT_BG_RUNNING);
+            fake_core1_who(1);
+            CHECK(!fake_core1_stopping());
+        }
+        end_all();
+    }
+}
+
+// The session of several scripts ends: all of its own, and not the schedule's.
+TEST(a_sessions_end_ends_all_of_its_own) {
+    if (!SEVERAL)
+        return;
+    begin();
+    char lua[] = "lua", e[] = "-e", x[] = "x", *argv[] = {lua, e, x};
+    stub_line = 1;
+    lua_command(&stub_sh, 3, argv);
+    stub_line = 2;
+    lua_command(&stub_sh, 1, argv);             // the prompt
+    CHECK(stub_shell_question());
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle));
+    stub_shell_gone();
+    script_host_poll(true);
+    for (unsigned i = 0; i < 4; i++) {
+        fake_core1_who(i);
+        if (i < 3)
+            fake_core1_end();
+    }
+    for (int i = 0; i < 4; i++)
+        script_host_poll(true);
+    for (unsigned i = 0; i < 4; i++) {
+        fake_core1_who(i);
+        CHECK(fake_core1_alive() == (i == 3));
+    }
+    CHECK_EQ(script_host_bg_state(handle), SCRIPT_BG_RUNNING);
+    end_all();
+}
+
 // A shell's job serves its own script and leaves the others to the main loop's pass.
 TEST(a_shells_job_serves_its_own) {
     if (!SEVERAL)
@@ -790,6 +906,7 @@ TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
           RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(each_has_its_own_requests);
+          RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
           RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
