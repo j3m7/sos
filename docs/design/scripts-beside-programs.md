@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-30): **approved by the user; PR 1 to PR 5 of §9 are built, the last isn't:** one script runs beside up to three programs, with its stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-30): **approved by the user and built, all six PRs of §9:** up to four scripts and programs run at once, a script's stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -11,7 +11,7 @@ interpreter. This note is about the second: **a script takes one of the four pla
 - **Step 1: one script beside up to three programs.** The mail reader stays open while a script runs, and cron no longer skips a script because of it.
 - **Step 2: several scripts,** Lua and Python mixed, up to four with the programs together.
 
-Step 1 is built with step 2 in mind: from the start all that belongs to a script is in a structure of its own, and only the number of scripts is held at one.
+All that belongs to a script is in a structure of its own since step 1.
 
 **What stays as it is:**
 
@@ -128,8 +128,8 @@ keeps for itself, and it accepts variables of the runner. It is narrowed to the 
 - **A new script** starts with a private copy of zeros, so its first turn overwrites what the last one left. One that is over has `loaded` cleared and isn't copied out.
 - **Lua's and Python's lie on either side of what both have,** each part on a 32-byte border. The linker's order changes for that. A script's region covers its own language's and the common part. What a Python script left in Python's part can't be read by a Lua script.
 - **The note about a failed check** (`trap` in `fault.c`) is written by the script just before it faults, and is cleared today whenever core 1 changes tables. A change of turns in between would lose the
-  message, even with one script. It moves into the script's own memory and is cleared at a start only. The fault handler finds it through the place, and
-  reads it only for a fault of that script, so a program's fault can't pick up a script's message.
+  message, even with one script. It is one of the swapped variables: each script has its own, and a new one starts with none. The fault handler
+  reads it only for a fault of a script, so a program's fault can't pick up a script's message.
 
 Cost, estimated: 1 to 2 µs for two Lua scripts, 4 to 8 with Python, in a turn of 10,000.
 
@@ -282,7 +282,7 @@ The scripts, the watchers and what runs them on a board are in `tests/scripts-be
 | `lua a \| lua b` | refused, as today | refused. It comes with pipes from program to program (multitasking.md, step 4), for both |
 | `ps` | a row for the script beside the programs' rows. Its CPU time is exact, no longer sampled | a row for each |
 | `kill <id>`, Ctrl-C | end that one only | the same |
-| `time`, `health` | the script's own time; `health` says it for each script | the same |
+| `time`, `health` | the script's own time; `health` warns of a script that is long in one C call while nothing else runs on core 1 | the same |
 | `user del` | stops the user's script and programs | all of them |
 
 The manual pages `lua`, `python`, `ps`, `cron`, `jobs` and `native` say "one at a time" or "core 1 alone" today. Each PR that changes this changes them.
