@@ -630,6 +630,7 @@ void fetch_command(shell_t *sh, int argc, char **argv) {
         // download is what it's for. Its receive buffer is TCP_WND too, freed when it closes;
         // every other connection keeps 8 segments.
         .rx_window = TCP_WND,
+        .root = shell_is_root(sh),
     };
     j->req = http_start(&o, &err);
     if (!j->req) {

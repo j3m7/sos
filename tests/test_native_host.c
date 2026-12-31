@@ -2069,6 +2069,29 @@ static void waits_for(uint32_t ms) {
     CHECK_EQ(t->mail, NATIVE_ASKED);
 }
 
+// Whose a program's connection is: its starter's.
+TEST(roots_connections) {
+    for (int root = 0; root < 2; root++) {
+        fresh();
+        fake_tls_reset();
+        if (root) {
+            sh.login_uid = 0;
+            strcpy(sh.login_user, "root");
+        }
+        native("native /prog");
+        loaded();
+        sos_connect_t a = { .bytes = sizeof a, .port = 80, .flags = SOS_CONN_TLS, .timeout_ms = 1000, .host = "h" };
+        CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST);
+        CHECK_EQ(fake_tls_use, root ? TLS_ROOT : TLS_USER);
+        a.flags = SOS_CONN_PLAIN;
+        CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST + 1);
+        CHECK_EQ(fake_tls_use, root ? TLS_ROOT : TLS_USER);
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+        nothing_held();
+    }
+}
+
 TEST(connections) {
     connects();
     CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/prog").value, 3);      // files have their own numbers
@@ -2733,6 +2756,7 @@ TEST_MAIN(
     RUN(calls_are_timed);
     RUN(calls_of_the_job_are_timed);
 #endif
+    RUN(roots_connections);
     RUN(connections);
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);

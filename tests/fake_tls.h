@@ -33,6 +33,7 @@ struct tls_conn {
 
 extern tls_conn_t fake_tls[3];
 extern unsigned fake_tls_opened, fake_tls_closed;
+extern tls_use_t fake_tls_use;          // whose the last one is
 extern bool fake_tls_none;              // no memory for one
 void fake_tls_reset(void);
 void fake_tls_gives(tls_conn_t *c, const char *s);
