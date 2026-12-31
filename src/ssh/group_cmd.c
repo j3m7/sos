@@ -270,7 +270,7 @@ void id_command(shell_t *sh, char *args) {
     char *name = args ? strtok(args, " ") : NULL;
     if (name && strtok(NULL, " ")) {
         shell_eprintf(sh, "usage: id [<user>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!name) {

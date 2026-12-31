@@ -259,7 +259,7 @@ void watch_command(shell_t *sh, int argc, char **argv) {
     if (i >= argc) {
         shell_eprintf(sh, "usage: watch [-n <seconds>] <command line>  "
                           "(quote a line with | or >)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (shell_output_piped(sh)) {

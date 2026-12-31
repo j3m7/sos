@@ -138,7 +138,7 @@ static void cmd_signkey(shell_t *sh, int argc, char **argv) {
     if (argc != (making || public ? 3 : 2) || argv[argc - 1][0] == '-') {
         shell_eprintf(sh, "usage: signkey <key.pem>\n       signkey new <key.pem>\n"
                           "       signkey public <key.pem>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *no = making ? health_keys_ready(HEALTH_GATE_KEYS) : NULL;

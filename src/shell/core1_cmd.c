@@ -26,7 +26,7 @@ static void user_command(shell_t *sh, int argc, char **argv) {
         return;
     if (argc) {
         shell_eprintf(sh, "usage: core1 user [list|<program>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const core1_user_stats_t *s = &core1_user_last;
@@ -81,5 +81,5 @@ void core1_command(shell_t *sh, int argc, char **argv) {
 #endif
     (void)argc, (void)argv;
     shell_eprintf(sh, "usage: core1 resets|places|arena|box|user  (testing; what runs: 'ps')\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }

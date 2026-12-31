@@ -374,7 +374,7 @@ static bool prepare(shell_t *sh, sign_job_t *j) {
 static void cmd_sign(shell_t *sh, int argc, char **argv) {
     if (argc != 4 || argv[1][0] == '-') {
         shell_eprintf(sh, "usage: sign <in> <out> <key.pem>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!sdcard_mount(sh))

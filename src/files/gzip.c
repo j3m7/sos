@@ -649,7 +649,7 @@ static void run_options(shell_t *sh, const char *cmd, int argc, char **argv) {
         shell_eprintf(sh, "usage: %s\n       <command> | %s\n",
                       gzip ? "gzip [-c] [-k] [-f] [-1..-9] <file>..."
                            : "gunzip [-c] [-k] [-f] <file>...", cmd);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     start(sh, cmd, keep, force, level, to_out, from_pipe ? 0 : argc - i, argv + i);
@@ -667,7 +667,7 @@ static void run_zcat(shell_t *sh, int argc, char **argv) {
     bool from_pipe = shell_input_piped(sh) && (argc == 1 || (argc == 2 && !strcmp(argv[1], "-")));
     if (!from_pipe && (argc != 2 || !argv[1][0])) {
         shell_eprintf(sh, "usage: zcat <file>\n       <command> | zcat\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     start(sh, "zcat", false, false, 0, true, from_pipe ? 0 : 1, argv + 1);

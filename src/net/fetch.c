@@ -485,6 +485,7 @@ static bool fetch_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void usage(shell_t *sh) {
+    shell_job_misused(sh);
     shell_job_failed(sh);                       // nothing comes: a pipe after it isn't fed
 #if SOS_HAVE_FILES
     shell_eprintf(sh, "usage: fetch [-f] [-k] <url> [<file>]\n"

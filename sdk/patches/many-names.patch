@@ -1,0 +1,171 @@
+A program with many names. A load reaches the first 512 entries of the address table; for one behind them the linker
+puts a branch in its place, to a stub at the end of the code that has the offset in a register (arm_reach_far_got_slots).
+It was an error, which asked for another build of the library. And the list of the undefined names kept indices of a
+file's own symbol table past the file's end: in a large program one of them could name a symbol that isn't undefined, and
+the linker loaded a library's member twice ("defined twice").
+
+A program with fewer entries stays as it was, but for the order of the library's members in some. For commit c79fd485 of
+the compiler (tools/build-tcc.sh).
+
+diff --git a/source/backend/arch/arm/arm-link.c b/source/backend/arch/arm/arm-link.c
+index dc30ff4..c9f7d71 100644
+--- a/source/backend/arch/arm/arm-link.c
++++ b/source/backend/arch/arm/arm-link.c
+@@ -766,6 +766,104 @@ static int hot_text_branch_side(TCCState *s1, const ElfW(Sym) * sym, addr_t src)
+   return src_hot ? 1 : 2;
+ }
+ 
++/* One Thumb-2 instruction of 32 bits. */
++static unsigned char *put_thumb32(unsigned char *p, unsigned first, unsigned second)
++{
++  write16le(p, first);
++  write16le(p + 2, second);
++  return p + 4;
++}
++
++/* b.w from section offset `from` to `to`. */
++static unsigned char *put_thumb_branch(unsigned char *p, unsigned long from, unsigned long to)
++{
++  const uint32_t d = (uint32_t)(to - (from + 4));
++  const uint32_t s = (d >> 24) & 1, i1 = (d >> 23) & 1, i2 = (d >> 22) & 1;
++  return put_thumb32(p, 0xf000 | s << 10 | ((d >> 12) & 0x3ff),
++                     0x9000 | (i1 ^ s ^ 1) << 13 | (i2 ^ s ^ 1) << 11 | ((d >> 1) & 0x7ff));
++}
++
++/* The bytes at `off` of a section, wherever it has them. */
++static unsigned char *section_bytes_at(TCCState *s1, Section *s, unsigned long off)
++{
++  return s->spill ? section_spill_ptr(s1, s, off) : s->data + off;
++}
++
++/* `ldr.w rt, [r9, #slot]` reaches the first 4096 bytes of the GOT, 512 symbols. The load of a slot behind them becomes a
++ * branch, of the same size, to a stub at the end of its section with the long form:
++ *     movw rt, #slot; (movt rt, #slot >> 16;) ldr.w rt, [r9, rt]; b.w back
++ * No other register and no flag is touched. The compiler puts none of these loads into an IT block, where a branch could
++ * not stand. A program whose GOT is smaller stays as it was. */
++ST_FUNC void arm_reach_far_got_slots(TCCState *s1)
++{
++  int i, nb_sections = s1->nb_sections;
++
++  /* The hot block is copied elsewhere: from there a stub at the end would be out of reach. */
++  if (!s1->got || s1->got->data_offset <= 0x1000 || s1->hot_text_end)
++    return;
++  for (i = 1; i < nb_sections; i++)
++  {
++    Section *sr = s1->sections[i], *s;
++    ElfW_Rel *rel;
++    unsigned long at, size = 0;
++
++    if (sr->sh_type != SHT_RELX || sr->link != symtab_section || sr->sh_info <= 0 || sr->sh_info >= nb_sections)
++      continue;
++    s = s1->sections[sr->sh_info];
++    if (!(s->sh_flags & SHF_ALLOC))
++      continue;
++    for_each_elem(sr, 0, rel, ElfW_Rel)
++      if (ELFW(R_TYPE)(rel->r_info) == R_ARM_GOT_SBREL12)
++      {
++        const unsigned long slot = get_sym_attr(s1, ELFW(R_SYM)(rel->r_info), 0)->got_offset;
++        size += slot <= 0xfff ? 0 : slot <= 0xffff ? 12 : 16;
++      }
++    if (!size)
++      continue;
++    if (s->data_offset + size > 0xffffff)
++    {
++      tcc_error_noabort("%s: more than 512 names, and more code than a branch reaches across, 16 MB", s->name);
++      return;
++    }
++    if (!s->spill)
++      section_materialize(s1, s);
++    section_ptr_add(s, s->data_offset & 1);
++    at = s->data_offset;
++    section_ptr_add(s, size);
++    for_each_elem(sr, 0, rel, ElfW_Rel)
++    {
++      const unsigned long site = rel->r_offset, slot = get_sym_attr(s1, ELFW(R_SYM)(rel->r_info), 0)->got_offset;
++      unsigned char *p;
++      unsigned first, second, rt;
++
++      if (ELFW(R_TYPE)(rel->r_info) != R_ARM_GOT_SBREL12 || slot <= 0xfff)
++        continue;
++      if (!(p = section_bytes_at(s1, s, site)))
++        return;
++      first = read16le(p), second = read16le(p + 2), rt = second >> 12;
++      if (first != 0xf8d9 || (second & 0xfff) || rt == 13 || rt == 15)
++      {
++        tcc_error_noabort("%s+%lx: not a load that can reach the slot at %lu of the GOT", s->name, site, slot);
++        return;
++      }
++      put_thumb_branch(p, site, at);
++      if (!(p = section_bytes_at(s1, s, at)))
++        return;
++      at += slot <= 0xffff ? 12 : 16;
++      p = put_thumb32(p, 0xf240 | ((slot >> 11) & 1) << 10 | ((slot >> 12) & 0xf),
++                      ((slot >> 8) & 7) << 12 | rt << 8 | (slot & 0xff));
++      if (slot > 0xffff)
++        p = put_thumb32(p, 0xf2c0 | ((slot >> 27) & 1) << 10 | ((slot >> 28) & 0xf),
++                        ((slot >> 24) & 7) << 12 | rt << 8 | ((slot >> 16) & 0xff));
++      p = put_thumb32(p, 0xf859, rt << 12 | rt);
++      put_thumb_branch(p, at - 4, site + 4);
++      rel->r_info = ELFW(R_INFO)(0, R_ARM_NONE);
++    }
++    if (s->spill)
++      section_spill_flush(s1, s);
++  }
++}
++
+ /* Bytes of veneers arm_add_hot_text_veneers will add: .text is sized once. */
+ ST_FUNC unsigned long arm_hot_text_veneer_bytes(TCCState *s1)
+ {
+diff --git a/source/include/tcc.h b/source/include/tcc.h
+index 3755f08..48e4513 100644
+--- a/source/include/tcc.h
++++ b/source/include/tcc.h
+@@ -4098,6 +4098,7 @@ int ld_section_memory_region(TCCState *s1, const char *name, addr_t *origin);
+ #ifdef TCC_TARGET_ARM
+ ST_FUNC void arm_add_range_veneers(TCCState *s1);
+ ST_FUNC unsigned long arm_hot_text_veneer_bytes(TCCState *s1);
++ST_FUNC void arm_reach_far_got_slots(TCCState *s1);
+ ST_FUNC void arm_add_hot_text_veneers(TCCState *s1);
+ ST_FUNC void arm_hot_text_fill_got(TCCState *s1);
+ #endif
+diff --git a/source/obj/tccelf.c b/source/obj/tccelf.c
+index d0a8a9b..964a624 100644
+--- a/source/obj/tccelf.c
++++ b/source/obj/tccelf.c
+@@ -1398,7 +1398,7 @@ ST_FUNC void tccelf_begin_file(TCCState *s1)
+ ST_FUNC void tccelf_end_file(TCCState *s1)
+ {
+   Section *s = s1->symtab;
+-  int first_sym, nb_syms, *tr, i;
++  int first_sym, nb_syms, *tr, i, kept;
+ 
+   elf_names_materialize(s1); /* C or asm: the deferred names, before they are read below */
+   first_sym = s->sh_offset / sizeof(ElfSym);
+@@ -1406,6 +1406,13 @@ ST_FUNC void tccelf_end_file(TCCState *s1)
+   s->data_offset = s->sh_offset;
+   s->link->data_offset = s->link->sh_offset;
+   s->hash = s->reloc, s->reloc = NULL;
++  /* The undefined ones among them go into the list again below, with their new
++     indices. An old index that stayed could lie behind the end of the table,
++     and an archive's member was loaded for the symbol that had been there. */
++  for (i = kept = 0; i < s1->nb_undef_syms; i++)
++    if (s1->undef_sym_list[i] < first_sym)
++      s1->undef_sym_list[kept++] = s1->undef_sym_list[i];
++  s1->nb_undef_syms = kept;
+   tr = tcc_mallocz(nb_syms * sizeof *tr);
+ 
+   for (i = 0; i < nb_syms; ++i)
+diff --git a/source/obj/tccelf_reloc.c b/source/obj/tccelf_reloc.c
+index 9acfeae..b7d5a06 100644
+--- a/source/obj/tccelf_reloc.c
++++ b/source/obj/tccelf_reloc.c
+@@ -620,6 +620,9 @@ redo:
+     s1->plt->reloc->sh_info = s1->got->sh_num;
+   if (got_sym) /* set size */
+     ((ElfW(Sym) *)symtab_section->data)[got_sym].st_size = s1->got->data_offset;
++#ifdef TCC_TARGET_ARM
++  arm_reach_far_got_slots(s1);
++#endif
+ }
+ #endif /* def NEED_BUILD_GOT */
+ 

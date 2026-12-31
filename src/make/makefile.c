@@ -947,12 +947,9 @@ const char *mk_shell_line(char *text) {
             if (c == '\\' && (p[1] == '"' || p[1] == '\\'))
                 *to++ = *p++;
         } else {
-            if (c == '|' && p[1] == '|')
-                return "|| isn't in SOS's shell: a recipe stops at the first line that fails";
-            if (c == '&')
-                return "& and && aren't in SOS's shell: write one command a line";
-            if (c == ';')
-                return "; isn't in SOS's shell: write one command a line";
+            const bool two = (c == '&' || c == '|') && p[1] == c;   // && and ||
+            if (c == '&' && !two)
+                return "& isn't for a recipe: its lines run one after another";
             if (c == '<')
                 return "< isn't in SOS's shell";
             if (strchr("$`()", c))
@@ -970,9 +967,11 @@ const char *mk_shell_line(char *text) {
                 first = first && start;
                 start = true;
             } else {
-                start = c == '|' || c == '>';
-                first = c == '|' || (first && c != '>');
+                start = two || c == ';' || c == '|' || c == '>';
+                first = two || c == ';' || c == '|' || (first && c != '>');
             }
+            if (two)
+                *to++ = *p++;
             if (c == '\'' || c == '"')
                 quote = c;
             if (c == '\\') {

@@ -35,11 +35,11 @@ DESCRIPTION
     running script. While four programs run ("core 1 has no place for another
     script ('ps')"), or a card job such as 'sd check', none can start.
 
-    Quote the code after -e with '...': the shell takes quotes, '|' and '>'
-    for itself and refuses a ';', '<' or '&' (QUOTING in 'man intro'). So:
-    lua -e 'print("hi")', and lua -e 'print(2 > 1)'. Unquoted words after -e
-    are joined with single spaces (lua -e print(1 + 1) works too). A file
-    name is one word, quoted if it holds spaces: lua 'my script.lua'.
+    Quote the code after -e with '...': the shell takes quotes, '|', '>' and
+    ';' for itself and refuses brackets, '<' and '&' (QUOTING in 'man
+    intro'). So: lua -e 'print("hi")', and lua -e 'print(2 > 1)'. Several
+    words after -e are joined with single spaces. A file name is one word,
+    quoted if it holds spaces: lua 'my script.lua'.
 
     The words after <file> are the script's arguments: its '...', and the
     global table arg, with arg[1], arg[2], ... the words and arg[0] the
