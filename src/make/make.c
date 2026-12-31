@@ -600,6 +600,7 @@ static bool recipe_step(shell_t *sh, make_t *j) {
     memcpy(j->line_cwd, j->cwd, sizeof(j->cwd));
     cwd_swap(sh, j);
     const char *bad = shell_sub_check(sh, j->scratch, false, j->why, sizeof(j->why));
+    j->sub.last = SHELL_OK;                     // $?: a shell of its own, as each line has under make
     j->sub.goes_on = true;                      // the line's result counts, as with sh -c
     shell_sub_result_t r = bad ? SHELL_SUB_FAILED : shell_sub_start(sh, &j->sub, j->scratch);
     cwd_swap(sh, j);

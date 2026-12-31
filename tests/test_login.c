@@ -1172,6 +1172,7 @@ TEST(disconnecting_the_terminal_locks) {
     run_ms(1000);
     CHECK(!login_locked());                     // connected and no idle limit: stays open
     connected = false;
+    sh.job.status = SHELL_NO_COMMAND;
     run_ms(LOGIN_DISCONNECT_MS - 10);
     CHECK(!login_locked());                     // not yet: it may be a glitch (#153)
     run_ms(20);
@@ -1185,6 +1186,7 @@ TEST(disconnecting_the_terminal_locks) {
     CHECK_EQ(n_executed, 0);
     answer_and_wait("open sesame\r", 1500);
     CHECK(!login_locked());
+    CHECK_EQ(sh.job.status, SHELL_OK);          // $?: nothing of the last login's
     CHECK_EQ(auto_locks, 1);                    // reconnecting doesn't lock again
 }
 

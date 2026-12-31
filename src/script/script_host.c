@@ -935,14 +935,15 @@ static void serve_hash(job_t *j) {
     j->ans->len = (uint32_t)n;
 }
 
-// sos.wall(msg): to every shell, from the script (its tag as the sender). It shares the log's
-// limit of SCRIPT_LOG_PER_SEC, and never waits: a full ring of unread messages is an error.
+// sos.wall(msg): to every shell, from the script (its tag as the sender). SCRIPT_LOG_PER_SEC for all scripts
+// together, as they fill one ring, and it never waits: a full ring of unread messages is an error.
+static log_quota_t wall_quota;
 static void serve_wall(job_t *j) {
     if (!script_alive(j)) {
         req_error(j, "the script's session has ended");
         return;
     }
-    if (!log_quota_take(&j->quota, SCRIPT_LOG_PER_SEC)) {
+    if (!log_quota_take(&wall_quota, SCRIPT_LOG_PER_SEC)) {
         req_error(j, "more than 10 messages a second");
         return;
     }
@@ -1520,8 +1521,14 @@ static void stop_release(job_t *j) {
     finish(j);
 }
 
+// One script's turn: each pass of the main loop for all, and from its own shell's job, which serves no other one.
 static void job_poll(job_t *j, bool main_loop) {
     files_end(j);
+    if (job_over(j)) {                          // not held until its shell's job comes to finish(): others may wait for them
+        http_drop(j);
+        net_drop(j);
+        script_hash_drop(&j->hash);
+    }
     held_idle(j);                               // not left locked while the script waits
 #if SOS_HAVE_FILES
     if (j->held.open)
@@ -1731,8 +1738,9 @@ static bool screen_there(const void *job) {
 }
 
 static void screen_serve(void *job) {
-    (void)job;
-    script_host_poll(false);            // the script's other requests (its files, the time)
+    job_t *j = job_of(job);
+    if (j)
+        job_poll(j, false);             // the script's other requests (its files, the time)
     __dmb();
 }
 
@@ -1850,7 +1858,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     serve_stdin(j, sh);                         // sos.stdin: the pipe is read from here
-    script_host_poll(false);                       // answer a request without waiting a pass
+    job_poll(j, false);                         // answer its request without waiting a pass
     drain(j, sh);
     if (serve_screen_open(j, sh))               // sos.screen: the job is the screen's view now,
         return true;                            // and this job again once it closes
@@ -1970,7 +1978,7 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
         repl_ask(j, sh);
         return false;
     }
-    script_host_poll(false);
+    job_poll(j, false);
     if (job_state(j) == CORE1_DONE)
         return repl_ended(j, sh);
     if (!j->repl_sent) {
@@ -2013,7 +2021,7 @@ static bool repl_quit_step(shell_t *sh, void *arg, bool cancel) {
         j->owner = NULL;                        // script_host_poll() finishes up
         return false;
     }
-    script_host_poll(false);
+    job_poll(j, false);
     if (job_state(j) != CORE1_DONE) {
         drain(j, sh);
         return true;

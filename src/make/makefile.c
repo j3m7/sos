@@ -994,11 +994,11 @@ const char *mk_shell_line(char *text) {
             if (c == '\'')
                 quote = 0;
         } else if (quote == '"') {
-            if (c == '$' || c == '`')
-                return "$ and ` in \"...\" mean nothing to SOS's shell; use '...'";
+            if ((c == '$' && p[1] != '?') || c == '`')
+                return "$ (but $?) and ` in \"...\" mean nothing to SOS's shell; use '...'";
             if (c == '"')
                 quote = 0;
-            if (c == '\\' && (p[1] == '"' || p[1] == '\\'))
+            if (c == '\\' && (p[1] == '"' || p[1] == '\\' || (p[1] == '$' && p[2] == '?')))
                 *to++ = *p++;
         } else {
             const bool two = (c == '&' || c == '|') && p[1] == c;   // && and ||
@@ -1012,8 +1012,8 @@ const char *mk_shell_line(char *text) {
                 return "& isn't for a recipe: its lines run one after another";
             if (c == '<')
                 return "< isn't in SOS's shell";
-            if (strchr("$`()", c))
-                return "$, ` and ( ) aren't in SOS's shell";
+            if (strchr("$`()", c) && !(c == '$' && p[1] == '?'))
+                return "$ (but $?), ` and ( ) aren't in SOS's shell";
             if (c == '[')
                 return "[ isn't a pattern in SOS's shell, only * and ? are";
             if (start && (c == '#' || c == '~'))
