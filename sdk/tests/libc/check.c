@@ -102,10 +102,10 @@ static void numbers(void) {
             char *end;
             errno = 0;
             long long v = strtoll(S[i], &end, base);
-            printf("%s/%d: %lld %d %d", S[i], base, v, (int)(end - S[i]), errno);
+            printf("%s/%d: %lld %d %d", S[i], base, v, (int)(end - S[i]), errno == ERANGE);
             errno = 0;
             unsigned long long u = strtoull(S[i], &end, base);
-            printf(" %llu %d\n", u, errno);
+            printf(" %llu %d\n", u, errno == ERANGE);         // of no number musl says EINVAL, as POSIX allows
         }
     }
     static const char *const F[] = {"1", "-1.5", "1e3", "1.25e-3", ".5", "5.", "x", "3.14159abc", "1e400", "123456789.125", "0.1", "1e-7", "1e23",
@@ -167,7 +167,7 @@ static void by_address(void) {
     printf(" %s %d %d\n", d, d[4], d[5]);
     static const int E[] = {ENAMETOOLONG, ENOSYS, ENOTEMPTY, EOVERFLOW, ESTALE};
     for (int i = 0; i < 5; i++)
-        printf("%s. ", strerror(E[i]));
+        printf("%d ", strerror(E[i])[0] != 0 && strcmp(strerror(E[i]), strerror(12345)));   // the words are musl's: edges.c
     printf("\n%d %d\n", CHAR_MIN, CHAR_MAX);
     srandom(1);
     long a = random();

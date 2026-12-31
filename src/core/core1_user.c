@@ -15,6 +15,7 @@
 
 #include "core/core1.h"
 #include "core/core1_box.h"
+#include "core/core1_clear.h"
 #include "core/core1_statics.h"
 
 #define STACK_PATTERN 0x5a5aa5a5u
@@ -319,7 +320,7 @@ static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
     uint64_t t0 = time_us_64();
     for (size_t at = 0; at < mem->arena_len; at += CLEAR_STEP) {
         size_t n = mem->arena_len - at;
-        memset(mem->arena + at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);
+        core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);
         p->beats++;
         if (p->mark)
             return CORE1_USER_CUT;
