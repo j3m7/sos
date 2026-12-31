@@ -1,7 +1,7 @@
 # `&&`, `||`, `;` and `2>`: design note
 
-Status (2026-12-30): **approved; steps 1 and 2 are built, and step 3 for scripts, cron and `make`**. Under `watch`
-and in the background a line with one of these is still refused and nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
+Status (2026-12-30): **approved; steps 1 to 3 are built**: `;`, `&&` and `||` work everywhere a line does. A line
+with `2>` is still refused and nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
 
 ## 1. What a line does
 
@@ -99,9 +99,9 @@ What is typed while the line runs is kept for after it. When a later part asks a
 before the question is dropped, as `sudo` does today: a `y` typed during `a` never answers the question of `b`.
 
 **Elsewhere** the list is one job, built in three places: scripts, cron, `make` and `pkg build` share the code
-that runs a script's line, while the background and `watch` have code of their own. In a script, cron,
-`watch` and `make` a question or a full-screen program ends the line, as today. A background job
-stops until `fg` and then goes on with its list. Each part starts with no failure noted, so
+that runs a script's line, and the background and `watch` run the list as one job on top of it (`list_job_step()`). In a script, cron,
+`watch` and `make` a question or a full-screen program ends the line, as today. The same goes for a
+list in the background (a command alone there stops until `fg`, as before; a list would need its rest carried along). Each part starts with no failure noted, so
 `false || true &` ends as done and not as failed.
 
 - A script stops at the first failure (decision 3). That holds inside a list too: a part that fails before a `;`

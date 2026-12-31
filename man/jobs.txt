@@ -19,6 +19,12 @@ DESCRIPTION
     a&' prints "a&"). The whole line goes to the background, with its
     pipes and its '>' file: 'dmesg | grep wifi > /w.txt &'.
 
+    'a && b &' is one job: b starts in the background too, if a went well.
+    Of 'a; b &' only b goes there. A 'cd' in such a job is the job's own:
+    'cd /home/alice/prog && make &' leaves you where you are. 'sudo' works
+    in front of it, for the first part only. A part that asks a question
+    ends such a job, as it ends a script ('man sh').
+
     What a background job prints is held, not shown: the screen stays
     yours. When the job ends, its notice and everything it printed are
     shown at the prompt, the next time nothing else is running there:
