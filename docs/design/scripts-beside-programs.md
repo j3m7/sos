@@ -387,6 +387,20 @@ What PR 4 taught about speed:
 - **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
 - **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
 
+PR 6 (d4973d39a) against main (20a91ee54) on dev-4, release images with their code at equal positions, three link orders in two rounds, medians of all 30 samples:
+
+| | Main | PR 6 | |
+|---|---|---|---|
+| A bare request | 284.6 µs | 290.3 µs | +2.0 % |
+| A start | 215 ms | 217 ms | +1.1 % |
+| Strings | 716 ms | 725 ms | +1.2 % |
+| `math.sin()` loop | 716 ms | 719 ms | +0.4 % |
+| Integer loop | 1,917 ms | 1,918 ms | 0.0 % |
+| `sos.hash` | 1,085 KB/s | 1,089 KB/s | +0.3 % |
+
+**A request at about 290 µs was accepted by the user for PR 6** on 2026-12-30, over their limit of 240 µs. Main is over it too, at 285 against 252 when PR 4 was measured. Most of that is probably where core 0's code lies in the flash cache: the same main takes 254 µs in one link order
+and 281 and 292 in the two others. The build flags of that day touch nothing on a request's path, and the path has about 130 more instructions. Getting back under 240 µs belongs to the fixed places for hot code (#1883).
+
 PR 6 on dev-4: one image with test commands that count the turns, no main beside it. How many times as long the same work takes as alone; medians of three (loop), nine (strings) and seven:
 
 | Beside | Integer loop | Strings | `math.sin()` | Bare requests |
