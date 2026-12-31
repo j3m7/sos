@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, more.c, ends.c and maths.c with the PC's library and, in the
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, ends.c and maths.c with the PC's library and, in the
 # emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
 # edges.c, ours alone, must print edges.txt.
 set -euo pipefail
@@ -34,6 +34,16 @@ for level in -O0 -O2; do
     tools/cc.sh "$tcc" --libc "$level" -fno-builtin tests/libc/plain.c -o "out/plain$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
+done
+# Dates in zones north and south of the equator, without daylight saving time and with one that is behind, and the locale.
+gcc -w -O1 -D_GNU_SOURCE tests/libc/dates.c -o "$work/dates"
+for level in -O0 -O2; do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/dates.c -o "out/dates$level"
+    for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0" CET-1CEST,M3.5.0,M10.5.0/3 "<-03>3" IST-1GMT0,M10.5.0,M3.5.0/1; do
+        TZ=$zone "$work/dates" hours > "$work/pc"
+        ZONE=$zone "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/dates$level" hours > "$work/sos$level" || true
+        diff "$work/pc" "$work/sos$level" && echo "dates, $level, $zone: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
 done
 gcc -w -std=gnu11 -O1 tests/libc/more.c -o "$work/more" -lm
 for level in -O0 -O2; do

@@ -2,7 +2,7 @@
 // #undef just these. Programs get this library's <ctype.h>.
 #ifndef MUSL_PRIVATE_CTYPE_H
 #define MUSL_PRIVATE_CTYPE_H
-#include <features.h>
+#include "features.h"
 #include <locale.h>
 #define __YASLIBC_CTYPE_IMPL
 #include_next <ctype.h>

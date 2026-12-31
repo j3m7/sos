@@ -41,6 +41,8 @@ size_t strcspn(const char *s, const char *reject) __yl_nonnull(1, 2);
 char *strtok(char *str, const char *delimiters) __yl_nonnull(2);
 char *strtok_r(char *str, const char *delimiters, char **saveptr) __yl_nonnull(2, 3);
 char *strerror(int errnum);
+int strcoll(const char *a, const char *b) __yl_nonnull(1, 2);
+size_t strxfrm(char *dst, const char *src, size_t n);
 char *stpcpy(char *dst, const char *src) __yl_nonnull(1, 2);
 char *stpncpy(char *dst, const char *src, size_t n);
 

@@ -23,26 +23,26 @@ struct tm {
   int tm_yday;
   int tm_isdst;
   long tm_gmtoff;
-  char *tm_zone;
+  const char *tm_zone;
 };
 
 /* yasc's reading of the results that may be null (sys/_attrs.h) */
 #include <sys/yasc/time.h>
 
 time_t time(time_t *timep);
-long strftime(char *s, size_t len, const char *fmt, struct tm *tm) __yl_nonnull(3, 4);
+size_t strftime(char *s, size_t len, const char *fmt, const struct tm *tm) __yl_nonnull(3, 4);
 struct tm *localtime(const time_t *timep) __yl_nonnull(1);
 struct tm *localtime_r(const time_t *timer, struct tm *result) __yl_nonnull(1, 2);
 struct tm *gmtime(const time_t *timep) __yl_nonnull(1);
 struct tm *gmtime_r(const time_t *timer, struct tm *result) __yl_nonnull(1, 2);
 
-/* Time zones: $TZ (an IANA name or a POSIX TZ string), else /etc/localtime,
- * else UTC. tzset() sets these; localtime() and mktime() call it. */
+/* Time zones: $TZ, a POSIX TZ string, else UTC (../zone.c). tzset() sets these; localtime() and mktime() call it. */
 extern long timezone; /* standard time, seconds WEST of UTC */
 extern int daylight;  /* the zone has daylight saving time */
 extern char *tzname[2];
 void tzset(void);
 
+double difftime(time_t later, time_t earlier);
 time_t mktime(struct tm *tm) __yl_nonnull(1);
 time_t timegm(struct tm *tm) __yl_nonnull(1);
 char *asctime(const struct tm *tm) __yl_nonnull(1);

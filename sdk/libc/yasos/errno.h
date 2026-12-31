@@ -1,7 +1,9 @@
 #ifndef _ERRNO_H
 #define _ERRNO_H
 
-extern int errno;
+/* SOS: by a function, as in musl: a program's errno stays reachable when the library is shared. */
+int *__errno_location(void) __attribute__((const));
+#define errno (*__errno_location())
 
 #define EPERM 1    /* Operation not permitted */
 #define ENOENT 2   /* No such file or directory */
@@ -95,5 +97,55 @@ extern int errno;
 #define ECANCELED 125   /* Operation canceled */
 #define EOWNERDEAD 130  /* Owner died */
 #define ENOTRECOVERABLE 131 /* State not recoverable */
+
+/* SOS: the rest of musl's (arch/generic/bits/errno.h), which its strerror() names. */
+#define ECHRNG 44
+#define EL2NSYNC 45
+#define EL3HLT 46
+#define EL3RST 47
+#define ELNRNG 48
+#define EUNATCH 49
+#define ENOCSI 50
+#define EL2HLT 51
+#define EBADE 52
+#define EBADR 53
+#define EXFULL 54
+#define ENOANO 55
+#define EBADRQC 56
+#define EBADSLT 57
+#define EBFONT 59
+#define ENONET 64
+#define ENOPKG 65
+#define EREMOTE 66
+#define EADV 68
+#define ESRMNT 69
+#define ECOMM 70
+#define EDOTDOT 73
+#define ENOTUNIQ 76
+#define EBADFD 77
+#define EREMCHG 78
+#define ELIBACC 79
+#define ELIBBAD 80
+#define ELIBSCN 81
+#define ELIBMAX 82
+#define ELIBEXEC 83
+#define ERESTART 85
+#define ESTRPIPE 86
+#define EUSERS 87
+#define ESOCKTNOSUPPORT 94
+#define EPFNOSUPPORT 96
+#define ESHUTDOWN 108
+#define ETOOMANYREFS 109
+#define EUCLEAN 117
+#define ENOTNAM 118
+#define ENAVAIL 119
+#define EISNAM 120
+#define EREMOTEIO 121
+#define ENOKEY 126
+#define EKEYEXPIRED 127
+#define EKEYREVOKED 128
+#define EKEYREJECTED 129
+#define ERFKILL 132
+#define EHWPOISON 133
 
 #endif

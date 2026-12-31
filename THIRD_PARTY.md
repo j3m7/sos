@@ -27,7 +27,7 @@ firmware, with its origin and license.
 ### yasos_libc and musl, for programs in C
 
 Not in the firmware: `sdk/libc/yasos` (<https://github.com/matgla/yasos_libc>; MIT, ISC and GPL-3.0-or-later by
-file) and `sdk/libc/musl` (<https://musl.libc.org>: math, string, ctype and part of stdlib; MIT and licenses like it).
+file) and `sdk/libc/musl` (<https://musl.libc.org>: math, string, ctype, time, locale, errors and part of stdlib; MIT and licenses like it).
 The commits, the license of each file and the changes are in [`sdk/LICENCES.md`](sdk/LICENCES.md).
 
 ### XFOIL and AVL, for the apps
