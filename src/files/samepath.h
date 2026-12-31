@@ -52,4 +52,19 @@ bool samepath_stored(const char *path, char *out, size_t cap);
 // A message for a refused rename (SAME, INSIDE, TOO_LONG); NULL for APART.
 const char *samepath_refusal(samepath_t r);
 
+// What `path` is now against `made`, the identity fs_file_id() gave for a file.
+typedef enum {
+    MADE_SAME,              // that file
+    MADE_GONE,              // no such name
+    MADE_OTHER,             // something else
+    MADE_UNKNOWN,           // the look failed: *err is why
+} samepath_made_t;
+
+samepath_made_t samepath_made(const fs_cred_t *who, const char *path, const fs_id_t *made,
+                              fs_err_t *err);
+
+// NULL while `path` is still the file `made`, else why not (static text). Ask in the same pass as
+// the change made by that name. (files_open_new(), files.h, makes such a file.)
+const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made);
+
 #endif

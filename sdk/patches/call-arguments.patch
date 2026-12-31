@@ -1,0 +1,66 @@
+From: Julio Martinez
+Subject: what a call's arguments do stays when the compiler knows the call's result
+
+`id(g[2] = 7)` with a small static function, and `sqrt(d[1] = 4.0)`: the compiler computes the result. Then it took all
+instructions back that the arguments had made, an assignment or another call as well. Now it takes back only those that pass
+them (drop_call_keep_args() in call.c).
+
+For commit c79fd485 of the compiler (tools/build-tcc.sh). tests/arguments.c, in names.sh, tests it.
+
+diff --git a/source/frontend/gen/builtin/call.c b/source/frontend/gen/builtin/call.c
+index f2ee875..9fc17a0 100644
+--- a/source/frontend/gen/builtin/call.c
++++ b/source/frontend/gen/builtin/call.c
+@@ -174,6 +174,26 @@ void nop_or_rollback_call_params(int call_id, int ir_idx_before_first_param, int
+   }
+ }
+ 
++/* The call's value is known: nothing is left of the call, but what its
++ * arguments do stays, as the store in id(g[2] = 7). Without any of that the IR
++ * ends where it did before them. */
++static void drop_call_keep_args(int call_id, int ir_idx_before_args)
++{
++  TCCIRState *ir = tcc_state->ir;
++  int others = 0;
++
++  for (int i = ir_idx_before_args; i < ir->next_instruction_index; i++)
++  {
++    if (ir->compact_instructions[i].op == TCCIR_OP_FUNCPARAMVAL &&
++        TCCIR_DECODE_CALL_ID((uint32_t)irop_get_imm64_ex(ir, tcc_ir_get_src2(ir, i))) == call_id)
++      ir->compact_instructions[i].op = TCCIR_OP_NOP;
++    else if (ir->compact_instructions[i].op != TCCIR_OP_NOP)
++      others = 1;
++  }
++  if (!others)
++    ir->next_instruction_index = ir_idx_before_args;
++}
++
+ /* ---- __multi3: the 128-bit multiply, expanded at the call -------------------
+  * zig.h without __int128 (tcc) multiplies zig_u128/zig_i128 -- two 64-bit
+  * halves, low first -- through compiler-rt's __multi3: 32 bytes of arguments,
+@@ -2075,10 +2095,10 @@ static void unary_funcall_body(void)
+   {
+     if (try_inline_const_eval(call_func_sym, saved_args, saved_arg_count))
+     {
+-      /* Result is on vtop; move over function pointer and roll back IR */
++      /* Result is on vtop; move over function pointer and drop the call */
+       vtop[-1] = vtop[0];
+       --vtop;
+-      tcc_state->ir->next_instruction_index = ir_idx_before_args;
++      drop_call_keep_args(call_id, ir_idx_before_args);
+       if (call_nf && call_nf->nb_real_calls > 0)
+         call_nf->nb_real_calls--;
+       inline_evaled = 1;
+@@ -2264,9 +2284,9 @@ static void unary_funcall_body(void)
+      * Move the result over the function pointer and pop the dup. */
+     vtop[-1] = vtop[0];
+     --vtop;
+-    /* Roll back the IR stream to discard the orphaned FUNCPARAMVAL
+-     * ops that were emitted for the (now-folded) arguments. */
+-    tcc_state->ir->next_instruction_index = ir_idx_before_args;
++    /* Discard the orphaned FUNCPARAMVAL ops that were emitted for the
++     * (now-folded) arguments. */
++    drop_call_keep_args(call_id, ir_idx_before_args);
+   }
+   else if (inlined || inline_evaled || sprintf_family_optimized || printf_family_optimized || fputs_family_optimized ||
+            string_builtin_optimized)

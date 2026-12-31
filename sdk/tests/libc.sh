@@ -4,6 +4,7 @@
 #
 # libc.sh <compiler's directory>: tests/libc/check.c, more.c, ends.c and maths.c with the PC's library and, in the
 # emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
+# edges.c, ours alone, must print edges.txt.
 set -euo pipefail
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -39,6 +40,14 @@ for level in -O0 -O2; do
         env ${zone:+"ZONE=$zone"} "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/more$level" > "$work/sos$level" || true
         diff "$work/pc" "$work/sos$level" || { echo "more, $level: '$zone' isn't UTC"; failed=1; }
     done
+done
+# What only our library is asked.
+for level in -O0 -O2; do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/edges.c -o "out/edges$level"
+    truncate -s 3G "$work/root/big"
+    "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/edges$level" > "$work/sos$level" || true
+    diff tests/libc/edges.txt "$work/sos$level" &&
+        echo "edges, $level: $(wc -l < tests/libc/edges.txt) lines agree" || failed=1
 done
 # What is in the files when a program has ended, and on a full card.
 gcc -w -D_GNU_SOURCE tests/libc/ends.c -o "$work/ends"

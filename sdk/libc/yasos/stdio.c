@@ -48,6 +48,11 @@ static int stdio_lost(FILE *fp) {
   return EOF;
 }
 
+/* SOS: fmemopen()'s: one buffer to read and write, isize bytes. icur is the one position, ilen the data's end. */
+static int stdio_in_memory(const FILE *fp) {
+  return fp->fd == -1 && fp->ibuf && fp->ibuf == fp->obuf;
+}
+
 static int stdio_parse_mode(const char *mode) {
   int flags;
 
@@ -73,6 +78,8 @@ static int stdio_parse_mode(const char *mode) {
     flags |= O_TRUNC;
   if (*mode == 'a')
     flags |= O_APPEND;
+  if (*mode != 'r' && strchr(mode, 'x')) /* SOS */
+    flags |= O_EXCL;
 
   return flags;
 }
@@ -84,6 +91,8 @@ static void stdio_reset_stream(FILE *fp) {
   fp->icur = 0;
   fp->ostat = 0;
   fp->istat = 0;
+  fp->full = 0;
+  fp->line = 0;
 }
 
 /* A standard stream's first write: give it its buffer. 0 leaves it unbuffered,
@@ -240,8 +249,8 @@ FILE *freopen(const char *path, const char *mode, FILE *fp) {
 int fclose(FILE *fp) {
   /* SOS: EOF as well when this write or an earlier one failed. */
   fflush(fp);
-  /* 0, 1 and 2 are no files here, so there is nothing to close. */
-  int ret = fp->fd >= 0 && fp->fd <= 2 ? 0 : close(fp->fd);
+  /* SOS: 0, 1 and 2 are no files here, and fmemopen()'s stream has none. */
+  int ret = fp->fd >= -1 && fp->fd <= 2 ? 0 : close(fp->fd);
   if (fp->lost) {
     errno = fp->lost;
     ret = EOF;
@@ -308,68 +317,74 @@ int fflush(FILE *fp) {
   return 0;
 }
 
+/* SOS: at the position, or the end; a NUL behind what has become longer, if there is room. */
+static int memory_put(int c, FILE *fp) {
+  if (fp->append)
+    fp->icur = fp->ilen;
+  if (fp->icur >= fp->osize) {
+    if (!fp->osize) { /* only to be read: nothing is lost that fclose() should tell */
+      errno = EBADF;
+      fp->istat |= _FILE_ERR;
+      return EOF;
+    }
+    errno = ENOSPC;
+    return stdio_lost(fp);
+  }
+  fp->obuf[fp->icur++] = c;
+  if (fp->icur > fp->ilen) {
+    fp->ilen = fp->icur;
+    if (fp->ilen < fp->isize)
+      fp->obuf[fp->ilen] = '\0';
+  }
+  return (unsigned char)c;
+}
+
+/* SOS: returns the byte, as C says: (char)-1 isn't EOF. */
 int fputc(int c, FILE *fp) {
+  if (stdio_in_memory(fp))
+    return memory_put(c, fp);
   if (fp->osize == 0 && !stdio_lazy_obuf(fp)) {
     // String sinks (fd -1) with no room — e.g. the vsnprintf(NULL, 0, ...)
     // length-measuring idiom — must only count (via vfprintf's return), never
     // touch a real fd.
     if (fp->fd == -1)
-      return c;
+      return (unsigned char)c;
     if (write(fp->fd, (char *)&c, 1) != 1)
       return stdio_lost(fp);
-    return c;
+    return (unsigned char)c;
   }
   if (fp->olen < fp->osize) {
     fp->obuf[fp->olen++] = c;
     fp->ostat++;
   }
-  if (c == '\n' || fp->olen == fp->osize)
+  if ((c == '\n' && !fp->full) || fp->olen == fp->osize)
     if (fflush(fp))
       return EOF;
-  return c;
+  return (unsigned char)c;
 }
 
 int putchar(int c) {
   return fputc(c, stdout);
 }
 
-static int ostr(FILE *fp, char *s, int wid, int left, int max_len,
-                char fill_character) {
+/* SOS: a negative precision is none; with one, no more is read than it says. */
+static int ostr(FILE *fp, char *s, int wid, int left, int precision) {
   // Match glibc behaviour for printf("%s", NULL) instead of dereferencing a
   // null pointer (which faults once the MPU is active rather than silently
   // reading whatever 0x0 aliases on the target).
   if (s == NULL)
     s = "(null)";
-  int str_len = strlen(s);
-  str_len = str_len < max_len ? str_len : max_len;
-  int fill = wid - str_len;
-  if (fill < 0)
-    fill = 0;
-  int n = 0;
-  if (max_len < INT_MAX - fill)
-    max_len += fill;
+  int len = precision < 0 ? strlen(s) : strnlen(s, precision);
+  int fill = wid > len ? wid - len : 0;
   if (!left)
-    while (n < fill) {
-      fputc(fill_character, fp);
-      ++n;
-    }
-  while (*s && n < max_len) {
-    fputc((unsigned char)*s++, fp);
-    ++n;
-  }
+    for (int i = 0; i < fill; i++)
+      fputc(' ', fp);
+  for (int i = 0; i < len; i++)
+    fputc((unsigned char)s[i], fp);
   if (left)
-    while (fill-- > 0) {
-      fputc(fill_character, fp);
-      ++n;
-    }
-  return n;
-}
-
-static int digits(unsigned long long n, int base) {
-  int i;
-  for (i = 0; n; i++)
-    n /= base;
-  return i ? i : 1;
+    for (int i = 0; i < fill; i++)
+      fputc(' ', fp);
+  return len + fill;
 }
 
 static char *digs = "0123456789abcdef";
@@ -411,7 +426,7 @@ static int fmt_emit_float(FILE *fp, const char *buf, int wid, int flags,
       ++size;
       ++len;
     }
-  size += ostr(fp, (char *)buf, 0, 0, INT_MAX, ' ');
+  size += ostr(fp, (char *)buf, 0, 0, -1);
   if (left)
     while (len < wid) {
       fputc(' ', fp);
@@ -440,7 +455,7 @@ static int ofloat(FILE *fp, double value, int wid, int flags, int precision,
     sign = ' ';
   }
 
-  if (precision == INT_MAX || precision < 0)
+  if (precision < 0)
     precision = 6;
 
   if (exponent == 0x7ff) {
@@ -451,7 +466,7 @@ static int ofloat(FILE *fp, double value, int wid, int flags, int precision,
     if (is_nan && !(flags & (FMT_PLUS | FMT_BLANK)))
       sign = '\0';
 
-    return fmt_emit_float(fp, special, wid, flags, zero_flag, sign);
+    return fmt_emit_float(fp, special, wid, flags, 0, sign); /* SOS: no zeros */
   }
 
   fmt_float(buf, value, precision, kind, flags & FMT_ALT, upper);
@@ -459,19 +474,13 @@ static int ofloat(FILE *fp, double value, int wid, int flags, int precision,
   return fmt_emit_float(fp, buf, wid, flags, zero_flag, sign);
 }
 
+/* SOS: the precision is the least number of digits, -1 none; the width is around them. */
 static int oint(FILE *fp, unsigned long long n, int base, int wid, int bytes,
-                int flags, int max_len) {
-  char buf[64];
-  char *s = buf;
-  int sign = '\0';
-  char fill;
-  int left = flags & FMT_LEFT;
-  int alt_form = flags & FMT_ALT;
-  int ucase = flags & FMT_UCASE;
-  int prefix_len = 0; /* length of sign or base prefix */
-  int d;
-  int i;
-  int size = 0;
+                int flags, int precision) {
+  char buf[24]; /* 22 octal digits */
+  char prefix[2];
+  int len = 0; /* length of sign or base prefix */
+  int d = 0;
 
   if (flags & FMT_SIGNED) {
     /* `signed char`, not `char`: plain char is UNSIGNED on ARM, so the cast
@@ -482,17 +491,11 @@ static int oint(FILE *fp, unsigned long long n, int base, int wid, int bytes,
     if ((bytes == 4 && ((int)n < 0)) || (bytes == 8 && ((long long)n < 0)) ||
         (bytes == 2 && ((short)n < 0)) ||
         (bytes == 1 && ((signed char)n < 0))) {
-      sign = '-';
+      prefix[len++] = '-';
       n = -n;
-    } else {
-      if (flags & FMT_PLUS)
-        sign = '+';
-      else if (flags & FMT_BLANK)
-        sign = ' ';
+    } else if (flags & (FMT_PLUS | FMT_BLANK)) {
+      prefix[len++] = flags & FMT_PLUS ? '+' : ' ';
     }
-    prefix_len = !!sign;
-  } else if (n > 0 && alt_form) {
-    prefix_len = base == 16 ? 2 : 1;
   }
   if (bytes == 1)
     n &= 0x000000ff;
@@ -500,49 +503,38 @@ static int oint(FILE *fp, unsigned long long n, int base, int wid, int bytes,
     n &= 0x0000ffff;
   if (bytes == 4)
     n &= 0xffffffff;
-  d = digits(n, base);
-  for (i = 0; i < d; i++) {
-    s[d - i - 1] = ucase ? digs_uc[n % base] : digs[n % base];
-    n /= base;
+  if (n && (flags & FMT_ALT) && base == 16) {
+    prefix[len++] = '0';
+    prefix[len++] = flags & FMT_UCASE ? 'X' : 'x';
   }
-  s[d] = '\0';
-  fill = (flags & FMT_ZERO) ? '0' : ' ';
-  i = d + prefix_len;
-  if (max_len < INT_MAX - (sign ? 1 : 0)) {
-    max_len += sign ? 1 : 0;
+  for (; n; n /= base)
+    buf[sizeof(buf) - ++d] = (flags & FMT_UCASE ? digs_uc : digs)[n % base];
+
+  int zeros = (precision < 0 ? 1 : precision) - d;
+  if (zeros < 0)
+    zeros = 0;
+  if ((flags & FMT_ALT) && base == 8 && !zeros)
+    zeros = 1;
+  int fill = wid - len - zeros - d;
+  if (fill < 0)
+    fill = 0;
+  int size = len + zeros + d + fill;
+  if (precision < 0 && (flags & (FMT_ZERO | FMT_LEFT)) == FMT_ZERO) {
+    zeros += fill;
+    fill = 0;
   }
 
-  if (max_len != INT_MAX) {
-    wid = max_len;
-  }
-
-  if (fill == ' ' && !left)
-    while (i++ < wid) {
+  if (!(flags & FMT_LEFT))
+    for (; fill; fill--)
       fputc(' ', fp);
-      ++size;
-    }
-  if (sign) {
-    fputc(sign, fp);
-    ++size;
-  } else if (prefix_len) {
+  for (int i = 0; i < len; i++)
+    fputc(prefix[i], fp);
+  while (zeros--)
     fputc('0', fp);
-    ++size;
-    if (base == 16) {
-      fputc(ucase ? 'X' : 'x', fp);
-      ++size;
-    }
-  }
-  if (fill == '0' && !left)
-    while (i++ < wid) {
-      fputc('0', fp);
-      ++size;
-    }
-  size += ostr(fp, buf, 0, 0, max_len, '0');
-  if (left)
-    while (i++ < wid) {
-      fputc(' ', fp);
-      ++size;
-    }
+  for (; d; d--)
+    fputc(buf[sizeof(buf) - d], fp);
+  while (fill--)
+    fputc(' ', fp);
   return size;
 }
 
@@ -550,7 +542,6 @@ static const char *fmt_flags = "-+ #0";
 
 int vfprintf(FILE *fp, const char *fmt, va_list ap) {
   const char *s = fmt;
-  int beg = fp->ostat;
   int n = 0;
   int before = fp->istat & _FILE_ERR;
   fp->istat &= ~_FILE_ERR;
@@ -562,14 +553,14 @@ int vfprintf(FILE *fp, const char *fmt, va_list ap) {
     int left;
     int zero_flag;
     int float_long = 0;
-    int max_len = INT_MAX;
+    int max_len = -1; /* SOS: the precision, -1 none */
     const char *f;
     if (c != '%') {
       fputc(c, fp);
       ++n;
       continue;
     }
-    while ((f = strchr(fmt_flags, *s))) {
+    while (*s && (f = strchr(fmt_flags, *s))) { /* SOS: not the end */
       flags |= 1 << (f - fmt_flags);
       s++;
     }
@@ -592,24 +583,14 @@ int vfprintf(FILE *fp, const char *fmt, va_list ap) {
 
     if (*s == '.') {
       ++s;
-      flags |= FMT_ZERO;
       if (*s == '*') {
         max_len = va_arg(ap, int);
         s++;
-        if (max_len < 0) {
-          max_len = INT_MAX;
-        }
       } else {
-        if (isdigit(*s)) {
-          max_len = 0;
-        }
+        max_len = 0;
         while (isdigit(*s)) {
           max_len *= 10;
           max_len += *s++ - '0';
-        }
-        if (max_len < 0) {
-          max_len = -max_len;
-          flags |= FMT_LEFT;
         }
       }
     }
@@ -702,7 +683,7 @@ int vfprintf(FILE *fp, const char *fmt, va_list ap) {
       }
       break;
     case 's':
-      n += ostr(fp, va_arg(ap, char *), wid, left, max_len, ' ');
+      n += ostr(fp, va_arg(ap, char *), wid, left, max_len);
       break;
     case 'f':
     case 'F':
@@ -731,8 +712,24 @@ int vfprintf(FILE *fp, const char *fmt, va_list ap) {
         n += ofloat(fp, va_arg(ap, double), wid, flags, max_len, zero_flag,
                     c == 'E', 'e');
       break;
+    case 'a':
+    case 'A':
+      /* SOS: not written out, but its argument is taken. */
+      (void)va_arg(ap, double);
+      fputc('%', fp);
+      fputc(c, fp);
+      n += 2;
+      break;
     case 'n':
-      *va_arg(ap, int *) = fp->ostat - beg;
+      /* SOS: all that was to be written, in the size asked for. */
+      if (bytes == 1)
+        *va_arg(ap, signed char *) = n;
+      else if (bytes == 2)
+        *va_arg(ap, short *) = n;
+      else if (bytes == 8)
+        *va_arg(ap, long long *) = n;
+      else
+        *va_arg(ap, int *) = n;
       break;
     case '\0':
       s--;
@@ -765,7 +762,7 @@ int vsnprintf(char *dst, size_t sz, const char *fmt, va_list ap) {
   // sz == 0 (and dst may be NULL) is the standard "measure length" idiom: count
   // only, write nothing. Guard against the sz - 1 underflow and the terminator
   // store into a NULL/zero-size buffer (which faults once the MPU is active).
-  f.osize = (sz > 0) ? (sz - 1) : 0;
+  f.osize = sz > INT_MAX ? INT_MAX : sz ? sz - 1 : 0; /* SOS: the first */
   ret = vfprintf(&f, fmt, ap);
   if (dst != NULL && sz > 0)
     dst[f.olen] = '\0';
@@ -848,7 +845,9 @@ long fwrite(void *v, long sz, long n, FILE *fp) {
   long left = total;
   if (total <= 0)
     return 0;
-  if (fp->fd < 0 || (fp->osize == 0 && !stdio_lazy_obuf(fp)) || fp->obuf == NULL) {
+  if (fp->fd >= 0 && fp->osize == 0)
+    stdio_lazy_obuf(fp); /* SOS: without a buffer it is written straight through */
+  if (fp->fd < 0) {
     while (left > 0) {
       if (fputc(*s++, fp) == EOF)
         return (total - left) / sz;
@@ -884,15 +883,37 @@ long fwrite(void *v, long sz, long n, FILE *fp) {
       break;
     }
   }
+  /* SOS: the terminal's streams, and those set to it, show a line when it ends. The compiler makes fwrite() of
+   * fputs(). */
+  if (!left && fp->olen && !fp->full && (fp->line || fp == stdout || fp == stderr) && memchr(v, '\n', total)) {
+    long kept = fp->olen;
+    if (fflush(fp))
+      left = kept < total ? kept : total;
+  }
   return (total - left) / sz;
 }
 
 int fseek(FILE *fp, long offset, int whence) {
-  if (fp->fd == -1) {
+  if (stdio_in_memory(fp)) { /* SOS */
+    long from = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? fp->icur - (fp->back != EOF) : fp->ilen;
+    if ((whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) || offset < -from ||
+        offset > fp->isize - from) {
+      errno = EINVAL;
+      return -1;
+    }
+    fp->icur = from + offset;
+    fp->back = EOF;
+    fp->istat &= ~_FILE_EOF;
     return 0;
+  }
+  if (fp->fd < 0) {
+    errno = EBADF;
+    return -1;
   }
   if (fflush(fp)) /* SOS */
     return -1;
+  if (whence == SEEK_CUR) /* SOS: from where the program is, not from what was read ahead */
+    offset -= fp->ilen - fp->icur + (fp->back != EOF);
   if (lseek(fp->fd, offset, whence) < 0)
     return -1;
   fp->ilen = fp->olen = 0;
@@ -903,10 +924,14 @@ int fseek(FILE *fp, long offset, int whence) {
 }
 
 long ftell(FILE *fp) {
-  if (fp->fd == -1)
+  if (stdio_in_memory(fp))
+    return fp->icur - (fp->back != EOF);
+  if (fp->fd < 0) {
+    errno = EBADF;
     return -1;
+  }
   fflush(fp);
-  return lseek(fp->fd, 0, SEEK_CUR) - fp->ilen + fp->icur;
+  return lseek(fp->fd, 0, SEEK_CUR) - fp->ilen + fp->icur - (fp->back != EOF);
 }
 
 void rewind(FILE *fp) {
@@ -975,23 +1000,28 @@ FILE *fmemopen(void *buf, size_t size, const char *mode) {
   memset(fp, 0, sizeof(*fp));
   fp->fd = -1;
   if (buf == NULL) {
-    fp->ibuf = malloc(size);
+    /* SOS: its own, empty */
+    buf = calloc(size, 1);
+    if (buf == NULL) {
+      free(fp);
+      return NULL;
+    }
     fp->iown = 1;
-    fp->obuf = fp->ibuf;
-  } else {
-    fp->ibuf = buf;
-    fp->obuf = buf;
+  } else if (*mode == 'w' && size) {
+    *(char *)buf = '\0'; /* SOS */
   }
+  fp->ibuf = buf;
+  fp->obuf = buf;
 
   fp->isize = size;
 
   if (flags & O_WRONLY || flags & O_RDWR) {
     fp->osize = fp->isize;
   }
-  fp->ilen = strnlen(buf, size);
-  fp->icur = 0;
-
-  fp->olen = fp->ilen;
+  /* SOS: "r" and "r+" have all of it, "w" starts empty, "a" goes on behind the text */
+  fp->ilen = *mode == 'a' ? strnlen(buf, size) : *mode == 'w' ? 0 : size;
+  fp->append = *mode == 'a';
+  fp->icur = fp->append ? fp->ilen : 0;
   fp->back = EOF;
   fp->oown = 0;
   return fp;
@@ -1028,6 +1058,7 @@ ssize_t getdelim(char **lineptr, size_t *n, int delimiter, FILE *stream) {
     char *fresh = realloc(*lineptr, 128);
     if (fresh == NULL) {
       errno = ENOMEM;
+      stream->istat |= _FILE_ERR; /* SOS: not the end of the input */
       return -1;
     }
     *lineptr = fresh;
@@ -1041,6 +1072,7 @@ ssize_t getdelim(char **lineptr, size_t *n, int delimiter, FILE *stream) {
       char *fresh = realloc(*lineptr, want);
       if (fresh == NULL) {
         errno = ENOMEM;
+        stream->istat |= _FILE_ERR;
         return -1;
       }
       *lineptr = fresh;
@@ -1067,29 +1099,43 @@ void clearerr(FILE *fp) {
 }
 
 int setvbuf(FILE *fp, char *buf, int mode, size_t size) {
-  if (fp->fd < 0)
+  int own = 0;
+
+  if (fp->fd < 0 || (mode != _IOFBF && mode != _IOLBF && mode != _IONBF))
     return -1;
-  if (buf == NULL && size == 0) {
-    fp->obuf = NULL;
-    fp->oown = 0;
+  /* SOS: the mode counts, a failed allocation is said, the old buffer is freed */
+  if (mode == _IONBF) {
+    buf = NULL;
+    size = 0;
   } else if (buf == NULL) {
-    fp->obuf = malloc(size);
-    fp->oown = 1;
-  } else {
-    fp->obuf = buf;
-    fp->oown = 0;
+    if (!size)
+      size = BUFSIZ;
+    buf = malloc(size);
+    if (buf == NULL)
+      return -1;
+    own = 1;
   }
+  fflush(fp);
+  if (fp->oown == 1)
+    free(fp->obuf);
+  fp->obuf = buf;
+  fp->oown = own;
   fp->osize = size;
   fp->olen = 0;
+  fp->full = mode == _IOFBF;
+  fp->line = mode == _IOLBF;
   return 0;
 }
 int vdprintf(int fildes, const char *format, va_list ap) {
+  if (fildes < 0) { /* SOS: below 0 a stream is one in memory */
+    errno = EBADF;
+    return -1;
+  }
   char buf[BUFSIZ];
   FILE f = {fildes, EOF, NULL, buf, 0, sizeof(buf)};
   int ret = vfprintf(&f, format, ap);
-  if (f.olen > 0)
-    write(fildes, f.obuf, f.olen);
-  return ret;
+  fflush(&f);
+  return f.istat & _FILE_ERR ? -1 : ret; /* SOS: a write failed, this one or one on the way */
 }
 
 int dprintf(int fildes, const char *format, ...) {
