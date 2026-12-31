@@ -698,6 +698,8 @@ set(SOS_SOURCES_NATIVE
     src/native/run_core1.c
     src/native/run_host.c
     src/native/codeload.c
+    src/shell/lslib_cmd.c
+    src/shell/lslib_text.c
     src/core/parts.c
     src/core/parts_board.c
     src/files/filehash.c
