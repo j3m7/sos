@@ -28,7 +28,7 @@ firmware, with its origin and license.
 
 Not in the firmware: `sdk/libc/musl` (<https://musl.libc.org>; MIT and licences like it) and `sdk/libc/heap/aeabi_mem.c`
 (<https://github.com/matgla/yasos_libc>; MIT), of a C library for native programs. `sdk/LICENCES.md` has the details, and the
-compiler's licence.
+compiler's licence. The compiler's runtime library, parts of which are in such programs, has a few sequences of the Pico SDK's (BSD-3-Clause).
 
 ### XFOIL and AVL, for the apps
 
