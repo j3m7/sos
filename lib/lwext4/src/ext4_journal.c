@@ -42,6 +42,7 @@
 #include <ext4_debug.h>
 
 #include <ext4_fs.h>
+#include <ext4_inode.h>
 #include <ext4_super.h>
 #include <ext4_journal.h>
 #include <ext4_blockdev.h>
@@ -589,6 +590,17 @@ bool jbd_holds(const struct jbd_fs *jbd_fs, ext4_fsblk_t first, uint32_t count)
 		if (first < run->fblock + run->count && run->fblock < first + count)
 			return true;
 	}
+	/* The log's own map: with 4 KB blocks and at most 1024 of them, one
+	 * indirect block. (The struct's copy of the inode, so nothing is read.) */
+	if (jbd_fs->inode_ref.inode &&
+	    !ext4_inode_has_flag(jbd_fs->inode_ref.inode, EXT4_INODE_FLAG_EXTENTS))
+		for (uint32_t i = 0; i < 3; i++) {
+			const ext4_fsblk_t map = ext4_inode_get_indirect_block(
+			    jbd_fs->inode_ref.inode, i);
+
+			if (map && map >= first && map - first < count)
+				return true;
+		}
 	return false;
 }
 

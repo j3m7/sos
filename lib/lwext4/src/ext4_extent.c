@@ -1591,11 +1591,6 @@ static int ext4_ext_remove_blocks(struct ext4_inode_ref *inode_ref,
 		 "Freeing %" PRIu32 " at %" PRIu64 ", %" PRIu32 "\n", from,
 		 start, len);
 
-	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): as where it is read. The
-	 * log's blocks are in use, so the bitmap alone would let them go. */
-	if (!ext4_fs_can_be_blocks(inode_ref, start, len))
-		return EIO;
-
 	return ext4_ext_free_blocks(inode_ref, start, len, 0);
 }
 
