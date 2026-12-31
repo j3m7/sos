@@ -2270,7 +2270,7 @@ static void ssh_session_service(ssh_session_t *ss)
 	   rb_in after every service pass) and finished what it's doing (`busy`: a command still
 	   running, or input it has read but not run yet), sending any output it produced first. */
 	if (!ss->busy && ssh_session_input_ended(ss)) {
-		ss->wait_reader = !ss->sftp;	/* `ssh -T` with lines piped in: `... | less` may read it */
+		ss->wait_reader = !ss->sftp;	/* lines piped in, with a pty (-tt) or without: `... | less` may read */
 		ssh_session_disconnect(ss);
 		return;
 	}
