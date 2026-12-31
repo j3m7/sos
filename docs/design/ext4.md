@@ -595,9 +595,26 @@ encryption layer, the fault hook and the counters.
   that lies in PSRAM goes through an SRAM buffer, in both directions, decided by its address.**
   A write copies (or encrypts) into the SRAM buffer and sends that; a read fills the SRAM buffer,
   decrypts there, and copies out. An SRAM buffer is used directly, as today.
-- **The SRAM buffer:** on an encrypted card the encryption layer's own (`cs->buf`, 7.5 KB),
-  which writes already go through. On a plain card a 4 KB buffer, allocated at mount on boards
-  with PSRAM.
+- **The SRAM buffer:** on an encrypted card the encryption layer's own (`cs->buf`, 4 KB of the
+  layer's 7.5), which writes already go through. On a plain card a 4 KB buffer, allocated at mount
+  on boards with PSRAM.
+  *Its size, measured 2026-12-30* on a Pico 2 W (encrypted 64 GB card, one image with the size
+  switched at run time, medians of 4 rounds that differ by about 1 %):
+
+  | | 8 sectors | 4 | 2 |
+  |---|---|---|---|
+  | write 4 MB | 5.96 s | 6.19 s | 6.57 s |
+  | unpack 200 small files | 5.73 s | 5.77 s | 5.84 s |
+  | remove them | 11.03 s | 11.27 s | 11.59 s |
+
+  Small appends and reads don't change. It stays at 8: 2 KB less is under 1 % of the 296 KB free
+  after a mount, for 4 % of the write speed.
+- **Where a file's blocks can be** is asked at every use (`ext4_fs_can_be_blocks()`, and a group's
+  descriptor in `ext4_fs_get_block_group_ref()`; lib/lwext4/SOS-CHANGES.md). *Measured the same way*,
+  on against off: unpacking 200 small files 5.87 s against 5.68, removing them 11.04 against 10.94,
+  40 `mkdir` 8.10 against 8.03, 40 `mv` 5.04 against 4.96. A group's descriptor checked once and
+  remembered would probably win back most of the 3.4 % of unpacking (not tried). Left as it is: a check
+  at every use has no memory of its own that could be wrong.
 - **What the SD library must do:** nothing new. A failed multi-block write is #1118, whatever
   the file system.
 

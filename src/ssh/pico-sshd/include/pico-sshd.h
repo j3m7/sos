@@ -173,8 +173,8 @@ typedef struct ssh_session_t {
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
 	bool sftp;                         /* the client asked for the sftp subsystem (no shell) */
 	bool exec;                         /* the client gave a command (ssh_session_command()) */
-	bool wait_reader;                  /* ... it has ended by itself: its closing waits until the client has all the
-	                                      output (set before the disconnect) */
+	bool wait_reader;                  /* a command, or lines piped in, ended by themselves: closing waits until
+	                                      the client has all the output (set before the disconnect) */
 	bool output_lost;                  /* ... some of its output was dropped: the client didn't read */
 	uint8_t exit_status;               /* what the client is told as the session ends */
 	bool busy;                         /* (app) still working on input: EOF waits for it */
