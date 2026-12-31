@@ -880,11 +880,11 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     files_home_dir(shell_login_uid(&s->sh), shell_login_user(&s->sh), s->sh.cwd, sizeof(s->sh.cwd));
 #endif
     set_who(s, i);
-    if (s->exec) {                          // no greeting, and no messages from others
-        s->sh.one_line = ss->pty;           // `ssh -t`: at a terminal
-        exec_start(&s->sh, ss);
+    if (s->exec) {                          // no greeting; messages from others at a terminal only
+        s->sh.one_line = ss->pty;           // `ssh -t`
         if (ss->pty)
-            session_register(s, i);
+            session_register(s, i);         // first: the line may be `chat`
+        exec_start(&s->sh, ss);
         return;
     }
     // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.

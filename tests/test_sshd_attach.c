@@ -268,6 +268,10 @@ TEST(a_command_at_a_terminal_runs_one_line) {
     CHECK(!strcmp(stub_printed, ""));
     CHECK(s->sh.one_line);
     CHECK(s->sh.io == &session_io);
+    bool on = false;
+    for (unsigned i = 0; i < sizeof(stub_chat_on) / sizeof(stub_chat_on[0]); i++)
+        on = on || stub_chat_on[i] == &s->sh;
+    CHECK(on);                                  // `ssh -t board chat`
     s->sh.job.before = SHELL_FAILED;
     s->sh.io->logout(s->sh.ctx);                // `false ; exit`
     CHECK_EQ(sessions[0].exit_status, SHELL_FAILED);

@@ -893,8 +893,6 @@ static bool list_goes_on(shell_t *sh) {
 
 // What was typed behind the line waits for its last part.
 static bool list_keeps(shell_t *sh, const char *buf, size_t n) {
-    if (sh->one_line && !sh->ask.fn)
-        return true;                        // typed after its only line: nobody's
     if (!list_waiting(sh))
         return false;
     stash(sh, buf, n);
@@ -5703,6 +5701,17 @@ static void input_dropped(shell_t *sh, size_t n) {
     loop_due_now();
 }
 
+// A shell for one line, which has ended or waits for its next part: nothing that is typed now is a line.
+static bool takes_no_line(const shell_t *sh) {
+    return sh->one_line && !sh->job.fn && !sh->ask.fn;
+}
+
+// Ctrl-C, or a question without an answer: its command may not have said that it failed.
+static void line_stopped(shell_t *sh) {
+    if (sh->one_line && !sh->job.fn && !sh->ask.fn && sh->job.status == SHELL_OK)
+        line_not_run(sh);
+}
+
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     if (sh->in.fresh) {                     // dropped to the end of the pass (shell_input_fresh())
         input_dropped(sh, n);
@@ -5710,6 +5719,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
     }
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
+        if (takes_no_line(sh))
+            return;
         if ((i && pass_over(sh)) || line_waits(sh, c)) {
             stash(sh, buf + i, n - i);
             return;
@@ -5824,6 +5835,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
                 return;                         // #667): the rest is the job's, no prompt
             }
+            line_stopped(sh);
             prompt(sh);
             if (list_keeps(sh, buf + i + 1, n - (i + 1)))
                 return;
@@ -5832,7 +5844,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 shell_printf(sh, "\n");
                 pend_drop(sh);
                 if (sh->ask.fn && (sh->ask.eof || sh->one_line)) {  // ...or end of input for the question
+                    if (!sh->ask.eof)
+                        list_end(sh);               // as Ctrl-C
                     answer_question(sh, sh->ask.eof ? SHELL_EOF : NULL);
+                    line_stopped(sh);
                     if (sh->job.fn) {
                         stash(sh, buf + i + 1, n - (i + 1));
                         return;
@@ -6126,6 +6141,8 @@ static void poll_job(shell_t *sh, bool stuck) {
         }
         if (!sh->term.at_line_start && !sh->io->plain && !(sh->ask.fn && sh->ask.here) && !list_next(sh))
             write_out(sh, "\n", 1);
+        if (cancel)
+            line_stopped(sh);
         prompt(sh);
     }
 }
@@ -6158,8 +6175,8 @@ static void poll_fg(shell_t *sh) {
     sh->in.cut = false;
     if (root_line_run(sh) || list_run(sh))
         return;
-    if (sh->one_line && !sh->job.fn && !sh->ask.fn)
-        return;                     // its line has ended: what is typed is no other
+    if (takes_no_line(sh))
+        return;
     if (sh->job.pipe.first)         // a line runs: tee and `>` sync a stalled stream
         pipe_tick(&sh->job.pipe);
     for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
@@ -6213,7 +6230,7 @@ static void poll_fg(shell_t *sh) {
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()). What is to be dropped is read to its end (shell_input_fresh()).
-    while (!sh->job.fn && !sh->ahead.len && !list_waiting(sh) && (sh->in.fresh || !pass_over(sh)) &&
+    while (!sh->job.fn && !sh->ahead.len && !list_waiting(sh) && !takes_no_line(sh) && (sh->in.fresh || !pass_over(sh)) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);

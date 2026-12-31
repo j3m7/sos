@@ -1,6 +1,6 @@
 # `ssh board <command>`: design note
 
-Status (2026-12-30): **step 1 is built** (the command and its status); steps 2 to 4 of §5 are not. §6 has the decisions.
+Status (2026-12-30): **steps 1 and 4 are built** (the command and its status, `ssh -t`); steps 2 and 3 of §5 are not. §6 has the decisions.
 
 ## 1. What it is for
 
@@ -57,7 +57,8 @@ success until then.
   or needs the whole screen, is refused with "needs a terminal".
 - **With `ssh -t`** the line runs as at the prompt, with questions, colours, full-screen programs and Ctrl-C, but no other line follows it: what
   is typed after it is dropped. `&` and Ctrl-Z are refused, as a job would end with the connection. A program that is open when
-  the connection drops ends too, where a login's is kept.
+  the connection drops ends too, where a login's is kept. `ssh -t b attach d1` is the exception: the shell it gets back
+  is a login's, and goes on as one.
 - **The log** has the login as today. The line itself isn't logged, as it may hold a password.
 - **A dropped connection** ends the command. It isn't kept for `attach`, which is for shells someone comes back to.
   A normal login that drops is still kept for `attach`, as today; a host test in step 1 holds both.

@@ -14838,11 +14838,12 @@ TEST(tty_answers_questions) {
     CHECK(strstr(fake.out, "answered <blue>"));
     CHECK_EQ(tty_line("ask ; hello", "blue\r"), SHELL_OK);
     CHECK(strstr(fake.out, "<hello>"));
-    tty_line("ask ; hello", "\x03");
+    CHECK_EQ(tty_line("ask ; hello", "\x03"), SHELL_FAILED);     // though "ask" doesn't say so
     CHECK(strstr(fake.out, "answered <(cancelled)>"));
     CHECK(!strstr(fake.out, "<hello>"));
-    tty_line("ask", "\x04");                        // no logout with the question open
+    CHECK_EQ(tty_line("ask ; hello", "\x04"), SHELL_FAILED);     // no logout with the question open
     CHECK(strstr(fake.out, "answered <(cancelled)>"));
+    CHECK(!strstr(fake.out, "<hello>"));
 }
 
 // What is typed after the line, or ahead of its end, is no second line.
@@ -14850,6 +14851,17 @@ TEST(tty_runs_nothing_that_is_typed) {
     tty_line("ask", "blue\rhello\rhello\r");
     CHECK(strstr(fake.out, "answered <blue>"));
     CHECK(!strstr(fake.out, "<hello>"));
+    // More than one read of it, cut anywhere.
+    char keys[300];
+    for (int pad = 0; pad < 70; pad++) {
+        for (int k = 0; k < 2; k++) {
+            snprintf(keys, sizeof(keys), "%s%.*s\rhello\rhello\rhello\rhello\rhello\rhello\r", k ? "\x03" : "blue\r",
+                     pad, "hello hello hello hello hello hello hello hello hello hello hello hello");
+            tty_line("ask", keys);
+            CHECK(!strstr(fake.out, "<hello"));
+            CHECK_EQ(n_executed, 1);
+        }
+    }
     tty_line("gen 4000", "hello\r");
     CHECK(!strstr(fake.out, "<hello>"));
     fake.in_pos = 0;                                // typed once more
@@ -14862,7 +14874,7 @@ TEST(tty_leaves_no_job_behind) {
     CHECK_EQ(tty_line("job &", ""), SHELL_MISUSED);
     tty_line("job", "\x1a");
     CHECK(strstr(fake.out, "can't be stopped"));
-    tty_line("job", "\x03");
+    CHECK_EQ(tty_line("job", "\x03"), SHELL_FAILED);
     CHECK(!strstr(fake.out, "] stopped"));
     CHECK(strstr(fake.out, "^C"));
 }
