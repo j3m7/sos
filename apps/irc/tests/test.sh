@@ -17,7 +17,7 @@ mkdir "$work/root"
 
 # session <name> <level> <login the server takes, or ""> <keys> <the program's words...>: its screen and what it said.
 session() {
-    local mem=208 at=$work/$1$2 level=$2 login=$3 keys=$4 status=0 server
+    local mem=220 at=$work/$1$2 level=$2 login=$3 keys=$4 status=0 server
     shift 4
     [ "$level" = -O2 ] || mem=256               # only the other is what a board gets
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!

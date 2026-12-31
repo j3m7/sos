@@ -17,7 +17,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 failed=
 with=("-B$tcc/lib" -ccompat -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -nostdinc
-      -Ilibc/include -Ilibc/yasos "-I$tcc/include")
+      -Ilibc/include -Ilibc/musl/include "-I$tcc/include")
 run() { "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "$1" 2>&1 || echo "status $?"; }
 
 # variables <count>: a.c has them, b.c their sum

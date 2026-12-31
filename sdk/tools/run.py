@@ -16,6 +16,7 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words"."""
+import fcntl
 import base64
 import ctypes as C
 import os
@@ -399,6 +400,10 @@ class Program:
         self.uc.mem_write(at, data)
         return len(data)
 
+    @staticmethod
+    def same(fd, path):
+        return os.path.exists(path) and os.path.samestat(os.fstat(fd), os.stat(path))
+
     def fd(self, n):
         if n not in self.files:
             raise OSError(9, "")
@@ -421,7 +426,11 @@ class Program:
         if n == 1:
             if a[2] & ~O_KNOWN:
                 return -22
-            fd = os.open(path(a[0], a[1]), a[2], a[3])
+            # Who writes a file has it alone, as in the firmware (fs/fs_table.c).
+            name, writes = path(a[0], a[1]), a[2] & 3 != 0
+            if any((writes or fcntl.fcntl(fd, fcntl.F_GETFL) & 3) and self.same(fd, name) for fd in self.files.values()):
+                return -16
+            fd = os.open(name, a[2], a[3])
             m = next((i for i in range(3, 9) if i not in self.files), None)      # 6 files, as the firmware
             if m is None:
                 os.close(fd)
@@ -441,7 +450,12 @@ class Program:
         if n == 4:
             data = bytes(self.uc.mem_read(a[1], min(a[2], 4096)))
             if a[0] in (1, 2):
-                (sys.stdout if a[0] == 1 else sys.stderr).buffer.write(data)
+                if a[0] == 1:
+                    sys.stdout.buffer.write(data)
+                else:
+                    sys.stdout.flush()      # in the order in which it was written
+                    sys.stderr.buffer.write(data)
+                    sys.stderr.flush()
                 return len(data)
             return os.write(self.fd(a[0]), data)
         if n == 5:
@@ -459,6 +473,8 @@ class Program:
             os.stat(path(a[0], a[1]))
             return 0 if os.access(path(a[0], a[1]), a[2]) else -13
         if n in (9, 11, 12, 13):
+            if n == 9 and any(self.same(fd, path(a[0], a[1])) for fd in self.files.values()):
+                return -16              # SOS removes no file that is open
             {9: os.unlink, 11: lambda p: os.mkdir(p, a[2]), 12: os.rmdir, 13: lambda p: os.chmod(p, a[2])}[n](path(a[0], a[1]))
             return 0
         if n == 10:

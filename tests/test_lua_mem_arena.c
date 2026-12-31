@@ -124,6 +124,27 @@ TEST(arenas_start_at_one_place_in_the_cache) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+// `-f` never takes from the room for one more TLS connection, where a script without it does: with a PSRAM arena so large
+// that the stack finds no place beside it, and with an arena in SRAM (-s).
+TEST(a_fast_stack_leaves_the_spare_room) {
+    fresh();
+    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .arena = 1u << 30, .pool = HEAP_POOL_PSRAM}, small = lua_mem_want(64 * 1024, false);
+    size_t most;
+    CHECK_EQ(core1_mem_fits(&w, 0, &most), CORE1_MEM_NO_PSRAM);
+    for (w.arena = most; core1_mem_fits(&w, 0, NULL) == CORE1_MEM_FITS;)
+        w.arena += 1024;
+    w.arena -= 1024;
+    CHECK(!script_mem_no_fast_stack(script_mem_want(w)) && !script_mem_no_fast_stack(small));
+    sram_free = heap_reserve() + 60 * 1024;             // enough for the stack, but only from that room
+    CHECK(!script_mem_want(w).stack_psram && script_mem_no_fast_stack(script_mem_want(w)));
+    sram_free = heap_reserve() + SCRIPT_STACK_SPARE + 60 * 1024;
+    CHECK(!script_mem_no_fast_stack(script_mem_want(w)));
+    CHECK_EQ(core1_mem_fits(&small, 0, NULL), CORE1_MEM_FITS);
+    CHECK(script_mem_no_fast_stack(small));             // its arena too: 64 KB more
+    sram_free += 64 * 1024;
+    CHECK(!script_mem_no_fast_stack(small));
+}
+
 // A script's stack is in SRAM while room for one more TLS connection is left above the reserve, and else in PSRAM right below
 // the arena, which starts at its place all the same. One in SRAM (-s) never has it there.
 TEST(a_stack_goes_to_psram_when_sram_is_short) {
@@ -142,6 +163,11 @@ TEST(a_stack_goes_to_psram_when_sram_is_short) {
     w = lua_mem_want(limit, true);
     CHECK(w.stack_psram);
     CHECK(!lua_mem_want(64 * 1024, false).stack_psram);
+    char said[96];                              // to `-f`: the same figures, a piece of `fast` bytes and what there is for it
+    snprintf(said, sizeof(said), "no fast stack (-f): %u KB of SRAM needed in one piece, %u KB free beside the reserve",
+             (unsigned)((core1_mem_piece(w.priv + w.told + w.stack + w.block) + 1023) / 1024), (unsigned)((fast - 6 * CORE1_MEM_ALIGN) / 1024));
+    const char *why = script_mem_no_fast_stack(w);
+    CHECK(why && !strcmp(why, said));
     begin(limit, true);
     CHECK(script_mem_slow_stack(&mem));
     CHECK_EQ(mem.stack_len, CORE1_STACK);
@@ -582,7 +608,7 @@ TEST(parts_lie_side_by_side_on_borders_of_their_own) {
 TEST_MAIN(
     RUN(the_block_and_the_arena);
     RUN(arenas_start_at_one_place_in_the_cache);
-    RUN(a_stack_goes_to_psram_when_sram_is_short);
+    RUN(a_fast_stack_leaves_the_spare_room); RUN(a_stack_goes_to_psram_when_sram_is_short);
     RUN(a_large_arena_keeps_the_stack_in_sram);
     RUN(the_largest_arena_beside_a_stack_in_psram);
     RUN(every_block_is_in_the_arena);

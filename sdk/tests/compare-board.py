@@ -18,7 +18,7 @@ Steps, all but the last two if none is named: hello library hostile shell asks s
                     three lines, /quit. A server that doesn't want it isn't asked again
 It stops at the first result it doesn't expect, removes what it made, also after Ctrl-C, SIGTERM and SIGHUP, and then says whether the memory, the installed programs and
 core 1 are as before. Its files are in ~/compare; mail's in the user's mail directory, by the names cmp-mail and cmp-login.
-No flashing, no restart, no settings. Try a change of this script with compare-standin.sh first.
+No flashing, no restart, no settings. From a git checkout: the board's lock needs it. Try a change of this script with compare-standin.sh first.
 Exit status 0: all as expected. 3: nothing was wrong, but a line of --known was, or something couldn't be tested. 1: the rest.
 """
 import argparse
@@ -409,10 +409,11 @@ def library():
 
 
 def ends_alike(name, results):
-    """Both builds ended the same way, but for addresses."""
+    """Both builds ended the same way, but for addresses and for the program's name, which SOS cuts at 32 characters: with builds
+    whose names aren't equally long, at another place."""
     names = "|".join(map(re.escape, BOTH))
     if len(results) == 2:
-        a, b = (re.sub(rf"0x[0-9a-f]+|compare/({names})|\.\./({names})", "#", r.out + r.err).strip() for r in results)
+        a, b = (re.sub(rf"\S{{1,32}}(?= stopped: )|0x[0-9a-f]+|compare/({names})|\.\./({names})", "#", r.out + r.err).strip() for r in results)
         say(a == b and results[0].code == results[1].code, f"{name}: the same end for both", (a, b))
 
 

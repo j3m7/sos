@@ -79,13 +79,15 @@ static void full(void) {
 
 // 300 bytes in lines, in one piece, in two, or as bytes without a buffer, and whether anything said that they aren't all there.
 static void pieces(char how) {
-    static char all[300];
+    static char all[300], own[158];     // musl keeps 8 bytes of a buffer for ungetc()
     FILE *f = opened("pieces", "w");
     for (int i = 0; i < 100; i++)
         sprintf(all + (size_t)i * 3, "%02d%c", i, i < 99 ? '\n' : '\0');
     all[299] = '\n';
     if (how == 'b')
         setvbuf(f, NULL, _IONBF, 0);
+    if (how == 'p' || how == 'h')
+        setvbuf(f, own, _IOFBF, sizeof own);
     if (how == 'p')
         printf("fwrite %d ", (int)fwrite(all, 1, sizeof all, f));
     else if (how == 'h') {
@@ -124,6 +126,25 @@ static void reopen(void) {
     if (freopen("c", "w", stdout) == stdout)
         printf("in c, %d", freopen("none/x", "r", stdin) == NULL);
     fprintf(stderr, " %d", fclose(stdout));
+}
+
+// In which order bytes come out that are printed and written: how stdout is buffered, and that stderr isn't.
+static void order(void) {
+    char line[20] = "";
+    printf("one");
+    write(1, "1", 1);
+    printf(" two\nand");
+    write(1, "2", 1);
+    fputs("three", stdout);
+    putchar('\n');
+    write(1, "3", 1);
+    fprintf(stderr, "%s%d", "err", 4);
+    write(2, "4", 1);
+    printf("Name: ");
+    if (fgets(line, sizeof line, stdin))
+        write(1, "5", 1);
+    printf("%s", line);
+    write(1, "6", 1);
 }
 
 // The standard streams can be closed, and one that isn't open takes nothing.
@@ -185,6 +206,8 @@ int main(int argc, char **argv) {
         grow((unsigned)atoi(part + 4));
     if (!strcmp(part, "reopen"))
         reopen();
+    if (!strcmp(part, "order"))
+        order();
     if (!strcmp(part, "closed"))
         closed();
     if (!strcmp(part, "rest")) {

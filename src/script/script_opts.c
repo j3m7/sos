@@ -46,6 +46,11 @@ const char *script_opts_take(int argc, char *const *argv, int *at, script_opts_t
             if (o->psram && o->sram)
                 return "-p (PSRAM) and -s (SRAM) don't go together";
             (*at)++;
+        } else if (!strcmp(w, "-f")) {
+            if (o->fast)
+                return "-f given twice";
+            o->fast = true;
+            (*at)++;
         } else if (!strcmp(w, "-m")) {
             if (have_m)
                 return "-m given twice";

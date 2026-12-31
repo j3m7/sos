@@ -131,7 +131,8 @@ def emulate(real, words, mem):
 
 
 def fault(words, state, path):
-    raise End("stopped: it touched memory that isn't its own, at 0x20000000")
+    name = os.path.relpath(os.path.abspath(path), WORK)[:32]        # as SOS cuts it
+    raise End(f"{name} stopped: bad memory access at 0x115ff650 (address 0x20000000)")
 
 
 def forever(words, state, path):

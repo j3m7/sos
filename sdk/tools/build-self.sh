@@ -21,7 +21,7 @@ rm -rf out/card
 c=out/card/var/cc b=out/card/board
 mkdir -p out/card/var/bin out/card/tinycc "$c/lib/include" "$c/include" "$c/examples"
 
-cp -R libc/yasos/*.h libc/yasos/sys libc/include/*.h "$c/include/"
+cp -R libc/musl/include/* libc/include/*.h "$c/include/"
 cp -R "$tcc"/include/* "$c/lib/include/"
 cp out/libc.a out/sos.o out/note.o "$tcc/thumb-libtcc1.a" "$c/lib/"
 cp ../apps/cc/examples/*.c "$c/examples/"
@@ -29,8 +29,7 @@ l=out/card/licences
 mkdir "$l"
 cp LICENCES.md ../LICENSE "$l/"
 cp libc/musl/COPYRIGHT "$l/COPYRIGHT.musl"
-cp libc/yasos/README "$l/LICENCE.neatlibc"
-sed '/^\/\//!Q' libc/yasos/assert.h > "$l/LICENCE.yasos_libc"
+sed '/^\/\//!Q' libc/heap/malloc.c > "$l/LICENCE.yasos_libc"
 cp "$tcc/source/COPYING" "$l/LICENCE.tinycc"
 cp "$l"/* "$c/"
 (cd "$tcc/source" && find . -maxdepth 1 -type f ! -name '.*' -print0 && find include lib -type f ! -name '*.[oa]' -print0) |

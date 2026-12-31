@@ -927,7 +927,7 @@ static const bn_file_t bn_files[] = {
     {"/var/bin/bn-lua", "#!/sys/bin/lua\nprint(1)\n", false},
     {"/var/bin/bn-sh", "echo hi\n", false},
     {"/var/bin/bn-env", "#!/usr/bin/env lua\nprint(1)\n", false},
-    {"/home/alice/tools/bn-opts", "#!/sys/bin/lua -p -m 512K\n", false},
+    {"/home/alice/tools/bn-opts", "#!/sys/bin/lua -p -m 512K -f\n", false},
     {"/var/bin/bn-badopt", "#!/sys/bin/lua -x\n", false},
     {"/var/bin/bn-mine", "echo the system's\n", false},
     {"/home/alice/bin/bn-mine", "#!/sys/bin/lua\n", false},
@@ -15273,30 +15273,30 @@ TEST(a_lua_scripts_first_line_gives_luas_options) {
     bn_as("alice", 1000, "/home/alice");
     type("tools/bn-opts a -p\r");                       // the words after it stay the script's
     CHECK_EQ(bn_ran_n, 1);
-    CHECK(!strcmp(bn_ran[0], "lua|-p|-m|524288|/home/alice/tools/bn-opts|a|-p"));
-    // A full line of words, the options' three and the runner's one: all arrive.
+    CHECK(!strcmp(bn_ran[0], "lua|-p|-m|524288|-f|/home/alice/tools/bn-opts|a|-p"));
+    // A full line of words, the options' four and the runner's one: all arrive.
     char line[128] = "tools/bn-opts";
     for (int i = 1; i < SHELL_WORDS_MAX; i++)
         strcat(line, " w");
     strcat(line, "\r");
     type(line);
     CHECK_EQ(bn_ran_n, 2);
-    CHECK(!strncmp(bn_ran[1], "lua|-p|-m|524288|/home/alice/tools/bn-opts|w", 44));
-    CHECK_EQ(strlen(bn_ran[1]), 42 + 2 * (SHELL_WORDS_MAX - 1));
+    CHECK(!strncmp(bn_ran[1], "lua|-p|-m|524288|-f|/home/alice/tools/bn-opts|w", 47));
+    CHECK_EQ(strlen(bn_ran[1]), 45 + 2 * (SHELL_WORDS_MAX - 1));
     type("say x | tools/bn-opts\r");                    // after a `|` too
     idle(8);
     CHECK_EQ(bn_ran_n, 3);
-    CHECK(!strcmp(bn_ran[2], "lua|-p|-m|524288|/home/alice/tools/bn-opts"));
+    CHECK(!strcmp(bn_ran[2], "lua|-p|-m|524288|-f|/home/alice/tools/bn-opts"));
 }
 
 TEST(another_interpreter_is_refused_with_its_line) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-env a\r");
-    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)\n");
+    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)\n");
     CHECK_LACKS("unknown command");
     clear_out();
     type("bn-badopt\r");
-    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)\n");
+    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)\n");
     CHECK_EQ(bn_ran_n, 0);
     CHECK(!piped_now());
 }

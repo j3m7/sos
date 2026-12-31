@@ -1,12 +1,15 @@
-[100] 3 [] 0
-%a next
-1234 -2147483648 -ff 0
-1 0 -1 1
+[] -1 [] -1
+0 0 -1 1
+-1 1 0 1 0 1
+-1 1
 16
-1 -1 1 -1 1234, 0 0 0 0 4 0 2 4 0
+1 0 0 -1 1234, 0 0 0 0 4 0 2 4 0
 0 11 1 0 11 1, 0 11 1 0 11 1, 0 11 1 0 11 1, -1 1 0
-2 [ab] 1 [] []
--1 1 /big 0 -1
+2 [ab] 1 [] [ab]
+0 0 /big 0 -1
+No error information. No such file or directory. Bad file descriptor. Filename too long. Function not implemented. Directory not empty. Value too large for data type. Stale file handle. No error information. 
+0 1 1 1 7 1 7 1 IST GMT 0 PDT
+1 1 dfe9 1 e9 -1 1 2 e9 -1 1 dfe9 7a
 [abcd] [   abc]
 abcd
 a line
