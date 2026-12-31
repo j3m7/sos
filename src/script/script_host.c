@@ -1390,6 +1390,13 @@ static const core1_mem_t *take_memory(job_t *j, uint32_t limit, bool psram, size
     return mem;
 }
 
+// `-f`: why a script that take_memory() would be asked for with the same values can't have its stack in SRAM; NULL: it can.
+static const char *no_fast_stack(const script_lang_t *l, uint32_t limit, bool psram, size_t line) {
+    core1_mem_want_t want = l->want(limit, psram);
+    want.block += line;
+    return script_mem_no_fast_stack(want);
+}
+
 // Before the runner frees it: nothing left to drain from a buffer that is going.
 static void drop_memory(job_t *j) {
     if (!j->told)
@@ -2196,7 +2203,7 @@ static const char *job_name(const job_t *j) {
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
 // tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
 // opts: where its state goes and the most it may allocate (script_opts.h); all zero: PSRAM on a board
-// that has it, else SRAM (docs/design/lua-arena.md §5.2), and that pool's default limit.
+// that has it, else SRAM (docs/design/lua-arena.md §5.2), that pool's default limit, and a stack where there is room.
 static const char *start_job(const script_lang_t *l, shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
                              const script_opts_t *opts, job_t **started) {
@@ -2269,9 +2276,11 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
         give_memory(j);
         return SCRIPT_START_REFUSED;
     }
-    const char *no_room = l->admit(limit, psram);
     size_t code_len = code ? strlen(code) : 0;
     size_t args_len = !code && path ? script_args_pack(NULL, nargs, args) : 0;
+    const char *no_room = opts->fast ? no_fast_stack(l, limit, psram, code ? code_len + 1 : args_len) : NULL;
+    if (!no_room)
+        no_room = l->admit(limit, psram);
     char *line = NULL;
     const core1_mem_t *mem =
         no_room ? NULL : take_memory(j, limit, psram, code ? code_len + 1 : args_len, &line);
@@ -2658,7 +2667,7 @@ static void host_usage(shell_t *sh, const script_lang_t *l) {
 }
 
 void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t *l) {
-    // The options first, with any form that starts a script (script_opts.h): -p or -s, where its
+    // The options first, with any form that starts a script (script_opts.h): -p or -s, -f, where its
     // state goes, and -m <size>, its limit for this run (#1137), which any user may pass: the
     // reserve and the pool's room still hold.
     script_opts_t o;

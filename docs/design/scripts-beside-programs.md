@@ -211,7 +211,7 @@ How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and P
 | calls of functions (fib) | 70 ms | 80 ms | +14 % |
 
 **Strings can cost much more than the 5 % there.** PR 6 measured another loop, `("%d"):format(i):rep(2)` 5,000 times into a table and one `table.concat()`: 541 ms with the stack in SRAM, 886 in PSRAM, so 1.64 times as long. That is over the 1.5 of §10. The user
-decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack. Whether another place for the stack in the cache helps is still to be tried.
+decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack (`-f`, also in a script's first line). Whether another place for the stack in the cache helps is still to be tried.
 
 **Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
 
@@ -389,6 +389,20 @@ What PR 4 taught about speed:
 - **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
 - **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
 
+PR 6 (d4973d39a) against main (20a91ee54) on dev-4, release images with their code at equal positions, three link orders in two rounds, medians of all 30 samples:
+
+| | Main | PR 6 | |
+|---|---|---|---|
+| A bare request | 284.6 µs | 290.3 µs | +2.0 % |
+| A start | 215 ms | 217 ms | +1.1 % |
+| Strings | 716 ms | 725 ms | +1.2 % |
+| `math.sin()` loop | 716 ms | 719 ms | +0.4 % |
+| Integer loop | 1,917 ms | 1,918 ms | 0.0 % |
+| `sos.hash` | 1,085 KB/s | 1,089 KB/s | +0.3 % |
+
+**A request at about 290 µs was accepted by the user for PR 6** on 2026-12-30, over their limit of 240 µs. Main is over it too, at 285 against 252 when PR 4 was measured. Most of that is probably where core 0's code lies in the flash cache: the same main takes 254 µs in one link order
+and 281 and 292 in the two others. The build flags of that day touch nothing on a request's path, and the path has about 130 more instructions. Getting back under 240 µs belongs to the fixed places for hot code (#1883).
+
 PR 6 on dev-4: one image with test commands that count the turns, no main beside it. How many times as long the same work takes as alone; medians of three (loop), nine (strings) and seven:
 
 | Beside | Integer loop | Strings | `math.sin()` | Bare requests |
@@ -405,6 +419,7 @@ PR 6 on dev-4: one image with test commands that count the turns, no main beside
 
 - **The turns are fair.** By the scheduler's own count each gets 0.50, 0.33 or 0.25 of the core, in turns of 10 ms. A script that only reads the clock was away for 10.2 ms at most beside one that computes, 20.3 beside three, 15.3 beside two and one that logs.
 - **2.84 is over the 2.4 above.** The script had half of the core, so the rest is the cache, which both share.
+- **Beside a program that sleeps, a request takes 14 % longer in the release images,** over the 5 % above, and not because of PR 6: main (f37750143) goes from 292 to 333 µs, PR 6 (9c50d563b) from 288 to 329, medians of ten at equal positions. The first figure is with a second SSH session open that does nothing, since the program needs one. Without it they take 275 and 268. Where the 41 µs go isn't known yet.
 - **In the last two rows** the strings pay for the stack in PSRAM as well: 5.11 is 3.1 times what they take alone with it there, 6.81 is 4.2 times.
 
 **At once, whatever the figure:** a watcher finds a wrong value, core 1 has to be reset, or the board restarts. The work goes on only when the reason is known, repaired, and the whole test has passed again. "It happens
