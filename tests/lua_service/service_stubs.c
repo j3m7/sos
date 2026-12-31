@@ -73,18 +73,28 @@ static struct {
     size_t hist_size;
 } ask;
 
+static struct { shell_job_fn fn; void *arg; } behind[3];
+static unsigned nbehind;
 void shell_run_job(shell_t *sh, shell_job_fn fn, void *arg) {
     (void)sh;
+    if (job.fn && job.arg != arg && nbehind < 3) {      // another line's (`&`): it goes on once this one is over
+        behind[nbehind].fn = job.fn;
+        behind[nbehind++].arg = job.arg;
+    }
     job.fn = fn;
     job.arg = arg;
     job.started++;
 }
 bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     (void)sh;
+    for (unsigned i = 0; i < nbehind; i++)
+        if (behind[i].fn == fn && behind[i].arg == arg)
+            return true;
     return job.fn == fn && job.arg == arg;
 }
 bool stub_failed, stub_failed_whole;
-const void *shell_job_owner(shell_t *sh) { return &sh->job; }
+unsigned stub_line;
+const void *shell_job_owner(shell_t *sh) { return (const char *)&sh->job + stub_line; }
 void shell_job_failed(shell_t *sh) { stub_failed = true; stub_failed_whole = sh->job.whole; }
 bool shell_input_piped(const shell_t *sh) { (void)sh; return stub_piped_in; }
 bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
@@ -131,6 +141,7 @@ void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void
     memset(&ask, 0, sizeof(ask));
     ask.fn = answer;
     ask.arg = arg;
+    sh->ask.arg = arg;
 }
 bool shell_has_terminal(shell_t *sh) { (void)sh; return true; }
 void shell_ask_here(shell_t *sh) { (void)sh; }
@@ -257,6 +268,10 @@ bool stub_shell_job(void) { return job.fn; }
 bool stub_shell_step(void) {
     if (fs.ops)
         return screen_step();
+    if (!job.fn && nbehind) {
+        job.fn = behind[--nbehind].fn;
+        job.arg = behind[nbehind].arg;
+    }
     if (!job.fn)
         return false;
     unsigned was = job.started;
@@ -488,8 +503,8 @@ bool random_bytes(void *ctx, uint8_t *out, size_t len) {
     memset(out, 0x5a, len);
     return true;
 }
-size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
-    (void)arg;
+size_t script_health_fill(const struct script_run *asks, script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
+    (void)asks, (void)arg;
     memset(buf, (int)which, cap);
     return cap;
 }
@@ -521,6 +536,7 @@ void stub_reset(void) {
     snprintf(stub_sh.login_user, sizeof(stub_sh.login_user), "ann");
     snprintf(stub_sh.cwd, sizeof(stub_sh.cwd), "/");
     stub_piped_in = stub_piped_out = false;
+    stub_line = nbehind = 0;
     stub_http_step = 0;
     reads = 0;
     stub_room = 512;

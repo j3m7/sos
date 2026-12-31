@@ -15,6 +15,7 @@
 
 extern shell_t stub_sh;
 extern bool stub_piped_in, stub_piped_out;
+extern unsigned stub_line;             // the number of the shell's line: a job of `&` has another than what follows it
 extern bool stub_failed_whole;          // ... from shell_job_failed_whole()
 extern bool stub_failed;                // shell_job_failed() was called
 extern uint8_t stub_http_step;          // what an HTTP request does next

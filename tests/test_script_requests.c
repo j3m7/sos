@@ -563,6 +563,31 @@ TEST(each_has_its_own_user) {
     end_all();
 }
 
+// `lua a &`, `lua b &`, `lua c`: one session's, each of a line of its own.
+TEST(a_session_has_several) {
+    if (!SEVERAL)
+        return;
+    begin();
+    char lua[] = "lua", e[] = "-e", x[] = "x", *argv[] = {lua, e, x};
+    for (unsigned n = 1; n < 4; n++) {
+        stub_line = n;
+        stub_failed = false;
+        lua_command(&stub_sh, 3, argv);
+        CHECK(!stub_failed && fake_core1_current() == n && !fake_core1_stopping());
+    }
+    script_host_poll(true);
+    const void *line[4];
+    for (unsigned i = 0; i < 4; i++) {
+        core1_row_t r = {0};
+        fake_core1_who(i);
+        CHECK(fake_core1_row(&r));
+        line[i] = r.line;               // `ps` and `jobs` know them apart
+        for (unsigned k = 0; k < i; k++)
+            CHECK(line[k] != line[i]);
+    }
+    end_all();
+}
+
 // `lua a | lua b`: the second is refused, and the first goes on.
 TEST(a_script_does_not_read_another) {
     begin();
@@ -607,7 +632,7 @@ TEST(a_reboot_that_might_find_no_image) {
 TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
           RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(as_many_as_there_are_places); RUN(each_has_its_own_requests);
-          RUN(each_has_its_own_user); RUN(a_script_does_not_read_another); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+          RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

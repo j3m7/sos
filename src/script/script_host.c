@@ -33,6 +33,7 @@
 #ifdef SOS_UPDATE_INSTALL
 #include "core/updrun.h"
 #endif
+#include "core/runid.h"
 #include "core/utf8cut.h"
 #include "core/wdog.h"
 #include "edit/taskscreen.h"
@@ -186,7 +187,6 @@ typedef struct {
 } job_t;
 
 static job_t jobs[JOBS];
-static uint32_t last_gen;               // the last number given
 static size_t last_stack_peak, last_stack_size;     // the last script's own stack
 static size_t last_float_peak;
 
@@ -983,8 +983,8 @@ static void serve_info(job_t *j) {
         return;
     }
     size_t n = j->ans->offset < LH_TABLES
-        ? script_health_fill((script_health_table_t)j->ans->offset, j->ans->arg, j->job->data,
-                          SCRIPT_REQ_DATA) : 0;
+        ? script_health_fill(&j->run, (script_health_table_t)j->ans->offset, j->ans->arg, j->job->data,
+                             SCRIPT_REQ_DATA) : 0;
     if (!n)
         req_error(j, "no such table, or it didn't fit");
     j->ans->len = (uint32_t)n;
@@ -1535,8 +1535,9 @@ static void job_poll(job_t *j, bool main_loop) {
         job_stop(j);
     }
     // The prompt ended while its shell waited for a line: stopped from elsewhere (`kill`).
-    // Nothing on that shell would notice, so close it here and give the shell back.
-    if (j->repl && j->owner && job_state(j) == CORE1_DONE && !repl_job_runs(j, j->owner)) {
+    // Nothing on that shell would notice, so close it here and give the shell back. (Not under a job's
+    // step: that could be another script's of the same shell, with its own output and question.)
+    if (main_loop && j->repl && j->owner && job_state(j) == CORE1_DONE && !repl_job_runs(j, j->owner)) {
         shell_t *sh = j->owner;
         out_drop(j);
         shell_hide_input(sh);
@@ -1559,7 +1560,7 @@ static void job_poll(job_t *j, bool main_loop) {
     }
     // The script ended while its shell waited for the answer: stopped from elsewhere (`core1
     // stop`). Nothing on that shell would notice, so take the question back and say so.
-    if (j->input_asked && j->owner && job_state(j) == CORE1_DONE) {
+    if (main_loop && j->input_asked && j->owner && job_state(j) == CORE1_DONE) {
         shell_t *sh = j->owner;
         out_drop(j);
         shell_hide_input(sh);
@@ -1874,10 +1875,8 @@ _Static_assert(SCRIPT_LINE_MAX >= SHELL_LINE_MAX, "a shell line must fit in scri
 #define REPL_TAB_WAIT_US 20000
 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
-    job_t *j = jobs;
-    while (j < jobs + JOBS && (j->owner != sh || !j->repl))
-        j++;
-    if (j == jobs + JOBS || job_state(j) != CORE1_RUNNING || repl_busy(j) || !j->job->data)
+    job_t *j = job_of(sh->ask.arg);         // whose question it is: the session may have another prompt, stopped
+    if (!j || j->owner != sh || !j->repl || job_state(j) != CORE1_RUNNING || repl_busy(j) || !j->job->data)
         return false;
     size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)
     while (s > 0 && strchr(j->lang->name_chars, sh->le.text[s - 1]))
@@ -2145,9 +2144,10 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     if (no_gate)
         return no_gate;
 #endif
-    // Two of one line: a script's output can't go into another one yet.
-    for (const job_t *other = jobs; sh && !bg && other < jobs + JOBS; other++)
-        if (other->owner == sh && job_state(other) != CORE1_IDLE)
+    // Two of one line are the two sides of a `|`: a script's output can't go into another one yet. (A session's others,
+    // with `&` or stopped by Ctrl-Z, are of other lines.)
+    for (const job_t *other = jobs; JOBS > 1 && sh && !bg && other < jobs + JOBS; other++)
+        if (other->owner == sh && other->owner_line == shell_job_owner(sh) && job_state(other) != CORE1_IDLE)
             return "a script can't read another script's output: write it to a file";
     job_t *j = jobs;
     while (j < jobs + JOBS && job_state(j) != CORE1_IDLE)
@@ -2256,9 +2256,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->bg_len = 0;
     j->quota = (log_quota_t){0};
     j->start_us = time_us_64();
-    if (!++last_gen)
-        ++last_gen;
-    j->gen = last_gen;
+    j->gen = runid_next();              // no program's either: edit/taskscreen.h knows both by it
     const char *why = script_run_start(&j->run, l->kind, job_name(j), j->told);
     if (why) {
         heap_release(HEAP_LUA, j->args);
@@ -2453,11 +2451,11 @@ size_t script_host_float_peak(void) {
     return last_float_peak;
 }
 
-bool script_host_in_psram(void) {
+unsigned script_host_in_psram(void) {
+    unsigned n = 0;
     for (job_t *j = jobs; (j = job_on_core1(j)) != NULL; j++)
-        if (j->job->psram)
-            return true;
-    return false;
+        n += j->job->psram;
+    return n;
 }
 
 static void forget_owner(job_t *j) {

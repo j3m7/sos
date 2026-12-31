@@ -23,6 +23,8 @@
 #include "script/script_http_ask.h"
 #include "script/script_run.h"
 
+uint32_t runid_next(void) { static uint32_t n; return ++n; }
+
 // --- the runner --------------------------------------------------------------------------------
 
 const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, SCRIPT_KIND_CORE0};
@@ -88,7 +90,6 @@ static int in_slots[SCRIPT_RUNS];           // done, but core 1's loop still has
 static int state(void) { return mine.state; }
 
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
-uint32_t runid_next(void) { static uint32_t n; return ++n; }
 bool core1_places_stack_take(void) { return true; }
 static unsigned free_place(void) {
     unsigned i = 0;

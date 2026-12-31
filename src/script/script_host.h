@@ -33,9 +33,9 @@ void script_host_kill(struct script_run *r);
 // Its owner's shell has the prompt's question open, so it is where a line is waited for as far as core 0 itself knows.
 bool script_host_at_prompt(struct script_run *r);
 
-// A script runs with its arena in the PSRAM pool: the psram-march check then keeps nothing free for
-// one, since the arena is already out of the pool (docs/design/lua-arena.md §5.1).
-bool script_host_in_psram(void);
+// How many scripts have their arena in the PSRAM pool. The psram-march check keeps room for one more, until there is one
+// (docs/design/lua-arena.md §5.1).
+unsigned script_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
 // with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, script_opts.h).
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task

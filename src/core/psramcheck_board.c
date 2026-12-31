@@ -115,6 +115,7 @@ typedef struct {
     size_t len[PSRAMCHECK_CHUNKS];
     unsigned n;                             // chunks taken
     size_t at;                              // bytes of the last chunk tested
+    unsigned scripts;                       // that had their arena in the pool when it began
     uint64_t t0;
     psramcheck_march_t r;
 } march_t;
@@ -125,11 +126,11 @@ static void give_back(march_t *m) {
     m->n = 0;
 }
 
-static bool script_in_psram(void) {
+static unsigned scripts_in_psram(void) {
 #if SOS_HAVE_LUA
     return script_host_in_psram();
 #else
-    return false;
+    return 0;
 #endif
 }
 
@@ -143,7 +144,7 @@ static bool take(march_t *m) {
     size_t want = heap_pool_largest_free(HEAP_POOL_PSRAM);
     // The kept piece has gone to what it was kept for, a script started meanwhile, or to someone
     // else: nothing more to keep, and the rest is still tested.
-    if (want < m->r.kept || script_in_psram())
+    if (want < m->r.kept || scripts_in_psram() > m->scripts)
         m->r.kept = 0;
     if (want > PSRAMCHECK_CHUNK)
         want = PSRAMCHECK_CHUNK;
@@ -215,13 +216,13 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
 #if SOS_HAVE_LUA
         // The arena of a script at the default limit (2 MB, #1169), so that one can start while
-        // the march runs. Nothing with one running there already (its arena is out of the pool,
-        // and only one runs at a time), or when the pool has no such piece to keep. A script
+        // the march runs, beside others or not. Nothing when the pool has no such piece to keep. A script
         // asking more than the default may be refused meanwhile ("not enough free PSRAM"), as
         // it would be with the pool that full.
         size_t arena = core1_mem_arena_piece(memlimit_get(MEMLIMIT_LUA_PSRAM));
-        if (!script_host_in_psram() && heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
+        if (heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
             m->r.kept = arena;
+        m->scripts = scripts_in_psram();
 #endif
         m->t0 = time_us_64();
         *state = m;
