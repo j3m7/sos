@@ -89,8 +89,13 @@ function(sos_split_test name exe)
             message(FATAL_ERROR "sos_split_test(${name}): \"${p}\" isn't <part>=<test>,...")
         endif()
         string(REPLACE "," ";" tests "${CMAKE_MATCH_2}")
+        foreach(t ${tests})
+            if (t IN_LIST all)
+                message(FATAL_ERROR "sos_split_test(${name}): ${t} is in two parts")
+            endif()
+            list(APPEND all ${t})
+        endforeach()
         add_test(NAME ${name}_${CMAKE_MATCH_1} COMMAND ${exe} ${tests})
-        list(APPEND all ${tests})
     endforeach()
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
     # A program that doesn't read its arguments would run every test in each part, and pass.
@@ -3697,9 +3702,18 @@ add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
 target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
-# The two sweeps of every failed allocation (about 35 s each) beside the rest (about 180 s).
+# Its slow tests in parts of about the same length, beside the sweeps of every failed allocation; the
+# rest takes no longer than a part (12-2026: 25 to 45 s each, up to 2 minutes on a slow PC). A new test
+# is in the rest; give a slow one to a part.
 sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
-    grouped_failures=grouped_allocation_failures small_grouped_failures=small_grouped_failures)
+    grouped_failures=grouped_allocation_failures small_grouped_failures=small_grouped_failures
+    part_1=a_spread_file_is_removed_under_the_boards_budget,a_write_to_a_scattered_large_card_leaves_it_writable
+    part_2=a_directory_whose_flags_forbid_it_is_not_removed,a_large_directory_grows_in_what_is_held_mkdir,a_scattered_write_fits_under_the_boards_budget,a_short_heap_refuses_a_call_at_its_start,a_writes_first_new_block_after_an_old_one,listing_steps_match_a_walk_by_hand
+    part_3=a_mount_whose_writes_fail_lets_go,a_removal_in_the_call_needs_no_more_than_is_held,a_write_without_the_room_for_a_block_is_refused,commits_that_checkpoint_under_a_tight_budget,grouped_one_failure_in_a_nonjoining_calls_commit,scattered_blocks_are_freed_under_the_boards_budget
+    part_4=a_call_needs_no_more_than_it_holds,a_write_into_a_hole,a_write_into_a_hole_whose_allocation_fails,an_index_is_made_in_what_is_held,random_calls_and_a_cut_on_a_changing_heap
+    part_5=a_write_from_inside_a_block_keeps_that_part,listing_steps_match_when_hashes_collide,long_writes_fill_a_scattered_card,soak_mix_under_the_boards_budget,the_journals_walk_is_left_alone_by_the_give_back
+    part_6=a_background_removal_needs_no_more_than_is_held,a_blocks_room_is_what_it_takes,a_large_directory_grows_in_what_is_held_create,a_large_scattered_directory_is_removed_under_the_boards_budget,listing_across_leaves_that_share_a_hash
+    part_7=a_large_directory_grows_in_what_is_held_rename,a_move_to_the_removal_directory_needs_no_more_than_is_held,an_unmount_whose_writes_fail_lets_go,each_kind_of_call_fits_its_reserve,soak_mix_on_a_heap_that_comes_and_goes)
 # Where the journal lies, kept from the mount on (test_ext4_journal_place.c).
 add_executable(test_ext4_journal_place test_ext4_journal_place.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_journal_place PRIVATE sos_ext4_host)
