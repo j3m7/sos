@@ -236,7 +236,13 @@ static void step(void) {
     // With no request waiting nothing of one is still worked on.
     if (what % 24 < 2 && fake_core1_quiet())
         must(!stub_net_busy() && !stub_http_connecting(), "a request nobody waits for goes on");
-    must(stub_holders <= OPENFILES_FILES + OPENFILES_DIRS + 2, "a script holds more files than it may");
+    int scripts = 0;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++) {
+        fake_core1_who(i);
+        scripts += fake_core1_job() != NULL;
+    }
+    fake_core1_who(who);
+    must(stub_holders <= scripts * (OPENFILES_FILES + OPENFILES_DIRS + 2), "scripts hold more files than they may");
     // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
     // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
     must(!fake_core1_at_prompt() ||
