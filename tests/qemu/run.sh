@@ -157,6 +157,7 @@ repairs)
     w the-time-before-the-end core1_turns.c $'    turn_is_over(p);\n    if (p->over)\n        ended(p);' $'    if (p->over)\n        ended(p);\n    turn_is_over(p);'
     w the-last-turn-forgotten core1_turns.c $'    turn = NULL;\n    __dmb();' '    __dmb();'
     w the-fault-handlers-bounds core1_turns.c 'fault_contain(NULL, 0, false, false, false);' ''
+    w the-bounds-of-the-one-that-goes-on core1_turns.c $'        fault_contain(NULL, 0, false, false, false);    // else they are another\'s, which goes on with them\n    }\n' $'    }\n    fault_contain(NULL, 0, false, false, false);\n'
     w the-table-before-the-memory core1_turns.c $'    if (ready == p) {                   // its table goes' $'    if (0) {                   // its table goes'
     w the-wake-after-the-end core1_turns.c $'    core1_wake();\n}' '}'
     }

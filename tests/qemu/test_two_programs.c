@@ -202,6 +202,7 @@ NAKED p_sleeps_then_counts(void) {      // nine sleeps of 20 ms, then work
     __asm volatile("mov r2, r0\n movs r4, #9\n 1: movs r0, #3\n svc #0\n subs r4, #1\n bne 1b\n 2: adds r4, #1\n str r4, [r2]\n b 2b\n");
 }
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
+NAKED p_late_peek(void) { __asm volatile("ldr r3, =2500000\n 1: subs r3, #1\n bne 1b\n ldr r0, [r1]\n b .\n .ltorg\n"); }
 NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
 NAKED p_exit(void) { __asm volatile("movs r0, #1\n svc #0\n b .\n"); }
 NAKED p_work_short(void) { __asm volatile("ldr r2, =0x1234\n movs r3, #100\n 1: adds r2, #1\n subs r3, #1\n bne 1b\n str r2, [r0]\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); }
@@ -773,6 +774,14 @@ static void slots(void) {
     };
     for (unsigned i = 0; i < sizeof ends / sizeof *ends; i++)
         an_end(&ends[i], i ? 2 : 3);
+
+    // The other's end leaves the fault handler the bounds of the one that goes on: else core 1 stays in the handler.
+    doing = "a fault after the other's end";
+    start(0, p_late_peek);
+    start(1, p_waits);
+    core0_in(1000000, STOP, 1);
+    run();
+    CHECK(job[0].end == FAULTED && fault.program && fault.pc && job[1].end == STOPPED);
 
     doing = "every slot in use";
     for (unsigned i = 0; i < HAVE; i++)

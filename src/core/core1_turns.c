@@ -290,8 +290,8 @@ static void ended(core1_place_t *p) {
     if (ready == p) {                   // its table goes before its memory: what was code there is read-only for this core too
         core1_mpu_own();
         ready = NULL;
+        fault_contain(NULL, 0, false, false, false);    // else they are another's, which goes on with them
     }
-    fault_contain(NULL, 0, false, false, false);        // the next one's come with its table
     turn = NULL;
     __dmb();
     p->state = CORE1_DONE;

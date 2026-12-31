@@ -748,6 +748,21 @@ TEST(a_reset_empties_the_slots) {
     CHECK_EQ(core1_task.state, CORE1_IDLE);
 }
 
+// The fault handler has core 1 for good: what is in the places ends with it, and their memory can be freed.
+TEST(a_fault_that_core_1_doesnt_leave) {
+    core1_place_t *p = begin_place("/prog", cut_text), *q = begin_place("/two", cut_text2);
+    the_fault = (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true };
+    faulted = true;
+    core1_poll();
+    CHECK_EQ(resets, 1);
+    CHECK(cut_text[0] && cut_text2[0]);
+    CHECK(!core1_place_running(p) && !core1_place_running(q));
+    core1_place_give(p);
+    core1_place_give(q);
+    CHECK_EQ(gives, 2);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+}
+
 TEST(no_slot_left) {
     static core1_place_t others[CORE1_SLOTS];
     core1_place_t *p = begin_place("/prog", cut_text);
@@ -770,6 +785,7 @@ TEST_MAIN(
     RUN(done_but_still_in_its_slot);
     RUN(a_reset_empties_the_slots);
     RUN(no_slot_left);
+    RUN(a_fault_that_core_1_doesnt_leave);
     RUN(a_kind_that_is_no_program);
     RUN(two_sizes_of_stack);
     RUN(how_deep_the_stack_is_used);
