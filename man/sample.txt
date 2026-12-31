@@ -1,0 +1,36 @@
+NAME
+    sample - note where both cores are, by a timer (test builds)
+
+SYNOPSIS
+    sample                   (root)
+    sample <us> [<count>]    (root)
+    sample dump              (root)
+    sample off               (root)
+
+DESCRIPTION
+    Testing only: in an image built with SOS_TEST_COMMANDS and SOS_SAMPLER,
+    a profile of both cores, for finding the code that runs most
+    (docs/design/code-placement.md).
+
+    'sample 97 8000' starts: about every 97 microseconds a timer interrupt
+    on each core notes the address it interrupted, up to 8000 times. The
+    time between two varies by a quarter either way. It may be 20 to 100000
+    microseconds, the count 20000 at most (4000 if not given). Each sample
+    takes 4 bytes of memory for each core. Then run what is of interest.
+
+    'sample' says how many samples there are. 'sample dump' stops and prints
+    them: lines of a core, 'A' for core 0 and 'B' for core 1, and addresses
+    in hex, for tools/hot-code.py. 'sample off' stops and gives the memory
+    back.
+
+    Scripts and programs on core 1 are sampled too. Code that runs with
+    interrupts off is not. The interrupts wake a core that waits, so an idle
+    one looks busier than it is.
+
+EXAMPLES
+    sample 97 8000
+    sha256sum big.bin
+    sample dump
+
+SEE ALSO
+    load, time

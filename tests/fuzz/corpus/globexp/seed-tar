@@ -1,0 +1,5 @@
+0tar cf *.tgz -C d* a*
+x.tgz
+d1/
+a1
+a2

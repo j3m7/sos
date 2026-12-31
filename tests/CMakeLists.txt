@@ -2456,7 +2456,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_compile_definitions(lua_core1_coro PRIVATE SOS_LUA_COROLIB STRCACHE_N=1 STRCACHE_M=1)
     target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
     file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
-    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
+    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_heap|fp_pool)\\.c$")   # core 0's; newlib's
     foreach (t test_lua_core1 test_lua_core1_statics)   # the same again as on the Pico 2 W: the mailbox in statics
         add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
             $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
@@ -3298,6 +3298,15 @@ sos_fuzz_use(irc_conf INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
+sos_fuzz(globexp ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/glob.c
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/options.c fuzz/heap_fail.c)
+sos_fuzz(complete ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c)
+# Whole sessions in the shell of test_shell_line.c, with its sources but for the heap's.
+get_target_property(SHELL_LINE_SRC test_shell_line SOURCES)
+list(REMOVE_ITEM SHELL_LINE_SRC test_shell_line.c ${SOS_ROOT}/src/core/heaptag.c)
+sos_fuzz(shell ${SHELL_LINE_SRC} fuzz/heap_fail.c)
+sos_fuzz_use(shell INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK -Wl,--wrap=heap_zalloc_in)
 sos_fuzz(mail_folder ${SOS_ROOT}/apps/mail/proto/folder.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
