@@ -81,7 +81,9 @@ TEST(puts_words_back_into_a_line) {
         {"ls ~/'a b' ~/*", "ls ~/'a b' ~/*"},
         {"ls 'my dir'/*.txt", "ls 'my dir/'*'.txt'"}, {"ls *' '?", "ls *' '?"}, {"ls ~/' '*", "ls ~/' '*"},
         {"say 'a;b' 'c&&d' '<' 'x|y' '>f' '&'", "say 'a;b' 'c&&d' '<' 'x|y' '>f' '&'"},
-        {"say '' \"it's\" \\\\", "say '' 'it'\\''s' '\\'"}, {"say $x #y 2", "say $x #y 2"}, {"a   b", "a b"},
+        {"say '' \"it's\" \\\\", "say '' 'it'\\''s' '\\'"}, {"say $x #y 2", "say $x '#y' 2"}, {"a   b", "a b"},
+        {"grep -v '#' f", "grep -v '#' f"}, {"say '#1' a#b", "say '#1' a#b"}, {"say '(done)' a')'", "say '(done)' 'a)'"},
+        {"say '#'* x", "say '#'* x"}, {"'test' if", "'test' if"}, {"\\! a", "'!' a"}, {"'if'", "'if'"}, {"tests", "tests"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char buf[300], line[300], first[1024];

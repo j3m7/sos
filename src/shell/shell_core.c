@@ -306,6 +306,7 @@ enum { WQ_NONE, WQ_ASKED, WQ_DONE };
 
 // The line on screen (below, "the line on screen").
 static size_t text_columns(const char *text, size_t len);
+static size_t text_end(size_t cols, const char *text, size_t len, unsigned width);
 static unsigned edit_width(shell_t *sh);
 static void shown_forget(shell_t *sh);
 static bool no_terminal(shell_t *sh);
@@ -729,14 +730,14 @@ static void time_done(shell_t *sh);
 // Columns a question's prompt takes on screen: of what the terminal filter makes of it. A script
 // chooses the text of sos.input's prompt (#1138), and the filter draws one '.' for invalid UTF-8
 // and for a hidden character (termtext.h), whatever width text_columns() would read from the
-// bytes. The line editor's wrapping follows this count.
-static size_t prompt_columns(const char *p) {
+// bytes. The line editor's wrapping follows this count, so what a wrap at `width` leaves empty is in it.
+static size_t prompt_columns(const char *p, unsigned width) {
     termtext_t t = TERMTEXT_INIT;
     char shown[32 + 3];
     size_t cols = 0, len = strlen(p);
     for (size_t i = 0; i < len; i += 32) {
         size_t n = len - i < 32 ? len - i : 32;
-        cols += text_columns(shown, termtext_filter(&t, (const uint8_t *)p + i, n, shown));
+        cols = text_end(cols, shown, termtext_filter(&t, (const uint8_t *)p + i, n, shown), width);
     }
     return cols;
 }
@@ -763,6 +764,7 @@ static void prompt_draw(shell_t *sh) {
     time_done(sh);              // `time <line>`: the line has ended (#1001)
     if (sh->io->plain || (sh->one_line && !sh->ask.fn))
         return;
+    const unsigned width = edit_width(sh);
     char own[SHELL_PROMPT_MAX];
     const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh, own);
     if (sh->hist.search.on) {   // written straight out: no copy of the query in a printf buffer
@@ -772,18 +774,18 @@ static void prompt_draw(shell_t *sh) {
                          sh->hist.search.q);
         size_t len = n < 0 ? 0 : (size_t)n < sizeof(sp) ? (size_t)n : sizeof(sp) - 1;
         write_out(sh, sp, len);
-        sh->shown.prompt_cols = (unsigned)text_columns(sp, len);
+        sh->shown.prompt_cols = (unsigned)text_end(0, sp, len, width);
         wipe(sp, sizeof(sp));   // the query is typed text
     } else {
         if (sh->ask.fn && sh->ask.here)
             sh->ask.here = false;           // the command printed it: from now on it is ours to draw
         else
             shell_printf(sh, "%s", p);
-        sh->shown.prompt_cols = (unsigned)prompt_columns(p);
+        sh->shown.prompt_cols = (unsigned)prompt_columns(p, width);
     }
     sh->hist.search.dirty = false;   // the prompt on screen is the current one
     shown_forget(sh);           // after the prompt: nothing of the line shown yet
-    sh->shown.width = edit_width(sh);
+    sh->shown.width = width;
     // A prompt wider than the terminal leaves the cursor below its first row, where erasing it
     // starts (a prompt that ends at the margin: still on that row).
     if (!no_terminal(sh) && sh->shown.width && sh->shown.prompt_cols)
@@ -801,7 +803,9 @@ struct shell_list {
     size_t at;                  // where the rest starts
     bool later;                 // the part that runs isn't the first
     bool asked;                 // it has asked something
-    bool ctrl_c;                // the last key a part got that reads its own keys was Ctrl-C
+    bool ctrl_c;                // the last key a part got that reads its own keys was Ctrl-C; or one of a pass's, if
+                                // that ends the program (shell_raw_ctrl_c_first())
+    bool pass;                  // no key of this pass has come yet
     char text[SHELL_LINE_MAX + 1];
 };
 
@@ -814,8 +818,10 @@ static void list_end(shell_t *sh) {
 }
 
 static void list_key(shell_t *sh, int key) {
-    if (sh->list)
-        sh->list->ctrl_c = key == 0x03;
+    if (sh->list) {
+        sh->list->ctrl_c = key == 0x03 || (sh->job.ctrl_c_first && sh->list->ctrl_c && !sh->list->pass);
+        sh->list->pass = false;
+    }
 }
 
 // Between two parts: the next one runs with the next pass.
@@ -1370,6 +1376,10 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
     }
     sh->job.wait = keep;
     p->capturing = false;
+    if (how == SHELL_FEED_STOP) {           // Ctrl-C: the rest of the line doesn't run, and a tee's file is cut
+        list_end(sh);
+        p->broken = true;
+    }
     if (how == SHELL_FEED_CANCEL) {
         pipe_drop(sh);
         return SHELL_FED_GONE;
@@ -1385,6 +1395,7 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
         *len = p->len;
         return SHELL_FED_MORE;
     }
+    p->capturing = true;                    // what a tee's end says of its file is read in the pager
     *text = pipe_complete(sh, len);
     return SHELL_FED_DONE;
 }
@@ -1662,6 +1673,14 @@ static void capture_end(shell_t *sh, shell_job_fn fn, void *arg) {
     }
 }
 
+// The same when the capture is full: that isn't the job's failure.
+static void capture_full(shell_t *sh, shell_job_fn fn, void *arg) {
+    const bool was = ending_quietly;
+    ending_quietly = true;
+    capture_end(sh, fn, arg);
+    ending_quietly = was;
+}
+
 // First half of a capture: the block of `cap` bytes (never grows), and the line's pipeline made
 // the capture's. NULL, or why not; nothing is changed then, but the filters shell_capture_start()
 // opened, which its caller closes.
@@ -1847,11 +1866,11 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
         more = false;                       // (shell.h): its job is the capture's now
     if (more && p->done && !sh->ask.fn && !cancel) {     // a screen's worth: ended quietly
         pipe_lost(p);
-        capture_end(sh, step, arg);
+        capture_full(sh, step, arg);
         more = false;
     }
     if (next && !raw && !sh->ask.fn && p->done) {   // full: the job handed over to never runs
-        capture_end(sh, next, next_arg);
+        capture_full(sh, next, next_arg);
         next = NULL;
     }
     host_back(sh, host);
@@ -3453,6 +3472,24 @@ static void bg_unask(shell_t *sh, shell_bg_t *e) {
     memset(&e->ask, 0, sizeof(e->ask));
 }
 
+// Its question went, and there was nothing else left of it: its filters and its file are closed, and it has ended, for
+// its notice. Also while another job of this shell steps.
+static void bg_gone(shell_t *sh, shell_bg_t *e) {
+    shell_job_t *const fg = sh->jobs.fg;
+    shell_bg_t *const cur = sh->jobs.cur;
+    const bool aside = sh->jobs.msg_aside;
+    shell_job_t here;
+    bg_enter(sh, e, &here);
+    pipe_drop(sh);
+    bg_leave(sh, e);
+    sh->jobs.fg = fg;
+    sh->jobs.cur = cur;
+    sh->jobs.msg_aside = aside;
+    e->state = SHELL_BG_DONE;
+    e->failed = true;
+    e->why = NULL;
+}
+
 // What was being typed when the question went: the rest of that line, which is no command.
 static void line_ignored(shell_t *sh, char *answer, void *arg) {
     (void)sh;
@@ -3517,11 +3554,8 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
         j->pipe.failed = pfailed;
         j->pipe.broken = broken;
         shell_show_input(sh);
-        if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
-            e->state = SHELL_BG_DONE;
-            e->failed = true;
-            e->why = NULL;
-        }
+        if (!e->job.fn)
+            bg_gone(sh, e);
         return true;
     }
     return false;
@@ -3588,11 +3622,8 @@ static void drop(shell_t *sh, shell_answer_fn fn, const void *const *arg) {
         if (!e || e->state != SHELL_BG_STOPPED || !is_question(&e->ask, fn, arg))
             continue;
         memset(&e->ask, 0, sizeof(e->ask));
-        if (!e->job.fn) {              // nothing left of it: it has ended, for its notice
-            e->state = SHELL_BG_DONE;
-            e->failed = true;
-            e->why = NULL;
-        }
+        if (!e->job.fn)
+            bg_gone(sh, e);
     }
 }
 
@@ -5406,9 +5437,9 @@ static void edit_to_end(shell_t *sh) {
 
 #define TAB_LIST_COLUMNS 80     // the terminal's width isn't known: list for the narrowest
 
-// Columns the `len` bytes at `text` take on the terminal (valid UTF-8: complete.h).
-static size_t text_columns(const char *text, size_t len) {
-    size_t cols = 0;
+// The column after the `len` bytes at `text` (valid UTF-8: complete.h), drawn from column `cols` of a row that goes on
+// over `width` columns each time (0: no margin). A wide character that doesn't fit leaves the last one empty.
+static size_t text_end(size_t cols, const char *text, size_t len, unsigned width) {
     const unsigned char *p = (const unsigned char *)text, *end = p + len;
     while (p < end) {
         unsigned n = utf8_len(*p);
@@ -5422,10 +5453,18 @@ static size_t text_columns(const char *text, size_t len) {
         uint32_t cp = p[0] & (0x7f >> n);
         for (unsigned i = 1; i < n; i++)
             cp = cp << 6 | (p[i] & 0x3f);
-        cols += (size_t)charwidth(cp);
+        const size_t w = (size_t)charwidth(cp);
+        if (w == 2 && width > 1 && cols % width == width - 1)
+            cols++;
+        cols += w;
         p += n;
     }
     return cols;
+}
+
+// Columns the `len` bytes at `text` take on the terminal.
+static size_t text_columns(const char *text, size_t len) {
+    return text_end(0, text, len, 0);
 }
 
 typedef struct {
@@ -5538,9 +5577,9 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
 }
 
 // Spell text[0..n) for the command line after what `at` says is typed, at out[0..room). Outside
-// quotes a space, quote, backslash or operator character gets a backslash (not the first byte when
-// the line already ends in one), and so does a ~ that starts the word (`first`: nothing of it is
-// typed yet), as it is a name's and not the home. Inside '...' each byte goes in as it is but a "'",
+// quotes a space, quote, backslash, bracket, wildcard or operator character gets a backslash (not the first
+// byte when the line already ends in one), and so does a ~ or a # that starts the word (`first`: nothing of it
+// is typed yet), as it is a name's and neither the home nor a comment. Inside '...' each byte goes in as it is but a "'",
 // which closes the quote, is escaped and opens it again ('\''); inside "..." each but '"' and '\'.
 // The quote stays open. Returns the bytes, or SIZE_MAX when they don't fit.
 static size_t tab_spell(const complete_at_t *at, bool first, const char *text, size_t n, char *out,
@@ -5556,7 +5595,7 @@ static size_t tab_spell(const complete_at_t *at, bool first, const char *text, s
             if (c == '"' || c == '\\')
                 pre = "\\";
         } else if (!(at->escape && i == 0) &&
-                   (strchr(" '\"\\|>&;<", c) || (c == '~' && first && i == 0))) {
+                   (strchr(" '\"\\|>&;<()*?", c) || ((c == '~' || c == '#') && first && i == 0))) {
             pre = "\\";
         }
         size_t p = strlen(pre);
@@ -6188,6 +6227,8 @@ static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
     if (!bytes && sh->job.ctrl_c_first && (sh->raw_full || sh->ahead.len) && raw_ctrl_c(sh))
         sh->raw_full = false;           // it doesn't wait for the work the other keys waited for
+    if (sh->list)
+        sh->list->pass = true;
     bool keyed = sh->ahead.len > 0;
     bool took = false;
     // Typed after the command that started the job, in the same read, or left by a full pass.
