@@ -748,9 +748,11 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     pipeline_t *to = err_pipe(sh);
     if (to) {
         const bool output = to->output;
-        if (to->err == PIPE_ERR_OUT && to->file_form)
+        if (to->err == PIPE_ERR_OUT && to->file_form) {
+            if (cur)
+                cur->output = true;         // as write_out(): the next command has something to read
             pipe_form_write(to, buf, len);
-        else if (to->err == PIPE_ERR_OUT)
+        } else if (to->err == PIPE_ERR_OUT)
             write_out(sh, buf, len);
         else if (to->err == PIPE_ERR_UNDER)
             to->out(sh, buf, len);          // the terminal, or watch's frame

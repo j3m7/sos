@@ -1276,6 +1276,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, endless_step, name);
         return true;
     }
+    if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3 && !strcmp(argv[2], "/nocard")) {   // it ends before its job
+        shell_eprintf(sh, "no card in the slot\n");
+        shell_job_failed(sh);
+        return true;
+    }
     if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3) {  // files.c's: each file marked (#986)
         size_t len = 0;                     // logged without words_join(), which would clobber
         cmd[0] = '\0';                      // the names: a runv command's words stay as they are
@@ -13059,6 +13064,8 @@ TEST(messages_go_where_the_line_says) {
         {"grep one /gone /a > f 2>&1", "", "grep: /gone: no such file\n/a:one\n"},
         {"grep one /gone /a 2>&1 | grep such", "grep: /gone: no such file\n", ""},
         {"grep one /gone /a 2>&1 | rd", "rd: 33 bytes\n", ""},
+        {"grep one /nocard 2>&1 | rd", "rd: 20 bytes\n", ""},
+        {"grep one /nocard 2>&1", "no card in the slot\n", ""},
         {"wc -l /gone 2>&1", "wc: /gone: no such file\n0\n", ""},
         {"nosuch 2>/dev/null || say b", "nosuch: unknown command (try 'help')\nnot run: say b\n", ""}, // ends all: it is seen
         {"needadmin 2>/dev/null", "", ""},
@@ -13072,7 +13079,7 @@ TEST(messages_go_where_the_line_says) {
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]) * 2; i++) {
         const unsigned k = i / 2;
         const bool script = i % 2;
-        if (script && (strstr(t[k].line, "nosuch") || strstr(t[k].line, "bothjob > f") || strstr(t[k].line, "needadmin") || strstr(t[k].line, "/gone") ||
+        if (script && (strstr(t[k].line, "nosuch") || strstr(t[k].line, "bothjob > f") || strstr(t[k].line, "needadmin") || strstr(t[k].line, "/gone") || strstr(t[k].line, "/nocard") ||
                        (!strstr(t[k].line, "||") && (strstr(t[k].line, "fails") || strstr(t[k].line, "srcno")))))
             continue;                       // what the script says of a line that failed, or can't run
         tee_fails(TEE_OK);
