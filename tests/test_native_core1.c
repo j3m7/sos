@@ -28,6 +28,8 @@
 #define DIRTY  0xa5
 
 fake_sau_t fake_sau;
+static bool faults_ok = true;
+bool box_faults_ok(void) { return faults_ok; }
 core1_pulse_t core1_pulse;
 static core1_place_t place;
 void loop_wake(uint32_t classes) { (void)classes; }
@@ -416,6 +418,9 @@ TEST(damage) {
     call_t lost[] = { { .number = SOS_CALL_EXIT, .lost = true } };
     CHECK_EQ(go("hello-O2", lost, 1), NATIVE_BAD_STACK);
     // The chip's attribution unit, open or with a region beyond the boot ROM.
+    faults_ok = false;
+    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
+    faults_ok = true;
     fake_sau.ctrl = M33_SAU_CTRL_ALLNS_BITS;
     CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
     fresh();

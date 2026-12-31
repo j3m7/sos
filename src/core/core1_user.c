@@ -36,7 +36,7 @@ const char *core1_user_end_text(core1_user_end_t e) {
     switch (e) {
     case CORE1_USER_BAD_STACK: return "it asked the runner for something with its stack pointer outside its stack";
     case CORE1_USER_BAD_CALL: return "it asked the runner for something the runner doesn't know";
-    case CORE1_USER_BAD_CHIP: return "core 1's security attribution isn't as SOS expects";
+    case CORE1_USER_BAD_CHIP: return "core 1's security settings aren't as SOS expects";
     default: return "nothing";
     }
 }
@@ -313,7 +313,7 @@ static core1_user_end_t __attribute__((noinline)) CORE1_FAST(goes)(core1_place_t
 static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
     const core1_mem_t *mem = u->mem;
     core1_span_t stack = stack_of(u);
-    if (!box_sau_ok(NULL))
+    if (!box_sau_ok(NULL) || !box_faults_ok())
         return CORE1_USER_BAD_CHIP;
 
     // What the last user of the arena left: the task could read it. The beats say that it goes on.

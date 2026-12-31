@@ -850,7 +850,7 @@ static void report(prog_t *p, shell_t *sh) {
                       p->task->end == NATIVE_STOPPED   ? "stopped"
                       : p->task->end == NATIVE_DAMAGED ? "the program file is damaged"
                       : p->task->end == NATIVE_BAD_CHIP
-                          ? "core 1's SAU lets Non-secure code out of the boot ROM: not started"
+                          ? "core 1's security settings aren't as SOS expects: not started"
                                                     : "a call from a stack that isn't its own");
     }
     shell_job_failed(sh);
