@@ -674,10 +674,15 @@ add_test(NAME openfiles COMMAND test_openfiles)
 
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
-add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
 target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_load COMMAND test_native_load)
+# ... and an ELF file's (src/native/load_elf.c, docs/design/program-file.md).
+add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+target_include_directories(test_native_elf PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_native_elf PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+add_test(NAME native_elf COMMAND test_native_elf)
 find_program(ARM_GCC_EXE arm-none-eabi-gcc)
 if (ARM_GCC_EXE)
     add_test(NAME native_fix_alone COMMAND ${CMAKE_COMMAND} -DGCC=${ARM_GCC_EXE} -DROOT=${SOS_ROOT}
@@ -698,7 +703,7 @@ target_include_directories(test_native_run PRIVATE ${SOS_ROOT}/src)
 add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
@@ -712,7 +717,7 @@ add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
 set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
@@ -3360,7 +3365,8 @@ sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.
 sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
-sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
 sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).

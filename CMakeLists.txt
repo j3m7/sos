@@ -693,6 +693,7 @@ set(SOS_SOURCES_WIREGUARD
 set(SOS_SOURCES_NATIVE
     src/native/box_check.c
     src/native/load.c
+    src/native/load_elf.c
     src/native/load_fix.c
     src/native/run_call.c
     src/native/run_core1.c

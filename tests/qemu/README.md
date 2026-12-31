@@ -5,6 +5,8 @@ What only a processor can show: exceptions, stacks, privilege. `run.sh` builds t
 `test_program_end.c`: every way a program ends, and that the next one finds nothing of it. Then `test_script_end.c`: the same
 for a script, with its runner (`src/core/core1_user.c`) and ticks that come at any instruction. `test_two_programs.c` has two programs take turns
 (`src/core/core1_turns.c`) while core 0 rings, stops or cuts one of them at any instruction: the other one ends with every register right. Then the same with every place in use. About 40 s in all.
+`test_programs.c` has whole programs, from their files: the loader (`src/native/load*.c`) and core 1's side (`run_core1.c`) start examples
+and the programs of `sdk/tests/hostile`, made by GCC as ELF files (`sdk/tools/gcc.sh`), and with `SOS_TCC=<directory>` by our compiler too.
 
 `run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
 to fail. A minute; run it when the test or one of the files changes.
