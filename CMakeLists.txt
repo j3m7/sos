@@ -729,6 +729,11 @@ if (SOS_HAVE_FILES)
     if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
     endif()
+    if (SOS_SLOTS)          # `update install`, `keep`, `back` and an installed image's trial
+        list(APPEND SOS_SOURCES src/shell/update_install.c
+            src/core/updwrite.c src/core/updback.c src/core/updrun.c
+            src/core/updtrial.c)
+    endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
 endif()
@@ -1020,6 +1025,12 @@ if (SOS_FEATURE_PYTHON)
     include(cmake/micropython.cmake)
     sos_add_micropython(micropython)
     sos_add_python_sos(sos micropython)
+    set(SOS_PYTHON_GLUE src/python/py_sos.c src/python/py_files.c src/python/py_io.c)
+    list(TRANSFORM SOS_PYTHON_GLUE PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+    foreach(f ${SOS_PYTHON_GLUE})           # the warnings first: the file's own options turn two of them off
+        get_source_file_property(own ${f} COMPILE_OPTIONS)
+        set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS};${own}")
+    endforeach()
     target_link_libraries(sos micropython)
 endif()
 
@@ -1161,10 +1172,7 @@ endif()
 # `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
-    target_sources(sos PRIVATE src/shell/update_install.c
-        src/core/updwrite.c src/core/updback.c src/core/updrun.c
-        src/core/updtrial.c)
-    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
+    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)     # its sources: SOS_SOURCES, above
 endif()
 
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
@@ -1347,7 +1355,9 @@ if (SOS_STACK_PROTECTOR)
         src/ssh/sftp_wolf.c
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
-        src/files/sdfault.c                                     # SOS_TEST_COMMANDS
+        src/core/polltime.c src/shell/core1_cmd.c               # SOS_TEST_COMMANDS
+        src/files/sdfault.c src/core/k1time.c                   # SOS_TEST_COMMANDS
+        src/core/psramtest.c src/core/psramtest_board.c         # SOS_PSRAM_TEST
         ${SOS_PERMANENT_SOURCES}                                # SOS_PERMANENT_COMMANDS
         src/core/rootburn_board.c                               # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
@@ -1360,6 +1370,7 @@ if (SOS_STACK_PROTECTOR)
         ${SDCARD_SOURCES}
         ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES}              # SOS_HAVE_FILES (#1405)
         ${SOS_PSRAM_SOURCES}                                    # the Plus 2 W (#1418)
+        ${SOS_PYTHON_GLUE}                                      # SOS_FEATURE_PYTHON
     )
     # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
     # their sources are read from the targets. Sources of a library this image doesn't build are
@@ -1380,6 +1391,9 @@ if (SOS_STACK_PROTECTOR)
 endif()
 # Seeds the guard: never protected, whatever the target's or the toolchain's default.
 set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-stack-protector)
+
+include(cmake/source-flags.cmake)
+sos_check_source_flags(sos)
 
 # Every build: keep a copy of the ELF as linked, before the SDK's seal below (a hash, and a
 # signature with SOS_SIGN_KEY). A signed build's tools/seal-check.sh seals it again from scratch
