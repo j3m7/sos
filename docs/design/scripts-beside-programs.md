@@ -232,7 +232,11 @@ D has C's code at the same places and only another test script, medians of three
 - **Between C and D only the script differs,** and the sines go from 2.17 to 1.03 times. So where a script's own objects lie probably counts as much as where the code does. That isn't proven.
 - **The cache's counters explain the times.** In D strings had 416,000 more misses with the stack at 0 than with it in SRAM, and 123,000 more at 6 KB: 0.40 and 0.47 µs for each.
 - **Past the cache** (PSRAM's address at 0x15000000) an access takes about 0.29 µs, each time. A stack there is no way out.
-- The interpreter's loop lay at the same place in every order, since the hot code is pinned. Moving that is #1883.
+- **What lies there.** The interpreter's loop, 12 KB, covers every place of the 8 KB at least once, and lay at the same place in every order, since the hot code is pinned. The stack's topmost 1 KB meets it twice at 0 and 2 KB, so in both ways of the cache, and once at 4 and 6 KB. At 4 KB `gsub` and `find` are there too, at 6 KB
+the pattern matcher. That is a part of the reason only: 2 KB did nearly as well as 6.
+- **Measure again after the hot code has moved** (#1883): then all of this lies elsewhere.
+- **How the counters are read.** `xip_ctrl_hw->ctr_acc` counts accesses to flash and PSRAM, `ctr_hit` the hits, both for the two cores together; writing clears them, and they stop at 2^32. Misses are the difference, less what core 0 adds: 370 a ms, from a script that only sleeps. Accesses past the cache seem to
+count as hits: a stack there raised both by the same number.
 
 **Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
 
