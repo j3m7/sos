@@ -216,7 +216,7 @@ __attribute__((unused)) static const char *stub_command;
 static char stub_exec_line[300], stub_exec_refused[128];
 static bool stub_exec_over;
 static unsigned stub_exec_status;
-static unsigned stub_given_up;
+__attribute__((unused)) static unsigned stub_given_up;
 void ssh_session_give_up(ssh_session_t *ss) {
     stub_given_up += ss->wait_reader;
     ss->wait_reader = false;
