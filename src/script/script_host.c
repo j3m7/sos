@@ -1849,7 +1849,7 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     job_t *j = job_of(arg);
     if (!j)
         return job_gone_say(sh, "script", cancel);
-    bool interrupted = taskscreen_interrupted(arg);
+    bool interrupted = taskscreen_ended_by(arg);
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");

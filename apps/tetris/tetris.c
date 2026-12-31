@@ -204,7 +204,7 @@ int main(int argc, char **argv) {
         if (key == SCREEN_RESIZED) {
             screen_size(&rows, &cols);
             small = rows < 21 || cols < 24;
-        } else if (key == 'q' || key == 'Q') {
+        } else if (key == 'q' || key == 'Q' || key == 0x03) {
             quit = 1;
         } else if (key == 'p' && !g.over) {
             paused = !paused;

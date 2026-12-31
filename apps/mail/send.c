@@ -382,7 +382,7 @@ static void remove_draft(const account_ui_t *ui) {
         say(ui, "The draft can't be removed: %s. It stays, marked as sent maybe", strerror(errno));
 }
 
-// The files, at once: Ctrl-C may end the program in any wait after this. True: the copy in Sent is still to be made.
+// The files, at once: Ctrl-\ (Ctrl-C without a screen) may end the program in any wait after this. True: the copy in Sent is still to be made.
 static bool settle_sent(char *path, size_t cap, bool *kept, const account_ui_t *ui) {
     const char *not = drafts_answered(job.home, job.account, job.draft, job.d.in_reply_to);
     if (not)

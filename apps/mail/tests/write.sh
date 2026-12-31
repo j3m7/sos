@@ -146,16 +146,24 @@ one() (
     if grep -q "and again" "$drafts/draft-1"; then echo "$level: Ctrl-S didn't save"; return 1; fi
     rm "$drafts"/draft-1*
 
-    # Ctrl-C at any moment: what was written is on the card.
+    # Ctrl-C at any moment ends it: what was written is on the card, to the last key.
+    keys 130 "m ?Ctrl-Q $(text bo@example.org) ctrl-c x"
+    in_file "$drafts/draft-1" "To: bo@example.org"
+    rm "$drafts/draft-1"
+    keys 130 "r ?Bo $(text kept) ctrl-q ?Send? ctrl-c"      # at a question: the draft stays
+    in_file "$drafts/draft-1" "kept"
+    rm "$drafts/draft-1"
+    keys 130 "ctrl-c q"
+    # Ctrl-\ and a lost board don't ask it: what is on the card is a second old at most.
     # Without the network the emulator's clock only passes while the program waits, for as long as it says.
     status=0
     KEYS="100x14 m $(text bo@example.org) .1300" NET='' mail read work || status=$?
-    [ $status = 130 ]
+    [ $status = 131 ]
     in_file "$drafts/draft-1" "To: bo@example.org"
     rm "$drafts/draft-1"
     status=0                                                            # and while the keys never stop for a second
     KEYS="100x14 m $(for _ in $(seq 13); do printf 'x .900 '; done) z" NET='' mail read work || status=$?
-    [ $status = 130 ]
+    [ $status = 131 ]
     in_file "$drafts/draft-1" "To: xxxxxxxxxx"
     if grep -q z "$drafts/draft-1"; then echo "$level: it saves at every key"; return 1; fi
     printf 'To: bo@example.org\nSubject: \n\n' > "$drafts/draft-1"

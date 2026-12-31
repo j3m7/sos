@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Writing, on the open screen: the editor on a draft's file, and the list of drafts. Ctrl-C ends the program at once and never comes
-// as a key, so the draft is saved as it is written: a second after the last key, and every ten while keys come.
+// Writing, on the open screen: the editor on a draft's file, and the list of drafts. Ctrl-C ends the program from
+// here too, after a last save. Ctrl-\ or a lost board ends it without one, so the draft is saved as it is written: a second
+// after the last key, and every ten while keys come.
 // What another program wrote meanwhile is only replaced by Ctrl-S.
 
 #ifndef MAIL_APP_COMPOSE_H

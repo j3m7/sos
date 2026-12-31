@@ -145,8 +145,11 @@ done:
 // --- keys ----------------------------------------------------------------------------------------
 
 static void push(lsv_t *v, uint32_t k) {
-    if (v->khead - v->ktail >= LSV_KEYS)
-        return;                             // the script isn't reading: dropped
+    if (v->khead - v->ktail >= LSV_KEYS) {
+        if (k != 0x03)
+            return;                         // the script isn't reading: dropped
+        v->khead--;                         // ... but Ctrl-C, for the last one
+    }
     v->keys[v->khead++ % LSV_KEYS] = k;
 }
 

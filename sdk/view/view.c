@@ -211,7 +211,20 @@ _Static_assert((int)SOS_KEY_UP == KEY_UP && (int)SOS_KEY_PGDN == KEY_PGDN && (in
                (int)SOS_KEY_ALT_BACKSPACE == KEY_WORD_BACKSPACE && (int)SOS_KEY_CTRL_END == KEY_CTRL_END &&
                SOS_KEY_SHIFT_CTRL_END - SOS_KEY_SHIFT_UP == KEY_SHIFT_CTRL_END - KEY_SHIFT_UP, "the keys' numbers");
 
+static bool ctrl_c_ends, interrupted;
+
+void view_ctrl_c_ends(void) { ctrl_c_ends = true; }
+bool view_interrupted(void) { return interrupted; }
+
+static int was_interrupted(void) {
+    interrupted = true;
+    errno = EINTR;
+    return VIEW_FAILED;
+}
+
 int view_key(screen_t *s, int ms) {
+    if (interrupted)
+        return was_interrupted();
     if (s != shown || s->row != scratch) {      // another, or the same one started again
         shown = s;
         screen_set_row(s, scratch, SCREEN_COLS_MAX);
@@ -232,6 +245,9 @@ int view_key(screen_t *s, int ms) {
         if (!n)
             return KEYS_NONE;
         n_keys = n;
+        for (int i = 0; i < n && ctrl_c_ends; i++)
+            if (got.key[i] == 0x03)
+                return was_interrupted();
     }
     return key_of(got.key[next_key++]);
 }
