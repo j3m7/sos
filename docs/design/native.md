@@ -1,5 +1,8 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
+*Programs are made by our own compiler now and are ELF files ([program-file.md](program-file.md)). What this note says of the TinyCC
+fork and of YAFF is how it was decided and built before; SOS still runs YAFF files.*
+
 Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
 run, print, use files, read their input, know the time, start by their name and exit, and a C compiler

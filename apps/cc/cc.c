@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // `cc` on the board: the compiler's own main() behind one that adds what every program for SOS needs, so that
-// `cc hello.c -o hello` is enough. What the compiler needs (sdk/tools/card.sh) is in apps/cc beside the bin/ this was
-// started from, as its package puts it, or else in SOS_CC.
+// `cc hello.c -o hello` is enough. What the compiler needs (sdk/tools/build-self.sh) is in the directory this was started from,
+// or in apps/cc beside the bin/ it was started from, as its package puts it, or else in SOS_CC.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,40 +13,42 @@
 #define SOS_CC "/var/cc"
 #endif
 
-int compiler_main(int argc, char **argv);       // source/driver/tcc.c's
+int compiler_main(int argc, char **argv);       // tcc.c's
 
 // A '@' stands for where the libraries are.
-static const char *const FIRST[] = {
-    "-B@/lib", "-L@/lib", "-ccompat", "-fvisibility=hidden", "-mcpu=cortex-m33", "-mfloat-abi=softfp",
-    "-mfpu=fpv5-sp-d16", "-nostdlib", "-nostdinc", "-I@/include", "-I@/lib/include",
-    "-fno-diagnostics-color",       // SOS shows a program's escapes as text
-};
-static const char *const LAST[] = {
-    "@/lib/libc.a", "@/lib/libtcc1.a", "@/lib/fp/libtcc1-fp-vfpv4-sp-armv8m.a",
-};
+static const char *const FIRST[] = {"-B@/lib", "-nostdlib", "-nostdinc", "-I@/include", "-I@/lib/include"};
+static const char *const START[] = {"@/lib/sos.o", "@/lib/note.o"};
+static const char *const LAST[] = {"@/lib/libc.a", "@/lib/thumb-libtcc1.a"};
 #define COUNT(a) (sizeof(a) / sizeof(a)[0])
 
 static char base[300] = SOS_CC;
 
+// Are the compiler's files in this directory, the first n bytes of path and then more?
+static int is_base(const char *path, size_t n, const char *more) {
+    char probe[sizeof base + 16];
+    if (n + strlen(more) >= sizeof base)
+        return 0;
+    memcpy(probe, path, n);
+    strcpy(probe + n, more);
+    size_t len = strlen(probe);
+    strcpy(probe + len, "/lib/sos.o");
+    FILE *f = fopen(probe, "rb");
+    if (!f)
+        return 0;
+    fclose(f);
+    probe[len] = '\0';
+    strcpy(base, probe);
+    return 1;
+}
+
 // By its name a program is given its whole path: "/home/alice/bin/cc" has "/home/alice/apps/cc".
 static void find_base(const char *self) {
-    static const char bin[] = "/bin/cc", app[] = "/apps/cc", probe[] = "/lib/sos.o";
-    if (!strcmp(self, "bin/cc"))                // `native bin/cc`
-        self = "./bin/cc";
-    size_t n = strlen(self), b = sizeof bin - 1;
-    char path[sizeof base + sizeof probe];
-    if (n < b || strcmp(self + n - b, bin) || n - b + sizeof app > sizeof base)
+    static const char bin[] = "bin/cc", name[] = "/cc";
+    size_t n = strlen(self), b = sizeof bin - 1, c = sizeof name - 1;
+    if (n >= c && !strcmp(self + n - c, name) && is_base(self, n - c, ""))
         return;
-    memcpy(path, self, n - b);
-    strcpy(path + n - b, app);
-    size_t len = strlen(path);
-    strcpy(path + len, probe);
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return;
-    fclose(f);
-    path[len] = '\0';
-    strcpy(base, path);
+    if (n >= b && !strcmp(self + n - b, bin) && (n == b || self[n - b - 1] == '/'))
+        is_base(self, n - b, "apps/cc");        // "apps/cc" for `native bin/cc`
 }
 
 static char *placed(const char *s) {
@@ -88,9 +90,9 @@ static int links(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "-ar"))    // the archiver looks for its option in the first place
+    if (argc > 1 && (!strcmp(argv[1], "-ar") || (argc == 2 && !strcmp(argv[1], "-v"))))     // both look for no more than this
         return compiler_main(argc, argv);
-    char **all = malloc(((size_t)argc + COUNT(FIRST) + COUNT(LAST) + 2) * sizeof *all);
+    char **all = malloc(((size_t)argc + COUNT(FIRST) + COUNT(START) + COUNT(LAST) + 1) * sizeof *all);
     if (!all) {
         fputs("cc: out of memory\n", stderr);
         return 1;
@@ -102,7 +104,8 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < COUNT(FIRST); i++)
             all[n++] = placed(FIRST[i]);
     if (whole)
-        all[n++] = placed("@/lib/sos.o");
+        for (unsigned i = 0; i < COUNT(START); i++)
+            all[n++] = placed(START[i]);
     for (int i = 1; i < argc; i++)
         all[n++] = argv[i];
     if (whole)

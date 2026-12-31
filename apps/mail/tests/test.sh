@@ -48,7 +48,7 @@ one() {
     cmp "$work/views" "$work/views$level" || { echo "$level: the viewer's text differs"; return 1; }
     echo "$level: the viewer, $(wc -l < "$work/fixtures") fixtures agree"
 }
-one -O0 & first=$!
+[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
 one -O2 & second=$!
 failed=
 wait "$first" || failed=1

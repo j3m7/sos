@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# build-cc.sh <directory>: our C compiler for this PC, a TinyCC with a generator for the RP2350's processor
+# (https://github.com/j3m7/tinycc), there: thumb-tcc, its run time functions thumb-libtcc1.a, memory.a for programs without the
+# C library, include/, and the sources in source/. The commit below is downloaded, about 9 MB. Not in cc's source package (apps/cc/README.md),
+# which has the sources in tinycc/, nor when SOS_TINYCC names a directory with them. Nothing is installed. A build that is there
+# already is made again only if something changed; a directory that is no such build is refused.
+set -euo pipefail
+commit=94a7f69fbf9c149591bf8e8522039b8beca35931
+dir=${1:?usage: build-cc.sh <directory>}
+sdk=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+from=${SOS_TINYCC:-}
+[[ -n $from || ! -d $sdk/tinycc ]] || from=$sdk/tinycc
+stamp=$commit
+if [[ -n $from ]]; then
+    from=$(cd "$from" && pwd)
+    stamp=$(cd "$from" && cat ./*.[ch] ./*.def lib/*.[chS] include/*.h | sha256sum)
+fi
+stamp=$(cat "$sdk/tools/build-cc.sh" "$sdk/start/memory.c" | sha256sum)$stamp
+if [[ -e $dir ]]; then
+    [[ -f $dir/sos-cc-stamp ]] || { echo "build-cc.sh: $dir is there and not a build of our compiler" >&2; exit 1; }
+    [[ $(< "$dir/sos-cc-stamp") != "$stamp" ]] || exit 0
+    rm -rf "$dir/source" "$dir/include"
+fi
+mkdir -p "$dir/include"
+echo none > "$dir/sos-cc-stamp"
+rm -f "$dir/thumb-tcc"                       # no other script takes an old one when this fails
+cd "$dir"
+if [[ -n $from ]]; then
+    mkdir source
+    (cd "$from" && cp -R ./*.[ch] ./*.def COPYING README* RELICENSING include lib "$OLDPWD/source/")
+else
+    git init -q source
+    git -C source fetch -q --depth 1 https://github.com/j3m7/tinycc "$commit"
+    git -C source checkout -q --detach FETCH_HEAD
+    [[ $(git -C source rev-parse HEAD) == "$commit" ]]
+fi
+source=source
+cat > config.h << 'H'
+#define TCC_VERSION "0.9.28rc"
+#define CC_NAME CC_gcc
+#define CONFIG_TCC_PREDEFS 1
+#define CONFIG_TCC_SEMLOCK 0
+#define CONFIG_TCC_BACKTRACE 0
+#define CONFIG_TCC_BCHECK 0
+H
+target=(-DTCC_TARGET_ARM -DTCC_ARM_VFP -DTCC_ARM_EABI -DTCC_TARGET_THUMB)
+gcc -w -DC2STR "$source/conftest.c" -o c2str
+./c2str "$source/include/tccdefs.h" tccdefs_.h
+gcc -std=gnu11 -O2 -w "${target[@]}" -DONE_SOURCE=1 -I. "-I$source" "$source/tcc.c" -o thumb-tcc -lm
+cp "$source"/include/*.h include/
+objects=()
+for c in "$source"/lib/{thumb*.[cS],stdatomic.c,builtin.c}; do
+    o=$(basename "${c%.*}").o
+    ./thumb-tcc -B. -nostdinc -Iinclude "-I$source/lib" -c "$c" -o "$o"
+    objects+=("$o")
+done
+rm -f thumb-libtcc1.a
+./thumb-tcc -ar rcs thumb-libtcc1.a "${objects[@]}"
+# for programs without the C library
+./thumb-tcc -B. -nostdinc -Iinclude -c "$sdk/start/memory.c" -o memory.o
+./thumb-tcc -ar rcs memory.a memory.o
+echo "$stamp" > sos-cc-stamp
