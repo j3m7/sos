@@ -609,12 +609,13 @@ encryption layer, the fault hook and the counters.
   | remove them | 11.03 s | 11.27 s | 11.59 s |
 
   Small appends and reads don't change. *Since 2026-12-31* the Pico 2 W has 4: 2 KB of SRAM less
-  while an encrypted card is mounted, for 4 to 5 % of the speed of long writes (the change itself,
-  before and after, medians of 5: `sd test` of 4 MB 5.99 and 6.27 s to write, 4.91 and 4.92 to
-  read; 200 small files 5.56 and 5.63 s to unpack, 10.72 and 10.91 to remove). The Plus 2 W keeps
-  8, since PSRAM's reads go through this buffer too, and each chunk of a read is a command of its
-  own. Never under 2: the driver ends the open write command at a chunk of one sector. So no write
-  leaves one over for its end (5 sectors go as 3 and 2).
+  while an encrypted card is mounted, for long writes that take 4.7 % longer (the change itself,
+  before and after, medians of 5: `sd test` writes 4 MB in 5.99 s, 5.87 to 6.02, and 6.27 s, 6.10
+  to 6.30, so runs of one image differ by 2 to 3 %; it reads them in 4.91 and 4.92 s; 200 small
+  files 5.56 and 5.63 s to unpack, 10.72 and 10.91 to remove). The Plus 2 W keeps 8, since PSRAM's
+  reads go through this buffer too, and each chunk of a read is a command of its own. Never under
+  2: the driver ends the open write command at a chunk of one sector. So no write leaves one over
+  for its end (5 sectors go as 3 and 2).
 - **Where a file's blocks can be** is asked at every use (`ext4_fs_can_be_blocks()`, and a group's
   descriptor in `ext4_fs_get_block_group_ref()`; lib/lwext4/SOS-CHANGES.md). *Measured the same way*,
   on against off: unpacking 200 small files 5.87 s against 5.68, removing them 11.04 against 10.94,
