@@ -112,7 +112,7 @@ const char *words_list_check(const char *line);
 
 // Puts `status` in the place of every $? in the first `len` bytes of `line` (`size` bytes) that is outside '...' and not after a
 // backslash; before the split, so that its ? is no pattern. Before a > the number is quoted, or it would
-// be taken for a stream's (`echo $?>f`). False: no room; `line` is as it was.
+// be taken for a stream's (`echo $?>f`). False: no room, for the line or on the way to it; `line` is as it was.
 bool words_put_status(char *line, size_t len, size_t size, unsigned status);
 
 // Split `line` in place. Returns NULL, or why not: words_unsupported()'s texts (`line` is as it

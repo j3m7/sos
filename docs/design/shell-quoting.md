@@ -64,7 +64,7 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
 
 - Words are separated by one or more spaces (the line editor never puts a tab in a line).
 - `'...'`: everything up to the next `'` is literal, including `"`, `\`, `|`, `>` and spaces.
-- `"..."`: literal except that `\"` is `"` and `\\` is `\`. Any other backslash is kept as is.
+- `"..."`: literal except that `\"` is `"`, `\\` is `\` and `\$?` is `$?` (a bare `$?` is a number). Any other backslash is kept as is.
 - `\x` outside quotes: `x` is literal, whatever it is (space, quote, `|`, `>`, `\`).
 - `|`, `>` and `>>` outside quotes are operators. They end the word before them and need no
   spaces: `a|b` is the three words `a`, `|`, `b`. `>>` is one operator; `>>>` is `>>` then `>`.

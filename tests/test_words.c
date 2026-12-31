@@ -516,7 +516,7 @@ TEST(puts_the_status_in_a_line) {
         {"echo '$?'", "echo '$?'"}, {"echo \\$?", "echo \\$?"}, {"echo \"\\$?\"", "echo \"\\$?\""},
         {"echo \\\\$?", "echo \\\\7"}, {"echo \"it's $?\"", "echo \"it's 7\""}, {"echo 'a \"'$?'\" b'", "echo 'a \"'7'\" b'"},
         {"echo $?>f", "echo '7'>f"}, {"echo 1$?>>f", "echo 1'7'>>f"}, {"echo $? > f", "echo 7 > f"}, {"echo \"$?>\"", "echo \"7>\""},
-        {"echo $?>f $?", "echo '7'>f 7"}, {"echo $ ? $a $$ $", "echo $ ? $a $$ $"}, {"echo $$?", "echo $7"}, {"echo $??", "echo 7?"},
+        {"echo $?>f $?", "echo '7'>f 7"}, {"echo $?2>f", "echo '7'2>f"}, {"echo $?$?>f", "echo '7''7'>f"}, {"echo $?2 >f", "echo 72 >f"}, {"echo $ ? $a $$ $", "echo $ ? $a $$ $"}, {"echo $$?", "echo $7"}, {"echo $??", "echo 7?"},
         {"", ""}, {"echo \\", "echo \\"}, {"echo '$?", "echo '$?"},
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
@@ -528,7 +528,8 @@ TEST(puts_the_status_in_a_line) {
         CHECK(!strcmp(line, t[i].with));
         const size_t n = strlen(t[i].with) + 1;         // to the byte, and not one less
         snprintf(line, sizeof(line), "%s", t[i].line);
-        CHECK(words_put_status(line, SIZE_MAX, n > strlen(t[i].line) ? n : sizeof(line), 7));
+        const bool way = strstr(t[i].line, ">f $?");         // it needs more room on the way
+        CHECK(words_put_status(line, SIZE_MAX, n > strlen(t[i].line) && !way ? n : sizeof(line), 7));
         if (n > strlen(t[i].line) + 1) {
             snprintf(line, sizeof(line), "%s", t[i].line);
             CHECK(!words_put_status(line, SIZE_MAX, n - 1, 7) && !strcmp(line, t[i].line));
@@ -538,6 +539,19 @@ TEST(puts_the_status_in_a_line) {
     CHECK(words_put_status(line, SIZE_MAX, sizeof(line), 127) && !strcmp(line, "a 127 127"));
     snprintf(line, sizeof(line), "a $? $?");
     CHECK(!words_put_status(line, SIZE_MAX, 9, 127) && !strcmp(line, "a $? $?"));
+    // Longer on the way than at the end: refused if that has no room, and nothing is written behind it.
+    static const char *const grows[] = {"$?>f $? $?", "$?>a $?>b $? $? $?", "$? $?>f $?", "$?>$?>$? $? $? $?"};
+    for (unsigned i = 0; i < sizeof(grows) / sizeof(grows[0]); i++)
+        for (size_t size = strlen(grows[i]) + 1; size < 40; size++) {
+            char b[64];
+            memset(b, '#', sizeof(b));
+            memcpy(b, grows[i], strlen(grows[i]) + 1);
+            const bool ok = words_put_status(b, SIZE_MAX, size, 1);
+            CHECK(ok ? !strstr(b, "$?") : !strcmp(b, grows[i]));
+            CHECK(size < strlen(grows[i]) + 3 || ok);
+            for (size_t k = size; k < sizeof(b); k++)
+                CHECK(b[k] == '#');
+        }
     snprintf(line, sizeof(line), "$? $?;$?");           // the first bytes only
     CHECK(words_put_status(line, 5, sizeof(line), 127) && !strcmp(line, "127 127;$?"));
     words_t w;                                          // the characters, where they are quoted

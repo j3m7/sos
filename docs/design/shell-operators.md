@@ -198,8 +198,7 @@ the rest of its line, and each session one byte for `$?`. Without memory the lin
 5. **`2>`, `2>>`, `2>&1` and `/dev/null`.** Done.
 6. **`$?`.** Done.
 
-`ssh board <command>` isn't part of this: SOS refuses it today. When it is built, the list's result is its exit
-status, and this note is what it needs first.
+The result of a list is the exit status of `ssh board <command>` ([ssh-exec.md](ssh-exec.md)).
 
 ## 7. Decisions (2026-12-30)
 
@@ -212,7 +211,8 @@ status, and this note is what it needs first.
    `true` and `false` become commands.
 4. **`$?` is the last status**, by the numbers `ssh board <command>` gives (the user's decision): 0 worked, 1 failed, 2 a
    wrong option or word, 127 no such command. There is no other variable. It is that of the last command that ran, of a pipe
-   its last one's; an empty line or a comment changes nothing. `echo '$?'` and `echo \$?` print the characters, `echo "$?"` the
+   its last one's; an empty line or a comment changes nothing. A command stopped by
+   Ctrl-C or Ctrl-Z gives 1, and `sh x.sh` the number of the line that stopped it. `echo '$?'` and `echo \$?` print the characters, `echo "$?"` the
    number. The number is put in as a part starts, before anything reads its words. A script, a line of cron's, each
    line of a recipe and each run of `watch` start with 0.
 5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Here the rest of the line ends with it (the user's

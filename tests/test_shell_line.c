@@ -4399,7 +4399,7 @@ static shell_capture_t capture(const char *line, size_t cap, char **text, size_t
                                bool *failed, const char **why) {
     static char buf[SHELL_LINE_MAX + 1];
     snprintf(buf, sizeof(buf), "%s", line);
-    *why = shell_capture_start(&sh, buf, cap);
+    *why = shell_capture_start(&sh, buf, sizeof(buf), cap);
     if (*why)
         return SHELL_CAPTURE_GONE;
     shell_capture_t r;
@@ -4524,7 +4524,7 @@ TEST(capture_refuses_what_cant_be_watched) {
     // Cancelled mid-run (q in watch): the job ended silently, nothing kept.
     job_steps = 100;
     char line[] = "job";
-    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK(shell_capture_start(&sh, line, sizeof(line), 4096) == NULL);
     CHECK_EQ(shell_capture_feed(&sh, false, &text, &len, &failed, &why), SHELL_CAPTURE_MORE);
     CHECK_EQ(shell_capture_feed(&sh, true, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(job_cancels == 1 && !piped_now());
@@ -4622,7 +4622,7 @@ TEST(capture_survives_background_steps) {
     type("raw\r");                              // the foreground: a full-screen job
     clear_out();
     char line[] = "big | head 3";
-    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK(shell_capture_start(&sh, line, sizeof(line), 4096) == NULL);
     for (int i = 0; i < 3; i++)
         type("");                               // passes: the background job steps
     CHECK(job_calls >= 2);
@@ -4655,7 +4655,7 @@ TEST(capture_ctrl_z_is_the_full_screen_jobs_key) {
     job_steps = 3;
     job_partial = false;
     char line[] = "job";
-    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK(shell_capture_start(&sh, line, sizeof(line), 4096) == NULL);
     type("\x1a");                               // Ctrl-Z
     CHECK(n_raw_keys >= 1 && raw_keys_got[n_raw_keys - 1] == 0x1a);
     for (int i = 0; i < SHELL_BG_MAX; i++)
@@ -5138,7 +5138,7 @@ TEST(capture_failure_is_the_captures_not_the_hosts) {
     sh.job.failed = false;
     // A command line, as watch runs it: the same.
     char line[] = "fails";
-    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK(shell_capture_start(&sh, line, sizeof(line), 4096) == NULL);
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     CHECK(failed && !sh.job.failed);
     heap_release(HEAP_EDIT, text);
@@ -5172,7 +5172,7 @@ TEST(shell_captured_for_view_tells_the_captures_apart) {
     job_partial = false;
     char line[] = "job";
     call_seen = -1;
-    CHECK(shell_capture_start(&sh, line, 4096) == NULL);
+    CHECK(shell_capture_start(&sh, line, sizeof(line), 4096) == NULL);
     CHECK(!shell_captured_for_view(&sh));
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);
     CHECK(piped_seen == 1 && call_seen == 0 && !shell_captured_for_view(&sh));
@@ -5262,7 +5262,7 @@ TEST(capture_while_one_runs_is_refused) {
     CHECK(shell_capture_call(&sh, entry_hand, &hands[0], 4096) == NULL);
     CHECK(!strcmp(shell_capture_call(&sh, entry_say, say_x, 64), "the shell's line is busy"));
     char line[] = "cmd";
-    CHECK(!strcmp(shell_capture_start(&sh, line, 64), "the shell's line is busy"));
+    CHECK(!strcmp(shell_capture_start(&sh, line, sizeof(line), 64), "the shell's line is busy"));
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_MORE);   // the first is intact
     CHECK_EQ(feed_once(&text, &len, &failed, &why), SHELL_CAPTURE_DONE);
     TEXT_IS("entry\njob 0 step 1\njob 0 step 2\n");
@@ -12104,12 +12104,45 @@ TEST(the_last_status) {
         {"fails\r", "say $? && fails || say $? &", "say 1|fails|say 1"},
         {"job &\r", "say $?", "say 0"},
         {"fails\r", "time say $?", "say 1"},
+        {"job\r\x03", "say $?", "say 1"},     // told to stop
+        {"ask\r\x03", "say $?", "say 1"},
+        {"", "say $?>/f; say $?2>/f && say b", "say 0|say 02|say b"},
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
         CHECK(then_ran(t[i].before, t[i].line, t[i].ran));
+    start(&io_plain);
+    job_steps = 50;
+    type("job\r");
+    type("\x1a");
+    CHECK_HAS("[1] stopped: job");
+    n_executed = 0;
+    type("say $?\r");
+    char at[100];
+    what_ran(at, sizeof(at));
+    CHECK(!strcmp(at, "say 1"));
+    type("kill %1\r");
+    idle(5);
+    shell_end(&sh);
+    // A script's is that of the line that stopped it.
+    static const struct { const char *text, *ran; } x[] = {
+        {"say a\n", "say 0"}, {"say a\nfails\n", "say 1"}, {"say a\nwrong\n", "say 2"}, {"-wrong\nsay a\n", "say 0"},
+        {"-wrong\nask\n", "say 1"}, {"-wrong\n", "say 0"}, {"fails && say a\n", "say 1"}, {"say a; wrong || say b\n", "say 2"},
+    };
+    for (size_t i = 0; i < sizeof(x) / sizeof(x[0]); i++) {
+        script_run(&io_plain, x[i].text);
+        n_executed = 0;
+        type("say $?\r");
+        idle(5);
+        char got[100];
+        what_ran(got, sizeof(got));
+        if (strcmp(got, x[i].ran))
+            fprintf(stderr, "  %s: %s\n%s\n", x[i].text, got, fake.out);
+        CHECK(!strcmp(got, x[i].ran));
+        shell_end(&sh);
+    }
     // watch's line, each time it runs.
     static const struct { const char *line, *ran; } w[] = {
-        {"say $?", "say 0"}, {"fails || say $? && say $?", "fails|say 1|say 0"}, {"say '$?'", "say $?"},
+        {"say $?", "say 0"}, {"fails || say $? && say $?", "fails|say 1|say 0"}, {"say '$?'", "say $?"}, {"say $?>/f", "say 0"},
     };
     for (size_t i = 0; i < sizeof(w) / sizeof(w[0]); i++) {
         start(&io_plain);

@@ -1852,7 +1852,9 @@ static void capture_enter(shell_t *sh, void *arg) {
 static void list_job_watched(shell_t *sh, void *line);
 static bool is_list_job(shell_job_fn fn);
 
-const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
+static const char NO_ROOM_STATUS[] = "line too long with the number for $?";
+
+const char *shell_capture_start(shell_t *sh, char *line, size_t size, size_t cap) {
     pipeline_t *p = &sh->job.pipe;
     pipe_err_drop(p);                       // `man x 2> f`: the screen is its own
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->job.chain)
@@ -1862,8 +1864,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         p->call = false;
         return no;
     }
-    if (!words_put_status(line, SIZE_MAX, strlen(line) + 1, SHELL_OK))  // nothing ran before it
-        return "put a space before the > behind $?";
+    if (!words_put_status(line, SIZE_MAX, size, SHELL_OK))  // nothing ran before it
+        return NO_ROOM_STATUS;
     bool amp = shell_line_amp(line);        // from the text: a quoted '&' is a word
     words_t w;
     const char *why = words_split(line, &w);
@@ -2664,7 +2666,6 @@ static bool plain_refuses(shell_t *sh) {
     return one;
 }
 
-static const char NO_ROOM_STATUS[] = "line too long with the number for $?";
 static void run_part(shell_t *sh, char *cmd, bool elevated);
 
 // A line as typed, or `sudo`'s own once the password was right.
@@ -3182,6 +3183,11 @@ bool shell_errors_kept(shell_t *sh) {
 bool shell_input_piped(const shell_t *sh) {
     const chain_t *c = sh->job.chain;
     return c && c->cur > 0;
+}
+
+void shell_job_failed_as(shell_t *sh, unsigned status) {
+    if (sh->job.status == SHELL_FAILED && status > SHELL_FAILED)    // (else a command behind it has the say)
+        sh->job.status = (unsigned char)status;
 }
 
 void shell_job_failed(shell_t *sh) {
@@ -5016,6 +5022,7 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
     words_t w;
     const bool numbered = strstr(s->line, "$?");
     const char *why = words_put_status(s->line, SIZE_MAX, sizeof(s->line), s->last) ? words_split(s->line, &w) : NO_ROOM_STATUS;
+    const bool wrong = why;
     if (!why)
         shell_words_alias(&w);
     int argc = 0;
@@ -5033,9 +5040,11 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
         if (!why && (named || numbered || (s->list && s->list->later)))
             why = names_checked(sh, &w);
     }
-    if (why) {                          // a pattern's limit (the split's can't be: checked)
+    if (why) {                          // a pattern's limit, or what $?'s number made of the line
         if (*why)                       // "": the mount said why
             shell_eprintf(sh, "%s\n", why);
+        if (wrong)
+            line_wrong(sh);
     } else if (!argc)
         shell_eprintf(sh, "no command before the first | or >\n");
     else
@@ -6272,7 +6281,7 @@ static bool takes_no_line(const shell_t *sh) {
 
 // Ctrl-C, or a question without an answer: its command may not have said that it failed.
 static void line_stopped(shell_t *sh) {
-    if (sh->one_line && !sh->job.fn && !sh->ask.fn && sh->job.status == SHELL_OK)
+    if (!sh->job.fn && !sh->ask.fn && sh->job.status == SHELL_OK)
         line_not_run(sh);
 }
 
@@ -6653,6 +6662,7 @@ static void poll_job(shell_t *sh, bool stuck) {
         loop_due_now();                     // more may wait in the channel: the next pass reads it
     if (stop && !cancel) {
         if (fg_stop(sh)) {                  // the prompt is back; typed-ahead input waits
+            sh->job.status = SHELL_FAILED;  // for $?: it hasn't done its work
             prompt(sh);
             return;
         }

@@ -682,9 +682,9 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // becomes a job it is kept aside and stepped by shell_capture_feed(). Refused, with nothing left
 // running: a full-screen program (it is ended at once), a command that asks a question, a stage
 // that doesn't parse, a line ending in a word `&` (no background here), no memory for the
-// capture. NULL when it runs, else why not. `line` is
-// split in place.
-const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+// capture. NULL when it runs, else why not. `line`
+// (`size` bytes) is split in place.
+const char *shell_capture_start(shell_t *sh, char *line, size_t size, size_t cap);
 
 // The work of a capture that is a C function, not a command line (the mail reader's sync, its
 // render: a folder name with a space in it is a word here, not something to quote).
@@ -963,6 +963,9 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len);
 // and the ones after it read SHELL_IN_FAILED; a `tee` or `>` file of the line says it is
 // incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
 void shell_job_failed(shell_t *sh);
+
+// After shell_job_failed(), for a job that ran a line of its own (`sh x.sh`): $? is that line's `status`.
+void shell_job_failed_as(shell_t *sh, unsigned status);
 // The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
 // that differs, `cat` and one of its files missing): the line fails, but all it had to write is
 // written. So the commands after it read a normal end and a file of the line isn't said to be cut.
