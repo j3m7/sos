@@ -3,7 +3,7 @@
 //
 // Core 1's side of a script, for any language (docs/design/micropython.md §3.1): asking core 0 through
 // the mailbox (script_bridge.h), output, waiting, and what the script leaves. Only this file's code
-// writes script_req, script_left and script_out_head (tools/lint-script-core1.sh).
+// writes script_req, script_left, script_out_head and script_out_err (tools/lint-script-core1.sh).
 //
 // - Nothing here raises, jumps, allocates or calls the language. The language raises once a function
 //   has returned.

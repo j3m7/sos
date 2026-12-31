@@ -151,6 +151,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     }
     stopped = false;
     shell_run_raw(sh, check_step, on_key, line);
+    shell_raw_ctrl_c_first(sh, true);
 }
 
 bool sudo_asking(const shell_t *sh) {

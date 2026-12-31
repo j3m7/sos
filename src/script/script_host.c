@@ -1589,6 +1589,7 @@ void script_host_poll(bool main_loop) {
 static void drain(job_t *j, shell_t *sh) {
     __dmb();
     uint32_t left = out_waiting(j);
+    __dmb();                                    // the head first, then what it says is there
     while (left) {
         const bool err = j->own->out_err != 0;  // the same for all of `left`: it changes in an empty ring
         int space = (err ? shell_ewrite_space(sh) : shell_write_space(sh)) / 2;     // room for "\n" -> "\r\n"

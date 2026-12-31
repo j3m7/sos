@@ -24,8 +24,8 @@ output-and-messages fails 5 de92061a5e311091
 output-and-messages not-found 5 de92061a5e311091
 output-and-messages empty 5 de92061a5e311091
 output-and-messages garbled 5 de92061a5e311091
-output-and-messages stop 5 870a50eecd821d8f
-output-and-messages stop-fails 5 870a50eecd821d8f
+output-and-messages stop 5 3675fb0625c2850e
+output-and-messages stop-fails 5 3675fb0625c2850e
 log nothing 1 53357db6d71c94b3
 log fails 3 705b5b8e4fd96233
 log not-found 3 427694615451b386
@@ -269,8 +269,8 @@ io-streams fails 5 2aec29dbc09dfefb
 io-streams not-found 5 831f1d2c99ccdbc1
 io-streams empty 5 07f6a27f0b77055c
 io-streams garbled 5 b73565383fde90dc
-io-streams stop 5 34abc5c093b5765d
-io-streams stop-fails 5 5a1cc43106b4c084
+io-streams stop 5 068a4d31b42f9e05
+io-streams stop-fails 5 9daea464f1ad0d9c
 io-prompts nothing 1 02a63d40fbc0f0cd
 io-prompts fails 9 2f0154c12b8c70e0
 io-prompts not-found 9 7092e11a0f48b315

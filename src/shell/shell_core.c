@@ -801,7 +801,9 @@ struct shell_list {
     size_t at;                  // where the rest starts
     bool later;                 // the part that runs isn't the first
     bool asked;                 // it has asked something
-    bool ctrl_c;                // the last key a part got that reads its own keys was Ctrl-C
+    bool ctrl_c;                // the last key a part got that reads its own keys was Ctrl-C; or one of a pass's, if
+                                // that ends the program (shell_raw_ctrl_c_first())
+    bool pass;                  // no key of this pass has come yet
     char text[SHELL_LINE_MAX + 1];
 };
 
@@ -814,8 +816,10 @@ static void list_end(shell_t *sh) {
 }
 
 static void list_key(shell_t *sh, int key) {
-    if (sh->list)
-        sh->list->ctrl_c = key == 0x03;
+    if (sh->list) {
+        sh->list->ctrl_c = key == 0x03 || (sh->job.ctrl_c_first && sh->list->ctrl_c && !sh->list->pass);
+        sh->list->pass = false;
+    }
 }
 
 // Between two parts: the next one runs with the next pass.
@@ -3113,13 +3117,13 @@ static int bg_space(shell_t *sh) {
 }
 
 // By the ways shell_ewrite() goes.
-int shell_ewrite_space(shell_t *sh) {
+static int ewrite_space(shell_t *sh) {
     if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
         return SHELL_ROOM_MAX;
     if (routed(sh)) {
         shell_sub_t *s = sh->job.route;
         sub_leave(sh, s);
-        int n = shell_ewrite_space(sh);
+        int n = ewrite_space(sh);
         sub_enter(sh, s);
         return n;
     }
@@ -3135,13 +3139,16 @@ int shell_ewrite_space(shell_t *sh) {
     return n > 0 ? n : 0;
 }
 
-int shell_write_space(shell_t *sh) {
-    int n = write_space(sh);
+static int offered(shell_t *sh, int n) {
     chain_cmd_t *m = chain_cur(sh);
     if (m && n < SHORT_ROOM)
         m->short_room = true;
     return n;
 }
+
+int shell_ewrite_space(shell_t *sh) { return offered(sh, ewrite_space(sh)); }
+
+int shell_write_space(shell_t *sh) { return offered(sh, write_space(sh)); }
 
 static int write_space(shell_t *sh) {
     if (to_ring(sh)) {                      // into the next command: the ring's room
@@ -6173,6 +6180,8 @@ static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
     if (!bytes && sh->job.ctrl_c_first && (sh->raw_full || sh->ahead.len) && raw_ctrl_c(sh))
         sh->raw_full = false;           // it doesn't wait for the work the other keys waited for
+    if (sh->list)
+        sh->list->pass = true;
     bool keyed = sh->ahead.len > 0;
     bool took = false;
     // Typed after the command that started the job, in the same read, or left by a full pass.

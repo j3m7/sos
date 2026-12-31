@@ -39,7 +39,7 @@
 #define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
 
 // Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in
-// script_own_t (below): script_left, script_req, script_out_head. What core 0 writes is in script_told_t,
+// script_own_t (below): script_left, script_req, script_out_head, script_out_err. What core 0 writes is in script_told_t,
 // which nothing on core 1 can change: script_job, script_ans, script_out_tail. A bug on core 1 can leave anything at all in the first kind and
 // in the two buffers, at any moment: core 0 copies what it is about to use once, checks the copy
 // and uses only that.

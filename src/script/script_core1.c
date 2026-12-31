@@ -89,15 +89,27 @@ static script_result_t with_payload(script_result_t r, const uint8_t **data, uin
 
 // --- output, waiting -------------------------------------------------------------------------------------
 
+// How long a script that was asked to stop waits for the other stream's text to go. Then its own is lost, as with a
+// full ring.
+#define STOPPED_WAIT_US 20000u
+
 static void put(const char *s, size_t len, bool err) {
     const char *end = s + len;
+    uint64_t until = 0;
     while (s < end) {
         uint32_t tail = script_out_tail, used = script_out_head - tail;
         // Full, or the other stream's text is still in it: core 0 drains (or discards) it.
         if (used == SCRIPT_OUT_SIZE || (used && err != (script_out_err != 0))) {
             if (script_stop_asked()) {
-                script_waits(CORE1_WAIT_NONE);
-                return;
+                uint64_t now = core1_now_us();
+                until = until ? until : now + STOPPED_WAIT_US;
+                if (used == SCRIPT_OUT_SIZE || now >= until) {
+                    script_waits(CORE1_WAIT_NONE);
+                    return;
+                }
+                script_waits(CORE1_WAIT_SLEEP);
+                core1_nap(until);
+                continue;
             }
             script_waits(CORE1_WAIT_OUTPUT);
             core1_room(&script_out_tail, tail);

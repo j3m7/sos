@@ -12060,13 +12060,18 @@ TEST(ctrl_c_ends_a_list) {
     shell_end(&sh);
 }
 
-// ... in a program that reads its own keys too (`watch`): if Ctrl-C was the last one it got.
+// ... in a program that reads its own keys too: if Ctrl-C was the last one it got, or, where Ctrl-C ends the program
+// (`watch`), one of those it got at once.
 TEST(ctrl_c_in_a_full_screen_part_ends_a_list) {
-    static const struct { const char *keys; int ran; } t[] = {{"\x03", 1}, {"\x03\x11", 2}, {"x\x11", 2}};
+    static const struct { const char *keys; bool ends; int ran; } t[] = {
+        {"\x03", false, 1}, {"\x03\x11", false, 2}, {"x\x11", false, 2}, {"\x03", true, 1}, {"\x03\x11", true, 1},
+        {"x\x11", true, 2},
+    };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         start(&io_plain);
         n_executed = 0;
         type("raw; say b\r");
+        shell_raw_ctrl_c_first(&sh, t[i].ends);
         feed(t[i].keys);
         raw_quit = true;                            // the program ends on it
         idle(5);
@@ -12436,13 +12441,18 @@ TEST(sudo_in_a_list_is_its_parts) {
         CHECK(!sh.list);
         CHECK_ALICES();
     }
-    start_sudo(&io_sudo);                           // Ctrl-C while the password is checked
-    type("sudo who; who\r");
-    feed("right\r");
-    feed("\x03");
-    idle(10);
-    CHECK_ACTED("");
-    CHECK(!sh.list);
+    // Ctrl-C while the password is checked, alone or with other keys read together with it.
+    static const char *const stops[] = {"\x03", "\x03x", "\x03\r", "x\x03y", "\x03\x1b[A"};
+    static const char *const typed[] = {"sudo who; who\r", "sudo who && who\r", "sudo who || who\r"};
+    for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]) * 3; i++) {
+        start_sudo(&io_sudo);
+        type(typed[i % 3]);
+        feed("right\r");
+        feed(stops[i / 3]);
+        idle(10);
+        CHECK_ACTED("");
+        CHECK(!sh.list);
+    }
     shell_end(&sh);
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
 }
