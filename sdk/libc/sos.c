@@ -494,7 +494,10 @@ clock_t clock(void) { return (clock_t)(since_start() - started_at); }
 
 static void pause_us(uint64_t us) { call(SOS_CALL_SLEEP, (int)(uint32_t)us, (int)(us >> 32), 0, 0); }
 
-__attribute__((visibility("hidden"))) int __clock_gettime(clockid_t id, struct timespec *to) { return clock_gettime(id, to); }
+// For the names of tmpfile() and tmpnam(), which don't ask whether it failed: without a calendar, the time since the start.
+__attribute__((visibility("hidden"))) int __clock_gettime(clockid_t id, struct timespec *to) {
+    return clock_gettime(id, to) ? clock_gettime(CLOCK_MONOTONIC, to) : 0;
+}
 
 int nanosleep(const struct timespec *want, struct timespec *left) {
     if (want->tv_sec < 0 || want->tv_nsec < 0 || want->tv_nsec > 999999999)

@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #define END ((char *)0x11100000)    // where tools/run.py's memory ends
 
@@ -158,6 +159,22 @@ int main(void) {
     printf("%d", (int)strftime(d, sizeof d, "%Z", &t));
     setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);              // another zone while the program runs
     printf(" %s\n", localtime(&summer)->tm_zone);
+
+    // Bytes that aren't ASCII, as wide characters: each is one of its own, and no letter of Unicode has a byte.
+    wchar_t w = 0, ws[4] = { 0 };
+    printf("%d", (int)MB_CUR_MAX);
+    printf(" %d", mbtowc(&w, "\xe9", 1));
+    printf(" %x", (unsigned)w);
+    printf(" %d", wctomb(d, w));
+    printf(" %02x", (unsigned char)d[0]);
+    errno = 0;
+    printf(" %d", wctomb(d, 0xe9));
+    printf(" %d", errno == EILSEQ);
+    printf(" %d", snprintf(d, sizeof d, "%ls", (wchar_t[]){ 'a', w, 0 }));
+    printf(" %02x", (unsigned char)d[1]);
+    printf(" %d", snprintf(d, sizeof d, "%lc", (wint_t)0xe9));
+    printf(" %d", sscanf("\xe9z", "%3ls", ws));
+    printf(" %x %x\n", (unsigned)ws[0], (unsigned)ws[1]);
 
     // Four bytes with no NUL and nothing behind them: nothing more is read. This overwrites the arguments.
     char *end = END - 4;

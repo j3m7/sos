@@ -9,6 +9,7 @@
 0 0 /big 0 -1
 No error information. No such file or directory. Bad file descriptor. Filename too long. Function not implemented. Directory not empty. Value too large for data type. Stale file handle. No error information. 
 0 1 1 1 7 1 7 1 IST GMT 0 PDT
+1 1 dfe9 1 e9 -1 1 2 e9 -1 1 dfe9 7a
 [abcd] [   abc]
 abcd
 a line
