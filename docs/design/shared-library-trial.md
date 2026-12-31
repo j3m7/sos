@@ -10,7 +10,7 @@ are for the Pico Plus 2 W, as programs are.
 - **What is new in the loader:** a program's code and data get an address each, a library is a second pair, and a routine in the box
   connects names. The privileged part still reads no symbol and no relocation.
 - **What is new in the compiler:** register r9 holds the address of a module's data, and a function pointer points to a pair of words.
-- **It saves little memory, and with `mail` it costs some** (§2). The reasons for it are repairs in one place, smaller files, and the way to
+- **It saves memory only from the third program at once on** (§2); with two it costs some. The reasons for it are repairs in one place, smaller files, and the way to
   shared program code.
 
 ## 2. What it would save
@@ -18,32 +18,36 @@ are for the Pico Plus 2 W, as programs are.
 Bytes of code, all built by our compiler as it is now, without an optimiser. The C library has musl's strings, `stdlib` and time (local
 branch):
 
-| | `mail` | `irc` | Tetris | the whole library |
+| | `mail` | `irc` | Tetris | the library without maths |
 |---|---|---|---|---|
-| its own code | 257,979 | 92,542 | 6,379 | |
-| taken from the C library today | 32,973 | 41,309 | 29,276 | 47,575 without maths, 141,729 with |
-| more code for r9 (below) | 23,412 | 8,840 | 576 | 3,872 without maths |
+| its own code and constants | 257,979 | 92,542 | 6,379 | 70,641 |
+| taken from the C library today: code | 39,137 | 45,579 | 35,640 | |
+| the same: data | 5,164 | 5,360 | 9,364 | 10,306 |
+| more for r9, reloaded after every call | 22,432 | 8,396 | 548 | 5,356 |
+| **more for r9, the rule of §6** | **12,884** | **4,804** | **380** | **3,708** |
+| functions it names in the library | 55 | 42 | 28 | |
 
-- **r9 is loaded again after every call:** 4 bytes for each call and 4 for each function that calls, close to 10 %. That is the simple rule
-  that is always right (§6). The figures count the calls in today's object files; nothing was built this way yet.
-- **Maths is two thirds of the library**, and these programs hardly use it. So the trial's library leaves it out; it stays a static library,
-  `libm.a`.
+- **Keeping r9** costs 4 bytes for each call that needs it and 4 for each function with one: about 6 % of the code of `mail` and `irc`. Counted
+  from the calls in today's object files; nothing was built this way yet.
+- **Each function a program names** costs it some 54 bytes: 16 of PLT, 8 of descriptor, about 30 for the name.
+- **Each program gets all of the library's data**, not only what it uses.
+- **Maths would be another 94,154 bytes**, and these programs use none of it. So the trial's library leaves it out; it stays a static
+  library, `libm.a`.
 
-What is in memory at the same time, code only:
+All of this together, for programs that run at the same time:
 
 | Programs at once | Static | Shared | |
 |---|---|---|---|
-| `mail` and `irc` | 74,282 | 83,699 | 9 KB **more** |
-| `irc` and Tetris | 70,585 | 60,863 | 10 KB less |
-| Tetris twice | 58,552 | 52,599 | 6 KB less |
-| `mail`, `irc`, and Tetris twice | 132,834 | 84,851 | 47 KB less |
+| `mail` and `irc` | 95,240 | 117,887 | **23 KB more** |
+| `irc` and Tetris | 95,943 | 103,925 | **8 KB more** |
+| Tetris twice | 90,008 | 98,745 | **9 KB more** |
+| `mail`, `irc` and Tetris | 140,244 | 130,085 | 10 KB less |
+| `mail`, `irc`, and Tetris twice | 185,248 | 142,283 | 43 KB less |
 
-("Static" is what they take from the library, "shared" the library once and everybody's extra code. Descriptors aren't counted.)
-
-- **On the card** `mail` gets 10 KB smaller, `irc` 32 KB, Tetris 29 KB of its 36.
-- **A better rule for r9** would change this most: no reload after a call to a function of the same file. It is safe only if every function
-  gives r9 back as it got it. Our compiler's would, GCC's needn't.
-- **Speed:** a call into the library costs four more instructions, and each call one load. The trial measures it.
+- **So it saves from the third program on.** Four are the most that run at once today.
+- **On the card** `mail` gets 23 KB smaller, `irc` 39 KB, Tetris 34 KB of its 42.
+- **An optimiser changes all of this:** fewer bytes in the library and in the programs, and fewer calls.
+- **Speed:** a call into the library costs four more instructions, and each call of the rule one load. The trial measures it.
 
 ## 3. The files
 
@@ -53,11 +57,15 @@ A module is a program or a library: ELF, `ET_DYN`, OS/ABI 65, with one segment t
 |---|---|---|
 | Note `SOS` (calls' version, heap) | yes | yes, its heap is ignored |
 | `DT_NEEDED` | `libc.so.1` or none | none in the trial |
-| `DT_SONAME`, `DT_HASH`, `.dynsym` | only names it takes | the names it offers |
+| `DT_SONAME`, `DT_HASH`, `.dynsym` | the names it takes, and symbols for its own sections | the names it offers, and the same |
+| `DT_JMPREL` | refused | refused |
 | `DT_PLTGOT` | required | required |
 
 **`DT_PLTGOT` gives r9's value for a module.** The ABI has it in every module. GNU ld 2.47 leaves it out where there is no PLT, seen with
 a small library, so a file made that way is refused with a message, or the library gets a symbol at that place. Ours always writes it.
+
+**`DT_JMPREL`** is GNU ld's second table, for a lazy lookup of the PLT's descriptors. Linked with `-z now` there is only one table, as the
+files tried show, so that option is required. Its list `.rofixup`, for programs that relocate themselves, is ignored.
 
 **Relocations in the file**, all in the writable segment; any other number is refused:
 
@@ -67,7 +75,12 @@ a small library, so a file made that way is refused with a message, or the libra
 | 21 | `R_ARM_GLOB_DAT` | the address of a name's data |
 | 2 | `R_ARM_ABS32` | the same plus the word there: a pointer to another module's data in initialised data |
 | 163 | `R_ARM_FUNCDESC` | the address of a function's one descriptor (§5) |
-| 164 | `R_ARM_FUNCDESC_VALUE` | two words: the function's address and its module's r9 |
+| 164 | `R_ARM_FUNCDESC_VALUE` | two words: the function's address, which is the symbol's plus the word there, and its module's r9. The second word's old content (0 or -1) means nothing |
+
+- **Offered and foreign functions only have 163.** A static or hidden function's address in initialised data is 163 in the object file, but 23 in the
+  finished one, pointing to the descriptor the linker made.
+- **A label's address** (`&&label`) is plain code, never a descriptor: 23.
+- **`R_ARM_COPY` (20)** is refused with a message of its own: GCC makes it when a program is built without `-fPIC`.
 
 A weak name that nobody has gives 0, for a function too: not a descriptor with 0 in it, or the program's test for it would fail.
 
@@ -82,8 +95,8 @@ program B:    | code, constants | libc's data | B's data | heap ... | stack | ar
 ```
 
 - **A module has two bases**, one for each segment. An address in a file belongs to the segment whose range holds it; an address in neither
-  is damage. The two ranges don't touch in the file, so that an end address isn't taken for the other's start: the linker leaves a gap.
-- **Each program has the library's data for itself:** `errno`, stdio's buffers, the heap's lists, the time zone. That is 5.7 KB today. So
+  is damage. The end of a range counts as inside, as `_end` and a pointer behind the last object are such addresses. The two ranges don't touch in the file, so that an end address isn't taken for the other's start: the linker leaves a gap.
+- **Each program has the library's data for itself:** `errno`, stdio's buffers, the heap's lists, the time zone. That is 10 KB, half of it stdio's buffers and SOS's own calls. So
   one program's `errno` or half-written line is never another's, and nothing in the shared part can be written by anybody.
 - **The heap and the stack belong to the program.** The library's `sbrk()` asks SOS for their limits, as today.
 - **The program's own code** is in the program's arena in the trial. Sharing it between two copies is the same step with another file and
@@ -102,59 +115,87 @@ program B:    | code, constants | libc's data | B's data | heap ... | stack | ar
 A second library (SOS's own code for screens) makes it 4 and 5. Three are left then, one of which code in flash wouldn't need: a region
 covers flash as it does PSRAM.
 
-**The check of pointers in calls gets a third range.** `box_may()` knows a program's code and data. A program may well pass a constant of the
-library to `write()`, so the library's code counts as readable. Forgetting this looks like a fault of the library.
+- **The routine's region** holds the routine and nothing else of the firmware. It leaves the table on every way out of a start: done, failed,
+  killed, a fault inside it, core 1's reset.
+- **The shared part** has an allocation of its own in steps of 32 bytes, cleared up to the last step, and lies in no program's region: an address
+  in two regions faults.
+
+**The check of pointers in calls gets a third range, for reading only.** A program may well pass a constant of the library to `write()`. But a
+call that makes core 0 write through a pointer (`read()`, `stat()`, the clock) must never reach the library's code: core 0 is
+privileged, no region stops it, and one program would change what all run. So the library's range is a third field of `box_mem_t`, from
+which both the regions and the check are made, and "may it write there" is no, with a test.
+
+**What all of it rests on:** nothing that a user controls goes into a shared part: no byte, no place, no size.
 
 ## 5. Who does what at a start
 
 1. **Core 0** opens the program and works out its layout from the header, as now, with two bases. For OS/ABI 65 it leaves room in the data
    region for one library's data, whose size it reads from the library's header.
 2. **Which library:** the trial knows one, at a fixed path in a directory of root's. Core 0 opens it if the program's note asks for
-   libraries (the note's third word, kept free for this). It must be root's and writable by nobody else, as must its directory;
-   otherwise the program doesn't start.
-3. **Is it in memory already?** Core 0 reads the library's file and compares its SHA-256 with that of the copy in memory. The same: one user
-   more. Another: a second copy. The trial measures what the reading costs; a cheaper sign that a file is unchanged can come later.
+   libraries (the note's third word, kept free for this). The open file must be root's and writable by nobody else, and so must every
+   directory above it; a link is refused. Otherwise the program doesn't start. A new library comes by a rename, never by writing into the old file.
+3. **Is it in memory already?** Core 0 reads the library's file and compares its SHA-256 with those of the shared parts. The same: one user
+   more. Another: a new part, hashed again from the bytes as they go into memory, and that hash is the one that is kept. The trial
+   measures what the reading costs; a cheaper sign that a file is unchanged can come later.
 4. **Core 0 clears the memory, loads the parts**, and gives the routine a description: for each module its two bases, their lengths, and
    where its dynamic section is.
 5. **The routine, in the box**, checks each table's bounds before it uses it, compares `DT_NEEDED` with the library's `DT_SONAME`,
-   relocates the library's data, then the program's. A name that isn't found ends the start with that name in the message.
-6. **The program starts** at its entry with r9 set to its own value; r0 to r2 as now. The ABI's load maps in r7 and r8 are not passed: they
-   are for a program that relocates itself, and here that is done.
+   relocates the library's data, then the program's. A name that isn't found ends the start with that name in the message. Core 0 takes the
+   name as it takes a program's output: range checked, cut to a length, control characters removed.
+6. **The program starts** at its entry with r9 set to its own value; r0 to r2 as now. The routine reads that value (`DT_PLTGOT`); core 1 puts it
+   into the register and uses it for nothing else. The ABI's load maps in r7 and r8 are not passed: they are for a program that relocates
+   itself, and here that is done.
+
+**The routine** grows from fixing addresses to searching names. Two rules stay, checked by the build: it calls nothing outside itself and has no
+data. Its C code also runs on the PC under the sanitizers with the fuzzers, as on the board a mistake only shows as "damaged". A hostile table
+can make it slow: a hash chain that loops is cut at the number of symbols, and a start takes turns and can be killed like a running program.
 
 **Names.** The routine searches the library with its `DT_HASH`, then the program. **A program can't replace a library's function:** calls
 inside the library are bound when it is linked. So a program's own `malloc()` serves the program alone, and `strdup()` still uses the library's;
 they mustn't be mixed. C allows neither, but some programs do it; those stay static.
 
 **One descriptor for each function.** Two pointers to `strcmp` must be equal, wherever they were taken. So for `R_ARM_FUNCDESC` the routine
-makes one descriptor per function in a table in the program's data and finds it again by address. The table's room is the number of such
-relocations, counted first. The defining module asks for its own offered functions the same way; only static and hidden functions have a
+makes one descriptor per function in a table in the program's data and finds it again by address. **Core 0 sets aside a fixed room for it**,
+256 descriptors (2 KB), so that it never has to believe a number from the box; a program with more is refused with a message. The defining module asks for its own offered functions the same way; only static and hidden functions have a
 descriptor made by the linker.
 
 **Where a function's address crosses between program and firmware** it is plain code, with its Thumb bit, never a descriptor. There is one such
 place, the entry in the file's header. No call of `src/native/abi.h` takes a function. `.init_array` and `.fini_array` aren't used by us and
 their meaning differs between tools, so a file that has them is refused in the trial.
 
-**The count of users.** Core 0 keeps a list of shared parts: hash, place, users. One more user is counted before anything of the program is
-loaded, and one less only after core 1 has reported that the program has ended and its regions are out of the table, also after a kill, a
-fault or a failed start. At zero the memory is freed. **This is the one new way to harm others:** memory freed while somebody still runs in it.
-So the list is a pure module with a test of every order of starts and ends, and a fuzzer.
+**The count of users is the one new way to harm others:** memory freed while somebody still runs in it. Core 0 keeps a list of shared parts:
+hash, place, users, and "being loaded" or "ready".
+- **A start while the part is still being loaded waits.** If the loading fails or is killed, the part goes, and whoever waited begins again.
+- **The reference is a field of the program's record**, set when it is taken and cleared when it is given back, so a second release
+  does nothing. One release too many is the dangerous mistake: a kill during a failed start runs two paths.
+- **It is given back together with the program's own memory**, in `core1_place_give()`, not by a mechanism beside it: after core 1 has emptied the
+  place, and with no request of that program in work, as core 0 may still be reading a constant of the library for a `write()`.
+- **When core 1 is reset it reports nothing.** Then core 0's own path (`core1_places_cut()`) is the report, once core 1 is held.
+- **Test builds** fill a freed part with an instruction that faults and keep its memory back for a while, so that a use after the end shows.
 
-**Rights.** The library runs with its program's rights, no others. It is read by core 0 as the system's file, so a user needs no right to it.
+The list is a pure module with a test of every order of starts and ends, and a fuzzer.
+
+**Rights.** The library runs with its program's rights, no others, and a fault in it is that program's. It is read by core 0 as the system's file, so a user needs no right to it.
 No variable, option or folder of a user names another library.
 
 ## 6. The compiler and its linker
 
 | | Change |
 |---|---|
-| Own data | offset from r9 in place of an offset from PC. Constants beside the code stay with PC |
+| Own data | offset from r9 in place of an offset from PC. Constants beside the code stay with PC, but those with addresses in them lie in the writable segment and go by r9; before the compiler has seen which it is, by the table |
 | Data of another file, also `extern const` | its address from the table at r9: the compiler can't know where it lies |
 | A function's address | the address of a descriptor: r9 plus an offset for a static function, from the table for any other |
 | A call through a pointer | r9 from the pair's second word, then a jump to the first |
-| r9 over calls | saved in the frame by every function that calls, and loaded again after each call, wherever it goes |
+| r9 over calls | saved in the frame, and loaded again after each call that may lose it (below) |
 | Initialised data | function addresses there become relocation 163 |
 | Linker | `-shared`, a name, a list of names to offer, `DT_HASH`, `DT_NEEDED`, PLT entries of 16 bytes, descriptors, the gap of §4 |
-| Assembly in a program that names r9 | refused |
+| Assembly in a program | one that names r9 is refused; after any other, r9 is loaded again, as it may hold a call |
 | Runtime helpers | each module has its own, hidden: no call leaves the module for a 64-bit division |
+
+**The rule for r9:** every function gives r9 back as it got it, and loads it again after each call except a direct one to a static function
+of the same file. Giving it back costs nothing: it is right at the start, and right again after each call that could lose it. A static
+function called through a pointer, or written in assembly, counts as a call to outside. GCC's functions needn't give r9 back, but they are
+never static in a file of ours. A function that calls only static ones doesn't save r9 at all.
 
 A build switch chooses between this and today's PC-relative code. Static programs stay as they are, and the default stays static in the trial.
 
@@ -174,7 +215,7 @@ generator with GNU ld, then our linker: each half is tested against a proven oth
   gets 64 bits before this for that reason.
 - **`errno` is a function's result** (`__errno_location()`), done on the local branch. `stdin`, `stdout`, `stderr`, `environ` and `tzname`
   are data that programs name, so they go through the table.
-- **`setjmp`** is the one assembly file. It saves r9 already; the caller loads its own again after the return, as after any call.
+- **`setjmp`** is the one assembly file. Its two names are hidden today and must be offered. It saves r9 already; the caller loads its own again after the return, as after any call.
 - **Pointers the library calls** (`qsort`, `bsearch`, `atexit`, stdio's functions) work by themselves once they are compiled this way.
 - **stdio** isn't replaced by musl's before the trial has passed.
 
@@ -190,23 +231,30 @@ into flash.
 | Step | What | Passes when |
 |---|---|---|
 | 1 | GCC and GNU ld: the library and two small programs, loaded on the PC by the pure loader, run in the emulator `run.py` | the C library's tests print what the static ones print, and the cases below |
-| 2 | Loader, routine and list of users in the firmware, behind a build switch | host tests, fuzzers for headers and tables, damaged files refused |
+| 2 | Loader, routine and list of users in the firmware, behind a build switch | host tests, fuzzers for headers, tables and the list; damaged files refused |
 | 3 | The firmware in the emulator: two programs at once, one ends, is killed or faults while the other works in the library | the other goes on; no memory is missing at the end |
 | 4 | The same on dev-4, with `irc` and a program that calls the library all the time | as in 3, and the times below |
 | 5 | Our compiler makes the same files | steps 1, 3 and 4 again, also mixed with GCC's |
 
 **Cases of step 1:** function pointers compared across modules; a callback from the library into the program; a table of functions in
-initialised data; a weak function that is missing; `setjmp` in the program and `longjmp` from a callback of the library.
+initialised data, one of labels, one of strings; a weak function that is missing and one that is there; a pointer to a static function
+handed to the other module and called; `setjmp` in the program and `longjmp` from a callback of the library.
+
+**Cases of step 3**, beside those in the table: one ends while the other's start reads the library's tables; one is killed in its own start while
+another starts; the last user is killed while core 0 serves its `write()` of a library constant; core 1's reset with two users; a start that
+fails after the reference was taken, then the same again; two starts at once with no copy in memory; `read()` into the library's code.
 
 Measured on dev-4, against the same programs linked statically: the time of a start, first and second; memory with one, two and four programs; the
-seven speed programs of the compiler's last run.
+eight speed programs of the compiler's last run, each in several link orders: one build of zlib was three times slower than another with
+the same number of instructions, and sharing moves code around.
 
 **We stop, and stay with static programs, when**
 - speed: a program that uses strings and sorting gets more than 10 % slower, from the calls alone;
 - start: a small program's second start takes over 50 ms longer than a static one's;
-- memory: `irc` and Tetris together need more than their static sum;
-- safety: the auditor finds that the privileged part must read symbols or relocations after all, or the count of users can't be made
-  simple enough to test in full;
+- memory: `mail`, `irc` and Tetris together need more than their static sum;
+- safety, any of these: the privileged part must read symbols or relocations after all, or believe an address or a size that the routine
+  gives; a writing call can reach the shared part past the one check; the count of users needs a release of its own or can't be tested
+  in full; the routine can't be bounded in time, or not without calls and data of its own;
 - effort: our compiler's part turns out to be more than the optimisations that the user wants first.
 
 These limits are proposals. What remains in any case is the loader with two bases, which code in flash needs too.
@@ -216,6 +264,7 @@ code, and the Pico 2 W.
 
 ## 10. For the user to decide
 
-1. Whether repairs in one place and smaller files are reason enough: memory is won only with several small programs at once (§2).
-2. Whether the trial comes before the compiler's optimisations or after them. Optimised code also makes the library smaller.
+1. Whether repairs in one place and smaller files are reason enough: memory is saved only from the third program at once on (§2).
+2. Whether the trial comes before the compiler's optimisations or after them. The session that writes the compiler would optimise first: the
+   sums in §2 depend on the size of the code and the number of calls, and both change.
 3. The limits in §9.
