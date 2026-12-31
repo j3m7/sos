@@ -192,6 +192,8 @@ bool core1_places_ending(void);
 // A free place and its memory, and core 1's stack if this is the first, for its client to lay out before
 // core1_place_start(): NULL when there is none, no memory, or the task is stopping. core1_place_give() gives it back,
 // whether what it is for ran (DONE) or never started.
+// Start it before anyone else can ask for one: an ask that fails gives core 1's stack back as long as core 1 has nothing
+// to do, and a place in it that waits for its start would be left with the old address.
 core1_place_t *core1_place_take(const core1_mem_want_t *want);
 const core1_mem_t *core1_place_memory(const core1_place_t *p);
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job);
