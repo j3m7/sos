@@ -19,7 +19,9 @@ the heap's end, and `aeabi_mem.c`. The code of `libc/setjmp.S` is ours.
 
 Not in this repository, but fetched by `tools/build-cc.sh` from https://github.com/j3m7/tinycc (the commit is in that script): our compiler, TinyCC
 (https://repo.or.cz/tinycc.git) with a code generator for this processor, GNU Lesser General Public License 2.1. A program that uses doubles, or
-divides 64-bit numbers, has parts of its run time library in it; ours, `lib/thumb*`, may be copied and used in any way as long as their notice stays ("Copyright (c) 2026 Julio Martinez. Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided the copyright notice and this notice are preserved. This file is offered as-is, without any warranty."); `stdatomic.c` and `builtin.c` are TinyCC's. Whoever passes on `out/cc` has to
+divides 64-bit numbers, has parts of its run time library in it; ours, `lib/thumb*`, may be copied and used in any way as long as their notice stays ("Copyright (c) 2026 Julio Martinez. Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided the copyright notice and this notice are preserved. This file is offered as-is, without any warranty."); `stdatomic.c` and `builtin.c` are TinyCC's. One of them, `lib/thumb-dcp.S`, for sums, differences and products of doubles, has sequences of
+instructions from the Raspberry Pi Pico SDK (https://github.com/raspberrypi/pico-sdk, BSD-3-Clause, Copyright (c) 2020 Raspberry Pi (Trading) Ltd.), and
+its text has to go with every program that has that code: it is in each package as `LICENCE.pico-sdk`. Whoever passes on `out/cc` has to
 pass on those sources as well: `cc-<version>-source.tgz` has them in `sdk/tinycc`, and those a board compiles in `board/tinycc`, unchanged.
 
 The compiler before ours, for comparisons only, is fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc-matgla: the TinyCC fork

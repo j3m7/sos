@@ -35,6 +35,9 @@ cp LICENCES.md ../LICENSE "$l/"
 cp libc/musl/COPYRIGHT "$l/COPYRIGHT.musl"
 sed '/^\/\//!Q' libc/heap/malloc.c > "$l/LICENCE.yasos_libc"
 cp "$tcc/source/COPYING" "$l/LICENCE.tinycc"
+# The Pico SDK's, from the file of the runtime that has some of it: from its copyright line to the end of that comment.
+sed -n '/^ *Copyright 2020 (c) 2020 Raspberry Pi/,/\*\//{s, \*/$,,;s,^   ,,;p}' "$tcc/source/lib/thumb-dcp.S" > "$l/LICENCE.pico-sdk"
+grep -q 'POSSIBILITY OF SUCH DAMAGE' "$l/LICENCE.pico-sdk"
 cp "$l"/* "$c/"
 (cd "$tcc/source" && find . -maxdepth 1 -type f ! -name '.*' -print0 && find include lib -type f ! -name '*.[oa]' -print0) |
     (cd "$tcc/source" && xargs -0 cp --parents -t "$sos/sdk/out/card/tinycc")
