@@ -81,10 +81,10 @@ uint32_t load_more_at(const uint8_t head[LOAD_HEAD], uint64_t file, uint32_t *le
     return elf ? elf_note_at(head, file, why) : arch_at(head, file, why);
 }
 
-uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t routine,
-                   uint32_t args, uint32_t most) {
+uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t args,
+                   uint32_t most) {
     if (elf_is(head))
-        return elf_wish(head, more, file, routine, args, most);
+        return elf_wish(head, more, file, args, most);
     yaff_t h;
     memcpy(&h, head, sizeof h);
     if (memcmp(h.magic, "YAFF", 4) || h.version != 6 || h.heap == UINT32_MAX)
@@ -93,7 +93,7 @@ uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
     // the heap will be.
     uint64_t relocs = ((uint64_t)h.local_relocs + h.data_relocs) * 8;
     uint64_t stack = h.stack == UINT32_MAX ? LOAD_STACK : h.stack;
-    uint64_t n = (uint64_t)h.code + h.plt + routine + h.data + h.bss + h.got + args +
+    uint64_t n = (uint64_t)h.code + h.plt + h.data + h.bss + h.got + args +
                  (h.heap > relocs ? h.heap : relocs) + (stack < LOAD_STACK_MIN ? LOAD_STACK_MIN : stack) +
                  h.data_align + 2 * CORE1_REGION_STEP + 64;
     n = up(n, 4096);
@@ -101,13 +101,13 @@ uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
 }
 
 const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
-                        uint64_t file, core1_span_t arena, uint32_t routine, uint32_t args) {
+                        uint64_t file, core1_span_t arena, uint32_t args) {
     memset(l, 0, sizeof *l);
     const char *why;
     if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP)
         return "the program's memory isn't aligned";
     if (elf_is(head))
-        return elf_layout(l, head, more, file, arena, routine, args);
+        return elf_layout(l, head, more, file, arena, args);
     if (!arch_at(head, file, &why))
         return why;
     yaff_t h;
@@ -135,11 +135,10 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     if (stack < LOAD_STACK_MIN)
         stack = LOAD_STACK_MIN;
 
-    // The arena: code, the routine; then data, .bss, table, heap, stack, arguments. The constants stay
+    // The arena: code; then data, .bss, table, heap, stack, arguments. The constants stay
     // with the data, though they are never written: the format can't tell the address after the last
     // constant (a loop's end) from that of the first datum, so the two must stay neighbours.
-    uint64_t routine_at = up(arena.start + text, 8);
-    uint64_t data_region = up(routine_at + routine, CORE1_REGION_STEP);
+    uint64_t data_region = up(arena.start + text, CORE1_REGION_STEP);
     // The first address whose data after the constants gets the alignment it was linked with.
     uint64_t data_at = data_region + ((h.data_phase - h.constants - data_region) & (h.data_align - 1));
     uint64_t table_at = data_at + h.data + h.bss;
@@ -157,7 +156,6 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     l->piece[LOAD_RELOCS] = (load_piece_t){ h.relocs_at, (uint32_t)relocs, (uint32_t)heap };
     l->mem.code = (core1_span_t){ arena.start, (uint32_t)data_region };
     l->mem.data = (core1_span_t){ (uint32_t)data_region, arena.end };
-    l->routine_at = (uint32_t)routine_at;
     l->entry = arena.start + h.entry;
     l->table_at = (uint32_t)table_at;
     l->heap = (uint32_t)heap;
@@ -172,8 +170,10 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
 load_fix_t load_fixes(const load_t *l, uint8_t *arena) {
     uint32_t start = l->mem.code.start;
     if (l->elf.base)
-        return (load_fix_t){ .image = arena + (l->elf.base - start), .elf = l->elf };
+        return (load_fix_t){ .image = arena + (l->elf.base - start), .elf = l->elf,
+                             .data = arena + (l->elf.data_base + l->elf.data - start) };
     return (load_fix_t){
+        .r9 = l->table_at,
         .table = (uint32_t *)(void *)(arena + (l->table_at - start)),
         .data = arena + (l->piece[LOAD_DATA].to - start),
         .relocs = (uint32_t *)(void *)(arena + (l->heap - start)),

@@ -1,4 +1,4 @@
-# load_fix() is copied into a native program's memory and can reach nothing else: its object must ask
+# load_fix() runs in the box, where it can reach the native program's memory and itself, nothing else: its object must ask
 # for no symbol, hold no address (its own neither: it is linked elsewhere) and have no data. With each
 # optimisation a build may use, and the stack protector the firmware has.
 #   cmake -DGCC=<arm-none-eabi-gcc> -DROOT=<repository> -DWORK=<directory for files> -P native_fix_alone.cmake
