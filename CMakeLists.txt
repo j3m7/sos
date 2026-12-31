@@ -1554,9 +1554,14 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
         COMMENT "Checking that core 1's runner is in RAM"
         VERBATIM)
     # ... and that it has the double coprocessor to itself (script-box.md §5).
+    set(no_doubles core1_user core1_user_plan core1_places core1_regions core1_box core1_turns core1_clear core1_wait meter fault_rule)
+    if (SOS_FEATURE_NATIVE)
+        list(APPEND no_doubles run_core1 run_call load box_check)
+    endif()
+    list(TRANSFORM no_doubles APPEND .c.o)
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
-                "-DREMOVE=${sos_outputs}" "-DALSO=core1_user.c.o;core1_box.c.o;core1_turns.c.o"
+                "-DREMOVE=${sos_outputs}" "-DALSO=${no_doubles}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-doubles.cmake
         COMMENT "Checking that privileged code on core 1 uses no doubles"
         VERBATIM)

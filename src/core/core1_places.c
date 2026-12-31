@@ -281,7 +281,7 @@ core1_place_t *core1_place_bring(const core1_mem_want_t *want) {
         core1_memory_give();
         return NULL;
     }
-    bring_t *b = (bring_t *)(void *)m.priv;
+    bring_t *b = (bring_t *)(void *)m.priv;        // take_clear() left zeros: no state of the double coprocessor, which it may only name for a kind that has it
     b->held = (core1_held_t){.mem = m, .brought = true, .next = brought};
     b->place.held = &b->held;
     b->place.stack = (uint32_t)(uintptr_t)b->stack;

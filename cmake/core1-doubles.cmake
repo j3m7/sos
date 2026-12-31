@@ -26,10 +26,10 @@ function(fail why)
             "core 0. The outputs were deleted, so the next build links again.")
 endfunction()
 
-# SOS's own, then the SDK's: the launch and the pause of core 1, and the flash write that asks for it.
-set(held "/src/core/(core1|core1_user|core1_turns|core1_tick|core1_box|core1_box_frame|core1_box_sau|core1_clear|core1_wait|core1_mpu|memguard|mpu|fault|loopwake)\\.c\\.o$")
-set(held "${held}|/src/native/(run_core1|run_call|box_check)\\.c\\.o$|/pico_multicore/multicore\\.c\\.o$|/pico_flash/flash\\.c\\.o$")
-set(needed core1.c.o core1_tick.c.o core1_mpu.c.o memguard.c.o mpu.c.o fault.c.o loopwake.c.o multicore.c.o flash.c.o ${ALSO})
+# SOS's own, then the SDK's: the launch and the pause of core 1, the flash write that asks for it, the time, and the cache's clearing.
+set(held "/src/core/(core1|core1_user|core1_user_plan|core1_places|core1_regions|core1_turns|core1_tick|core1_box|core1_box_frame|core1_box_sau|core1_clear|core1_wait|core1_mpu|memguard|meter|mpu|fault|fault_rule|loopwake)\\.c\\.o$")
+set(held "${held}|/src/native/(run_core1|run_call|load|box_check)\\.c\\.o$|/pico_multicore/multicore\\.c\\.o$|/pico_flash/flash\\.c\\.o$|/hardware_timer/timer\\.c\\.o$|/hardware_xip_cache/xip_cache\\.c\\.o$")
+set(needed core1.c.o core1_tick.c.o core1_mpu.c.o memguard.c.o mpu.c.o fault.c.o loopwake.c.o multicore.c.o flash.c.o timer.c.o xip_cache.c.o ${ALSO})
 
 file(STRINGS "${OBJECTS}" objects)
 set(seen "")
