@@ -23,6 +23,10 @@ double fdim(double x, double y), copysign(double x, double y);
 double ldexp(double x, int n), scalbn(double x, int n), frexp(double x, int *n), modf(double x, double *whole);
 double remquo(double x, double y, int *quotient);
 int ilogb(double x), ilogbf(float x), ilogbl(long double x);
+// A long double is a double here.
+long double fabsl(long double x), fmaxl(long double x, long double y), fminl(long double x, long double y);
+long double copysignl(long double x, long double y), fmodl(long double x, long double y);
+long double ldexpl(long double x, int n), scalbnl(long double x, int n), frexpl(long double x, int *n);
 long lround(double x), lrint(double x);
 
 float sinf(float x), cosf(float x), tanf(float x), asinf(float x), acosf(float x), atanf(float x);
@@ -33,7 +37,6 @@ float floorf(float x), truncf(float x), ceilf(float x), roundf(float x);
 float atan2f(float x, float y), powf(float x, float y), hypotf(float x, float y), fmodf(float x, float y);
 float remainderf(float x, float y), fminf(float x, float y), fmaxf(float x, float y), fdimf(float x, float y);
 float copysignf(float x, float y);
-long double ldexpl(long double x, int n);            // a long double is a double here
 float ldexpf(float x, int n), scalbnf(float x, int n), frexpf(float x, int *n), modff(float x, float *whole);
 float remquof(float x, float y, int *quotient);
 long lroundf(float x), lrintf(float x);
@@ -49,6 +52,8 @@ int __sos_isnan(double x), __sos_isinf(double x), __sos_isfinite(double x), __so
 #define FP_ZERO 2
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
+#define FP_ILOGB0 (-2147483647 - 1)
+#define FP_ILOGBNAN FP_ILOGB0
 #define fpclassify(x) __sos_fpclassify(x, sizeof(x) == sizeof(float))
 int __sos_fpclassify(double x, int is_float);
 

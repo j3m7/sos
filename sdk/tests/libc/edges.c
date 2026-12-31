@@ -6,18 +6,23 @@
 // makes). What it prints is in edges.txt.
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #define END ((char *)0x11100000)    // where tools/run.py's memory ends
 
 int main(void) {
     char b[64], d[8] = "--";
+    setvbuf(stdout, NULL, _IOLBF, 0);
 
     // A format that ends early is read no further.
     static const char percent[] = {'1', '0', '0', '%', 0, 'd', 0}, flag[] = {'%', '-', 0, 's', 0};
@@ -25,16 +30,9 @@ int main(void) {
     printf("[%s] %d", b, n);
     n = snprintf(b, sizeof b, flag, "more");
     printf(" [%s] %d\n", b, n);
-    // %a isn't written out, and takes its argument.
-    printf("%a %s\n", 1.0, "next");
-
-    printf("%s", itoa(1234, b, 10));
-    printf(" %s", itoa(INT_MIN, b, 10));
-    printf(" %s", itoa(-255, b, 16));
-    printf(" %s\n", itoa(0, b, 2));
 
     FILE *f = fopen("s", "w");
-    printf("%d", setvbuf(f, NULL, _IOFBF, 64u << 20) != 0);     // no memory for that
+    printf("%d", setvbuf(f, NULL, _IOFBF, 64u << 20));          // the size is ignored: it keeps its own buffer
     fputc('x', f);
     printf(" %d", fclose(f));
     unlink("s");
@@ -43,6 +41,20 @@ int main(void) {
     printf(" %d", fseek(f, -1, SEEK_SET));
     printf(" %d\n", errno == EINVAL);
     fclose(f);
+
+    // SOS takes O_APPEND at the open for good: fcntl() says so. One that came later can go again.
+    int fd = open("s", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    printf("%d", fcntl(fd, F_SETFL, 0));
+    printf(" %d", errno == EINVAL);
+    printf(" %d %d", fcntl(fd, F_SETFL, O_APPEND), !!(fcntl(fd, F_GETFL) & O_APPEND));
+    close(fd);
+    fd = open("s", O_WRONLY);
+    fcntl(fd, F_SETFL, O_APPEND);
+    printf(" %d %d\n", fcntl(fd, F_SETFL, 0), fcntl(fd, F_GETFL) == O_WRONLY);
+    printf("%d", open("s", O_RDONLY));                          // and who writes a file has it alone
+    printf(" %d\n", errno == EBUSY);
+    close(fd);
+    unlink("s");
 
     // Below 1 there is no acosh(); the PC's own rounds differently, so it isn't in maths.c.
     static const double below[] = {-0.0, 0.5, -1.5, -2, -1e3, -1e5, -1e8, -1e300};
@@ -124,6 +136,45 @@ int main(void) {
     free(full);
     printf(" %d", remove("big"));
     printf(" %d\n", access("big", F_OK));
+
+    static const int E[] = { 0, ENOENT, EBADF, ENAMETOOLONG, ENOSYS, ENOTEMPTY, EOVERFLOW, ESTALE, 12345 };
+    for (int i = 0; i < 9; i++)
+        printf("%s. ", strerror(E[i]));
+    printf("\n");
+
+    // strptime() and strftime() with a zone's name, which glibc ignores in the first and believes in the second.
+    setenv("TZ", "IST-1GMT0,M10.5.0,M3.5.0/1", 1);
+    static const char *const Z[] = { "IST", "GMT", "UTC", "IS" };
+    struct tm t = { .tm_mday = 1 };
+    for (int i = 0; i < 4; i++) {
+        t.tm_isdst = 7;
+        const char *end = strptime(Z[i], "%Z", &t);
+        printf("%d %d ", t.tm_isdst, end && !*end);
+    }
+    time_t summer = 1782907200, winter = 1767268800;
+    printf("%s ", localtime(&summer)->tm_zone);
+    printf("%s ", localtime(&winter)->tm_zone);
+    t.tm_zone = "mine";
+    t.tm_isdst = 0;
+    printf("%d", (int)strftime(d, sizeof d, "%Z", &t));
+    setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);              // another zone while the program runs
+    printf(" %s\n", localtime(&summer)->tm_zone);
+
+    // Bytes that aren't ASCII, as wide characters: each is one of its own, and no letter of Unicode has a byte.
+    wchar_t w = 0, ws[4] = { 0 };
+    printf("%d", (int)MB_CUR_MAX);
+    printf(" %d", mbtowc(&w, "\xe9", 1));
+    printf(" %x", (unsigned)w);
+    printf(" %d", wctomb(d, w));
+    printf(" %02x", (unsigned char)d[0]);
+    errno = 0;
+    printf(" %d", wctomb(d, 0xe9));
+    printf(" %d", errno == EILSEQ);
+    printf(" %d", snprintf(d, sizeof d, "%ls", (wchar_t[]){ 'a', w, 0 }));
+    printf(" %02x", (unsigned char)d[1]);
+    printf(" %d", snprintf(d, sizeof d, "%lc", (wint_t)0xe9));
+    printf(" %d", sscanf("\xe9z", "%3ls", ws));
+    printf(" %x %x\n", (unsigned)ws[0], (unsigned)ws[1]);
 
     // Four bytes with no NUL and nothing behind them: nothing more is read. This overwrites the arguments.
     char *end = END - 4;

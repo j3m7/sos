@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The part of <math.h> that needs no approximation (math.h): the bits of a number, and rounding to a whole one.
-// Exact, for every input. The compiler's own runtime has fabs, copysign and floor.
+// Exact, for every input.
 
 #include <math.h>
 #include <stdint.h>
@@ -42,7 +42,7 @@ float modff(float x, float *whole) {
     return f;
 }
 
-// The compiler's runtime has these two as well, with floor(-0.0) as -1; this library is searched first.
+// The runtime of the compiler before ours has these two as well, with floor(-0.0) as -1; this library is searched first.
 double floor(double x) {
     double t = trunc(x);
     return t > x ? t - 1 : t;
@@ -104,5 +104,3 @@ int __sos_fpclassify(double x, int is_float) {
     // A float below its normal numbers is a normal double.
     return fabs(x) < (is_float ? 0x1p-126 : 0x1p-1022) ? FP_SUBNORMAL : FP_NORMAL;
 }
-
-long double ldexpl(long double x, int n) { return ldexp((double)x, n); }

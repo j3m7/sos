@@ -526,6 +526,51 @@ TEST(for_good_only_with_a_yes) {
     end();
 }
 
+// A request counts only under the name it is written with: each of these has a request's text in it.
+TEST(a_requests_name_has_one_spelling) {
+    five();
+    CHECK(store_ask(requests, "INBOX", 7, 4294967295u, "Work"));
+    char made[64] = "", path[STORE_PATH + 80], text[200], hash[9];
+    DIR *d = opendir(requests);
+    for (struct dirent *e; (e = readdir(d));)
+        if (e->d_name[0] != '.')
+            snprintf(made, sizeof made, "%.63s", e->d_name);
+    closedir(d);
+    CHECK(!strncmp(made, "7-4294967295-", 13) && !strcmp(made + 21, ".move"));
+    snprintf(hash, sizeof hash, "%.8s", made + 13);
+    snprintf(path, sizeof path, "%s/%s", requests, made);
+    FILE *f = fopen(path, "r");
+    size_t n = fread(text, 1, sizeof text, f);
+    fclose(f);
+    static const char *const odd[] = {      // # is the folder's hash
+        "7-5", "7-5-", "7-5-#", "7-5-#.", "7-5-#.mov", "7-5-#.moved", "7-5-#.move ", "7-5-#.MOVE", "-5-#.move", "7--#.move", "7-5-.move",
+        "-7-5-#.move", "7--5-#.move", "7-5--#.move", "+7-5-#.move", "7-+5-#.move", " 7-5-#.move", "7- 5-#.move", "7-5- #.move",
+        "07-5-#.move", "7-05-#.move", "7-5-0#.move", "7-5-0x#.move", "0-5-#.move", "7-0-#.move", "7-0x5-#.move", "7-5x-#.move",
+        "7-4294967296-#.move", "7-4294967301-#.move", "4294967303-5-#.move", "7-18446744073709551621-#.move",
+        "7-99999999999999999999-#.move", "7-5-1#.move", "7-5-f00000000#.move", "7_5_#.move", "seven-5-#.move", "7-5-ghijklmn.move",
+        "7-5-#.move7-5-#.move7-5-#.move7-5-#.move7-5-#.move",
+        "00000000000000000000000000000000000000000000000000000000000000000007-5-#.move",
+    };
+    for (size_t i = 0; i < sizeof odd / sizeof *odd; i++) {
+        size_t at = (size_t)snprintf(path, sizeof path, "%s/", requests);
+        for (const char *p = odd[i]; *p; p++)
+            at += (size_t)snprintf(path + at, sizeof path - at, *p == '#' ? "%s" : "%.1s", *p == '#' ? hash : p);
+        f = fopen(path, "w");
+        fwrite(text, 1, n, f);
+        fclose(f);
+    }
+    store_req_t *all;
+    unsigned count, old, bad;
+    CHECK(store_requests(requests, "INBOX", 7, &all, &count, &old, &bad));
+    CHECK_EQ(count, 1u);
+    CHECK_EQ(old, 0u);
+    CHECK_EQ(bad, 0u);
+    CHECK_EQ(all[0].uid, 4294967295u);
+    CHECK(!strcmp(all[0].target, "Work"));
+    free(all);
+    end();
+}
+
 // For good goes by each message's number, and only what was marked and said yes to here: not what another client marked,
 // what came or went meanwhile, or what the yes for another folder says.
 TEST(for_good_only_what_was_confirmed) {
@@ -1692,6 +1737,7 @@ TEST_MAIN(RUN(first_sync);
           RUN(marked_deleted_by_another_client);
           RUN(a_file_one_listing_missed);
           RUN(without_move_or_uidplus);
+          RUN(a_requests_name_has_one_spelling);
           RUN(for_good_only_with_a_yes);
           RUN(for_good_only_what_was_confirmed);
           RUN(a_yes_is_for_one_numbering);

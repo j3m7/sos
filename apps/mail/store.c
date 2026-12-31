@@ -417,19 +417,25 @@ bool store_unask(const char *dir, const char *folder, uint32_t uidvalidity, uint
            drop(dir, folder, uidvalidity, uid, purge ? PURGE : MOVE);
 }
 
-// A request's name: its numbers and kind.
-static bool req_name(const char *s, uint32_t *uv, uint32_t *uid, uint32_t *h, kind_t *kind) {
-    unsigned a, b, c;
-    int at = 0;
-    char again[64];
-    if (strlen(s) >= sizeof again || sscanf(s, "%u-%u-%x.%n", &a, &b, &c, &at) != 3 || !at)
+// A number and the character behind it. A name with another spelling of the number is refused by req_name().
+static bool number(const char **s, int base, char after, uint32_t *to) {
+    char *end;
+    *to = (uint32_t)strtoul(*s, &end, base);
+    if (end == *s || *end != after)
         return false;
-    *kind = !strcmp(s + at, "purge") ? PURGE : !strcmp(s + at, "copied") ? COPIED : MOVE;
-    snprintf(again, sizeof again, "%u-%u-%08x.%s", a, b, c, kinds[*kind]);
-    *uv = a;
-    *uid = b;
-    *h = c;
-    return a && b && !strcmp(s, again);
+    *s = end + 1;
+    return true;
+}
+
+// A request's name: its numbers and kind. No sscanf(), which would be 15 KB of the program.
+static bool req_name(const char *s, uint32_t *uv, uint32_t *uid, uint32_t *h, kind_t *kind) {
+    char again[64];
+    const char *at = s;
+    if (strlen(s) >= sizeof again || !number(&at, 10, '-', uv) || !number(&at, 10, '-', uid) || !number(&at, 16, '.', h))
+        return false;
+    *kind = !strcmp(at, "purge") ? PURGE : !strcmp(at, "copied") ? COPIED : MOVE;
+    snprintf(again, sizeof again, "%u-%u-%08x.%s", (unsigned)*uv, (unsigned)*uid, (unsigned)*h, kinds[*kind]);
+    return *uv && *uid && !strcmp(s, again);
 }
 
 // The file's folder and target, in b. False: not one.
