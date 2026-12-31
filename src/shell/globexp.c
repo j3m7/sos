@@ -66,7 +66,7 @@ static int next_part(const words_t *w, int *i, word_kind_t *after) {
 }
 
 static bool is_path_of(word_kind_t after) {
-    return after == WORD_REDIRECT || after == WORD_APPEND;
+    return word_before_path(after);
 }
 
 bool globexp_names(const words_t *w, globexp_what_fn what, void *ctx, unsigned char *role) {

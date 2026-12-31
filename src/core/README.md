@@ -629,10 +629,18 @@ says what the LED shows. `pwrbtn_board.c` reads the pin once per pass of the mai
 ## Fault record (`fault.c`)
 
 A hard fault or an SDK panic stores a record in the watchdog's scratch registers 0-3 (they
-survive a watchdog reset; the SDK uses 4-7) and resets the chip at once with
-`watchdog_reboot()`. `fault_boot()`, early in `main()`, reads and clears it; the boot log and
-`uptime` show it.
+survive a watchdog reset; the SDK uses 4-7) and resets the chip at once through the watchdog's
+registers: the SDK's `watchdog_reboot()` is in flash, which can't be read while it is written.
+`fault_boot()`, early in `main()`, reads and clears it; the boot log and `uptime` show it.
 
+- **Redundancy coprocessor (NMI):** the boot ROM checks itself with this coprocessor (RP2350 datasheet
+  §3.6.3), also in the calls that write flash. A check that fails raises an NMI on both cores until
+  the chip is reset. The record says where each core was, not whose check it was: `last reset:
+  redundancy coprocessor fault (RCP/NMI), core 0 at 0x..., core 1 at ?`. Core 1 has an address only
+  when it had been given a task in the last 30 s: else it is in the boot ROM, with the ROM's own handlers. The handler is the hard
+  fault's; it makes no ROM call and no instruction of that coprocessor, which would stall.
+  Where the ROM itself gives up (`rcp_panic`) its core stalls before any handler: that can still end as
+  a watchdog timeout.
 - **Hard fault:** the record holds the core, the program counter and link register from the
   exception frame, and the fault status (CFSR). The handler switches to its own small stack
   and lifts the stack limit first, so it also works after a stack overflow (when there is no

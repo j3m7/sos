@@ -12,9 +12,9 @@
 
 #include "hardware/exception.h"
 #include "hardware/irq.h"
+#include "hardware/structs/psm.h"
 #include "hardware/structs/watchdog.h"
 #include "hardware/sync.h"
-#include "hardware/watchdog.h"
 #include "pico/multicore.h"
 
 #define TIMER      0x50000000u          // CMSDK timer 0: its interrupt is up until it is cleared
@@ -22,6 +22,7 @@
 
 extern uint32_t _sdata[], _edata[], _sidata[], _sbss[], _ebss[], _stack_top[];
 fake_watchdog_t fake_watchdog;
+fake_psm_t fake_psm;
 
 static uint32_t semi(uint32_t op, const void *arg) {
     register uint32_t r0 __asm("r0") = op;
@@ -46,8 +47,28 @@ void leave(int code) {
 void panic(const char *fmt, ...) { say("FAILED: panic: %s\n", fmt); leave(5); }
 void *_sbrk(int n) { (void)n; return (void *)-1; }
 
-void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t ms) {
-    (void)pc, (void)sp, (void)ms;
+// The first 512 KB's protection controller. Secure code is refused what is marked Non-secure.
+void __attribute__((noinline, section(".ramfunc.code_shut"))) code_shut(bool yes) {
+    const uint32_t mpc = 0x58007000u;
+    REG(mpc) = (REG(mpc) & ~0x100u) | 0x10u;    // the index stays, and a refusal is a bus error
+    for (uint32_t i = 0; i <= REG(mpc + 0x10); i++) {
+        REG(mpc + 0x18) = i;
+        REG(mpc + 0x1c) = yes ? 0xffffffffu : 0;
+    }
+    __dsb();
+    __isb();
+}
+
+void __attribute__((weak)) was_reset(void) {}   // the test's, if it wants one
+
+void __attribute__((section(".ramfunc.tight_loop_contents"))) tight_loop_contents(void) {
+    code_shut(false);
+    if (fake_watchdog.ctrl != WATCHDOG_CTRL_TRIGGER_BITS ||
+        fake_watchdog.scratch[4] || fake_psm.wdsel != 0x01fffff3u) {
+        say("FAILED: it waits for a reset that doesn't come\n");
+        leave(4);
+    }
+    was_reset();
     say("FAILED: the chip was reset: kind %08lx at %08lx from %08lx, %08lx\n", (unsigned long)fake_watchdog.scratch[0],
         (unsigned long)fake_watchdog.scratch[1], (unsigned long)fake_watchdog.scratch[2],
         (unsigned long)fake_watchdog.scratch[3]);
@@ -104,6 +125,8 @@ static void __attribute__((used)) start_c(void) {
     memset(_sbss, 0, (size_t)((char *)_ebss - (char *)_sbss));
     for (unsigned i = 0; i < 128; i++)
         vectors[i] = (uint32_t)(uintptr_t)hang;
+    fake_watchdog.ctrl = 0x47000000;    // as SOS has it: running, and it stops for a debugger
+    fake_watchdog.scratch[4] = 0x6ab73121;  // the SDK's mark
     vectors[15] = (uint32_t)(uintptr_t)agent;
     REG(0xe000ed08) = (uint32_t)(uintptr_t)vectors;
     REG(0xe000ed88) |= 0xfu << 20;      // floating point

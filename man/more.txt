@@ -111,6 +111,27 @@ PIPES
     question or draws its own screen runs as if there were no pipe. Tab
     completes the stage names after '| ', and grep's options.
 
+MESSAGES
+    What a command says about itself (its errors, its usage, a progress line)
+    goes to the screen, not through a '|' and not into a '>' file. Behind the
+    command's words this can be changed:
+
+        ls /x 2> err.txt        the messages into a file ('2>>' appends)
+        ls /x 2>/dev/null       nowhere
+        ls /x 2>&1 | more       with the output, into the pipe
+        ls /x > all.txt 2>&1    with the output, into its file
+
+    /dev/null is a name only behind '>', '>>', '2>' and '2>>': there is no
+    such file. '2>' and '>' can't name the same file; use '2>&1'. In a line
+    of several commands each has its own.
+
+    Still on the screen: what the shell says of the line itself (an unknown
+    command, a file that can't be written), questions, '^C', the notices of
+    jobs and other people's messages. If the file of '2>' can't be written,
+    the messages come to the screen after all, and the line has failed. A
+    program that takes the whole screen (edit, man) ignores '2>'.
+
+VIEWER
     'man <topic>' shows a manual page in this viewer (piped, it prints the
     page as text, like 'more <file>'). Log messages are held on
     the console while it runs there, as for the editor.
