@@ -485,7 +485,7 @@ int tests(void) {
         for (doing_n = 1; doing_n < 6000; doing_n += 3) {
             taken_no = 0;
             core0_in(doing_n, ANSWER);
-            CHECK(run(s_serves, false) == CORE1_USER_FINE);
+            CHECK(run(s_serves, false) == CORE1_USER_LEFT);     // it isn't for a service to end
             CHECK(data.result == worked + 1 && user.stats.wakes == 1 && user.stats.calls == 3);
         }
         cuts("a service that waits", s_serves_on, 3, 150);
