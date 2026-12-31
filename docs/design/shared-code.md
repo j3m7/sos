@@ -62,7 +62,7 @@ What is needed: OS/ABI 65, `DT_PLTGOT`, relocations 23 (`R_ARM_RELATIVE`) and 16
 
 **1. r9 holds the start of the module's table (`DT_PLTGOT`), and nothing else, ever.** Also in static programs, in assembly, and in the runtime's helpers, where it isn't a scratch register even if it is saved: a turn may end anywhere.
 
-**2. The order of the data:** the table, then small variables, then large ones. `movw` reaches 64 KB from r9. `mail` has 351 KB of variables, so not all of them fit, and the compiler has to know which ones do:
+**2. The order of the data:** large variables with values, the table, the small ones, sections of the program's own, and large ones without values. (Built so on 2026-12-31. What has no values must come last in the file, and large ones with values would push the small ones without out of reach. A large one is found with 32 bits, in both directions.) `movw` reaches 64 KB from r9. `mail` has 351 KB of variables, so not all of them fit, and the compiler has to know which ones do:
 - **small** is a variable of at most 1 KB, by its type. It is reached with two instructions;
 - **large,** or of unknown size (`extern char buf[];`), takes four, as today. That form is right for a small one as well, so taking a small one for large costs time and never correctness. The other way round is possible only in a faulty program (`extern int x;` here, `int x[5000];` there), and then the linker refuses it: a small access has the relocation that checks for overflow (89), and a large one those that don't;
 - names that the compiler makes itself, for strings, constants and tables, have no type to tell their size. They go by pc, or as large;
@@ -165,7 +165,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | **1. r9 in the compiler** | §4 behind an option; the linker orders the data, writes the pairs and OS/ABI 65. Today's form stays the default. No change to SOS | the random programs and the type tests in both forms; a test for each kind of address and pointer; the emulator's loader puts code and data at unrelated places, a different distance each run | code gets larger than today's by more than 1 % in `mail`, `irc` or `cc`; any of the eight programs over 5 % slower on the board |
 | **2. Two bases in the loader** | files of OS/ABI 65 load, each copy with its own code. The routine from flash | damaged files and the fuzzer as for ELF, with GCC's FDPIC files and ours; the hostile programs; each check taken out once | the privileged part has to read relocations, or believe a number from the box |
 | **3. The list, not wired in** | a pure module, with what `lslib` shows of each part: every order of start, end, kill, failure, reset | PC, all orders of up to four users, a fuzzer | the count needs a release that isn't tied to the program's own memory |
-| **4. Sharing** | §5 whole with `-m` as in §9 and `lslib` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `lslib` after each of these, as root and as another user. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
+| **4. Sharing** | §5 whole with `-m` as in §9 and `lslib` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `lslib` after each of these. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
 | **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `lslib` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form, with the part at several places of the cache | a second start takes over 50 ms longer than today's; memory is missing at the end |
 
 **After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are decided (the user, 2026-12-31).
@@ -240,16 +240,15 @@ The first has no advice about `-m`, as less of it wouldn't help. If the code is 
 - **After an update** programs that run keep the old part, new ones get the new one. Both are there until the last old copy ends. The log of a fault names the part's hash, or nobody knows which version it was.
 - **What it depends on for a second user:** the right to start the file (checked each time) and free PSRAM. Not on the first one going on.
 - **A part whose last user ended is freed at once.** Keeping it for the next start would save the loading, but then somebody has to decide when it goes. Not now.
-- **What others can learn.** A start that is faster says that somebody else runs the same program. But `ps` tells it already: WHAT is `-` for others, and MEMORY is exact, so a program whose file states its heap is known by that number. With the default above every program is, as each has its own code size. Rounding to 0.1 MB
-  wouldn't help, as the programs differ by more. **Recommended: accept it, and say so in both manuals.** Whoever wants it hidden has to leave out others' MEMORY in `ps`. That is for the user to choose.
+- **What others can see** is no concern: "Everybody can see everybody's programs" (the user, 2026-12-31).
 
 ## 10. Seeing what is shared
 
-**Asked for by the user, 2026-12-31:** "I also need a way to see what shared libraries are loaded and who is using them." The form is a proposal, to be shown to the user before it is fixed.
+**Asked for by the user, 2026-12-31:** "I also need a way to see what shared libraries are loaded and who is using them." The form below is approved ("lslib is good").
 
-**Proposed: a command of its own, `lslib`,** in the form of Linux's `lsmod`: what is loaded, its size, by how many it is used and by whom. Linux has nothing that shows just this. There one asks `lsof` or `/proc/<number>/maps`, which list a line for each program and file.
+**A command of its own, `lslib`,** in the form of Linux's `lsmod`: what is loaded, its size, by how many it is used and by whom. Linux has nothing that shows just this. There one asks `lsof` or `/proc/<number>/maps`, which list a line for each program and file.
 
-With the library, as root sees it (sizes *worked out*, hashes and numbers invented). `mail` runs twice, `irc` and `cc` once:
+With the library (sizes *worked out*, hashes and numbers invented). `mail` runs twice, `irc` and `cc` once:
 
 ```
 root# lslib
@@ -286,30 +285,10 @@ After an update of `mail` that `alice` still runs from before:
 - **Nothing there:** "nothing is shared". A test of a board can look for that at its end.
 - **A path is shown as `ps` shows it:** cut to 95 bytes, control characters made harmless.
 
-**What a user sees who isn't root,** by the rule of `ps`: number and user of everybody, but what they run only of oneself.
-- **A library:** in full, all its users, with `-` in place of others' programs.
-- **A program's code that one uses oneself:** the part and one's own copies. The copies of others aren't shown, as their line would say what they run, and USED counts only one's own.
-- **All other parts:** left out, with one line for their number. Not their size: it is that of one file's code, which anybody can look up.
-
-`alice` sees at the same time:
-
-```
-alice$ lslib
-  SIZE  HASH      USED  FILE
-106 KB  3f9a0c21     4  /lib/libc.so.1
-                        104 alice /var/bin/mail
-                        107 alice /var/bin/irc
-                        109 bob   -
-                        112 carol -
-256 KB  b81e44d7     1  /var/bin/mail
-                        104 alice
- 73 KB  90c2fe15     1  /var/bin/irc
-                        107 alice
-3 shared, 435 KB; others use 1 more
-```
+**Everybody sees the whole list,** with all names, as root does (the user, 2026-12-31). Arguments are never shown.
 
 **Other forms, not proposed:**
 - *`lsof`:* its FD column has the right words (`txt` a program's code, `mem` a library, `DEL` a replaced one). But who types it expects all open files, and each part's size would come once for each user of it.
 - *An option of `ps`:* `ps` has a line for each program. A part has several programs, so it would be another table under the same name, and Linux's `ps -m` and `-L` mean threads.
 
-**When:** the list of parts (step 3) holds what is shown: path, hash, size, the file's number and time. The command comes with sharing (step 4) and is used on the board in step 5. It begins with programs' code alone; the library's lines need nothing new. `kill`, `ps`, `native` and `mem` get a word in their manuals.
+**When:** the list of parts (step 3) holds what is shown: path, hash, size, the file's number and time. The command comes with sharing (step 4) and is used on the board in step 5. It begins with programs' code alone; libraries need nothing new, however many there are. `kill`, `ps`, `native` and `mem` get a word in their manuals.

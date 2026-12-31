@@ -81,7 +81,7 @@ A module is a program or a library: ELF, `ET_DYN`, OS/ABI 65, with one segment t
 | | Program | Library |
 |---|---|---|
 | Note `SOS` (calls' version, heap) | yes | yes, its heap is ignored |
-| `DT_NEEDED` | `libc.so.1` or none | none in the trial |
+| `DT_NEEDED` | `libc.so.1` or none | the libraries it needs; none in the trial (§12) |
 | `DT_SONAME`, `DT_HASH`, `.dynsym` | the names it takes, and symbols for its own sections | the names it offers, and the same |
 | `DT_JMPREL` | refused | refused |
 | `DT_PLTGOT` | required | required |
@@ -310,7 +310,10 @@ code, and the Pico 2 W.
 - 2026-12-31: the files are FDPIC from the start, also for a program's own code.
 - 2026-12-31: a shared part counts toward nobody's `-m` (shared-code.md §9), and a command shows what is loaded and who uses it (§10 there).
 
-**Open:** the form of that command. How many programs are to run at once: §11.
+- 2026-12-31: that command is `lslib`, and everybody sees everything in it.
+- 2026-12-31: **libc won't be the only library.** For `pkg`, `unzip`, `man` and `tar` outside of the firmware, later: "there is a lot of shared code in screen management, decompression, and some of these can be packaged as libraries as well." §12.
+
+**Open:** how many programs are to run at once: §11.
 
 ## 11. More than four at once
 
@@ -341,3 +344,50 @@ Nothing here is decided or built. Today it is four (`CORE1_PLACES`), scripts amo
 **5. Limits beside it:** two connections for the whole board; 12 open files for all ordinary users; a full screen each, so four SSH sessions and the console; three background jobs for each shell. More than five at once are therefore mostly jobs in the background.
 
 **Recommended: aim at six,** after the library, with one run on dev-4 that measures SRAM with everything open. Eight only once the records are smaller. Until then new programs state their heap (`-heap-size`), which costs nothing and helps at once.
+
+## 12. More libraries than libc
+
+Nothing in the files, the loader or `lslib` may take libc for the only one, even while it is. What that means, and whether the screen code and zlib pay. *Counted* in object files of the r9 form, 2026-12-31.
+
+**What changes against §3 to §5:**
+- **A library may need others:** screen needs libc. Each file says it in `DT_NEEDED`, program and library alike. The loader collects them all before it takes any memory, each once, also in a circle. A program gets **at most four**, with a message for more.
+- **Each has its own data in every program and its own r9.** The arena has the program's data, then that of each library. Calls between two libraries go the same way as from the program.
+- **A name is looked up only in the libraries that the module itself names.** The search is in their order. If two of a program's libraries offer the same name, the start is refused: Linux takes the first one, which hides mistakes.
+- **The reference is a list of four** in the program's record, taken and given back together. A start that waits for one library while it holds another can't block anybody, as loading never waits for a user. If one fails, all are given back.
+- **Marks:** each library's headers mark its functions as "outside", with one macro for all, not one for libc.
+- **Start and end code** of a library (`.init_array`) stays refused. C libraries don't need it, C++ ones would.
+
+**Where they lie:** `/lib/<name>.so.<number>`, root's, as libc. The number changes when old programs no longer work with it, and both files can be there. Each library is a package of its own, and a program's package names those it needs.
+An update replaces the file by a rename, and `lslib` shows who still runs with the old one.
+
+**What each library costs:**
+
+| | libc | Screen: `view.c` and what it is built from | zlib |
+|---|---|---|---|
+| Code and constants, once | 101 KB | 55 KB: 24 for lists and prompts, 6 the input line, 11 the pager, 14 the editor | 65 KB: 32 to unpack, 33 to pack |
+| Its data, in each program | 12.7 KB | 11.2 KB, as much as today | almost none |
+| A region of the chip's eight | 1 | 1 | 1 |
+| Read at each start (*worked out*, 1.2 MB/s) | 0.09 s | 0.05 s | 0.05 s |
+
+- **Regions:** a program has two, the start takes one more, so five would be left. One is kept for code in flash: hence four.
+- **Start time:** what the library reads more, the program's file reads less, but only the part that it uses. The 1.2 MB/s come from two starts on dev-4 with files of different sizes; hashing isn't in it.
+
+**Do they pay?** By the sums of §2, with 54 bytes for each function a program names and 30 for each one offered (*estimated*):
+
+| | Static | Shared | |
+|---|---|---|---|
+| Screen: `mail` alone | 50 KB | 61 | 12 KB more |
+| `mail` and `irc` | 80 | 64 | **16 KB less** |
+| each different program more with lists | +24 or more | +2 | 22 KB less |
+| zlib: one that only unpacks (`unzip`, `man`) | 32 | 66 | 34 KB more |
+| two different ones that only unpack | 64 | 67 | 3 KB more |
+| one that packs and unpacks (`tar`, `pkg`) | 65 | 67 | 2 KB more |
+| two different ones of these | 130 | 68 | 62 KB less |
+
+- **The screen library pays from the second different program on,** earlier than libc, as each program uses most of it. It is the better second library. Its pager and editor are what a native `edit` and `less` would need.
+- **zlib saves memory only when two programs that pack run at once.** That is rare: these run for seconds. Its gain is on the card, 32 to 65 KB for each program, and that a repair in zlib is one file. Unpacking alone as a library of its own would pay from the second program, but nobody else has zlib in two parts.
+- **Copies of one program** gain nothing from either, as for libc.
+
+**To be done first for the screen library:** this code gets settings when it is built (`PROMPT_STOP_KEY`, and `LINEEDIT_MAX`, 510 in `irc` and 256 in the firmware). In one shared file these have to be values that the program hands over. And its functions become a promise: today a change of `view.h` rebuilds two programs, then it breaks installed ones. zlib's functions have been the same for decades.
+
+**Order:** libc as planned, but with the list, the names and `DT_NEEDED` for four from the start, and one test with a small second library that needs libc. Then screen. zlib when the first of the archive programs leaves the firmware.
