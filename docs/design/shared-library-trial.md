@@ -1,6 +1,6 @@
 # A trial of shared libraries (FDPIC)
 
-**Decided (the user, 2026-12-30), nothing built.** The order: the switch to our own compiler; musl's stdio; the first optimisations; sharing a
+**Decided (the user, 2026-12-30 and 12-31), nothing built.** The library is to be built, not only tried (§10). The order: the switch to our own compiler; musl's stdio; the first optimisations; sharing a
 program's own code ([shared-code.md](shared-code.md)); then the shared C library, as below. In the user's words: "Let's go with your proposed order. Do stdio before
 then so we can be weaned off the old code. Keep the old loader format so we can do a/b testing while we optimize." So the older file
 format, YAFF, and its loader stay until the optimisations are done, and musl is taken whatever this trial shows.
@@ -15,8 +15,8 @@ are for the Pico Plus 2 W, as programs are.
 - **What is new in the loader:** a program's code and data get an address each, a library is a second pair, and a routine in the box
   connects names. The privileged part still reads no symbol and no relocation.
 - **What is new in the compiler:** register r9 holds the address of a module's data, and a function pointer points to a pair of words.
-- **It saves memory only with four programs at once** (§2); with two it costs 15 to 40 KB, with three nothing either way. The reasons for it are repairs in one place and
-  smaller files.
+- **It saves memory from the fourth different program at once on** (§2); with two it costs 15 to 40 KB, with three nothing either way. The other reasons for it are repairs in one place and
+  smaller files. More than four at once needs other work too: §11.
 
 ## 2. What it would save
 
@@ -50,11 +50,25 @@ All of it together, for programs that run at the same time:
 | `mail`, `irc` and Tetris | 495,979 | 499,670 | **4 KB more** |
 | `mail`, `irc`, Tetris and `cc` | 837,241 | 775,241 | 62 KB less |
 
-**Said plainly: the figures speak against the shared C library as a way to save memory.** It saves from the fourth program on, and four are the most that run at once. Before, it was the third. The reason is simple: the library is 101 KB, a program uses 40 to 64 of
-it, and each needs all of its data. The most it can lose or win here is under 1 % of the 8 MB, so memory doesn't decide it either way.
+**With few programs the library costs memory, and it starts to pay with the fourth different one.** It is 101 KB, a program uses 40 to 64 of it, and each needs all of its data. With two or three the most it can lose or win is under 1 % of the 8 MB.
+
+**With more at once** (whether more than four can run: §11). "Small" is a different program each, with Tetris's figures (*assumed*: there are only four real ones):
+
+| At once | Static | Own code shared | Library shared | Both | Both against own code only | With variables, heap and stack: static, both |
+|---|---|---|---|---|---|---|
+| 4: `mail`, `irc`, Tetris, `cc` | 837,241 | 819,933 | 775,241 | 775,241 | -44,692 | 4.60 MB, 4.53 |
+| 6: these and 2 small | 963,431 | 945,155 | 828,739 | 828,739 | -116,416 | 4.82, 4.69 |
+| 8: these and 4 small | 1,089,621 | 1,070,377 | 882,237 | 882,237 | -188,140 | 5.05, 4.84 |
+| 8 small | 504,760 | 500,888 | 322,040 | 322,040 | -178,848 | 0.90, 0.72 |
+| 4: two each of `mail`, `irc` | 865,768 | 448,406 | 837,794 | 501,769 | **+53,363** | 3.40, 3.04 |
+| 6: and two of Tetris | 991,958 | 521,833 | 891,292 | 541,632 | **+19,799** | 3.62, 3.17 |
+| 8: and two of `cc` | 1,674,482 | 858,221 | 1,442,434 | 833,165 | -25,056 | 9.19, 8.35 |
+
+- **What counts is how many different programs run, not how many run.** Copies of one program share the library's code already, as part of their own. Each different small program more saves about 36 KB.
+- **The heaps are much larger than all of this:** with eight different ones the library saves 4 % of what they take together.
 
 - **What is left as reasons:** a repair in one file, and smaller files: `mail` 32 KB, `irc` 47, Tetris 39, `cc` 72 less on the card.
-- **What would change the sums:** a smaller library. The four programs together use 69 KB of it. If the rest, 24 KB or more (`scanf()`, `strftime()`, `strptime()`), stayed in a static part beside it, three programs would come out ahead by about 20 KB, but then a repair there wouldn't reach every program.
+- **What would make it pay earlier:** a smaller library. The four programs together use 69 KB of it. If the rest, 24 KB or more (`scanf()`, `strftime()`, `strptime()`), stayed in a static part beside it, three programs would come out ahead by about 20 KB, but then a repair there wouldn't reach every program.
 - **SOS's own code** that is in both `mail` and `irc` (lists, keys, the prompt) is 25 KB: less than the library, and a promise to keep.
 - **Speed:** a call into the library costs four or five instructions more. In "strings", which makes 18,608 of them, that is 5 %.
 
@@ -243,16 +257,19 @@ into flash.
 
 ## 9. The trial
 
+**These steps come after the five of [shared-code.md](shared-code.md) §6.** From there they have: r9 in the compiler, two bases and the routine in flash, the list of shared parts with its count, and the board run for all of it. What is new here: names and their search, the table of jumps, a second
+module with its own r9, a third region, and the C library itself.
+
 | Step | What | Passes when |
 |---|---|---|
 | 1. The idea | A library of one function and one variable, made by GCC and GNU ld, and two programs at once in the emulator script `sdk/tools/run.py`, which has to learn to hold several modules and take turns | one copy of the code, and each program counts in its own variable |
 | 2. The awkward cases | the same with the list below | each prints what the static program prints |
 | 3. Our compiler | our generator and our linker: a program by ours with a library by GCC, and the other way round | the same lines in all four pairs |
-| 4. The loader in the firmware | loader, routine and list of users behind a build switch: host tests, damaged files and fuzzers as for ELF, then the firmware in the emulator with the cases of step 4 | nothing damaged gets through; the other program goes on; no memory is missing at the end |
+| 4. The loader in the firmware | a second module, names and the third region, behind a build switch: host tests, damaged files and fuzzers as for ELF, then the firmware in the emulator with the cases of step 4 | nothing damaged gets through; the other program goes on; no memory is missing at the end |
 | 5. dev-4 | two programs in the library at once, one of them `irc`; a program that tries to write the shared code and the other's data | both tries fault, the memory comes back after the last user, and the times below |
 | 6. The C library | `libc.so.1` from musl's parts and ours, in the emulator and on dev-4 | the C library's tests print the same as with `libc.a` |
 
-**Steps 1 to 3 need no change to the firmware. If they don't come out cleanly, we stop there.** Step 4 needs only GCC's files, so it can run beside
+**Steps 1 to 3 need no change to the firmware, so they can run beside the last steps of shared-code.md.** Step 4 needs only GCC's files, so it can run beside
 step 3. The emulator script has no memory protection between modules, so it can't show that nobody writes the shared part: that is for steps 4 and 5.
 
 **Cases of step 2:**
@@ -271,25 +288,55 @@ fails after the reference was taken, then the same again; two starts at once wit
 eight speed programs of the compiler's last run, each in several link orders: one build of zlib was three times slower than another with
 the same number of instructions, and sharing moves code around.
 
-**We stop, and stay with static programs, when**
+**The library is decided, so these no longer end it. Work stops, and the user hears what was found and what it would take, when**
 - steps 1 to 3 don't come out cleanly;
 - speed: a program that uses strings and sorting gets more than 10 % slower, from the calls alone;
 - start: a small program's second start takes over 50 ms longer than a static one's;
-- memory: `mail`, `irc` and Tetris together need more than their static sum;
 - safety, any of these: the privileged part must read symbols or relocations after all, or believe an address or a size that the routine
   gives; a writing call can reach the shared part past the one check; the count of users needs a release of its own or can't be tested
   in full; the routine can't be bounded in time, or not without calls and data of its own;
 - effort: our compiler's part turns out to be much more than its estimate.
 
-These limits are proposals. What remains in any case is the loader with two bases, which code in flash needs too.
+There is no limit for memory any more: §2 has what it costs with few programs and brings with many, and the user has decided knowing it. The other limits are proposals.
 
 **Not in the trial:** a second library, versions of names, `dlopen()`, loading by a program's own path, threads, C++, sharing a program's own
 code, and the Pico 2 W.
 
 ## 10. Decided, and open
 
-**Decided:** the order at the top. It answers whether a program's own code comes before a library (yes), and whether the compiler's optimisations come
-before the trial (the first ones do). The sums in §2 are made again after them.
+**Decided by the user:**
+- 2026-12-30: the order. Optimisations, a program's own code, then the library.
+- 2026-12-31: **the shared C library is built,** not only tried, though it saves no memory with few programs: "Lets commit to it now, I plan on running more concurrent programs and it will pay off then."
+- 2026-12-31: the files are FDPIC from the start, also for a program's own code.
 
-**Open:** the limits in §9. The one for memory ("`mail`, `irc` and Tetris together need more than their static sum") is passed by today's sums already, by 4 KB: it has to be given up, or the trial stops before it starts. Whose memory limit a shared part counts
-against: shared-code.md §9.
+**Open:** the limits in §9. Whose memory limit a shared part counts against: shared-code.md §9. How many programs are to run at once: §11.
+
+## 11. More than four at once
+
+Nothing here is decided or built. Today it is four (`CORE1_PLACES`), scripts among them. *Board* is dev-4 on 2026-12-29, *worked out* goes on from there.
+
+| | 4, today | 6 | 8 | |
+|---|---|---|---|---|
+| Fixed SRAM for the places | 4 KB | 6 | 8 | *board*, 1 KB each |
+| Core 1's stack while any runs | 12 KB | 16 | 20 | 2 KB each and 4 KB |
+| SRAM for the programs that run | 41 KB | 61 | 82 | *board*, 10.2 KB each: 7 KB for its record, the rest its open files |
+| **SRAM more than today** | | **about 26 KB** | **about 53 KB** | *worked out* |
+| PSRAM, all different, static | 4.6 MB | 4.8 | 5.0 | §2 |
+| Part of core 1, if all compute | 1/4 | 1/6 | 1/8 | *board* for four: 4.1 times as long |
+| Wait for the next turn, if all compute | 30 ms | 50 | 70 | turns of 10 ms. One whose wait is over comes before them all |
+
+**1. SRAM decides.** With four real programs, two connections and four SSH sessions, 49 KB were left in one piece (*board*). Core 1's stack has become 24 KB smaller since, so it may be about 73 now (*worked out*; other changes since aren't in it).
+- Six leave about 47 KB of that, and eight about 20. The firmware wants to keep 64 KB free for logins and TLS, so with everything open at once **neither fits without other changes.**
+- With one session and no connection, 160 KB were left beside four small programs. Then eight fit.
+- **What would help:** 6 KB of each record are the data of a call and the program's output. In PSRAM, eight programs would need little more than four do today (61 KB against 57). But passwords and secrets go through them too, and those stay out of PSRAM: they would need a small way of their own. To be looked at first.
+- **The services want the same SRAM.** An SSH session as a process takes about 54 KB in place of 30 (*estimated*, services.md). Both plans together have to be added up before either number is promised.
+
+**2. PSRAM is enough if programs say what they need.** 8 MB lie in one piece at the start. A program that says nothing takes 2 MB, and three of those fill it, shared or not. Two of each of today's four need 9.2 MB static and 8.4 shared: neither fits, because of `cc`'s 2 MB of heap.
+
+**3. Turns need no new rule, but new tests.** The order goes by the time each has had and looks through all places, whatever their number. The step from two to four broke the order that was there, so six and eight get the same mixed tests in the emulator first: computing, naps, bursts, each in every place.
+
+**4. Core 0 serves one request of each program in a pass.** With eight that is twice as long a pass for shells and the network. Not measured beyond four; the limit by time that was planned for this (two-programs.md §4) may be needed then.
+
+**5. Limits beside it:** two connections for the whole board; 12 open files for all ordinary users; a full screen each, so four SSH sessions and the console; three background jobs for each shell. More than five at once are therefore mostly jobs in the background.
+
+**Recommended: aim at six,** after the library, with one run on dev-4 that measures SRAM with everything open. Eight only once the records are smaller. Until then new programs state their heap (`-heap-size`), which costs nothing and helps at once.

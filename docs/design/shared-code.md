@@ -51,20 +51,21 @@ Two ways to share only a program's own code:
 | GCC and GNU ld as a check | GCC yes (`-msingle-pic-base`), the file no | both |
 | When the shared library comes | pointers, their relocations, tests and every file on the cards are made again | stays |
 
-**Recommended: FDPIC from the start.** The 1 % is what the simpler way would save, and it would be thrown away.
+**Decided (the user, 2026-12-31): FDPIC from the start.** The 1 % is what the simpler way would save, and it would be thrown away.
 
 **Left out until the library comes,** because one module needs none of it: names and their search, `DT_NEEDED`, the table of jumps (PLT), a second region for a library, the list of offered names.
 What is needed: OS/ABI 65, `DT_PLTGOT`, relocations 23 (`R_ARM_RELATIVE`) and 164 (`R_ARM_FUNCDESC_VALUE`). So the routine in the box stays about as simple as it is.
 
 ## 4. The compiler: to be settled before other work
 
-These bind the steps "addresses of globals" and "local variables in registers" of #2126.
+(Checked by the compiler's session, by reading.) These bind the steps "addresses of globals" and "local variables in registers" of #2126.
 
 **1. r9 holds the start of the module's table (`DT_PLTGOT`), and nothing else, ever.** Also in static programs, in assembly, and in the runtime's helpers, where it isn't a scratch register even if it is saved: a turn may end anywhere.
 
 **2. The order of the data:** the table, then small variables, then large ones. `movw` reaches 64 KB from r9. `mail` has 351 KB of variables, so not all of them fit, and the compiler has to know which ones do:
 - **small** is a variable of at most 1 KB, by its type. It is reached with two instructions;
-- **large,** or of unknown size (`extern char buf[];`), takes four, as today. That form is right for a small one as well, so a wrong guess costs time and never correctness;
+- **large,** or of unknown size (`extern char buf[];`), takes four, as today. That form is right for a small one as well, so taking a small one for large costs time and never correctness. The other way round is possible only in a faulty program (`extern int x;` here, `int x[5000];` there), and then the linker refuses it: a small access has the relocation that checks for overflow (89), and a large one those that don't;
+- names that the compiler makes itself, for strings, constants and tables, have no type to tell their size. They go by pc, or as large;
 - if the small ones pass 64 KB, the linker says so and stops. The limit is an option, as RISC-V's `-msmall-data-limit` is.
 
 | Variables up to | `mail` | `irc` | Tetris | `cc` |
@@ -79,6 +80,7 @@ These bind the steps "addresses of globals" and "local variables in registers" o
 |---|---|---|
 | Load or store of a small variable | `movw`, `movt`, `add lr, pc`, `ldr`: 14 bytes | `movw lr, #offset`; `ldr rt, [r9, lr]`: 8 |
 | Load or store of a small `float` or `double` | the same with `vldr`: 14 | `movw`; `add lr, r9`; `vldr`: 10, as `vldr` can't add two registers. The sums count it so |
+| Load or store of a small 8-byte value in two registers | two whole ones: 28 | `movw`; `add lr, r9`; `ldr`; `ldr`: 14. The sums count 16, so a little too much |
 | Address of a small variable | three, 10 bytes | `movw`; `add rd, r9`: 6 |
 | Large variable | the same three | `movw`, `movt`, `add rd, r9`: 10 |
 | Constant of the same file, without addresses in it | by pc | by pc, unchanged |
@@ -89,7 +91,7 @@ Not counted: what lies in the first 4 KB behind r9 could be loaded with one inst
 
 **4. r9 is loaded again only after a call that can leave the module:** through a pointer, or to a function that is declared to be outside. The earlier rule loaded it after every call to
 another file, as the compiler doesn't see where that goes. It can be told: C's own headers mark the library's functions, all else is hidden, and ELF has the bit for it (`STV_HIDDEN` on an undefined
-name). The linker refuses a hidden name that isn't in the module, so a mistake can't become a wrong program. In one module that leaves the calls through pointers alone. That holds with four conditions:
+name). The compiler's own argument for this (`outside` in `call_sym()`) doesn't serve: today it means "not defined so far in this file". The linker refuses a hidden name that isn't in the module, so a mistake can't become a wrong program. In one module that leaves the calls through pointers alone. That holds with four conditions:
 - **The linker checks each object file's reference by itself,** before it merges them. One file with the header and one with its own `int printf();` end in the refusal, not in "one of them says outside".
 - **Calls the compiler makes itself are hidden references:** its helpers, and `memmove()` for a structure over 32 bytes. Each module has its own copy of those.
 - **An object file of today's form is refused in an FDPIC link,** also as a member of an archive: its code finds data by pc, and shared that is wrong without anyone noticing. So every object says which form it is, and `libc.a` and the runtime exist in both.
@@ -167,7 +169,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 
 **After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are proposals.
 
-**Effort:** the session that wrote the compiler estimated 150 lines in the generator and 400 in the linker for all of FDPIC. This part leaves out names and jumps, so it is less. The loader's part isn't estimated.
+**Effort:** the session that wrote the compiler estimated 150 lines in the generator and 400 in the linker for all of FDPIC. Without names and jumps they guess 200 to 250 for the linker; the generator's part stays. The runtime's word on the coprocessor (#2104) is found by pc in one macro, which gets a second form. The loader's part isn't estimated.
 
 ## 7. The allocator
 

@@ -313,6 +313,40 @@ def real(path):
     return got
 
 
+# What a program has beside its code: its heap as it is built (apps/*/link.opts, apps/cc/Makefile) and its stack.
+HEAP = {"mail": 786432, "irc": 16384, "tetris": 16384, "cc": 2097152}
+STACK = {"cc": 262144}
+MIXES = {               # "small": a different program each, with Tetris's figures
+    "4, all different": {"mail": 1, "irc": 1, "tetris": 1, "cc": 1},
+    "6, all different": {"mail": 1, "irc": 1, "tetris": 1, "cc": 1, "small": 2},
+    "8, all different": {"mail": 1, "irc": 1, "tetris": 1, "cc": 1, "small": 4},
+    "4, two of each": {"mail": 2, "irc": 2},
+    "6, two of each": {"mail": 2, "irc": 2, "tetris": 2},
+    "8, two of each": {"mail": 2, "irc": 2, "tetris": 2, "cc": 2},
+    "8 small, all different": {"small": 8},
+}
+
+
+def many(programs, rows, static, own_shared, both):
+    def rest(n):
+        m = rows[n, "one module, plain pointers"][0]
+        return m.shared() + m.size["relro"] + m.own_data() + HEAP[n] + STACK.get(n, 32768) - static(n)
+
+    print("\nMORE AT ONCE, bytes. First without each program's own variables, heap and stack; `rest` is those, the same in all")
+    print(f"{'':26}{'static':>11}{'own code':>11}{'libc':>11}{'both':>11}{'rest':>12}{'all, static':>13}{'all, both':>12}")
+    for title, mix in MIXES.items():
+        apart = {n: k for n, k in mix.items() if n != "small"}
+        small = mix.get("small", 0)                     # nothing of its own shared: counted as so many different ones
+        st = sum(k * static(n) for n, k in apart.items()) + small * static("tetris")
+        own = sum(own_shared(n, k, "one module, FDPIC") for n, k in apart.items()) + small * own_shared("tetris", 1, "one module, FDPIC")
+        base = both({"tetris": 0})                      # the library's shared part alone, with nobody
+        alone = both({"tetris": 1}) - base              # what one more small program brings
+        libc = both(apart, shares=False) + small * alone if apart else base + small * alone
+        all_ = both(apart) + small * alone if apart else base + small * alone
+        r = sum(k * rest(n) for n, k in apart.items()) + small * rest("tetris")
+        print(f"{title:26}{st:11,}{own:11,}{libc:11,}{all_:11,}{r:12,}{st + r:13,}{all_ + r:12,}")
+
+
 def main():
     a = sys.argv[1:]
     cc = None
@@ -403,7 +437,7 @@ def main():
         for n in names:
             m, c = rows[n, rule]
             part = m.shared() + c["code"]
-            total += part if shares and names[n] else part * names[n]
+            total += min(names[n], 1) * part if shares else part * names[n]
             total += names[n] * (m.stay() + c["data"] + l.stay() + l.own_data() + lc["data"])
         return total
     print(f"{'twice':24}{'static':>10}{'own code':>10}{'(FDPIC)':>10}{'and libc':>10}{'by file':>10}")
@@ -419,6 +453,8 @@ def main():
         print(f"{'+'.join(s):24}{st:10,}{both(s):10,}{both(s, 'library apart, by file'):10,}{st - both(s):10,}")
     s = {"mail": 1, "irc": 1, "tetris": 2}
     print(f"{'mail+irc+2 tetris':24}{sum(static(n) * k for n, k in s.items()):10,}{both(s):10,}  own code of tetris shared too")
+    if cc:
+        many(programs, rows, static, own_shared, both)
     print("\nTHE FILE on the card, bytes less with a shared library")
     for n in programs:
         m, c = rows[n, "library apart, names known"]
