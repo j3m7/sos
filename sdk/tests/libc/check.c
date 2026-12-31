@@ -102,10 +102,10 @@ static void numbers(void) {
             char *end;
             errno = 0;
             long long v = strtoll(S[i], &end, base);
-            printf("%s/%d: %lld %d %d", S[i], base, v, (int)(end - S[i]), errno);
+            printf("%s/%d: %lld %d %d", S[i], base, v, (int)(end - S[i]), errno == ERANGE);
             errno = 0;
             unsigned long long u = strtoull(S[i], &end, base);
-            printf(" %llu %d\n", u, errno);
+            printf(" %llu %d\n", u, errno == ERANGE);         // of no number musl says EINVAL, as POSIX allows
         }
     }
     static const char *const F[] = {"1", "-1.5", "1e3", "1.25e-3", ".5", "5.", "x", "3.14159abc", "1e400", "123456789.125", "0.1", "1e-7", "1e23",

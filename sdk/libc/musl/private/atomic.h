@@ -1,4 +1,4 @@
-// What qsort.c and asctime_r.c take from musl's internal/atomic.h, as it is there for a processor without its own.
+// What musl's files take from its internal/atomic.h: a_ctz as it is there for a processor without its own, the rest for one thread.
 #ifndef MUSL_PRIVATE_ATOMIC_H
 #define MUSL_PRIVATE_ATOMIC_H
 #include <stdint.h>
@@ -12,5 +12,7 @@ static inline int a_ctz_32(uint32_t x)
 	return debruijn32[(x&-x)*0x076be629 >> 27];
 }
 static inline int a_ctz_l(unsigned long x) { return a_ctz_32(x); }
+static inline int a_cas(volatile int *at, int was, int to) { int old = *at; if (old == was) *at = to; return old; }
+static inline int a_swap(volatile int *at, int to) { int old = *at; *at = to; return old; }
 static inline void a_crash(void) { abort(); }   // musl writes to address 0, which is flash here
 #endif

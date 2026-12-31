@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,10 +30,6 @@ int main(void) {
     // %a isn't written out, and takes its argument.
     printf("%a %s\n", 1.0, "next");
 
-    printf("%s", itoa(1234, b, 10));
-    printf(" %s", itoa(INT_MIN, b, 10));
-    printf(" %s", itoa(-255, b, 16));
-    printf(" %s\n", itoa(0, b, 2));
 
     FILE *f = fopen("s", "w");
     printf("%d", setvbuf(f, NULL, _IOFBF, 64u << 20) != 0);     // no memory for that

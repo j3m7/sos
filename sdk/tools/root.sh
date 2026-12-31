@@ -10,7 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 r=out/root
 rm -rf "$r"
 mkdir -p "$r/lib/tcc/include" "$r/lib/tcc/fp" "$r/include" "$r/tmp"
-cp -R libc/yasos/*.h libc/yasos/sys libc/include/*.h "$r/include/"
+cp -R libc/musl/include/* libc/include/*.h "$r/include/"
 cp -R "$tcc"/include/* "$r/lib/tcc/include/"
 cp out/libc.a out/libtcc1.a out/sos.o "$r/lib/tcc/"
 cp "$tcc/lib/fp/libtcc1-fp-vfpv4-sp-armv8m.a" "$tcc/lib/fp/libvfpv4sp.a" "$r/lib/tcc/fp/"

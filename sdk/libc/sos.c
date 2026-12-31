@@ -13,16 +13,38 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "native/abi.h"
+#include "net/progconn_abi.h"
 
-#define EOVERFLOW_ 75       // Linux's number; the library's errno.h has none
+// The numbers that go to and from the firmware as they are: its interface (native/abi.h) is a promise of its own, and musl's
+// headers are another's. The structures (stat, dirent, times) are filled below field by field.
+#define SAME(musls, soss) _Static_assert((musls) == (soss), #musls " is another number in SOS")
+SAME(O_RDONLY, SOS_O_RDONLY); SAME(O_WRONLY, SOS_O_WRONLY); SAME(O_RDWR, SOS_O_RDWR); SAME(O_CREAT, SOS_O_CREAT);
+SAME(O_EXCL, SOS_O_EXCL); SAME(O_TRUNC, SOS_O_TRUNC); SAME(O_APPEND, SOS_O_APPEND); SAME(SEEK_SET, SOS_SEEK_SET);
+SAME(SEEK_CUR, SOS_SEEK_CUR); SAME(SEEK_END, SOS_SEEK_END); SAME(F_OK, SOS_F_OK); SAME(X_OK, SOS_X_OK); SAME(W_OK, SOS_W_OK);
+SAME(R_OK, SOS_R_OK); SAME(S_IFDIR, SOS_S_IFDIR); SAME(S_IFREG, SOS_S_IFREG); SAME(S_IFLNK, SOS_S_IFLNK);
+SAME(DT_UNKNOWN, SOS_DT_OTHER); SAME(DT_DIR, SOS_DT_DIR); SAME(DT_REG, SOS_DT_REG); SAME(DT_LNK, SOS_DT_LNK);
+SAME(ENOENT, SOS_ENOENT); SAME(EIO, SOS_EIO); SAME(EBADF, SOS_EBADF); SAME(ENOMEM, SOS_ENOMEM); SAME(EACCES, SOS_EACCES);
+SAME(EFAULT, SOS_EFAULT); SAME(EBUSY, SOS_EBUSY); SAME(EEXIST, SOS_EEXIST); SAME(ENOTDIR, SOS_ENOTDIR);
+SAME(EISDIR, SOS_EISDIR); SAME(EINVAL, SOS_EINVAL); SAME(ENFILE, SOS_ENFILE); SAME(EMFILE, SOS_EMFILE);
+SAME(EFBIG, SOS_EFBIG); SAME(ENOSPC, SOS_ENOSPC); SAME(EROFS, SOS_EROFS); SAME(ENAMETOOLONG, SOS_ENAMETOOLONG);
+SAME(ENOSYS, SOS_ENOSYS); SAME(ENOTEMPTY, SOS_ENOTEMPTY); SAME(ESTALE, SOS_ESTALE); SAME(EAGAIN, SOS_EAGAIN);
+SAME(ENOTTY, SOS_ENOTTY); SAME(ERANGE, SOS_ERANGE);
+_Static_assert(sizeof(off_t) == 8 && sizeof(time_t) == 8, "the firmware's offsets and times have 64 bits");
 
 int main(int argc, char **argv, char **envp);
-__attribute__((noreturn)) void __libc_finalize_and_exit(int status);
+extern char **__environ;
+
+// errno, by its two names in musl (its headers' and its own files').
+int *__errno_location(void) {
+    static int number;
+    return &number;
+}
+__attribute__((visibility("hidden"))) int *___errno_location(void) { return __errno_location(); }
 
 static int call(int number, int a, int b, int c, int d) {
     register int r0 __asm__("r0") = a;
@@ -59,7 +81,7 @@ static struct {
     int number;             // SOS's, or ASIDE
     unsigned short open;    // how often it's to be closed; 0: a free place
     unsigned used;          // `clock_` at its last use
-    off64_t at;             // while aside, with what the file was then
+    off_t at;             // while aside, with what the file was then
     sos_stat_t was;
 } files[FILES];
 static unsigned clock_;
@@ -91,18 +113,20 @@ static int open_number(const char *path, int flags, int mode) {
 
 // SOS's number for a program's, or an error below zero.
 static int number_of(int fd) {
-    if (fd >= 0 && fd < 3)
-        return fd;
+    if (fd >= 0 && fd < 3 && !files[fd].open)
+        return files[fd].number == ASIDE ? -EBADF : fd;     // close() or the terminal's
     if (fd < 0 || fd >= FILES || !files[fd].open)
         return -EBADF;
     files[fd].used = ++clock_;
     if (files[fd].number != ASIDE)
         return files[fd].number;
+    if (!files[fd].path)
+        return -EBADF;          // __dup3() took its file
     int r = open_number(files[fd].path, O_RDONLY, 0);
     if (r < 0)
         return r;
     sos_stat_t is = {0};
-    off64_t at = files[fd].at;
+    off_t at = files[fd].at;
     int bad = call(SOS_CALL_FSTAT, r, (int)&is, sizeof is, 0);
     if (bad >= 0 && (is.ino != files[fd].was.ino || is.size != files[fd].was.size || is.mtime != files[fd].was.mtime ||
                      is.mtime_nsec != files[fd].was.mtime_nsec))
@@ -153,16 +177,35 @@ int dup(int fd) {
     return fd;
 }
 
+// freopen()'s: `to` becomes the file that `fd` is, which freopen() closes next. So it is moved, not copied: `fd` stays open as
+// a number, with nothing behind it.
+__attribute__((visibility("hidden"))) int __dup3(int fd, int to, int flags) {
+    (void)flags;
+    if (fd < 3 || fd >= FILES || !files[fd].open || to < 0 || to >= FILES)
+        return result(-EBADF);
+    if (to < 3 || files[to].open)
+        close(to);
+    files[to] = files[fd];
+    files[to].open = 1;
+    files[fd].path = NULL;
+    files[fd].number = ASIDE;
+    return to;
+}
+
 int close(int fd) {
-    if (fd >= 0 && fd < 3)
-        return result(call(SOS_CALL_CLOSE, fd, 0, 0, 0));
+    if (fd >= 0 && fd < 3 && !files[fd].open && files[fd].number != ASIDE) {
+        files[fd].number = ASIDE;       // SOS doesn't close these: from here on they are closed for this program
+        return 0;
+    }
     if (fd < 0 || fd >= FILES || !files[fd].open)
         return result(-EBADF);
     if (--files[fd].open)
         return 0;
     free(files[fd].path);
     files[fd].path = NULL;
-    return files[fd].number == ASIDE ? 0 : result(call(SOS_CALL_CLOSE, files[fd].number, 0, 0, 0));
+    int number = files[fd].number;
+    files[fd].number = ASIDE;
+    return number == ASIDE ? 0 : result(call(SOS_CALL_CLOSE, number, 0, 0, 0));
 }
 
 static int on_file(int number, int fd, int b, int c, int d) {
@@ -174,9 +217,9 @@ int fsync(int fd) { return result(on_file(SOS_CALL_FSYNC, fd, 0, 0, 0)); }
 int isatty(int fd) { return on_file(SOS_CALL_ISATTY, fd, 0, 0, 0) > 0; }
 int unlink(const char *path) { return on_path(SOS_CALL_UNLINK, path, 0, 0); }
 int rmdir(const char *path) { return on_path(SOS_CALL_RMDIR, path, 0, 0); }
-int mkdir(char *path, int mode) { return on_path(SOS_CALL_MKDIR, path, mode, 0); }
-int chmod(char *path, int mode) { return on_path(SOS_CALL_CHMOD, path, mode, 0); }
-int access(char *path, int how) { return on_path(SOS_CALL_ACCESS, path, how, 0); }
+int mkdir(const char *path, mode_t mode) { return on_path(SOS_CALL_MKDIR, path, (int)mode, 0); }
+int chmod(const char *path, mode_t mode) { return on_path(SOS_CALL_CHMOD, path, (int)mode, 0); }
+int access(const char *path, int how) { return on_path(SOS_CALL_ACCESS, path, how, 0); }
 
 ssize_t read(int fd, void *to, size_t n) {
     return result(on_file(SOS_CALL_READ, fd, (int)to, (int)n, 0));
@@ -196,33 +239,21 @@ ssize_t write(int fd, const void *from, size_t n) {
     return (ssize_t)done;
 }
 
-off64_t lseek64(int fd, off64_t offset, int whence) {
+off_t lseek(int fd, off_t offset, int whence) {
     return result(on_file(SOS_CALL_LSEEK, fd, (int)&offset, whence, 0)) < 0 ? -1 : offset;
 }
-
-long lseek(int fd, long offset, int whence) {
-    off64_t at = lseek64(fd, offset, whence);
-    if (at > LONG_MAX) {
-        errno = EOVERFLOW_;
-        return -1;
-    }
-    return (long)at;
-}
+__attribute__((visibility("hidden"))) off_t __lseek(int fd, off_t offset, int whence) { return lseek(fd, offset, whence); }
 
 static int stat_done(int r, const sos_stat_t *from, struct stat *to) {
     if (result(r) < 0)
         return -1;
-    if (from->size > LONG_MAX) {
-        errno = EOVERFLOW_;
-        return -1;
-    }
     memset(to, 0, sizeof *to);
     to->st_ino = from->ino;
     to->st_mode = (mode_t)from->mode;
     to->st_nlink = 1;
     to->st_uid = (uid_t)from->uid;
     to->st_gid = (gid_t)from->gid;
-    to->st_size = (unsigned long)from->size;
+    to->st_size = (off_t)from->size;
     to->st_blksize = SOS_IO_MAX;
     to->st_blocks = (unsigned long)((from->size + 511) / 512);
     to->st_mtim.tv_sec = to->st_atim.tv_sec = to->st_ctim.tv_sec = (time_t)from->mtime;
@@ -267,7 +298,7 @@ char *getcwd(char *to, size_t size) {
     return NULL;
 }
 
-// A file's mode, or -1. stat() refuses a file of 2 GiB and more, which can be removed and named all the same.
+// A file's mode, or -1.
 static int mode_of(const char *path) {
     sos_stat_t s = {0};
     return result(call(SOS_CALL_STAT, (int)path, (int)strlen(path), (int)&s, sizeof s)) < 0 ? -1 : (int)s.mode;
@@ -327,21 +358,13 @@ char *realpath(const char *path, char *to) {
     return out;
 }
 
-// The library's own files reach the system through this: of what is linked, its rename().
-int trigger_syscall(int number, const void *args) {
-    if (number == sys_renameat2) {
-        const rename_context *r = args;
-        if (r->flags || r->olddirfd != AT_FDCWD || r->newdirfd != AT_FDCWD)
-            return result(-EINVAL);
-        return result(call(SOS_CALL_RENAME, (int)r->oldpath, (int)strlen(r->oldpath), (int)r->newpath,
-                           (int)strlen(r->newpath)));
-    }
-    return result(-ENOSYS);
+int rename(const char *old, const char *new) {
+    return result(call(SOS_CALL_RENAME, (int)old, (int)strlen(old), (int)new, (int)strlen(new)));
 }
 
 // --- directories ---
 
-struct __dirent_dir {
+struct __dirstream {
     int number;
     int at, end;
     struct dirent entry;
@@ -370,7 +393,6 @@ struct dirent *readdir(DIR *dir) {
     }
     const sos_dirent_t *e = (const void *)(dir->buf + dir->at);
     dir->at += e->bytes;
-    // The numbers of the kinds differ: SOS's are Linux's, the library's its own.
     dir->entry.d_type = e->kind == SOS_DT_DIR ? DT_DIR : e->kind == SOS_DT_REG ? DT_REG
                       : e->kind == SOS_DT_LNK ? DT_LNK : DT_UNKNOWN;
     dir->entry.d_reclen = sizeof dir->entry;
@@ -386,7 +408,7 @@ int closedir(DIR *dir) {
 
 // --- time ---
 
-int gettimeofday(struct timeval *tv, struct timezone *tz) {
+int gettimeofday(struct timeval *restrict tv, void *restrict tz) {
     int64_t us;
     (void)tz;
     if (result(call(SOS_CALL_TIME, (int)&us, 0, 0, 0)) < 0)
@@ -429,7 +451,9 @@ clock_t clock(void) { return (clock_t)(since_start() - started_at); }
 
 static void pause_us(uint64_t us) { call(SOS_CALL_SLEEP, (int)(uint32_t)us, (int)(us >> 32), 0, 0); }
 
-int nanosleep(struct timespec *want, struct timespec *left) {
+__attribute__((visibility("hidden"))) int __clock_gettime(clockid_t id, struct timespec *to) { return clock_gettime(id, to); }
+
+int nanosleep(const struct timespec *want, struct timespec *left) {
     if (want->tv_sec < 0 || want->tv_nsec < 0 || want->tv_nsec > 999999999)
         return result(-EINVAL);
     long long s = want->tv_sec < 1LL << 40 ? want->tv_sec : 1LL << 40;      // 35,000 years do, and don't overflow
@@ -439,13 +463,13 @@ int nanosleep(struct timespec *want, struct timespec *left) {
     return 0;
 }
 
-int usleep(int us) {
-    pause_us(us > 0 ? (uint64_t)us : 0);
+int usleep(unsigned us) {
+    pause_us(us);
     return 0;
 }
 
-int sleep(int s) {
-    pause_us(s > 0 ? (uint64_t)s * 1000000 : 0);
+unsigned sleep(unsigned s) {
+    pause_us((uint64_t)s * 1000000);
     return 0;
 }
 
@@ -478,7 +502,18 @@ __attribute__((noreturn)) void _exit(int status) {
         call(SOS_CALL_EXIT, status, 0, 0, 0);
 }
 
-__attribute__((noreturn)) void exit(int status) { __libc_finalize_and_exit(status); }
+__attribute__((noreturn)) void _Exit(int status) { _exit(status); }
+
+// musl's atexit.c and stdio have these when they are in the program.
+static void nothing(void) {}
+__attribute__((weak, alias("nothing"), visibility("hidden"))) void __funcs_on_exit(void);
+__attribute__((weak, alias("nothing"), visibility("hidden"))) void __stdio_exit(void);
+
+__attribute__((noreturn)) void exit(int status) {
+    __funcs_on_exit();
+    __stdio_exit();
+    _exit(status);
+}
 
 __attribute__((noreturn)) void abort(void) { _exit(134); }       // what a shell shows for SIGABRT elsewhere
 
@@ -494,7 +529,7 @@ __attribute__((noreturn)) void __chk_fail(void) {
 }
 
 void _start(int argc, char **argv, char **envp) {
-    environ = envp;
+    __environ = envp;
     started_at = since_start();
     exit(main(argc, argv, envp));
 }

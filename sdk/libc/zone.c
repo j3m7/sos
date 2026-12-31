@@ -9,7 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "musl/private/time.h"
+#include "musl/src/include/features.h"
+#include "musl/src/include/time.h"
 #include "musl/time/time_impl.h"
 #include "time/tzrule.h"
 

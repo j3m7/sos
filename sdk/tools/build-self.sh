@@ -17,7 +17,7 @@ mkdir -p "$out/lib/fp"
 cp "$here/out/libtcc1.a" "$out/lib/armv8m-libtcc1.a"
 cp "$tcc/lib/fp/libtcc1-fp-vfpv4-sp-armv8m.a" "$tcc/lib/fp/libvfpv4sp.a" "$out/lib/fp/"
 flags=("-B$tcc/lib" "-L$out/lib" -ccompat -O2 -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16
-       -nostdlib -nostdinc "-I$here/libc/include" "-I$here/libc/yasos" "-I$tcc/include" -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_STATIC
+       -nostdlib -nostdinc "-I$here/libc/include" "-I$here/libc/musl/include" "-I$tcc/include" -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_STATIC
        -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_BACKTRACE=0 -DLIBTCCAPI=)
 # The compiler's own Makefile knows its files and their options: its lines for a build from nothing, with the
 # PC compiler's options taken out. Its sources in a copy, with one change: it folds sin(1) and the like with the

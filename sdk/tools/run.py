@@ -438,7 +438,12 @@ class Program:
         if n == 4:
             data = bytes(self.uc.mem_read(a[1], min(a[2], 4096)))
             if a[0] in (1, 2):
-                (sys.stdout if a[0] == 1 else sys.stderr).buffer.write(data)
+                if a[0] == 1:
+                    sys.stdout.buffer.write(data)
+                else:
+                    sys.stdout.flush()      # in the order in which it was written
+                    sys.stderr.buffer.write(data)
+                    sys.stderr.flush()
                 return len(data)
             return os.write(self.fd(a[0]), data)
         if n == 5:
