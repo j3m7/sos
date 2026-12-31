@@ -442,7 +442,27 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
     CHECK(resolved("/home/alice/s.sh") != NULL);
     CHECK(strstr(said, "is in a directory that isn't root's alone") != NULL);
     card_end();
+    // A directory of root's in it: the user may give its name to another.
+    card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice/a"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home/alice/a/b"), FS_OK);
+    put_as(0, 0644, "/home/alice/a/b/s.sh", "echo\n");
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh") == NULL);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);
+    CHECK(files_untrusted_why(&FS_ROOT, 1000, "/home/alice/a/b/s.sh") == NULL);     // for that user's own entry
+    const char *above = files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh");
+    CHECK(above && !strcmp(above, "is below a directory that isn't root's alone"));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home", 0777), FS_OK);
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh") != NULL);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home", 01777), FS_OK);
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/home/alice/a/b/s.sh") == NULL);
+    card_end();
     card();                                              // ... and none in a sticky one
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/inbox"), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/inbox", 01777), FS_OK);
     put_as(0, 0644, "/inbox/s.sh", "echo\n");
