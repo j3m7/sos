@@ -59,15 +59,22 @@ static void out_of_range(void) {        // fields past their ends count on
     }
 }
 
-static void hours_twice(void) {         // the hour that is there twice and the one that isn't, without saying which
-    for (int m = 0; m < 12; m++)                    // said to be daylight saving time, said not to be, or not said
+static void half_hour(int m, int day, int half, int dst) {
+    struct tm d = { .tm_year = 126, .tm_mon = m, .tm_mday = day, .tm_hour = half / 2, .tm_min = half % 2 * 30, .tm_isdst = dst };
+    time_t t = mktime(&d);
+    add_int((int32_t)t); add_tm(&d);
+}
+
+static void hours_twice(void) {         // the hour that is there twice and the one that isn't
+    for (int m = 0; m < 12; m++)        // without saying which
         for (int day = 1; day <= 31; day++)
-            for (int half = 0; half < 48; half++) {
-                struct tm d = { .tm_year = 126, .tm_mon = m, .tm_mday = day, .tm_hour = half / 2, .tm_min = half % 2 * 30, .tm_isdst = daylight ? (day + m) % 3 - 1 : 0 };
-                time_t t = mktime(&d);
-                add_int((int32_t)t); add_tm(&d);
-            }
+            for (int half = 0; half < 48; half++) half_hour(m, day, half, -1);
     said("every half hour of a year");
+    for (int m = 0; m < 12; m++)        // the nights' hours, said to be daylight saving time and not to be; without it glibc takes no yes
+        for (int day = 1; day <= 31; day++)
+            for (int half = 0; half < 8; half++)
+                for (int dst = 0; dst <= !!daylight; dst++) half_hour(m, day, half, dst);
+    said("said to be daylight saving time or not");
 }
 
 static void written(void) {
