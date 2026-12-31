@@ -42,12 +42,18 @@ typedef enum {
 // "?" for a number this image doesn't know.
 const char *loophold_name(unsigned part);
 
+// Reads, writes and syncs of the card that core 0 waited for (files/sdcard.c).
+typedef struct {
+    uint32_t calls, us, max_us;         // max_us: the longest of them
+} loophold_card_t;
+
 typedef struct {
     // This pass.
     uint8_t part, most_part;            // the part running, and the one that took longest so far
     bool expected, fault;               // the part running holds the loop on purpose; and met a fault
     uint32_t since_us;                  // when it began
     uint32_t most_us, held_us;          // the longest part, and all of them
+    loophold_card_t part_card, card;    // the card's share of the part running, and of held_us
     // The last pass over the limit.
     uint8_t last_part;
     uint32_t last_ms, last_min;         // how long the pass was, and when (minutes since boot)
@@ -69,12 +75,15 @@ void loophold_expected(loophold_t *h);
 // But something failed in it (a card that no longer answers): it counts after all, whichever came first.
 void loophold_fault(loophold_t *h);
 
+// A call to the card took `us`, in the part running. On core 0 only; between passes it doesn't count.
+void loophold_card(loophold_t *h, uint32_t us);
+
 // A pass ends: true when it was too long, which is then to be counted with loophold_line(). It runs
 // every pass, so it asks for no minutes: they cost a 64-bit division.
 bool loophold_end(loophold_t *h, uint32_t now_us);
 // Count that pass, `now_min` minutes after boot. True, with the line to log, unless its part had one in
 // the last LOOPHOLD_QUIET_MIN.
-#define LOOPHOLD_LINE 112
+#define LOOPHOLD_LINE 160
 bool loophold_line(loophold_t *h, uint32_t now_min, char line[LOOPHOLD_LINE]);
 
 // Was there such a pass in the last LOOPHOLD_WARN_MIN minutes? *ago: how many ago.
