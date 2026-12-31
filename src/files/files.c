@@ -1266,6 +1266,7 @@ typedef struct {
     fs_id_t dst_id;             // the directory it is copied to, once there: never copied itself
     bool dst_there;
     uint16_t mode[WALK_LEVELS]; // of the directories being walked
+    fs_id_t made[WALK_LEVELS];  // those with CP_MADE_DIR
     unsigned files, dirs;       // copied
     uint64_t bytes, t0;
 } cp_tree_t;
@@ -1490,8 +1491,10 @@ static void cp_tree_dir(shell_t *sh, cp_job_t *j, const fs_stat_t *st) {
         }
     }
     fs_stat_t to;
-    if (err == FS_OK && !t->dst_there && (err = fs_stat(who, j->dst_path, &to)) == FS_OK) {
-        t->dst_id = to.id;
+    if (err == FS_OK && (*mode || !t->dst_there) && (err = fs_stat(who, j->dst_path, &to)) == FS_OK) {
+        t->made[walk_depth(&t->walk) - 1] = to.id;
+        if (!t->dst_there)
+            t->dst_id = to.id;
         t->dst_there = true;
     }
     if (err != FS_OK) {
@@ -1525,7 +1528,14 @@ static __attribute__((noinline)) void cp_tree_next(shell_t *sh, cp_job_t *j) {
     case WALK_LEAVE: {
         uint16_t mode = t->mode[walk_depth(&t->walk)];
         if (mode & CP_MADE_DIR && (mode & 0700u) != 0700u && cp_tree_dst(j)) {
-            fs_err_t e = fs_set_mode(files_cred(sh), j->dst_path, mode & 0777u);
+            const fs_id_t *made = &t->made[walk_depth(&t->walk)];
+            fs_err_t e = fs_stat(files_cred(sh), j->dst_path, &st);
+            if (e == FS_OK && (st.id.ino != made->ino || st.id.gen != made->gen)) {     // another has its name now
+                cp_tree_refuse(sh, j, j->dst_path, "changed meanwhile: its mode is left as it is");
+                break;
+            }
+            if (e == FS_OK)
+                e = fs_set_mode(files_cred(sh), j->dst_path, mode & 0777u);
             if (e != FS_OK)
                 cp_tree_refuse(sh, j, j->dst_path, fs_strerror(e));
         }
