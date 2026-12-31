@@ -417,7 +417,8 @@ static bool clip_set(editor_t *ed, size_t from, size_t n) {
         ed->clip_cap = n ? n : 1;
     }
     ed->clip_len = n;
-    ed->undo_kind = EDITOR_UNDO_NONE;           // a cut's text, or a paste's, was the old one
+    if (ed->undo_kind != EDITOR_UNDO_DELETE)    // a cut's text, or a paste's, was the old one
+        ed->undo_kind = EDITOR_UNDO_NONE;
     return true;
 }
 
@@ -434,6 +435,30 @@ static void copy(editor_t *ed) {
     sel_clear(ed);
     snprintf(m, sizeof(m), "copied %s", size_words(to - from, w, sizeof(w)));
     editor_message(ed, m);
+}
+
+// Take [from, to) out, for Ctrl-Z to put back: `kind` is EDITOR_UNDO_CUT or _DELETE.
+static void take_out(editor_t *ed, unsigned char kind, size_t from, size_t to, bool at_end) {
+    delete(ed, from, to - from);
+    ed->cursor = from;
+    sel_clear(ed);
+    ed->undo_kind = kind;
+    ed->undo_done = false;
+    ed->undo_cursor_end = at_end;
+    ed->undo_pos = from;
+    ed->undo_len = to - from;
+}
+
+// Backspace, Delete or Ctrl-D: the selection goes, the clipboard stays. False if there is none.
+static bool delete_selection(editor_t *ed) {
+    size_t from, to;
+    char w[24], m[64];
+    if (!sel_range(ed, &from, &to))
+        return false;
+    take_out(ed, EDITOR_UNDO_DELETE, from, to, ed->cursor > ed->mark);
+    snprintf(m, sizeof(m), "deleted %s (Ctrl-Z undoes)", size_words(to - from, w, sizeof(w)));
+    editor_message(ed, m);
+    return true;
 }
 
 // Ctrl-K: the selection, or else the line the cursor is on (with its newline).
@@ -453,14 +478,7 @@ static void cut(editor_t *ed) {
     }
     if (!clip_set(ed, from, to - from))
         return;
-    delete(ed, from, to - from);
-    ed->cursor = from;
-    sel_clear(ed);
-    ed->undo_kind = EDITOR_UNDO_CUT;
-    ed->undo_done = false;
-    ed->undo_cursor_end = at_end;
-    ed->undo_pos = from;
-    ed->undo_len = to - from;
+    take_out(ed, EDITOR_UNDO_CUT, from, to, at_end);
     char w[24], m[64];
     snprintf(m, sizeof(m), "cut %s (Ctrl-U pastes, Ctrl-Z undoes)", size_words(to - from, w, sizeof(w)));
     editor_message(ed, m);
@@ -482,6 +500,15 @@ static void paste(editor_t *ed) {
     char w[24], m[64];
     snprintf(m, sizeof(m), "pasted %s", size_words(ed->clip_len, w, sizeof(w)));
     editor_message(ed, m);
+}
+
+// The text taken out is back: selected, as it was.
+static void put_selection_back(editor_t *ed) {
+    size_t pos = ed->undo_pos, end = pos + ed->undo_len;
+    ed->selecting = true;
+    ed->shift_sel = false;
+    ed->mark = ed->undo_cursor_end ? pos : end;
+    ed->cursor = ed->undo_cursor_end ? end : pos;
 }
 
 // Ctrl-Z on a replacement (#959): swap undo_new back for undo_old, or again the other way.
@@ -507,11 +534,33 @@ static void undo_replace(editor_t *ed) {
                                      : "replaced again");
 }
 
+// Ctrl-Z on a deleted selection. Its bytes are still where delete() left them, last in the gap: only
+// an insertion or a move of the gap writes there, and both are edits, which clear the record. So
+// it needs no memory, and the text that comes back always fits.
+static void undo_delete(editor_t *ed) {
+    size_t pos = ed->undo_pos, n = ed->undo_len;
+    if (ed->undo_done) {
+        take_out(ed, EDITOR_UNDO_DELETE, pos, pos + n, ed->undo_cursor_end);
+        editor_message(ed, "deleted again");
+        return;
+    }
+    ed->gap_end -= n;
+    ed->newlines += newlines_in(ed->buf + ed->gap_end, n);
+    ed->modified = true;
+    put_selection_back(ed);
+    ed->undo_done = true;
+    editor_message(ed, "undid the deletion (Ctrl-Z redoes it)");
+}
+
 // Ctrl-Z: undo the last cut or paste, or redo it once undone. The text at the record's place is
 // the clipboard's (or was taken out), since any other edit, and any copy, clears the record.
 static void undo(editor_t *ed) {
     if (ed->undo_kind == EDITOR_UNDO_NONE) {
-        editor_message(ed, "nothing to undo (only the last cut, paste or replacement, before any edit)");
+        editor_message(ed, "nothing to undo (only the last cut, paste, replacement or deleted selection)");
+        return;
+    }
+    if (ed->undo_kind == EDITOR_UNDO_DELETE) {
+        undo_delete(ed);
         return;
     }
     if (ed->undo_kind == EDITOR_UNDO_REPLACE) {
@@ -533,11 +582,8 @@ static void undo(editor_t *ed) {
         }
         ed->cursor = pos;
         insert(ed, ed->clip, n);
-        if (cut_rec) {                          // the selection as it was
-            ed->selecting = true;
-            ed->mark = ed->undo_cursor_end ? pos : pos + n;
-            ed->cursor = ed->undo_cursor_end ? pos + n : pos;
-        }
+        if (cut_rec)
+            put_selection_back(ed);
     } else {
         delete(ed, pos, n);
         ed->cursor = pos;
@@ -862,7 +908,7 @@ static editor_action_t handle_key(editor_t *ed, int key) {
     bool armed = ed->quit_armed;
     ed->quit_armed = false;
     prompt_message(&ed->prompt, "");
-    bool keep_col = false;
+    bool keep_col = false, edit = false;
     size_t len = editor_len(ed);
 
     // Shift + a movement: extend the selection (start one at the cursor); a movement without
@@ -876,10 +922,13 @@ static editor_action_t handle_key(editor_t *ed, int key) {
             sel_clear(ed);
         }
         key = plain;
+    } else if ((key == 0x7f || key == '\b' || key == KEY_DELETE || key == CTRL('D')) &&
+               delete_selection(ed)) {
+        key = -1;                               // done: no key's case below
     } else if (key == '\r' || key == '\t' || key == 0x7f || key == '\b' || key == KEY_DELETE ||
                key == CTRL('D') || (key >= 0x20 && key <= 0xff)) {
-        sel_clear(ed);                          // an edit: the selection and the undo go
-        ed->undo_kind = EDITOR_UNDO_NONE;
+        sel_clear(ed);                          // an edit: the selection goes, and the undo below
+        edit = true;
     }
 
     switch (key) {
@@ -892,8 +941,8 @@ static editor_action_t handle_key(editor_t *ed, int key) {
             ed->selecting = true;
             ed->shift_sel = false;
             ed->mark = ed->cursor;
-            editor_message(ed, "mark set: move to select; Ctrl-K cuts, Ctrl-C copies, Ctrl-G "
-                               "cancels");
+            editor_message(ed, "mark set: move, then Ctrl-K cuts, Ctrl-C copies, Del deletes; "
+                               "Ctrl-G cancels");
         }
         return EDITOR_NONE;
     case CTRL('G'):
@@ -1008,6 +1057,8 @@ static editor_action_t handle_key(editor_t *ed, int key) {
         }
         break;
     }
+    if (edit && editor_len(ed) != len)          // not if it was refused, or had nothing to delete
+        ed->undo_kind = EDITOR_UNDO_NONE;
     if (!keep_col)
         ed->want_stale = true;
     return EDITOR_NONE;
