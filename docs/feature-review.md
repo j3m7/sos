@@ -600,8 +600,7 @@ Keep one SSH session open beside the console.
    You should see: both refused: only the console changes `/var/conf` and `/sys`.
 6. **[host]** `scp r.bin $B:/review/r.bin`, then `scp $B:/review/r.bin r3.bin && sha256sum r3.bin`
    You should see: both copies complete with nothing else printed, and the hash from step 1.
-   (`scp -O`, the old protocol, fails with `exec request failed on channel 0`: SOS refuses exec
-   requests.)
+   (`scp -O`, the old protocol, fails: SOS's own `scp` has no `-t`.)
 7. **[host]** `touch -d '2020-02-03 04:05:06 UTC' r.bin && scp -p r.bin $B:/review/r.bin`, then
    **[console]** `ls -l /review`
    You should see: `r.bin` dated `Feb  3  2020 UTC`, or the same moment in the board's zone

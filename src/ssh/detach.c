@@ -34,7 +34,7 @@ bool detach_login_matches(const ssh_shell_t *s, uint16_t uid, const uint8_t *key
 }
 
 bool detach_wanted(const ssh_shell_t *s) {
-    return shell_worth_keeping(&s->sh);     // full-screen programs too: they redraw on attach
+    return !s->exec && shell_worth_keeping(&s->sh);     // full-screen programs too: they redraw on attach
 }
 
 ssh_shell_t *detach_get(unsigned n) {
