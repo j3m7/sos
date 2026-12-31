@@ -10,7 +10,9 @@
 #include "core/core1_places.h"
 #include "core/core1_user.h"
 #ifdef SOS_BOX_TEST
+#if SOS_HAVE_FILES
 #include "files/unz_wrong.h"
+#endif
 #include "native/box.h"
 #include "native/box_user.h"
 #endif
@@ -50,7 +52,7 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
-#if defined(CORE1_USER) && defined(SOS_BOX_TEST)
+#if defined(CORE1_USER) && defined(SOS_BOX_TEST) && SOS_HAVE_FILES
     if (argc == 3 && !strcmp(argv[1], "unpack") && unz_wrong_set(argv[2]))      // the decoder for the next commands
         return;
     if (argc == 2 && !strcmp(argv[1], "unpack")) {
