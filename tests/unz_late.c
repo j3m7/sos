@@ -140,6 +140,11 @@ static bool start(unz_t *u, bool raw) {
 size_t unz_heap_sram(void) { return gz_heap_sram(); }
 bool unz_init(unz_t *u) { return start(u, false); }
 bool unz_init_raw(unz_t *u) { return start(u, true); }
+bool unz_init_apart(unz_t *u, const struct shell *sh, const char *cmd) {
+    (void)sh, (void)cmd;
+    return start(u, false);
+}
+size_t unz_heap_apart(void) { return unz_heap_sram(); }
 
 unz_result_t unz_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap,
                       size_t *out_len) {

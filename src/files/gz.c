@@ -42,6 +42,15 @@ static void *win_alloc(void *opaque, unsigned items, unsigned size) {
         g->window_lent = true;
         return g->window;
     }
+    if (g->pool) {
+        if (size && items > SIZE_MAX / 2 / size)
+            return NULL;
+        size_t n = ((size_t)items * size + 7) & ~(size_t)7;
+        if (n > g->pool_left)
+            return NULL;
+        g->pool_left -= n;
+        return g->pool + g->pool_left;      // from its end, so that `pool` stays
+    }
     return gz_zalloc(NULL, items, size);
 }
 
@@ -51,7 +60,8 @@ static void win_free(void *opaque, void *p) {
         g->window_lent = false;             // freed with the decoder, in gz_end()
         return;
     }
-    gz_zfree(NULL, p);
+    if (!g->pool)
+        gz_zfree(NULL, p);
 }
 
 static bool fail(gz_t *g, const char *why) {
@@ -74,10 +84,18 @@ static const char *zlib_error(const gz_t *g, int r) {
     return g->z.msg;
 }
 
-static bool start(gz_t *g, bool raw) {
+static void window_free(gz_t *g) {
+    if (g->window && !g->pool)
+        gz_zfree(NULL, g->window);
+    g->window = NULL;
+}
+
+static bool start(gz_t *g, bool raw, void *window, void *pool, size_t pool_len) {
     memset(g, 0, sizeof(*g));
     g->raw = raw;
-    g->window = gz_zalloc(NULL, GZ_WINDOW, 1);
+    g->pool = pool;
+    g->pool_left = pool_len & ~(size_t)7;
+    g->window = pool ? window : gz_zalloc(NULL, GZ_WINDOW, 1);
     if (!g->window)
         return fail(g, "out of memory");
     g->z.zalloc = win_alloc;
@@ -85,8 +103,7 @@ static bool start(gz_t *g, bool raw) {
     g->z.opaque = g;
     // A window of up to 32 KB; gzip only, or (negative) deflate data alone.
     if (inflateInit2(&g->z, raw ? -15 : 15 + 16) != Z_OK) {
-        gz_zfree(NULL, g->window);
-        g->window = NULL;
+        window_free(g);
         return fail(g, "out of memory");
     }
     g->inited = true;
@@ -96,20 +113,22 @@ static bool start(gz_t *g, bool raw) {
 }
 
 bool gz_init(gz_t *g) {
-    return start(g, false);
+    return start(g, false, NULL, NULL, 0);
 }
 
 bool gz_init_raw(gz_t *g) {
-    return start(g, true);
+    return start(g, true, NULL, NULL, 0);
+}
+
+bool gz_init_in(gz_t *g, bool raw, void *window, void *pool, size_t pool_len) {
+    return start(g, raw, window, pool, pool_len);
 }
 
 void gz_end(gz_t *g) {
     if (g->inited)
         inflateEnd(&g->z);
     g->inited = false;
-    if (g->window)
-        gz_zfree(NULL, g->window);
-    g->window = NULL;
+    window_free(g);
     g->window_lent = false;
 }
 

@@ -41,7 +41,8 @@ typedef struct {
     core1_span_t code;                  // the code that runs from RAM: read, execute. May be empty
     core1_span_t reads;                 // the statics a task reads, which core 0 writes: read only
     core1_span_t told;                  // its own memory that core 0 writes: read only. May be empty
-    core1_span_t statics;               // the statics core 1 writes: read, write
+    core1_span_t statics;               // the statics core 1 writes: read, write.
+    bool no_statics;                    // it has none, and `statics` is empty: a service
     core1_span_t stack;                 // the task's part of core 1's stack: read, write
     core1_span_t block;                 // its SRAM block: read, write
     core1_span_t arena;                 // its arena: read, write. Empty: none of its own (it is in the block's piece)
@@ -82,6 +83,7 @@ typedef enum {
     CORE1_USER_FINE,
     CORE1_USER_BAD_STACK,               // a call with its stack pointer outside its part of the stack
     CORE1_USER_BAD_CALL,                // a call the runner doesn't know
+    CORE1_USER_LEFT,                    // a service ended by itself: it works until core 0 ends it
     CORE1_USER_BAD_CHIP,                // core 1's security settings aren't the expected ones
     CORE1_USER_FAULTED,                 // fault_taken() (core/fault.h) says at what
     CORE1_USER_CUT,                     // core 0 had it taken off core 1 (core1_place_t.mark)
@@ -89,6 +91,7 @@ typedef enum {
 
 typedef struct {
     uint32_t calls;                     // the task's supervisor calls
+    volatile uint32_t wakes;            // of them, how often it said that there is something for core 0
     uint32_t clear_us;                  // clearing its arena before the start, the others' turns meanwhile too
     uint32_t status;                    // r0 at its end: a test program's (native/box_user.c)
     uint32_t ticks;                     // ticks whose function it was made to run
@@ -115,10 +118,12 @@ typedef struct {
     const volatile uint32_t *(*taken)(const core1_mem_t *mem);
 
     // Core 1's.
+    volatile uint32_t room_after;       // ROOM: what it was given, before the place's `waiting` says so
     volatile uint32_t end;              // core1_user_end_t, once the place is over
     fault_info_t fault;                 // CORE1_USER_FAULTED: at what
     core1_user_stats_t stats;
     box_regs_t regs;                    // while it stands still
+    bool serves;                        // a service: WAKE and ROOM are all it may call
     uint32_t line_told;                 // the last line it was told of
     volatile bool painted;              // its stack is filled with a pattern: how deep it goes can be seen
     bool busy;                          // its tick's function runs: one at a time

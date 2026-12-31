@@ -54,6 +54,8 @@ typedef struct {
     bool inited;            // inflateInit2() succeeded: gz_end() must free it
     bool window_lent;       // `window` is zlib's now (until it frees it)
     void *window;           // GZ_WINDOW bytes, taken by gz_init(), lent to zlib
+    uint8_t *pool;          // gz_init_in(): zlib's other memory comes from here, and nothing from the heap
+    size_t pool_left;
     bool trailing_zeros;    // zero bytes followed the last member (GNU: "ignoring trailing zeros")
     unsigned members;       // members decoded completely
     uint64_t in_total;      // input bytes taken
@@ -69,6 +71,10 @@ bool gz_init(gz_t *g);
 // ends in GZ_ENDED with the input after it not taken. Its CRC-32 and length are the caller's to
 // check. gz_reset() starts the next stream.
 bool gz_init_raw(gz_t *g);
+
+// Either of them, with memory of the caller's and none of the heap: the window (GZ_WINDOW bytes) and a pool for the rest, aligned
+// to 8. gz_end() gives nothing back then. "out of memory" if the pool is too small.
+bool gz_init_in(gz_t *g, bool raw, void *window, void *pool, size_t pool_len);
 
 // Decode from (*in, *in_len) into out (out_cap bytes, at least 1). Takes input until it has all
 // been taken, `out` is full or an error is found; advances *in and *in_len past what it took and

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // gunzip, zcat and gzip (docs/design/archives.md §5): gzip files on the card, decoded by
-// files/unz.h (zlib's inflate) and made by files/gzw.h (zlib's deflate) as shell jobs.
+// files/unz.h (zlib's inflate; on the Plus 2 W a service on core 1) and made by files/gzw.h (zlib's deflate) as shell jobs.
 //
 // Each step does a bounded amount of work for STEP_US: a 4 KB read from the card, inflate or
 // deflate into a 4 KB buffer, or that buffer's write (gunzip: to <name>.part; gzip: to
@@ -23,7 +23,7 @@
 // decode (GZ_HEAP), ~54 KB to encode (GZW_HEAP). The job stays in SRAM even on a board with PSRAM:
 // it holds the coder's state, touched for every byte (psram.md §5, §8.1). The decoder's 32 KB
 // window goes to the pool on such a board (gz.h), so the check counts only what lands in SRAM
-// (unz_heap_sram()); the encoder stays in SRAM (gzw.c).
+// (unz_heap_apart()); the encoder stays in SRAM (gzw.c).
 // Refused when that would leave less than HEAP_KEEP free, so time sync, a TLS handshake and an
 // `http` request still fit; and one at a time across the shells (files/bigjob.h).
 
@@ -234,26 +234,26 @@ static bool output_names(shell_t *sh, gzjob_t *j) {
 }
 
 // Set up the decoder or encoder: all of zlib's heap, taken at once.
-static bool init_coder(gzjob_t *j) {
-    j->coder_ready = j->gzip ? gzw_init(&j->gzw, j->level) : unz_init(&j->unz);
+static bool init_coder(shell_t *sh, gzjob_t *j) {
+    j->coder_ready = j->gzip ? gzw_init(&j->gzw, j->level) : unz_init_apart(&j->unz, sh, j->cmd);
     return j->coder_ready;
 }
 
 // Ready the decoder or encoder for the file just opened (or the pipe): the one start() set up
-// for the first file; for a later one gunzip's decoder starts again, and gzip's encoder (freed at
-// each file's end) or a decoder that is gone is made new, after the heap check start() made, made
+// for the first file; for a later one gunzip's decoder on core 0 starts again, and gzip's encoder (freed at
+// each file's end) or a decoder on core 1 (each is for one file, unz.h) is made new, after the heap check start() made, made
 // again (#761).
 static bool start_coder(shell_t *sh, gzjob_t *j) {
     if (!j->coder_ready && (j->gzip || !unz_reset(&j->unz))) {
         if (!j->gzip)
             unz_end(&j->unz);
-        size_t need = j->gzip ? gzw_heap() : unz_heap_sram();
+        size_t need = j->gzip ? gzw_heap() : unz_heap_apart();
         bool room = heap_admits(need + HEAP_KEEP);
         size_t free_now = heap_free();
         char why[96];
         snprintf(why, sizeof(why), "not enough memory: needs %u KB and keeps %u KB free; %u KB "
                  "free", (unsigned)(need / 1024), HEAP_KEEP / 1024, (unsigned)(free_now / 1024));
-        bool ok = room && init_coder(j);
+        bool ok = room && init_coder(sh, j);
         if (!ok) {
             j->open = true;
             file_failed(sh, j, !room ? why
@@ -566,7 +566,7 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         shell_job_failed(sh);
         return;
     }
-    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : unz_heap_sram());
+    size_t need = sizeof(gzjob_t) + (gzip ? gzw_heap() : unz_heap_apart());
     bool room = heap_admits(need + HEAP_KEEP);
     size_t free_now = heap_free();
     if (!room) {
@@ -588,12 +588,13 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
     gzjob_t *j = heap_zalloc(HEAP_FILES, sizeof(*j));
     char **names = j ? copy_names(from_pipe ? 1 : n, from_pipe ? pipe_name : files) : NULL;
     if (j) {
+        j->cmd = cmd;
         j->gzip = gzip;
         j->level = level;
     }
     // zlib's heap is taken now, after the check above, not at the first step: a command started
     // after this one in the same line (run_chain() starts them all first) sees it gone (#761).
-    if (!names || !init_coder(j)) {
+    if (!names || !init_coder(sh, j)) {
         const char *why = !names ? "out of memory" : gzip ? j->gzw.error : j->unz.error;
         if (names)
             heap_release(HEAP_FILES, (void *)names);
@@ -604,7 +605,6 @@ static void start(shell_t *sh, const char *cmd, bool keep, bool force, int level
         return;
     }
     j->big = shell_job_owner(sh);
-    j->cmd = cmd;
     j->to_out = to_out || from_pipe;
     j->from_pipe = from_pipe;
     j->keep = keep || j->to_out;            // -c never deletes its input

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What takes turns on core 1, up to four (docs/design/two-programs.md §2, §3): programs, so far. To core/core1.c they are one task;
+// What takes turns on core 1 (docs/design/two-programs.md §2, §3): up to four programs or scripts, and services of the
+// firmware's own, each in a place that it brings along (docs/design/service-places.md §3). To core/core1.c they are one task;
 // each has a place here, with a small stack for the privileged code that serves its calls (native/run_core1.c). Where
 // that code waits, it hands core 1 to another place, and core 1 sleeps only when all wait. Plus 2 W only.
 //
@@ -19,6 +20,7 @@
 #include "core/core1_mem.h"
 #include "core/core1_mpu.h"
 #include "core/core1_regions.h"
+#include "core/core1_stoprule.h"
 #include "core/meter.h"
 
 #define CORE1_PLACES       4u           // each costs 1 KB of RAM, and about 10 KB more while its program runs
@@ -37,7 +39,9 @@ typedef struct {                        // code that stands still: its other reg
 } core1_stand_t;
 
 typedef struct core1_place core1_place_t;
+struct core1_held;
 struct core1_place {
+    struct core1_held *held;            // core 0's alone: what it knows of it (below)
     // Core 0 writes these before CORE1_START, and nothing of it but `stop`, `news` and `mark` until CORE1_DONE.
     void (*entry)(core1_place_t *p);    // on core 1, on the place's own stack; returns when its program is over
     void *arg;
@@ -155,6 +159,8 @@ typedef struct {
     uint32_t (*beats)(void *of);        // the progress what runs in it has counted itself
     const char *beat;                   // what those are, as core1_kind_t's
     void (*kill)(void *of);             // `kill` was asked, and the stop comes next; NULL: nothing to note
+    void (*watch)(void *of);            // at each look of core 0's loop while it runs; NULL: nothing to see to
+    bool leaves;                        // it never looks at a stop: it is taken off core 1 at once
 } core1_place_kind_t;
 
 typedef struct {
@@ -163,6 +169,19 @@ typedef struct {
     uint32_t id;                        // core/runid.h
     void *of;
 } core1_place_job_t;
+
+// What core 0 knows of a place, and core 1 never looks at.
+typedef struct core1_held {
+    core1_mem_t mem;                    // block NULL: the place is free
+    core1_place_job_t job;
+    uint64_t started_us;
+    core1_stop_t stopping;              // what it has shown since it was asked to stop
+    core1_ring_t ring;                  // core 1 was rung for, to leave its program
+    core1_stop_verdict_t rung_for;      // ... and why
+    // One that was brought along.
+    core1_place_t *next;                // the list of those
+    bool brought, ending;               // `ending`: nobody has it any more, and its memory goes once it is over
+} core1_held_t;
 
 // Core 1 is the places' now.
 bool core1_places_on(void);
@@ -173,10 +192,24 @@ bool core1_places_ending(void);
 // A free place and its memory, and core 1's stack if this is the first, for its client to lay out before
 // core1_place_start(): NULL when there is none, no memory, or the task is stopping. core1_place_give() gives it back,
 // whether what it is for ran (DONE) or never started.
+// Start it before anyone else can ask for one: an ask that fails gives core 1's stack back as long as core 1 has nothing
+// to do, and a place in it that waits for its start would be left with the old address.
 core1_place_t *core1_place_take(const core1_mem_want_t *want);
 const core1_mem_t *core1_place_memory(const core1_place_t *p);
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job);
 void core1_place_give(core1_place_t *p);
+
+// A place that a service brings along (service-places.md §3): its record and the runner's stack lie at the start of the
+// memory's `priv`, which is closed to it, and core1_place_priv() is what `want->priv` asked for. It takes none of the
+// shared places. NULL: as core1_place_take(), or CORE1_BROUGHT have one.
+#define CORE1_BROUGHT      (CORE1_SLOTS - CORE1_PLACES)
+core1_place_t *core1_place_bring(const core1_mem_want_t *want);
+void *core1_place_priv(const core1_place_t *p);
+const char *core1_place_bring_refusal(void);            // as core1_places_refusal()
+size_t core1_place_bring_sram(const core1_mem_want_t *want);    // what it takes now, with core 1's stack if that isn't there
+// At any moment, instead of core1_place_give(): it is taken off core 1, and nobody has it any more. Its memory goes at once,
+// or from core 0's loop when core 1 needs longer than a moment.
+void core1_place_end(core1_place_t *p);
 
 bool core1_place_running(const core1_place_t *p);       // started, and not over
 void core1_place_stop(core1_place_t *p);

@@ -160,6 +160,9 @@ repairs)
     w the-look-on-the-way-in core1_box.c $'"bne 7f\\n"' ''
     w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
     test=script_end
+    w a-services-calls core1_user.c 'if (u->serves && what != CALL_WAKE && what != CALL_ROOM)' 'if (0)'
+    w a-services-end core1_user.c 'u->serves ? CORE1_USER_LEFT : CORE1_USER_FINE' 'CORE1_USER_FINE'
+    w the-count-of-wakes core1_user.c 'u->stats.wakes++;' ''
     w the-mark-at-a-prompt core1_user.c $'while (!p->mark) {\n        bool leave' $'for (;;) {\n        bool leave'
     w the-mark-in-a-wait core1_user.c 'while (!p->mark && (*at' 'while ((*at'
     w the-mark-in-a-sleep core1_user.c 'while (!p->mark && !p->stop && time' 'while (!p->stop && time'
