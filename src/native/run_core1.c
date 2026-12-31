@@ -190,7 +190,7 @@ static bool clear(core1_place_t *p, uint32_t at, uint32_t end) {
 static native_end_t run(core1_place_t *p, native_task_t *t) {
     native_end_t end;
     const load_t *l = &t->at;
-    if (!box_sau_ok(NULL))
+    if (!box_sau_ok(NULL) || !box_faults_ok())
         return NATIVE_BAD_CHIP;
     // What the last user left. The code region is core 0's to clear: it is read-only here already, for
     // this code too.
