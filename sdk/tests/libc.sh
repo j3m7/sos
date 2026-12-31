@@ -130,7 +130,10 @@ done
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"
 cp libc/musl/private/fenv.h "$work/inc/"
-grep '^#define [hw]' libc/musl/private/features.h > "$work/inc/pc.h"
+cat > "$work/inc/pc.h" << 'END'
+#define hidden __attribute__((visibility("hidden")))
+#define weak_alias(old, new) extern __typeof(old) new __attribute__((weak, alias(#old)))
+END
 : > "$work/inc/fp_arch.h"
 pc=(gcc -w -O1 -fno-builtin -ffp-contract=off "-I$work/inc" -Ilibc/include -include "$work/inc/pc.h")
 for c in libc/musl/*.c libc/math_small.c; do echo "$c"; done |
