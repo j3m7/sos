@@ -176,6 +176,13 @@ copy B:       | table, variables | heap ... | stack | arguments |
 - **Two paths with the same content** share a part, if both pass. The bytes are the same, so it makes no difference to either program.
 - **What a user can learn:** that somebody runs a program, which `ps` says anyway, and the hash of a file that they may be able to run but not read. With a shared cache line, one program could also time which code of the other has just run. That is possible in part today, as all programs share the 16 KB cache. Passwords and TLS keys are handled in the firmware, not in these programs' code. A program that computes with a secret of its own should know it.
 
+**The directories above the file: for a program's code they don't matter, for a library they do.** The check of step 2 asks for both all the same.
+- **A program's own code:** the hash is over the bytes read from the open file, and that file is root's. Who can write a directory above it can only put another of root's files under that name, by a rename or a link. The starter has named the file, runs what it holds, and would do so without sharing too. Nobody else's program is touched.
+- **A library:** here the starter hasn't named the file, the program has. Who can write `/lib` or `/` could put an older library of root's there, one with a mistake that is known, and root's next program would run it. The owner and the hash are right then, and only the directories speak against it.
+- **Why both all the same:** it is one function, and the stricter answer costs a program only the sharing. It reads a few directories more at each start. If that shows in the 50 ms, the program's half can go without a loss of safety, but not the library's.
+
+**What a user built in their home isn't shared,** not even two copies started by the same user. It would be safe, as the hash decides. But the rule "only what root alone can write" is one sentence, and nobody has to ask what a user might do with a part. The manual of `native` says so, and the way: root installs it for all, `sudo pkg install ./<archive>.tgz` (`--unsigned` if no key signed it), or copies the file to `/var/bin`.
+
 **When a start or a program is cut off:**
 
 | When | What happens |
@@ -327,10 +334,10 @@ After an update of `mail` that `alice` still runs from before:
 - **The number is that of `ps`,** so `kill 104` works from here as well.
 - **What isn't shared isn't in the list.** The code of such a program counts in its MEMORY in `ps`. For all others MEMORY is what each has for itself. So `ps` and the last line of `lslib` add up to what programs take.
 - **Nothing there:** "nothing is shared". A test of a board can look for that at its end.
-- **A path is shown as `ps` shows it:** cut to 95 bytes, control characters made harmless. Whose program it isn't sees the name without the directories; who started it, and root, see the path. For the part's own line it is enough to be one of its users.
+- **A path is shown as `ps` shows it:** cut to 95 bytes, control characters made harmless. **Everybody sees the whole path under the system's places** (`/var/bin`, `/var/lib`, `/var/apps`, `/lib`). Of a program that lies elsewhere, in a home or in `/root`, others see the name without the directories; who started it, and root, see the path. For the part's own line it is enough to be one of its users. The rule goes by the path alone, so no line needs the card for it.
 - **A part being loaded** is in the list too, as its memory is taken: "-" for the hash, and "(being loaded)".
 
-**Everybody sees the whole list,** with all programs' and users' names (the user, 2026-12-31). Arguments are never shown. The examples above are what root sees.
+**Everybody sees the whole list,** with all programs' and users' names (the user, 2026-12-31). Arguments are never shown.
 
 **Other forms, not proposed:**
 - *`lsof`:* its FD column has the right words (`txt` a program's code, `mem` a library, `DEL` a replaced one). But who types it expects all open files, and each part's size would come once for each user of it.
