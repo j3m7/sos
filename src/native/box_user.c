@@ -51,6 +51,13 @@ PROG(clean, "orr r4, r5\n orr r4, r6\n orr r4, r7\n orr r4, r8\n orr r4, r9\n or
             "vmov r5, r6, d15\n orr r4, r5\n orr r4, r6\n vmrs r5, fpscr\n orr r4, r5\n"
             "add r1, r0\n1: cmp r0, r1\n bhs 2f\n ldr r5, [r0], #4\n orr r4, r5\n b 1b\n"
             "2: cbz r4, 3f\n" LEAK "3:" EXIT(0))
+// ... nor in its stack, which has the runner's pattern, but for the top, where an interrupt's frame may have been; nor in the variables
+// that every script has at the same addresses, whoever had them last. r3 is near the stack's start.
+PROG(clean_own, "ldr r5, =0x5a5aa5a5\n mov r6, sp\n sub r6, #256\n"
+                "1: cmp r3, r6\n bhs 2f\n ldr r7, [r3], #4\n cmp r7, r5\n bne 5f\n b 1b\n"
+                "2: ldr r0, =__core1_statics_start\n ldr r1, =__core1_statics_end\n"
+                "3: cmp r0, r1\n bhs 4f\n ldr r7, [r0], #4\n cmp r7, #0\n bne 5f\n b 3b\n"
+                "4:" EXIT(0) "5:" LEAK)
 // The clock goes on, and a call keeps what it must: r4 to r11, the floating point registers, the stack
 // pointer.
 PROG(clock, "mov r11, sp\n movs r4, #44\n movs r5, #55\n mov r8, #88\n vmov s0, r4\n vmov s15, r5\n"
@@ -176,6 +183,7 @@ P(overflow) P(limit) P(sp_svc) P(sp_svc_fp) P(sp_wait) P(sp_wait_fp) P(undef) P(
 
 static const u_prog_t progs[] = {
     OWN(clean, U_EXITS), OWN(clock, U_EXITS), OWN(sleep, U_EXITS), OWN(calls, U_EXITS),
+    {"clean_own", box_u_clean_own, U_EXITS, 0, T_STACK_LOW, false, false, APART, 0},
     OWN(rd_image, U_EXITS), OWN(run_image, U_EXITS), OWN(doubles, U_EXITS), OWN(rd_own, U_EXITS),
     {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false, APART, 0},
     OWN(bad_call, U_REFUSED), OWN(tick_stray, U_REFUSED), OWN(line_stray, U_REFUSED),
