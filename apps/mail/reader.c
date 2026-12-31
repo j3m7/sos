@@ -397,7 +397,7 @@ static bool sync_waits(void *arg, bool key_there) {
         strcpy(words + n, ", q stops it");
     uint64_t now = view_now_us();
     if (!key_there && (now - job.shown < PROGRESS_US || !strcmp(words, job.words)))
-        return job.quit;                        // nothing to show or to ask core 0 for
+        return job.quit || trouble;             // nothing to show or to ask core 0 for
     job.shown = now;
     strcpy(job.words, words);
     list_set_status(&list, words);
@@ -954,6 +954,7 @@ const char *reader_run(const char *mail, const char *name) {
     open_row(0);
     if (view_open() < 0)
         return errno == ENOTTY ? "it needs a terminal" : strerror(errno);
+    view_ctrl_c_ends();
     for (int go_on = 0; go_on != LEAVE;) {
         show_status();
         int key = view_key(&list.scr, list_busy(&list) ? 0 : -1);

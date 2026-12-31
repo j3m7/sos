@@ -33,13 +33,15 @@ typedef struct lscr {
     bool key_asked;                     // a key request is waiting, until key_until (0: no limit)
     uint64_t key_until;
     bool closing;                       // the task closed it, or it ended
-    bool interrupted;                   // Ctrl-C on it: the task ends as a Ctrl-C ends one
+    int ended_by;                       // the key that ends the task (taskscreen_ended_by())
+    bool ctrl_c;                        // one came, and the task hasn't taken it
+    uint64_t ctrl_c_at, ctrl_c_served;  // ... when, and ops->served_us() then
     uint32_t dropped;                   // bytes printed while it was open
 } lscr_t;
 
 static lscr_t *views;                   // of the open screens, but for forgotten ones
-static const void *cut_job;             // the last view to go was this job's, and Ctrl-C closed it
-static bool cut;
+static const void *cut_job;             // the last view to go was this job's
+static int cut_by;                      // ... and this key closed it, or 0
 
 static lscr_t *view_of(const void *job) {
     lscr_t *s = views;
@@ -70,8 +72,8 @@ void taskscreen_forget(const void *job) {
 }
 
 // The host calls `then` in the step that freed the view, so no other view goes in between.
-bool taskscreen_interrupted(const void *job) {
-    return cut && cut_job == job;
+int taskscreen_ended_by(const void *job) {
+    return cut_job == job ? cut_by : 0;
 }
 
 static void put16(uint8_t *p, unsigned v) {
@@ -104,14 +106,28 @@ static void lscr_cursor(void *ctx, int *row, int *col, bool *shown) {
         *row = *col = 1;
 }
 
+static void end_by(fshost_t *h, lscr_t *s, int key) {
+    if (s->ops->there(s->job))
+        s->ended_by = key;
+    fshost_close(h, 0);
+}
+
+// The time that the task has for it begins.
+static void ctrl_c_waits(lscr_t *s) {
+    s->ctrl_c = true;
+    s->ctrl_c_at = time_us_64();
+    s->ctrl_c_served = s->ops->served_us(s->job);
+}
+
 static void lscr_key(fshost_t *h, void *self, int key) {
     lscr_t *s = self;
-    if (key == 0x03) {                  // Ctrl-C: the task stops, as anywhere else
-        if (s->ops->there(s->job))
-            s->interrupted = true;
-        fshost_close(h, 0);
+    bool own_ctrl_c = s->ops->served_us;
+    if (key == (own_ctrl_c ? 0x1c : 0x03)) {
+        end_by(h, s, key);
         return;
     }
+    if (key == 0x03 && !s->ctrl_c && s->ops->there(s->job))
+        ctrl_c_waits(s);
     if (key == 0x0c) {                  // Ctrl-L: drawn again, the size asked again
         screen_invalidate(&s->scr);
         fshost_ask_size(h);
@@ -129,6 +145,14 @@ static void lscr_resize(void *self, int rows, int cols) {
     if (s->opened && (s->scr.rows != was_rows || s->scr.cols != was_cols))
         lsv_resized(&s->v);
     s->sized = true;
+}
+
+// How long until the Ctrl-C that the task doesn't take ends it, at the earliest. Not while core 0 works for it: a slow
+// save is no hang.
+static uint64_t ctrl_c_left(const lscr_t *s, uint64_t now) {
+    uint64_t served = s->ops->served_us(s->job) - s->ctrl_c_served, gone = now - s->ctrl_c_at;
+    gone = gone > served ? gone - served : 0;
+    return gone < TASKSCREEN_CTRL_C_US ? TASKSCREEN_CTRL_C_US - gone : 0;
 }
 
 // The task's request to the open screen, if one waits. Returns when the step is next due.
@@ -166,6 +190,10 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         uint32_t keys[SOS_SCREEN_KEYS_MAX];
         uint32_t fit = (uint32_t)((r.room - SIZE_BYTES) / sizeof(uint32_t));
         int n = lsv_take(&s->v, keys, fit < SOS_SCREEN_KEYS_MAX ? (int)fit : SOS_SCREEN_KEYS_MAX);
+        if (s->ctrl_c && !lsv_has_key(&s->v, 0x03))
+            s->ctrl_c = false;
+        else if (s->ctrl_c && n)                // it is behind those: the task is at its keys
+            ctrl_c_waits(s);
         screen_size_out(s, r.data);
         memcpy(r.data + SIZE_BYTES, keys, (size_t)n * sizeof(uint32_t));
         s->ops->answer(s->job, n, (uint32_t)(SIZE_BYTES + (uint32_t)n * sizeof(uint32_t)));
@@ -216,12 +244,20 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
         }
         return FSHOST_NOW;
     }
-    return lscr_serve(h, s, now);
+    uint64_t due = lscr_serve(h, s, now);
+    if (!s->ctrl_c || s->closing)
+        return due;
+    uint64_t left = ctrl_c_left(s, now);
+    if (!left) {
+        end_by(h, s, 0x03);
+        return FSHOST_NOW;
+    }
+    return due == FSHOST_NONE || due > now + left ? now + left : due;
 }
 
 static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
-    if (s->dropped && !cancel && !s->interrupted && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
+    if (s->dropped && !cancel && !s->ended_by && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
                    s->name, (unsigned long)s->dropped);
 }
@@ -229,20 +265,15 @@ static void lscr_stop(fshost_t *h, void *self, bool cancel) {
 static void lscr_free(void *self) {
     lscr_t *s = self;
     unlink_view(s);
-    cut = s->interrupted;
+    cut_by = s->ended_by;
     cut_job = s->job;
     lsv_free(&s->v);
     heap_release(HEAP_EDIT, s);
 }
 
-static const fsview_ops_t lscr_ops = {
-    .ctrl_c_first = true,
-    .key = lscr_key,
-    .step = lscr_step,
-    .resize = lscr_resize,
-    .stop = lscr_stop,
-    .free = lscr_free,
-};
+#define LSCR_OPS(ends) { .ctrl_c_first = (ends), .key = lscr_key, .step = lscr_step, .resize = lscr_resize, \
+                         .stop = lscr_stop, .free = lscr_free }
+static const fsview_ops_t ctrl_c_ends = LSCR_OPS(true), ctrl_c_is_a_key = LSCR_OPS(false);
 
 bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const char *name) {
     fshost_t *h = fshost_new();
@@ -259,6 +290,6 @@ bool taskscreen_start(shell_t *sh, const taskscreen_ops_t *ops, void *job, const
     s->next = views;
     views = s;
     fshost_then(h, ops->then, job);
-    fshost_run(h, sh, &lscr_ops, s, &s->scr, NULL);
+    fshost_run(h, sh, ops->served_us ? &ctrl_c_is_a_key : &ctrl_c_ends, s, &s->scr, NULL);
     return true;
 }

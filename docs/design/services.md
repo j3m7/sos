@@ -121,6 +121,8 @@ Core 0 is about 1 % busy at rest (*board*). Later it could run processes in that
 
 Missing for it, and left for a note of its own: core 0's own protection table back in place before the loop goes on, and for its interrupts meanwhile; an interrupt that ends the turn; a fault that ends the process and not the board; what it costs in power.
 
+**A rule for new code** (2026-12-31): code for programs and services doesn't assume that it runs on core 1, unless there is a good reason, which a comment gives. What to look at is whose turn it is, the floating-point unit and its settings, since core 0's firmware computes with it too, the fault handlers and the interrupts of a core.
+
 ## 8. What comes from processes.md
 
 [processes.md](processes.md) is on hold. **Taken from it:** how core 0 reaches a process's memory (§3.1), the web server's rights (§4), SSH (§6.1), card jobs that give way themselves (§7.1), what core 0 needs to run a process (§7.2).

@@ -32,6 +32,10 @@ one() {
     python3 -I tools/apart.py "out/tetris$level" > /dev/null
     MEM=$mem KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 > "$work/game$level" ||
         { echo "$level: the game ended with $?"; return 1; }
+    local status=0
+    MEM=$mem KEYS="space ctrl-c x" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 > "$work/stopped$level" || status=$?
+    [ "$status" = 130 ] || { echo "$level: Ctrl-C ended it with $status"; return 1; }
+    grep -q '^score ' "$work/stopped$level" || { echo "$level: Ctrl-C doesn't end it as q does"; return 1; }
     rm -rf "$work/home${level:?}" && mkdir "$work/home$level"
     NO_TIME=1 MEM=$mem KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "$work/home$level" "out/tetris$level" -s 7 | diff "$work/game$level" - ||
         { echo "$level: the game needs the calendar"; return 1; }
