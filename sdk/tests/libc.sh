@@ -12,7 +12,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 gcc -w -funsigned-char -D_GNU_SOURCE tests/libc/check.c -o "$work/check"
-mkdir -p "$work/root/tmp"
+mkdir -p "$work/root/var/tmp/$(id -u)"            # tmpfile()'s: the emulator's user is this one
 status=0
 (cd "$work/root" && USER=ann "$work/check" arg) > "$work/pc" || status=$?
 [ "$status" = 3 ]
@@ -79,6 +79,7 @@ for level in $(tools/levels.sh "$tcc"); do
         "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/stdio$level" "$part" > "$work/sos$level" || true
         diff "$work/pc" "$work/sos$level" && echo "stdio, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
     done
+    [ -z "$(find "$work/root/var/tmp" -type f)" ] || { echo "stdio, $level: tmpfile() left a file"; failed=1; }
 done
 # What is in the files when a program has ended, and on a full card.
 gcc -w -D_GNU_SOURCE tests/libc/ends.c -o "$work/ends"

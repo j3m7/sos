@@ -72,23 +72,12 @@ long __sos_SYS_ioctl(int fd, int what, void *to) {
     return what == TIOCGWINSZ && isatty(fd) ? 0 : -ENOTTY;
 }
 
-long __sos_SYS_unlink(const char *path) {
-    int r = unlink(path);
-    return r < 0 && errno == EBUSY && __gone_at_close(path) ? 0 : answer(r);
-}
-
 long __sos_SYS_fcntl(int fd, int what, ...) {
     va_list ap;
     va_start(ap, what);
     int to = what == F_SETFL ? va_arg(ap, int) : 0;
     va_end(ap);
     return answer(fcntl(fd, what, to));
-}
-
-// There are no links to read: EINVAL when something is there, as for any file that isn't one.
-long __sos_SYS_readlink(const char *path, char *to, size_t n) {
-    (void)to, (void)n;
-    return access(path, F_OK) < 0 ? -errno : -EINVAL;
 }
 
 // No program starts another.

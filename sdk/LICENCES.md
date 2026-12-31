@@ -9,7 +9,7 @@ Microsystems, David Schultz, Stephen L. Moshier, Arm and others under licences l
 `libc/musl/COPYRIGHT` say. The files are unchanged, with two exceptions in `include/`: `limits.h` has SOS's `PATH_MAX`,
 and `bits/alltypes.h` is what musl's own build makes of its lists for ARM. Two folders are ours: `private/`, small stand-ins
 for musl's internal headers, where SOS has no threads and no kernel (`atomic.h`, `libc.h`, `locale_impl.h` and
-`stdio_impl.h` have lines of musl's), and `sos/`, what musl's stdio asks of the kernel. Left out: threads, wide-character
+`stdio_impl.h` have lines of musl's), and `sos/`, what musl's stdio asks of the kernel, with `tmpfile()` and `tmpnam()`. Left out: threads, wide-character
 streams, networks, processes, time zones and `setlocale()`; in place of the last two are `libc/zone.c` and
 `libc/locale.c`, which are ours.
 

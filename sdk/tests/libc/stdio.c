@@ -189,6 +189,7 @@ static void streams(void) {
     struct stat st; f = freopen("f", "r", stdin); printf("%d %d", !!f, fstat(0, &st)); printf(" %d %d", !!S_ISREG(st.st_mode), (int)st.st_size); fclose(stdin); printf(" %d\n", fstat(0, &st));
     unlink("f");
     f = tmpfile(); if (f) { fputs("tmp", f); rewind(f); printf("%s\n", fgets(out, 10, f)); fclose(f); } else printf("no tmpfile %d\n", errno);
+    char name[L_tmpnam]; f = tmpnam(name) ? fopen(name, "wx") : NULL; printf("tmpnam %d", !!f); if (f) fclose(f); printf(" %d", remove(name)); f = tmpfile(); printf(" %d\n", !!f);   // this one is left open
     dprintf(1, "%s", ""); fflush(stdout); dprintf(1, "dprintf %d\n", 1);
 }
 

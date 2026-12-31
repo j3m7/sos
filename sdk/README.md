@@ -74,6 +74,14 @@ A program that says what heap it needs gets that and its code, data and stack, h
 
 The math functions work out doubles in software; those for floats (`sinf`, `sqrtf`) are faster.
 
+The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
+
+- `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted next.
+- `freopen()` can't open the file again that the stream itself has open for writing: SOS opens no file twice while it is being written. Close it first.
+- After `close(1)` the next `open()` doesn't give the number 1; `freopen()` of `stdout` works.
+- `time_t` and `off_t` have 64 bits: objects and libraries made with the library before have to be compiled again.
+- A function of your own with external linkage called `memcpy`, `memset`, `memchr` or `strnlen` takes the place of the library's in `printf()` too.
+
 #### The compiler makes itself on a board
 
 `cc`'s source package has the directory `board` for that, with a Makefile ([apps/cc/README.md](../apps/cc/README.md)).

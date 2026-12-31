@@ -13,15 +13,10 @@ hidden long __sos_SYS_readv(int, const struct iovec *, int);
 hidden long __sos_SYS_writev(int, const struct iovec *, int);
 hidden long __sos_SYS_close(int);
 hidden long __sos_SYS_ioctl(int, int, void *);
-hidden long __sos_SYS_unlink(const char *);
-hidden long __sos_SYS_readlink(const char *, char *, size_t);
 hidden long __sos_SYS_fcntl(int, int, ...);
 hidden int __gone_at_close(const char *);       // sos.c
 #define __syscall(call, ...) __sos_##call(__VA_ARGS__)
 #define syscall(call, ...) __sos_result(__sos_##call(__VA_ARGS__))
 #define __syscall_ret(r) __sos_result(r)
 #define sys_open(...) open(__VA_ARGS__)
-// musl asks which of these there are.
-#define SYS_unlink SYS_unlink
-#define SYS_readlink SYS_readlink
 #endif
