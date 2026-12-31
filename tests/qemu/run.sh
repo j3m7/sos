@@ -9,14 +9,19 @@ sdk=${PICO_SDK_PATH:-$HOME/sos-deps/pico-sdk}
 out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, two_programs or several_programs>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs or one_that_stays>
     local src=$root/src elf=$out/$2.elf more=() file=$3
-    if [ "$3" = script_end ]; then
-        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "-Wl,--wrap=box_switch_init")
+    if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
+        file=script_end
+        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" "-Wl,--wrap=box_doubles_new" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
+        [ "$3" = script_end ] || more+=(-DBESIDE=1 -DCORE1_TURN_US=300u)
     elif [ "$3" = two_programs ]; then
-        more=("$1/core1_turns.c")
+        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles")
     elif [ "$3" = several_programs ]; then
-        more=("$1/core1_turns.c" -DSEVERAL)
+        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles")
+        file=two_programs
+    elif [ "$3" = one_that_stays ]; then
+        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles")
         file=two_programs
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
@@ -27,7 +32,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         machine.c "test_$file.c" "${more[@]}" "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
-    timeout "${limit:-120}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
+    timeout "${limit:-240}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
@@ -64,16 +69,25 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end two_programs several_programs; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
-    cat "$out"/{program_end,script_end,two_programs,several_programs}.log
+    [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays}.log
     exit $bad
     ;;
 repairs)
-    test=program_end limit=60
-    w() { without "$@" & jobs+=($!); }
+    limit=300
+    # As many at a time as there are cores: one that only came too late would count as noticed.
+    room() { while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done; }
+    w() { room; without "$@" & jobs+=($!); }
+    # First each image as it is, so that what follows says something.
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays; do
+        room
+        build_and_run "$root/src/core" "whole-$t" $t > "$out/whole-$t.log" 2>&1 || { echo "FAILS AS IT IS: $t"; exit 1; } & jobs+=($!)
+    done
+    test=program_end
     # shellcheck disable=SC2016
     {
     # Two things see to this one, and each is enough.
@@ -90,23 +104,33 @@ repairs)
     w the-look-on-the-way-in core1_box.c $'"bne 7f\\n"' ''
     w the-ring-taken-back core1_box.c $'uint32_t exc_return) {\n    multicore_doorbell_clear_current_core((uint)bell);' 'uint32_t exc_return) {'
     test=script_end
-    w the-ring-at-a-prompt core1_user.c 'if (marked)                     //' 'if (0) //'
-    w the-ring-in-a-wait core1_user.c 'while (!marked && (*at' 'while ((*at'
-    w the-answer-waited-for core1_user.c 'wait_for(k->answered(mem), frame[0], false);' ''
-    w the-room-waited-for core1_user.c 'wait_for(k->taken(mem), frame[0], true);' ''
-    w the-ring-is-no-call core1_user.c 'if (back == BOX_LOOK)' 'if (0)'
-    w the-mark-taken-back core1_user.c 'marked = false;' ''
-    w the-tick-stopped core1_user.c $'if (k->tick)\n        core1_tick_stop();' ''
-    w the-runners-stack-limit core1_user.c $'__asm volatile("msr msplim, %0" : : "r"(limit));' '(void)limit;'
+    w the-mark-at-a-prompt core1_user.c $'while (!p->mark) {\n        bool leave' $'for (;;) {\n        bool leave'
+    w the-mark-in-a-wait core1_user.c 'while (!p->mark && (*at' 'while ((*at'
+    w the-mark-in-a-sleep core1_user.c 'while (!p->mark && !p->stop && time' 'while (!p->stop && time'
+    w the-answer-waited-for core1_user.c 'wait_for(p, u->answered(u->mem), n, false);' '(void)n;'
+    w the-room-waited-for core1_user.c 'wait_for(p, u->taken(u->mem), frame[0], true);' ''
+    w a-look-is-no-call core1_user.c $'return CORE1_USER_CUT;\n            tick_look(p, u);\n            continue;' $'return CORE1_USER_CUT;\n            tick_look(p, u);\n            break;'
+    w a-look-when-its-time-is-over core1_user.c $'            tick_look(p, u);\n            continue;' '            continue;'
+    w a-stop-ends-a-sleep core1_user.c 'while (!p->mark && !p->stop && time' 'while (!p->mark && time'
+    w a-stop-ends-the-wait-for-room core1_user.c ' && !(room && p->stop)' ''
+    w a-stop-makes-a-tick core1_user.c 'if (now < p->look_at && stop == p->stop_seen)' 'if (now < p->look_at)'
+    w the-ticks-frame core1_user.c 'memcpy((void *)(uintptr_t)u->psp, u->was, sizeof u->was);' ''
+    w one-tick-at-a-time core1_user.c $'if (!u->busy)\n        tick_enter(u);' 'tick_enter(u);'
+    w the-arena-cleared core1_user.c 'memset(mem->arena + at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
     test=two_programs
     w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
     w the-table-of-each core1_turns.c 'if (ready != p) {' 'if (!ready) {'
     w the-count-before-the-look core1_turns.c $'uint32_t rings = box_rings();   // before the looks at what they are for\n' '' core1_turns.c 'box_go(regs, rings)' 'box_go(regs, box_rings())'
-    w a-stop-for-one-that-waits core1_turns.c ' || (q->idle && core1_place_leaves(q))' ''
     test=several_programs
     w a-turn-after-a-time core1_turns.c 'return turn_from + (more > CORE1_LEAST_US ? more : CORE1_LEAST_US);' 'return UINT64_MAX - !more;'
     w the-least-first core1_turns.c 'p->had < works->had' '0'
     w the-longest-wait-first core1_turns.c 'p->left_at < woke->left_at' '0'
+    test=one_that_stays
+    w a-stop-is-news core1_turns.c $'if (p->mark)\n            return p;' $'if (p->mark || (p->idle && p->stop))\n            return p;'
+    w a-stop-its-own-code-sees core1_turns.c ' || (p->stays && p->stop && !p->stop_seen)' ''
+    w its-own-look core1_turns.c $'if (p->look_at < at)\n        at = p->look_at;' '(void)p;'
+    w an-alarm-in-a-long-wait core1_turns.c ' || (alarm == FOR_TURN && time_us_64() >= turn_ends)' ''
+    w the-doubles-of-the-place core1_turns.c 'box_doubles(p->doubles);' ''
     test=two_programs
     w a-moment-between-two core1_turns.c '!(works && turn && turn->idle)' '1'
     w the-turns-end core1_turns.c 'core1_tick_at(at, box_ring_own);' ''
@@ -114,7 +138,8 @@ repairs)
     w a-sleep-that-is-over core1_turns.c 'q->news ? 0 : q->until' 'q->news ? 0 : UINT64_MAX'
     w the-most-it-owes core1_turns.c 'p->had = q->had - 2 * CORE1_TURN_US;' '(void)0;'
     w a-moment-for-the-other core1_turns.c 'return at > turn_from + CORE1_LEAST_US ? at : turn_from + CORE1_LEAST_US;' 'return at;'
-    w a-stop-for-one-that-computes core1_turns.c '(q->idle && core1_place_leaves(q))' 'core1_place_leaves(q)'
+    w a-stop-for-one-that-computes core1_turns.c '|| q->mark)' '|| q->mark || q->stop)'
+    w an-alarm-that-is-over core1_turns.c 'turn_ends > now && turn_ends <= at' 'turn_ends <= at'
     w the-floats-of-the-place core1_turns.c $'"vpush {s16-s31}\\n"' $'"sub sp, #64\\n"'
     w the-turn-that-goes-on core1_turns.c 'return on ? used + (time_us_64() - since) : used;' 'return on && !since ? 0 : used;'
     w the-turns-that-are-over core1_turns.c 'p->used += us;' ''

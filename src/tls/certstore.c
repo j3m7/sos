@@ -360,6 +360,7 @@ static void on_approve(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "not approved\n");
+        shell_job_failed(sh);
         return;
     }
     if (shell_change_failed(sh, certstore_pin(pending_hash)))
@@ -557,7 +558,7 @@ void certstore_command(shell_t *sh, char *args) {
     bool approve = !strcmp(args, "approve"), forget = !strcmp(args, "forget");
     if (!approve && !forget) {
         shell_eprintf(sh, "usage: tls roots [approve | forget | add <host>[:port] [<root-url>]]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_is_root(sh)) {

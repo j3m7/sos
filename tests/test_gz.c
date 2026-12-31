@@ -373,6 +373,7 @@ TEST(raw_deflate_ends_by_itself) {
     static const uint8_t in[] = {0x4b, 0x4c, 0x4a, 0x06, 0x00, 'P', 'K'};     // "abc", then more
     gz_t g;
     CHECK(gz_init_raw(&g));
+    CHECK(!gz_pending(&g));                 // nothing taken, nothing held
     for (int pass = 0; pass < 2; pass++) {
         const uint8_t *p = in;
         size_t left = sizeof(in), n = 0;
@@ -389,6 +390,11 @@ TEST(raw_deflate_ends_by_itself) {
         CHECK(gz_feed(&g, &p, &left, buf, sizeof(buf), &n));
         CHECK(!gz_finish(&g));              // cut
         CHECK(gz_reset(&g));
+        p = in;
+        left = sizeof(in);
+        CHECK(gz_feed(&g, &p, &left, buf, 1, &n) && n == 1 && gz_pending(&g));
+        CHECK(gz_reset(&g));                // with output held
+        CHECK(!gz_pending(&g));
     }
     gz_end(&g);
     CHECK_EQ(heap_tag_used(HEAP_ZLIB), 0);

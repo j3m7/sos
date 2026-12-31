@@ -8,7 +8,7 @@
 void clear_command(shell_t *sh, char *args) {
     if (args) {
         shell_eprintf(sh, "usage: clear\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (shell_has_terminal(sh))

@@ -3573,7 +3573,7 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     fill_big();
     CHECK_EQ(write_file("/a", big, 9000), FS_OK);
     CHECK_EQ(commits(), 0);
-    ext4_mem_set_budget(held_trimmed() + FS_EXT4_RESERVE_JOIN - 1);
+    ext4_mem_set_budget(held_trimmed() + FS_EXT4_ROOM_JOIN - 1);
     fs_err_t err = fs_mkdir(&FS_USER, "/d");
     CHECK(err == FS_OK || err == FS_NOMEM);
     CHECK_EQ(commits(), 1);
@@ -3583,6 +3583,109 @@ TEST(a_group_short_of_the_reserve_is_committed) {
     CHECK(holds("/a", 9000));
     fs_unmount();
     CHECK_EQ(fsck(), 0);
+}
+
+// Creates and removes share commits within the Pico 2 W's budget too.
+TEST(small_calls_share_commits) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    fill_big();
+    ext4_mem_set_budget(64u * 1024u);
+    char path[] = "/00";
+    for (int gone = 0; gone < 2; gone++) {
+        const uint32_t before = commits();
+        for (int i = 0; i < 40; i++) {
+            path[1] = (char)('0' + i / 10), path[2] = (char)('0' + i % 10);
+            CHECK_EQ(gone ? fs_remove(&FS_USER, path) : write_file(path, big, 1000), FS_OK);
+        }
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK(commits() - before <= (gone ? 20 : 8));
+    }
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+static void heap_leaves(size_t left);
+
+// 40 directories renamed: the card reads it took. Between the calls lwext4 stays in its budget.
+static uint64_t renames_read(size_t heap) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    ext4_mem_set_budget(64u * 1024u);
+    char from[] = "/exg/w/d00", to[] = "/exg/w/e00";
+    CHECK_EQ(fs_mkdir(&FS_USER, "/exg"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/exg/w"), FS_OK);
+    uint64_t reads = 0;
+    for (int moved = 0; moved < 2; moved++) {
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        heap_leaves(heap);
+        reads = rd.reads;
+        for (int i = 0; i < 40; i++) {
+            from[8] = to[8] = (char)('0' + i / 10), from[9] = to[9] = (char)('0' + i % 10);
+            CHECK_EQ(moved ? fs_rename(&FS_USER, from, to, 0) : fs_mkdir(&FS_USER, from), FS_OK);
+            CHECK(held() <= 64u * 1024u);
+        }
+    }
+    reads = rd.reads - reads;
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    return reads;
+}
+
+// The open group's blocks don't take the lookups' places in the cache, unless the heap is short.
+TEST(a_group_leaves_the_cache_to_the_lookups) {
+    const uint64_t roomy = renames_read(0), low = renames_read(100u * 1024u);
+    printf("  40 renames: %u card reads, %u with the heap short\n", (unsigned)roomy, (unsigned)low);
+    CHECK(roomy * 3 < low * 2);
+}
+
+// The heap gets short while a group is open: what the cache took beyond its threshold goes back at
+// the next background step, the group stays, and nothing fails. After a commit it goes back too.
+TEST(a_short_heap_takes_the_cache_back_from_a_group) {
+    fill_big();
+    for (int low = 0; low < 2; low++) {
+        setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+        ext4_mem_set_budget(64u * 1024u);
+        char dir[] = "/a", file[] = "/a/f";
+        for (int i = 0; i < 16; i++) {
+            dir[1] = file[1] = (char)('a' + i);
+            CHECK_EQ(fs_mkdir(&FS_USER, dir), FS_OK);
+            CHECK_EQ(write_file(file, big, 1000), FS_OK);
+        }
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(write_file("/new", big, 1000), FS_OK);     // the open group
+        const int group = ext4_trans_group_blocks("/");
+        CHECK(group > 0);
+        for (int i = 0; i < 16; i++) {
+            file[1] = (char)('a' + i);
+            CHECK(exists(file));
+        }
+        CHECK(rd.bd.bc->ref_blocks > 8);
+        CHECK(held() <= 64u * 1024u);
+        bool more;
+        CHECK_EQ(fs_background(&more), FS_OK);
+        CHECK(rd.bd.bc->ref_blocks > 8);        // the heap has room: it stays
+        if (low)
+            heap_leaves(40u * 1024u);
+        else
+            CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(fs_background(&more), FS_OK);
+        CHECK(rd.bd.bc->ref_blocks <= 8);
+        CHECK_EQ(ext4_trans_group_blocks("/"), low ? group : -1);
+        for (int i = 0; i < 16; i++) {          // and it doesn't grow again
+            file[1] = (char)('a' + i);
+            CHECK(exists(file));
+        }
+        CHECK(rd.bd.bc->ref_blocks <= 8);
+        heap_has_all();
+        CHECK_EQ(write_file("/after", big, 1000), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
 }
 
 // Grouping works within the Pico 2 W's budget (64 KB, 8 blocks): the room a call asks for is
@@ -5347,7 +5450,7 @@ TEST(a_short_heap_refuses_a_call_at_its_start) {
 // for memory (#1580).
 TEST(a_failed_write_is_not_said_to_be_memory) {
     fill_big();
-    unsigned failed = 0, again = 0;
+    unsigned failed = 0;
     for (size_t op = 0; op < sizeof short_ops / sizeof short_ops[0]; op++) {
         for (size_t kb = 1; kb <= 81; kb += 8) {
             setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
@@ -5371,9 +5474,6 @@ TEST(a_failed_write_is_not_said_to_be_memory) {
             heap_has_all();
             ext4_mem_set_budget(0);
             if (ro) {
-                // A call that emptied the cache partway has it emptied again, by the next read that
-                // needs room: what it left there may not be on the card (decision 32).
-                again += fs_ext4_drained() && !rd.bd.drained;
                 press_cache();
                 CHECK(rd.bd.drained);
                 CHECK_EQ(cache_differs(), 0);
@@ -5385,7 +5485,40 @@ TEST(a_failed_write_is_not_said_to_be_memory) {
         }
     }
     CHECK(failed > 0);
-    CHECK(again > 0);
+}
+
+// The group's commit fails at a call's start, and the call reads on, down a path that fills the
+// cache: it empties the cache partway. The next read that needs room empties it again: what the call
+// left there may not be on the card (decision 32).
+TEST(a_cache_emptied_partway_is_emptied_again) {
+    fill_big();
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    ext4_mem_set_budget(64u * 1024u);
+    char path[64] = "/d";
+    CHECK_EQ(fs_mkdir(&FS_USER, path), FS_OK);
+    CHECK_EQ(write_file("/d/log", big, 5000), FS_OK);
+    CHECK_EQ(write_file("/d/state", "before", 6), FS_OK);
+    CHECK_EQ(write_file("/r", big + 1, 64u << 10), FS_OK);
+    for (unsigned i = 0; i < 12; i++) {
+        strcat(path, "/e");
+        CHECK_EQ(fs_mkdir(&FS_USER, path), FS_OK);
+    }
+    strcat(path, "/new");
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(fs_remove(&FS_USER, "/d/log"), FS_OK);     // so a call that may allocate commits first
+    card_fails_writes();
+    const fs_err_t err = fs_mkdir(&FS_USER, path);
+    CHECK(err != FS_OK && err != FS_NOMEM);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_RO_WRITE_ERROR);
+    CHECK(fs_ext4_drained() && !rd.bd.drained);
+    card_works();
+    press_cache();
+    CHECK(rd.bd.drained);
+    CHECK_EQ(cache_differs(), 0);
+    writes_refused();
+    reads_go_on();
+    ext4_mem_set_budget(0);
+    recover_and_check();
 }
 
 // A tree for the cases below, committed, and the heap at its reserve with the cache given back; what
@@ -6858,6 +6991,9 @@ TEST_MAIN(
     RUN(grouped_loss_is_counted_when_the_rules_commit_fails);
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
+    RUN(small_calls_share_commits);
+    RUN(a_group_leaves_the_cache_to_the_lookups);
+    RUN(a_short_heap_takes_the_cache_back_from_a_group);
     RUN(writes_share_commits_under_the_boards_budget);
     RUN(a_call_needs_no_more_than_it_holds);
     RUN(an_index_is_made_in_what_is_held);
@@ -6911,6 +7047,7 @@ TEST_MAIN(
     RUN(small_grouped_failures);
     RUN(a_short_heap_refuses_a_call_at_its_start);
     RUN(a_failed_write_is_not_said_to_be_memory);
+    RUN(a_cache_emptied_partway_is_emptied_again);
     RUN(the_heaps_reserve_is_given_back_after_a_call);
     RUN(the_heaps_reserve_is_given_back_by_a_read_only_card);
     RUN(a_listing_at_the_heaps_reserve_reads_little_twice);

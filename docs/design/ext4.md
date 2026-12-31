@@ -627,6 +627,12 @@ encryption layer, the fault hook and the counters.
   (`memlimit_for()`), as its blocks are in SRAM then.
   The blocks a group may hold are per board too: 16 on the Plus 2 W, 8 on the Pico 2 W
   (§16; decision §12, 39).
+  They can't leave the cache before the group's commit, so they come on top of the threshold while
+  a group is open: counted in it, they left the lookups of the Pico 2 W one block of its 8, and
+  renaming 40 directories read more with a shared commit than without. The budget bounds both
+  together. The room on top is taken only while the heap has it above its reserve
+  (`HEAP_RESERVE`, what a login or a TLS handshake needs), and the background step gives it back
+  when the group is committed or the heap gets short (`cache_size_for_group()`).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
   budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
   depends on patch 2, on the budget refusing at the start of each transaction (decision
@@ -1992,8 +1998,8 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
       spread over five block groups (48.5). A call that joins now asks for 58 KB, but an `rmdir` for 48
       (it holds two blocks before it asks), a write of up to 8 KB for 44 (43 to 44
       measured, on a full card with its free blocks scattered) and a mode, owner or time for 24 (13 measured), so a
-      file's writes share commits. A create or a delete on the Pico 2 W is still committed apart
-      from the group before it. These figures are from cards of one group-descriptor block (up to
+      file's writes share commits. A create or a delete on the Pico 2 W was still committed apart
+      from the group before it, until 2026-12-30 (below). These figures are from cards of one group-descriptor block (up to
       16 GB): on a larger one a call that takes blocks far apart changes more of them.
       *Changed 2026-12-24 (#1537):* a write of any length asks for 44 KB, and again before each
       block it allocates. On a card whose free blocks are scattered every block of a file changes
@@ -2096,6 +2102,14 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
         what they do for an index that grows.
       - The sort of a split asked for 5.5 KB in one piece on the host, which no held block could
         meet; it asks for one block now.
+      *Changed 2026-12-30 (the user: both boards commit alike):* a create, a delete, a `mkdir` or a
+      rename joins an open group that leaves 28 KB of the budget, not 58. The 58 KB stay what the
+      heap holds for the call before it starts, so nothing fails for memory inside it; the budget
+      only says whether the group is committed first. Such a call can pass the budget: the group
+      keeps up to 36 KB, and the call takes up to what is held for it (58 KB, more where an index
+      splits or a large directory grows). On the host with the Pico 2 W's memory, 200 files of 1 KB took 2
+      commits each to unpack and 1 to remove, and take 0.07 and 0.32; the soak mix's peak went
+      from 48.2 to 52.6 KB.
 34. **A transaction abandoned partway makes the card read-only, whatever the cause**
     (2026-12-14, the user, one question at a time). Two more causes join decision 32's:
     - **Damage found inside a call that writes** (§7), as Linux does with errors=remount-ro.

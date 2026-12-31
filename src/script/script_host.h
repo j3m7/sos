@@ -45,6 +45,9 @@ void script_host_bg_stop(uint32_t handle);
 
 // A script (or the prompt) is running or ending.
 bool script_host_running(void);
+bool script_host_runs(const script_lang_t *l);      // one of that language
+// The most the running script, or the last one, has used of its own stack, and its size; 0: it has none of its own.
+size_t script_host_stack_peak(size_t *size);
 
 // The working directory the running script resolves its relative paths against (start_job()
 // copied it from the starting shell's), or NULL if none runs; *sh is the shell that started it,

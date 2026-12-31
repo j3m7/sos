@@ -409,7 +409,7 @@ static bool modes_step(shell_t *sh, void *arg, bool cancel) {
 
 static void usage(shell_t *sh, const char *words) {
     shell_eprintf(sh, "usage: %s\n", words);
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 // chown's <user>[:<group>]: the owner, the group, or both ("alice:" is alice's both). A group is

@@ -100,6 +100,11 @@ uint32_t fs_ext4_removal_refused(void);
 // group had no room there, and each 4 KB of a copy was committed by itself.
 // Tests: each_kind_of_call_fits_its_reserve, a_spread_file_is_removed_under_the_boards_budget.
 #define FS_EXT4_RESERVE_JOIN  (58u * 1024u)
+// What an open group must leave of the budget for such a call to join it, else the group is committed
+// first. Less than the reserve: the heap holds all that the call can take (call_needs()), and a call
+// that joins isn't refused by the budget. With the reserve here no such call ever joined on the Pico
+// 2 W. Tests: small_calls_share_commits, small_grouped_failures, fs_ext4_cuts_*_small.
+#define FS_EXT4_ROOM_JOIN     FS_EXT4_ROOM_LOOKUP
 #define FS_EXT4_RESERVE_WRITE (24u * 1024u)
 // What the heap holds for a call from its start to its end, where that is more than its reserve
 // (#1662): the most such a call was measured to take, with every new block in another block group

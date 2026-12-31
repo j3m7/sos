@@ -25,7 +25,9 @@
 #define CORE1_PLACE_STACK  2048u        // each place's, at the bottom of core 1's stack
 // Core 1's whole stack while the places have it: theirs, and above them the loop's that gives the turns, with its interrupts.
 #define CORE1_PLACES_STACK (CORE1_PLACES * CORE1_PLACE_STACK + 4096u)
+#ifndef CORE1_TURN_US                   // (a test in tests/qemu has its own)
 #define CORE1_TURN_US      10000u       // a program gives way after so long, if another has something to do
+#endif
 
 #define CORE1_LEAST_US     100u         // ... and has at least so long before one whose wait is over has it back
 
@@ -41,15 +43,20 @@ struct core1_place {
     core1_regions_t table;              // the MPU's, while it is its turn
     core1_span_t frames;                // where its program's stack may be, for the fault handler
     meter_id_t line;                    // whose time it is (core/meter.h)
+    bool stays;                         // a stop is news for it and no reason to leave: a script ends by its own code
+    bool doubles;                       // the double coprocessor is open to it, in its turns
     // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest, DONE by the place's own code as the last thing it does.
     volatile int state;
     volatile bool stop;                 // core 0 asks it to stop
+    volatile bool *stop_word;           // core 0: ... and says so here too, where what runs in it can read it; NULL: nowhere
     volatile bool news;                 // core 0 has done something it may be waiting for
     volatile bool mark;                 // core 0: its program is to be left, wherever it stands (then box_ring())
     // Core 1's. What it waits for and how often it has, for the stop rule (core/core1_stoprule.h).
     volatile uint8_t waiting;           // CORE1_WAIT_*
     volatile uint32_t waits, beats;
     bool idle;                          // the turn it has just given up is one of a wait
+    bool stop_seen;                     // its own code knows of the stop (`stays`)
+    uint64_t look_at;                   // its own code is to have core 1 back then, from what it runs; UINT64_MAX: never
     uint64_t until;                     // ... for that time, or something core 0 does
     uint64_t left_at;                   // when its last turn was over
     uint64_t had;                       // microseconds of core 1, to compare with the other's
@@ -66,7 +73,8 @@ void core1_places_run(void *stack);     // where core 1's stack starts
 // A place's own code. The others have their turns, and core 1 sleeps if they all wait too: call it in a loop that looks for what
 // it waits for, for `stop` and for `mark`.
 void core1_place_wait(core1_place_t *p, uint64_t until);
-// Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more. Gives the
+// Into its program, and out of it at its call or fault. BOX_LOOK: it is marked, and is not to run any more; or, with
+// `mark` not set, `look_at` has come or there is a stop its own code hasn't seen. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 
@@ -74,7 +82,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 void core1_place_pause(core1_place_t *p);
 
 static inline bool core1_place_leaves(const core1_place_t *p) {
-    return p->stop || p->mark;
+    return p->mark || (p->stop && !p->stays);
 }
 
 // Core 0: the microseconds it has had, with those of the turn it is having.
@@ -92,11 +100,16 @@ typedef struct {
     void (*entry)(core1_place_t *p);    // see core1_place_t
     uint8_t patience_s;                 // a stop may be ignored for so long
     bool program;                       // a fault is its own mistake; else the firmware's, which `health` counts
+    bool stays, doubles;                // see core1_place_t
     bool stops_by_cut;                  // it may never look at a stop: being cut off is how it ends then, nothing it did wrong
     void (*cut)(void *of, const char *why);     // it was ended by a reset of core 1; its memory is still there
     // `ps`: whose it is, its memory and what it is. The number, times and state are filled in; of the state it may
     // make CORE1_ROW_ASKS out of RUNS or WAITS.
     void (*row)(void *of, core1_row_t *r);
+    // The stop rule's, for one that stays (core/core1_stoprule.h). NULL, both: never, and none but the place's own.
+    bool (*at_prompt)(void *of);        // core 0's own word: it is at a prompt where a line is waited for
+    uint32_t (*beats)(void *of);        // the progress what runs in it has counted itself
+    const char *beat;                   // what those are, as core1_kind_t's
     void (*kill)(void *of);             // `kill` was asked, and the stop comes next; NULL: nothing to note
 } core1_place_kind_t;
 
@@ -110,7 +123,7 @@ typedef struct {
 // Core 1 is the places' now.
 bool core1_places_on(void);
 // Why core1_place_take() can't have one now, whatever the memory; NULL: it can.
-const char *core1_places_refusal(void);
+const char *core1_places_refusal(bool script);
 // Whether a program was told to stop and still has its place and memory.
 bool core1_places_ending(void);
 // A free place and its memory, and core 1's stack if this is the first, for its client to lay out before
@@ -123,13 +136,31 @@ void core1_place_give(core1_place_t *p);
 
 bool core1_place_running(const core1_place_t *p);       // started, and not over
 void core1_place_stop(core1_place_t *p);
+void core1_place_stop_clear(core1_place_t *p);  // it was for something that is over
 void core1_place_news(core1_place_t *p);        // what it may be waiting for is there: it has its turn at once
 uint32_t core1_place_seconds(const core1_place_t *p);
 // Once it is over: why, in a line for whoever started it. Logged here.
 void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap);
+void core1_place_bad_text(const core1_place_t *p, const char *what, char *why, size_t cap);  // the firmware's own mistake
 void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap);
 
+uint32_t core1_user_stack_low(void);    // core/core1.c: where core 1's stack starts, and with it the places'
+
+#ifdef SOS_TEST_COMMANDS
+// `core1 places`: part `n` of the memory of what runs in place `i`; false: it has none such.
+typedef struct {
+    uint32_t id;
+    const char *name;
+    core1_span_t at;
+} core1_part_t;
+#define CORE1_PARTS 5u
+bool core1_place_part(unsigned i, unsigned n, core1_part_t *part);
+#endif
+
 // For core/core1.c.
+// The `core1` health check's: only one runs, and it counts its own progress. Its count, what that is and how long it has
+// run, or false.
+bool core1_places_one(uint32_t *beats, const char **beat, uint32_t *run_s);
 const char *core1_places_name(void);    // of the sort that runs
 bool core1_places_running(void);        // any of them
 bool core1_places_stopping(void);       // one runs, and all that do were asked to stop

@@ -410,7 +410,7 @@ void sd_bench_command(shell_t *sh, const char *const *words, unsigned n) {
     how_t how = {.mb = BENCH_DEFAULT_MB};
     if (n > 3 || !parse(words, n, &how.mb, &how.erase, &how.whole)) {
         shell_eprintf(sh, "usage: sd bench [<MB>] [erase] [whole]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     card_job_t *job = prepare(sh, &how);

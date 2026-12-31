@@ -68,18 +68,16 @@ typedef struct {
     void (*tick)(void);
     // The task has a box: it touches nothing but core 1's stack, its own memory (which has an arena)
     // and core 1's statics, takes no lock and allocates nothing outside its arena, and the runner
-    // has the MPU hold it to that while the entry runs: by the table of a kind with a plan, or the
-    // one of a task without privilege (`user`, below). A boxed kind with neither isn't started.
+    // has the MPU hold it to that while the entry runs, by the table of its plan. A boxed kind without one isn't started
+    // where there is an MPU table to make (CORE1_MPU).
     // Then the task can be cut off: by a fault of its own, or once it has ignored a stop for
     // `patience_s` (0: never) by core/core1_stoprule.h's rule. Core 1 is reset, and the
     // task is over (CORE1_DONE) without its entry having returned.
     bool boxed;
     uint8_t patience_s;
-    // A boxed kind whose entry can run without privilege (core/core1_user.h): it reads the clock and
-    // sleeps only through core/core1_wait.h, and reads nothing in RAM but what a task may
-    // (core/core1_statics.h). On the Plus 2 W the runner runs it so, and in no other way: the entry sees only
-    // its own memory. Core 1 isn't reset when it ends, however that is (core/core1_box.h).
-    bool user;
+    // The next four are for a kind that runs in a place on the Plus 2 W, without privilege (script/script_run.c,
+    // core/core1_user.h), and there alone. Such an entry reads the clock and sleeps only through core/core1_wait.h, and
+    // reads nothing in RAM but what core/core1_statics.h lets it.
     // Which of core 1's statics such a task may write (core/core1_statics.h): what every task has, and one
     // language's.
     enum { CORE1_VARS_ALL, CORE1_VARS_LUA, CORE1_VARS_PYTHON } vars;
@@ -189,10 +187,6 @@ bool core1_guarded(void);
 const core1_kind_t *core1_kind(void);
 // A task has started and not yet ended (CORE1_START or CORE1_RUNNING).
 bool core1_running(void);
-// A task without privilege runs and is not inside its runner's wait for a line: its own code has the
-// core, whatever it says of itself (docs/design/script-box.md §3). Always false for a task with
-// privilege, whose word is all there is.
-bool core1_not_in_line_wait(void);
 // The task's name for messages (its kind's), or NULL.
 const char *core1_task_name(void);
 // Seconds since the task started; 0 with none.
@@ -234,6 +228,7 @@ bool core1_collect_fault(void);
 // firmware's. `by_cut`: that is how it stops, nothing it did wrong; `total`: after CORE1_STOP_TOTAL_S.
 void core1_say_fault(const char *name, bool program, const fault_info_t *f, char *why, size_t cap);
 void core1_say_cut(const char *name, bool by_cut, bool total, unsigned patience_s, char *why, size_t cap);
+void core1_say_bad(const char *name, const char *what, char *why, size_t cap);     // a call the runner doesn't know
 
 // Core 0, once at boot, before the first task.
 void core1_boot(void);

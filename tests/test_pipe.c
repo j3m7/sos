@@ -310,15 +310,44 @@ TEST(grep_text_is_one_word_and_may_start_with_a_dash) {
     CHECK_STR(run("grep 'last fox'", text), "the last fox\n");      // spaces: quoted
     CHECK_STR(run("grep \"a  fox\"", text), "");                    // two spaces: not "a fox"
     CHECK_STR(run("grep a\\ fox", text), "a fox\n");
-    CHECK_STR(run("grep -x", "a-x\nb\n"), "a-x\n");                 // not an option: the text
+    CHECK_STR(run("grep -- -x", "a-x\nb\n"), "a-x\n");              // behind `--`: the text
+    CHECK_STR(run("grep -- -v", "a-v\nb\n"), "a-v\n");
+    CHECK_STR(run("grep fox -vn", text), "2:no\n3:Fox two\n4:\n");   // options behind it too
+    CHECK(!open_stages("grep -x fox"));                             // one it doesn't have
+    CHECK_STR(out, "grep: -x: unknown option (a text that starts with '-' goes behind '--')\n");
+    CHECK(!open_stages("grep --color fox"));
+    CHECK_STR(out, "grep: --color: unknown option (a text that starts with '-' goes behind '--')\n");
     CHECK_STR(run("grep -v -", "a-x\nb\n"), "b\n");
-    CHECK_STR(run("grep -i '-N'", "a-n\nb\n"), "a-n\n");           // quoted, still a word of '-'
+    CHECK_STR(run("grep -i -- '-N'", "a-n\nb\n"), "a-n\n");
     CHECK_STR(run("grep 'a|b'", "a|b\nab\n"), "a|b\n");             // a quoted '|' is text
     // More than one word (sh would take the rest for files): the usage, nothing opened.
     CHECK(!open_stages("grep last fox"));
-    CHECK_STR(said, "usage: <command> | grep [-v] [-i] [-n] <text>\n");
+    CHECK_STR(out, "usage: <command> | grep [-vinq] <text>\n");
     CHECK(!open_stages("grep ''"));                                 // an empty text
-    CHECK_STR(said, "usage: <command> | grep [-v] [-i] [-n] <text>\n");
+    CHECK_STR(out, "usage: <command> | grep [-vinq] <text>\n");
+}
+
+// -q shows nothing and has enough with the first line that would be shown.
+TEST(grep_q_is_quiet_and_stops_early) {
+    CHECK_STR(run("grep -q fox", text), "");
+    CHECK(open_stages("grep -q fox"));
+    pipe_write(&p, "no\nstill no\n", 12);
+    CHECK(!p.done);
+    pipe_write(&p, "a fox\nmore\n", 11);
+    CHECK(p.done);
+    pipe_end(&p);
+    CHECK_STR(out, "");
+    CHECK(open_stages("grep -qv fox"));
+    pipe_write(&p, "a fox\nno\n", 9);
+    CHECK(p.done);
+    pipe_end(&p);
+    card_reset();
+    CHECK(open_stages("tee /g | grep -q fox"));     // the file gets it all
+    pipe_write(&p, "a fox\n", 6);
+    CHECK(!p.done);
+    pipe_write(&p, "more\n", 5);
+    pipe_end(&p);
+    CHECK_EQ(card_len, 11);
 }
 
 TEST(grep_cuts_long_lines_into_pieces) {
@@ -566,7 +595,7 @@ TEST(stages_that_do_not_parse_say_why) {
     static const struct {
         const char *stages, *says;
     } bad[] = {
-        {"grep", "usage: <command> | grep [-v] [-i] [-n] <text>\n"},
+        {"grep", "usage: <command> | grep [-vinq] <text>\n"},
         {"grep -v -n", "usage: <command> | grep"},
         {"grep 01234567890123456789012345678901234567890123456789012345678901234",
          "grep: the text is longer than 64 bytes\n"},
@@ -881,6 +910,7 @@ TEST_MAIN(
     OVER_THE_POOL
     RUN(grep_passes_matching_lines);
     RUN(grep_text_is_one_word_and_may_start_with_a_dash);
+    RUN(grep_q_is_quiet_and_stops_early);
     RUN(grep_cuts_long_lines_into_pieces);
     RUN(head_passes_the_first_lines_then_shuts);
     RUN(tee_writes_the_file_and_passes_the_bytes_on);

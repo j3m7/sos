@@ -601,6 +601,7 @@ set(SOS_SOURCES_FILES
     src/pkg/bcryptkdf.c
     src/pkg/pkgsign.c
     src/files/gz.c
+    src/files/unz.c
     src/files/gzip.c
     src/files/gzw.c
     src/files/extract.c
@@ -626,6 +627,7 @@ set(SOS_SOURCES_FILES
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
     src/script/script_host.c
+    src/script/script_run.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
     src/lua/lua_lang.c
@@ -1506,10 +1508,16 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-reads.cmake
         COMMENT "Checking what a script's task reaches in RAM"
         VERBATIM)
+    # ... that its calls and waits run from RAM
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DOBJDUMP=${CMAKE_OBJDUMP} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
+                "-DREMOVE=${sos_outputs}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-fast.cmake
+        COMMENT "Checking that core 1's runner is in RAM"
+        VERBATIM)
     # ... and that it has the double coprocessor to itself (script-box.md §5).
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
-                "-DREMOVE=${sos_outputs}" "-DALSO=core1_user.c.o;core1_box.c.o"
+                "-DREMOVE=${sos_outputs}" "-DALSO=core1_user.c.o;core1_box.c.o;core1_turns.c.o"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-doubles.cmake
         COMMENT "Checking that privileged code on core 1 uses no doubles"
         VERBATIM)

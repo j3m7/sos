@@ -56,12 +56,18 @@ uint64_t time_us_64(void) {
 }
 // The timer: agent() looks whether it is due.
 static uint64_t alarm_at;               // 0: off
+static uint32_t alarms;                 // how often it rang
 static void (*alarm_fn)(void);
 void core1_tick_nothing(void) {}
 void core1_tick_stop(void) { alarm_at = 0; }
 void core1_tick_start(void (*fn)(void)) { alarm_at = 1; alarm_fn = fn; }
 void core1_tick_at(uint64_t at, void (*fn)(void)) { alarm_at = at ? at : 1; alarm_fn = fn; }
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
+// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here.
+static bool doubles_open;
+void __real_box_doubles(bool open);
+void __wrap_box_doubles(bool open);
+void __wrap_box_doubles(bool open) { doubles_open = open; __real_box_doubles(open); }
 static const core1_regions_t *loaded;   // whose table the MPU has
 void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
 void core1_mpu_own(void) { static const core1_regions_t none; mpu_load(&none); loaded = NULL; }
@@ -129,7 +135,9 @@ static struct {
     box_regs_t regs;
     volatile end_t end;
     volatile bool asked, answered;
-    bool answers;                       // core 0 does
+    uint32_t every;                     // its own code looks so often, in microseconds; 0: never
+    uint32_t told, own_looks;           // its own code learnt of a stop; its other looks
+    uint64_t last_look, longest;        // from one of these to the next
 } job[CORE1_PLACES];
 static fault_info_t fault;
 static uint32_t nap_gap[CORE1_PLACES];  // the longest from the end of one nap to the end of the next
@@ -147,10 +155,26 @@ static void turn_away(core1_place_t *p, unsigned i, uint64_t until) {
 
 static end_t serve(core1_place_t *p, unsigned i) {
     for (;;) {
-        if (p->stop)
+        if (p->stop && !p->stays)
             return STOPPED;
+        if (p->stop && !p->stop_seen) { // one that stays goes on, and only knows of it
+            p->stop_seen = true;
+            job[i].told++;
+        }
         box_back_t back = core1_place_go(p, &job[i].regs);
         CHECK(loaded == &p->table || back == BOX_LOOK);
+        CHECK(back == BOX_LOOK || doubles_open == p->doubles);
+        if (back == BOX_LOOK && !p->mark) {
+            CHECK(p->stays && ((p->stop && !p->stop_seen) || time_us_64() >= p->look_at));
+            if (time_us_64() >= p->look_at) {
+                uint64_t now = time_us_64();
+                if (job[i].own_looks++ && now - job[i].last_look > job[i].longest)
+                    job[i].longest = now - job[i].last_look;
+                job[i].last_look = now;
+                p->look_at = now + job[i].every;
+            }
+            continue;
+        }
         if (back == BOX_FAULT) {
             fault = fault_taken();
             return FAULTED;
@@ -201,6 +225,8 @@ static void entry(core1_place_t *p) {
     CHECK(p->arg == &job[i]);
     if (!i)
         memset(code, 0, sizeof code);
+    if (job[i].every)
+        p->look_at = time_us_64() + job[i].every;
     job[i].end = serve(p, i);
 }
 
@@ -235,11 +261,18 @@ static void start(unsigned i, void (*fn)(void)) {
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
     p->entry = entry;
     p->arg = &job[i];
-    p->stop = p->mark = false;
+    p->stop = p->mark = p->stays = p->doubles = false;
     p->used = 1000000;                  // the last one's
     __dmb();
     p->state = CORE1_START;
     live++;
+}
+
+// One whose own code sees to a stop, as a script's does.
+static void start_staying(unsigned i, void (*fn)(void), uint32_t every) {
+    start(i, fn);
+    core1_place[i].stays = core1_place[i].doubles = true;
+    job[i].every = every;
 }
 
 static uint32_t right[RESULT], ticks;
@@ -270,6 +303,7 @@ void agent(void) {
     }
     if (alarm_at && clock_us >= alarm_at) {
         alarm_at = clock_us + CORE1_TICK_US;
+        alarms++;
         alarm_fn();
     }
     if (all_end_at && ticks == all_end_at) {
@@ -310,7 +344,7 @@ static void core0(void) {
     if (act == MARK)
         core1_place[act_on].mark = true;
     if (act == STOP)
-        core1_place[act_on].stop = true;
+        core1_place[act_on].stop = core1_place[act_on].news = true;     // core1_place_stop()
     if (act != NOTHING)
         box_ring();
 }
@@ -480,10 +514,78 @@ static void more_than_two(void) {
     doing_m = 0;
 }
 
-#ifdef SEVERAL                          // run.sh makes two images of this file, which run at the same time
+// A stop is news for one that stays: its own code learns of it once, at any instruction and in any wait, and it goes on.
+static void one_that_stays(void) {
+    static const struct { const char *name; void (*fn)(void); } cases[] = {
+        {"one that stays computes", p_work}, {"one that stays waits", p_waits}, {"one that stays calls", p_chats},
+        {"one that stays never calls", p_counts},
+    };
+    for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
+        doing = cases[c].name;
+        for (doing_m = 0; doing_m < 2; doing_m++) {     // alone, and beside one that works
+            uint32_t told = 0;
+            for (doing_n = 1; doing_n < 9000; doing_n += 61) {
+                start_staying(0, cases[c].fn, 0);
+                if (doing_m)
+                    start(1, p_work);
+                core0_in(doing_n, STOP, 0);
+                all_end_at = c ? 150 : 0;               // those would go on for ever; the other is over long before
+                run();
+                told += job[0].told;
+                CHECK(job[0].told == 1 || (!c && !job[0].told));
+                CHECK(c ? job[0].end == CUT : job[0].end == EXITED && is_right(0));
+                CHECK(!doing_m || (job[1].end == EXITED && is_right(1)));
+                if (doing_n == 1)
+                    say("  %s, %lu beside it: ended %d and %d\n", doing, (unsigned long)doing_m, job[0].end, job[1].end);
+            }
+            CHECK(told > 50);
+        }
+    }
+    // Asked to stop and waiting still, it takes no turns from the others.
+    doing = "one that stays was stopped and waits";
+    doing_n = doing_m = 0;
+    fine = true;
+    start(0, p_counts);
+    run_for(4000);
+    uint32_t alone = data[0][0];
+    start(0, p_counts);
+    start_staying(1, p_waits, 0);
+    core0_in(200000, STOP, 1);
+    run_for(4000);
+    say("  %s: %lu of %lu rounds beside it\n", doing, (unsigned long)data[0][0], (unsigned long)alone);
+    CHECK(job[1].told == 1 && job[1].end == CUT && data[0][0] > alone / 20 * 18);
+    // Its own code has core 1 back when it asked for it, alone and beside others; none is late by more than their turns.
+    for (doing_n = 0; doing_n < 3; doing_n++) {
+        doing = "its own looks";
+        start_staying(0, p_counts, 2000);
+        for (unsigned i = 1; i <= doing_n; i++)
+            start(i, p_counts);
+        run_for(6000);                  // 72 ms
+        say("  %s beside %lu: %lu, at most %lu us apart\n", doing, (unsigned long)doing_n, (unsigned long)job[0].own_looks, (unsigned long)job[0].longest);
+        CHECK(job[0].own_looks > 30 / (doing_n + 1) && job[0].longest < 2000 + 200 + doing_n * 3 * CORE1_TURN_US / 2);
+        for (unsigned i = 0; i <= doing_n; i++)
+            CHECK(job[i].end == CUT && data[i][0] > 1000);
+    }
+    fine = false;
+    doing_n = 0;
+    // While it waits for core 0 alone, the timer that was on for its turn rings once more, and is off then.
+    doing = "the timer in a long wait";
+    alarms = 0;
+    start_staying(0, p_waits, 20000);
+    run_for(1000);                      // 3 s
+    say("  %s: rang %lu times\n", doing, (unsigned long)alarms);
+    CHECK(job[0].end == CUT && alarms > 0 && alarms < 4);
+}
+
+#ifdef SEVERAL                          // run.sh makes three images of this file, which run at the same time
 static const bool several = true;
 #else
 static const bool several = false;
+#endif
+#ifdef STAYS
+static const bool stays = true;
+#else
+static const bool stays = false;
 #endif
 
 int tests(void) {
@@ -509,7 +611,10 @@ int tests(void) {
         CHECK(is_right(i) && right[0] && right[8] == 0x00400000);
     }
     if (several) {
-        more_than_two();
+        if (stays)
+            one_that_stays();
+        else
+            more_than_two();
         say("%d checks, %d failed\n", checks, failed);
         return failed;
     }
