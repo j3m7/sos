@@ -191,6 +191,7 @@ static int job_ask_step;                    // the step that asks a question (0:
 static int job_silent;                      // steps from the first that print nothing
 static int piped_seen = -1;                 // shell_output_piped() in the last "probe" or job step
 static int job_space;                       // shell_write_space() its last step saw
+static int msgroom[2];                      // `msgroom`: the room for output and for messages
 static int call_seen = -1;                  // shell_captured_for_view() in the last job step
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
 static void fake_answer(shell_t *sh, char *answer, void *arg);
@@ -1207,6 +1208,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         snprintf(sh->cwd, sizeof(sh->cwd), "%s", argv[1]);
         return true;
     }
+    if (!strcmp(argv[0], "msgroom")) {
+        msgroom[0] = shell_write_space(sh);
+        msgroom[1] = shell_ewrite_space(sh);
+        return true;
+    }
     if (!strcmp(argv[0], "pwdx")) {
         shell_printf(sh, "cwd %s\n", sh->cwd);
         return true;
@@ -1555,7 +1561,7 @@ static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // she
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
     H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
-    H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
+    H("quiet"), H("chdir"), H("pwdx"), H("msgroom"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     {"rejoin", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_KEEPS}, {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -6047,6 +6053,17 @@ TEST(write_space) {
     CHECK_EQ(shell_write_space(&sh), 300);
     fake_space = -5;
     CHECK_EQ(shell_write_space(&sh), 0);
+    CHECK_EQ(shell_ewrite_space(&sh), 0);
+    fake_space = 300;
+    CHECK_EQ(shell_ewrite_space(&sh), 300);
+    // In a pipe the output's room is the pipe's, and the messages' still the terminal's.
+    msgroom[0] = msgroom[1] = -1;
+    type("msgroom | grep x\r");
+    CHECK(msgroom[0] == 300 && msgroom[1] == 300);
+    type("msgroom > /f\r");
+    CHECK(msgroom[0] == SHELL_FILE_SPACE && msgroom[1] == 300);
+    type("msgroom &\r");                        // both into its ring
+    CHECK(msgroom[0] == msgroom[1] && msgroom[0] > 300);
 }
 
 // More room than the output has when empty is never there: a job that asks for it goes on at what

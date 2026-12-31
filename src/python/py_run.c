@@ -81,9 +81,15 @@ void py_enter_hook(void) {
 
 mp_uint_t mp_hal_stdout_tx_strn(const char *s, size_t len) {
     if (run_ops) {
-        run_ops->write(run_ops->ctx, s, len, run_reporting);
+        run_ops->write(run_ops->ctx, s, len, run_reporting ? PY_REPORT : PY_OUT);
     }
     return len;
+}
+
+void py_write_err(const char *s, size_t len) {
+    if (run_ops) {
+        run_ops->write(run_ops->ctx, s, len, run_reporting ? PY_REPORT : PY_ERR);
+    }
 }
 
 void mp_hal_stdout_tx_strn_cooked(const char *s, size_t len) {

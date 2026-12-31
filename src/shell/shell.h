@@ -1020,6 +1020,8 @@ bool shell_has_terminal(shell_t *sh);
 // The same of the session a background job belongs to: can `fg` bring the job before a person?
 bool shell_session_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
+// The same for messages (shell_ewrite()): the terminal's room though the output goes into a pipe or a file.
+int shell_ewrite_space(shell_t *sh);
 // The same for text that isn't the command's, between shell_hide_input() and shell_show_input(): the
 // room of the terminal itself, also while a job writes into a file, a pipe or a script.
 int shell_message_space(shell_t *sh);
