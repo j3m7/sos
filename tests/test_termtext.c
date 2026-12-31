@@ -236,6 +236,28 @@ TEST(a_line) {
     CHECK(!strcmp(line(1, "\xc3z"), "."));                  // two of ASCII from one byte, room for one
 }
 
+// A long text in pieces: the same as in one, cut between characters, never longer than the buffer.
+TEST(pieces) {
+    static const char text[] = "ab\xc3\xa4" "cd\xf0\x9f\x98\x80\xe2\x80\xae\n\x9b" "e\xe7\xbf\xbc" "fgh\xc3\xa4";
+    char whole[sizeof(text)];
+    termtext_line(whole, sizeof(whole) - 1, text);
+    for (size_t size = 8; size < 40; size++) {
+        char got[sizeof(text)] = "", piece[40];
+        const char *p = text;
+        while (termtext_piece(piece, size, &p)) {
+            CHECK(strlen(piece) < size && piece[0]);
+            strcat(got, piece);
+        }
+        CHECK(!strcmp(got, whole) && !*p);
+    }
+    // Bytes that are no character at all, more than a piece holds: each a '.', and it ends.
+    const char *p = "\x80\x80\x80\x80\x80\x80\x80\x80\x80\x80";
+    char piece[8];
+    CHECK(termtext_piece(piece, sizeof(piece), &p) && !strcmp(piece, "......."));
+    CHECK(termtext_piece(piece, sizeof(piece), &p) && !strcmp(piece, "..."));
+    CHECK(!termtext_piece(piece, sizeof(piece), &p));
+}
+
 TEST_MAIN(
     RUN(a_line);
     RUN(ascii);
@@ -246,5 +268,6 @@ TEST_MAIN(
     RUN(utf8_invalid);
     RUN(hidden);
     RUN(hidden_split);
+    RUN(pieces);
     RUN(fuzz);
 )

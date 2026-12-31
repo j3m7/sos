@@ -723,11 +723,11 @@ TEST(a_card_whose_owners_file_is_lost_is_taken_only_by_name) {
 }
 
 // A name on a foreign card may hold any byte but '/' and NUL. What is said of it has no control
-// character, raw or as UTF-8, to forge or hide a line before the question.
+// character, raw or as UTF-8, and none that is invisible or turns the text, to forge or hide a line before the question.
 TEST(a_name_is_said_without_its_control_characters) {
     static const char *const names[] = { "a\nb", "c\x1b[2J", "d\x9b" "1m", "e\xc2\x9b" "1m",
-                                         "f\x7f", "g\xc3\xa9" };
-    static const char *const said_as[] = { "a?b", "c?[2J", "d?1m", "e?1m", "f?", "g\xc3\xa9" };
+                                         "f\x7f", "g\xc3\xa9", "h\xe2\x80\xae" "i" };
+    static const char *const said_as[] = { "a b", "c.[2J", "d.1m", "e.1m", "f.", "g\xc3\xa9", "h.i" };
     formatted(THEIRS);
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         char path[64];
@@ -752,7 +752,7 @@ TEST(a_name_is_said_without_its_control_characters) {
             CHECK(strstr(said, want) != NULL);
         }
         CHECK(strstr(said, "a\nb") == NULL);
-        CHECK(!strpbrk(said, "\x1b\x7f\x9b"));
+        CHECK(!strpbrk(said, "\x1b\x7f\x9b") && !strstr(said, "\xe2\x80\xae"));
     }
 }
 

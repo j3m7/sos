@@ -17,6 +17,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/sensors.h"
+#include "shell/termtext.h"
 
 static health_entry_t entries[HEALTH_MAX];
 static void *states[HEALTH_MAX];        // each check's *state while it is part-way through
@@ -106,6 +107,8 @@ static void record(unsigned i, const health_result_t *r, bool at_boot) {
     uint32_t now = now_s();
     e->result = *r;
     e->result.text[HEALTH_TEXT_MAX - 1] = '\0';
+    // It may name a program or script by its file, whose name can hold any byte: it stays one line, for every reader.
+    termtext_line(e->result.text, HEALTH_TEXT_MAX - 1, e->result.text);
     e->at_s = now;
     e->at_boot = at_boot;
     e->runs++;
