@@ -36,9 +36,11 @@ static unsigned no(const core1_place_t *p) {
     return (unsigned)(p - core1_place);
 }
 
-// Until its slot is empty core 1's loop still has the place, though it says DONE already.
+// Until its slot is empty core 1's loop still has the place, though it says DONE already. Only then is there anything to look
+// for: core 0's loop asks for each place, many times a round.
 bool core1_place_running(const core1_place_t *p) {
-    return !core1_place_out(p);
+    int st = p->state;
+    return st == CORE1_START || st == CORE1_RUNNING || (st == CORE1_DONE && !core1_place_out(p));
 }
 
 static unsigned running(void) {
