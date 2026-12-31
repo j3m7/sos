@@ -159,16 +159,43 @@ TEST(a_stack_goes_to_psram_when_sram_is_short) {
     CHECK(lua_mem_start_admit(limit, true) != NULL);
 }
 
-// With the stack there the largest arena that is said to fit does, and one byte more doesn't.
-TEST(the_largest_arena_beside_a_stack_in_psram) {
-    fresh();
-    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .stack = CORE1_STACK, .stack_psram = true, .arena = 1u << 30,
-                          .pool = HEAP_POOL_PSRAM};
+// The largest arena that fits, to 1 KB: `most` is a bound that holds, and may be 3 % below it (psheap.h).
+static uint32_t largest_arena(core1_mem_want_t w) {
     size_t most;
+    w.arena = 1u << 30;
     CHECK_EQ(core1_mem_fits(&w, 0, &most), CORE1_MEM_NO_PSRAM);
     CHECK(most > 0);
     w.arena = most;
     CHECK_EQ(core1_mem_fits(&w, 0, NULL), CORE1_MEM_FITS);
+    while (core1_mem_fits(&w, 0, NULL) == CORE1_MEM_FITS)
+        w.arena += 1024;
+    return (uint32_t)w.arena - 1024;
+}
+
+// An arena that leaves no room for the stack beside it: in SRAM then, below the spare room but above the reserve; and refused
+// if that isn't there either.
+TEST(a_large_arena_keeps_the_stack_in_sram) {
+    fresh();
+    const uint32_t limit = largest_arena((core1_mem_want_t){.tag = HEAP_LUA, .block = 1024, .pool = HEAP_POOL_PSRAM});
+    sram_free = heap_reserve() + SCRIPT_STACK_SPARE;        // enough for the stack, but not with the spare room
+    CHECK(lua_mem_want(64 * 1024, true).stack_psram);
+    CHECK(!lua_mem_want(limit, true).stack_psram);
+    begin(limit, true);
+    CHECK(!script_mem_slow_stack(&mem) && heap_pool_of(mem.stack) == HEAP_POOL_SRAM);
+    end();
+    sram_free = heap_reserve() + 24 * 1024;
+    CHECK(lua_mem_want(limit, true).stack_psram && lua_mem_start_admit(limit, true) != NULL);
+    CHECK(lua_mem_start_admit(64 * 1024, true) == NULL);
+}
+
+// With the stack there the largest arena that is said to fit does, and it is smaller by just that stack.
+TEST(the_largest_arena_beside_a_stack_in_psram) {
+    fresh();
+    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .stack = CORE1_STACK, .stack_psram = true, .pool = HEAP_POOL_PSRAM};
+    core1_mem_want_t without = w;
+    without.stack = 0;
+    w.arena = largest_arena(w);
+    CHECK_EQ(largest_arena(without), w.arena + CORE1_STACK);
     CHECK(core1_mem_take(&w, &mem));
     CHECK(mem.stack + mem.stack_len == mem.arena && mem.stack >= (uint8_t *)mem.raw[1]);
     CHECK(mem.arena + mem.arena_len <= (uint8_t *)mem.raw[1] + psheap_usable(mem.raw[1]));
@@ -554,6 +581,7 @@ TEST_MAIN(
     RUN(the_block_and_the_arena);
     RUN(arenas_start_at_one_place_in_the_cache);
     RUN(a_stack_goes_to_psram_when_sram_is_short);
+    RUN(a_large_arena_keeps_the_stack_in_sram);
     RUN(the_largest_arena_beside_a_stack_in_psram);
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);

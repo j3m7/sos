@@ -47,7 +47,7 @@ bool psheap_init(void *base, size_t size) {
     if (start < a || size < start - a)
         return false;
     size_t n = (size - (start - a)) & ~(psheap_align() - 1);
-    if (n < 1024 || n - tlsf_pool_overhead() > tlsf_block_size_max())
+    if (n < 1024 || n - tlsf_pool_overhead() >= tlsf_block_size_max())
         return false;
     tlsf_t t = tlsf_create(ctl_mem);
     pool_t p = t ? tlsf_add_pool(t, (void *)start, n) : NULL;

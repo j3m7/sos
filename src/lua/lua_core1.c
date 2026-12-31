@@ -427,7 +427,8 @@ static int l_fault(lua_State *L) {
     case 4:
         if (m->arena < (uint8_t *)XIP_BASE + 0x01000000u || m->arena >= (uint8_t *)SRAM_BASE)
             return luaL_error(L, "an arena in SRAM has the script's own block before it");
-        p = (volatile uint32_t *)(void *)(m->arena - 4);
+        // Before the arena, or before the stack that is there with it (core1_mem_want_t.stack_psram).
+        p = (volatile uint32_t *)(void *)((m->stack && m->stack + m->stack_len == m->arena ? m->stack : m->arena) - 4);
         break;
     case 5: p = (volatile uint32_t *)(void *)(m->arena + m->arena_len); break;
     case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // no-execute

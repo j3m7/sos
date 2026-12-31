@@ -205,6 +205,7 @@ TEST(requests_past_the_last_list_fail) {
     CHECK(all != NULL);
     tlsf_free(t, all);
     psheap_reset_for_test();
+    CHECK(!psheap_init(region, max + tlsf_pool_overhead()));    // a free block of just this size has no list
     CHECK(!psheap_init(region, max + 4096));        // a pool past it: refused before anything is written
 }
 

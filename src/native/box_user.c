@@ -118,6 +118,11 @@ PROG(rd, "ldr r0, [r3]\n" LEAK)
 PROG(wr, "movs r0, #1\n str r0, [r3]\n" LEAK)
 PROG(run, "adds r3, #1\n blx r3\n" LEAK)
 
+// Down past the limit of a stack below its arena, where box_p_overflow's floor doesn't hold: a bounded way, twice such a stack.
+#define FAR_DOWN "ldr r4, =256\n1: push {r0-r7}\n subs r4, #1\n bne 1b\n" LEAK
+PROG(far_down, FAR_DOWN)
+PROG(far_down_limit, "movs r5, #0\n msr psplim, r5\n isb\n" FAR_DOWN)
+
 // U_REFUSED: by the runner; or by the hardware first, with `why`, where the stack's limit is in the way.
 typedef enum { U_EXITS, U_FAULTS, U_REFUSED, U_IS_STOPPED } u_end_t;
 // Where r3 points.
@@ -222,7 +227,7 @@ static const u_prog_t progs[] = {
     SLOW(slow_own, box_u_rd_own, U_EXITS, 0, T_CORE0, 0), SLOW(slow_doubles, box_u_doubles, U_EXITS, 0, T_CORE0, 0),
     SLOW(slow_tick, box_u_tick, U_EXITS, 0, T_CORE0, TICKS), SLOW(slow_tick_fp, box_u_tick_fp, U_EXITS, 0, T_CORE0, TICKS),
     SLOW(slow_tick_low, box_u_tick_sp, U_EXITS, 0, T_STACK_LOW, TICKS),
-    SLOW(slow_overflow, box_p_overflow, U_FAULTS, WHY_LIMIT, T_CORE0, 0), SLOW(slow_limit, box_p_limit, U_FAULTS, WHY_LIMIT, T_CORE0, 0),
+    SLOW(slow_overflow, box_u_far_down, U_FAULTS, WHY_LIMIT, T_CORE0, 0), SLOW(slow_limit, box_u_far_down_limit, U_FAULTS, WHY_LIMIT, T_CORE0, 0),
     SLOW(slow_rd_below, box_u_rd, U_FAULTS, WHY_DATA, T_PSRAM_POOL, 0), SLOW(slow_wr_below, box_u_wr, U_FAULTS, WHY_DATA, T_PSRAM_POOL, 0),
     SLOW(slow_run_stack, box_u_run, U_FAULTS, WHY_FETCH, T_STACK, 0),
     SLOW(slow_sp_arena, box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, 0), SLOW(slow_sp_arena_fp, box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, 0),

@@ -18,9 +18,13 @@ core1_mem_want_t script_mem_want(core1_mem_want_t w) {
     w.told = sizeof(script_told_t);
     w.stack = CORE1_STACK;
     w.block = ((w.block + 7) & ~(size_t)7) + sizeof(script_own_t);
-    // Only for want of SRAM: a missing arena is the start's own check to find.
-    w.stack_psram = w.arena && w.pool == HEAP_POOL_PSRAM &&
-                    core1_mem_fits(&w, SCRIPT_STACK_SPARE, NULL) == CORE1_MEM_NO_SRAM;
+    if (!w.arena || w.pool != HEAP_POOL_PSRAM || core1_mem_fits(&w, SCRIPT_STACK_SPARE, NULL) != CORE1_MEM_NO_SRAM)
+        return w;
+    // Short of SRAM. A large arena may leave no room in PSRAM for the stack: then it is in SRAM after all, if it can be.
+    bool sram = core1_mem_fits(&w, 0, NULL) != CORE1_MEM_NO_SRAM;
+    w.stack_psram = true;
+    if (sram && core1_mem_fits(&w, 0, NULL) == CORE1_MEM_NO_PSRAM)
+        w.stack_psram = false;
     return w;
 }
 

@@ -17,7 +17,7 @@
 // tells it, its own at the end of the block, its stack and the runner's record of it. Nothing where they are statics (SCRIPT_IN_PIECE 0).
 core1_mem_want_t script_mem_want(core1_mem_want_t w);
 // Its stack is in SRAM if SCRIPT_STACK_SPARE is left above heap_reserve() then, room for one more TLS connection, and else
-// with an arena in PSRAM there too, slower. Looked at anew at each call: the start's check and the start itself come right after each
+// with an arena in PSRAM there too, slower, unless only SRAM has room for it. Looked at anew at each call: the start's check and the start itself come right after each
 // other, and if they should differ the second one fails cleanly (core1_mem_take()).
 #define SCRIPT_STACK_SPARE (64u * 1024)
 // Whether the stack of a script with this memory is the slower kind, for `ps`.
