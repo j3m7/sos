@@ -35,7 +35,8 @@ const char *make_cwd_nth(unsigned i, const shell_t **s) {
 #endif
 
 #if SOS_HAVE_LUA
-const char *script_host_cwd(const shell_t **s) {
+const char *script_host_cwd(unsigned i, const shell_t **s) {
+    (void)i;
     *s = NULL;
     return NULL;
 }

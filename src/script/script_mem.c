@@ -14,7 +14,7 @@
 
 #if SCRIPT_IN_PIECE
 core1_mem_want_t script_mem_want(core1_mem_want_t w) {
-    w.priv = sizeof(core1_user_t);
+    w.priv = core1_user_priv();
     w.told = sizeof(script_told_t);
     w.stack = CORE1_STACK;
     w.block = ((w.block + 7) & ~(size_t)7) + sizeof(script_own_t);

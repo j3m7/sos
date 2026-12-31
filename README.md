@@ -90,8 +90,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   Only root may start one until root allows others. The compiler, `cc`, is itself such a program,
   and `make` builds from a Makefile, so a program can be written, built and packed on the board.
 - **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, in the
-  foreground, in the background (`lua -b`), from `cron` or at boot, one at a time and not while a
-  C program runs. On a Pico Plus 2 W the processor keeps a script to its own memory too. The `sos`
+  foreground, in the background (`lua -b`), from `cron` or at boot. On a Pico Plus 2 W up to four
+  scripts and C programs run at once, and the processor keeps each to its own memory. The `sos`
   library lets a script:
   - read, write and list files, and read what is piped into it;
   - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;

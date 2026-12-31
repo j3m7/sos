@@ -1843,6 +1843,18 @@ TEST(screen_refusals) {
     CHECK(!view());
     step(false);
     nothing_held();
+    // Cron's, and a command given to ssh.
+    static const shell_io_t unattended = { .unattended = true };
+    fresh();
+    sh.io = &unattended;
+    native("native /prog");
+    loaded();
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
     // Its input or output is a pipe.
     for (int i = 0; i < 2; i++) {
         fresh();

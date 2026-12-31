@@ -98,17 +98,38 @@ static core1_span_t span(const uint8_t *p, size_t len) {
     return p ? (core1_span_t){at, at + (uint32_t)len} : (core1_span_t){0};
 }
 
+// The statics that a task of this kind writes.
+static core1_span_t statics_of(int vars) {
+    const char *from = vars == CORE1_VARS_LUA ? __core1_common_start : __core1_statics_start;
+    const char *to = vars == CORE1_VARS_PYTHON ? __core1_common_end : __core1_statics_end;
+    return (core1_span_t){(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to};
+}
+
+#define KEPT_AT ((sizeof(core1_user_t) + 7) & ~(size_t)7)
+
+size_t core1_user_priv(void) {
+    return KEPT_AT + core1_place_kept((size_t)(__core1_statics_end - __core1_statics_start));
+}
+
+void core1_user_vars(core1_place_t *p, const core1_mem_t *mem, int vars) {
+    p->vars = statics_of(vars);
+    p->kept = (uint32_t *)(void *)(mem->priv + KEPT_AT);
+    memset(p->kept, 0, core1_place_kept(p->vars.end - p->vars.start));
+}
+
+void *core1_user_var(const core1_place_t *p, const void *var) {
+    return (uint8_t *)p->kept + ((uint32_t)(uintptr_t)var - p->vars.start);
+}
+
 // The image, the code in RAM, the statics a task reads, the statics core 1 writes, and its own memory's parts.
 bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
     extern char __flash_binary_end;
-    const char *from = vars == CORE1_VARS_LUA ? __core1_common_start : __core1_statics_start;
-    const char *to = vars == CORE1_VARS_PYTHON ? __core1_common_end : __core1_statics_end;
     core1_user_mem_t m = {
         .image = {XIP_BASE, ((uint32_t)(uintptr_t)&__flash_binary_end + CORE1_REGION_STEP - 1) &
                             ~(CORE1_REGION_STEP - 1)},
         .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
         .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
-        .statics = {(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to},
+        .statics = statics_of(vars),
         .stack = span(mem->stack, mem->stack_len),
         .told = span(mem->told, mem->told_len),
         .block = span(mem->block, mem->block_len),
@@ -309,9 +330,6 @@ static core1_user_end_t run(core1_place_t *p, core1_user_t *u) {
     for (uint32_t *w = (uint32_t *)(uintptr_t)stack.start; w < (uint32_t *)(uintptr_t)stack.end; w++)
         *w = STACK_PATTERN;             // (what was there is gone with it)
     u->painted = true;
-    fault_says_nothing();
-    if (p->doubles)
-        box_doubles_new();
 
     // All of its registers start at zero but r0.
     uint32_t *frame = (uint32_t *)(uintptr_t)(stack.end - BOX_FRAME_BASIC);

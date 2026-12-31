@@ -275,6 +275,8 @@ its own working directory (`shell_t.cwd`).
 
 - **Jobs:** `cat` and `cp` run as shell jobs, a bounded amount of work per main-loop pass
   (see `shell/`). Ctrl-C stops them, and a stopped `cp` removes its partial copy.
+  `cp -r` names what it makes by path: in a directory someone else may change, a copy goes where the name leads at that
+  moment. Only the mode it gives a made directory at the end is for that very directory.
 - **Open files:** `files_hold()`/`files_release()` (`holds.h`) count the holders of open files:
   running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
   held file (`script/script_held.c`), a program's open files (`openfiles.c`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card

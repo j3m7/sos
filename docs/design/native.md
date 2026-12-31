@@ -566,7 +566,8 @@ way to a DMA channel, so what was checked stays as it was.
 
 - **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
   describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
-  its starter, root's as "nobody" (question 1). The credential is copied at the start and kept by core 0.
+  its starter, root's as "nobody" (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
+  makes it "nobody"'s, for a program that still runs too.
   Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
