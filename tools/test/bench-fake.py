@@ -96,10 +96,12 @@ class Shell:
                     data += f.read()
             return (data if cmd == "cat" else gzip.decompress(data)), ""
         if cmd == "gunzip":
-            path = self.p(args[-1])
-            with open(path, "rb") as f, open(path.removesuffix(".gz"), "wb") as out:
-                out.write(gzip.decompress(f.read()))
-            return b"", f"{os.path.basename(path)}: unpacked\n"
+            said = ""
+            for path in sorted(glob.glob(self.p(args[-1]))):
+                with open(path, "rb") as f, open(path.removesuffix(".gz"), "wb") as out:
+                    n = out.write(gzip.decompress(f.read()))
+                said += f"{os.path.basename(path)}: {n} bytes in 1 ms (1 KB/s)\n"
+            return b"", said
         if cmd == "wc":
             with open(self.p(args[0]), "rb") as f:
                 return self.wc(f.read()).encode(), ""

@@ -22,6 +22,7 @@ FIGURES = [
     ("unpack.pipe", "KB/s", "higher", "`gunzip -c` of it into `wc`"),
     ("unpack.tar", "KB/s", "higher", "`tar xzf` of 30 files"),
     ("unpack.tiny", "ms", "lower", "`gunzip -c` of 5 bytes into `wc`: what a start costs"),
+    ("unpack.many", "ms", "lower", "`gunzip` of 30 such files in one command, to files: a file"),
 ]
 SIZE, FILES, LINE, TINY = 560 * 1024, 30, 80, 10
 
@@ -54,6 +55,8 @@ def run(b):
         with open(path, "wb") as f:
             f.write(data)
         puts.append(f"put {path} {top}/{name}")
+    puts.append(f"-mkdir {top}/tiny")
+    puts += [f"put {os.path.join(b.tmp, 'un5.gz')} {top}/tiny/t{i:02d}.txt.gz" for i in range(FILES)]
     s = b.sftp()
     try:
         s.run(puts)
@@ -78,6 +81,16 @@ def run(b):
             raise benchlib.Failed("gunzip: not all of them", out[-300:])
         return secs * 1000 / TINY
     b.add("unpack.tiny", b.repeat(tiny))
+
+    def many():
+        secs, out = b.run(f"gunzip -k -f {top}/tiny/*.gz")
+        if out.count("5 bytes") != FILES:
+            raise benchlib.Failed("gunzip: not all of the small files", out[-300:])
+        return secs * 1000 / FILES
+    b.add("unpack.many", b.repeat(many))
+    if f"{FILES * 5}" not in b.out(f"cat {top}/tiny/*.txt | wc").split():
+        b.fail(["unpack.many"], "the small files' size differs")
+    b.out(f"rm -r {top}/tiny", 60)
     b.out(f"rm -r {top}/un", 60)
     for name in ("un.txt", "un.txt.gz", "un.tgz", "un5.gz"):
         b.out(f"rm {top}/{name}")
