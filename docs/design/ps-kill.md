@@ -63,7 +63,7 @@ By `script_may_control()` ([permissions.md](permissions.md) §8), but for the na
 | | Its user | Root | Others |
 |---|---|---|---|
 | ID, user, where, state, age, time, memory | yes | yes | yes |
-| Name: the last part of the path, `lua -e`, `sd check` | yes | yes | yes |
+| Name: the last part of the path, `lua -e`, `sd check`, `unpacking (gunzip)` | yes | yes | yes |
 | Path, arguments, code, how far a card job is | yes | yes | no |
 | Stop it | yes, from any session | yes | no: "109 was started by bob: only they and root may stop it" |
 
