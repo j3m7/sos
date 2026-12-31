@@ -15,7 +15,7 @@ command_not_found_handle() {
 }
 version() { echo "SOS v0-standin (000000000000)"; }
 uptime() { read -r s _ < /proc/uptime; s=${s%.*}; printf 'up %dd %02d:%02d:%02d (last reset: power)\n' $((s / 86400)) $((s / 3600 % 24)) $((s / 60 % 60)) $((s % 60)); }
-mem() { echo "heap:  60000 in use, 70000 top, 340000 total"; echo "psram: 100000 in use, 8000000 total"; }
+mem() { echo "heap:  60000 in use, 70000 top, 340000 total"; echo "psram: $((100000 + SECONDS)) in use, 8000000 total"; echo "  ext4        5644   $((90000 + SECONDS)), 393004 peak"; }
 core1() { echo "core 1 was reset 0 times; 0 tasks began without"; }
 dmesg() { echo "nothing"; }
 id() { echo "uid=1001($USER) gid=1001($USER) groups=1001($USER)"; }

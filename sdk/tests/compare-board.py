@@ -295,10 +295,14 @@ def nothing(s=12):
 
 
 def memory():
-    """SRAM's heap and PSRAM in use, in bytes, once it is quiet; and the first lines of `mem`."""
+    """SRAM's heap and PSRAM in use, in bytes, once it is quiet, without the PSRAM of the card's file system, whose cache fills up to its
+    limit with use; and the first lines of `mem`."""
     time.sleep(1.5)
     out = root("mem")
     used = {k: int(n) for k, n in re.findall(r"^(heap|psram): +(\d+) in use", out, re.M)}
+    m = re.search(r"^ +ext4 +\d+ +(\d+),", out, re.M)
+    if m and "psram" in used:
+        used["psram"] -= int(m[1])
     return used, [x.strip() for x in out.splitlines() if re.match("heap:|psram:", x)]
 
 
