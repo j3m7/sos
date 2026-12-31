@@ -1129,6 +1129,8 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // The same two for one of several jobs that ask with the same `fn`: only the question asked with `arg`.
 bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg);
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg);
+// Is it the one on screen, not a stopped job's?
+bool shell_question_shown(const shell_t *sh, shell_answer_fn fn);
 // True if `fn`, started with `arg`, runs as a job of this shell: the foreground's, or a background
 // one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg);
@@ -1219,6 +1221,7 @@ typedef struct shell_sub {
     bool typed;                 // the caller's: someone typed the line, so a ~ in it is their home, `sudo` or not
     bool log_names;             // the caller's: what a pattern of `sudo`'s part named goes to the log
     bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
+    bool asks;                  // the caller's: a part that asks as it ends waits (SHELL_SUB_WAITS)
     bool wrote;                 // some of the line's output went where the outer job's goes
     bool cut;                   // ... and the line ended before that output's end
 } shell_sub_t;
@@ -1229,6 +1232,7 @@ typedef enum {
     SHELL_SUB_FAILED,           // it failed (said why), or didn't start (an unknown command)
     SHELL_SUB_ASKED,            // it asked a question: the question was dropped, the line ended
     SHELL_SUB_SCREEN,           // it wanted the screen (raw mode): ended
+    SHELL_SUB_WAITS,            // it asked, and the question is where it asked it: only with shell_sub_t.asks
 } shell_sub_result_t;
 
 // Check a line, all its parts (`a && b; c`), before it is run as an inner line: it splits (quotes),
@@ -1262,6 +1266,14 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
 // One step of the inner line while it RUNS; with `cancel`, end it (Ctrl-C, kill, the session's
 // end): its job hears the cancel and the result is SHELL_SUB_FAILED.
 shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
+
+// Is it a part of `a && b &`, which may ask though it runs inside another job: `fg` poses its question? Not where
+// its output goes into a pipe or a file, nor on a channel with nobody to ask (`ssh -T`).
+static inline bool shell_part_asks(const shell_t *sh) {
+    const pipeline_t *p = &sh->job.pipe;
+    return sh->job.route && sh->job.route->asks && !sh->job.chain && !p->first && !p->to_file &&
+           p->sink == PIPE_SINK_TERMINAL && !(sh->io && sh->io->plain);
+}
 
 // The depth of the script whose line runs now: 0 at the prompt.
 static inline unsigned shell_sub_depth(const shell_t *sh) {

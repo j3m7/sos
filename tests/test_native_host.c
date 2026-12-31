@@ -227,6 +227,7 @@ static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const cha
 
 static char said[4096], out[8192];
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
+static void in_part(shell_sub_t *s) { sh.job.route = s; }
 static shell_job_fn jobs[CORE1_PLACES];
 static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
@@ -1452,6 +1453,37 @@ TEST(asks_in_the_background) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
+}
+
+// A part of `a && b &`: in the background, and after `fg` brought the line back.
+TEST(asks_as_a_part_of_a_background_list) {
+    static shell_bg_t entry;
+    static shell_sub_t part;
+    for (int i = 0; i < 4; i++) {
+        fresh();
+        terminal = false;
+        out_pipe = true;                // what the shell says of any inner line
+        part.asks = i < 2;
+        in_part(&part);
+        sh.jobs.cur = i % 2 ? NULL : &entry;
+        native("native /prog");
+        loaded();
+        CHECK(t->tty[0] == (i < 2) && !t->tty[1]);
+        core1_prints("name? ");
+        reads(9);
+        step(false);
+        CHECK((question != NULL) == (i < 2));
+        if (i < 2) {
+            CHECK(!strcmp(prompt, "name? ") && prompt_here);
+            person("x");
+            CHECK(got("x\n"));
+        }
+        sh.jobs.cur = NULL;
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        in_part(NULL);
+        nothing_held();
+    }
 }
 
 TEST(nobody_to_ask_in_the_background) {
@@ -2713,7 +2745,7 @@ TEST_MAIN(
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
     RUN(asks_in_the_background);
-    RUN(nobody_to_ask_in_the_background);
+    RUN(asks_as_a_part_of_a_background_list); RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);
