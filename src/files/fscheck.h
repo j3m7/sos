@@ -4,7 +4,8 @@
 // The ext4 check's reading and judging (`sd check` on an unmounted card; docs/design/card-jobs.md
 // §8.1), apart from the card and the card job's frame so that the host tests and the fuzzer drive
 // it over images. Pure C: no SDK, no heap, nothing written. It parses the volume itself and uses
-// none of lwext4, whose parsers trust what they read.
+// none of lwext4, whose parsers trust what they read, but its hash of a name
+// (fs/ext4_format.h).
 //
 // The light check is everything that can be judged from one structure at a time, with no table for
 // the whole card:
@@ -15,7 +16,8 @@
 //     each of its blocks inside the volume, clear of the groups' structures, and in use by the
 //     bitmap;
 //   - each directory: its blocks' entries, `.` and `..`, the inode each entry names (in range, in
-//     use, of the entry's type), and its index's root and nodes.
+//     use, of the entry's type), and its index's root and nodes; with an index of one level (up to
+//     508 blocks), that each name is in the block where the index looks for it.
 // The superblock's free counts aren't judged: Linux leaves them behind after a crash, and e2fsck
 // puts them right without calling it a fault.
 // The full check (§8.2) is made when the caller gives the room for its tables, `tables`, which may be
@@ -121,10 +123,14 @@ typedef struct {
         uint64_t next;                  // the first logical block after the last data block
         uint64_t written;               // the same, over blocks that aren't "unwritten"
         uint64_t dir_blocks;            // a directory's size
-        uint8_t dx_levels;
+        uint8_t dx_levels, dx_version;
         uint16_t dx_count;
     } in;
-    uint32_t dx_nodes[FSCHECK_DX_MAX];            // an index's second-level blocks
+    // The blocks an index's root names, second-level ones or leaves, and the first hash of each.
+    uint32_t dx_nodes[FSCHECK_DX_MAX];
+    uint32_t dx_hashes[FSCHECK_DX_MAX];
+    uint8_t hash_seed[16];
+    bool hash_unsigned;
     // The full check's.
     uint8_t *held;                      // a bit for each block: an inode holds it
     uint16_t *links;                    // for each inode: names found less its own count
