@@ -79,6 +79,20 @@ static unsigned starts(uint8_t kind) {
     return kind == LR_HTTP_REQUEST ? stub_http_starts : stub_net_starts;
 }
 
+// Whose a request is: the starter's, as core 0 has it.
+TEST(roots_requests) {
+    for (int root = 0; root < 2; root++) {
+        begin();
+        collect();
+        stub_sh.login_uid = root ? 0 : 1000;
+        start();
+        ask(LR_HTTP_REQUEST);
+        script_host_poll(true);
+        CHECK(stub_http_starts == 1 && stub_http_root == root);
+        collect();
+    }
+}
+
 TEST(one_taken_back_is_let_go_of) {
     for (size_t k = 0; k < NKINDS; k++) {
         begin();
@@ -499,7 +513,7 @@ TEST(a_reboot_that_might_find_no_image) {
 
 TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

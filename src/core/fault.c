@@ -8,10 +8,15 @@
 #include <string.h>
 
 #include "hardware/structs/m33.h"
+#include "hardware/structs/psm.h"
 #include "hardware/structs/watchdog.h"
-#include "hardware/watchdog.h"
 #include "hardware/sync.h"
 #include "pico/platform.h"
+#ifdef SOS_TEST_COMMANDS
+#include "hardware/rcp.h"
+#include "hardware/structs/qmi.h"
+#include "pico/bootrom.h"
+#endif
 
 #include "core/core1_box.h"
 #include "core/core1_mpu.h"
@@ -24,11 +29,13 @@
 //   [1] program counter (fault) or the caller of panic()
 //   [2] link register (fault) or the panic format string's address
 //   [3] CFSR (fault) or the build the string belongs to (panic)
+// A redundancy coprocessor's fault (KIND_RCP): [1] where core 0 was, [2] where core 1 was, 0 if not known.
 // A stack canary (KIND_STACK): [1] where the check failed, [2] the stack pointer then.
 #define MAGIC        0x50f70000u
 #define KIND_FAULT   1u
 #define KIND_PANIC   2u
 #define KIND_STACK   4u
+#define KIND_RCP     5u
 #ifdef SOS_TEST_COMMANDS
 #define KIND_TEST    3u     // fault_test_reset(): [1] the card write it fired before, [2] 0;
                             // fault_test_reset_block(): [1] the block it fired in, [2] 1
@@ -40,20 +47,43 @@ static bool last_stack;
 
 // In RAM, with the two below: a fault while flash is being erased or written (flashop.c, XIP
 // off) would otherwise fetch the handler from flash and hang, and the watchdog's reset would
-// carry no record (#546, audit F212). The record is in the scratch registers before the reboot
-// call; if that call can't run, the watchdog's reset keeps them.
+// carry no record (#546, audit F212).
+
+// What watchdog_reboot(0, 0, 0) does. That one is in flash, and so can't be called then.
+static void __attribute__((noreturn)) __not_in_flash_func(reset_chip)(void) {
+    watchdog_hw->ctrl &= ~(WATCHDOG_CTRL_ENABLE_BITS | WATCHDOG_CTRL_PAUSE_DBG0_BITS |
+                           WATCHDOG_CTRL_PAUSE_DBG1_BITS | WATCHDOG_CTRL_PAUSE_JTAG_BITS);
+    watchdog_hw->scratch[4] = 0;        // an ordinary start, and no timeout (core/wdog.c)
+    psm_hw->wdsel = PSM_WDSEL_BITS & ~(PSM_WDSEL_ROSC_BITS | PSM_WDSEL_XOSC_BITS);
+    watchdog_hw->ctrl |= WATCHDOG_CTRL_TRIGGER_BITS;
+    for (;;)
+        tight_loop_contents();
+}
+
 static void __attribute__((noreturn)) __not_in_flash_func(record_and_reset)(uint32_t kind,
                                                        uint32_t a, uint32_t b, uint32_t c) {
     watchdog_hw->scratch[0] = MAGIC | kind << 8 | get_core_num();
     watchdog_hw->scratch[1] = a;
     watchdog_hw->scratch[2] = b;
     watchdog_hw->scratch[3] = c;
-    watchdog_reboot(0, 0, 0);           // resets the whole chip at once
-    for (;;)
-        ;
+    reset_chip();
 }
 
-// --- hard fault ----------------------------------------------------------------------------------
+// The redundancy coprocessor (RP2350 datasheet §3.6.3) found a check failed: one of the boot ROM's own,
+// SOS makes none but a test's. Both cores get the NMI in the same moment, and neither can tell whose check it was.
+// Each writes where it was, in a word of its own, and gives the other the time to. (Core 1 writes none
+// while it has no task: it is in the ROM then, with the ROM's handlers.) No instruction of
+// that coprocessor's here, and no call into the ROM: they would stall until the watchdog's time is up.
+static void __attribute__((noreturn)) __not_in_flash_func(record_rcp)(uint32_t pc) {
+    watchdog_hw->scratch[1 + get_core_num()] = pc;
+    watchdog_hw->scratch[0] = MAGIC | KIND_RCP << 8;
+    __dsb();
+    for (volatile unsigned i = 0; i < 1000; i++)    // some 50 us
+        ;
+    reset_chip();
+}
+
+// --- hard fault and NMI ----------------------------------------------------------------------------------
 
 // Each core's handler has its own stack: after a stack overflow the faulting stack has no room left,
 // and core 0 may fault while core 1 sits in its handler (contained_wait()).
@@ -75,6 +105,7 @@ CORE1_STATIC static struct {
     uint32_t kind, at, arg;
 } trap;
 
+#define EXC_NMI 2u                              // its number: the vector's, and IPSR's in it
 #define CFSR_NS (*(io_rw_32 *)0xe002ed28u)     // the Non-secure state's, by its alias
 #define SFSR    (*(io_rw_32 *)0xe000ede4u)
 
@@ -128,7 +159,10 @@ static void __attribute__((noreturn)) __not_in_flash_func(contained_wait)(uint32
 static void __attribute__((used)) __not_in_flash_func(hardfault_c)(const uint32_t *frame,
                                                                    uint32_t exc_return) {
     uint32_t cfsr = m33_hw->cfsr;
-    if (fault_containable(get_core_num(), exc_return, cfsr, core1_mpu_boxed(), task_program)) {
+    uint32_t ipsr;
+    __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
+    const bool nmi = ipsr == EXC_NMI;
+    if (!nmi && fault_containable(get_core_num(), exc_return, cfsr, core1_mpu_boxed(), task_program)) {
         if (!task_leaves)
             contained_wait(cfsr, exc_return, frame);
         note(&taken, cfsr, exc_return, frame);
@@ -143,9 +177,12 @@ static void __attribute__((used)) __not_in_flash_func(hardfault_c)(const uint32_
         lr = frame[5];
         pc = frame[6];
     }
+    if (nmi)                            // (of the Non-secure state the frame is elsewhere)
+        record_rcp(exc_return & EXC_RETURN_SECURE ? pc : 0);
     record_and_reset(KIND_FAULT, pc, lr, cfsr);
 }
 
+// The NMI's too: it never goes back, so it may take the stack of a hard fault it came upon.
 // All code here runs on the main stack.
 // no_instrument_function: GCC would put SOS_STACK_TRACE's entry hook even here, ahead of the
 // assembly, on the stack that may have just overflowed (its limit not yet lifted).
@@ -286,7 +323,7 @@ void fault_test_reset_block(uint32_t block_no) {
 // Called, instead of returning, by a protected function whose copy of the guard was overwritten:
 // its locals, saved registers and return address can't be trusted, so nothing here goes back
 // into them. It reads two registers, writes the record and resets (record_and_reset: stores to
-// the watchdog's registers and watchdog_reboot(), the SDK's, unprotected), using a few words of
+// the watchdog's registers), using a few words of
 // the same stack: SP itself is still right, the overrun went upwards from a buffer. Both cores
 // can get here; the reset is the whole chip's. No canary of its own (it would be checked against
 // the guard it is reporting).
@@ -307,9 +344,11 @@ void fault_boot(void) {
     // isr_hardfault itself, so the handler couldn't be replaced at link time. SOS no longer
     // builds that file, but this still works for whatever is linked in.)
     ((uint32_t *)m33_hw->vtor)[3] = (uint32_t)(uintptr_t)hardfault_entry;
+    ((uint32_t *)m33_hw->vtor)[EXC_NMI] = (uint32_t)(uintptr_t)hardfault_entry;
 
     uint32_t head = watchdog_hw->scratch[0];
     uint32_t a = watchdog_hw->scratch[1], b = watchdog_hw->scratch[2], c = watchdog_hw->scratch[3];
+    watchdog_hw->scratch[1] = watchdog_hw->scratch[2] = 0;      // record_rcp(): a core that says nothing
     have_last = false;
     last_stack = false;
     if ((head & 0xffff0000u) != MAGIC)
@@ -330,6 +369,8 @@ void fault_boot(void) {
         snprintf(last, sizeof(last), "stack smashing detected on core %u, at 0x%08lx (sp 0x%08lx)",
                  core, (unsigned long)a, (unsigned long)b);
         last_stack = true;
+    } else if (kind == KIND_RCP) {
+        fault_describe_rcp(a, b, last, sizeof(last));
     } else if (kind == KIND_PANIC) {
         // The message is a string in the firmware image: only readable if this is the same build.
         const char *msg = (const char *)(uintptr_t)b;
@@ -389,6 +430,39 @@ static void __attribute__((noinline)) smash(void) {
 
 void fault_test_canary(void) {
     smash();
+}
+
+void fault_test_rcp(void) {
+    m33_hw->cpacr |= M33_CPACR_CP7_BITS;
+    __dsb();
+    __isb();
+    rcp_iequal(1, 2);
+    busy_wait_at_least_cycles(1000);
+}
+
+// The flash as in the middle of an erase (the SDK's flash_range_erase()), without one: after the ROM's
+// calls it could still be read, only slowly; in direct mode a read of it is a bus fault.
+void __attribute__((noreturn)) __no_inline_not_in_flash_func(fault_test_flash_off)(bool nmi) {
+    rom_connect_internal_flash_fn connect =
+        (rom_connect_internal_flash_fn)rom_func_lookup_inline(ROM_FUNC_CONNECT_INTERNAL_FLASH);
+    rom_flash_exit_xip_fn exit_xip = (rom_flash_exit_xip_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_EXIT_XIP);
+    rom_flash_flush_cache_fn flush =
+        (rom_flash_flush_cache_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_FLUSH_CACHE);
+    m33_hw->cpacr |= M33_CPACR_CP7_BITS;
+    __dsb();
+    __isb();
+    connect();
+    exit_xip();
+    flush();                            // else what the cache has could still be read
+    qmi_hw->direct_csr |= QMI_DIRECT_CSR_EN_BITS;
+    while (qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS)
+        ;
+    if (nmi)
+        rcp_iequal(1, 2);
+    else
+        (void)*(const volatile uint32_t *)XIP_BASE;
+    for (;;)                            // nothing came of it: the watchdog's, with no record
+        ;
 }
 #endif
 

@@ -64,7 +64,7 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
 
 - Words are separated by one or more spaces (the line editor never puts a tab in a line).
 - `'...'`: everything up to the next `'` is literal, including `"`, `\`, `|`, `>` and spaces.
-- `"..."`: literal except that `\"` is `"` and `\\` is `\`. Any other backslash is kept as is.
+- `"..."`: literal except that `\"` is `"`, `\\` is `\` and `\$?` is `$?` (a bare `$?` is a number). Any other backslash is kept as is.
 - `\x` outside quotes: `x` is literal, whatever it is (space, quote, `|`, `>`, `\`).
 - `|`, `>` and `>>` outside quotes are operators. They end the word before them and need no
   spaces: `a|b` is the three words `a`, `|`, `b`. `>>` is one operator; `>>>` is `>>` then `>`.
@@ -81,14 +81,14 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
   too, and in a script's, cron's or make's line of the user it runs as. `watch` and `cron add`
   (`SHELL_KEEPS`) get it as typed, and it is looked up at each run.
 - What sh takes for an operator and this shell doesn't have is refused, and nothing of the line runs
-  (the user's, 2026-12-30): `;`, `&&`, `||` (until they were built: [shell-operators.md](shell-operators.md)), `<`, `>&`, a number right before `>` (`2>`), and a `&` that
+  (the user's, 2026-12-30): `;`, `&&`, `||` (until they were built: [shell-operators.md](shell-operators.md)), `<`, `>&`, a number right before `>` (but for `2>`, built since), and a `&` that
   isn't the line's last word. They were ordinary characters until then, so `rm old && cp new dest`
   deleted `new` and `dest` too. Quoted or escaped they are text. `words_unsupported()` is the one place
   that knows them, so that each can be replaced by the real thing; the split asks it first, so it holds
   wherever a line runs, and a `sudo` line asks it before the password. `sftp>` is no shell and
   splits without it. A stored cron line that holds one isn't loaded: the log says why, and the file
   keeps it.
-- No variables, `#` comments, backquotes or `$(...)`. Those characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
+- No variables (but `$?`, [shell-operators.md](shell-operators.md) §7), `#` comments, backquotes or `$(...)`. Those characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
   word as a pattern, which the shell expands in every word of the line, as sh does
   ([globbing.md](globbing.md), #970).
 - An unmatched quote or a line ending in an unescaped backslash is an error and nothing runs

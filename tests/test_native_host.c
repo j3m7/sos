@@ -287,7 +287,7 @@ static char prompt[128];
 static bool prompt_here;                // shell_ask_here(): the program printed it
 static const char *piped_in;            // what a pipe gives, a byte string at a time; NULL: nothing yet
 static int pipe_over;                    // once that is taken: SHELL_IN_END, SHELL_IN_FAILED or 0
-static bool in_pipe, out_pipe, terminal, session_terminal = true, clock_set;
+static bool in_pipe, out_pipe, errors_kept, terminal, session_terminal = true, clock_set;
 char shell_eof[] = "";
 void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg) {
     asked_shells[cur] = s;
@@ -318,6 +318,7 @@ void shell_show_input(shell_t *s) { (void)s; }
 bool shell_has_terminal(shell_t *s) { (void)s; return terminal; }
 bool shell_session_terminal(shell_t *s) { (void)s; return session_terminal; }
 bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
+bool shell_errors_kept(shell_t *s) { (void)s; return errors_kept; }
 bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 int shell_read_in(shell_t *s, void *buf, size_t len) {
     (void)s;
@@ -529,7 +530,7 @@ static void fresh(void) {
     question = NULL;
     piped_in = NULL;
     pipe_over = 0;
-    in_pipe = out_pipe = false;
+    in_pipe = out_pipe = errors_kept = false;
     terminal = clock_set = true;
     tick = 20000;                       // a pass loads one part, so the tests see each
 }
@@ -1312,6 +1313,17 @@ static void map_arena(void) {
     }
 }
 
+TEST(its_messages_kept_in_a_file_have_no_terminal) {
+    fresh();
+    errors_kept = true;                         // `native /prog 2> f`: it may ask, and show it
+    native("native /prog");
+    loaded();
+    CHECK(t->tty[0] && t->tty[1] && !t->tty[2]);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
 TEST(lines_from_a_person) {
     fresh();
     native("native /prog");
@@ -2057,6 +2069,29 @@ static void waits_for(uint32_t ms) {
     CHECK_EQ(t->mail, NATIVE_ASKED);
 }
 
+// Whose a program's connection is: its starter's.
+TEST(roots_connections) {
+    for (int root = 0; root < 2; root++) {
+        fresh();
+        fake_tls_reset();
+        if (root) {
+            sh.login_uid = 0;
+            strcpy(sh.login_user, "root");
+        }
+        native("native /prog");
+        loaded();
+        sos_connect_t a = { .bytes = sizeof a, .port = 80, .flags = SOS_CONN_TLS, .timeout_ms = 1000, .host = "h" };
+        CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST);
+        CHECK_EQ(fake_tls_use, root ? TLS_ROOT : TLS_USER);
+        a.flags = SOS_CONN_PLAIN;
+        CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST + 1);
+        CHECK_EQ(fake_tls_use, root ? TLS_ROOT : TLS_USER);
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+        nothing_held();
+    }
+}
+
 TEST(connections) {
     connects();
     CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/prog").value, 3);      // files have their own numbers
@@ -2721,6 +2756,7 @@ TEST_MAIN(
     RUN(calls_are_timed);
     RUN(calls_of_the_job_are_timed);
 #endif
+    RUN(roots_connections);
     RUN(connections);
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);
@@ -2741,6 +2777,7 @@ TEST_MAIN(
     RUN(files_of_a_stopped_one);
     RUN(messages);
     RUN(much_output);
+    RUN(its_messages_kept_in_a_file_have_no_terminal);
     RUN(lines_from_a_person);
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);

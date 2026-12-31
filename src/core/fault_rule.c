@@ -20,6 +20,15 @@ const char *fault_what_reset(uint32_t cfsr) {
          : cfsr & CFSR_DACCVIOL ? "access to protected memory" : fault_what(cfsr);
 }
 
+void fault_describe_rcp(uint32_t pc0, uint32_t pc1, char *out, size_t cap) {
+    char at[2][12] = {"?", "?"};
+    if (pc0)
+        snprintf(at[0], sizeof(at[0]), "0x%08lx", (unsigned long)pc0);
+    if (pc1)
+        snprintf(at[1], sizeof(at[1]), "0x%08lx", (unsigned long)pc1);
+    snprintf(out, cap, "redundancy coprocessor fault (RCP/NMI), core 0 at %s, core 1 at %s", at[0], at[1]);
+}
+
 void fault_describe(const fault_info_t *f, const char *panic, char *out, size_t cap) {
     if (!cap)
         return;

@@ -137,6 +137,7 @@ void files_say(shell_t *s, int is_err, ...) {
     (is_err ? shell_ewrite : shell_write)(s, "\n", 1);
 }
 bool shell_has_terminal(shell_t *s) { (void)s; return false; }     // so no progress line
+bool shell_errors_kept(shell_t *s) { (void)s; return false; }
 bool shell_output_piped(const shell_t *s) { (void)s; return false; }
 unsigned shell_width(shell_t *s) { (void)s; return 80; }
 void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }

@@ -53,6 +53,7 @@ extern unsigned stub_syncs;
 // The network: requests started, one under way, and with stub_net_waits one that isn't answered.
 extern bool stub_net_waits;
 extern unsigned stub_net_starts, stub_http_starts;
+extern bool stub_http_root;                    // the last one is root's
 bool stub_net_busy(void);
 int stub_http_open(void);
 bool stub_http_connecting(void);

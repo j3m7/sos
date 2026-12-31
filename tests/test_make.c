@@ -367,6 +367,8 @@ TEST(projects) {
         "prog: a.c\n\techo one \\\n\ttwo \\\n   three >> log\n\ttouch prog\n",
         "prog:a.c\n\t@echo '$$HOME' \"x\" >> log\n\n# between\n\n\t-false\n\t @ - false\n\ttouch prog\n",
         "prog: a.c\n\tfalse\n\techo no >> log\n",
+        "prog: a.c\n\techo a#b '# c' >> log # use (this), `x` & $$HOME \"\n\ttrue;# and [that]\n\tcp a.c prog # {\n",
+        "prog: a.c\n\tfalse || echo $$? >> log; echo \"$$?\" '$$?' >> log\n\t-false\n\techo $$? >> log\n\ttouch prog\n",
         "prog: b.c none\n" DO, "prog: b.c\n" DO "none.o: gone\n", "all: x y\nx: y\n\techo x >> log\ny:\n\techo y >> log\n",
         "Q = @\nprog: a.c\n\t$(Q)echo q >> log\n\t$Qtouch $@\n",
         "a.c:\n\techo no >> log\nprog: a.c\n" DO,
@@ -716,20 +718,20 @@ TEST(refused) {
         {"all:\n\ttouch x\n\tls &\n", "Makefile:3: & isn't for a recipe"},
         {"all:\n\ttouch x\n\tls & ls\n", "& isn't for a recipe"},
         {"all:\n\ttouch x\n\tls && X=1 ls\n", "NAME=value before"},
-        {"all:\n\ttouch x\n\tls;# all\n", "a # or ~"},
-        {"all:\n\ttouch x\n\tls || ls 2> x\n", "a number before >"},
+        {"all:\n\ttouch x\n\tls # all \\\n\tls\n", "Makefile:3: a comment doesn't go on"},
+        {"all:\n\ttouch x\n\tls || ls 3> x\n", "the only number that goes before >"},
         {"all:\n\ttouch x\n\tfalse || { ls; }\n", "Makefile:3: if, for, test, !, { and the like"},
         {"all:\n\ttouch x\n\tif true; ls\n", "Makefile:3: if, for"},
         {"all:\n\ttouch x\n\tls &&\n", "Makefile:3: && and || need a command"},
         {"all:\n\tcat < a.c\n", "< isn't"},
+        {"all:\n\techo $$HOME $$?\n", "aren't in SOS's shell"},
         {"all:\n\techo $$HOME\n", "aren't in SOS's shell"},
         {"all:\n\techo \"$$HOME\"\n", "use '...'"},
         {"all:\n\techo `ls`\n", "aren't in SOS's shell"},
         {"all:\n\t(true)\n", "aren't in SOS's shell"},
         {"all:\n\tls [ab].c\n", "[ isn't"},
-        {"all:\n\tls 2> x\n", "a number before >"},
-        {"all:\n\tls ~\n", "a # or ~"},
-        {"all:\n\tls # all\n", "a # or ~"},
+        {"all:\n\tls 1>&2\n", "& isn't for a recipe"},
+        {"all:\n\tls ~\n", "a ~ at a word's start"},
         {"all:\n\tX=1 ls\n", "NAME=value before"},
         {"all:\n\techo 'x\n", "unmatched quote"},
         {"all:\n\techo 'x \\\n\ty'\n", "goes on inside"},
@@ -750,6 +752,18 @@ TEST(refused) {
     char log[256];
     slurp("log", log, sizeof(log));
     CHECK(!strcmp(log, "a=1 b;c d&e f;g h2\nx\n"));
+}
+
+// `2>` in a recipe, by the same lines as GNU make's shell runs them (run_line()).
+TEST(a_recipe_keeps_its_messages) {
+    fresh("ours");
+    put("Makefile", "all:\n\tls none 2> log || true\n\tls none > two 2>&1 || true\n\tls none 2>>two|| true\n"
+                    "\t@ls none 2>&1 | cat > three; true\n\tls none 2>/dev/null || echo no 2\\>x 2>&1 >> log\n");
+    CHECK(make(""));
+    CHECK(there("log") && there("two") && there("three"));
+    char log[256];
+    slurp("log", log, sizeof(log));
+    CHECK(strstr(log, "none") && strstr(log, "\nno 2>x\n"));
 }
 
 // What the last run counted (mk_work()), up to its end.
@@ -1296,6 +1310,7 @@ int main(int argc, char **argv) {
     RUN(random_patterns);
     RUN(random_included);
     RUN(headers);
+    RUN(a_recipe_keeps_its_messages);
     RUN(refused);
     RUN(limits);
     RUN(work_is_what_is_read);

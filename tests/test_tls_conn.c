@@ -853,6 +853,28 @@ TEST(a_plain_connection) {
     close_it(c);
 }
 
+// Two of ordinary users', whoever they are; one more for root, and the time sync's own.
+TEST(ordinary_users_leave_one_to_root) {
+    tls_conn_t *a = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+    tls_conn_t *b = tls_open_plain("127.0.0.1", 80, NULL, 20000, TLS_USER);
+    CHECK(tls_state(a) != TLS_FAILED && tls_state(b) != TLS_FAILED);
+    tls_conn_t *third = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+    CHECK_EQ(tls_state(third), TLS_FAILED);
+    CHECK(!strcmp(tls_error(third), "too many HTTP requests at once (2 at most; try again when one finishes)"));
+    tls_conn_t *root = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_ROOT);
+    CHECK(tls_state(root) != TLS_FAILED);
+    tls_conn_t *more = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_ROOT);
+    CHECK_EQ(tls_state(more), TLS_FAILED);
+    tls_conn_t *time_sync = tls_open(YIELD_HOST, 4460, NULL, 20000, TLS_SYSTEM);
+    CHECK(tls_state(time_sync) != TLS_FAILED);
+    tls_close(third);
+    tls_close(more);
+    tls_close(b);                                   // one of theirs is over: the next one opens
+    b = tls_open(YIELD_HOST, 443, NULL, 20000, TLS_USER);
+    CHECK(tls_state(b) != TLS_FAILED);
+    tls_close(a), tls_close(b), tls_close(root), tls_close(time_sync);
+}
+
 TEST(starttls_then_tls) {
     srv = yield_server_new(chain, 3, false);
     tls_conn_t *c = open_clear(YIELD_HOST);
@@ -1050,6 +1072,7 @@ TEST_MAIN(
     RUN(a_root_left_out_for_its_dates);
     RUN(an_unused_root_list_is_named);
     RUN(a_plain_connection);
+    RUN(ordinary_users_leave_one_to_root);
     RUN(starttls_then_tls);
     RUN(starttls_checks_the_certificate);
     RUN(text_after_the_agreement_ends_it);

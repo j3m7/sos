@@ -204,7 +204,40 @@ TEST(fuzz) {
     }
 }
 
+static const char *line(size_t max, const char *in) {
+    static char shown[64];
+    memset(shown, 'X', sizeof shown);
+    termtext_line(shown, max, in);
+    CHECK(strlen(shown) <= max);
+    char same[64];                          // in place: the same
+    snprintf(same, sizeof same, "%s", in);
+    termtext_line(same, max, same);
+    CHECK(!strcmp(same, shown));
+    return shown;
+}
+
+TEST(a_line) {
+    CHECK(!strcmp(line(63, "a\nb\tc\rd\x1b[m"), "a b cd.[m"));
+    CHECK(!strcmp(line(63, "\xc2\x9b" "2J \x9b \xe2\x80\xae" "x \xc3\xa4"), ".2J . .x \xc3\xa4"));
+    CHECK(!strcmp(line(63, "a\xe2\x82"), "a."));            // it ends within a character
+    CHECK(!strcmp(line(63, "\xe2\x82z\xc3\xc3\xa4"), ".z.\xc3\xa4"));
+    CHECK(!strcmp(line(63, ""), ""));
+    // Letters of every language are as they came: also where two of them need a joiner between.
+    static const char *const letters[] = {"\u00dcbung \u00f1 \u0141\u00f3d\u017a", "\u041f\u0440\u0438\u0432\u0435\u0442", "\u05e9\u05dc\u05d5\u05dd",
+                                          "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35", "\u0915\u094d\u200d\u0937",
+                                          "\u65e5\u672c\u8a9e \ud55c\uad6d", "\U0001f469\u200d\U0001f4bb\ufe0f", "e\u0301"};
+    for (unsigned i = 0; i < sizeof letters / sizeof *letters; i++)
+        CHECK(!strcmp(line(63, letters[i]), letters[i]));
+    CHECK(!strcmp(line(0, "abc"), ""));
+    CHECK(!strcmp(line(2, "abc"), "ab"));
+    CHECK(!strcmp(line(2, "a\xc3\xa4"), "a"));              // no half of one
+    CHECK(!strcmp(line(3, "a\xc3\xa4"), "a\xc3\xa4"));
+    CHECK(!strcmp(line(2, "a\xc3\xa4z"), "a"));             // and nothing after it
+    CHECK(!strcmp(line(1, "\xc3z"), "."));                  // two of ASCII from one byte, room for one
+}
+
 TEST_MAIN(
+    RUN(a_line);
     RUN(ascii);
     RUN(c0_and_del);
     RUN(c1_raw);

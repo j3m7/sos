@@ -77,6 +77,8 @@ typedef struct {
     // http_read() gives the data either way; http_decoded() says which it was. The headers
     // stay as the server sent them (Content-Length counts the compressed bytes).
     bool gzip;
+    // Who asks is root: the connection may be the one ordinary users leave (TLS_ROOT).
+    bool root;
 } http_opts_t;
 
 typedef struct http_req http_req_t;

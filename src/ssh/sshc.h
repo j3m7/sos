@@ -52,6 +52,7 @@ typedef enum {
 typedef struct {
     const sshc_target_t *to;
     const char *user;               // the login name; copied, as the rest
+    bool root;                      // who asks is root: the connection is TLS_ROOT
     const char *algos;              // host key types to offer (known_algos())
     sshc_what_t what;
     const char *command;            // SSHC_EXEC
