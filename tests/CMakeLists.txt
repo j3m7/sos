@@ -2925,6 +2925,14 @@ target_compile_definitions(test_gz PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_compile_options(test_gz PRIVATE -O2)         # thousands of decodes, the sanitizers still on
 target_link_libraries(test_gz PRIVATE zlib_host)
 add_test(NAME gz COMMAND test_gz)
+
+# The exchange with the decoder on core 1, both sides against each other (docs/design/service-places.md §2.1).
+add_executable(test_unz_pair test_unz_pair.c ${SOS_ROOT}/src/files/unz_pair.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_unz_pair PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_unz_pair PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_options(test_unz_pair PRIVATE -O2)
+target_link_libraries(test_unz_pair PRIVATE zlib_host)
+add_test(NAME unz_pair COMMAND test_unz_pair)
 # src/files/unz.c: what stands in front of it, against gz.c itself.
 add_executable(test_unz test_unz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/gz.c
     ${SOS_ROOT}/src/core/heaptag.c)
