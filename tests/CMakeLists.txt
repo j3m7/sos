@@ -1273,6 +1273,7 @@ if (BASH_EXE)
     # cmake/deps.cmake and tools/deps.sh: each library's tree at the commit the checkout pins.
     add_test(NAME deps COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/deps-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
+    add_test(NAME clean_tmp COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/clean-tmp-test.sh)
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)

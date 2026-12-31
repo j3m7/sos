@@ -69,13 +69,13 @@ const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at,
 
 
 def loader(sos):
-    d = tempfile.mkdtemp()
-    with open(f"{d}/shim.c", "w") as f:
-        f.write(SHIM)
     src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
-    subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", "-DLOAD_APART=36864u", f"-I{sos}/src", f"{d}/shim.c",
-                    *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
-    lib = C.CDLL(f"{d}/shim.so")
+    with tempfile.TemporaryDirectory(prefix="sos-run-") as d:       # a library stays loaded without its file
+        with open(f"{d}/shim.c", "w") as f:
+            f.write(SHIM)
+        subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", "-DLOAD_APART=36864u", f"-I{sos}/src", f"{d}/shim.c",
+                        *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
+        lib = C.CDLL(f"{d}/shim.so")
     lib.shim.restype = C.c_char_p
     return lib
 
