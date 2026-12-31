@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Julio Martinez
 """A model of the RP2350's double-precision coprocessor for run.py, which sets it to work when DCP is set: the instructions that our
 compiler's library and libc/sqrt.S use, in the order they use them (RP2350 datasheet, 3.6.2). It takes subnormal numbers for zero and gives
-zero for them, as the chip does. Its tables for 1/Y and 1/sqrt(X) are ours, as the chip's aren't written down: tests/libc/sqrt.c on a
-board says what the chip does."""
+zero for them, as the chip does. Its tables for 1/Y and 1/sqrt(X) aren't written down there: these are an RP2350 A2's, read out.
+tests/libc/sqrt.c on a board says what the chip does."""
 import math
 import struct
 
@@ -85,10 +85,10 @@ class Coprocessor:
                 v = (self.ym if crm == 5 else self.xm) >> op
             elif (op, crm) == (2, 1):
                 h = self.ym >> 31
-                v = h << 32 | min(0x7FFFFFFF, (1 << 62) // max(1, h & 0xFF000000 | 0x800000))
+                v = h << 32 | int(256 / (1 + ((h >> 24 & 127) + 0.5) / 128) + 0.5) << 23
             elif (op, crm) == (4, 1):
                 h = self.xm >> 32
-                v = h << 32 | min(0x7FFFFFFF, int(2 ** 46 / math.sqrt(max(1, h & 0xFF000000 | 0x800000))))
+                v = h << 32 | int(512 / math.sqrt(2 + ((h >> 24 & 127) + 0.5) / 64 if h >> 31 else 1 + ((h >> 24 & 63) + 0.5) / 64) + 0.5) << 22
             elif crm == 0 and op in (1, 3, 5, 7, 9):
                 v = self.out
             else:
