@@ -118,6 +118,8 @@ int script_run_state(script_run_t *r) {
     if (!r->kind)
         return CORE1_IDLE;
     int state = r->place->state;
+    if (state == CORE1_DONE && core1_place_running(r->place))
+        state = CORE1_RUNNING;          // core 1's loop still has the place
     __dmb();                            // over: then the rest it wrote
     if (state == CORE1_DONE && !r->end_noted)
         note_end(r);

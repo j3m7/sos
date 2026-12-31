@@ -77,7 +77,7 @@ extern core1_place_t *volatile core1_slot[CORE1_SLOTS];
 static inline bool core1_place_put(core1_place_t *p) {
     for (unsigned i = 0; i < CORE1_SLOTS; i++)
         if (!core1_slot[i]) {
-            __asm volatile("dmb" : : : "memory");
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
             core1_slot[i] = p;
             return true;
         }
@@ -87,7 +87,7 @@ static inline bool core1_place_out(const core1_place_t *p) {
     for (unsigned i = 0; i < CORE1_SLOTS; i++)
         if (core1_slot[i] == p)
             return false;
-    __asm volatile("dmb" : : : "memory");
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return true;
 }
 

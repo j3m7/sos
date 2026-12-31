@@ -35,9 +35,9 @@ static unsigned no(const core1_place_t *p) {
     return (unsigned)(p - core1_place);
 }
 
+// Until its slot is empty core 1's loop still has the place, though it says DONE already.
 bool core1_place_running(const core1_place_t *p) {
-    int st = p->state;
-    return st == CORE1_START || st == CORE1_RUNNING;
+    return !core1_place_out(p);
 }
 
 static unsigned running(void) {
@@ -215,6 +215,12 @@ const core1_mem_t *core1_place_memory(const core1_place_t *p) {
     return &own[no(p)].mem;
 }
 
+// Only while core 1's loop doesn't run.
+static void slots_empty(void) {
+    for (unsigned i = 0; i < CORE1_SLOTS; i++)
+        core1_slot[i] = NULL;
+}
+
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job) {
     unsigned i = no(p);
     if (core1_kind() && (!core1_places_on() || leaving || core1_stop_asked()))
@@ -228,19 +234,25 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job) {
     own[i].ring = (core1_ring_t){0};
     own[i].started_us = time_us_64();
     p->line = meter_core1_line();
+    p->stack = core1_user_stack_low() + i * CORE1_PLACE_STACK;
+    p->state = CORE1_START;
     if (core1_kind()) {
-        __dmb();
-        p->state = CORE1_START;
+        if (!core1_place_put(p)) {
+            p->state = CORE1_IDLE;
+            return "core 1 has no turn for it ('ps')";
+        }
         box_ring();                     // the other one may compute
         __sev();
         return NULL;
     }
     leaving = false;
     core1_places_leave(false);
-    p->state = CORE1_START;
+    core1_place_put(p);                 // nothing else has a slot: core 1 is idle
     const char *why = core1_start(&places_kind, (void *)(uintptr_t)core1_user_stack_low());
-    if (why)
+    if (why) {
+        slots_empty();
         p->state = CORE1_IDLE;
+    }
     return why;
 }
 
@@ -377,7 +389,7 @@ const char *core1_places_poll(void) {
 void core1_places_cut(const char *why) {
     for (unsigned i = 0; i < CORE1_PLACES; i++) {
         core1_place_t *p = &core1_place[i];
-        if (!core1_place_running(p))
+        if (!core1_place_running(p) || p->state == CORE1_DONE)      // done: only its slot wasn't empty yet
             continue;
         if (own[i].job.kind->cut)
             own[i].job.kind->cut(own[i].job.of, why);
@@ -385,6 +397,7 @@ void core1_places_cut(const char *why) {
         __dmb();
         p->state = CORE1_DONE;
     }
+    slots_empty();
     leaving = true;
 }
 
