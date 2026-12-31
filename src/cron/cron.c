@@ -634,17 +634,18 @@ bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
     return cron_is_runner(sh) && up < CRON_REBOOT_MIN_S;
 }
 
-#define OTHERS_SAID (3 * SHELL_PATH_MAX + 160)
+#define OTHERS_SAID 240
+#define OTHERS_PATH 90u
 
 // Why root's schedule doesn't run `path`, and what to do; `at` is cron_port_untrusted()'s. Never to take a directory
 // from whoever has it: it may be their home.
+// Within what a line of the terminal takes (shell_printf()): a long path loses its start.
 static void others_say(char *out, size_t size, const char *path, const char *why, const char *at) {
-    if (!strcmp(path, at))
-        snprintf(out, size, "%.*s %s: root's schedule doesn't run it. First 'chown root %s' and 'chmod go-w %s'",
-                 SHELL_PATH_MAX, path, why, at, at);
-    else
-        snprintf(out, size, "%.*s %s%s%s%s: root's schedule doesn't run it. Move it to a directory of root's, as /root",
-                 SHELL_PATH_MAX, path, why, at[0] ? " (" : "", at, at[0] ? ")" : "");
+    const char *to_do = strcmp(path, at) ? "Move it to a directory of root's, as /root" : "First 'chown root' and 'chmod go-w' it";
+    size_t n = strlen(path), left = n + strlen(why) + strlen(at) + strlen(to_do) + 42;
+    const bool named = at[0] && strcmp(path, at) && left < size;      // which directory, if there is room
+    snprintf(out, size, "%s%s %s%s%s%s: root's schedule doesn't run it. %s", n > OTHERS_PATH ? "..." : "",
+             n > OTHERS_PATH ? path + n - OTHERS_PATH : path, why, named ? " (" : "", named ? at : "", named ? ")" : "", to_do);
 }
 
 __attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path) {
@@ -656,7 +657,9 @@ __attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path)
         return false;
     if (!run->others) {                 // three lines: one of the log has 160 bytes
         const unsigned n = run->num;
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u refused: %s", n, path);
+        const size_t len = strlen(path);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u refused: %s%s", n, len > OTHERS_PATH ? "..." : "",
+                len > OTHERS_PATH ? path + len - OTHERS_PATH : path);
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u: it %s", n, why);
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u: 'cron' says what to do", n);
     }

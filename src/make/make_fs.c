@@ -41,7 +41,7 @@ static const char *card_look(const void *who, const char *path, make_stat_t *st)
 
 // Root's make doesn't read what others can change: its lines would run with root's rights. NULL, or that.
 static __attribute__((noinline)) const char *others_can_change(const fs_cred_t *who, const char *path) {
-    static char said[2 * SHELL_PATH_MAX + 240];
+    static char said[240];
     char at[SHELL_PATH_MAX];
     const char *why = who->uid ? NULL : files_untrusted_why(who, 0, path, at, sizeof(at));
     if (!why)
@@ -49,7 +49,7 @@ static __attribute__((noinline)) const char *others_can_change(const fs_cred_t *
     int n = snprintf(said, sizeof(said), "%s: root's make doesn't read it. Build as a user, then "
                      "'sudo pkg install' what 'pkg build' makes", why);
     if (!strcmp(at, path))
-        snprintf(said + n, sizeof(said) - (size_t)n, "; or 'chown root %s' and 'chmod go-w %s'", at, at);
+        snprintf(said + n, sizeof(said) - (size_t)n, "; or first 'chown root' and 'chmod go-w' it");
     return said;
 }
 

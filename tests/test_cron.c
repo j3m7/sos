@@ -3016,7 +3016,21 @@ TEST(roots_schedule_runs_nothing_others_can_change) {
     // The file itself, or no place to name.
     untrusted_path = untrusted_at = "/srv/a.sh";
     CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh",
-                  "root's schedule doesn't run it. First 'chown root /srv/a.sh' and 'chmod go-w /srv/a.sh'"));
+                  "root's schedule doesn't run it. First 'chown root' and 'chmod go-w' it"));
+    static char deep[SHELL_PATH_MAX];                           // a long path loses its start, not what to do
+    memset(deep, 'd', sizeof(deep) - 1);
+    memcpy(deep, "/srv/", 5);
+    memcpy(deep + sizeof(deep) - 6, "/z.sh", 6);
+    for (int above = 0; above < 2; above++) {
+        char line[SHELL_PATH_MAX + 40];
+        ff_put(deep, "say z\n");
+        untrusted_path = deep;
+        untrusted_at = above ? "/srv" : deep;
+        snprintf(line, sizeof(line), "cron add every 1h -- sh %s", deep);
+        CHECK(as_says(0, line, above ? "as /root\n" : "'chmod go-w' it\n"));
+        CHECK(as_says(0, line, "/z.sh is in"));
+    }
+    untrusted_path = "/srv/a.sh";
     untrusted_at = "";
     CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "isn't root's alone: root's schedule doesn't run it. Move"));
     // What the list says of the run before stays, unless it was this.
