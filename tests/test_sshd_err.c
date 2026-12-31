@@ -60,7 +60,7 @@ static void passes(int n) {
         sh_pass();
 }
 
-enum { COMMAND, COMMAND_PTY, SHELL };
+enum { COMMAND, COMMAND_PTY, SHELL, SHELL_PTY };
 
 // A session on connection 0 whose client takes `window` bytes for now.
 static ssh_session_t *logged_in(int what, uint32_t window) {
@@ -72,7 +72,7 @@ static ssh_session_t *logged_in(int what, uint32_t window) {
     p = put32(p, window);
     p = put32(p, 0x8000);
     msg(b, (size_t)(p - b));
-    if (what == COMMAND_PTY) {
+    if (what == COMMAND_PTY || what == SHELL_PTY) {
         p = b;
         *p++ = 98;
         p = put32(p, 0);
@@ -87,9 +87,9 @@ static ssh_session_t *logged_in(int what, uint32_t window) {
     p = b;
     *p++ = 98;                                      // CHANNEL_REQUEST
     p = put32(p, 0);
-    p = putstr(p, what == SHELL ? "shell" : "exec");
+    p = putstr(p, what >= SHELL ? "shell" : "exec");
     *p++ = 1;
-    if (what != SHELL)
+    if (what < SHELL)
         p = putstr(p, "x");
     msg(b, (size_t)(p - b));
 
@@ -248,7 +248,38 @@ TEST(a_full_window_holds_both_and_lets_both_go) {
     }
 }
 
-TEST(what_a_client_never_took_is_dropped_whole) {
+// Writes that find the buffer full wait and send from inside: what was taken before, between and after stays in its place.
+TEST(a_write_that_waits_keeps_its_place) {
+    for (int first = 0; first < 2; first++) {
+        ssh_session_t *ss = logged_in(COMMAND, 0x200000);
+        nwrote = 0;
+        CHECK_EQ(put(ss, first, 8000), 8000);
+        CHECK_EQ(put(ss, !first, 2000), 2000);
+        CHECK_EQ(put(ss, first, 7000), 7000);
+        CHECK(ss->rb_out.size < 17000);             // so they had to
+        CHECK(!ss->output_stalled);
+        for (int i = 0; i < 6; i++) {
+            passes(1);
+            fake_all_ack();
+        }
+        all_came();
+        end();
+    }
+}
+
+// The client goes with messages still queued: the next session in its place starts with none.
+TEST(a_lost_connection_leaves_no_marks) {
+    ssh_session_t *ss = logged_in(COMMAND, 0);
+    nwrote = 0;
+    put(ss, true, 5000);
+    fake_reset(sh_conn(0));
+    passes(3);
+    CHECK(!ss->out_err);
+    CHECK_EQ(ss->out_err_queued, 0u);
+    end();
+}
+
+TEST(what_a_client_never_took_still_comes_and_no_more) {
     ssh_session_t *ss = logged_in(COMMAND, 0);
     nwrote = 0;
     put(ss, true, 8192);
@@ -301,7 +332,7 @@ TEST(the_status_comes_last) {
 }
 
 TEST(a_terminal_has_one_stream) {
-    for (int what = COMMAND_PTY; what <= SHELL; what++) {
+    for (int what = COMMAND_PTY; what <= SHELL_PTY; what++) {
         ssh_session_t *ss = logged_in(what, 0x200000);
         CHECK(!ss->out_err);
         CHECK_EQ(ssh_session_write_err(ss, "message", 7), 7);
@@ -318,7 +349,9 @@ TEST_MAIN(
     RUN(messages_come_apart_and_in_their_place);
     RUN(any_mix_through_any_window);
     RUN(a_full_window_holds_both_and_lets_both_go);
-    RUN(what_a_client_never_took_is_dropped_whole);
+    RUN(a_write_that_waits_keeps_its_place);
+    RUN(a_lost_connection_leaves_no_marks);
+    RUN(what_a_client_never_took_still_comes_and_no_more);
     RUN(the_status_comes_last);
     RUN(a_terminal_has_one_stream);
 )

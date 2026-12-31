@@ -706,9 +706,6 @@ static bool all_slots_in_use(const ssh_server_t *st)
 
 static err_t connection_end(ssh_server_t *st, struct tcp_pcb *pcb, uint32_t wnd);
 
-/* Tear down a session and free its slot. Thread context only; takes the lwIP lock (recursive),
-   so callers may already hold it. The wolfSSH state is only detached here (ssh_dead) and freed
-   by free_dead() once the lock is free. */
 static void out_err_free(ssh_session_t *ss)
 {
 	heap_release(HEAP_NET, ss->out_err);
@@ -717,6 +714,9 @@ static void out_err_free(ssh_session_t *ss)
 }
 
 
+/* Tear down a session and free its slot. Thread context only; takes the lwIP lock (recursive),
+   so callers may already hold it. The wolfSSH state is only detached here (ssh_dead) and freed
+   by free_dead() once the lock is free. */
 static err_t ssh_close_session(ssh_session_t *ss)
 {
 	ssh_server_t *st = ss->server;
