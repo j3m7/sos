@@ -10,6 +10,9 @@ There each place brings its record and its own code's stack along, as a service 
 memory protection controllers: whatever still looks at them, privileged or in an interrupt, is a bus fault (`free_one()`). The image `slots` does that at every instruction around
 each kind of end, starts the next one at that very moment, and fills every slot.
 
+`test_programs.c` has whole programs, from their files: the loader (`src/native/load*.c`) and core 1's side (`run_core1.c`) start examples
+and the programs of `sdk/tests/hostile`, made by GCC as ELF files (`sdk/tools/gcc.sh`), and with `SOS_TCC=<directory>` by our compiler too.
+
 `run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
 to fail. Some minutes; run it when the test or one of the files changes.
 

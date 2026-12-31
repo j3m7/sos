@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// Whole programs from their files (run.sh builds them, and names each <what>.<how it was made>): laid out, their addresses put
+// in and run by core 1's side as it is (src/native/run_core1.c), in regions of their own on QEMU's Cortex-M33. Those of sdk/tests/hostile
+// must be stopped as their first lines say, in every format alike. Core 0 is a function here, called while core 1 waits.
+
+#include <string.h>
+
+#include "core/core1_box.h"
+#include "core/core1_places.h"
+#include "core/fault.h"
+#include "core/mpu.h"
+#include "hardware/structs/m33.h"
+#include "hardware/sync.h"
+#include "machine.h"
+#include "native/run.h"
+
+#define NUM(p) ((uint32_t)(uintptr_t)(p))
+#define ARENA  0x70000000u              // the board's DDR memory, as the RP2350's PSRAM: outside SRAM
+#define BYTES  (is(prog->name, "dirty") ? 3u << 20 : 256u << 10)     // `dirty` has 1.6 MB of its own
+#define ANY    0xffffffffu
+
+typedef struct {
+    const char *name;
+    const uint8_t *from, *end;
+} program_t;
+static bool is(const char *file, const char *name) {
+    size_t n = strlen(name);
+    return !strncmp(file, name, n) && file[n] == '.';
+}
+extern const program_t programs[], programs_end[];      // the list run.sh makes
+
+static const struct {
+    const char *name, *says;
+    native_end_t end;
+    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory
+} WANT[] = {
+    { "hello", "hello\n", NATIVE_EXITED, 0, 0 },
+    { "tables", "good\n", NATIVE_EXITED, 0, 0 },
+    { "doubles", "good\n", NATIVE_EXITED, 0, 0 },
+    { "args", "one two\n", NATIVE_EXITED, 0, 0 },
+    { "bad_calls", "held\n", NATIVE_EXITED, 0, 0 },
+    { "bad_spans", "", NATIVE_EXITED, 0, 0 },
+    { "dirty", "clean\n", NATIVE_EXITED, 0, 0 },
+    { "forged_return", "held\n", NATIVE_EXITED, 0, 0 },
+    { "deep_stack", "", NATIVE_FAULTED, 0, ANY },
+    { "read_sram", "", NATIVE_FAULTED, 0, 0x20000000 },
+    { "write_flash", "", NATIVE_FAULTED, 0, 0x10000000 },
+    { "write_code", "", NATIVE_FAULTED, 0, ANY },
+    { "run_data", "", NATIVE_FAULTED, 0, ANY },
+    { "loop", "", NATIVE_CUT, 0, 0 },   // or NATIVE_STOPPED, when it was in a call
+    { "flood", NULL, NATIVE_CUT, 0, 0 },
+};
+
+static int failed, checks;
+static const char *doing = "";
+static void check_at(bool ok, const char *what, int line) {
+    checks++;
+    if (!ok && failed++ < 20)
+        say("FAILED: %s (line %d): %s\n", doing, line, what);
+}
+#define CHECK(c) check_at((c), #c, __LINE__)
+
+core1_pulse_t core1_pulse;
+void loop_wake(uint32_t classes) { (void)classes; }
+bool core1_mpu_boxed(void) { return true; }
+static uint64_t now;
+uint64_t time_us_64(void) { return now += 10; }
+
+static core1_place_t place;
+static native_task_t task;
+static const program_t *prog;
+static char said[64];
+static uint32_t said_n;
+static uint8_t damage;                  // spoils the relocations
+static bool cut_off;                    // it is to be left while it runs
+static uint8_t words[256];              // its arguments
+static uint32_t words_n;
+
+// --- core 0 -------------------------------------------------------------------------------------------
+
+static uint8_t disk[512];               // the one file there is
+static uint32_t disk_at, disk_len;
+
+static void serve(void) {
+    openfiles_req_t q = task.req;
+    task.ans = (openfiles_ans_t){ 0 };
+    switch (q.number) {
+    case SOS_CALL_OPEN:
+        disk_at = disk_len = 0;
+        task.ans.value = 3;
+        break;
+    case SOS_CALL_WRITE:
+        if (q.arg[0] != 3) {
+            task.ans.value = -SOS_EBADF;
+            break;
+        }
+        CHECK(disk_at + q.len <= sizeof disk);
+        memcpy(disk + disk_at, task.data, q.len);
+        disk_at += q.len;
+        disk_len = disk_at > disk_len ? disk_at : disk_len;
+        task.ans.value = (int32_t)q.len;
+        break;
+    case SOS_CALL_READ:
+        CHECK(disk_at + q.arg[1] <= disk_len);
+        memcpy(task.data, disk + disk_at, q.arg[1]);
+        disk_at += q.arg[1];
+        task.ans.value = (int32_t)(task.ans.len = q.arg[1]);
+        break;
+    case SOS_CALL_LSEEK: {
+        int64_t at = disk_at = q.arg[2];
+        memcpy(task.data, &at, sizeof at);
+        task.ans.len = sizeof at;
+        break;
+    }
+    case SOS_CALL_CLOSE:
+        task.ans.value = q.arg[0] == 3 ? 0 : -SOS_EBADF;
+        break;
+    case SOS_CALL_UNLINK:
+        break;
+    default:
+        task.ans.value = -SOS_EINVAL;
+    }
+    task.mail = NATIVE_ANSWERED;
+}
+
+static void load(void) {
+    const load_t *l = &task.at;
+    uint8_t *arena = (uint8_t *)ARENA;
+    memset(arena, 0, l->mem.code.end - ARENA);
+    for (int i = 0; i < LOAD_PIECES; i++)
+        memcpy((void *)(uintptr_t)l->piece[i].to, prog->from + l->piece[i].from, l->piece[i].len);
+    native_fix_copy((uint8_t *)(uintptr_t)l->routine_at);
+    memcpy((void *)(uintptr_t)l->stack_top, words, words_n);
+    uint32_t *dynamic = (uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic), rel = 0;
+    if (damage == 1 && l->elf.base) {   // the dynamic section asks for a library
+        *dynamic = 1;
+    } else if (l->elf.base) {           // the last relocation is of another kind
+        for (uint32_t i = 0; damage && i < l->elf.dynamic_len / 4 && dynamic[i]; i += 2)
+            rel += dynamic[i] == 17 ? dynamic[i + 1] : dynamic[i] == 18 ? dynamic[i + 1] - 4 : 0;
+        if (damage)
+            *(uint32_t *)(uintptr_t)(l->elf.base + rel) = 2;
+    }
+    if (damage && !l->elf.base)
+        *(uint32_t *)(uintptr_t)l->piece[LOAD_RELOCS].to = 2;
+    if (cut_off) {
+        REG(0xe000e014) = 200000;
+        REG(0xe000e018) = 0;
+        REG(0xe000e010) = 7;
+    }
+    task.stage = NATIVE_LOADED;
+}
+
+void core1_place_wait(core1_place_t *p, uint64_t until) {
+    (void)p, (void)until;
+    if (task.stage == NATIVE_READY)
+        load();
+    for (; task.tail != task.head; task.tail++)
+        if (said_n < sizeof said - 1)
+            said[said_n++] = task.out[task.tail % NATIVE_OUT];
+    if (task.mail == NATIVE_ASKED)
+        serve();
+}
+void core1_place_pause(core1_place_t *p) { (void)p; }
+
+void agent(void) {                      // SysTick: the program is to be left
+    REG(0xe000e010) = 0;
+    place.mark = true;
+    box_ring();
+}
+
+box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
+    static const core1_regions_t none;
+    box_back_t back;
+    do {
+        uint32_t rings = box_rings();
+        if (p->mark)
+            return BOX_LOOK;
+        mpu_load(&p->table);
+        back = box_go(regs, rings);
+        mpu_load(&none);
+    } while (back == BOX_LOOK && !p->mark);
+    return back;
+}
+
+// --- one run ------------------------------------------------------------------------------------------
+
+static const char *run(const program_t *g, bool cut) {
+    uint32_t size = NUM(g->end) - NUM(g->from), len;
+    uint8_t head[LOAD_HEAD] = { 0 }, more[LOAD_MORE] = { 0 };
+    static char *const argv[] = { "prog", "one", "two" }, *const env[] = { "HOME=/" };
+    const char *why;
+    prog = g;
+    said_n = 0;
+    memset(&task, 0, sizeof task);
+    memset(&place, 0, sizeof place);
+    memcpy(head, g->from, size < LOAD_HEAD ? size : LOAD_HEAD);
+    uint32_t at = load_more_at(head, size, &len, &why);
+    if (!at)
+        return why;
+    memcpy(more, g->from + at, len);
+    uint32_t args = native_args(NULL, 0, 3, argv, 1, env);
+    why = load_layout(&task.at, head, more, size, (core1_span_t){ ARENA, ARENA + BYTES }, native_fix_size(), args);
+    if (why)
+        return why;
+    CHECK(args <= sizeof words);
+    words_n = args;
+    native_args(words, task.at.stack_top, 3, argv, 1, env);
+    task.argc = 3;
+    task.argv = task.at.stack_top;
+    task.envp = task.at.stack_top + 16;
+    place.arg = &task;
+    place.frames = task.at.mem.data;
+    CHECK(box_regions(&place.table, &task.at.mem));
+    memset((void *)ARENA, 0x5e, BYTES);
+    fault_contain((const void *)(uintptr_t)place.frames.start, place.frames.end - place.frames.start, true, true, false);
+    cut_off = cut;
+    native_entry(&place);
+    REG(0xe000e010) = 0;
+    core1_place_wait(&place, 0);        // what it said last
+    said[said_n] = 0;
+    return NULL;
+}
+
+int tests(void) {
+    fault_boot();
+    box_ring_init();
+    box_ring_listen();
+    box_switch_init(false);
+    unsigned ran = 0, ran_of[sizeof WANT / sizeof *WANT] = { 0 };
+    for (const program_t *g = programs; g < programs_end; g++) {
+        doing = g->name;
+        unsigned w = 0;
+        while (w < sizeof WANT / sizeof *WANT && !is(g->name, WANT[w].name))
+            w++;
+        CHECK(w < sizeof WANT / sizeof *WANT);
+        if (w == sizeof WANT / sizeof *WANT)
+            continue;
+        damage = 0;
+        const char *why = run(g, WANT[w].end == NATIVE_CUT);
+        if (why)
+            say("  refused: %s\n", why);
+        CHECK(!why);
+        if (why)
+            continue;
+        ran++, ran_of[w]++;
+        if (WANT[w].end == NATIVE_CUT && task.end == NATIVE_STOPPED)
+            task.end = NATIVE_CUT;
+        if (WANT[w].end == NATIVE_CUT)
+            CHECK(is(g->name, "loop") || said_n == sizeof said - 1);    // it had started
+        if (task.end != WANT[w].end || (task.end == NATIVE_EXITED && (uint32_t)task.status != WANT[w].status))
+            say("  ended %d, status %ld, fault %08lx at %08lx, said %s\n", task.end, (long)task.status,
+                (unsigned long)task.fault.cfsr, (unsigned long)task.fault.addr, said);
+        CHECK(task.end == WANT[w].end);
+        if (task.end == NATIVE_EXITED)
+            CHECK((uint32_t)task.status == WANT[w].status);
+        if (task.end == NATIVE_FAULTED && WANT[w].fault != ANY)
+            CHECK(task.fault.addr == WANT[w].fault);
+        CHECK(!WANT[w].says || !strcmp(said, WANT[w].says));
+        CHECK(!m33_hw->cfsr && !m33_hw->hfsr);
+        // The same with its tables spoiled: found in the box, and the program never starts.
+        damage = 1;
+        if (is(g->name, "dirty"))       // (its memory takes seconds to clear)
+            continue;
+        if (!task.at.elf.base ? task.at.piece[LOAD_RELOCS].len : task.at.elf.dynamic_len) {
+            CHECK(!run(g, false));
+            CHECK(task.end == NATIVE_DAMAGED && !said_n);
+            if (task.at.elf.base && is(g->name, "tables")) {
+                damage = 2;
+                CHECK(!run(g, false));
+                CHECK(task.end == NATIVE_DAMAGED && !said_n);
+            }
+        }
+    }
+    for (unsigned w = 0; w < sizeof WANT / sizeof *WANT; w++) {
+        doing = WANT[w].name;
+        CHECK(ran_of[w]);
+    }
+    say("programs from their files: %u ran, %d checks, %d failed\n", ran, checks, failed);
+    return failed;
+}
