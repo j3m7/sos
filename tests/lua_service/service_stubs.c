@@ -143,7 +143,6 @@ void shell_ask_eof(shell_t *sh, const char *prompt, shell_answer_fn answer, void
     memset(&ask, 0, sizeof(ask));
     ask.fn = answer;
     ask.arg = arg;
-    sh->ask.arg = arg;
 }
 bool shell_has_terminal(shell_t *sh) { (void)sh; return true; }
 void shell_ask_here(shell_t *sh) { (void)sh; }
@@ -159,6 +158,10 @@ void shell_ask_history(shell_t *sh, char *buf, size_t size) {
 bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg) {
     (void)sh;
     return ask.fn && ask.fn == fn && ask.arg == arg;
+}
+void *shell_question_arg(const shell_t *sh, shell_answer_fn fn) {
+    (void)sh;
+    return ask.fn == fn ? ask.arg : NULL;
 }
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg) {
     if (shell_question_pending_by(sh, fn, arg))

@@ -3713,6 +3713,11 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
     drop(sh, fn, NULL);
 }
 
+void *shell_question_arg(const shell_t *sh, shell_answer_fn fn) {
+    const shell_question_t *q = part_question(&sh->ask);
+    return fn && q->fn == fn ? q->arg : NULL;
+}
+
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg) {
     drop(sh, fn, &arg);
 }

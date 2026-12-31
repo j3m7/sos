@@ -194,6 +194,9 @@ static int job_space;                       // shell_write_space() its last step
 static int msgroom[2];                      // `msgroom`: the room for output and for messages
 static int call_seen = -1;                  // shell_captured_for_view() in the last job step
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
+static char asked_with[2];              // what the questions below are asked with
+#define fake_answer_arg ((void *)&asked_with[0])
+#define deny_answer_arg ((void *)&asked_with[1])
 static void fake_answer(shell_t *sh, char *answer, void *arg);
 
 // #1079: a job with items ready (each step does one and asks for no sleep while more are left),
@@ -1357,11 +1360,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(cmd, "ask")) {
         shell_printf(sh, "before the question\n");
-        shell_ask(sh, "Really? ", false, fake_answer, NULL);
+        shell_ask(sh, "Really? ", false, fake_answer, fake_answer_arg);
         return true;
     }
     if (!strcmp(cmd, "askdeny")) {          // any answer, and none, fails its line
-        shell_ask(sh, "Really? ", false, deny_answer, NULL);
+        shell_ask(sh, "Really? ", false, deny_answer, deny_answer_arg);
         return true;
     }
     if (!strcmp(cmd, "askhere")) {          // a job that prints its question itself
@@ -12412,7 +12415,7 @@ static const char *bgq_run(const char *line, bgq_t how) {
     if (!e)
         return "";
     const shell_answer_fn fn = shell_question_pending(&sh, fake_answer) ? fake_answer : deny_answer;
-    CHECK(shell_question_pending(&sh, fn) && !shell_question_shown(&sh, fn));
+    CHECK(shell_question_pending(&sh, fn) && !shell_question_shown(&sh, fn) && !shell_question_arg(&sh, fn));
     CHECK(shell_question_is_root(&sh, fn) == (e->ask.elevated != 0));
     CHECK_HAS("asks a question; 'fg %1'");
     type("bg\r");                                   // it waits for `fg` only
@@ -12427,6 +12430,7 @@ static const char *bgq_run(const char *line, bgq_t how) {
         type("fg\r");
         idle(5);
         CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
+        CHECK(shell_question_arg(&sh, fn) == (fn == fake_answer ? fake_answer_arg : deny_answer_arg));
         type("\x1a");                               // Ctrl-Z does nothing at a question
         CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
     }
@@ -12444,7 +12448,7 @@ static const char *bgq_run(const char *line, bgq_t how) {
     case DROPPED:
     case SHOWN_DROPPED:
         shell_hide_input(&sh);
-        shell_question_drop_by(&sh, fn, NULL);
+        shell_question_drop_by(&sh, fn, fn == fake_answer ? fake_answer_arg : deny_answer_arg);
         shell_show_input(&sh);
         break;
     case TAKEN:

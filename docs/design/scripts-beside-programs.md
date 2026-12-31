@@ -56,7 +56,7 @@ waits for longer or not at all, and nobody else notices.
 - **Whose mistake a fault is.** In an interpreter it is the firmware's and `health` counts it. In a program it isn't. The place says which.
 
 **Once a second without a stop.** `health` warns today when a script is in one C call for long, because Ctrl-C waits for it. It goes by the script's beats, and Lua's come from the hook that the tick sets. So the runner has `lua_tick()` run once a
-second in a script that computes, by the same alarm. `health` then looks at each script's beats and waits, and not at one record for all of core 1. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
+second in a script that computes, by the same alarm. `health` looks at the beats and waits of a script that is alone on core 1. Beside another task it says nothing of a long C call: a stop is still kept for each. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
 
 **Core 1's own stack gets smaller.** It is 36 KB, because scripts and card jobs run on it. In places mode the lowest 8 KB are the four places', and the loop above them needs little. A script brings its own stack (§5), so
 places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. Measured on dev-4

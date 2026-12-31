@@ -1129,6 +1129,8 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // The same two for one of several jobs that ask with the same `fn`: only the question asked with `arg`.
 bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg);
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg);
+// What the question that is typed at was asked with, one of a part of a line too; NULL: it is another `fn`'s, or there is none.
+void *shell_question_arg(const shell_t *sh, shell_answer_fn fn);
 // Is it the one on screen, not a stopped job's?
 bool shell_question_shown(const shell_t *sh, shell_answer_fn fn);
 // True if `fn`, started with `arg`, runs as a job of this shell: the foreground's, or a background

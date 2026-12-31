@@ -1877,7 +1877,7 @@ _Static_assert(SCRIPT_LINE_MAX >= SHELL_LINE_MAX, "a shell line must fit in scri
 #define REPL_TAB_WAIT_US 20000
 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
-    job_t *j = job_of(sh->ask.arg);         // whose question it is: the session may have another prompt, stopped
+    job_t *j = job_of(shell_question_arg(sh, repl_answer));         // whose question it is: the session may have another prompt, stopped
     if (!j || j->owner != sh || !j->repl || job_state(j) != CORE1_RUNNING || repl_busy(j) || !j->job->data)
         return false;
     size_t s = sh->le.cursor;               // the name before the cursor (shell line editing)

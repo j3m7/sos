@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/core1.h"
 #include "core/core1_mem.h"
 #include "core/heaptag.h"
 #include "core/memlimit.h"
@@ -215,11 +216,11 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         m->r.pool = true;
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
 #if SOS_HAVE_LUA
-        // The arena of a script at the default limit (2 MB, #1169), so that one can start while
-        // the march runs, beside others or not. Nothing when the pool has no such piece to keep. A script
-        // asking more than the default may be refused meanwhile ("not enough free PSRAM"), as
-        // it would be with the pool that full.
-        size_t arena = core1_mem_arena_piece(memlimit_get(MEMLIMIT_LUA_PSRAM));
+        // The arena of a script at the default limit (2 MB, #1169) and its stack, which is there when SRAM is short, so
+        // that one can start while the march runs, beside others or not. Nothing when the pool has no such piece to
+        // keep. A script asking more than the default may be refused meanwhile ("not enough free PSRAM"), as it would
+        // be with the pool that full.
+        size_t arena = core1_mem_arena_piece(memlimit_get(MEMLIMIT_LUA_PSRAM)) + CORE1_STACK;
         if (heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
             m->r.kept = arena;
         m->scripts = scripts_in_psram();
