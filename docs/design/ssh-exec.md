@@ -76,7 +76,7 @@ success until then.
 1. **The command and its status**, without a terminal, messages and output together. After step 1 of the operators.
 2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them.
 3. **Data into the command** (`x | ssh b cmd`), for the commands that read a pipe.
-4. **`ssh -t b cmd`** (decision 3). *Built, before steps 2 and 3, which it doesn't need: the Pico 2 W's image is as large as before.*
+4. **`ssh -t b cmd`** (decision 3). *Built, before steps 2 and 3, which it doesn't need: 192 bytes on the Pico 2 W.*
 
 Each is useful alone. The flash and RAM of step 1 are measured with it; no buffer is planned. The tests are the server's
 host tests and fuzzers, and one run on a board. `tools/board` can
@@ -88,6 +88,6 @@ then ask for a command's status instead of reading it from the text.
    Linux.
 2. **When `ssh` ends early** (Ctrl-C, the PC sleeps, the network drops): *decided (2026-12-30):* the command ends too. On Linux it
    often goes on unseen. Here it would hold one of the few sessions.
-3. **`ssh -t`** was to be measured on the Pico 2 W before it is built, and asked about again over about 2 KB. It costs nothing.
+3. **`ssh -t`** was to be measured on the Pico 2 W before it is built, and asked about again over about 2 KB. It costs 192 bytes.
 4. **The order:** right after step 1 of the operators, without waiting for `&&` on the board. `ssh b a && ssh b b` works on the
    PC's side.
