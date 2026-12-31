@@ -878,9 +878,11 @@ A leaf of a directory's index was divided where its names, in hash order, pass h
 can be too full for a name with less than that in it: after deletions its free bytes lie between the
 names, and none of the gaps is long enough. No place was found then, all names were copied to the new
 block, and they stayed in the old one as well: each was in the directory twice, though a listing
-showed it once, and the directory couldn't be removed once it was emptied. (The search also read
-the hash before the first one.) `sd check` finds such a directory ("a link count of 1, and 2 names
-found"), and `e2fsck` repairs it.
+showed it once, and the directory couldn't be removed once it was emptied. With more leaves, names
+that nobody touched could also stop being found, while a listing still showed them. (The search also
+read the hash before the first one.) `sd check` finds such a directory ("names in block N aren't
+found", with an index of one level; and in the full check "a link count of 1, and 2 names found"), and
+`e2fsck` repairs it.
 
 The new name is now one of those that are divided, and the leaf is divided where the two parts are
 nearest to the same size. Both blocks then have at least one name and room for all of theirs, with
