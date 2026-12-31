@@ -99,16 +99,16 @@ Core 1's protection unit has 8. The table in use is that of whoever has the turn
 | shared variables: read | 1 | 1 | 1 | |
 | its answers: read | 1 | 1 | 1 | |
 | its variables: read, write | 1 | 1 | 1 | |
-| stack: read, write | 1 | with the arena | 1 | |
+| stack: read, write | 1 | 1 | 1 | |
 | payload, output, request: read, write | 1 | 1 | 1 | |
 | arena: read, write | 1 | 1 | with the payload | |
 | a program's code, a program's data | | | | 2 |
-| **Sum** | **8** | **7** | **7** | **2** |
+| **Sum** | **8** | **8** | **7** | **2** |
 
 **Eight of eight leaves nothing spare,** but no case here needs a ninth. A table with more than 8 is refused, and the script doesn't start: a region is never left out quietly. Should a later feature need one more, for instance memory that
 two of them share, this gives way, in this order:
 
-1. **Stack and payload come from one piece of the heap,** 54 KB. If no such piece is free, the stack goes into PSRAM, which frees a region as well. The price is speed or a refused start, never protection.
+1. **Stack and payload come from one piece of the heap,** 54 KB. In PSRAM the stack lies right below the arena with the same rights, so those two can be one region as well. The price is speed or a refused start, never protection.
 2. **Code in RAM and shared variables become one region.** They lie side by side and no script can write either, but core 0 writes some of the variables, and they could then be run as code. That gives up a rule that holds today, so it needs the
    user's yes.
 
