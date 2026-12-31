@@ -18,10 +18,19 @@ static void size_text(uint32_t bytes, char *to, size_t cap) {
         snprintf(to, cap, "%lu.%lu MB", (unsigned long)(kb / 1024), (unsigned long)(kb % 1024 * 10 / 1024));
 }
 
+// What lies here is for everyone, and its path no secret. By the path alone: no line needs the card for it.
+static bool of_the_system(const char *path) {
+    static const char *const places[] = { "/var/bin/", "/var/lib/", "/var/apps/", "/lib/" };
+    for (unsigned i = 0; i < sizeof places / sizeof *places; i++)
+        if (!strncmp(path, places[i], strlen(places[i])))
+            return true;
+    return false;
+}
+
 // A name may hold any byte: a newline in it would look like another row.
 static const char *shown(const char *path, bool whole, char to[PATH_SHOWN + 1]) {
     const char *name = strrchr(path, '/');
-    termtext_line(to, PATH_SHOWN, whole || !name ? path : name + 1);
+    termtext_line(to, PATH_SHOWN, whole || !name || of_the_system(path) ? path : name + 1);
     return to;
 }
 

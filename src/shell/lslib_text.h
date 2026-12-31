@@ -3,7 +3,8 @@
 //
 // What `lslib` says: the parts that programs share in memory, their size, and who uses them (docs/design/shared-code.md §10).
 // Shared memory counts toward no program's -m and stands in no line of `ps`, so this is where it is seen. Everybody sees all
-// parts and users by name. A path is shown as `ps` does it: only to who started the program, and root.
+// parts and users by name, and the whole path of what lies in the system's places. Another path, in a home or in /root, is
+// only for who started the program, and root.
 
 #ifndef SOS_LSLIB_TEXT_H
 #define SOS_LSLIB_TEXT_H
@@ -15,7 +16,7 @@
 typedef struct {
     const char *user;                   // who started it
     const char *path;                   // the program's, as `ps` has it: maybe cut
-    bool mine;                          // who asks may see its path
+    bool mine;                          // who asks may see its path, wherever it is
 } lslib_who_t;
 
 typedef enum { LSLIB_SAME, LSLIB_REPLACED, LSLIB_GONE, LSLIB_UNKNOWN } lslib_file_t;

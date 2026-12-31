@@ -216,15 +216,14 @@ TEST(what_lslib_says) {
               "106 KB  3f9a0c21     4  /lib/libc.so.1\n"
               "                        104 alice /var/bin/mail\n"
               "                        105 alice /var/bin/irc\n"
-              "                        106 bob   mail\n"
+              "                        106 bob   /var/bin/mail\n"
               "                        107 carol a b\n"
               "256 KB  b81e44d7     2  /var/bin/mail\n"
               "                        104 alice\n"
               "                        106 bob\n"
               "2 shared, 362 KB\n");
     as_root = true;
-    CHECK(strstr(lslib(), "106 bob   /var/bin/mail\n") != NULL);
-    CHECK(strstr(said, "107 carol /home/carol/a b\n") != NULL);
+    CHECK(strstr(lslib(), "107 carol /home/carol/a b\n") != NULL);
     as_root = false;
 
     // Replaced and gone; a user that is over in `ps` already; a part being loaded, by a stranger; megabytes.
@@ -239,7 +238,16 @@ TEST(what_lslib_says) {
     CHECK(parts_new(&t, 99, 7, &pool[2], 1500 * 1024, &tool));
     CHECK(strstr(lslib(), "1.4 MB  -            1  x y (being loaded)\n                        99 ?\n3 shared, 1.8 MB\n") != NULL);
     CHECK(strstr(said, "root") == NULL);
-    CHECK(strstr(said, "     1  mail\n                        106 bob\n") != NULL);   // nobody's but bob's now: by its name
+    static const char *const places[][2] = { { "/lib/x", "/lib/x" }, { "/var/lib/x", "/var/lib/x" }, { "/var/apps/a/x", "/var/apps/a/x" },
+                                             { "/var/binx/y", "y" }, { "/home/a/var/bin/z", "z" }, { "/x", "x" } };
+    for (unsigned i = 0; i < sizeof places / sizeof *places; i++) {
+        part_file_t f = { .path = places[i][0] };
+        char is[64];
+        t.part->file = &f;
+        snprintf(is, sizeof is, "     1  %s (being loaded)\n", places[i][1]);
+        CHECK(strstr(lslib(), is) != NULL);
+    }
+    CHECK(strstr(said, "     1  /var/bin/mail\n                        106 bob\n") != NULL);
 }
 
 TEST_MAIN(
