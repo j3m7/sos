@@ -12,6 +12,8 @@
 
 #include "fuzz.h"
 
+_Noreturn void parts_broken(void) { abort(); }
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     model_reset();
     last_serial = 0u - fuzz_byte(&data, &size);

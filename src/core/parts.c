@@ -16,13 +16,25 @@ parts_next_t parts_next(part_ref_t *r, uint64_t file_len) {
     if (r->own)
         return PARTS_LOAD;
     const part_t *found = NULL;
-    for (const part_t *p = parts; p < parts + PARTS_MAX; p++)
-        if (of_length(p, file_len) && (r->waits ? p->serial == r->waits : !found || p->ready))
+    for (const part_t *p = parts; p < parts + PARTS_MAX; p++) {
+        if (!of_length(p, file_len))
+            continue;
+        if (r->waits && p->serial == r->waits) {
             found = p;
-    if (!found)                         // also when the one it waited for is gone
+            break;
+        }
+        // If the one it waited for is gone, another that is ready will do. It doesn't wait a second time.
+        if (p->ready || (!found && !r->waits))
+            found = p;
+    }
+    if (!found)
         return PARTS_LOAD;
     r->waits = found->serial;
     return found->ready ? PARTS_COMPARE : PARTS_WAIT;
+}
+
+void parts_alone(part_ref_t *r) {
+    r->own = true;
 }
 
 static part_t *same(uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_HASH]) {
@@ -30,6 +42,13 @@ static part_t *same(uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_
         if (of_length(p, file_len) && p->ready && p->bytes == bytes && !memcmp(p->hash, hash, PARTS_HASH))
             return p;
     return NULL;
+}
+
+// The next of p's references. A list can't be longer than there are records, so one that goes in a circle ends here too.
+static part_ref_t **next_of(const part_t *p, part_ref_t **at, unsigned *n) {
+    if ((*at)->part != p || ++*n > PARTS_MAX)
+        parts_broken();
+    return &(*at)->next;
 }
 
 static void link_to(part_ref_t *r, part_t *p, uint32_t id) {
@@ -47,7 +66,7 @@ bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t bytes, c
 }
 
 bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_t bytes, const part_file_t *file) {
-    if (r->part || !mem)
+    if (r->part || !mem || !file || !file->path)
         return false;
     for (part_t *p = parts; p < parts + PARTS_MAX; p++) {
         if (p->mem)
@@ -82,10 +101,12 @@ void *parts_drop(part_ref_t *r) {
     void *mem = NULL;
     if (p) {
         part_ref_t **at = &p->users;
+        unsigned n = 0;
         while (*at && *at != r)
-            at = &(*at)->next;
-        if (*at)
-            *at = r->next;
+            at = next_of(p, at, &n);
+        if (!*at)
+            parts_broken();
+        *at = r->next;
         if (!p->users) {
             mem = p->mem;
             *p = (part_t){ 0 };
@@ -104,7 +125,8 @@ const part_t *parts_at(unsigned i) {
 
 unsigned parts_users(const part_t *p) {
     unsigned n = 0;
-    for (const part_ref_t *r = p->users; r; r = r->next)
-        n++;
+    part_ref_t *r = p->users;
+    while (r)
+        r = *next_of(p, &r, &n);
     return n;
 }

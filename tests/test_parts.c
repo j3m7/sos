@@ -4,6 +4,7 @@
 // src/core/parts.c, the list of what programs share: every state that up to four programs can bring it into, by any order of
 // starts, ends, kills in the middle and files replaced in between (tests/parts_model.h). And src/shell/lslib_text.c.
 
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -20,9 +21,36 @@ static const char *broken;
 #define MODEL_MUST(holds) do { if (!(holds) && !broken) broken = #holds; } while (0)
 #include "parts_model.h"
 
+static jmp_buf out;
+_Noreturn void parts_broken(void) { longjmp(out, 1); }
+
 #include "shell/lslib_text.h"
 
 // --- every order -------------------------------------------------------------------------------------------
+
+typedef struct {
+    part_t parts[PARTS_MAX];
+    part_ref_t refs[USERS];
+    user_t users[USERS];
+    uint8_t in[USERS];                  // each piece of memory: the content being loaded or loaded, or NOTHING: free
+    uint32_t serial;
+} model_t;
+
+static void model_save(model_t *m) {
+    memcpy(m->parts, parts, sizeof parts);
+    memcpy(m->refs, refs, sizeof refs);
+    memcpy(m->users, users, sizeof users);
+    memcpy(m->in, in, sizeof in);
+    m->serial = last_serial;
+}
+
+static void model_back(const model_t *m) {
+    memcpy(parts, m->parts, sizeof parts);
+    memcpy(refs, m->refs, sizeof refs);
+    memcpy(users, m->users, sizeof users);
+    memcpy(in, m->in, sizeof in);
+    last_serial = m->serial;
+}
 
 // The state in 60 bits, with what can't matter left out: which serial a part has, only who waits for it.
 static uint64_t state_key(void) {
@@ -110,6 +138,8 @@ TEST(a_reference_to_nothing) {
     CHECK(parts_drop(&r) == NULL);
     CHECK(parts_loaded(&r, hash_of(0)) == NULL);
     CHECK(!parts_new(&r, 1, 10, NULL, 10, &a_file));
+    CHECK(!parts_new(&r, 1, 10, &pool[0], 10, NULL));
+    CHECK(!parts_new(&r, 1, 10, &pool[0], 10, &(part_file_t){ .path = NULL }));
     CHECK_EQ(parts_next(&r, 1000), PARTS_LOAD);
     CHECK(!r.own);                      // nothing to wait for: the next ask may still find one
     CHECK(parts_at(0) == NULL);
@@ -151,6 +181,39 @@ TEST(the_numbers_begin_again) {
     CHECK(b.waits != 0);
 }
 
+// A record that was used again while it had a part: that is seen, and nothing is freed.
+static bool is_noticed(unsigned how, part_ref_t *a, part_ref_t *c, part_t *p) {
+    if (setjmp(out))
+        return true;
+    switch (how) {
+    case 1:  parts_drop(a); break;
+    case 3:  parts_drop(&(part_ref_t){ .part = p }); break;
+    case 4:  parts_drop(c); break;
+    default: parts_users(p); break;
+    }
+    return false;
+}
+
+TEST(a_reference_that_is_not_its_own) {
+    for (unsigned how = 0; how < 5; how++) {
+        model_reset();
+        part_ref_t a = { 0 }, b = { 0 }, c = { 0 };
+        CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+        CHECK(parts_loaded(&a, hash_of(0)) == NULL);
+        CHECK(parts_join(&b, 2, 1000, 8, hash_of(0)));
+        CHECK(parts_join(&c, 3, 1000, 8, hash_of(0)));
+        part_t *p = a.part;
+        if (how < 2)
+            b = (part_ref_t){ 0 };      // cleared, and it stands before a in the list
+        else if (how < 4)
+            a.next = &c;                // a circle
+        else
+            p->users = &b;              // c is in no list any more
+        CHECK(is_noticed(how, &a, &c, p));
+        CHECK(p->mem == &pool[0]);
+    }
+}
+
 // One that is ready is worth more than one being loaded: nobody waits for that one then.
 TEST(one_that_is_ready_is_found_first) {
     for (unsigned first = 0; first < 2; first++) {
@@ -161,6 +224,19 @@ TEST(one_that_is_ready_is_found_first) {
         CHECK(parts_loaded(&a, hash_of(0)) == NULL);
         CHECK_EQ(parts_next(&c, 1000), PARTS_COMPARE);
     }
+}
+
+// It stays with the one it waits for, as that is likely the same program, and takes another only once that one is gone.
+TEST(who_waits_stays_with_that_one) {
+    model_reset();
+    part_ref_t a = { 0 }, b = { 0 }, c = { 0 };
+    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+    CHECK_EQ(parts_next(&c, 1000), PARTS_WAIT);
+    CHECK(parts_new(&b, 2, 1000, &pool[1], 8, &a_file));
+    CHECK(parts_loaded(&b, hash_of(1)) == NULL);
+    CHECK_EQ(parts_next(&c, 1000), PARTS_WAIT);
+    CHECK(parts_drop(&a) == &pool[0]);
+    CHECK_EQ(parts_next(&c, 1000), PARTS_COMPARE);
 }
 
 // --- what lslib says --------------------------------------------------------------------------------------------
@@ -256,6 +332,8 @@ TEST_MAIN(
     RUN(one_too_many_is_refused);
     RUN(what_a_part_is_holds);
     RUN(the_numbers_begin_again);
+    RUN(a_reference_that_is_not_its_own);
     RUN(one_that_is_ready_is_found_first);
+    RUN(who_waits_stays_with_that_one);
     RUN(what_lslib_says);
 )

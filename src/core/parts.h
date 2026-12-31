@@ -23,7 +23,7 @@
 
 #define PARTS_HASH 32u
 #ifndef PARTS_MAX
-#define PARTS_MAX  4u                   // as many as there are references (one for each program that can run), so it is never full
+#define PARTS_MAX  4u                   // at least as many as records that can have a reference at once: then it is never full
 #endif
 
 // What only `lslib` needs. It lies with the part, in memory that no program can write.
@@ -31,7 +31,7 @@ typedef struct {
     uint32_t ino, gen;                  // the file it was read from, to see whether the path has another one now
     uint64_t size;
     int64_t mtime;
-    const char *path;
+    const char *path;                   // never NULL
 } part_file_t;
 
 typedef struct part_ref part_ref_t;
@@ -52,7 +52,7 @@ struct part_ref {
     part_ref_t *next;
     uint32_t id;                        // the program's number, as in `ps`
     uint32_t waits;                     // the serial of the one part it has waited for or compared with
-    bool own;                           // it has done so in vain: it loads one itself
+    bool own;                           // it has done so in vain, or for too long: it loads one itself
 };
 
 typedef enum {
@@ -62,14 +62,18 @@ typedef enum {
 } parts_next_t;
 
 // What a start does next, whose file is open and so long. It waits for one other start at most, so nobody can hold it up
-// by starting and killing programs.
+// by starting and killing programs. How long that one takes isn't known here: the caller sets a limit, then parts_alone().
 parts_next_t parts_next(part_ref_t *r, uint64_t file_len);
+
+// It has waited long enough: parts_next() says PARTS_LOAD from now on.
+void parts_alone(part_ref_t *r);
 
 // The file has been read and hashed: is there a part of the same content, in `bytes` of memory as this start worked out for
 // itself? Then it is a user of it now. False: parts_next() says PARTS_LOAD from now on.
 bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_HASH]);
 
-// A new part in memory the caller took for it, being loaded. False: the list is full, or r has a part already (a bug).
+// A new part in memory the caller took for it, being loaded. False: the list is full, or r has a part already, or there is
+// no path (all three a bug).
 bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_t bytes, const part_file_t *file);
 
 // It is loaded. If another start has made the same one meanwhile, r is a user of that one now, and the memory of its own
@@ -83,5 +87,9 @@ void *parts_drop(part_ref_t *r);
 // One after the other from i = 0, in no order; NULL past the last. What it says holds until the next call that changes the list.
 const part_t *parts_at(unsigned i);
 unsigned parts_users(const part_t *p);
+
+// The caller's, and it doesn't return: a part's list has a reference that isn't its own. A program's record was moved or used
+// again, and whatever is done now could free memory that a program runs in.
+_Noreturn void parts_broken(void);
 
 #endif

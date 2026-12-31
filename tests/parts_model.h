@@ -26,14 +26,6 @@ typedef struct {
     uint8_t state, file;                // `file`: what it runs, or the length it has seen
 } user_t;
 
-typedef struct {
-    part_t parts[PARTS_MAX];
-    part_ref_t refs[USERS];
-    user_t users[USERS];
-    uint8_t in[USERS];                  // each piece of memory: the content being loaded or loaded, or NOTHING: free
-    uint32_t serial;
-} model_t;
-
 static part_ref_t refs[USERS];
 static user_t users[USERS];
 static uint8_t in[USERS], pool[USERS][8];
@@ -123,8 +115,14 @@ static bool model_step(unsigned u, unsigned c) {
         s->state = ASKS;
         return true;
     case ASKS: {
-        if (c != 1)
-            return false;
+        if (c == 2) {                                   // it has waited for too long
+            if (!r->waits)
+                return false;
+            parts_alone(r);
+            MODEL_MUST(parts_next(r, length_of(s->file)) == PARTS_LOAD);
+            s->state = WILL_LOAD;
+            return true;
+        }
         bool waited = r->waits != 0;
         uint32_t for_one = r->waits;
         parts_next_t next = parts_next(r, length_of(s->file));
@@ -134,7 +132,11 @@ static bool model_step(unsigned u, unsigned c) {
                 loader++;
             MODEL_MUST(loader < USERS && loader != u);
         }
-        MODEL_MUST(!waited || r->waits == for_one);     // for one other start at most
+        bool ready = false;
+        for (part_t *p = parts; p < parts + PARTS_MAX; p++)
+            ready |= p->mem && p->ready && p->file_len == length_of(s->file);
+        MODEL_MUST(!waited || next != PARTS_WAIT || r->waits == for_one);       // for one other start at most
+        MODEL_MUST(!ready || next == PARTS_COMPARE || (next == PARTS_WAIT && waited));  // one that is ready is never passed by
         s->state = next == PARTS_WAIT ? ASKS : next == PARTS_COMPARE ? COMPARES : WILL_LOAD;
         return true;
     }
@@ -178,22 +180,6 @@ static bool model_step(unsigned u, unsigned c) {
     default:
         return false;
     }
-}
-
-static void model_save(model_t *m) {
-    memcpy(m->parts, parts, sizeof parts);
-    memcpy(m->refs, refs, sizeof refs);
-    memcpy(m->users, users, sizeof users);
-    memcpy(m->in, in, sizeof in);
-    m->serial = last_serial;
-}
-
-static void model_back(const model_t *m) {
-    memcpy(parts, m->parts, sizeof parts);
-    memcpy(refs, m->refs, sizeof refs);
-    memcpy(users, m->users, sizeof users);
-    memcpy(in, m->in, sizeof in);
-    last_serial = m->serial;
 }
 
 #endif

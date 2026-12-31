@@ -21,6 +21,7 @@ typedef struct {
 
 typedef enum { LSLIB_SAME, LSLIB_REPLACED, LSLIB_GONE, LSLIB_UNKNOWN } lslib_file_t;
 
+// None of these may let the main loop run: a part could be gone after it, and its users too.
 typedef struct {
     bool (*who)(void *arg, uint32_t id, lslib_who_t *w);        // false: no such program
     lslib_file_t (*file)(void *arg, const part_file_t *f);      // what its path has now
