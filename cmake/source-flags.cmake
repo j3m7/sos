@@ -3,14 +3,16 @@
 #
 # sos_check_source_flags(<target>): refuses to configure when a file under src/ is in the image
 # without stack canaries, or without SOS's warnings and their limit on a function's frame. Both are
-# given file by file (CMakeLists.txt), so a file added with target_sources() alone has neither. Call
-# it after the last target_sources() and set_source_files_properties().
+# given file by file (CMakeLists.txt), so a file added with target_sources() alone has neither. A file
+# named in a generator expression has neither as well, since they are set by name: refused here.
+# Not checked: src/python/py_run.c, which the MicroPython library builds without both.
+# Call it after the last target_sources() and set_source_files_properties().
 
 function(sos_check_source_flags target)
     # The first seeds the guard. The others are test builds' programs for the box on core 1, most of which
     # can't read the guard there.
     set(no_canary src/core/stackguard.c
-        src/native/box.c src/native/box_progs.c src/native/box_user.c src/native/box_check.c)
+        src/native/box.c src/native/box_progs.c src/native/box_user.c)
     # Upstream's code, included or copied: not SOS's to warn about.
     set(no_warnings src/ssh/sftp_wolf.c src/lua/lstrlib_sos.c)
 
@@ -21,6 +23,10 @@ function(sos_check_source_flags target)
     endforeach()
     set(bad "")
     foreach(file ${files})
+        if (file MATCHES "\\$<")
+            string(APPEND bad "\n  ${file}: name the file itself, under if()")
+            continue()
+        endif()
         cmake_path(ABSOLUTE_PATH file BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE OUTPUT_VARIABLE full)
         cmake_path(RELATIVE_PATH full BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE name)
         if (NOT name MATCHES "^src/.*\\.c$")
