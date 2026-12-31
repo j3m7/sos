@@ -510,7 +510,7 @@ mount).
   *starter's* credential, in the one place every start goes through, before the script's
   own credential above is taken. Root starts a script that runs as "nobody" and passes.
 - **`kill <id>`** (`core1 stop` before) is for who started it, and root. **`ps`** (`core1` before) tells everyone
-  that something runs, whose it is and how busy it is; its path and arguments are for its starter and root
+  that something runs, its name, whose it is and how busy it is; its path and arguments are for its starter and root
   ([ps-kill.md](ps-kill.md) §4).
 - **`user del`**: the user's sessions end (as built) and their jobs with them; a Lua script
   and a mail session of theirs are stopped; their scheduled entries are removed; their
@@ -549,7 +549,7 @@ the table and stops the running task ([cron.md](cron.md)).
   which switch the scheduler, stay root's, and a user's `cron run` obeys them (today `run`
   works with the scheduler off, which is right for root alone). An entry's number is its
   place in the table, as today, so a user's own may be 3, 7 and 9.
-- **Nothing of another user's entries is shown**: the list, `status` (the running entry, the
+- **Nothing of another user's entries is shown** by `cron` (while a script of one runs, `ps` tells everybody its name): the list, `status` (the running entry, the
   next ones, what is waiting) and the lines the table kept because it couldn't read them are
   filtered by owner; a number that is someone else's answers as a number that isn't there. A
   line the table couldn't read is root's: only root sees it, and only root's `del` removes it

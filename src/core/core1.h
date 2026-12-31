@@ -50,7 +50,8 @@ typedef struct core1_row {
     uint64_t cpu_us;                    // of core 1
     uint32_t mem_bytes;                 // 0: not known
     bool slow_stack;                    // its stack is in PSRAM for want of SRAM (a script's)
-    char what[176];                     // its path and arguments
+    char what[176];                     // its path and arguments: for its user and root
+    uint8_t name_at, name_len;          // everybody's part of `what`: its name. Length 0: there is none to show
 } core1_row_t;
 
 typedef struct {
@@ -196,6 +197,11 @@ uint32_t core1_task_seconds(void);
 
 // What runs, one after the other from i = 0; false past the last.
 bool core1_row(unsigned i, core1_row_t *r);
+// Everybody may see `what` from `at` up to `end`.
+static inline void core1_row_name(core1_row_t *r, size_t at, size_t end) {
+    r->name_at = (uint8_t)at;
+    r->name_len = (uint8_t)(end > at ? end - at : 0);
+}
 // Asks the one with this number to end: NULL, or why it goes on.
 const char *core1_kill(uint32_t id);
 // From a timer's interrupt on core 0: core 1 was seen at work, and counts as that for so long.
