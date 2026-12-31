@@ -41,6 +41,13 @@ sha256sum() {               # of the program itself, not of what stands for it (
     done
     [ $# -gt 0 ] || command sha256sum
 }
+ls() {                      # SOS has a message of its own for a missing directory on the way
+    if [ $# = 1 ] && [ ! -e "$1" ] && [ "$1" != -a ]; then
+        if [ -d "$(dirname "$1")" ]; then echo "ls: $1: no such file" >&2; else echo "ls: $1: no such directory" >&2; fi
+        return 1
+    fi
+    command ls "$@"
+}
 rm() {                      # an empty directory goes by plain rm on SOS
     if [ $# = 1 ] && [ -d "$1" ]; then rmdir "$1"; else command rm "$@"; fi
 }

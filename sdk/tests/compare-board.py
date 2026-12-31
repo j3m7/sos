@@ -150,7 +150,7 @@ def ex(line, user=None, timeout=90):
 def there(path):
     """Whether the board has this file or directory."""
     r = ex(f"ls {path}")
-    if r.code and "no such file" not in (r.out + r.err).lower():
+    if r.code and not re.search("no such (file|directory)", r.out + r.err, re.I):      # the second: one on the way is missing
         raise Stop(f"ls {path}: {tuple(r)}")
     return r.code == 0
 
