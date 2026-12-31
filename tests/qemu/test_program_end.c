@@ -252,6 +252,40 @@ NAKED p_svc_low(void) { __asm volatile("ldr r2, =stack\n add r2, #8\n mov sp, r2
 // A basic frame fits, the room for s0 to s15 doesn't.
 NAKED p_svc_half(void) { __asm volatile(FP "ldr r2, =stack\n add r2, #64\n mov sp, r2\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); }
 NAKED p_waits_outside(void) { __asm volatile("ldr r1, =_stack_top\n sub r1, #8192\n mov sp, r1\n b .\n .ltorg\n"); }
+// Its stack pointer where there is nothing of its own, and at once a fault of the instruction's own: the frame faults too.
+#define OUTSIDE "ldr r3, =_stack_top\n sub r3, #8192\n mov sp, r3\n"
+NAKED p_udf_outside(void) { __asm volatile(FP OUTSIDE "udf #1\n .ltorg\n"); }
+NAKED p_load_outside(void) { __asm volatile(FP OUTSIDE "ldr r0, [r3]\n b .\n .ltorg\n"); }
+// The same at places that are no memory, or the processor's own.
+#define AT(name, sp_) \
+    NAKED p_svc_##name(void) { __asm volatile("ldr r3, =" #sp_ "\n mov sp, r3\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); } \
+    NAKED p_udf_##name(void) { __asm volatile(FP "ldr r3, =" #sp_ "\n mov sp, r3\n udf #1\n .ltorg\n"); } \
+    NAKED p_spin_##name(void) { __asm volatile("ldr r3, =" #sp_ "\n mov sp, r3\n b .\n .ltorg\n"); }
+AT(scb, 0xe000ed00)
+AT(scs, 0xe000e000)
+AT(high, 0xf0000000)
+AT(top, 0xfffffff8)
+AT(zero, 0x8)
+// The two instructions that save and load all of floating point for a call to Non-secure code.
+NAKED p_vlstm_call(void) { __asm volatile(FP "sub sp, #136\n vlstm sp\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); }
+NAKED p_vlstm_loop(void) { __asm volatile("sub sp, #136\n 1: vmov s0, r0\n vlstm sp\n vlldm sp\n b 1b\n"); }
+NAKED p_vlstm_outside(void) { __asm volatile(FP "vlstm r1\n b .\n .ltorg\n"); }
+NAKED p_vlstm_odd(void) { __asm volatile(FP "adds r0, #4\n vlstm r0\n b .\n .ltorg\n"); }
+NAKED p_vlldm_ones(void) {
+    __asm volatile("vmov s0, r0\n mov r2, r0\n mvn r3, #0\n movs r4, #34\n 1: str r3, [r2], #4\n subs r4, #1\n bne 1b\n"
+                   "vlldm r0\n movs r0, #1\n svc #0\n b .\n");
+}
+// To Non-secure code with a return address on the stack.
+NAKED p_nonsecure_call(void) { __asm volatile(FP "blxns r0\n b .\n .ltorg\n"); }
+NAKED p_nonsecure_at_once(void) { __asm volatile("bxns r0\n"); }
+// A call that is one half of a condition, and the other half after it.
+NAKED p_it(void) {
+    __asm volatile("mov r5, r0\n 1: movs r0, #40\n cmp r5, r5\n itet eq\n svceq #0\n movne r0, #0\n streq r0, [r5, #36]\n"
+                   "ldr r1, [r5]\n adds r1, #1\n str r1, [r5]\n cmp r1, #3\n bne 1b\n movs r0, #1\n svc #0\n b .\n");
+}
+NAKED p_it_loop(void) { __asm volatile("1: movs r0, #40\n cmp r0, r0\n itte eq\n svceq #0\n addeq r4, #1\n addne r4, #2\n b 1b\n"); }
+NAKED p_many_at_once(void) { __asm volatile("sub sp, #32\n 1: mov r2, r0\n ldmia r2!, {r3-r11}\n stmia r2!, {r3-r11}\n ldmia sp, {r3-r10}\n b 1b\n"); }
+NAKED p_events(void) { __asm volatile("1: sev\n wfe\n sev\n wfe\n b 1b\n"); }
 NAKED p_masks(void) { __asm volatile("cpsid i\n cpsid f\n msr basepri, r0\n msr faultmask, r0\n b .\n"); }
 
 static void good_runs(void) {           // and finds nothing of the last one's
@@ -271,6 +305,7 @@ static void good_runs(void) {           // and finds nothing of the last one's
 
 #define MEM 0xffu
 #define USE 0xffff0000u
+#define ANY 0xffffffffu
 static const struct {
     const char *name;
     void (*fn)(void);
@@ -283,6 +318,12 @@ static const struct {
     {"a made-up return", p_bad_return, USE | MEM, false}, {"to Non-secure", p_nonsecure, 0, false},
     {"a call, sp outside", p_svc_outside, MEM, false}, {"a call, sp at the limit", p_svc_low, USE | MEM, false},
     {"a call, half a frame", p_svc_half, USE | MEM, false},
+    {"undefined, sp outside", p_udf_outside, ANY, false}, {"reads, sp outside", p_load_outside, ANY, false},
+#define THREE(name, sp_) {"a call, sp " sp_, p_svc_##name, ANY, false}, {"undefined, sp " sp_, p_udf_##name, ANY, false}
+    THREE(scb, "at the system's registers"), THREE(scs, "below them"), THREE(high, "above them"), THREE(top, "at the end"),
+    THREE(zero, "at 8"),
+    {"vlstm outside", p_vlstm_outside, MEM, false}, {"vlstm at an odd address", p_vlstm_odd, USE, false},
+    {"a call to Non-secure", p_nonsecure_call, 0, false},
 };
 #define N_FAULTS (sizeof FAULTS / sizeof *FAULTS)
 
@@ -312,9 +353,9 @@ static void faults(void) {
 
 // A ring at every instruction from before the entry on.
 static void cuts(const char *name, void (*fn)(void), uint32_t upto, bool may_fault) {
-    static uint32_t cut_n, fault_n, early_n;
+    static uint32_t cut_n, fault_n, early_n, there_n;
     doing = name;
-    cut_n = fault_n = early_n = 0;
+    cut_n = fault_n = early_n = there_n = 0;
     for (doing_n = 1; doing_n < upto; doing_n++) {
         marked = NULL;
         start(fn, &regs);
@@ -324,6 +365,8 @@ static void cuts(const char *name, void (*fn)(void), uint32_t upto, bool may_fau
         cut_n += back == BOX_LOOK;
         fault_n += back == BOX_FAULT;
         early_n += back == BOX_LOOK && regs.psp == NUM(stack + 256 - 8) && !regs.runner_exc;
+        there_n += back == BOX_LOOK && !(regs.exc_return & 0x40);       // from the Non-secure state, where
+                                                        // no frame can be stored: that is a fault
         agent_off();
         if (back == BOX_LOOK)
             CHECK(go() == BOX_LOOK);     // and it isn't entered again
@@ -331,6 +374,7 @@ static void cuts(const char *name, void (*fn)(void), uint32_t upto, bool may_fau
     }
     say("  %s: %lu cut, %lu of them before the entry, %lu faulted\n", name, (unsigned long)cut_n,
         (unsigned long)early_n, (unsigned long)fault_n);
+    CHECK(!there_n);
     CHECK(cut_n > 0 || may_fault);
 }
 
@@ -370,6 +414,19 @@ static void late_rings(void) {
     good_runs();
 }
 
+// Odd, but nothing of it is forbidden: it ends as it wants to.
+static void odd_but_fine(void) {
+    static void (*const P[])(void) = {p_vlstm_call, p_vlldm_ones, p_it};
+    doing = "odd but fine";
+    for (doing_n = 0; doing_n < 9; doing_n++) {
+        marked = NULL;
+        start(P[doing_n % 3], &regs);
+        CHECK(to_the_end() == BOX_CALL);
+        CHECK(doing_n % 3 != 2 || (data[0] == 3 && data[9] == 41));
+        good_runs();
+    }
+}
+
 static inline uint32_t msp_now(void) {
     uint32_t v;
     __asm volatile("mrs %0, msp" : "=r"(v));
@@ -407,7 +464,10 @@ int tests(void) {
     fault_contain(stack, sizeof stack, true, true, true);
     box_ring_init();
     box_ring_listen();
+    m33_hw->aircr = 0x05fau << M33_AIRCR_VECTKEY_LSB | M33_AIRCR_BFHFNMINS_BITS;       // somebody's
+    CHECK(!box_faults_ok());
     box_switch_init(false);
+    CHECK(box_faults_ok());
     __asm volatile("msr msplim, %0" : : "r"(NUM(stack) + sizeof stack));   // any limit below, to see it kept
     good_runs();
     faults();
@@ -417,6 +477,19 @@ int tests(void) {
     cuts("one that faults", p_reads, 400, true);
     cuts("one with its stack outside", p_waits_outside, 400, true);
     cuts("one whose call can't be stacked", p_svc_outside, 400, true);
+    cuts("one that waits, sp at the system's registers", p_spin_scb, 200, true);
+    cuts("one that waits, sp below them", p_spin_scs, 200, true);
+    cuts("one that waits, sp above them", p_spin_high, 200, true);
+    cuts("one that waits, sp at the end", p_spin_top, 200, true);
+    cuts("one that waits, sp at 8", p_spin_zero, 200, true);
+    cuts("one that saves floating point for Non-secure code", p_vlstm_loop, 400, false);
+    cuts("one that goes to Non-secure code", p_nonsecure, 200, true);
+    cuts("one that goes there at once", p_nonsecure_at_once, 200, true);
+    cuts("one that calls it", p_nonsecure_call, 200, true);
+    cuts("one with calls under a condition", p_it_loop, 400, false);
+    cuts("one that loads and stores many at once", p_many_at_once, 400, false);
+    cuts("one that sends itself events", p_events, 300, false);
+    odd_but_fine();
     an_interrupts_floats();
     late_rings();
     many();

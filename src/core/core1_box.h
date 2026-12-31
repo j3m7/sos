@@ -78,5 +78,8 @@ uint32_t box_frame(core1_span_t within, uint32_t psp, uint32_t exc_return);
 // everything Secure: either way Non-secure code reaches neither SRAM nor flash nor PSRAM. On core 1, before a program starts. *seen,
 // unless NULL: its control word, and above bit 8 the regions that are on.
 bool box_sau_ok(uint32_t *seen);
+// Faults are the Secure state's, as box_switch_init() has set it. On core 1, before a program starts: it isn't
+// started otherwise.
+bool box_faults_ok(void);
 
 #endif

@@ -90,6 +90,10 @@ static void box_entry(void *arg) {
     b->regs = (box_regs_t){.psp = (uint32_t)(uintptr_t)frame, .exc_return = BOX_EXC_BASIC,
                            .psplim = b->mem.data.end - STACK};
     box_switch_init(false);
+    if (!box_faults_ok()) {
+        b->bad = "core 1's faults aren't the Secure state's: not started";
+        return;
+    }
     __dsb();
     __isb();                            // the code was written as data
     t = time_us_64();
