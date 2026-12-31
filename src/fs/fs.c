@@ -778,7 +778,7 @@ fs_err_t fs_sync(fs_file_t *f) {
     return err;
 }
 
-// Why fs_close_as() and fs_set_open() give the open file no mode, or FS_OK: fs_set_mode()'s rules (permissions.md
+// Why fs_close_as() and fs_set_open() give the open file no mode and no date (`mode` 0: only a date), or FS_OK: fs_set_mode()'s rules (permissions.md
 // §3, and §6's for a card that isn't adopted), with the owner read from the open file, so no
 // name is looked up. In a frame of its own: what it needs is not held across the close.
 static __attribute__((noinline)) fs_err_t mode_refused(const fs_file_t *f, const fs_cred_t *who,

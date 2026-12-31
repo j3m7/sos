@@ -40,8 +40,8 @@
 //     otherwise: damage lwext4 or SOS's checks found.
 //   - Times (§4.4): new inodes and a directory whose entries change take the clock's time
 //     inside lwext4 (ext4_time_hook); a written file is stamped when it is synced or closed, or
-//     with the time fs_close_at() gives. ext4's 32-bit times hold 1970 to 2038 here (lwext4
-//     writes no epoch bits): another is FS_INVAL to fs_set_times(), and fs_close_at() with one
+//     with the time fs_close_at() or fs_set_open() gives. ext4's 32-bit times hold 1970 to 2038 here (lwext4
+//     writes no epoch bits): another is FS_INVAL to fs_set_times() and fs_set_open(), and fs_close_at() with one
 //     closes as fs_close() does.
 //   - Identity (decision 23): a file's and a directory's are the inode number and generation,
 //     from open, stat, readdir and key_of(), and the open-file table's key is the same pair.

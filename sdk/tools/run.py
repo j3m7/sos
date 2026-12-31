@@ -479,7 +479,7 @@ class Program:
             if n == 16 and fcntl.fcntl(at, fcntl.F_GETFL) & 3 == os.O_RDONLY:
                 return -13
             if n == 16 and a[1] != 0xffffffff:
-                os.fchmod(at, a[1])
+                os.fchmod(at, a[1] & 0o777)     # as SOS: no set-uid, set-gid or sticky
             if nsec != 0x3ffffffe:
                 os.utime(at, ns=(time.time_ns() if nsec == 0x3fffffff else sec * 10**9 + nsec,) * 2)
             return 0

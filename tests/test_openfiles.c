@@ -417,6 +417,15 @@ TEST(dates_and_modes) {
     fd = c_open("a", SOS_O_RDONLY, 0);
     CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 0600, 5, 0, 0), -SOS_EACCES);
     c_close(fd);
+    // By its path while it is open and written, or new: the close leaves that date.
+    for (int fresh = 0; fresh < 2; fresh++) {
+        fd = c_open(fresh ? "fresh" : "a", SOS_O_WRONLY | SOS_O_CREAT, 0644);
+        if (!fresh)
+            CHECK_EQ(c_write(fd, "x"), 1);
+        CHECK_EQ(on_path(SOS_CALL_UTIMENS, fresh ? "fresh" : "a", 1500000000, 9), 0);
+        CHECK_EQ(c_close(fd), 0);
+        CHECK_EQ(c_stat(fresh ? "fresh" : "a").mtime, 1500000000);
+    }
     // Another's file, though one may write it: Linux would allow "now", SOS doesn't.
     CHECK_EQ(fs_set_mode(&ALICE, "/home/a", 0666), FS_OK);
     CHECK(openfiles_begin(&c, &BOB, "/home"));

@@ -13,7 +13,7 @@
 #include "files/openfiles_abi.h"
 
 __attribute__((visibility("hidden"))) int __on_file(int number, int fd, int b, int c, int d);
-__attribute__((visibility("hidden"))) int __on_path(int number, const char *path, int c, int d);
+__attribute__((visibility("hidden"))) int __set_date(const char *path, uint32_t sec, uint32_t nsec);
 
 static int wrong(const struct timespec *t) {
     return t->tv_nsec != UTIME_NOW && t->tv_nsec != UTIME_OMIT && (t->tv_nsec < 0 || t->tv_nsec > 999999999);
@@ -41,12 +41,14 @@ int utimensat(int dir, const char *path, const struct timespec t[2], int flags) 
         return errno = ENOSYS, -1;
     if (date(t, &sec, &nsec) < 0)
         return -1;
-    return nsec == SOS_UTIME_OMIT ? access(path, F_OK) : __on_path(SOS_CALL_UTIMENS, path, (int)sec, (int)nsec);
+    return nsec == SOS_UTIME_OMIT ? access(path, F_OK) : __set_date(path, sec, nsec);
 }
 
 int futimens(int fd, const struct timespec t[2]) {
     uint32_t sec, nsec;
-    return date(t, &sec, &nsec) < 0 ? -1 : __on_file(SOS_CALL_FSETATTR, fd, (int)SOS_MODE_KEEP, (int)sec, (int)nsec);
+    if (date(t, &sec, &nsec) < 0)
+        return -1;
+    return nsec == SOS_UTIME_OMIT ? (fcntl(fd, F_GETFD) < 0 ? -1 : 0) : __on_file(SOS_CALL_FSETATTR, fd, (int)SOS_MODE_KEEP, (int)sec, (int)nsec);
 }
 
 int fchmod(int fd, mode_t mode) { return __on_file(SOS_CALL_FSETATTR, fd, (int)(mode & 07777), 0, (int)SOS_UTIME_OMIT); }

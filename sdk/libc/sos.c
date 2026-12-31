@@ -312,11 +312,23 @@ static void has_name(const char *path) {
 }
 
 // attributes.c's
+__attribute__((visibility("hidden"))) int __set_date(const char *path, uint32_t sec, uint32_t nsec) {
+    sos_stat_t had = {0}, has = {0};
+    int n = (int)strlen(path);
+    call(SOS_CALL_STAT, (int)path, n, (int)&had, sizeof had);
+    if (on_path(SOS_CALL_UTIMENS, path, (int)sec, (int)nsec) < 0)
+        return -1;
+    // One that was put aside, and hasn't changed until now, isn't changed for its reader by this either.
+    if (call(SOS_CALL_STAT, (int)path, n, (int)&has, sizeof has) >= 0)
+        for (int i = 0; i < FILES; i++)
+            if (files[i].number == ASIDE && same_file(i, &has, 1) && files[i].was.mtime == had.mtime && files[i].was.mtime_nsec == had.mtime_nsec) {
+                files[i].was.mtime = has.mtime;
+                files[i].was.mtime_nsec = has.mtime_nsec;
+            }
+    return 0;
+}
 __attribute__((visibility("hidden"))) int __on_file(int number, int fd, int b, int c, int d) {
     return result(on_file(number, fd, b, c, d));
-}
-__attribute__((visibility("hidden"))) int __on_path(int number, const char *path, int c, int d) {
-    return on_path(number, path, c, d);
 }
 
 int fsync(int fd) { return result(on_file(SOS_CALL_FSYNC, fd, 0, 0, 0)); }

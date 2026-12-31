@@ -240,6 +240,27 @@ static void attributes(void) {
         stat("a", &st);
         printf("now: %d %d\n", r, st.st_mtime >= from - 1 && st.st_mtime <= time(NULL) + 1);
     }
+    t[0].tv_nsec = t[1].tv_nsec = UTIME_OMIT;
+    int fd2 = open("a", O_RDONLY);
+    printf("nothing: %d\n", futimens(fd2, t));
+    // Dated while a reader has it, which the library may have put aside for the others.
+    char text[4];
+    int more[7];
+    read(fd2, text, 2);
+    for (int i = 0; i < 7; i++) {
+        char name[3] = { 'n', (char)('0' + i), 0 };
+        close(open(name, O_WRONLY | O_CREAT, 0600));
+        more[i] = open(name, O_RDONLY);
+    }
+    t[1] = (struct timespec){ 1400000000, 0 };
+    shown("read meanwhile", utimensat(AT_FDCWD, "a", t, 0), "a");
+    printf("%d\n", (int)read(fd2, text, 2));
+    close(fd2);
+    for (int i = 0; i < 7; i++) {
+        char name[3] = { 'n', (char)('0' + i), 0 };
+        close(more[i]);
+        unlink(name);
+    }
     unlink("a");
 }
 

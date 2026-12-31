@@ -29,7 +29,8 @@ enum {
     SOS_CALL_RMDIR = 12,                // path of an empty directory
     SOS_CALL_CHMOD = 13,                // path, mode
     SOS_CALL_FSYNC = 14,                // file: what was written to it is on the card at the answer
-    SOS_CALL_UTIMENS = 15,              // path, seconds, nanoseconds: its date; the owner's or root's
+    SOS_CALL_UTIMENS = 15,              // path, seconds, nanoseconds (not SOS_UTIME_OMIT): its date; the owner's or root's. One that
+                                        // another program has open to write is dated anew as it is closed
     SOS_CALL_FSETATTR = 16,             // file open to write, mode or SOS_MODE_KEEP, seconds, nanoseconds or
                                         // SOS_UTIME_OMIT: both at once. What is written later dates it anew
     // Directories: numbers of their own, from 0.

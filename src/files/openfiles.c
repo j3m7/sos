@@ -321,7 +321,16 @@ static int32_t do_utimens(openfiles_t *c, ending_t end, uint32_t sec, uint32_t n
     if (date_in(sec, nsec, &t))
         return -SOS_EINVAL;
     fs_err_t err = stat_as(c, end, &st);
-    return answer(c, err == FS_OK ? fs_set_times(c->who, c->path, t) : err);
+    if (err == FS_OK)
+        err = fs_set_times(c->who, c->path, t);
+    // One the program has open to write would get the clock's time as it closes.
+    for (int i = 0; i < OPENFILES_FILES && err == FS_OK; i++) {
+        openfile_t *n = &c->files[i];
+        fs_id_t id;
+        if (n->open && (n->f.flags & FS_O_WRITE) && fs_file_id(&n->f, &id) == FS_OK && id.ino == st.id.ino && id.gen == st.id.gen)
+            err = fs_set_open(&n->f, c->who, &t, NULL);
+    }
+    return answer(c, err);
 }
 
 static int32_t do_fsetattr(openfiles_t *c, openfile_t *n, const uint32_t *arg) {
