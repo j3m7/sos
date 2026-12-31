@@ -4365,6 +4365,8 @@ static const shell_cmd_t *cmd_find(const char *name) {
     return NULL;
 }
 
+static const char UNKNOWN[] = ": unknown command";
+
 // The word at w->v[i] is in no table. As the shell `sh` runs the script, it may name a script (§5
 // of run-by-name.md): an app (Lua's, a native program) passes, with words and after a `|`; a shell script passes as a
 // line's first word and takes no words (the lookup says so), and may not follow a `|`. `sh` NULL
@@ -4412,7 +4414,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     }
     if (!first)                         // a filter (grep, head, ...): pipe_open() parses it
         return NULL;
-    snprintf(why, size, "%.32s: unknown command", name);
+    snprintf(why, size, "%.32s%s", name, UNKNOWN);
     return why;
 }
 
@@ -4471,19 +4473,16 @@ const char *shell_sub_check_as(unsigned granted, const char *line, char *why, si
     return sub_check(NULL, granted, false, line, why, size);       // no shell: no lookup (cron, §5)
 }
 
-// Both checks: `sh` the shell the line will run in, or NULL when there is none to look names up
-// for.
-static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, const char *line,
-                             char *why, size_t size) {
-    char text[SHELL_LINE_MAX + 1];
-    if (!why || size < 2)
-        return "no room for the reason";
-    if (strlen(line) > SHELL_LINE_MAX) {
-        snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
-        return why;
-    }
-    snprintf(text, sizeof(text), "%s", line);
+// Is the part a `cd`?
+static bool part_cd(const char *part) {
+    return !strncmp(part, "cd", 2) && (part[2] == ' ' || !part[2]);
+}
+
+// One part of the line, `text`, which it splits in place.
+static const char *sub_check_part(shell_t *sh, unsigned granted, bool cwd_unsure, char *text,
+                                  char *why, size_t size) {
     bool amp = shell_line_amp(text);        // from the text, as run_line(): `say '&'` is a word
+    const bool timed = !strncmp(text, "time ", 5);
     words_t w;
     const char *bad = words_split(text, &w);
     if (bad)
@@ -4497,8 +4496,7 @@ static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, con
     }
     // `time <line>` (#1001) is for a line typed at the prompt: a script's lines aren't timed,
     // and its check must see the command that would run, not the prefix.
-    if (!strncmp(line + strspn(line, " "), "time ", 5) && w.n > 1 && w.v[0] &&
-        w.kind[0] == WORD_PLAIN && !strcmp(w.v[0], "time")) {
+    if (timed && w.n > 1 && w.v[0] && w.kind[0] == WORD_PLAIN && !strcmp(w.v[0], "time")) {
         snprintf(why, size, "time works only at the prompt, not in a script");
         return why;
     }
@@ -4524,22 +4522,52 @@ static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, con
     return NULL;
 }
 
+// Both checks: `sh` the shell the line will run in, or NULL when there is none to look names up
+// for. All of the line, before any of it runs.
+static const char *sub_check(shell_t *sh, unsigned granted, bool cwd_unsure, const char *line,
+                             char *why, size_t size) {
+    char text[SHELL_LINE_MAX + 1];
+    if (!why || size < 2)
+        return "no room for the reason";
+    if (strlen(line) > SHELL_LINE_MAX) {
+        snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
+        return why;
+    }
+    snprintf(text, sizeof(text), "%.*s", (int)words_comment(line), line);
+    const char *bad = *line ? words_list_check(text) : "no command";
+    for (size_t at = 0; !bad && words_next_part(line, &at, text, sizeof(text));) {
+        const bool cd = part_cd(text);
+        bad = sub_check_part(sh, granted, cwd_unsure, text, why, size);
+        cwd_unsure |= cd;               // the parts behind it are looked at as they start
+    }
+    return bad;
+}
+
+bool shell_line_cd(const char *line) {
+    char part[SHELL_LINE_MAX + 1];
+    for (size_t at = 0; words_next_part(line, &at, part, sizeof(part));)
+        if (part_cd(part))
+            return true;
+    return false;
+}
+
 bool shell_line_unknown_word(const char *line, char *word, size_t size) {
     char text[SHELL_LINE_MAX + 1];
     if (strlen(line) > SHELL_LINE_MAX)
         return false;
-    snprintf(text, sizeof(text), "%s", line);
-    words_t w;
-    if (words_split(text, &w))
-        return false;
-    shell_words_alias(&w);
-    for (int i = 0; i < w.n; i++) {
-        const char *name = w.v[i];
-        if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) || w.kind[i] & WORD_GLOB ||
-            (i && pipe_is_stage(name)))
-            continue;
-        snprintf(word, size, "%s", name);
-        return true;
+    for (size_t at = 0; words_next_part(line, &at, text, sizeof(text));) {
+        words_t w;
+        if (words_split(text, &w))
+            return false;
+        shell_words_alias(&w);
+        for (int i = 0; i < w.n; i++) {
+            const char *name = w.v[i];
+            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) || w.kind[i] & WORD_GLOB ||
+                (i && pipe_is_stage(name)))
+                continue;
+            snprintf(word, size, "%s", name);
+            return true;
+        }
     }
     return false;
 }
@@ -4581,7 +4609,7 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
         return SHELL_SUB_RUNS;
     if (sh->job.pipe.pending)
         pipe_finish(sh);                // the terminal sink (`more` is refused): the last lines
-    s->cut = s->wrote && sh->job.cut;
+    s->cut |= s->wrote && sh->job.cut;      // of any part
     sh->job.pipe.first = NULL;
     pipe_reset(&sh->job.pipe);
     if (sh->job.chain)                      // can't be: the chain's job frees it as it ends
@@ -4599,16 +4627,64 @@ static __attribute__((noinline)) const char *names_checked(shell_t *sh, const wo
         const char *bad = sub_check_cmd(sh, shell_rights(sh), w, i, i == 0, false, why, sizeof(why));
         if (bad) {
             shell_eprintf(sh, "%s\n", bad);
+            const size_t n = strlen(bad);
+            if (n >= sizeof(UNKNOWN) && !strcmp(bad + n - (sizeof(UNKNOWN) - 1), UNKNOWN)) {
+                sh->job.misused = true;         // as no_command(): it ends the whole line
+                sh->job.status = SHELL_NO_COMMAND;
+            }
             return "";
         }
     }
     return NULL;
 }
 
-shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line) {
-    snprintf(s->line, sizeof(s->line), "%s", line);
+static void sub_part_name(shell_sub_t *s) {
+    snprintf(s->part, sizeof(s->part), "%.*s", (int)strcspn(s->line, " |>"), s->line);
+}
+
+// The rest of the line is done with.
+static void sub_list_end(shell_sub_t *s) {
+    heap_release(HEAP_SHELL, s->list);
+    s->list = NULL;
+}
+
+// A part has ended with `r`, in its context: RUNS when another follows it, else what became of the line. A
+// failure before a ';' ends it (a script's `cd /nosuch; rm *`) unless the caller goes on (`- ` in front, make,
+// cron). A part that no && or || follows has failed when any command of its pipe has; for these it is the
+// last one's result that counts, as in sh.
+static shell_sub_result_t sub_part_over(shell_t *sh, shell_sub_t *s, shell_sub_result_t r) {
+    struct shell_list *l = s->list;
+    if (!l || r == SHELL_SUB_RUNS)
+        return r;
+    const bool failed = sh->job.status != SHELL_OK;
+    words_op_t op;
+    size_t at;
+    if (r == SHELL_SUB_ASKED || r == SHELL_SUB_SCREEN) {
+        sub_list_end(s);
+        return r;
+    }
+    if (sh->job.misused) {              // as at the prompt (list_goes_on())
+        if (list_find(l, true, &op, &at))
+            shell_eprintf(sh, "not run: %s\n", l->text + at + strspn(l->text + at, " "));
+        sub_list_end(s);
+        return SHELL_SUB_FAILED;
+    }
+    if (l->op == WORDS_AND || l->op == WORDS_OR)
+        r = failed ? SHELL_SUB_FAILED : SHELL_SUB_DONE;
+    if (!list_find(l, failed, &op, &at) || (op == WORDS_SEMI && r == SHELL_SUB_FAILED && !s->goes_on)) {
+        sub_list_end(s);
+        return r;
+    }
+    l->op = op;
+    l->at = at;
+    l->later = true;
+    return SHELL_SUB_RUNS;
+}
+
+// Starts the part in s->line.
+static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
+    sub_part_name(s);
     memset(&s->inner, 0, sizeof(s->inner));
-    s->wrote = s->cut = false;
     pipe_reset(&s->inner.pipe);
     s->inner.route = s;
     s->inner.elevated = sh->job.elevated;   // the script's, as every line of it
@@ -4627,13 +4703,13 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
     while (!why && argc < w.n && w.v[argc])
         argc++;
     bool ran = false;
-    s->glob = NULL;                     // the last line's was released as it ended
     if (!why) {
         bool named;
         why = line_expand(sh, &w, &argc, &s->glob, &named);
         if (!why)
             fileform_rewrite(&w, &argc);
-        if (!why && named)              // the check before the start saw the pattern only
+        // The check before the start saw the pattern only, and no path behind a `cd`.
+        if (!why && (named || (s->list && s->list->later)))
             why = names_checked(sh, &w);
     }
     if (why) {                          // a pattern's limit (the split's can't be: checked)
@@ -4643,19 +4719,54 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
         shell_eprintf(sh, "no command before the first | or >\n");
     else
         ran = run_words(sh, &w, argc);
-    if (!ran)
+    if (!ran) {
         sh->job.failed = true;
-    shell_sub_result_t r = sub_settle(sh, true);
+        if (sh->job.status == SHELL_OK)
+            sh->job.status = SHELL_FAILED;
+    }
+    shell_sub_result_t r = sub_part_over(sh, s, sub_settle(sh, true));
+    const bool over = !sh->job.fn;
     sub_leave(sh, s);
-    if (r != SHELL_SUB_RUNS)
+    if (over) {
         glob_release(&s->glob);
+        if (r == SHELL_SUB_RUNS)
+            shell_job_ready(sh);        // the next part
+    }
     return r;
 }
 
+shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line) {
+    s->wrote = s->cut = false;
+    s->glob = NULL;                     // the last line's was released as it ended
+    s->list = NULL;                     // ... and this too
+    size_t end, next = 0;
+    words_next_part(line, &next, s->line, sizeof(s->line));
+    if (line[next]) {
+        struct shell_list *l = heap_alloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*l));
+        if (!l) {
+            sub_part_name(s);
+            shell_eprintf(sh, "out of memory; not run\n");
+            return SHELL_SUB_FAILED;
+        }
+        *l = (struct shell_list){0};
+        l->op = words_part(line, 0, &end, &l->at);
+        snprintf(l->text, sizeof(l->text), "%.*s", (int)words_comment(line), line);
+        s->list = l;
+    }
+    return sub_part_start(sh, s);
+}
+
 shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
+    if (s->list && !s->inner.fn && !cancel) {       // between two parts
+        size_t at = s->list->at;
+        words_next_part(s->list->text, &at, s->line, sizeof(s->line));
+        s->list->op = words_part(s->list->text, s->list->at, &(size_t){0}, &s->list->at);
+        return sub_part_start(sh, s);
+    }
     sub_enter(sh, s);
     shell_sub_result_t r;
     if (cancel) {
+        sub_list_end(s);
         sub_cancel_job(sh);
         r = SHELL_SUB_FAILED;
     } else {
@@ -4679,12 +4790,13 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
                 sh->job.key = NULL;
             }
         }
-        r = sub_settle(sh, more);
+        r = sub_part_over(sh, s, sub_settle(sh, more));
     }
-    shell_wait_t w = r == SHELL_SUB_RUNS ? sh->job.wait : (shell_wait_t){0};
+    const bool over = !sh->job.fn;
+    shell_wait_t w = over ? (shell_wait_t){.ready = r == SHELL_SUB_RUNS} : sh->job.wait;
     sub_leave(sh, s);
     wait_merge(&sh->job.wait, &w);      // the line's wait is the script's (or cron's: unread)
-    if (r != SHELL_SUB_RUNS)
+    if (over)
         glob_release(&s->glob);
     return r;
 }

@@ -15,13 +15,15 @@ shell, SSH included, and each shell has its own working directory:
 | `ls [-aAlnhFdtSr1] [<path>...]` | list directories as GNU `ls` does: sorted names, in columns on a terminal; `-l` with mode, owner, group, size and date (`-h`: sizes as `4.0K`, `13M`), `-a` and `-A` names with a leading dot, `-F` marks directories, `-d` a directory itself, `-t` and `-S` the newest or largest first, `-r` the other way round, `-1` a name a line (`man ls`) |
 | `cd [dir]`, `pwd` | change and show the working directory |
 | `cat <file>...` | print files; after a `\|` what comes in |
-| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused). `mv` replaces a file at the destination (`-n` keeps it), never a directory |
-| `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
+| `cp [-r] <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused). `mv` replaces a file at the destination (`-n` keeps it), never a directory |
+| `cp [-r] <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
+| `cp -r <dir> <to>` | copy a directory and all in it, into `<to>/<dir>` if `<to>` is there; what is there already is merged into. The copies are yours; links are reported, not copied (`man cp`) |
 | `rm [-f] <path>...`, `mkdir [-p] <dir>...` | delete files or empty directories (`-f`: a missing one is no failure), create directories (`-p`: and those above); each path in turn, a failed one reported and the rest still done |
 | `rmdir [-v] <dir>...` | delete empty directories only |
 | `df [-h] [<path>...]` | the card's size, used and free space, in the columns `df` has on Linux |
 | `cmp [-s] <file> <file>` | whether two files have the same bytes, and where they first differ |
 | `rm -r [-fv] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `find [<dir>...] [-name <pattern>] [-type f\|d]` | the paths in directory trees, by name and kind; put the pattern in quotes (`man find`) |
 | `du [-shb] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole blocks, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo [-n] <text>` | print the text (`-n`: without a newline); `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |

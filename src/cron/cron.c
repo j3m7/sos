@@ -877,6 +877,7 @@ static void task_start(unsigned n) {
     snprintf(r->sh.cwd, sizeof(r->sh.cwd), "%s", home);
     cron_port_set_marker(marker_of(n));
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u%s '%s' started", n, of, shown);
+    r->sub.goes_on = true;                  // `a; b` as cron's sh: b runs after a failure too
     shell_sub_result_t res = shell_sub_start(&r->sh, &r->sub, r->what);
     if (res != SHELL_SUB_RUNS)
         task_end(res);
@@ -1029,12 +1030,13 @@ static unsigned queue_next(void) {
 static __attribute__((noinline)) bool line_of_program(const char *what) {
     char text[SHELL_LINE_MAX + 1];
     words_t w;
-    snprintf(text, sizeof(text), "%s", what);
-    if (words_split(text, &w))
-        return false;
-    for (int i = 0; i < w.n; i++)
-        if (w.v[i] && (!i || w.kind[i - 1] == WORD_PIPE) && !strcmp(w.v[i], "native"))
-            return true;
+    for (size_t at = 0; words_next_part(what, &at, text, sizeof(text));) {
+        if (words_split(text, &w))
+            return false;
+        for (int i = 0; i < w.n; i++)
+            if (w.v[i] && (!i || w.kind[i - 1] == WORD_PIPE) && !strcmp(w.v[i], "native"))
+                return true;
+    }
     return false;
 }
 
@@ -1577,7 +1579,7 @@ static __attribute__((noinline)) bool names_script(const char *what) {
 // lines may be anything root may type over SSH, a user's only what they may). `cwd` is where a
 // relative path starts, the user's home. With `probe` (`cron add`) a script the line names must
 // be one that user may run, read and execute (permissions.md §3): the same test the run makes,
-// so that a mistake shows at once. A table's load asks without it: a file that isn't marked yet is
+// so that a mistake shows at once; but not a relative path behind a `cd` in the line. A table's load asks without it: a file that isn't marked yet is
 // no reason to set an entry aside, and the test that counts is the run's.
 static const char *add_check(const char *what, char *why, size_t size, bool probe, uint16_t uid,
                              const char *cwd) {
@@ -1592,12 +1594,20 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
         snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
         return why;
     }
-    snprintf(text, sizeof(text), "%s", what);
     words_t w;
-    if (!words_split(text, &w)) {
+    size_t at_part = 0;
+    bool list = false;                          // several parts (`a && b`): each is a line of its own
+    while (words_next_part(what, &at_part, text, sizeof(text))) {
+        list |= what[at_part] != '\0';
+        if (words_split(text, &w))
+            break;                              // said below
         // A Lua task is the whole line, `lua [-p | -s] [-m <size>] <file>` (#1137): not -e, and not lua
         // after a pipe (it reads one: `... | lua <file>`), whatever runs before. -p on a board
         // without PSRAM is refused when it starts (logged).
+        if (w.v[0] && !strcmp(w.v[0], "lua") && list) {
+            snprintf(why, size, "%s", LUA_TASK_USE);
+            return why;
+        }
         if (w.v[0] && !strcmp(w.v[0], "lua")) {
             char path[SHELL_PATH_MAX], file[65];
             script_opts_t o;
@@ -1634,46 +1644,61 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     const char *bad = shell_sub_check_as(uid ? 0 : SHELL_ROOT, what, why, size);
     if (bad)
         return bad;
-    snprintf(text, sizeof(text), "%s", what);
-    if (words_split(text, &w) || !w.v[0])
-        return "no command";
-    for (int i = 0; i < w.n; i++) {
-        if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
-            continue;
-        const bool program = !strcmp(w.v[i], "native");
-        if (!program && strcmp(w.v[i], "sh"))
-            continue;
-        int at = i + 1;
-        if (program && at < w.n && w.v[at] && !strcmp(w.v[at], "-m"))
-            at += 2;                // its size is looked at when it starts
-        if (at >= w.n || !w.v[at]) {
-            snprintf(why, size, "%s needs a file", w.v[i]);
-            return why;
+    at_part = 0;
+    bool moved = false;                         // a part before it was a `cd`
+    while (words_next_part(what, &at_part, text, sizeof(text))) {
+        if (words_split(text, &w) || !w.v[0])
+            return "no command";
+        for (int i = 0; i < w.n; i++) {
+            if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
+                continue;
+            const bool program = !strcmp(w.v[i], "native");
+            if (!program && strcmp(w.v[i], "sh"))
+                continue;
+            int at = i + 1;
+            if (program && at < w.n && w.v[at] && !strcmp(w.v[at], "-m"))
+                at += 2;                // its size is looked at when it starts
+            if (at >= w.n || !w.v[at]) {
+                snprintf(why, size, "%s needs a file", w.v[i]);
+                return why;
+            }
+            if (moved && w.v[at][0] != '/' && !(w.kind[at] & WORD_HOME))
+                continue;               // from where the `cd` leads: looked at when it starts
+            char path[SHELL_PATH_MAX];
+            const char *bad_path = task_path(cwd, &w, at, path, sizeof(path));
+            if (bad_path && !probe && !strcmp(bad_path, NO_HOME))
+                continue;
+            if (bad_path) {
+                snprintf(why, size, "%.64s%s%s", strcmp(bad_path, NO_HOME) ? w.v[at] : "",
+                         strcmp(bad_path, NO_HOME) ? ": " : "", bad_path);
+                return why;
+            }
+            // A program of root's runs as "nobody" (native.md §5).
+            const fs_cred_t *as = program && probe ? cron_port_cred(shell_user_is_root(uid) ? SHELL_UID_NOBODY : uid) : who;
+            const char *no = probe ? as ? cron_port_may_run(as, path) : "no credential record" : NULL;
+            if (no) {
+                snprintf(why, size, "%.64s: %s", w.v[at], no);
+                return why;
+            }
+            if (probe)
+                chk_script_found(uid, path);
         }
-        char path[SHELL_PATH_MAX];
-        const char *bad_path = task_path(cwd, &w, at, path, sizeof(path));
-        if (bad_path && !probe && !strcmp(bad_path, NO_HOME))
-            continue;
-        if (bad_path) {
-            snprintf(why, size, "%.64s%s%s", strcmp(bad_path, NO_HOME) ? w.v[at] : "",
-                     strcmp(bad_path, NO_HOME) ? ": " : "", bad_path);
-            return why;
-        }
-        // A program of root's runs as "nobody" (native.md §5).
-        const fs_cred_t *as = program && probe ? cron_port_cred(shell_user_is_root(uid) ? SHELL_UID_NOBODY : uid) : who;
-        const char *no = probe ? as ? cron_port_may_run(as, path) : "no credential record" : NULL;
-        if (no) {
-            snprintf(why, size, "%.64s: %s", w.v[at], no);
-            return why;
-        }
-        if (probe)
-            chk_script_found(uid, path);
+        moved |= !strcmp(w.v[0], "cd");
     }
     return NULL;
 }
 
 #define USER_ENTRIES 4              // an ordinary user's entries at most (§8.1)
 #define USERS_ENTRIES 12            // and the ordinary users' together: 4 are always root's
+
+// Is one of the line's parts `reboot`? Its own frame, as names_script().
+static __attribute__((noinline)) bool has_reboot(const char *what) {
+    char part[SHELL_LINE_MAX + 1];
+    for (size_t at = 0; words_next_part(what, &at, part, sizeof(part));)
+        if (!strcmp(part, "reboot"))
+            return true;
+    return false;
+}
 
 static bool add(shell_t *sh, int argc, char **argv) {
     // Whose entry: the caller's, or for root with -u a user's (never from the line, §8.1).
@@ -1817,7 +1842,7 @@ static bool add(shell_t *sh, int argc, char **argv) {
     bool reboots = false;
     for (int i = dash + 1; i < argc && !reboots; i++)
         reboots = !strcmp(argv[i], "reboot");
-    if (reboots && l.sched.kind == CRON_BOOT)
+    if (l.sched.kind == CRON_BOOT && (reboots || has_reboot(what)))
         shell_eprintf(sh, "cron: note: a scheduled task may reboot only after %u s up, so this "
                           "entry's reboot will be refused at each boot\n",
                       (unsigned)CRON_REBOOT_MIN_S);

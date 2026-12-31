@@ -245,9 +245,10 @@ SEVERAL COMMANDS IN A LINE
     A '#' at the start of a word begins a comment: the rest of the line is
     ignored.
 
-    This is for the prompt. A script, a cron task, 'make', 'watch' and a
-    line that ends in '&' take one command a line ('man sh'); only
-    'a; b &' is fine, and puts b in the background.
+    The lines of scripts, cron tasks and Makefiles may have parts too. A
+    script stops at a part that fails before a ';' ('man sh'). 'watch' and a
+    line that ends in '&' take one command; only 'a; b &' is fine, and puts
+    b in the background.
 
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the
