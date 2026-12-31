@@ -1,6 +1,6 @@
 # The file of a native program: ELF
 
-Status (2026-12-30): **the loader and GCC's programs are built (steps 1 and 2 of §7); not yet run on a board.** Decided: a standard
+Status (2026-12-30): **the loader and GCC's programs are built (steps 1 and 2 of §7), and ran on a Pico Plus 2 W.** Decided: a standard
 format and none of our own; plain ELF first; then shared libraries, shared code and code in flash, with the FDPIC ABI (§8). It replaces YAFF ([native.md](native.md)
 §6, §12.1), which the loader goes on taking until our own compiler has taken over.
 
@@ -158,7 +158,9 @@ These programs are the tests' input until our compiler writes files, and stay as
   out once, and a test failed;
 - four examples and eleven hostile programs of the box (`sdk/tests/hostile`) in the emulator (`tests/qemu/test_programs.c`), from GCC's ELF
   files, and from YAFF's when the compiler is there;
-- one run on dev-4, with a program that asks for more memory than there is and one that is damaged.
+- **on dev-4, 2026-12-30:** examples, the hostile programs, files spoiled in six ways, a program that wants more memory than there is, an ELF
+  program beside a YAFF one, Ctrl-C and `kill` during a start; a program of 1.6 MB with 100,000 addresses took about a second to start and run.
+  The memory came back each time. `mail`, `irc` and `cc`, YAFF files, start as before.
 
 **Steps:** (1) the loader with its tests; (2) the start code's note and GCC's `hello`; (3) the switch, with our compiler;
 (4) YAFF goes.

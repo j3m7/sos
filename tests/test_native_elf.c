@@ -78,7 +78,7 @@ static const char *lay(void) { return lay_in(sizeof arena - 32); }
 
 static uint8_t *place(uint32_t address) { return arena + 32 + (address - BASE); }
 
-static int load(void) {
+static int load_all(uint8_t *before) {      // `before`: a copy of it all, just before the routine
     memset(arena, 0, sizeof arena);
     for (int i = 0; i < LOAD_PIECES; i++) {
         CHECK((uint64_t)l.piece[i].from + l.piece[i].len <= file_len);
@@ -87,9 +87,13 @@ static int load(void) {
             memcpy(place(l.piece[i].to), file + l.piece[i].from, l.piece[i].len);
         }
     }
+    if (before)
+        memcpy(before, arena, sizeof arena);
     load_fix_t f = load_fixes(&l, arena + 32);
     return load_fix(&f);
 }
+
+static int load(void) { return load_all(NULL); }
 
 static bool says(const char *want) {
     const char *why = lay();
@@ -357,6 +361,27 @@ TEST(tables) {
     CHECK_EQ(load(), 1);
     put(f, data);                               // the same without the trick
     CHECK_EQ(load(), 0);
+    // A table that doesn't lie whole where it must is refused before the first word of it is used.
+    static uint8_t before[sizeof arena];
+    for (int part = 0; part < 2; part++) {
+        read_file("tables.elf");
+        uint32_t bytes = get(tag[18] + 4);
+        if (part) {                             // the last entries of the data's part of the file
+            put(tag[17] + 4, data_file - 16);
+            uint32_t last = get(d + S_FROM) + get(d + S_FILE) - 16;
+            put(last, data), put(last + 4, 23), put(last + 8, data + 4), put(last + 12, 23);
+            bytes = 16;
+        } else {                                // the last ones before the end of the code's
+            memmove(file + text - bytes, file + rel, bytes);
+            put(tag[17] + 4, text - bytes);
+        }
+        for (uint32_t over = 0; over <= 8; over += 8) {
+            put(tag[18] + 4, bytes + over);
+            CHECK(says(NULL));
+            CHECK_EQ(load_all(before), over != 0);
+            CHECK_EQ(!memcmp(before, arena, sizeof arena), over != 0);
+        }
+    }
     // DT_FLAGS with DF_TEXTREL, and DT_PLTRELSZ, which may be 0.
     read_file("tables.elf");
     put(tag[21], 30);
