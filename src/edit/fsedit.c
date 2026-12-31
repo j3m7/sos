@@ -57,6 +57,8 @@ static void view_key(fshost_t *h, void *self, int key) {
     case EDITOR_NONE:
         break;
     }
+    if (editor_pass_full(&v->ed))
+        fshost_pass_full(h);
 }
 
 static void view_resize(void *self, int rows, int cols) {

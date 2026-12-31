@@ -169,6 +169,7 @@ static bool fail(shell_t *sh, add_job_t *j, const char *fmt, ...) {
     va_end(ap);
     shell_eprintf(sh, CMD ": %s\n", msg);
     shell_eprintf(sh, CMD ": nothing added\n");
+    shell_job_failed(sh);
     return finish(j);
 }
 
@@ -203,6 +204,7 @@ static bool open_conn(shell_t *sh, add_job_t *j, const uint8_t *extra, size_t ex
     j->conn = tls_open_ex(j->host, j->port, &o, TLS_TIMEOUT_MS, TLS_USER);
     if (!j->conn) {
         shell_eprintf(sh, CMD ": out of memory\n");
+        shell_job_failed(sh);
         return false;
     }
     return true;
@@ -256,7 +258,7 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
     }
     char err[96];
     snprintf(err, sizeof(err), "%s", tls_error(j->conn));
-    bool untrusted = tls_stats(j->conn)->untrusted;
+    bool untrusted = tls_stats(j->conn)->untrusted, no_memory = tls_stats(j->conn)->no_memory;
     tls_close(j->conn);
     j->conn = NULL;
     if (j->chain_too_long)
@@ -264,6 +266,8 @@ static bool capture_step(shell_t *sh, add_job_t *j) {
                     CHAIN_MAX_CERTS, CHAIN_MAX_BYTES / 1024);
     if (!j->chain_seen || j->chain_n == 0 || j->chain_n > CHAIN_MAX_CERTS)
         return fail(sh, j, "%s:%u: %s; no certificate received", j->host, j->port, err);
+    if (no_memory)
+        return fail(sh, j, "%s: %s", j->host, err);
     if (!untrusted)
         return fail(sh, j, "%s: %s; adding a root wouldn't change that", j->host, err);
     unsigned top = j->chain_n - 1;              // checked above: 1..CHAIN_MAX_CERTS certificates
@@ -648,6 +652,7 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
     uint8_t *old = NULL, *out = NULL;
     size_t old_len = 0;
     const char *why = NULL;
+    bool added = false;
     certstore_base_t base = certstore_add_base(&old, &old_len, &why);
     if (base == CERTSTORE_BASE_REFUSED) {
         shell_eprintf(sh, CMD ": %s: %s\n", CERTSTORE_FILE, why ? why : "can't be used");
@@ -686,32 +691,38 @@ static void add_root(shell_t *sh, const add_pending_t *p) {
         goto out;
     }
     uint8_t hash[WC_SHA256_DIGEST_SIZE];
-    wc_Sha256Hash(out, (word32)n, hash);        // exactly the bytes written
-    const char *no = certstore_pin(hash);
+    const char *no = wc_Sha256Hash(out, (word32)n, hash)        // exactly the bytes written
+                         ? "out of memory" : certstore_pin(hash);
     if (no) {
         shell_eprintf(sh, CMD ": %s has it now, but isn't approved: %s\n"
                       "'tls roots approve' tries again\n", CERTSTORE_FILE, no);
-        shell_job_failed(sh);
         goto out;
     }
     shell_log_change(sh, "config: %s: added %s for %s", CERTSTORE_FILE,
                      cn_or(p->cn), p->host);
     shell_eprintf(sh, "added: TLS uses it from the next connection\n");
+    added = true;
 out:
+    if (!added)
+        shell_job_failed(sh);
     heap_release(HEAP_CERTS, out);
     heap_release(HEAP_CERTS, old);
 }
 
 static void on_answer(shell_t *sh, char *answer, void *arg) {
     if (!pending || (uintptr_t)arg != pending->seq) {
-        if (answer)                             // an earlier add's question: its root is gone
+        if (answer) {                           // an earlier add's question: its root is gone
             shell_eprintf(sh, "not added: a later '" CMD "' replaced this question\n");
+            shell_job_failed(sh);
+        }
         return;
     }
-    if (!answer || strcmp(answer, "yes"))
+    if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "not added\n");
-    else
+        shell_job_failed(sh);
+    } else {
         add_root(sh, pending);
+    }
     drop_pending();
 }
 
@@ -719,6 +730,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
 
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: tls roots add <host>[:port] [<root-url>]\n");
+    shell_job_misused(sh);
 }
 
 // "<host>[:port]": a DNS name and a port (443 if none). An IP address parses, and is then

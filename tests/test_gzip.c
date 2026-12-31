@@ -30,6 +30,7 @@
 #include "shell/complete.h"
 #include "shell/shell.h"
 #include "test.h"
+#include "unz_late.h"
 
 #ifndef ARCHIVES_DIR
 #error "ARCHIVES_DIR: tests/data/archives"
@@ -106,6 +107,7 @@ uint64_t time_us_64(void) {
 // must be none (the names are the new card's): unlinks_after_swap() counts them.
 static int steps;
 static int swap_after;
+static int dirs_move_after;     // the directory is moved and another takes its name (0: never)
 static bool swapped;
 static unsigned removes_at_swap;
 
@@ -176,6 +178,9 @@ void shell_ewrite(shell_t *s, const char *buf, size_t len) {
 static const unsigned char *in_data;
 static size_t in_len, in_pos, in_chunk = 1000;
 static bool in_piped, in_fails, in_gap, out_piped;
+static size_t in_quiet_at;          // the pipe is silent for a while once this much was read (0: never)
+static int in_quiet;                // so many reads more
+static size_t out_at_quiet;         // what the command had written by then
 static int failed_calls;
 
 bool shell_input_piped(const shell_t *s) {
@@ -194,10 +199,15 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
         return SHELL_IN_END;
     if (in_pos == in_len)
         return in_fails ? SHELL_IN_FAILED : SHELL_IN_END;
+    if (in_quiet_at && in_pos == in_quiet_at && in_quiet) {
+        in_quiet--;
+        out_at_quiet = out_len;
+        return 0;
+    }
     in_gap = !in_gap;
     if (in_gap)
         return 0;
-    size_t n = in_len - in_pos;
+    size_t n = (in_pos < in_quiet_at ? in_quiet_at : in_len) - in_pos;
     if (n > in_chunk)
         n = in_chunk;
     if (n > len)
@@ -293,6 +303,10 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             swapped = true;
             fs_mem_card_change(true);
         }
+        if (dirs_move_after && steps == dirs_move_after) {
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/in", "/u/old", 0), FS_OK);
+            CHECK_EQ(fs_rename(&FS_ROOT, "/u/stash", "/u/in", 0), FS_OK);
+        }
         if (cd_after && steps == cd_after)
             strcpy(sh->cwd, cd_to);
         if (move_after && steps == move_after) {
@@ -354,6 +368,7 @@ static void setup(void) {
     cancel_after = cd_after = move_after = 0;
     swap_after = 0;
     swapped = false;
+    dirs_move_after = 0;
     tick = 1000;
     memset(&sh, 0, sizeof(sh));
     sh.io = &io_console;
@@ -430,10 +445,14 @@ TEST(gunzip_stops_when_the_card_changes_and_deletes_nothing) {
         run("gunzip text.txt.gz");
         CHECK_HAS("gunzip: stopped: the card changed\n");
         CHECK_EQ(unlinks_after_swap(), 0);
+        check_released();
+        if (k == all - 1 && !card_has("/text.txt.gz")) {
+            CHECK(card_is("/text.txt", "text.txt"));    // its last step only ends the job
+            continue;
+        }
         CHECK(card_has("/text.txt.gz"));  // the input stays
         CHECK(!card_has("/text.txt"));
         CHECK(card_has("/text.txt.part"));
-        check_released();
     }
 }
 
@@ -631,14 +650,21 @@ TEST(zlib_heap_is_taken_at_the_start) {
     CHECK(zlib_at_start > 0 && zlib_at_start <= GZW_HEAP);
     check_released();
 
-    // The check is made again for each later file: each file's coder is freed at its end.
+    // gunzip has one decoder for all its files; gzip's encoder is freed at each file's end, and the
+    // check is made again for the next.
     card_put("/x.gz", "text.txt.gz");
     card_put("/y.gz", "text.txt.gz");
-    low_from_the_next_rename(100 * 1024);       // after x is in place: too little for y.gz
+    low_from_the_next_rename(100 * 1024);       // after x is in place: too little for a new one
     run("gunzip x.gz y.gz");
-    CHECK(card_has("/x") && !card_has("/x.gz"));
-    CHECK_HAS("gunzip: y.gz: not enough memory: needs 40 KB and keeps 64 KB free; 100 KB free\n");
-    CHECK(card_has("/y.gz") && !card_has("/y") && !card_has("/y.part"));
+    CHECK(card_is("/x", "text.txt") && card_is("/y", "text.txt"));
+    CHECK(!card_has("/x.gz") && !card_has("/y.gz"));
+    check_released();
+    heap_free_now = 300 * 1024;
+    low_from_the_next_rename(100 * 1024);
+    run("gzip x y");
+    CHECK(card_has("/x.gz") && !card_has("/x"));
+    CHECK_HAS("gzip: y: not enough memory: needs ");
+    CHECK(card_has("/y") && !card_has("/y.gz") && !card_has("/y.gz.part"));
     check_released();
     // A first file that never starts leaves the coder for the next.
     low_after_rename = 0;
@@ -647,6 +673,22 @@ TEST(zlib_heap_is_taken_at_the_start) {
     run("gunzip missing.gz c.gz");
     CHECK_HAS("gunzip: missing.gz: no such file\n");
     CHECK(card_has("/c"));
+    check_released();
+}
+
+// A decoder that is gone ends the file it had; the next one gets a new one.
+TEST(a_lost_decoder_ends_one_file) {
+    if (!unz_late_lose)
+        return;                                 // only the stand-in can lose one
+    setup();
+    card_put("/a.gz", "text.txt.gz");
+    card_put("/b.gz", "text.txt.gz");
+    card_put("/c.gz", "text.txt.gz");
+    unz_late_lose(3);
+    run("gunzip a.gz b.gz c.gz");
+    CHECK_HAS("gunzip: a.gz: the decoder was stopped\n");
+    CHECK(card_has("/a.gz") && !card_has("/a") && !card_has("/a.part"));
+    CHECK(card_is("/b", "text.txt") && card_is("/c", "text.txt"));
     check_released();
 }
 
@@ -1094,6 +1136,31 @@ TEST(gunzip_and_zcat_decode_a_pipe_to_their_output) {
 }
 
 // A bad stream says why and tells the line; a failed input is said as such.
+// All that came is decoded and written before the pipe is asked again: its next piece may never come.
+TEST(a_silent_pipe_holds_nothing_back) {
+    size_t zlen, tlen;
+    const uint8_t *z = fixture("text.txt.gz", &zlen);
+    static uint8_t two[1 << 18];
+    CHECK(2 * zlen <= sizeof(two));
+    memcpy(two, z, zlen);
+    memcpy(two + zlen, z, zlen);
+    fixture("text.txt", &tlen);
+    for (in_chunk = 700; in_chunk < 1500; in_chunk += 37) {
+        setup();
+        pipe_in(two, 2 * zlen, false);
+        out_piped = true;
+        in_quiet_at = zlen;
+        in_quiet = 1;                       // the first time it is asked again
+        run("gunzip");
+        CHECK_EQ(out_at_quiet, tlen);
+        CHECK_EQ(out_len, 2 * tlen);
+        check_released();
+    }
+    in_chunk = 1000;
+    in_quiet_at = 0;
+    pipe_reset();
+}
+
 TEST(gunzip_of_a_bad_pipe_fails_the_line) {
     setup();
     size_t len;
@@ -1331,6 +1398,47 @@ TEST(the_output_keeps_the_inputs_mode_and_owner) {
     has_perm("/notes.gz", 0640, 1000, 1000);
 }
 
+// Another file in the temporary's place keeps its own mode and owner, and nothing is installed.
+TEST(another_file_in_the_temporarys_place_is_left_as_it_is) {
+    setup();
+    static uint8_t data[64 << 10];
+    memset(data, 'a', sizeof(data));
+    card_add("/u", true, NULL, 0);
+    card_add("/u/in", true, NULL, 0);
+    card_add("/u/stash", true, NULL, 0);
+    card_add("/u/in/x", false, data, sizeof(data));
+    card_add("/u/stash/x.gz.part", false, "of root", 7);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/u/in/x", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/u/stash/x.gz.part", 0600), FS_OK);
+    dirs_move_after = 1;
+    run("gzip -k /u/in/x");
+    CHECK(out && strstr(out, "another file is in the temporary file's place"));
+    has_perm("/u/in/x.gz.part", 0600, 0, 0);
+    CHECK(!card_has("/u/in/x.gz"));
+}
+
+// gunzip too, and a stopped one says the temporary is left.
+TEST(gunzip_leaves_another_file_in_the_temporarys_place) {
+    for (int stop = 0; stop < 2; stop++) {
+        setup();
+        static uint8_t data[64 << 10];
+        memset(data, 'a', sizeof(data));
+        card_add("/u", true, NULL, 0);
+        card_add("/u/in", true, NULL, 0);
+        card_add("/u/stash", true, NULL, 0);
+        card_add("/u/in/x", false, data, sizeof(data));
+        run("gzip /u/in/x");
+        card_add("/u/stash/x.part", false, "theirs", 6);
+        dirs_move_after = 1;
+        cancel_after = stop ? 2 : 0;
+        run("gunzip /u/in/x.gz");
+        CHECK(out && strstr(out, "gunzip: /u/in/x.part is left: another file is in"));
+        CHECK(card_has("/u/in/x.part") && !card_has("/u/in/x"));
+        CHECK(!strstr(out, "not removed") && !strstr(out, "x.part removed"));
+        CHECK(!stop || strstr(out, "gunzip: stopped\n"));
+    }
+}
+
 // The mode and owner can't be given: the input stays and no .part is left; with -f over an
 // output, that one stays.
 TEST(an_output_that_cannot_take_the_mode_is_not_installed) {
@@ -1363,6 +1471,7 @@ TEST_MAIN(
 #endif
     RUN(the_table_follows_the_rule);
     RUN(gunzip_and_zcat_decode_a_pipe_to_their_output);
+    RUN(a_silent_pipe_holds_nothing_back);
     RUN(gunzip_of_a_bad_pipe_fails_the_line);
     RUN(gzip_encodes_a_pipe_and_c_a_file);
     RUN(gzip_refuses_the_terminal);
@@ -1383,6 +1492,7 @@ TEST_MAIN(
     RUN(a_full_card_stops_with_card_full);
     RUN(zcat_prints_paced_by_the_terminal);
     RUN(zlib_heap_is_taken_at_the_start);
+    RUN(a_lost_decoder_ends_one_file);
     RUN(memory_and_one_at_a_time);
     RUN(connections_opening_raise_the_keep);
     RUN(protected_paths_and_usage);
@@ -1401,6 +1511,8 @@ TEST_MAIN(
     RUN(gzip_memory_protection_and_usage);
     RUN(the_output_keeps_the_inputs_mode_and_owner);
     RUN(an_output_that_cannot_take_the_mode_is_not_installed);
+    RUN(another_file_in_the_temporarys_place_is_left_as_it_is);
+    RUN(gunzip_leaves_another_file_in_the_temporarys_place);
     fs_mem_reset();
     free(out);
 )

@@ -16,7 +16,7 @@
 #define INT_MAX 2147483647
 #define UINT_MAX 4294967295u
 
-#define PATH_MAX 128
+#define PATH_MAX 256 /* SOS: a path of 255 bytes, SOS_PATH_MAX, and the NUL */
 
 /* <regex.h>: longest bracket class name ("xdigit" fits) and the largest
    count a \{m,n\} / {m,n} bound may give (POSIX minimum, musl's value). */

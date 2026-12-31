@@ -75,7 +75,7 @@ bounded by the matches, which is what the issue asked for.
 ```
 line     := producer ( '|' stage )*
 stage    := filter | sink
-filter   := 'grep' [-v] [-i] [-n] <text> | 'head' [<n>] | 'tail' [<n>] | 'wc'
+filter   := 'grep' [-vinq] <text> | 'head' [<n>] | 'tail' [<n>] | 'wc'
 sink     := 'more'                      (phase 1: the capture, then the pager)
           | '>' <path> | '>>' <path>    (phase 4, decided separately)
 ```
@@ -181,9 +181,9 @@ today.
 
 | Filter | State | `write()` | `end()` |
 |---|---|---|---|
-| `grep [-v] [-i] [-n] <text>` | pattern ≤ 64 B, flags, line counter, partial line ≤ 512 B | complete lines matched (fixed string, `-i` ASCII case-insensitive); emitted whole, `-n` prefixes `<line>:` | a last line without `\n` is matched and emitted with `\n` added |
-| `head [<n>]` (10) | lines left | pass bytes through up to and including the n-th `\n`, then `pipe_shut()` | nothing |
-| `tail [<n>]` (10) | ring of `TAIL_MAX` = 4 KB, line count | append; drop whole lines from the front past n lines or past the ring | emit the ring |
+| `grep [-vinq] <text>` | pattern ≤ 64 B, flags, line counter, partial line ≤ 512 B | complete lines matched (fixed string, `-i` ASCII case-insensitive); emitted whole, `-n` prefixes `<line>:` | a last line without `\n` is matched and emitted with `\n` added |
+| `head [-n <n>]` (10) | lines left | pass bytes through up to and including the n-th `\n`, then `pipe_shut()` | nothing |
+| `tail [-n <n>]` (10) | ring of `TAIL_MAX` = 4 KB, line count | append; drop whole lines from the front past n lines or past the ring | emit the ring |
 | `wc` | lines, words, bytes, in-word flag | count | emit `"%lu %lu %lu\n"` (newlines, words, bytes, as Unix wc) |
 
 A line longer than `PIPE_LINE_MAX` is handled as several lines by `grep` (each piece matched on

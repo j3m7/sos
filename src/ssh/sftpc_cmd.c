@@ -63,6 +63,7 @@ typedef struct {
     // The file on the card.
     const fs_cred_t *who;
     fs_file_t f;
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     bool open, created, held;
     files_hold_t hold;
     uint64_t synced_at, start_us;
@@ -86,7 +87,7 @@ static void drop_file(xfer_t *x) {
     if (x->open)
         fs_close(&x->f);
     if (x->created && !files_card_changed(x->hold))
-        fs_remove(x->who, x->part);
+        files_remove_made(x->sh, x->cmd, x->who, x->part, &x->part_id);
     if (x->held)
         files_release(x->hold);
     x->open = x->created = x->held = false;
@@ -184,8 +185,7 @@ static bool start_get(xfer_t *x) {
     files_note_change(x->sh, x->local);
     files_note_change(x->sh, x->part);
     // A new file only: a .part already there is someone's.
-    fs_err_t err = fs_open(&x->f, x->who, x->part,
-                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    fs_err_t err = files_open_new(&x->f, x->who, x->part, &x->part_id);
     if (err != FS_OK) {
         if (err == FS_EXIST) {
             files_part_exists(x->sh, x->cmd, x->part);
@@ -261,8 +261,8 @@ static void got_file(xfer_t *x) {
         why = said;
     }
     if (!why) {
-        files_install_t r = files_install_part(x->sh, x->cmd, "download", x->part, x->local,
-                                               x->force && !cut, FS_MODE_FILE, &why);
+        files_install_t r = files_install_part(x->sh, x->cmd, "download", x->part, &x->part_id,
+                                               x->local, x->force && !cut, FS_MODE_FILE, &why);
         if (r == FILES_INSTALLED)
             why = NULL;
         if (r != FILES_NOT_INSTALLED)
@@ -686,7 +686,7 @@ static void usage(shell_t *sh, const char *cmd, const char *why) {
                           "       scp [-f] [-P <port>] [<user>@]<host>:<file>... <path>\n");
     else
         shell_eprintf(sh, "usage: sftp [-P <port>] [<user>@]<host>[:<dir>]\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 // The options both take. The first word after them, or -1 after saying what is wrong.
@@ -783,6 +783,25 @@ static void scp(shell_t *sh, int argc, char **argv) {
     x->count = (unsigned)(argc - i - 1);
     x->to_remote = up;
     x->force = force;
+    if (!up && x->count > 1) {          // said before anything is asked of the other machine
+        uint8_t kind;
+        fs_err_t err = FS_OK;
+        x->sh = sh;
+        bool card = sdcard_mount(sh);   // it says why not
+        if (!path_resolve(x->lcwd, x->target, x->part, sizeof(x->part)))
+            why = "path too long";
+        else if (card && !is_dir(x, x->part)) {
+            err = kind_of(x, x->part, &kind);
+            why = err == FS_OK || err == FS_NOENT ? "not a directory" : fs_strerror(err);
+        }
+        if (why || !card) {
+            if (why)
+                failed(x, x->target, why);
+            shell_job_failed(sh);
+            xfer_done(x);
+            return;
+        }
+    }
     run(sh, x, &to, port);
 }
 

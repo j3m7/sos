@@ -811,6 +811,13 @@ static int read_extent_tree_block(struct ext4_inode_ref *inode_ref,
 {
 	int err;
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): an index entry must point
+	 * where a file's blocks can be, as an extent. */
+	if (!ext4_fs_can_be_blocks(inode_ref, pblk, 1)) {
+		bh->lb_id = 0;
+		return EIO;
+	}
+
 	err = ext4_trans_block_get(inode_ref->fs->bdev, bh, pblk);
 	if (err != EOK)
 		goto errout;
@@ -1235,6 +1242,11 @@ static inline bool ext4_ext_can_prepend(struct ext4_extent *ex1,
 	    ext4_ext_pblock(ex1))
 		return 0;
 
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): both written, or both
+	 * unwritten. */
+	if (ext4_ext_is_unwritten(ex1) != ext4_ext_is_unwritten(ex2))
+		return 0;
+
 #ifdef AGGRESSIVE_TEST
 	if (ext4_ext_get_actual_len(ex1) + ext4_ext_get_actual_len(ex2) > 4)
 		return 0;
@@ -1261,6 +1273,11 @@ static inline bool ext4_ext_can_append(struct ext4_extent *ex1,
 {
 	if (ext4_ext_pblock(ex1) + ext4_ext_get_actual_len(ex1) !=
 	    ext4_ext_pblock(ex2))
+		return 0;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): both written, or both
+	 * unwritten. */
+	if (ext4_ext_is_unwritten(ex1) != ext4_ext_is_unwritten(ex2))
 		return 0;
 
 #ifdef AGGRESSIVE_TEST
@@ -1320,9 +1337,17 @@ static int ext4_ext_insert_leaf(struct ext4_inode_ref *inode_ref,
 			curp->extent->block_count =
 			    to_le16(ext4_ext_get_actual_len(curp->extent) +
 				    ext4_ext_get_actual_len(newext));
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the
+			 * extent starts at the new block, and so do the keys
+			 * above when it is its leaf's first. */
+			ext4_ext_store_pblock(curp->extent,
+					      ext4_ext_pblock(newext));
 			if (unwritten)
 				ext4_ext_mark_unwritten(curp->extent);
 
+			err = ext4_ext_correct_indexes(inode_ref, path);
+			if (err != EOK)
+				goto out;
 			err = ext4_ext_dirty(inode_ref, curp);
 			goto out;
 		}
@@ -1831,7 +1856,12 @@ int ext4_extent_remove_space(struct ext4_inode_ref *inode_ref, ext4_lblk_t from,
 			struct ext4_extent *first_ex, *last_ex;
 			ext4_lblk_t leaf_from, leaf_to;
 			eh = path[i].header;
-			ext4_assert(to_le16(eh->entries_count) > 0);
+			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): not an
+			 * assert: the count is the card's. */
+			if (!eh->entries_count) {
+				ret = EIO;
+				goto out;
+			}
 			first_ex = EXT_FIRST_EXTENT(eh);
 			last_ex = EXT_LAST_EXTENT(eh);
 			leaf_from = to_le32(first_ex->first_block);
@@ -2225,14 +2255,9 @@ int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 		/* if found exent covers block, simple return it */
 		if (IN_RANGE(iblock, ee_block, ee_len)) {
 			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an
-			 * extent must point into the data area; a damaged one
-			 * pointing at block 0 or past the end would have the
-			 * file's data read from or written over the superblock
-			 * or outside the volume. */
-			struct ext4_sblock *sb = &inode_ref->fs->sb;
-			if (ee_start <= ext4_get32(sb, first_data_block) ||
-			    ee_start >= ext4_sb_get_blocks_cnt(sb) ||
-			    ee_len > ext4_sb_get_blocks_cnt(sb) - ee_start) {
+			 * extent must point where a file's data can be, not
+			 * at a structure of the volume or outside it. */
+			if (!ext4_fs_can_be_blocks(inode_ref, ee_start, ee_len)) {
 				err = EIO;
 				goto out2;
 			}

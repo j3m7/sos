@@ -97,6 +97,7 @@
 #include <ext4_super.h>
 #include <ext4_types.h>
 
+#include "core/wdog.h"
 #include "fs/ext4_mem.h"
 #include "generated/ext4_config.h"      // ext4_user_calloc() and ext4_user_free()
 
@@ -148,6 +149,19 @@ static e4_dir_t *hdir(fs_dir_store_t *s) {
 
 static const e4_dir_t *chdir_(const fs_dir_store_t *s) {
     return (const e4_dir_t *)(const void *)s;
+}
+
+// The host tests that link no wdog.c feed nothing.
+#pragma weak wdog_feed
+
+// The most times one call goes on after lwext4's EAGAIN, 256 blocks without a name each: 32,768
+// blocks (128 MB of 4 KB ones) that held names once, a million and more of them. A card reads them in two minutes
+// or less; a directory with more isn't listed or removed.
+#define EMPTY_STEPS 128
+
+static void empty_step(void) {
+    if (wdog_feed)
+        wdog_feed();
 }
 
 // --- state ----------------------------------------------------------------------------------
@@ -419,6 +433,30 @@ static int group_hook(void) {
     return EOK;
 }
 
+// How many blocks lwext4 may cache: its threshold, and the open group's blocks on top while the heap
+// has them above its reserve (HEAP_RESERVE: what a login or a TLS handshake needs). A group's
+// blocks can't leave the cache before its commit: counted in the threshold, 7 of the Pico 2 W's 8 left
+// one for all the lookups. Asked between calls, so what the group grows by in a call counts.
+static void cache_size_for_group(void) {
+    if (!mounted || !dev.bd || !dev.bd->bc)
+        return;
+    struct ext4_bcache *bc = dev.bd->bc;
+    const uint32_t most = CONFIG_BLOCK_DEV_CACHE_SIZE;
+    const int held = ext4_trans_group_blocks(MP);
+    uint32_t more = held > 0 ? (uint32_t)held : 0;
+    if (more) {
+        // Those not in the cache yet; one at least, so a heap that got short is noticed.
+        uint32_t lack = bc->ref_blocks < most + more ? most + more - bc->ref_blocks : 1;
+        void *p = ext4_mem_raw_alloc((lack < more ? lack : more) * (ext4_mem_big + EXT4_MEM_HEADER),
+                                     true, false);
+        if (p)
+            ext4_mem_raw_free(p);
+        else
+            more = 0;
+    }
+    bc->cnt = most + more;
+}
+
 // The open group committed now (lwext4's error number; EOK when none is open). A commit that
 // fails sets the device's write_error, which call_end() reads: the caller is inside a call.
 static int group_commit(void) {
@@ -438,6 +476,7 @@ static int group_commit(void) {
         group_bytes = 0;
         group_changes = 0;
     }
+    cache_size_for_group();
     return r;
 }
 
@@ -448,6 +487,7 @@ static void group_settle(void) {
     if (!group_held || group_is_open())
         return;
     group_held = false;
+    cache_size_for_group();
     if (dev.bd && !dev.bd->write_error) {
         group_stats.commits++;
         group_bytes = 0;
@@ -483,7 +523,10 @@ static void group_join(group_use_t use, size_t reserve) {
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        bool short_of = !room_for(reserve) || !heap_hold(call_needs());
+        // The budget only says here whether the group is committed first: a call that joins isn't
+        // refused by it. What the call may take is what the heap holds for it.
+        const size_t room = reserve == FS_EXT4_RESERVE_JOIN ? FS_EXT4_ROOM_JOIN : reserve;
+        bool short_of = !room_for(room) || !heap_hold(call_needs());
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of) {
@@ -538,6 +581,7 @@ static int group_joined(int r, size_t n) {
         if (r == EOK)
             r = c;
     }
+    cache_size_for_group();
     return r;
 }
 
@@ -623,6 +667,7 @@ static void go_read_only(fs_ext4_ro_t why) {
     group_held = false;
     if (mounted)
         ext4_trans_group_abort(MP);
+    cache_size_for_group();             // no group: the first read that needs room empties the cache
 }
 
 // Allocations the budget or the heap refused so far.
@@ -1566,7 +1611,7 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
     fs_err_t err = dir_same(d);
     if (err != FS_OK || d->ended)
         return err;
-    for (;;) {
+    for (int steps = 0;;) {
         bool first = d->pos == 0;
         uint32_t major = first ? 0 : (uint32_t)((d->pos - 1) >> 32);
         uint32_t minor = first ? 0 : (uint32_t)(d->pos - 1);
@@ -1579,6 +1624,9 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
             d->ended = true;
             return call_end(EOK, false);        // the end, and it stays the end
         }
+        const bool on = r == EAGAIN && ++steps < EMPTY_STEPS;     // only empty blocks up to here
+        if (r == EAGAIN)
+            r = on ? EOK : EIO;
         err = call_end(r, false);
         if (err != FS_OK) {
             st->name[0] = 0;
@@ -1586,6 +1634,10 @@ static fs_err_t e_readdir(fs_dir_store_t *s, fs_stat_t *st, bool names) {
         }
         d->pos = ((uint64_t)major << 32 | minor) + 1;
         d->last_ino = ino;
+        if (on) {
+            empty_step();
+            continue;
+        }
         if (!strcmp(st->name, ".") || !strcmp(st->name, "..") || !fs_name_listable(st->name) ||
             (d->ino == ROOT_INO && !strcmp(st->name, RM_NAME)))
             continue;
@@ -1655,6 +1707,10 @@ static size_t name_hold(uint32_t dir, const char *name, bool is_mkdir) {
     // A split adds a block at the directory's end: the blocks its extent tree may take for that.
     uint32_t tree = 0;
     uint64_t end = ext4_inode_get_size(&fs->sb, ref.inode) / block_size;
+    // One without an index gets it when its only block is full: counted as an index that grows. A
+    // mkdir there was measured at 83,624 bytes, 344 under what is held for a split alone.
+    if (!fits && end == 1)
+        index_full = true;
     int r = fits ? EOK : ext4_extent_new_blocks(&ref, (ext4_lblk_t)end, &tree);
     // Each lookup in a tree of more than one level under the inode reads that many blocks more.
     size_t deep = 0;
@@ -1702,9 +1758,16 @@ static fs_err_t e_mkdir(const fs_cred_t *who, const char *path, unsigned flags) 
 // Whether directory `ino` has an entry besides "." and "..".
 static fs_err_t dir_empty(uint32_t ino) {
     bool empty = false;
-    call_start();
-    fs_err_t err = call_end(ext4_dir_is_empty(MP, ino, &empty), true);    // a call that writes
-    return err != FS_OK ? err : empty ? FS_OK : FS_NOTEMPTY;
+    uint64_t pos = 0;
+    for (int steps = 0; steps < EMPTY_STEPS; steps++) {
+        call_start();
+        const int r = ext4_dir_is_empty(MP, ino, &pos, &empty);
+        fs_err_t err = call_end(r == EAGAIN ? EOK : r, true);       // a call that writes
+        if (err != FS_OK || r == EOK)
+            return err != FS_OK ? err : empty ? FS_OK : FS_NOTEMPTY;
+        empty_step();
+    }
+    return FS_CORRUPT;                          // nothing was changed: the card stays writable
 }
 
 // --- the background removal (decision 29) ---------------------------------------------------
@@ -2118,9 +2181,9 @@ static fs_err_t rm_first(uint32_t *ino, bool *is_dir) {
 }
 
 // One step of file `ino`, which `path_a` names: cut as far as one transaction may, or `last` set
-// and nothing done when that is all it has left. Blocks more than a step past the file's size are
-// damage: lwext4 would free them in one transaction (a size under a step), or not at all (a size
-// of 0), so the card goes read-only (decision 34) rather than either.
+// and nothing done when that is all it has left. Its blocks may reach past its size (a file another
+// system preallocated). Blocks still there past where the step cut are damage no step frees, and
+// the card goes read-only (decision 34).
 static fs_err_t one_step(uint32_t ino, bool *last) {
     uint64_t mapped = 0, size = 0, step = 0;
     uint32_t links = 0;
@@ -2131,8 +2194,6 @@ static fs_err_t one_step(uint32_t ino, bool *last) {
     if (err != FS_OK)
         return err;
     call_start();
-    if (links == 1 && mapped > FS_EXT4_STEP && size <= mapped - FS_EXT4_STEP)
-        return call_end(EIO, true);
     if (links != 1 || !step) {
         *last = true;
         return call_end(EOK, false);
@@ -2146,7 +2207,13 @@ static fs_err_t one_step(uint32_t ino, bool *last) {
         if (r == EOK)
             r = c;
     }
-    return call_end(r, true);
+    err = call_end(r, true);
+    if (err != FS_OK)
+        return err;
+    const uint64_t cut = step;
+    call_start();
+    r = inode_reach(ino, 0, &mapped, &size, &links, &fixed, &step);
+    return call_end(r == EOK && mapped > cut ? EIO : r, true);
 }
 
 // The steps of a cut of `f` to `to` but the last, each a call of its own: it asks for a step's
@@ -2235,6 +2302,9 @@ static fs_err_t e_background(bool *more) {
         if (err != FS_OK)
             return err;
     }
+    cache_size_for_group();
+    if (mounted && dev.bd->bc->ref_blocks > dev.bd->bc->cnt)
+        ext4_cache_trim(MP, false);             // the group is committed, or the heap got short
     if (!mounted || ro || !rm_pending)
         return FS_OK;
     *more = true;

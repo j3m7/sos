@@ -182,7 +182,7 @@ static const count_t expected[] = {
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/sudo.c", 0, 0, 1, 0, 0},               // a root login's `sudo` asks nothing
-    {"shell/shell_core.c", 0, 0, 4, 0, 4},         // the prompt's # or >; whether a question is root's;
+    {"shell/shell_core.c", 0, 0, 5, 0, 4},         // the prompt's # or >; whether a question is root's;
                                                    // `sudo <app>` says whose the app is; a root login's
                                                    // `sudo` outlives its connection; the lock, logout with jobs, what is typed behind a logout, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
@@ -202,7 +202,7 @@ static const count_t expected[] = {
     {"net/route_cmd.c", 1, 0, 1, 0, 0},            // every change to the routes; help
     {"net/net_change.c", 0, 0, 0, 1, 1},           // both: the console can't be cut off; a change isn't piped
     {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
-    {"time/time_cmd.c", 9, 0, 2, 0, 0},
+    {"time/time_cmd.c", 10, 0, 4, 0, 0},
     {"time/tzzone.c", 2, 0, 2, 0, 0},
     {"cron/cron.c", 1, 0, 11, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
@@ -278,7 +278,7 @@ static const flags_t expected_flags[] = {
     {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
     {"net/route_cmd.c", 4, 0, 0},                  // all but `route` and `route get`
     {"net/wg_cmd.c", 5, 0, 0},                     // wg setup, import, key own, on and off
-    {"time/time_cmd.c", 7, 0, 0},
+    {"time/time_cmd.c", 8, 0, 0},
     {"cron/cron.c", 3, 0, 0},                      // `cron on` and `off`, and what a root entry's line may run
     {"ssh/ssh_cmd.c", 4, 0, 0},
     {"ssh/group_cmd.c", 4, 0, 0},                  // group add, del, join and leave
@@ -286,7 +286,7 @@ static const flags_t expected_flags[] = {
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
     {"shell/complete.c", 4, 3, 0},                  // + root's words after `sudo`
-    {"shell/shell_core.c", 5, 8, 4},                // + shell_dispatch()
+    {"shell/shell_core.c", 5, 8, 5},                // + shell_dispatch()
 };
 
 TEST(every_flagged_word_is_accounted_for) {
@@ -417,10 +417,10 @@ static const fn_gate_t fn_expected[] = {
     {"time/time_cmd.c", "cmd_time_rtc_set", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_server", 1, 0, 0, 0},
     {"time/time_cmd.c", "cmd_time_set", 1, 0, 0, 0},
-    {"time/time_cmd.c", "nts_command", 1, 0, 0, 0},
+    {"time/time_cmd.c", "nts_command", 2, 0, 1, 0},
     {"time/time_cmd.c", "tab_nts_hosts", 0, 0, 1, 0},
     {"time/time_cmd.c", "tab_time_server", 0, 0, 1, 0},
-    {"time/time_cmd.c", "timectl_command", 1, 0, 0, 0},
+    {"time/time_cmd.c", "timectl_command", 1, 0, 1, 0},
 };
 
 typedef struct {
@@ -607,7 +607,7 @@ static int visit_savers(const char *path, const struct stat *st, int type, struc
         "settings_change(", "settings_set(", "settings_set_array(", "settings_set_bytes(",
         "settings_take_away(", "settings_make_owner(", "certstore_pin(",
         "settings_identity_change(", "settings_network_change(", "settings_network_replace(",
-        "settings_console_set_password(",
+        "settings_console_set_password(", "settings_save_again(",
     };
     char *code = code_of(path);
     CHECK(code != NULL);
@@ -780,7 +780,7 @@ typedef struct {
 } record_row_t;
 
 static const record_row_t record_expected[] = {
-    {"shell/shell.c", "health: %s asked", "shell_run_job(sh, health_job, (void *)(uintptr_t)health_job_id())"},
+    {"shell/health_job.c", "health: %s asked", "shell_run_job(sh, step, (void *)(uintptr_t)health_job_id())"},
     {"shell/shell.c", "log: rotation asked", "logfile_rotate()"},
     {"files/sdcard.c", "sd: format started", "show_new_key(sh)"},
     {"files/sdcard.c", "sd: test asked", "test_run(sh, (uint32_t)blocks"},
@@ -882,7 +882,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"timectl", "timectl server", "change"}, {"timectl", "timectl zone", "change"},
         {"timectl", "timectl zone install --from", "root"},
         {"timectl", "timectl zone list", "any"}, {"timectl", "timectl sync", "any"},
-        {"timectl", "timectl zone install", "any"}, {"nts", "nts ke <host>", "root"},
+        {"timectl", "timectl zone install", "any"}, {"nts", "nts ke <host>", "root"}, {"nts", "nts query", "root"},
         // users and keys, the hostname, scheduled tasks
         {"user", "user add", "root"}, {"user", "user del", "root"}, {"user", "user list", "any"},
         {"key", "key add", "root"}, {"key", "key del", "root"}, {"key", "key list", "any"},
@@ -904,7 +904,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"temp", "temp cal", "change"},
         // reboot, poweroff and the log (permissions.md §10)
         {"reboot", "reboot", "root"}, {"poweroff", "poweroff", "root"},
-        {"dmesg", "dmesg [-f <facility>]", "root"}, {"dmesg", "dmesg -w [-f <facility>]", "root"},
+        {"dmesg", "dmesg [-T] [-f <facility>]", "root"}, {"dmesg", "dmesg -w [-T] [-f <facility>]", "root"},
         // health run and full, the manual's installs
         {"health", "health run", "root"}, {"health", "health full", "root"},
         {"man", "man install [--clean] --from", "root"},

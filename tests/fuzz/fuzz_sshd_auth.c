@@ -58,6 +58,8 @@ __attribute__((unused)) static unsigned stub_server_lines;     // pico-sshd's ow
 static bool stub_disconnected[SOS_SSH_MAX_SESSIONS];
 static bool stub_worth_keeping;
 // What shells were told (shell_printf) and the last name and slot chat was given.
+static bool stub_piped;                 // shell_output_piped()'s answer
+bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped; }
 __attribute__((unused)) static char stub_printed[4096];
 __attribute__((unused)) static char stub_eprinted[1024];       // what went to stderr
 __attribute__((unused)) static const char *stub_last_command = "";   // a shell's last command line
@@ -109,6 +111,8 @@ int ssh_session_read(ssh_session_t *ss, char *buf, int length) {
     (void)ss; (void)buf; (void)length;
     return 0;
 }
+int ssh_session_read_now(ssh_session_t *ss, char *buf, int length) { return ssh_session_read(ss, buf, length); }
+bool ssh_session_drop_to(ssh_session_t *ss, char c) { (void)ss; (void)c; return false; }
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
     (void)ss; (void)buf;
     return length;

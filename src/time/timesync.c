@@ -683,6 +683,34 @@ bool timesync_request_nts(void) {
     return start_nts(WHY_MANUAL);
 }
 
+// `start`, unless one was started less than TIMESYNC_GAP_S ago. `busy`: why it wouldn't start.
+static const char *limited(bool (*start)(void), const char *busy) {
+    static uint64_t last_us;                    // 0: none yet
+    static char why[100];
+    uint64_t now = time_us_64();
+    if (last_us && now - last_us < (uint64_t)TIMESYNC_GAP_S * 1000000) {
+        snprintf(why, sizeof(why), "the server was asked %u s ago (without root, and for scripts, "
+                 "once in %u s at most)", (unsigned)((now - last_us) / 1000000), (unsigned)TIMESYNC_GAP_S);
+        return why;
+    }
+    if (!start())
+        return busy;
+    last_us = now;
+    return NULL;
+}
+
+const char *timesync_request_nts_limited(void) {
+    return limited(timesync_request_nts, "a sync is already running");
+}
+
+static bool start_ke(void) {
+    return nts_ke_start(NULL);
+}
+
+const char *timesync_nts_ke_limited(void) {
+    return limited(start_ke, "a key exchange or query is already running");
+}
+
 static bool default_is_wifi(void) {
     cyw43_arch_lwip_begin();
     bool yes = route_out_default() == FW_WIFI;
@@ -761,13 +789,28 @@ bool timesync_rtc_set(int64_t t) {
 }
 #endif
 
+// Whether another sync will come by itself and can use the keys of the last one. (The second one,
+// WHY_DATES, makes its own exchange: those keys came from one with dates unchecked.)
+static bool keys_wanted(void) {
+    return source == SRC_NONE || rtc_check || periodic_interval_us();
+}
+
 void timesync_poll(void) {
+    static bool were_wanted;
+    bool ended = false;
     if (nts_running) {
         // Periodic sync turned off while it runs: let it finish, but don't use the result.
         if (nts_reason == WHY_PERIODIC && !settings()->ntp_sync_hours)
             nts_cancelled = true;
         nts_done();
+        ended = !nts_running;
     }
+    // Forgotten after a sync, and once `timectl auto off` or `timectl set` ends the wait for the next.
+    // Not at any time: `nts query` uses those of an `nts ke`.
+    bool wanted = keys_wanted();
+    if (!wanted && (ended || (were_wanted && !nts_running)))
+        nts_forget_keys();
+    were_wanted = wanted;
     if (sntp_running)
         sntp_done();
     if (sntp_running)                           // its reply wakes the loop; else its timeout

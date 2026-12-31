@@ -1,21 +1,22 @@
 NAME
-    cp - copy files
+    cp - copy files and directories
 
 SYNOPSIS
-    cp <from> <to>
-    cp <from>... <dir>
+    cp [-r] <from> <to>
+    cp [-r] <from>... <dir>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. With several
+    Copies a file, with -r (or -R) a directory and all in it too: see
+    DIRECTORIES below. Copying to a directory keeps the name. With several
     sources the last path must be a directory already there, or nothing is
     copied ('not a directory'); each file goes into it by its name, one
     after another. A source that can't be copied is reported and the rest
-    still are; the command then fails: a directory ('is a directory (cp
-    copies files)'), the destination itself ('source and destination are the
-    same'), one deleted since the line was typed ('no such file'), a second
-    source with the name of one just copied ('will not overwrite
-    just-created <name>'). Ctrl-C stops between files too, and the sources
-    not reached are counted. Patterns work in every path (man intro,
+    still are; the command then fails: a directory without -r ('is a
+    directory (-r copies it)'), the destination itself ('source and
+    destination are the same'), one deleted since the line was typed ('no
+    such file'), a second source with the name of one just copied ('will not
+    overwrite just-created <name>'). Ctrl-C stops between files too, and the
+    sources not reached are counted. Patterns work in every path (man intro,
     PATTERNS); the last must match one name ('ambiguous destination'). A
     pattern that matches one source gives the two-path form: 'cp *.cfg new'
     with one match copies it to the name new, and with several needs new to
@@ -38,14 +39,38 @@ DESCRIPTION
     253 bytes (a typed 'rm <path>' line can remove a left-over one); with no
     room for even one character, cp says 'path too long'. About 580 KB/s on
     an unencrypted card, roughly half on an encrypted one. Files a running
-    command has open can't be deleted or replaced meanwhile (see 'man rm' for
-    the exception), and the card can't be unmounted or formatted. A long
+    command has open can't be deleted or replaced meanwhile (see 'man rm'
+    for the exception), and the card can't be unmounted or formatted. A long
     copy is synced to the card about once a second, so 'ls -l' shows how far
     it has got. If the card fills during the copy, cp says 'the card is
-    full' and removes the .part. A new <to> takes the source's mode less
-    group and others' write, and is owned by whoever copies; a <to> that was
-    there keeps its mode (a script stays one to run). The .part is private
-    until it takes that mode.
+    full' and removes the .part; when it can't remove it, it says where it
+    is left and why. A new <to> takes the source's mode less group and
+    others' write, and is owned by whoever copies; a <to> that was there
+    keeps its mode (a script stays one to run). The .part is private until
+    it takes that mode.
+
+DIRECTORIES
+    'cp -r d new' makes new, a copy of d. If new is a directory already, the
+    copy goes to new/d. 'cp -r d/. new' puts what is in d into new itself.
+    A directory that is there already is merged into: a file of the same name
+    is replaced as above, everything else in it stays. A file is never
+    replaced by a directory ('not a directory'), nor a directory by a file.
+
+    All copies belong to you. A new directory takes the source's mode less
+    group and others' write, as a file does. Owners and times aren't kept:
+    -p and -a are refused. A file with two names becomes two files. A link, a
+    device or a pipe is reported and not copied; links aren't followed.
+
+    What can't be read or written is reported, the rest is still copied, and
+    the command fails. At the end one line says how much was copied, with
+    'not all of it' when something is missing. When the card is full, cp
+    stops there. After Ctrl-C the finished copies stay and the .part of the
+    current file is removed; the same line says how far it came. To go on,
+    type it again: it begins from the start.
+
+    A directory isn't copied into itself. A copy's path has at most 253
+    bytes, a directory's 255 ('path too long'), and the source goes 128
+    directories deep ('too many directories deep').
 
 SEE ALSO
-    mv, rm, ls
+    mv, rm, ls, tar

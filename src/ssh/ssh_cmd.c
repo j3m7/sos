@@ -245,6 +245,8 @@ static void user_del(shell_t *sh, const char *name) {
         if (entries)
             shell_eprintf(sh, "removed %u scheduled entr%s of %s%s\n", entries,
                           entries == 1 ? "y" : "ies", name, stopped ? " and stopped its task" : "");
+        else if (stopped)
+            shell_eprintf(sh, "stopped %s's scheduled task\n", name);
         files_cred_removed((uint16_t)uid);
     }
     // Every other record's groups are read again: the user is in none now (groups.md §3.1).
@@ -264,7 +266,7 @@ void user_command(shell_t *sh, char *args) {
     if (!sub || !strcmp(sub, "list")) {
         if (name) {
             shell_eprintf(sh, "usage: user | user add <name> | user del <name>\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         user_list(sh);
@@ -277,7 +279,7 @@ void user_command(shell_t *sh, char *args) {
             user_del(sh, name);
     } else {
         shell_eprintf(sh, "usage: user | user add <name> | user del <name>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
@@ -444,7 +446,7 @@ static void key_del(shell_t *sh, char *rest) {
     bool extra = user && strtok(NULL, " ");
     if (!num || *end || n < 1 || n > settings()->key_count || extra) {
         shell_eprintf(sh, "usage: key del <n> [<user>|+sudo], n as shown by 'key list'\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const sos_config_t *c = settings();
@@ -503,7 +505,7 @@ void key_command(shell_t *sh, char *args) {
         key_del(sh, rest);
     } else {
         shell_eprintf(sh, "usage: key [list] | key add <users> [line] | key del <n> [user|+sudo]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
@@ -512,7 +514,7 @@ void ssh_command(shell_t *sh, char *args) { (void)args; sshd_status(sh); }
 void attach_command(shell_t *sh, int argc, char **argv) {
     if (argc > 2) {
         shell_eprintf(sh, "usage: attach [d<n> | <n>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     sshd_attach(sh, argc == 2 ? argv[1] : NULL);

@@ -369,37 +369,22 @@ static int ext4_dir_dx_init_dblk(struct ext4_inode_ref *dir, uint32_t iblock,
 	return new_iblock == iblock ? EOK : EIO;
 }
 
-int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
+/* The root of a new index in `data`, a block of the directory: its two dot
+ * entries, and an index with room for one entry, which the caller sets. */
+static void dx_root_make(struct ext4_inode_ref *dir,
+			 struct ext4_inode_ref *parent, uint8_t *data)
 {
-	/* Load block 0, where will be index root located */
-	ext4_fsblk_t fblock;
-	uint32_t iblock = 0;
 	struct ext4_sblock *sb = &dir->fs->sb;
-	uint32_t block_size = ext4_sb_get_block_size(&dir->fs->sb);
-	struct ext4_block block;
-
-	int rc;
-
-	/* Blocks 0 and 1: the ones the directory has, the others appended.
-	 * (Comparing the size in bytes with the number of blocks made every
-	 * existing directory look big enough: a block mapped directory then
-	 * got physical block 0 for its missing block 1.) */
-	rc = ext4_dir_dx_init_dblk(dir, iblock, &fblock);
-	if (rc != EOK)
-		return rc;
-
-	rc = ext4_trans_block_get_noread(dir->fs->bdev, &block, fblock);
-	if (rc != EOK)
-		return rc;
+	uint32_t block_size = ext4_sb_get_block_size(sb);
 
 	/* Initialize pointers to data structures */
-	struct ext4_dir_idx_root *root = (void *)block.data;
+	struct ext4_dir_idx_root *root = (void *)data;
 	struct ext4_dir_idx_rinfo *info = &(root->info);
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the block was not
 	 * read; zero all of it, or the index slots past count reach the card
 	 * holding stale heap. */
-	memset(block.data, 0, block_size);
+	memset(data, 0, block_size);
 	struct ext4_dir_en *de;
 
 	/* Initialize dot entries */
@@ -432,6 +417,33 @@ int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
 
 	uint16_t root_limit = entry_space / sizeof(struct ext4_dir_idx_entry);
 	ext4_dir_dx_climit_set_limit(climit, root_limit);
+}
+
+int ext4_dir_dx_init(struct ext4_inode_ref *dir, struct ext4_inode_ref *parent)
+{
+	/* Load block 0, where will be index root located */
+	ext4_fsblk_t fblock;
+	uint32_t iblock = 0;
+	struct ext4_sblock *sb = &dir->fs->sb;
+	uint32_t block_size = ext4_sb_get_block_size(&dir->fs->sb);
+	struct ext4_block block;
+
+	int rc;
+
+	/* Blocks 0 and 1: the ones the directory has, the others appended.
+	 * (Comparing the size in bytes with the number of blocks made every
+	 * existing directory look big enough: a block mapped directory then
+	 * got physical block 0 for its missing block 1.) */
+	rc = ext4_dir_dx_init_dblk(dir, iblock, &fblock);
+	if (rc != EOK)
+		return rc;
+
+	rc = ext4_trans_block_get_noread(dir->fs->bdev, &block, fblock);
+	if (rc != EOK)
+		return rc;
+
+	struct ext4_dir_idx_root *root = (void *)block.data;
+	dx_root_make(dir, parent, block.data);
 
 	/* Append new block, where will be new entries inserted in the future */
 	iblock++;
@@ -556,6 +568,50 @@ static bool dx_path_has(const struct ext4_dir_idx_block *dx_blks,
 	return false;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): whether the directory's block
+ * `iblock` is a node by the root, which names all of them. `last`: the end of
+ * the path, the root itself in an index of one level. */
+static bool dx_root_names(const struct ext4_dir_idx_block *dx_blks,
+			  const struct ext4_dir_idx_block *last, uint32_t iblock)
+{
+	if (last == dx_blks)
+		return false;
+	struct ext4_dir_idx_entry *en = dx_blks->entries;
+	uint16_t n = ext4_dir_dx_climit_get_count((void *)en);
+	for (uint16_t i = 0; i < n; i++)
+		if (ext4_dir_dx_entry_get_block(en + i) == iblock)
+			return true;
+	return false;
+}
+
+/* The most leaves followed for one hash, and at how many of them a directory
+ * takes no more names of it (ext4_dir_dx_takes()). Each is full of such names,
+ * so it takes thousands made for the purpose to get there. The room between the
+ * two is for the splits that names of other hashes make at a chain's end. */
+#define DX_CHAIN_MAX 640
+#define DX_CHAIN_FULL 512
+
+/* Where a directory's block `iblock` is, as its index names it. One that names
+ * a block the directory hasn't got, past its end or in a hole, is damaged: the
+ * names are searched without it where they can be, and in a directory too large
+ * for that only those below the entry fail. Other errors are passed on. */
+static int dx_named_block(struct ext4_inode_ref *ref, uint32_t iblock,
+			  ext4_fsblk_t *fblk)
+{
+	struct ext4_sblock *sb = &ref->fs->sb;
+	const uint64_t blocks = ext4_inode_get_size(sb, ref->inode) /
+				ext4_sb_get_block_size(sb);
+	const int bad = blocks > EXT4_DIR_LINEAR_MAX ? EIO
+						     : EXT4_ERR_BAD_DX_DIR;
+
+	if (iblock >= blocks)
+		return bad;
+	int r = ext4_fs_get_inode_dblk_idx(ref, iblock, fblk, true);
+	if (r == EOK && (!*fblk || *fblk >= ext4_sb_get_blocks_cnt(sb)))
+		return bad;
+	return r;
+}
+
 /* The entries an index node has room for: the root's, or a lower one's. */
 static uint32_t dx_node_space(struct ext4_sblock *sb, bool root)
 {
@@ -664,7 +720,7 @@ static int ext4_dir_dx_get_leaf(struct ext4_hash_info *hinfo,
 
 		ind_level--;
 
-		r = ext4_fs_get_inode_dblk_idx(inode_ref, n_blk, &fblk, false);
+		r = dx_named_block(inode_ref, n_blk, &fblk);
 		if (r != EOK)
 			return r;
 		/* Changed by SOS: a node is in the path once. */
@@ -749,7 +805,7 @@ static int ext4_dir_dx_next_block(struct ext4_inode_ref *inode_ref,
 	/* Fill new path */
 	while (num_handles--) {
 		uint32_t blk = ext4_dir_dx_entry_get_block(p->position);
-		r = ext4_fs_get_inode_dblk_idx(inode_ref, blk, &blk_adr, false);
+		r = dx_named_block(inode_ref, blk, &blk_adr);
 		if (r != EOK)
 			return r;
 		/* Changed by SOS: a node is in the path once. */
@@ -851,17 +907,20 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 	rc = ext4_dir_dx_get_leaf(&hinfo, inode_ref, &root_block, &dx_block,
 				  dx_blocks);
 	if (rc != EOK) {
+		/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a failed read
+		 * or no memory is passed on, not taken for a damaged index. */
 		ext4_block_set(fs->bdev, &root_block);
-		return EXT4_ERR_BAD_DX_DIR;
+		return rc;
 	}
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): no more leaves than the
-	 * directory has blocks, as for a listing. */
+	 * directory has blocks, as for a listing, nor than DX_CHAIN_MAX. */
+	uint32_t chained = 0;
 	uint64_t leaves = ext4_inode_get_size(&fs->sb, inode_ref->inode) /
 			  ext4_sb_get_block_size(&fs->sb);
 
 	do {
-		if (!leaves--) {
+		if (!leaves-- || ++chained > DX_CHAIN_MAX) {
 			rc = EXT4_ERR_BAD_DX_DIR;
 			goto cleanup;
 		}
@@ -903,8 +962,10 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 
 		/* Not found, leave untouched */
 		rc2 = ext4_block_set(fs->bdev, &b);
-		if (rc2 != EOK)
+		if (rc2 != EOK) {
+			rc = rc2;
 			goto cleanup;
+		}
 
 		if (rc != ENOENT)
 			goto cleanup;
@@ -912,7 +973,7 @@ int ext4_dir_dx_find_entry(struct ext4_dir_search_result *result,
 		/* check if the next block could be checked */
 		rc = ext4_dir_dx_next_block(inode_ref, hinfo.hash, dx_block,
 					    &dx_blocks[0]);
-		if (rc < 0)
+		if (rc != EOK && rc != ENOENT)
 			goto cleanup;
 	} while (rc == ENOENT);
 
@@ -1475,6 +1536,50 @@ bool ext4_dir_dx_name_fits(struct ext4_inode_ref *parent, const char *name,
 	return fits;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_dir_idx.h. Only the index
+ * is read, no leaf. */
+int ext4_dir_dx_takes(struct ext4_inode_ref *dir, const char *name,
+		      uint32_t name_len)
+{
+	struct ext4_fs *fs = dir->fs;
+	struct ext4_block root;
+	struct ext4_hash_info hinfo;
+	struct ext4_dir_idx_block dx_blks[2], *dx_blk;
+	ext4_fsblk_t addr;
+
+	if (!ext4_sb_feature_com(&fs->sb, EXT4_FCOM_DIR_INDEX) ||
+	    !ext4_inode_has_flag(dir->inode, EXT4_INODE_FLAG_INDEX))
+		return EOK;
+	int r = ext4_fs_get_inode_dblk_idx(dir, 0, &addr, false);
+	if (r == EOK)
+		r = ext4_trans_block_get(fs->bdev, &root, addr);
+	if (r != EOK)
+		return r;
+	r = ext4_dir_hinfo_init(&hinfo, &root, &fs->sb, name_len, name);
+	if (r == EOK)
+		r = ext4_dir_dx_get_leaf(&hinfo, dir, &root, &dx_blk, dx_blks);
+	else
+		r = EXT4_ERR_BAD_DX_DIR;
+	if (r != EOK) {
+		ext4_block_set(fs->bdev, &root);
+		return r == EXT4_ERR_BAD_DX_DIR ? EOK : r;
+	}
+
+	uint32_t chained = 0;
+	do {
+		r = ++chained >= DX_CHAIN_FULL ? ENOSPC
+			: ext4_dir_dx_next_block(dir, hinfo.hash, dx_blk, dx_blks);
+	} while (r == ENOENT);
+	if (r == EXT4_ERR_BAD_DX_DIR)
+		r = EOK;	/* damage: the addition says so */
+	for (struct ext4_dir_idx_block *it = dx_blks; it <= dx_blk; it++) {
+		int r2 = ext4_block_set(fs->bdev, &it->b);
+		if (r == EOK)
+			r = r2;
+	}
+	return r;
+}
+
 int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 			  struct ext4_inode_ref *child, const char *name, uint32_t name_len)
 {
@@ -1520,9 +1625,10 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 
 	r = ext4_dir_dx_get_leaf(&hinfo, parent, &root_blk, &dx_blk, dx_blks);
 	if (r != EOK) {
-		/* No path was set up, only the root is held */
+		/* No path was set up, only the root is held. Changed by SOS:
+		 * as in a lookup, the error is passed on. */
 		ext4_block_set(fs->bdev, &root_blk);
-		return EXT4_ERR_BAD_DX_DIR;
+		return r;
 	}
 
 	/* Try to insert to existing data block */
@@ -1534,8 +1640,9 @@ int ext4_dir_dx_add_entry(struct ext4_inode_ref *parent,
 		goto release_index;
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): a leaf is no node of the
-	 * index above it. */
-	if (dx_path_has(dx_blks, dx_blk, leaf_block_addr)) {
+	 * index. */
+	if (dx_path_has(dx_blks, dx_blk, leaf_block_addr) ||
+	    dx_root_names(dx_blks, dx_blk, leaf_block_idx)) {
 		r = EIO;
 		goto release_index;
 	}
@@ -1615,6 +1722,112 @@ release_index:
 	return rc2;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_dir_idx.h. */
+bool ext4_dir_dx_wanted(struct ext4_sblock *sb)
+{
+	return ext4_sb_feature_com(sb, EXT4_FCOM_DIR_INDEX) &&
+	       !ext4_sb_feature_ro_com(sb, EXT4_FRO_COM_METADATA_CSUM) &&
+	       ext4_get8(sb, default_hash_version) <= EXT2_HTREE_TEA;
+}
+
+/* The bytes an entry needs without the free ones after its name. */
+static uint32_t dx_entry_used(struct ext4_sblock *sb, struct ext4_dir_en *en)
+{
+	return (sizeof(struct ext4_fake_dir_entry) +
+		ext4_dir_en_get_name_len(sb, en) + 3) & ~3u;
+}
+
+int ext4_dir_dx_convert(struct ext4_inode_ref *dir)
+{
+	struct ext4_fs *fs = dir->fs;
+	struct ext4_sblock *sb = &fs->sb;
+	const uint32_t bs = ext4_sb_get_block_size(sb);
+	struct ext4_block old, leaf;
+	ext4_fsblk_t addr;
+	uint32_t off, n = 0, parent = 0;
+
+	int r = ext4_fs_get_inode_dblk_idx(dir, 0, &addr, false);
+	if (r != EOK)
+		return r;
+	if (!addr)
+		return EIO;
+	r = ext4_trans_block_get(fs->bdev, &old, addr);
+	if (r != EOK)
+		return r;
+
+	/* All of it is checked before anything changes. */
+	for (off = 0; off < bs; n++) {
+		struct ext4_dir_en *en = (void *)(old.data + off);
+		if (!ext4_dir_en_is_valid(sb, bs, off, en)) {
+			r = EIO;
+			break;
+		}
+		if (n < 2 && (!ext4_dir_en_get_inode(en) ||
+			      ext4_dir_en_get_name_len(sb, en) != n + 1 ||
+			      memcmp(en->name, "..", n + 1))) {
+			r = ENOTSUP;
+			break;
+		}
+		/* A record in use without a name has no place in a leaf. */
+		if (ext4_dir_en_get_inode(en) && !ext4_dir_en_get_name_len(sb, en)) {
+			r = ENOTSUP;
+			break;
+		}
+		if (n == 1)
+			parent = ext4_dir_en_get_inode(en);
+		off += ext4_dir_en_get_entry_len(en);
+	}
+	if (r == EOK && n < 2)
+		r = ENOTSUP;
+
+	ext4_lblk_t at = 0;
+	if (r == EOK)
+		r = ext4_fs_append_inode_dblk(dir, &addr, &at);
+	/* A bitmap that has the directory's own block free is damage. */
+	if (r == EOK && (at != 1 || addr == old.lb_id))
+		r = EIO;
+	if (r == EOK)
+		r = ext4_trans_block_get_noread(fs->bdev, &leaf, addr);
+	if (r != EOK) {
+		ext4_block_set(fs->bdev, &old);
+		return r;
+	}
+
+	/* The names go to the new block, without the room between them. */
+	uint32_t to = 0, last = 0;
+	memset(leaf.data, 0, bs);
+	for (off = 0, n = 0; off < bs; n++) {
+		struct ext4_dir_en *en = (void *)(old.data + off);
+		off += ext4_dir_en_get_entry_len(en);
+		if (n < 2 || !ext4_dir_en_get_inode(en))
+			continue;
+		const uint32_t used = dx_entry_used(sb, en);
+		memcpy(leaf.data + to, en, sizeof(struct ext4_fake_dir_entry) +
+					    ext4_dir_en_get_name_len(sb, en));
+		ext4_dir_en_set_entry_len((void *)(leaf.data + to), used);
+		last = to;
+		to += used;
+	}
+	ext4_dir_en_set_entry_len((void *)(leaf.data + last), bs - last);
+	ext4_trans_set_block_dirty(leaf.buf);
+	r = ext4_block_set(fs->bdev, &leaf);
+
+	/* And the old block becomes the index's root. */
+	struct ext4_dir_idx_root *root = (void *)old.data;
+	dx_root_make(dir, dir, old.data);
+	ext4_dx_dot_en_set_inode(&root->dots[1], parent);
+	ext4_dir_dx_entry_set_block(root->en, at);
+	ext4_trans_set_block_dirty(old.buf);
+	int r2 = ext4_block_set(fs->bdev, &old);
+	if (r == EOK)
+		r = r2;
+	if (r == EOK) {
+		ext4_inode_set_flag(dir->inode, EXT4_INODE_FLAG_INDEX);
+		dir->dirty = true;
+	}
+	return r;
+}
+
 int ext4_dir_dx_reset_parent_inode(struct ext4_inode_ref *dir,
                                    uint32_t parent_inode)
 {
@@ -1654,9 +1867,6 @@ int ext4_dir_dx_reset_parent_inode(struct ext4_inode_ref *dir,
  * The entry after a key (major hash, minor hash, inode), so that a
  * listing's cursor is the last key it gave: entries that move when a
  * leaf splits keep their keys, and are given once. */
-
-/* A linear walk's longest, as ext4_dir.c's EXT4_DIR_LINEAR_MAX. */
-#define DIR_AFTER_LINEAR_MAX 64
 
 struct dir_after {
 	bool first;			/* no cursor: the smallest key */
@@ -1698,6 +1908,7 @@ static struct {
 	uint32_t b_major, b_minor, b_ino; /* base */
 	bool b_first;			/* base is before every key */
 	bool all, sole, indexed;
+	bool used;			/* it holds a name, before the base or not */
 	uint16_t n;
 	struct dir_win_key key[DIR_WIN_MAX];
 } dir_win;
@@ -1758,6 +1969,7 @@ static int dir_win_fill(struct ext4_sblock *sb,
 
 	dir_win.n = 0;
 	dir_win.all = true;
+	dir_win.used = false;
 
 	while (off + 8 <= bs) {
 		struct ext4_dir_en *de = (void *)(data + off);
@@ -1769,6 +1981,7 @@ static int dir_win_fill(struct ext4_sblock *sb,
 		if (ino && nl) {
 			if (nl > 255 || 8u + nl > rl)
 				return EIO;
+			dir_win.used = true;
 			uint32_t major, minor;
 			int r = ext2_htree_hash((const char *)de->name, nl,
 						hi->seed, hi->hash_version,
@@ -1937,7 +2150,7 @@ static int dir_after_linear(struct ext4_inode_ref *ref, struct dir_after *a)
 	uint32_t bs = ext4_sb_get_block_size(sb);
 	uint64_t blocks = ext4_inode_get_size(sb, ref->inode) / bs;
 
-	if (blocks > DIR_AFTER_LINEAR_MAX)
+	if (blocks > EXT4_DIR_LINEAR_MAX)
 		return EIO;
 	hi.hash_version = ext4_get8(sb, default_hash_version);
 	if (hi.hash_version <= EXT2_HTREE_TEA &&
@@ -1954,9 +2167,14 @@ static int dir_after_linear(struct ext4_inode_ref *ref, struct dir_after *a)
 	return EOK;
 }
 
+/* What one call passes at most, see below. */
+#define DX_STRAY_MAX 8
+#define DX_EMPTY_STEP 256
+
 /* An indexed directory: from the leaf the cursor's hash leads to, leaf by
  * leaf in hash order, until the next leaf starts past the best found.
- * EXT4_ERR_BAD_DX_DIR: the index can't be read. */
+ * EXT4_ERR_BAD_DX_DIR: the index can't be read. EAGAIN: nothing up to the
+ * key in b_major, b_minor and b_ino, from where the next call goes on. */
 static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 {
 	struct ext4_fs *fs = ref->fs;
@@ -1984,6 +2202,14 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 		return r == EXT4_ERR_BAD_DX_DIR || r == ENOMEM ? r : EIO;
 	}
 	bool later = false;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): what the walk passes:
+	 * leaves that go on with a hash, or come after the best one found;
+	 * leaves that start past the cursor's hash and hold only names before it
+	 * (a sound index has none, one with old damage a few; among the leaves of
+	 * the cursor's own hash the names have no order, so those don't count);
+	 * and empty ones, as many as names were removed. */
+	uint32_t chained = 0, strays = 0, empty = 0;
+	uint32_t at = hi.hash;
 	/* An index that names more leaves than the directory has blocks names
 	 * some twice: damage, and read as a directory without one. */
 	uint64_t leaves = ext4_inode_get_size(&fs->sb, ref->inode) /
@@ -2003,6 +2229,16 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 		r = dir_after_block(ref, &hi, leaf, a);
 		if (r != EOK)
 			break;
+		if (!a->found && dir_win.used) {
+			if ((at & ~1u) > (hi.hash & ~1u))
+				strays++;
+		} else if (!a->found) {
+			empty++;
+		}
+		if (chained > DX_CHAIN_MAX || strays > DX_STRAY_MAX) {
+			r = EXT4_ERR_BAD_DX_DIR;
+			break;
+		}
 		/* An odd hash: the next leaf whatever its start (no collision
 		 * test); ENOENT when it moved there, EOK past the last. */
 		r = ext4_dir_dx_next_block(ref, 1, dx_block, dx_blocks);
@@ -2027,6 +2263,29 @@ static int dir_after_dx(struct ext4_inode_ref *ref, struct dir_after *a)
 			dir_win_sole(a, true, start & ~1u);
 		if (a->found && a->b_major < (start & ~1u))
 			break;
+		if ((start & ~1u) < (at & ~1u)) {	/* not in order */
+			r = EXT4_ERR_BAD_DX_DIR;
+			break;
+		}
+		/* Each hash has its own leaves counted: the last one's are
+		 * behind, when nothing is found yet or what is found may go on
+		 * in the leaves of this one. */
+		bool same = (start & ~1u) == (at & ~1u);
+		if (!same && (!a->found || a->b_major == (start & ~1u))) {
+			empty += chained;
+			chained = 0;
+		}
+		if (a->found || same) {
+			chained++;
+		} else if (empty >= DX_EMPTY_STEP) {
+			/* Enough for one call: on from this leaf. */
+			a->b_major = start & ~1u;
+			a->b_minor = 0;
+			a->b_ino = 0;
+			r = EAGAIN;
+			break;
+		}
+		at = start;
 	}
 	for (struct ext4_dir_idx_block *t = dx_blocks; t <= dx_block; t++) {
 		int r2 = ext4_block_set(fs->bdev, &t->b);
@@ -2062,6 +2321,12 @@ int ext4_dir_entry_after_key(struct ext4_inode_ref *dir, bool first,
 	if (r == EXT4_ERR_BAD_DX_DIR) {
 		a.found = false;
 		r = dir_after_linear(dir, &a);
+	}
+	if (r == EAGAIN) {
+		*major = a.b_major;
+		*minor = a.b_minor;
+		*ino = a.b_ino;
+		return r;
 	}
 	if (r != EOK)
 		return r;

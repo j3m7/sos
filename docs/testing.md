@@ -56,9 +56,9 @@ some sources in `apps/` too (`apps/mail/*.c`, `apps/irc/irc_*.c`): a change to o
 
 ## The slow ext4 sweeps
 
-34 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
+46 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
 every allocation in it, or stop a folder's listing at every step, and the two
-longest ext4 suites (`fs_ext4`, `stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
+longest ext4 suites (`fs_ext4`, in parts, and `stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 (`tests/CMakeLists.txt`).
 
 - `just pr-ready` and CI on a pull request run a sweep only when the change touches what its
@@ -71,7 +71,7 @@ longest ext4 suites (`fs_ext4`, `stage_ext4`). They are about 70% of the suite's
   merge. A red `main` is fixed or reverted before anything else merges.
 - The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
   each command's own tests over ext4 among them.
-- `just test` runs everything; `just test -LE sweep` leaves these 34 out.
+- `just test` runs everything; `just test -LE sweep` leaves these 46 out.
 - A new test that takes over about 20 s of a core needs the user's yes ([Ask first](#ask-first)); one that
   takes it by sweeping then gets the label (`sos_sweep()`).
 
@@ -127,7 +127,10 @@ If `main` has moved since that CI run, look at what it gained (`git log -p HEAD.
   files), or a conflict: related.
 - **Related, or unclear:** merge `main` into the branch, push, and wait for CI.
 
-`just pr-ready` warns when `main` has moved, and fails on a conflict or a file changed on both
-sides that needs a new CI round.
+`just pr-ready` warns when `main` has moved. On a conflict, or a file changed on both sides that needs a
+new CI round, it fails at once and checks nothing.
+
+Leave the checkout alone while `just pr-ready` runs: a merge, a commit or an edit in between
+gives results of a mixed tree. It fails if the checkout is another one at its end.
 
 Watch `main`'s run after merging: a failure there comes first.

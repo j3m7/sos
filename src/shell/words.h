@@ -68,6 +68,35 @@ static inline word_kind_t word_kind(const words_t *w, int i) {
 // operator that gets built is taken out here and becomes a word_kind_t.
 const char *words_unsupported(const char *line);
 
+// --- a line of several parts: `a && b || c; d` (docs/design/shell-operators.md) ---------------------
+
+typedef enum {
+    WORDS_LAST,                 // no operator: the line's last part
+    WORDS_SEMI,                 // ;
+    WORDS_AND,                  // &&
+    WORDS_OR,                   // ||
+} words_op_t;
+
+// The part of `line` that starts at `from`: the operator behind it, *end where the part ends and *next
+// where the one after it starts. For a line that words_list_check() took.
+words_op_t words_part(const char *line, size_t from, size_t *end, size_t *next);
+
+// Where the comment of `line` starts: a # that starts a word, outside quotes. Its length: it has none.
+size_t words_comment(const char *line);
+
+// Cuts the spaces off the end of `line`, but not one after a backslash.
+void words_trim(char *line);
+
+// The part of `line` that starts at *at, without its operator, the spaces around it and the line's comment,
+// copied into `part` (`size` bytes, room for the line). *at moves to the next part, or to the line's end when only
+// spaces follow. False: there was none. For a line that words_list_check() has passed.
+bool words_next_part(const char *line, size_t *at, char *part, size_t size);
+
+// Why nothing of `line` may run (a static text), or NULL: an operator without a command on each side, an
+// open quote, what words_unsupported() refuses but ;, && and ||, and what would make parts of a line that
+// sh reads as one thing: ( and ), and {, }, !, `if`, `for`, `test` and their like where a command starts.
+const char *words_list_check(const char *line);
+
 // Split `line` in place. Returns NULL, or why not: words_unsupported()'s texts (`line` is as it
 // was then), "unmatched quote", "line ends in \", "too many words". `line` is
 // unusable after one of those (partly rewritten), and `w` after any.

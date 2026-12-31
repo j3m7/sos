@@ -22,6 +22,11 @@ if (SOS_TEST_SANITIZE)
     add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
+# The libFuzzer programs (SOS_FUZZ, below) try several times as many inputs a second with -O1 as
+# without. The host tests' build stays without: there each seed runs with every check in place.
+if (SOS_FUZZ)
+    add_compile_options(-O1)
+endif()
 # MemorySanitizer: reads of uninitialized memory, which ASan and UBSan don't see (#553). Clang
 # only, and not with ASan. CI runs it nightly (.github/workflows/msan.yml), without the tests
 # that link the system's OpenSSL (not instrumented: every byte it writes would look
@@ -84,8 +89,13 @@ function(sos_split_test name exe)
             message(FATAL_ERROR "sos_split_test(${name}): \"${p}\" isn't <part>=<test>,...")
         endif()
         string(REPLACE "," ";" tests "${CMAKE_MATCH_2}")
+        foreach(t ${tests})
+            if (t IN_LIST all)
+                message(FATAL_ERROR "sos_split_test(${name}): ${t} is in two parts")
+            endif()
+            list(APPEND all ${t})
+        endforeach()
         add_test(NAME ${name}_${CMAKE_MATCH_1} COMMAND ${exe} ${tests})
-        list(APPEND all ${tests})
     endforeach()
     add_test(NAME ${name} COMMAND ${exe} --except ${all})
     # A program that doesn't read its arguments would run every test in each part, and pass.
@@ -129,6 +139,9 @@ add_test(NAME hot_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
 # cmake/ram-code.cmake: the build's check that the code in RAM is in one place.
 add_test(NAME ram_code COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ram_code -P ${CMAKE_CURRENT_SOURCE_DIR}/ram_code_test.cmake)
+# cmake/aes-place.cmake: the check that AES is in RAM on the Plus 2 W and in flash on a Pico 2 W.
+add_test(NAME aes_place COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
+         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/aes_place -P ${CMAKE_CURRENT_SOURCE_DIR}/aes_place_test.cmake)
 # cmake/no-box.cmake: the check that `core1 box` is in test builds only.
 add_test(NAME no_box COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/no_box -P ${CMAKE_CURRENT_SOURCE_DIR}/no_box_test.cmake)
@@ -170,7 +183,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c)
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
@@ -181,7 +194,7 @@ add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/sud
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
-    ${SOS_PSHEAP_SRC})
+    ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_shell_line_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_link_options(test_shell_line_psram PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 target_compile_definitions(test_shell_line_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_SHELL_PSRAM=1)
@@ -322,25 +335,25 @@ add_executable(test_files ${SOS_ROOT}/src/core/loopwake.c test_files.c ${SOS_ROO
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/modes.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c ${SOS_ROOT}/src/shell/progline.c)
 target_include_directories(test_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_compile_definitions(test_files PRIVATE FS_MEM_ENTRIES=256)    # 138 with one deep tree
+target_compile_definitions(test_files PRIVATE FS_MEM_ENTRIES=1024)   # 620 with 300 files and their copies
 add_test(NAME files COMMAND test_files)
 
 # src/ssh/sftp_fs.c: the SFTP server's file functions (when an upload's file is synced, #224),
 # with the real src/files/files.c behind them, over the layer's backend in memory (FS_MEM_SRC).
-add_executable(test_sftp_fs record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_sftp_fs.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+add_executable(test_sftp_fs record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_sftp_fs.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_sftp_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME sftp_fs COMMAND test_sftp_fs)
 
 # src/files/files.c's credentials (the table behind files_cred(), docs/design/users.md §7) and the
 # SFTP session being served, over the layer's backend in memory: who may change a protected path.
-add_executable(test_cred record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_cred.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+add_executable(test_cred record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_cred.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_cred PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME cred COMMAND test_cred)
@@ -400,9 +413,14 @@ add_test(NAME card_logline COMMAND test_card_logline)
 
 # src/shell/fileform.c: `head [<n>] <file>`, `grep ... <file>`, `wc <file>` as `cat <file> | ...`
 # (#715), the line's stages after them kept.
-add_executable(test_fileform test_fileform.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/words.c)
+add_executable(test_fileform test_fileform.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_fileform PRIVATE ${SOS_ROOT}/src)
 add_test(NAME fileform COMMAND test_fileform)
+
+# src/shell/options.c: a command's options, as GNU's getopt() reads them.
+add_executable(test_options test_options.c ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_options PRIVATE ${SOS_ROOT}/src)
+add_test(NAME options COMMAND test_options)
 
 add_executable(test_words test_words.c ${SOS_ROOT}/src/shell/words.c)
 target_include_directories(test_words PRIVATE ${SOS_ROOT}/src)
@@ -416,14 +434,14 @@ add_test(NAME glob COMMAND test_glob)
 
 # src/shell/pipe.c: the pipeline stages (grep, head, tail, wc, tee), the line's grammar after
 # the command, and the redirect.
-add_executable(test_pipe test_pipe.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
+add_executable(test_pipe test_pipe.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_pipe PRIVATE ${SOS_ROOT}/src)
 add_test(NAME pipe COMMAND test_pipe)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with the rings in the pool,
 # then that a ring lands and grows there, a full pool's fallback to SRAM, and a pool too small to
 # grow it.
 add_executable(test_pipe_psram test_pipe.c ${SOS_ROOT}/src/shell/pipe.c
-    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_pipe_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_pipe_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_PIPE_PSRAM=1)
 add_test(NAME pipe_psram COMMAND test_pipe_psram)
@@ -443,7 +461,7 @@ add_test(NAME holdbuf COMMAND test_holdbuf)
 # shell_core.c.
 add_executable(test_login stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_login.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/login.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/console_hold.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_login PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_login PRIVATE SHELL_C="${SOS_ROOT}/src/shell/shell.c")
 add_test(NAME login COMMAND test_login)
@@ -550,6 +568,14 @@ add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_RO
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
+# src/shell/info_cmds.c: free, uname, date, sleep and df over made-up figures.
+add_executable(test_info_cmds test_info_cmds.c ${SOS_ROOT}/src/shell/info_cmds.c ${SOS_ROOT}/src/shell/options.c
+    ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/tzshow.c
+    ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/path.c)
+target_include_directories(test_info_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+    ${SOS_ROOT}/src)
+target_compile_definitions(test_info_cmds PRIVATE SOS_HAVE_FILES=1 "SOS_BOARD_NAME=\"Pico 2 W\"")
+add_test(NAME info_cmds COMMAND test_info_cmds)
 # The same tests as the Pimoroni Pico Plus 2 W (docs/design/board-plus2w.md §3.2).
 add_executable(test_pin_cmd_plus2 test_pin_cmd.c ${SOS_ROOT}/src/shell/pin_cmd.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/question.c
     ${SOS_ROOT}/src/core/pins.c)
@@ -590,6 +616,9 @@ add_executable(test_progress test_progress.c)
 target_include_directories(test_progress PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progress COMMAND test_progress)
 
+add_executable(test_loophold test_loophold.c ${SOS_ROOT}/src/core/loophold.c)
+target_include_directories(test_loophold PRIVATE ${SOS_ROOT}/src)
+add_test(NAME loophold COMMAND test_loophold)
 add_executable(test_load test_load.c ${SOS_ROOT}/src/core/load.c)
 target_include_directories(test_load PRIVATE ${SOS_ROOT}/src)
 add_test(NAME load COMMAND test_load)
@@ -699,7 +728,7 @@ endforeach()
 
 # src/make/: `make`. Its runs over directories of this PC beside GNU make's over the same.
 find_program(GNU_MAKE NAMES gmake make REQUIRED)
-add_executable(test_make test_make.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/core/heaptag.c)
+add_executable(test_make test_make.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_make PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_make PRIVATE _GNU_SOURCE GNU_MAKE="${GNU_MAKE}")
 sos_split_test(make test_make projects=projects random=random_projects patterns=random_patterns
@@ -729,6 +758,7 @@ add_test(NAME pwrbtn COMMAND test_pwrbtn)
 
 add_executable(test_poweroff test_poweroff.c ${SOS_ROOT}/src/core/poweroff.c)
 target_include_directories(test_poweroff PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_poweroff PRIVATE SOS_UPDATE_INSTALL=1)
 add_test(NAME poweroff COMMAND test_poweroff)
 
 add_executable(test_restart test_restart.c ${SOS_ROOT}/src/core/restart.c)
@@ -831,6 +861,17 @@ add_executable(test_fetchline test_fetchline.c ${SOS_ROOT}/src/net/fetchline.c
 target_include_directories(test_fetchline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME fetchline COMMAND test_fetchline)
 
+# src/net/fetch.c: the temporary of a download (the request is the test's own).
+add_executable(test_fetch test_fetch.c ${SOS_ROOT}/src/net/fetch.c ${SOS_ROOT}/src/net/fetchline.c
+    ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+target_include_directories(test_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/fetch
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_fetch PRIVATE SOS_HAVE_FILES=1)
+target_link_libraries(test_fetch PRIVATE wolfcrypt_host)
+add_test(NAME fetch COMMAND test_fetch)
+
 # src/shell/charwidth.c: terminal column widths (generated tables).
 add_executable(test_charwidth test_charwidth.c ${SOS_ROOT}/src/shell/charwidth.c)
 target_include_directories(test_charwidth PRIVATE ${SOS_ROOT}/src)
@@ -919,7 +960,7 @@ add_executable(test_more test_more.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROOT}/src
     ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_more PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_link_options(test_more PRIVATE -Wl,--wrap=heap_zalloc_in
-    -Wl,--wrap=heap_alloc_or_reclaim_in)
+    -Wl,--wrap=heap_alloc_or_reclaim_in -Wl,--wrap=fs_read)
 add_test(NAME more COMMAND test_more)
 # And over a PSRAM pool (psram.md §5, #1162, #1167): a file's window in the pool, the view in SRAM,
 # a full pool's fallback, and the pager's cases with their windows in the pool.
@@ -929,7 +970,7 @@ target_include_directories(test_more_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/s
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_more_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MORE_PSRAM=1)
 target_link_options(test_more_psram PRIVATE -Wl,--wrap=heap_zalloc_in
-    -Wl,--wrap=heap_alloc_or_reclaim_in)
+    -Wl,--wrap=heap_alloc_or_reclaim_in -Wl,--wrap=fs_read)
 add_test(NAME more_psram COMMAND test_more_psram)
 
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
@@ -996,6 +1037,12 @@ add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_R
     ${SOS_ROOT}/src/script/script_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
+# src/shell/health_job.c: `health run` as a shell job, over the real checks' framework
+add_executable(test_health_job test_health_job.c ${SOS_ROOT}/src/shell/health_job.c
+    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/core/loopwake.c)
+target_include_directories(test_health_job PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME health_job COMMAND test_health_job)
 
 # src/core/rngmaster.c: the master DRBG's rules (#936): which source each seed comes from, the
 # refusals, and the hourly reseed on a fake clock, with wolfCrypt, the TRNG and the log stood in.
@@ -1345,7 +1392,7 @@ add_executable(test_cron stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
 # heap_alloc() wrapped: the table loaded while small allocations fail (#889).
 target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
@@ -1358,7 +1405,7 @@ add_executable(test_cron_psram stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_PSHEAP_SRC})
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_cron_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_cron_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CRON_PSRAM=1)
 target_link_options(test_cron_psram PRIVATE -Wl,--wrap=heap_alloc)
@@ -1457,7 +1504,7 @@ add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS
     ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c
     ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/core/sensors.c
-    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c)
+    ${SOS_ROOT}/src/time/tzbundle.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_user_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 add_test(NAME user_cmd COMMAND test_user_cmd)
@@ -1497,14 +1544,14 @@ add_test(NAME http_msg COMMAND test_http_msg)
 # http_read()'s progress floor, over a fake connection.
 add_executable(test_http_floor test_http_floor.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c)
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c)
 target_include_directories(test_http_floor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
 target_link_libraries(test_http_floor PRIVATE zlib_host)    # http.c's decoder (defined below)
 add_test(NAME http_floor COMMAND test_http_floor)
 # A gzip answer through http_read() (docs/design/http-gzip.md), over a fake connection.
 add_executable(test_http_gzip test_http_gzip.c ${SOS_ROOT}/src/net/http.c
     ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
     ${SOS_ROOT}/src/files/gzw.c)
 target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
 target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
@@ -1561,14 +1608,14 @@ endforeach()
 # src/chat/chat.c: wall, chat and who between shells (with the real shell_core.c and termtext.c).
 add_executable(test_chat stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_chat.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_chat PRIVATE ${SOS_ROOT}/src)
 add_test(NAME chat COMMAND test_chat)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the ring in the pool,
 # then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_chat_psram stub_sudo.c test_chat.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/chat/chat.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_chat_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_chat_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_CHAT_PSRAM=1)
 add_test(NAME chat_psram COMMAND test_chat_psram)
@@ -1607,7 +1654,7 @@ add_test(NAME irc_view COMMAND test_irc_view)
 add_executable(test_ssh_detach stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_ssh_detach.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_ssh_detach PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ssh_detach COMMAND test_ssh_detach)
 # src/ssh/sshc_shell.c: an interactive session to another machine, in the real shell, detached and
@@ -1616,7 +1663,7 @@ add_executable(test_sshc_tty stub_sudo.c ${SOS_ROOT}/src/shell/rights.c test_ssh
     ${SOS_ROOT}/src/ssh/sshc_shell.c ${SOS_ROOT}/src/ssh/sshc_term.c ${SOS_ROOT}/src/shell/console_hold.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_sshc_tty PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME sshc_tty COMMAND test_sshc_tty)
 # And over a PSRAM pool (core/psheap.c over a buffer, psram.md §7 phase 3, #1164): the same cases
@@ -1624,7 +1671,7 @@ add_test(NAME sshc_tty COMMAND test_sshc_tty)
 add_executable(test_ssh_detach_psram stub_sudo.c test_ssh_detach.c ${SOS_ROOT}/src/shell/rights.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/ssh/detach.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC})
+    ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_ssh_detach_psram PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_ssh_detach_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_DETACH_PSRAM=1)
 add_test(NAME ssh_detach_psram COMMAND test_ssh_detach_psram)
@@ -1965,8 +2012,8 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # these, the include directories, and the rest of a card (fs_mem set up, the shell output):
     # tests/fuzz/memcard.c.
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/shell/record.c ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
-        ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
-        ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+        ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
+        ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
     # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
     # tests/fuzz/corpus/sftp/crash-empty-path): undefined, harmless, upstream's. UBSan's nonnull
     # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
@@ -2399,20 +2446,23 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
     file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
     list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
-    add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
-        $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
-        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
-        ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
-        
-        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
-        ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
-    target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
-        ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
-    target_compile_definitions(test_lua_core1 PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
-        SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
-        RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
-    target_link_libraries(test_lua_core1 PRIVATE m)
+    foreach (t test_lua_core1 test_lua_core1_statics)   # the same again as on the Pico 2 W: the mailbox in statics
+        add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
+            $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
+            ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
+            ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+            ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
+            ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/datefmt.c
+            ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
+        target_include_directories(${t} PRIVATE ${LUA_CORE1_INCLUDE}
+            ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+        target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
+            SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
+            RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
+        target_link_libraries(${t} PRIVATE m)
+    endforeach()
+    target_compile_definitions(test_lua_core1_statics PRIVATE SCRIPT_IN_PIECE=0)
+    add_test(NAME lua_core1_statics COMMAND test_lua_core1_statics)
     add_test(NAME lua_core1 COMMAND test_lua_core1)
 
     # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
@@ -2456,7 +2506,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_headers PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_headers PRIVATE lua_host)
     add_test(NAME lua_headers COMMAND test_lua_headers)
-    add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c
+    add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c
                    ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_date PRIVATE lua_host)
@@ -2620,7 +2670,7 @@ add_test(NAME script_held COMMAND test_script_held)
 # And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
 add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
     ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
+    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
 set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
@@ -2684,6 +2734,7 @@ add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_RO
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_owners PRIVATE FS_MEM_ENTRIES=256)    # the staging tree of the adopt test
+target_link_options(test_owners PRIVATE -Wl,--wrap=heap_alloc_in)    # no memory for the owners file
 add_test(NAME owners COMMAND test_owners)
 
 # Started first on a first run (later runs use ctest's own timings).
@@ -2692,11 +2743,11 @@ set_tests_properties(tzrule PROPERTIES COST 100)
 # Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them, through
 # the file layer over its card in memory (FS_MEM_SRC) and over ext4 as its twin.
 add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c
-    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c
+    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
     ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/tail.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
@@ -2713,7 +2764,7 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c
+        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
     target_compile_definitions(test_man_install PRIVATE FS_MEM_ENTRIES=256)
@@ -2755,7 +2806,7 @@ add_executable(test_rm ${SOS_ROOT}/src/core/loopwake.c test_rm.c ${SOS_ROOT}/src
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/ls.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c ${SOS_ROOT}/src/shell/progline.c)
 target_include_directories(test_rm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_rm PRIVATE FS_MEM_ENTRIES=1024)   # 672 in one tree
@@ -2769,18 +2820,31 @@ add_test(NAME rm COMMAND test_rm)
 add_executable(test_du ${SOS_ROOT}/src/core/loopwake.c test_du.c ${SOS_ROOT}/src/files/du.c
     ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_du PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_du PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME du COMMAND test_du)
+# src/files/find.c on the walker, through the file layer over its card in memory; test_find_ext4 below.
+add_executable(test_find ${SOS_ROOT}/src/core/loopwake.c test_find.c ${SOS_ROOT}/src/files/find.c
+    ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_find PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_find PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME find COMMAND test_find)
+# src/files/cmp.c through the file layer over its card in memory: GNU's words for what differs.
+add_executable(test_cmp ${SOS_ROOT}/src/core/loopwake.c test_cmp.c ${SOS_ROOT}/src/files/cmp.c
+    ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_cmp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+add_test(NAME cmp COMMAND test_cmp)
 # src/files/tail.c (#715) through the file layer over its card in memory (FS_MEM_SRC), and over
 # ext4 as its twin: tail [<n>] <file> reads only the end; tail -f follows appends, starts over
 # on truncation, ends when the file or the card is gone, retries a file another writer holds
 # (FS_BUSY), and never holds the file between polls (the log writer's append-open works).
 add_executable(test_tail ${SOS_ROOT}/src/core/loopwake.c test_tail.c ${SOS_ROOT}/src/files/tail.c
-    ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
+    ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_tail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME tail COMMAND test_tail)
@@ -2790,7 +2854,7 @@ add_test(NAME tail COMMAND test_tail)
 add_executable(test_glob_fs test_glob_fs.c ${SOS_ROOT}/src/files/glob_fs.c
     ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_glob_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME glob_fs COMMAND test_glob_fs)
 # src/files/script_fs.c, `sh <file>`'s card reader, through the file layer over its card in
@@ -2826,9 +2890,9 @@ add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
 # cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
 # as its twin.
 add_executable(test_samepath record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_samepath.c
-    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_samepath PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME samepath COMMAND test_samepath)
@@ -2859,6 +2923,14 @@ target_compile_definitions(test_gz PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_compile_options(test_gz PRIVATE -O2)         # thousands of decodes, the sanitizers still on
 target_link_libraries(test_gz PRIVATE zlib_host)
 add_test(NAME gz COMMAND test_gz)
+# src/files/unz.c: what stands in front of it, against gz.c itself.
+add_executable(test_unz test_unz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/gz.c
+    ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_unz PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_unz PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_options(test_unz PRIVATE -O2)
+target_link_libraries(test_unz PRIVATE zlib_host)
+add_test(NAME unz COMMAND test_unz)
 
 # src/files/gzw.c: gzip's encoder, read back by gz.c and by GNU gunzip when the host has it.
 add_executable(test_gzw test_gzw.c ${SOS_ROOT}/src/files/gzw.c ${SOS_ROOT}/src/files/gz.c
@@ -2888,11 +2960,11 @@ add_test(NAME gzw_psram COMMAND test_gzw_psram only_the_decoder_window_goes_to_t
 
 # src/files/gzip.c: gunzip, zcat and gzip as commands, over the file layer's backend in memory
 # (FS_MEM_SRC), with the real files.c, gz.c, gzw.c and bigjob.c.
-add_executable(test_gzip record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_gzip.c ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gz.c
+add_executable(test_gzip record_stub.c ${SOS_ROOT}/src/core/loopwake.c test_gzip.c ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
     ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_gzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_link_libraries(test_gzip PRIVATE zlib_host)
@@ -2932,12 +3004,12 @@ add_test(NAME tar_write COMMAND test_tar_write)
 add_executable(test_tar ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/rm.c ${SOS_ROOT}/src/files/walk.c
     ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200)
 target_link_libraries(test_tar PRIVATE zlib_host)
@@ -2946,12 +3018,12 @@ add_test(NAME tar COMMAND test_tar)
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/rm.c ${SOS_ROOT}/src/files/walk.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/memlimit.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_tar_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_tar_limits PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
     SOS_TEST_COMMANDS=1 FS_MEM_ENTRIES=4200)
@@ -2963,12 +3035,12 @@ add_test(NAME tar_limits COMMAND test_tar_limits xf_remembers_what_mem_limit_tar
 add_executable(test_tar_psram ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/shell/cmdcheck.c
     ${SOS_ROOT}/src/shell/progline.c ${SOS_ROOT}/src/shell/charwidth.c
     ${SOS_ROOT}/src/files/rm.c ${SOS_ROOT}/src/files/walk.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC}
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_tar_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
     ${SOS_ROOT}/lib/tlsf)
 target_compile_definitions(test_tar_psram PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}"
@@ -2981,12 +3053,12 @@ add_test(NAME tar_psram COMMAND test_tar_psram)
 # zip_parse.c, extract.c and gz.c; archives made by python's zipfile and bsdtar
 # (tests/data/archives/zip) and by the test. UNZIP_SRC is also the fuzz target's.
 set(UNZIP_SRC ${SOS_ROOT}/src/files/unzip.c ${SOS_ROOT}/src/files/zip_parse.c ${SOS_ROOT}/src/files/extract.c
-    ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c
+    ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c
     ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/shell/progline.c
     ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 add_executable(test_unzip test_unzip.c ${UNZIP_SRC})
 target_include_directories(test_unzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_unzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=300)
@@ -3110,12 +3182,12 @@ if (TARGET wolfcrypt_host)
     add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
         ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
-        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/bigjob.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
         ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/loopwake.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
-        stub_shell_waits.c stub_rm_cwd.c)
+        stub_shell_waits.c stub_rm_cwd.c ${SOS_ROOT}/src/shell/options.c)
     target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
     target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
@@ -3157,7 +3229,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
@@ -3187,7 +3259,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
         foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1 SOS_UPDATE_INSTALL=1)
             endif()
         endforeach()
     endif()
@@ -3279,9 +3351,9 @@ sos_fuzz_use(unzip INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOU
     LINK zlib_host)
 # SSH and SFTP (#296). sftp_fs: what a logged-in client asks of the card, over the layer's
 # backend in memory as test_sftp_fs (FS_MEM_SRC), behind the target's own checks.
-sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # A native program's requests as a hostile program would make them (src/files/openfiles.c).
 sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
@@ -3595,6 +3667,19 @@ add_test(NAME bench COMMAND test_bench)
 add_executable(test_ext4_checks test_ext4_checks.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_checks PRIVATE sos_ext4_host)
 add_test(NAME ext4_checks COMMAND test_ext4_checks)
+# Where blocks and inodes are given out, and a format's backup superblocks (test_ext4_alloc.c).
+add_executable(test_ext4_alloc test_ext4_alloc.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_alloc PRIVATE sos_ext4_host)
+add_test(NAME ext4_alloc COMMAND test_ext4_alloc)
+# Writes into files with holes and unwritten ranges, against a plain copy (test_ext4_joins.c).
+add_executable(test_ext4_joins test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_joins PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins COMMAND test_ext4_joins)
+# And into long files, whose extents take a tree of two levels.
+add_executable(test_ext4_joins_deep test_ext4_joins.c ${FS_EXT4_TEST_SOURCES})
+target_compile_definitions(test_ext4_joins_deep PRIVATE JOINS_DEEP)
+target_link_libraries(test_ext4_joins_deep PRIVATE sos_ext4_host)
+add_test(NAME ext4_joins_deep COMMAND test_ext4_joins_deep)
 # One directory with names of every length coming and going: how a full block of its index is
 # divided (test_ext4_dir_names.c). It also cuts the names' hash short.
 add_executable(test_ext4_dir_names test_ext4_dir_names.c ${FS_EXT4_TEST_SOURCES})
@@ -3605,13 +3690,41 @@ add_test(NAME ext4_dir_names COMMAND test_ext4_dir_names)
 add_executable(test_ext4_dir_paths test_ext4_dir_paths.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_ext4_dir_paths PRIVATE sos_ext4_host)
 add_test(NAME ext4_dir_paths COMMAND test_ext4_dir_paths)
+# A big directory and a read, or an allocation, that fails once (test_ext4_dir_reads.c).
+add_executable(test_ext4_dir_reads test_ext4_dir_reads.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_reads PRIVATE sos_ext4_host)
+target_link_options(test_ext4_dir_reads PRIVATE -Wl,--wrap=ext2_htree_hash)
+add_test(NAME ext4_dir_reads COMMAND test_ext4_dir_reads)
+# What one call does at most, and what a call that stops leaves (test_ext4_bounds.c).
+add_executable(test_ext4_bounds test_ext4_bounds.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_bounds PRIVATE sos_ext4_host)
+target_link_options(test_ext4_bounds PRIVATE -Wl,--wrap=ext4_trans_block_get
+                    -Wl,--wrap=ext4_balloc_alloc_block)
+add_test(NAME ext4_bounds COMMAND test_ext4_bounds)
+# A directory that comes without an index, and gets one (test_ext4_dir_plain.c).
+add_executable(test_ext4_dir_plain test_ext4_dir_plain.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_dir_plain PRIVATE sos_ext4_host)
+add_test(NAME ext4_dir_plain COMMAND test_ext4_dir_plain)
 add_executable(test_fs_ext4 test_fs_ext4.c ${FS_EXT4_TEST_SOURCES})
 target_link_libraries(test_fs_ext4 PRIVATE sos_ext4_host)
 # Its scattered files: the test picks the block group of each block (scatter).
 target_link_options(test_fs_ext4 PRIVATE -Wl,--wrap=ext4_balloc_alloc_block -Wl,--wrap=ext2_htree_hash)
-# The two sweeps of every failed allocation (about 35 s each) beside the rest (about 180 s).
+# Its slow tests in parts of about the same length, beside the sweeps of every failed allocation; the
+# rest takes no longer than a part (12-2026: 25 to 45 s each, up to 2 minutes on a slow PC). A new test
+# is in the rest; give a slow one to a part.
 sos_split_test(fs_ext4 test_fs_ext4 failures=allocation_failures
-    grouped_failures=grouped_allocation_failures)
+    grouped_failures=grouped_allocation_failures small_grouped_failures=small_grouped_failures
+    part_1=a_spread_file_is_removed_under_the_boards_budget,a_write_to_a_scattered_large_card_leaves_it_writable
+    part_2=a_directory_whose_flags_forbid_it_is_not_removed,a_large_directory_grows_in_what_is_held_mkdir,a_scattered_write_fits_under_the_boards_budget,a_short_heap_refuses_a_call_at_its_start,a_writes_first_new_block_after_an_old_one,listing_steps_match_a_walk_by_hand
+    part_3=a_mount_whose_writes_fail_lets_go,a_removal_in_the_call_needs_no_more_than_is_held,a_write_without_the_room_for_a_block_is_refused,commits_that_checkpoint_under_a_tight_budget,grouped_one_failure_in_a_nonjoining_calls_commit,scattered_blocks_are_freed_under_the_boards_budget
+    part_4=a_call_needs_no_more_than_it_holds,a_write_into_a_hole,a_write_into_a_hole_whose_allocation_fails,an_index_is_made_in_what_is_held,random_calls_and_a_cut_on_a_changing_heap
+    part_5=a_write_from_inside_a_block_keeps_that_part,listing_steps_match_when_hashes_collide,long_writes_fill_a_scattered_card,soak_mix_under_the_boards_budget,the_journals_walk_is_left_alone_by_the_give_back
+    part_6=a_background_removal_needs_no_more_than_is_held,a_blocks_room_is_what_it_takes,a_large_directory_grows_in_what_is_held_create,a_large_scattered_directory_is_removed_under_the_boards_budget,listing_across_leaves_that_share_a_hash
+    part_7=a_large_directory_grows_in_what_is_held_rename,a_move_to_the_removal_directory_needs_no_more_than_is_held,an_unmount_whose_writes_fail_lets_go,each_kind_of_call_fits_its_reserve,soak_mix_on_a_heap_that_comes_and_goes)
+# Where the journal lies, kept from the mount on (test_ext4_journal_place.c).
+add_executable(test_ext4_journal_place test_ext4_journal_place.c ${FS_EXT4_TEST_SOURCES})
+target_link_libraries(test_ext4_journal_place PRIVATE sos_ext4_host)
+add_test(NAME ext4_journal_place COMMAND test_ext4_journal_place)
 # Writes that don't begin or end at a sector's edge: what they cost the card, and that the files
 # read back (test_fs_ext4_ragged.c); and the block device's memory of the sector its buffer
 # holds, against a device that fails reads and writes (test_ext4_held.c).
@@ -3631,6 +3744,12 @@ target_link_libraries(test_fs_ext4_cuts PRIVATE sos_ext4_host)
 add_test(NAME fs_ext4_cuts_staged COMMAND test_fs_ext4_cuts)
 add_test(NAME fs_ext4_cuts_staged_8_blocks COMMAND test_fs_ext4_cuts --blocks 8)
 add_test(NAME fs_ext4_cuts_staged_close COMMAND test_fs_ext4_cuts --mode close)
+# With the memory of a board without PSRAM, 64 KB (the soak mix always has it), and 8 blocks to a
+# group.
+add_test(NAME fs_ext4_cuts_staged_small COMMAND test_fs_ext4_cuts --small --blocks 8)
+add_test(NAME fs_ext4_cuts_appends_small COMMAND test_fs_ext4_cuts --appends --small --blocks 8)
+add_test(NAME fs_ext4_cuts_rewrites_small COMMAND test_fs_ext4_cuts --rewrites --small --blocks 8)
+add_test(NAME fs_ext4_cuts_soak_small COMMAND test_fs_ext4_cuts --soak --blocks 8)
 add_test(NAME fs_ext4_cuts_staged_largest COMMAND test_fs_ext4_cuts --kb 4096 --blocks 64)
 foreach(o RANGE 3)
     add_test(NAME fs_ext4_cuts_staged_off_${o}
@@ -3719,7 +3838,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_cred test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
+foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
           test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
@@ -3737,6 +3856,8 @@ endforeach()
 # times and wakes to the loop (loopwake.c).
 target_sources(test_cred PRIVATE stub_shell_waits.c)
 target_sources(test_du PRIVATE stub_shell_waits.c)
+target_sources(test_find PRIVATE stub_shell_waits.c)
+target_sources(test_cmp PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_gzip_psram PRIVATE stub_shell_waits.c)
@@ -3772,6 +3893,38 @@ target_sources(test_logfile PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_log PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_memhold_psram PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
 target_sources(test_rngmaster PRIVATE ${SOS_ROOT}/src/core/loopwake.c)
+
+# The decoder's callers with one that says "not yet" (docs/design/service-places.md §2): the test built
+# a second time as <name>_late, with tests/unz_late.c in place of src/files/unz.c. Arguments after the
+# target are the test's own.
+function(sos_late_twin t)
+    get_target_property(srcs ${t} SOURCES)
+    list(FILTER srcs EXCLUDE REGEX "/src/files/unz\\.c$")
+    add_executable(${t}_late ${srcs} ${CMAKE_CURRENT_SOURCE_DIR}/unz_late.c)
+    foreach(p INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS LINK_LIBRARIES LINK_OPTIONS)
+        get_target_property(v ${t} ${p})
+        if (v)
+            set_property(TARGET ${t}_late PROPERTY ${p} ${v})
+        endif()
+    endforeach()
+    string(REGEX REPLACE "^test_" "" name ${t})
+    add_test(NAME ${name}_late COMMAND ${t}_late ${ARGN})
+endfunction()
+sos_late_twin(test_unz)
+target_compile_definitions(test_unz_late PRIVATE UNZ_LATE_NO_WAIT)
+sos_late_twin(test_gzip)
+sos_late_twin(test_tar)
+sos_late_twin(test_unzip)
+sos_late_twin(test_http_gzip)
+target_compile_definitions(test_http_gzip_late PRIVATE UNZ_LATE_NO_WAIT)    # its callers wait
+if (TARGET test_man_install)
+    sos_late_twin(test_man_install)
+endif()
+if (TARGET test_pkg_cmd)
+    # Without the sweeps over every error and every stop: they take half a minute, and are about the card.
+    sos_late_twin(test_pkg_cmd --except an_update_with_an_io_error an_update_short_of_memory
+        an_update_with_no_room a_removal_with_an_error thrown_away_by_the_next_run)
+endif()
 
 # The callers' tests over ext4 (#1268; docs/design/ext4.md §8, item 3): a test written over the
 # file layer's backend in memory built a second time as <name>_ext4, with tests/fs_mem_ext4.c in
@@ -3831,6 +3984,7 @@ endif()
 sos_ext4_twin(test_glob_fs)
 sos_ext4_twin(test_tail)
 sos_ext4_twin(test_du)
+sos_ext4_twin(test_find)
 sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_logfile_fs)
 sos_ext4_twin(test_logreaders_cmds)
@@ -3961,7 +4115,7 @@ if (TARGET wolfcrypt_host)
     add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/core/loophold.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c
@@ -3987,6 +4141,7 @@ if (TARGET wolfcrypt_host)
         a_slow_card_mounts_within_ten_minutes
         sd_mount_by_hand_has_the_whole_time
         after_an_empty_socket_a_retry_has_the_whole_time
+        a_slow_card_taken_out_is_no_card
         no_data_when_put_in
         sector_0_of_a_plain_card
         sector_0_of_an_encrypted_card
@@ -4011,7 +4166,7 @@ if (TARGET wolfcrypt_host)
         a_pass_of_reads_without_data_late_in_the_pass
         a_pass_on_a_card_busy_for_good
         the_first_bad_read_of_a_pass_has_all_its_tries
-        a_long_command_keeps_its_time
+        what_fails_is_not_excused a_long_command_keeps_its_time
         core_1_has_no_limit
         a_long_command_on_a_card_that_stalls
         a_card_that_says_so_is_not_waited_for
@@ -4033,6 +4188,7 @@ if (TARGET wolfcrypt_host)
         a_question_whose_session_ends
         a_refusal_with_card_detect
         a_question_is_for_the_card_it_was_asked_about
+        a_question_is_too_old_for_the_same_card
         a_question_about_a_card_mounted_since
         sd_mount_looks_at_a_refused_card_again
         an_erase_that_never_ends_asks_for_the_power
@@ -4088,7 +4244,7 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^fs_ext4_(grouped_)?failures$" "^stage_ext4$")
+    "^fs_ext4(_part_[0-9]+)?$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved
 # their trees from (cmake/deps.cmake).

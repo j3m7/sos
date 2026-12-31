@@ -77,13 +77,18 @@ struct pipeline {
     pipe_stage_t *first;        // the filters, or NULL when the line has none
     bool done;                  // a stage closed the stream (head) or the capture is full: drop
                                 // what follows, end the producer
-    bool failed;                // a command of the line failed (shell_job_failed()): a tee or
-                                // `>` file says, at the end, that it is incomplete
+    bool failed;                // a command of the line failed (shell_job_failed()), or a tee or `>` file
+                                // couldn't be written
+    bool broken;                // ... or was stopped, before its output's end: a tee or `>` file says, at
+                                // the end, that it is incomplete (not after shell_job_failed_whole())
+    bool stopped;               // a tee or `>` file couldn't be written, and what comes after that is
+                                // dropped: broken as soon as something is
     bool file_before;           // a file stage sits earlier in the line (between two commands):
                                 // head here doesn't end the line, which drains into the file
     bool discard;               // ... and has shut: what comes is dropped, the line goes on
     bool drain;                 // q left the pager over a file stage: the producer runs on to
                                 // its end as the shell's job (shell_core.c), nothing shown
+    bool file_form;             // `head <file>`: the first stage and the producer are one command
     bool file_skip;             // the first stage has what it wants of the file being read
                                 // (head in a file form): the producer goes on to the next
     pipe_sink_t sink;           // PIPE_SINK_PAGER only while capturing for `more`
@@ -123,8 +128,7 @@ typedef struct pipe_file pipe_file_t;
 // Resolve `name` against the shell's working directory into `path` (`size` bytes; PIPE_FILE_PATH
 // is enough) and check that the shell may write it (the check and message of `echo`). False
 // after printing why ("tee: ..."). Run when the line is parsed, so a refusal comes before the
-// command runs; the file itself is opened only when output arrives (a typo in a later stage
-// must not truncate it). It mounts the card if it isn't, and sets *card to the card mounted then
+// command runs; the file itself is opened later (a typo in a later stage must not truncate it). It mounts the card if it isn't, and sets *card to the card mounted then
 // (fs_card_id()), for pipe_file_open().
 bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uint32_t *card);
 #define PIPE_FILE_PATH 256      // a resolved path (files.c's PATH_LEN)
@@ -132,7 +136,7 @@ bool pipe_file_check(shell_t *sh, const char *name, char *path, size_t size, uin
 // Open the checked `path`: replaced, or appended to, as the shell `sh` (the line's: files.c
 // opens through the file layer with files_cred(sh)). Holds the card's files (files_hold()) until
 // pipe_file_close(). NULL with *why set to the error as text: it prints nothing itself, because
-// it runs inside the line (on the first output), where a message would re-enter the stages.
+// it may run inside the line (on the first output), where a message would re-enter the stages.
 // Refused ("the card changed") if the card isn't `card` (pipe_file_check()'s) any more: after a
 // card is pulled and one is put back, `path` names a file on the card mounted then (#446).
 pipe_file_t *pipe_file_open(shell_t *sh, const char *path, bool append, uint32_t card,
@@ -166,9 +170,17 @@ const char *pipe_file_close(pipe_file_t *f);
 // `done`; the caller sets `out`. The stages copy what they keep of the words.
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start);
 
+// Open the file of the line's `> path` now, if it has one that isn't open: its command is about to run
+// (as in sh, it doesn't if the file can't be opened). False after printing why.
+bool pipe_redirect_open(pipeline_t *p);
+
 // Bytes from the producer, into the first stage (or the sink when there is none). Dropped once
 // `done`.
 void pipe_write(pipeline_t *p, const char *buf, size_t len);
+
+// The command is ended before its output's end, or some of that was dropped: broken, if that is because a
+// file couldn't be written.
+void pipe_lost(pipeline_t *p);
 
 // The producer has finished: end() each filter in order (what they hold goes on to the sink),
 // then close() them. `first` is NULL and `done` false afterwards; the sink is the caller's.
@@ -196,6 +208,10 @@ bool pipe_drain(pipeline_t *p);
 // doesn't cut the file: the stream is drained (binary-pipes.md §6).
 bool pipe_writes_file(const pipeline_t *p);
 
+// Does it hold a filter, `tee` or `more`? Then the last of them, not the command before it, says whether
+// the line went well, as in sh. A `>` is none.
+bool pipe_filters(const pipeline_t *p);
+
 // --- commands that read a pipe (binary-pipes.md §2) ----------------------------------------
 
 // The command stages of the line after its first command: w->v[start] is the first operator.
@@ -215,7 +231,7 @@ typedef struct {
     char *buf;                  // HEAP_EDIT
     size_t cap, off, len;       // the bytes waiting are buf[off .. off + len)
     bool end;                   // the writer has ended: nothing more comes
-    bool failed;                // ... and failed, or was stopped (the reader gets PIPE_IN_FAILED)
+    bool failed;                // ... before its output's end (the reader gets PIPE_IN_FAILED)
     bool discard;               // the reader has ended: what is written goes nowhere
     bool over;                  // a write didn't fit even at SHELL_PIPE_MAX
 } pipe_ring_t;

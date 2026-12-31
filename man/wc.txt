@@ -2,8 +2,8 @@ NAME
     wc - count the lines, words and bytes of a command's output
 
 SYNOPSIS
-    wc <file>...
-    <command> | wc
+    wc [-lwc] <file>...
+    <command> | wc [-lwc]
 
 DESCRIPTION
     Prints, once the command has finished, three numbers: the newlines, the
@@ -12,12 +12,16 @@ DESCRIPTION
     line breaks, and bytes are bytes, not characters. Ctrl-C while the command
     runs drops the count.
 
+    -l  only the lines
+    -w  only the words
+    -c  only the bytes; of several options, each count, in this order
+
 NOTES
-    'wc <file>' is 'cat <file> | wc'. With several files, each file gets a
-    line of its three numbers and its name, and a last line the sums and
-    'total'; a file that can't be read is reported, the others are still
-    counted, and the command then counts as failed. The counts go up to
-    2^64. More about pipes in 'man more'.
+    'wc <file>' counts the file and prints its name after the numbers. With
+    several files each gets a line, and a last line has the sums and 'total';
+    a file that can't be read is reported, the others are still counted, and
+    the command then counts as failed. The counts go up to 2^64. More about
+    pipes in 'man more'.
 
 SEE ALSO
     grep, head, tail, more

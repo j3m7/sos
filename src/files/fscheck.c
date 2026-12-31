@@ -86,6 +86,7 @@
 #define EE_INIT_MAX_LEN         32768u
 #define EXTENT_DEPTH_MAX        5u
 #define LBLOCK_END              (1ull << 32)    // past the last logical block a file can have
+#define MAP_BLOCKS              (12 + 1024ull + (1ull << 20) + (1ull << 30))  // by a block map
 
 #define DE_REC_LEN              0x04
 #define DE_NAME_LEN             0x06
@@ -409,8 +410,8 @@ static void group_blocks(fscheck_t *c, uint32_t g, const group_t *gr) {
     uint32_t free = 0;
     for (uint32_t i = 0; i < gr->blocks; i++)
         free += !bit_set(bm, i);
-    // Without group checksums the two "never used" flags mean nothing, and Linux passes over them;
-    // but lwext4 makes the bitmap new when it sees one, which frees whatever the group holds.
+    // Without group checksums the two "never used" flags mean nothing, and Linux and lwext4 pass over
+    // them (lib/lwext4/SOS-CHANGES.md). They come from a damaged descriptor all the same.
     if ((gr->flags & BG_BLOCK_UNINIT) && free + gr->prefix + 2 + c->table_blocks < gr->blocks)
         problem(c, "group %u: its descriptor says its blocks were never used", (unsigned)g);
     if (free != gr->free_blocks)
@@ -934,6 +935,9 @@ static bool inode_check(fscheck_t *c, uint32_t ino, const uint8_t *raw) {
     if (!c->in.dir && c->in.written > size / BLOCK + (size % BLOCK != 0))
         problem(c, "inode %u: %llu bytes, with data up to block %llu", (unsigned)ino,
                 (unsigned long long)size, (unsigned long long)(c->in.written - 1));
+    if (!c->in.dir && size > (flags & I_FLAG_EXTENTS ? LBLOCK_END - 1 : MAP_BLOCKS) * BLOCK)
+        problem(c, "inode %u: a size of %llu bytes, more than a file can have", (unsigned)ino,
+                (unsigned long long)size);
     return le32(in + I_FILE_ACL) == 0;          // (its block of attributes isn't followed)
 }
 

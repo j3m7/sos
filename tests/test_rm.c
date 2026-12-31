@@ -124,6 +124,9 @@ static void (*hook)(int ask);
 static int no_room_every;       // every n-th ask says no room (0: never)
 static bool no_room_now;        // set by the hook: this ask says no room, ending the step
 
+// progline.c's, linked for progline_human(): nothing is drawn.
+void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
+
 int shell_write_space(shell_t *sh) {
     (void)sh;
     asks++;
@@ -529,9 +532,9 @@ TEST(rm_r_refusals_delete_nothing) {
     run("rm -r /nosuch");
     CHECK_OUT("rm: /nosuch: no such file\n");
     run("rm -x /t");
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("rm: -x: unknown option\nusage: rm [-rfv] <path>...\n");
     run("rm -r");                           // only options: still the usage (#987)
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("usage: rm [-rfv] <path>...\n");
     card_end();
 }
 
@@ -1294,8 +1297,11 @@ TEST(mv_several_into_a_directory) {
     // Into a directory where the name is taken: said, nothing replaced (moved here from
     // test_rm_fatfs's FR_DENIED case, whose other checks were FAT's).
     put("/a");
-    run("mv /a /d");
-    CHECK_OUT("mv: /a to /d/a: already exists\n");
+    dir("/e");
+    dir("/e/a");
+    put("/a");
+    run("mv /a /e");                        // a directory has the name: said, nothing replaced
+    CHECK_OUT("mv: /a to /e/a: is a directory\n");
     CHECK(!strstr(out, "card"));
     CHECK(exists("/a"));
     char src[200] = "/", into[200] = "/", taken[512], line[512], want[1024];
@@ -1304,10 +1310,10 @@ TEST(mv_several_into_a_directory) {
     put(src);
     dir(into);
     snprintf(taken, sizeof(taken), "%s%s", into, src);
-    put(taken);
+    dir(taken);
     snprintf(line, sizeof(line), "mv %s %s", src, into);
     run(line);
-    snprintf(want, sizeof(want), "mv: %s to %s: already exists\n", src, taken);
+    snprintf(want, sizeof(want), "mv: %s to %s: is a directory\n", src, taken);
     CHECK_OUT(want);                        // the why survives
     CHECK(exists(src));
     card_end();
@@ -1368,7 +1374,7 @@ TEST(cp_several_into_a_directory) {
     CHECK(!exists("/f/a"));
     run("cp /a /e /gone /d/in /b /d");
     CHECK_HAS("/a: copied 100 bytes");
-    CHECK_HAS("cp: /e: is a directory (cp copies files)\n");
+    CHECK_HAS("cp: /e: is a directory (-r copies it)\n");
     CHECK_HAS("cp: /gone: no such file\n");
     CHECK_HAS("cp: /d/in: source and destination are the same\n");
     CHECK_HAS("/b: copied 100 bytes");
@@ -1377,7 +1383,7 @@ TEST(cp_several_into_a_directory) {
     run("cp /d/in /d");                     // two paths: as before
     CHECK_OUT("cp: source and destination are the same\n");
     run("cp /d /e");
-    CHECK_OUT("cp: /d: is a directory (cp copies files)\n");
+    CHECK_OUT("cp: /d: is a directory (-r copies it)\n");
     cancel_at = 1;
     run("cp /a /b /e");
     CHECK_OUT("cp: stopped (Ctrl-C): 2 sources not reached\n");
@@ -1693,6 +1699,47 @@ TEST(long_names_are_never_cut_from_a_line) {
     card_end();
 }
 
+// "..", as on Linux: what stands left of it must be there, and with -f it is no failure if not.
+TEST(rm_f_says_nothing_of_a_dotdot_from_nowhere) {
+    card();
+    CHECK_EQ(fs_mem_put("/kept", (const uint8_t *)"x", 1), FS_OK);
+    run("rm -f nosuch/../kept kept/../kept");
+    CHECK_OUT("");
+    CHECK_EQ(failed_calls, 0);
+    run("rm nosuch/../kept");
+    CHECK_OUT("rm: nosuch/../kept: no such file\n");
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/kept", &st), FS_OK);
+}
+
+// rmdir is rm for directories alone, under the same guards.
+TEST(rmdir_removes_empty_directories_only) {
+    card();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/e"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/full"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/full/in"), FS_OK);
+    CHECK_EQ(fs_mem_put("/file", (const uint8_t *)"x", 1), FS_OK);
+    run("rmdir file full gone e");
+    CHECK_OUT("rmdir: file: not a directory\nrmdir: full: directory not empty (rm -r deletes it and what's in it)\n"
+              "rmdir: gone: no such file\n");
+    CHECK_EQ(failed_calls, 3);
+    fs_stat_t st;
+    CHECK(fs_stat(&FS_SYSTEM, "/file", &st) == FS_OK && fs_stat(&FS_SYSTEM, "/full/in", &st) == FS_OK);
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/e", &st), FS_NOENT);
+    run("rmdir -r full");
+    CHECK_OUT("rmdir: -r: unknown option\nusage: rmdir [-v] <dir>...\n");
+    CHECK(sh.job.misused);
+    run("rmdir");
+    CHECK_OUT("usage: rmdir [-v] <dir>...\n");
+    run("rmdir /");
+    CHECK_OUT("rmdir: /: is the current directory or above it\n");
+    run("rmdir gone/../full/in");
+    CHECK_OUT("rmdir: gone/../full/in: no such file\n");
+    run("rmdir -v full/in/ full");
+    CHECK_OUT("deleted /full/in/\ndeleted /full/\n");
+    CHECK_EQ(failed_calls, 0);
+}
+
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
     RUN(cp_to_a_254_character_name);
@@ -1739,4 +1786,6 @@ TEST_MAIN(
     RUN(rm_r_reopened_levels_keep_their_place);
     RUN(rm_r_long_lines_are_whole);
     RUN(a_full_card_says_so);
+    RUN(rm_f_says_nothing_of_a_dotdot_from_nowhere);
+    RUN(rmdir_removes_empty_directories_only);
 )

@@ -232,8 +232,11 @@ Presets besides `debug`, `release` and `minsize`, each in its own build director
 cmake --preset plus2w && cmake --build --preset plus2w     # the Pimoroni Pico Plus 2 W
 cmake --preset plus2w-release && cmake --build --preset plus2w-release
 cmake --preset pico2w-none && cmake --build --preset pico2w-none   # a bare Pico 2 W
-cmake --preset pico2w-ota && cmake --build --preset pico2w-ota     # a Pico 2 W with `update`
 ```
+
+The preset `pico2w-ota` (`SOS_OTA=ON`), a Pico 2 W with two update slots and `update`, is still there, but since
+2026-12-30 nothing builds or tests it, and its image may not fit a slot. Configure warns about it.
+[#2058](https://github.com/j3m7/sos/issues/2058) has what it needs to come back.
 
 `pico2w-none`, `pico2w-none-release`, `plus2w-none` and `plus2w-none-release` build each board
 for no carrier (`SOS_CARRIER=none`; the default is `adalogger`, the Adafruit Adalogger
@@ -261,7 +264,7 @@ left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
-`minsize` (those presets, everything on), the Plus 2 W's two presets, the burn image and the images with the
+`minsize` (those presets, everything on; `minsize` with the test commands too), the Plus 2 W's two presets, the burn image and the images with the
 permanent commands (built only). `just features-fast` builds seven of them (`full`, `no-lua`,
 `plus2w`, `full-test` for the code only the test commands compile, and the optimised
 `release`, `minsize` and `plus2w-release`): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request

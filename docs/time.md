@@ -16,8 +16,9 @@ console with `timectl server <name>`; the default is the build-time `SOS_NTS_SER
 card: SSL.com Root Certification Authority ECC for Cloudflare, ISRG Root X1 for Let's Encrypt, which
 most other NTS servers use. **A new board trusts no root**, so its first sync fails until one is
 added (see [A new board has no roots](tls.md#a-new-board-has-no-roots)). Without the card, or with
-its roots file changed, syncs go on only with the keys of an exchange already made, so not after a
-restart: the RTC alone keeps the time then.
+its roots file changed, only periodic syncs (`timectl auto`) go on, with the keys of the exchange
+already made and not after a restart. Every other sync makes a new exchange, as the keys are freed when
+no further sync is due: the RTC alone keeps the time then.
 
 SOS syncs in five cases:
 
@@ -27,7 +28,8 @@ SOS syncs in five cases:
 - **Once more after that**, with certificate dates checked (below).
 - **The RTC's time disagrees with the floor at boot** (see [Trusting the clock](#trusting-the-clock)):
   retried the same way until one works.
-- **`timectl sync`**, typed in any shell, SSH included.
+- **`timectl sync`**, typed in any shell, SSH included. For everyone but root, and for scripts
+  (`sos.clock_sync()`), one sync in 5 minutes at most, whoever of them asked.
 - **Periodically, if turned on** with `timectl auto <hours>` (root; 1 to 720; default off).
   It syncs one interval after the last successful sync, whatever started it, or after boot if
   there has been none: a restart doesn't sync by itself when the RTC had the time, so a board
@@ -72,7 +74,8 @@ unauthenticated. `timectl set` (root) sets it by hand, the last resort (see
   lists all three.
 - `nts` shows the NTS state (cookies, last key exchange and query). `nts ke [host]` and
   `nts query` run the two steps by hand, for diagnosis; they don't set the clock. Naming another
-  host is root only.
+  host and `nts query` are root only. Without root, `nts ke` counts as a `timectl sync` for the limit of one in 5
+  minutes.
 
 ## Trusting the clock
 
@@ -93,7 +96,9 @@ time:   2026-12-01 14:31:07 UTC (from nts, authenticated)
 **Strict first, then relaxed once.** Every NTS key exchange on a set clock checks certificate
 dates. When one is refused on certificate dates alone (not yet valid, or expired, by the board's
 clock) and the clock isn't verified, the sync tries once more at once with dates unchecked, for
-that one connection: the chain's dates and the roots' own. Signatures and the host name are
+that one connection: the chain's dates and the roots' own. A root whose dates don't fit the clock is
+left out otherwise, so a server without a trusted root counts as refused on dates while one is. (So the
+first sync after a boot also accepts a root that really has expired; later ones don't.) Signatures and the host name are
 still checked. It happens at most once per sync, and is logged every time:
 
 ```

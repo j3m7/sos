@@ -82,10 +82,18 @@ static int push(walk_t *w) {
     l->slot = -1;
     fs_err_t err = open_level(w, l, NULL);
     if (err != FS_OK)
-        return err;
+        return (int)err;
     l->len = (uint16_t)strlen(w->path);
     w->depth++;
     return FS_OK;
+}
+
+// push(), and once more if the caller could open what was shut (walk_t's `locked`).
+static int enter(walk_t *w, fs_stat_t *st) {
+    int r = push(w);
+    if (r == FS_ACCES && w->locked && w->locked(w->locked_ctx, w->path, st))
+        r = push(w);
+    return r;
 }
 
 // The innermost level, done or failed: closed, off the walk.
@@ -107,7 +115,7 @@ static walk_event_t start(walk_t *w, fs_stat_t *st, int *err) {
     }
     if (st->kind != FS_KIND_DIR)
         return WALK_FILE;
-    int r = push(w);
+    int r = enter(w, st);
     if (r != FS_OK) {
         *err = r;
         return WALK_ERROR;
@@ -163,7 +171,7 @@ walk_event_t walk_next(walk_t *w, fs_stat_t *st, int *err) {
     memcpy(w->path + l->len + sep, st->name, name + 1);
     if (st->kind != FS_KIND_DIR)
         return WALK_FILE;
-    int r = push(w);
+    int r = enter(w, st);
     if (r != FS_OK) {
         *err = r;
         return WALK_ERROR;
@@ -185,6 +193,11 @@ uint64_t walk_dir_size(const walk_t *w) {
 void walk_removed(walk_t *w) {
     if (w->depth > 0 && w->level[w->depth - 1].read > 0)
         w->level[w->depth - 1].read--;
+}
+
+void walk_prune(walk_t *w) {
+    if (w->state == ST_WALK && w->depth > 0)
+        pop(w);
 }
 
 void walk_stop(walk_t *w) {

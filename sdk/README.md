@@ -15,7 +15,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `patches/` | changes to the compiler, put in when it is built |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `view/` | SOS's own full-screen list, pager and editor for a program: `view.h` says how, `tests/views.c` is an example |
-| `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network and an image with the test commands); `libc.sh` tests the library, `screen.sh` the screen calls, `views.sh` the full-screen views, `self.sh` the compiler compiling itself; `card-source.sh` its package made from the directory for a board; `self-ref.sh` and `self-board.py` the same on a board; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand |
+| `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network and an image with the test commands); `libc.sh` tests the library, `names.sh`, `registers.sh`, `flags.sh` and `many.sh` what `patches/` changes in the compiler, `lost.py` looks for one of its mistakes in any program, `screen.sh` the screen calls, `views.sh` the full-screen views, `self.sh` the compiler compiling itself; `card-source.sh` its package made from the directory for a board; `self-ref.sh` and `self-board.py` the same on a board; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand |
 | `tools/build-tcc.sh` | downloads the pinned compiler and builds it for this PC; in `cc`'s source package it takes the copy there |
 | `tools/cc.sh` | compiles a program with the options SOS needs; with `--libc`, with the library `tools/libc.sh` built |
 | `tools/apart.py` | takes a program file apart and checks it by the rules of the loader |
@@ -95,5 +95,9 @@ compiler makes other code, and says nothing.
   damaged. To be fixed in the compiler.
 - Constants aligned to more than 8 bytes may not be, and a pointer to before the first object of the data
   becomes one into the code.
+- `alloca/VLA: no register is free to move the stack top`: a function with an array of variable length, or
+  `alloca()`, that has more values in use at that point than there are registers. The compiler stops there,
+  where it used to make a program that lost one of them. None of the compiler's own 1,200 test programs gets
+  it. The way around: take the array in a function of its own, or give it a fixed length.
 
 Licences: LICENCES.md.

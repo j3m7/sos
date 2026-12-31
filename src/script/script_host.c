@@ -30,6 +30,9 @@
 #include "core/loopwake.h"
 #include "core/memlimit.h"
 #include "core/settings.h"
+#ifdef SOS_UPDATE_INSTALL
+#include "core/updrun.h"
+#endif
 #include "core/utf8cut.h"
 #include "core/wdog.h"
 #include "edit/taskscreen.h"
@@ -59,6 +62,7 @@
 #include "script/script_net.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
+#include "script/script_run.h"
 #include "edit/taskscreen_abi.h"
 #include "files/openfiles_abi.h"
 #include "shell/words.h"
@@ -73,6 +77,7 @@ script_told_t script_told_static;       // core 0's (script_bridge.h), which cor
 #define JOBS 1u                         // one at a time (docs/design/scripts-beside-programs.md §9)
 
 typedef struct {
+    script_run_t run;                   // where it runs on core 1
     const script_lang_t *lang;          // the language of the script that runs, or ran last; NULL before the
                                         // first. Changed only in start_job(), once no script runs
     // Its memory's two parts (script_bridge.h), and what is in them. NULL: no script has them.
@@ -170,6 +175,7 @@ typedef struct {
 
     // Its end.
     bool stop_elsewhere;                // `kill` asked for it, until finish()
+    bool was_cut;                       // script_host_cut() took it off core 1, until finish()
     uint64_t stop_free_at;              // when the script is freed; 0: core 1 isn't done yet
     // How the last background script here ended. Read only by script_host_bg_state() (cron's, card-only).
     uint32_t done_gen;
@@ -178,6 +184,7 @@ typedef struct {
 
 static job_t jobs[JOBS];
 static uint32_t last_gen;               // the last number given
+static size_t last_stack_peak, last_stack_size;     // the last script's own stack
 
 // Whose a background script is that no shell started (cron's Lua tasks, script_host_start_bg()): an
 // ordinary user's task has its user's uid and name, and is not "started by root's schedule". Else
@@ -240,17 +247,24 @@ static void script_log(job_t *j, int level, const char *text) {
     script_log_dropped(j);
     job_line(j, level, text);
 }
-// Where the script is: CORE1_IDLE while core 1 holds no script of ours; else the runner's state
+// Where the script is: CORE1_IDLE while there is none of ours; else as core 1 has it
 // (core/core1.h), from its start until finish() ends it. While files it left open are being closed it
 // still runs, as far as anybody else is concerned.
 static int job_state(const job_t *j) {
-    if (!j->lang || core1_kind() != j->lang->kind)
-        return CORE1_IDLE;
+    int state = script_run_state(&jobs[j - jobs].run);
 #if SCRIPT_FILES
-    if (core1_task.state == CORE1_DONE && j->files)
+    if (state == CORE1_DONE && j->files)
         return CORE1_RUNNING;
 #endif
-    return core1_task.state;
+    return state;
+}
+
+static bool job_over(const job_t *j) {  // its code has ended, whatever is still to be closed
+    return script_run_state(&jobs[j - jobs].run) == CORE1_DONE;
+}
+
+static bool job_stopping(const job_t *j) {
+    return script_run_stopping(&j->run);
 }
 
 // The script's shell jobs, its questions and its screen carry its number as their argument. `kill` can free the
@@ -293,7 +307,7 @@ static bool job_gone_say(shell_t *sh, const char *what, bool cancel) {
 // Ask our script to stop (Ctrl-C, its shell gone, `kill`); nothing if core 1 runs none.
 static void job_stop(job_t *j) {
     if (job_state(j) != CORE1_IDLE)
-        core1_stop();
+        script_run_stop(&j->run);
 }
 
 // `kill` (or its user's removal) was asked: once core 1 is done, what the script printed has
@@ -331,11 +345,11 @@ static bool req_take(job_t *j) {
     if (!j->told)
         return false;                   // no script (drop_memory() left nothing to let go of)
     uint32_t seq = j->req->seq;
-    if (seq == j->ans->seq || core1_task.state == CORE1_DONE) {
+    if (seq == j->ans->seq || job_over(j)) {
         if (j->unanswered) {            // one taken up, whose answer nobody waits for any more
             j->taken = j->ans->seq;
             j->unanswered = false;
-            req_let_go(j, core1_task.state != CORE1_DONE);
+            req_let_go(j, !job_over(j));
         }
         return false;                   // (a script that is over waits for no answer)
     }
@@ -363,7 +377,7 @@ static void req_done(job_t *j) {
     __dmb();
     j->ans->seq = j->taken;
     j->unanswered = false;
-    __sev();
+    script_run_news(&j->run);
 }
 
 // The payload as a string of core 0's own, in place of the path, which the caller has used: up to
@@ -399,6 +413,7 @@ void script_host_cut(const char *why) {
     j->taken = j->req->seq;
     j->ans->seq = j->req->seq;                  // no request of its is answered any more: one
                                                       // taken up is let go of at the next look (req_take())
+    j->was_cut = true;
     j->left->ok = false;
     j->left->mem_peak = 0;
     j->left->repl_done = j->job->repl_seq;
@@ -756,7 +771,7 @@ static bool serve_call(job_t *j) {
 // Core 1 is done: what the script left open is closed, one a pass, before anybody hears of the end. A
 // close that fails is the script's failure.
 static void files_end(job_t *j) {
-    if (!j->lang || core1_kind() != j->lang->kind || core1_task.state != CORE1_DONE || !j->files)
+    if (!job_over(j) || !j->files)
         return;
     const char *why;
     if (script_files_close_one(&j->files, &why))
@@ -848,6 +863,14 @@ static void serve_reboot(job_t *j) {
                 j->tag, (unsigned)up_s);
         return;
     }
+#ifdef SOS_UPDATE_INSTALL
+    const char *no = updrun_no_restart();
+    if (no) {
+        req_error(j, no);
+        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot: refused: %s", j->tag, no);
+        return;
+    }
+#endif
     const char *why = req_text(j);
     log_msg(SOS_LOG_KERN | SOS_LOG_NOTICE, "reboot (from %s script %s%s%s)", j->lang->title, j->tag,
             *why ? ": " : "", why);
@@ -896,29 +919,18 @@ static void serve_wall(job_t *j) {
         j->ans->result = n;
 }
 
-// sos.clock_sync(): as `timectl sync` (which any shell may run), but at most one started by scripts
-// every SCRIPT_TIMESYNC_MIN_S, so a script in a loop can't hammer the NTS server.
+// sos.clock_sync(): as `timectl sync`, with the limit it has for everyone but root, so a script in a
+// loop can't hammer the NTS server.
 static void serve_timesync(job_t *j) {
-    static uint64_t last_us;
-    static bool started;
     if (!script_alive(j)) {
         req_error(j, "the script's session has ended");
         return;
     }
-    uint64_t now = time_us_64();
-    if (started && now - last_us < (uint64_t)SCRIPT_TIMESYNC_MIN_S * 1000000) {
-        char msg[sizeof(j->ans->error)];
-        snprintf(msg, sizeof(msg), "a script started one %u s ago (at most one per %u s)",
-                 (unsigned)((now - last_us) / 1000000), (unsigned)SCRIPT_TIMESYNC_MIN_S);
-        req_error(j, msg);
+    const char *why = timesync_request_nts_limited();
+    if (why) {
+        req_error(j, why);
         return;
     }
-    if (!timesync_request_nts()) {
-        req_error(j, "a sync is already running");
-        return;
-    }
-    started = true;
-    last_us = now;
     log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "%s started a time sync", j->tag);
 }
 
@@ -983,7 +995,7 @@ static http_req_t *start_http(job_t *j, const char **err) {
     }
     memcpy(ask->packed, j->job->data, len);
     http_req_t *r = NULL;
-    if (!script_http_unpack(ask, len, &o) || !core1_owns(o.body, o.body_len))
+    if (!script_http_unpack(ask, len, &o) || !script_run_owns(&j->run, o.body, o.body_len))
         *err = "not a request";
     else
         r = http_start(&o, err);
@@ -1088,7 +1100,7 @@ static bool serve_http_read(job_t *j) {
 
 // Returns true once the request is answered.
 static bool serve_http(job_t *j) {
-    if (core1_stop_asked() || !script_alive(j)) {
+    if (job_stopping(j) || !script_alive(j)) {
         http_drop(j);
         return !req_error(j, "interrupted");
     }
@@ -1106,7 +1118,7 @@ static void net_drop(job_t *j) {
 
 // sos.wifi.scan, sos.net.resolve, sos.ping (script_net.c): true once answered.
 static bool serve_net(job_t *j) {
-    if (core1_stop_asked() || !script_alive(j)) {
+    if (job_stopping(j) || !script_alive(j)) {
         net_drop(j);
         return !req_error(j, "interrupted");
     }
@@ -1147,9 +1159,9 @@ static void serve(job_t *j, bool main_loop) {
         j->ans->result = 0;
         j->ans->error[0] = '\0';
         j->ans->len = 0;
-        if (j->stdin_piped && !core1_stop_asked() && script_alive(j))
+        if (j->stdin_piped && !job_stopping(j) && script_alive(j))
             return;
-        if (core1_stop_asked() || !script_alive(j))
+        if (job_stopping(j) || !script_alive(j))
             req_error(j, "interrupted");
     } else if (j->ans->type == LR_INPUT) {
         // Asked from job_step() (serve_input()) and answered by the person (input_answer());
@@ -1157,7 +1169,7 @@ static void serve(job_t *j, bool main_loop) {
         j->ans->result = 0;
         j->ans->error[0] = '\0';
         j->ans->len = 0;
-        if (core1_stop_asked() || !script_alive(j))
+        if (job_stopping(j) || !script_alive(j))
             req_error(j, "interrupted");
         else if (input_nobody(j))
             req_error(j, input_nobody(j));
@@ -1170,7 +1182,7 @@ static void serve(job_t *j, bool main_loop) {
         // here only when the script is stopping, has no terminal, or no screen is open.
         // Nothing of the request is touched until it is answered here: a draw's length is
         // the view's to read.
-        bool stopping = core1_stop_asked() || !script_alive(j);
+        bool stopping = job_stopping(j) || !script_alive(j);
         if (!stopping && (taskscreen_is_open(job_arg(j)) ||
                           (j->ans->offset == SOS_CALL_SCREEN_OPEN && !input_nobody(j))))
             return;
@@ -1285,7 +1297,7 @@ static void repl_hist_free(job_t *j) {
 }
 
 // The script's memory (the language's `want`): the request payload, the output ring and, on the Plus 2 W,
-// its arena. The runner holds it from start_job() until core1_end(), in finish(); core 1 uses it
+// its arena. It is there from start_job() until script_run_give(), in finish(); core 1 uses it
 // only between CORE1_START and CORE1_DONE. NULL when it can't be had.
 //
 // `line` more bytes come after the language's own in the SRAM block, at *at: for the command line's
@@ -1295,7 +1307,7 @@ static const core1_mem_t *take_memory(job_t *j, uint32_t limit, bool psram, size
     core1_mem_want_t want = j->lang->want(limit, psram);
     size_t own = want.block;
     want.block += line;
-    const core1_mem_t *mem = core1_memory_take(&want);
+    const core1_mem_t *mem = script_run_take(&j->run, &want);
     if (!mem)
         return NULL;
     j->told = script_mem_told(mem);
@@ -1331,7 +1343,7 @@ static void drop_memory(job_t *j) {
 // A start that didn't happen after all: the runner frees core 1's stack too if it was taken for it.
 static void give_memory(job_t *j) {
     drop_memory(j);
-    core1_memory_give();
+    script_run_give(&j->run);
 }
 
 static void finish(job_t *j) {
@@ -1351,18 +1363,19 @@ static void finish(job_t *j) {
         shell_question_drop_by(j->owner, input_answer, job_arg(j));
     j->input_asked = false;
     j->input_over_told = false;
-    drop_memory(j);                     // core1_end() frees it, below
+    last_stack_peak = script_run_stack_peak(&j->run, &last_stack_size);
+    drop_memory(j);                     // script_run_give() frees it, below
     if (j->repl && j->owner)            // (every path ends the question first: a guard), here
         shell_question_drop_by(j->owner, repl_answer, job_arg(j)); // or in a stopped background job
     repl_hist_free(j);
     j->owner = NULL;
-    j->stop_elsewhere = false;
+    j->stop_elsewhere = j->was_cut = false;
     j->stop_free_at = 0;
     j->repl = false;
     j->background = false;
     j->stdin_piped = false;
     __dmb();
-    core1_end();                        // core 1 is free; the runner parks it later (core1.h)
+    script_run_give(&j->run);
 }
 
 // --- background scripts --------------------------------------------------------------------------
@@ -1402,7 +1415,7 @@ static void bg_drain(job_t *j) {
         }
         j->bg_line[j->bg_len++] = ((unsigned char)c < 0x20 && c != '\t') || c == 0x7f ? '.' : c;
     }
-    __sev();                                    // core 1 may be waiting for room
+    script_run_news(&j->run);   // core 1 may be waiting for room
     // Core 1 wrote while this drained: it saw the ring not empty, so it didn't wake the loop
     // (sos_lua_write()). The rest goes at the next pass, at once (wake-on-event.md §3.3).
     __dmb();
@@ -1437,10 +1450,10 @@ static void bg_poll(job_t *j) {
     script_log_dropped(j);
     unsigned s = (unsigned)((time_us_64() - j->start_us) / 1000000);
     j->done_gen = j->gen;
-    j->done_state = j->left->ok ? SCRIPT_BG_OK : core1_stop_asked() ? SCRIPT_BG_STOPPED : SCRIPT_BG_FAILED;
+    j->done_state = j->left->ok ? SCRIPT_BG_OK : job_stopping(j) ? SCRIPT_BG_STOPPED : SCRIPT_BG_FAILED;
     if (j->left->ok)
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s: %s finished after %u s", j->lang->name, j->desc, s);
-    else if (core1_stop_asked())
+    else if (job_stopping(j))
         log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s: %s stopped after %u s", j->lang->name, j->desc, s);
     else
         bg_log_error(j, s);
@@ -1532,7 +1545,7 @@ static void job_poll(job_t *j, bool main_loop) {
         bg_poll(j);
     } else if (!j->owner && job_state(j) != CORE1_IDLE) {
         out_drop(j);            // nobody to show it to
-        __sev();
+        script_run_news(&j->run);
         if (job_state(j) == CORE1_DONE)
             finish(j);
     }
@@ -1566,7 +1579,7 @@ static void drain(job_t *j, shell_t *sh) {
         __dmb();
         j->told->out_tail += n;
         left -= n;
-        __sev();                                // core 1 may be waiting for room
+        script_run_news(&j->run);   // core 1 may be waiting for room
     }
     __dmb();
     if (out_waiting(j))                          // written meanwhile: the next pass, at once
@@ -1609,7 +1622,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel);
 static bool serve_input(job_t *j, shell_t *sh) {
     if (!req_take(j))
         return false;
-    if (j->ans->type != LR_INPUT || core1_stop_asked() || out_waiting(j))
+    if (j->ans->type != LR_INPUT || job_stopping(j) || out_waiting(j))
         return false;                   // (a stopping script's is answered by serve())
     if (j->stdin_piped || shell_output_piped(sh)) {
         j->ans->len = 0;
@@ -1691,7 +1704,7 @@ static uint32_t screen_drop_output(void *job) {
     uint32_t printed = out_waiting(j);
     if (printed) {
         j->told->out_tail += printed;
-        __sev();                                // core 1 may be waiting for room
+        script_run_news(&j->run);   // core 1 may be waiting for room
     }
     return printed;
 }
@@ -1763,7 +1776,7 @@ static const taskscreen_ops_t screen_ops = {
 // own (a pipe, a shell script's line, the background).
 static bool serve_screen_open(job_t *j, shell_t *sh) {
     taskscreen_req_t r;
-    if (!screen_request(job_arg(j), &r) || r.op != SOS_CALL_SCREEN_OPEN || core1_stop_asked() || out_waiting(j) ||
+    if (!screen_request(job_arg(j), &r) || r.op != SOS_CALL_SCREEN_OPEN || job_stopping(j) || out_waiting(j) ||
         taskscreen_is_open(job_arg(j)))
         return false;                   // (a stopping script's is answered by serve())
     const char *why = NULL;
@@ -1775,6 +1788,16 @@ static bool serve_screen_open(job_t *j, shell_t *sh) {
     if (why)
         screen_done(j, -1, 0, why);
     return !why;
+}
+
+// Why the script failed. What it printed before an error of its own is all there is, as on Linux; stopped or
+// cut off, it had more to print.
+static void say_error(job_t *j, shell_t *sh) {
+    shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));
+    if (j->was_cut || j->stop_elsewhere)
+        shell_job_failed(sh);
+    else
+        shell_job_failed_whole(sh);
 }
 
 // Shell job: show the script's output; when it's done, say how it ended.
@@ -1796,10 +1819,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;                           // starts this job again
     if (job_state(j) != CORE1_DONE || out_waiting(j))
         return true;
-    if (!j->left->ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
-        shell_job_failed(sh);
-    }
+    if (!j->left->ok)
+        say_error(j, sh);
     finish(j);
     return false;
 }
@@ -1822,7 +1843,7 @@ _Static_assert(SCRIPT_LINE_MAX >= SHELL_LINE_MAX, "a shell line must fit in scri
 #define REPL_TAB_WAIT_US 20000
 
 static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
-    const job_t *j = jobs;
+    job_t *j = jobs;
     while (j < jobs + JOBS && (j->owner != sh || !j->repl))
         j++;
     if (j == jobs + JOBS || job_state(j) != CORE1_RUNNING || repl_busy(j) || !j->job->data)
@@ -1836,7 +1857,7 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
     j->job->repl_complete = true;
     __dmb();
     j->job->repl_seq++;
-    __sev();
+    script_run_news(&j->run);
     uint64_t until = time_us_64() + REPL_TAB_WAIT_US;
     while (repl_busy(j) && time_us_64() < until)
         tight_loop_contents();
@@ -1890,10 +1911,8 @@ static bool repl_ended(job_t *j, shell_t *sh) {
     drain(j, sh);
     if (out_waiting(j))
         return true;
-    if (!j->left->ok) {                          // the script's error: a message, and what it
-        shell_eprintf(sh, "%s: %s\n", j->lang->name, left_error(j));  // printed is incomplete
-        shell_job_failed(sh);
-    }
+    if (!j->left->ok)
+        say_error(j, sh);
     finish(j);
     return false;
 }
@@ -1922,17 +1941,17 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
         // must say so too: until it is in its wait for a line it gets none, and the stop that was
         // asked stays asked, whatever the script says of its line (and at its start, while its
         // arena is cleared, the line waits for the first wait).
-        if (repl_busy(j) || core1_not_in_line_wait())
+        if (repl_busy(j) || script_run_not_in_line(&j->run))
             return true;
         out_drop(j);            // what that line printed after Ctrl-C
-        core1_stop_clear();
+        script_run_stop_clear(&j->run);
         memcpy(j->job->repl_line, j->repl_pending, sizeof(j->job->repl_line));
         j->job->repl_complete = false;          // a line, even after a Tab that timed out
         j->job->repl_reset = j->repl_reset_next;
         j->repl_reset_next = false;
         __dmb();
         j->job->repl_seq++;
-        __sev();
+        script_run_news(&j->run);
         j->repl_sent = true;
         return true;
     }
@@ -1983,7 +2002,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
     if (j->job->repl_quit || answer == SHELL_EOF || (answer && !j->repl_more && is_exit(answer))) {
         j->job->repl_quit = true;
         job_stop(j);                    // in case a line is still stopping
-        __sev();
+        script_run_news(&j->run);
         shell_run_job(sh, repl_quit_step, job_arg(j));
         return;
     }
@@ -1993,7 +2012,7 @@ static void repl_answer(shell_t *sh, char *answer, void *arg) {
         // wait: a few instructions, or at its start the clearing of its arena, in which no script
         // code runs and nothing looks for a stop. In the wait a stop does nothing, and the next
         // line takes it back.)
-        if (core1_not_in_line_wait())
+        if (script_run_not_in_line(&j->run))
             job_stop(j);
         j->repl_reset_next = true;
         j->repl_more = false;
@@ -2073,6 +2092,12 @@ static __attribute__((noinline)) void job_home(char *out, size_t cap, const shel
 }
 #endif
 
+// What the log and messages of core 1 call it: its prompt or code by the tag ("lua prompt", "lua -e"), else the file's name.
+static const char *job_name(const job_t *j) {
+    const char *slash = j->job->path[0] ? strrchr(j->job->path, '/') : NULL;
+    return slash ? slash + 1 : j->job->path[0] ? j->job->path : j->tag;
+}
+
 // Start a script on core 1: code (`lua -e`), a file, or the prompt (both NULL). Returns NULL, or
 // why it couldn't start.
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
@@ -2102,8 +2127,9 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     // 2 W), 2 MB in PSRAM (#1169; `mem limit lua` / `lua-psram` in a test build).
     uint32_t limit = opts->limit ? opts->limit
                                  : memlimit_get(psram ? l->limit_psram : l->limit);
-    if (core1_kind())                   // another kind's task: say whose
-        return core1_start(l->kind, NULL);
+    const char *no_run_now = script_run_refusal(l->kind);
+    if (no_run_now)
+        return no_run_now;
 #if SOS_HAVE_FILES
     // Its starter's credential, kept with the job (`cred`). None for this uid (the table is
     // full, permissions.md §8): refused, never run as someone else, "nobody" included.
@@ -2131,7 +2157,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->net_again_us = 0;
     // Core 1's stack (if parked), then the script's memory, above the reserve (#710): in that order,
     // so that what is said to fit is what is left beside the stack.
-    if (!core1_stack_take())
+    if (!script_run_stack())
         return SCRIPT_START_REFUSED;
     const char *no_room = l->admit(limit, psram);
     size_t code_len = code ? strlen(code) : 0;
@@ -2177,7 +2203,8 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     snprintf(j->job->tz_rule, sizeof(j->job->tz_rule), "%s", settings()->tz_rule);
     j->job->mem_limit = limit;
     j->job->psram = psram;
-    j->job->mem = mem;
+    j->told->mem = *mem;
+    j->job->mem = &j->told->mem;
     j->owner = bg ? NULL : sh;
     j->background = bg;
     j->by_cron = false;
@@ -2195,7 +2222,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     if (!++last_gen)
         ++last_gen;
     j->gen = last_gen;
-    const char *why = core1_start(l->kind, NULL);
+    const char *why = script_run_start(&j->run, l->kind, job_name(j), j->told);
     if (why) {
         heap_release(HEAP_LUA, j->args);
         j->args = NULL;
@@ -2353,6 +2380,30 @@ uint32_t script_host_job_seconds(void) {
     return j ? (uint32_t)((time_us_64() - j->start_us) / 1000000) : 0;
 }
 
+const char *script_host_name(void) {
+    const job_t *j = job_on_core1();
+    return j ? job_name(j) : "a script";
+}
+
+bool script_host_owns(const void *p, size_t len) {
+    const job_t *j = job_on_core1();
+    return j && script_run_owns(&j->run, p, len);
+}
+
+bool script_host_runs(const script_lang_t *l) {
+    const job_t *j = job_on_core1();
+    return j && j->lang == l;
+}
+
+size_t script_host_stack_peak(size_t *size) {
+    const job_t *j = job_on_core1();
+    size_t peak = j ? script_run_stack_peak(&j->run, size) : 0;
+    if (peak)
+        return peak;
+    *size = last_stack_size;
+    return last_stack_peak;
+}
+
 const script_job_t *script_host_job(void) {
     const job_t *j = job_on_core1();
     return j ? j->job : NULL;
@@ -2462,7 +2513,7 @@ static void host_usage(shell_t *sh, const script_lang_t *l) {
     shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s%s <code>%s  (" SCRIPT_NO_CARD ": no script files)\n",
                   l->name, open, l->code_opt, close);
 #endif
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t *l) {
@@ -2504,13 +2555,31 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     bool bg = false;
     int nargs = 0;                              // the words after <file>: the script's (#1135)
     char **args = NULL;
+    char *joined = NULL;                        // the code, of several words
     if (opt && !strcmp(opt, l->code_opt)) {
         // The code is free text: the words after -e, single-spaced (`lua -e print(1 +  1)`), or
         // one quoted word kept as it is (`lua -e 'print("a  b")'`).
-        code = words_join(argc - 1, argv + 1);
-        if (!code) {
+        // Not words_join(): names in place of a pattern don't lie one after the other.
+        size_t len = 0;
+        for (int i = 2; i < argc; i++)
+            len += strlen(argv[i]) + 1;
+        code = argc == 3 ? argv[2] : NULL;
+        if (argc > 3) {
+            joined = heap_alloc(HEAP_LUA, len);
+            if (!joined) {
+                shell_eprintf(sh, "%s: out of memory\n", l->name);
+                shell_job_failed(sh);
+                return;
+            }
+            size_t at = 0;
+            for (int i = 2; i < argc; i++)
+                at += (size_t)snprintf(joined + at, len - at, "%s%s", i > 2 ? " " : "", argv[i]);
+            code = joined;
+        }
+        if (!code || !*code) {
+            heap_release(HEAP_LUA, joined);
             shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s <code>\n", l->name, l->code_opt);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
     } else if (opt) {
@@ -2527,7 +2596,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
                 return;
             }
             shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " -b <file> [<arg>...]\n", l->name);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         nargs = argc - at - 1;
@@ -2537,14 +2606,13 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
             shell_job_failed(sh);
             return;
         }
-        if (path_names_dir(file)) {             // `lua x.lua/`: x.lua is no directory
-            if (!sdcard_mount(sh))
-                return;                         // said why and failed it
-            if (asdir_check(files_cred_of(script_uid(sh)), file, path) != FS_OK) {
-                shell_eprintf(sh, "%s: %s: %s\n", l->name, file, fs_strerror(FS_NOTDIR));
-                shell_job_failed(sh);
-                return;
-            }
+        if (!sdcard_mount(sh))
+            return;                             // said why and failed it
+        fs_err_t walk = asdir_check(files_cred_of(script_uid(sh)), sh->cwd, file, path);
+        if (walk != FS_OK) {
+            shell_eprintf(sh, "%s: %s: %s\n", l->name, file, fs_strerror(walk));
+            shell_job_failed(sh);
+            return;
         }
 #endif
     }
@@ -2554,6 +2622,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     bool piped = !bg && (code || file) && shell_input_piped(sh);
     job_t *j = NULL;
     err = start_job(l, sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, &o, &j);
+    heap_release(HEAP_LUA, joined);             // the script has its own
     if (!err && !j)                     // never: a start gives an error or a script
         err = SCRIPT_START_REFUSED;
     if (err) {

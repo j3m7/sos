@@ -86,6 +86,7 @@ typedef struct job {
     fs_time_t newest;               // of the sources in C below PKG.in, and which it is ("": none)
     char newest_name[PKG_PATH_MAX + 1];
     fs_file_t in, out;
+    fs_id_t part_id;                // the .part made: only this one is installed or deleted
     uint64_t left, got;             // of the file being read
     uint64_t written, synced_at, made_bytes;
     wc_Sha256 sha;
@@ -120,7 +121,7 @@ static void close_in(job_t *j) {
     j->hashing = false;
 }
 
-static bool job_end(job_t *j) {
+static bool job_end(shell_t *sh, job_t *j) {
     for (job_t **p = &live; *p; p = &(*p)->live_next)
         if (*p == j) {
             *p = j->live_next;
@@ -132,7 +133,7 @@ static bool job_end(job_t *j) {
     if (j->made) {                              // never on another card: the name there is somebody's
         (void)fs_close(&j->out);
         if (!files_card_changed(j->card))
-            (void)fs_remove(j->who, j->part);
+            (void)files_remove_made(sh, "pkg", j->who, j->part, &j->part_id);
     }
     if (j->packing)
         gzw_end(&j->gzw);
@@ -154,7 +155,7 @@ static bool give_up(shell_t *sh, job_t *j, const char *what, const char *why) {
     SAY(what, ": ", why);
     SAY("nothing packed");
     shell_job_failed(sh);
-    return job_end(j);
+    return job_end(sh, j);
 }
 
 // --- building ------------------------------------------------------------------------------------
@@ -173,13 +174,13 @@ static bool begin_look(shell_t *sh, job_t *j) {
         shell_eprintf(sh, "pkg: not enough memory: needs %u KB more and keeps %u KB free; %u KB free\n",
                       (unsigned)(need / 1024), KEEP / 1024, (unsigned)(heap_free() / 1024));
         shell_job_failed(sh);
-        return job_end(j);
+        return job_end(sh, j);
     }
     const char *other = bigjob_try_begin("pkg", shell_job_owner(sh));
     if (other) {
         shell_bigjob_busy(sh, "pkg: ", other);
         shell_job_failed(sh);
-        return job_end(j);
+        return job_end(sh, j);
     }
     j->big = shell_job_owner(sh);
     j->hold = files_hold();
@@ -512,7 +513,7 @@ static bool begin(shell_t *sh, job_t *j) {
     if (!gzw_init(&j->gzw, GZW_LEVEL))
         return give_up(sh, j, "packing", "out of memory");
     j->packing = true;
-    fs_err_t err = fs_open(&j->out, j->who, j->part, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    fs_err_t err = files_open_new(&j->out, j->who, j->part, &j->part_id);
     if (err != FS_OK)
         return give_up(sh, j, j->part, err == FS_EXIST ? "exists (move or remove it)" : fs_strerror(err));
     j->made = true;
@@ -534,24 +535,25 @@ static bool finish(shell_t *sh, job_t *j) {
     j->made = false;
     fs_err_t err = fs_close(&j->out);
     if (err != FS_OK) {
-        (void)fs_remove(j->who, j->part);
+        (void)files_remove_made(sh, "pkg", j->who, j->part, &j->part_id);
         return give_up(sh, j, j->arc, fs_strerror(err));
     }
-    files_install_t done = files_install_part(sh, "pkg", "package", j->part, j->arc, j->force, FS_MODE_FILE, &why);
+    files_install_t done = files_install_part(sh, "pkg", "package", j->part, &j->part_id, j->arc, j->force,
+                                              FS_MODE_FILE, &why);
     if (done != FILES_INSTALLED) {
         if (done == FILES_NOT_INSTALLED) {
-            (void)fs_remove(j->who, j->part);
+            (void)files_remove_made(sh, "pkg", j->who, j->part, &j->part_id);
             return give_up(sh, j, j->arc, why);
         }
         SAY(j->arc, ": ", why);                 // where the new one is has been said
         shell_job_failed(sh);
-        return job_end(j);
+        return job_end(sh, j);
     }
     char what[64];
     snprintf(what, sizeof(what), ": %u KB, %u file%s, ", (unsigned)((j->made_bytes + 1023) / 1024), j->files,
              j->files == 1 ? "" : "s");
     SAY("made ", j->arc, what, j->key ? "signed by " : "not signed", j->key ? pkgsign_by(j->key) : "");
-    return job_end(j);
+    return job_end(sh, j);
 }
 
 static bool write_files(shell_t *sh, job_t *j) {
@@ -638,7 +640,7 @@ static bool pack_step(shell_t *sh, void *arg, bool cancel) {
         }
         SAY("stopped: ", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED, "; nothing packed");
         shell_job_failed(sh);
-        return job_end(j);
+        return job_end(sh, j);
     }
     if (j->state == KEY)
         return open_key(sh, j);

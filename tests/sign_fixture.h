@@ -143,6 +143,32 @@ void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
 void files_part_exists(shell_t *s, const char *cmd, const char *part) {
     files_say(s, 1, cmd, ": ", part, ": exists (move or remove it)", NULL);
 }
+// files.c's three, as it does them (tests/test_files.c tests the real ones).
+fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made) {
+    fs_err_t e = fs_open(f, who, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
+    return e == FS_OK ? fs_file_id(f, made) : e;
+}
+static bool is_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    fs_stat_t st;
+    return fs_stat(who, path, &st) == FS_OK && st.id.ino == made->ino && st.id.gen == made->gen;
+}
+const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    return is_made(who, path, made) ? NULL : "another file is in the temporary file's place";
+}
+bool files_remove_made(shell_t *to, const char *cmd, const fs_cred_t *who, const char *path,
+                       const fs_id_t *made) {
+    if (is_made(who, path, made)) {
+        fs_remove(who, path);
+        return true;
+    }
+    fs_stat_t st;
+    if (fs_stat(who, path, &st) == FS_NOENT)
+        shell_eprintf(to, "%s: %s: the temporary file is gone\n", cmd, path);
+    else
+        shell_eprintf(to, "%s: %s is left: another file is in the temporary file's place\n", cmd,
+                      path);
+    return false;
+}
 fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at) {
     *synced_at = 0;
     return fs_sync(f);

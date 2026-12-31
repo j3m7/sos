@@ -1,0 +1,922 @@
+A program's own function that has a library function's name (index, bcopy, strcspn, ...) is called as written. The
+compiler knows library functions by name, and put its own helper in the place of such a call, or left it out: now only
+where the callee isn't static, isn't defined in the same file, there or by an alias, has the library's kind of
+declaration, and -fno-builtin isn't given; without -O a function of the same file may come later, so there no such call. And a
+printf() is made a puts(), putchar() or fwrite() only where that name isn't the program's. For commit c79fd485 of the
+compiler (tools/build-tcc.sh).
+
+diff --git a/source/frontend/gen/builtin/call.c b/source/frontend/gen/builtin/call.c
+index c1196dd..f2ee875 100644
+--- a/source/frontend/gen/builtin/call.c
++++ b/source/frontend/gen/builtin/call.c
+@@ -757,6 +757,16 @@ static __attribute__((noinline)) int funcall_printf_family(const PrintfFamily *p
+       opt_kind = PF_OPT_PUTS_ARG; /* puts appends \n automatically */
+     }
+ 
++    {
++      const char *made_up = opt_kind == PF_OPT_FWRITE     ? "fwrite"
++                            : opt_kind == PF_OPT_FPUTS_ARG ? "fputs"
++                            : opt_kind == PF_OPT_PUTCHAR_CONST || opt_kind == PF_OPT_PUTCHAR_ARG
++                                ? (has_file ? "fputc" : "putchar")
++                            : opt_kind == PF_OPT_PUTS_CHOPPED || opt_kind == PF_OPT_PUTS_ARG ? "puts"
++                                                                                                : NULL;
++      if (made_up && !tcc_library_has(made_up))
++        opt_kind = PF_OPT_NONE;
++    }
+     if (opt_kind != PF_OPT_NONE)
+     {
+       /* Remove FUNCPARAMVAL ops while preserving argument-evaluation IR.
+@@ -1660,7 +1670,7 @@ static void unary_funcall_body(void)
+     pstrcpy(func_name_buf, sizeof func_name_buf, tok_name_tmp(call_func_sym->v));
+     func_name = func_name_buf;
+     if (func_name && strncmp(func_name, "__builtin_", 10) != 0 &&
+-        ((call_func_sym->type.t & VT_STATIC) || (tcc_state->no_builtin_funcs & NO_BUILTIN_ALL)))
++        tcc_is_own_function(call_func_sym, func_name))
+       libcall_by_name_ok = 0;
+ 
+     /* Calling alloca() (library version) modifies SP; the caller
+@@ -1679,7 +1689,7 @@ static void unary_funcall_body(void)
+     {
+       int is_unsigned;
+       can_inline_builtin =
+-          (get_builtin_abs_info(func_name, &is_unsigned) && builtin_abs_decl_matches(call_func_sym, func_name)) ||
++          (libcall_by_name_ok && get_builtin_abs_info(func_name, &is_unsigned) && builtin_abs_decl_matches(call_func_sym, func_name)) ||
+           !strcmp(func_name, "__multi3"); /* try_inline_multi3 */
+     }
+ 
+@@ -1691,7 +1701,7 @@ static void unary_funcall_body(void)
+      * keeps its own name -- so that one was never lowered, and with a
+      * user-supplied fputs that aborts inside main (gcc_execute
+      * builtins/fputs) the call reached it. */
+-    can_optimize_fputs_family = func_name && (strcmp(func_name, "fputs") == 0 || strcmp(func_name, "fputs_unlocked") == 0 ||
++    can_optimize_fputs_family = libcall_by_name_ok && tcc_library_has("fwrite") && tcc_library_has("strlen") && func_name && (strcmp(func_name, "fputs") == 0 || strcmp(func_name, "fputs_unlocked") == 0 ||
+                                               strcmp(func_name, "__builtin_fputs_unlocked") == 0);
+   }
+ 
+@@ -1739,7 +1749,7 @@ static void unary_funcall_body(void)
+    * For v-variants, varargs are in a va_list (opaque), so its vararg_idx is
+    * set past the arg count to prevent %s/%c optimization — only constant
+    * format strings without specifiers can be optimized. */
+-  const PrintfFamily *pf = func_name && TCC_OPT(tcc_state, optimize) > 0 ? printf_family_lookup(func_name) : NULL;
++  const PrintfFamily *pf = libcall_by_name_ok && func_name && TCC_OPT(tcc_state, optimize) > 0 ? printf_family_lookup(func_name) : NULL;
+ 
+   /* Save IR instruction index before argument emission.
+    * If constant folding succeeds we roll back to discard orphaned
+@@ -2030,7 +2040,7 @@ static void unary_funcall_body(void)
+       else if (strcmp(func_name, "umaxabs") == 0 && !(tcc_state->no_builtin_funcs & NO_BUILTIN_UMAXABS))
+         builtin_ok = 1;
+     }
+-    if (builtin_ok && builtin_abs_decl_matches(call_func_sym, func_name))
++    if (builtin_ok && libcall_by_name_ok && builtin_abs_decl_matches(call_func_sym, func_name))
+     {
+       /* Roll back FUNCPARAMVAL ops first, preserving argument eval IR */
+       int rollback_idx = (ir_idx_before_first_param >= 0) ? ir_idx_before_first_param : ir_idx_before_args;
+@@ -2083,7 +2093,7 @@ static void unary_funcall_body(void)
+    * returns the number of bytes written (excluding the trailing '\0'). */
+   int sprintf_family_optimized = 0;
+   if (!folded && !inlined && !inline_evaled && func_name && saved_arg_count == nb_real_args && !NOEVAL_WANTED &&
+-      strcmp(func_name, "sprintf") == 0 && nb_real_args >= 2)
++      libcall_by_name_ok && strcmp(func_name, "sprintf") == 0 && nb_real_args >= 2)
+   {
+     int fmt_len = 0;
+     const char *fmt = try_get_constant_string(&saved_args[1], &fmt_len);
+diff --git a/source/frontend/gen/sym/attr_merge.c b/source/frontend/gen/sym/attr_merge.c
+index 0a783fe..093556f 100644
+--- a/source/frontend/gen/sym/attr_merge.c
++++ b/source/frontend/gen/sym/attr_merge.c
+@@ -562,6 +562,15 @@ static void queue_alias_symbol(Sym *alias_sym, int target_tok)
+   ++nb_pending_aliases;
+ }
+ 
++/* A name that is an alias of a function in this file, whose code comes later. */
++ST_FUNC int tcc_is_pending_alias(Sym *s)
++{
++  for (int i = 0; i < nb_pending_aliases; i++)
++    if (pending_aliases[i].alias_sym == s || pending_aliases[i].alias_sym->v == s->v)
++      return 1;
++  return 0;
++}
++
+ void apply_alias_attribute(Sym *alias_sym, int target_tok)
+ {
+   /* Its callers must use the convention of the body it names.  A function
+diff --git a/source/include/tcc.h b/source/include/tcc.h
+index 2c17abf..3755f08 100644
+--- a/source/include/tcc.h
++++ b/source/include/tcc.h
+@@ -3165,6 +3165,13 @@ enum tcc_token
+ int resolve_str_builtin_by_tok(int tok);
+ int resolve_str_builtin_id(int tok, const char *name);
+ 
++/* The name of a called function, for whoever knows library functions by name; "" for the program's own function
++   that happens to have such a name (const_string_eval.c). */
++const char *tcc_ir_callee_name(Sym *callee);
++int tcc_is_own_function(Sym *callee, const char *name);
++int tcc_library_has(const char *name);
++ST_FUNC int tcc_is_pending_alias(Sym *s);
++
+ /* Returns 1 if this STRBI id is a "simple redirect" target that the IR
+    optimizer will replace with a __tcc_* helper call.  Inlining these
+    functions defeats the redirect and can preserve unwanted side-effects
+diff --git a/source/ir/frame.c b/source/ir/frame.c
+index 6a8e93c..2660d11 100644
+--- a/source/ir/frame.c
++++ b/source/ir/frame.c
+@@ -1035,7 +1035,7 @@ static int frame_callee_nocapture(TCCIRState *ir, IRQuadCompact *call)
+   if (irop_get_tag(callee) != IROP_TAG_SYMREF)
+     return 0;
+   Sym *sym = irop_get_sym_ex(ir, callee);
+-  const char *name = sym ? get_tok_str(sym->v, NULL) : NULL;
++  const char *name = sym ? tcc_ir_callee_name(sym) : NULL;
+   if (!name)
+     return 0;
+   for (unsigned k = 0; k < sizeof keeps_none / sizeof keeps_none[0]; k++)
+@@ -1085,7 +1085,7 @@ static int frame_callee_arg0_size_index(TCCIRState *ir, IRQuadCompact *call)
+   if (irop_get_tag(callee) != IROP_TAG_SYMREF)
+     return -1;
+   Sym *sym = irop_get_sym_ex(ir, callee);
+-  const char *name = sym ? get_tok_str(sym->v, NULL) : NULL;
++  const char *name = sym ? tcc_ir_callee_name(sym) : NULL;
+   if (!name)
+     return -1;
+   for (unsigned k = 0; k < sizeof size2 / sizeof size2[0]; k++)
+@@ -1653,7 +1653,7 @@ static int frame_is_copy_helper(TCCIRState *ir, IRQuadCompact *call)
+   if (irop_get_tag(callee) != IROP_TAG_SYMREF)
+     return 0;
+   Sym *sym = irop_get_sym_ex(ir, callee);
+-  const char *name = sym ? get_tok_str(sym->v, NULL) : NULL;
++  const char *name = sym ? tcc_ir_callee_name(sym) : NULL;
+   for (unsigned k = 0; name && k < sizeof names / sizeof names[0]; k++)
+     if (!strcmp(name, names[k]))
+       return 1;
+diff --git a/source/ir/frame_dfe.c b/source/ir/frame_dfe.c
+index 854354d..ca10acd 100644
+--- a/source/ir/frame_dfe.c
++++ b/source/ir/frame_dfe.c
+@@ -291,7 +291,7 @@ static const char *dfe_callee(TCCIRState *ir, IRQuadCompact *q)
+   if (irop_get_tag(c) != IROP_TAG_SYMREF)
+     return NULL;
+   Sym *s = irop_get_sym_ex(ir, c);
+-  return s ? get_tok_str(s->v, NULL) : NULL;
++  return s ? tcc_ir_callee_name(s) : NULL;
+ }
+ 
+ /* For a helper: kind (DFE_COPY / DFE_SET), the parameter holding the count. */
+diff --git a/source/opt/flat/cfg/jump_thread.c b/source/opt/flat/cfg/jump_thread.c
+index 1b80f1a..e8d0821 100644
+--- a/source/opt/flat/cfg/jump_thread.c
++++ b/source/opt/flat/cfg/jump_thread.c
+@@ -217,7 +217,7 @@ int tcc_ir_opt_eliminate_fallthrough(TCCIRState *ir)
+           if (pq->op == TCCIR_OP_FUNCCALLVAL || pq->op == TCCIR_OP_FUNCCALLVOID)
+           {
+             Sym *callee = tcc_ir_op_src1_sym(ir, pq);
+-            const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++            const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+             if (!name || (!tcc_ir_is_pure_aeabi(name) &&
+                           !ir_opt_is_pure_helper_name(name) &&
+                           !ir_opt_is_flag_cmp_helper_name(name)))
+diff --git a/source/opt/flat/dce/body_essential.c b/source/opt/flat/dce/body_essential.c
+index 663c030..8d0ded4 100644
+--- a/source/opt/flat/dce/body_essential.c
++++ b/source/opt/flat/dce/body_essential.c
+@@ -80,7 +80,7 @@ static int ir_opt_callee_is_body_elidable(TCCIRState *ir, Sym *callee)
+   if (!callee)
+     return 0;
+ 
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   if (name && tcc_ir_is_pure_aeabi(name))
+     return 1;
+ 
+@@ -1070,7 +1070,7 @@ int tcc_ir_opt_local_only_body_elide(TCCIRState *ir)
+       Sym *callee = tcc_ir_op_src1_sym(ir, q);
+       if (!callee)
+         return 0;
+-      const char *name = get_tok_str(callee->v, NULL);
++      const char *name = tcc_ir_callee_name(callee);
+       if (!name)
+         return 0;
+       has_observable_op = 1;
+diff --git a/source/opt/flat/dce/orphan_cmp_elim.c b/source/opt/flat/dce/orphan_cmp_elim.c
+index 49a6079..e67bf10 100644
+--- a/source/opt/flat/dce/orphan_cmp_elim.c
++++ b/source/opt/flat/dce/orphan_cmp_elim.c
+@@ -93,7 +93,7 @@ int tcc_ir_opt_orphan_cmp_elim_ex(TCCIRState *ir, void (*nop)(void *, int), void
+     if (q->op == TCCIR_OP_FUNCCALLVOID)
+     {
+       Sym *callee = tcc_ir_op_src1_sym(ir, q);
+-      const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++      const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+       if (nop || !ir_opt_is_flag_cmp_helper_name(name))
+         continue;
+       is_flag_cmp_call = 1;
+diff --git a/source/opt/flat/ipa/pure_via_sret.c b/source/opt/flat/ipa/pure_via_sret.c
+index b9bcfdf..8f6a1eb 100644
+--- a/source/opt/flat/ipa/pure_via_sret.c
++++ b/source/opt/flat/ipa/pure_via_sret.c
+@@ -172,7 +172,7 @@ void tcc_ir_analyze_pure_via_sret(TCCIRState *ir, Sym *func_sym)
+         callee_pure |= callee->type.ref->f.func_pure | callee->type.ref->f.func_const;
+       if (callee_pure)
+         break;
+-      const char *name = get_tok_str(callee->v, NULL);
++      const char *name = tcc_ir_callee_name(callee);
+       if (name && tcc_ir_is_pure_aeabi(name))
+         break;
+       pure = 0;
+diff --git a/source/opt/flat/ipa/tu_func_summary.c b/source/opt/flat/ipa/tu_func_summary.c
+index ef6795e..ab0601a 100644
+--- a/source/opt/flat/ipa/tu_func_summary.c
++++ b/source/opt/flat/ipa/tu_func_summary.c
+@@ -207,7 +207,7 @@ static uint8_t *tu_block_copy_call_ids(TCCIRState *ir, int *count)
+     /* A helper whose result is used returns its destination pointer, so reads
+      * through that result are reads of the static: not a pure write. */
+     if (callee && cid >= 0 && q->op == TCCIR_OP_FUNCCALLVOID &&
+-        tu_is_block_copy_helper(get_tok_str(callee->v, NULL)))
++        tu_is_block_copy_helper(tcc_ir_callee_name(callee)))
+       ids[cid] = 1;
+   }
+   return ids;
+@@ -387,7 +387,7 @@ static int tu_modref_walk(Sym *callee, MemLoc L)
+        * is not an unknown here; anything else (external, or not yet compiled) is.
+        * A DIRECT block-copy call never gets here: tcc_ir_call_may_write resolves
+        * its destination at the call site. */
+-      if (tu_is_block_copy_helper(get_tok_str(f->v, NULL)))
++      if (tu_is_block_copy_helper(tcc_ir_callee_name(f)))
+         continue;
+       return 1;
+     }
+@@ -427,7 +427,7 @@ int tcc_ir_call_may_write(TCCIRState *ir, int call_idx, MemLoc L)
+    * being optimized, whose summary is never consulted.  Skipping it here said
+    * `g = make()` (a memmove into g) does not write g, and copy-source forwarding
+    * then answered a read of an earlier copy of g with g's new value. */
+-  const char *cname = get_tok_str(callee->v, NULL);
++  const char *cname = tcc_ir_callee_name(callee);
+   if (tu_is_block_copy_helper(cname))
+   {
+     IROperand dst, len;
+@@ -671,7 +671,7 @@ void tcc_ir_collect_tu_func_summary(TCCIRState *ir, Sym *func_sym)
+        * fn1* helpers — makes the caller look like it may write any global.
+        * The callee still goes into `calls` above so tu_noreturn/tu_dead_statics
+        * keep their existing view; tu_modref_walk skips it by name. */
+-      if (callee && tu_is_block_copy_helper(get_tok_str(callee->v, NULL)))
++      if (callee && tu_is_block_copy_helper(tcc_ir_callee_name(callee)))
+       {
+         IROperand p0;
+         if (ir_opt_get_call_param_operand(ir, i, 0, &p0))
+diff --git a/source/opt/flat/loop/const_sim.c b/source/opt/flat/loop/const_sim.c
+index 904f325..203cd3e 100644
+--- a/source/opt/flat/loop/const_sim.c
++++ b/source/opt/flat/loop/const_sim.c
+@@ -719,7 +719,7 @@ static LcsStep lcs_exec(TCCIRState *ir, LcsState *st, IRQuadCompact *q, int pc,
+   {
+     Sym *callee = irop_get_sym_ex(ir, src1);
+     if (!callee) { r.action = 0; return r; }
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     int is_double, nargs;
+     int kind = lcs_classify_softcall(name, &is_double, &nargs);
+     if (!kind) { r.action = 0; return r; }
+diff --git a/source/opt/flat/loop/func_purity.c b/source/opt/flat/loop/func_purity.c
+index 1f248e1..ca00d3b 100644
+--- a/source/opt/flat/loop/func_purity.c
++++ b/source/opt/flat/loop/func_purity.c
+@@ -280,7 +280,8 @@ TCCFuncPurity tcc_ir_infer_func_purity(TCCIRState *ir, Sym *func_sym)
+           int callee_purity = TCC_FUNC_PURITY_UNKNOWN;
+ 
+           const char *callee_name = tok_name_tmp(callee->v); /* looked up at once */
+-          callee_purity = pure_table_lookup(callee_name);
++          if (!tcc_is_own_function(callee, callee_name))
++            callee_purity = pure_table_lookup(callee_name);
+ 
+           /* soft-float / 64-bit AEABI helpers compute from their arguments
+            * alone, so a function is not made impure by calling one */
+@@ -397,7 +398,7 @@ int tcc_ir_get_func_purity(TCCIRState *ir, Sym *sym)
+   LOG_LICM("Checking purity for function '%s': func_pure=%d, func_const=%d", func_name, func_pure, func_const);
+ 
+   {
+-    int table_purity = pure_table_lookup(func_name);
++    int table_purity = tcc_is_own_function(sym, func_name) ? TCC_FUNC_PURITY_UNKNOWN : pure_table_lookup(func_name);
+     if (table_purity != TCC_FUNC_PURITY_UNKNOWN)
+     {
+       LOG_LICM("Found '%s' in pure function table with purity=%d", func_name, table_purity);
+diff --git a/source/opt/flat/loop/licm.c b/source/opt/flat/loop/licm.c
+index 523111c..0cb0a15 100644
+--- a/source/opt/flat/loop/licm.c
++++ b/source/opt/flat/loop/licm.c
+@@ -956,7 +956,7 @@ static int licm_slot_addr_escapes(TCCIRState *ir, IRCFG *cfg, const uint8_t *in_
+     if (q->op != TCCIR_OP_FUNCCALLVAL && q->op != TCCIR_OP_FUNCCALLVOID)
+       continue;
+     callee = tcc_ir_op_src1_sym(ir, q);
+-    if (!callee || !licm_name_is_noncapturing_mem(get_tok_str(callee->v, NULL)))
++    if (!callee || !licm_name_is_noncapturing_mem(tcc_ir_callee_name(callee)))
+       continue;
+     if (licm_instr_in_loop(cfg, in_loop, i))
+       continue;
+diff --git a/source/opt/flat/memory/block_copy_init.c b/source/opt/flat/memory/block_copy_init.c
+index 26fa223..711fe42 100644
+--- a/source/opt/flat/memory/block_copy_init.c
++++ b/source/opt/flat/memory/block_copy_init.c
+@@ -165,7 +165,7 @@ int tcc_ir_opt_block_copy_init(TCCIRState *ir)
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee)
+       continue;
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     if (!name)
+       continue;
+     int size_idx, fill_idx;
+diff --git a/source/opt/flat/memory/byte_store_merge.c b/source/opt/flat/memory/byte_store_merge.c
+index e996a47..0434061 100644
+--- a/source/opt/flat/memory/byte_store_merge.c
++++ b/source/opt/flat/memory/byte_store_merge.c
+@@ -627,7 +627,7 @@ static int cmd_is_aligned_memcpy(TCCIRState *ir, IRQuadCompact *q)
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+   if (!callee)
+     return 0;
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   if (!name)
+     return 0;
+   return ir_opt_name_in(name, "__aeabi_memcpy4\0__aeabi_memcpy8\0__aeabi_memmove4\0__aeabi_memmove8\0");
+diff --git a/source/opt/flat/memory/const_local_table.c b/source/opt/flat/memory/const_local_table.c
+index 63ff034..d877abe 100644
+--- a/source/opt/flat/memory/const_local_table.c
++++ b/source/opt/flat/memory/const_local_table.c
+@@ -462,7 +462,7 @@ int tcc_ir_opt_const_local_table(TCCIRState *ir)
+     if (q->op != TCCIR_OP_FUNCCALLVOID)
+       continue;
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+-    const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++    const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+     int size_idx, fill_idx;
+     if (!ir_opt_memset_params(name, &size_idx, &fill_idx))
+       continue;
+diff --git a/source/opt/flat/memory/copy_source_load_fwd.c b/source/opt/flat/memory/copy_source_load_fwd.c
+index d533b12..c48aeae 100644
+--- a/source/opt/flat/memory/copy_source_load_fwd.c
++++ b/source/opt/flat/memory/copy_source_load_fwd.c
+@@ -755,7 +755,7 @@ int tcc_ir_opt_copy_source_load_fwd(TCCIRState *ir)
+     {
+       Sym *cs = tcc_ir_op_src1_sym(ir, q);
+       IROperand p0, p1, p2;
+-      if (cs && csf_is_block_copy_helper(get_tok_str(cs->v, NULL)) &&
++      if (cs && csf_is_block_copy_helper(tcc_ir_callee_name(cs)) &&
+           ir_opt_get_call_param_operand(ir, i, 0, &p0) &&
+           ir_opt_get_call_param_operand(ir, i, 1, &p1) &&
+           ir_opt_get_call_param_operand(ir, i, 2, &p2) &&
+diff --git a/source/opt/flat/memory/dead_lea_store.c b/source/opt/flat/memory/dead_lea_store.c
+index 1c0a060..e222e79 100644
+--- a/source/opt/flat/memory/dead_lea_store.c
++++ b/source/opt/flat/memory/dead_lea_store.c
+@@ -75,7 +75,7 @@ static int is_recognized_mem_call(TCCIRState *ir, IRQuadCompact *q,
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+   if (!callee)
+     return 0;
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   if (!name)
+     return 0;
+   if (ir_opt_name_in(name, "memset\0__aeabi_memset\0"))
+diff --git a/source/opt/flat/memory/dead_local_slot.c b/source/opt/flat/memory/dead_local_slot.c
+index 40ccad5..2c24bbf 100644
+--- a/source/opt/flat/memory/dead_local_slot.c
++++ b/source/opt/flat/memory/dead_local_slot.c
+@@ -38,7 +38,7 @@ static int dls_writecall_is_volatile(TCCIRState *ir, int call_idx, IROperand p0)
+     return 1;
+   /* PARAM1 is an address only for memcpy/memmove (memset's is the fill value). */
+   callee = tcc_ir_op_src1_sym(ir, &ir->compact_instructions[call_idx]);
+-  return callee && ir_opt_is_memcpy_or_memmove_name(get_tok_str(callee->v, NULL)) &&
++  return callee && ir_opt_is_memcpy_or_memmove_name(tcc_ir_callee_name(callee)) &&
+          ir_opt_get_call_param_operand(ir, call_idx, 1, &p1) && tcc_ir_access_is_volatile(ir, p1);
+ }
+ 
+@@ -297,7 +297,7 @@ int tcc_ir_opt_dead_local_slot_elim(TCCIRState *ir)
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee)
+       continue;
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     if (!name)
+       continue;
+     int sz_at_2 = -1;
+diff --git a/source/opt/flat/memory/dead_static_store.c b/source/opt/flat/memory/dead_static_store.c
+index 76ce70e..a50034c 100644
+--- a/source/opt/flat/memory/dead_static_store.c
++++ b/source/opt/flat/memory/dead_static_store.c
+@@ -233,7 +233,7 @@ int tcc_ir_opt_dead_static_store_elim(TCCIRState *ir)
+     {
+       Sym *callee = tcc_ir_op_src1_sym(ir, q);
+       IROperand dst;
+-      if (!callee || !tu_is_block_copy_helper(get_tok_str(callee->v, NULL)) ||
++      if (!callee || !tu_is_block_copy_helper(tcc_ir_callee_name(callee)) ||
+           !ir_opt_get_call_param_operand(ir, i, 0, &dst))
+         continue;
+       MemLoc dl = memloc_of_pointer(ir, dst, i);
+diff --git a/source/opt/flat/memory/dead_temp_local.c b/source/opt/flat/memory/dead_temp_local.c
+index 96246dc..d7d79dd 100644
+--- a/source/opt/flat/memory/dead_temp_local.c
++++ b/source/opt/flat/memory/dead_temp_local.c
+@@ -172,7 +172,7 @@ int tcc_ir_opt_dead_temp_local_elim(TCCIRState *ir)
+               continue;
+             Sym *callee = irop_get_sym_ex(ir, tcc_ir_op_get_src1(ir, cq));
+             if (!callee) break;
+-            const char *nm = get_tok_str(callee->v, NULL);
++            const char *nm = tcc_ir_callee_name(callee);
+             if (!nm) break;
+             int sz_pidx = -1;
+             int ms_fill_idx;
+diff --git a/source/opt/flat/memory/dse.c b/source/opt/flat/memory/dse.c
+index 46459c5..3a37295 100644
+--- a/source/opt/flat/memory/dse.c
++++ b/source/opt/flat/memory/dse.c
+@@ -236,7 +236,7 @@ static int dse_is_pure_call(TCCIRState *ir, IRQuadCompact *q)
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (callee)
+     {
+-      const char *name = get_tok_str(callee->v, NULL);
++      const char *name = tcc_ir_callee_name(callee);
+       if (name && tcc_ir_is_pure_aeabi(name))
+         return 1;
+     }
+@@ -453,7 +453,7 @@ static int tcc_ir_opt_dse__timed(TCCIRState *ir)
+     if (!callee)
+       continue;
+     /* Only pure by-value helpers; exclude pure user fns — their sret target may be live. */
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     if (!name || (!tcc_ir_is_pure_aeabi(name) && !ir_opt_is_pure_helper_name(name) &&
+                   !ir_opt_is_readonly_str_helper_name(name)))
+       continue;
+diff --git a/source/opt/flat/memory/mem_inline.c b/source/opt/flat/memory/mem_inline.c
+index 551b8e1..1aba016 100644
+--- a/source/opt/flat/memory/mem_inline.c
++++ b/source/opt/flat/memory/mem_inline.c
+@@ -547,7 +547,7 @@ int tcc_ir_opt_mem_inline(TCCIRState *ir)
+     if (!callee)
+       continue;
+     int aligned4 = 0;
+-    kind = mi_classify(get_tok_str(callee->v, NULL), &aligned4);
++    kind = mi_classify(tcc_ir_callee_name(callee), &aligned4);
+     if (kind == MI_NONE)
+       continue;
+     changes += mi_try_expand(ir, i, kind, aligned4);
+diff --git a/source/opt/flat/memory/memmove_to_indexed_stores.c b/source/opt/flat/memory/memmove_to_indexed_stores.c
+index 13fc45d..d00a1b9 100644
+--- a/source/opt/flat/memory/memmove_to_indexed_stores.c
++++ b/source/opt/flat/memory/memmove_to_indexed_stores.c
+@@ -211,7 +211,7 @@ int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir)
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee)
+       continue;
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     if (!name)
+       continue;
+     int is_memmove_like = ir_opt_is_memcpy_or_memmove_name(name);
+@@ -469,7 +469,7 @@ int tcc_ir_opt_memmove_to_indexed_stores(TCCIRState *ir)
+             (sq->op == TCCIR_OP_FUNCCALLVOID || sq->op == TCCIR_OP_FUNCCALLVAL))
+         {
+           Sym *ms_callee = tcc_ir_op_src1_sym(ir, sq);
+-          const char *ms_name = ms_callee ? get_tok_str(ms_callee->v, NULL) : NULL;
++          const char *ms_name = ms_callee ? tcc_ir_callee_name(ms_callee) : NULL;
+           int is_memset_like = ms_name && ir_opt_name_in(ms_name, "memset\0__aeabi_memset\0");
+           if (is_memset_like)
+           {
+diff --git a/source/opt/flat/memory/param_copy_alias.c b/source/opt/flat/memory/param_copy_alias.c
+index 1bef191..8178d22 100644
+--- a/source/opt/flat/memory/param_copy_alias.c
++++ b/source/opt/flat/memory/param_copy_alias.c
+@@ -222,7 +222,7 @@ static int pca_is_copy_fn(TCCIRState *ir, IRQuadCompact *call)
+   Sym *s = tcc_ir_op_src1_sym(ir, call);
+   if (!s)
+     return 0;
+-  const char *nm = get_tok_str(s->v, NULL);
++  const char *nm = tcc_ir_callee_name(s);
+   return ir_opt_name_in(nm, "memmove\0memcpy\0__aeabi_memmove\0__aeabi_memmove4\0__aeabi_memmove8\0__aeabi_memcpy\0"
+                             "__aeabi_memcpy4\0__aeabi_memcpy8\0");
+ }
+diff --git a/source/opt/flat/memory/small_global_memset_to_store.c b/source/opt/flat/memory/small_global_memset_to_store.c
+index df0c91c..a12f7f6 100644
+--- a/source/opt/flat/memory/small_global_memset_to_store.c
++++ b/source/opt/flat/memory/small_global_memset_to_store.c
+@@ -35,7 +35,7 @@ int tcc_ir_opt_small_global_memset_to_store(TCCIRState *ir)
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee)
+       continue;
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     if (!name)
+       continue;
+     int is_aeabi = strcmp(name, "__aeabi_memset") == 0;
+diff --git a/source/opt/flat/memory/small_memset_to_store.c b/source/opt/flat/memory/small_memset_to_store.c
+index 98ba2f5..e5345be 100644
+--- a/source/opt/flat/memory/small_memset_to_store.c
++++ b/source/opt/flat/memory/small_memset_to_store.c
+@@ -34,7 +34,7 @@ int tcc_ir_opt_small_memset_to_store(TCCIRState *ir)
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee)
+       continue;
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     if (!name)
+       continue;
+     int size_idx, fill_idx;
+diff --git a/source/opt/flat/memory/sret_nrvo.c b/source/opt/flat/memory/sret_nrvo.c
+index b6dd0e2..f51bd6e 100644
+--- a/source/opt/flat/memory/sret_nrvo.c
++++ b/source/opt/flat/memory/sret_nrvo.c
+@@ -79,7 +79,7 @@ static int nrvo_is_call(int op)
+ static const char *nrvo_callee(TCCIRState *ir, IRQuadCompact *q)
+ {
+   Sym *s = tcc_ir_op_src1_sym(ir, q);
+-  return s ? get_tok_str(s->v, NULL) : NULL;
++  return s ? tcc_ir_callee_name(s) : NULL;
+ }
+ 
+ /* A frame address operand (not an access through the frame). */
+diff --git a/source/opt/flat/memory/struct_copy_roundtrip_elim.c b/source/opt/flat/memory/struct_copy_roundtrip_elim.c
+index fe6bb63..0f95886 100644
+--- a/source/opt/flat/memory/struct_copy_roundtrip_elim.c
++++ b/source/opt/flat/memory/struct_copy_roundtrip_elim.c
+@@ -175,7 +175,7 @@ static int scre_is_memcpy_like(TCCIRState *ir, IRQuadCompact *q)
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+   if (!callee)
+     return 0;
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   if (!name)
+     return 0;
+   return ir_opt_is_memcpy_or_memmove_name(name) || strcmp(name, "__tcc_memmove") == 0;
+diff --git a/source/opt/flat/memory/var_store_elim.c b/source/opt/flat/memory/var_store_elim.c
+index dabbb8c..8e6fe1b 100644
+--- a/source/opt/flat/memory/var_store_elim.c
++++ b/source/opt/flat/memory/var_store_elim.c
+@@ -98,7 +98,7 @@ static int ir_op_pure_for_dead_var_dest(TCCIRState *ir, IRQuadCompact *q)
+   case TCCIR_OP_FUNCCALLVOID: {
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee) return 0;
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     return name && tcc_ir_is_pure_aeabi(name);
+   }
+   default:
+diff --git a/source/opt/flat/scalar/const_aggregate.c b/source/opt/flat/scalar/const_aggregate.c
+index d44d440..9d76b07 100644
+--- a/source/opt/flat/scalar/const_aggregate.c
++++ b/source/opt/flat/scalar/const_aggregate.c
+@@ -84,7 +84,7 @@ static int caf_is_mem_call(TCCIRState *ir, int call_idx)
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+   if (!callee)
+     return 0;
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   if (!name)
+     return 0;
+   return ir_opt_is_memcpy_or_memmove_name(name);
+@@ -98,7 +98,7 @@ static int caf_dop(TCCIRState *ir, IRQuadCompact *q)
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+   if (!callee)
+     return 0;
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   if (!name)
+     return 0;
+   if (strcmp(name, "__aeabi_dadd") == 0)
+diff --git a/source/opt/flat/scalar/const_prop_tmp.c b/source/opt/flat/scalar/const_prop_tmp.c
+index 80de76e..470cf65 100644
+--- a/source/opt/flat/scalar/const_prop_tmp.c
++++ b/source/opt/flat/scalar/const_prop_tmp.c
+@@ -426,7 +426,7 @@ static int cpt_try_softfp_cmp_fold(CPTCtx *c, int i, int *out_continue)
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+   if (!callee)
+     return 0;
+-  const char *fn = get_tok_str(callee->v, NULL);
++  const char *fn = tcc_ir_callee_name(callee);
+   int is_fcmp = fn && ir_opt_name_in(fn, "__aeabi_cfcmple\0__aeabi_cfcmpeq\0");
+   int is_dcmp = fn && ir_opt_name_in(fn, "__aeabi_cdcmple\0__aeabi_cdcmpeq\0");
+   if (!is_fcmp && !is_dcmp)
+diff --git a/source/opt/flat/scalar/const_string_calls.c b/source/opt/flat/scalar/const_string_calls.c
+index a14eadc..07b2373 100644
+--- a/source/opt/flat/scalar/const_string_calls.c
++++ b/source/opt/flat/scalar/const_string_calls.c
+@@ -40,7 +40,7 @@ int tcc_ir_opt_const_string_calls(TCCIRState *ir)
+     if (!callee)
+       continue;
+ 
+-    const char *name = get_tok_str(callee->v, NULL);
++    const char *name = tcc_ir_callee_name(callee);
+     const int id = resolve_str_builtin_id(callee->v, name);
+     if (id == STRBI_UNKNOWN)
+       continue;
+diff --git a/source/opt/flat/scalar/self_copy.c b/source/opt/flat/scalar/self_copy.c
+index ab8a626..12dbb71 100644
+--- a/source/opt/flat/scalar/self_copy.c
++++ b/source/opt/flat/scalar/self_copy.c
+@@ -29,7 +29,7 @@ OPT_GEN_FLAT(self_copy_elim, TCCIR_OP_FUNCCALLVAL)
+   Sym *callee = irop_get_sym_ex(ir, src1);
+   if (!callee)
+     return 0;
+-  const char *name = get_tok_str(callee->v, NULL);
++  const char *name = tcc_ir_callee_name(callee);
+   /* memcpy/memmove and AAPCS variants, plus the __tcc_memmove alias. */
+   if (!name ||
+       !(ir_opt_is_memcpy_or_memmove_name(name) || strcmp(name, "__tcc_memmove") == 0))
+diff --git a/source/opt/flat/scalar/value_tracking.c b/source/opt/flat/scalar/value_tracking.c
+index 5f0559d..e8e3a79 100644
+--- a/source/opt/flat/scalar/value_tracking.c
++++ b/source/opt/flat/scalar/value_tracking.c
+@@ -686,7 +686,7 @@ static int vt_try_fold_soft_float(TCCIRState *ir, IRQuadCompact *q, int i, VRegC
+   if (q->op != TCCIR_OP_FUNCCALLVAL)
+     return 0;
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+-  const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++  const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+   if (!name)
+     return 0;
+ 
+@@ -736,7 +736,7 @@ static int vt_try_fold_void_float_compare(TCCIRState *ir, IRQuadCompact *q, int
+       Sym *callee = tcc_ir_op_src1_sym(ir, q);
+       if (callee)
+       {
+-        const char *fname = get_tok_str(callee->v, NULL);
++        const char *fname = tcc_ir_callee_name(callee);
+         int is_fcmp = vt_fname_match(fname, "__aeabi_cfcmple") || vt_fname_match(fname, "__aeabi_cfcmpeq");
+         int is_dcmp = vt_fname_match(fname, "__aeabi_cdcmple") || vt_fname_match(fname, "__aeabi_cdcmpeq");
+         if (is_fcmp || is_dcmp)
+@@ -1483,7 +1483,7 @@ static int tcc_ir_opt_value_tracking__timed(TCCIRState *ir)
+       Sym *callee = tcc_ir_op_src1_sym(ir, q);
+       if (callee)
+       {
+-        const char *fname = get_tok_str(callee->v, NULL);
++        const char *fname = tcc_ir_callee_name(callee);
+         LOG_IR_GEN("VALUE_TRACK CALL: i=%d fname=%s", i, fname ? fname : "(null)");
+         if (vt_try_fold_long_compare(ir, q, i, fname, c->state, c->max_vreg, vt_gen, vt_def_gen, dest_pos) ||
+             vt_try_fold_long_divmod(ir, q, i, fname, c->state, c->max_vreg, vt_gen, vt_def_gen, dest_pos) ||
+diff --git a/source/opt/ssa/cfg/branch.c b/source/opt/ssa/cfg/branch.c
+index e65cced..0f4d13e 100644
+--- a/source/opt/ssa/cfg/branch.c
++++ b/source/opt/ssa/cfg/branch.c
+@@ -1198,7 +1198,7 @@ static const char *ssa_flag_cmp_funcs[] = {
+ static const char *ssa_call_callee_name(TCCIRState *ir, IRQuadCompact *q)
+ {
+   Sym *callee = tcc_ir_op_src1_sym(ir, q);
+-  return callee ? get_tok_str(callee->v, NULL) : NULL;
++  return callee ? tcc_ir_callee_name(callee) : NULL;
+ }
+ 
+ static int ssa_name_in(const char *name, const char **tbl, int cnt)
+diff --git a/source/opt/ssa/cfg/vrp.c b/source/opt/ssa/cfg/vrp.c
+index f2d7ff2..81ee356 100644
+--- a/source/opt/ssa/cfg/vrp.c
++++ b/source/opt/ssa/cfg/vrp.c
+@@ -1909,7 +1909,7 @@ static int sv_strnlen_of(SVState *s, int32_t vr, IROperand base, int *call, IROp
+   if (def < 0 || ir->compact_instructions[def].op != TCCIR_OP_FUNCCALLVAL)
+     return 0;
+   Sym *callee = tcc_ir_op_src1_sym(ir, &ir->compact_instructions[def]);
+-  const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++  const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+   if (!name)
+     return 0;
+   int id = resolve_str_builtin_id(callee->v, name), kind;
+diff --git a/source/opt/ssa/dce/temp_worklist.c b/source/opt/ssa/dce/temp_worklist.c
+index 30fdba8..e071222 100644
+--- a/source/opt/ssa/dce/temp_worklist.c
++++ b/source/opt/ssa/dce/temp_worklist.c
+@@ -68,7 +68,7 @@ int dce_temp_worklist(IRSSAOptCtx *ctx)
+       }
+       if (q->op == TCCIR_OP_FUNCCALLVAL) {
+         Sym *callee = tcc_ir_op_src1_sym(ctx->ir, q);
+-        const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++        const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+         if (name && (tcc_ir_is_pure_aeabi(name) || ir_opt_is_pure_helper_name(name) ||
+                      ir_opt_is_readonly_str_helper_name(name)))
+           killable = 1;
+diff --git a/source/opt/ssa/memory/copy_fwd.c b/source/opt/ssa/memory/copy_fwd.c
+index 7ea772d..85ddbf7 100644
+--- a/source/opt/ssa/memory/copy_fwd.c
++++ b/source/opt/ssa/memory/copy_fwd.c
+@@ -173,7 +173,7 @@ static int cfw_copy_helper_align(TCCIRState *ir, IRQuadCompact *call)
+   if (irop_get_tag(callee) != IROP_TAG_SYMREF)
+     return 0;
+   Sym *sym = irop_get_sym_ex(ir, callee);
+-  const char *name = sym ? get_tok_str(sym->v, NULL) : NULL;
++  const char *name = sym ? tcc_ir_callee_name(sym) : NULL;
+   for (unsigned k = 0; name && k < sizeof names / sizeof names[0]; k++)
+     if (!strcmp(name, names[k]))
+     {
+@@ -1779,7 +1779,7 @@ static int cfw_relay(Cfw *c, int ci)
+                         ? tcc_ir_op_src1_sym(ir, q)
+                         : NULL;
+       int off;
+-      stop = !found || !callee || !strstr(get_tok_str(callee->v, NULL), "memmove") ||
++      stop = !found || !callee || !strstr(tcc_ir_callee_name(callee), "memmove") ||
+              !cfw_frame_addr(c, tcc_ir_op_get_src1(ir, &ir->compact_instructions[c->copy_param[3 * i]]), &off);
+       last = 1; /* no write before it may move: it could read that */
+     }
+diff --git a/source/opt/ssa/scalar/bitop_const_fold.c b/source/opt/ssa/scalar/bitop_const_fold.c
+index 86bffa3..9c2d630 100644
+--- a/source/opt/ssa/scalar/bitop_const_fold.c
++++ b/source/opt/ssa/scalar/bitop_const_fold.c
+@@ -94,7 +94,7 @@ static int bitop_call_fold(TCCIRState *ir, int i, IROperand callee_op, int *out)
+   Sym *callee = irop_get_sym_ex(ir, callee_op);
+   if (!callee)
+     return 0;
+-  BitOp op = bitop_classify(get_tok_str(callee->v, NULL));
++  BitOp op = bitop_classify(tcc_ir_callee_name(callee));
+   if (op.kind == BOP_NONE)
+     return 0;
+ 
+diff --git a/source/opt/ssa/scalar/gvn.c b/source/opt/ssa/scalar/gvn.c
+index e0509c4..9c9d22a 100644
+--- a/source/opt/ssa/scalar/gvn.c
++++ b/source/opt/ssa/scalar/gvn.c
+@@ -473,7 +473,7 @@ static int gvn_pure_callee(TCCIRState *ir, IRQuadCompact *q, Sym **out_sym)
+   IRPoolSymref *sr = irop_get_symref_ex(ir, callee);
+   if (!sr || !sr->sym || sr->addend != 0)
+     return 0;
+-  const char *name = get_tok_str(sr->sym->v, NULL);
++  const char *name = tcc_ir_callee_name(sr->sym);
+   if (!name)
+     return 0;
+   if (!tcc_ir_is_pure_aeabi(name) && !ir_opt_is_pure_helper_name(name))
+diff --git a/source/opt/ssa/scalar/narrow.c b/source/opt/ssa/scalar/narrow.c
+index c96c62e..3314185 100644
+--- a/source/opt/ssa/scalar/narrow.c
++++ b/source/opt/ssa/scalar/narrow.c
+@@ -256,7 +256,7 @@ static const char *narrow_callee_name(TCCIRState *ir, int call_idx)
+   if (q->op != TCCIR_OP_FUNCCALLVAL)
+     return NULL;
+   Sym *callee = irop_get_sym_ex(ir, tcc_ir_op_get_src1(ir, q));
+-  return callee ? get_tok_str(callee->v, NULL) : NULL;
++  return callee ? tcc_ir_callee_name(callee) : NULL;
+ }
+ 
+ /* Find the FUNCCALLVAL/FUNCCALLVOID owning the FUNCPARAMVAL at param_idx by
+diff --git a/source/opt/ssa/string/const_string_fold.c b/source/opt/ssa/string/const_string_fold.c
+index 99253cc..e69f753 100644
+--- a/source/opt/ssa/string/const_string_fold.c
++++ b/source/opt/ssa/string/const_string_fold.c
+@@ -77,7 +77,7 @@ static int const_string_fold_core(TCCIRState *ir, IRSSAOptCtx *ctx)
+     if (!callee)
+       continue;
+ 
+-    const char *cname = get_tok_str(callee->v, NULL);
++    const char *cname = tcc_ir_callee_name(callee);
+     id = resolve_str_builtin_id(callee->v, cname);
+     /* -ffortify's string check (builtin/fortify.c): known only here, so the
+        frontend does not take it for a string builtin */
+diff --git a/source/opt/util/const_string_eval.c b/source/opt/util/const_string_eval.c
+index 3b9d094..222db84 100644
+--- a/source/opt/util/const_string_eval.c
++++ b/source/opt/util/const_string_eval.c
+@@ -398,7 +398,7 @@ static int sb_apply(TCCIRState *ir, int idx, int base_off, uint8_t *bytes, uint8
+   if (q->op == TCCIR_OP_FUNCCALLVAL || q->op == TCCIR_OP_FUNCCALLVOID)
+   {
+     Sym *callee = tcc_ir_op_src1_sym(ir, q);
+-    const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++    const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+     IROperand dst;
+     IROperand src;
+     IROperand len_op;
+@@ -502,7 +502,7 @@ static int sb_scan_forward(TCCIRState *ir, int base_off, int call_idx, int *out_
+ static const char *sb_callee_name(TCCIRState *ir, int call_idx)
+ {
+   Sym *callee = tcc_ir_op_src1_sym(ir, &ir->compact_instructions[call_idx]);
+-  return callee ? get_tok_str(callee->v, NULL) : NULL;
++  return callee ? tcc_ir_callee_name(callee) : NULL;
+ }
+ 
+ /* A bare frame address (`&object`), as opposed to an lvalue slot access. */
+@@ -855,3 +855,95 @@ int resolve_str_builtin_id(int tok, const char *name)
+   }
+   return STRBI_UNKNOWN;
+ }
++
++/* Whether a declaration can be the library's function of that name: its result and its arguments as p(ointer),
++   i(nteger), l(ong long), f(loating) or v(oid). Without a prototype it can. -1: the name isn't listed. */
++static int libcall_decl_matches(const char *name, Sym *fn)
++{
++  static const struct
++  {
++    char shape[6];
++    const char *TCC_RODATA_REL names; /* each with its 0, and one more at the end */
++  } map[] = {
++      {"ip", "strlen\0puts\0"},
++      {"ipi", "strnlen\0"},
++      {"ipp", "strcmp\0strcspn\0strspn\0fputs\0fputs_unlocked\0"},
++      {"ippi", "strncmp\0memcmp\0bcmp\0"},
++      {"ppp", "strcpy\0stpcpy\0strcat\0strstr\0strpbrk\0"},
++      {"pppi", "strncpy\0stpncpy\0strncat\0memmove\0memcpy\0mempcpy\0"},
++      {"ppi", "strchr\0strrchr\0index\0rindex\0"},
++      {"ppii", "memchr\0memset\0"},
++      {"vppi", "bcopy\0"},
++      {"ipiip", "fwrite\0"},
++      {"iip", "fputc\0"},
++      {"ii", "putchar\0abs\0labs\0toupper\0tolower\0isalnum\0isalpha\0isascii\0isblank\0iscntrl\0isdigit\0isgraph\0"
++             "islower\0isprint\0ispunct\0isspace\0isupper\0isxdigit\0"},
++      {"ll", "llabs\0imaxabs\0"},
++      {"if", "isnan\0"},
++      {"ff", "acos\0acosf\0asin\0asinf\0atan\0atanf\0ceil\0ceilf\0cos\0cosf\0exp\0expf\0fabs\0fabsf\0floor\0floorf\0log\0"
++             "log10\0log10f\0logf\0round\0roundf\0sin\0sinf\0sqrt\0sqrtf\0tan\0tanf\0"},
++      {"fff", "atan2\0atan2f\0fmod\0fmodf\0pow\0powf\0"},
++      {"ffp", "modf\0modff\0"},
++  };
++  const char *want = NULL;
++  Sym *ref = fn->type.ref;
++
++  for (int i = 0; i < countof(map) && !want; i++)
++    if (ir_opt_name_in(name, map[i].names))
++      want = map[i].shape;
++  if (!want)
++    return -1;
++  if (!ref || ref->f.func_type == FUNC_OLD)
++    return 1;
++  for (Sym *s = ref;; s = s == ref ? sym_first(ref) : s->next)
++  {
++    int bt = s ? s->type.t & VT_BTYPE : -1;
++    char is = bt == VT_PTR                                              ? 'p'
++              : bt == VT_VOID                                           ? 'v'
++              : bt == VT_LLONG                                          ? 'l'
++              : bt == VT_FLOAT || bt == VT_DOUBLE || bt == VT_LDOUBLE   ? 'f'
++              : bt == VT_INT || bt == VT_SHORT || bt == VT_BYTE         ? 'i'
++                                                                        : 0;
++    if (!s || !*want)
++      return !s && !*want;
++    if (is != *want++)
++      return 0;
++  }
++}
++
++/* A variable, a static function, one defined in this file, or one whose declaration isn't the library's: only what the compiler
++   itself calls (__tcc_..., __aeabi_..., __builtin_...) is never the program's own. */
++int tcc_is_own_function(Sym *callee, const char *name)
++{
++  int t = callee->type.t;
++  ElfSym *esym;
++
++  if (name[0] == '_' && name[1] == '_')
++    return 0;
++  if ((t & VT_BTYPE) != VT_FUNC && !IS_ASM_SYM(callee))
++    return 1; /* a variable: what it points to is called; the compiler's own helpers have the type of an assembler's symbol */
++  if ((t & VT_STATIC) || !(t & VT_EXTERN) || (tcc_state->no_builtin_funcs & NO_BUILTIN_ALL))
++    return 1;
++  esym = elfsym(callee);
++  if ((esym && esym->st_shndx != SHN_UNDEF) || tcc_is_pending_alias(callee))
++    return 1; /* by an alias */
++  /* Without -O a call is made before the rest of the file is known, which may define the function. */
++  t = libcall_decl_matches(name, callee);
++  return t == 0 || (t == 1 && !tcc_state->optimize);
++}
++
++/* Whether a call the compiler makes up, puts() for a printf(), goes to the library's function: the program may have its
++   own of that name, or a variable in the place of the call. */
++int tcc_library_has(const char *name)
++{
++  Sym *s = sym_find(tok_alloc_const(name));
++
++  return !s || !tcc_is_own_function(s, name);
++}
++
++const char *tcc_ir_callee_name(Sym *callee)
++{
++  const char *name = get_tok_str(callee->v, NULL);
++
++  return name && tcc_is_own_function(callee, name) ? "" : name;
++}
+diff --git a/source/opt/util/expr_equal.c b/source/opt/util/expr_equal.c
+index 3254f0f..1fbf092 100644
+--- a/source/opt/util/expr_equal.c
++++ b/source/opt/util/expr_equal.c
+@@ -139,7 +139,7 @@ static int ir_opt_pure_def_memory_stable(TCCIRState *ir, int a_def_idx, int b_de
+     {
+       /* Pure helpers (isnan, __aeabi_f2d, ...) touch no memory; compare-fp-3's isunordered fold depends on skipping them. */
+       Sym *callee = tcc_ir_op_src1_sym(ir, kq);
+-      const char *name = callee ? get_tok_str(callee->v, NULL) : NULL;
++      const char *name = callee ? tcc_ir_callee_name(callee) : NULL;
+       if (!ir_opt_is_pure_helper_name(name))
+         return 0;
+     }
+@@ -264,8 +264,8 @@ int ir_opt_pure_def_equal(TCCIRState *ir, int a_def_idx, int b_def_idx, int dept
+     if (!a_callee || !b_callee)
+       return 0;
+ 
+-    a_name = get_tok_str(a_callee->v, NULL);
+-    b_name = get_tok_str(b_callee->v, NULL);
++    a_name = tcc_ir_callee_name(a_callee);
++    b_name = tcc_ir_callee_name(b_callee);
+     if (!ir_opt_is_pure_helper_name(a_name) || !b_name || strcmp(a_name, b_name) != 0)
+       return 0;
+ 
+diff --git a/source/opt/util/purity.c b/source/opt/util/purity.c
+index 52bc616..c6e3647 100644
+--- a/source/opt/util/purity.c
++++ b/source/opt/util/purity.c
+@@ -118,7 +118,7 @@ int ir_opt_is_pure_fallthrough_instruction(TCCIRState *ir, int idx)
+     callee = tcc_ir_op_src1_sym(ir, q);
+     if (!callee)
+       return 0;
+-    name = get_tok_str(callee->v, NULL);
++    name = tcc_ir_callee_name(callee);
+     return ir_opt_is_pure_helper_name(name);
+   default:
+     return 0;

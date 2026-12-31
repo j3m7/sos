@@ -266,8 +266,10 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the client to read
         bool too_long;
         if (!tzbundle_next_line(&j->lines, j->line, &too_long)) {
-            if (!j->shown)
+            if (!j->shown) {
                 shell_eprintf(sh, "no zone starts with %s\n", j->prefix);
+                shell_job_failed_whole(sh);
+            }
             return list_end(j);
         }
         char *name, *rule;
@@ -283,6 +285,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
 static void list(shell_t *sh, const char *prefix) {
     if (strlen(prefix) > TZBUNDLE_NAME_MAX) {
         shell_eprintf(sh, "no zone starts with that\n");
+        shell_job_failed_whole(sh);
         return;
     }
     if (!sdcard_mount(sh))
@@ -705,7 +708,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     char src[256];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
         shell_eprintf(sh, "usage: timectl zone install --from <file>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // The bundle becomes the board's zones, and the file is removed after, wherever it is: root
@@ -716,7 +719,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     // The person's file, read as the console's shell (files_cred(): FS_ROOT).
     const fs_cred_t *who = files_cred(sh);
     uint64_t size = 0;
-    fs_err_t err = asdir_check(who, arg, src);
+    fs_err_t err = asdir_check(who, sh->cwd, arg, src);
     if (err == FS_OK)
         err = stat_given(who, src, &size);
     if (err == FS_OK && size > TZZONE_SIZE_MAX) {

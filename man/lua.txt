@@ -15,8 +15,9 @@ DESCRIPTION
     with 32 KB of heap for its stack ('mem' shows it under 'core1') and parked
     again, the memory given back, 30 s after the last script has ended; a
     script that starts while the heap is too short for the stack says so.
-    On a Pico Plus 2 W the stack is 36 KB: the interpreter runs without the
-    processor's privilege there, with only its own memory to write.
+    On a Pico Plus 2 W core 1's own stack is 12 KB, and each script brings
+    one of 32 KB: the interpreter runs without the processor's privilege
+    there, with only its own memory to write.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
@@ -27,18 +28,23 @@ DESCRIPTION
     the name being typed, 'string.fo' to 'string.format', looking into tables
     without running any of the script's code). The output goes to the shell
     that started the script, and Ctrl-C stops it, as does ending the session.
-    One script runs at a time.
 
-    Quote the code after -e with '...': the shell takes quotes, '|' and '>'
-    for itself and refuses a ';', '<' or '&' (QUOTING in 'man intro'). So:
-    lua -e 'print("hi")', and lua -e 'print(2 > 1)'. Unquoted words after -e
-    are joined with single spaces (lua -e print(1 + 1) works too). A file
-    name is one word, quoted if it holds spaces: lua 'my script.lua'.
+    One script runs at a time. On a Pico Plus 2 W it runs beside up to three
+    compiled programs ('man native'): while it waits they work, and those
+    that compute share the core evenly with it. An open prompt counts as the
+    running script. While four programs run ("core 1 has no place for another
+    script ('ps')"), or a card job such as 'sd check', none can start.
+
+    Quote the code after -e with '...': the shell takes quotes, '|', '>' and
+    ';' for itself and refuses brackets, '<' and '&' (QUOTING in 'man
+    intro'). So: lua -e 'print("hi")', and lua -e 'print(2 > 1)'. Several
+    words after -e are joined with single spaces. A file name is one word,
+    quoted if it holds spaces: lua 'my script.lua'.
 
     The words after <file> are the script's arguments: its '...', and the
     global table arg, with arg[1], arg[2], ... the words and arg[0] the
     script's own path (absolute). Always strings; a quoted word arrives
-    whole and a pattern as typed (lua count.lua *.csv gives '*.csv').
+    whole, and a pattern is the names it matches (lua count.lua *.csv).
     'ps' shows them, up to 60 characters. Without any, arg has only
     arg[0]; 'lua -e' and the prompt have no arg.
 

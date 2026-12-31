@@ -45,6 +45,14 @@ typedef struct {
     // foreground job's next step waits (as input does), so a job that keeps printing doesn't
     // fill the channel's buffer and leave a write to wait under it. NULL: never.
     bool (*out_backlog)(void *ctx);
+    // More is queued than leaves room for a long answer printed in one go (`help`), and going out: the
+    // next line waits. True whenever out_backlog is. NULL: never.
+    bool (*line_waits)(void *ctx);
+    // read(), but not held back while output is queued: for the Ctrl-C behind a line that waits. NULL: read().
+    int (*read_ahead)(void *ctx, char *buf, int len);
+    // If `c` waits in the input the channel holds: drop everything up to and including its last one and
+    // say so. For a Ctrl-C further back than the type-ahead has room for. NULL: that one waits its turn.
+    bool (*drop_to)(void *ctx, char c);
     // The wake classes (core/loopwake.h) that come when write_space() has more room: an SSH
     // session's WAKE_SSH_ROOM(slot). NULL: none, so a job short of room waits SHELL_ROOM_WAIT_US.
     uint32_t (*room_wake)(void *ctx);
@@ -92,8 +100,9 @@ typedef struct {
 #define SHELL_SCREEN   0x80    // runs only in the foreground: a full-screen program (edit, more,
                                // man), chat, logout, attach, the job commands. Refused with `&`,
                                // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
-#define SHELL_GLOB     0x100   // its argument words are paths: a pattern in one is expanded into
-                               // the names that match (docs/design/globbing.md §3.1)
+#define SHELL_GLOB     0x100   // its argument words are paths: a pattern that can't be looked up
+                               // refuses the line. In any other command it stays as typed then
+                               // (docs/design/globbing.md §3.1)
 #define SHELL_GLOB_DEST 0x200  // with SHELL_GLOB: its last path word is a destination that must
                                // match one name: cp and mv (globbing.md §3.1)
 #define SHELL_PREFIX   0x400   // a word in front of a command line, not a command: `time` (#1001).
@@ -206,6 +215,14 @@ typedef struct {
     bool ready;
 } shell_wait_t;
 
+// How a line went, as sh's $? has it: that of its last command, or of the last filter behind it.
+enum {
+    SHELL_OK = 0,
+    SHELL_FAILED = 1,           // shell_job_failed()
+    SHELL_MISUSED = 2,          // shell_job_misused(), or a line that is wrong as typed
+    SHELL_NO_COMMAND = 127,     // there is no such command
+};
+
 // What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
 // background job's is parked in its entry and swapped in around its steps, so that inside a step
 // every shell call means what it always did (§3.1); a script's line parks the outer job's
@@ -223,6 +240,11 @@ typedef struct {
     // between them and the rings that join them (shell_core.c). NULL otherwise.
     struct chain *chain;
     bool failed;                // it called shell_job_failed()
+    bool whole;                 // ... from shell_job_failed_whole(), now
+    bool misused;               // ... from shell_job_misused()
+    unsigned char status;       // SHELL_OK and its like: what && and || go by
+    bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
+                                // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
     // time_cancel: Ctrl-C stopped it (the foreground's only: never parked).
     bool timed, time_cancel;
@@ -234,6 +256,7 @@ typedef struct {
     uint32_t owner;             // the line's identity for what it holds board-wide (bigjob,
                                 // shell_job_owner()); 0: not yet
     shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
+    bool ctrl_c_first;          // shell_raw_ctrl_c_first()
     uint8_t elevated;           // the line acts as root, whoever logged in (docs/design/sudo.md §5.1):
                                 // shell_uid(). It goes with the line, never to the next one. 0: no;
                                 // else SHELL_ELEVATED or SHELL_ELEVATED_LEFT
@@ -299,6 +322,8 @@ typedef struct {
     bool tab_pressed;           // the last key was a Tab that couldn't complete: the next lists
     bool fresh;                 // this pass's input is dropped (shell_input_fresh())
     bool cut;                   // and the next one's: this one couldn't read it all
+    bool dropped;               // some was: more of it may follow, until none has come for a while
+    uint32_t dropped_us;        // the last of it, shell_now_us()
 } shell_decode_t;
 
 // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
@@ -395,6 +420,7 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
+    bool raw_full;              // shell_raw_pass_full(): no more keys for the job in this pass
     shell_ahead_t ahead;        // input typed while a job ran
     shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
     // The line running now (shell_run_job): its job, stepped by shell_poll with no prompt or
@@ -406,6 +432,7 @@ struct shell {
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     uint64_t answering_us;      // while an answer is being given: its question's started_us, or 0
     char *root_line;            // shell_run_elevated()'s, until the next pass runs it (HEAP_SHELL)
+    struct shell_list *list;    // the rest of a line of several parts (`a && b`), or NULL
     bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
@@ -571,6 +598,9 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 // its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
 // do. True if the command exists, whether it ran or was refused.
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
+// The command was found and may run: opens its line's `> file` first. False if that failed (said and
+// marked): it doesn't run. Of a chain, the first command's to do, which starts last.
+bool shell_redirect_open(shell_t *sh);
 
 // Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
 // word no command table knows, names for this shell: a script or a native program found in its user's
@@ -918,6 +948,23 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len);
 // and the ones after it read SHELL_IN_FAILED; a `tee` or `>` file of the line says it is
 // incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
 void shell_job_failed(shell_t *sh);
+// The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
+// that differs, `cat` and one of its files missing): the line fails, but all it had to write is
+// written. So the commands after it read a normal end and a file of the line isn't said to be cut.
+// One whose input was cut counts as cut too. After a shell_job_failed() of the same command it changes
+// nothing.
+static inline void shell_job_failed_whole(shell_t *sh) {
+    sh->job.whole = true;
+    shell_job_failed(sh);
+    sh->job.whole = false;
+}
+// The same for a line typed wrong for SOS, whose command did nothing: an option it doesn't have, a word
+// too many or missing, a value that isn't one. Not for a file that isn't there, no permission, memory or
+// card: those ran and failed. The command has said it and its usage (shell_eprintf()).
+static inline void shell_job_misused(shell_t *sh) {
+    sh->job.misused = true;
+    shell_job_failed(sh);
+}
 // The screen isn't for messages now: a full-screen program owns it (raw mode), or a command's
 // output is being captured for the pager (`| more`). Messages from other shells wait.
 bool shell_screen_held(const shell_t *sh);
@@ -939,6 +986,13 @@ int shell_read_bytes(shell_t *sh, void *buf, size_t len);
 // A job is running or typed-ahead input is waiting to run: the foreground's, or a background job
 // that can go on (not one paused at its held-output limit). What keeps a detached shell alive.
 bool shell_busy(const shell_t *sh);
+// From a full-screen program's key handler: it has done a pass's work. The keys not yet given to it
+// wait for the next pass, which comes at once, in the order typed. From its step: the next pass
+// gives it none before the step. A pass that has given keys for 100 ms ends so by itself.
+void shell_raw_pass_full(shell_t *sh);
+// For the running full-screen program: Ctrl-C ends it or what it does, so one typed behind keys that
+// still wait is given to it at once, and they are dropped. Off when it starts.
+void shell_raw_ctrl_c_first(shell_t *sh, bool on);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
 // KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
 void shell_raw_key(shell_t *sh, int key);
@@ -1144,6 +1198,11 @@ typedef struct shell_sub {
     unsigned depth;             // scripts around the line, this one included (1 at the prompt)
     char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
+    struct shell_list *list;    // what of `a && b; c` is left (its parts run one after another), or NULL
+    char part[24];              // the command of the part that runs, or ran last, for messages
+    bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
+    bool wrote;                 // some of the line's output went where the outer job's goes
+    bool cut;                   // ... and the line ended before that output's end
 } shell_sub_t;
 
 typedef enum {
@@ -1154,8 +1213,8 @@ typedef enum {
     SHELL_SUB_SCREEN,           // it wanted the screen (raw mode): ended
 } shell_sub_result_t;
 
-// Check a line before it is run as an inner line: it splits (quotes), doesn't end in `&`, has a
-// command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
+// Check a line, all its parts (`a && b; c`), before it is run as an inner line: it splits (quotes),
+// doesn't end in `&`, has a command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
 // `| more`) and isn't flagged SHELL_ROOT or SHELL_CONSOLE unless the shell may run those (nor
 // are any of its words). NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
 // own checks at run time still apply (the tables' flags only see the words they list). A word that
@@ -1174,8 +1233,12 @@ const char *shell_sub_check_as(unsigned granted, const char *line, char *why, si
 // `cron add` asks it, to refuse a line that would run a script by its name.
 bool shell_line_unknown_word(const char *line, char *word, size_t size);
 
-// Start `line` as an inner line of the running job (from its step or its command). s->depth is
-// the caller's to set. The line is copied into s->line.
+// Does a part of the line change the directory (`cd`)? Then a path in a later one can't be looked at yet.
+bool shell_line_cd(const char *line);
+
+// Start `line` as an inner line of the running job (from its step or its command). s->depth and
+// s->goes_on are the caller's to set. The line is copied. One of several parts (`a && b; c`) RUNS until
+// its last part has ended: each starts in a step of its own, as a line of its own.
 shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line);
 
 // One step of the inner line while it RUNS; with `cancel`, end it (Ctrl-C, kill, the session's

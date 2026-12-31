@@ -39,7 +39,8 @@
 static bool no_radio(shell_t *sh, const char *what) {
     if (board_radio_ok())
         return false;
-    shell_printf(sh, "%s: no network: the Wi-Fi chip didn't start at boot (see dmesg)\n", what);
+    shell_eprintf(sh, "%s: no network: the Wi-Fi chip didn't start at boot (see dmesg)\n", what);
+    shell_job_failed(sh);
     return true;
 }
 
@@ -144,7 +145,7 @@ static void cmd_dns(shell_t *sh, char *args) {
     } else if (strtok(NULL, " ") || !config_parse_ipv4(a, want[0]) ||
                (b && !config_parse_ipv4(b, want[1]))) {
         shell_eprintf(sh, "usage: net dns <address> [<address>] | net dns auto\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *why = config_check_dns_servers(want);
@@ -198,7 +199,7 @@ static void cmd_ip(shell_t *sh, char *args) {
         if (!slash || !g || strtok(NULL, " ") || !end || *end || p < 0 || p > 32 ||
             !config_parse_ipv4(a, addr) || !config_parse_ipv4(g, gw)) {
             shell_eprintf(sh, "usage: net ip <address>/<prefix> <gateway> | net ip auto\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         prefix = (uint8_t)p;
@@ -242,7 +243,7 @@ void net_command(shell_t *sh, char *args) {
     } else {
         shell_eprintf(sh, "usage: net | net dns [<address> [<address>] | auto] | "
                           "net ip [<address>/<prefix> <gateway> | auto]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
@@ -378,6 +379,7 @@ static void wifi_stats(shell_t *sh, bool chip) {
         n = 128;
     if (!n) {
         shell_eprintf(sh, "chip counters: %s\n", c ? "not available" : "out of memory");
+        shell_job_failed(sh);
         heap_release(HEAP_NET, c);
         return;
     }
@@ -759,7 +761,7 @@ void wifi_command(shell_t *sh, char *args) {
         shell_eprintf(sh, "usage: wifi [set|add|remove <n>|prefer <n>|connect|scan|stats [chip]|power [on|off]|\n");
         shell_eprintf(sh, "            retries [<n>|default]|mac [<address>|default]|country <XX>|worldwide|\n");
         shell_eprintf(sh, "            keepalive on|off|iovar <name> [<value>]]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 

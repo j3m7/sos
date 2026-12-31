@@ -13,6 +13,8 @@
 #include "pico/cyw43_arch.h"
 #include "pico/time.h"
 
+#include "lwip/priv/tcp_priv.h"         // tcp_process_refused_data()
+
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "net/tcpwnd.h"
@@ -22,7 +24,9 @@
 #define WAIT_US 30000000u
 // What all of the server's connections may have queued together, in lwIP's memory: MEM_SIZE counts
 // on it (config/lwipopts.h, which says what the 80 are). One has at most half, also when it is alone:
-// a client that goes away then can't stop those who come after it until its time runs out.
+// a client that goes away then can't stop those who come after it until its time runs out. Decided on
+// measurements (Pico 2 W, 2026-12): alone with all of it a download is faster, 296 KB/s against 191, but
+// with that client stalled the next one waits 13 s for its first byte, against under 0.1 s.
 #define SEG_EXTRA 80
 #define SEND_ALL (4 * (TCP_MSS + SEG_EXTRA))
 #define SEND_ONE (SEND_ALL / 2)
@@ -257,7 +261,9 @@ bool httpd_tcp_receive(void *io) {
     if (!rx)
         return false;
     cyw43_arch_lwip_begin();
-    s->rx = rx;                         // lwIP offers what it kept at its next tick, within 50 ms
+    s->rx = rx;
+    if (s->pcb && s->pcb->refused_data) // now, not at lwIP's next tick, up to 50 ms from here
+        tcp_process_refused_data(s->pcb);
     cyw43_arch_lwip_end();
     return true;
 }

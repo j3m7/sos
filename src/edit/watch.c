@@ -193,6 +193,7 @@ static void watch_free(void *self) {
 
 // No held log count: watch's header has no room for it.
 static const fsview_ops_t watch_ops = {
+    .ctrl_c_first = true,
     .key = watch_key,
     .step = watch_step,
     .resize = watch_resize,
@@ -258,7 +259,7 @@ void watch_command(shell_t *sh, int argc, char **argv) {
     if (i >= argc) {
         shell_eprintf(sh, "usage: watch [-n <seconds>] <command line>  "
                           "(quote a line with | or >)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (shell_output_piped(sh)) {

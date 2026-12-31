@@ -1,6 +1,6 @@
 # Places for services, and decompression as the first one
 
-Status (2026-12-29): **approved by the user, nothing of it is built yet.** §9 has their decisions. Code starts once a script runs beside programs ([scripts-beside-programs.md](scripts-beside-programs.md), its PR 4). Step 1 of
+Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: the first pull request of §7, `unz` and "not yet" in the callers. The rest starts once a script runs beside programs ([scripts-beside-programs.md](scripts-beside-programs.md), its PR 4). Step 1 of
 [services.md](services.md). Pico Plus 2 W only; the Pico 2 W decodes as today. Figures are marked *board*, *emulator*, *worked out* or *estimated*.
 
 ## 1. What it gives
@@ -32,7 +32,7 @@ Status (2026-12-29): **approved by the user, nothing of it is built yet.** §9 h
 - **`unz_pending()` is true** as long as an answer is owed, input is given but not used up, output is there that the caller hasn't had, or zlib holds more. So nobody takes the input's end for the data's end.
 - **The caller's input counts as taken** when core 0 has copied it into the block.
 - **An end or an error shows last.** `unz_t`'s state and reason change, and `unz_feed()` fails, only once the caller has had all output from before it, as with `gz.c`.
-- **`unz_finish()`** answers "not yet" as well while `unz_pending()` is true. If no input came since the start or the last reset, there is no answer to look at, and core 0 says "empty file" itself, as today.
+- **`unz_finish()`** is asked only once `unz_pending()` is false, so it has no "not yet". If no input came since the start or the last reset, there is no answer to look at, and core 0 says "empty file" itself, as today.
 - **`unz_reset()`** may be called at any time. It frees both output buffers, and answers to what came before are dropped: each has a number. The service answers the reset itself, with an empty answer, and new input goes into the block only after that.
 - **What callers read** from `gz_t` today they read from `unz_t`: totals, state, reason, "zeros at the end". Core 0 keeps all of these.
 
@@ -61,8 +61,8 @@ Waiting for any word but the next is a fault too. Such a service is ended. Core 
 | Caller | Today | Change |
 |---|---|---|
 | `gunzip`, `zcat` (`gzip.c`) | one piece in a pass; ends the decoder after each file | waits for core 1's wake; one service for all files of a command |
-| `tar` (`tarread.c`) | one piece in a pass; knows `TARREAD_WAIT`, for a pipe | the same answer, with core 1's wake |
-| `pkg` (over `tarread.c`) | takes `TARREAD_WAIT` for "go on" | waits as `tar` does |
+| `tar` (`tarread.c`) | one piece in a pass; knows `TARREAD_WAIT`, for a pipe | an answer of its own, `TARREAD_DECODING`: wait for core 1's wake |
+| `pkg` (over `tarread.c`) | takes what it doesn't know for "go on" | waits as `tar` does |
 | `unzip.c` | one piece in a pass; "its data ends early" if there is no input left | waits, and asks `unz_pending()` first |
 | `http.c`, for scripts that ask for gzip | up to 16 pieces in a call; input left with no output is "damaged" | "not yet" is "no data yet"; the body isn't over while `unz_pending()`. The limit for silence waits while an answer is owed; the least speed of 4 KB a minute goes on, as it stops padding without end |
 | `man install` (`man.c`) | one piece in a step | waits |

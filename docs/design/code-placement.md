@@ -1,7 +1,7 @@
 # Hot code in fixed places in flash (Plus 2 W): design note
 
 Status (2026-12-24): **decided and built** for the Plus 2 W. The Pico 2 W's link stays as it was, and
-no code moves to RAM for this, with one exception since 2026-12-30 (§5). The figures are from relinked test builds of 2026-12-24 on
+no code moves to RAM for this, with two exceptions since 2026-12-30: core 1's runner (§5) and AES (§2). The figures are from relinked test builds of 2026-12-24 on
 dev-1 (Pico 2 W, 150 MHz) and dev-3 (Pico Plus 2 W, 218 MHz, encrypted card).
 
 The times are from before the Plus 2 W read its flash faster (2026-12-29, [clocks.md](clocks.md) §10): a miss
@@ -35,7 +35,7 @@ groups; the rest of the code follows as before:
 
 - **lua**: the interpreter, strings, tables, the allocator, and the C library's and the SDK's
   functions it leans on;
-- **files**: the card, its cipher with AES's encryption table, ext4, `ls`.
+- **files**: the card, ext4, `ls`. (AES was in it until 2026-12-30.)
 
 Being first, the groups have the same addresses in every build whose hot functions are the same.
 They cost no RAM. The functions of a group are the ones with 0.3 % or more of the samples of a
@@ -83,6 +83,50 @@ SFTP download was 1.60, 1.62 and 1.70 ms in three orders of one commit, one run 
 
 After the groups the same file names the C maths library's files that only Python uses, which would go to RAM
 otherwise (micropython.md §4). They aren't hot code; an image without Python has none of them.
+
+**AES runs from RAM on the Plus 2 W** (since 2026-12-30): what it does for every block, and its tables, 8.9 KB. On a
+Pico 2 W all of it is in flash. The key and GHASH's own table are in SRAM with each key, on both.
+
+| For | Code | Tables |
+|---|---|---|
+| GCM (TLS, and SSH with GCM), both ways | 3.2 KB: `GCM_gmult_len` 2,036 bytes, `AES_encrypt_block` 790, `AES_GCM_encrypt` 440 | 1.1 KB: the encryption table 1,024, GHASH's reduction 64 |
+| XTS, reading the card | 2.1 KB: `wc_AesXtsDecrypt` 990, `AES_decrypt_block` 776, `AES_ECB_decrypt` 328, `wc_AesXtsDecryptSector` 84 | 1.3 KB: the decryption tables, 1,024 and 256 |
+| XTS, writing the card | 1.3 KB: `wc_AesXtsEncrypt` 902, `AES_ECB_encrypt` 312, `wc_AesXtsEncryptSector` 84 | none of its own |
+
+Both ways of XTS also use `AES_encrypt_block` and the encryption table, and reading `AES_ECB_encrypt`, for the tweak.
+CTR, CBC, setting a key and what runs once for each call stay in flash. The heap is 9,152 bytes smaller for it.
+
+From flash AES waits for the bus while core 1 is busy in PSRAM (psram.md, section 8.1, M4). Measured on dev-4 (2026-12-30),
+both places in one image, each figure for 16 KB on core 0. GCM is decryption; encryption has the same code for a
+block and wasn't timed, nor were short records, where what runs once for each call, still in flash, counts for more:
+
+| Core 1 | | AES-128-GCM | AES-256-GCM | XTS, writing | XTS, reading |
+|---|---|---|---|---|---|
+| Idle | flash | 6.3 ms | 7.5 ms | 4.2 ms | 4.3 ms |
+| | RAM | 6.1 ms | 7.2 ms | 4.1 ms | 4.1 ms |
+| Streaming 1 MB of PSRAM | flash | 72 ms | 86 ms | 47 ms | 49 ms |
+| | RAM | 6.2 ms | 7.4 ms | 4.2 ms | 4.2 ms |
+| Chasing pointers over 1 MB | flash | 74 ms | 88 ms | 48 ms | 49 ms |
+| | RAM | 6.2 ms | 7.3 ms | 4.1 ms | 4.1 ms |
+
+An SFTP download of 4 MB from the encrypted card, SSH with AES-128-GCM:
+
+| Beside it | AES in flash | AES in RAM |
+|---|---|---|
+| Nothing | 14.0 s | 14.1 s |
+| A Lua script that builds text, counts its words and sorts them | 28.8, 25.9 s | 16.8, 17.9 s |
+| Core 1 streaming PSRAM | 51.9 s | 19.1 s |
+
+The script did 180 and 181 rounds in its 60 seconds with AES in flash, 214 and 215 with it in RAM: both cores share the
+flash and its cache. With GCM alone in RAM the download beside the streaming took 40 s: the card's cipher is the larger part.
+
+How: the two lists in `config/ld/plus2w/` keep these functions and tables out of flash, and
+`config/ld/section_default_data.incl` puts them at the start of the code in RAM, which is write-protected (core0-mpu.md §4) and
+in front of what a script's task may read. `cmake/aes-place.cmake` checks every link, on both boards.
+The two files are built with `-O2` in every build for the Plus 2 W: with `-Og` or `-Os` the compiler leaves XTS's work for
+a block in functions of its own, in flash.
+In the files group gaps of the same size are left where AES was, 5.2 KB of flash: so in a Release
+build every other function of both groups has the address it had, and the times above still hold for them.
 
 ## 3. Keeping the list
 

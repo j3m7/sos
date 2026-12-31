@@ -82,9 +82,9 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     (void)sh;
     return job.fn == fn && job.arg == arg;
 }
-bool stub_failed;
+bool stub_failed, stub_failed_whole;
 const void *shell_job_owner(shell_t *sh) { return &sh->job; }
-void shell_job_failed(shell_t *sh) { (void)sh; stub_failed = true; }
+void shell_job_failed(shell_t *sh) { stub_failed = true; stub_failed_whole = sh->job.whole; }
 bool shell_input_piped(const shell_t *sh) { (void)sh; return stub_piped_in; }
 bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
@@ -476,12 +476,15 @@ size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *bu
     return cap;
 }
 unsigned stub_syncs;
-bool timesync_request_nts(void) { stub_syncs++; return true; }
+const char *timesync_request_nts_limited(void) { stub_syncs++; return NULL; }
 static bool clock_set;
 bool timesync_clock_set(void) { return clock_set = !clock_set; }     // both answers, in turn
 const char *fault_last(void) { return NULL; }
 bool wdog_caused_reset(void) { return false; }
 void (*stub_reboot)(void);
+const char *stub_no_restart;
+const char *updrun_no_restart(void);
+const char *updrun_no_restart(void) { return stub_no_restart; }
 void wdog_reboot(void) {
     stub_reboot();
     abort();

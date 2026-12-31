@@ -149,6 +149,27 @@ ext4_balloc_verify_bitmap_csum(struct ext4_sblock *sb,
 #define ext4_balloc_verify_bitmap_csum(...) true
 #endif
 
+bool ext4_balloc_can_be_files(struct ext4_sblock *sb, ext4_fsblk_t first,
+			      uint32_t count)
+{
+	const uint64_t blocks = ext4_sb_get_blocks_cnt(sb);
+
+	if (first <= ext4_get32(sb, first_data_block) || first >= blocks ||
+	    count > blocks - first)
+		return false;
+
+	uint32_t bgid = ext4_balloc_get_bgid_of_block(sb, first);
+	const uint32_t last =
+	    ext4_balloc_get_bgid_of_block(sb, first + count - 1);
+	if (first < ext4_balloc_get_block_of_bgid(sb, bgid) +
+			ext4_num_base_meta_clusters(sb, bgid))
+		return false;
+	while (bgid++ < last)
+		if (ext4_num_base_meta_clusters(sb, bgid))
+			return false;
+	return true;
+}
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): whether a block the bitmap
  * of group bgid shows free may be handed out. A damaged bitmap can show a
  * structure's block free; handing it out would have a file's data written
@@ -187,9 +208,9 @@ int ext4_balloc_free_block(struct ext4_inode_ref *inode_ref, ext4_fsblk_t baddr)
 	struct ext4_sblock *sb = &fs->sb;
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): only a block of the
-	 * volume's data area can be freed; another number is damage. */
-	if (baddr <= ext4_get32(sb, first_data_block) ||
-	    baddr >= ext4_sb_get_blocks_cnt(sb))
+	 * volume's data area can be freed, and none of the log's, which are in
+	 * use as well; another number is damage. */
+	if (!ext4_fs_can_be_blocks(inode_ref, baddr, 1))
 		return EIO;
 
 	uint32_t bg_id = ext4_balloc_get_bgid_of_block(sb, baddr);
@@ -290,9 +311,7 @@ int ext4_balloc_free_blocks(struct ext4_inode_ref *inode_ref,
 	 * ext4_balloc_free_block(), the whole run inside the data area. */
 	if (count == 0)
 		return EOK;
-	if (first <= ext4_get32(sb, first_data_block) ||
-	    first >= ext4_sb_get_blocks_cnt(sb) ||
-	    count > ext4_sb_get_blocks_cnt(sb) - first)
+	if (!ext4_fs_can_be_blocks(inode_ref, first, count))
 		return EIO;
 
 	/* Compute indexes */
@@ -430,6 +449,13 @@ int ext4_balloc_alloc_block(struct ext4_inode_ref *inode_ref,
 	uint64_t free_blocks;
 	int r;
 	struct ext4_sblock *sb = &inode_ref->fs->sb;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the goal is a hint. The
+	 * block after the volume's last one, or one that a sparse file's
+	 * numbers lead to, is no error: the search starts at the front. */
+	if (goal < ext4_get32(sb, first_data_block) ||
+	    goal >= ext4_sb_get_blocks_cnt(sb))
+		goal = ext4_get32(sb, first_data_block);
 
 	/* Load block group number for goal and relative index */
 	uint32_t bg_id = ext4_balloc_get_bgid_of_block(sb, goal);
@@ -667,6 +693,14 @@ int ext4_balloc_try_alloc_block(struct ext4_inode_ref *inode_ref,
 
 	struct ext4_fs *fs = inode_ref->fs;
 	struct ext4_sblock *sb = &fs->sb;
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): nor is one outside the
+	 * volume, the block after its last one. */
+	if (baddr < ext4_get32(sb, first_data_block) ||
+	    baddr >= ext4_sb_get_blocks_cnt(sb)) {
+		*free = false;
+		return EOK;
+	}
 
 	/* Compute indexes */
 	uint32_t block_group = ext4_balloc_get_bgid_of_block(sb, baddr);

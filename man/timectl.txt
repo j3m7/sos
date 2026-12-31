@@ -33,14 +33,16 @@ DESCRIPTION
     failed attempt and when it is retried, the server and the periodic
     setting.
 
-    'timectl sync' syncs the clock and the RTC from NTS now. The board also
-    syncs by itself when the RTC has no valid time or disagrees with the floor
-    at boot (see below; retrying with doubling delays), once more after a sync
-    that set a clock with no time, and periodically if
-    'timectl auto <hours>' (1 to 720; default off) is set: one interval after
-    the last successful sync, or after boot if there has been none. A
-    correction of more than 5 minutes is logged as a warning. 'timectl sync
-    sntp' does one plain, unauthenticated SNTP sync on request.
+    'timectl sync' syncs the clock and the RTC from NTS now. Without root,
+    and from scripts, it is refused for 5 minutes after one they started.
+    The board also syncs by itself when the RTC has no valid time or
+    disagrees with the floor at boot (see below; retrying with doubling
+    delays), once more after a sync that set a clock with no time, and
+    periodically if 'timectl auto <hours>' (1 to 720; default off) is set:
+    one interval after the last successful sync, or after boot if there has
+    been none. A correction of more than 5 minutes is logged as a warning.
+    'timectl sync sntp' does one plain, unauthenticated SNTP sync on
+    request.
 
     NTS goes over Wi-Fi whatever 'route' says, as the WireGuard tunnel waits
     for the time. 'timectl sync sntp' can't, and is refused while the default
@@ -52,7 +54,8 @@ DESCRIPTION
         2031-03-02 10:11:12 UTC (from rtc, not verified since boot)
 
     NTS checks certificate dates whenever the clock is set. If the key
-    exchange is refused on certificate dates alone and the clock isn't
+    exchange is refused on certificate dates alone, or for want of a root
+    while one of 'tls roots' is left out for its dates, and the clock isn't
     verified, the sync tries once more at once with dates unchecked (the
     signatures and the host name are still checked), and logs it:
 

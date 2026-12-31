@@ -77,7 +77,7 @@ static bool check_step(shell_t *sh, void *arg, bool cancel) {
         shell_job_ready(sh);
         return true;
     }
-    httpd_file_close(&c->f);            // the list, if it is one
+    httpd_file_close(&c->f);            // the file or the list, left open
     if (cancel) {
         check_end(c);
         return false;
@@ -185,6 +185,7 @@ static void at_boot(shell_t *sh, bool on) {
 static void reload(shell_t *sh) {
     if (!httpd_running()) {
         shell_eprintf(sh, "httpd: not running: it reads the rules when it starts\n");
+        shell_job_failed(sh);
         return;
     }
     const char *why = httpd_reload();
@@ -215,7 +216,7 @@ static void httpd_command(shell_t *sh, int argc, char **argv) {
     bool boot = on || !strcmp(sub, "off");
     if (argc != 2 || (!start && !boot && !again && strcmp(sub, "stop"))) {
         shell_eprintf(sh, "usage: httpd [start | stop | on | off | reload | check <url path>]  (man httpd)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_require_root(sh))

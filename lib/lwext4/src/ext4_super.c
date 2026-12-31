@@ -50,7 +50,11 @@
 
 uint32_t ext4_block_group_cnt(struct ext4_sblock *s)
 {
-	uint64_t blocks_count = ext4_sb_get_blocks_cnt(s);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the groups begin at
+	 * first_data_block, 1 with 1 KB blocks. Counted from 0, a volume whose last
+	 * group is whole had a group more than it has descriptors. */
+	uint64_t blocks_count = ext4_sb_get_blocks_cnt(s) -
+				ext4_get32(s, first_data_block);
 	uint32_t blocks_per_group = ext4_get32(s, blocks_per_group);
 
 	uint32_t block_groups_count = (uint32_t)(blocks_count / blocks_per_group);
@@ -65,12 +69,14 @@ uint32_t ext4_blocks_in_group_cnt(struct ext4_sblock *s, uint32_t bgid)
 {
 	uint32_t block_group_count = ext4_block_group_cnt(s);
 	uint32_t blocks_per_group = ext4_get32(s, blocks_per_group);
-	uint64_t total_blocks = ext4_sb_get_blocks_cnt(s);
+	uint64_t total_blocks = ext4_sb_get_blocks_cnt(s) -
+				ext4_get32(s, first_data_block);
 
 	if (bgid < block_group_count - 1)
 		return blocks_per_group;
 
-	return (uint32_t)(total_blocks - ((block_group_count - 1) * blocks_per_group));
+	return (uint32_t)(total_blocks -
+			  (uint64_t)(block_group_count - 1) * blocks_per_group);
 }
 
 uint32_t ext4_inodes_in_group_cnt(struct ext4_sblock *s, uint32_t bgid)
@@ -191,8 +197,8 @@ static bool ext4_sb_check_geometry(struct ext4_sblock *s)
 		return false;
 
 	/* Same rounding as ext4_block_group_cnt() */
-	groups = blocks_count / blocks_per_group;
-	if (blocks_count % blocks_per_group)
+	groups = (blocks_count - first_data_block) / blocks_per_group;
+	if ((blocks_count - first_data_block) % blocks_per_group)
 		groups++;
 	if (groups > UINT32_MAX)
 		return false;
@@ -355,10 +361,10 @@ uint32_t ext4_num_base_meta_clusters(struct ext4_sblock *s,
 
 	uint32_t clustersize = 1024 << ext4_get32(s, log_cluster_size);
 	uint32_t cluster_ratio = clustersize / ext4_sb_get_block_size(s);
-	uint32_t v =
-	    (num + cluster_ratio - 1) >> ext4_get32(s, log_cluster_size);
 
-	return v;
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): it was shifted by the
+	 * cluster size's exponent, not the ratio's. */
+	return (num + cluster_ratio - 1) / cluster_ratio;
 }
 
 /**

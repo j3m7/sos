@@ -48,6 +48,7 @@ combos=(
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"
+    "minsize-test:--preset minsize -DSOS_TEST_COMMANDS=ON"  # the test commands optimised, without the stack trace's flags
     # "--features-of <preset>" stands for that preset's SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER
     # values, read
     # from CMakePresets.json at each run (the -U below would drop them if the preset itself were
@@ -63,15 +64,13 @@ combos=(
     "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
-    # The Pico 2 W with update slots (docs/design/ota.md §3), which hold only a small image.
-    "pico2w-ota:--preset minsize --features-of pico2w-ota"
+    # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them
+    # (#2058 has what it needs to come back). The Plus 2 W's builds have the slots.
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
     "permanent:-DSOS_PERMANENT_COMMANDS=ON"
     # With the test commands too (what only both bring, `crash keymode` for one) where there is room: the image for
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
-    "permanent-ota:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON"
-    "pico2w-ota-test:--preset minsize --features-of pico2w-ota -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
@@ -253,6 +252,19 @@ if ! { tools/build-dir.sh build-tests && cmake -S tests -B build-tests -G Ninja 
     exit 1
 fi
 
+# How much of its update slot an image leaves (cmake/image-fits.cmake), and a warning, no failure, when it is little:
+# the next change to the firmware may not fit.
+slot_low_kb=8
+slot_room() {
+    local free
+    free=$(sed -n 's/^image: .* of an update slot (\([0-9]*\) KB free)$/\1/p' "$2" | tail -1)
+    [[ -n $free ]] || return 0
+    printf '%-20s %s KB of its update slot free\n' "" "$free"
+    if ((free < slot_low_kb)); then
+        echo "${GITHUB_ACTIONS:+::warning::}features: $1 has only $free KB of its update slot left"
+    fi
+}
+
 printf '%-20s %10s %8s  %s\n' combination text bss features
 for entry in "${combos[@]}"; do
     name=${entry%%:*}
@@ -285,12 +297,14 @@ for entry in "${combos[@]}"; do
     features=$(sed -n 's/^-- SOS features: //p' "$log" | tail -1)
     if ! cmake --build "$dir" --target sos >>"$log" 2>&1; then
         printf '%-20s build failed: %s\n' "$name" "$log"
+        grep -A4 'The image is too large' "$log" || true
         failed=1
         continue
     fi
     warnings=$(grep -c 'warning:' "$log" || true)
     read -r text _ bss _ < <(arm-none-eabi-size "$dir/sos.elf" | tail -1)
     printf '%-20s %10s %8s  %s\n' "$name" "$text" "$bss" "$features"
+    slot_room "$name" "$log"
     if ! "$shape" "$dir/sos.bin" || ! tools/sign-cross.sh "$sign_host" "${PICOTOOL:-picotool}" "$dir"; then
         failed=1
     elif ((warnings)); then

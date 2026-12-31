@@ -71,10 +71,15 @@ typedef struct {
 #endif
 
 // The most pieces of data that the calls into wolfSSL take from a connection in one pass of the main
-// loop (io_recv()), not counting those that brought the caller data: a record is two, its header and
-// the rest, or more if it is still arriving. Then they return with what there is, and the next pass
-// carries on where they stopped (step_begin(), step_end()).
-#define TLS_PASS_TAKES 16
+// loop (io_recv()): a record is two, its header and the rest, or more if it is still arriving. Then
+// they return with what there is, and the next pass carries on where they stopped (step_begin(),
+// step_end()). Those that brought the caller data are counted against TLS_PASS_DATA_TAKES first, so a
+// download gets more of them: 32 whole records in all.
+#define TLS_PASS_TAKES      16
+#define TLS_PASS_DATA_TAKES 48
+// And the most bytes, as decrypting takes its time by the byte: four whole records of the largest
+// size, with what the pass before had of the first. More than the receive buffer holds.
+#define TLS_PASS_BYTES      65536
 
 #define TLS_HOST_MAX  63
 #define TLS_ALPN_MAX  31
@@ -102,8 +107,10 @@ struct tls_conn {
     struct tcp_pcb *pcb;
     ssh_ringbuffer_t rx;            // TCP payload not yet taken by wolfSSL; rx_window bytes
     uint32_t rx_window;             // the TCP receive window (net/tcpwnd.h)
-    uint32_t takes_pass;            // the pass (loop_pass_now()) that takes_left is for
+    uint32_t takes_pass;            // the pass (loop_pass_now()) that the next three are for
+    uint32_t bytes_left;            // what io_recv() may still take in it (TLS_PASS_BYTES)
     uint8_t takes_left;             // io_recv() calls that may still have data from it (TLS_PASS_TAKES)
+    uint8_t data_takes_left;        // how many of them bringing data may still be given back
     uint8_t takes_were;             // takes_left as the running step began
     bool took_all;                  // the running step asked for more than that
 
@@ -117,6 +124,7 @@ struct tls_conn {
     bool relax_dates;               // tls_opts_t.relax_dates (honoured for TLS_SYSTEM only)
     bool tls13_only;                // tls_opts_t.tls13_only: no TLS 1.2 for this one (NTS-KE)
     bool over_wifi;                 // tls_opts_t.over_wifi
+    bool roots_undated;             // a root was left out for its own dates (tls_trust_load())
     bool refused_dates, refused_other;  // verify_cb() refused a certificate: on dates, otherwise
 
     WOLFSSL_CTX *ctx;
@@ -169,6 +177,9 @@ static void fail(tls_conn_t *c, const char *fmt, ...) {
     vsnprintf(c->error, sizeof(c->error), fmt, ap);
     va_end(ap);
     c->state = TLS_FAILED;
+    // No handshake follows: its roots go now, not when the owner closes it.
+    if (c->ctx)
+        wolfSSL_CTX_UnloadCAs(c->ctx);
 }
 
 // The words are tls_errtext.c's. A fatal alert is told by what the server sent, which wolfSSL
@@ -285,7 +296,7 @@ static void tcp_err_cb(void *arg, err_t err) {
 static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     (void)ssl;
     tls_conn_t *c = ctx;
-    if (!c->takes_left) {
+    if (!c->takes_left || !c->bytes_left) {
         c->took_all = true;
         return WOLFSSL_CBIO_ERR_WANT_READ;
     }
@@ -305,11 +316,14 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     }
     if (n > (size_t)sz)
         n = (size_t)sz;
+    if (n > c->bytes_left)
+        n = c->bytes_left;
     ssh_ringbuffer_read(&c->rx, (uint8_t *)buf, n);
     if (c->pcb)
         tcp_recved(c->pcb, (u16_t)n);           // n <= rx size < 64K
     cyw43_arch_lwip_end();
     c->takes_left--;
+    c->bytes_left -= (uint32_t)n;
 #ifdef SOS_TLS_PROFILE
     c->prof.bytes += (uint32_t)n;
 #endif
@@ -317,24 +331,34 @@ static int io_recv(WOLFSSL *ssl, char *buf, int sz, void *ctx) {
     return (int)n;
 }
 
-// Around each call into wolfSSL that reads: they take TLS_PASS_TAKES pieces at most in a pass. If one
+static void takes_begin(tls_conn_t *c, uint32_t pass) {
+    c->takes_pass = pass;
+    c->takes_left = TLS_PASS_TAKES;
+    c->data_takes_left = TLS_PASS_DATA_TAKES;
+    c->bytes_left = TLS_PASS_BYTES;
+}
+
+// Around each call into wolfSSL that reads: what they take in a pass is limited (TLS_PASS_TAKES). If one
 // wanted more, no event will come for what has arrived already, so the step wakes the loop itself.
 static void step_begin(tls_conn_t *c) {
     uint32_t pass = loop_pass_now();
-    if (c->takes_pass != pass) {
-        c->takes_pass = pass;
-        c->takes_left = TLS_PASS_TAKES;
-    }
+    if (c->takes_pass != pass)
+        takes_begin(c, pass);
     c->takes_were = c->takes_left;
     c->took_all = false;
 }
 
-// `data`: the call gave its caller some. The record that it was in doesn't count, so a caller may read
-// as much as there is, but the records without data between do.
+// `data`: the call gave its caller some. The record that it was in is given back while there is an
+// allowance for that; the records without data before it aren't.
 static void step_end(tls_conn_t *c, bool data) {
     unsigned took = (unsigned)(c->takes_were - c->takes_left);     // 0: it was in wolfSSL's buffer
-    if (data)
-        c->takes_left = (uint8_t)(c->takes_left + (took < 2 ? took : 2));
+    if (data) {
+        unsigned back = took < 2 ? took : 2;
+        if (back > c->data_takes_left)
+            back = c->data_takes_left;
+        c->data_takes_left = (uint8_t)(c->data_takes_left - back);
+        c->takes_left = (uint8_t)(c->takes_left + back);
+    }
     if (c->took_all)
         loop_wake(WAKE_NET);
 }
@@ -636,7 +660,10 @@ static int verify_cb(int preverify, WOLFSSL_X509_STORE_CTX *store) {
         ok = 1;
     }
     if (!ok && verifying) {
-        if (date_error)
+        // For the system's connection, a server without a root while one was left out for its dates
+        // counts as refused on dates: the clock may be what is wrong. It is refused all the same.
+        if (date_error || (store->error == ASN_NO_SIGNER_E && verifying->use == TLS_SYSTEM &&
+                           verifying->roots_undated))
             verifying->refused_dates = true;
         else
             verifying->refused_other = true;
@@ -732,9 +759,12 @@ static bool setup_session(tls_conn_t *c) {
     bool waived = tls_dates_waived(c->use, timesync_clock_set(), c->relax_dates);
     c->stats.dates_unchecked = waived;
     const char *unused;
-    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what, &unused);
+    int r = tls_trust_load(c->ctx, c->extra_root, c->extra_root_len, waived, &what, &unused,
+                           &c->roots_undated);
     c->stats.roots_unused = c->extra_root ? NULL : unused;
     if (r != WOLFSSL_SUCCESS) {
+        // No built-in root is in its dates (a build without a card).
+        c->stats.dates_refused = c->use == TLS_SYSTEM && c->roots_undated && tls_root_undated(r);
         wolf_error(c, what, r);
         return false;
     }
@@ -779,6 +809,7 @@ static void handshake_step(tls_conn_t *c) {
     uint64_t t0 = time_us_64();
     verifying = c;
     step_begin(c);
+    uint32_t refused = cryptoheap_refused();
     int r = wolfSSL_connect(c->ssl);
     step_end(c, false);
     verifying = NULL;
@@ -811,6 +842,11 @@ static void handshake_step(tls_conn_t *c) {
                 group ? group : "?", (unsigned)c->stats.heap_peak,
                 (unsigned)c->stats.largest_block);
         c->state = TLS_READY;
+        // The roots, and what the server's chain added to them, have done their work: nothing
+        // checks a certificate after the handshake (no renegotiation, no resumption, no
+        // certificate request later: config/user_settings.h). About 11 KB for tools/root-bundle.sh's
+        // 24 roots, in SRAM on every board.
+        wolfSSL_CTX_UnloadCAs(c->ctx);
 #ifdef SOS_TLS_PROFILE
         prof_report(c, "done");
 #endif
@@ -826,6 +862,14 @@ static void handshake_step(tls_conn_t *c) {
         loop_wake(WAKE_NET);
     if (err == WOLFSSL_ERROR_WANT_READ || err == WOLFSSL_ERROR_WANT_WRITE || err == WC_PENDING_E)
         return;
+    if (cryptoheap_refused() != refused) {
+        // wolfSSL has other errors for some of these, a bad certificate among them. The certificate
+        // may not have been checked to the end, so nothing is said about it.
+        err = MEMORY_E;
+        c->stats.no_memory = true;
+        c->stats.untrusted = false;
+        c->stats.dates_refused = false;
+    }
     wolf_error(c, "TLS handshake", err);
 #ifdef SOS_TLS_PROFILE
     prof_report(c, "failed");
@@ -876,8 +920,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
     c->deadline_us = time_us_64() + (uint64_t)timeout_ms * 1000;
     c->heap_base = cryptoheap_in_use();
     c->state = TLS_RESOLVING;
-    c->takes_pass = loop_pass_now();
-    c->takes_left = TLS_PASS_TAKES;
+    takes_begin(c, loop_pass_now());
     if (strlen(host) > TLS_HOST_MAX || (alpn && strlen(alpn) > TLS_ALPN_MAX)) {
         fail(c, "host name or ALPN too long");
         return c;

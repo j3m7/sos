@@ -56,6 +56,10 @@ fs_err_t owners_write(const uint8_t id[OWNERS_ID_LEN]);
 // or one that can't be read).
 fs_owners_t owners_read(const uint8_t *ours);
 
+// Why the last owners_mount() couldn't read /sys/owners: FS_OK when it could, or there is no
+// file. Then the card is FS_OWNERS_OTHER to the layer, though nothing says it is another's.
+fs_err_t owners_unread(void);
+
 // The mount's part (sdcard.c, right after the layer mounts): owners_read(), the layer told, and
 // on an adopted card the repair, the users' directories and the sweep. `say` gets each line for
 // the log (NULL: nothing said). Returns what the card is.
@@ -122,6 +126,18 @@ owners_adopt_result_t owners_adopt(const fs_cred_t *who, const uint8_t *ours,
                                    const owners_user_t *users, unsigned n,
                                    owners_cron_off_fn cron_off, stage_say_fn say, void *arg,
                                    owners_adopt_report_t *rep);
+
+// `sd adopt lost`: owners_adopt() for a card whose file the mount found and which is now gone or
+// can't be read. owners_adopt() refuses such a card and names this. A card the mount found no file
+// on is refused by both.
+owners_adopt_result_t owners_adopt_lost(const fs_cred_t *who, const uint8_t *ours,
+                                        const owners_user_t *users, unsigned n,
+                                        owners_cron_off_fn cron_off, stage_say_fn say, void *arg,
+                                        owners_adopt_report_t *rep);
+// Before the question: the refusal owners_adopt_lost() would give, said; else OWNERS_ADOPT_DONE,
+// with the homes and the top of the card said.
+owners_adopt_result_t owners_adopt_lost_show(const fs_cred_t *who, const uint8_t *ours,
+                                             stage_say_fn say, void *arg);
 
 // /home/<name> into `out` (`cap` bytes).
 void owners_home(const char *name, char *out, size_t cap);

@@ -81,6 +81,10 @@ void fs_table_give_way(fs_key_t key);
 // count; revoked ones never read it again, and yielding ones don't count.
 bool fs_table_busy(fs_key_t key);
 
+// Whether any reader, of any kind, still has a handle on the file: its entry stays until the last
+// of them closes.
+bool fs_table_held(fs_key_t key);
+
 // The readers that fs_table_busy() counts, and whether the file has a writer: whether taking some
 // of them (fs_table_take()) is enough for a change to go ahead.
 unsigned fs_table_readers(fs_key_t key);

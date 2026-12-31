@@ -44,6 +44,10 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_end(ap);
 }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
+static bool pass_full;                      // shell_raw_pass_full(), until the step
+void shell_raw_pass_full(shell_t *sh) { (void)sh; pass_full = true; }
+static bool ctrl_c_first;                   // shell_raw_ctrl_c_first()
+void shell_raw_ctrl_c_first(shell_t *sh, bool on) { (void)sh; ctrl_c_first = on; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;
@@ -71,9 +75,14 @@ bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
     return false;
 }
 bool fsterm_resized(fsterm_t *t, int key) { (void)t; (void)key; return false; }
+static int size_rows;                       // the size KEY_CURSOR_POS answers (0: no answer)
 bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
-    (void)sh; (void)t; (void)key; (void)rows; (void)cols;
-    return false;
+    (void)sh; (void)t;
+    if (key != KEY_CURSOR_POS || !size_rows)
+        return false;
+    *rows = size_rows;
+    *cols = 80;
+    return true;
 }
 bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
     (void)sh; (void)t;
@@ -85,7 +94,11 @@ void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
     static char out[65536];
     while (!screen_drawn(scr)) {
         size_t n = screen_draw(scr, out, sizeof(out));
+        if (!n && scr->pause)
+            return;                         // the view's share of the pass is drawn
         CHECK(n > 0);
+        if (!n)
+            return;
         t_feed(out, n);
     }
 }
@@ -122,6 +135,15 @@ void *__wrap_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n
 static shell_t sh;
 static bool running;
 
+// Bytes read from the file (fs_read() is wrapped at link time, tests/CMakeLists.txt).
+static size_t read_bytes;
+fs_err_t __real_fs_read(fs_file_t *f, void *buf, size_t len, size_t *got);
+fs_err_t __wrap_fs_read(fs_file_t *f, void *buf, size_t len, size_t *got);
+fs_err_t __wrap_fs_read(fs_file_t *f, void *buf, size_t len, size_t *got) {
+    read_bytes += len;
+    return __real_fs_read(f, buf, len, got);
+}
+
 // --- helpers -----------------------------------------------------------------------------------
 
 #define LINES 60
@@ -156,6 +178,8 @@ static void reset(void) {
     mounted = true;
     holds = 0;
     no_block = no_window = false;
+    pass_full = false;
+    size_rows = 0;
     cred = &FS_USER;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
@@ -298,6 +322,87 @@ TEST(a_search_takes_the_keys_and_ctrl_c_stops_it) {
     CHECK(!job(&sh, job_arg, true));
 }
 
+// 256 page keys at once on a long run without '\n': each pass of the main loop takes what its share
+// of reading allows, and they all arrive in order.
+TEST(page_keys_on_a_long_run_are_taken_over_passes) {
+    enum { SIZE = 900 * 1024, LINES_IN = SIZE / PAGER_LINE_MAX + 1, ROWS = 23, KEYS = 256 };
+    reset();
+    char *text = malloc(SIZE);
+    CHECK(text != NULL);
+    memset(text, 'A', SIZE);
+    CHECK_EQ(fs_mem_put(MSG, text, SIZE), FS_OK);
+    free(text);
+    more();
+    pass();
+    CHECK(ctrl_c_first);                        // Ctrl-C leaves: it overtakes keys that wait
+    static int in[KEYS];
+    long want = 0;                              // the top line the keys lead to
+    const long stop = LINES_IN - ROWS;
+    for (int i = 0; i < KEYS; i++) {
+        in[i] = "  b j k b"[(i * 7 + i / 9) % 9];
+        if (in[i] == ' ' || in[i] == 'b' || in[i] == 'j' || in[i] == 'k') {
+            want += in[i] == ' ' ? ROWS : in[i] == 'b' ? -ROWS : in[i] == 'j' ? 1 : -1;
+            want = want < 0 ? 0 : want > stop ? stop : want;
+        }
+    }
+    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;    // view_t starts with it
+    size_t at = 0, most = 0;
+    int passes = 0;
+    pass_full = false;
+    while (running && passes++ < 20000 && (at < KEYS || pager_keys_wait(pg))) {
+        size_t before = read_bytes;
+        while (!pass_full && at < KEYS)         // as poll_raw(): keys, then the step
+            job_key(&sh, in[at++], job_arg);
+        pass_full = false;
+        pass();
+        if (read_bytes - before > most)
+            most = read_bytes - before;
+    }
+    CHECK_EQ(at, KEYS);
+    CHECK(!pager_keys_wait(pg));
+    CHECK(most <= 2 * (PAGER_PASS_READ + 2 * PAGER_WINDOW));
+    CHECK_EQ(pg->top_line, want);
+    CHECK_EQ(pg->top, (size_t)want * PAGER_LINE_MAX);
+    CHECK(!job(&sh, job_arg, true));
+}
+
+// A size answer that leaves the pager work to do (a taller terminal, the view past the new end):
+// the key behind it in the same pass waits for that, and isn't lost.
+TEST(a_key_behind_a_size_answer_waits_for_the_resize) {
+    enum { SIZE = 900 * 1024, LINES_IN = SIZE / PAGER_LINE_MAX + 1 };
+    reset();
+    char *text = malloc(SIZE);
+    CHECK(text != NULL);
+    memset(text, 'A', SIZE);
+    CHECK_EQ(fs_mem_put(MSG, text, SIZE), FS_OK);
+    free(text);
+    more();
+    pass();
+    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;
+    for (int i = 0; i < 100 && (i < 2 || pager_keys_wait(pg)); i++) {
+        if (i == 0)
+            job_key(&sh, 'G', job_arg);
+        pass_full = false;
+        pass();
+    }
+    for (int i = 0; i < 100 && (pager_busy(pg) || pager_keys_wait(pg)); i++)
+        pass();
+    CHECK_EQ(pg->top_line, LINES_IN - 23);
+    size_rows = 50;
+    t_reset(50, 80);
+    pass_full = false;
+    job_key(&sh, KEY_CURSOR_POS, job_arg);
+    CHECK(pass_full);                       // so poll_raw() keeps what follows
+    for (int i = 0; i < 100 && (i < 1 || pager_keys_wait(pg)); i++) {
+        pass_full = false;
+        pass();
+    }
+    CHECK_EQ(pg->top_line, LINES_IN - 49);
+    key('k');
+    CHECK_EQ(pg->top_line, LINES_IN - 50);
+    CHECK(!job(&sh, job_arg, true));
+}
+
 #ifdef SOS_MORE_PSRAM
 // --- over a PSRAM pool, as on the Plus 2 W (test_more_psram; psram.md §5, #1162, #1167) -----
 
@@ -396,6 +501,8 @@ TEST_MAIN(
     RUN(no_memory_is_said_and_everything_is_given_back);
     RUN(the_session_ending_gives_everything_back);
     RUN(a_search_takes_the_keys_and_ctrl_c_stops_it);
+    RUN(page_keys_on_a_long_run_are_taken_over_passes);
+    RUN(a_key_behind_a_size_answer_waits_for_the_resize);
 #ifdef SOS_MORE_PSRAM
     RUN(more_reads_a_file_into_a_window_in_the_pool);
     RUN(a_full_pool_puts_the_window_in_sram);
@@ -405,6 +512,8 @@ TEST_MAIN(
     CHECK(psheap_init(region, POOL));
     RUN(more_shows_the_file_and_q_leaves);
     RUN(a_search_takes_the_keys_and_ctrl_c_stops_it);
+    RUN(page_keys_on_a_long_run_are_taken_over_passes);
+    RUN(a_key_behind_a_size_answer_waits_for_the_resize);
     psheap_reset_for_test();
 #endif
 )

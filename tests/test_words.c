@@ -438,6 +438,68 @@ TEST(at_agrees_with_split) {
     }
 }
 
+// The parts of `line`, joined as [part]op[part]...
+static const char *parts(const char *line) {
+    static char out[400];
+    static const char *const ops[] = {"", ";", "&&", "||"};
+    size_t at = 0, end, next, n = 0;
+    words_op_t op;
+    do {
+        op = words_part(line, at, &end, &next);
+        n += (size_t)snprintf(out + n, sizeof(out) - n, "[%.*s]%s", (int)(end - at), line + at, ops[op]);
+        at = next;
+    } while (op != WORDS_LAST);
+    return out;
+}
+
+TEST(a_line_falls_into_its_parts) {
+    static const char *const t[][2] = {
+        {"a", "[a]"}, {"a;b", "[a];[b]"}, {"a && b||c ;", "[a ]&&[ b]||[c ];[]"}, {"a|b&&c", "[a|b]&&[c]"},
+        {"a ';' b", "[a ';' b]"}, {"a \";&&\" b; c", "[a \";&&\" b];[ c]"}, {"a \\; b", "[a \\; b]"},
+        {"a \"\\\";\";b", "[a \"\\\";\"];[b]"}, {"a &", "[a &]"}, {"a 'open; b", "[a 'open; b]"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        CHECK(!strcmp(parts(t[i][0]), t[i][1]));
+}
+
+TEST(a_comment_starts_at_a_word) {
+    static const struct { const char *line; size_t at; } t[] = {
+        {"# all", 0}, {"a # b", 2}, {"a#b", 3}, {"a;#b", 2}, {"a '#' b", 7}, {"a \\# b", 6}, {"a ''# b", 7},
+        {"a \"x\"#y #z", 8}, {"", 0},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        CHECK_EQ(words_comment(t[i].line), t[i].at);
+}
+
+TEST(what_a_list_may_be) {
+    static const char *const good[] = {
+        "", "a", "a;", "a && b", "a||b", "a; b &", "a | b && c > d", "a > b; c", "echo '(' \\) \"if\"", "echo if ! {",
+        "a &", "&", "iffy; testing; !x", "a '&& ||' b", "a \"it\\\"s\"; b", "a 2 > b", "echo done; ls",
+    };
+    static const struct { const char *line, *why; } bad[] = {
+        {";", "; needs"}, {"a ;; b", "; needs"}, {"; a", "; needs"}, {"a &&", "each side"}, {"&& a", "each side"},
+        {"a || ; b", "; needs"}, {"a || && b", "each side"}, {"a |||b", "| needs"}, {"a | && b", "after it"},
+        {"a >; b", "after it"}, {"a > && b", "after it"}, {"(a; b)", "( and )"}, {"echo x (y)", "( and )"},
+        {"a && b &", "background"}, {"a; b || c &", "background"}, {"a & b", "only at the end"}, {"a&", "only at the end"},
+        {"if a; then b", "if, for"}, {"a || { b; }", "if, for"}, {"! a", "if, for"}, {"a; [ -f x ]", "if, for"},
+        {"a; test -f x", "if, for"}, {"a < b", "< isn't"}, {"a 2> b", "a number"}, {"a >&2", ">& isn't"},
+        {"a 'b", "unmatched"}, {"a \"b\\\"", "unmatched"}, {"a; b '", "unmatched"}, {"a \\", "ends in"},
+        {"a | &", "after it"},
+    };
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        const char *why = words_list_check(good[i]);
+        if (why)
+            fprintf(stderr, "  %s: %s\n", good[i], why);
+        CHECK(!why);
+    }
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        const char *why = words_list_check(bad[i].line);
+        if (!why || !strstr(why, bad[i].why))
+            fprintf(stderr, "  %s: %s\n", bad[i].line, why ? why : "(taken)");
+        CHECK(why && strstr(why, bad[i].why));
+    }
+}
+
 TEST_MAIN(
     RUN(refuses_the_operators_it_doesnt_have);
     RUN(puts_words_back_into_a_line);
@@ -450,4 +512,7 @@ TEST_MAIN(
     RUN(join_gives_the_arguments_single_spaced);
     RUN(at_reports_the_word_at_the_cursor);
     RUN(at_agrees_with_split);
+    RUN(a_line_falls_into_its_parts);
+    RUN(a_comment_starts_at_a_word);
+    RUN(what_a_list_may_be);
 )

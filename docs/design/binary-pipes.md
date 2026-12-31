@@ -327,6 +327,12 @@ command left running, every ring and stage freed) and no half-written file goes 
   report. Every command *after* it gets `SHELL_IN_FAILED` from `shell_read_in()` once its ring
   is empty, and ends as on a read error: it deletes its `.part` and says so. The filters after
   the last command are closed without `end()`.
+- **A command ends with a bad result, its output written to the end** (`sha256sum -c` and a file that
+  differs, `cat` and one of its files missing, a script's own error (not one killed or cut off), a program's exit status; `shell_job_failed_whole()`,
+  2026-12-30): the line has failed, as on Linux, but for the other commands and files it ended
+  cleanly: the next command reads a normal end, and no file is said to be incomplete. Not so when its own
+  input was cut, and one that fails at its start with nothing written still stops the line (#878). The `>` file of
+  a script or of `make` is cut only if the line that failed was writing to it and was cut itself.
 - **A command ends cleanly**: the next one gets `SHELL_IN_END` after the last byte. A consumer
   that ends while its producer still runs (`... | head 3` is a filter, but `tar t` stops at the
   archive's end marker) cancels the commands before it silently, unless a `tee`/`>` stage
@@ -366,14 +372,18 @@ command left running, every ring and stage freed) and no half-written file goes 
 **Partial `>` and `tee` files.** These are written in place, not through a `.part`, so
 `ping x | tee log` stopped with Ctrl-C keeps its log, as on Unix. For a binary stream, a cut
 `dir.tar.gz` is a trap: it looks like a finished archive. Rule (decided, §9 decision 4):
-when a line ends by an error, Ctrl-C or the session ending, each `tee`/`>` stage that wrote
+when a line ends by an error that cuts its output, Ctrl-C or the session ending, each `tee`/`>` stage that wrote
 anything says so once, through `shell_eprintf()`:
 
 ```
 dir.tar.gz: incomplete, 81920 bytes written (the line was stopped)
 ```
 
-The file stays. An early clean end never triggers it: after a file stage, the stream is drained
+The file stays. A file that can't be opened, written or closed has its own message, and the line has
+failed: a script or `make` stops there, `time` and a background job's notice say so. A command that
+reads the pipe behind that `tee` gets `SHELL_IN_FAILED`, and another file of the line is said to be
+incomplete, only if some of the stream was lost to them (`pipe_lost()`): not when the close failed, or the
+last write. An early clean end never triggers it: after a file stage, the stream is drained
 so the file is complete; before one, the file holds what the earlier stage passed on, by design
 (the two rules above).
 

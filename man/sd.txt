@@ -16,7 +16,7 @@ SYNOPSIS
     sd bench [<MB>] [erase] [whole]       (root)
     sd test [<KB> [keep]]                 (root)
     sd format [plain] [erase] [inodes <KB>]  (root)
-    sd adopt                              (root)
+    sd adopt [lost]                       (root)
     sd detect [<gpio> | off]              (change: root)
     sd group
     sd group mode off | close | sync      (root)
@@ -314,6 +314,10 @@ DESCRIPTION
     log ('dmesg') says what it changed. A home whose owner is someone else
     is left alone, and logged.
 
+    A /sys/owners that can't be read at a mount leaves the card root's alone
+    until the next mount ('sd unmount', 'sd mount'); 'sd info' says so.
+    If it stays so, 'sd adopt lost' takes the card without the file.
+
     'sd adopt' (root) takes a card whose file names another configuration for
     this one, in this order: a home (a directory of /home) is kept only if a
     user of this configuration has both its name and its owner's number;
@@ -336,6 +340,12 @@ DESCRIPTION
     (made before owners, or on a computer): on it 'root's' says nothing
     about who wrote a file, so copy off what is to be kept and run 'sd
     format'. 'sd adopt' is recorded in the log of changes.
+
+    'sd adopt' changes nothing when /sys/owners has gone since the mount or
+    can't be read. 'sd adopt lost' (root) takes such a card: it lists the
+    top of the card and /home with each entry's owner, asks, and on 'yes'
+    does what 'sd adopt' does. It refuses a file that can be read, and a card
+    that had none when it was mounted.
 
     ROOM KEPT FOR ROOT. When less than the larger of 16 MB and 1% of the card
     is free, or less than the same share of its files (inodes), an ordinary
@@ -407,10 +417,13 @@ WRITE GROUPING
     'poweroff' and 'reboot'. After a power cut or a reset the card is as
     its last commit left it: consistent, and missing at most what the
     limits allow: with the defaults the last second of writes, or the
-    last 256 KB if that comes first. This goes for writes of any size on
-    both boards. (On the Pico 2 W, up to v0.2.0, small writes were often
-    committed one by one, so less was missing and they were up to ten
-    times slower.)
+    last 256 KB if that comes first. That can be several files made,
+    renamed or removed in that second, on both boards alike. (On the
+    Pico 2 W, up to v0.2.0, most calls were committed one by one, so less
+    was missing and they were slower.)
+
+    Damage found on the card while something is written costs the same:
+    the card goes read-only, and what wasn't committed yet is not saved.
 
     To be sure of what was written, type 'sync': when it returns without
     a message, everything written before it is on the card. For a card

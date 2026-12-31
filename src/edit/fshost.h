@@ -43,6 +43,9 @@ typedef bool (*fshost_then_fn)(shell_t *sh, void *arg, bool cancel);
 typedef struct fshost fshost_t;
 
 typedef struct {
+    // Ctrl-C ends the view or what it does: one typed behind keys that wait overtakes them, and they
+    // are dropped (shell_raw_ctrl_c_first()). Not the editor's, where Ctrl-C copies.
+    bool ctrl_c_first;
     // A key (keys.h) for the top view. The host has taken the terminal's own keys (a new
     // terminal, a resize, the size answer) first.
     void (*key)(fshost_t *h, void *self, int key);
@@ -50,6 +53,9 @@ typedef struct {
     // a scan). Returns when it next has such work (shell_now_us()'s clock): FSHOST_NOW,
     // a time, or FSHOST_NONE. NULL: FSHOST_NONE.
     uint64_t (*step)(fshost_t *h, void *self);
+    // Asked after the step and the frame: true when it has work that must go on before it takes
+    // another key (the pager's frame or page move, part done). NULL: never.
+    bool (*keys_wait)(void *self);
     // The terminal's size (the answer to the size query): every view, so one uncovered later is
     // laid out for it.
     void (*resize)(void *self, int rows, int cols);
@@ -141,6 +147,10 @@ void fshost_close(fshost_t *h, int result);
 // another, in the next one's message line.
 void fshost_say(fshost_t *h, bool failed, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
+
+// From a view's key: it has done a pass's work, and the keys after this one wait for the next
+// pass (shell_raw_pass_full()).
+void fshost_pass_full(fshost_t *h);
 
 // Ask the terminal for its size again (Ctrl-L, a view's "resize").
 void fshost_ask_size(fshost_t *h);

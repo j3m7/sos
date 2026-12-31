@@ -325,15 +325,16 @@ gzip [-k] [-f] [-1..-9] <file>...
 
 ```
 tar tf <archive>
-tar xf <archive> [-C <dir>] [-f]
+tar xf <archive> [-C <dir>] [-k]
 tar cf <archive> [-C <dir>] <path>...
 tar czf <archive> [-C <dir>] <path>...
 ```
 
 - Options are one word as Unix tar writes them (`tf`, `xf`, `xzf`, `cf`, `czf`; also with a
-  leading `-`, and `v` accepted). `-f` after the archive means overwrite (§6.4); on Unix it names
-  the archive, but here the archive is always the word after the mode, so there is no clash. The
-  man page says in one sentence that this `-f` differs from Unix tar's.
+  leading `-`, and `v` accepted). `x` takes `-k`, also as a letter of the mode word (§6.4). `-f`
+  after the archive means overwrite for `c`; on Unix it names the archive, but here the archive
+  is always the word after the mode, so there is no clash. `x` takes it too and it changes
+  nothing.
 - Reading recognises gzip by its magic bytes (`1f 8b`), so `xf` and `tf` take `.tar`, `.tar.gz`
   and `.tgz` alike, in one pass, with no temporary `.tar`. `z` is accepted and not needed.
 - `c` writes plain tar; `cz` writes gzip (§5.4 settings).
@@ -371,6 +372,7 @@ tar czf <archive> [-C <dir>] <path>...
 | `3`, `4`, `6` (devices, FIFO) | skipped: `<name>: <type> skipped` | no |
 | `L`, `K`, `x`, `g` | used as §6.1 | `x` for long names |
 | anything else | skipped with its type letter | no |
+| pax `GNU.sparse.*` (a file with holes, bsdtar's default for one) | refused: `<name>: sparse file (not supported)`, under `GNU.sparse.name` when given | no |
 
 A link is never written as a file holding the target's name, and never followed.
 
@@ -379,6 +381,12 @@ A link is never written as a file holding the target's name, and never followed.
 The archive comes from elsewhere; these rules hold for `x` and are checked before anything is
 created. A refused entry is skipped (its data read past), printed, and counted; extraction
 continues.
+
+**The line's result** (`tar x` and `unzip`): the command fails at its end when an entry that was
+to be extracted isn't: a refused name, a sparse file or other type, something in its way, a
+call the card or the file layer refused, bad data. These are skips that leave it a success:
+an existing file without the force flag, links, devices, FIFOs, sockets, a volume label (`V`),
+and the archive itself.
 
 - **Leading `/`** is removed, as GNU does, and said once (`removing leading /`). The name is then
   relative to the target directory (`-C`, or the working directory).
@@ -416,7 +424,7 @@ continues.
   heap for TLS and mail during a long run); when
   an entry's path exists, the name FatFs stored for it, read with a stat per component, is looked
   up there, so FatFs's own case folding decides, non-ASCII letters included. Past the limit, or
-  short of heap, it says so once and existing files are then only replaced with `-f`. Only the
+  short of heap, `unzip` says so once and existing files are then only replaced with `-o`. Only the
   entry's own path is checked: `a/x` then `A/y` puts `y` in `a/`.)
 - *Since #1427:* the joined path, target directory included, is at most 511 bytes
   (`EXTRACT_PATH_LEN`, the file layer's longest), not 255; a longer one is refused (`<name>:
@@ -437,11 +445,12 @@ continues.
   that fails, or a mode the file layer refuses, skips the entry and says why, as a rename that
   fails does. A stop or a failure in between deletes the `.part`,
   unless the card was changed (the name is another card's then) or the delete fails, which is said.
-  The rename goes by the `.part`'s name with no look at it first: while the `.part` is open to
+  A new file's rename goes by the `.part`'s name with no look at it first: while the `.part` is open to
   write, the file layer refuses to remove it, rename it, replace onto it or open it to empty
   or write it, for every credential (`FS_BUSY`), and when it is closed it has its mode. The
   mode is given to the file this run wrote; from its close on that file has its mode.
-- **With `-f`** the new file replaces the old one by one rename (`FS_RENAME_REPLACE`), so the name
+- **Replacing:** the new file takes the old one's place by one rename, after a look that
+  the `.part` is still the file written (`FS_RENAME_REPLACE`), so the name
   has one or the other whenever the power goes, as for the other commands (`files_install_part()`,
   which keeps the `.part` when the old file can't be replaced; `tar x` deletes it and skips the
   entry).
@@ -472,9 +481,14 @@ continues.
   <target>/tar-<digits>.part`; with a target that needs quotes the line can be two bytes too
   long to type, and Lua's `os.remove()` takes it), and is in no later file's way, which draws
   other digits; the same digits would be `exists (move or remove it)`, as for any `.part`.
-- **No overwrite by default** (differs from Unix tar, which overwrites): an existing file is
-  skipped (`<name>: exists`) unless `-f`. An existing directory is fine (merged). A file where a
-  directory is needed, or the other way round: refused for that entry.
+- **What is there already is replaced, as GNU tar does** (`unzip` keeps it without `-o`). A
+  file is replaced; an empty directory gives way to a file of its name, one with something in it
+  stays; a file gives way to a directory entry of its name, and one where only a path needs a
+  directory stays. An existing directory is fine (merged, its mode only narrowed). A file that is
+  open may stay (`in use by another command`); so does an empty directory that `rm` would refuse
+  as a working directory. With `-k` what is there stays as it is, this run's own files too. A
+  file kept from a file entry fails the command; one kept from a directory entry doesn't, and an
+  existing directory keeps its mode, as GNU tar.
 - Directories are created as needed, also those implied by a file's path. The last parent
   found whole is remembered so that the next file in it asks nothing: since #1427 by its
   path's length and its 64-bit hash under the run's key (`siphash24`, the key of the hashes of
@@ -682,6 +696,8 @@ continues.
   back, which is fine at SD-card scales. Archiving a directory that changes during the walk (an
   SFTP upload into it, say) can miss or repeat an entry, as GNU tar can; a file being written is
   skipped.)
+- A link or a special file, which only a card written elsewhere has, is left out with a note and
+  doesn't fail the command.
 - Headers: ustar; a name over 100 bytes that `prefix` can't hold gets a pax `x` record (`path`).
   Size, mtime from the FAT date, mode `0644` files and `0755` directories, uid/gid 0, no user
   names. (Phase 7: `tar_write.c`, pure C. The FAT date is UTC already: the SD library's
@@ -708,6 +724,10 @@ continues.
   does, and said; the archive is made, and the command fails
   (in a pipe the next command is told that its input failed). Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
   nothing installed.
+- With `f <archive>`, every entry that was to go in and doesn't (those above, one too deep or
+  too long) makes the command fail; the archive is still made, and replaced with `-f`. Not the
+  archive itself and its `.part`. To the output (a pipe or `>`) a skipped entry is said and the
+  command succeeds: a failure there makes the next command drop the archive.
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without
   `-f`; with it, by that one rename. Ctrl-C or an error deletes the `.part`. Summary:
   `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>
@@ -782,7 +802,7 @@ other.
 ## 10. Settled in review
 
 Reviewer's review of #266 (2026-11-27):
-- `tar xf` doesn't overwrite by default (§6.4), unlike Unix tar. Kept: with no exit status and
+- `tar xf` doesn't overwrite by default (§6.4), unlike Unix tar. Kept: with
   `.part`-then-rename everywhere, "never silently replace" is the rule `fetch`, `gunzip` and
   `cp` follow too; `-f` gives Unix behaviour.
 - `gunzip` ignores trailing zeros with a note, as GNU does (§5.2), rather than refusing them.
@@ -796,7 +816,7 @@ Reviewer's review of #266 (2026-11-27):
 scope.
 
 - **Commands:** `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]`. `-o` replaces existing
-  files, as in Info-ZIP's; `-f` ("freshen" there, overwrite in SOS's `tar`) is refused with a hint.
+  files, as in Info-ZIP's; `-f` ("freshen" there; `tar c` overwrites with it) is refused with a hint.
   `-d` must exist, as `tar`'s `-C`.
 - **A file, not a pipe:** sizes and offsets come from the central directory at the archive's end.
   The local headers can leave the sizes to a record after the data (a .zip written to a pipe), so

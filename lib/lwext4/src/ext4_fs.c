@@ -46,6 +46,7 @@
 
 #include <ext4_trans.h>
 #include <ext4_fs.h>
+#include <ext4_journal.h>
 #include <ext4_blockdev.h>
 #include <ext4_super.h>
 #include <ext4_crc32.h>
@@ -70,6 +71,8 @@ int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 
 	ext4_assert(fs && bdev);
 
+	fs->check_places = false;	/* until ext4_fs_learn_layout() */
+	fs->plain_layout = false;
 	fs->bdev = bdev;
 
 	fs->read_only = read_only;
@@ -77,6 +80,7 @@ int ext4_fs_init(struct ext4_fs *fs, struct ext4_blockdev *bdev,
 	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the last mount's, whose
 	 * card may have had more block groups. */
 	fs->last_inode_bg_id = 0;
+	fs->formatting = false;		/* (ext4_mkfs() sets it) */
 
 	r = ext4_sb_read(fs->bdev, &fs->sb);
 	if (r != EOK)
@@ -636,6 +640,85 @@ static bool ext4_fs_verify_bg_csum(struct ext4_sblock *sb,
 #define ext4_fs_verify_bg_csum(...) true
 #endif
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): the blocks of a group's inode
+ * table. */
+static uint32_t ext4_fs_table_blocks(struct ext4_sblock *sb)
+{
+	const uint32_t block_size = ext4_sb_get_block_size(sb);
+
+	return (ext4_get32(sb, inodes_per_group) * ext4_get16(sb, inode_size) +
+		block_size - 1) / block_size;
+}
+
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): whether the descriptor has its
+ * structures where they can be, without FLEX_BG: in its group, after the
+ * superblock and the descriptors, none on another. plain: also whether they are
+ * the first blocks there, as every mkfs without FLEX_BG puts them. */
+static bool ext4_fs_places_ok(struct ext4_fs *fs, uint32_t bgid,
+			      struct ext4_bgroup *bg, bool *plain)
+{
+	struct ext4_sblock *sb = &fs->sb;
+	const uint64_t start = ext4_balloc_get_block_of_bgid(sb, bgid);
+	const uint64_t lo = start + ext4_num_base_meta_clusters(sb, bgid);
+	const uint64_t end = start + ext4_blocks_in_group_cnt(sb, bgid);
+	const uint64_t bb = ext4_bg_get_block_bitmap(bg, sb);
+	const uint64_t ib = ext4_bg_get_inode_bitmap(bg, sb);
+	const uint64_t it = ext4_bg_get_inode_table_first_block(bg, sb);
+	const uint32_t n = ext4_fs_table_blocks(sb);
+
+	*plain = bb == lo && ib == lo + 1 && it == lo + 2;
+	return bb >= lo && bb < end && ib >= lo && ib < end && it >= lo &&
+	       it < end && n <= end - it && bb != ib &&
+	       (bb < it || bb >= it + n) && (ib < it || ib >= it + n);
+}
+
+void ext4_fs_learn_layout(struct ext4_fs *fs)
+{
+	const uint32_t groups = ext4_block_group_cnt(&fs->sb);
+	bool all = !ext4_sb_feature_incom(&fs->sb, EXT4_FINCOM_FLEX_BG);
+
+	fs->check_places = false;
+	fs->plain_layout = false;
+	for (uint32_t i = 0; all && i < groups; i++) {
+		struct ext4_block_group_ref ref;
+		bool plain;
+
+		if (ext4_fs_get_block_group_ref(fs, i, &ref) != EOK)
+			break;
+		all = ext4_fs_places_ok(fs, i, ref.block_group, &plain) && plain;
+		if (ext4_fs_put_block_group_ref(&ref) != EOK)
+			all = false;
+		if (all && i + 1 == groups)
+			fs->plain_layout = true;
+	}
+	fs->check_places = !ext4_sb_feature_incom(&fs->sb, EXT4_FINCOM_FLEX_BG);
+}
+
+bool ext4_fs_can_be_blocks(struct ext4_inode_ref *inode_ref, ext4_fsblk_t first,
+			   uint32_t count)
+{
+	struct ext4_fs *fs = inode_ref->fs;
+	struct ext4_sblock *sb = &fs->sb;
+
+	if (!ext4_balloc_can_be_files(sb, first, count))
+		return false;
+	if (fs->plain_layout) {
+		const uint32_t bgid = ext4_balloc_get_bgid_of_block(sb, first);
+
+		/* Every group begins with its structures. */
+		if (first < ext4_balloc_get_block_of_bgid(sb, bgid) +
+				ext4_num_base_meta_clusters(sb, bgid) + 2 +
+				ext4_fs_table_blocks(sb) ||
+		    ext4_balloc_get_bgid_of_block(sb, first + count - 1) != bgid)
+			return false;
+	}
+#if CONFIG_JOURNALING_ENABLE
+	if (fs->jbd_fs && inode_ref->index != EXT4_JOURNAL_INO)
+		return !jbd_holds(fs->jbd_fs, first, count);
+#endif
+	return true;
+}
+
 int ext4_fs_get_block_group_ref(struct ext4_fs *fs, uint32_t bgid,
 				struct ext4_block_group_ref *ref)
 {
@@ -664,12 +747,31 @@ int ext4_fs_get_block_group_ref(struct ext4_fs *fs, uint32_t bgid,
 	ref->dirty = false;
 	struct ext4_bgroup *bg = ref->block_group;
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): bitmaps or an inode table
+	 * where they can't be are damage: read or written there, they would be
+	 * a file's data or another structure. */
+	bool plain;
+	if (fs->check_places && !ext4_fs_places_ok(fs, bgid, bg, &plain)) {
+		ext4_block_set(fs->bdev, &ref->block);
+		return EIO;
+	}
+
 	if (!ext4_fs_verify_bg_csum(&fs->sb, bgid, bg)) {
 		ext4_dbg(DEBUG_FS,
 			 DBG_WARN "Block group descriptor checksum failed."
 			 "Block group index: %" PRIu32"\n",
 			 bgid);
 	}
+
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the UNINIT flags are
+	 * obeyed where they mean something, as by Linux: on a volume whose
+	 * descriptors have checksums, and in a format. Elsewhere a flag comes
+	 * from damage, and obeying it would empty a bitmap or an inode table
+	 * that is in use. */
+	if (!ref->fs->formatting &&
+	    !ext4_sb_feature_ro_com(&fs->sb, EXT4_FRO_COM_GDT_CSUM) &&
+	    !ext4_sb_feature_ro_com(&fs->sb, EXT4_FRO_COM_METADATA_CSUM))
+		return EOK;
 
 	if (ext4_bg_has_flag(bg, EXT4_BLOCK_GROUP_BLOCK_UNINIT)) {
 		rc = ext4_fs_init_block_bitmap(ref);
@@ -1024,6 +1126,18 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 	return EOK;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): an indirect block of a block map,
+ * read. A pointer to where no file's block can be is damage. */
+static int ext4_fs_get_indirect(struct ext4_inode_ref *inode_ref,
+				struct ext4_block *b, ext4_fsblk_t blk)
+{
+	if (!ext4_fs_can_be_blocks(inode_ref, blk, 1)) {
+		b->lb_id = 0;
+		return EIO;
+	}
+	return ext4_trans_block_get(inode_ref->fs->bdev, b, blk);
+}
+
 int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 {
 	struct ext4_fs *fs = inode_ref->fs;
@@ -1063,7 +1177,7 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 	/* 2) Double indirect */
 	fblock = ext4_inode_get_indirect_block(inode_ref->inode, 1);
 	if (fblock != 0) {
-		int rc = ext4_trans_block_get(fs->bdev, &block, fblock);
+		int rc = ext4_fs_get_indirect(inode_ref, &block, fblock);
 		if (rc != EOK)
 			return rc;
 
@@ -1094,7 +1208,7 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 	fblock = ext4_inode_get_indirect_block(inode_ref->inode, 2);
 	if (fblock == 0)
 		goto finish;
-	rc = ext4_trans_block_get(fs->bdev, &block, fblock);
+	rc = ext4_fs_get_indirect(inode_ref, &block, fblock);
 	if (rc != EOK)
 		return rc;
 
@@ -1104,7 +1218,7 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 
 		if (ind_block == 0)
 			continue;
-		rc = ext4_trans_block_get(fs->bdev, &subblock,
+		rc = ext4_fs_get_indirect(inode_ref, &subblock,
 				ind_block);
 		if (rc != EOK) {
 			ext4_block_set(fs->bdev, &block);
@@ -1234,7 +1348,7 @@ static int ext4_fs_release_inode_block(struct ext4_inode_ref *inode_ref,
 		if (current_block == 0)
 			return EOK;
 
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
+		int rc = ext4_fs_get_indirect(inode_ref, &block, current_block);
 		if (rc != EOK)
 			return rc;
 
@@ -1300,7 +1414,7 @@ static int ext4_fs_trunc_indirect(struct ext4_inode_ref *inode_ref,
 		bool dirty = false;
 		uint32_t i;
 
-		r = ext4_trans_block_get(fs->bdev, &block, blk);
+		r = ext4_fs_get_indirect(inode_ref, &block, blk);
 		if (r != EOK)
 			return r;
 
@@ -1363,7 +1477,7 @@ int ext4_fs_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end)
 		uint64_t base = fs->inode_block_limits[l - 1];
 		for (unsigned int lvl = l; lvl >= 1; lvl--) {
 			struct ext4_block b;
-			int r = ext4_trans_block_get(fs->bdev, &b, blk);
+			int r = ext4_fs_get_indirect(inode_ref, &b, blk);
 			if (r != EOK)
 				return r;
 			uint32_t k = entries, next = 0;
@@ -1449,6 +1563,24 @@ static int ext4_fs_run_at(struct ext4_inode_ref *inode_ref, ext4_lblk_t at,
 	return r;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_fs.h. */
+int ext4_fs_cut_from(struct ext4_inode_ref *inode_ref, uint64_t *from)
+{
+	struct ext4_sblock *sb = &inode_ref->fs->sb;
+	uint32_t block_size = ext4_sb_get_block_size(sb);
+	*from = ext4_inode_get_size(sb, inode_ref->inode);
+	if (!ext4_inode_is_type(sb, inode_ref->inode, EXT4_INODE_MODE_FILE))
+		return EOK;
+
+	uint64_t end;
+	int r = ext4_fs_mapped_end(inode_ref, &end);
+	if (r != EOK)
+		return r;
+	if (end > *from / block_size + (*from % block_size != 0))
+		*from = end * block_size;
+	return EOK;
+}
+
 /* Changed by SOS (lib/lwext4/SOS-CHANGES.md): see ext4_fs.h. */
 int ext4_fs_truncate_step(struct ext4_inode_ref *inode_ref, uint64_t new_size,
 			  uint64_t *to)
@@ -1467,10 +1599,13 @@ int ext4_fs_truncate_step(struct ext4_inode_ref *inode_ref, uint64_t new_size,
 	int r = ext4_fs_mapped_end(inode_ref, &end);
 	if (r != EOK)
 		return r;
-	uint64_t size = ext4_inode_get_size(sb, inode_ref->inode);
-	uint64_t size_end = size / block_size + (size % block_size != 0);
-	if (end > size_end)
-		end = size_end;		/* damage: each step must lower the size */
+	uint64_t from;
+	r = ext4_fs_cut_from(inode_ref, &from);
+	if (r != EOK)
+		return r;
+	uint64_t from_end = from / block_size + (from % block_size != 0);
+	if (end > from_end)
+		end = from_end;		/* a directory: each step lowers its size */
 	uint64_t keep = new_size / block_size + (new_size % block_size != 0);
 	if (end <= keep)
 		return EOK;
@@ -1531,7 +1666,13 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 		return EINVAL;
 
 	/* If sizes are equal, nothing has to be done. */
-	uint64_t old_size = ext4_inode_get_size(sb, inode_ref->inode);
+	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): blocks past the size are
+	 * cut too. */
+	uint64_t size = ext4_inode_get_size(sb, inode_ref->inode);
+	uint64_t old_size;
+	r = ext4_fs_cut_from(inode_ref, &old_size);
+	if (r != EOK)
+		return r;
 	if (old_size == new_size)
 		return EOK;
 
@@ -1630,7 +1771,8 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 	}
 
 	/* Update i-node */
-	ext4_inode_set_size(inode_ref->inode, new_size);
+	if (new_size < size)
+		ext4_inode_set_size(inode_ref->inode, new_size);
 	inode_ref->dirty = true;
 
 	return EOK;
@@ -1770,9 +1912,10 @@ static int ext4_fs_get_inode_dblk_idx_internal(struct ext4_inode_ref *inode_ref,
 		    ext4_inode_get_direct_block(inode, (uint32_t)iblock);
 		*fblock = current_block;
 		/* Changed by SOS: as above. */
-		if (!*fblock && !support_unwritten)
-			return EIO;
-		return EOK;
+		if (!*fblock)
+			return support_unwritten ? EOK : EIO;
+		return ext4_fs_can_be_blocks(inode_ref, *fblock, 1) ? EOK
+								     : EIO;
 	}
 
 	/* Determine indirection level of the target block */
@@ -1808,7 +1951,7 @@ static int ext4_fs_get_inode_dblk_idx_internal(struct ext4_inode_ref *inode_ref,
 	 */
 	while (l > 0) {
 		/* Load indirect block */
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
+		int rc = ext4_fs_get_indirect(inode_ref, &block, current_block);
 		if (rc != EOK)
 			return rc;
 
@@ -1843,7 +1986,7 @@ static int ext4_fs_get_inode_dblk_idx_internal(struct ext4_inode_ref *inode_ref,
 
 	*fblock = current_block;
 
-	return EOK;
+	return ext4_fs_can_be_blocks(inode_ref, *fblock, 1) ? EOK : EIO;
 }
 
 
@@ -1952,7 +2095,7 @@ static int ext4_fs_set_inode_data_block_index(struct ext4_inode_ref *inode_ref,
 	 * or find null reference meaning we are dealing with sparse file
 	 */
 	while (l > 0) {
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
+		int rc = ext4_fs_get_indirect(inode_ref, &block, current_block);
 		if (rc != EOK)
 			return rc;
 

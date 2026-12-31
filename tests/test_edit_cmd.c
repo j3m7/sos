@@ -100,6 +100,8 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
         out_len += (size_t)n;
 }
 
+void shell_raw_pass_full(shell_t *sh) { (void)sh; }
+void shell_raw_ctrl_c_first(shell_t *sh, bool on) { (void)sh; (void)on; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
     job = step;
@@ -142,7 +144,10 @@ void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
     shell_job_wait_until(sh, at_us);
 }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
-void shell_job_failed(shell_t *sh) { (void)sh; }
+static int job_fails;
+void shell_job_failed(shell_t *sh) { (void)sh; job_fails++; }
+static bool output_piped;
+bool shell_output_piped(const shell_t *sh) { (void)sh; return output_piped; }
 
 static bool mounted;
 bool sdcard_mount(shell_t *sh) { (void)sh; return mounted; }
@@ -403,16 +408,16 @@ TEST(a_failed_read_or_no_memory_leaves_the_file_alone) {
     quit();
 }
 
-// A failed rename leaves the text under x.~edit, which is then ours: the next Ctrl-S replaces it.
+// The last rename failing leaves the text under x.~edit, which is then ours: the next Ctrl-S replaces it.
 TEST(our_own_leftover_is_replaced) {
     reset();
     put("/x", "old\n", DAY + 2 * HOUR);
     CHECK(edit("/x"));
     key('Z');
     // A rename that fails (no room for the new name, FS_NOSPC, has its own way: below)
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
     key(CTRL_S);
-    CHECK(strstr(message(), "only saved as") != NULL);
+    CHECK(strstr(message(), "only saved as x.~edit") != NULL);
     key(CTRL_S);
     CHECK(strstr(message(), "saved") != NULL);
     CHECK(!strcmp(text_of("/x"), "Zold\n"));
@@ -420,7 +425,7 @@ TEST(our_own_leftover_is_replaced) {
 }
 
 // The old file goes only when its mode was read and given to the new one: a look that fails
-// leaves it as it was, and the text under x.~edit, as a failed rename does. The next Ctrl-S saves.
+// leaves it as it was, and the text under x.~save. The next Ctrl-S saves.
 TEST(a_save_keeps_the_old_file_when_its_mode_cant_be_taken) {
     reset();
     put("/x", "old\n", DAY + 2 * HOUR);
@@ -431,7 +436,7 @@ TEST(a_save_keeps_the_old_file_when_its_mode_cant_be_taken) {
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as") != NULL);
     CHECK(!strcmp(text_of("/x"), "old\n"));
-    CHECK(!strcmp(text_of("/x.~edit"), "Zold\n"));
+    CHECK(!strcmp(text_of("/x.~save"), "Zold\n"));
     CHECK_EQ(fs_mem_calls(FS_MEM_REMOVE), removes);
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), renames);
     key(CTRL_S);
@@ -519,6 +524,12 @@ static const char *guard_old, *guard_new;
 static void guard(const char *after) {
     if (!guard_old)
         return;
+    // A .~edit is never part of a text (open_file() takes a newer one for a finished save).
+    if (there("/x.~edit") && strcmp(text_of("/x.~edit"), guard_old) &&
+        strcmp(text_of("/x.~edit"), guard_new)) {
+        fprintf(stderr, "x.~edit is not whole after %s\n", after);
+        CHECK(!"x.~edit whole");
+    }
     static const char *const names[] = {"/x", "/x.~edit", "/x.~save", "/x.~save2"};
     for (int i = 0; i < 4; i++)
         if (there(names[i]) && (!strcmp(text_of(names[i]), guard_old) ||
@@ -542,9 +553,12 @@ fs_err_t __wrap_fs_write(fs_file_t *f, const void *buf, size_t n, size_t *put_n)
     guard("write");
     return err;
 }
+static bool removes_fail;                   // as when power goes: what was written stays
 fs_err_t __real_fs_remove(const fs_cred_t *who, const char *path);
 fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path);
 fs_err_t __wrap_fs_remove(const fs_cred_t *who, const char *path) {
+    if (removes_fail)
+        return FS_IO;
     fs_err_t err = __real_fs_remove(who, path);
     guard("remove");
     return err;
@@ -574,7 +588,7 @@ static void save_start(int how) {
     CHECK(edit("/x"));
     if (how == ONLY_SAVED_AS) {
         key('S');
-        fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+        fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
         key(CTRL_S);
         CHECK(!strcmp(text_of("/x.~edit"), "Sold\n"));
     }
@@ -660,6 +674,29 @@ TEST(two_failed_saves_keep_a_whole_copy) {
                     }
 }
 
+// A save stopped while its copy is being written, the copy left behind (a power cut leaves a
+// prefix of it: test_fs_ext4_cuts.c): it isn't under the name that is taken for a finished save.
+TEST(a_save_cut_while_writing_is_not_taken_for_a_finished_one) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK(edit("/x"));
+    key('N');
+    fs_mem_fail(FS_MEM_WRITE, 1, FS_IO);
+    removes_fail = true;
+    key(CTRL_S);
+    removes_fail = false;
+    CHECK(!there("/x.~edit"));
+    CHECK(there("/x.~save"));
+    quit();
+    CHECK(edit("/x"));
+    CHECK(strstr(message(), "finished save") == NULL);
+    CHECK(strstr(message(), "may hold more") != NULL);
+    const editor_t *ed = ((const fshost_t *)job_arg)->stack[0].self;
+    CHECK_EQ(editor_len(ed), 4);
+    CHECK_EQ(editor_at(ed, 0), 'o');
+    quit();
+}
+
 // A full card: the recovered text stays where it is.
 TEST(a_full_card_keeps_the_recovered_text) {
     reset();
@@ -726,7 +763,7 @@ TEST(a_failed_save_on_another_card_can_be_tried_again) {
     card_now++;
     key(CTRL_S);
     CHECK(strstr(message(), "not saved") != NULL);
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as x.~edit") != NULL);
     key(CTRL_S);
@@ -744,7 +781,7 @@ TEST(a_file_removed_for_room_keeps_its_mode) {
     CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
     CHECK(edit("/x"));
     key('N');
-    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOSPC);
+    fs_mem_fail_from(FS_MEM_RENAME, 2, FS_NOSPC);
     key(CTRL_S);
     CHECK(strstr(message(), "only saved as x.~edit") != NULL);
     CHECK(!there("/x"));
@@ -757,6 +794,221 @@ TEST(a_file_removed_for_room_keeps_its_mode) {
     CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
     CHECK_EQ(st.mode, 0600);
     quit();
+}
+
+// The saved file has the mode and owner it had, by whatever road the text got to it: a retry after
+// a failed rename, a recovery, two renames refused for want of room, the card mounted again; the
+// user's own file, and another user's saved by root.
+enum { RETRY, FROM_COPY, TWO_FULL, AGAIN_RECOVERED, AGAIN_RETRY, AGAIN_NO_FILE, AGAIN_TWO_FULL,
+       ROADS };
+
+#ifdef SOS_EXT4_TWIN_TEST
+enum { LOOKS = 0 };                         // slow there
+#else
+enum { LOOKS = 12 };
+#endif
+
+static void save_again(void) {
+    key(CTRL_S);
+    if (strstr(message(), "card changed") || strstr(message(), "changed on the card"))
+        key(CTRL_S);
+}
+
+// And with a look at the card failing at any one place of the last save.
+TEST(the_mode_and_owner_stay_by_every_road) {
+    for (int root = 0; root < 2; root++)
+        for (int road = 0; road < ROADS; road++)
+        for (unsigned look = 0; look <= LOOKS; look++) {
+            reset();
+            const char *first = road == FROM_COPY || road == AGAIN_RECOVERED ? "/x.~edit" : "/x";
+            put(first, "old\n", DAY + 2 * HOUR);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, first, 0600), FS_OK);
+            if (root) {
+                cred = &FS_ROOT;
+                CHECK_EQ(fs_set_owner(&FS_ROOT, first, 1000, 1001), FS_OK);
+            }
+            fs_stat_t was, st;
+            CHECK_EQ(fs_stat(&FS_ROOT, first, &was), FS_OK);
+            CHECK(edit("/x"));
+            key('N');
+            if (road == RETRY || road == AGAIN_RETRY) {
+                fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
+                key(CTRL_S);
+                CHECK(strstr(message(), "only saved as x.~edit") != NULL);
+            } else if (road == TWO_FULL || road == AGAIN_NO_FILE || road == AGAIN_TWO_FULL) {
+                fs_mem_fail_from(FS_MEM_RENAME, 2, FS_NOSPC);
+                key(CTRL_S);
+                CHECK(!there("/x"));
+                if (road == TWO_FULL || road == AGAIN_TWO_FULL) {
+                    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_NOSPC);
+                    key(CTRL_S);
+                    CHECK(!there("/x.~edit"));
+                }
+                fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+            }
+            if (road >= AGAIN_RECOVERED)
+                card_now++;
+            if (look) {
+                if (road >= AGAIN_RECOVERED)
+                    key(CTRL_S);            // the card's warning
+                fs_mem_fail(FS_MEM_STAT, look, FS_IO);
+                save_again();
+                fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+                if (there("/x")) {
+                    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+                    CHECK_EQ(st.mode, 0600);
+                    CHECK_EQ(st.uid, was.uid);
+                }
+                key('M');
+                key(0x7f);                  // something to save again
+            }
+            save_again();
+            CHECK(!strncmp(message(), "saved", 5));
+            CHECK(!strcmp(text_of("/x"), "Nold\n"));
+            CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+            CHECK_EQ(st.mode, 0600);
+            CHECK_EQ(st.uid, was.uid);
+            CHECK_EQ(st.gid, was.gid);
+            CHECK(!there("/x.~edit"));
+            quit();
+            card_now = 1;
+        }
+}
+
+// The file gone from under the editor, or a card without it put in: the next save makes it as
+// it was.
+TEST(a_file_that_went_comes_back_with_its_mode_and_owner) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    cred = &FS_ROOT;
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/x", 1000, 1001), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    card_now++;
+    save_again();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK_EQ(st.uid, 1000);
+    CHECK_EQ(st.gid, 1001);
+    quit();
+    card_now = 1;
+}
+
+// A directory where the file was gives nothing: not to the file, not to a copy of the text.
+TEST(a_directory_in_the_files_place_gives_no_mode) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    cred = &FS_ROOT;
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/x", 1000, 1001), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/x"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0777), FS_OK);
+    key(CTRL_S);
+    CHECK(strstr(message(), "only saved as x.~save") != NULL);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x.~save", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK(!there("/x.~edit"));
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    save_again();
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    CHECK_EQ(st.uid, 1000);
+    quit();
+}
+
+// The file on another card is not the one that was opened: its mode isn't remembered.
+TEST(another_cards_file_leaves_the_remembered_mode) {
+    reset();
+    put("/x", "old\n", DAY + 2 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+    CHECK(edit("/x"));
+    key('N');
+    card_now++;
+    put("/x", "other\n", DAY + 6 * HOUR);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0666), FS_OK);
+    key(CTRL_S);                            // the card's warning
+    key(CTRL_S);                            // and the file's
+    fs_mem_fail_from(FS_MEM_RENAME, 1, FS_IO);
+    key(CTRL_S);
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+    save_again();
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+    CHECK_EQ(st.mode, 0600);
+    quit();
+    card_now = 1;
+}
+
+// A mode that couldn't be looked at when the file was opened: private, not the default.
+TEST(a_mode_not_seen_at_the_open_is_private) {
+    for (unsigned look = 1; look <= 12; look++) {
+        reset();
+        put("/x", "old\n", DAY + 2 * HOUR);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0600), FS_OK);
+        fs_mem_fail(FS_MEM_STAT, look, FS_IO);
+        bool opened = edit("/x");
+        fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+        if (!opened)
+            continue;
+        key('N');
+        CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+        save_again();
+        fs_stat_t st;
+        if (there("/x")) {
+            CHECK_EQ(fs_stat(&FS_ROOT, "/x", &st), FS_OK);
+            CHECK_EQ(st.mode, 0600);
+        }
+        quit();
+    }
+}
+
+// A .~save put where ours was is someone's: not removed, not moved, the card mounted again or not.
+TEST(another_tilde_save_in_ours_place_is_left_alone) {
+    for (int again = 0; again < 2; again++)
+        for (int gone = 0; gone < 2; gone++) {
+            reset();
+            put("/x", "old\n", DAY + 2 * HOUR);
+            CHECK(edit("/x"));
+            key('N');
+            fs_mem_fail_from(FS_MEM_RENAME, 1, FS_IO);
+            key(CTRL_S);
+            CHECK(strstr(message(), "only saved as x.~save:") != NULL);
+            fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+            CHECK_EQ(fs_remove(&FS_ROOT, "/x.~save"), FS_OK);
+            put("/x.~save", "Mold\n", DAY + 6 * HOUR);   // our size, another time
+            if (gone)
+                CHECK_EQ(fs_remove(&FS_ROOT, "/x"), FS_OK);
+            card_now += (unsigned)again;
+            save_again();
+            CHECK(!strncmp(message(), "saved", 5));
+            CHECK(!strcmp(text_of("/x.~save"), "Mold\n"));
+            CHECK(!strcmp(text_of("/x"), "Nold\n"));
+            quit();
+            card_now = 1;
+        }
+}
+
+// Mounted again with another file of that name there: it is someone's, and stays.
+TEST(another_tilde_edit_on_the_card_put_in_again_is_left_alone) {
+    reset();
+    put("/x.~edit", "old\n", DAY + 4 * HOUR);
+    CHECK(edit("/x"));
+    CHECK_EQ(fs_remove(&FS_ROOT, "/x.~edit"), FS_OK);
+    put("/x.~edit", "new\n", DAY + 6 * HOUR);      // the same size
+    card_now++;
+    save_again();
+    CHECK(strstr(message(), "in the way") != NULL);
+    CHECK(!strcmp(text_of("/x.~edit"), "new\n"));
+    quit();
+    card_now = 1;
 }
 
 // A x.~edit that was ours and has gone: a file put there later is someone's.
@@ -781,7 +1033,7 @@ TEST(a_card_with_no_room_for_a_replace_still_saves) {
     put("/x", "old\n", DAY + 2 * HOUR);
     CHECK(edit("/x"));
     key('N');
-    fs_mem_fail(FS_MEM_RENAME, 1, FS_NOSPC);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_NOSPC);
     key(CTRL_S);
     CHECK(!strncmp(message(), "saved", 5));
     CHECK(!strcmp(text_of("/x"), "Nold\n"));
@@ -1034,7 +1286,18 @@ TEST(the_mem_limit_raises_the_largest_file) {
 }
 #endif
 
+// In a pipe it is refused before anything is sent to the terminal: the pipe would end it there.
+TEST(in_a_pipe_it_never_starts) {
+    output_piped = true;
+    job_fails = 0;
+    CHECK(!edit("/piped"));
+    CHECK_EQ(job_fails, 1);
+    CHECK_EQ(out_len, 0);
+    output_piped = false;
+}
+
 TEST_MAIN(
+    RUN(in_a_pipe_it_never_starts);
     RUN(a_new_file_is_made_by_the_first_save);
     RUN(what_cannot_be_opened_is_refused);
     RUN(a_failed_read_or_no_memory_leaves_the_file_alone);
@@ -1053,8 +1316,16 @@ TEST_MAIN(
     RUN(a_crlf_file_saved_at_the_limit_opens_again);
     RUN(a_save_that_fails_anywhere_keeps_a_whole_copy);
     RUN(two_failed_saves_keep_a_whole_copy);
+    RUN(a_save_cut_while_writing_is_not_taken_for_a_finished_one);
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
+    RUN(the_mode_and_owner_stay_by_every_road);
+    RUN(a_file_that_went_comes_back_with_its_mode_and_owner);
+    RUN(another_tilde_save_in_ours_place_is_left_alone);
+    RUN(a_directory_in_the_files_place_gives_no_mode);
+    RUN(another_cards_file_leaves_the_remembered_mode);
+    RUN(a_mode_not_seen_at_the_open_is_private);
+    RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
     RUN(a_tilde_save_name_used_again_keeps_its_text);
@@ -1083,6 +1354,13 @@ TEST_MAIN(
     RUN(two_failed_saves_keep_a_whole_copy);
     RUN(a_full_card_keeps_the_recovered_text);
     RUN(someone_elses_tilde_save_is_left_alone);
+    RUN(the_mode_and_owner_stay_by_every_road);
+    RUN(a_file_that_went_comes_back_with_its_mode_and_owner);
+    RUN(another_tilde_save_in_ours_place_is_left_alone);
+    RUN(a_directory_in_the_files_place_gives_no_mode);
+    RUN(another_cards_file_leaves_the_remembered_mode);
+    RUN(a_mode_not_seen_at_the_open_is_private);
+    RUN(another_tilde_edit_on_the_card_put_in_again_is_left_alone);
     RUN(a_tilde_edit_made_after_ours_went_is_left_alone);
     RUN(a_card_with_no_room_for_a_replace_still_saves);
     RUN(a_tilde_save_name_used_again_keeps_its_text);

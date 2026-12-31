@@ -140,8 +140,10 @@ static fs_id_t card_id(const char *path) {
 static unsigned swap_at_read;
 static bool swapped;
 
+static unsigned mounts;
 bool sdcard_mount(shell_t *sh) {
     (void)sh;
+    mounts++;
     return true;
 }
 
@@ -179,6 +181,7 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
 // Messages: straight to the terminal, never into the line's stages, as shell_core.c does them;
 // counted, with the command's failures.
 static int messages, failed_calls;
+static bool failed_cut;                     // the last one: before its output's end
 
 void shell_ewrite(shell_t *s, const char *buf, size_t len) {
     longtree_room_wrote(&room, len);
@@ -197,8 +200,8 @@ void shell_eprintf(shell_t *s, const char *fmt, ...) {
 }
 
 void shell_job_failed(shell_t *s) {
-    (void)s;
     failed_calls++;
+    failed_cut = !s->job.whole;
 }
 
 // As shell_core.c: a file form's marks go to the line's stages.
@@ -234,6 +237,7 @@ int64_t ls_now(void) {
     return T_NOW;
 }
 
+#define SHELL_PIPE_STUB_OWN_INPUT
 #include "shell_pipe_stub.h"
 
 // The heap as core/heaptag.c reads it (weak there): no limit unless a test sets one.
@@ -267,6 +271,9 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     if (n > 0)
         shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
 }
+
+// progline.c's, linked for progline_human(): nothing is drawn.
+void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
 
 int shell_write_space(shell_t *sh) {
     (void)sh;
@@ -302,6 +309,7 @@ void shell_job_ready(shell_t *s) {
 }
 
 static int cancel_after;        // Ctrl-C comes after this many steps (0: never)
+static void (*between)(int);    // another session's turn, between two passes of the main loop
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     job_steps = 1;
@@ -315,6 +323,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             CHECK(!"the job never ended");
             return;
         }
+        if (between)
+            between(steps);
         if (swap_at_read && !swapped && fs_mem_calls(FS_MEM_READ) >= swap_at_read) {
             swapped = true;         // a card pulled and put back between steps
             fs_mem_card_change(true);
@@ -461,7 +471,7 @@ TEST(files_commands_follow_the_table_rule) {
     // The path commands of files.c and rm.c, by name (docs/design/shell-quoting.md §4): each
     // takes words.
     static const char *const paths[] = {"ls", "cd", "cat", "cp", "mv", "rm", "mkdir", "chmod",
-                                        "chown"};
+                                        "chown", "rmdir"};
     int found = 0;
     for (const shell_cmd_t *const *t = tables_run; *t; t++) {
         for (const shell_cmd_t *c = *t; c->name; c++) {
@@ -473,7 +483,7 @@ TEST(files_commands_follow_the_table_rule) {
             found += path;
         }
     }
-    CHECK_EQ(found, 9);
+    CHECK_EQ(found, 10);
 }
 
 TEST(table_check_finds_the_entry_that_breaks_the_rule) {
@@ -513,6 +523,8 @@ TEST(cat_takes_a_quoted_or_escaped_name_with_a_space) {
     CHECK_OUT("hello\n");
 }
 
+#define CAT_USAGE "usage: cat <file>..., or <command> | cat [-] [<file>...]\n"
+
 // The names' copy refused: cat says so.
 TEST(cat_short_of_memory_says_so) {
     setup();
@@ -527,11 +539,11 @@ TEST(cat_takes_files) {
     run("cat my file");             // two names, as in sh
     CHECK_OUT("cat: my: no such file\ncat: file: no such file\n");
     run("cat");
-    CHECK_OUT("usage: cat <file>...\n");
+    CHECK_OUT(CAT_USAGE);
     run("cat ''");                  // an empty word names nothing
-    CHECK_OUT("usage: cat <file>...\n");
+    CHECK_OUT(CAT_USAGE);
     run("cat /plain ''");
-    CHECK_OUT("usage: cat <file>...\n");
+    CHECK_OUT(CAT_USAGE);
     run("cat nothing");
     CHECK_OUT("cat: nothing: no such file\n");
 }
@@ -545,7 +557,7 @@ TEST(cat_prints_several_files_and_goes_on_past_a_missing_one) {
     failed_calls = 0;
     run("cat /plain nothing '/my file'");
     CHECK_OUT("plain\ncat: nothing: no such file\nhello\n");
-    CHECK(failed_calls == 1);
+    CHECK(failed_calls == 1 && !failed_cut);    // the others are written whole
     failed_calls = 0;
     run("cat /plain | wc");
     CHECK_OUT("1 1 6\n");
@@ -610,7 +622,7 @@ TEST(cat_with_part_of_a_block_unwritten) {
     run("cat /big > /part");
     fs_mem_fail(FS_MEM_READ, 0, FS_OK);
     CHECK_EQ(card_entry_len("/part"), 4096);
-    CHECK(strstr(out, "\ncat: the card failed a read") == out && failed_calls == 1);
+    CHECK(strstr(out, "\ncat: the card failed a read") == out && failed_calls == 1 && failed_cut);
 }
 
 // #986: the filters' file forms over several files, through the real stages (pipe.c): GNU's
@@ -625,7 +637,7 @@ TEST(file_forms_over_several_files) {
     run("wc /log /plain");
     CHECK_OUT("3 6 26 /log\n1 1 6 /plain\n4 7 32 total\n");
     run("wc /log");
-    CHECK_OUT("3 6 26\n");
+    CHECK_OUT("3 6 26 /log\n");
     run("head 1 /log /plain");
     CHECK_OUT("==> /log <==\nboot ok\n\n==> /plain <==\nplain\n");
     failed_calls = 0;
@@ -682,11 +694,11 @@ TEST(cp_and_mv_take_two_words_with_spaces) {
     CHECK(!card_has("/copy of it"));
     CHECK(card_has("/moved here"));
     run("cp plain");
-    CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
+    CHECK_OUT("usage: cp [-r] <from> <to>, cp [-r] <from>... <dir>\n");
     run("cp plain ''");
-    CHECK_OUT("usage: cp <from> <to>, cp <from>... <dir>\n");
+    CHECK_OUT("usage: cp [-r] <from> <to>, cp [-r] <from>... <dir>\n");
     run("mv 'my file'");
-    CHECK_OUT("usage: mv <from> <to>, mv <from>... <dir>\n");
+    CHECK_OUT("usage: mv [-fn] <from> <to>, mv [-fn] <from>... <dir>\n");
     run("cp a b c");                // several sources: c must be a directory (#987)
     CHECK_OUT("cp: c: not a directory (several sources go into one)\n");
     run("mv a b c");
@@ -743,8 +755,7 @@ TEST(a_trailing_slash_means_a_directory) {
         {"echo hi | tee backup/", "backup/: is a directory\n"},
         // mkdir: cannot create directory 'new/.': No such file or directory
         {"mkdir new/.", "mkdir: new/.: no such file\n"},
-        // Not Linux's words (there is no nodir): ".." is taken off as text.
-        {"mkdir nodir/..", "mkdir: nodir/..: already exists\n"},
+        {"mkdir nodir/..", "mkdir: nodir/..: no such file\n"},
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         slash_card();
@@ -772,6 +783,283 @@ TEST(a_trailing_slash_on_a_directory_is_taken) {
     CHECK(card_has("/new/notes"));
     run("cat new/e/f");
     CHECK_OUT("x");
+}
+
+// What cp says about its partial copy is what happened to it.
+TEST(cp_says_whether_the_partial_copy_went) {
+    setup();
+    char data[201] = {0};
+    memset(data, 'x', 200);
+    card_add("/big", false, data);
+    fs_mem_read_max(1);
+    fs_mem_fail(FS_MEM_WRITE, 3, FS_IO);
+    run("cp big copy");
+    CHECK(strstr(out, "bytes; partial copy removed\n") != NULL);
+    CHECK(!card_has("/copy.part") && !card_has("/copy"));
+    fs_mem_fail(FS_MEM_WRITE, 3, FS_IO);
+    fs_mem_fail(FS_MEM_REMOVE, 1, FS_ROFS);
+    run("cp big copy");
+    CHECK(strstr(out, "bytes; partial copy left in /copy.part: ") != NULL);
+    CHECK(!strstr(out, "removed"));
+    CHECK(card_has("/copy.part"));
+    fs_mem_read_max(0);
+}
+
+// `mv` replaces a file, as GNU mv does. Each case is what coreutils 9.12 did with the same files on
+// a PC (2026-12-30); where this differs, the comment says so.
+static void mv_card(void) {
+    setup();
+    card_add("/a", false, "new");
+    card_add("/b", false, "old");
+    card_add("/d", true, NULL);
+    card_add("/d/f", false, "x");
+    card_add("/p", true, NULL);
+}
+
+static bool card_is(const char *path, const char *data) {
+    const char *got = card_data(path);
+    return got && !strcmp(got, data);
+}
+
+TEST(mv_replaces_a_file_unless_n) {
+    static const struct { const char *line; bool replaced; } rows[] = {
+        {"mv a b", true},
+        {"mv -f a b", true},
+        {"mv -- a b", true},
+        {"mv -n a b", false},               // silent, and no failure
+        {"mv -n -f a b", true},             // the last of -f and -n counts
+        {"mv -f -n a b", false},
+        {"mv -fn a b", false},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        mv_card();
+        failed_calls = 0;
+        run(rows[i].line);
+        CHECK_OUT("");
+        CHECK_EQ(failed_calls, 0);
+        CHECK(card_is("/b", rows[i].replaced ? "new" : "old"));
+        CHECK(card_has("/a") == !rows[i].replaced);
+    }
+    mv_card();
+    run("mv -n a new");                     // a free name is taken with -n too
+    CHECK(card_is("/new", "new") && !card_has("/a"));
+    mv_card();
+    failed_calls = 0;
+    run("mv -n nosuch b");                  // a missing source is still an error
+    CHECK(strstr(out, "mv: nosuch") != NULL && failed_calls == 1);
+    run("mv -n a a");
+    CHECK_OUT("");
+    failed_calls = 0;
+    run("mv -n d d");                       // a directory into itself is refused, -n or not
+    CHECK(failed_calls == 1 && card_has("/d/f"));
+    run("mv a a");                          // 'a' and 'a' are the same file
+    CHECK_OUT("mv: a: source and destination are the same\n");
+    CHECK(card_is("/a", "new"));
+    failed_calls = 0;
+    run("mv -x a b");
+    CHECK(strstr(out, "usage: mv") != NULL && failed_calls == 1);
+    CHECK(card_is("/a", "new") && card_is("/b", "old"));
+}
+
+TEST(mv_several_into_a_directory_replaces_the_names_there) {
+    mv_card();
+    card_add("/p/a", false, "there");
+    run("mv a b p");
+    CHECK_OUT("");
+    CHECK(card_is("/p/a", "new") && card_is("/p/b", "old") && !card_has("/a"));
+    mv_card();
+    card_add("/p/a", false, "there");
+    run("mv -n a b p");
+    CHECK(card_is("/p/a", "there") && card_is("/a", "new") && card_is("/p/b", "old"));
+    // cannot overwrite directory 'p/a' with non-directory: the rest still go.
+    mv_card();
+    card_add("/p/a", true, NULL);
+    failed_calls = 0;
+    run("mv a b p");
+    CHECK_OUT("mv: a to /p/a: is a directory\n");
+    CHECK(card_is("/a", "new") && card_is("/p/b", "old") && failed_calls == 1);
+}
+
+// Two sources of one name: the second would replace what the first put there, and that would be
+// nowhere. GNU mv: "will not overwrite just-created". One that didn't move is in no one's way.
+TEST(mv_several_of_one_name_keeps_both) {
+    mv_card();
+    card_add("/d/a", false, "second");
+    failed_calls = 0;
+    run("mv a d/a p");
+    CHECK_OUT("mv: d/a: not moved over /p/a, moved there just now\n");
+    CHECK(card_is("/p/a", "new") && card_is("/d/a", "second") && failed_calls == 1);
+    mv_card();
+    card_add("/d/a", false, "second");
+    run("mv nosuch/a d/a p");
+    CHECK(card_is("/p/a", "second") && !card_has("/d/a"));
+    mv_card();
+    card_add("/d/a", false, "second");
+    run("mv -n a d/a p");
+    CHECK(card_is("/p/a", "new") && card_is("/d/a", "second"));
+}
+
+TEST(mv_replaces_no_directory_and_no_file_by_one) {
+    mv_card();
+    failed_calls = 0;
+    run("mv d b");                          // cannot overwrite non-directory with directory
+    CHECK_OUT("mv: d to /b: not a directory\n");
+    CHECK(card_is("/b", "old") && card_has("/d/f"));
+    // p/d not empty: "Directory not empty". Empty: GNU mv replaces it, this one doesn't.
+    for (int full = 0; full < 2; full++) {
+        mv_card();
+        card_add("/p/d", true, NULL);
+        if (full)
+            card_add("/p/d/g", false, "y");
+        run("mv d p");
+        CHECK_OUT("mv: d to /p/d: a directory is there, and mv replaces none\n");
+        CHECK(card_has("/d/f") && card_dir("/p/d") && card_has("/p/d/g") == (full != 0));
+        run("mv -n d p");
+        CHECK_OUT("");
+        CHECK(card_has("/d/f") && !card_has("/p/d/f"));
+    }
+}
+
+TEST(mv_that_fails_leaves_both_files) {
+    mv_card();
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    failed_calls = 0;
+    run("mv a b");
+    CHECK(strstr(out, "mv: a to /b: ") != NULL && failed_calls == 1);
+    CHECK(card_is("/a", "new") && card_is("/b", "old"));
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    // A file open to be written can't be replaced: "in use".
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/b", FS_O_WRITE), FS_OK);
+    run("mv a b");
+    CHECK_OUT("mv: a to /b: in use by another command\n");
+    CHECK(card_is("/a", "new"));
+    fs_close(&f);
+    CHECK_EQ(fs_open(&f, &FS_SYSTEM, "/b", FS_O_READ), FS_OK);
+    run("mv a b");                          // Linux replaces one being read; here it is in use
+    CHECK_OUT("mv: a to /b: in use by another command\n");
+    CHECK(card_is("/a", "new") && card_is("/b", "old"));
+    fs_close(&f);
+    run("mv a b");
+    CHECK(card_is("/b", "new") && !card_has("/a"));
+}
+
+TEST(mv_replaces_by_the_directorys_permission) {
+    mv_card();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/own"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/own", 1000, 1000), FS_OK);
+    card_add("/own/a", false, "new");
+    card_add("/own/b", false, "old");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/own/a", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/own/b", 0400), FS_OK);     // root's, and nobody writes it
+    sh.login_uid = 1000;
+    run("mv /own/a /own/b");
+    CHECK_OUT("");
+    CHECK(card_is("/own/b", "new"));
+    // A directory of another's: "Permission denied".
+    failed_calls = 0;
+    run("mv /own/b /p/b");
+    CHECK(strstr(out, "permission denied") != NULL && failed_calls == 1);
+    // A sticky directory: another's file there is not replaced.
+    sh.login_uid = SHELL_UID_ROOT;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/shared"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/shared", 01777), FS_OK);
+    card_add("/shared/theirs", false, "theirs");
+    sh.login_uid = 1000;
+    failed_calls = 0;
+    run("mv /own/b /shared/theirs");
+    CHECK(strstr(out, "permission denied") != NULL && failed_calls == 1);
+    CHECK(card_is("/own/b", "new") && card_is("/shared/theirs", "theirs"));
+    sh.login_uid = SHELL_UID_ROOT;
+}
+
+// "nosuch/../x" and "file/../x" are errors, as on Linux, though path_resolve() takes ".." off as
+// text (asdir.h). Nothing is replaced, made or removed by such a path.
+TEST(a_dotdot_after_what_is_no_directory_is_refused) {
+    static const struct { const char *line, *said; } rows[] = {
+        {"mv a nodir/../b", "mv: nodir/../b: no such file\n"},
+        {"mv a a/../b", "mv: a/../b: not a directory\n"},
+        {"mv nodir/../a new", "mv: nodir/../a: no such file\n"},
+        {"cp a nodir/../b", "cp: nodir/../b: no such file\n"},
+        {"cp nodir/../a a", "cp: nodir/../a: no such file\n"},
+        {"mv a b nodir/../p", "mv: nodir/../p: no such file\n"},
+        {"cp nodir/../a new", "cp: nodir/../a: no such file\n"},
+        {"cat d/nodir/../../a", "cat: d/nodir/../../a: no such file\n"},
+        {"mkdir nodir/../new", "mkdir: nodir/../new: no such file\n"},
+        {"cd nodir/..", "cd: nodir/..: no such file\n"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        mv_card();
+        failed_calls = 0;
+        run(rows[i].line);
+        CHECK_OUT(rows[i].said);
+        CHECK_EQ(failed_calls, 1);
+        CHECK(card_is("/a", "new") && card_is("/b", "old") && !card_has("/new"));
+    }
+    // What is there is passed through: from the root, from below and by way of the parent.
+    mv_card();
+    run("mv d/../a p/../b");
+    CHECK_OUT("");
+    CHECK(card_is("/b", "new") && !card_has("/a"));
+    run("cd d");
+    run("mv ../b ../d/../c");
+    CHECK_OUT("");
+    CHECK(card_is("/c", "new"));
+    // A directory the user may not pass through.
+    mv_card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/p", 0700), FS_OK);
+    sh.login_uid = 1000;
+    run("cat p/../a");
+    CHECK(strstr(out, "cat: p/../a: permission denied") != NULL);
+    failed_calls = 0;
+    run("mkdir -p p/../never p/..");
+    CHECK_OUT("mkdir: p/../never: permission denied\nmkdir: p/..: permission denied\n");
+    CHECK(!card_has("/never") && failed_calls == 2);
+    sh.login_uid = SHELL_UID_ROOT;
+}
+
+TEST(mv_by_root_or_the_owner_replaces_a_file_another_only_reads) {
+    for (int owner = 0; owner < 2; owner++) {
+        mv_card();
+        if (owner) {
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/", 1000, 1000), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/a", 1000, 1000), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/b", 1000, 1000), FS_OK);
+            sh.login_uid = 1000;
+        }
+        fs_cred_t other = FS_USER;
+        fs_file_t f;
+        CHECK_EQ(fs_open(&f, &other, "/b", FS_O_READ), FS_OK);
+        failed_calls = 0;
+        run("mv a b");
+        CHECK_OUT("");
+        CHECK(card_is("/b", "new") && !card_has("/a") && failed_calls == 0);
+        char got[8];
+        size_t n = 0;
+        CHECK(fs_read(&f, got, sizeof(got), &n) != FS_OK);     // the reader's handle is revoked
+        fs_close(&f);
+        sh.login_uid = SHELL_UID_ROOT;
+    }
+}
+
+// On a full card mv replaces the file or leaves both as they were.
+TEST(mv_on_a_full_card_leaves_whole_files) {
+    mv_card();
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/fill", FS_O_WRITE | FS_O_CREATE), FS_OK);
+    static const char block[4096] = {1};
+    size_t n;
+    while (fs_write(&f, block, sizeof(block), &n) == FS_OK) {}
+    while (fs_write(&f, block, 1, &n) == FS_OK) {}
+    fs_close(&f);
+    failed_calls = 0;
+    run("mv a b");
+    if (failed_calls) {
+        CHECK(strstr(out, "mv: a to /b: ") != NULL);
+        CHECK(card_is("/a", "new") && card_is("/b", "old"));
+    } else {
+        CHECK(card_is("/b", "new") && !card_has("/a"));
+    }
 }
 
 TEST(cp_into_a_directory_with_a_space) {
@@ -846,11 +1134,11 @@ TEST(cd_takes_one_word) {
     CHECK_OUT("");
     CHECK(!card_has("/my file"));
     run("rm");
-    CHECK_OUT("usage: rm [-r [-v]] <path>...\n");
+    CHECK_OUT("usage: rm [-rfv] <path>...\n");
     run("mkdir");
-    CHECK_OUT("usage: mkdir <dir>...\n");
+    CHECK_OUT("usage: mkdir [-p] <dir>...\n");
     run("mkdir a ''");
-    CHECK_OUT("usage: mkdir <dir>...\n");
+    CHECK_OUT("usage: mkdir [-p] <dir>...\n");
     CHECK(!card_has("/a"));
 }
 
@@ -972,7 +1260,7 @@ TEST(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out
     CHECK_EQ(record_lines(), 0);
 }
 
-#define LS_USAGE "usage: ls [-aAlhF1] [<path>...]\n"
+#define LS_USAGE "usage: ls [-aAlnhFdtSr1] [<path>...]\n"
 
 TEST(ls_takes_paths) {
     setup();
@@ -989,8 +1277,196 @@ TEST(ls_takes_paths) {
     CHECK_OUT(LS_USAGE);
     failed_calls = 0;
     run("ls -lx /");
-    CHECK_OUT(LS_USAGE);
+    CHECK_OUT("ls: -x: unknown option\n" LS_USAGE);
     CHECK_EQ(failed_calls, 1);
+}
+
+static void dated(const char *path, const char *data, int64_t sec, uint32_t nsec) {
+    fs_time_t t = {.sec = sec, .nsec = nsec};
+    CHECK_EQ(fs_mem_put(path, data, strlen(data)), FS_OK);
+    CHECK_EQ(fs_set_times(&FS_ROOT, path, t), FS_OK);
+}
+
+// What GNU ls 9.12 lists for the same files.
+TEST(ls_sorts_by_time_and_size) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/e", true, NULL);
+    dated("/d/a", "1", 1000, 500000000);
+    dated("/d/b", "1", 1000, 700000000);
+    dated("/d/big", "12345", 500, 0);
+    fs_time_t t = {.sec = 2000};
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/d", t), FS_OK);
+    t.sec = 3000;
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/e", t), FS_OK);
+    static const struct { const char *line, *out; } S[] = {
+        {"ls -t /d", "b\na\nbig\n"},      {"ls -S /d", "big\na\nb\n"},   {"ls -rt /d", "big\na\nb\n"},
+        {"ls -rS /d", "b\na\nbig\n"},     {"ls -r /d", "big\nb\na\n"},   {"ls /d -r", "big\nb\na\n"},
+        {"ls -tS /d", "big\na\nb\n"},     {"ls -St /d", "b\na\nbig\n"},
+        {"ls -t /d /e", "/e:\n\n/d:\nb\na\nbig\n"}, {"ls -rt /d /e", "/d:\nbig\na\nb\n\n/e:\n"},
+        {"ls -r /d /e", "/e:\n\n/d:\nbig\nb\na\n"}, {"ls -d /d /e /d/a", "/d\n/d/a\n/e\n"},
+        {"ls -dt /d /e /d/a", "/e\n/d\n/d/a\n"},     {"ls -dr /d /e", "/e\n/d\n"},
+        {"ls -dF /d /e", "/d/\n/e/\n"},  {"ls -d", ".\n"},  {"ls -d /d/", "/d/\n"},  {"ls -d /", "/\n"},
+    };
+    for (size_t i = 0; i < sizeof(S) / sizeof(S[0]); i++) {
+        run(S[i].line);
+        CHECK_OUT(S[i].out);
+    }
+    CHECK(fs_mkdir(&FS_SYSTEM, "/f") == FS_OK && fs_mkdir(&FS_SYSTEM, "/g") == FS_OK);
+    // Each path keeps its own time while they are put in order
+    t.sec = 1000;
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/f", t), FS_OK);
+    t.sec = 2500;
+    CHECK_EQ(fs_set_times(&FS_ROOT, "/g", t), FS_OK);
+    run("ls -t /f /e /d /g");
+    CHECK_OUT("/e:\n\n/g:\n\n/d:\nb\na\nbig\n\n/f:\n");
+    run("ls -t / /d");                          // the root has a time too
+    CHECK(strstr(out, "/d:\nb\na\nbig\n") != NULL && strstr(out, "/:\n") != NULL);
+    run("ls -n /d/a");
+    CHECK(strstr(out, " 0 ") != NULL && strstr(out, "root") == NULL && strstr(out, "/d/a\n") != NULL);
+    failed_calls = 0;
+    run("ls -d /plain/ nothing");
+    CHECK_OUT("ls: /plain/: not a directory\nls: nothing: no such file\n");
+    CHECK(failed_calls > 0);
+}
+
+// An option a command doesn't know is refused, wherever it stands, and nothing is done.
+TEST(unknown_options_are_refused) {
+    setup();
+    static const struct { const char *line, *says; } S[] = {
+        {"cat -n /plain", "cat: -n: unknown option\nusage: cat"},
+        {"cat /plain -n", "cat: -n: unknown option\nusage: cat"},
+        {"cp -p /plain /new", "cp: -p: unknown option\nusage: cp"},
+        {"cp /plain /new -ra", "cp: -a: unknown option\nusage: cp"},
+        {"mv -v /plain /new", "mv: -v: unknown option\nusage: mv"},
+        {"mkdir -m /new", "mkdir: -m: unknown option\nusage: mkdir"},
+        {"mkdir --parents /new", "mkdir: --parents: unknown option\nusage: mkdir"},
+        {"rm -rx /plain", "rm: -x: unknown option\nusage: rm"},
+        {"rm /plain --force", "rm: --force: unknown option\nusage: rm"},
+    };
+    for (size_t i = 0; i < sizeof(S) / sizeof(S[0]); i++) {
+        failed_calls = 0;
+        run(S[i].line);
+        CHECK(!strncmp(out, S[i].says, strlen(S[i].says)) && failed_calls == 1);
+        CHECK(sh.job.misused);
+        CHECK(card_has("/plain") && !card_has("/new"));
+    }
+    sh.job.misused = false;
+    run("cat nothing");                         // ran, and failed
+    CHECK(!sh.job.misused);
+    run("mkdir -- -p");
+    CHECK(card_has("/-p"));
+    run("cp -- /plain -n");
+    CHECK(card_has("/-n"));
+    run("cat -- -n");
+    CHECK_OUT("plain\n");
+    run("rm -- -p -n");
+    CHECK(!card_has("/-p") && !card_has("/-n"));
+}
+
+TEST(mkdir_p_makes_what_is_missing) {
+    setup();
+    failed_calls = 0;
+    run("mkdir -p /a/b/c /a/b /a/x");
+    CHECK_OUT("");
+    CHECK(card_has("/a/b/c") && card_has("/a/x") && !failed_calls);
+    run("mkdir -p / . /a/b/c/ rel/one");
+    CHECK_OUT("");
+    CHECK(card_has("/rel/one") && !failed_calls);
+    run("mkdir -p /plain/x /plain /z/y");
+    CHECK_OUT("mkdir: /plain/x: not a directory\nmkdir: /plain: already exists\n");
+    CHECK(card_has("/z/y") && failed_calls == 2);
+    card_add("/longdir", true, NULL);           // one that fails part way: the next from its start
+    card_add("/longdir/f", false, "x");
+    run("mkdir -p /longdir/f/x /q1/r/s/t/u/v");
+    CHECK(card_has("/q1/r/s/t/u/v"));
+    run("mkdir -p /v/w/../x/./y/ /v/new/..");      // by the path as typed: /v/w and /v/new too
+    CHECK_OUT("");
+    CHECK(card_has("/v/w") && card_has("/v/x/y") && card_has("/v/new"));
+    failed_calls = 0;
+    run("mkdir -p /plain/../never /v/..");
+    CHECK_OUT("mkdir: /plain/../never: not a directory\n");
+    CHECK(!card_has("/never") && failed_calls == 1);
+    run("ls -d /v/w/.. /v/none/..");
+    CHECK_OUT("ls: /v/none/..: no such file\n/v/w/..\n");
+    run("ls -t /v/none/.. /");                   // sorted by time, and the root looked at
+    CHECK(!strncmp(out, "ls: /v/none/..: no such file\n", 29));
+    run("mkdir /q/r");                          // without -p as before
+    CHECK(strstr(out, "mkdir: /q/r: ") == out && !card_has("/q"));
+    char deep[200] = "mkdir -p ";               // more parts than one step makes
+    for (int i = 0; i < 40; i++)
+        strcat(deep, "/k");
+    run(deep);
+    CHECK_OUT("");
+    CHECK(card_has(deep + 9));
+}
+
+TEST(rm_f_says_nothing_of_what_is_missing) {
+    setup();
+    failed_calls = 0;
+    run("rm -f nothing /plain/x /no/dir/x 'my file'");
+    CHECK_OUT("");
+    CHECK(!card_has("/my file") && !failed_calls);
+    run("rm -f");
+    CHECK_OUT("");
+    CHECK(!failed_calls);
+    card_add("/d", true, NULL);
+    card_add("/d/x", false, "x");
+    run("rm -f /d");                            // not empty: still said
+    CHECK(strstr(out, "rm: /d: ") == out && failed_calls == 1 && card_has("/d/x"));
+    run("rm -rf /d nothing");
+    CHECK(!card_has("/d") && failed_calls == 1);
+    run("rm -rf /");
+    CHECK(out[0] && failed_calls == 2 && card_has("/plain"));
+}
+
+static const char *piped;                       // what comes in through a pipe, or NULL
+static int piped_end;
+bool shell_input_piped(const shell_t *s) { (void)s; return piped != NULL; }
+int shell_read_in(shell_t *s, void *buf, size_t len) {
+    (void)s;
+    static bool wait;
+    if ((wait = !wait))
+        return 0;                               // every other time none yet
+    size_t k = strlen(piped);
+    if (!k)
+        return piped_end;
+    k = k < 4 && k < len ? k : 4 < len ? 4 : len;
+    memcpy(buf, piped, k);
+    piped += k;
+    return (int)k;
+}
+
+TEST(cat_reads_a_pipe) {
+    setup();
+    piped_end = SHELL_IN_END;
+    failed_calls = 0;
+    card_in = false;                            // no card is needed for it
+    mounts = 0;
+    piped = "what comes in\n";
+    run("cat");
+    CHECK_OUT("what comes in\n");
+    CHECK_EQ(mounts, 0);
+    card_in = true;
+    piped = "x\n";
+    run("cat - /plain");
+    CHECK_OUT("x\nplain\n");
+    piped = "x\n";
+    run("cat /plain - 'my file'");
+    CHECK_OUT("plain\nx\nhello\n");
+    piped = "unread";
+    run("cat /plain");
+    CHECK_OUT("plain\n");
+    CHECK(!failed_calls && !strcmp(piped, "unread"));
+    piped = "half";                             // the command before failed: so does cat
+    piped_end = SHELL_IN_FAILED;
+    run("cat");
+    CHECK_OUT("half");
+    CHECK_EQ(failed_calls, 1);
+    piped = NULL;
+    run("cat - /plain");
+    CHECK_OUT("cat: -: nothing is piped in\nplain\n");
+    CHECK_EQ(failed_calls, 2);
 }
 
 // #986, as GNU ls: the files first, together and as typed, then each directory's listing, in
@@ -2012,11 +2488,22 @@ TEST(echo_and_pwd_still_get_the_joined_text) {
 
 // --- files_install_part(): a finished .part put in place --------------------------------------
 
+// The identity files_open_new() would have given for `part`.
+static const fs_id_t *id_of(const char *part) {
+    static fs_id_t id;
+    fs_stat_t st;
+    id = (fs_id_t){0};
+    if (fs_stat(&FS_ROOT, part, &st) == FS_OK)
+        id = st.id;
+    return &id;
+}
+
 static files_install_t install_at(const char *dest, bool replace, const char **why) {
     static char part[64];
     snprintf(part, sizeof(part), "%s.part", dest);
     out_clear();
-    return files_install_part(&sh, "cmd", "output", part, dest, replace, FS_MODE_FILE, why);
+    return files_install_part(&sh, "cmd", "output", part, id_of(part), dest, replace, FS_MODE_FILE,
+                              why);
 }
 
 static files_install_t install(bool replace, const char **why) {
@@ -2188,7 +2675,8 @@ TEST(install_takes_the_old_files_owner_and_mode_first) {
             CHECK(st.uid == 1000 && st.gid == 1001 && st.mode == 0640);
             break;
         }
-        fs_mem_fail(ops[o], 1, FS_IO);
+        // STAT's 4th look is the old file's: id_of()'s and two at the .part come first.
+        fs_mem_fail(ops[o], ops[o] == FS_MEM_STAT ? 4 : 1, FS_IO);
         CHECK_EQ(install(true, &why), FILES_KEPT);
         CHECK(why && !strcmp(why, "not replaced"));
         CHECK(strstr(out, "cmd: the output is in /f.part\n") != NULL);
@@ -2202,7 +2690,7 @@ TEST(install_takes_the_old_files_owner_and_mode_first) {
     // A new name whose look fails: no rename either, and the caller deletes the .part.
     setup();
     card_add("/f.part", false, "new");
-    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);
+    fs_mem_fail(FS_MEM_STAT, 4, FS_IO);
     CHECK_EQ(install(true, &why), FILES_NOT_INSTALLED);
     CHECK(why && !strcmp(why, fs_strerror(FS_IO)));
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 0);
@@ -2212,8 +2700,8 @@ TEST(install_takes_the_old_files_owner_and_mode_first) {
     setup();
     card_add("/f.part", false, "new");
     out_clear();
-    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", "/none/f", true, FS_MODE_FILE,
-                                &why),
+    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", id_of("/f.part"), "/none/f", true,
+                                FS_MODE_FILE, &why),
              FILES_NOT_INSTALLED);
     CHECK_EQ(fs_mem_calls(FS_MEM_RENAME), 1);
     CHECK(!strcmp(card_data("/f.part"), "new"));
@@ -2528,7 +3016,7 @@ TEST(shared_refusals_are_messages_and_fail_the_command) {
     setup();
     messages = failed_calls = 0;
     run("cat '' > /f");                     // usage: an empty word
-    CHECK(strstr(out, "usage: cat <file>...\n") != NULL);
+    CHECK(strstr(out, CAT_USAGE) != NULL);
     CHECK(messages >= 1 && failed_calls >= 1);
     CHECK(!card_has("/f") || !*card_data("/f"));       // the file got no message text
     messages = failed_calls = 0;
@@ -2671,9 +3159,570 @@ TEST(tab_lists_a_directory_through_the_layer) {
     CHECK_EQ(tab_n, 0);
 }
 
+// --- the .part is another file by the time it is done -------------------------------------------
+
+// Root copies into a user's directory. After a few pieces the user, with rights of their own
+// alone, renames the directories so that <to>.part leads to something of root's.
+static const fs_cred_t user_1000 = {.uid = 1000, .gid = 1000};
+static const char *moved_in;        // its name in /home/u/stash, moved to <to>.part
+static bool moved;
+
+static void move_dirs(int step) {
+    if (step != 3 || moved)
+        return;
+    moved = true;
+    char from[64];
+    snprintf(from, sizeof(from), "/home/u/stash/%s", moved_in);
+    CHECK_EQ(fs_rename(&user_1000, from, "/home/u/stash/x.part", 0), FS_OK);
+    CHECK_EQ(fs_rename(&user_1000, "/home/u/in", "/home/u/in.old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&user_1000, "/home/u/stash", "/home/u/in", 0), FS_OK);
+    fs_file_t f;
+    CHECK_EQ(fs_open(&f, &user_1000, "/home/u/in/x",
+                     FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+static void copy_while_moved(const char *name, bool dir, unsigned mode, int cancel) {
+    setup();
+    char data[201], path[64];
+    fill(data, 200);
+    card_add("/big", false, data);
+    card_add("/home", true, NULL);
+    card_add("/home/u", true, NULL);
+    card_add("/home/u/in", true, NULL);
+    card_add("/home/u/stash", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home/u/in", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/home/u/stash", 1000, 1000), FS_OK);
+    snprintf(path, sizeof(path), "/home/u/stash/%s", name);
+    card_add(path, dir, dir ? NULL : "of root");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, path, mode), FS_OK);
+    fs_mem_read_max(1);
+    tick = 5000;
+    moved_in = name;
+    moved = false;
+    between = move_dirs;
+    cancel_after = cancel;
+    run("cp /big /home/u/in/x");
+    between = NULL;
+    cancel_after = 0;
+    fs_mem_read_max(0);
+    CHECK(moved);
+    // What was moved there is as it was, and still there.
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/home/u/in/x.part", &st), FS_OK);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(st.gid, 0);
+    CHECK_EQ(st.mode & 07777, mode);
+    CHECK_EQ(st.kind, dir ? FS_KIND_DIR : FS_KIND_FILE);
+}
+
+TEST(cp_installs_only_the_part_it_wrote) {
+    copy_while_moved("s", false, 0600, 0);
+    CHECK(strstr(out, "another file is in the temporary file's place"));
+    copy_while_moved("d", true, 0700, 0);
+    CHECK(strstr(out, "another file is in the temporary file's place"));
+    // Stopped: it isn't removed either.
+    copy_while_moved("s", false, 0600, 5);
+    CHECK(strstr(out, "partial copy left in /home/u/in/x.part: another file is in"));
+}
+
+TEST(a_temporary_is_installed_and_removed_only_as_itself) {
+    setup();
+    fs_file_t f;
+    fs_id_t made;
+    const char *why = NULL;
+    CHECK_EQ(files_open_new(&f, &FS_ROOT, "/f.part", &made), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(!files_not_made(&FS_ROOT, "/f.part", &made));
+    CHECK_EQ(files_open_new(&f, &FS_ROOT, "/f.part", &made), FS_EXIST);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/f.part", "/gone", 0), FS_OK);
+    // Nothing there; then a directory; then another file.
+    CHECK(files_not_made(&FS_ROOT, "/f.part", &made));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(strstr(out, "cmd: /f.part: the temporary file is gone\n") != NULL);
+    card_add("/f.part", true, NULL);
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(strstr(out, "cmd: /f.part is left: another file is in") != NULL);
+    CHECK_EQ(fs_take_mode(&FS_ROOT, "/f.part", "/f", FS_MODE_FILE), FS_ISDIR);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, 0755);
+    CHECK_EQ(fs_remove(&FS_ROOT, "/f.part"), FS_OK);
+    card_add("/f.part", false, "other");
+    card_add("/f", false, "old");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/f", 1000, 1000), FS_OK);
+    CHECK_EQ(files_install_part(&sh, "cmd", "output", "/f.part", &made, "/f", true, FS_MODE_FILE,
+                                &why),
+             FILES_NOT_INSTALLED);
+    CHECK_EQ(fs_stat(&FS_ROOT, "/f.part", &st), FS_OK);
+    CHECK_EQ(st.uid, 0);
+    CHECK(!strcmp(card_data("/f"), "old"));
+    CHECK(!files_remove_made(&sh, "cmd", &FS_ROOT, "/f.part", &made));
+    CHECK(card_has("/f.part"));
+}
+
+// chmod -R and chown -R over a tree that its user rearranges between two passes: the decoys are
+// the user's own, mode 0777, under the names of what root then finds there.
+static int move_at;             // the step before which the tree is changed (0: never)
+static bool moved_tree;
+
+static void move_tree(int step) {
+    if (step != move_at || moved_tree)
+        return;
+    moved_tree = true;
+    CHECK_EQ(fs_rename(&user_1000, "/u/tree", "/u/old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&user_1000, "/u/other", "/u/tree", 0), FS_OK);
+}
+
+static void tree_scene(bool dir) {
+    setup();
+    logged_all[0] = '\0';         // many runs: the log is filled by one test after another
+    card_add("/u", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    static const char *const dirs[] = {"/u/tree", "/u/tree/w", "/u/other", "/u/other/w"};
+    for (size_t i = 0; i < 4; i++)
+        CHECK_EQ(fs_mkdir(&user_1000, dirs[i]), FS_OK);
+    card_add("/u/tree/w/first", false, "a");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/tree/w/first", 1000, 1000), FS_OK);
+    if (dir)
+        CHECK_EQ(fs_mkdir(&user_1000, "/u/tree/w/key"), FS_OK);
+    else
+        card_add("/u/tree/w/key", false, "b");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/tree/w/key", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&user_1000, "/u/tree/w/key", 0777), FS_OK);
+    // Root's, moved in by the user: a directory only within its parent, as `w/key` is.
+    if (dir)
+        card_add("/u/other/w/key", true, NULL);
+    else
+        card_add("/u/other/w/key", false, "root's");
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/u/other/w/key", dir ? 0700 : 0600), FS_OK);
+}
+
+static void changed_while_moved(const char *line, bool dir) {
+    unsigned met = 0;
+    for (int at = 2; at < 20; at++) {
+        tree_scene(dir);
+        move_at = at;
+        moved_tree = false;
+        between = move_tree;
+        tick = 30000;           // one step of the walk a pass
+        failed_calls = 0;
+        run(line);
+        between = NULL;
+        tick = 1000;
+        move_at = 0;
+        if (!moved_tree)
+            break;
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_ROOT, "/u/tree/w/key", &st), FS_OK);
+        CHECK_EQ(st.uid, 0);
+        // Left alone, or given what it would have been given had it been there from the start.
+        CHECK_EQ(st.mode & 0077, 0);
+        met += strstr(out, "changed meanwhile") != NULL;
+    }
+    CHECK(met > 0);             // some step falls between an entry read and its change
+}
+
+// Its owner changes a directory that lacks r or x: chmod opens a directory only to go inside.
+TEST(chmod_changes_a_directory_it_cant_open) {
+    static const char *const modes[] = {"600", "644", "300", "000"};
+    for (size_t i = 0; i < 4; i++) {
+        for (int r = 0; r < 2; r++) {
+            setup();
+            card_add("/u", true, NULL);
+            card_add("/u/d", true, NULL);
+            card_add("/u/d/s", true, NULL);
+            card_add("/u/d/s/f", false, "x");
+            static const char *const all[] = {"/u/d/s/f", "/u/d/s", "/u/d", "/u"};
+            for (size_t k = 0; k < 4; k++)
+                CHECK_EQ(fs_set_owner(&FS_ROOT, all[k], 1000, 1000), FS_OK);
+            CHECK_EQ(fs_set_mode(&user_1000, "/u/d/s", (unsigned)strtoul(modes[i], NULL, 8)),
+                     FS_OK);
+            CHECK_EQ(fs_set_mode(&user_1000, "/u/d", (unsigned)strtoul(modes[i], NULL, 8)), FS_OK);
+            sh.login_uid = 1000;
+            sh.io = &io_ssh_files;
+            failed_calls = 0;
+            run(r ? "chmod -R u+rwX /u/d" : "chmod 755 /u/d");
+            CHECK_OUT("");
+            CHECK_EQ(failed_calls, 0);
+            fs_stat_t st;
+            CHECK_EQ(fs_stat(&FS_ROOT, "/u/d", &st), FS_OK);
+            CHECK_EQ(st.mode & 0700, 0700);
+            if (r) {
+                CHECK_EQ(fs_stat(&FS_ROOT, "/u/d/s", &st), FS_OK);
+                CHECK_EQ(st.mode & 0700, 0700);
+                CHECK_EQ(fs_stat(&FS_ROOT, "/u/d/s/f", &st), FS_OK);
+                CHECK(st.mode & 0600);
+            }
+        }
+    }
+    // Shut above the directory, not at it: said once for each, as before.
+    setup();
+    card_add("/u", true, NULL);
+    card_add("/u/s", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u/s", 1000, 1000), FS_OK);
+    sh.login_uid = 1000;
+    sh.io = &io_ssh_files;
+    run("chmod -R u-x /u");
+    CHECK_OUT("chmod: /u/s: permission denied\n");
+    // A change that still leaves it shut is made, and said once.
+    setup();
+    card_add("/u", true, NULL);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/u", 0000), FS_OK);
+    sh.login_uid = 1000;
+    sh.io = &io_ssh_files;
+    failed_calls = 0;
+    run("chmod -R u+r /u");
+    CHECK_OUT("chmod: /u: permission denied\n");
+    CHECK_EQ(failed_calls, 1);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, "/u", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, 0400);
+    // Another's: left as it is.
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/u", 1001, 1001), FS_OK);
+    run("chmod -R u+rwx /u");
+    CHECK_OUT("chmod: /u: permission denied\n");
+    CHECK_EQ(fs_stat(&FS_ROOT, "/u", &st), FS_OK);
+    CHECK_EQ(st.mode & 07777, 0400);
+}
+
+TEST(a_recursive_change_is_worked_out_from_what_is_there) {
+    for (int dir = 0; dir < 2; dir++) {
+        changed_while_moved("chown -R :alice /u/tree", dir);
+        changed_while_moved("chmod -R go-w /u/tree", dir);
+        changed_while_moved("chmod -R g+X,o-w /u/tree", dir);
+    }
+}
+
+// Reading names only changes nothing about who may list: the layer refuses the directory at
+// opendir, without read or without search permission.
+TEST(plain_ls_of_a_directory_without_permission) {
+    setup();
+    card_add("/r", true, NULL);
+    card_add("/r/f", false, "x");
+    card_add("/x", true, NULL);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/r", 0744), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/x", 0711), FS_OK);
+    sh.login_uid = 1000;
+    run("ls /r");
+    CHECK_OUT("ls: /r: permission denied\n");
+    run("ls /x");
+    CHECK_OUT("ls: /x: permission denied\n");
+}
+
+// A listing that shows names only reads no inode: a card read for nearly every entry, on the
+// card (#1335). The RAM disk under the ext4 twin counts them, with a Pico 2 W's 8 cache blocks.
+#ifdef SOS_EXT4_TWIN_TEST
+static void tab_count(const char *name, bool is_dir, void *arg) {
+    (void)name;
+    (void)is_dir;
+    ++*(int *)arg;
+}
+
+// The card reads `line` takes, with the directory's blocks pushed out of the cache first. A NULL
+// line is Tab in /d.
+static uint64_t reads_of(const char *line) {
+    run("ls -l /other");
+    uint64_t before = fs_mem_ext4_reads();
+    if (line) {
+        run(line);
+    } else {
+        int n = 0;
+        CHECK_EQ(shell_list_dir(&sh, "/d", tab_count, &n), COMPLETE_DIR_ALL);
+        CHECK_EQ(n, 200);
+    }
+    return fs_mem_ext4_reads() - before;
+}
+
+TEST(plain_ls_and_tab_read_names_only) {
+    setup();
+    card_add("/d", true, NULL);
+    card_add("/other", true, NULL);
+    for (int i = 0; i < 200; i++) {
+        char p[32];
+        snprintf(p, sizeof(p), "/d/f%04d", i);
+        card_add(p, false, "");
+        snprintf(p, sizeof(p), "/other/f%04d", i);
+        card_add(p, false, "");
+    }
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    // 2 and 143 when written: well apart, so that a change of lwext4's doesn't fail this.
+    CHECK(reads_of("ls /d") < 20);
+    CHECK(reads_of("ls -a -h -1 /d") < 20);
+    CHECK(reads_of(NULL) < 20);
+    CHECK(reads_of("ls -l /d") > 100);
+    CHECK(reads_of("ls -F /d") > 100);       // the marks need each file's mode
+}
+#endif
+
+// --- cp -r ---------------------------------------------------------------------------------------
+
+static void cp(const char *line) {
+    failed_calls = 0;
+    run(line);
+}
+
+static void cp_tree_card(void) {
+    setup();
+    card_add("/s", true, NULL);
+    card_add("/s/a", false, "aa");
+    card_add("/s/d", true, NULL);
+    card_add("/s/d/b", false, "bbb");
+    card_add("/s/d/empty", true, NULL);
+}
+
+static unsigned mode_of(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK ? st.mode & 0777u : 0;
+}
+
+TEST(cp_r_copies_a_tree) {
+    cp_tree_card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/a", 0755), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/d", 0700), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/d/empty", 0577), FS_OK);
+    cp("cp -r s new");                             // new isn't there: it is the copy
+    CHECK(strstr(out, "s: copied 2 files and 3 directories, 5 bytes in ") == out);
+    CHECK(!strstr(out, "not all") && failed_calls == 0);
+    CHECK(card_is("/new/a", "aa") && card_is("/new/d/b", "bbb") && card_has("/new/d/empty"));
+    CHECK(card_is("/s/a", "aa") && !card_has("/new/a.part"));
+    CHECK_EQ(mode_of("/new"), 0755);
+    CHECK_EQ(mode_of("/new/a"), 0755);
+    CHECK_EQ(mode_of("/new/d"), 0700);
+    CHECK_EQ(mode_of("/new/d/empty"), 0555);        // as a file's: less group's and others' write
+    cp("cp -R s/ new");                            // new is there: into it
+    CHECK(card_is("/new/s/d/b", "bbb") && failed_calls == 0);
+    cp("cp -r s/d s/a new/d");                     // several, a file among them; new/d is there
+    CHECK(card_is("/new/d/d/b", "bbb") && card_is("/new/d/a", "aa") && failed_calls == 0);
+    CHECK(strstr(out, "s/d: copied 1 file and 2 directories, 3 bytes in ") == out);
+    cp("cp -r s/a one");                           // a file with -r is a file
+    CHECK(card_is("/one", "aa") && !strncmp(out, "copied 2 bytes in ", 18));
+    cp("cp s two");
+    CHECK_OUT("cp: s: is a directory (-r copies it)\n");
+    CHECK(!card_has("/two") && failed_calls == 1);
+}
+
+TEST(cp_r_merges_and_replaces) {
+    cp_tree_card();
+    card_add("/t", true, NULL);
+    card_add("/t/a", false, "old");
+    card_add("/t/keep", false, "k");
+    card_add("/t/d", true, NULL);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/t/d", 0711), FS_OK);
+    cp("cp -r s/. t");                             // what is in s, into t itself
+    CHECK(card_is("/t/a", "aa") && card_is("/t/keep", "k") && card_is("/t/d/b", "bbb") && !card_has("/t/s"));
+    CHECK_EQ(mode_of("/t/d"), 0711);                // it was there: its own
+    CHECK_EQ(failed_calls, 0);
+    cp("cp -r s/d/.. u");                          // not there: the same
+    CHECK(card_is("/u/a", "aa") && failed_calls == 0);
+    // A directory never replaces a file, nor a file a directory; the rest goes on.
+    setup();
+    cp_tree_card();
+    card_add("/t", true, NULL);
+    card_add("/t/s", true, NULL);
+    card_add("/t/s/a", true, NULL);
+    card_add("/t/s/d", false, "file");
+    cp("cp -r s t");
+    CHECK(strstr(out, "cp: /t/s/a: is a directory\n") && strstr(out, "cp: /t/s/d: not a directory\n"));
+    CHECK(strstr(out, "s: copied 0 files and 1 directory, 0 bytes in ") && strstr(out, "; not all of it\n"));
+    CHECK(card_is("/t/s/d", "file") && failed_calls == 2);
+    card_add("/f", false, "f");
+    cp("cp -r s f");
+    CHECK(strstr(out, "cp: /f: not a directory\n") && card_is("/f", "f"));
+}
+
+TEST(cp_r_never_copies_a_directory_into_itself) {
+    static const char *const lines[] = {"cp -r s s/new", "cp -r s s/d", "cp -r s s", "cp -r s/d/.. s/d", "cp -r s/. s/d",
+                                        "cp -r . s", "cp -r / s", "cp -r s s/d/../new", "cp -r s/../s s/d/empty/x"};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        cp_tree_card();
+        cp(lines[i]);
+        CHECK(strstr(out, "itself\n") || strstr(out, "are the same\n"));
+        CHECK(!strstr(out, ": copied ") && failed_calls == 1);
+        CHECK(!card_has("/s/new") && !card_has("/s/s") && !card_has("/s/d/s") && !card_has("/s/d/a") &&
+              !card_has("/s/d/empty/x"));
+    }
+}
+
+// Another shell renames directories while the copy runs, at every step it could: the copy ends, and nothing
+// is copied into what is being copied.
+static const char *move_from, *move_to;
+static int rename_at;
+static void move_dir(int step) {
+    if (step == rename_at)
+        (void)fs_rename(&FS_SYSTEM, move_from, move_to, 0);
+}
+
+TEST(cp_r_ends_when_directories_are_renamed_meanwhile) {
+    static const char *const moves[][2] = {
+        {"/t", "/s/d/t"}, {"/t/s", "/s/d/t"}, {"/s", "/t/s2"}, {"/s", "/t/s/d2"}, {"/s/d", "/t/s/z"}, {"/s/d", "/s/e"}};
+    for (size_t m = 0; m < sizeof(moves) / sizeof(moves[0]); m++)
+        for (rename_at = 1; rename_at < 40; rename_at++) {
+            cp_tree_card();
+            card_add("/t", true, NULL);
+            move_from = moves[m][0];
+            move_to = moves[m][1];
+            tick = 30000;                           // one thing a step
+            between = move_dir;
+            cp("cp -r s t");
+            between = NULL;
+            CHECK(job_steps < 200);
+            CHECK(strstr(out, "s: ") != NULL);
+            CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+            CHECK(!card_has("/s/d/t/s/d/t") && !card_has("/t/s/d2/d2"));
+        }
+}
+
+TEST(cp_r_says_what_it_leaves_out_and_goes_on) {
+    cp_tree_card();
+    card_add("/s/zz", true, NULL);
+    card_add("/s/zz/in", false, "x");
+    card_add("/home", true, NULL);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/home", 0777), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/a", 0600), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/zz", 0700), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/d", 0555), FS_OK);     // no write for its owner: given last
+    sh.login_uid = 1000;
+    cp("cp -r s home");
+    CHECK(strstr(out, "cp: /s/a: permission denied\n") && strstr(out, "cp: /s/zz: permission denied\n"));
+    CHECK(strstr(out, "s: copied 1 file and 3 directories, 3 bytes in ") && strstr(out, "; not all of it\n"));
+    CHECK_EQ(failed_calls, 2);
+    CHECK(card_is("/home/s/d/b", "bbb") && !card_has("/home/s/a") && !card_has("/home/s/zz"));
+    CHECK_EQ(mode_of("/home/s/d"), 0555);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/home/s/d/b", &st), FS_OK);
+    CHECK_EQ(st.uid, 1000);                         // the copier's
+    // Someone's .part in the way is left alone, and named by its path.
+    cp_tree_card();
+    card_add("/t", true, NULL);
+    card_add("/t/a.part", false, "mine");
+    cp("cp -r s/. t");
+    CHECK(strstr(out, "cp: /t/a.part: exists (move or remove it)\n"));
+    CHECK(card_is("/t/a.part", "mine") && !card_has("/t/a") && card_is("/t/d/b", "bbb") && failed_calls == 1);
+    // Two sources with one name: their directories merge, a file isn't written twice.
+    cp_tree_card();
+    card_add("/q", true, NULL);
+    card_add("/q/s", true, NULL);
+    card_add("/q/s/a", false, "second");
+    card_add("/q/s/c", false, "c");
+    card_add("/t", true, NULL);
+    cp("cp -r s q/s t");
+    CHECK(strstr(out, "cp: /q/s/a: will not overwrite just-created /t/s/a\n"));
+    CHECK(card_is("/t/s/a", "aa") && card_is("/t/s/c", "c") && failed_calls == 1);
+}
+
+// However many files came before.
+TEST(cp_r_keeps_what_it_made_after_many_files) {
+    setup();
+    card_add("/pad", true, NULL);
+    char name[32];
+    for (int i = 0; i < 300; i++) {
+        snprintf(name, sizeof(name), "/pad/%d", i);
+        card_add(name, false, "p");
+    }
+    static const char *const dirs[] = {"/x", "/x/s", "/y", "/y/s", "/t"};
+    for (int i = 0; i < 5; i++)
+        card_add(dirs[i], true, NULL);
+    card_add("/x/s/same", false, "first");
+    card_add("/y/s/same", false, "second");
+    cp("cp -r pad x/s y/s t");
+    CHECK(strstr(out, "cp: /y/s/same: will not overwrite just-created /t/s/same\n") && failed_calls == 1);
+    CHECK(card_is("/t/s/same", "first") && card_is("/t/pad/299", "p"));
+    const size_t had = files_free;
+    files_free = HEAP_RESERVE + 1024;               // no room to keep more: it stops, never goes on unprotected
+    cp("cp -r pad x/s y/s t");
+    files_free = had;
+    CHECK(strstr(out, ": out of memory\n") && strstr(out, "cp: pad: stopped (out of memory): copied 256 files"));
+    CHECK(strstr(out, "cp: stopped (out of memory): 2 sources not reached\n") && card_is("/t/s/same", "first"));
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+}
+
+TEST(cp_r_stopped_at_any_step_leaves_whole_files) {
+    int stopped = 0, n;
+    for (n = 1; n < 200; n++) {
+        cp_tree_card();
+        fs_mem_read_max(1);
+        tick = 30000;
+        cancel_after = n;
+        cp("cp -r s t");
+        cancel_after = 0;
+        CHECK(!card_has("/t/a.part") && !card_has("/t/d/b.part"));
+        CHECK(!card_has("/t/a") || card_is("/t/a", "aa"));
+        CHECK(!card_has("/t/d/b") || card_is("/t/d/b", "bbb"));
+        CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+        if (failed_calls == 0)
+            break;
+        CHECK(strstr(out, "cp: s: stopped (Ctrl-C): copied ") && strstr(out, "; not all of it\n"));
+        stopped++;
+    }
+    CHECK(n < 200 && stopped > 8);
+    fs_mem_read_max(0);
+    cp_tree_card();                                 // the card changes: nothing is deleted on the new one
+    fs_mem_read_max(1);
+    tick = 5000;
+    swap_at_read = 2;
+    cp("cp -r s t");
+    CHECK(strstr(out, FILES_CARD_CHANGED) != NULL && strstr(out, "removed") == NULL && failed_calls > 0);
+    fs_mem_read_max(0);
+}
+
+TEST(cp_r_has_the_walks_limits_and_the_paths) {
+    setup();
+    longtree_t t;
+    longtree_worst(&t);                             // sources at 511 bytes, one name past that
+    cp("cp -r /t /u");
+    CHECK(strstr(out, ": path too long\n") && strstr(out, "; not all of it\n") && failed_calls == 1);
+    CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    room = (longtree_room_t){0};
+    setup();
+    longtree_deep(130, 126);
+    cp("cp -r /t /");                              // the same directory
+    CHECK(strstr(out, "are the same\n"));
+    cp("cp -r /t /u");                             // 128 deep, short names: the copy's paths reach 253 at 125
+    CHECK(strstr(out, ": path too long\n") || strstr(out, ": too many directories deep\n"));
+    CHECK(failed_calls >= 1);
+}
+
+TEST(cp_r_stops_at_a_full_card) {
+    static const fs_mem_op_t full[] = {FS_MEM_WRITE, FS_MEM_MKDIR, FS_MEM_RENAME};
+    for (int i = 0; i < 3; i++) {                   // wherever it shows, and no later source is begun
+        cp_tree_card();
+        card_add("/q", true, NULL);
+        card_add("/q/z", false, "z");
+        card_add("/t", true, NULL);
+        fs_mem_fail_from(full[i], 1, FS_NOSPC);
+        cp("cp -r s q t");
+        fs_mem_fail_from(full[i], 0, FS_OK);
+        const char *first = strstr(out, "the card is full\n");
+        CHECK(first && !strstr(first + 1, "the card is full\n"));
+        CHECK(strstr(out, "cp: s: stopped (the card is full): copied "));
+        CHECK(strstr(out, "cp: stopped (the card is full): 1 source not reached\n") && !card_has("/t/q"));
+        CHECK_EQ(fs_mem_dirs_open(NULL), 0);
+    }
+    cp_tree_card();
+    card_add("/s/d/big", false, "0123456789012345678901234567890123456789");
+    fs_mem_fail(FS_MEM_WRITE, 1, FS_NOSPC);
+    cp("cp -r s t");
+    CHECK(strstr(out, ": the card is full\n") && strstr(out, "cp: s: stopped (the card is full): copied "));
+    CHECK(failed_calls >= 1);
+    CHECK(!card_has("/t/a.part") && !card_has("/t/d/b.part") && !card_has("/t/d/big.part"));
+}
+
 TEST_MAIN(
+    RUN(a_recursive_change_is_worked_out_from_what_is_there);
+    RUN(chmod_changes_a_directory_it_cant_open);
+    RUN(cp_installs_only_the_part_it_wrote);
+    RUN(a_temporary_is_installed_and_removed_only_as_itself);
+    RUN(plain_ls_of_a_directory_without_permission);
+#ifdef SOS_EXT4_TWIN_TEST
+    RUN(plain_ls_and_tab_read_names_only);
+#endif
     RUN(the_commands_change_a_protected_path_as_the_console);
     RUN(a_colon_or_a_control_character_is_a_names_byte);
+    RUN(cp_says_whether_the_partial_copy_went);
     RUN(a_trailing_slash_means_a_directory);
     RUN(a_trailing_slash_on_a_directory_is_taken);
     RUN(tab_lists_a_directory_through_the_layer);
@@ -2690,12 +3739,26 @@ TEST_MAIN(
     RUN(file_forms_over_several_files);
     RUN(cp_and_mv_take_two_words_with_spaces);
     RUN(cp_into_a_directory_with_a_space);
+    RUN(mv_replaces_a_file_unless_n);
+    RUN(mv_several_into_a_directory_replaces_the_names_there);
+    RUN(mv_several_of_one_name_keeps_both);
+    RUN(mv_replaces_no_directory_and_no_file_by_one);
+    RUN(mv_that_fails_leaves_both_files);
+    RUN(a_dotdot_after_what_is_no_directory_is_refused);
+    RUN(mv_by_root_or_the_owner_replaces_a_file_another_only_reads);
+    RUN(mv_on_a_full_card_leaves_whole_files);
+    RUN(mv_replaces_by_the_directorys_permission);
     RUN(cd_alone_goes_home);
     RUN(cd_takes_one_word);
     RUN(mkdir_makes_each_directory);
     RUN(a_root_shells_changes_to_protected_paths_are_recorded);
     RUN(the_record_of_a_root_shells_changes_names_the_session_and_leaves_others_out);
     RUN(ls_takes_paths);
+    RUN(ls_sorts_by_time_and_size);
+    RUN(unknown_options_are_refused);
+    RUN(mkdir_p_makes_what_is_missing);
+    RUN(rm_f_says_nothing_of_what_is_missing);
+    RUN(cat_reads_a_pipe);
     RUN(chmod_parses_octal_and_symbolic_modes);
     RUN(ls_long_shows_mode_owner_and_group);
     RUN(chmod_changes_modes_for_the_owner_and_root);
@@ -2746,4 +3809,13 @@ TEST_MAIN(
     RUN(a_credential_carries_the_users_groups);
     RUN(make_dirs_makes_as_its_cred);
     RUN(sync_if_due_syncs_a_layer_handle_once_a_second);
+    RUN(cp_r_copies_a_tree);
+    RUN(cp_r_merges_and_replaces);
+    RUN(cp_r_never_copies_a_directory_into_itself);
+    RUN(cp_r_ends_when_directories_are_renamed_meanwhile);
+    RUN(cp_r_says_what_it_leaves_out_and_goes_on);
+    RUN(cp_r_keeps_what_it_made_after_many_files);
+    RUN(cp_r_stopped_at_any_step_leaves_whole_files);
+    RUN(cp_r_has_the_walks_limits_and_the_paths);
+    RUN(cp_r_stops_at_a_full_card);
 )

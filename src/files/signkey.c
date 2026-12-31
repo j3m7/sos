@@ -80,7 +80,7 @@ static const char *write_new(shell_t *sh, signkey_job_t *j) {
 
 static const char *read_key(shell_t *sh, signkey_job_t *j) {
     const char *why = NULL;
-    fs_err_t err = asdir_check(files_cred(sh), j->name, j->path);
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, j->name, j->path);
     if (err != FS_OK)
         return fs_strerror(err);
     j->key = keyload_open(files_cred(sh), j->path, &why);
@@ -138,7 +138,7 @@ static void cmd_signkey(shell_t *sh, int argc, char **argv) {
     if (argc != (making || public ? 3 : 2) || argv[argc - 1][0] == '-') {
         shell_eprintf(sh, "usage: signkey <key.pem>\n       signkey new <key.pem>\n"
                           "       signkey public <key.pem>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *no = making ? health_keys_ready(HEALTH_GATE_KEYS) : NULL;
@@ -154,6 +154,14 @@ static void cmd_signkey(shell_t *sh, int argc, char **argv) {
     signkey_job_t *j = heap_zalloc(HEAP_FILES, sizeof(*j) + n);
     if (!j || !path_resolve(sh->cwd, name, j->path, sizeof(j->path))) {
         files_say(sh, 1, "signkey: ", name, ": ", j ? "path too long" : "out of memory", NULL);
+        shell_job_failed(sh);
+        heap_release(HEAP_FILES, j);
+        return;
+    }
+    // Before a key is made: `signkey new nosuch/../k` writes nothing.
+    fs_err_t walk = making ? asdir_dots(files_cred(sh), sh->cwd, name) : FS_OK;
+    if (walk != FS_OK) {
+        files_say(sh, 1, "signkey: ", name, ": ", fs_strerror(walk), NULL);
         shell_job_failed(sh);
         heap_release(HEAP_FILES, j);
         return;

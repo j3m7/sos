@@ -57,6 +57,8 @@ writes a configuration there.
 
 ### 3.1 The Pico 2 W
 
+*Since 2026-12-30 this image isn't built or tested: too little room in its slots (#2058). The code stays.*
+
 The preset `pico2w-ota` (`SOS_OTA=ON`) builds for size and leaves MAIL out: 1,925 KB on 2026-12-27, 1,965 KB
 with the test commands. A build that doesn't fit its slot fails. Everything else is as on the Plus 2 W, with other
 offsets (`src/core/slots_4mb.h`, `tools/slots-4mb.json`):
@@ -236,7 +238,8 @@ not read settings saved since. If it can't, it is given up like any other that l
 **An image that can't read the settings** isn't well, and isn't kept, by `update keep` neither. The
 update record holds what the image before had: an owner secret, a network, a key, a network record
 (filter, tunnel). Without the owner secret or the network record `update keep` refuses; Wi-Fi or keys
-that are missing alone stop only the keeping by itself.
+that are missing alone stop only the keeping by itself. Settings that the image before couldn't read
+either (a damaged record) are no fault of this one, and stop neither.
 
 **What a failed trial leaves behind.** The update record holds the version tried, its slot, and
 what became of it: written before the restart, completed at confirmation, and by the deadline just

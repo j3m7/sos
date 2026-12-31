@@ -159,16 +159,22 @@ void memcard_reset(void) {
         {"/var", NULL}, {"/var/conf", NULL}, {"/var/conf/tls", NULL},
         {"/var/conf/tls/roots.pem", "-----BEGIN CERTIFICATE-----\n"},
         {"/var/mail", NULL}, {"/var/mail/work", NULL},
-        {"/home", NULL}, {"/home/notes.txt", "notes\n"}, {"/up.txt", "hello\n"},
+        {"/home", NULL}, {"/home/notes.txt", "notes\n"},
+        {MEMCARD_HOME, NULL}, {MEMCARD_HOME "/up.txt", "mine\n"}, {"/up.txt", "hello\n"},
     };
     for (size_t i = 0; i < sizeof(start) / sizeof(start[0]); i++) {
         // A directory past the oracle, as the firmware's own (FS_SYSTEM).
         fs_err_t err = start[i].data ? fs_mem_put(start[i].path, start[i].data,
                                                   strlen(start[i].data))
                                      : mem->mkdir(&FS_SYSTEM, start[i].path, 0);
+        if (err == FS_OK && !strncmp(start[i].path, MEMCARD_HOME, strlen(MEMCARD_HOME)))
+            err = mem->set_owner(&FS_SYSTEM, start[i].path, FS_UID_NOBODY, FS_UID_NOBODY);
         if (err != FS_OK)
             abort();
     }
+    // As the firmware's layout has it (files/stage.c). fs_mem's own top is 0777: anyone could rename /var.
+    if (mem->set_mode(&FS_SYSTEM, "/", 0755) != FS_OK)
+        abort();
 }
 
 // The file put back with the same contents, stamped by the clock set to the time meanwhile.

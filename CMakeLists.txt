@@ -183,8 +183,9 @@ target_include_directories(zlib SYSTEM INTERFACE ${ZLIB_ROOT})    # third-party:
 include(cmake/wolfssl_pico.cmake)
 include(cmake/wolfssh_pico.cmake)
 # AES: wolfSSL's Thumb-2 assembly, the inline-assembly version (thumb2-aes-asm_c.c; issue #59),
-# about 60% faster than the C code for encrypted SD cards, and its two 1 KB tables stay in flash
-# (the XIP cache holds them). Only the files below get WOLFSSL_ARMASM: globally it would switch
+# about 60% faster than the C code for encrypted SD cards. On the Plus 2 W what it does for every block
+# runs from RAM, tables included (config/ld/plus2w/, docs/design/code-placement.md §2); on a Pico 2 W all of
+# it stays in flash, where the XIP cache holds it. Only the files below get WOLFSSL_ARMASM: globally it would switch
 # SHA-2, SHA-3, ChaCha, Poly1305 and ML-KEM to assembly too, each with its own assembly file to
 # build and measure. WOLFSSL_ARMASM turns on WOLFSSL_USE_ALIGN, which changes struct Aes, so
 # config/user_settings.h defines that for every file: with it on aes.c only, the first SSH login
@@ -193,6 +194,10 @@ set(SOS_ARMASM_DEFS "WOLFSSL_ARMASM;WOLFSSL_ARMASM_THUMB2;WOLFSSL_ARMASM_INLINE;
 set(SOS_AES_ASM_SRC ${WOLFSSL_ROOT}/wolfcrypt/src/port/arm/thumb2-aes-asm_c.c)
 set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES
     COMPILE_DEFINITIONS "${SOS_ARMASM_DEFS}")
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    # In every build: with -Og or -Os XTS calls helpers of aes.c for each block, and those are in flash.
+    set_source_files_properties(${WOLFSSL_ROOT}/wolfcrypt/src/aes.c ${SOS_AES_ASM_SRC} PROPERTIES COMPILE_OPTIONS -O2)
+endif()
 # X25519 and Ed25519: the Thumb-2 field arithmetic (thumb2-curve25519_c.c; #219) in place of
 # fe_operations.c's C code: X25519 took 29 ms of a TLS handshake on the C code. Every file that
 # picks its field code by WOLFSSL_ARMASM gets it: curve25519.c and ge_operations.c call the
@@ -311,6 +316,7 @@ set(SOS_SOURCES
     src/core/random.c
     src/core/wdog.c
     src/core/load.c
+    src/core/loophold.c
     src/core/loopwake.c
     src/core/meter.c
     src/core/fault.c
@@ -381,6 +387,7 @@ set(SOS_SOURCES
     src/shell/pin_cmd.c
     src/shell/clear_cmd.c
     src/shell/ps_cmd.c
+    src/shell/info_cmds.c
     src/script/script_rights.c
     src/shell/pin_board.c
     src/shell/console_cmd.c
@@ -393,7 +400,9 @@ set(SOS_SOURCES
     src/shell/record.c
     src/shell/sudo.c
     src/shell/question.c
+    src/shell/health_job.c
     src/shell/fileform.c
+    src/shell/options.c
     src/shell/pipe.c
     src/shell/words.c
     src/script/script_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
@@ -409,6 +418,7 @@ set(SOS_SOURCES
     src/files/sha256hw.c
     src/time/rtc.c
     src/time/timeconv.c
+    src/time/datefmt.c
     src/time/timetrust.c
     src/time/timesync.c
     src/time/time_cmd.c
@@ -538,6 +548,8 @@ set(SOS_SOURCES_FILES
     src/files/rm.c
     src/files/rm_cwd.c
     src/files/du.c
+    src/files/find.c
+    src/files/cmp.c
     src/files/modes.c
     src/files/tail.c
     src/files/motd.c
@@ -589,6 +601,7 @@ set(SOS_SOURCES_FILES
     src/pkg/bcryptkdf.c
     src/pkg/pkgsign.c
     src/files/gz.c
+    src/files/unz.c
     src/files/gzip.c
     src/files/gzw.c
     src/files/extract.c
@@ -614,6 +627,7 @@ set(SOS_SOURCES_FILES
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA
     src/script/script_host.c
+    src/script/script_run.c
     src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
     src/lua/lua_core1.c
     src/lua/lua_lang.c
@@ -972,7 +986,7 @@ pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld
 # The Plus 2 W's hot code in fixed places (docs/design/code-placement.md); checked after every link.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     pico_add_linker_script_override_path(sos ${CMAKE_CURRENT_SOURCE_DIR}/config/ld/plus2w
-        FILES default_text_excludes.incl)
+        FILES default_text_excludes.incl default_rodata_excludes.incl)
 endif()
 
 target_link_libraries(sos
@@ -1466,6 +1480,15 @@ add_custom_command(TARGET sos POST_BUILD
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/ram-code.cmake
     COMMENT "Checking that the code in RAM is in one place"
     VERBATIM)
+set(sos_aes_place flash)
+if (SOS_BOARD_FAMILY STREQUAL "plus2")
+    set(sos_aes_place ram)
+endif()
+add_custom_command(TARGET sos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> -DPLACE=${sos_aes_place}
+            "-DREMOVE=${sos_outputs}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/aes-place.cmake
+    COMMENT "Checking where AES is (${sos_aes_place})"
+    VERBATIM)
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> "-DREMOVE=${sos_outputs}"
@@ -1485,10 +1508,16 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-reads.cmake
         COMMENT "Checking what a script's task reaches in RAM"
         VERBATIM)
+    # ... that its calls and waits run from RAM
+    add_custom_command(TARGET sos POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DOBJDUMP=${CMAKE_OBJDUMP} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
+                "-DREMOVE=${sos_outputs}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-fast.cmake
+        COMMENT "Checking that core 1's runner is in RAM"
+        VERBATIM)
     # ... and that it has the double coprocessor to itself (script-box.md §5).
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt
-                "-DREMOVE=${sos_outputs}" "-DALSO=core1_user.c.o;core1_box.c.o"
+                "-DREMOVE=${sos_outputs}" "-DALSO=core1_user.c.o;core1_box.c.o;core1_turns.c.o"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-doubles.cmake
         COMMENT "Checking that privileged code on core 1 uses no doubles"
         VERBATIM)

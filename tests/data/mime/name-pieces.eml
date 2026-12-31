@@ -1,0 +1,31 @@
+From: a@example.com
+Subject: a name in 16 pieces
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=x
+
+--x
+Content-Type: text/plain
+
+The name of the file is in pieces, each encoded.
+--x
+Content-Type: application/octet-stream
+Content-Disposition: attachment;
+ filename*0*=utf-8''a;
+ filename*1*=b;
+ filename*2*=c;
+ filename*3*=d;
+ filename*4*=e;
+ filename*5*=f;
+ filename*6*=g;
+ filename*7*=h;
+ filename*8*=%2E%2E;
+ filename*9*=%2Fetc;
+ filename*10*=%00;
+ filename*11*=%2F%2E%2E;
+ filename*12*=%2Fpass;
+ filename*13*=w%64;
+ filename*14*=%2Et;
+ filename*15*=%78t
+
+data
+--x--

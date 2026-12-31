@@ -12,6 +12,7 @@
 // when not connected, fault_last() when there was no fault).
 
 #include "script/script_health.h"
+#include "script/script_host.h"
 #include "core/board.h"
 #include "script/script_health_table.h"
 
@@ -144,6 +145,11 @@ static void mem_table(script_info_t *w) {
     script_info_open(w, "core1_stack");
     core1_stack_use_t c1 = core1_stack_use();
     size_t c1_size, c1_peak = core1_stack_peak(&c1, &c1_size);
+#if SOS_HAVE_LUA || SOS_HAVE_PYTHON
+    size_t own_size, own_peak = script_host_stack_peak(&own_size);
+    if (own_peak)                       // Plus 2 W: the script asks about its own
+        c1_peak = own_peak, c1_size = own_size;
+#endif
     script_info_int(w, "peak", (int64_t)c1_peak);
     script_info_int(w, "size", (int64_t)c1_size);
     script_info_close(w);

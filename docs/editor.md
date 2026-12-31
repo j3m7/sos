@@ -34,8 +34,9 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
   `ESC [ c`) are decoded as `KEY_SHIFT_*` (shell/keys.h); the shell's line editor and the pager
   take them as the plain key (`keys_unshift()`), so Shift+Up still recalls history.
 
-- **Saving** writes `<file>.~edit` and then replaces the file, so an interrupted save never
-  leaves half a file; after a power cut, `edit <file>` picks the text up from the `.~edit` copy.
+- **Saving** writes a `<file>.~save`, renames it to `<file>.~edit` once whole and then replaces
+  the file, so an interrupted save never leaves half a file; after a power cut, `edit <file>` picks
+  the text up from the `.~edit` copy if the save got that far.
 - While the editor runs on the console, log messages wait (the status bar counts them) and appear
   when it quits; `wall` and `chat` messages wait too.
 - Files under `/sys` and `/var/conf` can be opened from SSH but saved only from the console.
@@ -96,7 +97,7 @@ more`, `ping host | more`) goes on adding to the text while you read it, and q o
 it; see [man/more.txt](../man/more.txt).
 
 Before the pager or the screen, the output can go through filters, each after a `|`: `grep
-[-v] [-i] [-n] <text>` (fixed strings), `head [<n>]`, `tail [<n>]` and `wc` (`dmesg | grep wifi`,
+[-vinq] <text>` (fixed strings), `head [-n <n>]`, `tail [-n <n>]` and `wc [-lwc]` (`dmesg | grep wifi`,
 `cat /log/sos.log | grep error | more`, `help | wc`). They run as the command prints, so only
 what they let through counts against the pager's 32 KB, and `head` stops the command once it
 has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),

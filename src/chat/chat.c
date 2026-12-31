@@ -439,7 +439,7 @@ void chat_cmd_wall(shell_t *sh, char *args) {
     peer_t *self = find(sh);
     if (!args) {
         shell_eprintf(sh, "usage: wall <message>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!self) {
@@ -580,10 +580,15 @@ static void chat_line(shell_t *sh, char *line, void *arg) {
 }
 
 void chat_cmd_chat(shell_t *sh, char *args) {
+    if (sh->job.chain) {        // a pipe's reader: refused before anyone is told of who can't stay
+        shell_eprintf(sh, "chat: it asks for lines: not in a pipe\n");
+        shell_job_failed(sh);
+        return;
+    }
     peer_t *self = find(sh);
     if (args) {
         shell_eprintf(sh, "usage: chat\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!self) {

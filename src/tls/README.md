@@ -106,7 +106,8 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
     (`tests/test_tls_yield.c`).
   - In one pass of the main loop the calls into wolfSSL that read (`tls_read()`, and `tls_poll()`
     in the handshake) take `TLS_PASS_TAKES` pieces from the receive buffer at most, two for a record
-    that has arrived whole; a record that brought the caller data doesn't count. Then `io_recv()`
+    that has arrived whole; records that bring the caller data get `TLS_PASS_DATA_TAKES` more, so 32
+    whole records in all at most, and never more than `TLS_PASS_BYTES` (64 KB). Then `io_recv()`
     says "nothing yet", wolfSSL keeps what it has, and the call wakes the main loop for the next
     pass.
 - **KeyUpdate:** it must be the last message of its record, as RFC 8446, section 5.1, has it
@@ -135,7 +136,10 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   gets the same waiver on a set clock (`tls_dates_waived(use, clock_set, relax)`; the roots load
   with `WOLFSSL_LOAD_FLAG_DATE_ERR_OKAY` through `tls_trust_load(..., dates_ok, ...)`). A
   `TLS_USER` connection never does. `verify_cb()` sets `stats.dates_refused` when it refused a
-  chain on dates alone: NTS's one relaxed retry with the clock unverified (#488).
+  chain on dates alone: NTS's one relaxed retry with the clock unverified (#488). A root whose own
+  dates don't fit the clock isn't loaded, so its servers are refused for want of a root. While one is left out so, a
+  `TLS_SYSTEM` connection counts any refusal for want of a root as one on dates (`roots_undated`),
+  and so does a build without a card when all its roots are out of their dates.
 - **Heap accounting:** `core/cryptoheap.c` installs wolfSSL allocators that track the heap in
   use by every wolfSSL user, SSH and the core's own crypto included (`cryptoheap_init()`, in
   every build); `tls_init()` registers TLS as its watcher. Each open connection records its own
@@ -180,7 +184,11 @@ first one (#1185).
   file invalid.
 - **`trust.c`** loads one connection's trust anchors into its own `WOLFSSL_CTX` (wolfSSL keeps
   CAs per context): the approved card file (or the built-in roots), and, through `tls_open_ex()`,
-  one extra root for that connection only. A root that fails to load (expired, with
+  one extra root for that connection only. `tls.c` frees them all when the handshake is done or
+  has failed (`wolfSSL_CTX_UnloadCAs()`): nothing checks a certificate after it. A failed allocation
+  while they load fails the connection (`MEMORY_E`), and a handshake that fails after one is told
+  as out of memory. wolfSSL returns other errors for some of those, so `cryptoheap_refused()` is
+  compared before and after. Any other root that fails to load (expired, with
   the clock set) is skipped and logged once (#487). `tls_root_error()` names a load failure for people. `tls_load_root()` lives here: it refuses a
   certificate that isn't a CA (CA:TRUE, keyCertSign if it has a key usage), which wolfSSL
   doesn't check for loaded roots (#489). Host tested (test_certchain, test_certstore).

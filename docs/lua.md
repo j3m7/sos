@@ -3,8 +3,10 @@
 Lua 5.5 runs on the second core (core 1), so a script can compute flat out without slowing the
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
-idle board doesn't pay for it (#657); on a Pico Plus 2 W the stack is 36 KB and goes back to the
-heap as each script ends. Scripts live on the SD card:
+idle board doesn't pay for it (#657). On a Pico Plus 2 W that stack is 12 KB, and each script has
+one of its own beside it, 32 KB, which goes back to the heap as it ends. One script runs at a
+time; there it shares core 1 with up to three compiled programs (`man native`). Scripts live on
+the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
@@ -31,8 +33,7 @@ print(arg[0], #arg)                      -- /scripts/report.lua  2
 ```
 
 A quoted word arrives whole (`lua report.lua 'my file.csv'` gives one argument), and a pattern
-arrives as typed, not as the names it matches (`lua count.lua *.csv` gives `*.csv`; `lfs.dir`
-lists a directory). `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
+arrives as the names it matches (`lua count.lua *.csv`), or as typed when it matches none. `lua -b <file>` takes arguments too, and `ps` shows them, up to 60
 characters. A script started without any has an `arg` with only `arg[0]`: so do
 `/var/lua/autorun.lua` and cron's scripts, which can't be given any. `lua -e` and the prompt
 have no `arg`.
@@ -54,7 +55,7 @@ history never offers a Lua line. The prompt's history holds about 1 KB of recent
 as long as the prompt does, a detach and attach included, and is wiped when the prompt ends.
 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
-session. One script runs at a time.
+session. One script runs at a time, on a Pico Plus 2 W beside up to three compiled programs.
 
 ## Who may start Lua
 
@@ -286,7 +287,7 @@ for root either ("permission denied"): keep root's scripts where "nobody" can re
 | `sos.time()`, `sos.uptime()` | seconds since 1970 (UTC), or `nil` and why while the clock isn't set; seconds since boot |
 | `sos.time(table)`, `sos.zone()` | the time of a date in UTC, where `os.time` takes local time; the board's time zone (`timectl zone`), its name and rule (see [Dates and the clock](#dates-and-the-clock)) |
 | `sos.clock()` | the clock's state: set or not, the last sync, the RTC (the same section) |
-| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script started one less than 5 minutes ago). `sos.clock()` shows the result |
+| `sos.clock_sync()` | start an NTS sync, as `timectl sync` does: `true`, or `nil` and why (one is already running, or a script or a user other than root started one less than 5 minutes ago). `sos.clock()` shows the result |
 | `sos.who()` | who is logged in, as `who` lists them: `{ {slot=, name=, from=, seconds=, chat=}, ... }`. Only in images built with CHAT |
 | `sos.ssh.status()` | what `ssh` shows (`detached` is the number of detached shells, see `attach`): `{running=, key_type=, fingerprint=, max_sessions=, logins=, refused_busy=, refused_penalty=, dropped_stale=, detached=, sessions = { {slot=, login=, address=, state=, sftp=, seconds=}, ... }}` |
 | `sos.tls.roots()` | the roots TLS trusts, as `tls roots` shows them: `{file = {path=, state=, used=, count=, why=}}` (a build without a card has `{builtin = {names...}}` instead) |
@@ -815,7 +816,7 @@ field the board doesn't know (no reading yet, Wi-Fi not connected) is `nil`.
 | `lwip.used`, `lwip.peak`, `lwip.total` | lwIP's own heap |
 | `lwip.failures.packets`, `.segments`, `.heap` | lwIP's packet pool, segment pool and heap failing since boot, which the `net-pools` health check judges (lwIP's counters: they wrap at 65536) |
 | `stack.peak`, `stack.size` | core 0's stack |
-| `core1_stack.peak`, `core1_stack.size` | core 1's stack, which the running script uses |
+| `core1_stack.peak`, `core1_stack.size` | core 1's stack. On a Pico 2 W the running script uses it; on a Pico Plus 2 W it is how deep the last script went into its own, beside the two parts of core 1's (`man health`, `stack`) |
 | `script.used`, `script.peak`, `script.limit` | what this script has allocated, out of its limit (128 KB on a Pico 2 W; on a Pico Plus 2 W 2 MB, or 64 KB with `lua -s`; or what `lua -m` gave) |
 
 **`sos.version()`**
@@ -1172,8 +1173,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   shell drains as its channel takes it. Each script has a memory limit
   ("not enough memory" beyond), below. Core 1 gets a 32 KB stack from
   the heap when the first script runs, and keeps it until 30 s after the last. On a Pico Plus 2 W
-  it is 36 KB (4 KB of it are not the script's), taken in one piece for each script and given
-  back when it ends. Core 1 pauses while core 0 writes flash.
+  it is 12 KB, for the turns that scripts and programs take, and each script's own stack of 32 KB
+  is taken when it starts and given back when it ends. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 
   | | Pico 2 W | Pico Plus 2 W |
@@ -1197,8 +1198,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   tightly on a Pico 2 W needs a larger one here: a test script that ran in 128 KB of the shared heap, dropping 1 KB
   strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
   192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
-  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (36 KB) and a
-  block of about 18 KB (the allocator's state, the request and output buffers, and 8 KB for converting
+  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (12 KB), the script's (32 KB) and a
+  block of about 22 KB (the allocator's state, the request and output buffers, what core 0 answers, and 8 KB for converting
   floats), above the reserve
   below. The arena is cleared before the script starts, so a start takes longer the larger the
   limit: about 0.1 s for each megabyte (0.2 s with the default 2 MB, 0.4 s with 4 MB, 0.7 s with 7 MB), and nothing that
@@ -1216,7 +1217,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
-  buffers (6 KB; about 18 KB with an arena's state) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
+  buffers (6 KB; with an arena about 54 KB, the script's stack included) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block
@@ -1227,11 +1228,12 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   such connection (#763), so a script may be refused for that moment.
 - **Nesting:** plain Lua recursion is limited only by memory, but nesting through `pcall`,
   callbacks from C (`string.gsub`, `table.sort`), metamethods and coroutines uses core 1's C
-  stack and stops at 20 levels with "C stack overflow". `mem` shows how much of core 1's stack
-  the last script used.
+  stack (on a Pico Plus 2 W the script's own) and stops at 20 levels with "C stack overflow". `mem`
+  shows how much of it the last script used.
 - **Speed** (release build, Pico 2 W, 2026-12-18): `for i = 1, 1500000 do s = s + i % 7 end`
   takes 2.7 s (1.8 µs an iteration), and two million `x = x + i` (locals) 1.2 s. Ctrl-C and `kill` cost
-  nothing while a script runs: a 50 ms tick on core 1 checks for a stop (#1431; before, a hook
+  nothing while a script runs: on a Pico 2 W core 1 looks for a stop every 50 ms, on a Pico Plus 2 W
+  core 0 interrupts it when there is one (#1431; before, a hook
   checked every 1000 instructions and made every script about 1.7 times slower). A stop ends a
   script within about 50 ms of Lua code running.
 - **Numerals:** text is converted to a float only up to 200 characters, spaces around it

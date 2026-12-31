@@ -437,7 +437,7 @@ the source constants):
 | Shell, pager | `\| more`'s capture, `watch`'s capture, a chain's pipe rings (4 KB each), glob name lists | `\| more`'s and the rings grow with use to 32 KB; `watch`'s is fixed; the glob list's names reach 8 KB, plus its arrays | bulk (phase 3, #1162): copied in and out, never a file's buffer; on core 0's main loop only |
 | Editor, pager | the editor's text, the pager's window (16 KB), `edit_view()`'s copy of a text | the editor's text up to 128 KB | bulk (phase 4, #1167, with what #1162 left). The editor's text and a file's pager window by path (§3.3): bulk unless `path_is_protected()`, internal then; the text wiped in both pools, its room sized from the pool's largest free block (`text_limit()`), still at most `EDITOR_MAX_TEXT`. A fallback keeps the reserve, as before. `edit_view()`'s copy and a text in RAM's window: bulk, whatever the text |
 | Editor | the clipboard | up to 32 KB | internal (§3.3): wiped before it is freed |
-| Editor, pager | the editor's file state (`edit.c`'s `edit_t`: the path and a handle), the editor's view (`fsedit.c`'s `fsedit_t`, the editor's state), the viewers (`edit/view.c`'s `view_t`, the pager's state and a handle), `watch` (`watch_t`) | 376 B, 1.9 KB, 1.9 KB, 3.2 KB | fast (`edit_t` and `fsedit_t` internal: wiped): small since FatFs went (the 10-12 KB #1167 planned for were FatFs's sector buffers), and read on every key and redraw (§3.4) |
+| Editor, pager | the editor's file state (`edit.c`'s `edit_t`: the path and a handle), the editor's view (`fsedit.c`'s `fsedit_t`, the editor's state), the viewers (`edit/view.c`'s `view_t`, the pager's state and a handle), `watch` (`watch_t`) | 0.7 KB, 1.9 KB, 1.9 KB, 3.2 KB | fast (`edit_t` and `fsedit_t` internal: wiped): small since FatFs went (the 10-12 KB #1167 planned for were FatFs's sector buffers), and read on every key and redraw (§3.4) |
 | Shells | the console's and the SSH shells' structures | | internal (§3.3) |
 | Files | the checksums' job, 5 KB with its read buffer (the hash context), 9 KB with `-c` | | fast: the hash context is touched for every byte (§3.4); in the pool `sha256sum` was 10 % slower (§8.1, phase 4) |
 | Files | `cp` 6 KB, `du` 9 KB, `tail` 4 KB, `man install`'s job 3 KB and `man -k`'s 5 KB, `timectl zone install --from`'s copy 2.6 KB and the bundle it reads whole, the time zone download's 16 KB body | | `FS_HEAP_FILES` (phase 4, #1168): moved whole. Those no start check counts keep no reserve on a fallback (`fs_files_alloc()`, as before); the bundle and the download keep it, as before |
@@ -701,8 +701,8 @@ large capture.
   - **Admission.** A connection's admission counts the file only when it will land in SRAM
     (`certstore_setup_cost()` through `heap_bulk_sram()`). So a pool that fills between admission
     and setup would send the file into SRAM nothing counted for it; before, admission counted the
-    file and `TLS_SETUP_MARGIN` beyond the other connections' share. With a pool, the file's
-    fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
+    file, the roots loaded from it and the context beyond the other connections' share. With a pool,
+    the file's fallback therefore keeps the reserve (`heap_alloc_in()`): refused, that load uses the
     built-in roots alone and logs it, as for an unreadable file. On a Pico 2 W, where admission
     counts all of it, the file is a plain `heap_alloc()` as before. `tls roots approve` and `tls
     roots add` read the file the same way, so with a full pool and SRAM short of the reserve they
@@ -1027,6 +1027,20 @@ every flash operation, (c) core 1 writing PSRAM throughout:
   continuously.** Every miss either core makes waits behind the other's in the one cache and on
   the one QMI bus.
 - These loads are the worst case: core 1 does nothing but PSRAM accesses.
+- **AES slowed the same way** (measured 2026-12-30 on dev-4, chip A2, a Release image with the same loads
+  and a decryption added to `psram test m4`, which isn't in the tree). Core 0 decrypting 16 KB from SRAM
+  to SRAM, average of 8, and SHA-256 of 16 KB in the same run; 1 KB is 1,024 bytes:
+
+  | Core 1 | AES-128-GCM | AES-256-GCM | SHA-256 |
+  |---|---|---|---|
+  | Idle | 2,530 KB/s | 2,140 KB/s | 3,161 KB/s |
+  | Streaming 1 MB of PSRAM | 227 KB/s | 191 KB/s | 325 KB/s |
+  | Chasing pointers over 1 MB | 216 KB/s | 182 KB/s | 322 KB/s |
+
+  So AES took 11 to 12 times as long. Its code and its tables were both in flash. Code there is enough for such a
+  factor: SHA-256's table is in SRAM, and it slows by 10. **Since then the work of
+  GCM and XTS for each block runs from SRAM** on the Plus 2 W, and these loads no longer slow GCM's
+  decryption and XTS over 16 KB: [code-placement.md](code-placement.md), section 2.
 - The SSH throughput figure wasn't taken: no file on dev-3's card could be fetched without
   writing one, and the card holds the user's mail.
 

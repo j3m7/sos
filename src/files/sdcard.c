@@ -40,6 +40,7 @@
 #include "core/health.h"
 #include "core/heaptag.h"
 #include "core/log.h"
+#include "core/loophold.h"
 #include "core/loopwake.h"
 #include "core/pins.h"
 #include "core/settings.h"
@@ -327,6 +328,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
+        if (get_core_num() == 0)
+            loophold_fault(&sos_loophold);
         note_first(SDFAIL_SYNC, 0, 0, r, khz);
         readahead_drop(&ra);
     }
@@ -403,6 +406,7 @@ static bool card_wait_end(shell_t *sh, bool log) {
     wait_limited = false;
     if (!spent)
         return true;
+    loophold_fault(&sos_loophold);
     if (sh)
         shell_eprintf(sh, "sd: the card kept the board waiting %u s: not waited for any longer\n",
                       (unsigned)(wait_ms / 1000));
@@ -417,8 +421,8 @@ static bool card_wait_end(shell_t *sh, bool log) {
 #define CARD_SHORT_WAIT_MS 1000
 
 // Outside a mount: what the waits that fail may take of one main-loop pass, whichever calls they are
-// in, by the watchdog's clock. A sector that can't be read takes 6 s (three tries of 2 s) unless the
-// card says so itself, and one pass may read several. A card that works is never cut: only waits
+// in, by the watchdog's clock. A sector that can't be read takes up to 6 s (three tries of 2 s,
+// less if the card says so itself), and one pass may read several. A card that works is never cut: only waits
 // that fail count, and after one the others still get what the SD specification gives a card.
 #define CARD_PASS_MS 7000
 #if defined(SOS_WATCHDOG_MS) && SOS_WATCHDOG_MS
@@ -515,6 +519,8 @@ static bool detect_says_empty(void) {
 }
 
 static void note_failure(block_dev_err_t r) {
+    if (get_core_num() == 0)
+        loophold_fault(&sos_loophold);      // a part of the main loop held by this isn't excused
     if (detect_gpio >= 0)
         return;                             // the switch says whether the card is there
     if (r & (SD_BLOCK_DEVICE_ERROR_NO_RESPONSE | SD_BLOCK_DEVICE_ERROR_NO_DEVICE |
@@ -1206,6 +1212,10 @@ bool sdcard_last_mount_no_card(void) {
     return last_mount_no_card;
 }
 
+bool sdcard_kept_unmounted(void) {
+    return unmounted_by_hand || checking;
+}
+
 // Why the card is read-only until the next mount (fs_ext4_read_only(); decisions 32 to 34): for
 // `sd check`, `sd info` and the log line.
 static const char *ro_words(fs_ext4_ro_t ro) {
@@ -1348,6 +1358,8 @@ static bool mount_in_time(shell_t *sh) {
         long_call = true;
         m = fs_mount(&why, &kind, &refusal);
         long_call = was_long;
+        if (m == FS_MOUNTED)
+            loophold_expected(&sos_loophold);   // a long recovery is no fault; a failing card's wait is
     }
     if (m == FS_MOUNTED) {
         sdcard_count_mount();                   // sdcard_generation(): `card` health's
@@ -1422,6 +1434,10 @@ static bool mount_in_time(shell_t *sh) {
 // all of CARD_WAIT_MS again. 0: at the next one (no such card).
 static uint64_t full_try_at;
 
+bool sdcard_last_mount_slow(void) {
+    return full_try_at != 0;
+}
+
 // Mount the card if it isn't mounted, on core 0, in `ms` of waiting for it (CARD_WAIT_MS, but for
 // the quiet retry).
 static bool mount_within(shell_t *sh, uint32_t ms) {
@@ -1472,6 +1488,7 @@ static void owners_step(void) {
     unsigned n = owners_users(users);
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);   // the sweep of what was left half-written
     owners_mount(have ? id : NULL, users, n, sweep_say, NULL);
     long_call = was_long;
 }
@@ -1482,6 +1499,7 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     owners_user_t u = { .uid = uid, .name = name, .cred = files_cred_own(uid) };
     bool was_long = long_call;
     long_call = true;
+    loophold_expected(&sos_loophold);
     fs_err_t err = owners_user_add(&u, sweep_say, NULL);
     long_call = was_long;
     return err;
@@ -1501,16 +1519,61 @@ static void adopt_say(const char *line, void *arg) {
 // configuration is taken for this one (files/owners.c, owners_adopt()). Not on a card without the
 // file, which is copied off and formatted (§2.2). Long: each change is a journal transaction, so
 // it runs as the mount's owners' step does.
+static void adopt_now(shell_t *sh, bool lost);
+
+// The answer to `sd adopt lost`'s question; `arg` is the card shown with it (files_card()).
+static void adopt_answered(shell_t *sh, char *answer, void *arg) {
+    if (!answer || strcmp(answer, "yes")) {
+        shell_printf(sh, "not adopted\n");
+        shell_job_failed(sh);
+        return;
+    }
+    if (files_card_changed((uint32_t)(uintptr_t)arg)) {
+        shell_eprintf(sh, "sd adopt: not done: the card has changed since the question: ask again\n");
+        shell_job_failed(sh);
+        return;
+    }
+    adopt_now(sh, true);
+}
+
 static void cmd_adopt(shell_t *sh, const char *extra) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd adopt");
         return;
     }
-    if (extra) {
-        shell_eprintf(sh, "usage: sd adopt\n");
+    if (extra && strcmp(extra, "lost")) {
+        shell_eprintf(sh, "usage: sd adopt [lost]\n");
+        shell_job_misused(sh);
+        return;
+    }
+    if (!extra) {
+        adopt_now(sh, false);
+        return;
+    }
+    if (files_in_use(sh))
+        return;
+    if (!mount(sh)) {
+        shell_eprintf(sh, "sd adopt: no card is mounted\n");
         shell_job_failed(sh);
         return;
     }
+    uint8_t id[CARDKEY_OWNERS_ID_LEN];
+    bool have = cardkey_owner_ready() && cardkey_owners_id(id);
+    bool was_long = long_call;
+    long_call = true;
+    loophold_expected(&sos_loophold);
+    owners_adopt_result_t r = owners_adopt_lost_show(files_cred(sh), have ? id : NULL, adopt_say, sh);
+    long_call = was_long;
+    if (r != OWNERS_ADOPT_DONE) {
+        shell_job_failed(sh);
+        return;
+    }
+    shell_ask(sh, "Take the card for this configuration? Type 'yes': ", false, adopt_answered,
+              (void *)(uintptr_t)files_card());
+}
+
+// Root's: cmd_adopt() asked, and the layer's rule is owners_adopt()'s own.
+static void adopt_now(shell_t *sh, bool lost) {
     if (files_in_use(sh))
         return;
     if (!mount(sh)) {
@@ -1525,8 +1588,9 @@ static void cmd_adopt(shell_t *sh, const char *extra) {
     owners_adopt_report_t rep;
     bool was_long = long_call;
     long_call = true;
-    owners_adopt_result_t r = owners_adopt(files_cred(sh), have ? id : NULL, users, n,
-                                           cron_switch_all_off, adopt_say, sh, &rep);
+    loophold_expected(&sos_loophold);
+    owners_adopt_result_t r = (lost ? owners_adopt_lost : owners_adopt)(
+        files_cred(sh), have ? id : NULL, users, n, cron_switch_all_off, adopt_say, sh, &rep);
     long_call = was_long;
     if (r == OWNERS_ADOPT_DONE) {
         shell_log_change(sh, "sd: adopt: %u home%s kept, %u given to root (and %u other entries of "
@@ -1645,6 +1709,10 @@ static void cmd_info(shell_t *sh) {
     fs_owners_t o = fs_card_owners();
     if (o == FS_OWNERS_OURS)
         shell_printf(sh, "owners: this configuration's (adopted)\n");
+    else if (o == FS_OWNERS_OTHER && owners_unread() != FS_OK)
+        shell_printf(sh, "owners: /sys/owners can't be read (%s): root's alone; 'sd unmount', "
+                         "'sd mount'; if it stays so, 'sd adopt lost'\n",
+                     fs_strerror(owners_unread()));
     else if (o == FS_OWNERS_NONE || o == FS_OWNERS_OTHER)
         shell_printf(sh, "owners: not adopted, root's alone, nothing runs from it: %s\n",
                      o == FS_OWNERS_NONE ? FS_OWNERS_NONE_WHY : FS_OWNERS_OTHER_WHY);
@@ -1723,6 +1791,7 @@ static void test_run(shell_t *sh, uint32_t blocks, const char *keep, uint8_t *bu
         shell_job_failed(sh);
         return;
     }
+    loophold_expected(&sos_loophold);           // a measurement, in one step
     uint64_t t0 = time_us_64(), worst = 0;
     for (uint32_t i = 0; i < blocks && err == FS_OK; i++) {
         for (uint32_t l = 0; l < lines_per_block; l++)
@@ -1776,7 +1845,7 @@ static void cmd_test(shell_t *sh, const char *size_kb, const char *keep) {
     int blocks = size_kb ? atoi(size_kb) / 4 : 64;     // default 256 KB
     if (blocks < 1 || blocks > 16384 || (keep && strcmp(keep, "keep"))) {
         shell_eprintf(sh, "usage: sd test [KB [keep]], 4 to 65536 KB; keep leaves " CARD_SD_TEST_FILE "\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // One long call: SSH sessions and the console wait until it's done (up to minutes).
@@ -1979,6 +2048,7 @@ bool sdcard_mount_retry(void) {
         return card.state.mounted;
     if (detect_says_empty()) {
         last_mount_no_card = true;
+        full_try_at = 0;                    // whatever the last one did, it has gone
         return false;                       // the switch says there's no card: don't try
     }
     quiet = true;
@@ -2392,8 +2462,11 @@ static void format_after(shell_t *sh, bool failed) {
     bool was_long = long_call;
     long_call = true;
     formatting = true;
+    loophold_expected(&sos_loophold);
     bool mounted = mount(sh);
     formatting = false;
+    if (!mounted)
+        loophold_fault(&sos_loophold);
     if (mounted) {
         // The layout's directories (docs/design/permissions.md §5): /home, /sys and /var with
         // the stores' places, the staging directories and the inbox, each root's at its mode,
@@ -2423,6 +2496,8 @@ static void format_after(shell_t *sh, bool failed) {
             if (lr == FS_OK && ow != FS_OK)
                 shell_printf(sh, "writing %s failed: the card is for root alone until it is "
                                  "formatted again\n", CARD_OWNERS);
+            if (lr != FS_OK || ow != FS_OK)
+                shell_job_failed_whole(sh);
             cmd_info(sh);
         }
     }
@@ -2545,6 +2620,7 @@ static void format_as_job(shell_t *sh) {
 static void format_answered(shell_t *sh, const char *answer) {
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "not formatted\n");
+        shell_job_failed(sh);                   // what follows on the line may count on it
         return;
     }
     if (checking) {
@@ -2620,6 +2696,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                          "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
                      EXT4_INODE_RATIO_MAX_KB,
                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
+        shell_job_misused(sh);
         return;
     }
     // It would make one, for the card's key or its mark (/sys/owners), and couldn't save it. A plain
@@ -2631,6 +2708,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     if (!format_plain && !cardkey_possible()) {
         shell_printf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "
                          "can't be encrypted: use `sd format plain`\n");
+        shell_job_failed(sh);
         return;
     }
     // Asked again in start_encrypted(), which is where it counts; here so a refusal comes
@@ -2642,6 +2720,7 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                "failed", held);
         shell_printf(sh, "the card can't be encrypted now: health check %s failed (see `health`; "
                          "`sd format plain` isn't refused)\n", held);
+        shell_job_failed(sh);
         return;
     }
 
@@ -2822,7 +2901,7 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     bool force = arg && !strcmp(arg, "force") && !arg2;
     if (arg && !force) {
         shell_eprintf(sh, "usage: sd check [force|fix]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (force || (unmounted_by_hand && !card.state.mounted)) {
@@ -3337,6 +3416,14 @@ bool sd_stop_fail_hook(void) {
     return true;
 }
 
+// The driver's hook: a read got a block. Not logged: the log would fill with it, and the card's error
+// counts say it.
+void sd_block_read_hook(uint8_t *block);
+void sd_block_read_hook(uint8_t *block) {
+    if (sdfault_spoil())
+        block[200] ^= 0x10;
+}
+
 static bool fault_count(const char *s, uint32_t *n) {
     size_t len = s ? strlen(s) : 0;
     if (!len || len > 9 || strspn(s, "0123456789") != len)
@@ -3366,8 +3453,13 @@ static void fault_show(shell_t *sh) {
     if (stop_at)
         shell_printf(sh, "armed: the end of multi-block write %lu fails; %lu ended since arming\n",
                      (unsigned long)stop_at, (unsigned long)stops);
+    uint32_t every, got, spoiled;
+    sdfault_spoil_state(&every, &got, &spoiled);
+    if (every)
+        shell_printf(sh, "armed: every block %lu read is spoiled; %lu of %lu since arming\n",
+                     (unsigned long)every, (unsigned long)spoiled, (unsigned long)got);
     if (!f->counting) {
-        if (!read_at && !cut_at && !stop_at)
+        if (!read_at && !cut_at && !stop_at && !every)
             shell_printf(sh, "no fault armed\n");
         return;
     }
@@ -3380,7 +3472,7 @@ static void fault_show(shell_t *sh) {
                      (unsigned long)f->at, (unsigned long)f->writes);
 }
 
-// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|off]`.
+// `sd fault [fail <N>|reboot <N>|read <N>|cut <N>|cut-reboot <N>|stop <N>|spoil <N>|off]`.
 static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (!shell_is_root(sh)) {
         shell_refuse_root(sh, "sd fault");           // `&&` doesn't go on (#542)
@@ -3401,6 +3493,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_read(n)) {
             shell_printf(sh, "usage: sd fault read <N>  (N: 1 to %lu, counting card reads from "
                              "now)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: card read %lu from now fails, the card not read\n",
@@ -3414,6 +3507,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_cut(n, reset)) {
             shell_printf(sh, "usage: sd fault %s <N>  (N: 1 to %lu, counting blocks of 512 bytes "
                              "sent to the card from now)\n", what, (unsigned long)SDFAULT_MAX_N);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: block %lu from now is cut short%s\n", (unsigned long)n,
@@ -3426,6 +3520,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
         if (!fault_count(count, &n) || !sdfault_arm_stop(n)) {
             shell_printf(sh, "usage: sd fault stop <N>  (N: 1 to %lu, counting multi-block writes "
                              "ended from now)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_job_misused(sh);
             return;
         }
         shell_printf(sh, "armed: the end of multi-block write %lu from now is said to have "
@@ -3434,14 +3529,28 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                "write %lu (test command)", (unsigned long)n);
         return;
     }
+    if (what && !strcmp(what, "spoil") && !extra) {
+        if (!fault_count(count, &n) || !sdfault_arm_spoil(n)) {
+            shell_printf(sh, "usage: sd fault spoil <N>  (N: 1 to %lu, every how many blocks of 512 "
+                             "bytes read from the card)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_job_misused(sh);
+            return;
+        }
+        shell_printf(sh, "armed: every block %lu read from now is spoiled, until 'sd fault off'\n",
+                     (unsigned long)n);
+        sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: spoil armed for every block %lu read "
+               "(test command)", (unsigned long)n);
+        return;
+    }
     sdfault_mode_t mode = !what ? SDFAULT_OFF
                         : !strcmp(what, "fail") ? SDFAULT_FAIL
                         : !strcmp(what, "reboot") ? SDFAULT_REBOOT : SDFAULT_OFF;
     if (mode == SDFAULT_OFF || extra || !fault_count(count, &n) || !sdfault_arm(mode, n)) {
         shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|"
-                         "cut-reboot <N>|stop <N>|off]  "
+                         "cut-reboot <N>|stop <N>|spoil <N>|off]  "
                          "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
                      (unsigned long)SDFAULT_MAX_N);
+        shell_job_misused(sh);
         return;
     }
     if (mode == SDFAULT_FAIL)
@@ -3453,7 +3562,7 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     sd_log(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "sd: fault: %s armed at card write %lu (test command)",
            what, (unsigned long)n);
 }
-#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|off]|rbench [N|dir PATH]"
+#define SD_USAGE_FAULT "|fault [fail N|reboot N|read N|cut N|cut-reboot N|stop N|spoil N|off]|rbench [N|dir PATH]"
 
 // --- `sd rbench`: where a directory sector's read time goes (#357 option 1), test builds only ---
 //
@@ -3541,7 +3650,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
         if (!arg2 || strtok(NULL, " ")) {
             shell_eprintf(sh, "usage: sd rbench dir <path>  (a directory small enough to scan "
                               "within the watchdog)\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         rbench_dir(sh, arg2);
@@ -3551,7 +3660,7 @@ static void cmd_rbench(shell_t *sh, const char *arg, const char *arg2) {
     if (arg2 || n < RBENCH_MAX_K || n > 4096 || n % RBENCH_MAX_K) {
         shell_eprintf(sh, "usage: sd rbench [N]  (N sectors, a multiple of %d up to 4096; "
                           "default 256) | sd rbench dir <path>\n", RBENCH_MAX_K);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // Contiguous sectors from the volume's first (FatFs's root directory sat there in the
@@ -3661,7 +3770,7 @@ static void cmd_detect(shell_t *sh, const char *arg) {
         if (bad) {
             shell_eprintf(sh, "usage: sd detect [<gpio>|off|raw]   the card-detect switch's GPIO "
                               "(15 on the PiCowbell with SJ1 closed)\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         const char *owner = off ? NULL : pins_owner((unsigned)g);
@@ -3793,7 +3902,7 @@ static void cmd_group(shell_t *sh, const char *what, const char *value) {
                       CONFIG_EXT4_GROUP_KB_MIN, CONFIG_EXT4_GROUP_KB_MAX, CONFIG_EXT4_GROUP_MS_MIN,
                       CONFIG_EXT4_GROUP_MS_MAX, CONFIG_EXT4_GROUP_BLOCKS_MIN,
                       CONFIG_EXT4_GROUP_BLOCKS_MAX);
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_require_root(sh))
@@ -3913,11 +4022,11 @@ void sdcard_command(shell_t *sh, char *args) {
         shell_printf(sh, "unmounted; safe to remove the card\n");
     } else {
         shell_eprintf(sh, "usage: sd [info|test [KB [keep]]|format [plain] [erase]|"
-                          "adopt|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
+                          "adopt [lost]|mount|unmount|check [force|fix]|scan [<from> [<count>]]|probe [full]|"
                           "trim [dry]|\n");
         shell_eprintf(sh, "          health [--unstick] [<hex>]|bench [<MB>] [erase] [whole]|"
                           "detect|group" SD_USAGE_FAULT "]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 

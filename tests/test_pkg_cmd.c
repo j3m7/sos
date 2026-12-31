@@ -25,6 +25,7 @@
 #include "files/gz.h"
 #include "net/http.h"
 #include "test.h"
+#include "unz_late.h"
 #include "unzip_host.h"
 
 #define REPOSITORY "https://raw.githubusercontent.com/j3m7/sos/packages/"
@@ -52,8 +53,10 @@ void shell_log_change(const shell_t *s, const char *fmt, ...) {
 
 static unsigned net_waits;          // steps that ended to wait for the network
 void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
-    (void)s, (void)classes, (void)until_us;
-    net_waits++;
+    (void)s, (void)until_us;
+    net_waits += (classes & WAKE_NET) != 0;
+    if (unz_late_waits)
+        unz_late_waits(classes);
 }
 
 // `pkg build`'s inner line: a `make` that takes make_steps steps, and calls make_does at the end.
@@ -1457,8 +1460,60 @@ TEST(keys) {
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
     run("pkg key remove again");
     CHECK(holds(CARD_PKG_KEYS, pub_mine));
+    CHECK(strstr(out, "2 keys") == NULL);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove someone");              // by the first of its names as well
+    CHECK(holds(CARD_PKG_KEYS, pub_mine));
     run("pkg list");
     HAS("[signed by a key that isn't trusted]");
+    // Two keys under one name go together.
+    int bare = (int)(strlen(pub_other) - strlen(" someone\n"));
+    snprintf(twice, sizeof(twice), "%s%.*s julio's\n# end\n", pub_mine, bare, pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key remove julio's");
+    HAS("2 keys removed");
+    CHECK(holds(CARD_PKG_KEYS, "# end\n"));
+    run("pkg key");
+    HAS("no trusted keys");
+    // All of them or none, and nothing said to be removed, when the file can't be saved.
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    logged[0] = '\0';
+    fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
+    run("pkg key remove julio's");
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(holds(CARD_PKG_KEYS, twice));
+    CHECK(strstr(out, "removed") == NULL && strstr(logged, "no longer trusted") == NULL);
+    // Spaces and line ends around a name aren't part of it.
+    snprintf(twice, sizeof(twice), "%.*s  julio's \r\r\n", bare, pub_other);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    run("pkg key");
+    HAS("  julio's\n");
+    run("pkg key remove julio's");
+    CHECK(holds(CARD_PKG_KEYS, ""));
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine));
+    fs_mem_put("/p/k.pub", twice, strlen(twice));
+    run("pkg key add /p/k.pub");
+    HAS("another key has this name");
+    snprintf(twice, sizeof(twice), "%.*s \r\r\n", bare, pub_other);
+    fs_mem_put("/p/k.pub", twice, strlen(twice));
+    run("pkg key add /p/k.pub");
+    HAS("the key has no name");
+    fs_mem_put("/p/k.pub", pub_other, strlen(pub_other));
+    // The list is looked at again when the question is answered.
+    fs_mem_put(CARD_PKG_KEYS, "", 0);
+    run("pkg key add /p/k.pub");
+    fs_mem_put(CARD_PKG_KEYS, pub_other, strlen(pub_other));
+    answer("yes");
+    HAS("trusted already");
+    CHECK(holds(CARD_PKG_KEYS, pub_other));
+    fs_mem_put(CARD_PKG_KEYS, "", 0);
+    run("pkg key add /p/k.pub");
+    snprintf(twice, sizeof(twice), "%.*s someone\n", (int)(strlen(pub_mine) - strlen(" julio's\n")), pub_mine);
+    fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    answer("yes");
+    HAS("another key has this name");
+    CHECK(holds(CARD_PKG_KEYS, twice));
+    fs_mem_put(CARD_PKG_KEYS, pub_mine, strlen(pub_mine));
     // What can't be added.
     fs_mem_put("/p/k.pub", "ssh-rsa AAAA me\n", 16);
     run("pkg key add /p/k.pub");
@@ -1814,6 +1869,52 @@ static unsigned change_at;
 static void change_a_file(void) {
     if ((unsigned)steps == change_at)
         app_file("lib/old.lua", steps & 1 ? "new\n" : "longer than it was\n");
+}
+
+// The directory of the package's temporary gets another directory in its place, with a file of
+// that name: the file stays, and no package is made.
+static bool dirs_moved;
+static const char *moving, *stash;      // the output's directory, and what takes its name
+static int stop_after_move;
+static void move_dirs(void) {
+    char part[64];
+    snprintf(part, sizeof(part), "%s/foil-1.0.tgz.part", moving);
+    if (dirs_moved || !there(part))
+        return;
+    dirs_moved = true;
+    CHECK_EQ(fs_rename(&FS_ROOT, moving, "/old", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, stash, moving, 0), FS_OK);
+    if (stop_after_move)
+        cancel_after = steps + 1;
+}
+
+// `pack` and `build`, ended or stopped.
+TEST(packing_leaves_another_file_in_the_temporarys_place) {
+    for (int way = 0; way < 4; way++) {
+        bool build = way & 1;
+        if (build)
+            setup_build();
+        else
+            setup_app();
+        moving = build ? "/home/alice" : "/p";
+        stash = "/stash";
+        stop_after_move = way & 2;
+        CHECK_EQ(fs_mkdir(&FS_ROOT, stash), FS_OK);
+        char at[64], out_path[64];
+        snprintf(at, sizeof(at), "%s/foil-1.0.tgz.part", stash);
+        CHECK_EQ(fs_mem_put(at, "theirs", 6), FS_OK);
+        tick = 30000;
+        dirs_moved = false;
+        before_step = move_dirs;
+        run(build ? "pkg build /p/foil" : "pkg pack foil");
+        before_step = NULL;
+        cancel_after = 0;
+        CHECK(dirs_moved);
+        snprintf(at, sizeof(at), "%s/foil-1.0.tgz.part", moving);
+        snprintf(out_path, sizeof(out_path), "%s/foil-1.0.tgz", moving);
+        CHECK(there(at) && !there(out_path));
+        HAS("foil-1.0.tgz.part is left: another file is in");
+    }
 }
 
 // Stopped, on another card, or with a file changed under it, at any step: a whole archive or none.
@@ -2203,7 +2304,7 @@ TEST(the_apps_packed_here) {
     CHECK_EQ(apps, listed);
 }
 
-TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere);
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);

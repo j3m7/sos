@@ -53,6 +53,7 @@ Console password:
   settings can't be opened.
 - **No blank page for a new root secret,** on a board that needs one (§5): `shred` is refused and points to `shred lock`.
   With one left, the list warns that a power cut at the very end could leave the board locked.
+- **A self-check that forbids new keys,** on such a board: the same, until it passes.
 - **A plain card gets a warning** before the password is asked for: it may keep old data after an erase, so use `full`, or
   destroy the card.
 - **A login only:** refused from a script, a cron task, `sh`, a pipe or a background job.
@@ -105,7 +106,7 @@ step 1's erase. If the card is gone by then, the report says so.
 
 Everything SOS seals comes from the root secret, so destroying it ends every copy of the flash made
 earlier too. OTP bits can't be cleared, but they can all be set. `shred` writes 0xffffff, raw, over
-the **marker first**, then the secret, its chaff and its check, and reads them back. With the marker gone the page no longer counts as
+the **marker first**, then the secret, its chaff and its check, and reads them back. It goes from the last page to the first. With the marker gone the page no longer counts as
 holding a secret. So after a power cut no start reads half-written rows through the guarded alias, which
 would fault, again and again.
 
@@ -126,6 +127,12 @@ without one its console stays locked: no `setup`, no way in. So step 9 burns a n
 next blank page, by the burn's own rules but without its BOOTSEL button. It opens nothing from before. The board then waits for `setup`, and whoever is
 at its console first can set it up; they get none of the old data, and it runs only firmware signed with the trusted keys.
 
+- **If it can't be made or written now,** and the next page is blank and can be used, the record stays, and the next start
+  tries again. The console says so and why, every 10 s. That start erases the card in the slot again, whichever it is.
+  Two faults in one page's marker, or an earlier page that can't be locked, end it: the console stays locked.
+- **If the chip refuses the old secret's marker twice,** the rest of its page is overwritten all the same. The page then
+  still counts as holding a secret, so no new one is written, and the board has no keys: the console says that not all
+  is done and that the board can't be used again. It isn't tried again, as a cell that never takes would do so for ever.
 - **There are three pages.** `secure` uses one, so a board can be shredded twice and used again.
 - **A power cut while the new secret is written costs a page.** The next start overwrites what was written, so that the page
   is passed over, and uses the next. If that was the last one, the console stays locked, for good.

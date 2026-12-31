@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include "shell/options.h"
+
 static bool digits(const char *s) {
     if (!*s)
         return false;
@@ -14,19 +16,6 @@ static bool digits(const char *s) {
         if (*s < '0' || *s > '9')
             return false;
     return true;
-}
-
-// grep's option words (pipe.c's grep_open(): words of v, i and n letters) before its text.
-static int grep_options(char **argv, int argc) {
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        size_t n = 1;
-        while (argv[i][n] == 'v' || argv[i][n] == 'i' || argv[i][n] == 'n')
-            n++;
-        if (argv[i][n])
-            break;
-    }
-    return i;
 }
 
 #if SOS_HAVE_FILES // the rewrite's: with no card there are no files to read
@@ -54,33 +43,40 @@ static void move_up(words_t *w, int from, int to, int by) {
 #endif
 
 // The filter's own words (its name, options, count, text) of the command's n, or 0 for a command
-// that isn't head, grep or wc.
-static int own_words(char **v, int n) {
+// that isn't head, grep or wc. Its options move in front of the other words, `kind` (or NULL)
+// with them.
+static int own_words(char **v, unsigned char *kind, int n) {
     if (n < 2)
         return 0;
-    if (!strcmp(v[0], "head"))
-        return digits(v[1]) ? (n >= 3 ? 2 : n) : 1;
+    if (!strcmp(v[0], "head")) {
+        int at = options_sort(n, v, kind, HEAD_OPTIONS);
+        return at == 1 && digits(v[1]) ? (n >= 3 ? 2 : n) : at;     // `head 5 <file>`
+    }
     if (!strcmp(v[0], "wc"))
-        return 1;
+        return options_sort(n, v, kind, WC_OPTIONS);
     if (!strcmp(v[0], "grep"))
-        return grep_options(v, n) + 1;      // the text after the options
+        return options_sort(n, v, kind, GREP_OPTIONS) + 1;      // the text after the options
     return 0;
 }
 
 int fileform_grep_text(int argc, char **argv) {
-    return grep_options(argv, argc);
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1])
+        if (!strcmp(argv[i++], "--"))
+            break;
+    return i;
 }
 
 int fileform_files(int argc, char **argv) {
-    int own = own_words(argv, argc);
+    int own = own_words(argv, NULL, argc);
     return own && argc > own ? argc - own : 0;
 }
 
 #if SOS_HAVE_FILES
 bool fileform_rewrite(words_t *w, int *argc) {
     int n = *argc;
-    int own = own_words(w->v, n);
-    int files = fileform_files(n, w->v);
+    int own = own_words(w->v, w->kind, n);
+    int files = own && n > own ? n - own : 0;
     if (files < 1 || w->n + 3 > w->cap)
         return false;
     // <filter words> <files> <rest>  ->  cat-files <filter> <files> | <filter words> <rest>,

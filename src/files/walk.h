@@ -104,6 +104,11 @@ typedef struct {
     walk_level_t level[WALK_LEVELS];
     int depth;              // levels being walked
     uint8_t state;          // (walk.c)
+    // NULL, or called when a directory about to be entered can't be opened for want of a right
+    // (FS_ACCES), with its path and fs_stat_t: true after changing what may let it be opened, and
+    // it is tried once more. Set after walk_start(). chmod -R's (modes.c).
+    bool (*locked)(void *ctx, const char *path, fs_stat_t *st);
+    void *locked_ctx;
 } walk_t;
 
 // Start at `path` (absolute, normalized: path_resolve()), as `who` (never NULL; files_cred() for
@@ -132,6 +137,9 @@ uint64_t walk_dir_size(const walk_t *w);
 
 // The entry just given was deleted by the caller: a WALK_FILE, or the directory of a WALK_LEAVE.
 void walk_removed(walk_t *w);
+
+// Right after a WALK_ENTER: that directory isn't walked. No WALK_LEAVE for it; the walk goes on after it.
+void walk_prune(walk_t *w);
 
 // Close every directory the walk has open. Safe to call more than once, and on a zeroed walk_t.
 void walk_stop(walk_t *w);

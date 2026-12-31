@@ -2,24 +2,27 @@ NAME
     head - the first lines of a file or a command's output, then stop it
 
 SYNOPSIS
-    head [<n>] <file>...
-    <command> | head [<n>]
+    head [-n <n> | -c <n>] <file>...
+    <command> | head [-n <n> | -c <n>]
 
 DESCRIPTION
-    Passes on the first n lines of the command's output (10 without a
-    number; 1 to 999999) and drops the rest. Once it has them the command is
-    stopped at once, as Ctrl-C would stop it but without '^C': 'cat big.log |
-    head 3' doesn't read the rest of the file. A command that isn't a job
-    (dmesg, help) runs to its end, its further output dropped.
+    Passes on the first n lines of the command's output (10 without -n; 0 to
+    999999) and drops the rest. 'head -5' and 'head 5' are 'head -n 5'. Once
+    it has them the command is stopped at once, as Ctrl-C would stop it but
+    without '^C': 'cat big.log | head -n 3' doesn't read the rest of the file.
+    A command that isn't a job (dmesg, help) runs to its end, its further
+    output dropped.
 
-    Stages after it still get their turn: 'dmesg | head 5 | wc' counts the
+    -c takes the first n bytes instead of lines (0 to 999999).
+
+    Stages after it still get their turn: 'dmesg | head -n 5 | wc' counts the
     five lines.
 
-    With a file, 'head 5 <file>' is 'cat <file> | head 5': the file is read
+    With a file, 'head -n 5 <file>' is 'cat <file> | head -n 5': it is read
     until the lines are there. With several files, each file's first n lines
     come after a '==> <file> <==' line, a blank line between files; the
-    rest of each file isn't read. A word of digits alone is the count, not a
-    file ('head 5' without a file says how to use it).
+    rest of each file isn't read. Without -n a first word of digits is the
+    count, not a file ('head 5 <file>'); a file named 5: 'head -- 5'.
 
 NOTES
     More about pipes in 'man more'.

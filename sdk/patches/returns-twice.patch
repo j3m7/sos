@@ -1,0 +1,18 @@
+What a function keeps across its calls in their save slots, it doesn't where it calls setjmp(), which returns a second
+time: another call may have used the slot by then, and a local set before setjmp() and not changed after it, which C
+keeps, had another's value after longjmp(). For commit c79fd485 of the compiler (tools/build-tcc.sh).
+
+diff --git a/source/ir/regalloc.c b/source/ir/regalloc.c
+index 6439286..6c787a8 100644
+--- a/source/ir/regalloc.c
++++ b/source/ir/regalloc.c
+@@ -1030,7 +1030,8 @@ void ra_build_intervals(TCCIRState *ir, IRCFG *cfg, IRSSAState *ssa,
+   uint32_t *cs_cost_prefix = tcc_malloc(sizeof(uint32_t) * (n + 1));
+   int *cs_bad_prefix = tcc_malloc(sizeof(int) * (n + 1));
+   int cs_func_ok = TCC_OPT(tcc_state, optimize) >= 1 && !ir->has_static_chain &&
+-                   !tcc_ir_opt_pass_disabled("ra:caller_save");
++                   !tcc_ir_opt_pass_disabled("ra:caller_save") &&
++                   !tcc_ir_calls_returns_twice(ir); /* the slot has another call's value by the second return */
+   cs_cost_prefix[0] = 0;
+   cs_bad_prefix[0] = 0;
+   for (int i = 0; cs_func_ok && i < n; i++) {

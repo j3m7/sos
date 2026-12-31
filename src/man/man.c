@@ -49,8 +49,8 @@
 #include "files/stage.h"
 #include "files/sdcard.h"
 #include "files/bigjob.h"
-#include "files/gz.h"
 #include "files/tar_parse.h"
+#include "files/unz.h"
 #include "fs/fs.h"
 #include "man/man_topic.h"
 #include "net/http.h"
@@ -164,7 +164,7 @@ static __attribute__((noinline)) bool have_pages(shell_t *sh, const char *dir) {
 // The unpacking, taken once the download is over: zlib's decoder (GZ_HEAP of its own), the tar
 // parser (~8 KB: its pax and name buffers) and a buffer of inflated bytes. Freed at the end.
 typedef struct {
-    gz_t gz;
+    unz_t unz;
     tar_t tar;
     uint8_t out[1024];                      // inflated bytes, given to the parser
     const uint8_t *cur;                     // the part of `out` the parser hasn't taken
@@ -357,7 +357,7 @@ static bool keep_write(shell_t *sh, install_job_t *j, const void *s, size_t n) {
 static void unpack_free(install_job_t *j) {
     if (!j->u)
         return;
-    gz_end(&j->u->gz);
+    unz_end(&j->u->unz);
     heap_release(HEAP_FILES, j->u);
     j->u = NULL;
 }
@@ -480,10 +480,12 @@ static void on_clean_answer(shell_t *sh, char *answer, void *arg) {
     if (!current) {
         shell_eprintf(sh, "man install --clean: another install ran since the list: nothing "
                           "removed\n");
+        shell_job_failed(sh);
         return;
     }
     if (!answer || strcmp(answer, "yes") != 0) {
         shell_eprintf(sh, "man install --clean: nothing removed\n");
+        shell_job_failed(sh);
         return;
     }
     if (files_card_changed(asked.card)) {   // a card pulled while the question waited (#446)
@@ -531,6 +533,7 @@ static bool scan_end(shell_t *sh, install_job_t *j) {
     if (asked.seq != j->seq) {              // another install started meanwhile (from SSH)
         shell_eprintf(sh, "man install --clean: another install ran meanwhile: nothing "
                           "removed ('man install --clean' again asks)\n");
+        shell_job_failed(sh);
         return job_free(j);
     }
     if (j->stale > asked.n)
@@ -748,32 +751,34 @@ static bool bad_archive(shell_t *sh, install_job_t *j, const char *why) {
 }
 
 // More inflated bytes into u->cur: a decode, or a read of the source. 1: go on; 0: the pass is
-// over, the archive whole; -1: the job ended.
+// over, the archive whole; -1: the job ended; 2: the decoder isn't that far yet.
 static int refill(shell_t *sh, install_job_t *j) {
     unpack_t *u = j->u;
-    if (u->in_pos < u->in_len || gz_pending(&u->gz)) {
+    if (u->in_pos < u->in_len || unz_pending(&u->unz)) {
         const uint8_t *in = (const uint8_t *)j->buf + u->in_pos;
         size_t left = u->in_len - u->in_pos;
-        bool ok = gz_feed(&u->gz, &in, &left, u->out, sizeof(u->out), &u->cur_len);
+        unz_result_t r = unz_feed(&u->unz, &in, &left, u->out, sizeof(u->out), &u->cur_len);
+        if (r == UNZ_WAIT)
+            return 2;
         u->in_pos = u->in_len - left;
         u->cur = u->out;
-        if (u->gz.out_total > MAN_INFLATED_MAX) {
+        if (u->unz.out_total > MAN_INFLATED_MAX) {
             bad_archive(sh, j, "over 1 MB inflated: not a page archive");
             return -1;
         }
-        if (!ok && !u->cur_len) {
-            bad_archive(sh, j, u->gz.error);
+        if (r == UNZ_FAILED && !u->cur_len) {
+            bad_archive(sh, j, u->unz.error);
             return -1;
         }
         return 1;
     }
-    if (u->gz.state == GZ_FAILED) {         // after the output made before the error
-        bad_archive(sh, j, u->gz.error);
+    if (u->unz.error) {                     // after the output made before the error
+        bad_archive(sh, j, u->unz.error);
         return -1;
     }
     if (u->eof) {
-        if (!gz_finish(&u->gz)) {
-            bad_archive(sh, j, u->gz.error);
+        if (!unz_finish(&u->unz)) {
+            bad_archive(sh, j, u->unz.error);
             return -1;
         }
         if (!u->tar_ended && !tar_finish(&u->tar)) {
@@ -838,7 +843,7 @@ static bool pass_end(shell_t *sh, install_job_t *j) {
         shell_job_failed(sh);
         return install_end(sh, j, false);
     }
-    gz_reset(&u->gz);
+    unz_reset(&u->unz);
     shell_eprintf(sh, "%u page%s checked; installing\n", u->nseen, u->nseen == 1 ? "" : "s");
     pass_begin(j, PHASE_WRITE);
     return true;
@@ -858,6 +863,10 @@ static bool unpack_step(shell_t *sh, install_job_t *j) {
                 return false;
             if (r == 0)
                 return pass_end(sh, j);
+            if (r == 2) {
+                shell_job_wait_event(sh, WAKE_CORE1, shell_now_us() + SHELL_WAIT_MAX_US);
+                return true;
+            }
             continue;
         }
         switch (tar_feed(&u->tar, &u->cur, &u->cur_len)) {
@@ -891,7 +900,7 @@ static bool unpack_step(shell_t *sh, install_job_t *j) {
 // it would leave less than HEAP_RESERVE free, as tar does (files/tar.c checks the total free, not
 // the largest block; so does this).
 static bool unpack_begin(shell_t *sh, install_job_t *j) {
-    size_t need = sizeof(unpack_t) + gz_heap_sram();
+    size_t need = sizeof(unpack_t) + unz_heap_sram();
     bool room = heap_admits(need + HEAP_RESERVE);
     size_t free_now = heap_free();
     if (!room) {
@@ -902,7 +911,7 @@ static bool unpack_begin(shell_t *sh, install_job_t *j) {
         return false;
     }
     j->u = heap_zalloc(HEAP_FILES, sizeof(unpack_t));
-    if (!j->u || !gz_init(&j->u->gz)) {
+    if (!j->u || !unz_init(&j->u->unz)) {
         shell_eprintf(sh, "man install: out of memory\n");
         shell_job_failed(sh);
         unpack_free(j);
@@ -956,7 +965,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
     char src[sizeof(((install_job_t *)0)->src_path)];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
         shell_eprintf(sh, "usage: man install [--clean] --from <file>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // The file's pages go into /sys with nobody's say but the file's: root looks at what root
@@ -975,7 +984,7 @@ static void install_from(shell_t *sh, const char *arg, bool clean) {
         return;
     snprintf(j->src_path, sizeof(j->src_path), "%s", src);
     // Read as root names it (above: --from is root's).
-    fs_err_t err = asdir_check(files_cred(sh), arg, j->src_path);
+    fs_err_t err = asdir_check(files_cred(sh), sh->cwd, arg, j->src_path);
     if (err == FS_OK)
         err = fs_open(&j->src, files_cred(sh), j->src_path, FS_O_READ);
     if (err != FS_OK) {
@@ -1181,10 +1190,12 @@ static void install(shell_t *sh, bool clean) {
 // No pages on the card: offer the download.
 static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
-    if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes")))
+    if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes"))) {
         install(sh, false);
-    else
+    } else {
         how_to_install(sh);
+        shell_job_failed(sh);
+    }
 }
 
 static void offer_install(shell_t *sh) {
@@ -1466,7 +1477,7 @@ static void install_usage(shell_t *sh) {
                       "card (console)\n"
                       "       --clean: then remove the pages the archive doesn't have, after a "
                       "question (console)\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 void man_command(shell_t *sh, char *args) {

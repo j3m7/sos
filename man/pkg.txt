@@ -72,8 +72,9 @@ SIGNATURES
 
     'pkg key' lists them, with their fingerprints. 'pkg key add <file>'
     takes a public key (the .pub file) with a name behind it, shows its
-    fingerprint and asks for 'yes'. 'pkg key remove <name>' takes one out:
-    what it signed stays installed, and 'pkg list' marks it.
+    fingerprint and asks for 'yes'. 'pkg key remove <name>' takes out every
+    key of that name: what it signed stays installed, and 'pkg list' marks
+    it.
 
     'pkg key new <file>' makes a key to sign your own packages with: the
     file, for you alone, and <file>.pub, its public half. It asks for a

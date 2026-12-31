@@ -123,7 +123,8 @@ lwext4 ─► sdcard.c layer ──► driver          physical sector 0     hea
   that fails either isn't formatted.
 - **Speed:** AES is wolfSSL's Thumb-2 assembly (the inline version, `thumb2-aes-asm_c.c`,
   enabled for `aes.c` in `CMakeLists.txt`; issue #59): about 1.1 / 1.0 MB/s encrypted write and
-  read. Its two 1 KB tables stay in flash, and the XIP cache holds them. wolfCrypt's C AES
+  read. Its two 1 KB tables stay in flash on a Pico 2 W, and the XIP cache holds them; on the
+  Plus 2 W they are in RAM with the code (docs/design/code-placement.md §2). wolfCrypt's C AES
   managed about 690 / 650 KB/s with its 8.4 KB of tables in SRAM, and a third of that with them
   in flash, where varied data kept missing the XIP cache.
 - **Old data:** the format writes only the file system's structures, so formatting a used plain
@@ -263,7 +264,7 @@ its own working directory (`shell_t.cwd`).
   `resolve()` makes each word absolute against the working directory. `pwd` and `echo` take the
   joined text (`run`). `tests/test_files.c` runs them from typed lines over a card in memory.
 - **The card:** through the file layer (`src/fs`, #1196), as the command's shell
-  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir()`,
+  (`files_cred(sh)`): Tab lists with `fs_opendir()`/`fs_readdir_name()`,
   `cat` and `cp` read and write `fs_file_t` handles in their
   jobs (`cp`'s in the PSRAM pool on the Plus 2 W, `FS_HEAP_FILES` in `fs/fs.h`; a handle holds
   no buffer and is no DMA target), and `mkdir`, `mv`, `cp`'s `.part` and tee's file go through `fs_mkdir()`,
@@ -328,9 +329,13 @@ its own working directory (`shell_t.cwd`).
   (`FILES_KEPT`); a directory there, or nothing, and the caller deletes the `.part`. Before the
   rename the `.part` takes the old file's mode, and for root its owner (`fs_take_mode()`, with
   the caller's mode for a new name); the rename is made only when that was read and given, and
-  a failure there is answered as the rename's. Its callers: `cp`, `tar c`, `fetch`, `scp`/`sftp` downloads. `gzip` and `gunzip` use
-  `files_install_part_as()`: the `.part` takes the input's mode, and for root its owner, also
-  over an existing output.
+  a failure there is answered as the rename's. Its callers: `cp`, `tar c`, `fetch`, `sign`,
+  `pkg build`, `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
+  `.part` takes the input's mode, and for root its owner, also over an existing output.
+- **A `.part` is known by its identity, not only its name.** `files_open_new()` makes it and gives
+  its `fs_id_t`. `files_install_part()` installs, and
+  `files_remove_made()` removes, only while the name is that file; else the command says that it is left, and why, or
+  that it is gone. On a changed card nothing is touched. `sign` also reads it back by that test.
 - **`samepath`** looks names up through the layer; `samepath_stat_t` holds an `fs_stat_t`.
 
 ## `ls.c`: ls
@@ -351,7 +356,7 @@ what is in them, the date from the entry's UTC seconds (0 included) in the saved
   other commands', `-l` has no link count and no `total` line (the file layer gives neither), and
   names aren't quoted.
 
-## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
+## `tail.c`: `tail [-n <n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
 its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f` then
@@ -432,7 +437,7 @@ binary, the escape form, BSD with the command's own tag, hex of either case and 
 length), and `sums_name_safe()`: no absolute name, no `..` component (split at `/`; a name is its
 bytes, so `...` and `.. ` are names). `tests/test_sums_parse.c`; fuzz target `sums`.
 
-## `gzip.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
+## `gzip.c`, `unz.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
 
 [Design](../../docs/design/archives.md) §5. zlib is the submodule `lib/zlib`, built from the list
 in `cmake/zlib.cmake` for both the firmware and the host tests (`Z_SOLO`, `ZLIB_CONST`, SYSTEM
@@ -448,6 +453,13 @@ includes, no SOS warnings).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.
+- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `pkg`, `unzip`,
+  `http_read()` and `man install`; the time zones still call `gz.c`), so that decoding can move to core 1
+  ([service-places.md](../../docs/design/service-places.md) §2). The same functions, with one more
+  answer, `UNZ_WAIT`: not yet. A caller then ends its step and waits for `WAKE_CORE1`; and it takes the
+  input's end for the data's only once `unz_pending()` is false. Today `unz.c` decodes in the call and
+  never says so. `tests/unz_late.c` does, at random: the callers' tests run a second time with it, as
+  `<name>_late`.
 - **`gzw.c` (pure C, host tested and fuzzed):** the other way, data in and one gzip member out,
   on `deflate` with windowBits 12 + 16 and memLevel 6 (~54 KB, `GZW_HEAP`, under `HEAP_ZLIB`;
   zlib's defaults would take ~262 KB). The header is `gzip -n`'s: no name, date 0. Never more
@@ -457,8 +469,8 @@ includes, no SOS warnings).
 - **`gzip.c`:** the commands, as shell jobs: each step reads 4 KB, inflates or deflates into
   4 KB, or writes that out (gunzip: to `<name>.part`, gzip: to `<name>.gz.part`, synced once a
   second; zcat: as `shell_write_space()` allows), until `STEP_US`, at least one of them a step.
-  The .part is installed (`files_install_part_as()`) only after `gz_finish()` or `gzw_done()`; an
-  error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
+  The .part is installed (`files_install_part_as()`) only after `unz_finish()` or `gzw_done()`; an
+  error, Ctrl-C or the session ending deletes it. gunzip has one decoder for all its files. Refused when the heap would keep less than
   64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
   (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded by `fs_strerror()`; the
   root is still not looked up. `tests/test_gzip.c` runs all three over a card in memory.
@@ -486,7 +498,7 @@ includes, no SOS warnings).
   size, its entries and their data out (`tar_feed()`: header, data pointing into the input, end,
   error). ustar (with its prefix), GNU (`L`/`K` long names, base-256 numbers), pax (`x`: path,
   size, linkpath; `g` skipped) and v7 headers; the checksum unsigned or signed; two zero blocks
-  end it. No allocation: long names and pax records go into fixed buffers (`TAR_NAME_MAX`,
+  end it. An entry with pax `GNU.sparse.*` keys comes `refused`. No allocation: long names and pax records go into fixed buffers (`TAR_NAME_MAX`,
   `TAR_PAX_MAX`), and an entry whose name doesn't fit comes with `refused` set rather than a
   cut name. `tar_name_clean()` is §6.3's name rules as a pure function (leading `/`, `..`, `.`
   and empty components, `path_name_check()` on each component). `tests/test_tar_parse.c` reads
@@ -495,14 +507,15 @@ includes, no SOS warnings).
   `tests/fuzz/fuzz_tar.c` checks that any input reads the same in pieces and that every name
   the rules accept stays under the target.
 - **`tarread.c`:** the archive read a piece of work a call (`tarread_step()`), from the card or a pipe:
-  4 KB read, inflated into 4 KB when it starts with gzip's magic (`gz.c`), or fed to the parser, which
+  4 KB read, inflated into 4 KB when it starts with gzip's magic (`unz.c`), or fed to the parser, which
   gives an entry or a piece of its data. While the caller writes a file, its data comes in whole 4 KB
   pieces.
 - **`tar.c`:** the command, as a shell job: each step calls `tarread_step()` and lists an entry, or hands
   it or its data to `extract.c`, until `STEP_US`. `tests/test_tar.c` runs it over the card in memory, and again
   over ext4.
 - **`extract.c`:** what an archive's entry becomes on the card, apart from the archive's format, for
-  `tar x` and `unzip`. A file's data goes
+  `tar x` and `unzip`. `extract_skip()` (an entry that was to be extracted and isn't) makes the
+  command fail at its end; `extract_pass()` (an existing file, a link) doesn't. A file's data goes
   to its `<name>.part`; with no room for one beside the file within `partname.h`'s 253 bytes
   (`part_name()` says so: a directory path of about 247 bytes or more), to
   `<target>/<cmd>-<8 hex digits>.part` (#1427; archives.md §6.4), which stays private there
@@ -582,7 +595,7 @@ includes, no SOS warnings).
   extracted, why (`refused`).
 - **`unzip.c`:** the command, as a shell job: the end record looked for from the end back, the
   directory checked whole, then each entry listed or handed to `extract.c` (as `tar x`), its data
-  stored or through `gz.c` without gzip's header. A file whose size or CRC-32 is wrong is dropped
+  stored or through `unz.c` without gzip's header. A file whose size or CRC-32 is wrong is dropped
   (`extract_file_drop()`) and the run goes on. `tests/test_unzip.c` runs it over the card in memory
   and over ext4, `tests/fuzz/fuzz_unzip.c` on any input (`tests/unzip_host.h` is both's shell).
 

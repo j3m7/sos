@@ -139,7 +139,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
         value++;
     if (!*value) {
         shell_eprintf(sh, "usage: timectl set <" TIME_SET_FORMS ">\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_require_root(sh))
@@ -181,12 +181,14 @@ static void on_floor_reset(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "kept\n");
+        shell_job_failed(sh);
         return;
     }
     char was[24];
     timeconv_format(timesync_floor(), was, sizeof(was));
     if (!timesync_floor_reset()) {
         shell_eprintf(sh, "not reset: writing to flash failed\n");
+        shell_job_failed(sh);
         return;
     }
     shell_log_change(sh, "config: the last verified time (%.10s UTC) forgotten", was);
@@ -200,7 +202,7 @@ static void cmd_time_floor(shell_t *sh, const char *value) {
         value++;
     if (*value && strcmp(value, "reset")) {
         shell_eprintf(sh, "usage: timectl floor [reset]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (*value && !shell_require_root(sh))
@@ -239,7 +241,7 @@ static void cmd_time_rtc_set(shell_t *sh, const char *value) {
     int64_t t;
     if (!timetrust_parse(value, &t)) {
         shell_eprintf(sh, "usage: timectl rtc-set <" TIME_SET_FORMS ">\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!timesync_rtc_set(t)) {
@@ -266,7 +268,7 @@ static void cmd_time_load(shell_t *sh, const char *value) {
                        : !strcmp(value, "12.5") ? RTC_LOAD_12_5PF : 0;
         if (!want) {
             shell_eprintf(sh, "usage: timectl load [7 | 12.5]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         if (!timesync_set_load(want)) {
@@ -289,11 +291,13 @@ static void cmd_time_load(shell_t *sh, const char *value) {
 void timectl_command(shell_t *sh, char *args) {
     if (!args)
         timesync_status(sh);
-    else if (!strcmp(args, "sync"))
-        shell_eprintf(sh, timesync_request_nts()
-                      ? "nts: sync started; 'timectl' shows the result\n"
-                      : "nts: a sync is already running\n");
-    else if (!strcmp(args, "sync sntp")) {
+    else if (!strcmp(args, "sync")) {
+        const char *why = !shell_is_root(sh) ? timesync_request_nts_limited()
+                          : timesync_request_nts() ? NULL : "a sync is already running";
+        shell_eprintf(sh, "nts: %s\n", why ? why : "sync started; 'timectl' shows the result");
+        if (why)
+            shell_job_failed(sh);
+    } else if (!strcmp(args, "sync sntp")) {
         // Unauthenticated: whoever answers sets the clock, which TLS checks certificate dates
         // against. So only root's, like the configuration.
         if (!shell_require_root(sh))
@@ -333,11 +337,11 @@ void timectl_command(shell_t *sh, char *args) {
 #else
                           "zone [utc]]\n");
 #endif
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
-// `nts` / `nts ke [host]` / `nts query`: NTS key exchange and authenticated time queries
+// `nts` / `nts ke [host]` / `nts query` (root): NTS key exchange and authenticated time queries
 // (development: queries report the offset but don't set the clock yet).
 void nts_command(shell_t *sh, char *args) {
     if (!args) {
@@ -345,6 +349,9 @@ void nts_command(shell_t *sh, char *args) {
         return;
     }
     if (!strcmp(args, "query")) {
+        // Each one asks the server: root's, as it is for development.
+        if (!shell_require_root(sh))
+            return;
         const char *err = nts_query_start();
         if (err) {
             shell_eprintf(sh, "nts: %s\n", err);
@@ -355,7 +362,7 @@ void nts_command(shell_t *sh, char *args) {
     }
     if (strncmp(args, "ke", 2) || (args[2] != ' ' && args[2])) {
         shell_eprintf(sh, "usage: nts [ke [<host>] | query]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *host = args + 2;
@@ -372,9 +379,12 @@ void nts_command(shell_t *sh, char *args) {
     }
     if (*host)                              // the board connects out to a host root named
         shell_log_change(sh, "nts: key exchange with %.100s asked", host);
-    shell_eprintf(sh, nts_ke_start(*host ? host : NULL)
-                  ? "nts: key exchange started; 'nts' shows the result\n"
-                  : "nts: a key exchange or query is already running\n");
+    const char *why = !shell_is_root(sh) ? timesync_nts_ke_limited()
+                      : nts_ke_start(*host ? host : NULL)
+                          ? NULL : "a key exchange or query is already running";
+    shell_eprintf(sh, "nts: %s\n", why ? why : "key exchange started; 'nts' shows the result");
+    if (why)
+        shell_job_failed(sh);
 }
 
 // NTS servers the board knows: the build's default and the one set with `timectl server`.
@@ -418,6 +428,6 @@ const shell_word_t timectl_words[] = {
     {"rtc-set", NULL, SHELL_ROOT | SHELL_HIDDEN},
 #endif
     END};
-const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, W("query"), END};
+const shell_word_t nts_words[] = {{"ke", SHELL_VALUES_OF(nts_hosts), 0}, {"query", NULL, SHELL_ROOT}, END};
 #undef W
 #undef END

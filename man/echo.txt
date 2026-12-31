@@ -2,13 +2,18 @@ NAME
     echo - print text
 
 SYNOPSIS
-    echo <text>
+    echo [-n] <text>
 
 DESCRIPTION
-    Prints the text and a newline. The words are printed with single spaces
-    between them; quote the text to keep its spaces or to print an
-    apostrophe or one of | > < & ;: echo "a   b", echo "it's" (QUOTING in
-    'man intro').
+    Prints the text and a newline, with -n only the text. The words are
+    printed with single spaces between them; quote the text to keep its spaces
+    or to print an apostrophe or one of | > < & ;: echo "a   b", echo "it's"
+    (QUOTING in 'man intro'). 'echo *' prints the names in the directory
+    (PATTERNS there).
+
+    -n counts in front of the text only, any other word with a '-' is text
+    ('echo -x' prints it). -e, for \n and the like in the text, isn't here and
+    is refused.
 
     '> <file>' after it is the shell's, as after any command: 'echo hi >
     /x.txt' writes the line to the file (replacing it), and '>> /x.txt'
@@ -16,7 +21,9 @@ DESCRIPTION
     is written even when the command prints nothing (it is then empty; 'echo
     > /x.txt' gives it one empty line). The command's own messages (its
     usage, its errors) go into the file too; only an unknown command is said
-    on the screen, and then no file is made. The file is written only where
+    on the screen, and then no file is made. The file is opened before the
+    command starts: it doesn't run if that fails, and one that then refuses
+    leaves the file empty. The file is written only where
     its owner and mode, and its directory's, let you ('ls -l'): /sys and
     /var/conf are root's.
 

@@ -303,6 +303,9 @@ Unix's, cut down to what the board has.
   it does nothing. **A gate is the exception**: a missing one is made, but an existing one's
   owner and mode are not put right, since they are root's choice (groups.md §5.2); `sd adopt`
   (§6) is what resets them.
+- **A user's directory is the user's or not there.** It is made and given its owner in
+  `/var/conf/tmp`, which only root enters, and renamed into place: a reset between leaves no
+  directory of root's where the user's should be.
 - **Homes.** `user add` makes the user's three directories if a card is mounted; a mount
   makes them for every user who has none. Neither touches a card that isn't adopted (§6).
   The mail directory is the third only from step 6 of §15: until then mail keeps one tree
@@ -355,7 +358,9 @@ Unix's, cut down to what the board has.
     says there is none): failing that, nothing is renamed, the old file stays as it was, and
     the new one stays under its temporary name, with mode 0600 (`cp`, `fetch`, `gunzip`, `gzip`,
     `tar c`, `scp` and `sftp` say where it is; the editor says `only saved as`), or is
-    removed (a staged file, a script's download);
+    removed (a staged file, a script's download). `cp`, `tar c`, `fetch`, `sign`, `pkg build`,
+    `gzip`, `gunzip`, `scp` and `sftp` remember which file they made (`files_open_new()`), and
+    change, install or remove what is at the temporary name only while it is that file;
   - the output of `gzip` and `gunzip` gets the input's mode under the mask of §3, also where it
     replaces a file: it is the same data in another form. Root's output keeps the input's
     owner and group. Anybody else's is their own, and where the input's group isn't their own
@@ -391,7 +396,11 @@ recovery key.
   the card is *not adopted*: root and the firmware use it as always, and every ordinary
   credential is refused on every path, with words that say why (`the card's owners aren't
   this configuration's: root runs 'sd adopt'`, or for a card without the file `the card was
-  made before owners: root copies off and runs 'sd format'`). `sd info` shows the state.
+  made before owners: root copies off and runs 'sd format'`). `sd info` shows the state. A file
+  that can't be read at a mount closes the card the same way until it is mounted again; the
+  mount's log and `sd info` say so (a refused path still gets the other configuration's words): `sd adopt` reads the file again and changes
+  nothing unless it names another. A card whose file is gone since the mount or can't be read is
+  taken by `sd adopt lost`, which shows the top of the card and `/home` and asks first.
 - **`sd adopt`** (root), on a card whose file names another configuration, shuts the former
   users' doors, then writes the id. A card without the file it refuses (below):
   - a home is kept only if a user of this configuration has both its name and its owner's

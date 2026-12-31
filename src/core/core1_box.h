@@ -41,6 +41,9 @@ typedef struct {
 // of whoever used it before (docs/design/script-box.md §5); no privileged code on core 1 may then use
 // doubles until the task is over.
 void box_switch_init(bool doubles);
+// Core 1, between two programs: whether the next one may use the double coprocessor. What is in it stays.
+void box_doubles(bool open);
+void box_doubles_new(void);             // nothing in it of whoever used it before
 typedef enum {
     BOX_CALL,                           // its supervisor call: *regs is where it stands
     BOX_FAULT,                          // it faulted (fault_taken(), core/fault.h). It can't go on

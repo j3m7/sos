@@ -203,7 +203,9 @@ static const char *fault_armed(void) {
     sdfault_read_state(&read_at, &n);
     sdfault_cut_state(&cut_at, &n, &reset);
     sdfault_stop_state(&stop_at, &n);
-    if (sdfault_state()->armed != SDFAULT_OFF || read_at || cut_at || stop_at)
+    uint32_t every, spoiled;
+    sdfault_spoil_state(&every, &n, &spoiled);
+    if (sdfault_state()->armed != SDFAULT_OFF || read_at || cut_at || stop_at || every)
         return "an sd fault is armed, and it would fire on core 1: 'sd fault off' first";
 #endif
     return NULL;
@@ -262,8 +264,11 @@ void card_job_abandon(card_job_t *j) {
 typedef struct {
     const card_job_ask_t *ask;
     uint8_t cid[CARDID_LEN];            // the card shown with the question
+    uint32_t mounts, jobs;              // sdcard_generation() and jobs_run then
     uint8_t how[] __attribute__((aligned(8)));
 } asked_t;
+
+static uint32_t jobs_run;               // card jobs started since boot
 
 static void ask_failed(shell_t *sh, const char *name, const char *why) {
     shell_eprintf(sh, "%s: %s\n", name, why);
@@ -276,18 +281,22 @@ static void answered(shell_t *sh, char *answer, void *arg) {
     if (!answer || strcmp(answer, "yes")) {
         heap_release(HEAP_FILES, a);
         shell_printf(sh, "%s\n", ask->not);
+        shell_job_failed(sh);                       // what follows on the line may count on it
         return;
     }
     card_job_t *j = ask->prepare(sh, a->how);       // the hold reads the card's CID again
     sdcard_hold_card_t now;
-    bool same = j && sdcard_hold_card(&now) && cardid_same(a->cid, now.cid);
+    // The same card may hold something else by now: another shell formatted it, or mounted it and
+    // copied files to it.
+    bool same = j && sdcard_hold_card(&now) && cardid_same(a->cid, now.cid) &&
+                a->mounts == sdcard_generation() && a->jobs == jobs_run;
     heap_release(HEAP_FILES, a);
     if (!j)
         return;                                     // said why
     if (!same) {
         const char *name = j->ops->name;
         card_job_abandon(j);
-        ask_failed(sh, name, "not started: the card changed since the question");
+        ask_failed(sh, name, "not started: the card has changed since the question: ask again");
         return;
     }
     shell_printf(sh, "%s\n", ask->going);
@@ -306,6 +315,8 @@ void card_job_ask(shell_t *sh, card_job_t *j, const card_job_ask_t *ask, const v
     }
     a->ask = ask;
     memcpy(a->cid, c.cid, sizeof(a->cid));
+    a->mounts = sdcard_generation();
+    a->jobs = jobs_run;
     memcpy(a->how, how, len);
     shell_ask(sh, ask->question, false, answered, a);
 }
@@ -489,6 +500,7 @@ void card_job_run(shell_t *sh, card_job_t *j) {
         shell_job_failed(sh);
         return;
     }
+    jobs_run++;
     owner = sh;
     line_id = shell_job_owner(sh);
     prog_pass = 0;

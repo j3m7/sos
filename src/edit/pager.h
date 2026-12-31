@@ -39,6 +39,10 @@
 // ends reads at most two PAGER_LINE_MAX, and drawing a frame or moving a line reads a bounded
 // amount however long a run without '\n' is (a disk image, a file of zeros). A split may fall
 // inside a multibyte character: each side shows its bytes as invalid ones.
+//
+// A frame and a page move on such a text still read up to PAGER_LINE_MAX a row. With `pass_read`
+// set, they stop after that many bytes read and go on at the next pager_step(): the caller calls
+// it once a pass, and hands no key over while pager_keys_wait().
 
 #define PAGER_WINDOW   (16 * 1024)      // of the text in RAM at a time
 #define PAGER_FIND_MAX PROMPT_TEXT_MAX
@@ -48,6 +52,8 @@
 #define PAGER_SCAN_STEP (32 * 1024)
 // The longest line shown as one (above): one window.
 #define PAGER_LINE_MAX PAGER_WINDOW
+// `pass_read` for a source that is slow to read (a file on the card).
+#define PAGER_PASS_READ (3 * PAGER_WINDOW)     // 48 KB: an ordinary page move fits
 
 typedef struct {
     // Copy up to n bytes from off into buf; the count copied, fewer than asked only at the end of
@@ -97,6 +103,19 @@ typedef struct {
     size_t hit;                 // where the last match starts (SIZE_MAX: none), and its line
     long hit_line;
 
+    // The bytes a pass may read for keys and moves, and again for drawing (0: no limit).
+    size_t pass_read;
+    size_t read, drawn;         // what this pass has read so far for each
+    // What a key left to do (pager_moving()): lines still to move (down if positive), and where
+    // to go first (pager.c's GOAL_*; goal_top, goal_line and goal_msg for GOAL_SHOW).
+    long move;
+    int goal;
+    size_t goal_top;
+    long goal_line;
+    char goal_msg[64];          // "": none
+    size_t walk_top;            // end_top, as far as it has been walked back to,
+    int walk_shown;             // and the lines from there to the end (0: not started)
+
     char name[64];              // shown in the status row
     int log_waiting;            // console log messages held back while paging
 
@@ -137,6 +156,14 @@ pager_action_t pager_key(pager_t *p, int key);
 
 // A scan is in progress: call pager_step() once a pass until it isn't.
 bool pager_busy(const pager_t *p);
+// A move is in progress (`pass_read`): pager_step() goes on with it, and nothing is drawn until it
+// is done (a resize during a scan: after the scan). No key is to be handed over meanwhile; of one
+// that is, q and Ctrl-C quit and the rest are ignored.
+bool pager_moving(const pager_t *p);
+// Whether keys should wait for the next pass: a move is in progress, the pass has read its share,
+// or the frame stopped part way (never during a scan, which Ctrl-C must reach).
+bool pager_keys_wait(const pager_t *p);
+// Once a pass, after its keys: go on with a move and a scan. A new pass's share begins here.
 // Read up to PAGER_SCAN_STEP more bytes of the scan, and finish it when that was the last.
 // `now_us`: a clock in microseconds. The status row's progress is redrawn at most every
 // PAGER_PROGRESS_US of it, not at every step: a frame renders every text row, and on a text

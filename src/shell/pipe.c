@@ -8,6 +8,8 @@
 #include "shell/pipe.h"
 #include "core/heaptag.h"
 #include "shell/complete.h"
+#include "shell/fileform.h"
+#include "shell/options.h"
 #include "shell/shell.h"
 
 #include <stdint.h>
@@ -72,7 +74,17 @@ bool pipe_writes_file(const pipeline_t *p) {
     return false;
 }
 
+void pipe_lost(pipeline_t *p) {
+    if (!p->stopped)
+        return;
+    p->broken = true;
+    if (p->sink != PIPE_SINK_CAPTURE)
+        p->sh->job.cut = true;
+}
+
 void pipe_write(pipeline_t *p, const char *buf, size_t len) {
+    if (p->done && len)
+        pipe_lost(p);
     if (p->done || p->discard || !len)
         return;
     if (p->first)
@@ -149,15 +161,26 @@ static void end_nothing(pipe_stage_t *st) {
     (void)st;
 }
 
-// A count of lines for head and tail: 10 without one, else 1 to 999999. One word at most.
-static bool parse_lines(int argc, char **argv, unsigned long *n) {
-    if (argc > 2)
-        return false;
-    if (argc < 2) {
-        *n = 10;
+// What head and tail show: 10 lines without a word, `-n <n>` or `-<n>` lines, `-c <n>` bytes (0 to 999999), or
+// one word alone (1 to 999999). False after saying why not.
+static bool bare_count(const char *args, unsigned long *n);
+static bool parse_part(shell_t *sh, int argc, char **argv, options_part_t *part) {
+    const bool tail = argv[0][0] == 't';
+    options_t o;
+    *part = (options_part_t){.n = 10};
+    options_begin(&o, argc, argv, HEAD_OPTIONS);
+    for (int c; (c = options_next(&o)) != OPTIONS_END;)
+        if (!options_part(&o, c, tail, part)) {
+            shell_eprintf(sh, "%s: %s\n", argv[0], o.why);
+            return false;
+        }
+    if (o.at == argc || (argc == 2 && bare_count(argv[1], &part->n)))
         return true;
-    }
-    const char *args = argv[1];
+    shell_eprintf(sh, "usage: <command> | %s [-n <lines> | -c <bytes>]\n", argv[0]);
+    return false;
+}
+
+static bool bare_count(const char *args, unsigned long *n) {
     unsigned long v = 0;
     size_t i = 0;
     for (; args[i] >= '0' && args[i] <= '9'; i++) {
@@ -171,11 +194,13 @@ static bool parse_lines(int argc, char **argv, unsigned long *n) {
     return true;
 }
 
-// --- grep [-v] [-i] [-n] <text> ----------------------------------------------------------------
+// --- grep [-vinq] <text> -----------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
     bool invert, nocase, number;
+    bool quiet;                 // -q: shows nothing, and has enough with the first line
+    bool found;                 // a line went through
     bool cont;                  // the piece being read continues a line cut at PIPE_LINE_MAX
     uint64_t line;              // the number of the line being read (for -n; 64 bits, #899)
     size_t plen, len;
@@ -216,6 +241,12 @@ static void grep_line(grep_t *g) {
     if (!g->cont)
         g->line++;
     if (contains(g) != g->invert) {
+        g->found = true;
+        if (g->quiet) {
+            pipe_shut(&g->st);
+            g->len = 0;
+            return;
+        }
         if (g->label[0]) {
             pipe_emit(&g->st, g->label, strlen(g->label));
             pipe_emit(&g->st, ":", 1);
@@ -233,7 +264,7 @@ static void grep_line(grep_t *g) {
 
 static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
     grep_t *g = grep_of(st);
-    for (size_t i = 0; i < len; i++) {
+    for (size_t i = 0; i < len && !(g->quiet && g->found); i++) {
         if (buf[i] == '\n') {
             if (!g->cont || g->len)         // not the empty rest of a line cut at a piece's end
                 grep_line(g);
@@ -248,10 +279,34 @@ static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
     }
 }
 
+// The last line without a newline.
+static void grep_flush(grep_t *g) {
+    if (g->len)
+        grep_line(g);
+}
+
+// Is this stage what the line ends with? Then its result is the line's. Not with another filter or `more`
+// behind it, in the filters before a command, or under `watch`, whose line has no result.
+static bool quiet_tee(const pipe_stage_t *st);     // the shell's `> path`
+static bool ends_the_line(const pipe_stage_t *st) {
+    const pipeline_t *p = st->pipe;
+    return p == &p->sh->job.pipe && p->sink == PIPE_SINK_TERMINAL &&
+           (!st->next || quiet_tee(st->next));
+}
+
 static void grep_end(pipe_stage_t *st) {
     grep_t *g = grep_of(st);
-    if (g->len)                             // a last line without a newline
-        grep_line(g);
+    grep_flush(g);
+    if (!ends_the_line(st))
+        return;
+    shell_job_t *job = &st->pipe->sh->job;
+    if (!g->found) {                        // no line: failed, as in sh
+        job->failed = true;
+        job->status = SHELL_FAILED;
+    } else if (g->quiet && st->pipe->file_form) {   // GNU's: a match counts, whatever file wasn't there
+        job->failed = st->pipe->failed = false;
+        job->status = SHELL_OK;
+    }
 }
 
 // A file form's files: each one's lines counted from 1, its last line ended with it, and
@@ -262,7 +317,7 @@ static void grep_file(pipe_stage_t *st, const char *name, bool many) {
         snprintf(g->label, sizeof(g->label), "%s", many ? name : "");
         g->line = 0;
     } else {
-        grep_end(st);
+        grep_flush(g);
         g->label[0] = '\0';
     }
     g->cont = false;
@@ -270,28 +325,28 @@ static void grep_file(pipe_stage_t *st, const char *name, bool many) {
 }
 
 static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
-    bool invert = false, nocase = false, number = false;
-    // Words of option letters come first, then one word, the text, as in sh: 'grep "no route"'
-    // (a word that starts with '-' but isn't all option letters, "-x" or "-", is the text).
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        size_t n = 1;
-        while (argv[i][n] == 'v' || argv[i][n] == 'i' || argv[i][n] == 'n')
-            n++;
-        if (argv[i][n])
-            break;
-        invert |= strchr(argv[i], 'v') != NULL;
-        nocase |= strchr(argv[i], 'i') != NULL;
-        number |= strchr(argv[i], 'n') != NULL;
+    bool invert = false, nocase = false, number = false, quiet = false;
+    options_t o;
+    options_begin(&o, argc, argv, GREP_OPTIONS);
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            shell_eprintf(sh, "grep: %s (a text that starts with '-' goes behind '--')\n", o.why);
+            return NULL;
+        }
+        invert |= c == 'v';
+        nocase |= c == 'i';
+        number |= c == 'n';
+        quiet |= c == 'q';
     }
-    if (i != argc - 1 || !*argv[i]) {
-        shell_printf(sh, "usage: <command> | grep [-v] [-i] [-n] <text>\n");
+    // One word, the text, as in sh: 'grep "no route"'.
+    if (o.at != argc - 1 || !*argv[o.at]) {
+        shell_eprintf(sh, "usage: <command> | grep [-vinq] <text>\n");
         return NULL;
     }
-    const char *text = argv[i];
+    const char *text = argv[o.at];
     size_t plen = strlen(text);
     if (plen > PIPE_PATTERN_MAX) {
-        shell_printf(sh, "grep: the text is longer than %d bytes\n", PIPE_PATTERN_MAX);
+        shell_eprintf(sh, "grep: the text is longer than %d bytes\n", PIPE_PATTERN_MAX);
         return NULL;
     }
     grep_t *g = stage_new(sh, &grep_filter, sizeof(grep_t));
@@ -300,6 +355,7 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
     g->invert = invert;
     g->nocase = nocase;
     g->number = number;
+    g->quiet = quiet;
     g->plen = plen;
     for (size_t j = 0; j < plen; j++)
         g->pattern[j] = nocase ? fold(text[j]) : text[j];
@@ -309,12 +365,13 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
 static const pipe_filter_t grep_filter = {"grep", grep_open, grep_write, grep_end, stage_free,
                                          NULL, grep_file};
 
-// --- head [<n>] ------------------------------------------------------------------------------
+// --- head [-n <n> | -c <n>] ------------------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
-    unsigned long left;         // lines still to pass
-    unsigned long n;            // lines per file (a file form's)
+    unsigned long left;         // lines (or bytes) still to pass
+    unsigned long n;            // ... per file (a file form's)
+    bool bytes;
     bool files;                 // a file form's first stage: at n lines, on to the next file
     bool started;               // a file has been shown: a blank line before the next header
 } head_t;
@@ -323,9 +380,13 @@ static const pipe_filter_t head_filter;
 
 static void head_write(pipe_stage_t *st, const char *buf, size_t len) {
     head_t *h = (head_t *)st;
-    if (!h->left)
+    if (!h->left && h->n)
         return;
-    size_t n = 0;
+    size_t n = 0;                           // (`head -n 0`: shut at the first write)
+    if (h->bytes) {
+        n = h->left < len ? (size_t)h->left : len;
+        h->left -= n;
+    }
     while (n < len && h->left)
         if (buf[n++] == '\n')
             h->left--;
@@ -357,25 +418,26 @@ static void head_file(pipe_stage_t *st, const char *name, bool many) {
 }
 
 static pipe_stage_t *head_open(shell_t *sh, int argc, char **argv) {
-    unsigned long n;
-    if (!parse_lines(argc, argv, &n)) {
-        shell_printf(sh, "usage: <command> | head [<lines>]  (1 to 999999, default 10)\n");
+    options_part_t part;
+    if (!parse_part(sh, argc, argv, &part))
         return NULL;
-    }
     head_t *h = stage_new(sh, &head_filter, sizeof(head_t));
-    if (h)
-        h->left = h->n = n;
+    if (h) {
+        h->left = h->n = part.n;
+        h->bytes = part.bytes;
+    }
     return h ? &h->st : NULL;
 }
 
 static const pipe_filter_t head_filter = {"head", head_open, head_write, end_nothing, stage_free,
                                          NULL, head_file};
 
-// --- tail [<n>] ------------------------------------------------------------------------------
+// --- tail [-n [+]<n> | -c [+]<n>] ------------------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
-    unsigned long want;         // lines to keep
+    unsigned long want;         // lines (or bytes) to keep; with `from`, still to skip
+    bool bytes, from;
     unsigned long newlines;     // '\n's in the ring
     size_t start, len;          // the ring's bytes: ring[start], ... (wrapping), len of them
     char ring[TAIL_MAX];
@@ -398,7 +460,22 @@ static void tail_drop_line(tail_t *t) {
 
 static void tail_write(pipe_stage_t *st, const char *buf, size_t len) {
     tail_t *t = (tail_t *)st;
+    if (t->from) {
+        size_t skip = options_part_skip(buf, len, t->bytes, &t->want);
+        pipe_emit(st, buf + skip, len - skip);
+        return;
+    }
     for (size_t i = 0; i < len; i++) {
+        if (t->bytes) {                     // no line is counted
+            if (!t->want)
+                return;
+            if (t->len == t->want) {
+                t->start = (t->start + 1) % TAIL_MAX;
+                t->len--;
+            }
+            t->ring[(t->start + t->len++) % TAIL_MAX] = buf[i];
+            continue;
+        }
         if (t->len == TAIL_MAX) {           // full: make room by whole lines
             if (t->newlines) {
                 tail_drop_line(t);
@@ -428,14 +505,19 @@ static void tail_end(pipe_stage_t *st) {
 }
 
 static pipe_stage_t *tail_open(shell_t *sh, int argc, char **argv) {
-    unsigned long n;
-    if (!parse_lines(argc, argv, &n)) {
-        shell_printf(sh, "usage: <command> | tail [<lines>]  (1 to 999999, default 10)\n");
+    options_part_t part;
+    if (!parse_part(sh, argc, argv, &part))
+        return NULL;
+    if (part.bytes && !part.from && part.n > TAIL_MAX) {
+        shell_eprintf(sh, "tail: -c %lu: %d at most after a '|' (a file has no such limit)\n", part.n, TAIL_MAX);
         return NULL;
     }
     tail_t *t = stage_new(sh, &tail_filter, sizeof(tail_t));
-    if (t)
-        t->want = n;
+    if (t) {
+        t->bytes = part.bytes;
+        t->from = part.from;
+        t->want = part.n - (part.from && part.n);   // from the n-th on: n - 1 skipped (+0 is +1)
+    }
     return t ? &t->st : NULL;
 }
 
@@ -448,7 +530,9 @@ typedef struct {
     pipe_stage_t st;
     uint64_t lines, words, bytes;   // 64 bits: a 4 GiB stream would wrap 32 (#899)
     bool in_word;
-    bool many;                  // a file form's several files: a line each, then the total
+    bool only, show[3];         // -l, -w, -c: which counts show; none given: all
+    bool files;                 // a file form
+    bool many;                  // ... of several files: a line each, then the total
     // ... the one being read: used only at its end mark, which comes while the job that named
     // it still holds the names (wc_end() never reads it).
     const char *name;
@@ -473,13 +557,20 @@ static void wc_write(pipe_stage_t *st, const char *buf, size_t len) {
     w->bytes += len;
 }
 
-// "<lines> <words> <bytes>", then " <label>" when there is one, and a newline.
+// "<lines> <words> <bytes>", those asked for, then " <label>" when there is one, and a newline.
 static void wc_line(pipe_stage_t *st, uint64_t lines, uint64_t words, uint64_t bytes,
                     const char *label) {
-    char out[72];
-    int n = snprintf(out, sizeof(out), "%llu %llu %llu", (unsigned long long)lines,
-                     (unsigned long long)words, (unsigned long long)bytes);
-    pipe_emit(st, out, (size_t)n);
+    const wc_t *w = wc_of(st);
+    const uint64_t count[3] = {lines, words, bytes};
+    char out[24];
+    bool first = true;
+    for (int i = 0; i < 3; i++) {
+        if (w->only && !w->show[i])
+            continue;
+        int n = snprintf(out, sizeof(out), "%s%llu", first ? "" : " ", (unsigned long long)count[i]);
+        pipe_emit(st, out, (size_t)n);
+        first = false;
+    }
     if (label) {
         pipe_emit(st, " ", 1);
         pipe_emit(st, label, strlen(label));
@@ -491,21 +582,22 @@ static void wc_end(pipe_stage_t *st) {
     wc_t *w = wc_of(st);
     if (w->many)
         wc_line(st, w->total[0], w->total[1], w->total[2], "total");
-    else
+    else if (!w->files)
         wc_line(st, w->lines, w->words, w->bytes, NULL);
 }
 
-// A file form's files: with several, each one's counts on a line with its name, then the total
-// (GNU wc's). With one, the counts as for a pipe.
+// A file form's files: each one's counts on a line with its name, then the total of several (GNU
+// wc's).
 static void wc_file(pipe_stage_t *st, const char *name, bool many) {
     wc_t *w = wc_of(st);
+    w->files = true;
     if (name) {
         w->many = many;
         w->name = name;
         w->lines = w->words = w->bytes = 0;
         w->in_word = false;
     } else {
-        if (w->name && w->many) {
+        if (w->name) {
             wc_line(st, w->lines, w->words, w->bytes, w->name);
             w->total[0] += w->lines;
             w->total[1] += w->words;
@@ -519,13 +611,26 @@ static void wc_file(pipe_stage_t *st, const char *name, bool many) {
 }
 
 static pipe_stage_t *wc_open(shell_t *sh, int argc, char **argv) {
-    (void)argv;
-    if (argc > 1) {
-        shell_printf(sh, "usage: <command> | wc\n");
+    options_t o;
+    bool show[3] = {false};
+    options_begin(&o, argc, argv, WC_OPTIONS);
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            shell_eprintf(sh, "wc: %s\n", o.why);
+            return NULL;
+        }
+        show[c == 'l' ? 0 : c == 'w' ? 1 : 2] = true;
+    }
+    if (o.at < argc) {
+        shell_eprintf(sh, "usage: <command> | wc [-lwc]\n");
         return NULL;
     }
     wc_t *w = stage_new(sh, &wc_filter, sizeof(wc_t));
-    return w ? &w->st : NULL;
+    if (!w)
+        return NULL;
+    memcpy(w->show, show, sizeof(show));
+    w->only = show[0] || show[1] || show[2];
+    return &w->st;
 }
 
 static const pipe_filter_t wc_filter = {"wc", wc_open, wc_write, wc_end, stage_free, NULL,
@@ -589,11 +694,23 @@ typedef struct {
 
 static void tee_tick(pipe_stage_t *st);
 
+static bool quiet_tee(const pipe_stage_t *st) {
+    return IS_TEE(st) && ((const tee_t *)st)->quiet;
+}
+
 // Say why as a message (shell_eprintf(): the terminal, or the pager's text under `| more`): not
 // down the line, where a later filter could drop it or a command take it for data, and not into
-// the file, which is closed by now.
+// the file, which is closed by now. The line has failed: its file isn't what it was to be. The line
+// stops there, so what a later command or file gets is cut as well, if there was more (pipe_lost()).
 static void tee_say(tee_t *t, const char *what) {
     t->said = true;
+    pipeline_t *p = t->st.pipe;
+    p->failed = true;
+    p->stopped = true;
+    if (p->sink != PIPE_SINK_CAPTURE) {     // a capture's result is its pipeline's (`watch`)
+        p->sh->job.failed = true;
+        p->sh->job.status = SHELL_FAILED;
+    }
     shell_eprintf(t->st.pipe->sh, "tee: %s: %s\n", t->path, what);
 }
 
@@ -616,8 +733,8 @@ static void tee_finish(tee_t *t, bool report) {
         tee_say(t, err);
 }
 
-// The file is opened on the first output (or at the end, for an empty output): a line that
-// doesn't parse, or a command that refuses to run, leaves it as it was.
+// tee's file is opened on the first output (or at the end, for an empty output), the shell's `> path`
+// by then (pipe_redirect_open()): a line that doesn't parse leaves it as it was.
 static const char *tee_put(tee_t *t, const char *buf, size_t len) {
     if (t->done)
         return NULL;
@@ -656,7 +773,7 @@ static void tee_end(pipe_stage_t *st) {
     tee_finish(t, true);
     if (err)
         tee_say(t, err);
-    else if (st->pipe->failed)              // a command of the line failed
+    else if (st->pipe->broken)              // the output of a command of the line was cut
         tee_incomplete(t);
 }
 
@@ -680,6 +797,22 @@ static void tee_close(pipe_stage_t *st) {
     if (!t->ended)                          // is said to be one
         tee_incomplete(t);
     stage_free(st);
+}
+
+bool pipe_redirect_open(pipeline_t *p) {
+    for (pipe_stage_t *s = p->first; s; s = s->next) {
+        tee_t *t = (tee_t *)s;
+        if (!IS_TEE(s) || !t->quiet || t->file || t->done)
+            continue;
+        const char *err = tee_put(t, "", 0);
+        if (err) {
+            tee_finish(t, false);
+            tee_say(t, err);
+            p->done = true;
+            return false;
+        }
+    }
+    return true;
 }
 
 static void tee_cut(pipe_stage_t *st) {
@@ -719,7 +852,27 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
 
 static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close,
                                         tee_tick, NULL};
+#else
+static bool quiet_tee(const pipe_stage_t *st) {
+    (void)st;
+    return false;
+}
+
+bool pipe_redirect_open(pipeline_t *p) {
+    (void)p;
+    return true;
+}
 #endif // SOS_HAVE_FILES
+
+bool pipe_filters(const pipeline_t *p) {
+    if (p->sink == PIPE_SINK_PAGER)
+        return true;
+    const pipe_stage_t *s = p->first;
+    for (s = s && p->file_form ? s->next : s; s; s = s->next)
+        if (!quiet_tee(s))
+            return true;
+    return false;
+}
 
 // --- parsing ---------------------------------------------------------------------------------
 
@@ -801,7 +954,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
     p->done = p->discard = p->file_before = p->drain = false;
-    p->failed = false;          // a failure of an earlier line without stages must not linger
+    p->failed = p->broken = p->stopped = false;     // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;
     p->to_file = false;
     p->sh = sh;
@@ -1005,9 +1158,10 @@ int pipe_ring_get(pipe_ring_t *r, char *buf, size_t len) {
 
 // --- Tab -------------------------------------------------------------------------------------
 
-static const shell_word_t grep_options[4];
-static const shell_word_t grep_options[4] = {
-    {"-i", grep_options, 0}, {"-n", grep_options, 0}, {"-v", grep_options, 0}, {0}};
+static const shell_word_t grep_options[5];
+static const shell_word_t grep_options[5] = {
+    {"-i", grep_options, 0}, {"-n", grep_options, 0}, {"-q", grep_options, 0},
+    {"-v", grep_options, 0}, {0}};
 #if SOS_HAVE_FILES
 static const shell_word_t tee_options[2] = {{"-a", NULL, SHELL_PATH}, {0}};
 #endif

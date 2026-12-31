@@ -251,7 +251,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
     why = len ? load_layout(&p->task->at, head, arch, size, arena, native_fix_size(), len)
-              : "too many arguments (32 words, 4 KB)";
+              : "too many arguments (256 words, 4 KB)";
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
         if (!p->args)
@@ -279,9 +279,10 @@ static const char *size_said(size_t n, char *to, size_t cap) {
 static const char *no_memory(size_t arena) {
     static char why[128];
     char is[16], wants[16];
-    if (heap_psram_top_fits(core1_mem_piece(arena)))    // it is SRAM that lacks
+    if (heap_psram_top_fits(core1_mem_arena_piece(arena)))    // it is SRAM that lacks
         return "not enough memory";
     size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
+    most = most > CORE1_ARENA_WAY ? most - CORE1_ARENA_WAY : 0;     // what is left for an arena (core1_mem.h)
     snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s (native -m <size> asks for less)",
              size_said(most, is, sizeof is), size_said(arena, wants, sizeof wants));
     return why;
@@ -298,7 +299,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     for (const prog_t *q = progs; q < progs + PROGS; q++)
         if (q->task && q->owner == sh && sh->job.chain && q->line == sh->job.chain)
             return "a program can't be piped into another";
-    why = core1_places_refusal();
+    why = core1_places_refusal(false);
     if (why)
         return why;
     const fs_cred_t *cred = files_cred_own(script_uid(sh));
@@ -830,8 +831,9 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->load_error[0]) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->load_error);
     } else if (p->task->end == NATIVE_EXITED) {
-        if (!p->task->status)
-            return;
+        if (p->task->status)                    // it ran to its own end
+            shell_job_failed_whole(sh);
+        return;
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"
@@ -1100,7 +1102,7 @@ bool native_stopping(void) {
 }
 
 bool native_has_room(void) {
-    return core1_places_on() && !core1_places_refusal();
+    return core1_places_on() && !core1_places_refusal(false);
 }
 
 bool native_stop_user(uint16_t uid) {
@@ -1131,7 +1133,7 @@ void native_command(shell_t *sh, int argc, char **argv) {
     }
     if (!why && (argc <= at || !argv[at][0] || argv[at][0] == '-')) {
         shell_eprintf(sh, "usage: native [-m <size>] <file> [<arg>...]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!why) {

@@ -17,6 +17,10 @@ DESCRIPTION
     owner, and '=r' gives 0444. -R changes everything below each
     directory too, the directory first. 'ls -l' shows modes.
 
+    A directory is opened only to go inside it, for -R: its mode is changed
+    also when you may not list or enter it, as on Unix. 'chmod -R u+rwX'
+    opens such a tree up again.
+
     A file's mode is changed by its owner and by root; anyone else is
     refused ("not the owner (or root)"). The set-uid and set-gid bits mean
     nothing on SOS and aren't set ('s' and 6000 are refused); the sticky
@@ -42,7 +46,10 @@ DESCRIPTION
 
     A job, a step at a time: Ctrl-C stops it between entries. A path that
     can't be changed is reported and the rest still are; the command then
-    fails. Links and special files met by -R are passed over.
+    fails. Links and special files met by -R are passed over. Each
+    change is worked out from the entry's owner and mode as they are then.
+    Where another entry has taken its name since -R read it, that one is left
+    as it is ("changed meanwhile").
 
     A path you type has at most 255 bytes. Below it -R reaches every
     entry whose whole path has up to 511 bytes, and goes 128 directories

@@ -219,7 +219,7 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         // and only one runs at a time), or when the pool has no such piece to keep. A script
         // asking more than the default may be refused meanwhile ("not enough free PSRAM"), as
         // it would be with the pool that full.
-        size_t arena = core1_mem_piece(memlimit_get(MEMLIMIT_LUA_PSRAM));
+        size_t arena = core1_mem_arena_piece(memlimit_get(MEMLIMIT_LUA_PSRAM));
         if (!script_host_in_psram() && heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
             m->r.kept = arena;
 #endif
