@@ -101,6 +101,26 @@ static void __attribute__((noinline)) deeper(volatile uint8_t *above) {
         deeper(here);
     above[1] = here[1];
 }
+#ifdef __arm__
+#define ONE(name, text) static void __attribute__((naked)) name(void *b) { (void)b; __asm volatile(text "\n 9: b 9b\n .ltorg\n"); }
+#else
+#define ONE(name, text) static void name(void *b) { (void)b; }
+#endif
+ONE(reads_sio, "ldr r0, =0xd0000000\n ldr r0, [r0]")
+ONE(coprocessor, "mrc p0, #0, r0, c0, c8")
+ONE(non_secure, "mov r0, #0x100\n bxns r0")
+// Its stack pointer where none of its memory is: on core 1's own registers (the DWT's, which do nothing here), and core 0's.
+ONE(stack_on_registers, "ldr r0, =0xe0001060\n mov sp, r0\n svc #0")
+ONE(stack_on_registers_fault, "ldr r0, =0xe0001060\n mov sp, r0\n udf #0")
+ONE(stack_on_told, "ldr r0, [r0]\n add r0, #64\n mov sp, r0\n udf #0")
+static void answers_then_computes(void *arg) {
+    unz_block_t *b = arg;
+    while (!b->told->in_no)
+        core1_user_room(b->told->word);
+    b->says.answer[0] = (unz_answer_t){.used = 1, .made = UNZ_PIECE, .held = 1};
+    core1_user_wake();
+    never_yields(b);
+}
 static void stack_over(void *b) {
     (void)b;
     volatile uint8_t top[8] = {0};
@@ -114,6 +134,9 @@ const unz_wrong_t unz_wrongs[] = {
     {"never-yields", never_yields, false}, {"writes-told", writes_told, false}, {"writes-below", writes_below, false},
     {"writes-behind", writes_behind, false}, {"writes-window-end", writes_window_end, false},
     {"reads-flash-behind", reads_flash_behind, false}, {"stack-over", stack_over, false},
+    {"reads-sio", reads_sio, false}, {"coprocessor", coprocessor, false}, {"non-secure", non_secure, false},
+    {"stack-on-registers", stack_on_registers, false}, {"stack-on-registers-fault", stack_on_registers_fault, false},
+    {"stack-on-told", stack_on_told, false}, {"answers-then-computes", answers_then_computes, false},
     {NULL, NULL, false},
 };
 

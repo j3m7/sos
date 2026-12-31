@@ -148,6 +148,7 @@ typedef struct {
     uint32_t (*beats)(void *of);        // the progress what runs in it has counted itself
     const char *beat;                   // what those are, as core1_kind_t's
     void (*kill)(void *of);             // `kill` was asked, and the stop comes next; NULL: nothing to note
+    void (*watch)(void *of);            // at each look of core 0's loop while it runs; NULL: nothing to see to
     bool leaves;                        // it never looks at a stop: it is taken off core 1 at once
 } core1_place_kind_t;
 

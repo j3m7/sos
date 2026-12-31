@@ -35,6 +35,7 @@ const char *core1_user_end_text(core1_user_end_t e) {
     switch (e) {
     case CORE1_USER_BAD_STACK: return "it asked the runner for something with its stack pointer outside its stack";
     case CORE1_USER_BAD_CALL: return "it asked the runner for something the runner doesn't know";
+    case CORE1_USER_LEFT: return "it ended by itself, before core 0 was done with it";
     case CORE1_USER_BAD_CHIP: return "core 1's security attribution isn't as SOS expects";
     default: return "nothing";
     }
@@ -287,7 +288,7 @@ static core1_user_end_t __attribute__((noinline)) CORE1_FAST(goes)(core1_place_t
         u->stats.calls++;
         if (frame[4] == CALL_END) {
             u->stats.status = frame[0];
-            return CORE1_USER_FINE;
+            return u->serves ? CORE1_USER_LEFT : CORE1_USER_FINE;
         }
         core1_user_end_t end = serve(p, u, frame);
         if (end != CORE1_USER_FINE)

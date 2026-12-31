@@ -56,6 +56,8 @@ static void begins(void) {
     fake_t *f = runs;
     core1_user_t *u = f->place.arg;
     (instead ? instead : u->entry)(u->arg);
+    if (u->end == CORE1_USER_FINE)
+        u->end = CORE1_USER_LEFT;       // as the runner does
     f->place.state = CORE1_DONE;
     swapcontext(&f->at, &core0);
 }
@@ -392,7 +394,7 @@ TEST(services_that_do_wrong) {
         void (*fn)(void *);
         unsigned faults, bad;
     } rows[] = {
-        {"a fault", faults_, 1, 0},       {"a call there isn't", calls_wrong, 0, 1}, {"it leaves", leaves_, 0, 0},
+        {"a fault", faults_, 1, 0},       {"a call there isn't", calls_wrong, 0, 1}, {"it leaves", leaves_, 0, 1},
         {"it only waits", only_waits, 0, 0}, {"it waits for another word", waits_for_another, 0, 0},
         {"it computes for ever", computes, 0, 0}, {"it wakes for nothing", wakes_for_nothing, 0, 0},
         {"it writes anything", writes_all, 0, 0},
@@ -458,6 +460,34 @@ TEST(a_slow_core_1_is_no_fault) {       // it has only little of its time
     CHECK_EQ(live, 0);
 }
 
+// Its command doesn't ask, as nobody takes the output: the limit holds all the same, and is no reason to end one that waits.
+TEST(watched_while_nobody_asks) {
+    blob_t in = load("text.txt.gz");
+    for (unsigned wrong = 0; wrong < 2; wrong++) {
+        unz_t u;
+        blob_t out = {0};
+        instead = wrong ? computes : NULL;
+        CHECK(unz_init_apart(&u, &sh, "gunzip"));
+        const uint8_t *at = in.data;
+        size_t left = in.len, made;
+        uint8_t buf[100];
+        CHECK(unz_feed(&u, &at, &left, buf, sizeof buf, &made) == UNZ_OK);
+        unsigned n = 0;
+        while (++n < 1000 && core1_place_running(&fakes[0].place)) {
+            fakes[0].job.kind->watch(fakes[0].job.of);
+            core1_turns_(1);
+        }
+        CHECK(wrong ? n > UNZ_PIECE_US / 9000 && n < 200 : n == 1000);
+        CHECK((unz_feed(&u, &at, &left, buf, sizeof buf, &made) == UNZ_FAILED) == wrong);
+        CHECK(!wrong || !strcmp(u.error, UNZ_STOPPED));
+        unz_end(&u);
+        CHECK_EQ(live, 0);
+        instead = NULL;
+        free(out.data);
+    }
+    free(in.data);
+}
+
 TEST(the_row_for_ps) {
     unz_t u;
     core1_row_t r = {0};
@@ -476,5 +506,6 @@ TEST_MAIN(
     RUN(services_that_do_wrong);
     RUN(the_boards_wrong_ones);
     RUN(a_slow_core_1_is_no_fault);
+    RUN(watched_while_nobody_asks);
     RUN(the_row_for_ps);
 )

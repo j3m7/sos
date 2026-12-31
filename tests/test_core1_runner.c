@@ -194,8 +194,10 @@ static void *noted;
 static void place_kill(void *of) { noted = of; }
 static const core1_place_kind_t placed = { .name = "native", .entry = place_entry, .patience_s = 1, .program = true,
                                            .stops_by_cut = true, .cut = was_cut_of, .row = place_row, .kill = place_kill };
+static unsigned watched;
+static void watch_(void *of) { CHECK(of); watched++; }
 static const core1_place_kind_t served = { .name = "unpacking", .entry = place_entry, .patience_s = 1, .leaves = true,
-                                           .cut = was_cut_of, .row = place_row };
+                                           .cut = was_cut_of, .row = place_row, .watch = watch_ };
 static uint32_t next_id = 500;
 static const core1_kind_t staying = { KIND };
 static const core1_kind_t script = { .name = "lua", .entry = entry, .patience_s = 10,
@@ -523,6 +525,23 @@ static core1_place_t *begin_brought(char *cut) {
         core1_task.state = CORE1_RUNNING;
     p->state = CORE1_RUNNING;
     return p;
+}
+
+// Core 0's loop looks at it for as long as it runs, and not once it is to end.
+TEST(a_service_is_watched) {
+    core1_place_t *p = begin_brought(cut_text2);
+    watched = 0;
+    polls(20);
+    CHECK(watched > 0);
+    obeys = false;
+    core1_place_end(p);                 // core 1 is slow to leave it
+    CHECK(core1_place_running(p));
+    unsigned was = watched;
+    polls(5);
+    CHECK_EQ(watched, was);
+    core1_done_with(p);
+    polls(5);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
 }
 
 // Four of them beside four programs, and a fifth is refused. They take none of the programs' places.
@@ -996,6 +1015,7 @@ TEST_MAIN(
     RUN(a_long_pause_after_a_ring_is_no_reason);
     RUN(one_of_two);
     RUN(one_of_all);
+    RUN(a_service_is_watched);
     RUN(services_bring_their_places);
     RUN(a_service_slow_to_leave);
     RUN(a_service_is_stopped);

@@ -79,8 +79,10 @@ static void was_cut(void *of, const char *why) {
     ((struct unz_apart *)of)->cut = true;
 }
 
+static void watch(void *of);
+
 static const core1_place_kind_t kind = {
-    .name = "unpacking", .entry = core1_user_entry, .patience_s = 1, .leaves = true, .row = row, .cut = was_cut,
+    .name = "unpacking", .entry = core1_user_entry, .patience_s = 1, .leaves = true, .row = row, .cut = was_cut, .watch = watch,
 };
 
 static const core1_mem_want_t want = {
@@ -161,7 +163,8 @@ static void say_why(struct unz_apart *a) {
     a->told_why = true;
     if (a->user.end == CORE1_USER_FAULTED)
         core1_place_fault_text(a->place, &a->user.fault, why, sizeof why);
-    else if (a->user.end == CORE1_USER_BAD_STACK || a->user.end == CORE1_USER_BAD_CALL || a->user.end == CORE1_USER_BAD_CHIP)
+    else if (a->user.end == CORE1_USER_BAD_STACK || a->user.end == CORE1_USER_BAD_CALL ||
+             a->user.end == CORE1_USER_LEFT || a->user.end == CORE1_USER_BAD_CHIP)
         core1_place_bad_text(a->place, core1_user_end_text((core1_user_end_t)a->user.end), why, sizeof why);
 }
 
@@ -179,6 +182,13 @@ static bool too_long(struct unz_apart *a, uint32_t answers) {
         a->used = used;
     }
     return used - a->used > UNZ_PIECE_US;
+}
+
+// The same while its command isn't asking, since nobody takes its output or its input is long in coming.
+static void watch(void *of) {
+    struct unz_apart *a = of;
+    if (!a->ask.lost && too_long(a, a->user.stats.wakes))
+        stopped(a);
 }
 
 unz_result_t unz_apart_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap, size_t *out_len) {

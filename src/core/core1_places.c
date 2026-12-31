@@ -486,6 +486,8 @@ static bool stop_poll(core1_place_t *p) {
 const char *core1_places_poll(void) {
     for (core1_place_t *p = after(NULL), *next; p; p = next) {
         next = after(p);
+        if (core1_place_running(p) && !p->held->ending && p->held->job.kind->watch)
+            p->held->job.kind->watch(p->held->job.of);
         if (p->held->ending && !core1_place_running(p))
             core1_place_give(p);        // with the last one the task ends too
         else if (core1_place_running(p) && stop_poll(p))

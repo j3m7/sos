@@ -83,6 +83,7 @@ typedef enum {
     CORE1_USER_FINE,
     CORE1_USER_BAD_STACK,               // a call with its stack pointer outside its part of the stack
     CORE1_USER_BAD_CALL,                // a call the runner doesn't know
+    CORE1_USER_LEFT,                    // a service ended by itself: it works until core 0 ends it
     CORE1_USER_BAD_CHIP,                // core 1's security attribution isn't the expected one
     CORE1_USER_FAULTED,                 // fault_taken() (core/fault.h) says at what
     CORE1_USER_CUT,                     // core 0 had it taken off core 1 (core1_place_t.mark)

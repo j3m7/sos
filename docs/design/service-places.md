@@ -126,6 +126,8 @@ The service's answer is a stranger's word. Core 0 copies it once and looks at th
 
 Core 0 counts input and output itself. The limits (1 MB for man pages, the size in a zip's directory), the CRC of a zip's entry, and every hash of a package or a download stay with the callers, on core 0, as they are.
 
+**What it can read beyond its own:** the firmware's code and constants, and the few variables that every task on core 1 may read. One of these is the check value of the stack protector, so a wrong decoder can write it into its output. That is accepted, as for scripts ([script-box.md](script-box.md)): alone it opens nothing, and it is another one after each start.
+
 **It may make two calls only,** "my answer is there" and "wait for word n". Any other ends it: one that sleeps would look to core 0 like one that others keep from its turn.
 
 **What a wrong service can still do:** give wrong output for the file it was given, too little of it, or too much within that limit, and call it whole. `gunzip` then deletes that input as it does after any good file. The author of the file could have written such
