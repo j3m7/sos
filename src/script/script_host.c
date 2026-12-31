@@ -1650,7 +1650,7 @@ static bool serve_input(job_t *j, shell_t *sh) {
         return false;
     if (j->ans->type != LR_INPUT || job_stopping(j) || out_waiting(j))
         return false;                   // (a stopping script's is answered by serve())
-    if (j->stdin_piped || shell_output_piped(sh)) {
+    if (j->stdin_piped || (shell_output_piped(sh) && !shell_part_asks(sh))) {
         j->ans->len = 0;
         req_error(j, INPUT_NO_TERMINAL);
         req_done(j);
@@ -1661,7 +1661,7 @@ static bool serve_input(job_t *j, shell_t *sh) {
         if (*p == '\n')
             *p = '.';
     j->input_asked = true;
-    bool here = j->ans->arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh);
+    bool here = j->ans->arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh) || shell_part_asks(sh);
     if (here && !person)
         j->input_prompt[0] = '\0';
     shell_ask_eof(sh, j->input_prompt, input_answer, job_arg(j));

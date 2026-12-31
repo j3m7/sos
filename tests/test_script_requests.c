@@ -404,6 +404,32 @@ TEST(a_questions_prompt_is_one_line) {
     collect();
 }
 
+// As a part of `a && b &` (shell_part_asks()) it asks, though its output isn't the terminal's; in a shell script's
+// line and in a pipe it can't.
+TEST(a_part_of_a_background_list_may_ask) {
+    static const char prompt[] = "name: ";
+    for (int i = 0; i < 3; i++) {
+        shell_sub_t line = {.asks = i != 1};
+        begin();
+        stub_piped_out = true;
+        stub_sh.job.route = &line;
+        stub_sh.job.pipe.pending = i == 2;
+        fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
+        stub_shell_step();
+        if (i) {
+            CHECK(!stub_shell_question() && answered() && strstr((const char *)script_ans.error, "nobody to ask"));
+        } else {
+            CHECK(stub_shell_question());
+            CHECK(!strcmp(stub_asked, prompt));
+            stub_shell_answer(SHELL_EOF);
+        }
+        stub_sh.job.route = NULL;
+        stub_sh.job.pipe.pending = false;
+        stub_piped_out = false;
+        collect();
+    }
+}
+
 // `ps`: a script's own part of its row.
 TEST(a_scripts_row) {
     begin();
@@ -475,4 +501,5 @@ TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_put
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);
           RUN(a_failed_scripts_output_is_whole_unless_it_was_stopped);
-          RUN(a_time_sync_needs_the_scripts_session); RUN(a_questions_prompt_is_one_line);)
+          RUN(a_time_sync_needs_the_scripts_session); RUN(a_questions_prompt_is_one_line);
+          RUN(a_part_of_a_background_list_may_ask);)

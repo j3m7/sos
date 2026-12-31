@@ -2950,7 +2950,7 @@ static void plain_check(shell_t *sh) {
     }
     for (int i = 0; i < 4 && answer_question(sh, NULL); i++)    // its owner frees what it holds; it may ask again
         ;
-    sh->ask = (shell_question_t){0};
+    question_clear(&sh->ask);
     if (sh->job.fn)                         // started by the callback
         end_job_quietly(sh);
     root_line_drop(sh);
@@ -3256,7 +3256,7 @@ static void end_session(shell_t *sh, const char *why, bool all) {
     root_line_drop(sh);
     list_end(sh);
     sh->in.fresh = false;
-    sh->ask = (shell_question_t){0};
+    question_clear(&sh->ask);
     shell_clear_history(sh);    // the session's commands don't wait in RAM for the next one
     // Nor what was typed: the line being edited, the last line entered (an answer, a password
     // the question refused) and input typed ahead (#537).
@@ -4766,7 +4766,7 @@ static void sub_cancel_job(shell_t *sh) {
 // After the line's start or step, in its context: what became of it.
 static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
     shell_sub_t *s = sh->job.route;
-    if (s->asks && sub_asked(sh) && !(more && sh->job.fn)) {
+    if (s->asks && sub_asked(sh) && !(more && sh->job.fn)) {     // (one that asks and runs on ends the line, below)
         if (sh->job.pipe.pending)       // as poll_job(): what asks isn't piped
             pipe_release(sh);
         return SHELL_SUB_WAITS;
@@ -6688,7 +6688,7 @@ static void raw_end(shell_t *sh, const char *note) {
     end_job_quietly(sh);
     pipe_drop(sh);
     shell_ahead_drop(sh);                       // keys still waiting were for that program
-    sh->ask = (shell_question_t){0};            // nor what it asked on its way out
+    question_clear(&sh->ask);                   // nor what it asked on its way out
     shell_printf(sh, "%s\n", note);
     list_end(sh);
     prompt(sh);
@@ -6697,7 +6697,7 @@ static void raw_end(shell_t *sh, const char *note) {
 // What a left line may not do, ended: at each pass, before any input is read.
 static void left_end(shell_t *sh) {
     for (int i = 0; i < 4 && sh->ask.fn && left(sh->ask.elevated); i++)     // it may ask again
-        shell_question_cancel(sh, sh->ask.fn, LEFT_WHY);
+        shell_question_cancel(sh, part_question(&sh->ask)->fn, LEFT_WHY);
     if (sh->ask.fn && left(sh->ask.elevated)) {
         shell_cancel_question(sh);
         list_end(sh);

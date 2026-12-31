@@ -12393,7 +12393,7 @@ TEST(a_list_in_the_background_is_one_job) {
 // `sudo a && b &`: the password first, then a is root's and b isn't.
 // A part in the background asks: the whole line waits for `fg`, and goes on with the answer. Each part keeps its own
 // rights, whenever the answer comes and however the question ends.
-typedef enum { YES, LATE_YES, CTRL_C, KILL, DROPPED, TAKEN, LEFT_NOW, LOGOUT, STOP_YES, SHOWN_TAKEN, SHOWN_DROPPED } bgq_t;
+typedef enum { YES, LATE_YES, CTRL_C, KILL, DROPPED, TAKEN, LEFT_NOW, LOGOUT, SHOWN_TAKEN, SHOWN_DROPPED, SHOWN_LEFT } bgq_t;
 
 static const char *bgq_run(const char *line, bgq_t how) {
     start_sudo(&io_sudo);
@@ -12417,19 +12417,14 @@ static const char *bgq_run(const char *line, bgq_t how) {
     CHECK(shell_question_pending(&sh, fn));
     if (how == LATE_YES)
         fake_now_us += 3600ull * 1000000;           // sudo's minute is long over
-    if (how == YES || how == LATE_YES || how == CTRL_C || how >= STOP_YES) {
+    if (how == YES || how == LATE_YES || how == CTRL_C || how >= SHOWN_TAKEN) {
         type("fg\r");
         idle(5);
         CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
+        type("\x1a");                               // Ctrl-Z does nothing at a question
+        CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
     }
     switch (how) {
-    case STOP_YES:                                  // Ctrl-Z at the question, and once more
-        type("\x1a");
-        CHECK_HAS("[1] stopped: ");
-        CHECK_LACKS("not run");
-        type("fg\r");
-        idle(5);
-        // fall through
     case YES:
     case LATE_YES:
         type("yes\r");
@@ -12450,6 +12445,10 @@ static const char *bgq_run(const char *line, bgq_t how) {
     case SHOWN_TAKEN:
         CHECK(shell_question_cancel(&sh, fn, "root took over"));
         CHECK_HAS("root took over\n");
+        break;
+    case SHOWN_LEFT:
+        shell_left(&sh);
+        CHECK_HAS("sudo: ended: a root command may not ask");
         break;
     case LEFT_NOW:
         CHECK_EQ(shell_question_is_root(&sh, fn), sudo_rest(line) && !strstr(line, "sudo who"));
@@ -12490,13 +12489,14 @@ TEST(a_background_list_waits_for_an_answer) {
     static const struct { const char *line; bgq_t how; const char *acted; } t[] = {
         // Root's part asks: its answer acts as root, and the rest as the user.
         {"sudo ask && who &\r", YES, "ru"},         {"sudo ask && who &\r", LATE_YES, "ru"},
-        {"sudo ask && who &\r", STOP_YES, "ru"},    {"sudo ask || who &\r", YES, "r"},
+        {"sudo ask || who &\r", YES, "r"},
         // Nobody answers: the rest doesn't run, whether the part has failed by that or not.
         {"sudo ask && who &\r", CTRL_C, "r"},       {"sudo askdeny || who &\r", CTRL_C, ""},
         {"sudo ask && who &\r", KILL, "r"},         {"sudo askdeny || who &\r", KILL, ""},
         {"sudo ask && who &\r", TAKEN, "r"},        {"sudo askdeny || who &\r", TAKEN, ""},
         {"sudo ask && who &\r", SHOWN_TAKEN, "r"},  {"sudo askdeny || who &\r", SHOWN_TAKEN, ""},
         {"sudo ask && who &\r", LEFT_NOW, "r"},     {"sudo askdeny || who &\r", LEFT_NOW, ""},
+        {"sudo ask && who &\r", SHOWN_LEFT, "r"},   {"sudo askdeny || who &\r", SHOWN_LEFT, ""},
         {"sudo ask && who &\r", LOGOUT, "r"},       {"sudo askdeny || who &\r", LOGOUT, ""},
         // Its owner was killed: the part has failed.
         {"sudo ask && who &\r", DROPPED, ""},       {"sudo ask || who &\r", DROPPED, "u"},

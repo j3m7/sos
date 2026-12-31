@@ -1267,6 +1267,12 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
 // end): its job hears the cancel and the result is SHELL_SUB_FAILED.
 shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
 
+// Is it a part of `a && b &`, which may ask though it runs inside another job: `fg` poses its question? Not where
+// its output goes into a pipe or a file.
+static inline bool shell_part_asks(const shell_t *sh) {
+    return sh->job.route && sh->job.route->asks && !sh->job.chain && !sh->job.pipe.pending;
+}
+
 // The depth of the script whose line runs now: 0 at the prompt.
 static inline unsigned shell_sub_depth(const shell_t *sh) {
     return sh->job.route ? sh->job.route->depth : 0;
