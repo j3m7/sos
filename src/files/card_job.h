@@ -44,7 +44,7 @@ typedef struct card_job card_job_t;
 // scan", and the `core1` health check's "sd scan running 6 s, 117 blocks/s".
 void card_job_task(void *job);
 bool card_job_row(unsigned i, core1_row_t *r);     // its line in `ps`
-// Its part of `ps` and `kill`: everyone sees that it runs; its progress, and the stop,
+// Its part of `ps` and `kill`: everyone sees its name; its progress, and the stop,
 // are root's, who started it. A job that can't stop part way (`no_stop` below) goes on.
 const char *card_job_kill(uint32_t id);
 #define CARD_JOB_KIND(command) \
