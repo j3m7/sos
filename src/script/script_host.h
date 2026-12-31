@@ -22,9 +22,18 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
 // requests are served too; shell jobs pass false.
 void script_host_poll(bool main_loop);
 
-// How long the running script has been running, in seconds; 0 if none runs. For the `core1`
-// health check.
-uint32_t script_host_job_seconds(void);
+// A script by where it runs (script_run.h), for script_run.c; NULL: there is none, and nothing happens.
+struct script_run;
+struct core1_row;
+struct script_run *script_host_one(void);       // the first that runs: the only one on the Pico 2 W
+// It was ended from outside.
+void script_host_cut(struct script_run *r, const char *why);
+// Its line in `ps`, and its end by `kill`: whom each is for is shell/ps_cmd.c's to decide.
+bool script_host_row(struct script_run *r, struct core1_row *line);
+void script_host_kill(struct script_run *r);
+// Its owner's shell has the prompt's question open, so it is where a line is waited for as far as core 0 itself knows.
+bool script_host_at_prompt(struct script_run *r);
+
 // A script runs with its arena in the PSRAM pool: the psram-march check then keeps nothing free for
 // one, since the arena is already out of the pool (docs/design/lua-arena.md §5.1).
 bool script_host_in_psram(void);
@@ -33,8 +42,8 @@ bool script_host_in_psram(void);
 // `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
 // runs with that user's credential, starts in their home, is theirs for `kill` and `ps`,
 // and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
-// NULL with *handle set, or why it can't start (a script already runs, not enough memory, -p on a
-// board without PSRAM). Its state by handle until the next one ends: running,
+// NULL with *handle set, or why it can't start (no place, not enough memory, -p on a
+// board without PSRAM). Its state by handle until another one that took its place has ended: running,
 // then how it ended. script_host_bg_stop() asks it to stop, as `kill` does; it ends at the next
 // script_host_poll() passes.
 typedef enum { SCRIPT_BG_RUNNING, SCRIPT_BG_OK, SCRIPT_BG_FAILED, SCRIPT_BG_STOPPED } script_bg_state_t;
@@ -48,23 +57,25 @@ bool script_host_running(void);
 bool script_host_runs(const script_lang_t *l);      // one of that language
 // The most the running script, or the last one, has used of its own stack, and its size; 0: it has none of its own.
 size_t script_host_stack_peak(size_t *size);
+// The most the last script's float conversions held of their reserve (lua/lua_fp.h); 0: not known.
+size_t script_host_float_peak(void);
 
-// The working directory the running script resolves its relative paths against (start_job()
-// copied it from the starting shell's), or NULL if none runs; *sh is the shell that started it,
+// The working directory the i-th running script resolves its relative paths against (start_job()
+// copied it from the starting shell's), or NULL if there is none; *sh is the shell that started it,
 // NULL for `lua -b` and cron's. For rm -r's check (#881): the shell may have moved on.
-const char *script_host_cwd(const shell_t **sh);
+const char *script_host_cwd(unsigned i, const shell_t **sh);
 
 // `sh` is about to be freed (an SSH session's shell, after shell_end()): forget it if it started
-// the running script, and end the Lua prompt there, as script_host_poll() would on its next pass.
+// a running script, and end the Lua prompt there, as script_host_poll() would on its next pass.
 // shell_end() has already cancelled a script running as its job.
 void script_host_forget(shell_t *sh);
 
-// `user del` (docs/design/permissions.md §8): stop the running script if `uid` started it, as
+// `user del` (docs/design/permissions.md §8): stop the running scripts that `uid` started, as
 // `kill` does (a `lua -b` script outlives its shell). True if one was asked to stop. Root's
 // and "nobody"'s scripts are never stopped this way.
 bool script_host_stop_user(uint16_t uid);
 
-// Whether `uid` started the running script (`group leave` says so, groups.md §6: a change of groups
+// Whether `uid` started a running script (`group leave` says so, groups.md §6: a change of groups
 // counts at a script's next start, and what runs keeps running). False for root and "nobody".
 bool script_host_user_running(uint16_t uid);
 

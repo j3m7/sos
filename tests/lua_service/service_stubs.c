@@ -30,6 +30,7 @@
 #include "script/script_health.h"
 #include "script/script_host.h"
 #include "script/script_net.h"
+#include "script/script_run.h"
 #include "time/timesync.h"
 
 static uint64_t clock_us = 700000000;
@@ -297,8 +298,13 @@ struct http_req {
 };
 uint8_t stub_http_step;
 static int http_open;
-static const http_req_t *http_now;
-bool stub_http_connecting(void) { return http_open && !http_now->in; }
+static const http_req_t *https[SCRIPT_RUNS];     // one for each script at most
+bool stub_http_connecting(void) {
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        if (https[i] && !https[i]->in)
+            return true;
+    return false;
+}
 
 static void read_text(const char *s) {
     if (s)
@@ -324,12 +330,15 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     memset(r->resp.hdr, 'h', sizeof(r->resp.hdr));
     r->resp.hdr_len = stub_http_step & 1 ? HTTP_HEADERS_MAX : 0;
     http_open++;
-    http_now = r;
     stub_http_starts++;
-    if (http_open > 1) {
-        fprintf(stderr, "a script has two HTTP requests\n");
+    unsigned i = 0;
+    while (i < SCRIPT_RUNS && https[i])
+        i++;
+    if (i == SCRIPT_RUNS) {
+        fprintf(stderr, "more HTTP requests than scripts\n");
         abort();
     }
+    https[i] = r;
     return r;
 }
 http_state_t http_poll(http_req_t *r) {
@@ -350,6 +359,9 @@ int http_read(http_req_t *r, void *buf, size_t len) {
 void http_close(http_req_t *r) {
     if (!r)
         return;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        if (https[i] == r)
+            https[i] = NULL;
     free(r->body);
     free(r);
     http_open--;
@@ -367,38 +379,43 @@ unsigned http_redirects(const http_req_t *r) { (void)r; return 0; }
 bool http_decoded(const http_req_t *r) { (void)r; return false; }
 const char *http_url(const http_req_t *r) { (void)r; return "https://example.org/"; }
 
-static bool net_busy;
-static int net_type;
+static bool net_busy[SCRIPT_RUNS];
+static int net_type[SCRIPT_RUNS];
 bool stub_net_waits;
 unsigned stub_net_starts, stub_http_starts;
-bool stub_net_busy(void) { return net_busy; }
+unsigned stub_net_busy(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        n += net_busy[i];
+    return n;
+}
 int stub_http_open(void) { return http_open; }
-bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
+bool script_net_serve(unsigned who, int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err) {
     (void)count;
     read_text(host);
-    if (net_busy && type != net_type) {
+    if (net_busy[who] && type != net_type[who]) {
         fprintf(stderr, "a network request goes on for another kind\n");
         abort();
     }
-    if (!net_busy) {
-        net_busy = true;
-        net_type = type;
+    if (!net_busy[who]) {
+        net_busy[who] = true;
+        net_type[who] = type;
         stub_net_starts++;
         return false;
     }
     if (stub_net_waits)
         return false;
-    net_busy = false;
+    net_busy[who] = false;
     memset(out, 'n', cap);
     *len = cap;
     *err = stub_http_step & 1 ? "no such host" : NULL;
     return true;
 }
-void script_net_drop(void) { net_busy = false; }
+void script_net_drop(unsigned who) { net_busy[who] = false; }
 
 int stub_held(void) {
-    return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy;
+    return http_open + !!ask.fn + !!job.fn + !!fs.h + (int)stub_net_busy();
 }
 
 // --- the card ----------------------------------------------------------------------------------------

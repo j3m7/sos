@@ -1884,13 +1884,9 @@ static void lua_entry(void *arg) {
 #endif
     run_job();
 #if LUA_ARENA
+    script_left.fp_peak = (uint32_t)lua_fp_peak();
     lua_fp_end();
 #endif
-}
-
-// The script was ended from outside; on core 0.
-static void lua_cut(const char *why) {
-    script_host_cut(why);
 }
 
 const core1_kind_t lua_kind = {
@@ -1907,8 +1903,8 @@ const core1_kind_t lua_kind = {
     .answered = script_answered,
     .taken = script_taken,
     .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
-    .cut = lua_cut,
-    .row = script_host_row,
-    .kill = script_host_kill,
-    .at_prompt = script_host_at_prompt,
+    .cut = script_kind_cut,
+    .row = script_kind_row,
+    .kill = script_kind_kill,
+    .at_prompt = script_kind_at_prompt,
 };

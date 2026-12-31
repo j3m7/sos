@@ -53,7 +53,7 @@ extern unsigned stub_syncs;
 // The network: requests started, one under way, and with stub_net_waits one that isn't answered.
 extern bool stub_net_waits;
 extern unsigned stub_net_starts, stub_http_starts;
-bool stub_net_busy(void);
+unsigned stub_net_busy(void);           // so many scripts have one under way
 int stub_http_open(void);
 bool stub_http_connecting(void);
 extern char stub_asked[SHELL_LINE_MAX + 1];     // the last question's prompt

@@ -23,6 +23,7 @@
 #include "lua/lua_mem.h"
 #include "script/script_bridge.h"
 #include "script/script_host.h"
+#include "script/script_run.h"
 
 #include "files/openfiles.h"
 #include "fuzz.h"
@@ -50,11 +51,14 @@ static void must(bool ok, const char *what) {
     }
 }
 
-static bool scheduled;              // the script is root's schedule's: it may reboot the board
+static bool scheduled[SCRIPT_RUNS]; // the script is root's schedule's: it may reboot the board
 static jmp_buf rebooted;
 
 static void reboot(void) {
-    must(scheduled, "a reboot for a script that may not");
+    bool may = false;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        may |= scheduled[i];
+    must(may, "a reboot for a script that may not");
     longjmp(rebooted, 1);
 }
 
@@ -90,27 +94,28 @@ static void command(const char *line) {
     lua_command(&stub_sh, argc, argv);
 }
 
-// What core 0 told the script that runs; all zero when none does.
+// What core 0 told the script this is about (fake_core1_who()); all zero when it has none.
 static const script_job_t *job_now(void) {
     static const script_job_t none;
-    const script_job_t *job = script_host_job();
+    const script_job_t *job = fake_core1_job();
     return job ? job : &none;
 }
 
+static void choose(unsigned i);
 static void start(uint8_t how) {
     bool idle = !script_host_running();
+    unsigned before = fake_core1_starts;
     static const char *const lines[] = {"lua -e x", "lua /f.lua a b", "lua", "lua -b /f.lua", "lua -s -m 64K /f.lua"};
     stub_piped_in = how & 0x40;
     stub_piped_out = how & 0x80;
     if (idle) {
-        scheduled = how % 6 == 5 && !(how & 8);
         // A shell's script: its user's, but root's (how & 0x20) is "nobody"'s, as is root's schedule's.
         stub_sh.login_uid = how & 0x20 ? SHELL_UID_ROOT : 1000;
     }
     if (how % 6 < 5) {
         command(lines[how % 6]);
         // What a script reads of its command line is a copy in its own block, after the language's part.
-        if (idle && script_host_running() && how % 6 < 2) {
+        if (fake_core1_starts != before && how % 6 < 2) {
             const core1_mem_t *mem = job_now()->mem;
             const char *line = how % 6 ? job_now()->args : job_now()->code;
             size_t len = how % 6 ? job_now()->args_len : job_now()->code_len + 1;
@@ -125,6 +130,10 @@ static void start(uint8_t how) {
         script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0},
                              how & 8 ? 1000 : SHELL_UID_NOBODY, how & 8 ? "ann" : "", &handle);
     }
+    if (fake_core1_starts != before) {
+        choose(fake_core1_current());
+        scheduled[fake_core1_current()] = how % 6 == 5 && !(how & 8);
+    }
 }
 
 static void answer(uint8_t how) {
@@ -136,11 +145,22 @@ static void answer(uint8_t how) {
     stub_shell_answer(how % 4 == 0 ? NULL : how % 4 == 1 ? SHELL_EOF : line);
 }
 
-static bool left_at;                    // the prompt was to be left with the stop asked, and the script runs
+// The prompt was to be left with the stop asked, and the script runs.
+static bool left_at[SCRIPT_RUNS];
+static unsigned who;                    // the script that the steps are about
+
+static void choose(unsigned i) {
+    who = i % SCRIPT_RUNS;
+    fake_core1_who(who);
+}
 
 // What came with protected mode, files kept open, and requests taken back.
 static void newer(void) {
     uint8_t b = next();
+    if (b >= 0xe0) {
+        choose(b);
+        return;
+    }
     switch (b % 8) {
     case 0:  fake_core1_unask(); break;
     case 1:  stub_net_waits = b & 8; break;
@@ -153,7 +173,7 @@ static void newer(void) {
 static void step(void) {
     uint8_t what = next();
     uint32_t line = job_now()->repl_seq;
-    bool no_line = script_host_running() && fake_core1_not_waiting && what % 24 != 19;     // (19: Tab)
+    bool no_line = fake_core1_job() && fake_core1_not_waiting && what % 24 != 19;     // (19: Tab)
     switch (what % 24) {
     case 0: case 1: script_host_poll(true); break;
     case 2:  script_host_poll(false); break;
@@ -197,21 +217,21 @@ static void step(void) {
             stub_card = b % 3;                      // 0: taken out
         else if (b < 192 && script_host_running()) {    // `ps`, `kill`, the user's removal
             if (b & 1)
-                (void)script_host_row(0, &(core1_row_t){0});
+                (void)fake_core1_row(&(core1_row_t){0});
             else if (b & 2)
-                (void)script_host_kill(0);
+                fake_core1_kill();
             else
                 script_host_stop_user(stub_sh.login_uid);
         }
         else if (b < 200)
             stub_shell_gone();
         else
-            start(next());                          // a second one, or the next
+            start(next());                          // one more, or the next
         break;
     }
     default: newer(); break;
     }
-    if (no_line && script_host_running() && fake_core1_not_waiting)
+    if (no_line && fake_core1_job() && fake_core1_not_waiting)
         must(job_now()->repl_seq == line, "a line for a script that isn't in its wait for one");
     // With no request waiting nothing of one is still worked on.
     if (what % 24 < 2 && fake_core1_quiet())
@@ -219,21 +239,25 @@ static void step(void) {
     must(stub_holders <= OPENFILES_FILES + OPENFILES_DIRS + 2, "a script holds more files than it may");
     // "At the prompt" is core 0's own: only with a script running and a question open in the shell,
     // whatever core 1 has written (the stop rule, core/core1_stoprule.h, goes by it).
-    must(!script_host_at_prompt() ||
+    must(!fake_core1_at_prompt() ||
          (script_host_running() && !job_now()->repl_quit && (stub_shell_question() || stub_shell_job())),
          "at the prompt with no prompt open, or with one that is to be left");
     // A stop from elsewhere at the prompt (repl_quit) is never taken back, whatever is typed after it.
-    must(!left_at || !script_host_running() || fake_core1_stopping(), "a stop from elsewhere was taken back");
-    if (!script_host_running())
-        left_at = false;
-    else if (job_now()->repl_quit && fake_core1_stopping())
-        left_at = true;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++) {
+        fake_core1_who(i);
+        must(!left_at[i] || !fake_core1_job() || fake_core1_stopping(), "a stop from elsewhere was taken back");
+        left_at[i] = fake_core1_job() && ((job_now()->repl_quit && fake_core1_stopping()) || left_at[i]);
+    }
+    fake_core1_who(who);
 }
 
 // Core 1 is done with it, and the shell and the main loop go on as they do.
 static void finish(void) {
     fake_core1_scribble_at_barriers(0);
-    fake_core1_end();
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++) {
+        fake_core1_who(i);
+        fake_core1_end();
+    }
     fake_core1_not_waiting = stub_net_waits = false;
     stub_piped_in = false;
     stub_room = 512;
@@ -273,10 +297,10 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
         stub_shell_step();
         script_host_poll(true);
     }
-    must(stub_shell_question() && script_host_at_prompt(), "an open prompt isn't one");
+    must(stub_shell_question() && fake_core1_at_prompt(), "an open prompt isn't one");
     uint32_t line = job_now()->repl_seq;
-    (void)script_host_kill(0);
-    must(job_now()->repl_quit && fake_core1_stopping() && !script_host_at_prompt(), "a prompt to be left is still one");
+    fake_core1_kill();
+    must(job_now()->repl_quit && fake_core1_stopping() && !fake_core1_at_prompt(), "a prompt to be left is still one");
     char typed[] = "print(1)";
     for (int i = 0; i < 6; i++) {
         if (i == 1 && stub_shell_question())
@@ -284,7 +308,7 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
         fake_core1_line_done();         // core 1 says, each time, that no line is running
         stub_shell_step();
         script_host_poll(true);
-        must(!script_host_running() || (fake_core1_stopping() && job_now()->repl_seq == line && !script_host_at_prompt()),
+        must(!script_host_running() || (fake_core1_stopping() && job_now()->repl_seq == line && !fake_core1_at_prompt()),
              "a line typed after a stop from elsewhere took the stop back");
     }
     fake_core1_end();
@@ -315,7 +339,8 @@ static void no_prompt_no_start(void) {
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = data;
     in_left = size;
-    left_at = false;
+    memset(left_at, 0, sizeof(left_at));
+    who = 0;
     stub_reset();
     card();
     fake_core1_reset(source);

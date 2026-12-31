@@ -37,10 +37,10 @@ static unsigned prints;
 uint64_t time_us_64(void) { return now += 10; }                     // each look takes 10 us
 uint64_t script_now_us(void) { return time_us_64(); }
 void core1_tick_nothing(void) {}
-void script_host_cut(const char *why) { (void)why; }
-bool script_host_row(unsigned i, core1_row_t *r) { (void)i, (void)r; return true; }
-const char *script_host_kill(uint32_t id) { (void)id; return NULL; }
-bool script_host_at_prompt(void) { return false; }
+void script_kind_cut(const char *why) { (void)why; }
+bool script_kind_row(unsigned i, core1_row_t *r) { (void)i, (void)r; return true; }
+const char *script_kind_kill(uint32_t id) { (void)id; return NULL; }
+bool script_kind_at_prompt(void) { return false; }
 const char *script_error(void) { return file_error; }
 const char *script_host_name(void) { return ""; }
 const script_job_t *script_host_job(void) { return &told.job; }

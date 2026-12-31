@@ -964,9 +964,9 @@ static void cmd_mem(shell_t *sh) {
 #endif
 #ifdef SOS_TEST_COMMANDS
 #if SOS_HAVE_LUA && LUA_ARENA
-    if (lua_fp_peak())
+    if (script_host_float_peak())
         shell_printf(sh, "float: %u peak of the %u bytes float conversions have on core 1\n",
-                     (unsigned)lua_fp_peak(), (unsigned)lua_fp_size());
+                     (unsigned)script_host_float_peak(), (unsigned)lua_fp_size());
 #endif
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",

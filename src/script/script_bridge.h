@@ -92,23 +92,21 @@ typedef struct {
     uint8_t ok;
     char error[256];
     uint32_t mem_peak;
+    uint32_t fp_peak;                   // of what its float conversions have (lua/lua_fp.h)
     uint32_t run_ms;
 } script_left_t;
 
-// lua_kind's `cut` (core/core1.h), on core 0: in script_host.c.
-void script_host_cut(const char *why);
-// A script's line in `ps`, and its end by `kill`: whom each is for is shell/ps_cmd.c's to decide.
-struct shell;
+// A language's kind (core/core1.h) on the Pico 2 W, where a script is core 1's only task, on core 0: in script_host.c.
+// On the Plus 2 W script_run.c asks for the script of each place (script_host.h).
 struct core1_row;
-bool script_host_row(unsigned i, struct core1_row *r);
-const char *script_host_kill(uint32_t id);
-// The kinds' at_prompt (core/core1.h): the owner's shell has the prompt's question open, so the
-// script is where a line is waited for as far as core 0 itself knows.
-bool script_host_at_prompt(void);
-// What the script on core 1 was started with; NULL: none runs. For core 0, whose word it is (a kind's `detail`).
-const script_job_t *script_host_job(void);
+void script_kind_cut(const char *why);
+bool script_kind_row(unsigned i, struct core1_row *r);
+const char *script_kind_kill(uint32_t id);
+bool script_kind_at_prompt(void);
 const char *script_host_name(void);     // the kinds' `detail`
-// All of these bytes are in the running script's own memory (script_run_owns()).
+// What the script on core 1, the first of them, was started with; NULL: none runs. For core 0, whose word it is.
+const script_job_t *script_host_job(void);
+// All of these bytes are in one running script's own memory (script_run_owns()).
 bool script_host_owns(const void *p, size_t len);
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------

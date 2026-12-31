@@ -26,7 +26,7 @@ size_t lua_fp_size(void);
 void lua_fp_begin(void *mem);
 void lua_fp_end(void);
 
-// The reserve's most bytes held by the running or last script, for the tests' and `mem`'s eyes.
+// Core 1, before lua_fp_end(): the most of the reserve that this script has held.
 size_t lua_fp_peak(void);
 
 int sos_lua_snprintf(char *restrict out, size_t cap, const char *restrict fmt, ...)

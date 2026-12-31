@@ -156,8 +156,8 @@ const core1_kind_t py_kind = {
     .vars = CORE1_VARS_PYTHON,
     .answered = script_answered,
     .taken = script_taken,
-    .cut = script_host_cut,
-    .row = script_host_row,
-    .kill = script_host_kill,
-    .at_prompt = script_host_at_prompt,
+    .cut = script_kind_cut,
+    .row = script_kind_row,
+    .kill = script_kind_kill,
+    .at_prompt = script_kind_at_prompt,
 };

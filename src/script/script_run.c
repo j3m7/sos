@@ -13,12 +13,12 @@
 
 #include "core/core1_box_chip.h"
 #include "core/runid.h"
+#include "script/script_host.h"
 #include "script/script_mem.h"
 
-// The places know a script by its script_run_t; the language's kind has one script at a time.
+// The places know a script by its script_run_t.
 static bool at_prompt(void *of) {
-    const script_run_t *r = of;
-    return r->kind->at_prompt && r->kind->at_prompt();
+    return script_host_at_prompt(of);
 }
 
 // Its own count: anything at all may be in it, and only a change says something (core/core1_stoprule.h).
@@ -29,22 +29,21 @@ static uint32_t beats(void *of) {
 }
 
 static void row(void *of, core1_row_t *line) {
-    const script_run_t *r = of;
+    script_run_t *r = of;
     if (line->state == CORE1_ROW_WAITS && r->place->waiting == CORE1_WAIT_LINE)
         line->state = CORE1_ROW_ASKS;
     line->slow_stack = script_mem_slow_stack(core1_place_memory(r->place));
-    r->kind->row(0, line);
+    script_host_row(r, line);
 }
 
 static void killed(void *of) {
-    const script_run_t *r = of;
-    r->kind->kill(0);
+    script_host_kill(of);
 }
 
 static void was_cut(void *of, const char *why) {
     script_run_t *r = of;
     r->end_noted = true;
-    r->kind->cut(why);
+    script_host_cut(r, why);
 }
 
 const char *script_run_refusal(const core1_kind_t *k) {
