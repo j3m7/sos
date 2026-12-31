@@ -14,6 +14,8 @@
 #include "shell_nth_stub.h"
 #include "test.h"
 
+bool shell_question_shown(const shell_t *sh, shell_answer_fn fn) { return sh->ask.fn == fn; }
+
 static char logged[4096];
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;

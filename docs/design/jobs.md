@@ -204,7 +204,7 @@ leave), and over SSH a second session is the way to watch and type at once.
   does), `[n] killed: <line>`. There is no signal model; this is the one operation.
 - **Questions.** A background job that calls `shell_ask()` is stopped at once with `[n]
   stopped: asks a question`; the question is kept and posed when `fg` brings it forward. Only
-  the foreground job owns input. A raw-mode request (`shell_run_raw()`) from a background job
+  the foreground job owns input. In `a && b &` the whole list waits (shell-operators.md §3). A raw-mode request (`shell_run_raw()`) from a background job
   is refused the same way: stopped, `[n] stopped: needs the screen`; `fg` lets it start. (A
   line that *starts* a raw-mode program is already refused with `&` in §3.1; this covers a
   command that turns raw later.)

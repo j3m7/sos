@@ -107,7 +107,7 @@ bool shell_question_taken(shell_t *sh, const char *cmd, const shell_answer_fn *f
         // prompt is the question.
         bool foreground = false;
         for (unsigned k = 0; k < n; k++)
-            foreground = foreground || sh->ask.fn == fns[k];
+            foreground = foreground || shell_question_shown(sh, fns[k]);
         if (foreground)
             shell_eprintf(sh, "%s: busy: a question of this shell's is open: answer it first\n",
                           cmd);

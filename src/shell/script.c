@@ -206,6 +206,7 @@ static bool line_result(shell_t *sh, script_t *j, shell_sub_result_t r) {
             return true;
         shell_eprintf(sh, "sh: %s:%u: %s failed; stopped\n", j->name, j->at, j->sub.part);
         break;
+    case SHELL_SUB_WAITS:                   // (never here)
     case SHELL_SUB_ASKED:
         shell_eprintf(sh, "sh: %s:%u: %s asks a question; stopped\n", j->name, j->at, j->sub.part);
         break;
