@@ -182,16 +182,32 @@ PLACES = ["0x20081f00", "0x20002000", "0x20080f00", "0x10001000", "0x100", "0x40
           "0xe0080010", "0xf0000000", "0xfffffff8"]
 
 
+SUM = ("lua -e \"local s,x=0.5,1.0 for i=1,300000 do x=(x*1.0000001+i/3.0)/1.5 s=s+x-i*0.1 end "
+       "print(string.format('%.17g',s))\"")       # doubles, all the time
+
+
+def alone():
+    m = re.search(r"^-?\d\S*$", p.run(SUM, 120), re.M)
+    if not m:
+        raise SystemExit("doubles in a script: no result")
+    return m[0]
+
+
 def ways():
-    """Odd stack pointers and instructions (ways.c), then the same beside another program."""
+    """Odd stack pointers and instructions (ways.c), then the same beside another program and two scripts with doubles."""
     def one(line, want=None):
         out = p.run(f"time native ways {line}", 60)
         failed = "(failed)" in out
         good = not failed and exact("held", out) == 1 if want else failed and re.search("(?m)" + STOPPED, out) and "GOT OUT" not in out
         say(good, f"ways {line}: {' '.join(re.findall('^native: .*|^held|^WRONG|^GOT OUT', out, re.M))[-110:]!r}")
 
+    want = [rf"^{re.escape(alone())}$"]
     for beside in (False, True):
-        with Beside(args.user, ["native hello"] * 5, [r"^hello$"], ["cd ends"]) if beside else contextlib.nullcontext():
+        with contextlib.ExitStack() as others:
+            if beside:
+                others.enter_context(Beside(args.user, ["native hello"] * 5, [r"^hello$"], ["cd ends"]))
+                for _ in range(2):
+                    others.enter_context(Beside(args.user, [SUM], want))
             for at in PLACES:
                 for how in ("svc", "udf", "bkpt", "bxns", "load"):
                     one(f"sp {at} {how}")
@@ -217,13 +233,10 @@ def ways():
 
 def two():
     """Two scripts at once, each half way through an operation on doubles when the other's turn comes."""
-    lua = "local s,x=0.5,1.0 for i=1,300000 do x=(x*1.0000001+i/3.0)/1.5 s=s+x-i*0.1 end print(string.format('%.17g',s))"
-    alone = re.search(r"^-?\d\S*$", p.run(f'lua -e "{lua}"', 120), re.M)
-    if not alone:
-        return say(False, "doubles in a script: no result")
-    with Beside(args.user, [f'lua -e "{lua}"'], [rf"^{re.escape(alone[0])}$"]):
-        n = sum(exact(alone[0], p.run(f'lua -e "{lua}"', 120)) for _ in range(20))
-    say(n == 20, f"doubles in two scripts at once: {n} of 20 as alone, {alone[0]}")
+    want = alone()
+    with Beside(args.user, [SUM], [rf"^{re.escape(want)}$"]):
+        n = sum(exact(want, p.run(SUM, 120)) for _ in range(20))
+    say(n == 20, f"doubles in two scripts at once: {n} of 20 as alone, {want}")
 
 
 GOOD = ('lua -e "local s=0.5 for i=1,2000 do s=s+i*0.25 end print(s)"', "500250.5")
