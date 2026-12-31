@@ -3,7 +3,7 @@
 //
 // net-get <host> <path> [<port> [plain]]: a file over HTTPS, read and dropped: how many bytes came, how fast, and
 // how often it asked core 0. For docs/design/program-net.md §10, step 2: `time native net-get...` beside `time
-// fetch <url> - | wc -c`. Needs an image with the test commands, which has the calls.
+// fetch <url> - | wc -c`.
 
 #include "net/progconn_abi.h"
 #include "sos.h"
