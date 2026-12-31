@@ -1706,9 +1706,10 @@ int ext4_fs_truncate_inode(struct ext4_inode_ref *inode_ref, uint64_t new_size)
 	uint32_t block_size = ext4_sb_get_block_size(sb);
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): counted in 64 bits. In
 	 * 32, a damaged size wrapped the old count below the new one and the
-	 * difference to about 4 billion blocks. */
-	uint64_t new_blocks_cnt = (new_size + block_size - 1) / block_size;
-	uint64_t old_blocks_cnt = (old_size + block_size - 1) / block_size;
+	 * difference to about 4 billion blocks. And without adding to the size:
+	 * near 2^64 the sum wrapped to no blocks at all. */
+	uint64_t new_blocks_cnt = new_size / block_size + (new_size % block_size != 0);
+	uint64_t old_blocks_cnt = old_size / block_size + (old_size % block_size != 0);
 	uint64_t diff_blocks_cnt = old_blocks_cnt - new_blocks_cnt;
 #if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
 	if ((ext4_sb_feature_incom(sb, EXT4_FINCOM_EXTENTS)) &&
@@ -2174,6 +2175,22 @@ static int ext4_fs_set_inode_data_block_index(struct ext4_inode_ref *inode_ref,
 int ext4_fs_append_inode_dblk(struct ext4_inode_ref *inode_ref,
 			      ext4_fsblk_t *fblock, ext4_lblk_t *iblock)
 {
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): a directory whose size is
+	 * below its blocks is damaged. The block it would be given here is one it
+	 * has, and the names in it would be written over. */
+	if (ext4_inode_is_type(&inode_ref->fs->sb, inode_ref->inode,
+			       EXT4_INODE_MODE_DIRECTORY)) {
+		const uint64_t size = ext4_inode_get_size(&inode_ref->fs->sb,
+							  inode_ref->inode);
+		const uint32_t bs = ext4_sb_get_block_size(&inode_ref->fs->sb);
+		uint64_t end;
+		const int r = ext4_fs_mapped_end(inode_ref, &end);
+
+		if (r != EOK)
+			return r;
+		if (end > size / bs + (size % bs != 0))
+			return EIO;
+	}
 #if CONFIG_EXTENT_ENABLE && CONFIG_EXTENTS_ENABLE
 	/* Handle extents separately */
 	if ((ext4_sb_feature_incom(&inode_ref->fs->sb, EXT4_FINCOM_EXTENTS)) &&
