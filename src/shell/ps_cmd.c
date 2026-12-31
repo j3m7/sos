@@ -209,12 +209,19 @@ found:
 }
 
 void kill_command(shell_t *sh, int argc, char **argv) {
-    if (argc == 2 && argv[1][0] == '%') {
-        shell_kill_command(sh, argc, argv);
+    // There are no signals: what Linux has for "end" and "end at once" is what kill does anyway.
+    static const char *const ends[] = {"-9", "-KILL", "-15", "-TERM"};
+    int first = 1;
+    for (unsigned k = 0; argc > 2 && k < sizeof(ends) / sizeof(ends[0]); k++)
+        if (!strcmp(argv[1], ends[k]))
+            first = 2;
+    if (argc == first + 1 && argv[first][0] == '%') {
+        argv[first - 1] = argv[0];              // (its messages name the command)
+        shell_kill_command(sh, 2, argv + first - 1);
         return;
     }
     bool good = argc > 1;
-    for (int i = 1; i < argc && good; i++)      // all of them first: a wrong word stops nothing
+    for (int i = first; i < argc && good; i++)      // all of them first: a wrong word stops nothing
         good = id_of(argv[i]) != 0;
     if (!good) {
         if (argc > 1 && argv[1][0] == '-')
@@ -223,6 +230,6 @@ void kill_command(shell_t *sh, int argc, char **argv) {
         shell_job_misused(sh);
         return;
     }
-    for (int i = 1; i < argc; i++)
+    for (int i = first; i < argc; i++)
         kill_one(sh, id_of(argv[i]));
 }

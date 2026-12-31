@@ -22,6 +22,7 @@ double remainder(double x, double y), fmin(double x, double y), fmax(double x, d
 double fdim(double x, double y), copysign(double x, double y);
 double ldexp(double x, int n), scalbn(double x, int n), frexp(double x, int *n), modf(double x, double *whole);
 double remquo(double x, double y, int *quotient);
+int ilogb(double x), ilogbf(float x), ilogbl(long double x);
 long lround(double x), lrint(double x);
 
 float sinf(float x), cosf(float x), tanf(float x), asinf(float x), acosf(float x), atanf(float x);

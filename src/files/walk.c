@@ -82,7 +82,7 @@ static int push(walk_t *w) {
     l->slot = -1;
     fs_err_t err = open_level(w, l, NULL);
     if (err != FS_OK)
-        return err;
+        return (int)err;
     l->len = (uint16_t)strlen(w->path);
     w->depth++;
     return FS_OK;
@@ -193,6 +193,11 @@ uint64_t walk_dir_size(const walk_t *w) {
 void walk_removed(walk_t *w) {
     if (w->depth > 0 && w->level[w->depth - 1].read > 0)
         w->level[w->depth - 1].read--;
+}
+
+void walk_prune(walk_t *w) {
+    if (w->state == ST_WALK && w->depth > 0)
+        pop(w);
 }
 
 void walk_stop(walk_t *w) {

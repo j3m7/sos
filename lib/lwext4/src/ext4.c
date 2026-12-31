@@ -657,6 +657,9 @@ static int __ext4_journal_start(const char *mount_point)
 		mp->fs.jbd_fs = &mp->jbd_fs;
 		mp->fs.jbd_journal = &mp->jbd_journal;
 	}
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): after a replay, which can
+	 * write a descriptor. */
+	ext4_fs_learn_layout(&mp->fs);
 Finish:
 	return r;
 }

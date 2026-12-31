@@ -267,19 +267,25 @@ char *getcwd(char *to, size_t size) {
     return NULL;
 }
 
+// A file's mode, or -1. stat() refuses a file of 2 GiB and more, which can be removed and named all the same.
+static int mode_of(const char *path) {
+    sos_stat_t s = {0};
+    return result(call(SOS_CALL_STAT, (int)path, (int)strlen(path), (int)&s, sizeof s)) < 0 ? -1 : (int)s.mode;
+}
+
 int remove(const char *path) {
-    struct stat st;
-    if (stat(path, &st) < 0)
+    int mode = mode_of(path);
+    if (mode < 0)
         return -1;
-    return S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
+    return S_ISDIR(mode) ? rmdir(path) : unlink(path);
 }
 
 int getpid(void) { return 1; }          // one program runs at a time
 
+_Static_assert(PATH_MAX == SOS_PATH_MAX + 1, "realpath() fills a buffer of PATH_MAX");
 // Without links, a path's one form is the absolute one without "." and "..".
 char *realpath(const char *path, char *to) {
-    struct stat st;
-    if (stat(path, &st) < 0)
+    if (mode_of(path) < 0)
         return NULL;
     char *out = to ? to : malloc(2 * (SOS_PATH_MAX + 1));
     if (!out)

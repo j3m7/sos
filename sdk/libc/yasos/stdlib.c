@@ -7,28 +7,27 @@
 
 #include <stdio.h>
 
-/* 16 atexit handlers is plenty for the programs we run; each unused slot is
- * a function pointer + an arg pointer in per-process .bss. */
-#define ATEXIT_MAX 16
+/* SOS: the 32 that C asks for; each unused slot is a function pointer + an arg
+ * pointer in per-process .bss. */
+#define ATEXIT_MAX 32
 
 char **environ;
 
+/* SOS: the string's start is returned, and INT_MIN has its digits. */
 char *itoa(int n, char *s, int base) {
+  unsigned u = n < 0 ? 0u - n : (unsigned)n;
   char *p = s;
-  int sign = n < 0 ? -1 : 1;
-  if (sign < 0)
-    n = -n;
   do {
-    *p++ = "0123456789abcdef"[n % base];
-    n /= base;
-  } while (n);
-  if (sign < 0)
+    *p++ = "0123456789abcdef"[u % base];
+    u /= base;
+  } while (u);
+  if (n < 0)
     *p++ = '-';
   *p-- = '\0';
-  while (s < p) {
-    char tmp = *s;
-    *s++ = *p;
-    *p-- = tmp;
+  for (char *q = s; q < p; q++, p--) {
+    char tmp = *q;
+    *q = *p;
+    *p = tmp;
   }
   return s;
 }
@@ -313,18 +312,13 @@ void __libc_finalize_and_exit(int status) {
     --atexit_cnt;
     (atexit_func[atexit_cnt].as_exit)(status, atexit_arg[atexit_cnt]);
   }
-  fflush(stdout);
-  fflush(stderr);
+  fflush(NULL); /* SOS: every open stream */
   _exit(status);
 }
 
 /* strtoull lives in atoi.c, beside strtoul. */
 
-/* SOS: strtod() is in ../strtod.c. */
-
-float strtof(const char *nptr, char **endptr) {
-  return (float)strtod(nptr, endptr);
-}
+/* SOS: strtod() and strtof() are in ../strtod.c. */
 
 long double strtold(const char *nptr, char **endptr) {
   return (long double)strtod(nptr, endptr);
@@ -343,11 +337,6 @@ long random(void) {
   return seed;
 }
 
-void srandom(unsigned int seed) {
-  if (seed == 0)
-    seed = 1; // Avoid zero seed
-  unsigned long long int s = seed;
-  s = (s * 1103515245 + 12345) & RAND_MAX;
-  seed = (unsigned long)s;
+void srandom(unsigned int start) {
+  seed = start; /* SOS: the parameter hid the state */
 }
-

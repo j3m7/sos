@@ -357,7 +357,7 @@ share:
   one)"); each source keeps its name in it. A source that is the destination, or contains it,
   is refused for itself: mv asks `samepath_move()` (INSIDE: "can't move a directory into
   itself", so `mv * d` with `d` among the matches, or `d/sub` into `d/sub/x`, #492); cp refuses
-  a directory source ("is a directory (cp copies files)": it copies files only), the same
+  a directory source ("is a directory (-r copies it)" without `-r`), the same
   file ("source and destination are the same"), and a second source with the name of one it
   just copied (`cp */config /backup`: "will not overwrite just-created <name>"; the job keeps a
   hash of each stored path it made). With two paths both behave as before.

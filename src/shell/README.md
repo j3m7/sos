@@ -198,7 +198,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   prompt. `run_line()` checks the whole line (`words_list_check()`) and keeps it in `sh->list`; one part
   runs at a time as a line of its own, the next is started from `poll_fg()` in a later pass, when
   `prompt()` would have been printed. `job.status` (0, 1, 2 typed wrong, 127 no such command) decides
-  which. Scripts, cron, make, `watch` and `&` still refuse the operators.
+  which. In scripts, cron and make a line's parts run as inner lines, one after another (`sub_part_over()`); `watch` and `&` still refuse the operators.
 - **Pipes:** `<command> | grep x | head 5 | more` and `<command> > file` (`pipe.c`, pure C, host
   tested; design in `docs/design/shell-pipes.md`). `|` is always a pipe and the word after it
   must be a stage name or a command flagged `SHELL_STDIN` (below); `> file` / `>> file` at the

@@ -633,7 +633,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("native"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("pwdx"), H("whoru"), H("logchg"),
+    H("sh"), H("say"), H("native"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("cd"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -2817,20 +2817,55 @@ TEST(a_tilde_is_the_home_of_the_entrys_user) {
     cron_reset();
 }
 
+// An entry of several parts (`a && b; c`), quoted as one word at the prompt: it goes on after a ';' as cron's
+// sh does, and ends as its last part did.
+TEST(an_entry_may_have_several_parts) {
+    fresh();
+    CHECK(as_says(0, "cron add every 1h -- 'say a && say b; say c'", "entry 1 added"));
+    CHECK(lists(0, "say a && say b; say c"));
+    log_clear();
+    CHECK(run_now(1));
+    pass(5);
+    CHECK(in_log("cron 1: a\n") && in_log("cron 1: b\n") && in_log("cron 1: c\n") && in_log("ended: ok"));
+    CHECK(as_says(0, "cron add every 1h -- 'fails; say went on'", "entry 2 added"));
+    log_clear();
+    CHECK(run_now(2));
+    pass(5);
+    CHECK(in_log("cron 2: went on\n") && in_log("ended: ok"));
+    CHECK(as_says(0, "cron add every 1h -- 'say x; fails && say never'", "entry 3 added"));
+    log_clear();
+    CHECK(run_now(3));
+    pass(5);
+    CHECK(in_log("cron 3: x\n") && !in_log("never\n") && in_log("ended: failed"));
+    // Every part is checked: its command, its rights, its file.
+    CHECK(as_says(0, "cron add every 1h -- 'say a; nosuch'", "cron: give the path"));
+    CHECK(as_says(0, "cron add every 1h -- 'say a; lua /x.lua'", "cron: a Lua task is"));
+    run_refused_why = "no such file";
+    run_refused_path = "/gone.sh";
+    CHECK(as_says(0, "cron add every 1h -- 'say a && sh /gone.sh'", "cron: /gone.sh: no such file"));
+    CHECK(as_says(0, "cron add every 1h -- 'cd / && sh gone.sh'", "entry 4 added"));   // known when it runs
+    CHECK(as_says(0, "cron del 4", "deleted"));
+    run_refused_why = run_refused_path = NULL;
+    CHECK(!lists(0, "say a; ") && !lists(0, "gone"));
+    CHECK(as_says(0, "cron add every 1h -- 'say a &&'", "&& and || need a command"));
+    CHECK(as_says(0, "cron add at boot -- 'say a; reboot'", "reboot will be refused at each boot"));
+    cron_reset();
+}
+
 // A line with an operator the shell doesn't have: refused at adding; one stored earlier isn't loaded,
 // with why in the log. Quoted it is text, at the run too.
 TEST(a_line_with_an_operator_isnt_taken) {
     fresh();
-    CHECK(as_says(0, "cron add every 1h -- 'say a && say b'", "&& isn't supported"));
+    CHECK(as_says(0, "cron add every 1h -- 'say a < b'", "< isn't supported"));
     CHECK(as_says(0, "cron add every 1h -- say 'a;b'", "entry 1 added"));
     CHECK(lists(0, "say 'a;b'"));
-    snprintf(tab_file, sizeof(tab_file), "1 every 1h on say a; say b\n");
+    snprintf(tab_file, sizeof(tab_file), "1 every 1h on say a; say b < c\n");
     tab_len = (int)strlen(tab_file);
     cron_reset();
     log_clear();
     cron_poll();
-    CHECK(in_log("cron: /var/conf/cron.tab:1: ; isn't supported"));
-    CHECK(lists(0, "not loaded, kept in the file: 1 every 1h on say a; say b"));
+    CHECK(in_log("cron: /var/conf/cron.tab:1: < isn't supported"));
+    CHECK(lists(0, "not loaded, kept in the file: 1 every 1h on say a; say b < c"));
     cron_reset();
 }
 
@@ -3479,6 +3514,7 @@ TEST_MAIN(
     RUN(cron_off_and_the_text_of_a_line);
     RUN(a_line_of_several_words_keeps_its_quotes);
     RUN(a_tilde_is_the_home_of_the_entrys_user);
+    RUN(an_entry_may_have_several_parts);
     RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
     RUN(a_root_entry_running_a_file_others_can_write_warns);

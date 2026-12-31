@@ -16,7 +16,7 @@ for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../
 done
 objects=()
 for c in libc/yasos/*.c libc/yasos/noos/*.c libc/atoi_plain.c libc/fmt_float.c libc/strtod.c libc/math_small.c \
-         libc/calendar.c ../src/time/tzrule.c ../src/time/timeconv.c libc/screen.c libc/setjmp.S; do
+         libc/calendar.c libc/ffs.c ../src/time/tzrule.c ../src/time/timeconv.c libc/screen.c libc/setjmp.S; do
     [ "$c" = libc/yasos/atoi.c ] && continue        # atoi_plain.c has it
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
     "$tcc/armv8m-tcc" "${flags[@]}" -c "$c" -o "$o"

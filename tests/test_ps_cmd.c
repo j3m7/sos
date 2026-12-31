@@ -70,6 +70,7 @@ const char *core1_kill(uint32_t id) {
     return goes_on;
 }
 void shell_kill_command(shell_t *sh, int argc, char **argv) {
+    CHECK(argc == 2 && !strcmp(argv[0], "kill") && argv[1][0] == '%');
     CHECK(sh == &me && argc == 2 && argv[1][0] == '%');
     n_jobs_killed++;
 }
@@ -291,6 +292,24 @@ static void kill_(const char *a, const char *b, const char *c) {
 }
 
 // Its user from any session, and root: nobody else (§4).
+TEST(end_signals_change_nothing) {
+    fresh(ALICE);
+    row(104, ALICE, "alice", "/var/bin/mail");
+    static const char *const ends[] = {"-9", "-KILL", "-15", "-TERM"};
+    for (unsigned i = 0; i < 4; i++) {
+        kill_(ends[i], "104", NULL);
+        CHECK(n_killed == 1 && killed[0] == 104 && !failed && !strcmp(err, "stopping 104 /var/bin/mail\n"));
+    }
+    kill_("-9", "%1", NULL);
+    CHECK(!n_killed && n_jobs_killed == 1 && !failed);
+    kill_("-9", NULL, NULL);
+    CHECK(!n_killed && failed == 1);
+    kill_("-HUP", "104", NULL);
+    CHECK(!n_killed && failed == 1 && strstr(err, "there are no signals"));
+    kill_("104", "-9", NULL);
+    CHECK(!n_killed && failed == 1);
+}
+
 TEST(who_may_kill) {
     fresh(ALICE);
     row(104, ALICE, "alice", "/var/bin/mail");
@@ -334,7 +353,7 @@ TEST(a_number_is_never_a_job) {
 
 TEST(wrong_words_kill_nothing) {
     static const char *const wrong[][2] = {{NULL, NULL}, {"104", "x"}, {"104x", NULL}, {"0", NULL}, {"0104", NULL}, {"", NULL},
-                                           {"+104", NULL}, {"104", "%1"}, {"%1", "104"}, {"-9", "104"}, {"-104", NULL}};
+                                           {"+104", NULL}, {"104", "%1"}, {"%1", "104"}, {"-1", "104"}, {"-104", NULL}};
     fresh(ALICE);
     row(104, ALICE, "alice", "/prog");
     for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
@@ -362,6 +381,7 @@ TEST(the_number_of_a_job) {
 }
 
 TEST_MAIN(
+    RUN(end_signals_change_nothing);
     RUN(who_may_kill);
     RUN(a_number_is_never_a_job);
     RUN(wrong_words_kill_nothing);

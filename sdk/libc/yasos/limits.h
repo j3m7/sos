@@ -5,8 +5,13 @@
 #define SCHAR_MIN (-127 - 1)
 #define SCHAR_MAX 127
 #define UCHAR_MAX 255u
+#ifdef __CHAR_UNSIGNED__ /* SOS: as the compiler has it */
+#define CHAR_MIN 0
+#define CHAR_MAX 255
+#else
 #define CHAR_MIN SCHAR_MIN
 #define CHAR_MAX SCHAR_MAX
+#endif
 #define MB_LEN_MAX 4
 
 #define SHRT_MIN (-32767 - 1)
@@ -16,7 +21,7 @@
 #define INT_MAX 2147483647
 #define UINT_MAX 4294967295u
 
-#define PATH_MAX 128
+#define PATH_MAX 256 /* SOS: a path of 255 bytes, SOS_PATH_MAX, and the NUL */
 
 /* <regex.h>: longest bracket class name ("xdigit" fits) and the largest
    count a \{m,n\} / {m,n} bound may give (POSIX minimum, musl's value). */
