@@ -502,10 +502,9 @@ command's job calls `wifi_scan_step()` every 50 ms, and `wifi_scan_stop()` frees
   the list shows `4+8`. Each new driver version needs a
   look at `cyw43_scan_result_internal_t` (`cyw43_ll.c`): the two places are fixed numbers here.
 - **Names** are a stranger's 0 to 32 bytes. `wifi_station_name()` turns control characters and
-  DEL into '.', so a name can't start a line of the list; what else a terminal could act on (the
-  C1 controls as bytes or as UTF-8, broken UTF-8, invisible characters) the shell's filter
-  replaces in all terminal output (`shell/termtext.h`). Into a pipe or a file the bytes above
-  ASCII go as they were sent. A hidden network sends no name or NUL bytes; if another reading
+  DEL into '.', so a name can't start a line of the list, and so does what else a terminal could act on (the
+  C1 controls as bytes or as UTF-8, broken UTF-8, invisible characters: `termtext_line()`), also
+  into a pipe, a file or `ssh board wifi scan`. A hidden network sends no name or NUL bytes; if another reading
   of the same access point has the name, the entry takes it.
 - **Who:** any user. The names are what every device near hears, `wifi` shows the access point
   connected to, and a script may scan too (`sos.wifi.scan()`).
