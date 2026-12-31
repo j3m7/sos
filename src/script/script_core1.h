@@ -203,6 +203,7 @@ void script_screen_close(void);
 void script_job_begin(void);
 char *script_job_error(size_t *cap);
 void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms);
+void script_job_floats(size_t peak);            // the most its float conversions held (lua/lua_fp.h)
 
 // The prompt: wait for what core 0 has next. A line is in script_job.repl_line; for a Tab, whose name is
 // there, the names go to script_prompt_names().

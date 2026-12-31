@@ -602,6 +602,10 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
     script_left.run_ms = run_ms;
 }
 
+void script_job_floats(size_t peak) {
+    script_left.fp_peak = (uint32_t)peak;
+}
+
 script_prompt_t script_prompt_next(void) {
     script_waits(CORE1_WAIT_LINE);
     // Without privilege the wait is the runner's, which core 0 believes; it returns for each new

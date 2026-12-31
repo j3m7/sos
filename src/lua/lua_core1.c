@@ -1893,7 +1893,7 @@ static void lua_entry(void *arg) {
 #endif
     run_job();
 #if LUA_ARENA
-    script_left.fp_peak = (uint32_t)lua_fp_peak();
+    script_job_floats(lua_fp_peak());
 #endif
 #if LUA_FP
     lua_fp_end();
