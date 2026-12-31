@@ -614,9 +614,12 @@ TEST(a_service_is_stopped) {
 
 TEST(no_memory_for_a_service) {
     core1_mem_want_t want = {.priv = 100, .told = 50, .block = 10};
+    polls(CORE1_PARK_S * 1000 + 1000);              // core 1 is parked, and its stack given back
     size_t parked = core1_place_bring_sram(&want);
+    unsigned given = stack_gives;
     no_memory = true;
     CHECK(!core1_place_bring(&want) && !core1_kind());
+    CHECK_EQ(stack_gives, given + 1);               // taken for this one, and not kept
     no_memory = false;
     core1_place_t *p = core1_place_bring(&want);    // one that never starts
     CHECK(p && !core1_place_running(p));

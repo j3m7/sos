@@ -1,6 +1,6 @@
 # Places for services, and decompression as the first one
 
-Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: the first pull request of §7, `unz` and "not yet" in the callers. The rest starts once a script runs beside programs ([scripts-beside-programs.md](scripts-beside-programs.md), its PR 4). Step 1 of
+Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: the first three pull requests of §7. The service unpacks for `gunzip` and `zcat`; the other callers follow (PR 4). Step 1 of
 [services.md](services.md). Pico Plus 2 W only; the Pico 2 W decodes as today. Figures are marked *board*, *emulator*, *worked out* or *estimated*.
 
 ## 1. What it gives
@@ -33,7 +33,7 @@ Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: 
 - **The caller's input counts as taken** when core 0 has copied it into the block.
 - **An end or an error shows last.** `unz_t`'s state and reason change, and `unz_feed()` fails, only once the caller has had all output from before it, as with `gz.c`.
 - **`unz_finish()`** is asked only once `unz_pending()` is false, so it has no "not yet". If no input came since the start or the last reset, there is no answer to look at, and core 0 says "empty file" itself, as today.
-- **`unz_reset()`** may be called at any time. It frees both output buffers, and answers to what came before are dropped: each has a number. The service answers the reset itself, with an empty answer, and new input goes into the block only after that.
+- **`unz_reset()`** may be called at any time. It frees both output buffers, and answers to what came before are dropped: each has a number. The service answers the reset itself, with an empty answer, and new input is given only after that. After a reset at most two answers to the input before may still come, one for each buffer; any other is a fault.
 - **What callers read** from `gz_t` today they read from `unz_t`: totals, state, reason, "zeros at the end". Core 0 keeps all of these.
 
 **On the Pico 2 W** the same functions call `gz.c` directly and never say "not yet". The callers are the same for both. `unz_init_raw()`, for zip, is there in both forms too.
@@ -42,7 +42,7 @@ Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: 
 
 **Two output buffers of 4 KB, each with an answer of its own beside it, and one buffer for input.** So the service decodes the next piece while core 0 writes the last one.
 
-1. Core 0 copies up to 4 KB of input into the service's block, writes how much it is, and gives a *word*: core 0 counts its words, and a word is new input, a buffer given back, or a reset.
+1. Core 0 copies up to 4 KB of input into a part of the service's memory that the service can only read, writes how much it is, and gives a *word*: core 0 counts its words, and a word is new input, a buffer given back, or a reset.
 2. The service decodes until the input is used up or an output buffer is full. It writes what it took, what it made, whether zlib holds more, how it stands, and the answer's number. Then it wakes core 0.
 3. It goes on with the other buffer if that is free, and there is input left or zlib holds more. Otherwise it waits for core 0's next word.
 4. Core 0 takes the answers in order in `unz_feed()`: it checks each (§4) and copies the output to the caller, in several calls if the caller takes less. Then it gives the buffer back. New input goes in when the last is used up and the caller has some, at once or much later.
@@ -76,7 +76,7 @@ When all six are done, a check after the link makes sure that on the Plus 2 W no
 
 ### 2.3 How many
 
-**Four at once.** Two web requests can have one each. Archive commands run one line at a time on the whole board (`bigjob.h`), and a line such as `zcat a.gz | tar xz` needs two. A fifth is refused with `too many files are being unpacked`: a longer
+**Four at once.** Two web requests can have one each. Archive commands run one line at a time on the whole board (`bigjob.h`), and a line such as `zcat a.gz | tar xz` needs two. A fifth is refused with `core 1 has no turn for another service ('ps')`: a longer
 chain of decoders, or `timectl zone install` beside all of these.
 
 ## 3. A place for it
@@ -89,7 +89,7 @@ chain of decoders, or `timectl zone install` beside all of these.
 - **A service brings its place along.** Its record (registers, protection table, what core 0 knows of it) and the runner's 2 KB stack lie in the same piece of SRAM as its block, but in no region of its table.
 - **The end is said by the loop.** Today a place says itself that it is over, while it still stands on its own stack. For memory that is freed afterwards that is too early. So the place only marks it. The loop, back on its own stack, books the time, takes the
   table out of the protection unit, forgets the place, and as the last thing it does empties the slot. Only then may core 0 free the memory. Programs and scripts end the same way, so that there is one way.
-- **Ending at any moment.** `unz_end()` is called whenever a command ends, Ctrl-C included. It marks the place, rings, and returns at once. The memory is freed by core 0 later, when the slot is empty; until then it belongs to nobody else. Core 0 finds it through a list of its own, not through the slot.
+- **Ending at any moment.** `unz_end()` is called whenever a command ends, Ctrl-C included. It marks the place, rings, and waits a moment, 1 ms at most, which is nearly always enough. Otherwise core 0's loop frees the memory later, when the slot is empty; until then it belongs to nobody else. Core 0 finds it through a list of its own, not through the slot.
 - **The fault handler** keeps the bounds of the last program that ran. The loop takes them back at the end as well, so that they never name freed memory.
 - **If core 1 is reset,** its loop can't empty the slots, so core 0 does, after the reset. Each decoder's caller is told, and the memory is freed.
 - **"Is core 1 in use?"** and the end of core 1's task count services as they count programs. `sd unmount`, `poweroff --halt` and card jobs see them.
@@ -100,16 +100,16 @@ chain of decoders, or `timectl zone install` beside all of these.
 | | KB | Where |
 |---|---|---|
 | zlib's state | 7 | SRAM, as today |
-| input 4, output twice 4 | 12 | SRAM |
+| input 4 (the service can only read it), output twice 4 | 12 | SRAM |
 | the service's stack | 1.5 | SRAM; 0.3 used (*emulator*) |
 | the runner's stack, record, answers, request | 3 | SRAM |
 | **together** | **about 24** (*estimated*) | |
 | zlib's window | 32 | PSRAM; in SRAM if PSRAM is full, as today |
 
 Today it is 7 and 32. Core 1's own 12 KB (36 before "Scripts beside programs", PR 3) come on top while nothing else runs there. The start check asks for all of it and leaves `heap_reserve()` free, as for a program. Memory of a service that is just ending
-counts as not there yet: a command that starts another one waits for it, up to 0.1 s.
+counts as not there yet.
 
-**Regions, 7 of 8:** image, code in RAM, shared read-only variables, answers, stack, block, window.
+**Regions, 7 of 8:** image, code in RAM, shared read-only variables, core 0's words with the input, stack, block, window.
 
 **No fixed variables,** so nothing is swapped, and it could run on either core one day (services.md §7). zlib's memory comes from the block: two pieces, both known before the start.
 
@@ -140,7 +140,7 @@ content into it anyway. Nothing else is within its reach.
 | a card job wants core 1 | it is refused and named, as with programs, until step 2 |
 | the card is taken out | the command ends as today, and the service with it |
 
-`ps` shows it as `unpacking`, with the user and the command it works for. It isn't killed by itself: `kill` ends the command.
+`ps` shows it as `unpacking`, with the user and the command it works for. `kill` takes the service off core 1, and the command ends with the same message.
 
 ## 6. Time
 
