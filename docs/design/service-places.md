@@ -106,7 +106,9 @@ chain of decoders, or `timectl zone install` beside all of these.
 | **together** | **about 24** (*estimated*) | |
 | zlib's window | 32 | PSRAM; in SRAM if PSRAM is full, as today |
 
-Today it is 7 and 32. Core 1's own 12 KB (36 before "Scripts beside programs", PR 3) come on top while nothing else runs there. The start check asks for all of it and leaves `heap_reserve()` free, as for a program. Memory of a service that is just ending
+*Measured* (dev-4): the service takes 26,116 bytes of SRAM and 40,964 of PSRAM, `gunzip` as a whole 36 KB of heap.
+
+Before this it was 7 and 32. Core 1's own 12 KB (36 before "Scripts beside programs", PR 3) come on top while nothing else runs there. The start check asks for all of it and leaves `heap_reserve()` free, as for a program. Memory of a service that is just ending
 counts as not there yet.
 
 **Regions, 7 of 8:** image, code in RAM, shared read-only variables, core 0's words with the input, stack, block, window.
@@ -166,6 +168,22 @@ than the limit. PR 3 measures it before anything else.
 **Not in these figures:** the copies, a busy main loop (each exchange then waits longer), and the launch of core 1. Main has a faster flash mode since, so today's column is measured again first. Web answers and `man
 install` have no estimate; both are measured.
 
+### 6.1 Measured after PR 3
+
+dev-4, 2026-12-31, main 1b24daec5 against 0a26af9a6. Unpacking: functions at equal places, three link orders with two rounds each; the ranges are over the orders.
+
+| | Main | With the service | Change |
+|---|---|---|---|
+| `gunzip` to a file | 598 to 606 KB/s | 682 to 702 KB/s | 15 % faster |
+| `gunzip -c` into `wc` | 1,405 to 1,476 KB/s | 2,017 to 2,131 KB/s | 44 % faster |
+| `tar xzf`, 30 files (still on core 0) | 409 to 423 KB/s | 412 to 416 KB/s | none seen |
+| 30 tiny files in one `gunzip`, each | 140 to 144 ms | 147 to 151 ms | 5 % slower |
+| `gunzip -c` of 5 bytes into `wc` | 5.2 to 5.9 ms | 7.9 to 10.3 ms | about 50 % slower: the start |
+| core 0's longest pass, into `wc` / to a file | 43 / 130 ms | 29 / 130 ms | one run each |
+| flash, fixed SRAM | | 4,768 and 44 bytes more | |
+
+**What other programs lose.** A program that computes gets its even share of core 1 beside the unpacking. One that uses only registers and takes 3.0 s alone takes 6.7 s beside `gunzip -c` into `wc` (2.25 times) and 5.25 s beside `gunzip` to a file (1.75 times). On main it is 1.32 times in both cases, though the program has core 1 to itself there: core 0's work slows it, by the cache or the bus.
+
 **A start** clears 24 KB of SRAM and 32 of PSRAM: about 3 ms (*worked out*). Launching core 1 when it is parked comes on top and isn't measured. On dev-4 a `zcat` of five bytes takes 5 ms in all, 7 when core 1 was parked. A command with many small files pays the start for each.
 
 ## 7. Pull requests
@@ -212,10 +230,11 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 
 ## 10. Not verified
 
-- Every time for the service. The decoder without privilege ran on both boards, but alone and not beside SOS; the exchange between the cores is worked out.
-- That 1.5 KB is enough for the service's stack with the runner's frames on it.
-- How long core 1 takes to launch.
-- That the interfaces of "Scripts beside programs" come out as described. They are agreed, not built.
+- How much of the runner's own 2 KB stack a service uses at most. A script's runner, which is the same code, used 1,140 bytes.
+- How much of the service's 1.5 KB stack it uses on a board; 0.3 KB in the emulator.
+- On a board: a reset of core 1 while a decoder works, the card taken out while it works, PSRAM full, and a pipe that says nothing for a minute. The PC tests cover the reset and full PSRAM, not the other two.
+- The fuzzer of §7.1 that plays the service. Its place is taken for now by hostile decoders (on the PC and in test builds on the board) and by tests with every size of piece.
+- What the start costs with `tar`, `unzip` and web answers, which don't use the service yet.
 
 ## 11. The review
 
