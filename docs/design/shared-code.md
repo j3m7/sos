@@ -155,7 +155,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
    The hash is over bytes that core 0 has read itself. So a mistake in the check of step 2 still can't put a user's byte into another program's part.
 4. The routine relocates the data. The program starts with r9 set.
 
-**The list of shared parts** (`src/core/parts.c`, step 3, not used by anything yet) has for each part its hash, the length of its file, its place, its users, and "being loaded" or "ready". The rules that matter most:
+**The list of shared parts** (`src/core/parts.c`) has for each part its hash, the length of its file, its place, its users, and "being loaded" or "ready". The rules that matter most:
 - **How many use a part isn't kept as a number.** The part has a list of references, one in each program's record, and "how many" is that list's length. So it can't differ from what `lslib` shows.
 - **The reference is given back together with the program's memory** (`core1_place_give()`), never by a mechanism beside it. A second release does nothing, as that reference is in no list any more.
 - **To join a part takes** the same hash, the same length of the file and the same size in memory. A path or a time is never enough.
@@ -204,6 +204,16 @@ The gate `/sys/bin/native` and the `x` bit are asked first, at each start, on a 
 - **The limit for waiting,** with a test in which the other start never ends.
 - **Privileged code writes for a program only into its data:** `box_may()` and `box_frame()` stay the only ways, with the part as code. A hostile test for each call that writes, with its target in the part, and one for a call made with the stack pointer in it. With root's programs having root's rights, this is what stands between a user and root.
 - **What `lslib` asks while it goes through the list** mustn't let the main loop run.
+
+**As built** (2026-12-31: `src/native/codeload.c` loads the code, `src/native/run_host.c` starts it):
+- **The code's memory is taken before the program's own,** so the code lies at the start of the free PSRAM and the message about missing memory says what is left beside it. Within each 8 KB of the cache's way it lies where an arena's start does (`CORE1_ARENA_AT`).
+- **A start that finds a part to compare with takes no memory for code.** If it needs some after all, as the file was replaced, it takes it then, and may fail then: "not enough memory for its code".
+- **Core 0 may read the code while core 1 still clears the program's memory.** It stops before the first block of the file that has data in it. So nothing here waits for core 1 but the data.
+- **While it is loaded, the program's table has its data alone.** Where its code will be may not be known yet. Core 1 makes the full table when core 0 says that all is loaded, before the routine runs.
+- **The wait for another start is 2 s at most,** from the first look. Then it loads its own. If the other one is done after all and has the same, one of the two is given back, as with two starts at once.
+- **The memory goes back by one hook:** `core1_place_beside()` names a function that is called once, after a place's own memory has been given back, whichever of the two ways gave it. For a place that a service brings, what the hook gets must not lie in that place's memory.
+- **No hash to be had** (the chip's block is busy and there is no memory for wolfCrypt's): the start has code of its own, not in the list.
+- **The mark that keeps a program out of the list** has its bit in the file's note (`SOS_NOTE_OWN_CODE`). It is refused today, as every unknown bit there; what it does comes with the first program that needs it.
 
 **Nothing here takes core 1 for granted** (the user, 2026-12-31: core 0's idle time may be used one day; new code that needs core 1 says why in a comment). Two copies of one program may run at the same moment, one on each core:
 - The routine has no data of its own, and all the loader knows is in the program's record and memory. Both cores see flash and PSRAM through one cache, so both see the same code.
