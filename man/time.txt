@@ -53,8 +53,8 @@ DESCRIPTION
             in it: its cache and journal are shared by all commands ('mem'
             shows them as 'ext4'). Core 1's stack (32 KB; on a Pico
             Plus 2 W 12 KB) counts if the line was the one to start core 1,
-            and there a script's own of 32 KB always. A script's memory in
-            PSRAM counts whole.
+            and there a script's own of 32 KB always, in the heap or in PSRAM.
+            A script's memory in PSRAM counts whole.
 
     'card' and 'net' are left out when there was none. Times are always in
     seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe

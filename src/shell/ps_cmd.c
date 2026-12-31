@@ -92,6 +92,10 @@ static void cells(const core1_row_t *r, cells_t *c) {
         script_opts_size_text(r->mem_bytes, c->at[MEMORY], (unsigned)cap);
     else
         snprintf(c->at[MEMORY], cap, "-");
+    if (r->slow_stack) {
+        size_t len = strlen(c->at[MEMORY]);
+        snprintf(c->at[MEMORY] + len, cap - len, " slow stack");
+    }
 }
 
 static void widen(const cells_t *c, unsigned width[COLUMNS]) {
