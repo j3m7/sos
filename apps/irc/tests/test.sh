@@ -172,6 +172,11 @@ $(spell 'later')ctrl-n ?_zed_| ctrl-o ?new show q w o r d ctrl-w ctrl-y ctrl-y e
     has "drop$l.out" "ended with 0"
     session mute "$l" mute "?logging_in ctrl-q" -p -n ann irc.example
     has "mute$l.out" "ended with 0"
+    # Ctrl-C ends it at once: logging in, with a line half typed, in the list.
+    session stop1 "$l" mute "?logging_in ctrl-c" -p -n ann irc.example
+    session stop2 "$l" "" "?logged_in $(spell hel) ctrl-c" -p -n ann irc.example
+    session stop3 "$l" "" "?logged_in ctrl-o ?conversations ctrl-c" -p -n ann irc.example
+    for i in 1 2 3; do has "stop$i$l.out" "ended with 130"; done
     local status=0
     NET=1 KEYS="?never" "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/irc$l" -n ann irc.example > "$work/refused$l" 2>&1 || status=$?
     has "refused$l" "irc.example:6697: connection refused"

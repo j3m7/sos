@@ -23,7 +23,7 @@ static int draw_error;
 
 static screen_t *shown;                         // the one on the terminal
 static int n_rows, n_cols;
-static struct { uint16_t rows, cols; uint32_t key[16]; } got;
+static struct { uint16_t rows, cols; uint32_t key[SOS_SCREEN_KEYS_MAX]; } got;
 static int n_keys, next_key;
 static unsigned char rest[3];                   // of a character's bytes
 static int n_rest;
@@ -211,7 +211,21 @@ _Static_assert((int)SOS_KEY_UP == KEY_UP && (int)SOS_KEY_PGDN == KEY_PGDN && (in
                (int)SOS_KEY_ALT_BACKSPACE == KEY_WORD_BACKSPACE && (int)SOS_KEY_CTRL_END == KEY_CTRL_END &&
                SOS_KEY_SHIFT_CTRL_END - SOS_KEY_SHIFT_UP == KEY_SHIFT_CTRL_END - KEY_SHIFT_UP, "the keys' numbers");
 
+static bool ctrl_c_ends, in_turn, interrupted;
+
+void view_ctrl_c_ends(void) { ctrl_c_ends = true; }
+bool view_interrupted(void) { return interrupted; }
+void view_ctrl_c_in_turn(bool on) { in_turn = on; }
+
+static int was_interrupted(void) {
+    interrupted = true;
+    errno = EINTR;
+    return VIEW_FAILED;
+}
+
 int view_key(screen_t *s, int ms) {
+    if (interrupted)
+        return was_interrupted();
     if (s != shown || s->row != scratch) {      // another, or the same one started again
         shown = s;
         screen_set_row(s, scratch, SCREEN_COLS_MAX);
@@ -233,6 +247,10 @@ int view_key(screen_t *s, int ms) {
             return KEYS_NONE;
         n_keys = n;
     }
+    if (ctrl_c_ends)
+        for (int i = next_key; i < (in_turn ? next_key + 1 : n_keys); i++)
+            if (got.key[i] == 0x03)
+                return was_interrupted();
     return key_of(got.key[next_key++]);
 }
 

@@ -10,7 +10,7 @@ Full screen, on a Pico Plus 2 W whose firmware has native programs and the scree
 | space | drop |
 | `p` | pause |
 | `r` | again, after the end |
-| `q` | quit |
+| `q`, Ctrl-C | quit |
 
 ## Building it on the board
 

@@ -78,6 +78,7 @@ typedef struct {
     openfiles_t *calls;                 // the program's open files
     openfiles_req_t req;                // the call being served, core 0's own copy
     bool serving;
+    uint64_t served_us, served_from;    // core 0's work on its calls until now; since when on this one (0: on none)
     progconn_t *conns;                  // the program's connections; NULL until its first (docs/design/program-net.md §2)
     uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
     uint8_t noted;                      // lines written of them, 2 at most
@@ -93,6 +94,7 @@ typedef struct {
     bool tail_ok;                       // it is all there, and nothing in it but text
     uint32_t last_len;                  // of task->last
     bool last_cut;                      // more was printed before it
+    bool had_screen;                    // it opened one: its Ctrl-C was a key
     bool words_due;                     // its last words are to be shown: settled when its screen's view stops
 #ifdef SOS_TEST_COMMANDS
     uint64_t look_us;                   // a look at its request began; 0: none is timed
@@ -381,7 +383,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
-        p->serving = p->asking = p->over_told = p->end_noted = false;
+        p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = false;
         p->line_len = p->line_at = p->tail_len = p->last_len = 0;
         p->tail_ok = true;
         p->piped = shell_input_piped(sh);
@@ -540,9 +542,26 @@ static void look_dropped(prog_t *p) { (void)p; }
 static void look_ends(prog_t *p, bool has_answer) { (void)p; (void)has_answer; }
 #endif
 
+// Its wait, and not core 0's work: for a key, a connection, a person's line.
+static bool waits_itself(const prog_t *p) {
+    return p->req.number == SOS_CALL_POLL || p->req.number == SOS_CALL_SCREEN_KEY ||
+           (p->req.number == SOS_CALL_READ && p->req.arg[0] == 0);
+}
+
+static void served_begins(prog_t *p) {
+    p->served_from = waits_itself(p) ? 0 : time_us_64();
+}
+
+static void served_ends(prog_t *p) {
+    if (p->served_from)
+        p->served_us += time_us_64() - p->served_from;
+    p->served_from = 0;
+}
+
 static void answered(prog_t *p, int32_t value, uint32_t len) {
     look_ends(p, true);
     p->task->ans = (openfiles_ans_t){ .value = value, .len = len };
+    served_ends(p);
     p->serving = false;
     __dmb();
     p->task->mail = NATIVE_ANSWERED;
@@ -690,6 +709,7 @@ static void serve_now(prog_t *p) {
         __dmb();
         p->req = p->task->req;
         p->serving = true;
+        served_begins(p);
         if (serve_own(p))
             return;
     }
@@ -708,6 +728,7 @@ static void serve_now(prog_t *p) {
     }
     look_ends(p, true);
     p->task->ans = ans;
+    served_ends(p);
     p->serving = false;
     __dmb();
     p->task->mail = NATIVE_ANSWERED;
@@ -876,6 +897,8 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->task->end == NATIVE_EXITED) {
         if (p->task->status)                    // it ran to its own end
             shell_job_failed_whole(sh);
+        if (p->task->status == 130 && p->had_screen)    // as a program ends that answers a Ctrl-C by it
+            shell_drop_rest(sh);
         return;
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
@@ -976,10 +999,11 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p)
         return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
-    bool interrupted = taskscreen_interrupted(arg);
-    if (cancel || interrupted) {
-        if (interrupted)
-            shell_printf(sh, "^C\n");
+    int key = taskscreen_ended_by(arg);
+    if (cancel || key) {
+        if (key)
+            shell_printf(sh, "^%c\n", key + '@');
+        shell_drop_rest(sh);
         return job_step(sh, arg, true);
     }
     if (p->words_due && p->last_len)
@@ -997,6 +1021,11 @@ static bool screen_waits(void *job) {
     return p && p->serving && p->req.number == SOS_CALL_POLL;
 }
 
+static uint64_t screen_served_us(void *job) {
+    const prog_t *p = prog_of(job);
+    return p ? p->served_us + (p->served_from ? time_us_64() - p->served_from : 0) : 0;
+}
+
 static const taskscreen_ops_t screen_ops = {
     .there = screen_there,
     .serve = screen_serve,
@@ -1006,6 +1035,7 @@ static const taskscreen_ops_t screen_ops = {
     .answer = screen_answer,
     .shows_dropped = screen_failed,
     .waits = screen_waits,
+    .served_us = screen_served_us,
     .then = screen_then,
 };
 
@@ -1025,7 +1055,7 @@ static bool screen_step(prog_t *p, shell_t *sh) {
     p->last_len = 0;
     p->last_cut = p->words_due = false;
     if (taskscreen_start(sh, &screen_ops, job_of(p), "native"))
-        return true;
+        return p->had_screen = true;
     answered(p, -SOS_ENOMEM, 0);
     return false;
 }

@@ -94,9 +94,11 @@ EOF
     [ "$(grep -cx "$row" "$work/out")" = 398 ]
     keys "500x220 show q" w
     [ "$(grep -cx "$row" "$work/out")" = 398 ]
-    # Without a terminal, and Ctrl-C.
+    # Ctrl-C leaves the pager; Ctrl-\, and without a terminal.
+    keys "enter ctrl-c q" t
+    [ $status = 0 ]
     keys "" t
-    [ $status = 130 ]
+    [ $status = 131 ]
     status=0
     env -u KEYS "${PYTHON:-python3}" tools/run.py .. "$work/root" "out/views$level" t > "$work/out" 2>&1 || status=$?
     [ $status = 1 ] && grep -q '^screen: ' "$work/out"

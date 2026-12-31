@@ -1011,6 +1011,8 @@ void shell_raw_pass_full(shell_t *sh);
 // For the running full-screen program: Ctrl-C ends it or what it does, so one typed behind keys that
 // still wait is given to it at once, and they are dropped. Off when it starts.
 void shell_raw_ctrl_c_first(shell_t *sh, bool on);
+// The running part of a typed line was ended by the person: the parts behind it don't run, as after a Ctrl-C.
+void shell_drop_rest(shell_t *sh);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
 // KEY_ATTACHED or KEY_RESIZED. Nothing happens if no full-screen program runs.
 void shell_raw_key(shell_t *sh, int key);

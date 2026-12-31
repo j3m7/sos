@@ -276,6 +276,8 @@ void shell_ewrite(shell_t *s, const char *buf, size_t len) {
     }
 }
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
+static int dropped_rest;
+void shell_drop_rest(shell_t *s) { (void)s; dropped_rest++; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
 
@@ -2096,13 +2098,13 @@ TEST(a_forgotten_screen_and_the_next) {
     memset(&fs, 0, sizeof fs);
     job = NULL;
     screen_open();
-    key(0x03);
+    key(0x1c);
     typeof(fs) second = fs;
     fs = first;
     screen_ends(false);                 // says that it was stopped, and leaves the Ctrl-C alone
     CHECK(!place.stop);
     fs = second;
-    CHECK(!view() && place.stop && strstr(said, "^C"));
+    CHECK(!view() && place.stop && strstr(said, "^\\"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -2110,16 +2112,16 @@ TEST(a_forgotten_screen_and_the_next) {
 
 // Every other way out gives the terminal back.
 TEST(screen_stops) {
-    // Ctrl-C, with a key asked for: nothing is answered any more.
+    // Ctrl-\, with a key asked for: nothing is answered any more.
     fresh();
     screen_open();
     core1_prints("words");
     screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
     CHECK(view());
-    key(0x03);
+    key(0x1c);
     native_poll();
     CHECK(waits() && !view() && !job);
-    CHECK(place.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
+    CHECK(place.stop && waits() && strstr(said, "^\\") && !strstr(out, "words"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -2358,6 +2360,136 @@ static int both_got(void) {
     return l[0].got | l[1].got << 4;
 }
 
+// Ctrl-C is the program's key. One it doesn't take ends it, 5 s of its own time later.
+static bool ctrl_c_ends(void) {
+    if (view())
+        return false;
+    CHECK(place.stop && !job && strstr(said, "^C") && dropped_rest == 1);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+    return true;
+}
+
+TEST(ctrl_c_is_a_key) {
+    uint32_t k[SOS_SCREEN_KEYS_MAX];
+    fresh();
+    screen_open();
+    // Asked for: it comes as any key, in its turn, and the program goes on for as long as it likes.
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
+    key('a'), key(0x03), key('b');
+    CHECK(view());
+    CHECK_EQ(answer(), 3);
+    memcpy(k, t->data + 4, 12);
+    CHECK(k[0] == 'a' && k[1] == 0x03 && k[2] == 'b');
+    now += 60000000;
+    CHECK(view());
+    // Not asked for: it waits, and is taken in time.
+    key(0x03);
+    now += 4900000;
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 60000000;
+    CHECK(view());
+    // With no room among the keys that wait it takes the last one's.
+    for (int i = 0; i < 200; i++)
+        key('x');
+    key(0x03);
+    int got_c = 0;
+    for (int n = 1; n > 0;) {
+        screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * SOS_SCREEN_KEYS_MAX, 0, NULL, 0);
+        CHECK(view());
+        n = answer();
+        memcpy(k, t->data + 4, 4 * (size_t)n);
+        for (int i = 0; i < n; i++)
+            got_c += k[i] == 0x03;
+    }
+    CHECK_EQ(got_c, 1);
+    // Behind more keys than are asked for: it waits still, and has 5 s from then.
+    for (int i = 0; i < 16; i++)
+        key('x');
+    key(0x03);
+    now += 4000000;
+    screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * 16, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 16);
+    now += 4900000;
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * 16, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 60000000;
+    CHECK(view());
+    // Never taken: not before 5 s, and more presses don't put it off.
+    said[0] = '\0';
+    dropped_rest = 0;
+    key(0x03);
+    for (int i = 0; i < 4; i++) {
+        now += 1200000;
+        key(0x03);
+        CHECK(view());
+    }
+    CHECK(!strstr(said, "^C"));
+    now += 200000;
+    CHECK(ctrl_c_ends());
+}
+
+// The time that core 0 works on its calls isn't its own: a save on a slow card is no hang. What it waits for is.
+TEST(ctrl_c_and_a_slow_call) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    screen_open();
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "text").value, 3);
+    key(0x03);
+    now += 1000000;
+    CHECK(view());
+    // A write far behind the end: the gap is filled a piece per pass, and each pass takes 2 s here.
+    CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
+    t->req = (openfiles_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 200000, 0 } };
+    t->mail = NATIVE_ASKED;
+    native_poll();
+    CHECK(answer() >= 0);
+    screen_asks(SOS_CALL_WRITE, 3, 0, "x", 1);
+    int slow = 0;
+    while (t->mail == NATIVE_ASKED && slow < 100) {
+        now += 2000000;
+        CHECK(view());
+        native_poll();
+        slow++;
+    }
+    CHECK_EQ(answer(), 1);
+    CHECK(slow > 3);
+    CHECK(view());
+    // Its own again: 1 s of it was gone.
+    now += 3900000;
+    CHECK(view());
+    now += 200000;
+    dropped_rest = 0;
+    CHECK(ctrl_c_ends());
+    // A wait for a connection that never answers, without the keys in it.
+    connects();
+    t->mail = NATIVE_NO_MAIL;
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    sos_poll_t l = { .handle = SOS_CONN_FIRST, .want = SOS_POLL_READ };
+    screen_asks(SOS_CALL_POLL, SOS_POLL_FOREVER, 0, &l, sizeof l);
+    CHECK(view());
+    said[0] = '\0';
+    key(0x03);
+    uint64_t due = fs.ops->step(fs.h, fs.self);
+    CHECK(due > now + 4900000 && due <= now + 5000000);     // it wakes for that
+    now += 5000001;
+    CHECK(!view() && place.stop && strstr(said, "^C"));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+}
+
 TEST(keys_and_connections) {
     connects();
     waits_for_both(SOS_CONN_FIRST, 0);
@@ -2437,7 +2569,7 @@ TEST(calls_are_timed) {
     tick = 1000;                        // each look at the clock
     CHECK_EQ(call(SOS_CALL_GETCWD, 100, 0, NULL).value, 2);
     tick = 0;
-    CHECK_EQ(timed("getcwd").max_us, 1000);
+    CHECK_EQ(timed("getcwd").max_us, 2000);        // one look for served_us, one at the end
     CHECK_EQ(timed("getcwd").slow, 1);
     // A write behind a gap: a look in each pass, answered in the last. A pass without a request is no look.
     CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
@@ -2795,8 +2927,8 @@ TEST(two_screens) {
     look_at(1);
     CHECK(view());
     CHECK_EQ(answer(), 1);
-    // Ctrl-C there, and the other's screen closes between it and its view's end: only the second is stopped.
-    key(0x03);
+    // Ctrl-\ there, and the other's screen closes between it and its view's end: only the second is stopped.
+    key(0x1c);
     look_at(0);
     key('q');
     CHECK(view());
@@ -2943,6 +3075,8 @@ TEST_MAIN(
     RUN(last_words_and_the_line_before);
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
+    RUN(ctrl_c_is_a_key);
+    RUN(ctrl_c_and_a_slow_call);
     RUN(two_at_once);
     RUN(all_places_taken);
     RUN(kill_with_two);

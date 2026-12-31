@@ -28,7 +28,8 @@ enum { SCREEN_BLACK = 1, SCREEN_RED, SCREEN_GREEN, SCREEN_YELLOW, SCREEN_BLUE, S
 #define SCREEN_ON(c)     ((unsigned)(c) << 8)           // the background
 
 // A key is its character (Enter '\r', Tab '\t', Backspace 0x7f or '\b', Ctrl-A 1), or one of these; a character past
-// ASCII is SCREEN_CHAR + its code point. Skip a key you don't know. Ctrl-C ends the program and never comes.
+// ASCII is SCREEN_CHAR + its code point. Skip a key you don't know. Ctrl-C comes as 0x03: answer it, by ending as a
+// rule. One that isn't taken for 5 seconds ends the program, and Ctrl-\, which never comes, ends it at once.
 enum {
     SCREEN_NO_KEY = 0,                  // the time is over
     SCREEN_UP = 0x100, SCREEN_DOWN, SCREEN_RIGHT, SCREEN_LEFT, SCREEN_HOME, SCREEN_END, SCREEN_INSERT, SCREEN_DELETE,

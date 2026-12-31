@@ -225,7 +225,8 @@ static bool show_and_keys(void) {
         }
         int k = view_key(picking ? &list.scr : &view.scr, 0);
         if (k == VIEW_FAILED) {
-            snprintf(why, sizeof why, "the screen: %s", strerror(errno));
+            if (!view_interrupted())
+                snprintf(why, sizeof why, "the screen: %s", strerror(errno));
             return false;
         }
         if (k == KEYS_NONE)
@@ -348,6 +349,7 @@ int main(int argc, char **argv) {
         perror("irc: screen");
         return 1;
     }
+    view_ctrl_c_ends();
     irc_client_init(&client, lines, sizeof lines);
     strcpy(client.s.nick, conf.nick);
     irc_view_init(&view, &client, conf.host);
@@ -382,6 +384,8 @@ int main(int argc, char **argv) {
         }
     }
     view_close();
+    if (view_interrupted())
+        return 130;
     if (why[0]) {
         fprintf(stderr, "irc: %s:%u: %s\n", conf.host, (unsigned)conf.port, why);
         if (no_secret && old)
