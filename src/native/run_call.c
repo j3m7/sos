@@ -75,7 +75,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         }
         if (!a[2])
             return answer(0);
-        return (native_look_t){ .what = NATIVE_PRINT, .at = a[1], .len = cut(a[2]) };
+        return (native_look_t){ .what = NATIVE_PRINT, .value = (int32_t)a[0], .at = a[1], .len = cut(a[2]) };
     case SOS_CALL_READ:
     case SOS_CALL_FSTAT:
     case SOS_CALL_READDIR:

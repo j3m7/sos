@@ -302,6 +302,7 @@ typedef struct {
     script_left_t left;
     script_req_t req;
     volatile uint32_t out_head;
+    volatile uint8_t out_err;       // what is in the ring is messages (stderr); changes only while it is empty
     volatile uint32_t beats;        // the script's progress, its own count: the Lua hook's calls, Python's steps
 } script_own_t;
 
@@ -349,6 +350,7 @@ void script_core1_told(script_told_t *told);
 #define script_left     (script_mine->left)
 #define script_req      (script_mine->req)
 #define script_out_head (script_mine->out_head)
+#define script_out_err  (script_mine->out_err)
 
 // The prompt's line, or its Tab, is with core 1.
 static inline bool script_repl_busy(void) {

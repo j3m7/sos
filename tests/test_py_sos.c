@@ -278,7 +278,8 @@ script_result_t script_http_put_in_place(const char *part, const char *file, scr
 
 // --- running a script --------------------------------------------------------------------------------
 
-static void write_text(void *ctx, const char *s, size_t len, bool error) {
+static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
+    const bool error = what == PY_REPORT;
     (void)ctx;
     char *to = error ? err : out;
     size_t *n = error ? &err_len : &out_len, cap = error ? sizeof(err) : sizeof(out);

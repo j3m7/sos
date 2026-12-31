@@ -63,7 +63,15 @@ static void code_may(int prot) {
         abort();
 }
 
+static bool marks;                      // `printed` says where the other file begins: 1> and 2>
+
 static void drain(void) {
+    static bool was;
+    if (marks && t.tail != t.head && (!n_printed || was != t.err)) {
+        printed[n_printed++] = t.err ? '2' : '1';
+        printed[n_printed++] = '>';
+        was = t.err;
+    }
     while (t.tail != t.head && n_printed < sizeof printed)
         printed[n_printed++] = t.out[t.tail++ % NATIVE_OUT];
 }
@@ -370,6 +378,24 @@ TEST(stops) {
     CHECK_EQ(t.head, NATIVE_OUT);
 }
 
+// What goes to file 1 and to file 2 is never in `out` together, and comes in the order it was written.
+TEST(two_files_of_output) {
+    fresh();
+    marks = true;
+    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    const uint32_t heap = t.at.heap;
+    fresh();
+    n_printed = 0;
+    call_t c[] = { { .number = SOS_CALL_WRITE, .a = { 1, heap, 3 } }, { .number = SOS_CALL_WRITE, .a = { 1, heap, 1 } },
+                   { .number = SOS_CALL_WRITE, .a = { 2, heap, 2 } }, { .number = SOS_CALL_WRITE, .a = { 1, heap, 1 } },
+                   EXIT(0) };
+    CHECK_EQ(go("hello-O2", c, 5), NATIVE_EXITED);
+    drain();
+    CHECK(n_printed == 13 && !memcmp(printed, "1>", 2) && !memcmp(printed + 6, "2>", 2) && !memcmp(printed + 10, "1>", 2));
+    CHECK_EQ(answers[2], 2);
+    marks = false;
+}
+
 TEST(damage) {
     fresh();
     spoil = true;                       // found by load_fix(): the program never starts
@@ -465,6 +491,7 @@ TEST_MAIN(
     RUN(output);
     RUN(file_calls);
     RUN(stops);
+    RUN(two_files_of_output);
     RUN(damage);
     RUN(clock_and_terminal);
     RUN(sleeps);

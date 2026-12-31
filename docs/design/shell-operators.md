@@ -143,7 +143,8 @@ a file for `2>` that can't be opened), `^C`, notices of jobs, questions, and mes
 The messages that were printed as output have moved: the usage lines of `grep`, `head`, `tail`, `wc` and `tee`,
 those of `sd` and `edit`, "unknown command" under `watch`, and what a cancelled question says. `tools/lint-messages.py`
 keeps it so. A check's result ("not served", "differ") is output, bad news or not.
-A Lua script's `io.stderr` is the same as its output today, and it gets its own way here.
+What a program writes to its error output is a message too: `io.stderr` in Lua, `sys.stderr` in Python, file 2 in a native
+program. It shares one buffer with the output, which holds only one of the two at a time, so the order is kept.
 
 `/dev/null` isn't a file on the card. The name is understood after `>`, `>>`, `2>` and `2>>`, and nowhere
 else: `cat /dev/null` says "no such file".

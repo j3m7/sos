@@ -802,7 +802,8 @@ static void drain(prog_t *p, shell_t *sh) {
     uint32_t left = out_waiting(p);
     __dmb();
     while (left) {
-        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
+        const bool err = p->task->err;              // the same for all of `left`
+        int space = (err ? shell_ewrite_space(sh) : shell_write_space(sh)) / 2;     // room for "\n" -> "\r\n"
         if (space <= 0)
             return;
         uint32_t from = p->task->tail % NATIVE_OUT, n = left;
@@ -810,7 +811,7 @@ static void drain(prog_t *p, shell_t *sh) {
             n = NATIVE_OUT - from;
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        shell_write(sh, p->task->out + from, n);
+        (err ? shell_ewrite : shell_write)(sh, p->task->out + from, n);
         note_tail(p, p->task->out + from, n);
         __dmb();
         p->task->tail += n;

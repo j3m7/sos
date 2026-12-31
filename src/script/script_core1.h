@@ -81,6 +81,8 @@ const char *script_error(void);
 
 // Into the output ring; waits while it is full, and drops the rest once a stop is asked.
 void script_print(const char *s, size_t len);
+// The same as a message, stderr's: never into a pipe or a `>` file. In order with what was printed before.
+void script_print_err(const char *s, size_t len);
 // Sleep until the clock says `until`: SCRIPT_STOPPED once a stop is asked before that. (Not looked at when
 // the time has come: a caller that cares asks again.)
 script_result_t script_wait_until(uint64_t until);

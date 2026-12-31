@@ -47,7 +47,7 @@ typedef struct file {
 // The files are the registry's, so what a lost one holds can still be written; a handle only points there.
 typedef struct {
     file_t *f;                              // NULL: closed, or not needed yet (std)
-    enum { A_FILE, STDIN, STDOUT } std;     // STDOUT: io.stderr too, there is one output
+    enum { A_FILE, STDIN, STDOUT, STDERR } std;
 } handle_t;
 
 static const char *const defaults[] = {"input", "output"};     // their addresses are the registry's keys
@@ -197,10 +197,14 @@ static handle_t *handle_at(lua_State *L, int arg) {
     return h;
 }
 
+static const char *std_name(const handle_t *h) {
+    return h->std == STDIN ? "stdin" : h->std == STDOUT ? "stdout" : "stderr";
+}
+
 // A standard stream gets a buffer at its first use here: most scripts never read from one.
 static file_t *file_of(lua_State *L, handle_t *h) {
     if (!h->f) {
-        h->f = new_file(L, h->std == STDIN ? "stdin" : "stdout");
+        h->f = new_file(L, std_name(h));
         h->f->fd = -1;
         h->f->reads = h->std == STDIN;
     }
@@ -253,7 +257,7 @@ static int f_lost(lua_State *L) {
 static int f_tostring(lua_State *L) {
     handle_t *h = luaL_checkudata(L, 1, HANDLE);
     if (h->f || h->std)
-        lua_pushfstring(L, "file (%s)", h->f ? h->f->name : h->std == STDIN ? "stdin" : "stdout");
+        lua_pushfstring(L, "file (%s)", h->f ? h->f->name : std_name(h));
     else
         lua_pushliteral(L, "file (closed)");
     return 1;
@@ -638,11 +642,11 @@ static int f_write(lua_State *L) {
     handle_t *h = handle_at(L, 1);
     int32_t e = 0;
     int last = lua_gettop(L);
-    if (h->std == STDOUT) {
+    if (h->std == STDOUT || h->std == STDERR) {
         for (int i = 2; i <= last; i++) {
             size_t len;
             const char *s = luaL_checklstring(L, i, &len);
-            script_print(s, len);
+            (h->std == STDERR ? script_print_err : script_print)(s, len);
         }
         lua_settop(L, 1);
         return 1;
@@ -922,7 +926,7 @@ void lua_file_push(lua_State *L, void (*stop)(lua_State *L)) {
     luaL_newlib(L, io);
     add_stream(L, "stdin", STDIN, 0);
     add_stream(L, "stdout", STDOUT, 1);
-    add_stream(L, "stderr", STDOUT, -1);
+    add_stream(L, "stderr", STDERR, -1);
 }
 
 bool lua_file_end(lua_State *L, char *why, size_t cap) {

@@ -3102,6 +3102,39 @@ static int write_space(shell_t *sh);
 // (chain_step()): it waits only if it says so (shell_job_wait_room()).
 #define SHORT_ROOM 256
 
+// The room of a background job's ring; none pauses it.
+static int bg_space(shell_t *sh) {
+    size_t room = bg_room(sh, sh->jobs.cur);
+    if (!room)
+        sh->jobs.cur->paused = true;     // until it writes after all (bg_put())
+    if (room < RING_STEP)
+        sh->jobs.cur->low_room = true;   // and if it then writes nothing: paused (bg_step())
+    return room < SHELL_JOB_RING ? (int)room : SHELL_JOB_RING;
+}
+
+// By the ways shell_ewrite() goes.
+int shell_ewrite_space(shell_t *sh) {
+    if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
+        return SHELL_ROOM_MAX;
+    if (routed(sh)) {
+        shell_sub_t *s = sh->job.route;
+        sub_leave(sh, s);
+        int n = shell_ewrite_space(sh);
+        sub_enter(sh, s);
+        return n;
+    }
+    const pipeline_t *p = &sh->job.pipe;
+    if (p->buf && ((p->sink == PIPE_SINK_PAGER && (!p->paging || p->capturing)) ||
+                   (p->sink == PIPE_SINK_CAPTURE && p->capturing)))
+        return SHELL_ROOM_MAX;
+    if (bg_holds(sh))
+        return bg_space(sh);
+    if (!sh->io->write_space)
+        return SHELL_ROOM_MAX;
+    int n = sh->io->write_space(sh->ctx);
+    return n > 0 ? n : 0;
+}
+
 int shell_write_space(shell_t *sh) {
     int n = write_space(sh);
     chain_cmd_t *m = chain_cur(sh);
@@ -3130,14 +3163,8 @@ static int write_space(shell_t *sh) {
         return route_space(sh);
     // A background job's terminal output: its ring's room, with what the ring may still grow
     // (jobs.md §3.2); 0 pauses the job. A `> path` line is sized as in the foreground.
-    if (bg_holds(sh) && !(sh->job.pipe.to_file && to_pipe(sh))) {
-        size_t room = bg_room(sh, sh->jobs.cur);
-        if (!room)
-            sh->jobs.cur->paused = true;     // until it writes after all (bg_put())
-        if (room < RING_STEP)
-            sh->jobs.cur->low_room = true;   // and if it then writes nothing: paused (bg_step())
-        return room < SHELL_JOB_RING ? (int)room : SHELL_JOB_RING;
-    }
+    if (bg_holds(sh) && !(sh->job.pipe.to_file && to_pipe(sh)))
+        return bg_space(sh);
     if (!sh->io->write_space)
         return SHELL_ROOM_MAX;
     // `> path`: the output goes to the card, not the channel, so a slow client doesn't slow it.

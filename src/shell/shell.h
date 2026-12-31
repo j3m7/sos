@@ -1019,6 +1019,8 @@ bool shell_has_terminal(shell_t *sh);
 // The same of the session a background job belongs to: can `fg` bring the job before a person?
 bool shell_session_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
+// The same for messages (shell_ewrite()): the terminal's room though the output goes into a pipe or a file.
+int shell_ewrite_space(shell_t *sh);
 
 // For commands outside shell.c: true for a root shell (shell_require_root()) or on the serial
 // console (shell_require_console(); only what sets a board up or brings it back, §8.2), else

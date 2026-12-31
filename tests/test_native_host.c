@@ -262,6 +262,17 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     }
 }
 int shell_write_space(shell_t *s) { (void)s; return space; }
+static int err_space = 4096;        // the terminal's, for messages
+static char err_out[4096];
+int shell_ewrite_space(shell_t *s) { (void)s; return err_space; }
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    (void)s;
+    size_t n = strlen(err_out);
+    if (len < sizeof err_out - n) {
+        memcpy(err_out + n, buf, len);
+        err_out[n + len] = '\0';
+    }
+}
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
@@ -1140,6 +1151,36 @@ TEST(files_of_a_stopped_one) {
         CHECK(strstr(logged, "/prog: a file it left open: "));
         job = NULL;
     }
+}
+
+// What a program writes to file 2 is a message, given out by the terminal's room and not the pipe's.
+TEST(messages) {
+    fresh();
+    native("native /prog");
+    loaded();
+    err_out[0] = '\0';
+    space = 0;                          // what reads the pipe is slow
+    t->err = true;
+    core1_prints("no such file\n");
+    CHECK(step(false));
+    CHECK(!strcmp(err_out, "no such file\n") && !strstr(out, "no such"));
+    CHECK_EQ(t->tail, t->head);
+    core1_prints("again\n");
+    space = 4096;
+    err_space = 0;
+    CHECK(step(false));
+    CHECK(!strstr(err_out, "again") && !strstr(out, "again"));
+    err_space = 4096;
+    CHECK(step(false));
+    CHECK(strstr(err_out, "again\n") != NULL);
+    t->err = false;
+    core1_prints("result\n");
+    CHECK(step(false));
+    CHECK(strstr(out, "result\n") && !strstr(err_out, "result"));
+    core1_ends(NATIVE_EXITED, 0);
+    for (int i = 0; i < 5 && job; i++)
+        step(false);
+    CHECK_EQ(ends, 1);
 }
 
 TEST(much_output) {
@@ -2568,6 +2609,7 @@ TEST_MAIN(
     RUN(user_del_and_a_second_start);
     RUN(files);
     RUN(files_of_a_stopped_one);
+    RUN(messages);
     RUN(much_output);
     RUN(lines_from_a_person);
     RUN(a_question_waits_for_the_output);

@@ -50,23 +50,30 @@ static bool wait_for(core1_place_t *p, const native_task_t *t, native_stage_t st
     return t->stage == stage;
 }
 
+// Not now: `out` is full, or holds what went to the other file.
+static bool must_wait(const native_task_t *t, bool err) {
+    uint32_t used = t->head - t->tail;
+    return used == NATIVE_OUT || (used && err != t->err);
+}
+
 // All of it, waiting for room; false when a stop came.
-static bool print(core1_place_t *p, native_task_t *t, const char *s, uint32_t n) {
+static bool print(core1_place_t *p, native_task_t *t, const char *s, uint32_t n, bool err) {
     while (n) {
-        uint32_t room = NATIVE_OUT - (t->head - t->tail);
-        if (!room) {
+        if (must_wait(t, err)) {
             p->waits++;
             p->waiting = CORE1_WAIT_OUTPUT;
             __dmb();                    // (as above)
-            while (t->head - t->tail == NATIVE_OUT && !core1_place_leaves(p))
+            while (must_wait(t, err) && !core1_place_leaves(p))
                 core1_place_wait(p, UINT64_MAX);
             p->waiting = CORE1_WAIT_NONE;
             if (core1_place_leaves(p))
                 return false;
             continue;
         }
+        uint32_t room = NATIVE_OUT - (t->head - t->tail);
         if (room > n)
             room = n;
+        t->err = err;
         __dmb();                        // core 0's reads of what was there ended before its `tail`
         for (uint32_t i = 0; i < room; i++)
             t->out[(t->head + i) % NATIVE_OUT] = s[i];
@@ -209,7 +216,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
         bool stopped = false;
         switch (w.what) {
         case NATIVE_PRINT:
-            stopped = !print(p, t, (const char *)(uintptr_t)w.at, w.len);
+            stopped = !print(p, t, (const char *)(uintptr_t)w.at, w.len, w.value == 2);
             w.value = (int32_t)w.len;
             break;
         case NATIVE_ASK:
