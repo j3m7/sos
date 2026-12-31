@@ -18,9 +18,19 @@ static long size_of(const char *path) {
     return stat(path, &st) ? -1 : (long)st.st_size;
 }
 
+// On a board SOS opens no file that is being written a second time: said here, not found out by the next call.
+static FILE *opened(const char *path, const char *how) {
+    FILE *f = fopen(path, how);
+    if (!f) {
+        printf("%s, \"%s\": not opened, errno %d\n", path, how, errno);
+        exit(9);
+    }
+    return f;
+}
+
 // Streams left open: all their data is in the files afterwards.
 static int leave(int by_exit) {
-    FILE *a = fopen("a", "w"), *b = fopen("b", "w"), *c = fopen("c", "w"), *gone = fopen("gone", "w");
+    FILE *a = opened("a", "w"), *b = opened("b", "w"), *c = opened("c", "w"), *gone = opened("gone", "w");
     FILE *d = fdopen(open("d", O_WRONLY | O_CREAT | O_TRUNC, 0644), "w");
     fwrite("result", 1, 6, a);
     fclose(gone);
@@ -42,26 +52,27 @@ static void full(void) {
     static char x[400];
     static const int N[] = {1, 100, 255, 400};
     for (int i = 0; i < 4; i++) {
-        FILE *f = fopen("full", "w");
+        FILE *f = opened("full", "w");
         fwrite(x, 1, (size_t)N[i], f);
         errno = 0;
         int r = fclose(f);
         printf("%d: %d %d\n", N[i], r, errno == ENOSPC || i == 3);
     }
-    FILE *f = fopen("full", "w");
+    FILE *f = opened("full", "w");
     fprintf(f, "key=%s", "value");
     printf("fflush %d", fflush(f));
     printf(" %d\n", !!ferror(f));
     fseek(f, 0, SEEK_SET);
     fputs("k", f);
     printf("fseek %d\n", fseek(f, 0, SEEK_SET));
-    f = fopen("full", "w");
+    fclose(f);
+    f = opened("full", "w");
     setvbuf(f, NULL, _IONBF, 0);
     for (int i = 0; i < 2; i++) {
         int failed = fprintf(f, "%d", 5) < 0;
         printf("fprintf %d %d\n", failed, !!ferror(f));
     }
-    f = fopen("fine", "w");
+    f = opened("fine", "w");
     fprintf(f, "key=%s", "value");
     printf("fclose %d\n", fclose(f));
 }
@@ -69,7 +80,7 @@ static void full(void) {
 // 300 bytes in lines, in one piece, in two, or as bytes without a buffer, and whether anything said that they aren't all there.
 static void pieces(char how) {
     static char all[300], own[158];     // musl keeps 8 bytes of a buffer for ungetc()
-    FILE *f = fopen("pieces", "w");
+    FILE *f = opened("pieces", "w");
     for (int i = 0; i < 100; i++)
         sprintf(all + (size_t)i * 3, "%02d%c", i, i < 99 ? '\n' : '\0');
     all[299] = '\n';
@@ -101,7 +112,7 @@ static void pieces(char how) {
 // The standard streams get other files, and a full file's stream one with room.
 static void reopen(void) {
     char line[20] = "";
-    FILE *f = fopen("a", "w");
+    FILE *f = opened("a", "w");
     fputs("from a\n", f);
     f = freopen("full", "w", f);
     fputs("lost", f);
@@ -140,7 +151,7 @@ static void order(void) {
 static void closed(void) {
     printf("line\n");
     int out = fclose(stdout), in = fclose(stdin);
-    FILE *f = fopen("a", "w");
+    FILE *f = opened("a", "w");
     int again = freopen("none/x", "w", f) == NULL;
     fprintf(stderr, "%d %d %d\n", out, in, again);
     fprintf(stderr, "%d\n", freopen("none/x", "w", stderr) == NULL && fprintf(stderr, "x\n") < 0 && ferror(stderr));

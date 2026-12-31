@@ -77,10 +77,13 @@ static int on_path(int number, const char *path, int c, int d) {
 #define ASIDE (-1)
 
 static struct {
-    char *path;             // set: only read, can be put aside
+    char *path;             // set: only read, can be put aside; or `gone`
     int number;             // SOS's, or ASIDE
     unsigned short open;    // how often it's to be closed; 0: a free place
     unsigned used;          // `clock_` at its last use
+    int flags;              // open()'s
+    char append;            // O_APPEND came later, by fcntl(): SOS doesn't know
+    char gone;              // the path was removed while the file was open, which SOS refuses: close() does it
     off_t at;               // while aside, with what the file was then
     sos_stat_t was;
 } files[FILES];
@@ -89,7 +92,7 @@ static unsigned clock_;
 static int put_aside(void) {
     int old = -1;
     for (int i = 3; i < FILES; i++)
-        if (files[i].open && files[i].path && files[i].number != ASIDE &&
+        if (files[i].open && files[i].path && !files[i].gone && files[i].number != ASIDE &&
             (old < 0 || clock_ - files[i].used > clock_ - files[old].used))
             old = i;
     if (old < 0)
@@ -161,6 +164,8 @@ int open(const char *path, int flags, ...) {
     files[fd].number = r;
     files[fd].open = 1;
     files[fd].used = ++clock_;
+    files[fd].flags = flags & (O_WRONLY | O_RDWR | O_APPEND);
+    files[fd].append = files[fd].gone = 0;
     // Without memory for the path it stays open. No program changes its directory, so a relative one will do.
     files[fd].path = flags == O_RDONLY ? strdup(path) : NULL;
     return fd;
@@ -183,11 +188,15 @@ __attribute__((visibility("hidden"))) int __dup3(int fd, int to, int flags) {
     (void)flags;
     if (fd < 3 || fd >= FILES || !files[fd].open || to < 0 || to >= FILES)
         return result(-EBADF);
-    if (to < 3 || files[to].open)
+    unsigned short copies = files[to].open;     // dup()'s have the same number: the new file is theirs too
+    if (copies)
+        files[to].open = 1;
+    if (to < 3 || copies)
         close(to);
     files[to] = files[fd];
-    files[to].open = 1;
+    files[to].open = copies ? copies : 1;
     files[fd].path = NULL;
+    files[fd].gone = 0;
     files[fd].number = ASIDE;
     return to;
 }
@@ -201,11 +210,23 @@ int close(int fd) {
         return result(-EBADF);
     if (--files[fd].open)
         return 0;
-    free(files[fd].path);
-    files[fd].path = NULL;
     int number = files[fd].number;
     files[fd].number = ASIDE;
-    return number == ASIDE ? 0 : result(call(SOS_CALL_CLOSE, number, 0, 0, 0));
+    int r = number == ASIDE ? 0 : call(SOS_CALL_CLOSE, number, 0, 0, 0);
+    if (files[fd].gone)
+        call(SOS_CALL_UNLINK, (int)files[fd].path, (int)strlen(files[fd].path), 0, 0);
+    files[fd].gone = 0;
+    free(files[fd].path);
+    files[fd].path = NULL;
+    return result(r);
+}
+
+// The file that was opened last is `path`, which SOS doesn't remove while it is open: it goes with it (tmpfile()).
+__attribute__((visibility("hidden"))) int __gone_at_close(const char *path) {
+    for (int i = 3; i < FILES; i++)
+        if (files[i].open && files[i].used == clock_ && !files[i].path && (files[i].path = strdup(path)))
+            return files[i].gone = 1;
+    return 0;
 }
 
 static int on_file(int number, int fd, int b, int c, int d) {
@@ -228,6 +249,10 @@ ssize_t read(int fd, void *to, size_t n) {
 // All of it: a call moves 4096 bytes at most, and callers seldom expect a short write.
 ssize_t write(int fd, const void *from, size_t n) {
     size_t done = 0;
+    if (fd >= 0 && fd < FILES && files[fd].append) {
+        off_t at = 0;
+        on_file(SOS_CALL_LSEEK, fd, (int)&at, SEEK_END, 0);
+    }
     do {
         int r = on_file(SOS_CALL_WRITE, fd, (int)from + (int)done, (int)(n - done), 0);
         if (r < 0 && !done)
@@ -269,7 +294,7 @@ int stat(const char *path, struct stat *to) {
 int lstat(const char *path, struct stat *to) { return stat(path, to); }
 
 int fstat(int fd, struct stat *to) {
-    if (fd >= 0 && fd < 3) {            // the terminal, or a pipe
+    if (fd >= 0 && fd < 3 && number_of(fd) == fd && !files[fd].open) {      // the terminal, or a pipe
         memset(to, 0, sizeof *to);
         to->st_mode = isatty(fd) ? S_IFCHR | 0600 : S_IFIFO | 0600;
         return 0;
@@ -278,10 +303,25 @@ int fstat(int fd, struct stat *to) {
     return stat_done(on_file(SOS_CALL_FSTAT, fd, (int)&s, sizeof s, 0), &s, to);
 }
 
-// Only what the library's fdopen() asks: whether the file is open.
+// How a file was opened, and whether every write goes to its end. No program starts another: FD_CLOEXEC says nothing.
 int fcntl(int fd, int what, ...) {
-    struct stat st;
-    return what == F_GETFL ? fstat(fd, &st) : result(-EINVAL);
+    va_list ap;
+    int n = number_of(fd);
+    if (n < 0)
+        return result(n);
+    switch (what) {
+    case F_GETFD:
+    case F_SETFD:
+        return 0;
+    case F_GETFL:
+        return files[fd].open ? files[fd].flags | (files[fd].append ? O_APPEND : 0) : O_RDWR;
+    case F_SETFL:
+        va_start(ap, what);
+        files[fd].append = (va_arg(ap, int) & O_APPEND) && !(files[fd].flags & O_APPEND);
+        va_end(ap);
+        return 0;
+    }
+    return result(-EINVAL);
 }
 
 char *getcwd(char *to, size_t size) {
@@ -498,6 +538,11 @@ void *sbrk(intptr_t more) {
 // --- the start and the end ---
 
 __attribute__((noreturn)) void _exit(int status) {
+    for (int i = 0; i < FILES; i++)
+        if (files[i].gone) {
+            files[i].open = 1;
+            close(i);
+        }
     for (;;)
         call(SOS_CALL_EXIT, status, 0, 0, 0);
 }

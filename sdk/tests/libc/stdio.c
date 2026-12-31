@@ -6,6 +6,7 @@
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <float.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static uint32_t sum, seed = 1;
@@ -178,6 +180,13 @@ static void streams(void) {
     char *mem = NULL; size_t size = 0; f = open_memstream(&mem, &size); fprintf(f, "%s %d", "in memory", 1); fflush(f); printf("%d %s", (int)size, mem);
     for (int i = 0; i < 500; i++) fputs("more ", f); fclose(f); printf(" %d %d\n", (int)size, (int)strlen(mem)); free(mem);
     f = fmemopen("a line\nand more", 15, "r"); printf("%s", fgets(out, 40, f)); printf("%s", fgets(out, 40, f)); printf(" %d\n", fgetc(f)); fclose(f);
+    int fd = open("f", O_WRONLY | O_CREAT | O_TRUNC, 0644); dprintf(fd, "0123456789"); lseek(fd, 0, SEEK_SET);
+    f = fdopen(fd, "a"); fputs("END", f); fflush(f); lseek(fd, 2, SEEK_SET); fputs("+", f); printf("%d ", !!(fcntl(fd, F_GETFL) & O_APPEND)); fclose(f);
+    f = fopen("f", "r"); printf("%s ", fgets(out, 40, f)); f = freopen(NULL, "rb", f); if (f) rewind(f); printf("%d %s\n", !!f, f && fgets(out, 40, f) ? out : "-"); if (f) fclose(f);
+    int fine = 0; for (int i = 0; i < 20; i++) { int a = open("f", O_RDWR), d = dup(a); f = freopen("f", "r+", fdopen(a, "r+")); fine += f && !fclose(f) && !close(d); if (!f) close(d); }
+    printf("%d\n", fine);
+    struct stat st; f = freopen("f", "r", stdin); printf("%d %d", !!f, fstat(0, &st)); printf(" %d %d", !!S_ISREG(st.st_mode), (int)st.st_size); fclose(stdin); printf(" %d\n", fstat(0, &st));
+    unlink("f");
     f = tmpfile(); if (f) { fputs("tmp", f); rewind(f); printf("%s\n", fgets(out, 10, f)); fclose(f); } else printf("no tmpfile %d\n", errno);
     dprintf(1, "%s", ""); fflush(stdout); dprintf(1, "dprintf %d\n", 1);
 }

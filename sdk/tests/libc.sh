@@ -98,6 +98,10 @@ for level in -O0 -O2; do
         ends "$part" "${PYTHON:-python3}" "$PWD/tools/run.py" "$sos" "$work/root" "$PWD/out/ends$level" > "$work/sos$level"
         diff "$work/pc" "$work/sos$level" && echo "ends, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
     done
+    # On a terminal: a line is out when it ends, stderr at once, and what asks for a line before it waits.
+    (cd "$work/root" && python3 -I "$sos/sdk/tests/typed.py" Ann "$work/ends" order) > "$work/pc"
+    python3 -I tests/typed.py Ann "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/ends$level" order > "$work/sos$level"
+    diff "$work/pc" "$work/sos$level" && echo "ends, $level, order: $(wc -l < "$work/pc") lines agree" || failed=1
     # <what it is to say> <what is to be in the file, a command> <variables...> <how it writes>
     card() {
         local want=$1 file=$2 how=${*: -1} said

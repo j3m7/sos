@@ -19,7 +19,9 @@ objects=()
 for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S; do
     [ "$c" = libc/sos.c ] && continue               # out/sos.o, in every program
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
-    "$tcc/armv8m-tcc" "${flags[@]}" -c "$c" -o "$o"
+    text=()
+    case $c in ../src/*) text=(-Dsnprintf=__zone_no_text) ;; esac       # libc/zone.c
+    "$tcc/armv8m-tcc" "${flags[@]}" "${text[@]}" -c "$c" -o "$o"
     objects+=("$o")
 done
 # musl's functions, one object each: a program gets those it uses.

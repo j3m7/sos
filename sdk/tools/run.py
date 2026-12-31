@@ -396,6 +396,10 @@ class Program:
         self.uc.mem_write(at, data)
         return len(data)
 
+    @staticmethod
+    def same(fd, path):
+        return os.path.exists(path) and os.path.samestat(os.fstat(fd), os.stat(path))
+
     def fd(self, n):
         if n not in self.files:
             raise OSError(9, "")
@@ -461,6 +465,8 @@ class Program:
             os.stat(path(a[0], a[1]))
             return 0 if os.access(path(a[0], a[1]), a[2]) else -13
         if n in (9, 11, 12, 13):
+            if n == 9 and any(self.same(fd, path(a[0], a[1])) for fd in self.files.values()):
+                return -16              # SOS removes no file that is open
             {9: os.unlink, 11: lambda p: os.mkdir(p, a[2]), 12: os.rmdir, 13: lambda p: os.chmod(p, a[2])}[n](path(a[0], a[1]))
             return 0
         if n == 10:

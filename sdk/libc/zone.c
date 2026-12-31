@@ -73,3 +73,12 @@ int __tzname_to_isdst(const char *restrict *s) {
         ++*s;
     return -1;
 }
+
+// In the firmware's two files there are functions that write times and offsets as text, which nothing here calls. Their snprintf()
+// is this one (tools/libc.sh), as the real one would bring printf() into every program that asks for the local time.
+__attribute__((visibility("hidden"))) int __zone_no_text(char *to, size_t n, const char *format, ...) {
+    (void)format;
+    if (n)
+        *to = '\0';
+    return 0;
+}
