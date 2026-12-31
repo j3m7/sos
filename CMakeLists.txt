@@ -1216,7 +1216,7 @@ if (SOS_TEST_COMMANDS)
     # §9, phase 2). Only the Plus 2 W has the memory protection it needs.
     if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
         # And `core1 user`: the same for the box a script's interpreter runs in (script-box.md).
-        set(BOX_SOURCES src/native/box.c src/native/box_progs.c src/native/box_user.c)
+        set(BOX_SOURCES src/native/box.c src/native/box_progs.c src/native/box_user.c src/files/unz_wrong.c)
         if (NOT SOS_FEATURE_NATIVE)
             list(APPEND BOX_SOURCES src/native/box_check.c)
         endif()

@@ -16,6 +16,7 @@
 #include "files/unz.h"
 #include "files/unz_apart.h"
 #include "files/unz_pair.h"
+#include "files/unz_wrong.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -75,6 +76,9 @@ void core1_user_room(uint32_t taken) {
     while (*u->taken(u->mem) == taken)
         back();
     f->place.waiting = CORE1_WAIT_NONE;
+    f->used += 500;                     // one that is back at once computes, and its turn ends some time
+    if (!rnd(4))
+        back();
 }
 static void core1_turns_(unsigned n) {
     while (n--)
@@ -385,6 +389,34 @@ TEST(services_that_do_wrong) {
     free(in.data);
 }
 
+// Those that the board's test builds have too. With one decoder for several files the next has another number, so the rest of
+// them is not what it was: after a reset too the command ends.
+TEST(wrong_numbers_and_the_like) {
+    blob_t in = load("text.txt.gz");
+    for (const unz_wrong_t *w = unz_wrongs; w->name; w++)
+        for (unsigned resets = 0; w->yields && resets < 4; resets++)
+            for (unsigned n = 0; n < 20; n++) {
+                unz_t u;
+                blob_t out = {0};
+                CHECK(unz_wrong_set(w->name));
+                CHECK(unz_init_apart(&u, &sh, "gunzip"));
+                for (unsigned i = 0; i < resets; i++) {
+                    core1_turns_(rnd(2));
+                    if (!unz_reset(&u))
+                        break;
+                }
+                const char *why = u.error ? u.error : whole(&u, &in, &out);
+                if (!why || strcmp(why, UNZ_STOPPED))
+                    fprintf(stderr, "%s after %u resets: %s, %zu bytes\n", w->name, resets, why ? why : "fine", out.len);
+                CHECK(why && !strcmp(why, UNZ_STOPPED));
+                unz_end(&u);
+                CHECK_EQ(live, 0);
+                free(out.data);
+            }
+    CHECK(unz_wrong_set("right") && !unz_wrong && !unz_wrong_set("nonsense"));
+    free(in.data);
+}
+
 TEST(a_slow_core_1_is_no_fault) {       // it has only little of its time
     unz_t u;
     CHECK(unz_init_apart(&u, &sh, "gunzip"));
@@ -416,6 +448,7 @@ TEST_MAIN(
     RUN(ended_at_any_moment);
     RUN(what_it_needs_isnt_there);
     RUN(services_that_do_wrong);
+    RUN(wrong_numbers_and_the_like);
     RUN(a_slow_core_1_is_no_fault);
     RUN(the_row_for_ps);
 )

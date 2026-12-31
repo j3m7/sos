@@ -19,15 +19,12 @@
 #include "core/heaptag.h"
 #include "core/runid.h"
 #include "files/unz_pair.h"
+#include "files/unz_wrong.h"
 #include "shell/shell.h"
 
 #define SERVICE_STACK 1536u
 
-typedef struct {                        // the service's block: its own to write
-    const unz_told_t *told;
-    void *window;
-    unz_says_t says;
-} block_t;
+typedef unz_block_t block_t;
 
 // Core 0's part, in the memory the service can't reach, as the runner's record of it.
 struct unz_apart {
@@ -126,6 +123,10 @@ bool unz_init_apart(unz_t *u, const struct shell *sh, const char *cmd) {
     b->window = mem->arena;
     struct unz_apart *a = core1_place_priv(p);
     a->user = (core1_user_t){.entry = service, .arg = b, .mem = mem, .taken = words};
+#ifdef SOS_BOX_TEST
+    if (unz_wrong)
+        a->user.entry = unz_wrong->fn;
+#endif
     a->place = p;
     a->uid = shell_uid(sh);
     a->shell = sh;

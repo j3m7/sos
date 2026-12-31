@@ -10,6 +10,7 @@
 #include "core/core1_places.h"
 #include "core/core1_user.h"
 #ifdef SOS_BOX_TEST
+#include "files/unz_wrong.h"
 #include "native/box.h"
 #include "native/box_user.h"
 #endif
@@ -49,6 +50,16 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
+#if defined(CORE1_USER) && defined(SOS_BOX_TEST)
+    if (argc == 3 && !strcmp(argv[1], "unpack") && unz_wrong_set(argv[2]))      // the decoder for the next commands
+        return;
+    if (argc == 2 && !strcmp(argv[1], "unpack")) {
+        for (const unz_wrong_t *w = unz_wrongs; w->name; w++)
+            shell_printf(sh, "%s ", w->name);
+        shell_printf(sh, "right\n");
+        return;
+    }
+#endif
 #if defined(SOS_TEST_COMMANDS) && defined(CORE1_MPU)
     if (argc == 2 && !strcmp(argv[1], "places")) {      // for tools/board/beside.py
         core1_part_t part;
@@ -80,6 +91,6 @@ void core1_command(shell_t *sh, int argc, char **argv) {
     }
 #endif
     (void)argc, (void)argv;
-    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user  (testing; what runs: 'ps')\n");
+    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user|unpack  (testing; what runs: 'ps')\n");
     shell_job_misused(sh);
 }

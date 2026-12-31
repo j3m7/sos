@@ -21,8 +21,9 @@ FIGURES = [
     ("unpack.file", "KB/s", "higher", "`gunzip` of a text file, to a file"),
     ("unpack.pipe", "KB/s", "higher", "`gunzip -c` of it into `wc`"),
     ("unpack.tar", "KB/s", "higher", "`tar xzf` of 30 files"),
+    ("unpack.tiny", "ms", "lower", "`gunzip -c` of 5 bytes into `wc`: what a start costs"),
 ]
-SIZE, FILES, LINE = 560 * 1024, 30, 80
+SIZE, FILES, LINE, TINY = 560 * 1024, 30, 80, 10
 
 
 def archives():
@@ -48,7 +49,7 @@ def run(b):
     text, packed, tgz = archives()
     want = hashlib.sha256(text).hexdigest()
     puts = []
-    for name, data in (("un.txt.gz", packed), ("un.tgz", tgz)):
+    for name, data in (("un.txt.gz", packed), ("un.tgz", tgz), ("un5.gz", gzip.compress(b"tiny\n", mtime=0))):
         path = os.path.join(b.tmp, name)
         with open(path, "wb") as f:
             f.write(data)
@@ -69,6 +70,14 @@ def run(b):
                                check=lambda o: "gave an error" if "tar: " in o else None))
     if want not in b.out(f"cat {top}/un/f*.txt | sha256sum", 120):
         b.fail(["unpack.tar"], "the files' hash differs")
+    line = "; ".join([f"gunzip -c {top}/un5.gz | wc"] * TINY)
+
+    def tiny():
+        secs, out = b.run(line)
+        if out.count("\n") != TINY - 1:
+            raise benchlib.Failed("gunzip: not all of them", out[-300:])
+        return secs * 1000 / TINY
+    b.add("unpack.tiny", b.repeat(tiny))
     b.out(f"rm -r {top}/un", 60)
-    for name in ("un.txt", "un.txt.gz", "un.tgz"):
+    for name in ("un.txt", "un.txt.gz", "un.tgz", "un5.gz"):
         b.out(f"rm {top}/{name}")

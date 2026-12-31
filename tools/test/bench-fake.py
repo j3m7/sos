@@ -48,6 +48,8 @@ class Shell:
         return os.path.join(self.root, path.lstrip("/"))
 
     def line(self, line):
+        if "; " in line:
+            return "".join(self.line(one) for one in line.split("; "))
         target = None
         if " > " in line:
             line, target = line.rsplit(" > ", 1)
