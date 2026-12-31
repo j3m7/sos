@@ -6,7 +6,7 @@ Cortex-M33 (Python's `unicorn` package), loaded by the firmware's own loader. It
 <directory>, which is its "/" and where it starts. For trying the C library, not the box: the emulator
 checks no memory protection, and calls the firmware refuses may work here. A file in two parts has them
 36 KB apart, further than on a board, which shows an address taken from the wrong one. With MEM_SHOW set it says at the end
-how much memory was touched.
+how much memory was touched. With DCP set the program has the double-precision coprocessor, a model of it (dcp.py), and stderr says at the end how many of its instructions ran.
 With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
@@ -32,7 +32,10 @@ import time
 from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_INTR, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
 from unicorn import arm_const as A
 
+import dcp
+
 BASE, SIZE = 0x11000000, int(os.environ.get("MEM", 1 << 20))     # MEM: the arena in bytes, as native -m
+REGS = [getattr(A, f"UC_ARM_REG_R{i}") for i in range(13)] + [A.UC_ARM_REG_SP, A.UC_ARM_REG_LR]
 O_KNOWN = 0o3 | 0o100 | 0o200 | 0o1000 | 0o2000
 
 
@@ -109,8 +112,9 @@ class Program:
             table_words.append(0)
         uc.mem_write(top, struct.pack(f"<{words}I", *table_words) + block)
         uc.reg_write(A.UC_ARM_REG_CPACR if hasattr(A, "UC_ARM_REG_CPACR") else A.UC_ARM_REG_FPEXC, 0xF << 20)
+        self.dcp = dcp.Coprocessor() if os.environ.get("DCP") else None
         for reg, value in ((A.UC_ARM_REG_R0, len(strings)), (A.UC_ARM_REG_R1, top),
-                           (A.UC_ARM_REG_R2, top + 4 * (len(strings) + 1)), (A.UC_ARM_REG_R9, r9),
+                           (A.UC_ARM_REG_R2, top + 4 * (len(strings) + 1)), (A.UC_ARM_REG_R3, int(self.dcp is not None)), (A.UC_ARM_REG_R9, r9),
                            (A.UC_ARM_REG_SP, top), (A.UC_ARM_REG_LR, 0xFFFFFFFF)):
             uc.reg_write(reg, value)
         uc.hook_add(UC_HOOK_INTR, self.trap)
@@ -379,6 +383,12 @@ class Program:
               + (f", {self.code / 1e6:.1f} MB of code run" if self.code else ""), file=sys.stderr)
 
     def trap(self, uc, number, _):
+        pc = uc.reg_read(A.UC_ARM_REG_PC)
+        if number == 17 and self.dcp:   # "no such coprocessor"
+            h1, h2 = struct.unpack("<HH", uc.mem_read(pc, 4))
+            if self.dcp.run(h1, h2, lambda r: uc.reg_read(REGS[r]), lambda r, v: uc.reg_write(REGS[r], v)):
+                uc.reg_write(A.UC_ARM_REG_PC, pc + 4 | 1)
+                return None
         if number != 2:                 # not a call: a fault
             print(f"exception {number} at {uc.reg_read(A.UC_ARM_REG_PC) - BASE:#x} of the arena", file=sys.stderr)
             self.status = 139
@@ -549,4 +559,8 @@ class Program:
 if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
-    sys.exit(Program(sys.argv[1], sys.argv[2], sys.argv[3:]).run())
+    program = Program(sys.argv[1], sys.argv[2], sys.argv[3:])
+    ended = program.run()
+    if program.dcp:
+        print(f"{program.dcp.used} instructions for the coprocessor", file=sys.stderr)
+    sys.exit(ended)
