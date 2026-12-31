@@ -1,0 +1,41 @@
+From: Julio Martinez
+Subject: the target of a jump that wasn't made is not written
+
+Where no code is wanted, as behind a condition that is a constant, no jump is made, and its index is -1. Its target was
+written all the same, before the start of the list of instructions: the compiler crashed, or not, by what lay there.
+
+For commit c79fd485 of the compiler (tools/build-tcc.sh). tests/arguments.c, in names.sh, has
+such a place.
+
+diff --git a/source/ir/codegen.c b/source/ir/codegen.c
+index 6c7e7d1..c6d90e7 100644
+--- a/source/ir/codegen.c
++++ b/source/ir/codegen.c
+@@ -907,9 +907,12 @@ void tcc_ir_codegen_cmp_jmp_set(TCCIRState *ir)
+     tcc_ir_backpatch_to_here(ir, vtop->c.i);
+     src1.c.i = t ^ 1;
+     tcc_ir_put(ir, TCCIR_OP_ASSIGN, &src1, NULL, &dest);
+-    IROperand end_dest = tcc_ir_op_get_dest(ir, &ir->compact_instructions[end_jump]);
+-    end_dest.u.imm32 = ir->next_instruction_index;
+-    tcc_ir_op_set_dest(ir, &ir->compact_instructions[end_jump], end_dest);
++    if (end_jump >= 0) /* not with nocode_wanted */
++    {
++      IROperand end_dest = tcc_ir_op_get_dest(ir, &ir->compact_instructions[end_jump]);
++      end_dest.u.imm32 = ir->next_instruction_index;
++      tcc_ir_op_set_dest(ir, &ir->compact_instructions[end_jump], end_dest);
++    }
+     /* `dest` has just been written on two different paths, so the next ASSIGN
+      * must not be coalesced into the one that happens to sit last.  tcc_ir_put()
+      * rewrites the *previous* instruction's destination and drops the copy, and
+diff --git a/source/ir/pool.c b/source/ir/pool.c
+index bcb99c3..b45b254 100644
+--- a/source/ir/pool.c
++++ b/source/ir/pool.c
+@@ -177,5 +177,7 @@ int tcc_ir_iroperand_pool_add(TCCIRState *ir, IROperand irop)
+ /* Set jump target address - legacy name */
+ void tcc_ir_set_dest_jump_target(TCCIRState *ir, int instr_idx, int target_address)
+ {
++  if (instr_idx < 0) /* no jump was put: nocode_wanted */
++    return;
+   tcc_ir_pool_jump_target_set(ir, instr_idx, target_address);
+ }
