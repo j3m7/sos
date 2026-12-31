@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // What stopped the firmware, kept across the reset it causes. A hard fault (bad memory access,
-// undefined instruction, stack overflow, on either core), an SDK panic or a failed stack canary
-// check (__stack_chk_fail(), core/stackguard.h) stores a short record in the watchdog's scratch
-// registers, which survive a watchdog reset, and resets the chip at once. The next boot reads the record, logs it and clears it.
+// undefined instruction, stack overflow, on either core), an SDK panic, a failed stack canary check
+// (__stack_chk_fail(), core/stackguard.h) or a failed check of the redundancy coprocessor (an NMI)
+// stores a short record in the watchdog's scratch registers, which survive a watchdog reset, and
+// resets the chip at once. The next boot reads the record, logs it and clears it.
 //
 // Without this both ended in a breakpoint loop until the watchdog timeout (or for good, for a
 // fault on core 1, which core 0 doesn't notice), and the next boot only knew "watchdog timeout".
@@ -76,6 +77,9 @@ void fault_test_reset_block(uint32_t block_no) __attribute__((noreturn));
 // Test builds only (`crash canary`): overrun a local buffer in a protected function, so the stack
 // canary's check fails and the board resets with "stack smashing detected". Doesn't return.
 void fault_test_canary(void);
+// Test builds only (`crash rcp`): a check of the redundancy coprocessor that fails, on the core that calls
+// this. Privileged code only. Returns only if nothing came of it.
+void fault_test_rcp(void);
 #endif
 
 #endif

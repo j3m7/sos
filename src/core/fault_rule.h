@@ -81,6 +81,9 @@ const char *fault_what(uint32_t cfsr);
 // The same for a fault that reset the board, SOS's own mostly: what core/memguard.h refuses has its words.
 const char *fault_what_reset(uint32_t cfsr);
 
+// A failed check of the redundancy coprocessor: where each core was, 0 if that isn't known.
+void fault_describe_rcp(uint32_t pc0, uint32_t pc1, char *out, size_t cap);
+
 // A contained fault in words: "bad memory access at 0x1006a3c4 (write to 0x2003f1a0)". `panic` is
 // the panic's message, NULL when it can't be read.
 void fault_describe(const fault_info_t *f, const char *panic, char *out, size_t cap);
