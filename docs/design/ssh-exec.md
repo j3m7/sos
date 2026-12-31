@@ -79,7 +79,7 @@ success until then.
 ## 5. Steps, one PR each
 
 1. **The command and its status**, without a terminal, messages and output together. After step 1 of the operators.
-2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them. *Built.*
+2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them. *Built: 1.0 KB on the Pico 2 W, 1 KB of heap while such a command runs.*
 3. **Data into the command** (`x | ssh b cmd`), for the commands that read a pipe.
 4. **`ssh -t b cmd`** (decision 3). *Built, before steps 2 and 3, which it doesn't need: 192 bytes on the Pico 2 W.*
 
