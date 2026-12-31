@@ -25,10 +25,67 @@ uint32_t address(const load_fix_t *f, uint32_t section, uint32_t offset) {
     return f->data_at + offset;
 }
 
+// ELF's: the base is added to each word the relocations name (program-file.md §5). All that is read of the file's
+// numbers is read before the first word is written, which could change them.
+enum { NEEDED = 1, PLT_BYTES = 2, RELA = 7, REL = 17, REL_BYTES = 18, REL_SIZE = 19, IN_CODE = 22, FLAGS = 30, RELR = 36 };
+// Android's packed tables: four numbers from each.
+#define ANDROID_REL  0x6000000fu
+#define ANDROID_RELR 0x6fffe000u
+#define FLAG_IN_CODE   4u
+#define R_ARM_RELATIVE 23u              // with no symbol
+
+static inline __attribute__((always_inline, no_instrument_function))
+uint32_t word_at(const uint8_t *p) { return ((const word_t *)(const void *)p)->v; }
+
+// The compiler can't tell that it is the same number: comparisons with it stay comparisons, where several would
+// become a table of addresses, which are wrong in the copy (tests/native_fix_alone.cmake looks).
+static inline __attribute__((always_inline, no_instrument_function))
+uint32_t again(uint32_t v) {
+    __asm__("" : "+r"(v));
+    return v;
+}
+
+static inline __attribute__((always_inline, no_instrument_function))
+int fix_elf(const load_fix_t *f) {
+    const load_elf_t e = f->elf;
+    uint32_t rel = 0, bytes = 0, size = 8;
+    for (uint32_t i = 0; i < e.dynamic_len; i += 8) {
+        uint32_t tag = word_at(f->image + e.dynamic + i), v = word_at(f->image + e.dynamic + i + 4);
+        if (!tag)
+            break;
+        if (again(tag) == REL)
+            rel = v;
+        if (again(tag) == REL_BYTES)
+            bytes = v;
+        if (again(tag) == REL_SIZE)
+            size = v;
+        if (again(tag) == NEEDED || again(tag) == RELA || again(tag) == IN_CODE || again(tag) == RELR ||
+            again(tag) - ANDROID_REL < 4 || again(tag) - ANDROID_RELR < 4 || (again(tag) == PLT_BYTES && v) ||
+            (again(tag) == FLAGS && (v & FLAG_IN_CODE)))
+            return 1;
+    }
+    if (!bytes)
+        return 0;
+    // In what was loaded, or cleared: zeros are no relocation, so what isn't of the file ends the loop.
+    bool in_text = rel < e.text && bytes <= e.text - rel;
+    bool in_data = rel >= e.data && rel < e.data_file && bytes <= e.data_file - rel;
+    if (size != 8 || bytes % 8 || !(in_text || in_data) || e.data_end - e.data < 4)
+        return 1;
+    for (uint32_t i = 0; i < bytes; i += 8) {
+        uint32_t place = word_at(f->image + rel + i), kind = word_at(f->image + rel + i + 4);
+        if (kind != R_ARM_RELATIVE || place < e.data || place > e.data_end - 4)
+            return 1;
+        ((word_t *)(void *)(f->image + place))->v += e.base;
+    }
+    return 0;
+}
+
 #if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
 __attribute__((section("native_fix"), no_instrument_function))
 #endif
 int load_fix(load_fix_t *f) {
+    if (f->image)
+        return fix_elf(f);
     // A label's address (&&here) has no relocation: its entry holds the offset into the code. Entries
     // that have one hold what the linker thought, and are written over below. 0 to 2 are the linker's.
     for (uint32_t i = 3; i < f->entries; i++) {

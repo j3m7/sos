@@ -217,8 +217,8 @@ def screen():
             failed = "(failed)" in out
             say(not failed and "time: " in out if how == "exit" else failed and re.search(FAULT if how == "fault" else "stopped", out),
                 f"screen, {how}: {out.strip()[-160:]!r}")
-            out = t.run("echo the-shell-is-$((1))back")
-            say("the-shell-is-1back" in out or "the-shell-is-$((1))back" in out.splitlines(), f"screen, {how}: the shell's line")
+            out = t.run("echo the-shell-is-back")
+            say(exact("the-shell-is-back", out) == 1, f"screen, {how}: the shell's line")
             r.drain(quiet=0.4, limit=5)
             fine(f"the screen's {how}")
     finally:

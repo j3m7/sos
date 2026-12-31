@@ -748,6 +748,103 @@ TEST(loads_block_by_block) {
     nothing_held();
 }
 
+static void elf(const char *name) {     // in place of the program fresh() put there
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", NATIVE_DATA, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        abort();
+    file_len = fread(file, 1, sizeof file, f);
+    fclose(f);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
+}
+
+// An ELF file (docs/design/program-file.md): what isn't of the file is zero, also between its parts.
+TEST(an_elf_file) {
+    for (int far = 0; far < 2; far++) {
+        fresh();
+        elf("tables.elf");
+        uint32_t data = 0;
+        for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+            if (file[at] == 1)
+                data = at;              // the last PT_LOAD
+        CHECK(data);
+        uint32_t gap = far ? 0x8000 : 0;  // its data, further away: a hole in the code region
+        uint32_t v;
+        memcpy(&v, file + data + 8, 4);
+        v += gap;
+        memcpy(file + data + 8, &v, 4);
+        for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+            if (file[at] == 2)          // no relocations: it isn't run
+                memset(file + at, 0, 32);
+        CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+        native("native -m 256K /prog one two");
+        CHECK(t && !failed);
+        const load_t *l = &t->at;
+        uint8_t *mem = (uint8_t *)(uintptr_t)l->mem.code.start;
+        uint32_t n = l->mem.data.end - l->mem.code.start;
+        CHECK_EQ(n, 256 * 1024);
+        memset(mem, 0xa5, n);
+        loaded();
+        uint8_t *want = calloc(1, n);
+        if (!want)
+            abort();
+        for (int i = 0; i < LOAD_PIECES; i++)
+            memcpy(want + (l->piece[i].to - l->mem.code.start), file + l->piece[i].from, l->piece[i].len);
+        uint32_t routine = native_fix_size();
+        for (uint32_t i = 0; i < n; i++)
+            if (i >= routine && i < l->stack_top - l->mem.code.start && mem[i] != want[i]) {
+                CHECK_EQ(i, n);
+                break;
+            }
+        free(want);
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+        nothing_held();
+    }
+    // The heap it asks for, in its note.
+    fresh();
+    elf("tables.elf");
+    uint32_t heap = 3u << 20, note = 0;
+    for (uint32_t at = 0; at + 28 <= file_len && !note; at += 4)
+        if (!memcmp(file + at, "\4\0\0\0\14\0\0\0\1\0\0\0SOS", 16))
+            note = at;
+    CHECK(note);
+    memcpy(file + note + 20, &heap, 4);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    native("native /prog");
+    CHECK(t && !failed && asked > heap && asked < heap + 100000);
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    nothing_held();
+    // Refused, with the reason; and each read that can fail.
+    fresh();
+    elf("tables.elf");
+    file[note] = 5;
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    native("native /prog");
+    CHECK(failed && strstr(said, "isn't built for SOS"));
+    nothing_held();
+    for (unsigned i = 1; i <= 2; i++) {
+        fresh();
+        elf("hello.elf");
+        fs_mem_fail(FS_MEM_READ, i, FS_IO);
+        native("native /prog");
+        CHECK(failed && strstr(said, "can't be read"));
+        nothing_held();
+    }
+    static const char *const cut[] = { "", "\177ELF" };
+    for (unsigned i = 0; i < 2; i++) {
+        fresh();
+        CHECK_EQ(fs_mem_put("/prog", cut[i], strlen(cut[i])), FS_OK);
+        native("native /prog");
+        CHECK(failed && strstr(said, "not a program file"));
+        nothing_held();
+    }
+}
+
 TEST(how_it_ends) {
     static const struct { native_end_t end; int status; const char *says; } S[] = {
         { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
@@ -2645,6 +2742,7 @@ TEST_MAIN(
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);
     RUN(loads_block_by_block);
+    RUN(an_elf_file);
     RUN(how_it_ends);
     RUN(refusals);
     RUN(a_read_that_fails);
