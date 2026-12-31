@@ -411,7 +411,8 @@ every preset until then), and refused for any other board. An independent review
 
 ### 12.1 The loader
 
-The format is YAFF version 6 of the pinned compiler (§6). An executable of its, linked against archives
+The format is YAFF version 6 of the pinned compiler (§6). ELF files are taken beside it, and will replace it:
+[program-file.md](program-file.md). An executable of its, linked against archives
 only, imports nothing, and nothing patches its code. The file is, in this order: the header, its name,
 the architecture section, the tables, then code, PLT, constants, data and the table of addresses (the
 GOT). `.bss` lies between data and GOT and isn't in the file. Code finds its data through r9, which holds

@@ -1,7 +1,7 @@
 # The file of a native program: ELF
 
-Status (2026-12-30): **proposed, nothing built.** The user's decisions so far: a standard format and none of our own; plain ELF
-first; sharing a program's code and running it from flash are the next step after it (§8). It replaces YAFF ([native.md](native.md)
+Status (2026-12-30): **the loader and GCC's programs are built (steps 1 and 2 of §7); not yet run on a board.** Decided: a standard
+format and none of our own; plain ELF first; then shared libraries, shared code and code in flash, with the FDPIC ABI (§8). It replaces YAFF ([native.md](native.md)
 §6, §12.1), which the loader goes on taking until our own compiler has taken over.
 
 ## 1. In short
@@ -54,12 +54,12 @@ our compiler's objects, which checks our linker. It can't share code or leave it
 |---|---|
 | Header | 32 bits, little-endian, `ET_DYN`, `EM_ARM`, EABI version 5, OS/ABI 0; the program headers right behind it, at most 8 |
 | Entry | in a segment that runs, with its Thumb bit |
-| `PT_LOAD` | in ascending order, not overlapping: first those that aren't writable (code, constants, relocations), then the writable ones. At least one of each, and none both writable and executable |
+| `PT_LOAD` | at most four, in ascending order, not overlapping, the first below address 32: first those that aren't writable (code, constants, relocations), which are whole in the file, then the writable ones, if any. None both writable and executable |
 | Alignment | `p_align` a power of two up to 4096. Writable data starts in an MPU grain (32 bytes) that holds nothing of the part before it |
-| `PT_DYNAMIC` | `DT_REL`, `DT_RELSZ`, `DT_RELENT` = 8; other entries are ignored, except those refused below |
-| Relocations | `R_ARM_RELATIVE` only, in writable data, at any address: a packed structure's pointer isn't on a word |
-| `PT_GNU_STACK` | its size is the stack (`-z stack-size`); 0 or no header: 32 KB; 4 KB at least |
-| `PT_NOTE` | ours, below. Other notes are ignored |
+| `PT_DYNAMIC` | whole in one part's bytes from the file. `DT_REL`, `DT_RELSZ`, `DT_RELENT` = 8; other entries are ignored, except those refused below |
+| Relocations | the table whole in one part's bytes from the file. `R_ARM_RELATIVE` only, in the file's writable data and `.bss`, at any address: a packed structure's pointer isn't on a word |
+| `PT_GNU_STACK` | its size is the stack (`-z stack-size`); 0 or no header: 32 KB; less than 4 KB is raised to that. Its execute flag is ignored: the stack never runs |
+| `PT_NOTE` | ours, below, alone in its header: the first header of exactly 28 bytes is taken for it. Others are ignored, no list of notes is walked |
 
 **Our note**, 28 bytes: name `SOS`, type 1, three words:
 1. the version of the calls ([native.md](native.md) §5), now 1;
@@ -68,6 +68,10 @@ our compiler's objects, which checks our linker. It can't share code or leave it
 
 It comes from the start code, not from the compiler: the version belongs to the headers a program was built with. A file without
 it is refused as "not built for SOS". A static Linux program would otherwise start, and fault.
+
+**The heap's number** (`-heap-size=N`): our linker writes it over that word of the start code's note. For GCC the note is a source file
+built with each program (`sdk/start/note.c`) and takes it as `-DSOS_HEAP=N`; `sdk/tools/gcc.sh` does that. A symbol set at the
+link doesn't work there: GNU ld takes its value for an address, and refuses an address in a part that can't be written.
 
 **Refused**, each with its message: another machine or kind of file; a library (`PT_INTERP`, `DT_NEEDED`); thread-local data
 (`PT_TLS`); relocations in code (`DT_TEXTREL`); `DT_RELA`, `DT_JMPREL` and any other relocation; a segment both writable and
@@ -87,7 +91,13 @@ arena: | fix-up routine | code, constants, relocations | data, .bss | heap ... |
 - **The protection's two regions** meet at the start of the writable data, rounded down to 32 bytes.
 - **Constants are read-only**, which YAFF couldn't do. They can be run too, as they share a region with the code; so it is today
   for constants inside code. Constants that hold addresses lie in the writable data.
-- **`.bss`** is what a segment's memory has beyond its file part. Core 1 clears the whole data region before the program is loaded.
+- **`.bss`** is what a writable segment's memory has beyond its file part.
+- **Nothing left over is readable:** core 1 clears the whole data region and core 0 the whole code region before the program is loaded,
+  also what lies between two parts.
+- **The base is a multiple of the largest `p_align`**, 32 at least. That costs up to 4 KB in front of the program, which is counted in
+  the arena a program with a heap wish gets, and so in the message when there isn't that much memory.
+- **Constants with addresses stay writable** as long as the program runs; Linux closes them after the start (RELRO). Here the routine runs
+  with the program's own rights and can't. Known, and left for §8, where they are per copy anyway.
 - **GNU ld's own page of 64 KB** would leave a hole of up to that size, so such a file is refused with the option to use.
 
 ## 5. Who does what
@@ -95,11 +105,14 @@ arena: | fix-up routine | code, constants, relocations | data, .bss | heap ... |
 **Privileged, core 0**, from the first 308 bytes of the file and the note:
 - one pure function says what goes where, or why not. All sums are in 64 bits, as today; it reads no relocation and no
   dynamic section;
-- it gives **two pieces, code and data, with their relation stated** (now always "one base"), so that §8 adds a relation and
-  changes none of what lies around it.
+- it checks that the dynamic section lies whole in what is loaded, without reading it;
+- it gives **where each part goes, and one base** for all of them. §8 adds a second base and changes none of what lies around it;
+- nothing of the layout is read from the file twice. A read that comes back short ends the load.
 
-**In the box, unprivileged:** the fix-up routine reads the dynamic section and the relocations where they were loaded. For each it
-checks the kind and that the place lies in writable data, and adds the base to the word there. The word itself isn't checked: a
+**In the box, unprivileged:** the fix-up routine reads the dynamic section to its end, then checks that the whole table lies in what
+was loaded, before the first word is written. For each entry, read once, it checks the kind and that the place lies in the file's
+writable data, not in the heap or on the stack, where its own description is; then it adds the base to the word there. **It can't run long:**
+both tables were loaded whole, so together they are no longer than the file; and like any program it is ended by Ctrl-C and `kill`. The word itself isn't checked: a
 wrong one hurts this program only, like a wrong pointer of its own. A damaged table ends as "damaged", or as a fault of the
 program.
 
@@ -110,25 +123,22 @@ second one.
 
 ## 6. Programs made by GCC
 
-Options alone, tried with a small file and GCC 16.2; the result was read with `readelf`, not run:
-
-```
-arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O2 -fPIE -fvisibility=hidden -nostdlib \
-  -Wl,-pie,--no-dynamic-linker,-z,text,-z,noseparate-code,-z,noexecstack \
-  -Wl,-z,max-page-size=32,-z,common-page-size=32,-z,stack-size=32768 start.c hello.c
-```
+`sdk/tools/gcc.sh [-heap-size=N] [-stack-size=N] <gcc's arguments>` makes one, with options alone and the startup code, not the C
+library. What matters of them: `-fPIE -fvisibility=hidden -Wl,-pie,--no-dynamic-linker`, `-z text`, `-z noseparate-code`, pages of 32
+bytes, `-z stack-size`, `--build-id=none`.
 
 - `-z text` makes the linker refuse what would need patched code.
 - A linker script with `PHDRS` loses the stack size, so none is used.
 - newlib isn't built this way; our C library is, once compiled with these options.
 
-A `hello` built like this is the test input until our compiler writes files, and runs in the emulator (`tests/qemu`).
+These programs are the tests' input until our compiler writes files, and stay as the check of it.
 
 ## 7. Cost and tests
 
 - **Only builds with native programs** pay: the Plus 2 W by default. The Pico 2 W's image doesn't change.
-- **YAFF's loader today:** 1,520 bytes of layout and 216 of fix-up routine (-Os), and both fall away at the switch. ELF's is
-  estimated at about the same. No static RAM. Measured when built.
+- **YAFF's loader:** 1,520 bytes of layout and 216 of fix-up routine (-Os), and both fall away at the switch. **ELF's:** 1,912 and
+  about 240 more in the routine, which has both formats now. With -O2, as the image is built, the two formats together take 2,777 bytes
+  more than YAFF alone did, and 1,850 go with it. No static RAM.
 - **In a program's memory:** its relocations stay, 8 bytes each. The compiler, the largest, has about 900.
 
 **Tests:**
@@ -136,8 +146,12 @@ A `hello` built like this is the test input until our compiler writes files, and
   one or several segments, unaligned places;
 - two fuzz targets: header and note with the layout; the dynamic section and relocations with the routine, over memory of
   exactly the size it was told;
-- the hostile programs of the box (`sdk/tests/hostile`) in both formats;
-- `hello` in the emulator; one run on dev-4, with a program that asks for more memory than there is and one that is damaged.
+- **what tells on a bad file:** relocations at the routine, the heap, the stack, the arguments, the table itself, and near 2^32; an entry
+  without its Thumb bit or between two parts; a hole in the code region, over memory that was used before. Each check was taken
+  out once, and a test failed;
+- four examples and eleven hostile programs of the box (`sdk/tests/hostile`) in the emulator (`tests/qemu/test_programs.c`), from GCC's ELF
+  files, and from YAFF's when the compiler is there;
+- one run on dev-4, with a program that asks for more memory than there is and one that is damaged.
 
 **Steps:** (1) the loader with its tests; (2) the start code's note and GCC's `hello`; (3) the switch, with our compiler;
 (4) YAFF goes.
@@ -145,30 +159,32 @@ A `hello` built like this is the test input until our compiler writes files, and
 ## 8. The next step: shared code, and code in flash
 
 Both ask for the same thing: code and data that lie anywhere, each on its own. Then two copies of a program use one copy of the code,
-and the code may stay in flash while the data is in PSRAM. Relative to PC that can't be. Two ways, **compared, not decided**:
+and the code may stay in flash while the data is in PSRAM. Relative to PC that can't be.
 
-| | (a) FDPIC, as its ABI says | (b) r9 as data base, function pointers as always |
-|---|---|---|
-| Standard | an ABI of its own, OS/ABI 65; made for shared libraries | plain ELF and AAPCS's "static base"; that the parts may lie apart is our note's third word |
-| Size against PC-relative | +4 to 5 % code, and 8 bytes per descriptor | within 1 % |
-| r9 | set by the caller for each call through a pointer, restored after calls | set once at the start, never changed |
-| Function pointers | descriptors, so the start, `qsort`, `atexit` and signals follow | plain addresses |
-| The generator (TinyCC) | data by r9, descriptors, r9 saved and restored, four new relocations | data by r9 |
-| The file | `R_ARM_RELATIVE`, `R_ARM_FUNCDESC_VALUE`, or the list `.rofixup`; a load map in r7 | `R_ARM_RELATIVE` only |
-| The loader | two bases; descriptors, or the map and the program's own start code | two bases: which one a word gets follows from the segment its value lies in |
-| Linker for GCC's programs | another build of GNU ld (its FDPIC target; not tried) | ours links it, tried; r9's value isn't in the file, so the table of addresses goes first in the data by a linker script |
-| Shared libraries later | yes | no |
+**Decided (the user, 2026-12-30): FDPIC as its ABI says.** Shared libraries are wanted, first the C library and SOS's own code, and
+that needs what it has: a function pointer that brings its library's data address with it. So it is ELF with OS/ABI 65, and:
 
-r9 is constant in (b) because a program without shared libraries has one table of addresses only. Descriptors carry r9 from one library to
-another; without libraries they carry the same value each time.
+| | |
+|---|---|
+| Size against PC-relative | +4 to 5 % code, and 8 bytes per descriptor |
+| r9 | the data's address, set by the caller for each call through a pointer, restored after calls |
+| Function pointers | descriptors, so the start, `qsort`, `atexit` and signals follow |
+| The generator (TinyCC) | data by r9, descriptors, r9 saved and restored, four new relocations |
+| The file | `R_ARM_RELATIVE`, `R_ARM_FUNCDESC_VALUE`, or the list `.rofixup`; a load map in r7 |
+| The loader | two bases; descriptors, or the map and the program's own start code |
+| Linker for GCC's programs | another build of GNU ld (its FDPIC target; not tried) |
 
-**For both:**
+The other way was r9 set once at the start, with function pointers as always: within 1 % of the size and less work, but with one table of
+addresses for the whole program, so without libraries. The loader refuses OS/ABI 65 until that step is built.
+
+**What comes with it:**
 - **Constants with addresses in them** can't be shared: the addresses differ per copy. They stay in each copy's data, as in §4.
   Plain constants are shared. The compiler must know at each access whether a thing lies beside the code or in the data. For an
   `extern const` it can't, so it takes the address from the table, as GCC does: one more load.
 - **A value on the border** between code and data must belong to one of them, so the two get a gap in the file's addresses.
 - **Several copies at once:** the code needs a count of its users and goes when the last one ends. Two copies are the same program if
-  they come from the same unchanged file; that needs a rule (its content's hash, or its place and version on the card).
+  they come from the same unchanged file. That is a question of rights, so it goes by the content's hash, not by name, place or time:
+  otherwise one user's file becomes another's code.
 - **The fix-up routine** no longer fits behind the code, which isn't written any more: it gets a place of its own.
 - **The protection:** the code's region covers exactly this program's code, in PSRAM or flash; its grain is 32 bytes in both. The
   number of regions stays.
@@ -186,8 +202,8 @@ another; without libraries they carry the same value each time.
 - **Wear, room beside the firmware's two images, and what a secured board says to unsigned code in flash** need a design of
   their own.
 
-**What §3 to §5 leave open for it:** the note's third word, the OS/ABI byte that is checked, and the two pieces with a stated relation. PC-relative
-files go on working beside either.
+**What §3 to §5 leave open for it:** the note's third word, the OS/ABI byte that is checked, and the parts with a base. PC-relative
+files go on working beside it.
 
 **Outside the loader, these places assume that code and data lie side by side in the program's arena.** They stay as they are now:
 

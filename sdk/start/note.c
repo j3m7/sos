@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // What an ELF program says about itself (docs/design/program-file.md §3). Only built from source, with each program: the heap it
-// wants, in bytes, is -DSOS_HEAP=<bytes> (our own compiler's linker writes it with -heap-size).
+// wants, in bytes, is -DSOS_HEAP=<bytes>; our own compiler's linker writes it over this one with -heap-size.
 
 #include "native/abi.h"
 
