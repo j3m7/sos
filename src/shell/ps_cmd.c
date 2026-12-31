@@ -223,7 +223,7 @@ void kill_command(shell_t *sh, int argc, char **argv) {
         if (argc > 1 && argv[1][0] == '-')
             shell_eprintf(sh, "kill: there are no signals: a program or script that doesn't end when asked is cut off\n");
         shell_eprintf(sh, "usage: kill <id>...  ('ps')\n       kill %%<n>    ('jobs')\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     for (int i = first; i < argc; i++)

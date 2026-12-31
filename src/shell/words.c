@@ -82,6 +82,149 @@ const char *words_unsupported(const char *line) {
     return NULL;
 }
 
+// One step over what starts at `*p`: an escaped byte or a quoted stretch, which hold no operators. 0 when it
+// is neither, -1 for a quote that doesn't close (`*p` is then the line's end).
+static int quoted(const char **p) {
+    const char *q = *p;
+    if (*q == '\\' && q[1]) {
+        *p = q + 2;
+        return 1;
+    }
+    if (*q != '\'' && *q != '"')
+        return 0;
+    const char quote = *q++;
+    while (*q && *q != quote)
+        q += quote == '"' && dq_escape(q) ? 2 : 1;
+    *p = *q ? q + 1 : q;
+    return *q ? 1 : -1;
+}
+
+words_op_t words_part(const char *line, size_t from, size_t *end, size_t *next) {
+    const char *p = line + from;
+    while (*p) {
+        if (quoted(&p))
+            continue;
+        const bool two = p[0] == p[1] && (*p == '&' || *p == '|');
+        if (two || *p == ';') {
+            *end = (size_t)(p - line);
+            *next = *end + (two ? 2 : 1);
+            return *p == ';' ? WORDS_SEMI : *p == '&' ? WORDS_AND : WORDS_OR;
+        }
+        p++;
+    }
+    *end = *next = (size_t)(p - line);
+    return WORDS_LAST;
+}
+
+void words_trim(char *line) {
+    size_t n = strlen(line);
+    while (n && line[n - 1] == ' ') {
+        size_t slashes = 0;
+        while (slashes + 1 < n && line[n - 2 - slashes] == '\\')
+            slashes++;
+        if (slashes % 2)
+            break;
+        line[--n] = '\0';
+    }
+}
+
+size_t words_comment(const char *line) {
+    const char *p = line;
+    for (bool in_word = false; *p && (*p != '#' || in_word);) {
+        if (quoted(&p)) {
+            in_word = true;
+        } else {
+            in_word = !strchr(" ;|&>", *p);
+            p++;
+        }
+    }
+    return (size_t)(p - line);
+}
+
+// sh's own words where a command starts. A command of that name is none of ours.
+static bool sh_word(const char *p) {
+    static const char *const words[] = {"{", "}", "!", "[", "[[", "if", "then", "elif", "else", "fi", "for", "while",
+                                        "until", "do", "done", "case", "esac", "select", "function", "test"};
+    size_t n = 0;
+    while (p[n] && !strchr(" ;|&><()", p[n]))
+        n++;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        if (strlen(words[i]) == n && !strncmp(p, words[i], n))
+            return true;
+    return false;
+}
+
+const char *words_list_check(const char *line) {
+    enum { NOTHING, WORD, OPEN } last = NOTHING;    // of this part: OPEN after a | or a >
+    bool later = false;                     // a part is before this one
+    bool and_or = false;                    // an && or || is before this part, with no ; since
+    bool digits = false, in_word = false;
+    const char *p = line;
+    for (;;) {
+        const char c = *p;
+        const bool two = c && c == p[1] && (c == '&' || c == '|');
+        if (!c || c == ';' || two) {        // a part ends
+            if (last == OPEN && (c || later))
+                return "a | or > has nothing after it";
+            if (last == NOTHING && (c || and_or))
+                return c == ';' ? "; needs a command before it; quote it if it's text"
+                                : "&& and || need a command on each side; quote them if they are text";
+            if (!c)
+                return NULL;
+            and_or = two;
+            later = true;
+            last = NOTHING;
+            in_word = false;
+            p += two ? 2 : 1;
+            continue;
+        }
+        if (c == ' ') {
+            in_word = false;
+            p++;
+            continue;
+        }
+        if (c == '(' || c == ')')
+            return "( and ) aren't supported; quote them if they are text";
+        if (c == '<')
+            return "< isn't supported: 'cat <file> | ...' instead, or quote it if it's text";
+        if (c == '&') {
+            if (in_word || p[1] || (p > line && p[-1] != ' '))
+                return "& works only at the end of a line, after a space; quote it if it's text";
+            if (and_or)
+                return "a line with && or || can't run in the background yet";
+            if (last == OPEN)
+                return "a | or > has nothing after it";
+            if (last == NOTHING && later)
+                return "& needs a command before it; quote it if it's text";
+            return NULL;                    // `&` alone is said when it runs
+        }
+        if (c == '|' || c == '>') {
+            if (c == '>' && in_word && digits)
+                return "a number before > isn't supported (2>, 2>&1); quote it if it's text";
+            if (c == '>' && p[1] == '&')
+                return ">& isn't supported; quote it if it's text";
+            if (c == '|' && last == NOTHING && later)
+                return "| needs a command before it; quote it if it's text";
+            last = OPEN;
+            in_word = false;
+            p += c == '>' && p[1] == '>' ? 2 : 1;
+            continue;
+        }
+        if (!in_word && last == NOTHING && sh_word(p))
+            return "if, for, test, !, { and the like aren't supported: a line is commands only";
+        digits = c >= '0' && c <= '9' && (digits || !in_word);
+        in_word = true;
+        last = WORD;
+        if (c == '\\' && !p[1])
+            return "line ends in \\";
+        const int q = quoted(&p);
+        if (q < 0)
+            return "unmatched quote";
+        if (!q)
+            p++;
+    }
+}
+
 const char *words_split(char *line, words_t *w) {
     const char *no = words_unsupported(line);
     return no ? no : words_split_any(line, w);

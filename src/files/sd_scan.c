@@ -130,7 +130,7 @@ void sd_scan_command(shell_t *sh, const char *from_arg, const char *count_arg, b
     if (extra || (from_arg && !parse(from_arg, &from)) || (count_arg && !parse(count_arg, &count)) ||
         (count_arg && count == 0)) {
         shell_eprintf(sh, "usage: sd scan [<from> [<count>]]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     card_job_t *job = card_job_begin(sh, &scan_ops, sizeof(scan_work_t));

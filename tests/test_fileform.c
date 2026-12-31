@@ -60,6 +60,8 @@ TEST(the_three_filters) {
     CHECK_REWRITE("head 5 /a.txt", CAT "head /a.txt | head 5", 3);
     CHECK_REWRITE("wc /a.txt", CAT "wc /a.txt | wc", 3);
     CHECK_REWRITE("grep wifi /a.txt", CAT "grep /a.txt | grep wifi", 3);
+    CHECK_REWRITE("grep wifi /a.txt -v", CAT "grep /a.txt | grep -v wifi", 3);
+    CHECK_REWRITE("grep -- -v /a.txt", CAT "grep /a.txt | grep -- -v", 3);
     CHECK_REWRITE("grep -v -i wifi /a.txt", CAT "grep /a.txt | grep -v -i wifi", 3);
     CHECK_REWRITE("grep -vn 'no route' /a.txt", CAT "grep /a.txt | grep -vn no route", 3);
 }
@@ -157,7 +159,9 @@ static int text_of(const char *in) {
 TEST(grep_text_word_found) {
     CHECK(text_of("grep a* *.log") == 1);
     CHECK(text_of("grep -v -in a* *.log") == 3);
-    CHECK(text_of("grep -vx a") == 1);      // not an option word: the text
+    CHECK(text_of("grep -vx a") == 2);      // an option it doesn't have is said by the filter
+    CHECK(text_of("grep -- -v a") == 2);
+    CHECK(text_of("grep a -v b") == 1);
     CHECK(text_of("grep -n") == 2);         // none
 }
 

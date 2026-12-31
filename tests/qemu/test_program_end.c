@@ -404,7 +404,7 @@ int tests(void) {
     core1_regions_add(&t, (core1_span_t){NUM(data), NUM(data) + sizeof data}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     mpu_load(&t);
     fault_boot();
-    fault_contain(stack, sizeof stack, true, true);
+    fault_contain(stack, sizeof stack, true, true, true);
     box_ring_init();
     box_ring_listen();
     box_switch_init(false);

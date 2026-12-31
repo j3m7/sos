@@ -10,7 +10,9 @@ DESCRIPTION
     as it is written, but the bookkeeping that makes it part of the file
     (its size, its name, the blocks it uses) waits for the commit, which
     comes within a second or 256 KB by default. After a power cut the card
-    is as the last commit left it.
+    is as the last commit left it: files made, renamed or removed in that
+    last second can be as they were before. The same goes when a write
+    fails or finds damage, and the card goes read-only.
 
     'sync' commits now. When it returns without a message, everything
     written before it is on the card: files written, made, renamed and

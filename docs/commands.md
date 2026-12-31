@@ -277,6 +277,8 @@ pasted are left out.
 | `find [<dir>...] [-name <pattern>] [-type f\|d]` | any | the paths in directory trees, by name and kind ([page](../man/find.txt)) |
 | `cmp [-s] <file> <file>`<br>`<command> \| cmp [-s] <file>` | any | do two files have the same bytes? ([page](../man/cmp.txt)) |
 | `echo [-n] <text>` | any | print text ([page](../man/echo.txt)) |
+| `true [<word> ...]` | any | do nothing, successfully ([page](../man/true.txt)) |
+| `false [<word> ...]` | any | do nothing, and fail ([page](../man/false.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
@@ -306,7 +308,7 @@ pasted are left out.
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
-| `grep [-v] [-i] [-n] <text> <file>...`<br>`<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
+| `grep [-vinq] <text> <file>...`<br>`<command> \| grep [-vinq] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
 | `head [-n <n> \| -c <n>] <file>...`<br>`<command> \| head [-n <n> \| -c <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
 | `tail [-n [+]<n> \| -c [+]<n>] <file>...`<br>`tail -f [-n [+]<n> \| -c [+]<n>] <file>`<br>`<command> \| tail [-n [+]<n> \| -c [+]<n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
 | `<command> \| tee [-a] <path>` | any | write a command's output to a file and pass it on ([page](../man/tee.txt)) |

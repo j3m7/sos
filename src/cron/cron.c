@@ -1497,6 +1497,7 @@ static void status(shell_t *sh) {
 static unsigned entry_arg(shell_t *sh, int argc, char **argv) {
     if (argc != 3) {
         shell_eprintf(sh, "usage: cron %s <n>\n", argv[1]);
+        shell_job_misused(sh);
         return 0;
     }
     char *end;
@@ -1687,6 +1688,7 @@ static bool add(shell_t *sh, int argc, char **argv) {
         if (argc <= 3) {
             shell_eprintf(sh, "usage: cron add -u <user> <schedule> [limit=<minutes>] -- "
                               "<command line>\n");
+            shell_job_misused(sh);
             return false;
         }
         int found = cron_port_uid(argv[3]);
@@ -1707,6 +1709,7 @@ static bool add(shell_t *sh, int argc, char **argv) {
     if (dash >= argc - 1 || dash == first) {
         shell_eprintf(sh, "usage: cron add %s<schedule> [limit=<minutes>] -- <command line>\n",
                       shell_is_root(sh) ? "[-u <user>] " : "");
+        shell_job_misused(sh);
         return false;
     }
     char sched_text[96];
@@ -1835,6 +1838,7 @@ static bool add(shell_t *sh, int argc, char **argv) {
 static bool del(shell_t *sh, int argc, char **argv) {
     if (argc != 3) {
         shell_eprintf(sh, "usage: cron del <n>\n");
+        shell_job_misused(sh);
         return false;
     }
     char *end;
@@ -1984,7 +1988,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
     if (!known) {
         shell_eprintf(sh, "usage: cron [status | stop | add | del | run | enable | disable | "
                           "on | off]  (man cron)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // The scheduler's own switch is root's; the rest is the caller's own entries.
@@ -2001,7 +2005,7 @@ static void cron_command(shell_t *sh, int argc, char **argv) {
         bool stop = argc == 3 && off && !strcmp(argv[2], "--stop");
         if (argc > 3 || (argc == 3 && !stop)) {
             shell_eprintf(sh, "usage: cron on | off [--stop]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         const char *err = cron_port_set_off(off);

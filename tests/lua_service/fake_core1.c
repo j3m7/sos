@@ -6,10 +6,15 @@
 #include "fake_core1.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/core1_box_chip.h"
+#include "core/core1_places.h"
 #include "core/core1_statics.h"
+#include "core/core1_user.h"
+#include "core/runid.h"
 #include "files/openfiles_abi.h"
 #include "hardware/sync.h"
 #include "lua/lua_core1.h"
@@ -20,7 +25,7 @@
 // --- the runner --------------------------------------------------------------------------------
 
 const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = script_host_cut,
-                               .at_prompt = script_host_at_prompt};
+                               .row = script_host_row, .kill = script_host_kill, .at_prompt = script_host_at_prompt};
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
 // Core 1's half of the mailbox (script_core1.c's on the board).
@@ -43,11 +48,106 @@ static core1_mem_t memory;
 #if SCRIPT_IN_PIECE
 #define script_me ((script_told_t *)(void *)memory.told)
 #endif
-static const core1_kind_t *kind;
-static uint8_t stack[256];                  // core 1's: a body may lie there
 static fake_core1_source_fn source;
 static unsigned every, barriers;
 static bool in_turn;
+bool fake_core1_not_waiting;                // the runner's word on a script without privilege
+unsigned fake_core1_news;
+
+// Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()): only where its
+// own memory is.
+static void check_start(void) {
+#if SCRIPT_IN_PIECE
+    assert(*me_at == script_me);
+    // The script reads its own memory and no more of core 0's: what it is pointed at must lie there.
+    assert(script_job.mem == &script_me->mem && script_job.mem->arena == memory.arena);
+    assert(!script_job.args_len || core1_mem_owns(&memory, script_job.args, script_job.args_len));
+    assert(!script_job.code_len || core1_mem_owns(&memory, script_job.code, script_job.code_len));
+#endif
+    assert(script_me->own == &script_mine[0] && !script_req.seq && !script_ans.path[0]);
+    for (const char *p = __core1_script_start; p < __core1_script_end; p++)
+        assert(!*p || (p >= (const char *)me_at && p < (const char *)(me_at + 1)));
+    for (const char *p = __core1_lua_start; p < __core1_lua_end; p++)
+        assert(!*p);
+}
+
+#if SCRIPT_IN_PIECE                         // the Plus 2 W's form: a place, with the real script_run.c over it
+#define script_stack memory.stack
+#define STACK_LEN memory.stack_len
+static core1_place_t place;
+static const char *cut_why;
+
+static int state(void) { return place.state; }
+
+bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
+uint32_t runid_next(void) { static uint32_t n; return ++n; }
+bool core1_places_stack_take(void) { return true; }
+const char *core1_places_refusal(bool script) { (void)script; return place.state == CORE1_IDLE ? NULL : "core 1 has no place"; }
+void core1_memory_give(void) {}
+core1_place_t *core1_place_take(const core1_mem_want_t *want) {
+    if (place.state != CORE1_IDLE || memory.block || !core1_mem_take(want, &memory))
+        return NULL;
+    assert(want->stack && want->priv >= sizeof(core1_user_t));
+    memset(memory.block, 0, memory.block_len);
+    memset(memory.told, 0, memory.told_len);
+    memset(memory.priv, 0, memory.priv_len);
+    return &place;
+}
+const core1_mem_t *core1_place_memory(const core1_place_t *p) { (void)p; return &memory; }
+bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
+    (void)t, (void)vars;
+    return mem == &memory;
+}
+const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
+    check_start();
+    assert(j->name[0] && j->kind->stays && j->kind->doubles && !script_me->stop && p->stop_word == &script_me->stop);
+    p->stop = false;
+    cut_why = NULL;
+    p->state = CORE1_RUNNING;
+    return NULL;
+}
+void core1_place_give(core1_place_t *p) {
+    assert(p->state != CORE1_RUNNING);
+    p->state = CORE1_IDLE;
+    core1_mem_give(&memory);
+}
+bool core1_place_running(const core1_place_t *p) {
+    p->state == CORE1_RUNNING ? (void)(place.waiting = fake_core1_not_waiting ? CORE1_WAIT_NONE : CORE1_WAIT_LINE) : (void)0;
+    return p->state == CORE1_RUNNING;
+}
+static void set_stop(core1_place_t *p, bool stop) { *p->stop_word = p->stop = stop; }
+void core1_place_stop(core1_place_t *p) { set_stop(p, true); }
+void core1_place_stop_clear(core1_place_t *p) { set_stop(p, false); }
+void core1_place_news(core1_place_t *p) { (void)p; fake_core1_news++; }
+size_t core1_user_stack_peak(const core1_mem_t *mem) { return mem->stack_len; }
+const char *core1_user_end_text(core1_user_end_t e) { (void)e; return ""; }
+void core1_place_fault_text(const core1_place_t *p, const fault_info_t *f, char *why, size_t cap) {
+    (void)p, (void)f;
+    snprintf(why, cap, "fault");
+}
+void core1_place_bad_text(const core1_place_t *p, const char *what, char *why, size_t cap) {
+    (void)p;
+    snprintf(why, cap, "%s", what);
+}
+void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap) {
+    (void)p;
+    snprintf(why, cap, "%s", cut_why);
+}
+void core1_user_entry(core1_place_t *p) { (void)p; }
+void fake_core1_stop(bool on) { on ? core1_place_stop(&place) : core1_place_stop_clear(&place); }
+bool fake_core1_stopping(void) { return place.stop; }
+static void task_over(const char *why) {    // by its own code, or taken off core 1
+    cut_why = why;
+    ((core1_user_t *)place.arg)->end = why ? CORE1_USER_CUT : CORE1_USER_FINE;
+    place.state = CORE1_DONE;
+}
+#else                                       // the Pico 2 W's: core 1's only task
+static uint8_t core1_stack[256];            // a body may lie there
+#define script_stack core1_stack
+#define STACK_LEN sizeof(core1_stack)
+static const core1_kind_t *kind;
+
+static int state(void) { return core1_task.state; }
 
 bool core1_stack_take(void) { return true; }
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want) {
@@ -62,16 +162,7 @@ const char *core1_start(const core1_kind_t *k, void *arg) {
     (void)arg;
     if (core1_task.state != CORE1_IDLE)
         return "core 1 is running lua";
-    // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()): only where its
-    // own memory is.
-#if SCRIPT_IN_PIECE
-    assert(*me_at == script_me);
-#endif
-    assert(script_me->own == &script_mine[0] && !script_req.seq && !script_ans.path[0]);
-    for (const char *p = __core1_script_start; p < __core1_script_end; p++)
-        assert(!*p || (p >= (const char *)me_at && p < (const char *)(me_at + 1)));
-    for (const char *p = __core1_lua_start; p < __core1_lua_end; p++)
-        assert(!*p);
+    check_start();
     kind = k;
     core1_task.stop = false;
     core1_task.state = CORE1_RUNNING;
@@ -87,18 +178,18 @@ void core1_end(void) {
 const core1_kind_t *core1_kind(void) { return core1_task.state == CORE1_IDLE ? NULL : kind; }
 void core1_stop(void) { core1_task.stop = core1_task.state != CORE1_IDLE; }
 void core1_stop_clear(void) { core1_task.stop = false; }
-bool fake_core1_not_waiting;                // the runner's word on a script without privilege
-bool core1_not_in_line_wait(void) { return fake_core1_not_waiting; }
-
-static bool within(const void *p, size_t len, const uint8_t *start, size_t size) {
-    uintptr_t a = (uintptr_t)p, s = (uintptr_t)start;
-    return start && a >= s && a - s <= size && len <= size - (a - s);
-}
 bool core1_owns(const void *p, size_t len) {
-    return !len || within(p, len, stack, sizeof(stack)) ||
-           within(p, len, memory.block, memory.block_len) ||
-           within(p, len, memory.arena, memory.arena_len);
+    uintptr_t a = (uintptr_t)p, st = (uintptr_t)core1_stack;
+    return core1_mem_owns(&memory, p, len) || (a >= st && a - st <= STACK_LEN && len <= STACK_LEN - (a - st));
 }
+void fake_core1_stop(bool on) { on ? core1_stop() : core1_stop_clear(); }
+bool fake_core1_stopping(void) { return core1_task.stop; }
+static void task_over(const char *why) {
+    if (why)
+        kind->cut(why);
+    core1_task.state = CORE1_DONE;
+}
+#endif
 
 // --- the task ------------------------------------------------------------------------------------
 
@@ -113,7 +204,7 @@ bool fake_core1_quiet(void) {
 }
 
 bool fake_core1_alive(void) {
-    return core1_task.state == CORE1_RUNNING && memory.block;
+    return state() == CORE1_RUNNING && memory.block;
 }
 
 static uint8_t byte(void) {
@@ -254,8 +345,8 @@ void fake_core1_http(void) {
                      .headers = b & 1 ? headers : NULL, .timeout_ms = 1000};
     size_t len = length();
     // The body: in the arena, the block or the stack, from the start or near the end, or anywhere.
-    const uint8_t *in = b & 2 ? memory.arena : b & 4 ? memory.block : stack;
-    size_t size = b & 2 ? memory.arena_len : b & 4 ? memory.block_len : sizeof(stack);
+    const uint8_t *in = b & 2 ? memory.arena : b & 4 ? memory.block : script_stack;
+    size_t size = b & 2 ? memory.arena_len : b & 4 ? memory.block_len : STACK_LEN;
     o.body = b & 8 ? in + size - (len < size ? len : 0) : b & 16 ? in + length() : in;
     o.body_len = len;
     size_t n = script_http_pack(script_job.data, SCRIPT_REQ_DATA, &o);
@@ -352,13 +443,12 @@ void fake_core1_end(void) {
     if (!fake_core1_alive())
         return;
     leave();
-    core1_task.state = CORE1_DONE;
+    task_over(NULL);
 }
 
 void fake_core1_cut(const char *why) {
     if (!fake_core1_alive())
         return;
     every = 0;
-    kind->cut(why);
-    core1_task.state = CORE1_DONE;
+    task_over(why);
 }

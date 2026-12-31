@@ -216,7 +216,7 @@ static void httpd_command(shell_t *sh, int argc, char **argv) {
     bool boot = on || !strcmp(sub, "off");
     if (argc != 2 || (!start && !boot && !again && strcmp(sub, "stop"))) {
         shell_eprintf(sh, "usage: httpd [start | stop | on | off | reload | check <url path>]  (man httpd)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_require_root(sh))

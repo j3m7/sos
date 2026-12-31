@@ -88,7 +88,7 @@ STEPS = [
     ("redirect >", same_counts("cat /smoke-pipes/h.txt | wc", "help | wc",
                                before=["help > /smoke-pipes/h.txt"])),
     ("error not piped", ("ls /smoke-pipes/nosuch | wc", [r"no such file", r"^0 0 0$"])),
-    ("refused producer", no_hash("ls /smoke-pipes/nosuch | sha256sum")),
+    ("refused producer", no_hash("zcat /smoke-pipes/nosuch | sha256sum")),
     ("gzip in a pipe", then_expect("help | gzip > /smoke-pipes/d.gz",
                                    "zcat /smoke-pipes/d.gz | head 1", [r"^help +this list"])),
     # #986: several files, with GNU's markers.
