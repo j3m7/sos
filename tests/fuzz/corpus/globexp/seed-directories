@@ -1,0 +1,5 @@
+0cp */*.c ?/ out/
+a/x.c
+a/y.c
+b/x.c
+d/
