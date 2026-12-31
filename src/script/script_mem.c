@@ -14,7 +14,7 @@
 
 #if SCRIPT_IN_PIECE
 core1_mem_want_t script_mem_want(core1_mem_want_t w) {
-    w.priv = sizeof(core1_user_t);
+    w.priv = core1_user_priv();
     w.told = sizeof(script_told_t);
     w.stack = CORE1_STACK;
     w.block = ((w.block + 7) & ~(size_t)7) + sizeof(script_own_t);
@@ -32,6 +32,17 @@ bool script_mem_slow_stack(const core1_mem_t *mem) {
     return mem->stack && mem->arena && mem->stack + mem->stack_len == mem->arena;
 }
 
+const char *script_mem_no_fast_stack(core1_mem_want_t want) {
+    want.stack_psram = false;
+    if (core1_mem_fits(&want, SCRIPT_STACK_SPARE, NULL) != CORE1_MEM_NO_SRAM)
+        return NULL;                            // and script_mem_want() decides the same
+    size_t room, need = core1_mem_sram(&want, SCRIPT_STACK_SPARE, &room);
+    static char why[96];
+    snprintf(why, sizeof(why), "no fast stack (-f): %u KB of SRAM needed in one piece, %u KB free beside the reserve",
+             (unsigned)((need + 1023) / 1024), (unsigned)(room / 1024));
+    return why;
+}
+
 script_told_t *script_mem_told(const core1_mem_t *mem) {
     return (script_told_t *)(void *)mem->told;
 }
@@ -47,6 +58,11 @@ core1_mem_want_t script_mem_want(core1_mem_want_t w) {
 bool script_mem_slow_stack(const core1_mem_t *mem) {
     (void)mem;
     return false;
+}
+
+const char *script_mem_no_fast_stack(core1_mem_want_t want) {
+    (void)want;
+    return NULL;                                // no stack is slow here
 }
 
 script_told_t *script_mem_told(const core1_mem_t *mem) {

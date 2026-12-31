@@ -1527,10 +1527,10 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 // shell_execute() found no command named argv[0]: run it as a script found by that name, if there
 // is one. False when there is none (the caller says "unknown command"); true when it ran, or when
 // it was refused after saying why. The line becomes `lua <options> <path> <words>`, with
-// the options of the script's first line (-p or -s, -m <size>), `native <path> <words>` or `sh <path>`, and goes
+// the options of the script's first line (-p or -s, -m <size>, -f), `native <path> <words>` or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
-// start (#918). The words the long form adds are one, and the options' three at most.
+// start (#918). The words the long form adds are one, and the options' four at most.
 static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
     if (argc < 1 || !argv[0])
         return false;
@@ -1543,9 +1543,9 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         return true;
     char runner[8];
     snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
-    char dash_pool[] = "-p", dash_m[] = "-m", limit[12];
+    char dash_pool[] = "-p", dash_m[] = "-m", dash_f[] = "-f", limit[12];
     // The handlers keep none of the words: gone after the start.
-    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 5) * sizeof(*v));
+    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 6) * sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%.32s: out of memory\n", argv[0]);
         shell_job_failed(sh);
@@ -1562,6 +1562,8 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
         v[n++] = dash_m;
         v[n++] = limit;
     }
+    if (kind == BYNAME_LUA && opts.fast)
+        v[n++] = dash_f;
     v[n++] = path;
     if (byname_is_app(kind)) {                  // a shell script has been told it takes no words
         for (int i = 1; i < argc; i++)
@@ -3844,6 +3846,11 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
     if (is_question(&sh->ask, fn, NULL) && !sh->jobs.cur)
         list_end(sh);                   // its connection has gone (chat_unregister()): the rest doesn't run
     drop(sh, fn, NULL);
+}
+
+void *shell_question_arg(const shell_t *sh, shell_answer_fn fn) {
+    const shell_question_t *q = part_question(&sh->ask);
+    return fn && q->fn == fn ? q->arg : NULL;
 }
 
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg) {

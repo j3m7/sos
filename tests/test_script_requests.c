@@ -9,6 +9,10 @@
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/psheap.h"
+#include "edit/taskscreen_abi.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "lua/lua_lang.h"
@@ -16,6 +20,10 @@
 #include "lua_service/service_stubs.h"
 #include "script/script_bridge.h"
 #include "script/script_host.h"
+#include "script/script_hash.h"
+#include "script/script_mem.h"
+#include "script/script_opts.h"
+#include "script/script_run.h"
 #include "script/script_http_ask.h"
 #include "test.h"
 #include <setjmp.h>
@@ -48,9 +56,13 @@ static void collect(void) {
     }
     CHECK(!script_host_running());
     CHECK_EQ(stub_held(), 0);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);       // nothing is kept for a place without a script
 }
 
-static bool answered(void) { return script_ans.seq == script_req.seq; }     // (script_me: core 0 set it)
+#if SCRIPT_IN_PIECE
+#define script_me fake_core1_told()     // the one that fake_core1_who() is about
+#endif
+static bool answered(void) { return script_ans.seq == script_req.seq; }
 
 // --- the requests that take a while -------------------------------------------------------------------
 
@@ -72,7 +84,7 @@ static void ask(uint8_t kind) {
 }
 
 static bool held(uint8_t kind) {
-    return kind == LR_HTTP_REQUEST ? stub_http_open() : stub_net_busy();
+    return kind == LR_HTTP_REQUEST ? stub_http_open() : stub_net_busy() > 0;
 }
 
 static unsigned starts(uint8_t kind) {
@@ -374,7 +386,7 @@ TEST(a_failed_scripts_output_is_whole_unless_it_was_stopped) {
         begin();
         stub_failed = stub_failed_whole = false;
         if (how == 1)
-            CHECK(!script_host_kill(0));
+            fake_core1_kill();
         if (how == 2) {
             fake_core1_cut("stopped: core 1 was reset");
         } else {
@@ -447,18 +459,33 @@ TEST(a_part_of_a_background_list_may_ask) {
     }
 }
 
+// sos.screen in a script that cron runs, or a command given to ssh: nobody's terminal, so none opens.
+TEST(no_screen_without_a_terminal) {
+    static const shell_io_t unattended = {.name = "cron", .unattended = true};
+    for (int i = 0; i < 2; i++) {
+        begin();
+        if (i)
+            stub_sh.io = &unattended;
+        fake_core1_ask(LR_SCREEN, "", SOS_CALL_SCREEN_OPEN, 0, NULL, 0);
+        stub_shell_step();
+        CHECK_EQ(answered(), i);        // at a terminal: once the screen is there
+        CHECK(!i || !strcmp((const char *)script_ans.error, "no screen: the script has no terminal"));
+        collect();
+    }
+}
+
 // `ps`: a script's own part of its row.
 TEST(a_scripts_row) {
     begin();
     core1_row_t r = {.state = CORE1_ROW_RUNS};
-    CHECK(script_host_row(0, &r) && r.shell == &stub_sh && r.line && !r.cron && r.state == CORE1_ROW_RUNS);
+    CHECK(fake_core1_row(&r) && r.shell == &stub_sh && r.line && !r.cron && r.state == CORE1_ROW_RUNS);
     CHECK(r.mem_bytes && !strcmp(r.what, "lua -e x"));
     static const char prompt[] = "name: ";
     fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
     stub_shell_step();
-    CHECK(script_host_row(0, &r) && r.state == CORE1_ROW_ASKS);
+    CHECK(fake_core1_row(&r) && r.state == CORE1_ROW_ASKS);
     r.state = CORE1_ROW_STOPPING;       // that comes first
-    CHECK(script_host_row(0, &r) && r.state == CORE1_ROW_STOPPING);
+    CHECK(fake_core1_row(&r) && r.state == CORE1_ROW_STOPPING);
     stub_shell_answer(SHELL_EOF);
     collect();
 
@@ -467,20 +494,388 @@ TEST(a_scripts_row) {
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
     CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, 1000, "ann", &handle));
     r = (core1_row_t){0};
-    CHECK(script_host_row(0, &r) && r.cron && !r.shell && !r.line && r.uid == 1000 && !strcmp(r.user, "ann"));
+    CHECK(fake_core1_row(&r) && r.cron && !r.shell && !r.line && r.uid == 1000 && !strcmp(r.user, "ann"));
     CHECK(!strcmp(r.what, "/f.lua"));
     collect();
     start();                            // the next one isn't cron's
-    CHECK(script_host_row(0, &r) && !r.cron && r.shell == &stub_sh);
+    CHECK(fake_core1_row(&r) && !r.cron && r.shell == &stub_sh);
     collect();
 }
 
 // `kill`: the script is asked to stop, and its shell says who did it.
 TEST(a_killed_script) {
     begin();
-    CHECK(!fake_core1_stopping() && !script_host_kill(0) && fake_core1_stopping() && !script_job.repl_quit);
+    CHECK(!fake_core1_stopping());
+    fake_core1_kill();
+    CHECK(fake_core1_stopping() && !script_job.repl_quit);
     collect();
     CHECK(!script_host_running());
+}
+
+// --- several at once ------------------------------------------------------------------------------------
+
+#define SEVERAL (SCRIPT_RUNS >= 4)      // the Pico 2 W has one at a time
+
+static const char *start_task(uint16_t uid, const char *name, uint32_t *handle) {
+    CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+    return script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, uid, name, handle);
+}
+
+static size_t sram = 400 * 1024;        // the fake heap's figure (weak in heaptag.c)
+extern bool fake_core1_stack;
+size_t heap_free(void) { return sram - (fake_core1_stack ? 12 * 1024 : 0); }
+size_t heap_largest_free(void) { return heap_free(); }
+
+static void end_all(void) {
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++) {
+        fake_core1_who(i);
+        fake_core1_end();
+    }
+    collect();
+}
+
+TEST(as_many_as_there_are_places) {
+    begin();
+    uint32_t handle[SCRIPT_RUNS];
+    for (unsigned i = 1; i < SCRIPT_RUNS; i++)
+        CHECK(!start_task(1000, "ann", &handle[i]) && fake_core1_current() == i);
+    uint32_t more = 0;
+    CHECK(start_task(1000, "ann", &more) && !more);
+    for (unsigned i = 1; i < SCRIPT_RUNS; i++) {
+        CHECK_EQ(script_host_bg_state(handle[i]), SCRIPT_BG_RUNNING);
+        for (unsigned k = 1; k < i; k++)
+            CHECK(handle[k] != handle[i]);
+    }
+    if (SEVERAL) {                      // one ends, badly, and another has its place; each is known by its number
+        fake_core1_who(2);
+        script_left.ok = false;
+        fake_core1_cut("stopped: core 1 was reset");
+        script_host_poll(true);
+        for (unsigned i = 0; i < SCRIPT_RUNS; i++) {    // the others hear nothing of it
+            fake_core1_who(i);
+            CHECK(i == 2 || !script_left.error[0]);
+        }
+        script_host_poll(true);
+        CHECK_EQ(script_host_bg_state(handle[2]), SCRIPT_BG_FAILED);
+        CHECK(!start_task(1000, "ann", &more) && fake_core1_current() == 2);
+        CHECK_EQ(script_host_bg_state(handle[2]), SCRIPT_BG_FAILED);
+        CHECK_EQ(script_host_bg_state(more), SCRIPT_BG_RUNNING);
+        CHECK_EQ(script_host_bg_state(handle[1]), SCRIPT_BG_RUNNING);
+    }
+    end_all();
+}
+
+// `-f`: a stack in SRAM or no start, for a second script as for the first, and what was taken for it is given back.
+TEST(a_fast_stack_or_no_start) {
+    begin();
+    static uint64_t region[3 * 1024 * 1024 / sizeof(uint64_t)];
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, sizeof(region)));
+    CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+    const script_opts_t slow_too = {.limit = 256 * 1024}, fast = {.limit = 256 * 1024, .fast = true};
+    const script_opts_t fast_in_sram = {.sram = true, .limit = 16 * 1024, .fast = true};
+    uint32_t h = 0;
+    CHECK((script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h) == NULL) == SEVERAL);     // there is room
+    size_t before = heap_tag_used(HEAP_LUA), pool = psheap_free_bytes();
+    unsigned at = fake_core1_current();
+    sram = heap_reserve() + SCRIPT_STACK_SPARE + (21 + 12) * 1024;
+    const char *why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+    if (SEVERAL) {
+        CHECK(why && !strncmp(why, "no fast stack (-f): ", 20) && strstr(why, " KB of SRAM needed in one piece, 21 KB free beside the reserve"));
+        CHECK(heap_tag_used(HEAP_LUA) == before && psheap_free_bytes() == pool);
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &slow_too, 1000, "ann", &h));
+        CHECK(fake_core1_current() != at);              // the place wasn't lost
+        CHECK(script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast_in_sram, 1000, "ann", &h));     // -s: nor from there
+        end_all();
+        fake_core1_stack = false;                       // core 1 is parked: its stack is taken for the start and given back,
+        why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+        CHECK(why && strstr(why, " 21 KB free") && !fake_core1_stack);      // and isn't said to be free
+        sram = 400 * 1024;
+        for (unsigned i = 0; i < SCRIPT_RUNS; i++)      // every place can still be had
+            CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", i % 2 ? &fast : &fast_in_sram, 1000, "ann", &h));
+    } else {
+        CHECK(why && !strstr(why, "-f"));               // one at a time; and then no stack is slow
+        end_all();
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h));
+    }
+    end_all();
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    sram = 400 * 1024;
+    psheap_reset_for_test();
+}
+
+// Each has its own requests: that one waits is nothing to the others, and an answer goes to the one that asked.
+TEST(each_has_its_own_requests) {
+    if (!SEVERAL)
+        return;
+    for (size_t k = 0; k < NKINDS; k++) {
+        begin();
+        uint32_t handle;
+        CHECK(!start_task(1000, "ann", &handle) && !start_task(1000, "ann", &handle));
+        for (unsigned i = 0; i < 3; i++) {
+            fake_core1_who(i);
+            if (i < 2)
+                ask(KINDS[k]);
+        }
+        script_host_poll(true);
+        CHECK_EQ(KINDS[k] == LR_HTTP_REQUEST ? stub_http_open() : (int)stub_net_busy(), 2);
+        fake_core1_who(2);
+        for (int n = 0; n < 3; n++) {
+            fake_core1_ask(LR_TIME, "", 0, 0, NULL, 0);
+            script_host_poll(true);
+            CHECK(answered());
+        }
+        fake_core1_who(1);
+        CHECK(!answered());
+        fake_core1_kill();              // the second is stopped: only its request is over
+        script_host_poll(true);
+        CHECK(answered() && script_ans.result < 0);
+        fake_core1_who(0);
+        CHECK(!answered() && !fake_core1_stopping());
+        CHECK_EQ(KINDS[k] == LR_HTTP_REQUEST ? stub_http_open() : (int)stub_net_busy(), 1);
+        fake_core1_who(2);
+        CHECK(!fake_core1_stopping());
+        end_all();
+    }
+}
+
+// What core 0 keeps for a script is that script's: the file it reads on in and the hash it computes, asked in turns.
+TEST(each_has_its_own_file_and_hash) {
+    if (!SEVERAL)
+        return;
+    begin();
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle));
+    static uint8_t text[2][2 * SCRIPT_REQ_DATA];
+    static const char *const names[] = {"/a", "/b"};
+    for (unsigned i = 0; i < 2; i++) {
+        for (size_t n = 0; n < sizeof(text[i]); n++)
+            text[i][n] = (uint8_t)(n / 7 + 100 * i);
+        CHECK_EQ(fs_mem_put(names[i], text[i], sizeof(text[i])), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, names[i], 0644), FS_OK);
+    }
+    script_file_mark_t mark[2];
+    for (unsigned part = 0; part < 2; part++) {
+        for (unsigned i = 0; i < 2; i++) {
+            fake_core1_who(i);
+            fake_core1_ask(LR_READ, names[i], part * SCRIPT_REQ_DATA, 0, NULL, 0);
+            if (part)
+                script_req.mark = mark[i];
+        }
+        script_host_poll(true);
+        for (unsigned i = 0; i < 2; i++) {
+            fake_core1_who(i);
+            CHECK(answered() && script_ans.result == SCRIPT_REQ_DATA);
+            CHECK(!memcmp(fake_core1_job()->data, text[i] + part * SCRIPT_REQ_DATA, SCRIPT_REQ_DATA));
+            mark[i] = script_ans.mark;
+        }
+    }
+    uint8_t whole[2][SCRIPT_HASH_MAX];
+    for (int turns = 0; turns < 2; turns++) {   // one after the other, then in turns: the same digests
+        for (unsigned n = 0; n < 6; n++) {
+            unsigned i = turns ? n % 2 : n / 3, step = turns ? n / 2 : n % 3;
+            fake_core1_who(i);
+            fake_core1_ask(LR_HASH, "", step, SCRIPT_HASH_SHA256, names[i], step == SCRIPT_HASH_UPDATE ? 2 : 0);
+            script_host_poll(true);
+            CHECK(answered() && !script_ans.error[0]);
+            if (step == SCRIPT_HASH_FINAL && turns)
+                CHECK(!memcmp(whole[i], fake_core1_job()->data, 32));
+            else if (step == SCRIPT_HASH_FINAL)
+                memcpy(whole[i], fake_core1_job()->data, 32);
+        }
+    }
+    CHECK(memcmp(whole[0], whole[1], 32));
+    end_all();
+}
+
+// A script stopped from elsewhere while its question is open, and one whose session ends there: the question goes before
+// its text does, and another script goes on.
+TEST(a_question_goes_with_its_script) {
+    for (int gone = 0; gone < 2; gone++) {
+        begin();
+        uint32_t handle = 0;
+        if (SEVERAL)
+            CHECK(!start_task(1000, "ann", &handle));
+        fake_core1_who(0);
+        fake_core1_ask(LR_INPUT, "", 0, 0, "name? ", 7);
+        stub_shell_step();
+        CHECK(stub_shell_question() && !strcmp(stub_asked, "name? "));
+        if (gone)
+            stub_shell_gone();
+        else
+            fake_core1_kill();
+        CHECK(fake_core1_stopping());
+        script_host_poll(true);
+        CHECK(answered());
+        fake_core1_end();
+        for (int i = 0; i < 4; i++) {
+            script_host_poll(true);
+            stub_pass_us(1000000);
+        }
+        CHECK(!fake_core1_alive() && !stub_shell_question());
+        if (SEVERAL) {
+            CHECK_EQ(script_host_bg_state(handle), SCRIPT_BG_RUNNING);
+            fake_core1_who(1);
+            CHECK(!fake_core1_stopping());
+        }
+        end_all();
+    }
+}
+
+// The session of several scripts ends: all of its own, and not the schedule's.
+TEST(a_sessions_end_ends_all_of_its_own) {
+    if (!SEVERAL)
+        return;
+    begin();
+    char lua[] = "lua", e[] = "-e", x[] = "x", *argv[] = {lua, e, x};
+    stub_line = 1;
+    lua_command(&stub_sh, 3, argv);
+    stub_line = 2;
+    lua_command(&stub_sh, 1, argv);             // the prompt
+    CHECK(stub_shell_question());
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle));
+    stub_shell_gone();
+    script_host_poll(true);
+    for (unsigned i = 0; i < 4; i++) {
+        fake_core1_who(i);
+        if (i < 3)
+            fake_core1_end();
+    }
+    for (int i = 0; i < 4; i++)
+        script_host_poll(true);
+    for (unsigned i = 0; i < 4; i++) {
+        fake_core1_who(i);
+        CHECK(fake_core1_alive() == (i == 3));
+    }
+    CHECK_EQ(script_host_bg_state(handle), SCRIPT_BG_RUNNING);
+    end_all();
+}
+
+// A shell's job serves its own script and leaves the others to the main loop's pass.
+TEST(a_shells_job_serves_its_own) {
+    if (!SEVERAL)
+        return;
+    begin();
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle));
+    for (unsigned i = 0; i < 2; i++) {
+        fake_core1_who(i);
+        fake_core1_ask(LR_TIME, "", 0, 0, NULL, 0);
+    }
+    stub_shell_step();
+    fake_core1_who(0);
+    CHECK(answered());
+    fake_core1_who(1);
+    CHECK(!answered());
+    script_host_poll(true);
+    CHECK(answered());
+    end_all();
+}
+
+// A web answer it was still reading as well, though its shell's job doesn't come to its end (Ctrl-Z, a client that doesn't read).
+TEST(one_that_is_over_keeps_no_connection) {
+    begin();
+    ask(LR_HTTP_REQUEST);
+    stub_http_step = 2;                 // its headers are in, and nothing is asked
+    script_host_poll(true);
+    CHECK(answered() && stub_http_open() == 1);
+    fake_core1_end();
+    script_host_poll(true);
+    CHECK(script_host_running() && !stub_http_open());
+    collect();
+}
+
+// Ten messages a second to every shell, for all scripts together.
+TEST(messages_to_all_have_one_limit) {
+    begin();
+    unsigned sent = 0;
+    for (int i = 0; i < 12; i++) {
+        if (i == 6) {
+            fake_core1_end();
+            collect();
+            start();
+        }
+        fake_core1_ask(LR_WALL, "", 0, 0, "hello", 6);
+        script_host_poll(true);
+        CHECK(answered());
+        sent += script_ans.result >= 0;
+    }
+    CHECK_EQ(sent, 10);
+    collect();
+}
+
+// A user who is removed takes their scripts along and nobody else's; `ps` has each with its own user.
+TEST(each_has_its_own_user) {
+    if (!SEVERAL)
+        return;
+    begin();
+    collect();
+    stub_sh.login_uid = 1002;           // (stub_reset() takes it back)
+    start();
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle) && !start_task(1001, "bob", &handle) && !start_task(1000, "ann", &handle));
+    static const char *const names[] = {NULL, "ann", "bob", "ann"};
+    for (unsigned i = 1; i < 4; i++) {
+        core1_row_t r = {0};
+        fake_core1_who(i);
+        CHECK(fake_core1_row(&r) && !strcmp(r.user, names[i]) && r.uid == (i == 2 ? 1001 : 1000) && r.cron);
+    }
+    CHECK(script_host_user_running(1000) && script_host_user_running(1001) && script_host_user_running(1002) &&
+          !script_host_user_running(1003));
+    CHECK(script_host_stop_user(1000));
+    for (unsigned i = 0; i < 4; i++) {
+        fake_core1_who(i);
+        CHECK(fake_core1_stopping() == (i % 2 == 1));
+    }
+    const shell_t *sh;
+    unsigned n = 0;
+    while (script_host_cwd(n, &sh)) {
+        CHECK(n ? !sh : sh == &stub_sh);
+        n++;
+    }
+    CHECK_EQ(n, 4);
+    end_all();
+}
+
+// `lua a &`, `lua b &`, `lua c`: one session's, each of a line of its own.
+TEST(a_session_has_several) {
+    if (!SEVERAL)
+        return;
+    begin();
+    char lua[] = "lua", e[] = "-e", x[] = "x", *argv[] = {lua, e, x};
+    for (unsigned n = 1; n < 4; n++) {
+        stub_line = n;
+        stub_failed = false;
+        lua_command(&stub_sh, 3, argv);
+        CHECK(!stub_failed && fake_core1_current() == n && !fake_core1_stopping());
+    }
+    script_host_poll(true);
+    const void *line[4];
+    for (unsigned i = 0; i < 4; i++) {
+        core1_row_t r = {0};
+        fake_core1_who(i);
+        CHECK(fake_core1_row(&r));
+        line[i] = r.line;               // `ps` and `jobs` know them apart
+        for (unsigned k = 0; k < i; k++)
+            CHECK(line[k] != line[i]);
+    }
+    end_all();
+}
+
+// `lua a | lua b`: the second is refused, and the first goes on.
+TEST(a_script_does_not_read_another) {
+    begin();
+    unsigned starts_before = fake_core1_starts;
+    char lua[] = "lua", e[] = "-e", x[] = "x", *argv[] = {lua, e, x};
+    stub_failed = false;
+    stub_piped_in = true;
+    lua_command(&stub_sh, 3, argv);
+    stub_piped_in = false;
+    CHECK(stub_failed && fake_core1_starts == starts_before && script_host_running() && !fake_core1_stopping());
+    collect();
 }
 
 // `sos.reboot`: what refuses `reboot` refuses it too, in the same words.
@@ -511,9 +906,58 @@ TEST(a_reboot_that_might_find_no_image) {
     collect();
 }
 
-TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
+// Who may not reboot the board can't fill the log by asking: ten lines a second, and each gets its answer.
+TEST(refused_reboots_have_the_scripts_limit) {
+    begin();
+    for (int second = 0; second < 2; second++) {
+        const unsigned before = stub_logged;
+        for (int i = 0; i < 100; i++) {
+            fake_core1_ask(LR_REBOOT, "", 0, 0, "", 1);
+            script_host_poll(true);
+            CHECK(answered() && strstr(script_ans.error, "not allowed"));
+        }
+        CHECK_EQ(stub_logged - before, 10);
+        stub_pass_us(1000000);
+    }
+    collect();
+}
+
+// An error of many lines: its first, ten more, and how many were left out. One of a few is whole, also after
+// a script that logged all it may.
+TEST(an_errors_lines_have_a_limit) {
+    static const struct { const char *error; unsigned lines, logs; } S[] = {
+        {"boom", 0, 0}, {"boom\nstack traceback:\n\tone\n\ttwo", 3, 12}, {NULL, 11, 0},
+    };
+    char many[201];
+    for (int i = 0; i < 200; i += 2)
+        memcpy(many + i, "x\n", 3);
+    for (unsigned k = 0; k < 3; k++) {
+        begin();
+        collect();
+        uint32_t handle;
+        CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "", &handle));
+        for (unsigned i = 0; i < S[k].logs; i++) {
+            fake_core1_ask(LR_LOG, "", SOS_LOG_INFO, 0, "hello", 6);
+            script_host_poll(true);
+        }
+        const unsigned before = stub_logged;
+        fake_core1_fail(S[k].error ? S[k].error : many);
+        for (int i = 0; i < 20 && script_host_running(); i++)
+            script_host_poll(true);
+        CHECK(!script_host_running());
+        CHECK_EQ(stub_logged - before, 1 + S[k].lines + (S[k].logs > 10));
+    }
+}
+
+TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
+          RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
+          RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
+          RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
+          RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

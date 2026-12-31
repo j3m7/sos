@@ -194,6 +194,9 @@ static int job_space;                       // shell_write_space() its last step
 static int msgroom[2];                      // `msgroom`: the room for output and for messages
 static int call_seen = -1;                  // shell_captured_for_view() in the last job step
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
+static char asked_with[2];              // what the questions below are asked with
+#define fake_answer_arg ((void *)&asked_with[0])
+#define deny_answer_arg ((void *)&asked_with[1])
 static void fake_answer(shell_t *sh, char *answer, void *arg);
 
 // #1079: a job with items ready (each step does one and asks for no sleep while more are left),
@@ -539,6 +542,7 @@ static void fake_answer(shell_t *sh, char *answer, void *arg) {
 static size_t src_left, src_made;
 static int src_steps, src_cancels;
 static bool src_fail, src_say, src_whole;    // whole: "srcbad", which fails with its 500 bytes written
+static bool src_skip;                         // "srcskip", which fails before its 900 bytes and writes them all
 
 static char pattern_at(size_t i) {
     return (char)('a' + i % 26);
@@ -554,6 +558,10 @@ static bool fake_src(shell_t *s, void *arg, bool cancel) {
     src_steps++;
     if (src_say && src_steps == 1)
         shell_eprintf(s, "src: going\n");
+    if (src_skip && src_steps == 1) {
+        shell_eprintf(s, "srcskip: one left out\n");
+        shell_job_failed_whole(s);
+    }
     if (src_fail && src_steps == 2) {
         shell_eprintf(s, src_whole ? "srcbad: a bad result\n" : "srcfail: broke\n");
         if (src_whole)
@@ -707,11 +715,12 @@ static int chain_command(shell_t *s, const char *cmd) {
     if (nap_command(s, cmd))
         return 1;
     if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strcmp(cmd, "srcbad") ||
-        !strncmp(cmd, "srcmsg ", 7)) {
+        !strcmp(cmd, "srcskip") || !strncmp(cmd, "srcmsg ", 7)) {
         src_whole = !strcmp(cmd, "srcbad");
         src_fail = src_whole || !strcmp(cmd, "srcfail");
         src_say = !strncmp(cmd, "srcmsg ", 7);
-        src_left = src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
+        src_skip = !strcmp(cmd, "srcskip");
+        src_left = src_skip ? 900 : src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
         src_made = 0;
         src_steps = src_cancels = 0;
         shell_run_job(s, fake_src, NULL);
@@ -918,7 +927,7 @@ static const bn_file_t bn_files[] = {
     {"/var/bin/bn-lua", "#!/sys/bin/lua\nprint(1)\n", false},
     {"/var/bin/bn-sh", "echo hi\n", false},
     {"/var/bin/bn-env", "#!/usr/bin/env lua\nprint(1)\n", false},
-    {"/home/alice/tools/bn-opts", "#!/sys/bin/lua -p -m 512K\n", false},
+    {"/home/alice/tools/bn-opts", "#!/sys/bin/lua -p -m 512K -f\n", false},
     {"/var/bin/bn-badopt", "#!/sys/bin/lua -x\n", false},
     {"/var/bin/bn-mine", "echo the system's\n", false},
     {"/home/alice/bin/bn-mine", "#!/sys/bin/lua\n", false},
@@ -1405,11 +1414,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if (!strcmp(cmd, "ask")) {
         shell_printf(sh, "before the question\n");
-        shell_ask(sh, "Really? ", false, fake_answer, NULL);
+        shell_ask(sh, "Really? ", false, fake_answer, fake_answer_arg);
         return true;
     }
     if (!strcmp(cmd, "askdeny")) {          // any answer, and none, fails its line
-        shell_ask(sh, "Really? ", false, deny_answer, NULL);
+        shell_ask(sh, "Really? ", false, deny_answer, deny_answer_arg);
         return true;
     }
     if (!strcmp(cmd, "askhere")) {          // a job that prints its question itself
@@ -1610,6 +1619,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"srcskip", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
@@ -1664,6 +1674,7 @@ static const struct {
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
     {"/signs", {"a&b;c<d"}},
+    {"/amp", {"&1", "&1x"}},
     {"/marks", {"photo (1).jpg", "st*r", "wh?t"}},
     {"/hash", {"#notes"}},
     {"/bs", {"a\\\"b", "c\\\\d", "e$?f", "g\\$?h", "i\\j", "k\\"}},
@@ -7078,6 +7089,26 @@ TEST(tab_echo_text_is_free) {
     CHECK_OUT("echo hi > readme.txt and\a");
 }
 
+// 2>&1 is an operator, not a path that starts with &: such a name is quoted.
+TEST(tab_offers_no_file_for_2_to_1) {
+    static const char *const none[] = {"echo hi 2>&1", "echo hi 2>&", "echo hi >&1", "echo hi > &1"};
+    for (size_t i = 0; i < sizeof(none) / sizeof(none[0]); i++) {
+        start(&io_plain);
+        strcpy(sh.cwd, "/amp");
+        feed(none[i]);
+        type("\t");
+        CHECK(line_is(none[i]));
+    }
+    start(&io_plain);
+    strcpy(sh.cwd, "/amp");
+    type("echo hi 2>\\&1x\t");
+    CHECK(line_is("echo hi 2>\\&1x "));
+    start(&io_plain);
+    strcpy(sh.cwd, "/amp");
+    type("echo hi 2>'&\t");
+    CHECK(line_is("echo hi 2>'&1"));
+}
+
 TEST(tab_a_word_that_ends_with_nothing) {
     start(&io_plain);
     type("web g\t");
@@ -8912,6 +8943,31 @@ TEST(a_failed_command_with_its_output_whole) {
     CHECK_OUT("src 900 > /f\nsos> ");
     CHECK(!sh.job.failed);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// As tar with a file it can't read: the failure comes first and the output after it. `&&` stops there; in a pipe the
+// next command reads everything, and its own result is the line's, as on Linux.
+TEST(a_failure_before_an_output_that_is_whole) {
+    start(&io_plain);
+    type("srcskip > /f && say b\r");
+    run_out(10);
+    idle(5);
+    CHECK_EQ(tee_len, 900);
+    CHECK_HAS("srcskip: one left out\n");
+    CHECK_LACKS("<say b>");
+    CHECK_LACKS("incomplete");
+    clear_out();
+    type("say $?\r");
+    idle(5);
+    CHECK_HAS("<say 1>\n");
+    clear_out();
+    rd_len = 0;
+    type("srcskip | rd && say $?\r");
+    run_out(20);
+    idle(5);
+    CHECK_EQ(rd_len, 900);
+    CHECK_HAS("srcskip: one left out\nrd: 900 bytes\n<say 0>\nsos> ");
+    shell_end(&sh);
 }
 
 // What reads it gets a normal end, a job or not; a file before that reader is whole as well.
@@ -12619,7 +12675,7 @@ static const char *bgq_run(const char *line, bgq_t how) {
     if (!e)
         return "";
     const shell_answer_fn fn = shell_question_pending(&sh, fake_answer) ? fake_answer : deny_answer;
-    CHECK(shell_question_pending(&sh, fn) && !shell_question_shown(&sh, fn));
+    CHECK(shell_question_pending(&sh, fn) && !shell_question_shown(&sh, fn) && !shell_question_arg(&sh, fn));
     CHECK(shell_question_is_root(&sh, fn) == (e->ask.elevated != 0));
     CHECK_HAS("asks a question; 'fg %1'");
     type("bg\r");                                   // it waits for `fg` only
@@ -12634,6 +12690,7 @@ static const char *bgq_run(const char *line, bgq_t how) {
         type("fg\r");
         idle(5);
         CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
+        CHECK(shell_question_arg(&sh, fn) == (fn == fake_answer ? fake_answer_arg : deny_answer_arg));
         type("\x1a");                               // Ctrl-Z does nothing at a question
         CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
     }
@@ -12651,7 +12708,7 @@ static const char *bgq_run(const char *line, bgq_t how) {
     case DROPPED:
     case SHOWN_DROPPED:
         shell_hide_input(&sh);
-        shell_question_drop_by(&sh, fn, NULL);
+        shell_question_drop_by(&sh, fn, fn == fake_answer ? fake_answer_arg : deny_answer_arg);
         shell_show_input(&sh);
         break;
     case TAKEN:
@@ -12991,7 +13048,7 @@ TEST(a_question_dropped_by_its_owner_fails_its_part) {
             shell_question_drop(&sh, sh.ask.fn);
         else
             shell_question_drop_by(&sh, sh.ask.fn, arg);
-        if (arg)
+        if (arg != fake_answer_arg)                 // askend's own
             free(arg);
         shell_eprintf(&sh, "lua: the script was stopped ('kill')\n");
         shell_show_input(&sh);
@@ -15216,30 +15273,30 @@ TEST(a_lua_scripts_first_line_gives_luas_options) {
     bn_as("alice", 1000, "/home/alice");
     type("tools/bn-opts a -p\r");                       // the words after it stay the script's
     CHECK_EQ(bn_ran_n, 1);
-    CHECK(!strcmp(bn_ran[0], "lua|-p|-m|524288|/home/alice/tools/bn-opts|a|-p"));
-    // A full line of words, the options' three and the runner's one: all arrive.
+    CHECK(!strcmp(bn_ran[0], "lua|-p|-m|524288|-f|/home/alice/tools/bn-opts|a|-p"));
+    // A full line of words, the options' four and the runner's one: all arrive.
     char line[128] = "tools/bn-opts";
     for (int i = 1; i < SHELL_WORDS_MAX; i++)
         strcat(line, " w");
     strcat(line, "\r");
     type(line);
     CHECK_EQ(bn_ran_n, 2);
-    CHECK(!strncmp(bn_ran[1], "lua|-p|-m|524288|/home/alice/tools/bn-opts|w", 44));
-    CHECK_EQ(strlen(bn_ran[1]), 42 + 2 * (SHELL_WORDS_MAX - 1));
+    CHECK(!strncmp(bn_ran[1], "lua|-p|-m|524288|-f|/home/alice/tools/bn-opts|w", 47));
+    CHECK_EQ(strlen(bn_ran[1]), 45 + 2 * (SHELL_WORDS_MAX - 1));
     type("say x | tools/bn-opts\r");                    // after a `|` too
     idle(8);
     CHECK_EQ(bn_ran_n, 3);
-    CHECK(!strcmp(bn_ran[2], "lua|-p|-m|524288|/home/alice/tools/bn-opts"));
+    CHECK(!strcmp(bn_ran[2], "lua|-p|-m|524288|-f|/home/alice/tools/bn-opts"));
 }
 
 TEST(another_interpreter_is_refused_with_its_line) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-env a\r");
-    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)\n");
+    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)\n");
     CHECK_LACKS("unknown command");
     clear_out();
     type("bn-badopt\r");
-    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)\n");
+    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)\n");
     CHECK_EQ(bn_ran_n, 0);
     CHECK(!piped_now());
 }
@@ -16444,6 +16501,7 @@ TEST_MAIN(
     RUN(chain_pages_with_more);
     RUN(failed_line_says_its_file_is_incomplete);
     RUN(a_failed_command_with_its_output_whole);
+    RUN(a_failure_before_an_output_that_is_whole);
     RUN(a_failed_command_with_its_output_whole_before_a_reader);
     RUN(a_failed_line_of_a_script_and_the_scripts_file);
     RUN(head_after_tee_drains_into_the_file);
@@ -16506,6 +16564,7 @@ TEST_MAIN(
     RUN(tab_completes_the_file_after_echo_redirect);
     RUN(tab_spells_a_name_that_means_itself);
     RUN(tab_echo_text_is_free);
+    RUN(tab_offers_no_file_for_2_to_1);
     RUN(tab_a_word_that_ends_with_nothing);
     RUN(tab_values_from_a_function);
     RUN(tab_completes_a_question_from_its_completer);

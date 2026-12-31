@@ -45,6 +45,15 @@ static size_t sram_piece(const core1_mem_want_t *w) {
     return core1_mem_piece(parts(w) + (sram_arena(w) ? w->arena : 0));
 }
 
+size_t core1_mem_sram(const core1_mem_want_t *want, size_t spare, size_t *room) {
+    size_t free_now = heap_free ? heap_free() : 0, largest = heap_largest_free ? heap_largest_free() : 0;
+    size_t keep = heap_reserve() + spare;
+    *room = free_now > keep ? free_now - keep : 0;
+    if (*room > largest)
+        *room = largest;
+    return sram_piece(want);
+}
+
 // What lies in PSRAM below the arena, whose own start stays where it is best (CORE1_ARENA_AT).
 static size_t below(const core1_mem_want_t *w) {
     return w->stack_psram ? round_up(w->stack) : 0;

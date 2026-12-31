@@ -4,7 +4,7 @@
 // A card in memory for the targets that run wolfSSH's SFTP server over SOS's file functions
 // (#296): the file layer's backend in memory (src/fs/fs_mem.c, an ext4 card as SOS's ext4
 // backend shows it), behind an oracle. Every backend call that takes a path and would change
-// the card (an open with any flag but read, mkdir, remove, rename, replace, and the calls that
+// the card (an open that makes the file or may write it, mkdir, remove, rename, replace, and the calls that
 // set a time, a mode or an owner) aborts if the card would take its path as a protected one
 // (/sys, /var itself, /var/conf; docs/design/fs-layout.md §3), before it acts and whatever it
 // returns: the path read as ext4 reads it (ext4_model.h). A close that carries a time isn't

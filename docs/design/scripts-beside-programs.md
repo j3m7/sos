@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-30): **approved by the user; PR 1 to PR 5 of §9 are built, the last isn't:** one script runs beside up to three programs, with its stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-30): **approved by the user and built, all six PRs of §9:** up to four scripts and programs run at once, a script's stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -11,7 +11,7 @@ interpreter. This note is about the second: **a script takes one of the four pla
 - **Step 1: one script beside up to three programs.** The mail reader stays open while a script runs, and cron no longer skips a script because of it.
 - **Step 2: several scripts,** Lua and Python mixed, up to four with the programs together.
 
-Step 1 is built with step 2 in mind: from the start all that belongs to a script is in a structure of its own, and only the number of scripts is held at one.
+All that belongs to a script is in a structure of its own since step 1.
 
 **What stays as it is:**
 
@@ -56,7 +56,7 @@ waits for longer or not at all, and nobody else notices.
 - **Whose mistake a fault is.** In an interpreter it is the firmware's and `health` counts it. In a program it isn't. The place says which.
 
 **Once a second without a stop.** `health` warns today when a script is in one C call for long, because Ctrl-C waits for it. It goes by the script's beats, and Lua's come from the hook that the tick sets. So the runner has `lua_tick()` run once a
-second in a script that computes, by the same alarm. `health` then looks at each script's beats and waits, and not at one record for all of core 1. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
+second in a script that computes, by the same alarm. `health` looks at the beats and waits of a script that is alone on core 1. Beside another task it says nothing of a long C call: a stop is still kept for each. Python beats by itself. A script can write false beats, as today, and only hides its own warning with that.
 
 **Core 1's own stack gets smaller.** It is 36 KB, because scripts and card jobs run on it. In places mode the lowest 8 KB are the four places', and the loop above them needs little. A script brings its own stack (§5), so
 places need about 12 KB. The first program then costs 23 KB of SRAM and not 47. If core 1 is up with the other size, it is parked and launched again: nothing runs then. Measured on dev-4
@@ -128,8 +128,8 @@ keeps for itself, and it accepts variables of the runner. It is narrowed to the 
 - **A new script** starts with a private copy of zeros, so its first turn overwrites what the last one left. One that is over has `loaded` cleared and isn't copied out.
 - **Lua's and Python's lie on either side of what both have,** each part on a 32-byte border. The linker's order changes for that. A script's region covers its own language's and the common part. What a Python script left in Python's part can't be read by a Lua script.
 - **The note about a failed check** (`trap` in `fault.c`) is written by the script just before it faults, and is cleared today whenever core 1 changes tables. A change of turns in between would lose the
-  message, even with one script. It moves into the script's own memory and is cleared at a start only. The fault handler finds it through the place, and
-  reads it only for a fault of that script, so a program's fault can't pick up a script's message.
+  message, even with one script. It is one of the swapped variables: each script has its own, and a new one starts with none. The fault handler
+  reads it only for a fault of a script, so a program's fault can't pick up a script's message.
 
 Cost, estimated: 1 to 2 µs for two Lua scripts, 4 to 8 with Python, in a turn of 10,000.
 
@@ -177,11 +177,13 @@ SRAM for each script, from the sizes in the code:
 |---|---|
 | stack | 32 |
 | payload 4, output 2, Lua's allocator 2.4, reserve for printing numbers 8.5 | 17 |
-| answers, request, private part, core 0's record (1.5, estimated) | 4 |
+| answers, request, private part, core 0's record (1.5) | 4 |
 | **with its stack in SRAM** | **53** |
 | **with its stack in PSRAM** | **21** |
 
 Core 1's own 12 KB come on top, once. dev-4 has 245 KB free with nothing running, of which 64 must stay free for logins and TLS (`heap_reserve()`).
+
+Core 0's record is from the heap while a script runs: its name, its open question or line, and the file it reads on in. Without a script a place keeps 264 bytes. All of it was static at first, 7.1 KB for the four places.
 
 **The stack stays 32 KB:** `LUAI_MAXCCALLS`, how deep a script may nest calls in C, is set for it. A smaller one would break scripts that run today.
 
@@ -207,6 +209,9 @@ How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and P
 | Python: integer loop | 1,502 ms | 1,566 ms | +4 % |
 | strings | 276 ms | 299 ms | +8 % |
 | calls of functions (fib) | 70 ms | 80 ms | +14 % |
+
+**Strings can cost much more than the 5 % there.** PR 6 measured another loop, `("%d"):format(i):rep(2)` 5,000 times into a table and one `table.concat()`: 541 ms with the stack in SRAM, 886 in PSRAM, so 1.64 times as long. That is over the 1.5 of §10. The user
+decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack (`-f`, also in a script's first line). Whether another place for the stack in the cache helps is still to be tried.
 
 **Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
 
@@ -282,7 +287,7 @@ The scripts, the watchers and what runs them on a board are in `tests/scripts-be
 | `lua a \| lua b` | refused, as today | refused. It comes with pipes from program to program (multitasking.md, step 4), for both |
 | `ps` | a row for the script beside the programs' rows. Its CPU time is exact, no longer sampled | a row for each |
 | `kill <id>`, Ctrl-C | end that one only | the same |
-| `time`, `health` | the script's own time; `health` says it for each script | the same |
+| `time`, `health` | the script's own time; `health` warns of a script that is long in one C call while nothing else runs on core 1 | the same |
 | `user del` | stops the user's script and programs | all of them |
 
 The manual pages `lua`, `python`, `ps`, `cron`, `jobs` and `native` say "one at a time" or "core 1 alone" today. Each PR that changes this changes them.
@@ -383,6 +388,39 @@ What PR 4 taught about speed:
 - **Where a script's memory starts in the cache decides how fast it computes.** Flash and PSRAM share 16 KB. Beside a program that only waited, a script started 32 bytes further down and computed sines 1.6 times slower, though the program did nothing. All arenas start at one place now; `core1_mem.h` says how it was chosen, and how to measure again. The gain for sines in the first table is probably this.
 - **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
 - **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
+
+PR 6 (d4973d39a) against main (20a91ee54) on dev-4, release images with their code at equal positions, three link orders in two rounds, medians of all 30 samples:
+
+| | Main | PR 6 | |
+|---|---|---|---|
+| A bare request | 284.6 µs | 290.3 µs | +2.0 % |
+| A start | 215 ms | 217 ms | +1.1 % |
+| Strings | 716 ms | 725 ms | +1.2 % |
+| `math.sin()` loop | 716 ms | 719 ms | +0.4 % |
+| Integer loop | 1,917 ms | 1,918 ms | 0.0 % |
+| `sos.hash` | 1,085 KB/s | 1,089 KB/s | +0.3 % |
+
+**A request at about 290 µs was accepted by the user for PR 6** on 2026-12-30, over their limit of 240 µs. Main is over it too, at 285 against 252 when PR 4 was measured. Most of that is probably where core 0's code lies in the flash cache: the same main takes 254 µs in one link order
+and 281 and 292 in the two others. The build flags of that day touch nothing on a request's path, and the path has about 130 more instructions. Getting back under 240 µs belongs to the fixed places for hot code (#1883).
+
+PR 6 on dev-4: one image with test commands that count the turns, no main beside it. How many times as long the same work takes as alone; medians of three (loop), nine (strings) and seven:
+
+| Beside | Integer loop | Strings | `math.sin()` | Bare requests |
+|---|---|---|---|---|
+| a script that waits a second at a time | | 1.01 | 1.00 | 0.78 |
+| one that wakes every ms | | 1.12 | 1.08 | 0.82 |
+| one that computes | 2.00 | 1.98 | 2.04 | 1.14 |
+| one that walks through 32 KB | | 2.18 | 2.10 | 0.96 |
+| one that builds strings | | 2.05 | **2.84** | 1.54 |
+| a program that sleeps | | 1.00 | 1.00 | 1.07 |
+| a program that computes | 2.02 | 2.08 | 2.03 | 1.37 |
+| two that compute, stack in PSRAM | | 5.11 | 3.13 | 1.01 |
+| three that compute, stack in PSRAM | | 6.81 | 4.24 | 1.02 |
+
+- **The turns are fair.** By the scheduler's own count each gets 0.50, 0.33 or 0.25 of the core, in turns of 10 ms. A script that only reads the clock was away for 10.2 ms at most beside one that computes, 20.3 beside three, 15.3 beside two and one that logs.
+- **2.84 is over the 2.4 above.** The script had half of the core, so the rest is the cache, which both share.
+- **Beside a program that sleeps, a request takes 14 % longer in the release images,** over the 5 % above, and not because of PR 6: main (f37750143) goes from 292 to 333 µs, PR 6 (9c50d563b) from 288 to 329, medians of ten at equal positions. The first figure is with a second SSH session open that does nothing, since the program needs one. Without it they take 275 and 268. Where the 41 µs go isn't known yet.
+- **In the last two rows** the strings pay for the stack in PSRAM as well: 5.11 is 3.1 times what they take alone with it there, 6.81 is 4.2 times.
 
 **At once, whatever the figure:** a watcher finds a wrong value, core 1 has to be reset, or the board restarts. The work goes on only when the reason is known, repaired, and the whole test has passed again. "It happens
 rarely" is no reason.

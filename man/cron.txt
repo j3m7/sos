@@ -103,33 +103,34 @@ WHAT RUNS
     rights: a line that needs more refuses the whole script then.
 
     Whoever can change a script an entry runs gets the entry's user's
-    rights at every run: a script in root's schedule that someone else can
-    write is a way to root. 'cron add' warns when the script, or its
-    directory, isn't theirs or root's to change, and a root entry running
-    such a file says so in the log at each run. Keep a scheduled script
-    private to its owner ('chmod go-w').
+    rights at every run: a script in root's schedule that someone else
+    can write is a way to root. 'cron add' warns when the script, or a
+    directory on the way to it, isn't theirs or root's to change, and a
+    root entry running such a file says so in the log at each run. Keep
+    a scheduled script private to its owner ('chmod go-w').
 
     A command that asks a question stops the task ("it asks a question").
 
-    'lua [-p | -s] [-m <size>] <file>' runs a Lua script as 'lua -b' does,
-    with a file marked to run: its output goes to the log tagged 'cron
-    <n>:', it has an interactive script's memory (-p, -s and -m as for
+    'lua [-p | -s] [-m <size>] [-f] <file>' runs a Lua script as 'lua -b'
+    does, with a file marked to run: its output goes to the log tagged 'cron
+    <n>:', it has an interactive script's memory (-p, -s, -m and -f as for
     'lua', see man lua), and the task ends when the script does. It is
-    refused, and logged, when another script runs (one at a time on the
-    board: yours, the autorun's, cron's), when programs have all four places
-    of core 1 or a card job has the core ('man ps'), when the memory isn't
-    there, or -p is given on a board without PSRAM. Programs that leave a
-    place free don't keep it out. The line is that and nothing else: no
-    'lua -e', no 'lua -b', no arguments after the file, and no lua after a
-    '|'. A Lua script can't run commands: a task that needs them is a shell
-    script. A script can't be run by its name in a schedule: a word that no
-    command knows, as the first word or after a '|', and that is a name or
-    has a '/', is refused ("give the path"). Write 'lua <file>', 'sh
-    <file>' or 'native <file>', so that an entry doesn't change meaning when a
-    file is added to a bin directory. At the limit or 'cron stop' the script
-    is asked to stop ('cron stop' says "stopping"). One that hasn't stopped
-    30 s later is left to Lua ('ps', 'kill'), the run is logged as
-    failed, and cron goes on with other entries.
+    refused, and the log says why, when core 1 has no place for it ('man
+    ps': four for scripts and programs together on a Pico Plus 2 W, one
+    script at a time on a Pico 2 W), when a card job has the core, when the
+    memory isn't there (with -f: fast memory for its stack), or -p is given
+    on a board without PSRAM. One entry runs at a time, beside what others
+    run. The line is that and nothing else: no 'lua -e', no 'lua -b', no
+    arguments after the file, and no lua after a '|'. A Lua script can't run
+    commands: a task that needs them is a shell script. A script can't be
+    run by its name in a schedule: a word that no command knows, as the
+    first word or after a '|', and that is a name or has a '/', is refused
+    ("give the path"). Write 'lua <file>', 'sh <file>' or 'native <file>',
+    so that an entry doesn't change meaning when a file is added to a bin
+    directory. At the limit or 'cron stop' the script is asked to stop
+    ('cron stop' says "stopping"). One that hasn't stopped 30 s later is
+    left to Lua ('ps', 'kill'), the run is logged as failed, and cron goes
+    on with other entries.
 
     'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
     entry's user ("nobody" for root's), also after a '|' (Pico Plus 2 W;

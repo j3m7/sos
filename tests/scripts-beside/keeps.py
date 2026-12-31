@@ -53,9 +53,17 @@ def look():
     gap, last = max(gap, t - last), t
 
 
+def looks_only(ms):                         # so long that others have turns in it
+    global last
+    last = now()
+    till = last + ms
+    while last < till:
+        look()
+
+
 def from_core0(fn, *args):
     global asked, last
-    look()
+    last = now()
     got = fn(*args)
     t = now()
     asked, last = max(asked, t - last), t
@@ -80,26 +88,23 @@ while now() - began < seconds * 1000:
         if words[i] != i * 2654435761 ^ rounds:
             lost("memory")
         words[i] = i * 2654435761 ^ (rounds + 1)
-        if i % 256 == 0:
-            look()
-    look()
     if whole(2 if bad == "whole" else 1) != WHOLE:
         lost("whole numbers")
-    look()
     if double(0.30000000000000004 if bad == "double" else 0.3) != DOUBLE:
         lost("doubles")
     if from_core0(file) != (b"" if bad == "file" else own):
         lost("the file")
     if sos and from_core0(sos.hash, "sha256", "abd" if bad == "hash" else "abc") != ABC:
         lost("a hash")
+    looks_only(30)
     if bad == "turn":
         till = now() + 350
         while now() < till:
             pass
         look()
     a, b, c = rounds * 0.1, rounds * 7, "r" + str(rounds)
-    look()
     ms = rounds % 4
+    last = now()
     time.sleep(ms / 1000)
     last += ms                          # what it was late counts
     look()

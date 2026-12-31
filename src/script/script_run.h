@@ -20,7 +20,14 @@
 #include "core/core1_user.h"
 #endif
 
-typedef struct {
+// So many scripts at once: on the Plus 2 W as many as there are places, which they share with programs.
+#if SCRIPT_IN_PIECE
+#define SCRIPT_RUNS CORE1_PLACES
+#else
+#define SCRIPT_RUNS 1u
+#endif
+
+typedef struct script_run {
     const core1_kind_t *kind;           // the language's, from script_run_start() to script_run_give()
 #if SCRIPT_IN_PIECE
     core1_place_t *place;               // from script_run_take() to script_run_give()

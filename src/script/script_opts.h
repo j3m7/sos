@@ -6,8 +6,8 @@
 
 // The options before a script, shared by the `lua` command (script_host.c) and cron's Lua tasks
 // (cron.c): `-p` or `-s`, the script's state in the PSRAM pool or in SRAM (docs/design/lua-arena.md
-// §5.2; neither: PSRAM on a board that has it), and `-m <size>`, the most it may allocate for this
-// run (#1137), in any order, each at most once. Pure C, in every build (cron reads its table
+// §5.2; neither: PSRAM on a board that has it), `-m <size>`, the most it may allocate for this
+// run (#1137), and `-f`, no start with a stack in PSRAM (script_mem.h), in any order, each at most once. Pure C, in every build (cron reads its table
 // without Lua too): tests/test_script_opts.c.
 
 #include <stdbool.h>
@@ -15,11 +15,12 @@
 #include <stdint.h>
 
 // The options as the usage line shows them.
-#define SCRIPT_OPTS_USE "[-p | -s] [-m <size>]"
+#define SCRIPT_OPTS_USE "[-p | -s] [-m <size>] [-f]"
 
 typedef struct {
     bool psram;             // -p: PSRAM, or refused where there is none
     bool sram;              // -s: SRAM; accepted, and no change, on a board with no PSRAM
+    bool fast;              // -f: its stack in SRAM, or refused; always so on a board with no PSRAM
     uint32_t limit;         // -m's bytes; 0: the default for the pool (memlimit.h)
 } script_opts_t;
 
