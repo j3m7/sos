@@ -13,7 +13,7 @@
 #include "script/script_bridge.h"
 
 // A language's `want` with what every script shares with core 0 added (script_bridge.h): the part core 0
-// tells it, and its own at the end of the block. Nothing where they are statics (SCRIPT_IN_PIECE 0).
+// tells it, its own at the end of the block, its stack and the runner's record of it. Nothing where they are statics (SCRIPT_IN_PIECE 0).
 core1_mem_want_t script_mem_want(core1_mem_want_t w);
 // Where they are in a piece taken for `w`, or for `w` with a longer block.
 script_told_t *script_mem_told(const core1_mem_t *mem);

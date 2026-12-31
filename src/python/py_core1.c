@@ -36,8 +36,8 @@ CORE1_STATIC_PYTHON static size_t report_len;           // of script_job_error()
 
 static py_stop_t poll(void *ctx) {
     (void)ctx;
-    core1_pulse.beats++;
-    if (!core1_stop_asked())
+    script_beat();
+    if (!script_stop_asked())
         return PY_GO;
     uint64_t now = script_now_us();
     if (!stop_seen_us)
@@ -144,27 +144,14 @@ static void py_entry(void *arg) {
     script_job_end(r == PY_DONE, (uint32_t)used, (uint32_t)((script_now_us() - t0) / 1000));
 }
 
-// What the `core1` health check calls the task: `python -e`, or the script's file.
-static const char *detail(void) {
-    const script_job_t *job = script_host_job();
-    if (!job)
-        return "python";
-    if (job->code)
-        return "python -e";
-    const char *slash = strrchr(job->path, '/');
-    return slash ? slash + 1 : job->path;
-}
-
 const core1_kind_t py_kind = {
     .name = "python",
     .entry = py_entry,
     .stack = CORE1_STACK,
     .resettable = false,
-    .detail = detail,
+    .detail = script_host_name,
     .beat = "steps",
     .boxed = true,
-    .user = true,
-    .tick = core1_tick_nothing,         // the alarm, for its sleeps: nothing to do in a tick
     .patience_s = 10,                   // as Lua's
     .vars = CORE1_VARS_PYTHON,
     .answered = script_answered,

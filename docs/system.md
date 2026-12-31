@@ -179,7 +179,7 @@ as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_
 early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
 more work ready (`rm -r` or `tar` with a next item). Its load is the share of wall
 time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
-once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (or up to four programs that take turns), and is
+once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (on a Pico Plus 2 W up to four programs, a script among them, that take turns), and is
 sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a prompt line,
 `sos.sleep` or a timer. Interrupt time (the Wi-Fi driver, lwIP, USB) counts as idle when it lands
 in the sleep and as busy when it lands in a pass. The `pass` line keeps the average and the
@@ -237,7 +237,7 @@ without `temp cal` still reads the configuration (and ignores it).
 | Region | Use |
 |---|---|
 | Main RAM (512 KB) | data and heap, to its end |
-| SCRATCH_X + SCRATCH_Y (2 x 4 KB) | the core 0 stack (8 KB, `SOS_CORE0_STACK_SIZE`), since #787; nothing else may be placed there (the linker script asserts it). Core 1 has no stack of its own: while Lua runs it uses a 32 KB stack from the heap |
+| SCRATCH_X + SCRATCH_Y (2 x 4 KB) | the core 0 stack (8 KB, `SOS_CORE0_STACK_SIZE`), since #787; nothing else may be placed there (the linker script asserts it). Core 1 has no stack of its own: while Lua runs it uses a 32 KB stack from the heap (on a Pico Plus 2 W 12 KB, and the script has one of 32 KB) |
 | Flash, last 3 sectors (4 KB each) | the settings, first copies, from the end: network, system, identity (`settings.c`, [settings-store.md](design/settings-store.md) §4), sealed under keys derived from the root secret |
 | Flash, the sector below those | the board's root secret (open boards; the settings, the console password verifier and the SD card keys depend on it), see [`src/core/README.md`](../src/core/README.md) |
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
@@ -298,8 +298,8 @@ messages meanwhile, only when the stack left under it holds that work and the in
 client that isn't reading. An `ssh` to another machine goes about 4.4 KB deep, from the summed frames
 of a release build (2026-12-24, not measured on a board): in the exchange of keys, where the ML-KEM
 answer is opened. wolfSSH's largest client frames are on the heap for that
-(`src/ssh/patches/wolfssh-client.patch`). The `mem` command also shows how deep the last Lua script
-went into core 1's stack.
+(`src/ssh/patches/wolfssh-client.patch`). The `mem` command also shows how deep the last task
+went into core 1's stack, and on a Pico Plus 2 W how deep the last script went into its own.
 
 ## What runs together in the heap
 
@@ -318,7 +318,7 @@ data), shared by everything on both cores. These are the figures measured on dev
 | The file system (ext4) | on a Pico 2 W about 33 KB with a card mounted (its cache), up to 64 KB while files are written; on a Pico Plus 2 W mostly in PSRAM |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a file handle (`fs_file_t`, 80 bytes) for the moment it reads each line |
 | Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 4.5 KB; taken only while 64 KB stays free, and on a Pico Plus 2 W in PSRAM while it has room, [psram.md](design/psram.md) §5) and what the command itself takes, as typed |
-| A Lua script | 32 KB of core 1 stack while it runs and for 30 s after (on a Pico Plus 2 W 36 KB), 6 KB of buffers, and its state. On a Pico 2 W the state grows in the heap up to 128 KB (`lua -m` gives another limit for one run, 16 KB to 8 MB, #1137): a script starts only if core 1's stack (when parked, in one block), the buffers and 30 KB for its state fit above the 64 KB reserve, 64 KB more for each TLS connection still opening (#914) ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763). On a Pico Plus 2 W the state is an arena taken whole at the start, 2 MB in PSRAM; the heap then holds only the stack and 18 KB, about 50 KB. With `lua -s` the arena is in the heap, 64 KB in one piece with the 18 KB ([lua.md](lua.md)) |
+| A Lua script | 32 KB of core 1 stack while it runs and for 30 s after, 6 KB of buffers, and its state (a Pico Plus 2 W: 12 KB of core 1 stack, shared with programs, and 54 KB for the script while it runs, 32 KB of them its own stack). On a Pico 2 W the state grows in the heap up to 128 KB (`lua -m` gives another limit for one run, 16 KB to 8 MB, #1137): a script starts only if core 1's stack (when parked, in one block), the buffers and 30 KB for its state fit above the 64 KB reserve, 64 KB more for each TLS connection still opening (#914) ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763). On a Pico Plus 2 W the state is an arena taken whole at the start, 2 MB in PSRAM; the heap then holds only those 54 KB and core 1's stack. With `lua -s` the arena is in the heap too, 64 KB in one piece with the script's buffers ([lua.md](lua.md)) |
 
 On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the heap: the directory
 tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB of
