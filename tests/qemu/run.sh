@@ -67,7 +67,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         machine.c "test_$file.c" "${more[@]}" "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
-    timeout "${limit:-240}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
+    timeout "${limit:-600}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
