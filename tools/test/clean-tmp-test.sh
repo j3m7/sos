@@ -13,14 +13,14 @@ trap 'rm -rf "$tmp"' EXIT
 failed=0
 fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
 t="$tmp/a b"
-mkdir -p "$t"/{perm-soak-old,perm-soak-new,perm-soak-used,test_make.abcdef,sos-run-x,mine,tmp.abcdefghij}
-touch "$t"/{sos-ext4-abcdef,sos-ext4-new,pr-ready.abcdef,pr-ready-notes,perm-soak-old/big,perm-soak-used/put0,mine/perm-soak-in}
-ln -s "$t/mine" "$t/perm-soak-link"
-find "$t" -mindepth 1 -depth ! -name '*-new' ! -name put0 -exec touch -h -d '2 days ago' {} +
+mkdir -p "$t"/{perm-soak-old45678,perm-soak-new45678,perm-soak-used5678,perm-soak-dev1,test_make.abcdef,sos-run-x2345678,mine,tmp.abcdefghij}
+touch "$t"/{sos-ext4-abcdef,sos-ext4-newdef,sos-ext4-debug.img,sos_test_tar_abcdef.arc,pr-ready.abcdef,pr-ready-notes,perm-soak-old45678/big,perm-soak-used5678/put0,mine/perm-soak-in345678}
+ln -s "$t/mine" "$t/perm-soak-link5678"
+find "$t" -mindepth 1 -depth ! -name '*-new*' ! -name put0 -exec touch -h -d '2 days ago' {} +
 TMPDIR=$t "$root/tools/clean-tmp.sh" || fail "status $?"
 got=$(cd "$t" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')
-want="./mine ./mine/perm-soak-in ./perm-soak-link ./perm-soak-new ./perm-soak-used ./perm-soak-used/put0 "
-want+="./pr-ready-notes ./sos-ext4-new ./tmp.abcdefghij "
+want="./mine ./mine/perm-soak-in345678 ./perm-soak-dev1 ./perm-soak-link5678 ./perm-soak-new45678 ./perm-soak-used5678 ./perm-soak-used5678/put0 "
+want+="./pr-ready-notes ./sos-ext4-debug.img ./sos-ext4-newdef ./tmp.abcdefghij "
 [[ $got == "$want" ]] || fail "left: $got"
 if [[ $failed -eq 0 ]]; then
     echo "clean tmp: all passed"

@@ -11,10 +11,14 @@
 
 set -uo pipefail
 dir=${TMPDIR:-/tmp}
-find "$dir/" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +1440 \( \
-    -type f \( -name 'sos-ext4-*' -o -name 'pr-ready.??????' \) -o \
-    -type d \( -name 'sos-ext4-??????' -o -name 'sos-run-*' -o -name 'perm-soak-*' -o -name 'test_make.??????' \
-               -o -name 'mailapp??????' \) \) -print0 2>/dev/null |
+# The names as mkstemp(), mktemp and Python's tempfile end them, so that one given by hand (perm-soak-dev1) stays.
+names=()
+for n in sos-{ext4-,ext4-place-,mkfs-,fscheck-,lua-file-,box-}'??????' sos_test_{gzw_,tar_}'??????' sos_test_tar_'??????'.arc \
+    sos-{run-,bench-}'????????' {perm-soak-,torture-,stack918-,card-bench-test-}'????????' \
+    {sshc-test-,sftpc-,test_make.,mailapp,sign-cross.,pr-ready.}'??????'; do
+    names+=(-o -name "$n")
+done
+find "$dir/" -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +1440 \( -type f -o -type d \) \( "${names[@]:1}" \) -print0 2>/dev/null |
     while IFS= read -r -d '' path; do
         # A directory's own time doesn't show a file rewritten in it: a soak of days is in use.
         [[ -z $(find "$path" -mmin -1440 -print -quit 2>/dev/null) ]] && rm -rf -- "$path"
