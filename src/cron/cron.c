@@ -212,6 +212,7 @@ static void what_shown(const char *what, char *buf, size_t size) {
         snprintf(buf, size, "%s", what);
     else
         snprintf(buf, size, "%.*s...", WHAT_SHOWN - 3, what);
+    termtext_line(buf, size - 1, buf);      // root reads others'
 }
 
 static bool entry_set(entry_t *e, const cron_line_t *l) {

@@ -2465,6 +2465,31 @@ TEST(entries_per_user) {
     cron_reset();
 }
 
+// What root reads of a user's line is one line of text, also in a session that passes every byte on (`ssh board cron`).
+static const char *plain(uint16_t uid, const char *line) {
+    static const shell_io_t io = {.name = "ssh", .read = chan_read, .write = chan_write, .plain = true};
+    shell_init(&ssh, &io, &ssh_chan);
+    as_user(uid);
+    ssh_chan.out_len = 0;
+    ssh_chan.out[0] = 0;
+    shell_exec(&ssh, line);
+    for (int i = 0; i < 20 && ssh.job.fn; i++)
+        shell_poll(&ssh);
+    return ssh_chan.out;
+}
+
+TEST(another_users_line_moves_no_terminal) {
+    fresh();
+    CHECK(strstr(plain(1000, "cron add every 1h -- say a\xe2\x80\xae" "b\xc3\xa4"), "entry 1 added"));
+    CHECK(strstr(tab_file, "say a\xe2\x80\xae" "b\xc3\xa4"));      // the line itself stays as it was given
+    static const char *const lines[] = {"cron", "cron status"};
+    for (unsigned i = 0; i < 2; i++) {
+        const char *out = plain(0, lines[i]);
+        CHECK(strstr(out, "say a.b\xc3\xa4") && !strstr(out, "\xe2\x80\xae"));
+    }
+    shell_init(&ssh, &io_ssh, &ssh_chan);
+}
+
 // A user can't see, change, run or remove another user's entry: its number answers as one that
 // isn't there, and what the answers say tells nothing of it.
 TEST(a_user_cant_reach_another_users_entries) {
@@ -3505,6 +3530,7 @@ TEST_MAIN(
     RUN(a_time_in_a_dst_gap_shows_the_change);
     RUN(a_task_short_of_the_reserve_is_refused);
     RUN(entries_per_user);
+    RUN(another_users_line_moves_no_terminal);
     RUN(a_user_cant_reach_another_users_entries);
     RUN(a_task_runs_as_its_entrys_user);
     RUN(a_tasks_changes_are_recorded_as_its_entrys);

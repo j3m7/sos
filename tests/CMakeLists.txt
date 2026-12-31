@@ -1043,13 +1043,13 @@ add_test(NAME sensors COMMAND test_sensors)
 
 # src/core/health.c: the health check framework (registry, results, scheduling, gates, text, the
 # Lua record) and the seed checks' judging, with the log, the clock and the Lua writer stood in for.
-add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c
+add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/script/script_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 # src/shell/health_job.c: `health run` as a shell job, over the real checks' framework
 add_executable(test_health_job test_health_job.c ${SOS_ROOT}/src/shell/health_job.c
-    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/core/loopwake.c)
+    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/loopwake.c)
 target_include_directories(test_health_job PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME health_job COMMAND test_health_job)
@@ -1064,7 +1064,7 @@ add_test(NAME rngmaster COMMAND test_rngmaster)
 # in the main loop (#936), over the real health framework and master DRBG rules, with a stand-in
 # trng check, TRNG, wolfCrypt and log.
 add_executable(test_rngkeys ${SOS_ROOT}/src/core/loopwake.c test_rngkeys.c ${SOS_ROOT}/src/core/rngkeys.c
-    ${SOS_ROOT}/src/core/rngmaster.c ${SOS_ROOT}/src/core/health.c)
+    ${SOS_ROOT}/src/core/rngmaster.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_rngkeys PRIVATE ${SOS_ROOT}/src)
 add_test(NAME rngkeys COMMAND test_rngkeys)
 
@@ -2384,7 +2384,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
     add_executable(test_health_page ${SOS_ROOT}/src/core/loopwake.c test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
         ${SOS_ROOT}/src/script/script_info.c
-        ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c)
+        ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c)
     target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_health_page PRIVATE lua_host)
     add_test(NAME health_page COMMAND test_health_page)
