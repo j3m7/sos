@@ -61,8 +61,13 @@ All of this together, for programs that run at the same time:
   names. It saves with the second copy already, most for large programs.
 - Constants with addresses in them stay per copy and are counted as shared here, so the real gain is a little smaller. The program's own
   writable data isn't in the sums; it is the same in all three.
-- **It would break a rule of §4**, that nothing a user controls goes into a shared part, unless only programs in root's directories are shared. That
-  covers the installed ones; a user's own program would keep a copy for each start.
+- **Only programs in root's directories**, so that the rule of §4 holds: nothing a user controls goes into a shared part. At every start the open
+  file passes the library's test (§5, step 2), or it is neither looked up in the list nor put into it. A user's own program keeps a copy for each
+  start, also when its bytes are the same.
+- **The right to start it** is checked at each start as today, before the list is asked: a part in memory is no right to run it.
+- **After an update** the old part stays as long as one old copy runs, so two versions can be in memory.
+- **Whose memory limit it counts against** is open: `mail` has 258 KB of code, and a second user's start shouldn't depend on who was first. The
+  proposal is nobody's, as with the firmware's own memory.
 - Whether programs are started twice, by two users or in two sessions, is what decides its worth.
 
 ## 3. The files
@@ -151,8 +156,10 @@ which both the regions and the check are made, and "may it write there" is no, w
    libraries (the note's third word, kept free for this). The open file must be root's and writable by nobody else, and so must every
    directory above it; a link is refused. Otherwise the program doesn't start. A new library comes by a rename, never by writing into the old file.
 3. **Is it in memory already?** Core 0 reads the library's file and compares its SHA-256 with those of the shared parts. The same: one user
-   more. Another: a new part, hashed again from the bytes as they go into memory, and that hash is the one that is kept. The trial
-   measures what the reading costs; a cheaper sign that a file is unchanged can come later.
+   more. Another: a new part, hashed again from the bytes as they go into memory, and that hash is the one that is kept. **The shared part
+   also keeps the first image of the library's data**, read-only, for the later starts: code and data are then always from the same file, and
+   nothing but the hash needs a second reading. A cheaper sign that the file is unchanged (size, time) could replace that one later, but would only
+   hold until the card is mounted again. The trial measures what the reading costs.
 4. **Core 0 clears the memory, loads the parts**, and gives the routine a description: for each module its two bases, their lengths, and
    where its dynamic section is.
 5. **The routine, in the box**, checks each table's bounds before it uses it, compares `DT_NEEDED` with the library's `DT_SONAME`,
@@ -172,7 +179,8 @@ they mustn't be mixed. C allows neither, but some programs do it; those stay sta
 
 **One descriptor for each function.** Two pointers to `strcmp` must be equal, wherever they were taken. So for `R_ARM_FUNCDESC` the routine
 makes one descriptor per function in a table in the program's data and finds it again by address. **Core 0 sets aside a fixed room for it**,
-256 descriptors (2 KB), so that it never has to believe a number from the box; a program with more is refused with a message. The defining module asks for its own offered functions the same way; only static and hidden functions have a
+256 descriptors (2 KB), so that it never has to believe a number from the box; a program with more is refused with a message. Today `mail`, `irc`, Tetris
+and the library take the address of no offered function at all (counted in their object files); `strcmp` given to `qsort()` would be one. The defining module asks for its own offered functions the same way; only static and hidden functions have a
 descriptor made by the linker.
 
 **Where a function's address crosses between program and firmware** it is plain code, with its Thumb bit, never a descriptor. There is one such
