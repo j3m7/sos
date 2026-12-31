@@ -651,8 +651,7 @@ static void others_say(char *out, size_t size, const char *path, const char *why
 __attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path) {
     if (!cron_is_runner(sh) || !shell_is_root(sh) || !run)
         return false;
-    char at[SHELL_PATH_MAX];
-    const char *why = cron_port_untrusted(0, path, at, sizeof(at));
+    const char *why = cron_port_untrusted(0, path, NULL, 0);
     if (!why)
         return false;
     if (!run->others) {                 // three lines: one of the log has 160 bytes
