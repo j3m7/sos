@@ -81,11 +81,6 @@ const char *path_basename(const char *path) {
     return slash ? slash + 1 : path;
 }
 
-size_t path_name_at(const char *path, size_t kept) {
-    size_t at = (size_t)(path_basename(path) - path);
-    return at < kept ? at : kept;
-}
-
 // The card (ext4) splits a path on '/' alone and takes a name as its bytes: case counts, and
 // dots and spaces at its end are part of it. "." and ".." are only those exactly.
 
