@@ -543,6 +543,13 @@ static void term_send(shell_t *sh, const char *buf, size_t len) {
 // passes through term_out() and route_out() at each level on its way up.
 static __attribute__((noinline)) void term_write(shell_t *sh, const char *buf,
                                                 size_t len) {
+    if (sh->io->plain) {
+        if (len) {
+            sh->term.at_line_start = buf[len - 1] == '\n';
+            sh->io->write(sh->ctx, buf, (int)len);
+        }
+        return;
+    }
     char text[TERM_CHUNK + 3];
     char out[256];
     size_t n = 0;
@@ -641,7 +648,7 @@ void shell_write(shell_t *sh, const char *buf, size_t len) {
 
 void shell_term_ctl(shell_t *sh, const char *seq) {
     if (to_ring(sh) || to_pipe(sh) || (sh->job.chain && sh->job.chain->muted && chain_cur(sh)) ||
-        bg_holds(sh) || sh->job.route)  // a background job, a script's line: no terminal to control
+        bg_holds(sh) || sh->job.route || sh->io->plain)     // a background job, a script's line: no terminal
         return;
     shell_term_flush(sh);
     term_send(sh, seq, strlen(seq));
@@ -754,6 +761,8 @@ static void not_elevated(shell_t *sh) {
 static void prompt_draw(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
+    if (sh->io->plain)
+        return;
     char own[SHELL_PROMPT_MAX];
     const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh, own);
     if (sh->hist.search.on) {   // written straight out: no copy of the query in a printf buffer
@@ -1892,6 +1901,8 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
     if (!pipe_open(sh, p, w, from))
         return false;
     p->out = term_out;
+    if (sh->io->plain && p->sink == PIPE_SINK_PAGER)    // as on Linux: without a terminal it passes all on
+        p->sink = PIPE_SINK_TERMINAL;
     if (p->sink == PIPE_SINK_PAGER) {
         // Bulk (docs/design/psram.md §5): the output for `| more`, copied in (pipe_append())
         // and out (the pager's window, or the terminal), never a file's buffer (§3.2); used on
@@ -2450,6 +2461,7 @@ static char *line_begin(shell_t *sh, char *cmd) {
     // The line's own, from here: a job it starts and Ctrl-Z sends to the background takes them along; a
     // line without stages leaves pipe.failed set.
     sh->job.failed = sh->job.misused = sh->job.cut = false;
+    sh->job.before = sh->job.status;
     sh->job.status = SHELL_OK;
     sh->job.pipe.failed = sh->job.pipe.broken = false;
     return cmd;
@@ -2519,6 +2531,13 @@ static bool list_begin(shell_t *sh, char *cmd) {
     return true;
 }
 
+// `&` on a connection that carries one command (`ssh board a &`): said, true.
+static bool plain_refuses(shell_t *sh) {
+    if (sh->io->plain)
+        shell_eprintf(sh, "&: a background job would end with this connection: run it without &\n");
+    return sh->io->plain;
+}
+
 static void run_part(shell_t *sh, char *cmd, bool elevated);
 
 // A line as typed, or `sudo`'s own once the password was right.
@@ -2549,6 +2568,10 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
     char said[128];
     if (elevated)
         sh->job.elevated = SHELL_ELEVATED;
+    if (list && plain_refuses(sh)) {            // before the password is asked
+        line_wrong(sh);
+        return;
+    }
     const char *no = list ? list_job_refused(sh, rest ? rest : cmd, rest, said, sizeof(said))
                           : rest ? words_unsupported(rest) : NULL;  // said before the password is asked
     if (no) {
@@ -2625,7 +2648,9 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         line_wrong(sh);
         return;
     }
-    if (background) {
+    if (background && plain_refuses(sh)) {
+        line_wrong(sh);
+    } else if (background) {
         run_background(sh, &w, argc, NULL, line, timed);
     } else {
         sh->job.owner = 0;                      // a new line: a new owner (shell_job_owner())
@@ -2885,6 +2910,54 @@ void shell_greet(shell_t *sh) {
     shell_printf(sh, "\nSOS %s\nType 'help' for commands.\n", name);
 }
 
+// A plain channel has nobody to ask and no screen: what wants one ends, and the line with it.
+static void plain_check(shell_t *sh) {
+    const bool screen = sh->job.fn && sh->job.key;
+    if (!sh->io->plain || (!screen && !sh->ask.fn))
+        return;
+    if (screen) {
+        end_job_quietly(sh);
+        pipe_drop(sh);
+    }
+    for (int i = 0; i < 4 && answer_question(sh, NULL); i++)    // its owner frees what it holds; it may ask again
+        ;
+    sh->ask = (shell_question_t){0};
+    if (sh->job.fn)                         // started by the callback
+        end_job_quietly(sh);
+    root_line_drop(sh);
+    list_end(sh);
+    shell_eprintf(sh, "needs a terminal: log in with ssh and type it there\n");
+    line_not_run(sh);
+}
+
+void shell_exec_refuse(shell_t *sh, const char *why) {
+    shell_eprintf(sh, "%s\n", why);
+    line_wrong(sh);
+}
+
+void shell_exec(shell_t *sh, const char *line) {
+    size_t n = strlen(line);
+    const char *why = n >= sizeof(sh->line) ? "too long" : NULL;
+    for (size_t i = 0; i < n && !why; i++)
+        if ((unsigned char)line[i] < 0x20 || line[i] == 0x7f)
+            why = line[i] == '\n' ? "more than one line" : "a control character in it";
+    if (why) {
+        shell_eprintf(sh, "%s: put it in a file, and run 'sh <file>'\n", why);
+        line_wrong(sh);
+        return;
+    }
+    memcpy(sh->line, line, n + 1);
+    run_line(sh, sh->line, false);
+    plain_check(sh);
+    if (!sh->job.fn)
+        prompt(sh);                         // none is drawn: the line's next part, or its end
+}
+
+bool shell_exec_over(const shell_t *sh, unsigned *status) {
+    *status = sh->job.status;
+    return !shell_fg_busy(sh) && !sh->ask.fn;
+}
+
 void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
     shell_bind(sh, io, ctx);
     shell_greet(sh);
@@ -2951,7 +3024,7 @@ bool shell_raw_mode(const shell_t *sh) {
 }
 
 bool shell_output_piped(const shell_t *sh) {
-    return to_ring(sh) || to_pipe(sh) || sh->job.route;     // a script's line: no screen of its own
+    return to_ring(sh) || to_pipe(sh) || sh->job.route || sh->io->plain;    // a script's line: no screen of its own
 }
 
 int shell_read_in(shell_t *sh, void *buf, size_t len) {
@@ -4902,6 +4975,11 @@ static const char *list_job_refused(shell_t *sh, const char *line, bool sudo, ch
     (void)sh, (void)line, (void)sudo, (void)why, (void)size;
     return "&& and || can't run in the background without a card";
 }
+// Lines run inside a job (scripts, make, watch's of several parts) come with the card's code.
+const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char *why, size_t size) {
+    (void)sh, (void)line, (void)cwd_unsure, (void)why, (void)size;
+    return "a line of several parts can't be watched without a card";
+}
 #endif // SOS_HAVE_FILES
 
 // `<line> &` (§3.1, §3.4): refused for a full-screen program anywhere in the line (a command
@@ -6129,7 +6207,7 @@ static void poll_raw(shell_t *sh) {
         }
         if (sh->root_line)                      // the password was right: its line comes next
             return;
-        if (!sh->term.at_line_start && !list_next(sh))
+        if (!sh->term.at_line_start && !sh->io->plain && !list_next(sh))
             write_out(sh, "\n", 1);
         prompt(sh);
     }
@@ -6226,7 +6304,7 @@ static void poll_job(shell_t *sh, bool stuck) {
                     return;
             }
         }
-        if (!sh->term.at_line_start && !(sh->ask.fn && sh->ask.here) && !list_next(sh))
+        if (!sh->term.at_line_start && !sh->io->plain && !(sh->ask.fn && sh->ask.here) && !list_next(sh))
             write_out(sh, "\n", 1);
         prompt(sh);
     }
@@ -6427,6 +6505,7 @@ void shell_poll(shell_t *sh) {
     if (sh->job.fn && ticks(&sh->job))  // the foreground's tee and `>` sync a stalled stream
         loop_due(shell_now_us() + TICK_WAIT_US);
     poll_fg(sh);
+    plain_check(sh);
     bg_poll(sh);                        // one background step (jobs.md §3.2)
     bg_notice(sh);                      // at the prompt: a finished job's notice and output
 }
