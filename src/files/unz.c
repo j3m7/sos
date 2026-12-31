@@ -58,7 +58,7 @@ bool unz_finish(unz_t *u) {
 
 bool unz_reset(unz_t *u) {
     if (UNZ_IS_APART(u))
-        return unz_apart_reset(u);
+        return false;
     bool ok = gz_reset(&u->gz);
     look(u);
     return ok;

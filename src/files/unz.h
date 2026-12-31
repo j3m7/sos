@@ -70,7 +70,8 @@ bool unz_pending(const unz_t *u);
 bool unz_finish(unz_t *u);
 
 // Start again with a new input, keeping the heap. At any time, after an error too. False if there
-// is no decoder any more (u->error stays) or never was: unz_end(), then unz_init() for a new one.
+// is no decoder any more (u->error stays) or never was, and always for unz_init_apart()'s, which is for one
+// input (what one file did to it must not reach the next): unz_end(), then a new one.
 bool unz_reset(unz_t *u);
 
 // Give the decoder back, at any time. Safe after a failed unz_init() and more than once.

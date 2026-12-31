@@ -34,6 +34,7 @@ struct unz_apart {
     uint32_t answers;                   // when `used` was read
     uint64_t used;                      // of core 1, at the last answer
     bool told_why;                      // its fault is logged
+    bool cut;                           // core 1 was reset
     // For `ps`.
     uint16_t uid;
     char user_name[SHELL_USER_MAX + 1], cmd[16];
@@ -73,8 +74,13 @@ static void row(void *of, core1_row_t *r) {
     snprintf(r->what, sizeof r->what, "unpacking (%s)", a->cmd);
 }
 
+static void was_cut(void *of, const char *why) {
+    (void)why;
+    ((struct unz_apart *)of)->cut = true;
+}
+
 static const core1_place_kind_t kind = {
-    .name = "unpacking", .entry = core1_user_entry, .patience_s = 1, .leaves = true, .row = row,
+    .name = "unpacking", .entry = core1_user_entry, .patience_s = 1, .leaves = true, .row = row, .cut = was_cut,
 };
 
 static const core1_mem_want_t want = {
@@ -122,7 +128,7 @@ bool unz_init_apart(unz_t *u, const struct shell *sh, const char *cmd) {
     b->told = told;
     b->window = mem->arena;
     struct unz_apart *a = core1_place_priv(p);
-    a->user = (core1_user_t){.entry = service, .arg = b, .mem = mem, .taken = words};
+    a->user = (core1_user_t){.entry = service, .arg = b, .mem = mem, .taken = words, .serves = true};
 #ifdef SOS_BOX_TEST
     if (unz_wrong)
         a->user.entry = unz_wrong->fn;
@@ -133,7 +139,7 @@ bool unz_init_apart(unz_t *u, const struct shell *sh, const char *cmd) {
     a->line = shell_job_owner((shell_t *)(uintptr_t)sh);
     snprintf(a->user_name, sizeof a->user_name, "%s", shell_user(sh) ? shell_user(sh) : "");
     snprintf(a->cmd, sizeof a->cmd, "%s", cmd);
-    unz_ask_begin(&a->ask, told, &b->says);
+    unz_ask_begin(&a->ask, told, &b->says, false);
     p->arg = &a->user;
     uint32_t low = (uint32_t)(uintptr_t)mem->stack;
     p->frames = (core1_span_t){low, low + (uint32_t)mem->stack_len};
@@ -161,7 +167,7 @@ static void say_why(struct unz_apart *a) {
 
 static void stopped(struct unz_apart *a) {
     say_why(a);
-    unz_ask_lost(&a->ask, UNZ_STOPPED);
+    unz_ask_lost(&a->ask, a->cut ? UNZ_CUT : a->place->stop ? UNZ_KILLED : UNZ_STOPPED);        // (no fault of the data's)
     core1_place_stop(a->place);         // it may still compute
 }
 
@@ -207,17 +213,6 @@ bool unz_apart_finish(unz_t *u) {
     bool ok = unz_ask_finish(&u->apart->ask);
     look(u);
     return ok;
-}
-
-bool unz_apart_reset(unz_t *u) {
-    struct unz_apart *a = u->apart;
-    if (a->ask.lost || !core1_place_running(a->place) || a->place->stop)
-        return false;
-    unz_ask_reset(&a->ask);
-    core1_place_news(a->place);
-    a->used = core1_place_used(a->place);
-    look(u);
-    return true;
 }
 
 void unz_apart_end(unz_t *u) {

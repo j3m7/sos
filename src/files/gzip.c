@@ -240,8 +240,8 @@ static bool init_coder(shell_t *sh, gzjob_t *j) {
 }
 
 // Ready the decoder or encoder for the file just opened (or the pipe): the one start() set up
-// for the first file; for a later one gunzip's decoder starts again, and gzip's encoder (freed at
-// each file's end) or a decoder that is gone is made new, after the heap check start() made, made
+// for the first file; for a later one gunzip's decoder on core 0 starts again, and gzip's encoder (freed at
+// each file's end) or a decoder on core 1 (each is for one file, unz.h) is made new, after the heap check start() made, made
 // again (#761).
 static bool start_coder(shell_t *sh, gzjob_t *j) {
     if (!j->coder_ready && (j->gzip || !unz_reset(&j->unz))) {

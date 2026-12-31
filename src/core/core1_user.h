@@ -122,6 +122,7 @@ typedef struct {
     fault_info_t fault;                 // CORE1_USER_FAULTED: at what
     core1_user_stats_t stats;
     box_regs_t regs;                    // while it stands still
+    bool serves;                        // a service: WAKE and ROOM are all it may call
     uint32_t line_told;                 // the last line it was told of
     volatile bool painted;              // its stack is filled with a pattern: how deep it goes can be seen
     bool busy;                          // its tick's function runs: one at a time

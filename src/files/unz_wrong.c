@@ -19,18 +19,26 @@ static uint32_t rnd(uint32_t *x) {
     return *x;
 }
 
-// For ever answers that would be fine but for the number of the input they are for.
-static void __attribute__((noreturn)) answers(unz_block_t *b, uint32_t off, bool zero) {
+// One answer, the same for ever.
+static void __attribute__((noreturn)) answers(unz_block_t *b, unz_answer_t a) {
     for (uint32_t n = 0;; n++) {
-        unz_answer_t *a = &b->says.answer[n % 2];
-        *a = (unz_answer_t){.resets = zero ? 0 : b->told->resets + off, .used = 1, .made = 1};
+        b->says.answer[n % 2] = a;
         core1_user_wake();
         core1_user_room(b->told->word);
     }
 }
-static void old_numbers(void *b) { answers(b, (uint32_t)-1, false); }
-static void future_numbers(void *b) { answers(b, 1, false); }
-static void no_numbers(void *b) { answers(b, 0, true); }        // right until there was a reset, and more than was given after that
+static void ends_early(void *b) { answers(b, (unz_answer_t){.used = 1, .state = UNZ_AT_END}); }
+static void drips(void *b) { answers(b, (unz_answer_t){.used = 1}); }
+static void sleeps(void *b) {
+    (void)b;
+    for (;;)
+        core1_user_sleep(UINT64_MAX);
+}
+static void asks_the_time(void *b) {
+    (void)b;
+    for (;;)
+        core1_user_now();
+}
 
 static void only_waits(void *arg) {
     unz_block_t *b = arg;
@@ -100,7 +108,7 @@ static void stack_over(void *b) {
 }
 
 const unz_wrong_t unz_wrongs[] = {
-    {"old-numbers", old_numbers, true}, {"future-numbers", future_numbers, true}, {"no-numbers", no_numbers, true},
+    {"ends-early", ends_early, true}, {"drips", drips, true}, {"sleeps", sleeps, true}, {"asks-the-time", asks_the_time, true},
     {"only-waits", only_waits, true}, {"other-word", other_word, true}, {"wakes", wakes, true}, {"anything", anything, true},
     {"more-than-fits", more_than_fits, true}, {"leaves", leaves, true},
     {"never-yields", never_yields, false}, {"writes-told", writes_told, false}, {"writes-below", writes_below, false},

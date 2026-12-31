@@ -91,7 +91,7 @@ typedef struct {
 static void open_pair(pair_t *p, bool raw) {
     *p = (pair_t){.told = calloc(1, sizeof *p->told), .says = calloc(1, sizeof *p->says), .window = calloc(1, GZ_WINDOW)};
     CHECK(unz_task_begin(p->says, p->window, raw));
-    unz_ask_begin(&p->ask, p->told, p->says);
+    unz_ask_begin(&p->ask, p->told, p->says, raw);
 }
 
 static void close_pair(pair_t *p) {
@@ -131,7 +131,7 @@ static result_t paired(pair_t *p, const blob_t *in, size_t piece, size_t cap, bo
         CHECK(made <= room);
         add(&r.out, buf, made);
         pos += n - left;
-        CHECK(got != UNZ_ASK_WAIT || (!made && left == n));      // (it may have dropped an old answer, and ring)
+        CHECK(got != UNZ_ASK_WAIT || (!made && left == n));
         free(buf);
         free(piece_of);
         idle = got == UNZ_ASK_WAIT ? idle + 1 : 0;
@@ -183,34 +183,6 @@ TEST(the_corpus) {
         free(want.out.data);
         free(in.data);
     }
-}
-
-// One decoder for file after file, each left at any moment.
-TEST(resets) {
-    pair_t p;
-    open_pair(&p, false);
-    for (unsigned n = 0; n < 1500; n++) {
-        const char *name = files[rnd(FILES - 1)];
-        blob_t in = load(name), part = in;
-        if (rnd(2)) {                   // not to its end: whatever it says, the next is right
-            part.len = rnd((uint32_t)in.len + 1);
-            p.calls = 1 + rnd(12);      // often with output unread, or read in part
-            result_t got = paired(&p, &part, 0, 0, false);
-            free(got.out.data);
-            p.calls = 0;
-        } else {
-            result_t want = straight(&in, false), got = paired(&p, &in, 0, 0, false);
-            CHECK(same(name, &want, &got));
-            free(want.out.data);
-            free(got.out.data);
-        }
-        decoder(&p, rnd(3));
-        unz_ask_reset(&p.ask);
-        if (!rnd(4))
-            unz_ask_reset(&p.ask);
-        free(in.data);
-    }
-    close_pair(&p);
 }
 
 TEST(damaged_at_random) {
@@ -282,62 +254,41 @@ TEST(each_lie_is_noticed) {
         const char *what;
         unz_answer_t a;
         uint32_t answers;
-        bool fine, reset;
-        int off;                        // of its count of resets
+        bool fine, raw;
     } rows[] = {
-        {"for the input before, without a reset", {.used = 100, .made = 5}, 1, false, false, -1},
-        {"for the input before a reset", {.used = 100, .made = 5}, 1, true, true, -1},
-        {"true", {.used = 100, .made = 4096}, 1, true, false, 0},
-        {"took some", {.used = 1}, 1, true, false, 0},
-        {"made some", {.made = 1, .held = 1}, 1, true, false, 0},
-        {"says it is damaged", {.state = UNZ_BROKEN, .reason = 1}, 1, false, false, 0},
-        {"more output than fits", {.used = 100, .made = 4097}, 1, false, false, 0},
-        {"more input than there is", {.used = 101, .made = 1}, 1, false, false, 0},
-        {"nothing at all", {0}, 1, false, false, 0},
-        {"nothing, and more to come", {.held = 1}, 1, false, false, 0},
-        {"a state there isn't", {.used = 100, .state = 3}, 1, false, false, 0},
-        {"over, and more to come", {.used = 100, .state = UNZ_AT_END, .held = 1}, 1, false, false, 0},
-        {"three answers in two buffers", {.used = 1}, 3, false, false, 0},
-        {"a reset's answer", {0}, 1, true, true, 0},
-        {"output with a reset's answer", {.made = 1}, 1, false, true, 0},
-        {"input with a reset's answer", {.used = 1}, 1, false, true, 0},
-        {"an end with a reset's answer", {.state = UNZ_AT_END}, 1, false, true, 0},
+        {"true", {.used = 100, .made = 4096}, 1, true, false},
+        {"took some, and had room", {.used = 1}, 1, false, false},
+        {"made some, and had room and input", {.made = 1, .held = 1}, 1, false, false},
+        {"a full buffer", {.used = 1, .made = 4096, .held = 1}, 1, true, false},
+        {"took all", {.used = 100}, 1, true, false},
+        {"says it is damaged", {.state = UNZ_BROKEN, .reason = 1}, 1, false, false},
+        {"more output than fits", {.used = 100, .made = 4097}, 1, false, false},
+        {"more input than there is", {.used = 101, .made = 1}, 1, false, false},
+        {"nothing at all", {0}, 1, false, false},
+        {"some, and more to come", {.used = 100, .made = 4095, .held = 1}, 1, false, false},
+        {"nothing, and more to come", {.held = 1}, 1, false, false},
+        {"a state there isn't", {.used = 100, .state = 3}, 1, false, false},
+        {"over, and more to come", {.used = 100, .state = UNZ_AT_END, .held = 1}, 1, false, false},
+        {"three answers in two buffers", {.used = 1, .made = 4096, .held = 1}, 3, false, false},
+        {"an end of gzip data", {.used = 100, .state = UNZ_AT_END}, 1, false, false},
+        {"an early end of it", {.used = 1, .state = UNZ_AT_END}, 1, false, false},
+        {"an end of raw data", {.used = 1, .state = UNZ_AT_END}, 1, true, true},
     };
     for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) {
         pair_t p;
-        open_pair(&p, false);
+        open_pair(&p, rows[i].raw);
         uint8_t in[100] = {0}, out[UNZ_PIECE + 8];
         const uint8_t *at = in;
         size_t left = sizeof in, made;
         bool ring;
         CHECK(unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_OK && !left && ring);
         CHECK(unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_WAIT && !ring);
-        if (rows[i].reset)
-            unz_ask_reset(&p.ask);
         p.says->answer[0] = rows[i].a;
-        p.says->answer[0].resets = p.told->resets + (uint32_t)rows[i].off;
         p.says->answer[1] = p.says->answer[0];
         unz_ask_result_t got = unz_ask_feed(&p.ask, rows[i].answers, false, &at, &left, out, sizeof out, &made, &ring);
         if ((got != UNZ_ASK_FAILED) != rows[i].fine)
             fprintf(stderr, "%s: %d, %s\n", rows[i].what, got, p.ask.error ? p.ask.error : "");
         CHECK((got != UNZ_ASK_FAILED) == rows[i].fine);
-        close_pair(&p);
-    }
-
-    // For ever answers to the input before a reset: two there may be.
-    {
-        pair_t p;
-        open_pair(&p, false);
-        uint8_t in[100] = {0}, out[UNZ_PIECE];
-        const uint8_t *at = in;
-        size_t left = sizeof in, made;
-        bool ring;
-        unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring);
-        unz_ask_reset(&p.ask);
-        for (uint32_t n = 1; n <= 3; n++) {
-            unz_ask_result_t got = unz_ask_feed(&p.ask, n, false, &at, &left, out, sizeof out, &made, &ring);
-            CHECK(got == (n < 3 ? UNZ_ASK_WAIT : UNZ_ASK_FAILED));
-        }
         close_pair(&p);
     }
 
@@ -385,7 +336,7 @@ TEST(a_decoder_that_writes_anything) {
         for (unsigned k = 0; k < 60; k++) {
             unz_answer_t *a = &p.says->answer[rnd(2)];
             if (rnd(3))
-                *a = (unz_answer_t){.resets = rnd(8) ? p.told->resets : rnd(3), .used = rnd(700), .made = rnd(5000),
+                *a = (unz_answer_t){.used = rnd(700), .made = rnd(5000),
                                     .state = (uint8_t)rnd(4), .held = (uint8_t)rnd(3), .reason = (uint8_t)rnd(256)};
             else
                 for (unsigned i = 0; i < sizeof *a; i++)
@@ -402,8 +353,6 @@ TEST(a_decoder_that_writes_anything) {
                 lost++;
                 break;
             }
-            if (!rnd(20))
-                unz_ask_reset(&p.ask);
         }
         close_pair(&p);
     }
@@ -412,7 +361,6 @@ TEST(a_decoder_that_writes_anything) {
 
 TEST_MAIN(
     RUN(the_corpus);
-    RUN(resets);
     RUN(damaged_at_random);
     RUN(raw_data);
     RUN(cut_with_output_held);

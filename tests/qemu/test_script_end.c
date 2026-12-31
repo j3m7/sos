@@ -54,6 +54,7 @@ static int failed, checks;
 static const char *doing = "";
 static uint32_t doing_n, doing_m;
 static bool beside;                     // a program computes in the next place
+static bool serves;                     // the task is a service
 
 static void check_at(bool ok, const char *what, int line) {
     checks++;
@@ -243,6 +244,35 @@ static void s_room_ends(void *arg) { (void)arg; data.entered = 1; while (!stop_w
 static void s_line(void *arg) { (void)arg; while (!line_no && !leave_prompt) core1_user_line(); data.result = line_no * 10 + leave_prompt; }
 static void s_naps(void *arg) { (void)arg; uint64_t t = core1_user_now(); core1_user_sleep(t + 100); data.result = core1_user_now() - t >= 100; }
 
+// As a decoder that works for core 0 (files/unz_apart.c): it waits for a word, does its piece and says that it is there.
+static uint32_t works(void) {           // (without a call: a service may make only two)
+    volatile float f = 1.0f;
+    uint32_t n = 0x4321;
+    for (uint32_t i = 0; i < 60; i++) {
+        n = n * 33 + i;
+        f = f + 0.5f;
+    }
+    return n + (uint32_t)f;
+}
+static void s_serves(void *arg) {
+    (void)arg;
+    data.entered = 1;
+    core1_user_room(0);
+    data.result = works() + taken_no;
+    core1_user_wake();
+}
+static void s_serves_on(void *arg) {
+    (void)arg;
+    for (data.entered = 1;;) {
+        data.result = works();
+        core1_user_wake();
+        core1_user_room(taken_no + 9);          // back at once
+        core1_user_room(taken_no);
+    }
+}
+static void s_works_on(void *arg) { (void)arg; for (data.entered = 1;; data.result = works()) core1_user_wake(); }
+static void s_naps_as_a_service(void *arg) { (void)arg; core1_user_wake(); core1_user_sleep(UINT64_MAX); }
+
 static uint32_t line_of(const core1_mem_t *m, bool *leave) { (void)m; *leave = leave_prompt; return line_no; }
 static const volatile uint32_t *answer_of(const core1_mem_t *m) { (void)m; return &answer_no; }
 static const volatile uint32_t *taken_of(const core1_mem_t *m) { (void)m; return &taken_no; }
@@ -277,7 +307,7 @@ static core1_user_end_t run(void (*entry)(void *), bool with_tick) {
     memset((void *)&data, 0, sizeof data);
     memset(arena, 0xa5, sizeof arena);
     user = (core1_user_t){.entry = entry, .arg = (void *)5, .tick = with_tick ? tick_fn : NULL, .mem = &mem,
-                          .line = line_of, .answered = answer_of, .taken = taken_of, .end = 99};
+                          .line = line_of, .answered = answer_of, .taken = taken_of, .serves = serves, .end = 99};
     for (core1_place_t *p = script; p <= other; p++) {
         p->stop = p->mark = p->news = p->stays = p->doubles = false;
         p->state = CORE1_IDLE;
@@ -362,10 +392,13 @@ static void cuts(const char *name, void (*fn)(void *), uint32_t first, uint32_t 
     doing_m = 0;
     for (doing_n = first; inside < after && doing_n < 60000; doing_n += inside ? 1 : 23) {
         core0_in(doing_n, MARK);
-        CHECK(run(fn, true) == CORE1_USER_CUT);
+        bool was = serves;
+        CHECK(run(fn, !serves) == CORE1_USER_CUT);
         early += !data.entered;
         inside += data.entered;
+        serves = false;
         good_runs();
+        serves = was;
     }
     CHECK(early && inside == after);
     say("  %s%s: cut %lu times before it began, %lu in it\n", name, beside ? ", beside a program" : "", (unsigned long)early,
@@ -444,6 +477,20 @@ int tests(void) {
         cuts("one at its prompt", s_prompt, 17, 150);
         cuts("one that waits for an answer", s_asks, 5, 150);
         cuts("one that waits for room", s_room, 13, 150);
+        serves = true;
+        doing = "a service's calls";
+        const uint32_t worked = works();
+        core0_in(400, RING);
+        CHECK(run(s_naps_as_a_service, false) == CORE1_USER_BAD_CALL && user.stats.wakes == 1);
+        for (doing_n = 1; doing_n < 6000; doing_n += 3) {
+            taken_no = 0;
+            core0_in(doing_n, ANSWER);
+            CHECK(run(s_serves, false) == CORE1_USER_FINE);
+            CHECK(data.result == worked + 1 && user.stats.wakes == 1 && user.stats.calls == 3);
+        }
+        cuts("a service that waits", s_serves_on, 3, 150);
+        cuts("a service at work", s_works_on, 7, 400);
+        serves = false;
     }
     say("%d checks, %d failed\n", checks, failed);
     return failed;

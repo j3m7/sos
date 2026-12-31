@@ -224,6 +224,8 @@ static void wait_for_line(core1_place_t *p, core1_user_t *u) {
 // One call of the task's, whose frame has been checked.
 static core1_user_end_t CORE1_FAST(serve)(core1_place_t *p, core1_user_t *u, uint32_t *frame) {
     uint32_t what = frame[4];                           // r12
+    if (u->serves && what != CALL_WAKE && what != CALL_ROOM)
+        return CORE1_USER_BAD_CALL;     // it could sleep for ever, and core 0 would take that for others' turns
     if (what == CALL_NOW) {
         uint64_t now = time_us_64();
         frame[0] = (uint32_t)now;

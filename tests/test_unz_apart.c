@@ -68,6 +68,16 @@ void core1_user_wake(void) {
     if (rnd(2))
         back();
 }
+// As the runner's serve(): a service that makes any other call is over.
+static void no_such_call(void) {
+    if (!user_of(runs)->serves)
+        abort();
+    user_of(runs)->end = CORE1_USER_BAD_CALL;
+    runs->place.state = CORE1_DONE;
+    back();
+}
+void core1_user_sleep(uint64_t until) { (void)until; no_such_call(); }
+uint64_t core1_user_now(void) { no_such_call(); return 0; }
 void core1_user_room(uint32_t taken) {
     fake_t *f = runs;
     core1_user_t *u = user_of(f);
@@ -195,7 +205,7 @@ static unsigned most_waits;
 // As gunzip: a piece of 4 KB, and again until it is taken and nothing is pending.
 static const char *whole(unz_t *u, const blob_t *in, blob_t *out) {
     size_t pos = 0;
-    unsigned waits = 0;
+    unsigned waits = 0, calls = 0;
     while (pos < in->len || unz_pending(u)) {
         size_t n = in->len - pos < 4096 ? in->len - pos : 4096;
         const uint8_t *at = in->data + pos;
@@ -215,6 +225,8 @@ static const char *whole(unz_t *u, const blob_t *in, blob_t *out) {
             waits = 0;
             core1_turns_(rnd(3));
         }
+        if (++calls > 100000)
+            return "for ever, without a wait";
         if (waits > most_waits)
             most_waits = waits;
     }
@@ -251,15 +263,35 @@ TEST(each_file_as_on_core_0) {
     }
 }
 
-TEST(one_for_all_files) {
+TEST(one_for_each_file) {
     unz_t u;
     CHECK(unz_init_apart(&u, &sh, "gunzip"));
-    for (unsigned n = 0; n < 200; n++) {
-        check_file(&u, files[rnd(FILES)]);      // also after a damaged one
-        CHECK(unz_reset(&u));
-    }
+    check_file(&u, files[0]);
+    CHECK(!unz_reset(&u) && u.apart && live == 1);      // what it is by now the next file must not meet
     unz_end(&u);
     CHECK_EQ(live, 0);
+}
+
+TEST(stopped_from_outside) {
+    blob_t in = load("text.txt.gz");
+    for (unsigned reset = 0; reset < 2; reset++) {
+        unz_t u;
+        blob_t out = {0};
+        CHECK(unz_init_apart(&u, &sh, "gunzip"));
+        core1_turns_(1);
+        if (reset) {                    // as core1_places.c does it
+            fakes[0].job.kind->cut(fakes[0].job.of, "core 1 was reset");
+            fakes[0].place.state = CORE1_DONE;
+        } else {
+            fakes[0].place.stop = fakes[0].place.mark = true;
+        }
+        const char *why = whole(&u, &in, &out);
+        CHECK(why && !strcmp(why, reset ? UNZ_CUT : UNZ_KILLED));
+        unz_end(&u);
+        CHECK_EQ(live, 0);
+        free(out.data);
+    }
+    free(in.data);
 }
 
 TEST(ended_at_any_moment) {
@@ -389,30 +421,23 @@ TEST(services_that_do_wrong) {
     free(in.data);
 }
 
-// Those that the board's test builds have too. With one decoder for several files the next has another number, so the rest of
-// them is not what it was: after a reset too the command ends.
-TEST(wrong_numbers_and_the_like) {
+// Those that the board's test builds have too.
+TEST(the_boards_wrong_ones) {
     blob_t in = load("text.txt.gz");
     for (const unz_wrong_t *w = unz_wrongs; w->name; w++)
-        for (unsigned resets = 0; w->yields && resets < 4; resets++)
-            for (unsigned n = 0; n < 20; n++) {
-                unz_t u;
-                blob_t out = {0};
-                CHECK(unz_wrong_set(w->name));
-                CHECK(unz_init_apart(&u, &sh, "gunzip"));
-                for (unsigned i = 0; i < resets; i++) {
-                    core1_turns_(rnd(2));
-                    if (!unz_reset(&u))
-                        break;
-                }
-                const char *why = u.error ? u.error : whole(&u, &in, &out);
-                if (!why || strcmp(why, UNZ_STOPPED))
-                    fprintf(stderr, "%s after %u resets: %s, %zu bytes\n", w->name, resets, why ? why : "fine", out.len);
-                CHECK(why && !strcmp(why, UNZ_STOPPED));
-                unz_end(&u);
-                CHECK_EQ(live, 0);
-                free(out.data);
-            }
+        for (unsigned n = 0; w->yields && n < 40; n++) {
+            unz_t u;
+            blob_t out = {0}, tiny = {in.data, 100};
+            CHECK(unz_wrong_set(w->name));
+            CHECK(unz_init_apart(&u, &sh, "gunzip"));
+            const char *why = whole(&u, n % 2 ? &in : &tiny, &out);
+            if (!why || strcmp(why, UNZ_STOPPED))
+                fprintf(stderr, "%s: %s, %zu bytes\n", w->name, why ? why : "fine", out.len);
+            CHECK(why && !strcmp(why, UNZ_STOPPED));
+            unz_end(&u);
+            CHECK_EQ(live, 0);
+            free(out.data);
+        }
     CHECK(unz_wrong_set("right") && !unz_wrong && !unz_wrong_set("nonsense"));
     free(in.data);
 }
@@ -444,11 +469,12 @@ TEST(the_row_for_ps) {
 
 TEST_MAIN(
     RUN(each_file_as_on_core_0);
-    RUN(one_for_all_files);
+    RUN(one_for_each_file);
+    RUN(stopped_from_outside);
     RUN(ended_at_any_moment);
     RUN(what_it_needs_isnt_there);
     RUN(services_that_do_wrong);
-    RUN(wrong_numbers_and_the_like);
+    RUN(the_boards_wrong_ones);
     RUN(a_slow_core_1_is_no_fault);
     RUN(the_row_for_ps);
 )

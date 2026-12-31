@@ -24,7 +24,7 @@ Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: 
 | `unz_init()` | takes the memory, starts the service | sets up zlib in its own block |
 | `unz_feed()` | gives input, takes output | `gz_feed()` |
 | `unz_finish()` | looks at the last answer | says in each answer whether the data may end there, and if not, why |
-| `unz_reset()` | gives the word | `gz_reset()` |
+| `unz_reset()` | says no: each input gets a new service | `gz_reset()` |
 | `unz_end()` | ends the service, at any moment | - |
 
 **The one new thing for callers: "not yet".** `unz_feed()` may take nothing and make nothing, and says so (`UNZ_WAIT`). The caller comes back in a later pass. Meanwhile:
@@ -32,8 +32,8 @@ Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: 
 - **`unz_pending()` is true** as long as an answer is owed, input is given but not used up, output is there that the caller hasn't had, or zlib holds more. So nobody takes the input's end for the data's end.
 - **The caller's input counts as taken** when core 0 has copied it into the block.
 - **An end or an error shows last.** `unz_t`'s state and reason change, and `unz_feed()` fails, only once the caller has had all output from before it, as with `gz.c`.
-- **`unz_finish()`** is asked only once `unz_pending()` is false, so it has no "not yet". If no input came since the start or the last reset, there is no answer to look at, and core 0 says "empty file" itself, as today.
-- **`unz_reset()`** may be called at any time. It frees both output buffers, and answers to what came before are dropped: each has a number. The service answers the reset itself, with an empty answer, and new input is given only after that. After a reset at most two answers to the input before may still come, one for each buffer; any other is a fault.
+- **`unz_finish()`** is asked only once `unz_pending()` is false, so it has no "not yet". If no input came since the start, there is no answer to look at, and core 0 says "empty file" itself, as today.
+- **One service for one input.** A file may have taken the decoder over, and nothing core 0 can look at would show it. So the next file of the same command gets a new service with cleared memory, and `unz_reset()` says no. (The first design kept one for all files of a command.)
 - **What callers read** from `gz_t` today they read from `unz_t`: totals, state, reason, "zeros at the end". Core 0 keeps all of these.
 
 **On the Pico 2 W** the same functions call `gz.c` directly and never say "not yet". The callers are the same for both. `unz_init_raw()`, for zip, is there in both forms too.
@@ -42,7 +42,7 @@ Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: 
 
 **Two output buffers of 4 KB, each with an answer of its own beside it, and one buffer for input.** So the service decodes the next piece while core 0 writes the last one.
 
-1. Core 0 copies up to 4 KB of input into a part of the service's memory that the service can only read, writes how much it is, and gives a *word*: core 0 counts its words, and a word is new input, a buffer given back, or a reset.
+1. Core 0 copies up to 4 KB of input into a part of the service's memory that the service can only read, writes how much it is, and gives a *word*: core 0 counts its words, and a word is new input, or a buffer given back.
 2. The service decodes until the input is used up or an output buffer is full. It writes what it took, what it made, whether zlib holds more, how it stands, and the answer's number. Then it wakes core 0.
 3. It goes on with the other buffer if that is free, and there is input left or zlib holds more. Otherwise it waits for core 0's next word.
 4. Core 0 takes the answers in order in `unz_feed()`: it checks each (§4) and copies the output to the caller, in several calls if the caller takes less. Then it gives the buffer back. New input goes in when the last is used up and the caller has some, at once or much later.
@@ -60,7 +60,7 @@ Waiting for any word but the next is a fault too. Such a service is ended. Core 
 
 | Caller | Today | Change |
 |---|---|---|
-| `gunzip`, `zcat` (`gzip.c`) | one piece in a pass; ends the decoder after each file | waits for core 1's wake; one service for all files of a command |
+| `gunzip`, `zcat` (`gzip.c`) | one piece in a pass; ends the decoder after each file | waits for core 1's wake; a new service for each file |
 | `tar` (`tarread.c`) | one piece in a pass; knows `TARREAD_WAIT`, for a pipe | an answer of its own, `TARREAD_DECODING`: wait for core 1's wake |
 | `pkg` (over `tarread.c`) | takes what it doesn't know for "go on" | waits as `tar` does |
 | `unzip.c` | one piece in a pass; "its data ends early" if there is no input left | waits, and asks `unz_pending()` first |
@@ -118,12 +118,15 @@ counts as not there yet.
 The service's answer is a stranger's word. Core 0 copies it once and looks at the copy:
 
 - it took no more than it was given, and made no more than was asked for;
-- it got on: it took something, made something, or says that it failed or is at the end. One empty answer is allowed after a full one, since zlib can't know that nothing is left when input and room run out together, and the answer to a reset, known by its number, is always empty;
-- for gzip, `unz_finish()` says "whole" only if core 0 has sent all input the caller gave and the service has used it. For zip's data the end comes before the input's, as today, and `unzip` compares size and CRC;
-- in all since the last reset, not more than 1,032 times the input came out, which is as much as the format can give;
+- it got on: it took something, made something, or says that it failed or is at the end. One empty answer is allowed after a full one, since zlib can't know that nothing is left when input and room run out together;
+- it went as far as it could: an answer that isn't the last one filled the buffer or used all input, or it is the one after a full buffer. So a piece of input has an end of answers, about 1,000 at most;
+- for gzip, `unz_finish()` says "whole" only if core 0 has sent all input the caller gave and the service has used it; that the data is at its end only a decoder for zip's data may say. For zip's data the end comes before the input's, as today, and `unzip` compares size and CRC;
+- in all, not more than 1,032 times the input came out, which is as much as the format can give;
 - **a reason is a number,** and core 0 has the text for it. An unknown one is "corrupt data".
 
 Core 0 counts input and output itself. The limits (1 MB for man pages, the size in a zip's directory), the CRC of a zip's entry, and every hash of a package or a download stay with the callers, on core 0, as they are.
+
+**It may make two calls only,** "my answer is there" and "wait for word n". Any other ends it: one that sleeps would look to core 0 like one that others keep from its turn.
 
 **What a wrong service can still do:** give wrong output for the file it was given, too little of it, or too much within that limit, and call it whole. `gunzip` then deletes that input as it does after any good file. The author of the file could have written such
 content into it anyway. Nothing else is within its reach.
@@ -161,7 +164,7 @@ than the limit. PR 3 measures it before anything else.
 **Not in these figures:** the copies, a busy main loop (each exchange then waits longer), and the launch of core 1. Main has a faster flash mode since, so today's column is measured again first. Web answers and `man
 install` have no estimate; both are measured.
 
-**A start** clears 24 KB of SRAM and 32 of PSRAM: about 3 ms (*worked out*). Launching core 1 when it is parked comes on top and isn't measured. A command with many small files starts one service for all of them (`unz_reset()`).
+**A start** clears 24 KB of SRAM and 32 of PSRAM: about 3 ms (*worked out*). Launching core 1 when it is parked comes on top and isn't measured. On dev-4 a `zcat` of five bytes takes 5 ms in all, 7 when core 1 was parked. A command with many small files pays the start for each.
 
 ## 7. Pull requests
 
@@ -180,7 +183,7 @@ After PR 3 the figures go to the user. PR 2 changes files of the session that wo
 |---|---|
 | PC | `test_gz` through the exchange, every size of piece; the same output and the same error as `gz.c` for each damaged file in the corpus. A fuzzer that plays the service and answers anything at any time: core 0 never reads or writes outside, and never waits for ever |
 | QEMU | the real switch: a service that reads and writes a neighbour, core 0, its own record; one that waits although it has work; one ended at every instruction; a reset with one at work |
-| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; a reset with answers owed; an empty file; an answer and a wait between core 0's two looks (PC and QEMU); a pipe that stays silent for a minute; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
+| dev-4 | the same hostile services in a test build, beside a program that watches its own memory; four decoders beside four programs; Ctrl-C at random moments, 1,000 times; an empty file; an answer and a wait between core 0's two looks (PC and QEMU); a pipe that stays silent for a minute; core 1 reset with a decoder at work; the card taken out; a `gunzip` of 200 files; no PSRAM left; `gunzip` alone and beside four programs that compute |
 
 **Each protection is taken out once** to see its test fail.
 

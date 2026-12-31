@@ -24,7 +24,6 @@
 
 typedef struct {                        // core 0 writes it, the decoder reads it
     volatile uint32_t word;             // how many words there were
-    volatile uint32_t resets;
     volatile uint32_t in_no, in_len;    // the input's number: another one than before is new input
     volatile uint32_t taken;            // so many answers have been read, and their buffers are free
     uint8_t in[UNZ_PIECE];
@@ -33,8 +32,7 @@ typedef struct {                        // core 0 writes it, the decoder reads i
 typedef enum { UNZ_GOES_ON, UNZ_AT_END, UNZ_BROKEN } unz_state_t;
 
 typedef struct {
-    uint32_t resets;                    // of which input: after so many resets
-    uint32_t used, made;                // bytes of the input since the answer before, and of the output
+    uint32_t used, made;                // bytes of the input since the answer before, and of the output: all of the one or a full buffer, while it goes on
     uint8_t state;                      // unz_state_t
     uint8_t held;                       // more comes without new input
     uint8_t zeros;
@@ -45,7 +43,7 @@ typedef struct {                        // the decoder writes it, core 0 reads `
     unz_answer_t answer[2];
     uint8_t out[2][UNZ_PIECE];
     // The decoder's own.
-    uint32_t answers, resets, in_no;
+    uint32_t answers, in_no;
     size_t in_len, in_at;
     bool over;
     gz_t gz;
@@ -74,22 +72,23 @@ typedef struct {
     uint32_t read;                      // answers read whole
     unz_answer_t now;                   // the one being read: a copy, checked
     size_t at;                          // of its output
-    bool reading, reset_owed, held, telling;
+    bool reading, held, telling;
+    bool raw;
     bool lost;                          // the error is the decoder's, not the data's: it is of no use any more
-    uint8_t reason, old;                // `old`: answers dropped since the last reset
+    uint8_t reason;
     size_t in_len, in_used;
 } unz_ask_t;
 
 typedef enum { UNZ_ASK_OK, UNZ_ASK_WAIT, UNZ_ASK_FAILED } unz_ask_result_t;
 
-void unz_ask_begin(unz_ask_t *a, unz_told_t *told, const unz_says_t *says);
+// For one input: the decoder may be another by its end, so the next gets a new one. Only a `raw` one says itself where the data ends.
+void unz_ask_begin(unz_ask_t *a, unz_told_t *told, const unz_says_t *says, bool raw);
 // As unz_feed(). `answers`: how many the decoder has given, by the runner's count, and `waits`: before that count was read it
 // waited for the word after the last one given. *ring: core 0 has given a word.
 unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, bool waits, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap,
                               size_t *out_len, bool *ring);
 bool unz_ask_pending(const unz_ask_t *a);
 bool unz_ask_finish(unz_ask_t *a);
-void unz_ask_reset(unz_ask_t *a);       // a word: ring
 // The decoder is gone, or can't be believed.
 void unz_ask_lost(unz_ask_t *a, const char *why);
 

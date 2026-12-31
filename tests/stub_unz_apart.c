@@ -17,6 +17,5 @@ unz_result_t unz_apart_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_
 }
 bool unz_apart_pending(const unz_t *u) { (void)u; abort(); }
 bool unz_apart_finish(unz_t *u) { (void)u; abort(); }
-bool unz_apart_reset(unz_t *u) { (void)u; abort(); }
 void unz_apart_end(unz_t *u) { (void)u; abort(); }
 #endif
