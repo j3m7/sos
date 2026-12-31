@@ -475,7 +475,8 @@ options.
 
 - **Plus 2 W** (`lua_fp.c`): they are served from 8 KB of the script's own (`lua_fp_pool.c`), which
   is always enough.
-- **Pico 2 W** (`lua_fp_heap.c`): from the heap, above its reserve. If there isn't enough, the
+- **Pico 2 W** (`lua_fp_heap.c`): from the heap, 8 KB at most, its reserve included: a garbage
+  collection can't be run from inside a conversion. If there isn't enough, the
   conversion is left by `longjmp()` before the library sees it, and the script gets "not enough
   memory". Every block is in a list, freed then and at the script's end, so none stays between
   core 0's. The state takes 456 bytes of the script's block.

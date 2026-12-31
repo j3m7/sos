@@ -26,7 +26,7 @@ static int bad;
 
 #define CHECK(c, ...) do { if (!(c)) { say("FAILED: " #c ": " __VA_ARGS__); say("\n"); bad++; } } while (0)
 
-void *heap_alloc_reserved(heap_tag_t tag, size_t n) {
+void *heap_alloc(heap_tag_t tag, size_t n) {
     if (tag != HEAP_LUA || ++asked == fails_at)
         return NULL;
     void *p = lua_fp_pool_alloc(&pool, n);
@@ -119,6 +119,18 @@ int tests(void) {
             CHECK(!held, "%d blocks left at the end", held);
         }
     }
+    // A width of its own can ask for more than a script may hold at once, however much the heap has.
+    asked = fails_at = 0;
+    lua_fp_begin(fp_state);
+    if (!setjmp(script)) {
+        sos_lua_snprintf(text, sizeof text, "%.9000f", 1e300);
+        CHECK(false, "9,000 digits were converted");
+    }
+    CHECK(!held, "%d blocks left after too much", held);
+    double value = 0;
+    CHECK(convert(2, &value), "after too much");
+    right(2, value);
+    lua_fp_end();
     CHECK(pool.used == 0, "%u bytes left", (unsigned)pool.used);
     say("fp_heap: %d conversions without memory, up to %d allocations each, %u bytes at most, state %u bytes: %s\n", failures,
         most, (unsigned)pool.peak, (unsigned)lua_fp_size(), bad ? "FAILED" : "ok");

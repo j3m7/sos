@@ -28,6 +28,7 @@ _Static_assert(sizeof(block_t) == 8, "blocks stay aligned to 8");
 typedef struct {
     struct _reent reent;
     block_t *blocks;                    // what the library holds: it keeps most for the next conversion
+    size_t held;                        // their bytes, heads too
     jmp_buf out;                        // the way out of the conversion that runs
 } lua_fp_t;
 
@@ -43,6 +44,7 @@ static void start_over(lua_fp_t *f) {
         heap_release(HEAP_LUA, b);
     }
     f->blocks = NULL;
+    f->held = 0;
     memset(&f->reent, 0, sizeof(f->reent));
     _REENT_INIT_PTR_ZEROED(&f->reent);
 }
@@ -105,13 +107,20 @@ static lua_fp_t *script_of(const struct _reent *r) {
     return f && r == &f->reent ? f : NULL;
 }
 
-// Doesn't return when there is no memory. As Lua's own, it leaves the heap's reserve to core 0.
+// The most a script's conversions hold, as on the Plus 2 W (lua_fp.c), where no conversion needed all of it.
+#define LUA_FP_MOST 8192u
+
+// Doesn't return when there is no memory. It may come out of the heap's reserve: Lua would collect its garbage before
+// it gave up there, which can't be done from inside a conversion, and a script full of garbage would fail for a few
+// hundred bytes.
 static void *take(lua_fp_t *f, size_t n) {
-    block_t *b = n <= SIZE_MAX - sizeof(*b) ? heap_alloc_reserved(HEAP_LUA, sizeof(*b) + n) : NULL;
+    block_t *b = n <= LUA_FP_MOST - sizeof(*b) && f->held + sizeof(*b) + n <= LUA_FP_MOST
+                     ? heap_alloc(HEAP_LUA, sizeof(*b) + n) : NULL;
     if (!b)
         longjmp(f->out, 1);
     *b = (block_t){.next = f->blocks, .size = (uint32_t)n};
     f->blocks = b;
+    f->held += sizeof(*b) + n;
     return b + 1;
 }
 
@@ -122,6 +131,7 @@ static void give(lua_fp_t *f, void *p) {
     for (block_t **at = &f->blocks; *at; at = &(*at)->next)
         if (*at == b) {
             *at = b->next;
+            f->held -= sizeof(*b) + b->size;
             heap_release(HEAP_LUA, b);
             return;
         }
