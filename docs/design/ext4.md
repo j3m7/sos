@@ -1958,7 +1958,11 @@ On phase 3's plan (2026-12-14), each on the recommendation put to the user:
     error), a failed commit, or a journal error:
     - **Writes fail** with `FS_ROFS`, "the card is read-only after an error: sd unmount, then
       sd mount" (the user's words), until the next mount. The call that met the error returns
-      `FS_NOMEM` or its own error; the transaction in flight is lost.
+      `FS_NOMEM` or its own error; the transaction in flight is lost. Since calls share a
+      transaction (§16), that is the whole open group: a rename or another change that had
+      returned `FS_OK` and wasn't committed yet is gone after the next mount, as after a power
+      cut at that moment. A write refused because the card is damaged does the same. What was
+      there at the last commit or `sync` stays.
     - **Reads go on**, as on Linux. Until a read needs room in the cache, it may see the failed
       transaction's changes, which are in the cache and won't be on the card after the next
       mount. Amended 2026-12-14 (the user): **the first time a read needs room in the cache
