@@ -1666,6 +1666,7 @@ static const struct {
     {"/signs", {"a&b;c<d"}},
     {"/marks", {"photo (1).jpg", "st*r", "wh?t"}},
     {"/hash", {"#notes"}},
+    {"/bs", {"a\\\"b", "c\\\\d", "e$?f", "g\\$?h", "i\\j", "k\\"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -4561,6 +4562,7 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
           !strcmp(why, "jobs -o can't be watched: it runs only at the prompt"));
     CHECK(capture("kill %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
           !strcmp(why, "kill %1 can't be watched: it runs only at the prompt"));
+    CHECK(capture("kill -9 %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE);
     CHECK_EQ(capture("kill 104", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);    // no job of this shell's
     CHECK(text && strstr(text, "<kill 104>") != NULL);
     heap_release(HEAP_EDIT, text);
@@ -7034,6 +7036,34 @@ TEST(tab_completes_the_file_after_echo_redirect) {
     start(&io_plain);
     type("echo > \t\t");                             // nothing typed yet: the working directory
     CHECK(strstr(fake.out, "readme.txt") != NULL);
+}
+
+// A name with a backslash, a quote or $? in it, whatever of it was typed and how: the line means the name.
+TEST(tab_spells_a_name_that_means_itself) {
+    static const struct { const char *typed, *name; } t[] = {
+        {"\"/bs/a", "a\\\"b"}, {"\"/bs/a\\", "a\\\"b"}, {"\"/bs/a\\\\", "a\\\"b"}, {"/bs/a", "a\\\"b"}, {"'/bs/a\\", "a\\\"b"},
+        {"\"/bs/c", "c\\\\d"}, {"\"/bs/c\\", "c\\\\d"}, {"\"/bs/c\\\\", "c\\\\d"}, {"\"/bs/c\\\\\\", "c\\\\d"}, {"/bs/c\\\\", "c\\\\d"},
+        {"\"/bs/e", "e$?f"}, {"\"/bs/e$", "e$?f"}, {"/bs/e", "e$?f"}, {"/bs/e$", "e$?f"}, {"'/bs/e$", "e$?f"},
+        {"\"/bs/g", "g\\$?h"}, {"\"/bs/g\\", "g\\$?h"}, {"\"/bs/g\\\\$", "g\\$?h"}, {"/bs/g", "g\\$?h"},
+        {"\"/bs/i", "i\\j"}, {"\"/bs/i\\", "i\\j"}, {"\"/bs/k", "k\\"},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        type("cat ");
+        feed(t[i].typed);
+        type("\t");
+        const char q[2] = {strchr("\"'", t[i].typed[0]) ? t[i].typed[0] : '\0', '\0'};
+        if (*q)
+            feed(q);
+        char line[SHELL_LINE_MAX + 1];
+        snprintf(line, sizeof(line), "%.*s", (int)sh.le.len, sh.le.text);
+        CHECK(words_put_status(line, SIZE_MAX, sizeof(line), 7));
+        words_t w;
+        const bool ok = !words_split(line, &w) && w.n == 2 && !strncmp(w.v[1], "/bs/", 4) && !strcmp(w.v[1] + 4, t[i].name);
+        if (!ok)
+            fprintf(stderr, "  %s: %.*s\n", t[i].typed, (int)sh.le.len, sh.le.text);
+        CHECK(ok);
+    }
 }
 
 TEST(tab_echo_text_is_free) {
@@ -10026,6 +10056,10 @@ TEST(sudo_is_refused_before_it_asks) {
         CHECK_HAS("is the session's own");
         CHECK(!sh.ask.fn);
     }
+    char kill[] = "kill", nine[] = "-9", job1[] = "%1", id[] = "104";
+    CHECK(sudo_session_word(3, (char *[]){kill, nine, job1, NULL}));    // seen when it starts, behind the password
+    CHECK(sudo_session_word(3, (char *[]){kill, id, job1, NULL}));
+    CHECK(!sudo_session_word(3, (char *[]){kill, nine, id, NULL}));
     clear_out();
     type("sudo kill 104\r");                    // by its number it is root's to stop
     CHECK_LACKS("is the session's own");
@@ -13565,6 +13599,8 @@ TEST(a_script_is_checked_before_anything_runs) {
         {"edit f\n", "sh: x.sh:1: edit runs only at the prompt: not in a script"},
         {"jobs\n", "sh: x.sh:1: jobs runs only at the prompt"},
         {"kill %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
+        {"kill -9 %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
+        {"kill 12 %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
         {"say a\n-\n", "sh: x.sh:2: nothing after -; nothing ran"},
         {"say a\nsay \x1b[2J\n", "sh: x.sh:2: a control character in the line; nothing ran"},
         {"| grep x\n", "sh: x.sh:1: no command before the first | or >"},
@@ -16468,6 +16504,7 @@ TEST_MAIN(
     RUN(tab_file_names_match_by_their_bytes);
     RUN(tab_commands_stay_case_sensitive);
     RUN(tab_completes_the_file_after_echo_redirect);
+    RUN(tab_spells_a_name_that_means_itself);
     RUN(tab_echo_text_is_free);
     RUN(tab_a_word_that_ends_with_nothing);
     RUN(tab_values_from_a_function);
