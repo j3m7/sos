@@ -99,6 +99,14 @@ void pipe_file(pipeline_t *p, const char *name, bool many) {
         p->first->f->file(p->first, name, many);
 }
 
+void pipe_err_drop(pipeline_t *p) {
+    pipe_stage_t *st = p->err_file;
+    p->err_file = NULL;
+    p->err = PIPE_ERR_TERMINAL;
+    if (st)
+        st->f->close(st);
+}
+
 static void close_all(pipeline_t *p) {
     pipe_stage_t *st = p->first;
     p->first = NULL;
@@ -108,6 +116,7 @@ static void close_all(pipeline_t *p) {
         st->f->close(st);
         st = next;
     }
+    pipe_err_drop(p);
 }
 
 void pipe_move(pipeline_t *dst, const pipeline_t *src) {
@@ -116,25 +125,31 @@ void pipe_move(pipeline_t *dst, const pipeline_t *src) {
     *dst = *src;
     for (pipe_stage_t *st = dst->first; st; st = st->next)
         st->pipe = dst;
+    if (dst->err_file)
+        dst->err_file->pipe = dst;
 }
 
 void pipe_tick(pipeline_t *p) {
     for (pipe_stage_t *st = p->first; st && !p->done; st = st->next)
         if (st->f->tick)
             st->f->tick(st);
+    if (p->err_file)
+        p->err_file->f->tick(p->err_file);
 }
 
 bool pipe_ticks(const pipeline_t *p) {
     for (const pipe_stage_t *st = p->first; st; st = st->next)
         if (st->f->tick)
             return true;
-    return false;
+    return p->err_file != NULL;
 }
 
 void pipe_end(pipeline_t *p) {
     // In order: what a stage flushes goes through the stages after it, which haven't ended yet.
     for (pipe_stage_t *st = p->first; st; st = st->next)
         st->f->end(st);
+    if (p->err_file)
+        p->err_file->f->end(p->err_file);
     close_all(p);
 }
 
@@ -287,11 +302,11 @@ static void grep_flush(grep_t *g) {
 
 // Is this stage what the line ends with? Then its result is the line's. Not with another filter or `more`
 // behind it, in the filters before a command, or under `watch`, whose line has no result.
-static bool quiet_tee(const pipe_stage_t *st);     // the shell's `> path`
+static bool redirect(const pipe_stage_t *st);      // the shell's `> path`
 static bool ends_the_line(const pipe_stage_t *st) {
     const pipeline_t *p = st->pipe;
     return p == &p->sh->job.pipe && p->sink == PIPE_SINK_TERMINAL &&
-           (!st->next || quiet_tee(st->next));
+           (!st->next || redirect(st->next));
 }
 
 static void grep_end(pipe_stage_t *st) {
@@ -681,6 +696,7 @@ typedef struct {
     pipe_file_t *file;          // the file, from the first output on; NULL before, and once closed
     bool append;
     bool quiet;                 // passes nothing on: the shell's `> path` (the line's last stage)
+    bool messages;              // of `2> path`: each is whole, whenever the line is stopped
     bool done;                  // closed (the output ended, or a write failed): don't open again
     bool cut;                   // a later stage wants no more (head): pass nothing on, keep writing
     bool ended;                 // end() ran: the stream reached its end
@@ -698,6 +714,13 @@ static bool quiet_tee(const pipe_stage_t *st) {
     return IS_TEE(st) && ((const tee_t *)st)->quiet;
 }
 
+// What the shell says of a file goes past the line's own `2>`, which may be that file.
+static bool said_aside(shell_t *sh, bool aside) {
+    const bool was = sh->job.pipe.err_aside;
+    sh->job.pipe.err_aside = aside;
+    return was;
+}
+
 // Say why as a message (shell_eprintf(): the terminal, or the pager's text under `| more`): not
 // down the line, where a later filter could drop it or a command take it for data, and not into
 // the file, which is closed by now. The line has failed: its file isn't what it was to be. The line
@@ -705,21 +728,30 @@ static bool quiet_tee(const pipe_stage_t *st) {
 static void tee_say(tee_t *t, const char *what) {
     t->said = true;
     pipeline_t *p = t->st.pipe;
+    const bool err = p->err_file == &t->st;
     p->failed = true;
-    p->stopped = true;
+    if (err)
+        p->err = PIPE_ERR_TERMINAL;         // the command goes on, and its output is whole
+    else
+        p->stopped = true;
     if (p->sink != PIPE_SINK_CAPTURE) {     // a capture's result is its pipeline's (`watch`)
         p->sh->job.failed = true;
         p->sh->job.status = SHELL_FAILED;
     }
-    shell_eprintf(t->st.pipe->sh, "tee: %s: %s\n", t->path, what);
+    const bool aside = said_aside(p->sh, true);
+    shell_eprintf(p->sh, "tee: %s: %s\n", t->path, what);
+    said_aside(p->sh, aside);
 }
 
 // The line was stopped (an error, Ctrl-C, the session's end) after the file got some of the
 // stream: say so, since a cut file can look finished (binary-pipes.md §6).
 static void tee_incomplete(tee_t *t) {
-    if (t->written && !t->said)
-        shell_eprintf(t->st.pipe->sh, "%s: incomplete, %zu bytes written (the line was stopped)\n",
-                      t->path, t->written);
+    pipeline_t *p = t->st.pipe;
+    if (!t->written || t->said || t->messages)
+        return;
+    const bool aside = said_aside(p->sh, true);
+    shell_eprintf(p->sh, "%s: incomplete, %zu bytes written (the line was stopped)\n", t->path, t->written);
+    said_aside(p->sh, aside);
 }
 
 // Close the file (once); a failure to write it out is reported unless one was already.
@@ -787,7 +819,8 @@ static void tee_tick(pipe_stage_t *st) {
     if (err) {
         tee_finish(t, false);
         tee_say(t, err);
-        st->pipe->done = true;
+        if (!t->messages)
+            st->pipe->done = true;
     }
 }
 
@@ -799,20 +832,36 @@ static void tee_close(pipe_stage_t *st) {
     stage_free(st);
 }
 
+static bool open_now(pipeline_t *p, pipe_stage_t *s) {
+    tee_t *t = (tee_t *)s;
+    if (!quiet_tee(s) || t->file || t->done)
+        return true;
+    const char *err = tee_put(t, "", 0);
+    if (!err)
+        return true;
+    tee_finish(t, false);
+    tee_say(t, err);
+    p->done = true;
+    return false;
+}
+
 bool pipe_redirect_open(pipeline_t *p) {
-    for (pipe_stage_t *s = p->first; s; s = s->next) {
-        tee_t *t = (tee_t *)s;
-        if (!IS_TEE(s) || !t->quiet || t->file || t->done)
-            continue;
-        const char *err = tee_put(t, "", 0);
-        if (err) {
-            tee_finish(t, false);
-            tee_say(t, err);
-            p->done = true;
+    for (pipe_stage_t *s = p->first; s; s = s->next)
+        if (!open_now(p, s))
             return false;
-        }
-    }
-    return true;
+    return !p->err_file || open_now(p, p->err_file);
+}
+
+void pipe_err_write(pipeline_t *p, const char *buf, size_t len) {
+    if (p->err != PIPE_ERR_FILE || !p->err_file)
+        return;
+    tee_t *t = (tee_t *)p->err_file;
+    const char *err = tee_put(t, buf, len);
+    if (!err)
+        return;
+    tee_finish(t, false);
+    tee_say(t, err);
+    shell_ewrite(p->sh, buf, len);          // `err` is the terminal now
 }
 
 void pipe_redirect_never(pipeline_t *p) {
@@ -871,14 +920,26 @@ bool pipe_redirect_open(pipeline_t *p) {
 void pipe_redirect_never(pipeline_t *p) {
     (void)p;
 }
+void pipe_err_write(pipeline_t *p, const char *buf, size_t len) {
+    (void)p, (void)buf, (void)len;          // /dev/null
+}
 #endif // SOS_HAVE_FILES
+
+// `> /dev/null`, the last stage.
+static void null_write(pipe_stage_t *st, const char *buf, size_t len) { (void)st, (void)buf, (void)len; }
+static void null_end(pipe_stage_t *st) { (void)st; }
+static const pipe_filter_t null_filter = {">", NULL, null_write, null_end, stage_free, NULL, NULL};
+
+static bool is_null(const char *path) { return !strcmp(path, "/dev/null"); }
+
+static bool redirect(const pipe_stage_t *st) { return quiet_tee(st) || st->f == &null_filter; }
 
 bool pipe_filters(const pipeline_t *p) {
     if (p->sink == PIPE_SINK_PAGER)
         return true;
     const pipe_stage_t *s = p->first;
     for (s = s && p->file_form ? s->next : s; s; s = s->next)
-        if (!quiet_tee(s))
+        if (!redirect(s))
             return true;
     return false;
 }
@@ -911,14 +972,26 @@ static int count_plain(const words_t *w, int i) {
 }
 
 static const char *redirect_name(const words_t *w, int i) {
-    return w->kind[i] == WORD_APPEND ? ">>" : ">";
+    static const char *const names[] = {
+        [WORD_REDIRECT] = ">", [WORD_APPEND] = ">>", [WORD_ERR] = "2>", [WORD_ERR_APPEND] = "2>>",
+        [WORD_ERR_OUT] = "2>&1"};
+    return names[w->kind[i]];
 }
+
+static bool is_err(const words_t *w, int i) { return w->kind[i] >= WORD_ERR && w->kind[i] <= WORD_ERR_OUT; }
 
 // What follows the command, against the grammar (docs/design/shell-quoting.md §3), before any
 // stage opens: false after saying why.
 static bool check_stages(shell_t *sh, const words_t *w, int i) {
+    const char *out = NULL;                     // the `>` or `more` that has come
+    bool err = false;                           // one for messages has, since the last '|'
     while (i < w->n) {
         if (w->kind[i] == WORD_PIPE) {
+            if (out) {
+                shell_eprintf(sh, "%s: only at the end of the line\n", out);
+                return false;
+            }
+            err = false;
             const char *name = w->v[i + 1];     // w->v[w->n] is NULL
             if (!name) {
                 shell_eprintf(sh, "|: a filter must follow (" FILTER_NAMES ")\n");
@@ -930,38 +1003,101 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
                 return false;
             }
             i += 1 + count_plain(w, i + 1);
-            if (more && i < w->n) {
-                shell_eprintf(sh, "more: only at the end of the line\n");
-                return false;
-            }
+            if (more)
+                out = sink_more;
             continue;
         }
-        const char *op = redirect_name(w, i);   // > or >>: one path, then the end
+        const char *op = redirect_name(w, i);   // a path after it, or (2>&1) nothing
+        const int paths = count_plain(w, i + 1);
+        const char *why = NULL;
+        if (is_err(w, i) && err)
+            why = "one for the messages of a command at most";
+        else if (!is_err(w, i) && out == sink_more) {
+            op = sink_more;
+            why = "only at the end of the line";
+        } else if (!is_err(w, i) && out)
+            why = "one in a line at most";
+        else if (w->kind[i] == WORD_ERR_OUT)
+            why = paths ? "the command's words go before it" : NULL;
+        else if (paths > 1)
+            why = "one path (quote a name that has spaces)";
+        if (!why && w->kind[i] != WORD_ERR_OUT) {
+            if (!paths) {
+                shell_eprintf(sh, "usage: <command> %s <path>\n", op);
+                return false;
+            }
 #if !SOS_HAVE_FILES
-        shell_eprintf(sh, "%s: no card on this board\n", op);
-        return false;
-#else
-        if (!w->v[i + 1]) {
-            shell_eprintf(sh, "usage: <command> %s <path>\n", op);
-            return false;
-        }
-        if (i + 2 < w->n) {
-            if (w->v[i + 2])
-                shell_eprintf(sh, "%s: one path (quote a name that has spaces)\n", op);
-            else if (w->kind[i + 2] == WORD_PIPE)
-                shell_eprintf(sh, "%s: only at the end of the line\n", op);
-            else
-                shell_eprintf(sh, "%s: one in a line at most\n", op);
-            return false;
-        }
-        i += 2;
+            why = is_null(w->v[i + 1]) ? NULL : "no card on this board";
 #endif
+        }
+        if (why) {
+            shell_eprintf(sh, "%s: %s\n", op, why);
+            return false;
+        }
+        if (is_err(w, i))
+            err = true;
+        else
+            out = op;
+        i += 1 + paths;
     }
     return true;
 }
 
+// What comes at a `>`, `>>`, `2>` or `2>>`: a stage for the path after it, NULL after printing why.
+static pipe_stage_t *redirect_new(shell_t *sh, const words_t *w, int i) {
+    if (is_null(w->v[i + 1]))
+        return stage_new(sh, &null_filter, sizeof(pipe_stage_t));
+#if SOS_HAVE_FILES
+    pipe_stage_t *st = tee_new(sh, w->v[i + 1], w->kind[i] == WORD_APPEND || w->kind[i] == WORD_ERR_APPEND, true);
+    if (st)
+        ((tee_t *)st)->messages = is_err(w, i);
+    return st;
+#else
+    return NULL;                            // check_stages() refused it
+#endif
+}
+
+// `2>`, `2>>` or `2>&1` at w->v[i], the line's command's: *err is what it says. False after printing why.
+static bool err_open(shell_t *sh, pipeline_t *p, const words_t *w, int i, pipe_err_t *err) {
+    if (w->kind[i] == WORD_ERR_OUT) {
+        // In front of a `>`, which ends the line: the output as it was before that.
+        const bool before = !p->to_file && i + 1 < w->n &&
+                            (w->kind[i + 1] == WORD_REDIRECT || w->kind[i + 1] == WORD_APPEND);
+        *err = before ? PIPE_ERR_UNDER : PIPE_ERR_OUT;
+        return true;
+    }
+    if (is_null(w->v[i + 1])) {
+        *err = PIPE_ERR_NULL;
+        return true;
+    }
+    p->err_file = redirect_new(sh, w, i);
+    if (!p->err_file)
+        return false;
+    p->err_file->pipe = p;
+    *err = PIPE_ERR_FILE;
+    return true;
+}
+
+#if SOS_HAVE_FILES
+// `> f 2> f`: two files over each other.
+static bool same_file(const pipeline_t *p, const pipe_stage_t *first) {
+    for (; first && p->err_file; first = first->next)
+        if (IS_TEE(first) && !strcmp(((const tee_t *)first)->abs, ((const tee_t *)p->err_file)->abs))
+            return true;
+    return false;
+}
+#else
+static bool same_file(const pipeline_t *p, const pipe_stage_t *first) {
+    (void)p, (void)first;
+    return false;
+}
+#endif
+
 bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
+    p->err = PIPE_ERR_TERMINAL;
+    p->err_file = NULL;
+    p->err_aside = false;
     p->done = p->discard = p->file_before = p->drain = false;
     p->failed = p->broken = p->stopped = false;     // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;
@@ -974,19 +1110,35 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     pipe_stage_t *first = NULL;
     pipe_stage_t **link = &first;
     int count = 0;
+    // `grep x <file>` is the one command cat-files and its filter (fileform.h): what is said after both is the
+    // command's. `filter`: the filter that a `2>` here would be for.
+    const char *filter = NULL;
+    pipe_err_t err = PIPE_ERR_TERMINAL;     // set at the end, as the chain is: what is said here is the shell's
+    bool form = !strcmp(w->v[0] ? w->v[0] : "", FILEFORM_CAT) && count_plain(w, 0) == start;
     for (int i = start; i < w->n;) {
         pipe_stage_t *st;
-#if SOS_HAVE_FILES
+        if (is_err(w, i)) {
+            const bool file = w->kind[i] != WORD_ERR_OUT && !is_null(w->v[i + 1]);
+            if (filter && file) {
+                shell_eprintf(sh, "%s: %s has no messages to keep; put it behind the command that has\n",
+                              redirect_name(w, i), filter);
+                goto fail;
+            }
+            if (!filter && !err_open(sh, p, w, i, &err))
+                goto fail;
+            i += w->kind[i] == WORD_ERR_OUT ? 1 : 2;
+            continue;
+        }
         if (w->kind[i] != WORD_PIPE) {      // `> path`: a quiet tee, the last stage
-            st = tee_new(sh, w->v[i + 1], w->kind[i] == WORD_APPEND, true);
+            st = redirect_new(sh, w, i);
             if (!st)
                 goto fail;
             st->pipe = p;
             *link = st;
             p->to_file = true;
-            break;
+            i += 2;
+            continue;
         }
-#endif
         char **argv = &w->v[i + 1];         // argv[argc] is NULL: an operator, or the end
         int argc = count_plain(w, i + 1);
         i += 1 + argc;
@@ -996,7 +1148,8 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
                 goto fail;
             }
             p->sink = PIPE_SINK_PAGER;
-            break;
+            filter = sink_more;
+            continue;
         }
         if (++count > PIPE_STAGES_MAX) {
             shell_eprintf(sh, "%s: %d filters in a line at most\n", argv[0], PIPE_STAGES_MAX);
@@ -1011,8 +1164,15 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
         st->pipe = p;
         *link = st;
         link = &st->next;
+        filter = form ? NULL : argv[0];
+        form = false;
+    }
+    if (same_file(p, first)) {
+        shell_eprintf(sh, "2>: the same file as the output's: use 2>&1 for both\n");
+        goto fail;
     }
     p->first = first;
+    p->err = err;
     return true;
 fail:
     p->first = first;

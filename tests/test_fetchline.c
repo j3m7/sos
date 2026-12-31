@@ -16,6 +16,7 @@
 uint64_t time_us_64(void) { return 0; }
 bool shell_has_terminal(shell_t *sh) { (void)sh; return true; }
 unsigned shell_width(shell_t *sh) { (void)sh; return 80; }
+bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
 bool shell_output_piped(const shell_t *sh) { (void)sh; return false; }
 void shell_term_ctl(shell_t *sh, const char *seq) { (void)sh; (void)seq; }
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }

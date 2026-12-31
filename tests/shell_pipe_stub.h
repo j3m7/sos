@@ -69,6 +69,7 @@ __attribute__((weak)) bool shell_input_piped(const shell_t *s) {
 
 // A file whose fake shell knows defines its own and SHELL_PIPE_STUB_OWN_PIPED.
 #ifndef SHELL_PIPE_STUB_OWN_PIPED
+__attribute__((weak)) bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
 __attribute__((weak)) bool shell_output_piped(const shell_t *s) {
     (void)s;
     return false;

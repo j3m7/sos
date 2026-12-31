@@ -229,6 +229,7 @@ unsigned shell_width(shell_t *s) {
     return term_width ? term_width : 80;
 }
 
+bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
 bool shell_output_piped(const shell_t *s) {
     return producing && s->job.pipe.first;
 }

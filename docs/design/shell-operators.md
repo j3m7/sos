@@ -147,9 +147,10 @@ Messages and output are already apart: about 1,080 calls print messages (`shell_
 1,160 print output. That is why an error shows on the screen in `ls /x > f` today. `2>` gives the messages a
 destination of their own: a file, the output, or nothing.
 
-What it takes: what a command says about itself, its errors, its usage, a progress line, "unknown command",
-"path too long". What it doesn't take, as on Linux: what the shell says about the whole line (a syntax error,
-a file for `2>` that can't be opened), `^C`, notices of jobs, questions, and messages from other users.
+What it takes: what a command says about itself, its errors, its usage, "path too long". (A progress line isn't
+drawn then.) What it doesn't take, as on Linux: what the shell says about the whole line (a syntax error,
+a file of the line that can't be written), `^C`, notices of jobs, questions, and messages from other users. "Unknown command"
+stays on the terminal too, unlike on Linux: it ends the whole line here (§7.7), so `nosuch 2>/dev/null || b` would end without a word.
 
 The messages that were printed as output have moved: the usage lines of `grep`, `head`, `tail`, `wc` and `tee`,
 those of `sd` and `edit`, "unknown command" under `watch`, and what a cancelled question says. `tools/lint-messages.py`
@@ -160,7 +161,16 @@ program. It shares one buffer with the output, which holds only one of the two a
 `/dev/null` isn't a file on the card. The name is understood after `>`, `>>`, `2>` and `2>>`, and nowhere
 else: `cat /dev/null` says "no such file".
 
-When the file itself can't be written, that message goes to the terminal, and the line has failed.
+When the file can't be opened, the command doesn't start. When it can't be written later, that is said on the terminal,
+with every message from then on, and the command goes on; the line has failed.
+
+Each command of a line has its own: it is kept in the pipeline that takes the command's output (`pipeline_t.err`), and
+`shell_ewrite()` asks there first. `2>&1` writes as output is written; before a `>`, as it would be without that.
+A filter has no messages but its usage, which is said before anything runs: `| grep x 2>/dev/null` is taken and changes nothing,
+a file there is refused. `grep x <file> 2> f` is a command's.
+
+A command that asks a question loses its filters (it isn't one to pipe), but not this: `python game.py 2> log` asks many times. The
+line's end closes the file (`line_over()`). A program that takes the screen loses it.
 
 A file for `2>` is written as one for `>` is, by the same code. A name may be a pattern under the same rule: it must match one file.
 
@@ -179,7 +189,7 @@ the rest of its line, and each session one byte for `$?`. Without memory the lin
    Everywhere else they are still refused.
 3. **The same in the background, scripts, cron, `watch` and `make`**, in two or three PRs.
 4. **Messages on the right side** (§4), without any new operator.
-5. **`2>`, `2>>`, `2>&1` and `/dev/null`.**
+5. **`2>`, `2>>`, `2>&1` and `/dev/null`.** Done.
 6. `$?`: small, after step 2.
 
 `ssh board <command>` isn't part of this: SOS refuses it today. When it is built, the list's result is its exit

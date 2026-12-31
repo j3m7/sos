@@ -35,6 +35,9 @@ unsigned shell_width(shell_t *sh) {
     return cols > 0 ? (unsigned)cols : 80;
 }
 
+static bool kept;
+
+bool shell_errors_kept(shell_t *sh) { (void)sh; return kept; }
 bool shell_output_piped(const shell_t *sh) {
     (void)sh;
     return piped;
@@ -60,7 +63,7 @@ static shell_t *const sh = NULL;
 static void reset(void) {
     now = 1000000;
     cols = 80;
-    piped = false;
+    piped = kept = false;
     out_len = 0;
     out[0] = '\0';
     ctls = 0;
@@ -81,6 +84,11 @@ TEST(drawn_only_on_a_terminal_and_when_wanted) {
     CHECK(!progline_due(&p, sh));
     reset();
     piped = true;                           // | grep, > file
+    progline_start(&p, sh, true);
+    now += 10000000;
+    CHECK(!progline_due(&p, sh));
+    reset();
+    kept = true;                            // 2> file
     progline_start(&p, sh, true);
     now += 10000000;
     CHECK(!progline_due(&p, sh));

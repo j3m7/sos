@@ -937,6 +937,9 @@ bool shell_raw_mode(const shell_t *sh);
 // the screen, not the pipeline. Meant to be asked from the command and from its job's steps.
 bool shell_output_piped(const shell_t *sh);
 
+// Do this command's messages go into a file or nowhere (`2> f`, `2>/dev/null`)? Then no progress line.
+bool shell_errors_kept(shell_t *sh);
+
 // Reading a pipe (docs/design/binary-pipes.md §2), for commands flagged SHELL_STDIN that follow
 // a '|' in a line (`cat f | sha256sum`). Up to `len` bytes of what the command before wrote, into
 // `buf`: > 0, the bytes; 0, none yet (return from the job's step and read again next pass, never

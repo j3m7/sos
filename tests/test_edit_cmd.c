@@ -155,6 +155,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 static int job_fails;
 void shell_job_failed(shell_t *sh) { (void)sh; job_fails++; }
 static bool output_piped;
+bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
 bool shell_output_piped(const shell_t *sh) { (void)sh; return output_piped; }
 
 static bool mounted;

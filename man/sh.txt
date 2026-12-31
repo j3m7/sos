@@ -25,7 +25,7 @@ DESCRIPTION
 
     The check covers: the file's size (16 KB at most); each line's length
     (256 bytes, as typed lines); control characters; quotes; a line that
-    ends in '&'; what SOS's shell doesn't have ('<', '2>', '>&', brackets,
+    ends in '&'; what SOS's shell doesn't have ('<', '>&', brackets,
     'if' and the like, and any other '&'); unknown commands; commands that
     need the screen (edit, more, man, chat, the job commands, logout); and,
     on a shell that isn't root, commands and words that only root may run.

@@ -980,7 +980,6 @@ const char *mk_shell_line(char *text) {
     char *to = text, quote = 0;
     bool start = true;                          // at a word's start
     bool first = true;                          // in the first word
-    bool digits = false;                        // the word so far is digits alone
     for (char *p = text; *p; p++) {
         if (*p == '\\' && p[1] == '\n') {
             if (quote == '\'')
@@ -1003,6 +1002,12 @@ const char *mk_shell_line(char *text) {
                 *to++ = *p++;
         } else {
             const bool two = (c == '&' || c == '|') && p[1] == c;   // && and ||
+            if (start && !strncmp(p, "2>&1", 4)) {      // its & is none of its own
+                memmove(to, p, 3);
+                to += 3;
+                p += 3;
+                c = '1';
+            }
             if (c == '&' && !two)
                 return "& isn't for a recipe: its lines run one after another";
             if (c == '<')
@@ -1011,13 +1016,10 @@ const char *mk_shell_line(char *text) {
                 return "$, ` and ( ) aren't in SOS's shell";
             if (c == '[')
                 return "[ isn't a pattern in SOS's shell, only * and ? are";
-            if (c == '>' && digits)
-                return "a number before > isn't in SOS's shell";
             if (start && (c == '#' || c == '~'))
                 return "a # or ~ at a word's start isn't taken in a rule: quote it";
             if (first && !start && c == '=')
                 return "NAME=value before a command isn't in SOS's shell";
-            digits = c >= '0' && c <= '9' && (start || digits);
             if (c == ' ' || c == '\t') {
                 first = first && start;
                 start = true;

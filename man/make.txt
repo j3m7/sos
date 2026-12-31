@@ -86,7 +86,7 @@ RECIPES
     Put a long list of options into a file, one a line, and give 'cc @file'.
 
     What /bin/sh would take for something else is refused before the recipe's
-    first line runs: '&', '<', '2>', '$', backquotes, brackets, 'if' and the
+    first line runs: '&', '<', '$', backquotes, brackets, 'if' and the
     like. The recipe stops at the first line that fails. A line may have
     several parts, 'cd src && cc x.c', and goes by the last that ran: in
     'a; b' a failure of a doesn't stop it. Unlike with /bin/sh, a line whose

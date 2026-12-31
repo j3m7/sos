@@ -351,7 +351,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         // program that asks first whether it may, shows its question.
         p->task->tty[0] = !p->piped && (person || (((shell_in_background(sh) && !shell_output_piped(sh)) ||
                                                           shell_part_asks(sh)) && shell_session_terminal(sh)));
-        p->task->tty[1] = p->task->tty[2] = person;
+        p->task->tty[1] = person;
+        p->task->tty[2] = person && !shell_errors_kept(sh);
         p->starter_uid = shell_uid(sh);
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
         utf8_copy(p->desc, sizeof p->desc, path);

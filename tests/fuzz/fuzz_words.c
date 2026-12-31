@@ -67,8 +67,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t out = 0;
     for (int i = 0; i < w.n; i++) {
         if (word_kind(&w, i) != WORD_PLAIN) {
-            MUST(w.kind[i] == WORD_PIPE || w.kind[i] == WORD_REDIRECT ||
-                   w.kind[i] == WORD_APPEND);       // operators carry no marks
+            MUST(w.kind[i] <= WORD_ERR_OUT);        // operators carry no marks
             MUST(w.v[i] == NULL);
             continue;
         }
