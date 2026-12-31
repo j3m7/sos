@@ -193,16 +193,20 @@ def ways():
                     if not beside:
                         one(f"sp {at} {how} plain")
                 fine(f"a stack at {at}")
-            for name in ("undefined", "bad_return", "nonsecure", "nonsecure_call", "vlstm_outside", "vlstm_odd", "doubles", "pins",
-                         "redundancy", "write 0xe0080000", "write 0xe0080004", "read 0xe0080004", "write 0xe000ed08"):
+            for name in ("undefined", "bad_return", "nonsecure", "nonsecure_call", "vlstm_outside", "doubles", "pins",
+                         "redundancy", "write 0xe0080000", "write 0xe0080004", "read 0xe0080004", "write 0xe000ed08",
+                         "write 0x18000000", "read 0x14000000", "write 0x14000000"):       # the cache's upkeep, the flash past it
                 one(name)
                 fine(name)
-            for name in ("vlstm", "vlldm_ones", "many", "half", "events", "masks"):
+            out = p.run("native ways vlstm_odd", 60)     # the architecture leaves open what it does: the next ones must be fine
+            say(re.search("(?m)" + STOPPED + "|^GOT OUT$", out), f"ways vlstm_odd: {out.strip()[-110:]!r}")
+            fine("vlstm_odd")
+            for name in ("vlstm", "vlstm_now", "vlldm_ones", "many", "half", "events", "masks"):
                 one(name, "held")
             fine("those")
-    for at in PLACES:                   # nothing of its own happens: a tick or the bell finds it
-        out = stopped_by_other(f"native ways sp {at} spin", 0.5)
-        say(re.search("(?m)" + STOPPED, out), f"a stack at {at}, spins: {out.strip()[-110:]!r}")
+    for what in [*(f"sp {at} spin" for at in PLACES), "vlstm_spin"]:      # nothing of its own happens: a tick or the bell finds it
+        out = stopped_by_other(f"native ways {what}", 0.5)
+        say(re.search("(?m)" + STOPPED, out), f"ways {what}: {out.strip()[-110:]!r}")
     fine("those")
     # Two scripts at once, each half way through an operation on doubles when the other's turn comes.
     lua = "local s,x=0.5,1.0 for i=1,300000 do x=(x*1.0000001+i/3.0)/1.5 s=s+x-i*0.1 end print(string.format('%.17g',s))"

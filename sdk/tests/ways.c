@@ -54,6 +54,7 @@ static void nonsecure(void) { __asm__ volatile("bxns %0" : : "r"(room)); }
 static void nonsecure_call(void) { __asm__ volatile("blxns %0" : : "r"(room) : "lr", "memory"); }
 static void vlstm_outside(void) { __asm__ volatile("vmov s0, %0\n vlstm %0" : : "r"(0x20000000) : "s0"); }
 static void vlstm_odd(void) { __asm__ volatile("vmov s0, %0\n vlstm %0" : : "r"((char *)room + 4) : "s0", "memory"); }
+static void vlstm_spin(void) { __asm__ volatile("vmov s0, %0\n vlstm %0\n b ." : : "r"(room) : "s0", "memory"); }     // until it is stopped
 static void doubles(void) { __asm__ volatile("mcrr p4, #0, %0, %0, c0" : : "r"(0)); }           // the double coprocessor
 static void pins(void) { __asm__ volatile("mrc p0, #0, r0, c0, c8" : : : "r0"); }               // GPIO
 static void redundancy(void) { __asm__ volatile("cdp p7, #0, c0, c0, c0, #1"); }                 // would restart the board
@@ -63,6 +64,19 @@ static int vlstm(void) {
     for (int i = 0; i < 100000; i++)
         __asm__ volatile("vmov s0, %0\n vlstm %1\n vlldm %1" : : "r"(i), "r"(room) : "s0", "memory");
     return 0;
+}
+// It stores at once, not at the next use of floating point; and nothing more is stored by a call that comes then.
+static int vlstm_now(void) {
+    unsigned wrong = 0, got;
+    for (unsigned i = 1; i < 1000; i++) {
+        room[0] = 0;
+        __asm__ volatile("vmov s0, %1\n vlstm %2\n ldr %0, [%2]" : "=&r"(got) : "r"(i), "r"(room) : "s0", "memory");
+        wrong |= got != i;
+        room[0] = ~i;
+        isatty(1);
+        wrong |= room[0] != ~i;
+    }
+    return wrong != 0;
 }
 static int vlldm_ones(void) {
     for (int i = 0; i < 64; i++)
@@ -118,10 +132,10 @@ static int masks(void) {                // not for it: nothing happens
 
 static const struct { const char *name; void (*run)(void); } FAULTS[] = {
     {"undefined", undefined}, {"bad_return", bad_return}, {"nonsecure", nonsecure}, {"nonsecure_call", nonsecure_call},
-    {"vlstm_outside", vlstm_outside}, {"vlstm_odd", vlstm_odd}, {"doubles", doubles}, {"pins", pins}, {"redundancy", redundancy},
+    {"vlstm_outside", vlstm_outside}, {"vlstm_odd", vlstm_odd}, {"vlstm_spin", vlstm_spin}, {"doubles", doubles}, {"pins", pins}, {"redundancy", redundancy},
 };
 static const struct { const char *name; int (*run)(void); } FINE[] = {
-    {"vlstm", vlstm}, {"vlldm_ones", vlldm_ones}, {"many", many}, {"half", half}, {"events", events}, {"masks", masks},
+    {"vlstm", vlstm}, {"vlstm_now", vlstm_now}, {"vlldm_ones", vlldm_ones}, {"many", many}, {"half", half}, {"events", events}, {"masks", masks},
 };
 
 int main(int argc, char **argv) {
