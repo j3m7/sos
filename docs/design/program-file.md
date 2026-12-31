@@ -123,6 +123,10 @@ program.
 
 **A program starts** with argc, argv and the environment in r0 to r2, as now. r9 holds nothing.
 
+**r3 says what the chip has that this program may use,** one bit each, as `HWCAP` does on Linux (since 2026-12-31, #2104). Bit 0
+(`SOS_HAS_DOUBLES`, `native/abi.h`): the double-precision coprocessor. All other bits are reserved and 0. Firmware from before gave 0 in
+r3, so a program that looks first runs there too, and in the emulator.
+
 **Both formats side by side** until the switch: the magic number chooses. Starting by name (`BYNAME_NATIVE_MAGIC`) gets the
 second one.
 

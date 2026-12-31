@@ -56,6 +56,17 @@ void _exit(int status) {
         call(SOS_CALL_EXIT, status, 0, 0, 0);
 }
 
-void _start(int argc, char **argv, char **envp) {
+#ifdef SOS_ELF
+// In our compiler's run time library, for the routines that compute doubles: only in programs that have those.
+extern void __thumb_has(unsigned what) __attribute__((weak));
+#endif
+
+void _start(int argc, char **argv, char **envp, unsigned has) {
+#ifdef SOS_ELF
+    if (__thumb_has)
+        __thumb_has(has);
+#else
+    (void)has;
+#endif
     _exit(main(argc, argv, envp));
 }

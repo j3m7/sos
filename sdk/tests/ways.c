@@ -55,7 +55,11 @@ static void nonsecure_call(void) { __asm__ volatile("blxns %0" : : "r"(room) : "
 static void vlstm_outside(void) { __asm__ volatile("vmov s0, %0\n vlstm %0" : : "r"(0x20000000) : "s0"); }
 static void vlstm_odd(void) { __asm__ volatile("vmov s0, %0\n vlstm %0" : : "r"((char *)room + 4) : "s0", "memory"); }
 static void vlstm_spin(void) { __asm__ volatile("vmov s0, %0\n vlstm %0\n b ." : : "r"(room) : "s0", "memory"); }     // until it is stopped
-static void doubles(void) { __asm__ volatile("mcrr p4, #0, %0, %0, c0" : : "r"(0)); }           // the double coprocessor
+static void doubles_other(void) { __asm__ volatile("mcrr p5, #0, %0, %0, c0" : : "r"(0)); }     // the Non-secure state's double coprocessor
+// Leaves ones in all of the double coprocessor, as half way through an operation, for the next one to look for (doubles_new).
+static void doubles_left(void) {
+    __asm__ volatile("mcrr p4, #0, %0, %0, c0\n mcrr p4, #0, %0, %0, c1\n mcrr p4, #0, %0, %0, c2\n udf #1" : : "r"(-1));
+}
 static void pins(void) { __asm__ volatile("mrc p0, #0, r0, c0, c8" : : : "r0"); }               // GPIO
 static void redundancy(void) { __asm__ volatile("cdp p7, #0, c0, c0, c0, #1"); }                 // would restart the board
 
@@ -118,6 +122,27 @@ static int half(void) {
     }
     return wrong != 0;
 }
+static int doubles_new(void) {          // zeros, whoever was there before: `main` has computed no double
+    unsigned w[6];
+    __asm__ volatile("mrrc2 p4, #0, r0, r1, c8\n mrrc2 p4, #0, r2, r3, c9\n mrrc p4, #0, r4, r5, c10\n stmia %0, {r0-r5}"
+                     : : "r"(w) : "r0", "r1", "r2", "r3", "r4", "r5", "memory");
+    return (w[0] | w[1] | w[2] | w[3] | w[4] | w[5]) != 0;
+}
+static int doubles_kept(void) {         // its state, half way through an operation, over some seconds of others' turns
+    for (unsigned i = 1; i < 3000000; i++) {
+        unsigned bad;
+        __asm__ volatile("mcrr p4, #1, %1, %2, c0\n mcrr p4, #1, %2, %1, c1\n"
+                         "mrrc2 p4, #0, r0, r1, c8\n mrrc2 p4, #0, r2, r3, c9\n mrrc2 p4, #0, r4, r5, c10\n"
+                         "mov r6, #20\n 1: subs r6, #1\n bne 1b\n"
+                         "mrrc2 p4, #0, r6, r12, c8\n eor r0, r6\n eor r1, r12\n orr r0, r1\n"
+                         "mrrc2 p4, #0, r6, r12, c9\n eor r2, r6\n eor r3, r12\n orr r0, r2\n orr r0, r3\n"
+                         "mrrc p4, #0, r6, r12, c10\n eor r4, r6\n eor r5, r12\n orr r0, r4\n orr r0, r5\n mov %0, r0"
+                         : "=r"(bad) : "r"(i * 2654435761u), "r"((i & 1023) << 20 | i) : "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r12", "cc");
+        if (bad)
+            return 1;
+    }
+    return 0;
+}
 static int events(void) {
     for (int i = 0; i < 100000; i++)
         __asm__ volatile("sev\n wfe\n sev\n wfe");
@@ -132,10 +157,10 @@ static int masks(void) {                // not for it: nothing happens
 
 static const struct { const char *name; void (*run)(void); } FAULTS[] = {
     {"undefined", undefined}, {"bad_return", bad_return}, {"nonsecure", nonsecure}, {"nonsecure_call", nonsecure_call},
-    {"vlstm_outside", vlstm_outside}, {"vlstm_odd", vlstm_odd}, {"vlstm_spin", vlstm_spin}, {"doubles", doubles}, {"pins", pins}, {"redundancy", redundancy},
+    {"vlstm_outside", vlstm_outside}, {"vlstm_odd", vlstm_odd}, {"vlstm_spin", vlstm_spin}, {"doubles_other", doubles_other}, {"doubles_left", doubles_left}, {"pins", pins}, {"redundancy", redundancy},
 };
 static const struct { const char *name; int (*run)(void); } FINE[] = {
-    {"vlstm", vlstm}, {"vlstm_now", vlstm_now}, {"vlldm_ones", vlldm_ones}, {"many", many}, {"half", half}, {"events", events}, {"masks", masks},
+    {"vlstm", vlstm}, {"vlstm_now", vlstm_now}, {"vlldm_ones", vlldm_ones}, {"many", many}, {"half", half}, {"doubles_new", doubles_new}, {"doubles_kept", doubles_kept}, {"events", events}, {"masks", masks},
 };
 
 int main(int argc, char **argv) {

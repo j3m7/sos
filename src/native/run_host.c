@@ -186,7 +186,7 @@ static void native_kill(void *of) {
 
 #define PATIENCE_S 1                    // a program that never calls can't see a stop
 static const core1_place_kind_t native_kind = {
-    .name = "native", .entry = native_entry, .patience_s = PATIENCE_S, .program = true, .stops_by_cut = true,
+    .name = "native", .entry = native_entry, .patience_s = PATIENCE_S, .program = true, .stops_by_cut = true, .doubles = true,
     .cut = native_cut, .row = native_row, .kill = native_kill,
 };
 
@@ -380,6 +380,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         place->arg = p->task;
         place->frames = p->task->at.mem.data;
         place->table = (core1_regions_t){0};
+        place->doubles_kept = p->task->doubles;     // zeros: the whole task is
         why = box_regions(&place->table, &p->task->at.mem)
                   ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";

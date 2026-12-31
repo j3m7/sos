@@ -281,7 +281,7 @@ switched away from. Its waits, which are loops today (`run_core1.c`), become sta
 - **From the experiment** (branch `boxcall-qemu`), each a hole that a test showed: a supervisor call left pending is cleared, or it runs in the
   next process; `FPCCR.CLRONRET` keeps an interrupt's values from the process, and `core1_box.c` doesn't set it. Late saves are off already.
 - **At each switch** all registers change, the floating point ones too. The coprocessors for pins and redundancy stay closed. The one for doubles is open to scripts and
-  closed to native programs, so it changes with the process, and its contents are cleared.
+  (since #2104) to programs, and closed to services, so it changes with the process, and its contents are saved, or cleared for a new one.
 - **Card jobs** can take hours, and the shell will be on that core. They are privileged and take locks, and a lock's owner is known by the core alone, so a second user on
   that core would get in or wait for ever. So they are never interrupted for a switch: they **give way themselves**, between two blocks, where they hold no lock. They
   need a stack of their own.
