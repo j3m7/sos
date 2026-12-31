@@ -978,7 +978,7 @@ TEST(an_errors_lines_have_a_limit) {
 
 // --- several at once: the screen, open files, the prompt ---
 
-// Its file `number`, opened if `name` isn't NULL and else read: the answer's result.
+// Script `who` opens `name`, or reads its file `arg` if `name` is NULL: the answer's result.
 static int64_t file_call(unsigned who, const char *name, uint32_t arg) {
     fake_core1_who(who);
     script_call_t c = {.number = name ? SOS_CALL_OPEN : SOS_CALL_READ, .arg = {name ? SOS_O_RDONLY : arg, name ? 0 : 8}};
@@ -1075,8 +1075,8 @@ TEST(a_screen_is_one_scripts) {
     end_all();
 }
 
-// Two prompts in one session, the first with a line that still runs (Ctrl-Z): a line and Tab are for the one that asks, and
-// stopping the first leaves its question.
+// Two prompts in one session, the first with a line that still runs (Ctrl-Z): Tab is for the one that asks, and stopping
+// the first leaves the question of the second, which gets the next line.
 TEST(two_prompts_in_one_session) {
     if (!SEVERAL)
         return;
@@ -1114,7 +1114,8 @@ TEST(two_prompts_in_one_session) {
         stub_shell_step();
         script_host_poll(true);
     }
-    CHECK(!fake_core1_alive());
+    core1_row_t r;
+    CHECK(!fake_core1_row(&r));                 // it is gone
     fake_core1_who(who[1]);
     CHECK(fake_core1_alive() && !fake_core1_stopping() && stub_shell_question() && fake_core1_at_prompt());
     stub_shell_answer(two);
