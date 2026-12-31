@@ -195,7 +195,7 @@ their meaning differs between tools, so a file that has them is refused in the t
 
 **The count of users is the one new way to harm others:** memory freed while somebody still runs in it. Core 0 keeps a list of shared parts:
 hash, place, users, and "being loaded" or "ready".
-- **A start while the part is still being loaded waits.** If the loading fails or is killed, the part goes, and whoever waited begins again.
+- **A start while the part is still being loaded waits.** If the loading fails or is killed, the part goes, and whoever waited loads one itself: it waits for one other start at most (shared-code.md §5).
 - **The reference is a field of the program's record**, set when it is taken and cleared when it is given back, so a second release
   does nothing. One release too many is the dangerous mistake: a kill during a failed start runs two paths.
 - **It is given back together with the program's own memory**, in `core1_place_give()`, not by a mechanism beside it: after core 1 has emptied the
