@@ -38,7 +38,7 @@ make_programs() {
     printf '.section .rodata.list,"a"\n.balign 4\n.global programs\nprograms:\n' | cat - "$out/programs.body" > "$out/programs.S"
 }
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots or programs>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots, programs or nmi0 to nmi3>
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
@@ -55,6 +55,9 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
     elif [ "$3" = slots ]; then
         more=("$1/core1_turns.c" -DSEVERAL -DSLOTS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
         file=two_programs
+    elif [[ "$3" = nmi? ]]; then
+        more=("-DCASE=${3#nmi}")
+        file=nmi
     elif [ "$3" = programs ]; then
         make_programs
         more=("$out/programs.S" "$src"/native/{run_core1,run_call,box_check,load,load_elf,load_fix}.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1)
@@ -118,13 +121,13 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs nmi0 nmi1 nmi2 nmi3; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     fp_heap "$root/src/lua" > "$out/fp_heap.log" 2>&1 & jobs+=($!)
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs,fp_heap}.log
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs,fp_heap,nmi0,nmi1,nmi2,nmi3}.log
     exit $bad
     ;;
 repairs)

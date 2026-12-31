@@ -10,6 +10,7 @@ typedef unsigned int uint;
 #define __force_inline inline __attribute__((always_inline))
 #define __packed_aligned __attribute__((packed, aligned(4)))
 static inline uint get_core_num(void) { return *(volatile uint32_t *)0xd0000000u; }
+void tight_loop_contents(void);         // where the chip waits for its reset: machine.c
 void panic(const char *fmt, ...) __attribute__((noreturn));
 #define __not_in_flash_func(f) f
 #define __no_inline_not_in_flash_func(f) f
