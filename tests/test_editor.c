@@ -36,15 +36,28 @@ static void draw(void) {
     CHECK(editor_drawn(&ed));
 }
 
+// After every key: nothing in the gap is needed, but for a deleted selection's text at its end
+// while Ctrl-Z can bring it back. All else there is overwritten, so what uses it shows.
+static void spoil_gap(void) {
+    bool kept = ed.undo_kind == EDITOR_UNDO_DELETE && !ed.undo_done;
+    size_t end = ed.gap_end - (kept ? ed.undo_len : 0);
+    CHECK(ed.gap <= end && end <= ed.gap_end && (!kept || ed.gap == ed.undo_pos));
+    if (ed.gap < end)
+        memset(ed.buf + ed.gap, '#', end - ed.gap);
+}
+
 static editor_action_t keys(const char *s) {
     editor_action_t a = EDITOR_NONE;
-    for (; *s; s++)
+    for (; *s; s++) {
         a = editor_key(&ed, (unsigned char)*s);
+        spoil_gap();
+    }
     return a;
 }
 
 static void key(int k) {
     editor_key(&ed, k);
+    spoil_gap();
 }
 
 // The text as it would be saved.
@@ -1287,6 +1300,305 @@ TEST(clipboard_is_wiped_when_replaced) {
     CHECK(ed.clip == NULL && ed.clip_cap == 0);
 }
 
+// --- Backspace, Delete and Ctrl-D on a selection (#2100) ------------------------------------------
+
+TEST(deleting_removes_the_selection_and_undo_brings_it_back) {
+    static const int del[] = {0x7f, '\b', KEY_DELETE, 0x04};
+    for (int i = 0; i < 16; i++) {              // each key, both directions, by Shift and by a mark
+        bool back = i & 4, mark = i & 8;
+        open_text("one two three", 6, 40);
+        key(KEY_SHIFT_RIGHT);
+        key(CTRL_KEY('C'));                     // the clipboard: "o"
+        for (int n = back ? 7 : 3; ed.cursor < (size_t)n;)
+            key(KEY_RIGHT);
+        if (mark)
+            key(0x1e);
+        key(back ? (mark ? KEY_WORD_LEFT : KEY_SHIFT_WORD_LEFT) : (mark ? KEY_WORD_RIGHT : KEY_SHIFT_WORD_RIGHT));
+        size_t from = ed.mark, to = ed.cursor;
+        const char *want = back ? "one  three" : "one three";
+        key(del[i % 4]);
+        text_is(want);
+        CHECK_MSG(back ? "deleted 3 bytes (Ctrl-Z undoes)" : "deleted 4 bytes (Ctrl-Z undoes)");
+        CHECK(!ed.selecting && ed.cursor == (back ? to : from) && ed.modified);
+        CHECK(ed.clip_len == 1 && ed.clip[0] == 'o');
+        key(CTRL_KEY('Z'));
+        text_is("one two three");
+        CHECK_MSG("undid the deletion");
+        CHECK(ed.selecting && ed.mark == from && ed.cursor == to);
+        key(CTRL_KEY('Z'));
+        text_is(want);
+        CHECK_MSG("deleted again");
+        CHECK(!ed.selecting && ed.cursor == (back ? to : from));
+        key(CTRL_KEY('Z'));                     // the selection back, and deleted by the key again
+        key(del[i % 4]);
+        text_is(want);
+        key(KEY_CTRL_HOME);
+        key(CTRL_KEY('U'));                     // the clipboard is as it was
+        CHECK(saved()[0] == 'o' && saved()[1] == 'o');
+        editor_free(&ed);
+    }
+}
+
+TEST(deleting_without_a_selection_takes_one_character) {
+    open_text("abcd", 6, 40);
+    key(KEY_RIGHT);
+    key(0x1e);                                  // a mark and no move: nothing is selected
+    key(0x7f);
+    text_is("bcd");
+    CHECK(!ed.selecting);
+    key(KEY_DELETE);
+    text_is("cd");
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("nothing to undo");
+    // The next Backspace after a selection's is an edit: it ends the undo.
+    key(KEY_CTRL_END);
+    key(KEY_SHIFT_LEFT);
+    key(0x7f);
+    key(0x7f);
+    text_is("");
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("nothing to undo");
+    editor_free(&ed);
+}
+
+// What doesn't change the text leaves the undo alone: moving, selecting, copying, searching, a
+// replace that is given up, a refused cut, paste or character, drawing and saving.
+TEST(undo_of_a_deletion_outlives_all_but_an_edit) {
+    static char text[EDITOR_MAX_TEXT + 1];
+    for (size_t i = 0; i < EDITOR_MAX_TEXT; i++)
+        text[i] = i % 64 == 63 ? '\n' : (char)('a' + i / 64 % 26);
+    text[EDITOR_MAX_TEXT] = '\0';
+    open_text(text, 8, 80);                     // as large as a text may be, far over the clipboard
+    key(KEY_DOWN);
+    key(0x1e);
+    key(KEY_CTRL_END);
+    key(KEY_UP);
+    size_t n = ed.cursor - ed.mark;
+    CHECK(n > 3 * EDITOR_CLIP_MAX);
+    key(KEY_DELETE);
+    CHECK_EQ(editor_len(&ed), EDITOR_MAX_TEXT - n);
+    CHECK_MSG("deleted 127.8 KB");
+    key(CTRL_KEY('U'));
+    CHECK_MSG("nothing to paste");
+    key(KEY_SHIFT_UP);
+    key(CTRL_KEY('C'));
+    CHECK_MSG("copied 64 bytes");
+    keys("\x06" "a\r");                         // Ctrl-F
+    keys("\x12" "a\rb\r\x03");                  // Ctrl-R, stopped at the first match
+    draw();
+    key(CTRL_KEY('G'));
+    CHECK_EQ(strlen(saved()), EDITOR_MAX_TEXT - n);
+    editor_saved(&ed, true, "saved");
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("undid the deletion");
+    CHECK(!strcmp(saved(), text) && ed.modified);
+    keys("x");                                  // full again: refused, and the redo stays
+    CHECK_MSG("can't grow past");
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("deleted again");
+    key(CTRL_KEY('Z'));
+    CHECK(!strcmp(saved(), text));
+    key(CTRL_KEY('U'));                         // no room for the 64 bytes copied
+    CHECK_MSG("can't grow past");
+    key(CTRL_KEY('Z'));
+    CHECK_MSG("deleted again");
+    CHECK_EQ(editor_len(&ed), EDITOR_MAX_TEXT - n);
+    editor_free(&ed);
+    text[EDITOR_CLIP_MAX + 100] = '\0';         // a cut that is refused: over the clipboard's size
+    open_text(text, 8, 80);
+    key(KEY_SHIFT_DOWN);
+    key(KEY_DELETE);
+    key(0x1e);
+    key(KEY_CTRL_END);
+    key(CTRL_KEY('K'));
+    CHECK_MSG("selection too large");
+    key(CTRL_KEY('Z'));
+    CHECK(!strcmp(saved(), text));
+    editor_free(&ed);
+    open_text("secret\n", 6, 40);               // nothing left to delete
+    key(0x1e);
+    key(KEY_CTRL_END);
+    key(KEY_DELETE);
+    key(0x7f);
+    key(KEY_DELETE);
+    text_is("");
+    key(CTRL_KEY('Z'));
+    text_is("secret\n");
+    editor_free(&ed);
+}
+
+TEST(a_deletion_in_a_crlf_text_at_its_limit_is_undone) {
+    CHECK(editor_open(&ed, "t", 9, 9, false) != NULL);
+    memcpy(ed.buf, "a\r\nb\r\nc\r\n", 9);
+    editor_opened(&ed);
+    scratch_for(&ed.scr, 80);
+    resize(8, 30);
+    key(KEY_RIGHT);
+    key(KEY_SHIFT_DOWN);
+    key(KEY_SHIFT_DOWN);
+    key(0x7f);
+    text_is("a\r\n");
+    key(CTRL_KEY('Z'));
+    text_is("a\r\nb\r\nc\r\n");
+    CHECK_EQ(ed.newlines, 3);
+    editor_free(&ed);
+}
+
+// Random keys on the editor and on a simple model of it, whose undo is two whole copies: the state before the
+// last cut, paste or deletion, and the one after it.
+typedef struct {
+    char text[100];
+    size_t cursor, mark;
+    bool selecting, shift;
+} model_t;
+
+static void m_unselect(model_t *m) {
+    m->selecting = m->shift = false;
+}
+
+static void m_put(model_t *m, size_t from, size_t to, const char *put) {
+    char rest[sizeof(m->text)];
+    strcpy(rest, m->text + to);
+    strcpy(m->text + from, put);
+    strcat(m->text, rest);
+    m->cursor = from + strlen(put);
+    m_unselect(m);
+}
+
+static size_t m_saved_len(const char *s, bool crlf) {
+    size_t n = strlen(s);
+    for (; crlf && *s; s++)
+        n += *s == '\n';
+    return n;
+}
+
+static void run_model(bool crlf, unsigned seed) {
+    enum { LIMIT = 40 };
+    static const int moves[2][4] = {{KEY_LEFT, KEY_RIGHT, KEY_CTRL_HOME, KEY_CTRL_END},
+                                    {KEY_SHIFT_LEFT, KEY_SHIFT_RIGHT, KEY_SHIFT_CTRL_HOME, KEY_SHIFT_CTRL_END}};
+    static const int del[] = {0x7f, KEY_DELETE, 0x04};
+    const char *start = crlf ? "a\r\nb\r\n" : "a\nb\n";
+    model_t m = {.text = "a\nb\n"}, before = m, after = m;
+    char clip[100] = "";
+    bool can_undo = false, undone = false, by_clip = false;
+    int deletions = 0, back = 0;
+    srand(seed);
+    CHECK(editor_open(&ed, "t", strlen(start), LIMIT, false) != NULL);
+    memcpy(ed.buf, start, strlen(start));
+    editor_opened(&ed);
+    scratch_for(&ed.scr, 80);
+    resize(8, 30);
+    for (int i = 0; i < 100000 && !test_failures; i++) {
+        size_t len = strlen(m.text), a = m.mark < m.cursor ? m.mark : m.cursor;
+        size_t b = m.mark < m.cursor ? m.cursor : m.mark;
+        bool sel = m.selecting && a != b, changed = false;
+        int what = rand() % 16, k;
+        model_t old = m;
+        if (what < 7) {                         // a move, with Shift or without
+            int d = rand() % 4;
+            bool shift = what < 4;
+            k = moves[shift][d];
+            if (shift && !m.selecting) {
+                m.selecting = m.shift = true;
+                m.mark = m.cursor;
+            } else if (!shift && m.shift) {
+                m_unselect(&m);
+            }
+            m.cursor = d == 0 ? m.cursor - (m.cursor > 0) : d == 1 ? m.cursor + (m.cursor < len) : d == 2 ? 0 : len;
+        } else if (what == 7) {                 // set or unset the mark
+            k = 0x1e;
+            m.selecting = !m.selecting;
+            m.shift = false;
+            m.mark = m.cursor;
+        } else if (what == 8) {                 // a character
+            k = "xyz\r"[rand() % 4];
+            char put[2] = {k == '\r' ? '\n' : (char)k, '\0'};
+            m_unselect(&m);
+            if (m_saved_len(m.text, crlf) + m_saved_len(put, crlf) <= LIMIT)
+                m_put(&m, m.cursor, m.cursor, put);
+            can_undo = can_undo && strlen(m.text) == len;
+        } else if (what < 12) {
+            k = del[what - 9];
+            if (sel) {
+                m_put(&m, a, b, "");
+                changed = true;
+                by_clip = false;
+                deletions++;
+            } else {
+                m_unselect(&m);
+                if (what == 9 ? m.cursor > 0 : m.cursor < len)
+                    m_put(&m, m.cursor - (what == 9), m.cursor + (what != 9), "");
+                can_undo = can_undo && strlen(m.text) == len;
+            }
+        } else if (what == 12) {                // copy
+            k = CTRL_KEY('C');
+            if (sel) {
+                snprintf(clip, sizeof(clip), "%.*s", (int)(b - a), m.text + a);
+                m_unselect(&m);
+                can_undo = can_undo && !by_clip;
+            }
+        } else if (what == 13) {                // cut the selection, or the line
+            k = CTRL_KEY('K');
+            if (!sel) {
+                for (a = m.cursor; a > 0 && m.text[a - 1] != '\n'; a--)
+                    ;
+                b = m.cursor + strcspn(m.text + m.cursor, "\n");
+                b += b < len;
+                old.mark = a;
+                old.cursor = b;
+            }
+            if (a != b) {
+                snprintf(clip, sizeof(clip), "%.*s", (int)(b - a), m.text + a);
+                m_put(&m, a, b, "");
+                old.selecting = changed = by_clip = true;
+            }
+        } else if (what == 14) {                // paste
+            k = CTRL_KEY('U');
+            if (clip[0]) {
+                m_unselect(&m);
+                old = m;
+                if (m_saved_len(m.text, crlf) + m_saved_len(clip, crlf) <= LIMIT) {
+                    m_put(&m, m.cursor, m.cursor, clip);
+                    changed = by_clip = true;
+                }
+            }
+        } else {
+            k = CTRL_KEY('Z');
+            if (can_undo) {
+                m = undone ? after : before;
+                undone = !undone;
+                back += undone && !by_clip;
+            }
+        }
+        if (changed) {
+            before = old;
+            before.shift = false;
+            after = m;
+            can_undo = true;
+            undone = false;
+        }
+        key(k);
+        CHECK_EQ(editor_len(&ed), strlen(m.text));
+        for (size_t p = 0; m.text[p]; p++)
+            CHECK_EQ(editor_at(&ed, p), m.text[p]);
+        CHECK_EQ(editor_saved_len(&ed), m_saved_len(m.text, crlf));
+        CHECK_EQ(ed.newlines, m_saved_len(m.text, true) - strlen(m.text));
+        CHECK_EQ(ed.cursor, m.cursor);
+        CHECK(ed.selecting == m.selecting && ed.shift_sel == m.shift && (!m.selecting || ed.mark == m.mark));
+        CHECK(ed.clip_len == strlen(clip) && (!ed.clip_len || !memcmp(ed.clip, clip, ed.clip_len)));
+        if (test_failures)
+            fprintf(stderr, "  seed %u, key %d: 0x%x, text \"%s\"\n", seed, i, k, m.text);
+    }
+    CHECK(deletions > 1000 && back > 100);
+    editor_free(&ed);
+}
+
+TEST(random_keys_do_what_a_simple_model_does) {
+    run_model(false, 2100);
+    run_model(true, 2101);
+}
+
 // --- find and replace (#959) ---------------------------------------------------------------------
 
 // Ctrl-R, the search text, Enter, the replacement, Enter: the first question asked.
@@ -1736,6 +2048,11 @@ TEST_MAIN(
     RUN(undo_and_redo_a_cut_and_a_paste);
     RUN(undo_is_lost_by_an_edit_or_a_copy);
     RUN(undo_that_no_longer_fits_is_refused_whole);
+    RUN(deleting_removes_the_selection_and_undo_brings_it_back);
+    RUN(deleting_without_a_selection_takes_one_character);
+    RUN(undo_of_a_deletion_outlives_all_but_an_edit);
+    RUN(a_deletion_in_a_crlf_text_at_its_limit_is_undone);
+    RUN(random_keys_do_what_a_simple_model_does);
     RUN(shows_text_status_and_help);
     RUN(typing_inserts_and_marks_modified);
     RUN(backspace_and_delete);

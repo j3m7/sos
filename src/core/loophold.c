@@ -24,6 +24,7 @@ void loophold_begin(loophold_t *h, uint32_t now_us) {
     h->expected = h->fault = false;
     h->since_us = now_us;
     h->most_us = h->held_us = 0;
+    h->part_card = h->card = (loophold_card_t){0};
 }
 
 // Runs some thirty times a pass: a few additions and compares, no more.
@@ -35,7 +36,14 @@ void loophold_mark(loophold_t *h, loop_part_t part, uint32_t now_us) {
             h->most_us = took;
             h->most_part = h->part;
         }
+        if (h->part_card.calls) {
+            h->card.calls += h->part_card.calls;
+            h->card.us += h->part_card.us;
+            if (h->part_card.max_us > h->card.max_us)
+                h->card.max_us = h->part_card.max_us;
+        }
     }
+    h->part_card = (loophold_card_t){0};
     h->expected = h->fault = false;
     h->part = (uint8_t)part;
     h->since_us = now_us;
@@ -47,6 +55,13 @@ void loophold_expected(loophold_t *h) {
 
 void loophold_fault(loophold_t *h) {
     h->fault = true;
+}
+
+void loophold_card(loophold_t *h, uint32_t us) {
+    h->part_card.calls++;
+    h->part_card.us += us;
+    if (us > h->part_card.max_us)
+        h->part_card.max_us = us;
 }
 
 bool loophold_end(loophold_t *h, uint32_t now_us) {
@@ -69,6 +84,11 @@ bool loophold_line(loophold_t *h, uint32_t now_min, char line[LOOPHOLD_LINE]) {
                      (unsigned long)(h->last_ms / 1000), (unsigned long)(h->last_ms % 1000 / 100),
                      (unsigned long)(h->most_us / 1000000), (unsigned long)(h->most_us % 1000000 / 100000),
                      loophold_name(p));
+    if (h->card.calls)
+        n += snprintf(line + n, LOOPHOLD_LINE - (size_t)n, "; card: %lu.%lu s in %lu call%s, longest %lu.%lu s",
+                      (unsigned long)(h->card.us / 1000000), (unsigned long)(h->card.us % 1000000 / 100000),
+                      (unsigned long)h->card.calls, h->card.calls == 1 ? "" : "s",
+                      (unsigned long)(h->card.max_us / 1000000), (unsigned long)(h->card.max_us % 1000000 / 100000));
     if (h->untold[p])
         snprintf(line + n, LOOPHOLD_LINE - (size_t)n, " (and %u times since its last line)", h->untold[p]);
     h->told |= 1ull << p;
