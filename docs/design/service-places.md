@@ -183,7 +183,13 @@ dev-4, 2026-12-31, main 1b24daec5 against 0a26af9a6. Unpacking: functions at equ
 | core 0's longest pass, into `wc` / to a file | 43 / 130 ms | 29 / 130 ms | one run each |
 | flash, fixed SRAM | | 4,768 and 44 bytes more | |
 
-**Each file pays for a start,** 3 to 4 ms, since each gets a new decoder. Most of it is the clearing of the 32 KB window in PSRAM: 2.6 ms, *measured*.
+**Each file pays for a start,** 3 to 4 ms in this table, since each gets a new decoder. Most of it was the clearing of the 32 KB window in PSRAM: 2.6 ms, *measured*.
+
+**With the faster clearing** (`src/core/core1_clear.c`) and several scripts at once, dev-4, 2026-12-31, one build, so not at equal places with the table's: 704 KB/s to a file, 2,013 KB/s into `wc`, 12.6 ms for a tiny new file
+(main 9.8 then), 7.4 ms for five bytes into `wc`. About 27 % more for each tiny new file is what remains, and the user accepted it.
+
+**Beside two scripts that compute,** each with 2 MB: 22.9 MB into `wc` in 26.5 s, a tiny new file in 25.6 ms, and both scripts kept what they had. 110 KB of SRAM were free in one piece, so the service had its room. With 89 KB free `gunzip` says what it needs and
+that 64 KB stay free.
 
 **What other programs lose.** A program that computes gets its even share of core 1 beside the unpacking. One that uses only registers and takes 3.0 s alone takes 6.7 s beside `gunzip -c` into `wc` (2.25 times) and 5.25 s beside `gunzip` to a file (1.75 times). On main it is 1.32 times in both cases, though the program has core 1 to itself there: core 0's work slows it, by the cache or the bus.
 
