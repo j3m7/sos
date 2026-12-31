@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// malloc() and its kin, on TLSF's blocks and lists (lib/tlsf): the time of a call doesn't depend on how many blocks there are.
-// The heap is what sbrk() gives, and grows by what is needed. All that is kept is in the heap itself, but for two pointers.
+// malloc() and its kin, by TLSF's method (two-level segregated fit, M. Masmano and others, 2004): the free blocks are in lists by
+// size, a bit for each list says whether it has any, and a block knows its neighbours. So the time of a call doesn't depend on how
+// many blocks there are. The heap is what sbrk() gives, and grows by what is needed.
 //
-// A block's memory is behind the word with its size, and its size is always 4 more than a multiple of 8. So the word and the
-// memory together are a multiple of 8, and all memory is aligned to 8.
+// A block's size is a multiple of 8, with the word that holds it; its memory is behind that word, aligned to 8. What is before
+// the word belongs to the block before, which has its own address there while it is free.
 
 #include <errno.h>
 #include <stddef.h>
@@ -14,136 +15,185 @@
 #include <string.h>
 #include <unistd.h>
 
-// Of TLSF only what handles blocks: no pools, no printf(). Blocks below 8 MB, which is all the memory there is.
-#define TLSF_BLOCKS_ONLY
-#ifndef TLSF_SL_LOG2
-#define TLSF_SL_LOG2 4
+struct block {
+    struct block *before;       // only while that is free
+    size_t size;                // and FREE, BEFORE_FREE
+    struct block *next, **link; // while it is free: the next of its list, and what points here
+};
+#define FREE 1u
+#define BEFORE_FREE 2u
+#define SIZE(b) ((b)->size & ~7u)
+#define AT(b, n) ((struct block *)((char *)(b) + (n)))
+#define MEMORY(b) ((void *)((char *)(b) + 8))
+#define BLOCK(p) ((struct block *)((char *)(p) - 8))
+#define SMALLEST 16u
+#define LARGEST (1u << 23)      // more than all the memory there is
+
+// The lists: one for each multiple of 8 up to 16 << STEPS, then 1 << STEPS for each power of two.
+#ifndef STEPS
+#define STEPS 2
 #endif
-#define TLSF_FL_MAX 23
-#ifndef tlsf_assert
-#define tlsf_assert(x) ((void)0)
-#endif
-#ifndef __GNUC__
-#define TLSF_OWN_FLS
-static int tlsf_fls(unsigned word) {                    // the highest bit that is set, -1: none
+#define LISTS ((23 - STEPS - 2) << STEPS)
+static struct block *lists[LISTS];
+static uint32_t some[(LISTS + 31) / 32];
+static struct block *end;       // behind the last block, where the heap goes on: in use, of size 0
+
+static int highest(uint32_t word) {         // bit that is set
+#ifdef __GNUC__
+    return 31 - __builtin_clz(word);
+#else
     int zeros;
     __asm__("clz %0, %1" : "=r"(zeros) : "r"(word));
     return 31 - zeros;
-}
-static int tlsf_ffs(unsigned word) { return tlsf_fls(word & (~word + 1)); }
 #endif
-#include "../../../lib/tlsf/tlsf.c"
+}
 
-#define OVERHEAD sizeof(size_t)                         // of a block in use: the word with its size
-#define SMALLEST (sizeof(block_header_t) - OVERHEAD)    // of its memory: what a free block needs
-_Static_assert(sizeof(size_t) == 4 && SMALLEST == 12, "sizes are 8n + 4");
-
-static control_t *lists;            // at the heap's start; NULL: nothing was asked for yet
-static block_header_t *end;         // behind the last block, where the heap goes on: in use, of size 0
+static unsigned list_of(size_t size) {
+    if (size < 16u << STEPS)
+        return size >> 3;
+    int e = highest(size);
+    return ((unsigned)(e - STEPS - 2) << STEPS) + ((size >> (e - STEPS)) & ((1u << STEPS) - 1));
+}
 
 // A block's size for n bytes, or 0 and ENOMEM.
 static size_t size_for(size_t n) {
-    if (n >= ((size_t)1 << TLSF_FL_MAX) - 16) {
+    if (n > LARGEST - 16) {
         errno = ENOMEM;
         return 0;
     }
-    return n <= SMALLEST ? SMALLEST : ((n + OVERHEAD + 7) & ~(size_t)7) - OVERHEAD;
+    return n <= SMALLEST - 4 ? SMALLEST : (n + 4 + 7) & ~7u;
 }
 
-// An end at `at` or behind it, with its memory aligned. It is the caller's to have this and the word before.
-static void set_end(char *memory) {
-    end = block_from_ptr(memory);
-    end->size = 0;
-}
-
-// The heap's start, or a piece of it behind memory that the program took by sbrk() itself: only an end, and nothing before it.
-static int begin(void) {
-    size_t head = lists ? 0 : sizeof(control_t);
-    uintptr_t at = (uintptr_t)sbrk(0);
-    if (at == (uintptr_t)-1)
-        return -1;
-    uintptr_t start = (at + 7) & ~(uintptr_t)7, memory = (start + head + OVERHEAD + 7) & ~(uintptr_t)7;
-    if (sbrk((intptr_t)(memory - at)) == (void *)-1)
-        return -1;
-    if (head) {
-        lists = (control_t *)start;
-        control_construct(lists);
+// Out of its list.
+static void take(struct block *b) {
+    struct block *next = b->next, **link = b->link;
+    *link = next;
+    if (next) {
+        next->link = link;
+        return;
     }
-    set_end((char *)memory);
-    return 0;
+    unsigned l = (unsigned)((uintptr_t)link - (uintptr_t)lists) / sizeof *lists;
+    if (l < LISTS)                          // it was the only one
+        some[l >> 5] &= ~(1u << (l & 31));
 }
 
-// Memory of `size` bytes at the heap's end: the last block, when it is free, and as much more heap as it takes.
-static void *grown(size_t size) {
-    if (!lists || (char *)sbrk(0) != (char *)block_to_ptr(end))
-        if (begin() < 0)
-            return NULL;
-    block_header_t *last = block_is_prev_free(end) ? block_prev(end) : NULL;
-    if (last && block_size(last) >= size) {             // found() doesn't look at all of a list
-        block_remove(lists, last);
-        return block_prepare_used(lists, last, size);
+// `size` bytes at b become free, with the free ones beside them.
+static void give(struct block *b, size_t size) {
+    if (b->size & BEFORE_FREE) {
+        b = b->before;
+        take(b);
+        size += SIZE(b);
     }
-    size_t more = size + OVERHEAD - (last ? block_size(last) + OVERHEAD : 0);
-    if (sbrk((intptr_t)more) == (void *)-1)
-        return NULL;
-    char *memory = (char *)block_to_ptr(end) + more;
-    if (last)
-        block_remove(lists, last);
+    struct block *next = AT(b, size);
+    if (next->size & FREE) {
+        take(next);
+        size += SIZE(next);
+        next = AT(b, size);
+    }
+    b->size = size | FREE;
+    next->before = b;
+    next->size |= BEFORE_FREE;
+    unsigned l = list_of(size);
+    struct block *first = lists[l];
+    b->next = first;
+    b->link = &lists[l];
+    lists[l] = b;
+    if (first)
+        first->link = &b->next;
     else
-        last = end;
-    block_set_size(last, size);
-    block_set_used(last);
-    set_end(memory);
-    return block_to_ptr(last);
+        some[l >> 5] |= 1u << (l & 31);
 }
 
-// A free block of `size` bytes or more, out of the lists, or NULL. The first few of its own class are looked at, then any of a
-// class above it will do. `all`: all of its own class.
-static block_header_t *found(size_t size, int all) {
-    int fl, sl;
-    mapping_insert(size, &fl, &sl);
-    block_header_t *b = lists->blocks[fl][sl];
-    for (int n = 0; b != &lists->block_null && (all || n < 4); b = b->next_free, n++)
-        if (block_size(b) >= size) {
-            remove_free_block(lists, b, fl, sl);
-            return b;
-        }
-    return all ? NULL : block_locate_free(lists, size);
+// The `have` bytes at b, in no list, are in use from here on, but for what is behind the first `size` of them.
+static void *use(struct block *b, size_t have, size_t size) {
+    size_t before = b->size & BEFORE_FREE;
+    if (have - size >= SMALLEST) {
+        b->size = size | before;
+        b = AT(b, size);
+        b->size = 0;
+        give(b, have - size);
+        return MEMORY(AT(b, -(ptrdiff_t)size));
+    }
+    b->size = have | before;
+    AT(b, have)->size &= ~BEFORE_FREE;
+    return MEMORY(b);
+}
+
+// The heap's end moves on, so that b, the last block, has `size` bytes, or NULL. What was at b is in no list.
+static int further(struct block *b, size_t size) {
+    if (sbrk((intptr_t)(size - (size_t)((char *)end - (char *)b))) == (void *)-1)
+        return 0;
+    if (end->size & BEFORE_FREE)
+        take(end->before);
+    b->size = size | (b == end || b->size & FREE ? 0 : b->size & BEFORE_FREE);
+    end = AT(b, size);
+    end->size = 0;
+    return 1;
+}
+
+static int at_end(void) { return end && sbrk(0) == MEMORY(end); }
+
+static void *grown(size_t size) {
+    if (!at_end()) {                        // the first call, or the program took memory by sbrk() itself
+        uintptr_t at = (uintptr_t)sbrk(0), memory = (at + 8 + 7) & ~(uintptr_t)7;
+        if (at == (uintptr_t)-1 || sbrk((intptr_t)(memory - at)) == (void *)-1)
+            return NULL;
+        end = BLOCK(memory);
+        end->size = 0;
+    }
+    struct block *last = end->size & BEFORE_FREE ? end->before : end;
+    size_t have = (size_t)((char *)end - (char *)last);
+    if (have >= size) {                     // malloc() doesn't look at all of a list
+        take(last);
+        return use(last, have, size);
+    }
+    return further(last, size) ? MEMORY(last) : NULL;
 }
 
 void *malloc(size_t n) {
     size_t size = size_for(n);
     if (!size)
         return NULL;
-    block_header_t *b = lists ? found(size, 0) : NULL;
-    if (!b) {
-        int e = errno;
-        void *p = grown(size);
-        if (p)
-            return p;
-        b = lists ? found(size, 1) : NULL;              // no more heap: whatever fits
-        if (!b)
-            return NULL;
-        errno = e;
-    }
-    return block_prepare_used(lists, b, size);
+    unsigned l = list_of(size);
+    struct block *b = lists[l];
+    for (int looked = 0; b && looked < 4; b = b->next, looked++)
+        if (SIZE(b) >= size)
+            goto found;
+    l++;                                    // of the lists behind it any block will do
+    uint32_t bits = ~0u << (l & 31);
+    for (l >>= 5; l < sizeof some / sizeof *some; l++, bits = ~0u)
+        if ((bits &= some[l])) {
+            b = lists[(l << 5) + highest(bits & -bits)];
+            goto found;
+        }
+    int e = errno;
+    void *p = grown(size);
+    if (p)
+        return p;
+    for (b = lists[list_of(size)]; b; b = b->next)      // no more heap: whatever fits
+        if (SIZE(b) >= size) {
+            errno = e;
+            goto found;
+        }
+    return NULL;
+found:
+    take(b);
+    return use(b, SIZE(b), size);
 }
 
-// A block that is free already is left alone: it is marked so, also after it became part of the one before it, until that
-// memory is used again.
+// A block that is free already is left alone. It says so also when it has become part of the one before it, until that memory
+// is used again.
 void free(void *p) {
     if (!p)
         return;
-    block_header_t *b = block_from_ptr(p);
-    if (block_is_free(b))
+    struct block *b = BLOCK(p);
+    if (b->size & FREE)
         return;
-    block_mark_as_free(b);
-    b = block_merge_prev(lists, b);
-    b = block_merge_next(lists, b);
-    block_insert(lists, b);
+    b->size |= FREE;
+    give(b, SIZE(b));
 }
 
-size_t malloc_usable_size(void *p) { return p ? block_size(block_from_ptr(p)) : 0; }
+size_t malloc_usable_size(void *p) { return p ? SIZE(BLOCK(p)) - 4 : 0; }
 
 void *calloc(size_t n, size_t each) {
     if (each && n > SIZE_MAX / each) {
@@ -152,26 +202,6 @@ void *calloc(size_t n, size_t each) {
     }
     void *p = malloc(n * each);
     return p ? memset(p, 0, n * each) : NULL;
-}
-
-// Room for `size` bytes where the block is: with the free one behind it, and more heap when that is the last. 0: no.
-static int larger(block_header_t *b, size_t size) {
-    block_header_t *next = block_next(b);
-    size_t have = block_size(b) + (block_is_free(next) ? block_size(next) + OVERHEAD : 0);
-    if (have < size) {
-        block_header_t *behind = block_is_free(next) ? block_next(next) : next;
-        if (behind != end || (char *)sbrk(0) != (char *)block_to_ptr(end) || sbrk((intptr_t)(size - have)) == (void *)-1)
-            return 0;
-        char *memory = (char *)block_to_ptr(end) + (size - have);
-        if (next != end)
-            block_remove(lists, next);
-        block_set_size(b, size);
-        set_end(memory);
-        return 1;
-    }
-    b = block_merge_next(lists, b);
-    block_mark_as_used(b);
-    return 1;
 }
 
 void *realloc(void *p, size_t n) {
@@ -184,19 +214,27 @@ void *realloc(void *p, size_t n) {
     size_t size = size_for(n);
     if (!size)
         return NULL;
-    block_header_t *b = block_from_ptr(p);
-    int e = errno;
-    if (block_size(b) >= size || larger(b, size)) {
-        block_trim_used(lists, b, size);
-        return p;
+    struct block *b = BLOCK(p);
+    size_t have = SIZE(b);
+    if (have < size) {
+        struct block *next = AT(b, have);
+        size_t more = next->size & FREE ? SIZE(next) : 0;
+        if (have + more < size) {
+            int e = errno;
+            if (AT(next, more) == end && at_end() && further(b, size))
+                return p;
+            errno = e;
+            void *q = malloc(n);
+            if (!q)
+                return NULL;
+            memcpy(q, p, have - 4);
+            free(p);
+            return q;
+        }
+        take(next);
+        have += more;
     }
-    errno = e;
-    void *q = malloc(n);
-    if (!q)
-        return NULL;
-    memcpy(q, p, block_size(b));
-    free(p);
-    return q;
+    return use(b, have, size);
 }
 
 void *memalign(size_t to, size_t n) {
@@ -207,24 +245,25 @@ void *memalign(size_t to, size_t n) {
     if (to <= 8)
         return malloc(n);
     size_t size = size_for(n);
-    if (!size || to >= (size_t)1 << TLSF_FL_MAX) {
+    if (!size || to >= LARGEST) {
         errno = ENOMEM;
         return NULL;
     }
-    char *p = malloc(size + to + sizeof(block_header_t));
+    char *p = malloc(size + to + SMALLEST);
     if (!p)
         return NULL;
     char *at = (char *)(((uintptr_t)p + to - 1) & ~(uintptr_t)(to - 1));
+    size_t have = SIZE(BLOCK(p));
     if (at != p) {
-        if ((size_t)(at - p) < sizeof(block_header_t))
-            at += to;                                   // what is before it must be a block
-        block_header_t *b = block_from_ptr(p), *aligned = block_from_ptr(at);
-        aligned->size = block_size(b) - (size_t)(at - p);
-        block_set_size(b, (size_t)(at - p) - OVERHEAD);
+        if ((size_t)(at - p) < SMALLEST)
+            at += to;                       // what is before it must be a block
+        size_t gap = (size_t)(at - p);
+        have -= gap;
+        BLOCK(at)->size = have;
+        BLOCK(p)->size = gap | (BLOCK(p)->size & BEFORE_FREE);
         free(p);
     }
-    block_trim_used(lists, block_from_ptr(at), size);
-    return at;
+    return use(BLOCK(at), have, size);
 }
 
 void *aligned_alloc(size_t to, size_t n) { return memalign(to, n); }

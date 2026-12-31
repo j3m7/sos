@@ -44,9 +44,7 @@
 ** gcc 3.4 and above have builtin support, specialized for architecture.
 ** Some compilers masquerade as gcc; patchlevel test filters them out.
 */
-#if defined (TLSF_OWN_FLS)
-/* SOS: tlsf_ffs() and tlsf_fls() are there already. */
-#elif defined (__GNUC__) && (__GNUC__ > 3 || (__GNUC__ == 3 && __GNUC_MINOR__ >= 4)) \
+#if defined (__GNUC__) && (__GNUC__ > 3 || (__GNUC__ == 3 && __GNUC_MINOR__ >= 4)) \
 	&& defined (__GNUC_PATCHLEVEL__)
 
 #if defined (__SNC__)
@@ -210,17 +208,13 @@ enum tlsf_public
 	** values require more memory in the control structure. Values of
 	** 4 or 5 are typical.
 	*/
-#if defined (TLSF_SL_LOG2)
-	SL_INDEX_COUNT_LOG2 = TLSF_SL_LOG2,	/* SOS: the C library's heap (README.sos.md) */
-#else
 	SL_INDEX_COUNT_LOG2 = 5,
-#endif
 };
 
 /* Private constants: do not modify. */
 enum tlsf_private
 {
-#if defined (TLSF_64BIT) || defined (TLSF_SL_LOG2)
+#if defined (TLSF_64BIT)
 	/* All allocation sizes and addresses are aligned to 8 bytes. */
 	ALIGN_SIZE_LOG2 = 3,
 #else
@@ -241,11 +235,7 @@ enum tlsf_private
 	*/
 
 	/* SOS: 24 where upstream has 30, and 32 with 64 bits (README.sos.md). */
-#if defined (TLSF_FL_MAX)
-	FL_INDEX_MAX = TLSF_FL_MAX,
-#else
 	FL_INDEX_MAX = 24,
-#endif
 	SL_INDEX_COUNT = (1 << SL_INDEX_COUNT_LOG2),
 	FL_INDEX_SHIFT = (SL_INDEX_COUNT_LOG2 + ALIGN_SIZE_LOG2),
 	FL_INDEX_COUNT = (FL_INDEX_MAX - FL_INDEX_SHIFT + 1),
@@ -815,7 +805,6 @@ static void control_construct(control_t* control)
 	}
 }
 
-#if !defined (TLSF_BLOCKS_ONLY)	/* SOS: the C library's heap has an interface of its own */
 /*
 ** Debugging utilities.
 */
@@ -1490,4 +1479,3 @@ int tlsf_top_fits(tlsf_t tlsf, size_t align, size_t size)
 	int fl, sl;
 	return adjust && search_top(tlsf_cast(control_t*, tlsf), align < ALIGN_SIZE ? ALIGN_SIZE : align, adjust, &fl, &sl, &gap);
 }
-#endif /* TLSF_BLOCKS_ONLY */
