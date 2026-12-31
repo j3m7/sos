@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c and maths.c with the PC's library and, in
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c and sqrt.c with the PC's library and, in
 # the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours, at each of the compiler's levels (tools/levels.sh). The outputs must agree.
 # edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c, with our own compiler: constructors and destructors.
+# maths.c and sqrt.c run once more there, with a model of the double-precision coprocessor (tools/dcp.py).
 set -euo pipefail
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -208,5 +209,22 @@ for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/maths.c -o "out/maths$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/maths$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "maths, $level: $(wc -l < "$work/pc") lines agree" || failed=1
+done
+gcc -w -O1 -fno-builtin tests/libc/sqrt.c -o "$work/sqrt" -lm
+"$work/sqrt" > "$work/pc-sqrt"
+cp "$work/pc" "$work/pc-maths"
+for level in $(tools/levels.sh "$tcc"); do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/sqrt.c -o "out/sqrt$level"
+    "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/sqrt$level" > "$work/sos$level" || true
+    diff "$work/pc-sqrt" "$work/sos$level" && echo "sqrt, $level: $(wc -l < "$work/pc-sqrt") lines agree" || failed=1
+    [ -x "$tcc/thumb-tcc" ] || continue             # no program of the compiler before ours uses the coprocessor
+    for c in maths sqrt; do
+        DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/$c$level" > "$work/sos$level" 2> "$work/used" || true
+        if diff "$work/pc-$c" "$work/sos$level" && grep '^[1-9][0-9]* instructions for the coprocessor$' "$work/used" > "$work/how-many"; then
+            echo "$c, $level: $(wc -l < "$work/pc-$c") lines agree, $(cat "$work/how-many")"
+        else
+            cat "$work/used"; failed=1
+        fi
+    done
 done
 [ -z "${failed:-}" ]
