@@ -183,7 +183,7 @@ dev-4, 2026-12-31, main 1b24daec5 against 0a26af9a6. Unpacking: functions at equ
 | core 0's longest pass, into `wc` / to a file | 43 / 130 ms | 29 / 130 ms | one run each |
 | flash, fixed SRAM | | 4,768 and 44 bytes more | |
 
-**Each file pays for a start,** 3 to 4 ms, since each gets a new decoder. Most of it is the clearing of the 32 KB window in PSRAM: about 3.5 ms, *worked out* from the speed of writes through the cache ([psram.md](psram.md), M1).
+**Each file pays for a start,** 3 to 4 ms, since each gets a new decoder. Most of it is the clearing of the 32 KB window in PSRAM: 2.6 ms, *measured*.
 
 **What other programs lose.** A program that computes gets its even share of core 1 beside the unpacking. One that uses only registers and takes 3.0 s alone takes 6.7 s beside `gunzip -c` into `wc` (2.25 times) and 5.25 s beside `gunzip` to a file (1.75 times). On main it is 1.32 times in both cases, though the program has core 1 to itself there: core 0's work slows it, by the cache or the bus.
 
