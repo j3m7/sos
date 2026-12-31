@@ -255,7 +255,8 @@ fault_info_t fault_test_take(void) {
 
 static bool image_string(const char *s) {
     extern char __flash_binary_start, __flash_binary_end;
-    return s >= &__flash_binary_start && s < &__flash_binary_end;
+    return s >= &__flash_binary_start && s < &__flash_binary_end &&
+           memchr(s, 0, (size_t)(&__flash_binary_end - s));     // all of it: it ends in there too
 }
 
 const char *fault_panic_text(const fault_info_t *f) {
