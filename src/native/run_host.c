@@ -161,6 +161,11 @@ static void native_cut(void *of, const char *why) {
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
+// Its name for core 1's messages and `health`, which everybody reads: without its directories, as in `ps`.
+static const char *short_name(const prog_t *p) {
+    return p->desc[p->name_at] ? p->desc + p->name_at : "a program";
+}
+
 static void native_row(void *of, core1_row_t *r) {
     const prog_t *p = of;
     r->uid = p->starter_uid;
@@ -376,7 +381,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         place->frames = p->task->at.mem.data;
         place->table = (core1_regions_t){0};
         why = box_regions(&place->table, &p->task->at.mem)
-                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = p->desc, .id = p->gen, .of = p })
+                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
     }
     if (why) {

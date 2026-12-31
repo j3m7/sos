@@ -2543,6 +2543,7 @@ TEST(the_name_of_a_long_path) {
         native(words);
         loaded();
         CHECK(row(0, &r) && !strstr(r.what, "secret") && r.name_at == S[i].at && r.name_len == S[i].len);
+        CHECK(!strcmp(job_of_place.name, S[i].len ? "prog" : "a program"));     // `health`'s, which everybody reads
         all_over();
     }
 }

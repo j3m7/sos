@@ -70,6 +70,7 @@ By `script_may_control()` ([permissions.md](permissions.md) §8), but for the na
 - **State, processor time and memory are new for others.** They say how busy the board is and whose program it is, which one needs to know when one's own is refused for lack of room. They also tell a little about what the
   other one does: that a program just had a key, say. On a board that people share knowingly this seems right (§8, 2).
 - **The name** is a part of the text that each kind marks itself (`core1_row_name()`). A kind that marks none shows `-`, so nothing is shown by mistake. So does a path whose directories fill the 95 bytes that are kept.
+- **`health`** is open to everybody and names what runs alone on core 1, and what crashed there. It has the name only, too.
 - **A card job** may refuse, as `sd format` does. It asks for root by itself today (`card_job.c`), with the same result; it goes through the same function then.
 - **A command line is more than a path** (step 3): it may hold a password. The user sees their own lines whole, root only the first word of others'.
 - **`sudo`.** [sudo.md](sudo.md) refuses `kill` as something of the session's own. That stays right for `%<n>`, but `sudo kill 109` is root's to do, as `sudo logout <n>` is. A job that runs under `sudo` counts as root's.
