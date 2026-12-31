@@ -1118,11 +1118,7 @@ static void mk_note(const char *path, const char *why) {
 static uint32_t mk_card(void) {
     return 1;
 }
-static bool mk_warn(shell_t *sh, const char *path) {
-    (void)sh, (void)path;
-    return false;
-}
-static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_warn, mk_remove, mk_now,
+static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now,
                                 mk_stopping, shell_now_us, mk_note};
 
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
