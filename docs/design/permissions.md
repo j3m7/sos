@@ -783,7 +783,8 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 - **One network connection.** Ordinary users hold at most 2 between them, whatever opened them
   (`http`, `fetch`, `sos.http`, a program, `ssh`); root may open one more, and the time sync always
   has its own (`src/tls/tls_admit.h`). A connection still needs its free memory, which on a Pico 2 W
-  may be missing for a third. It doesn't keep one ordinary user from holding both, and the others
+  may be missing for a third. Root alone may hold all three, and then every ordinary request is refused
+  until one ends. It doesn't keep one ordinary user from holding both, and the others
   from the network, until root ends that program (§12, shares).
 
 ## 12. What this does not protect
