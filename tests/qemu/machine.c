@@ -47,9 +47,22 @@ void leave(int code) {
 void panic(const char *fmt, ...) { say("FAILED: panic: %s\n", fmt); leave(5); }
 void *_sbrk(int n) { (void)n; return (void *)-1; }
 
+// The first 512 KB's protection controller. Secure code is refused what is marked Non-secure.
+void __attribute__((noinline, section(".ramfunc.code_shut"))) code_shut(bool yes) {
+    const uint32_t mpc = 0x58007000u;
+    REG(mpc) = (REG(mpc) & ~0x100u) | 0x10u;    // the index stays, and a refusal is a bus error
+    for (uint32_t i = 0; i <= REG(mpc + 0x10); i++) {
+        REG(mpc + 0x18) = i;
+        REG(mpc + 0x1c) = yes ? 0xffffffffu : 0;
+    }
+    __dsb();
+    __isb();
+}
+
 void __attribute__((weak)) was_reset(void) {}   // the test's, if it wants one
 
-void tight_loop_contents(void) {
+void __attribute__((section(".ramfunc.tight_loop_contents"))) tight_loop_contents(void) {
+    code_shut(false);
     if (fake_watchdog.ctrl != WATCHDOG_CTRL_TRIGGER_BITS ||
         fake_watchdog.scratch[4] || fake_psm.wdsel != 0x01fffff3u) {
         say("FAILED: it waits for a reset that doesn't come\n");

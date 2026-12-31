@@ -80,6 +80,9 @@ void fault_test_canary(void);
 // Test builds only (`crash rcp`): a check of the redundancy coprocessor that fails, on the core that calls
 // this. Privileged code only. Returns only if nothing came of it.
 void fault_test_rcp(void);
+// Test builds only (`crash flash-off`): the flash can't be read, as while it is erased, and then a fault:
+// a read of it, or with `nmi` that check. Nothing is erased or written. Core 0, in flashop_run().
+void fault_test_flash_off(bool nmi) __attribute__((noreturn));
 #endif
 
 #endif

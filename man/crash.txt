@@ -4,6 +4,7 @@ NAME
 SYNOPSIS
     crash fault | stack | panic | hang      (root)
     crash brownout | canary | [core1] rcp   (root, test builds)
+    crash flash-off [rcp]                   (root, test builds)
     crash [core1] run-heap | run-stack | run-static | run-psram
           | write-vectors | write-code | write-image
     crash unguard | handlers | dma
@@ -34,6 +35,11 @@ DESCRIPTION
     coprocessor fail, after 'core1' on core 1. The board resets at once; the
     next boot says "last reset: redundancy coprocessor fault (RCP/NMI)" and
     where each core was; "?" for core 1 if it had nothing to do lately.
+
+    'crash flash-off', in test builds, makes the flash unreadable, as it is
+    while it is erased or written, and reads it: a bus fault; with 'rcp' that
+    check fails instead. Nothing is erased or written. The board must reset at
+    once and say what it was, as for the same faults at any other time.
 
     The words with 'run-' and 'write-', in test builds, do what the memory
     protection forbids: run code from the heap, the stack, a variable or (Pico
