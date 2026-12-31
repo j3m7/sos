@@ -146,7 +146,7 @@ void pipe_close(pipeline_t *p) {
 static void *stage_new(shell_t *sh, const pipe_filter_t *f, size_t size) {
     pipe_stage_t *st = heap_zalloc(HEAP_EDIT, size);
     if (!st) {
-        shell_printf(sh, "%s: out of memory\n", f->name);
+        shell_eprintf(sh, "%s: out of memory\n", f->name);
         return NULL;
     }
     st->f = f;
@@ -645,7 +645,7 @@ __attribute__((weak)) bool pipe_file_check(shell_t *sh, const char *name, char *
     (void)path;
     (void)size;
     (void)card;
-    shell_printf(sh, "tee: %s: no SD card\n", name);
+    shell_eprintf(sh, "tee: %s: no SD card\n", name);
     return false;
 }
 
@@ -844,7 +844,7 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
     bool append = argc > 1 && !strcmp(argv[1], "-a");
     int i = append ? 2 : 1;
     if (argc != i + 1 || !*argv[i] || strlen(argv[i]) > SHELL_PATH_MAX) {
-        shell_printf(sh, "usage: <command> | tee [-a] <path>\n");
+        shell_eprintf(sh, "usage: <command> | tee [-a] <path>\n");
         return NULL;
     }
     return tee_new(sh, argv[i], append, false);
@@ -912,37 +912,37 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
         if (w->kind[i] == WORD_PIPE) {
             const char *name = w->v[i + 1];     // w->v[w->n] is NULL
             if (!name) {
-                shell_printf(sh, "|: a filter must follow (" FILTER_NAMES ")\n");
+                shell_eprintf(sh, "|: a filter must follow (" FILTER_NAMES ")\n");
                 return false;
             }
             bool more = !strcmp(name, sink_more);
             if (!more && !find_filter(name)) {
-                shell_printf(sh, "%s: not a filter (" FILTER_NAMES ")\n", name);
+                shell_eprintf(sh, "%s: not a filter (" FILTER_NAMES ")\n", name);
                 return false;
             }
             i += 1 + count_plain(w, i + 1);
             if (more && i < w->n) {
-                shell_printf(sh, "more: only at the end of the line\n");
+                shell_eprintf(sh, "more: only at the end of the line\n");
                 return false;
             }
             continue;
         }
         const char *op = redirect_name(w, i);   // > or >>: one path, then the end
 #if !SOS_HAVE_FILES
-        shell_printf(sh, "%s: no card on this board\n", op);
+        shell_eprintf(sh, "%s: no card on this board\n", op);
         return false;
 #else
         if (!w->v[i + 1]) {
-            shell_printf(sh, "usage: <command> %s <path>\n", op);
+            shell_eprintf(sh, "usage: <command> %s <path>\n", op);
             return false;
         }
         if (i + 2 < w->n) {
             if (w->v[i + 2])
-                shell_printf(sh, "%s: one path (quote a name that has spaces)\n", op);
+                shell_eprintf(sh, "%s: one path (quote a name that has spaces)\n", op);
             else if (w->kind[i + 2] == WORD_PIPE)
-                shell_printf(sh, "%s: only at the end of the line\n", op);
+                shell_eprintf(sh, "%s: only at the end of the line\n", op);
             else
-                shell_printf(sh, "%s: one in a line at most\n", op);
+                shell_eprintf(sh, "%s: one in a line at most\n", op);
             return false;
         }
         i += 2;
@@ -983,14 +983,14 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
         i += 1 + argc;
         if (!strcmp(argv[0], sink_more)) {
             if (argc > 1) {
-                shell_printf(sh, "usage: <command> | more\n");
+                shell_eprintf(sh, "usage: <command> | more\n");
                 goto fail;
             }
             p->sink = PIPE_SINK_PAGER;
             break;
         }
         if (++count > PIPE_STAGES_MAX) {
-            shell_printf(sh, "%s: %d filters in a line at most\n", argv[0], PIPE_STAGES_MAX);
+            shell_eprintf(sh, "%s: %d filters in a line at most\n", argv[0], PIPE_STAGES_MAX);
             goto fail;
         }
         const pipe_filter_t *flt = find_filter(argv[0]);
@@ -1048,10 +1048,10 @@ static __attribute__((noinline)) int stage_script(shell_t *sh, const words_t *w,
     case BYNAME_NATIVE:
         return 1;
     case BYNAME_SH:
-        shell_printf(sh, "%s: doesn't read a pipe\n", name);
+        shell_eprintf(sh, "%s: doesn't read a pipe\n", name);
         return -1;
     case BYNAME_REFUSED:
-        shell_printf(sh, "%s\n", msg);
+        shell_eprintf(sh, "%s\n", msg);
         return -1;
     default:
         return 0;
@@ -1074,11 +1074,11 @@ int pipe_find_commands(shell_t *sh, const words_t *w, int start, int *at) {
             if (!s)
                 continue;                   // check_stages() says it isn't a filter
         } else if (!(c->flags & SHELL_STDIN)) {
-            shell_printf(sh, "%s: doesn't read a pipe\n", name);
+            shell_eprintf(sh, "%s: doesn't read a pipe\n", name);
             return -1;
         }
         if (n == PIPE_CMDS_MAX - 1) {
-            shell_printf(sh, "%s: %d commands in a line at most\n", name, PIPE_CMDS_MAX);
+            shell_eprintf(sh, "%s: %d commands in a line at most\n", name, PIPE_CMDS_MAX);
             return -1;
         }
         at[n++] = i;

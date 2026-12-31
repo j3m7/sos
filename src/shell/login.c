@@ -75,7 +75,7 @@ static bool wrong(shell_t *sh) {
     not_before = hooks->now_ms() + failcount_delay_ms(failures);
     if (hooks->failed)
         hooks->failed(failures);
-    shell_printf(sh, "wrong password\n");
+    shell_eprintf(sh, "wrong password\n");
     if (then_fn) {
         shell_job_failed(sh);
         then_fn = NULL;
@@ -249,13 +249,13 @@ void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh)) 
     size_t n = strlen(answer);
     if (!hooks || locked || checking || waiting || then_fn || !then) {
         wipe(answer, n);
-        shell_printf(sh, "wrong password\n");
+        shell_eprintf(sh, "wrong password\n");
         shell_job_failed(sh);
         return;
     }
     if (hooks->now_ms() < not_before) {
         wipe(answer, n);
-        shell_printf(sh, "too soon after a wrong password: try again in %u s\n", secs_left());
+        shell_eprintf(sh, "too soon after a wrong password: try again in %u s\n", secs_left());
         shell_job_failed(sh);
         return;
     }
@@ -294,8 +294,8 @@ void login_lock(shell_t *console) {
         return;
     }
     if (!hooks->has_password()) {
-        shell_printf(console, "no console password is set, so the console can't be locked "
-                              "(`passwd` sets one)\n");
+        shell_eprintf(console, "no console password is set, so the console can't be locked "
+                               "(`passwd` sets one)\n");
         return;
     }
     if (!locked) {
