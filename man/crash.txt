@@ -3,7 +3,7 @@ NAME
 
 SYNOPSIS
     crash fault | stack | panic | hang      (root)
-    crash brownout | canary                 (root, test builds)
+    crash brownout | canary | [core1] rcp   (root, test builds)
     crash [core1] run-heap | run-stack | run-static | run-psram
           | write-vectors | write-code | write-image
     crash unguard | handlers | dma
@@ -29,6 +29,11 @@ DESCRIPTION
     of the check, in the function that overran. In Lua, sos.crash_canary() (also
     test builds only) does the same on core 1: lua -e 'sos.crash_canary()'. On a
     Pico Plus 2 W that ends the script, and the board goes on.
+
+    'crash rcp', in test builds, makes a check of the chip's redundancy
+    coprocessor fail, after 'core1' on core 1. The board resets at once; the
+    next boot says "last reset: redundancy coprocessor fault (RCP/NMI)" and
+    where each core was; "?" for core 1 if it had nothing to do lately.
 
     The words with 'run-' and 'write-', in test builds, do what the memory
     protection forbids: run code from the heap, the stack, a variable or (Pico

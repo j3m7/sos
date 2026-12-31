@@ -8,5 +8,6 @@ void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void leave(int code) __attribute__((noreturn));
 void reset(void);
 void agent(void);                       // SysTick's handler: the test's
+void was_reset(void);                   // the chip was reset: the test's, else that is a failure
 int tests(void);                        // how many failed
 #endif

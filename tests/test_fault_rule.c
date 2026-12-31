@@ -104,6 +104,17 @@ TEST(the_words_for_a_reset) {
     CHECK_STR(fault_what_reset(CFSR_UNDEFINSTR), "undefined instruction");
 }
 
+// The redundancy coprocessor's: both cores stop, and one may have had no frame to read.
+TEST(the_words_for_the_redundancy_coprocessor) {
+    char out[128];
+    fault_describe_rcp(0x00001234, 0x2000abcd, out, sizeof(out));
+    CHECK_STR(out, "redundancy coprocessor fault (RCP/NMI), core 0 at 0x00001234, core 1 at 0x2000abcd");
+    fault_describe_rcp(0x10001234, 0, out, sizeof(out));
+    CHECK_STR(out, "redundancy coprocessor fault (RCP/NMI), core 0 at 0x10001234, core 1 at ?");
+    fault_describe_rcp(0, 0x10001234, out, 40);
+    CHECK_STR(out, "redundancy coprocessor fault (RCP/NMI),");
+}
+
 TEST_MAIN(
     RUN(only_a_boxed_tasks_own_code_is_contained);
     RUN(beside_a_program_only_its_own_faults_are_contained);
@@ -111,4 +122,5 @@ TEST_MAIN(
     RUN(whose_fault_it_is);
     RUN(the_text);
     RUN(the_words_for_a_reset);
+    RUN(the_words_for_the_redundancy_coprocessor);
 )
