@@ -54,14 +54,16 @@ SCHEDULES
 
     The words after '--' are the command line. '|', '>', '&&', '||' and ';'
     must be quoted, or the prompt takes them for itself ('cron add ... -- a
-    && b' runs b at once): give the line as one quoted word:
-    -- 'ls /sys/man | wc'. In 'a; b' the part b runs whether a failed or
-    not, and the task ends as its last part did. Several words are joined with
-    spaces, each quoted again where it was. A '~' or a pattern typed bare
-    ('man intro') is kept as it is and looked up at each run: the '~' is the
-    home of the entry's user, also when root adds the entry with '-u', and
-    root's when it is added with 'sudo'. With no home the run fails, and its
-    output says so.
+    && b' runs b at once): give the line as one quoted word: -- 'ls /sys/man
+    | wc'. In 'a; b' the part b runs whether a failed or not, and the task
+    ends as its last part did. A command given a wrong option ends the whole
+    line. A script named by a relative path behind a 'cd' is looked at only
+    when it runs: give the whole path. Several words are joined with spaces,
+    each quoted again where it was. A '~' or a pattern typed bare ('man
+    intro') is kept as it is and looked up at each run: the '~' is the home
+    of the entry's user, also when root adds the entry with '-u', and root's
+    when it is added with 'sudo'. With no home the run fails, and its output
+    says so.
 
     Up to version 0.2.0 several words lost their quotes: an entry added as
     -- rm 'report*' was kept as rm report*, which deletes every match at

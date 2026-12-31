@@ -1579,7 +1579,7 @@ static __attribute__((noinline)) bool names_script(const char *what) {
 // lines may be anything root may type over SSH, a user's only what they may). `cwd` is where a
 // relative path starts, the user's home. With `probe` (`cron add`) a script the line names must
 // be one that user may run, read and execute (permissions.md §3): the same test the run makes,
-// so that a mistake shows at once. A table's load asks without it: a file that isn't marked yet is
+// so that a mistake shows at once; but not a relative path behind a `cd` in the line. A table's load asks without it: a file that isn't marked yet is
 // no reason to set an entry aside, and the test that counts is the run's.
 static const char *add_check(const char *what, char *why, size_t size, bool probe, uint16_t uid,
                              const char *cwd) {

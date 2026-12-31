@@ -64,7 +64,8 @@ DESCRIPTION
 
         cd /home/alice/log && rm old.log || echo nothing to delete
 
-    A command given a wrong option stops the script, after '||' too.
+    A command given a wrong option ends the line, before '||' too, and with
+    it the script, unless the line starts with '-'.
 
     A command that asks a question (a confirmation, a password, 'lua'
     without a file) stops the script: "asks a question; stopped". Nothing

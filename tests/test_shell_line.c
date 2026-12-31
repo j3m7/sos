@@ -14319,11 +14319,20 @@ TEST(a_relative_path_in_a_script_follows_its_cd) {
     CHECK_HAS("<say b>\n");
     shell_end(&sh);
     bn_script("alice", 1000, "say a; cd /home/alice/tools; ./bn-nope; say b\n");
-    CHECK_HAS("./bn-nope: unknown command\nsh: x.sh:1: ./bn-nope failed; stopped\n");
+    CHECK_HAS("./bn-nope: unknown command\nnot run: say b\nsh: x.sh:1: ./bn-nope failed; stopped\n");
     CHECK_HAS("<say a>\n");
     CHECK_LACKS("<say b>");
     CHECK_EQ(bn_ran_n, 0);
     shell_end(&sh);
+    // A name that isn't there ends the line behind a `cd` as anywhere (decision 7), a '-' in front or not.
+    static const char *const gone[] = {"cd /home/alice/tools && ./bn-nope || say b\n", "say a; cd / ; ./bn-nope; say b\n",
+                                       "-cd /home/alice/tools && ./bn-nope || say b\n"};
+    for (size_t i = 0; i < 3; i++) {
+        bn_script("alice", 1000, gone[i]);
+        CHECK_HAS("./bn-nope: unknown command\nnot run: say b\n");
+        CHECK_LACKS("<say b>");
+        shell_end(&sh);
+    }
     // A path from the root, and a plain name, don't depend on the directory: checked in the first pass.
     bn_script("alice", 1000, "cd /home/alice/tools\n/var/bin/bn-nope\n");
     CHECK_HAS("sh: x.sh:2: /var/bin/bn-nope: unknown command; nothing ran\n");

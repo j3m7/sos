@@ -4302,6 +4302,8 @@ static const shell_cmd_t *cmd_find(const char *name) {
     return NULL;
 }
 
+static const char UNKNOWN[] = ": unknown command";
+
 // The word at w->v[i] is in no table. As the shell `sh` runs the script, it may name a script (§5
 // of run-by-name.md): an app (Lua's, a native program) passes, with words and after a `|`; a shell script passes as a
 // line's first word and takes no words (the lookup says so), and may not follow a `|`. `sh` NULL
@@ -4349,7 +4351,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     }
     if (!first)                         // a filter (grep, head, ...): pipe_open() parses it
         return NULL;
-    snprintf(why, size, "%.32s: unknown command", name);
+    snprintf(why, size, "%.32s%s", name, UNKNOWN);
     return why;
 }
 
@@ -4544,7 +4546,7 @@ static shell_sub_result_t sub_settle(shell_t *sh, bool more) {
         return SHELL_SUB_RUNS;
     if (sh->job.pipe.pending)
         pipe_finish(sh);                // the terminal sink (`more` is refused): the last lines
-    s->cut = s->wrote && sh->job.cut;
+    s->cut |= s->wrote && sh->job.cut;      // of any part
     sh->job.pipe.first = NULL;
     pipe_reset(&sh->job.pipe);
     if (sh->job.chain)                      // can't be: the chain's job frees it as it ends
@@ -4562,6 +4564,11 @@ static __attribute__((noinline)) const char *names_checked(shell_t *sh, const wo
         const char *bad = sub_check_cmd(sh, shell_rights(sh), w, i, i == 0, false, why, sizeof(why));
         if (bad) {
             shell_eprintf(sh, "%s\n", bad);
+            const size_t n = strlen(bad);
+            if (n >= sizeof(UNKNOWN) && !strcmp(bad + n - (sizeof(UNKNOWN) - 1), UNKNOWN)) {
+                sh->job.misused = true;         // as no_command(): it ends the whole line
+                sh->job.status = SHELL_NO_COMMAND;
+            }
             return "";
         }
     }
