@@ -4280,12 +4280,12 @@ TEST(pipe_stage_that_does_not_parse_runs_nothing) {
     type("x | grep usage | head y\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("x | grep usage | head y\n"
-              "usage: <command> | head [-n <lines>]\nsos> ");
+              "usage: <command> | head [-n <lines> | -c <bytes>]\nsos> ");
     clear_out();
     type("x | grep zzz | tail 0\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("x | grep zzz | tail 0\n"
-              "usage: <command> | tail [-n <lines>]\nsos> ");
+              "usage: <command> | tail [-n <lines> | -c <bytes>]\nsos> ");
     CHECK(!piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }

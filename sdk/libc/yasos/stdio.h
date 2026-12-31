@@ -35,7 +35,7 @@
 #define putc(c, fp) (fputc(c, fp))
 #define getc(fp) (fgetc(fp))
 
-typedef struct {
+typedef struct __stdio_file {
   int fd;
   int back;          /* pushback buffer */
   char *ibuf, *obuf; /* input/output buffer */
@@ -45,6 +45,8 @@ typedef struct {
   int icur;          /* current position in ibuf */
   int ostat;
   int istat;         /* _FILE_EOF / _FILE_ERR: what feof()/ferror() report */
+  int lost;          /* SOS: a write failed with this errno, and its data is gone: fclose() says so too */
+  struct __stdio_file *next; /* SOS: the open streams, for fflush(NULL) and exit() */
 } FILE;
 
 #define STDIO_OBUF_LAZY (-1) /* oown: allocate at the first write */

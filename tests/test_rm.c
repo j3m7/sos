@@ -1387,7 +1387,7 @@ TEST(cp_several_into_a_directory) {
     CHECK(!exists("/f/a"));
     run("cp /a /e /gone /d/in /b /d");
     CHECK_HAS("/a: copied 100 bytes");
-    CHECK_HAS("cp: /e: is a directory (cp copies files)\n");
+    CHECK_HAS("cp: /e: is a directory (-r copies it)\n");
     CHECK_HAS("cp: /gone: no such file\n");
     CHECK_HAS("cp: /d/in: source and destination are the same\n");
     CHECK_HAS("/b: copied 100 bytes");
@@ -1396,7 +1396,7 @@ TEST(cp_several_into_a_directory) {
     run("cp /d/in /d");                     // two paths: as before
     CHECK_OUT("cp: source and destination are the same\n");
     run("cp /d /e");
-    CHECK_OUT("cp: /d: is a directory (cp copies files)\n");
+    CHECK_OUT("cp: /d: is a directory (-r copies it)\n");
     cancel_at = 1;
     run("cp /a /b /e");
     CHECK_OUT("cp: stopped (Ctrl-C): 2 sources not reached\n");
