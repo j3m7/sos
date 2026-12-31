@@ -16,7 +16,6 @@
 
 #include "pkg/pkgcmd.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,7 +43,6 @@
 #include "pkg/pkgsign.h"
 #include "pkg/pkgplan.h"
 #include "shell/byname.h"
-#include "shell/termtext.h"
 
 #define PKG_REPOSITORY "https://raw.githubusercontent.com/j3m7/sos/packages/"
 
@@ -147,24 +145,6 @@ typedef struct {
 // --- output --------------------------------------------------------------------------------------
 
 #define NOT_FINISHED "not finished: the next 'pkg install', 'update' or 'remove' goes on with it"
-
-// files_say() for what may come from a package or a repository: each piece is text of one line, letters of every
-// language as they are (shell/termtext.h). A piece that is "\n" alone is a new line.
-static __attribute__((sentinel)) void pkg_say(shell_t *sh, int err, ...) {
-    void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;
-    va_list ap;
-    va_start(ap, err);
-    for (const char *p; (p = va_arg(ap, const char *));) {
-        char piece[64];
-        if (!strcmp(p, "\n"))
-            put(sh, p, 1);
-        else
-            while (termtext_piece(piece, sizeof(piece), &p))
-                put(sh, piece, strlen(piece));
-    }
-    va_end(ap);
-    put(sh, "\n", 1);
-}
 
 #define SAY(...) pkg_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 

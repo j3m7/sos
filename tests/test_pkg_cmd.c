@@ -1236,6 +1236,21 @@ TEST(what_a_package_says_is_text) {
     HAS(want);
 }
 
+// A key's name is its file's: text, before the question and in the list.
+TEST(a_keys_name_is_text) {
+    char line[300];
+    setup();
+    snprintf(line, sizeof(line), "%.*s J\xc3\xbcrgen\xe2\x80\xae" "a\xc2\x9b" "2J\n",
+             (int)(strrchr(pub_other, ' ') - pub_other), pub_other);
+    fs_mem_put("/p/k.pub", line, strlen(line));
+    run("pkg key add /p/k.pub");
+    HAS("  J\xc3\xbcrgen.a.2J\n");
+    answer("yes");
+    HAS("packages signed by J\xc3\xbcrgen.a.2J can be installed");
+    run("pkg key");
+    HAS("  J\xc3\xbcrgen.a.2J\n");
+}
+
 TEST(downloads) {
     setup_repository();
     serve_index();
@@ -2338,6 +2353,6 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
           RUN(what_a_package_says_is_text);
-    RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
+    RUN(a_keys_name_is_text); RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)
