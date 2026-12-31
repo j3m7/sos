@@ -251,11 +251,16 @@ static void script_log(job_t *j, int level, const char *text) {
     script_log_dropped(j);
     job_line(j, level, text);
 }
+// Of a job looked at only: the runner notes there how its script was ended, once.
+static script_run_t *run_of(const job_t *j) {
+    return (script_run_t *)(uintptr_t)&j->run;
+}
+
 // Where the script is: CORE1_IDLE while there is none of ours; else as core 1 has it
 // (core/core1.h), from its start until finish() ends it. While files it left open are being closed it
 // still runs, as far as anybody else is concerned.
 static int job_state(const job_t *j) {
-    int state = script_run_state(&jobs[j - jobs].run);
+    int state = script_run_state(run_of(j));
 #if SCRIPT_FILES
     if (state == CORE1_DONE && j->files)
         return CORE1_RUNNING;
@@ -264,7 +269,7 @@ static int job_state(const job_t *j) {
 }
 
 static bool job_over(const job_t *j) {  // its code has ended, whatever is still to be closed
-    return script_run_state(&jobs[j - jobs].run) == CORE1_DONE;
+    return script_run_state(run_of(j)) == CORE1_DONE;
 }
 
 static bool job_stopping(const job_t *j) {
@@ -2146,11 +2151,13 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     if (no_gate)
         return no_gate;
 #endif
+#if SCRIPT_IN_PIECE
     // Two of one line are the two sides of a `|`: a script's output can't go into another one yet. (A session's others,
     // with `&` or stopped by Ctrl-Z, are of other lines.)
-    for (const job_t *other = jobs; JOBS > 1 && sh && !bg && other < jobs + JOBS; other++)
+    for (const job_t *other = jobs; sh && !bg && other < jobs + JOBS; other++)
         if (other->owner == sh && other->owner_line == shell_job_owner(sh) && job_state(other) != CORE1_IDLE)
             return "a script can't read another script's output: write it to a file";
+#endif
     job_t *j = jobs;
     while (j < jobs + JOBS && job_state(j) != CORE1_IDLE)
         j++;

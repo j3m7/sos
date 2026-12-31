@@ -29,7 +29,7 @@ CORE1_STATIC_SCRIPT static bool http_open;      // core 0 holds a request whose 
 
 #if SCRIPT_IN_PIECE
 const void *script_core1_me(void) {
-    return &script_me;
+    return (const void *)&script_me;
 }
 #endif
 
