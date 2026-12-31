@@ -174,6 +174,9 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start);
 // (as in sh, it doesn't if the file can't be opened). False after printing why.
 bool pipe_redirect_open(pipeline_t *p);
 
+// The line's command is refused and doesn't run: the file of its `> path`, if not open yet, stays as it is.
+void pipe_redirect_never(pipeline_t *p);
+
 // Bytes from the producer, into the first stage (or the sink when there is none). Dropped once
 // `done`.
 void pipe_write(pipeline_t *p, const char *buf, size_t len);
