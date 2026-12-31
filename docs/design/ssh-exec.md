@@ -64,7 +64,8 @@ success until then.
   connection's first channel. That stays so.
 - **A slow reader** (`ssh b cat log | less`) gets everything. The session keeps its slot until the PC's `ssh` says it has passed
   all on (it closes the channel), where a login's is cut off after seconds: `ssh` has its status by then, so a cut would go
-  unnoticed. After an hour it is cut all the same. Root's `logout <n>`, a removed key and a restart end the wait.
+  unnoticed. After an hour it is cut all the same. Root's `logout <n>`, a removed key and a restart end the wait, and cut
+  what the PC hasn't passed on yet.
 - **SFTP and scp** don't change. `scp -O` and `rsync` need a program of their own on the board, and stay refused.
 
 ## 5. Steps, one PR each

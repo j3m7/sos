@@ -336,9 +336,12 @@ TEST(the_clients_channel_close_ends_the_wait) {
     ssh_session_t *ss = waiting();
     nmsgs = 0;
     channel_msg(MSG_CHANNEL_CLOSE);
+    static const uint8_t bye[] = {1, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0};  // DISCONNECT, by application, in the same
+    msg(bye, sizeof(bye));                                                  // segment
     send_more();
     passes(3);
     CHECK(ss->cstate != CS_CLOSING);
+    CHECK(!fake_conn_closed_with_rst(sh_conn(0)));  // OpenSSH could take that for a lost connection: 255
     CHECK(!fake_conn_open(sh_conn(0)) || fake_conn_shut(sh_conn(0)));
     fake_all_hang_up();
     passes(2);

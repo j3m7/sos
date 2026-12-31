@@ -351,7 +351,6 @@ bool ssh_session_input_ended(const ssh_session_t *ss);
 /* Send what ssh_session_write() queued. Call after the session's shell has run. */
 void ssh_session_send_output(ssh_session_t *ss);
 
-/* End a session gracefully (exit status 0, channel close, then wait for the client). */
 /* Over, and only waiting for its client to hang up: a new connection may have its slot. */
 static inline bool ssh_session_given_up(const ssh_session_t *ss)
 {
@@ -361,6 +360,8 @@ static inline bool ssh_session_given_up(const ssh_session_t *ss)
 void ssh_session_give_up(ssh_session_t *ss);
 /* The command of an exec session, NUL-terminated, or NULL: no exec session, its channel has gone, or a NUL in it. */
 const char *ssh_session_command(ssh_session_t *ss);
+
+/* End a session gracefully (the exit status, channel close, then wait for the client). */
 err_t ssh_session_disconnect(ssh_session_t *ss);
 
 err_t ssh_session_get_client_ip(const ssh_session_t *ss, ip_addr_t *ip, uint16_t *port);

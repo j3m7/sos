@@ -42,7 +42,7 @@
      the disconnect, #902), then exit status 0
      and channel close once all output is acknowledged (#901), then it waits (at
      most SSH_CLOSING_TIMEOUT_US) for the client to close the TCP connection. A new connection arriving when no slot is free reclaims a closing session.
-     A command's session (`exec`) waits for its reader instead (`wait_reader`), and keeps its slot.
+     A command's session waits for its reader instead (`wait_reader`), and keeps its slot.
    - Timing statistics for wolfSSH calls.
    - Session buffers are allocated when a connection is set up (thread context) and freed when
      it closes, so idle session slots cost no heap.
@@ -1775,6 +1775,17 @@ static void set_closing_deadline(ssh_session_t *ss, uint64_t us)
 						  : time_us_64() + us;
 }
 
+/* What waits of a closing session's input is dropped, and the window opened again: lwIP answers a close with input
+   not taken in with a reset. Under the lwIP lock. */
+static void drop_tcp_input(ssh_session_t *ss)
+{
+	size_t n = ssh_ringbuffer_used(&ss->rb_tcp_in);
+
+	ssh_ringbuffer_flush(&ss->rb_tcp_in);
+	if (n && ss->client)
+		tcp_recved(ss->client, (u16_t)n);
+}
+
 /* A closing session's input: wolfSSH handles it (window adjusts, keepalives), what was typed is discarded. False:
    the session is closed. */
 static bool closing_input(ssh_session_t *ss)
@@ -1790,7 +1801,11 @@ static bool closing_input(ssh_session_t *ss)
 	rc = (res == WS_FATAL_ERROR) ? wolfSSH_get_error(ss->ssh) : res;
 	if (res < 0 && rc != WS_CHAN_RXD && rc != WS_EXTDATA && rc != WS_EOF &&
 	    rc != WS_WANT_READ && rc != WS_WANT_WRITE && rc != WS_REKEYING) {
-		/* WS_CHANNEL_CLOSED included: the client closed its channel, nothing left to say. */
+		/* WS_CHANNEL_CLOSED included: the client closed its channel, nothing left to say. Its goodbye
+		   (SSH_MSG_DISCONNECT) may have come with that. */
+		cyw43_arch_lwip_begin();
+		drop_tcp_input(ss);
+		cyw43_arch_lwip_end();
 		ssh_close_session(ss);
 		return false;
 	}
@@ -1860,18 +1875,21 @@ static void ssh_session_finish(ssh_session_t *ss)
 		return;	/* checked every pass; the recv or sent callback (or the poll, while a
 			   send is stalled) runs the worker */
 
-	if ((res = wolfSSH_stream_exit(ss->ssh, ss->exit_status)) != WS_SUCCESS)
+	if ((res = wolfSSH_stream_exit(ss->ssh, ss->exit_status)) != WS_SUCCESS) {
 		LOG_MSG(LOG_NOTICE, "SSH session %u: sending exit status failed: %d",
 			ss->index + 1, res);
+		ss->wait_reader = false;	/* the client may never hear that it is over */
+	}
 	/* Second phase: wait for the client to close. From here interrupt context may reclaim
 	   the slot, so exit_sent is set last and the session is not touched again here. */
 	set_closing_deadline(ss, SSH_CLOSING_TIMEOUT_US);
 	/* The exit messages are sent once. Should lwIP's heap run short part way (the room and ACK
 	   checks above leave only that), any of them that didn't go out stay unsent and the
 	   session closes at the timeout without them: nothing retries sends from here on, so the
-	   poll has nothing to do (#1225). */
+	   poll has nothing to do (#1225). While a command's reader is waited for, it has: replies. */
 	cyw43_arch_lwip_begin();
-	ss->send_blocked = false;
+	if (!ss->wait_reader)
+		ss->send_blocked = false;
 	cyw43_arch_lwip_end();
 	ss->exit_sent = true;
 }
@@ -2215,11 +2233,8 @@ static void ssh_session_service(ssh_session_t *ss)
 		if (time_us_64() > ss->closing_deadline_us) {
 			ssh_close_session(ss);
 		} else if (ss->work_pending) {
-			size_t discarded = ssh_ringbuffer_used(&ss->rb_tcp_in);
 			ss->work_pending = false;
-			ssh_ringbuffer_flush(&ss->rb_tcp_in);
-			if (discarded && ss->client)	/* keep the window open for the client's FIN */
-				tcp_recved(ss->client, (u16_t)discarded);
+			drop_tcp_input(ss);	/* keep the window open for the client's FIN */
 		}
 		cyw43_arch_lwip_end();
 		return;
