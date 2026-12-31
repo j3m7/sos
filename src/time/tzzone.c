@@ -708,7 +708,7 @@ static __attribute__((noinline)) void install_from(shell_t *sh, const char *arg)
     char src[256];
     if (!*arg || !path_resolve(sh->cwd, arg, src, sizeof(src))) {
         shell_eprintf(sh, "usage: timectl zone install --from <file>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // The bundle becomes the board's zones, and the file is removed after, wherever it is: root

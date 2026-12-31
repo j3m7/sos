@@ -95,7 +95,7 @@ void sd_health_command(shell_t *sh, const char *const *words, unsigned n) {
     }
     if (bad) {
         shell_eprintf(sh, "usage: sd health [--unstick] [<hex argument, bit 0 set>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // A clear bit 0 would be CMD56's write: never sent (the driver refuses it too).

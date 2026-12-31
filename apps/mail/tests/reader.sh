@@ -166,6 +166,16 @@ for level in -O0 -O2; do
     for m in 9 10; do
         grep -qE "MOVE ([0-9]+,)*$m(,[0-9]+)* " "$at/log2" || { echo "$level: $m not moved"; grep MOVE "$at/log2"; cat "$at/out"; exit 1; }
     done
+    # In Trash a delete is for good: it asks, a no leaves the message, and after a yes the sync removes this one there.
+    online '80x9 end d $ ?1_deleted show c / T r a s h enter ?5/5 enter ?not_synced_yet $ ?Trash:_1 show d ?for_good show n show q' s3cret
+    has "delete it for good? (y/N)"
+    [ "$(find "$mail/work/.Trash/cur" -type f -name '*T*' | wc -l)" = 0 ]
+    if grep -q 'EXPUNGE' "$at/log2"; then echo "$level: removed without a yes"; exit 1; fi
+    online '80x9 c / T r a s h enter ?/5 enter ?1/1 d ?for_good y $ ?deleted_for_good show q' s3cret
+    has "1 deleted for good"
+    for said in 'UID STORE 1 +FLAGS' 'UID EXPUNGE 1$'; do
+        grep -q "$said" "$at/log2" || { echo "$level: no $said"; cat "$at/log2"; exit 1; }
+    done
     online '80x8 $ ?refused show N q' wrong
     has "login refused"
     file 22.77.sos:2,S

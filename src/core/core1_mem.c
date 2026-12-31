@@ -19,22 +19,34 @@ static uint8_t *aligned(void *p) {
     return (uint8_t *)round_up((uintptr_t)p);
 }
 
+#ifdef SOS_TEST_COMMANDS
+uint32_t core1_arena_start = CORE1_ARENA_AT;
+#endif
+
+// The first place at or after p where an arena starts (core1_mem.h).
+static uint8_t *arena_at(void *p) {
+    uintptr_t a = (uintptr_t)p, start = CORE1_ARENA_AT;
+#ifdef SOS_TEST_COMMANDS
+    start = core1_arena_start;
+#endif
+    return (uint8_t *)(a + (start - a) % CORE1_ARENA_WAY);
+}
+
 static bool sram_arena(const core1_mem_want_t *w) {
     return w->arena && w->pool == HEAP_POOL_SRAM;
 }
 
 // What lies in SRAM whatever the arena's pool, in this order.
 static size_t parts(const core1_mem_want_t *w) {
-    return round_up(w->priv) + round_up(w->told) + round_up(w->block);
+    return round_up(w->priv) + round_up(w->told) + round_up(w->stack) + round_up(w->block);
 }
 
 static size_t sram_piece(const core1_mem_want_t *w) {
     return core1_mem_piece(parts(w) + (sram_arena(w) ? w->arena : 0));
 }
 
-// The largest arena in a free piece of n bytes, beside `other` bytes in the same piece.
-static size_t arena_in(size_t n, size_t other) {
-    size_t taken = other + CORE1_MEM_ALIGN;
+// The largest arena in a free piece of n bytes that `taken` bytes go off for the rest and the start's place.
+static size_t arena_in(size_t n, size_t taken) {
     return n > taken ? (n - taken) & ~(size_t)(CORE1_MEM_ALIGN - 1) : 0;
 }
 
@@ -48,15 +60,15 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
         if (largest < piece || free_now < keep + piece) {
             if (most && sram_arena(want) && free_now > keep) {
                 size_t room = free_now - keep < largest ? free_now - keep : largest;
-                *most = arena_in(room, parts(want));
+                *most = arena_in(room, parts(want) + CORE1_MEM_ALIGN);
             }
             return CORE1_MEM_NO_SRAM;
         }
     }
     if (want->arena && want->pool == HEAP_POOL_PSRAM) {
-        if (!heap_psram_top_fits(core1_mem_piece(want->arena))) {
+        if (!heap_psram_top_fits(core1_mem_arena_piece(want->arena))) {
             if (most)
-                *most = arena_in(heap_pool_largest_free(HEAP_POOL_PSRAM), 0);
+                *most = arena_in(heap_pool_largest_free(HEAP_POOL_PSRAM), CORE1_ARENA_WAY);
             return CORE1_MEM_NO_PSRAM;
         }
     }
@@ -70,7 +82,7 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
         return false;
     void *pool = NULL;
     if (want->arena && !sram_arena(want)) {
-        pool = heap_alloc_psram_top(want->tag, core1_mem_piece(want->arena));
+        pool = heap_alloc_psram_top(want->tag, core1_mem_arena_piece(want->arena));
         if (!pool) {
             heap_release(want->tag, sram);
             return false;
@@ -87,13 +99,28 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
         out->told = at;
         at += out->told_len = round_up(want->told);
     }
+    if (want->stack) {
+        out->stack = at;
+        at += out->stack_len = round_up(want->stack);
+    }
     out->block = at;
     out->block_len = round_up(want->block);
     if (want->arena) {
-        out->arena = pool ? aligned(pool) : out->block + out->block_len;
+        out->arena = pool ? arena_at(pool) : out->block + out->block_len;
         out->arena_len = round_up(want->arena);
     }
     return true;
+}
+
+static bool within(uintptr_t p, size_t len, const uint8_t *part, size_t size) {
+    uintptr_t start = (uintptr_t)part;
+    return part && p >= start && p - start <= size && len <= size - (p - start);
+}
+
+bool core1_mem_owns(const core1_mem_t *m, const void *ptr, size_t len) {
+    uintptr_t p = (uintptr_t)ptr;
+    return !len || within(p, len, m->stack, m->stack_len) || within(p, len, m->block, m->block_len) ||
+           within(p, len, m->arena, m->arena_len);
 }
 
 void core1_mem_give(core1_mem_t *m) {
