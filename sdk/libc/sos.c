@@ -276,6 +276,7 @@ int remove(const char *path) {
 
 int getpid(void) { return 1; }          // one program runs at a time
 
+_Static_assert(PATH_MAX == SOS_PATH_MAX + 1, "realpath() fills a buffer of PATH_MAX");
 // Without links, a path's one form is the absolute one without "." and "..".
 char *realpath(const char *path, char *to) {
     struct stat st;

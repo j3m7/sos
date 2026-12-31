@@ -138,6 +138,9 @@ uint64_t walk_dir_size(const walk_t *w);
 // The entry just given was deleted by the caller: a WALK_FILE, or the directory of a WALK_LEAVE.
 void walk_removed(walk_t *w);
 
+// Right after a WALK_ENTER: that directory isn't walked. No WALK_LEAVE for it; the walk goes on after it.
+void walk_prune(walk_t *w);
+
 // Close every directory the walk has open. Safe to call more than once, and on a zeroed walk_t.
 void walk_stop(walk_t *w);
 
