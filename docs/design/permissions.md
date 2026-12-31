@@ -806,7 +806,7 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   directory under `/sys` or `/var/conf` that root leaves writable is writable.
 - **What root chooses to run, and to schedule.** Root may run any executable file, a
   user's included (§7); a root shell says so in one warning line before it runs (`sh`,
-  `lua`) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
+  `lua`, `native`, and `make` for its Makefile and the files that includes) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
   root's or that group or others can write, and goes on (`files_warn_untrusted()`); and a script in root's schedule that someone else can change is a
   way to root (§8.1).
 - **A script in a shared directory** loads the modules someone else puts beside it (§5).

@@ -29,7 +29,7 @@ DESCRIPTION
     tree) gets none: install them with --from as root. It works from any
     shell, an ordinary user's included: /sys is otherwise changed only by
     root, but the source is fixed in the firmware, so the caller can't choose
-    what is written. It needs about 72 KB free on the card for the download.
+    what is written. It needs about 150 KB free on the card for the download.
 
     The archive is a gzipped tar of <topic>.txt files ('tar tzf' lists it).
     'man install' downloads it to the card first and installs nothing until
@@ -101,7 +101,8 @@ DESCRIPTION
     and says which ('man install: busy: tar is running in another shell').
 
 YOUR OWN PAGES
-    Pages you write go in /var/man/<topic>.txt. The directory is root's
+    Pages you write go in /var/man/<topic>.txt, the name in lower case: a
+    file with a capital in its name is no page. The directory is root's
     (0755): root adds pages there, from the shell or over SFTP.
     'man <topic>' looks in /sys/man first, then /var/man, so an installed
     page wins over yours of the same name. 'man' lists yours under 'local

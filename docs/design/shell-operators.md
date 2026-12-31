@@ -75,7 +75,8 @@ because the reader behind it has enough (`tar cf - d | head -c 100`) hasn't, wha
 
 **A question answered "no" is a failure**: `sd format && cp ...` stops there. That goes for every question a
 command asks before it acts, and for an empty password at `sudo`. Ctrl-C at any question ends the whole line, which
-the shell sees to and not each command.
+the shell sees to and not each command. A program or script that is
+killed while it waits for a line has failed, as one killed while it runs: `python check.py && rm -r data` stops there.
 
 **A refusal for want of rights is a failure** and not wrong usage: after `||` the next part runs.
 
@@ -100,9 +101,17 @@ before the question is dropped, as `sudo` does today: a `y` typed during `a` nev
 
 **Elsewhere** the list is one job, built in three places: scripts, cron, `make` and `pkg build` share the code
 that runs a script's line, and the background and `watch` run the list as one job on top of it (`list_job_step()`). In a script, cron,
-`watch` and `make` a question or a full-screen program ends the line, as today. The same goes for a
-list in the background (a command alone there stops until `fg`, as before; a list would need its rest carried along). Each part starts with no failure noted, so
+`watch` and `make` a question or a full-screen program ends the line, as today. Each part starts with no failure noted, so
 `false || true &` ends as done and not as failed.
+
+**A question in a background list** waits for `fg`, as that of a command alone does, and the list goes on after the answer. The
+job keeps the part, its words and the rest of the line, and puts a question of its own in the part's place (`list_answer()`),
+so that for everything else it is a job that asked as it ended. The answer goes to the part in the
+part's context, with the rights the question was asked with, and the next part starts with its own: after
+`sudo a && b &` the answer to a's question acts as root, however late it comes, and b is the user's. Ctrl-C, `kill`, a
+logout and another shell's take-over end the whole line. When the connection goes, a question of root's ends with
+its line (sudo.md §5.3), and the user's own waits. If the program that asked is killed, its part has failed: `|| c` runs. A full-screen
+program still ends such a list.
 
 - A script stops at the first failure (decision 3). That holds inside a list too: a part that fails before a `;`
   stops it. If not, `cd /nosuch; rm *` would delete in the wrong directory. `||` allows a failure,
@@ -120,11 +129,13 @@ list in the background (a command alone there stops until `fg`, as before; a lis
 happens when that part starts, so `a && sudo b` works. A wrong or empty password is a failure of that
 part: `|| b` and `; b` run, as on Linux; Ctrl-C at the question ends the whole line. For a list that is all root's: `sudo sh <file>`.
 One difference stays as it is today: the `|`, `>` and `2>` of a `sudo` part are root's too, so `sudo a > f` can
-overwrite a file that Linux would refuse to.
+overwrite a file that Linux would refuse to. A `~` is the home of whoever typed the line in
+every part, also with `&` and under `watch`.
 
 **The file of a `>`** is opened just before the command starts, once the whole line is known to be right. An unknown
 command or a wrong pipe still leaves the file as it was. A command that then refuses to run
-leaves it empty, as on Linux; one refused for want of rights leaves it as it was.
+leaves it empty, as on Linux; one that the shell refuses before it starts (no rights, settings that can't be saved,
+`sudo cd`) leaves it as it was.
 
 **The locked console** goes on seeing the raw line and refuses it whole.
 
@@ -143,7 +154,8 @@ a file for `2>` that can't be opened), `^C`, notices of jobs, questions, and mes
 The messages that were printed as output have moved: the usage lines of `grep`, `head`, `tail`, `wc` and `tee`,
 those of `sd` and `edit`, "unknown command" under `watch`, and what a cancelled question says. `tools/lint-messages.py`
 keeps it so. A check's result ("not served", "differ") is output, bad news or not.
-A Lua script's `io.stderr` is the same as its output today, and it gets its own way here.
+What a program writes to its error output is a message too: `io.stderr` in Lua, `sys.stderr` in Python, file 2 in a native
+program. It shares one buffer with the output, which holds only one of the two at a time, so the order is kept.
 
 `/dev/null` isn't a file on the card. The name is understood after `>`, `>>`, `2>` and `2>>`, and nowhere
 else: `cat /dev/null` says "no such file".

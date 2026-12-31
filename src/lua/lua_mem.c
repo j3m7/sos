@@ -37,23 +37,20 @@ static size_t fit(size_t n) {
     return ((n + head + align() - 1) & ~(align() - 1)) - head;
 }
 
-// The float conversions' state and reserve, next; a host build has none (it uses its C library).
-#pragma weak lua_fp_size
-static size_t fp_size(void) {
-    return lua_fp_size ? (lua_fp_size() + 7) & ~(size_t)7 : 0;
-}
 #else
 static size_t ctl_size(void) {
-    return 0;
-}
-
-static size_t fp_size(void) {
     return 0;
 }
 
 // heap_free() is core/heap.c's on the board; a host build without heap.c has no reserve to keep.
 #pragma weak heap_free
 #endif
+
+// The float conversions' memory (lua_fp.h), next; a host build has none (it uses its C library).
+#pragma weak lua_fp_size
+static size_t fp_size(void) {
+    return lua_fp_size ? (lua_fp_size() + 7) & ~(size_t)7 : 0;
+}
 
 core1_mem_want_t lua_mem_want(uint32_t limit, bool psram) {
     return script_mem_want((core1_mem_want_t){

@@ -674,10 +674,15 @@ add_test(NAME openfiles COMMAND test_openfiles)
 
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
-add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
 target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_load COMMAND test_native_load)
+# ... and an ELF file's (src/native/load_elf.c, docs/design/program-file.md).
+add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+target_include_directories(test_native_elf PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_native_elf PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+add_test(NAME native_elf COMMAND test_native_elf)
 find_program(ARM_GCC_EXE arm-none-eabi-gcc)
 if (ARM_GCC_EXE)
     add_test(NAME native_fix_alone COMMAND ${CMAKE_COMMAND} -DGCC=${ARM_GCC_EXE} -DROOT=${SOS_ROOT}
@@ -698,7 +703,7 @@ target_include_directories(test_native_run PRIVATE ${SOS_ROOT}/src)
 add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
 add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
@@ -712,7 +717,7 @@ add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
 set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
@@ -731,10 +736,12 @@ find_program(GNU_MAKE NAMES gmake make REQUIRED)
 add_executable(test_make test_make.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_make PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_make PRIVATE _GNU_SOURCE GNU_MAKE="${GNU_MAKE}")
+target_link_options(test_make PRIVATE -Wl,--wrap=mk_new,--wrap=mk_free)     # to read what a run has counted
 sos_split_test(make test_make projects=projects random=random_projects patterns=random_patterns
                included=random_included refused=refused)
 # ... and the card's side of it, through the file layer over its card in memory (over ext4 as its twin).
 add_executable(test_make_fs test_make_fs.c ${SOS_ROOT}/src/make/make_fs.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/untrusted.c
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_make_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME make_fs COMMAND test_make_fs)
@@ -1288,6 +1295,8 @@ if (BASH_EXE)
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
     # tools/link-orders.py: the orders' lines, equal places from a map, the verdicts, what stops a run.
     add_test(NAME link_orders COMMAND python3 ${SOS_ROOT}/tools/test/link-orders-test.py)
+    # tools/hot-code.py: the groups' sizes against the recorded ones, what a profile says about them.
+    add_test(NAME hot_code_report COMMAND python3 ${SOS_ROOT}/tools/test/hot-code-test.py)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
@@ -2447,7 +2456,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_compile_definitions(lua_core1_coro PRIVATE SOS_LUA_COROLIB STRCACHE_N=1 STRCACHE_M=1)
     target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
     file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
-    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
+    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_heap|fp_pool)\\.c$")   # core 0's; newlib's
     foreach (t test_lua_core1 test_lua_core1_statics)   # the same again as on the Pico 2 W: the mailbox in statics
         add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
             $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
@@ -3305,6 +3314,15 @@ sos_fuzz_use(irc_conf INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
+sos_fuzz(globexp ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/glob.c
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/options.c fuzz/heap_fail.c)
+sos_fuzz(complete ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c)
+# Whole sessions in the shell of test_shell_line.c, with its sources but for the heap's.
+get_target_property(SHELL_LINE_SRC test_shell_line SOURCES)
+list(REMOVE_ITEM SHELL_LINE_SRC test_shell_line.c ${SOS_ROOT}/src/core/heaptag.c)
+sos_fuzz(shell ${SHELL_LINE_SRC} fuzz/heap_fail.c)
+sos_fuzz_use(shell INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK -Wl,--wrap=heap_zalloc_in)
 sos_fuzz(mail_folder ${SOS_ROOT}/apps/mail/proto/folder.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
@@ -3378,7 +3396,8 @@ sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.
 sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
-sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
 sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
@@ -3541,6 +3560,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_write_wait test_sshd_write_wait.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_write_wait PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_write_wait COMMAND test_sshd_write_wait)
+    # A command's messages on SSH's second stream (docs/design/ssh-exec.md).
+    add_executable(test_sshd_err test_sshd_err.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_err PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_err COMMAND test_sshd_err)
     # The poll flags a session only while a send is stalled (#1225): idle sessions get no work.
     add_executable(test_sshd_poll test_sshd_poll.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_poll PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3558,7 +3581,7 @@ if (TARGET wolfssh_host)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_wolfssh_psram
              test_sftp_readdir_wolfssh test_sftp_long_wolfssh test_sftp_no_memory
-             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
+             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_err test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
@@ -3857,7 +3880,7 @@ endforeach()
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
 foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
-          test_sftp_fs test_sshd_authlog test_sshd_write_wait
+          test_sftp_fs test_sshd_authlog test_sshd_write_wait test_sshd_err
           test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -3894,6 +3917,7 @@ target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_err PRIVATE stub_shell_waits.c)
 target_sources(test_sums PRIVATE stub_shell_waits.c)
 target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)

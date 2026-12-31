@@ -54,6 +54,7 @@ typedef struct {
     size_t priv;            // bytes for the runner and core 0 alone; 0: none
     size_t told;            // bytes core 0 writes and the task reads; 0: none
     size_t stack;           // bytes of a stack of its own; 0: it runs on core 1's
+    bool stack_psram;       // it is in PSRAM, right below the arena, which must be there too: slower, and SRAM is spared
     size_t block;           // bytes of SRAM the task writes, shared with core 0
     size_t arena;           // bytes of arena; 0: none
     heap_pool_t pool;       // the arena's pool; in SRAM it is one piece with the block

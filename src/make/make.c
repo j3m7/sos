@@ -33,7 +33,7 @@ typedef struct clean {
     char path[SCRIPT_PATH_MAX];
 } clean_t;
 
-typedef enum { AT_READ, AT_WAIT, AT_WALK, AT_CHECK, AT_RECIPE, AT_CLEAN } at_t;
+typedef enum { AT_READ, AT_INCLUDED, AT_WAIT, AT_WALK, AT_CHECK, AT_RECIPE, AT_CLEAN } at_t;
 
 typedef struct make {
     struct make *live_next;
@@ -46,6 +46,8 @@ typedef struct make {
     char *text;                         // the Makefile while it is read
     char *included;                     // ... and the file it includes
     mk_file_t *self;                    // ... and as a file
+    const mk_name_t *made;              // the included file to look for a rule for next
+    bool untrusted;                     // root was warned of one of the files
     clean_t *clean;
     at_t at;
     bool dry, all;                      // -n, -B
@@ -227,10 +229,12 @@ static void search_begin(make_t *j) {
     j->pat_chain = j->chain = NULL;
 }
 
-static bool needs(const mk_file_t *f, const mk_file_t *d) {
-    for (const mk_dep_t *x = f->deps; x; x = x->next)
+static bool needs(make_t *j, const mk_file_t *f, const mk_file_t *d) {
+    for (const mk_dep_t *x = f->deps; x; x = x->next) {
+        mk_worked(j->mk, MK_WORK_NODE);
         if (x->file == d)
             return true;
+    }
     return false;
 }
 
@@ -242,7 +246,7 @@ static bool search_step(shell_t *sh, make_t *j, mk_file_t *f, bool *done) {
     *done = !p;
     if (!p)
         return true;
-    size_t stem = mk_stem(p, f->name);
+    size_t stem = mk_stem(j->mk, p, f->name);
     bool fits = stem != 0;
     if (fits && j->pat_dep) {
         fits = mk_dep_name(p, j->pat_dep, f->name, name, sizeof(name));
@@ -253,10 +257,10 @@ static bool search_step(shell_t *sh, make_t *j, mk_file_t *f, bool *done) {
             if (!d->target && !d->looked && !look(sh, j, d))
                 return end(sh, j, true);
             // One that f's own rules name is made for f in any case.
-            if (!d->target && !d->exists && !needs(f, d)) {
+            if (!d->target && !d->exists && !needs(j, f, d)) {
                 bool made = false;
                 for (const mk_pattern_t *q = mk_patterns(j->mk); q && !made; q = q->next)
-                    made = q != p && mk_stem(q, d->name);
+                    made = q != p && mk_stem(j->mk, q, d->name);
                 if (made)
                     j->pat_chain = d->name;
                 fits = d->mentioned || made;
@@ -287,16 +291,18 @@ static bool search_step(shell_t *sh, make_t *j, mk_file_t *f, bool *done) {
 
 // A rule without a recipe is right for a name that stands for others (`all: prog`), but one like
 // `main.o: main.c` leaves the recipe to GNU make's own rules, which this make hasn't.
-static bool wants_built_in(const mk_file_t *f) {
+static bool wants_built_in(make_t *j, const mk_file_t *f) {
     size_t n = strlen(f->name);
     if (n > 2 && !strcmp(f->name + n - 2, ".o"))
         return true;
     const char *slash = strrchr(f->name, '/'), *dot = strrchr(f->name, '.');
     size_t stem = dot && dot != f->name && (!slash || dot > slash + 1) ? (size_t)(dot - f->name) : n;
-    for (const mk_dep_t *d = f->deps; d; d = d->next)
+    for (const mk_dep_t *d = f->deps; d; d = d->next) {
+        mk_worked(j->mk, MK_WORK_NODE + stem);
         if (d->file != f && !strncmp(d->file->name, f->name, stem) && d->file->name[stem] == '.' &&
             !strchr(d->file->name + stem, '/'))
             return true;
+    }
     return false;
 }
 
@@ -329,7 +335,7 @@ static bool search_end(shell_t *sh, make_t *j, mk_file_t *f) {
             shell_eprintf(sh, "make: no rule makes %s\n", f->name);
         return end(sh, j, true);
     }
-    if (!p && f->target && wants_built_in(f)) {
+    if (!p && f->target && wants_built_in(j, f)) {
         shell_eprintf(sh, "make: %s:%u: %s has no recipe, and this make has no rules of its own\n",
                       f->from ? f->from : j->file, f->line, f->name);
         return end(sh, j, true);
@@ -339,11 +345,12 @@ static bool search_end(shell_t *sh, make_t *j, mk_file_t *f) {
     return true;
 }
 
-static bool must_make(const make_t *j, const mk_file_t *f) {
+static bool must_make(make_t *j, const mk_file_t *f) {
     if (j->all || f->phony || !f->exists)
         return true;
     for (const mk_dep_t *d = f->deps; d; d = d->next) {
         const mk_file_t *x = d->file;
+        mk_worked(j->mk, MK_WORK_NODE);
         // Made in this run and of the same moment as f: later than f all the same.
         if (!x->exists || fs_time_after(x->mtime, f->mtime) || (x->changed && fs_time_same(x->mtime, f->mtime)))
             return true;
@@ -450,7 +457,8 @@ static bool check_step(shell_t *sh, make_t *j) {
 }
 
 static bool walk(shell_t *sh, make_t *j) {
-    for (int i = 0; i < LOOKS; i++) {
+    unsigned from = mk_work(j->mk);
+    for (int i = 0; i < LOOKS && mk_work(j->mk) - from < MK_WORK_STEP; i++) {
         mk_file_t *f = j->cur;
         if (!f) {
             if (j->goal >= j->ngoals)
@@ -475,8 +483,8 @@ static bool walk(shell_t *sh, make_t *j) {
                 return false;
             continue;
         }
-        while (f->at && f->at->file->state == ST_DONE)
-            f->at = f->at->next;
+        for (; f->at && f->at->file->state == ST_DONE; f->at = f->at->next)
+            mk_worked(j->mk, MK_WORK_NODE);
         if (f->at) {
             mk_file_t *d = f->at->file;
             if (d->state != ST_NEW) {
@@ -531,6 +539,7 @@ static bool line_result(shell_t *sh, make_t *j, shell_sub_result_t r) {
             return recipe_failed(sh, j, "failed");
         shell_eprintf(sh, "make: %s:%u: %s: failed, ignored\n", j->file, j->line, j->cur->name);
         return true;
+    case SHELL_SUB_WAITS:                   // (never here)
     case SHELL_SUB_ASKED:
         return recipe_failed(sh, j, "asks a question");
     case SHELL_SUB_SCREEN:
@@ -606,13 +615,19 @@ static bool add_goal(make_t *j, mk_file_t *f) {
     return true;
 }
 
+// The file at j->path, a Makefile or one it includes. Root is told once when others can change what it runs.
+static const char *load(shell_t *sh, make_t *j, char **text, size_t *len) {
+    j->untrusted = j->untrusted || j->fs->warn(sh, j->path);
+    return j->fs->load(j->who, j->path, MK_TEXT_MAX, text, len);
+}
+
 // The file `-include` wants next, handed to the reader.
 static bool include_step(shell_t *sh, make_t *j) {
     const char *name = mk_wants(j->mk), *why;
     make_stat_t st;
     size_t len = 0;
     if (look_at(j, name, &st, &why) && st.exists)
-        why = st.is_file ? j->fs->load(j->who, j->path, MK_TEXT_MAX, &j->included, &len) : "not a file";
+        why = st.is_file ? load(sh, j, &j->included, &len) : "not a file";
     if (why) {
         shell_eprintf(sh, "make: %s: %s\n", name, why);
         return end(sh, j, true);
@@ -621,12 +636,36 @@ static bool include_step(shell_t *sh, make_t *j) {
 }
 
 // Does a rule make the file `name`? GNU make would run it for a file it reads, and begin anew.
-static bool has_rule(const make_t *j, const char *name) {
-    const mk_file_t *f = mk_find(j->mk, name);
+static bool has_rule(make_t *j, const mk_file_t *f, const char *name) {
     bool made = f && f->target;
     for (const mk_pattern_t *p = mk_patterns(j->mk); p && !made; p = p->next)
-        made = mk_stem(p, name) != 0;
+        made = mk_stem(j->mk, p, name) != 0;
     return made;
+}
+
+// All is read: no rule may make an included file. Some of them a pass.
+static bool included_step(shell_t *sh, make_t *j) {
+    shell_job_ready(sh);
+    for (unsigned from = mk_work(j->mk); j->made; j->made = j->made->next) {
+        if (mk_work(j->mk) - from >= MK_WORK_STEP)
+            return true;
+        mk_worked(j->mk, MK_WORK_NODE);
+        mk_file_t *f = mk_find(j->mk, j->made->text);
+        if (f && f->seen)
+            continue;
+        if (f)
+            f->seen = true;
+        if (has_rule(j, f, j->made->text)) {
+            shell_eprintf(sh, "make: %s: a rule that makes an included file isn't known here\n", j->made->text);
+            return end(sh, j, true);
+        }
+    }
+    if (!j->ngoals && !add_goal(j, mk_first(j->mk))) {
+        shell_eprintf(sh, "make: %s: no target in it\n", j->file);
+        return end(sh, j, true);
+    }
+    j->at = AT_WAIT;
+    return true;
 }
 
 static bool read_step(shell_t *sh, make_t *j) {
@@ -646,20 +685,13 @@ static bool read_step(shell_t *sh, make_t *j) {
         return true;
     heap_release(HEAP_SHELL, j->text);
     j->text = NULL;
-    const mk_name_t *made = mk_included(j->mk);
-    while (made && !has_rule(j, made->text))
-        made = made->next;
-    if (has_rule(j, j->self->name))
+    if (has_rule(j, j->self, j->self->name)) {
         shell_eprintf(sh, "make: %s: a rule that makes the Makefile itself isn't known here\n", j->file);
-    else if (made)
-        shell_eprintf(sh, "make: %s: a rule that makes an included file isn't known here\n", made->text);
-    else if (!j->ngoals && !add_goal(j, mk_first(j->mk)))
-        shell_eprintf(sh, "make: %s: no target in it\n", j->file);
-    else {
-        j->at = AT_WAIT;
-        return true;
+        return end(sh, j, true);
     }
-    return end(sh, j, true);
+    j->made = mk_included(j->mk);
+    j->at = AT_INCLUDED;
+    return true;
 }
 
 static bool make_step(shell_t *sh, void *arg, bool cancel) {
@@ -688,6 +720,8 @@ static bool make_step(shell_t *sh, void *arg, bool cancel) {
     switch (j->at) {
     case AT_READ:
         return read_step(sh, j);
+    case AT_INCLUDED:
+        return included_step(sh, j);
     case AT_CHECK:
         return check_step(sh, j);
     case AT_WAIT:                               // for what the last run left
@@ -825,7 +859,7 @@ void make_command(shell_t *sh, int argc, char **argv, const make_fs_t *fs) {
     const char *why = find_makefile(j, file);
     size_t len = 0;
     if (!why)
-        why = fs->load(j->who, j->path, MK_TEXT_MAX, &j->text, &len);
+        why = load(sh, j, &j->text, &len);
     if (!why && !(j->self = mk_file(j->mk, file ? file : j->file)))
         why = "out of memory";
     if (why) {

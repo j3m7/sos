@@ -1,0 +1,6 @@
+0rm *.txt b/*
+a.txt
+b.txt
+b/c
+b/d/
+z

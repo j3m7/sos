@@ -47,7 +47,12 @@ static bool stop_asked(void) { return the_told.stop; }
 static void ask_stop(bool on) { the_told.stop = core1_task.stop = on; }     // (core1_room() is as on the Pico 2 W here)
 static uint32_t beats(void) { return the_own.beats; }
 static uint32_t waits(void) { return asked; }
-static bool waits_for(uint8_t what) { return what != CORE1_WAIT_OUTPUT || script_out_head - script_out_tail == SCRIPT_OUT_SIZE; }
+// For room: the ring is full, or holds the other stream's text. A prompt with no line to run waits for a line.
+static bool waits_for(uint8_t what) {
+    bool prompt = script_job.repl && script_left.repl_done == script_job.repl_seq;
+    uint32_t used = script_out_head - script_out_tail;
+    return what != CORE1_WAIT_OUTPUT || used == SCRIPT_OUT_SIZE || (used && !prompt);
+}
 #else
 script_told_t script_told_static;
 #define the_own  script_own_static
@@ -180,7 +185,7 @@ static void drain(void) {
     char s[SCRIPT_OUT_SIZE];
     for (uint32_t i = 0; i < used; i++)
         s[i] = script_job.out[(script_out_tail + i) % SCRIPT_OUT_SIZE];
-    line("output ");
+    line(script_out_err ? "messages " : "output ");
     bytes_to(s, used, sizeof(s));
     out_open = true;
     script_out_tail += used;

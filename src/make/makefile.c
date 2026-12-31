@@ -13,7 +13,8 @@
 
 #define CHUNK 4096u
 #define BUCKETS 128u
-#define WORK_MAX 4000u                  // mk_work() for one line: `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
+#define FILE_BUCKETS 512u
+#define WORK_VAR 1024u                  // a variable, in bytes of mk_work(): `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
 #define READ_LINES 32                   // lines read in one pass
 
 typedef struct chunk {
@@ -23,7 +24,9 @@ typedef struct chunk {
 
 typedef struct var {
     struct var *next;
+    uint32_t hash;
     const char *name, *value;
+    size_t name_n, value_n;
     bool now;                           // `:=`: the value is expanded already
     bool fixed;                         // the command line's
     bool busy;                          // being expanded
@@ -33,12 +36,13 @@ struct mk {
     chunk_t *chunks;
     size_t kept;
     var_t *vars[BUCKETS];
-    mk_file_t *hash[BUCKETS];
+    mk_file_t *hash[FILE_BUCKETS];
     mk_file_t *first;
     mk_pattern_t *patterns, *patterns_last;
     char *out;                          // what is being expanded
     size_t out_len, out_cap;
     unsigned work, line_work;           // mk_work(), and where this line's began
+    unsigned line_most;                 // ... and how much it may be
     unsigned mark;
     char *in, *stop;                    // the text still to be read
     unsigned next_line;
@@ -77,11 +81,11 @@ unsigned mk_why_line(const mk_t *mk) {
     return mk->line;
 }
 
-static unsigned bucket(const char *s, size_t n) {
+static uint32_t hash_of(const char *s, size_t n) {
     uint32_t h = 2166136261u;
     for (; n; s++, n--)
         h = (h ^ (unsigned char)*s) * 16777619u;
-    return h % BUCKETS;
+    return h;
 }
 
 // --- memory -------------------------------------------------------------------------------------
@@ -121,8 +125,8 @@ mk_t *mk_new(void) {
         mk_free(mk);
         return NULL;
     }
-    *cc = (var_t){.name = "CC", .value = "cc", .now = true};
-    mk->vars[bucket("CC", 2)] = cc;
+    *cc = (var_t){.hash = hash_of("CC", 2), .name = "CC", .name_n = 2, .value = "cc", .value_n = 2, .now = true};
+    mk->vars[cc->hash % BUCKETS] = cc;
     return mk;
 }
 
@@ -149,13 +153,23 @@ static bool blank(char c) {
     return c == ' ' || c == '\t';
 }
 
+// Loops over text or a list that a Makefile makes longer count here, before they run where they can.
 static bool work(mk_t *mk, size_t n) {
     mk->work += (unsigned)n;
-    return mk->work - mk->line_work <= WORK_MAX || fail(mk, "too many variables in variables");
+    return mk->work - mk->line_work <= mk->line_most || fail(mk, "too many variables and names for one line");
+}
+
+static void work_from_here(mk_t *mk, unsigned most) {
+    mk->line_work = mk->work;
+    mk->line_most = most;
 }
 
 unsigned mk_work(const mk_t *mk) {
     return mk->work;
+}
+
+void mk_worked(mk_t *mk, size_t n) {
+    mk->work += (unsigned)n;
 }
 
 static bool put(mk_t *mk, const char *s, size_t n) {
@@ -178,13 +192,19 @@ static bool put(mk_t *mk, const char *s, size_t n) {
         memcpy(mk->out + mk->out_len, s, n);
     mk->out_len += n;
     mk->out[mk->out_len] = '\0';
-    return work(mk, n / 32);
+    return work(mk, n);
 }
 
-static var_t *var_find(const mk_t *mk, const char *name, size_t n) {
-    for (var_t *v = mk->vars[bucket(name, n)]; v; v = v->next)
-        if (strlen(v->name) == n && !memcmp(v->name, name, n))
+static var_t *var_find(mk_t *mk, const char *name, size_t n, uint32_t hash) {
+    mk->work += (unsigned)n;
+    for (var_t *v = mk->vars[hash % BUCKETS]; v; v = v->next) {
+        mk->work += MK_WORK_NODE;
+        if (v->hash != hash || v->name_n != n)
+            continue;
+        mk->work += (unsigned)n;
+        if (!memcmp(v->name, name, n))
             return v;
+    }
     return NULL;
 }
 
@@ -201,11 +221,11 @@ static bool automatic(mk_t *mk, char c) {
     for (const mk_dep_t *d = first; d; d = d->next) {
         if (c == '<')
             return put(mk, d->file->name, strlen(d->file->name));
+        if (!work(mk, MK_WORK_NODE))
+            return false;
         if (d->file->mark == mk->mark)
             continue;
         d->file->mark = mk->mark;
-        if (!work(mk, 1))
-            return false;
         if ((d != first && !put(mk, " ", 1)) || !put(mk, d->file->name, strlen(d->file->name)))
             return false;
     }
@@ -216,6 +236,8 @@ static bool automatic(mk_t *mk, char c) {
 static bool new_endings(mk_t *mk, size_t start, const char *from, size_t from_n, const char *to,
                         size_t to_n) {
     size_t n = mk->out_len - start;
+    if (!work(mk, 2 * n))
+        return false;
     char *was = heap_alloc_reserved_in(HEAP_SHELL, HEAP_BULK, n + 1);
     if (!was)
         return fail(mk, "out of memory");
@@ -244,6 +266,8 @@ static bool new_endings(mk_t *mk, size_t start, const char *from, size_t from_n,
 static bool reference(mk_t *mk, const char *s, size_t n, unsigned depth) {
     if (n == 1 && strchr("@<^", *s))
         return automatic(mk, *s);
+    if (!work(mk, WORK_VAR + n))
+        return false;
     size_t name = 0;
     while (name < n && name_char(s[name]))
         name++;
@@ -258,18 +282,16 @@ static bool reference(mk_t *mk, const char *s, size_t n, unsigned depth) {
             memchr(from, ' ', (size_t)(s + n - from)) || memchr(to + 1, '=', (size_t)(s + n - to - 1)))
             return fail(mk, "$(%.*s): after the : only endings, as in $(NAME:.a=.b)", shown, s);
     }
-    var_t *v = var_find(mk, s, name);
+    var_t *v = var_find(mk, s, name, hash_of(s, name));
     if (!v)
         return fail(mk, "%.*s isn't set", name > 40 ? 40 : (int)name, s);
     if (v->busy)
         return fail(mk, "%.40s refers to itself", v->name);
-    if (!work(mk, 1))
-        return false;
     if (depth >= MK_DEPTH_MAX)
         return fail(mk, "%.40s: too many variables in variables", v->name);
     size_t start = mk->out_len;
     v->busy = true;
-    bool ok = v->now ? put(mk, v->value, strlen(v->value)) : expand(mk, v->value, strlen(v->value), depth + 1);
+    bool ok = v->now ? put(mk, v->value, v->value_n) : expand(mk, v->value, v->value_n, depth + 1);
     v->busy = false;
     return ok && (!from || new_endings(mk, start, from, (size_t)(to - from), to + 1, (size_t)(s + n - to - 1)));
 }
@@ -277,6 +299,8 @@ static bool reference(mk_t *mk, const char *s, size_t n, unsigned depth) {
 // Adds `s`, expanded, to the output.
 static bool expand(mk_t *mk, const char *s, size_t n, unsigned depth) {
     const char *end = s + n;
+    if (!work(mk, n))
+        return false;
     while (s < end) {
         const char *d = memchr(s, '$', (size_t)(end - s));
         if (!put(mk, s, (size_t)((d ? d : end) - s)))
@@ -310,7 +334,7 @@ static bool expand(mk_t *mk, const char *s, size_t n, unsigned depth) {
 
 static char *expanded(mk_t *mk, const char *s, size_t n) {
     mk->out_len = 0;
-    mk->line_work = mk->work;
+    work_from_here(mk, MK_WORK_LINE);
     return put(mk, "", 0) && expand(mk, s, n, 0) ? mk->out : NULL;
 }
 
@@ -347,21 +371,25 @@ static bool assign(mk_t *mk, const char *name, size_t n, const char *value, bool
                     name);
     if (now && !(value = expanded(mk, value, strlen(value))))
         return false;
-    var_t *v = var_find(mk, name, n);
+    const uint32_t hash = hash_of(name, n);
+    var_t *v = var_find(mk, name, n, hash);
     if (v && v->fixed && !fixed)
         return true;
-    const char *kept = keep_text(mk, value, strlen(value));
+    const size_t value_n = strlen(value);
+    const char *kept = keep_text(mk, value, value_n);
     if (!kept)
         return false;
     if (!v) {
         v = keep(mk, sizeof(*v));
         if (!v || !(v->name = keep_text(mk, name, n)))
             return false;
-        unsigned b = bucket(name, n);
-        v->next = mk->vars[b];
-        mk->vars[b] = v;
+        v->hash = hash;
+        v->name_n = n;
+        v->next = mk->vars[hash % BUCKETS];
+        mk->vars[hash % BUCKETS] = v;
     }
     v->value = kept;
+    v->value_n = value_n;
     v->now = now;
     v->fixed = fixed;
     return true;
@@ -394,25 +422,38 @@ static const char *plain_name(const char *name) {
     return name;
 }
 
-mk_file_t *mk_find(const mk_t *mk, const char *name) {
-    name = plain_name(name);
-    for (mk_file_t *f = mk->hash[bucket(name, strlen(name))]; f; f = f->hash_next)
+static mk_file_t *file_find(mk_t *mk, const char *name, size_t n, uint32_t hash) {
+    mk->work += (unsigned)n;
+    for (mk_file_t *f = mk->hash[hash % FILE_BUCKETS]; f; f = f->hash_next) {
+        mk->work += MK_WORK_NODE;
+        if (f->hash != hash)
+            continue;
+        mk->work += (unsigned)n;
         if (!strcmp(f->name, name))
             return f;
+    }
     return NULL;
 }
 
+mk_file_t *mk_find(mk_t *mk, const char *name) {
+    name = plain_name(name);
+    const size_t n = strlen(name);
+    return file_find(mk, name, n, hash_of(name, n));
+}
+
 mk_file_t *mk_file(mk_t *mk, const char *name) {
-    mk_file_t *f = mk_find(mk, name);
+    name = plain_name(name);
+    const size_t n = strlen(name);
+    const uint32_t hash = hash_of(name, n);
+    mk_file_t *f = file_find(mk, name, n, hash);
     if (f)
         return f;
-    name = plain_name(name);
     f = keep(mk, sizeof(*f));
-    if (!f || !(f->name = keep_text(mk, name, strlen(name))))
+    if (!f || !(f->name = keep_text(mk, name, n)))
         return NULL;
-    unsigned b = bucket(name, strlen(name));
-    f->hash_next = mk->hash[b];
-    mk->hash[b] = f;
+    f->hash = hash;
+    f->hash_next = mk->hash[hash % FILE_BUCKETS];
+    mk->hash[hash % FILE_BUCKETS] = f;
     return f;
 }
 
@@ -440,9 +481,10 @@ static bool stem_of(const mk_pattern_t *p, const char *part, size_t *stem) {
     return true;
 }
 
-size_t mk_stem(const mk_pattern_t *p, const char *name) {
+size_t mk_stem(mk_t *mk, const mk_pattern_t *p, const char *name) {
     const char *part = matched_part(p, name);
     size_t n;
+    mk->work += (unsigned)(2 * MK_WORK_NODE + (size_t)(part - name) + strlen(part));
     // Nothing for the % is a fit only with a directory before it, as GNU make has it.
     return stem_of(p, part, &n) ? n + (size_t)(part - name) : 0;
 }
@@ -466,7 +508,7 @@ bool mk_dep_name(const mk_pattern_t *p, const mk_name_t *dep, const char *name, 
 
 static bool add_dep(mk_t *mk, mk_dep_t ***end, const char *name) {
     mk_dep_t *d = keep(mk, sizeof(*d));
-    if (!d || !(d->file = mk_file(mk, name)))
+    if (!d || !(d->file = mk_file(mk, name)) || !work(mk, MK_WORK_NODE))
         return false;
     **end = d;
     *end = &d->next;
@@ -476,6 +518,7 @@ static bool add_dep(mk_t *mk, mk_dep_t ***end, const char *name) {
 bool mk_apply(mk_t *mk, const mk_pattern_t *p, mk_file_t *f) {
     char name[MK_NAME_MAX + 1];
     mk_dep_t *deps = NULL, **end = &deps;
+    work_from_here(mk, MK_WORK_RULE);
     for (const mk_name_t *d = p->deps; d; d = d->next) {
         mk->line = p->line;
         if (!mk_dep_name(p, d, f->name, name, sizeof(name)))
@@ -524,7 +567,7 @@ static bool names(mk_t *mk, char *text, mk_name_t **list) {
         // `.d` files name the same headers again and again: one text for all.
         const mk_file_t *f = mk_find(mk, name);
         *w = (mk_name_t){.text = f ? f->name : keep_text(mk, name, strlen(name))};
-        if (!w->text)
+        if (!w->text || !work(mk, MK_WORK_NODE + n))
             return false;
         *list = w;
         list = &w->next;
@@ -549,8 +592,13 @@ static bool record_pattern(mk_t *mk) {
         return fail(mk, "a pattern rule without a recipe");
     for (const mk_pattern_t *q = mk->patterns; q; q = q->next) {
         const mk_name_t *a = q->deps, *b = mk->deps;
-        while (a && b && !strcmp(a->text, b->text))
+        if (!work(mk, MK_WORK_NODE))
+            return false;
+        while (a && b && !strcmp(a->text, b->text)) {
+            if (!work(mk, MK_WORK_NODE + strlen(a->text)))
+                return false;
             a = a->next, b = b->next;
+        }
         if (!a && !b && !strcmp(q->target, mk->targets->text))
             return fail(mk, "line %u has a rule for the same pattern", q->line);
     }
@@ -609,6 +657,7 @@ static bool record(mk_t *mk) {
     if (!mk->rule || !mk->targets)              // (a rule has a target: read_rule())
         return true;
     mk->rule = false;
+    work_from_here(mk, MK_WORK_RULE);
     unsigned at = mk->line;
     mk->line = mk->rule_line;                   // what is wrong is the rule
     bool pattern = false, plain = false;
@@ -627,7 +676,7 @@ static bool record(mk_t *mk) {
             return fail(mk, ".PHONY stands alone, without a recipe");
         for (const mk_name_t *d = mk->deps; d; d = d->next) {
             mk_file_t *f = mk_file(mk, d->text);
-            if (!f)
+            if (!f || !work(mk, MK_WORK_NODE))
                 return false;
             f->phony = f->target = f->mentioned = true;
         }
@@ -648,11 +697,13 @@ static bool record(mk_t *mk) {
     return true;
 }
 
-// The end of `$(...)` or `${...}` at `p`, or `p` itself.
-static char *past_reference(char *p) {
+// The end of `$(...)` or `${...}` at `p`, or `p` itself; NULL, and said, for one without an end.
+static char *past_reference(mk_t *mk, char *p) {
     if (p[0] == '$' && (p[1] == '(' || p[1] == '{')) {
         char *e = strchr(p, p[1] == '(' ? ')' : '}');
-        return e ? e : p;
+        if (!e)
+            fail(mk, "$%c without its %c", p[1], p[1] == '(' ? ')' : '}');
+        return e;
     }
     return p[0] == '$' && p[1] ? p + 1 : p;
 }
@@ -675,7 +726,8 @@ static bool read_rule(mk_t *mk, char *line, char *colon) {
         return fail(mk, "&: rules aren't known here");
     *colon = '\0';
     for (char *p = colon + 1; *p; p++) {
-        p = past_reference(p);
+        if (!(p = past_reference(mk, p)))
+            return false;
         if (*p == '=')
             return fail(mk, "a variable for one target isn't known here");
         if (*p == ';')
@@ -714,7 +766,7 @@ static bool read_include(mk_t *mk, char *text) {
         if (strchr(w->text, '%'))
             return fail(mk, "%.40s: a %% in a file's name", w->text);
         mk_file_t *f = mk_file(mk, w->text);
-        if (!f)
+        if (!f || !work(mk, MK_WORK_NODE))
             return false;
         f->mentioned = true;                    // there or not
     }
@@ -745,7 +797,9 @@ static bool read_statement(mk_t *mk, char *line) {
     if (directive(line, word))
         return fail(mk, "%.*s isn't known here", (int)word, line);
     for (char *p = line; *p; p++) {
-        char *q = past_reference(p);
+        char *q = past_reference(mk, p);
+        if (!q)
+            return false;
         if (q != p) {
             p = q;
             continue;
@@ -890,6 +944,7 @@ static bool read_line(mk_t *mk) {
     *to = '\0';
     mk->in = in;
     mk->next_line = next;
+    mk->work += (unsigned)(to - line);
     if (recipe && mk->rule) {
         if (mk->from)
             return fail(mk, "an included file may have only rules without a recipe");

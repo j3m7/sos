@@ -4,7 +4,7 @@ Lua 5.5 runs on the second core (core 1), so a script can compute flat out witho
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
 idle board doesn't pay for it (#657). On a Pico Plus 2 W that stack is 12 KB, and each script has
-one of its own beside it, 32 KB, which goes back to the heap as it ends. One script runs at a
+one of its own beside it, 32 KB, given back as it ends. One script runs at a
 time; there it shares core 1 with up to three compiled programs (`man native`). Scripts live on
 the SD card:
 
@@ -370,7 +370,7 @@ The rest of Lua's `io`:
 | `io.write(...)` | prints strings and numbers as they are: no newline, no tabs |
 | `io.read(...)` | reads the script's input, with `f:read()`'s formats |
 | `io.lines([path, ...])` | an iterator over a file's lines, closed when the loop ends, or over the input |
-| `io.stdin`, `io.stdout`, `io.stderr` | the input and output as files. `io.stderr` goes where `io.stdout` does; none can be closed or moved in |
+| `io.stdin`, `io.stdout`, `io.stderr` | the input and output as files. `io.stderr` is for messages: they go to the terminal, never into a pipe or a `>` file; none can be closed or moved in |
 | `io.input([file])`, `io.output([file])` | the file `io.read` and `io.write` use, or another one in its place (a file, or a path to open) |
 | `io.flush()` | the output's `f:flush()` |
 | `io.close([file])` | closes a file, without one the output's |
@@ -1174,7 +1174,11 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   ("not enough memory" beyond), below. Core 1 gets a 32 KB stack from
   the heap when the first script runs, and keeps it until 30 s after the last. On a Pico Plus 2 W
   it is 12 KB, for the turns that scripts and programs take, and each script's own stack of 32 KB
-  is taken when it starts and given back when it ends. Core 1 pauses while core 0 writes flash.
+  is taken when it starts and given back when it ends. It is in the heap if 64 KB above the reserve
+  are left then, and else in PSRAM, where the script runs slower: `ps` says `slow stack`. Mostly that is 1 to 8 %; much more only
+  where C functions and the script call each other nested deep, as a `gsub()` whose function calls
+  `gsub()` again (a loop with `string.find()` avoids that). With `-s`
+  it is always in the heap. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 
   | | Pico 2 W | Pico Plus 2 W |
@@ -1198,8 +1202,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   tightly on a Pico 2 W needs a larger one here: a test script that ran in 128 KB of the shared heap, dropping 1 KB
   strings between ones it kept and then building a table of 1,000 names (24 KB in one piece), needs
   192 KB. It starts only if the piece is free, and otherwise says what would fit (`not enough free PSRAM
-  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (12 KB), the script's (32 KB) and a
-  block of about 22 KB (the allocator's state, the request and output buffers, what core 0 answers, and 8 KB for converting
+  for a script of 4 MB (-m 2976K would fit)`). Beside it the heap holds core 1's stack (12 KB), the script's (32 KB, or it is in PSRAM) and a
+  block of about 21 KB (the allocator's state, the request and output buffers, what core 0 answers, and 8 KB for converting
   floats), above the reserve
   below. The arena is cleared before the script starts, so a start takes longer the larger the
   limit: about 0.1 s for each megabyte (0.2 s with the default 2 MB, 0.4 s with 4 MB, 0.7 s with 7 MB), and nothing that
@@ -1217,7 +1221,7 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
 - **Memory left for the rest (#710):** a script never takes the heap's last 64 KB, the reserve
   SSH logins and TLS connections need. It starts only if what it takes of the heap fits above the
   reserve: core 1's stack (when core 1 is parked, as one free block), the request and output
-  buffers (6 KB; with an arena about 54 KB, the script's stack included) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
+  buffers (6 KB; with an arena about 53 KB, the script's stack included, or 21 KB with that in PSRAM) and, on a Pico 2 W, 30 KB for its state (what a script of a few lines needs);
   otherwise `lua` says "not enough free memory to start a script (mem shows it)". On a Pico 2 W the
   script then grows in the shared heap, and an allocation that would eat into the reserve fails like
   one past its limit: "not enough memory", and the script stops (or its `pcall` catches it). A block

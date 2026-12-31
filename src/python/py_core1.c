@@ -65,10 +65,12 @@ static void report(const char *s, size_t len) {
     text[report_len] = '\0';
 }
 
-static void write_text(void *ctx, const char *s, size_t len, bool err) {
+static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
     (void)ctx;
-    if (err)
+    if (what == PY_REPORT)
         report(s, len);
+    else if (what == PY_ERR)
+        script_print_err(s, len);
     else
         script_print(s, len);
 }

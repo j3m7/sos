@@ -63,7 +63,15 @@ static void code_may(int prot) {
         abort();
 }
 
+static bool marks;                      // `printed` says where the other file begins: 1> and 2>
+
 static void drain(void) {
+    static bool was;
+    if (marks && t.tail != t.head && (!n_printed || was != t.err)) {
+        printed[n_printed++] = t.err ? '2' : '1';
+        printed[n_printed++] = '>';
+        was = t.err;
+    }
     while (t.tail != t.head && n_printed < sizeof printed)
         printed[n_printed++] = t.out[t.tail++ % NATIVE_OUT];
 }
@@ -105,7 +113,9 @@ void core0_turn(void) {
     memset(arena, 0, t.at.mem.code.end - BASE);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(arena + (t.at.piece[i].to - BASE), file + t.at.piece[i].from, t.at.piece[i].len);
-    if (spoil)                          // the first relocation names no place
+    if (spoil && t.at.elf.base)         // the dynamic section asks for a library
+        arena[t.at.elf.base + t.at.elf.dynamic - BASE] = 1;
+    else if (spoil)                     // the first relocation names no place
         arena[t.at.piece[LOAD_RELOCS].to - BASE] = 2;
     native_fix_copy(arena + (t.at.routine_at - BASE));
     code_may(PROT_READ);
@@ -208,7 +218,7 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     n_printed = 0;
     memset(&t, 0, sizeof t);
     const char *why;
-    uint32_t arch = load_arch_at(file, file_len, &why);
+    uint32_t len, arch = load_more_at(file, file_len, &len, &why);
     // Room after the code so that its region ends with a page: all of it can be protected.
     uint32_t room = 4096;
     for (int i = 0; i < 2; i++) {
@@ -260,6 +270,13 @@ TEST(a_run) {
     CHECK_EQ(first_pc | 1, t.at.entry);
     CHECK_EQ(place.waiting, CORE1_WAIT_NONE);
     CHECK(place.waits > 0 && place.beats > 0 && pauses);        // for the stop rule, and the other place
+    // An ELF file: no table of addresses, and its words are right.
+    CHECK_EQ(go("tables.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+    CHECK_EQ(t.status, 7);
+    CHECK(t.at.elf.base && !first_r9);
+    CHECK_EQ(first_sp, t.at.stack_top);
+    CHECK_EQ(first_pc | 1, t.at.entry);
+    CHECK_EQ(first[1], 0x1234);
 }
 
 TEST(output) {
@@ -370,10 +387,30 @@ TEST(stops) {
     CHECK_EQ(t.head, NATIVE_OUT);
 }
 
+// What goes to file 1 and to file 2 is never in `out` together, and comes in the order it was written.
+TEST(two_files_of_output) {
+    fresh();
+    marks = true;
+    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    const uint32_t heap = t.at.heap;
+    fresh();
+    n_printed = 0;
+    call_t c[] = { { .number = SOS_CALL_WRITE, .a = { 1, heap, 3 } }, { .number = SOS_CALL_WRITE, .a = { 1, heap, 1 } },
+                   { .number = SOS_CALL_WRITE, .a = { 2, heap, 2 } }, { .number = SOS_CALL_WRITE, .a = { 1, heap, 1 } },
+                   EXIT(0) };
+    CHECK_EQ(go("hello-O2", c, 5), NATIVE_EXITED);
+    drain();
+    CHECK(n_printed == 13 && !memcmp(printed, "1>", 2) && !memcmp(printed + 6, "2>", 2) && !memcmp(printed + 10, "1>", 2));
+    CHECK_EQ(answers[2], 2);
+    marks = false;
+}
+
 TEST(damage) {
     fresh();
     spoil = true;                       // found by load_fix(): the program never starts
     CHECK_EQ(go("tables-O2", NULL, 0), NATIVE_DAMAGED);
+    CHECK_EQ(entries, 1);
+    CHECK_EQ(go("tables.elf", NULL, 0), NATIVE_DAMAGED);
     CHECK_EQ(entries, 1);
     fresh();
     call_t lost[] = { { .number = SOS_CALL_EXIT, .lost = true } };
@@ -465,6 +502,7 @@ TEST_MAIN(
     RUN(output);
     RUN(file_calls);
     RUN(stops);
+    RUN(two_files_of_output);
     RUN(damage);
     RUN(clock_and_terminal);
     RUN(sleeps);

@@ -90,6 +90,8 @@ bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
 int shell_write_space(shell_t *sh) { (void)sh; return stub_room; }
+int shell_ewrite_space(shell_t *sh) { (void)sh; return stub_room; }
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) { shell_write(sh, buf, len); }
 void shell_write(shell_t *sh, const char *buf, size_t len) {
     (void)sh;
     volatile char sum = 0;
@@ -429,8 +431,9 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
     user.uid = user.gid = uid;
     return &user;
 }
-void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
+bool files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
     shell_eprintf(sh, "%s %s", cmd, path);
+    return false;
 }
 void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
     snprintf(out, cap, uid == SHELL_UID_ROOT ? "/" : "/home/%s", name);

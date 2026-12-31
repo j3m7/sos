@@ -207,23 +207,31 @@ static bool read_at(prog_t *p, uint32_t at, void *to, uint32_t n) {
 }
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
-static uint32_t own_size(const uint8_t head[LOAD_HEAD]) {
-    uint32_t n = load_wish(head, native_fix_size(), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+static uint32_t own_size(const prog_t *p, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE]) {
+    uint32_t n = load_wish(head, more, fs_size(&p->file), native_fix_size(), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
     return n ? n : NATIVE_MEM;
+}
+
+// What of the file its layout needs. NULL, or why it can't be run.
+static const char *read_heads(prog_t *p, uint8_t head[LOAD_HEAD], uint8_t more[LOAD_MORE]) {
+    uint64_t size = fs_size(&p->file);
+    memset(head, 0, LOAD_HEAD);
+    memset(more, 0, LOAD_MORE);
+    if (size < LOAD_HEAD_YAFF)
+        return "not a program file";
+    if (!read_at(p, 0, head, size < LOAD_HEAD ? (uint32_t)size : LOAD_HEAD))
+        return "the file can't be read";
+    const char *why;
+    uint32_t len, at = load_more_at(head, size, &len, &why);
+    if (!at)
+        return why;
+    return read_at(p, at, more, len) ? NULL : "the file can't be read";
 }
 
 // The file is open. Its layout in the memory taken for it, and its arguments.
 static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, const core1_mem_t *mem,
-                           const uint8_t head[LOAD_HEAD], int argc, char *const *argv) {
-    uint8_t arch[LOAD_ARCH];
+                           const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], int argc, char *const *argv) {
     const char *why;
-    uint64_t size = fs_size(&p->file);
-    uint32_t arch_at = load_arch_at(head, size, &why);
-    if (!arch_at)
-        return why;
-    if (!read_at(p, arch_at, arch, sizeof arch))
-        return "the file can't be read";
-
     char user[8 + CONFIG_USER_NAME_MAX], home[8 + sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX];
     char dir[sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX];
     char *pwd = heap_alloc(HEAP_NATIVE, sizeof sh->cwd + 8);
@@ -250,7 +258,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     uint32_t len = native_args(NULL, 0, argc, argv, envc, env);
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
-    why = len ? load_layout(&p->task->at, head, arch, size, arena, native_fix_size(), len)
+    why = len ? load_layout(&p->task->at, head, more, fs_size(&p->file), arena, native_fix_size(), len)
               : "too many arguments (256 words, 4 KB)";
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
@@ -313,14 +321,14 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     p->file_open = true;
     files_warn_untrusted(sh, "native", path);
 
-    uint8_t head[LOAD_HEAD];
-    if (fs_size(&p->file) < LOAD_HEAD || !read_at(p, 0, head, sizeof head)) {
-        why = fs_size(&p->file) < LOAD_HEAD ? "not a program file" : "the file can't be read";
+    uint8_t head[LOAD_HEAD], more[LOAD_MORE];
+    why = read_heads(p, head, more);
+    if (why) {
         file_done(p);
         return why;
     }
     core1_mem_want_t want = { .tag = HEAP_NATIVE, .block = sizeof(native_task_t),
-                              .arena = limit ? limit : own_size(head), .pool = HEAP_POOL_PSRAM };
+                              .arena = limit ? limit : own_size(p, head, more), .pool = HEAP_POOL_PSRAM };
     const core1_mem_t *mem = NULL;
     core1_place_t *place = core1_place_take(&want);
     if (!place)
@@ -330,7 +338,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         mem = core1_place_memory(place);
         p->task = (native_task_t *)(void *)mem->block;
         memset(p->task, 0, sizeof *p->task);
-        why = prepare(p, sh, cred, mem, head, argc, argv);
+        why = prepare(p, sh, cred, mem, head, more, argc, argv);
     }
     if (!why) {
         p->calls = heap_zalloc(HEAP_NATIVE, sizeof *p->calls);
@@ -349,8 +357,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
         // In the background its output has no terminal, but `fg` lets the person answer (input_step()): a
         // program that asks first whether it may, shows its question.
-        p->task->tty[0] = !p->piped && (person || (shell_in_background(sh) && !shell_output_piped(sh) &&
-                                             shell_session_terminal(sh)));
+        p->task->tty[0] = !p->piped && (person || (((shell_in_background(sh) && !shell_output_piped(sh)) ||
+                                                          shell_part_asks(sh)) && shell_session_terminal(sh)));
         p->task->tty[1] = p->task->tty[2] = person;
         p->starter_uid = shell_uid(sh);
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
@@ -802,7 +810,8 @@ static void drain(prog_t *p, shell_t *sh) {
     uint32_t left = out_waiting(p);
     __dmb();
     while (left) {
-        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
+        const bool err = p->task->err;              // the same for all of `left`
+        int space = (err ? shell_ewrite_space(sh) : shell_write_space(sh)) / 2;     // room for "\n" -> "\r\n"
         if (space <= 0)
             return;
         uint32_t from = p->task->tail % NATIVE_OUT, n = left;
@@ -810,7 +819,7 @@ static void drain(prog_t *p, shell_t *sh) {
             n = NATIVE_OUT - from;
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        shell_write(sh, p->task->out + from, n);
+        (err ? shell_ewrite : shell_write)(sh, p->task->out + from, n);
         note_tail(p, p->task->out + from, n);
         __dmb();
         p->task->tail += n;
@@ -1002,7 +1011,7 @@ static bool input_step(prog_t *p, shell_t *sh) {
         look_ends(p, false);
         return false;
     }
-    if (shell_output_piped(sh) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
+    if ((shell_output_piped(sh) && !shell_part_asks(sh)) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
         answered(p, 0, 0);
         return false;
     }
@@ -1011,7 +1020,7 @@ static bool input_step(prog_t *p, shell_t *sh) {
     look_dropped(p);
     p->tail[p->tail_len] = '\0';
     p->asking = true;
-    bool person = shell_has_terminal(sh) || shell_in_background(sh);    // (then for `fg` to ask)
+    bool person = shell_has_terminal(sh) || shell_in_background(sh) || shell_part_asks(sh);     // (then for `fg` to ask)
     bool shown = p->tail_ok && p->tail_len && person;
     shell_ask_eof(sh, shown ? p->tail : "", input_answer, job_of(p));
     if (shown || !person)   // (what may not be drawn again keeps a row of its own)

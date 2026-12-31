@@ -43,7 +43,7 @@ typedef struct {
     bool debug;
 } job_t;
 
-static void write_text(void *ctx, const char *s, size_t len, bool err) {
+static void write_text(void *ctx, const char *s, size_t len, py_text_t err) {
     job_t *j = ctx;
     (void)err;
     for (size_t i = 0; i < len; i++) {              // the text must be readable

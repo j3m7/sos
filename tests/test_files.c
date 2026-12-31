@@ -401,6 +401,8 @@ static const shell_cmd_t *find_cmd(const char *name) {
     return NULL;
 }
 
+static bool redirect_first;             // the file of a `>` is opened before the command starts, as the shell does it
+
 static void run(const char *line) {
     char buf[SHELL_LINE_MAX + 1];
     words_t w;
@@ -418,6 +420,8 @@ static void run(const char *line) {
         if (!pipe_open(&sh, &sh.job.pipe, &w, argc))
             return;
         sh.job.pipe.out = term_out;
+        if (redirect_first && !pipe_redirect_open(&sh.job.pipe))
+            return;
     }
     const shell_cmd_t *c = find_cmd(w.v[0]);
     if (!c) {
@@ -1435,6 +1439,22 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
     memcpy(buf, piped, k);
     piped += k;
     return (int)k;
+}
+
+// A line that adds to the file it reads would never end: the file is open to be written, so nothing reads it.
+TEST(a_line_that_adds_to_the_file_it_reads_ends) {
+    static const char *const lines[] = {"cat f >> f", "cat f | grep o >> f", "grep o f >> f", "head -n 100 f >> f"};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        setup();
+        card_add("/f", false, "one\ntwo\n");
+        failed_calls = 0;
+        redirect_first = true;
+        run(lines[i]);
+        redirect_first = false;
+        CHECK(strstr(out, ": f: in use by another command\n"));
+        CHECK(!strcmp(card_data("/f"), "one\ntwo\n"));
+        CHECK_EQ(failed_calls, 1);
+    }
 }
 
 TEST(cat_reads_a_pipe) {
@@ -3759,6 +3779,7 @@ TEST_MAIN(
     RUN(mkdir_p_makes_what_is_missing);
     RUN(rm_f_says_nothing_of_what_is_missing);
     RUN(cat_reads_a_pipe);
+    RUN(a_line_that_adds_to_the_file_it_reads_ends);
     RUN(chmod_parses_octal_and_symbolic_modes);
     RUN(ls_long_shows_mode_owner_and_group);
     RUN(chmod_changes_modes_for_the_owner_and_root);

@@ -13,3 +13,12 @@ for c in examples/*.c tests/hostile/*.c tests/net/*.c; do
     done
 done
 python3 -I tools/apart.py out/*-O[02]
+
+# tools/run.py takes ELF files too: those of the firmware's own tests, which GCC made (tests/data/native/README.md).
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for name in hello args tables; do
+    "${PYTHON:-python3}" tools/run.py .. "$work" "../tests/data/native/$name.elf" one two
+done > "$work/said"
+printf 'hello\none two\ngood\n' | diff - "$work/said"
+echo "programs: ELF files run too"

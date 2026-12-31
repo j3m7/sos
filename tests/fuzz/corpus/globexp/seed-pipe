@@ -1,0 +1,3 @@
+0lua *.lua ".x"* | tee -a o*
+a.lua
+out

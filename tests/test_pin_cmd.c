@@ -160,6 +160,17 @@ static void run(const char *args) {
     pin_command(runner ? runner : &sh, buf);
 }
 
+// `pin` alone, as the shell gives it, after a line that wasn't read to its end.
+static void run_after(const char *before) {
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s", before);
+    pin_command(&sh, buf);
+    out_len = err_len = 0;
+    out[0] = err[0] = '\0';
+    failed = 0;
+    pin_command(&sh, NULL);
+}
+
 static int lines(const char *s) {
     int n = 0;
     for (; *s; s++)
@@ -242,6 +253,14 @@ TEST(owners_claim_clash_and_release) {
 }
 
 // --- the command ---------------------------------------------------------------------------------
+
+TEST(alone_it_lists_whatever_came_before) {
+    start(&hw30);
+    run_after("1 2 3 4 5 9 out 1");
+    CHECK_EQ(lines(out), 31);
+    CHECK_EQ(sets, 0);
+    CHECK_EQ(failed, 0);
+}
 
 TEST(root_only) {
     start(&hw30);
@@ -685,6 +704,7 @@ TEST_MAIN(
     RUN(board_family_pins);
     RUN(owners_claim_clash_and_release);
     RUN(root_only);
+    RUN(alone_it_lists_whatever_came_before);
     RUN(lists_every_pin_with_owners);
     RUN(pin_numbers);
     RUN(inputs_with_pulls);

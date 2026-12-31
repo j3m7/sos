@@ -82,6 +82,9 @@
 #ifdef SOS_PSRAM_TEST
 #include "core/psramtest_board.h"
 #endif
+#ifdef SOS_SAMPLER
+#include "core/pcsample.h"
+#endif
 #include "core/trng_dump.h"
 #endif
 #include "core/logger.h"
@@ -619,6 +622,10 @@ static void cmd_help(shell_t *sh) {
 #ifdef SOS_PSRAM_TEST
         shell_printf(sh, "psram [test m1|m2|m3|m4|all | load stream|chase|off]  PSRAM measurements "
                          "(test builds)\n");
+#endif
+#ifdef SOS_SAMPLER
+        shell_printf(sh, "sample [<us> [<count>]|dump|off]  measurement tool (test builds): where both "
+                         "cores are, by a timer\n");
 #endif
 #endif
     }
@@ -3418,7 +3425,7 @@ static const shell_cmd_t commands[] = {
     {"clocks", clocks_command, NULL, clocks_words, 0},
     {"ps", NULL, ps_command, NULL, 0},
 #ifdef SOS_TEST_COMMANDS
-    {"core1", NULL, core1_command, NULL, SHELL_HIDDEN},
+    {"core1", NULL, core1_command, NULL, SHELL_HIDDEN | SHELL_ROOT},
 #endif
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},
@@ -3446,6 +3453,9 @@ static const shell_cmd_t commands[] = {
     {"health", cmd_health, NULL, health_words, 0},
 #ifdef SOS_PSRAM_TEST
     {"psram", psram_command, NULL, NULL, SHELL_ROOT},     // docs/design/psram.md §8
+#endif
+#ifdef SOS_SAMPLER
+    {"sample", sample_command, NULL, NULL, SHELL_ROOT},   // docs/design/code-placement.md §3
 #endif
     {"bootkey", run_bootkey, NULL, BOOTKEY_WORDS, 0},
 #ifdef SOS_PERMANENT_COMMANDS

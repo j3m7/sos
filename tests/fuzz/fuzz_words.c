@@ -4,8 +4,10 @@
 // src/shell/words.c: a line typed at the shell (or pasted, or sent over SSH), split into words
 // in place, then each command or stage segment joined as shell_execute() joins it; and the word
 // Tab would complete at its end. Each plain word's wildcard marks, and the glob matcher on the
-// words (src/shell/glob.c).
+// words (src/shell/glob.c). A line of several parts, as the shell, cron and scripts take it apart, and
+// that a line made from words is one command for them too.
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +16,69 @@
 #include "shell/words.h"
 
 // Checked in every build (NDEBUG or not).
-#define MUST(x) do { if (!(x)) abort(); } while (0)
+#define MUST(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); abort(); } } while (0)
+
+// The next part of `line` in a block of exactly its own size; NULL: none.
+static char *next_part(const char *line, size_t *at) {
+    const size_t size = strlen(line) + 1, was = *at;
+    char *part = malloc(size);
+    if (!words_next_part(line, at, part, size)) {
+        MUST(*at == was);
+        free(part);
+        return NULL;
+    }
+    MUST(*at > was && *at < size && strlen(part) < size);
+    return part;
+}
+
+// A line's parts, `a && b ; c`: each splits, and they are the same parts with ; between them.
+static void check_parts(const char *text) {
+    char *line = strdup(text);              // exactly as long as it is
+    const size_t len = strlen(line);
+    MUST(words_comment(line) <= len);
+    for (size_t from = 0, end, next; from <= len; from = next) {
+        const words_op_t op = words_part(line, from, &end, &next);
+        MUST(from <= end && end <= next && next <= len);
+        if (op == WORDS_LAST)
+            break;
+        MUST(end < next && (end >= words_comment(line) || words_many(line)));
+    }
+    char *alone = strndup(line, words_comment(line));   // the check is for a line without its comment
+    const char *no = words_list_check(alone);
+    free(alone);
+    if (no) {
+        free(line);
+        return;
+    }
+    char *again = calloc(1, 4 * len + 1), *part;
+    size_t used = 0, at = 0, parts = 0;
+    while ((part = next_part(line, &at))) {
+        words_t w;
+        char *copy = strdup(part);
+        words_trim(copy);
+        MUST(!strcmp(copy, part) && !words_many(part));
+        const char *why = words_split(copy, &w);
+        MUST(!why || !strcmp(why, "too many words"));
+        if (*part) {                        // empty: a line of spaces, or its comment
+            if (parts++)
+                used += (size_t)snprintf(again + used, 4 * len + 1 - used, " ; ");
+            used += (size_t)snprintf(again + used, 4 * len + 1 - used, "%s", part);
+        }
+        free(copy);
+        free(part);
+    }
+    MUST(!parts || !words_list_check(again));
+    for (size_t a = 0, b = 0; parts; parts--) {
+        char *one, *two = next_part(again, &b);
+        while ((one = next_part(line, &a)) && !*one)
+            free(one);
+        MUST(one && two && !strcmp(one, two));
+        free(one);
+        free(two);
+    }
+    free(again);
+    free(line);
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char line[1024];
@@ -28,6 +92,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char text[1024], before[1024];
     word_at_t at;
     words_at(line, len, text, &at);
+    check_parts(line);
     MUST(at.start <= len && at.len <= len - at.start && text[at.len] == '\0');
     MUST(at.after <= WORD_AFTER_REDIRECT);
     MUST(at.quote == '\0' || at.quote == '\'' || at.quote == '"');
@@ -99,6 +164,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (plain) {
         words_t r;
         MUST(strlen(again) == used);
+        MUST(!words_list_check(again) && !words_many(again) && words_comment(again) == used);
         MUST(words_split(again, &r) == NULL && r.n == plain);
         for (int i = 0, k = 0; i < w.n; i++) {
             if (!w.v[i])

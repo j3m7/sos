@@ -154,15 +154,9 @@ list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
 # and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
 # (lua_numbertocstring), so it writes what tostring does.
-# On the Plus 2 W it runs on a state and memory of the script's own (src/lua/lua_fp.h,
-# docs/design/lua-arena.md §5.3): core 1 stays out of the heap core 0 uses.
-if (SOS_BOARD_FAMILY STREQUAL "plus2")
-    set(SOS_LUA_SNPRINTF sos_lua_snprintf)
-else()
-    set(SOS_LUA_SNPRINTF __real_snprintf)
-endif()
+# It runs on a state of the script's own (src/lua/lua_fp.h, docs/design/lua-arena.md §5.3).
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=${SOS_LUA_SNPRINTF}")
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=sos_lua_snprintf")
 # lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
 # stop check's tick (#1431, lua_port.h).
 set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
@@ -291,6 +285,16 @@ endforeach()
 
 # --- SOS firmware ------------------------------------------------------------
 # One directory per subsystem; see src/README.md.
+# The access point (its DHCP and DNS servers too), and forwarding between the two networks. Named one by
+# one, with no $<...>: the flags below are set by file name.
+set(SOS_SOURCES_AP)
+if (SOS_FEATURE_AP)
+    list(APPEND SOS_SOURCES_AP src/net/ap_conf.c src/net/ap_dhcp.c src/net/ap_dns.c src/net/dhcpd.c
+        src/net/dns_local.c src/net/dnsd.c src/net/wifi_ap.c src/net/wifi_ap_cmd.c)
+endif()
+if (SOS_FEATURE_FORWARD)
+    list(APPEND SOS_SOURCES_AP src/net/fw_pass.c src/net/dns_relay.c)
+endif()
 set(SOS_SOURCES
     src/main.c
     src/core/log.c
@@ -426,16 +430,7 @@ set(SOS_SOURCES
     src/time/tzshow.c
     src/time/tzzone.c
     src/net/net_settings.c
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_conf.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_dhcp.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_dns.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dhcpd.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dns_local.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dnsd.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap.c>
-    $<$<BOOL:${SOS_FEATURE_FORWARD}>:src/net/fw_pass.c>
-    $<$<BOOL:${SOS_FEATURE_FORWARD}>:src/net/dns_relay.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap_cmd.c>
+    ${SOS_SOURCES_AP}
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
@@ -666,6 +661,8 @@ set(SOS_SOURCES_LUA
 )
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     list(APPEND SOS_SOURCES_LUA src/lua/lua_fp.c src/lua/lua_fp_pool.c)
+else()
+    list(APPEND SOS_SOURCES_LUA src/lua/lua_fp_heap.c)
 endif()
 # HTTPD: the web server (docs/design/httpd.md).
 set(SOS_SOURCES_HTTPD
@@ -695,6 +692,7 @@ set(SOS_SOURCES_WIREGUARD
 set(SOS_SOURCES_NATIVE
     src/native/box_check.c
     src/native/load.c
+    src/native/load_elf.c
     src/native/load_fix.c
     src/native/run_call.c
     src/native/run_core1.c
@@ -730,6 +728,11 @@ if (SOS_HAVE_FILES)
     endif()
     if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
+    endif()
+    if (SOS_SLOTS)          # `update install`, `keep`, `back` and an installed image's trial
+        list(APPEND SOS_SOURCES src/shell/update_install.c
+            src/core/updwrite.c src/core/updback.c src/core/updrun.c
+            src/core/updtrial.c)
     endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
@@ -959,11 +962,14 @@ if (SOS_HAVE_FILES)
     target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 endif()
 # The C library's allocator and errno, for the float conversions Lua makes on core 1 with a state of
-# its own (src/lua/lua_fp.c); every other call goes on to the library.
-if (SOS_FEATURE_LUA AND SOS_BOARD_FAMILY STREQUAL "plus2")
-    foreach(sym _malloc_r _calloc_r _realloc_r _free_r __errno)
+# its own (src/lua/lua_fp.h); every other call goes on to the library.
+if (SOS_FEATURE_LUA)
+    foreach(sym _malloc_r _calloc_r _realloc_r _free_r)
         target_link_options(sos PRIVATE -Wl,--wrap=${sym})
     endforeach()
+    if (SOS_BOARD_FAMILY STREQUAL "plus2")
+        target_link_options(sos PRIVATE -Wl,--wrap=__errno)
+    endif()
 endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
@@ -1022,6 +1028,14 @@ if (SOS_FEATURE_PYTHON)
     include(cmake/micropython.cmake)
     sos_add_micropython(micropython)
     sos_add_python_sos(sos micropython)
+    set(SOS_PYTHON_GLUE src/python/py_sos.c src/python/py_files.c src/python/py_io.c)
+    list(TRANSFORM SOS_PYTHON_GLUE PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+    foreach(f ${SOS_PYTHON_GLUE})           # the warnings first: the file's own options turn two of them off
+        get_source_file_property(own ${f} COMPILE_OPTIONS)
+        set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS};${own}")
+    endforeach()
+    # wipe_stack() clears 2 KB on purpose. These files run on a script's own stack of 32 KB.
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/python/py_files.c APPEND PROPERTY COMPILE_OPTIONS -Wstack-usage=2200)
     target_link_libraries(sos micropython)
 endif()
 
@@ -1160,13 +1174,17 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
+# Test builds only: -DSOS_SAMPLER=ON adds `sample`, which notes by a timer where both cores are, for
+# finding the hot code (docs/design/code-placement.md §3).
+option(SOS_SAMPLER "TEST ONLY: add the sample command, a profile of both cores" OFF)
+if (SOS_SAMPLER AND NOT SOS_TEST_COMMANDS)
+    message(FATAL_ERROR "SOS_SAMPLER needs SOS_TEST_COMMANDS=ON (test builds only)")
+endif()
+
 # `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
-    target_sources(sos PRIVATE src/shell/update_install.c
-        src/core/updwrite.c src/core/updback.c src/core/updrun.c
-        src/core/updtrial.c)
-    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
+    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)     # its sources: SOS_SOURCES, above
 endif()
 
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
@@ -1239,6 +1257,12 @@ if (SOS_TEST_COMMANDS)
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
+    endif()
+    if (SOS_SAMPLER)
+        target_sources(sos PRIVATE src/core/pcsample.c)
+        set_source_files_properties(src/core/pcsample.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+        target_compile_definitions(sos PRIVATE SOS_SAMPLER=1)
+        message(STATUS "SOS: this image has `sample`, the profile of both cores (SOS_SAMPLER)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
@@ -1349,7 +1373,11 @@ if (SOS_STACK_PROTECTOR)
         src/ssh/sftp_wolf.c
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
-        src/files/sdfault.c                                     # SOS_TEST_COMMANDS
+        src/core/polltime.c src/shell/core1_cmd.c               # SOS_TEST_COMMANDS
+        src/files/sdfault.c src/core/k1time.c                   # SOS_TEST_COMMANDS
+        src/core/psramtest.c src/core/psramtest_board.c         # SOS_PSRAM_TEST
+        src/core/pcsample.c                                     # SOS_SAMPLER
+        src/native/box_check.c                                  # with SOS_FEATURE_NATIVE, and in test builds
         ${SOS_PERMANENT_SOURCES}                                # SOS_PERMANENT_COMMANDS
         src/core/rootburn_board.c                               # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
@@ -1362,6 +1390,7 @@ if (SOS_STACK_PROTECTOR)
         ${SDCARD_SOURCES}
         ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES}              # SOS_HAVE_FILES (#1405)
         ${SOS_PSRAM_SOURCES}                                    # the Plus 2 W (#1418)
+        ${SOS_PYTHON_GLUE}                                      # SOS_FEATURE_PYTHON
     )
     # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
     # their sources are read from the targets. Sources of a library this image doesn't build are
@@ -1378,10 +1407,14 @@ if (SOS_STACK_PROTECTOR)
     endforeach()
     list(FILTER SOS_SSP_SOURCES INCLUDE REGEX "\\.c$")      # no assembly, no generator expressions
     list(REMOVE_ITEM SOS_SSP_SOURCES src/core/stackguard.c)
+    list(REMOVE_DUPLICATES SOS_SSP_SOURCES)
     set_property(SOURCE ${SOS_SSP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -fstack-protector-strong)
 endif()
 # Seeds the guard: never protected, whatever the target's or the toolchain's default.
 set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-stack-protector)
+
+include(cmake/source-flags.cmake)
+sos_check_source_flags(sos)
 
 # Every build: keep a copy of the ELF as linked, before the SDK's seal below (a hash, and a
 # signature with SOS_SIGN_KEY). A signed build's tools/seal-check.sh seals it again from scratch

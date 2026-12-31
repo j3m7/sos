@@ -467,9 +467,18 @@ is tested on the host with a real Lua state (`tests/test_lua_complete.c`).
   handler no room (Lua: "error in error handling"); `lua_core1.c` reports that as a C stack
   overflow too.
 
-The same CMake rule makes Lua use the C library's `snprintf` (`-Dsnprintf=__real_snprintf`).
-The SDK's lightweight `snprintf` prints doubles with only about 10 digits. On the Plus 2 W it is
-`sos_lua_snprintf()` (`lua_fp.c`), the same routine on a state and 8 KB of the script's own, as
-`strtod` is: the library allocates while it converts, and the link's `--wrap` sends the calls that
-carry this state to `lua_fp_pool.c` instead of the heap core 0 uses. The link fails without those
-options. A test build's `mem` shows the most the conversions have held.
+The same CMake rule makes Lua use the C library's `snprintf` (`-Dsnprintf=sos_lua_snprintf`): the
+SDK's lightweight one prints doubles with only about 10 digits. It runs on a state of the script's
+own, as `strtod` does. The library allocates while it converts and asserts that it gets the memory;
+the link's `--wrap` sends the calls that carry this state to SOS, and the link fails without those
+options.
+
+- **Plus 2 W** (`lua_fp.c`): they are served from 8 KB of the script's own (`lua_fp_pool.c`), which
+  is always enough.
+- **Pico 2 W** (`lua_fp_heap.c`): from the heap, 8 KB at most, its reserve included: a garbage
+  collection can't be run from inside a conversion. If there isn't enough, the
+  conversion is left by `longjmp()` before the library sees it, and the script gets "not enough
+  memory". Every block is in a list, freed then and at the script's end, so none stays between
+  core 0's. The state takes 456 bytes of the script's block.
+
+On the Plus 2 W a test build's `mem` shows the most the conversions have held.

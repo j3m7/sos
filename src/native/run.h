@@ -84,6 +84,7 @@ typedef struct {
     fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
     box_regs_t regs;
     volatile uint32_t head;             // bytes ever put into `out`
+    volatile bool err;                  // what is in it went to file 2; changes only while it is empty
     volatile uint32_t tail;             // ... and taken: core 0's
     char out[NATIVE_OUT];
     // A call for core 0. Core 1 fills `req` and `data` and says ASKED, last; then they are core 0's until it

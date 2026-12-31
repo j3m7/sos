@@ -87,6 +87,9 @@ combos=(
     # card and Lua, and with neither (its M2 and core 1 guard compiled both ways).
     "plus2w-psram-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
     "plus2w-none-no-lua-psram-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
+    # `sample` (docs/design/code-placement.md §3, SOS_SAMPLER) is in test builds only, of both boards.
+    "release-sampler:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
+    "plus2w-release-sampler:--preset plus2w-release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
     # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"

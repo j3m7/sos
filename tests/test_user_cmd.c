@@ -624,6 +624,7 @@ TEST(key_add_without_a_line_asks_for_it) {
     forget();
     answer_question(empty);
     CHECK(said("nothing added"));
+    CHECK_EQ(failed, 1);
     CHECK_EQ(config.key_count, 1);
     run("key", "add root");
     forget();

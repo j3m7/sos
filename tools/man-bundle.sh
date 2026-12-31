@@ -94,6 +94,11 @@ for name in sys.argv[1:]:
 sys.exit(bad)
 ' "${names[@]}" || status=1
 n=${#names[@]}
+if [[ -f src/man/man.c ]]; then       # not in the pre-commit hook's copy
+    most=$(sed -n 's/^#define MAN_KEEP_MAX *\([0-9]*\).*/\1/p' src/man/man.c)
+    ((n <= ${most:?no MAN_KEEP_MAX in src/man/man.c})) ||
+        fail "man/ has $n pages; 'man install' takes $most at most (MAN_KEEP_MAX in src/man/man.c)"
+fi
 
 # `man install` tells pages apart by a 32-bit FNV-1a hash of the topic (topic_hash() in
 # src/man/man.c): two topics with one hash would make every install refuse the second as a copy.

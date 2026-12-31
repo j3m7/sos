@@ -427,7 +427,8 @@ static int l_fault(lua_State *L) {
     case 4:
         if (m->arena < (uint8_t *)XIP_BASE + 0x01000000u || m->arena >= (uint8_t *)SRAM_BASE)
             return luaL_error(L, "an arena in SRAM has the script's own block before it");
-        p = (volatile uint32_t *)(void *)(m->arena - 4);
+        // Before the arena, or before the stack that is there with it (core1_mem_want_t.stack_psram).
+        p = (volatile uint32_t *)(void *)((m->stack && m->stack + m->stack_len == m->arena ? m->stack : m->arena) - 4);
         break;
     case 5: p = (volatile uint32_t *)(void *)(m->arena + m->arena_len); break;
     case 6: ((void (*)(void))((uintptr_t)past_stack() | 1))(); break;     // no-execute
@@ -1876,13 +1877,22 @@ static void run_job(void) {
     script_job_end(ok, mem.peak, (uint32_t)((script_now_us() - t0) / 1000));
 }
 
+#if LUA_FP && !LUA_ARENA
+void lua_fp_no_memory(void) {
+    lua_State *L = running_L;
+    if (L)
+        luaL_error(L, "not enough memory");
+    panic("no memory for a number, outside a script");
+}
+#endif
+
 static void lua_entry(void *arg) {
     (void)arg;
-#if LUA_ARENA
+#if LUA_FP
     lua_fp_begin(lua_mem_fp(script_job.mem));
 #endif
     run_job();
-#if LUA_ARENA
+#if LUA_FP
     lua_fp_end();
 #endif
 }

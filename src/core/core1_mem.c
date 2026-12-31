@@ -38,15 +38,24 @@ static bool sram_arena(const core1_mem_want_t *w) {
 
 // What lies in SRAM whatever the arena's pool, in this order.
 static size_t parts(const core1_mem_want_t *w) {
-    return round_up(w->priv) + round_up(w->told) + round_up(w->stack) + round_up(w->block);
+    return round_up(w->priv) + round_up(w->told) + (w->stack_psram ? 0 : round_up(w->stack)) + round_up(w->block);
 }
 
 static size_t sram_piece(const core1_mem_want_t *w) {
     return core1_mem_piece(parts(w) + (sram_arena(w) ? w->arena : 0));
 }
 
+// What lies in PSRAM below the arena, whose own start stays where it is best (CORE1_ARENA_AT).
+static size_t below(const core1_mem_want_t *w) {
+    return w->stack_psram ? round_up(w->stack) : 0;
+}
+
+static size_t psram_piece(const core1_mem_want_t *w) {
+    return core1_mem_arena_piece(w->arena) + below(w);
+}
+
 size_t core1_mem_sram(const core1_mem_want_t *w) {
-    return sram_piece(w) + (w->arena && !sram_arena(w) ? heap_bulk_sram(core1_mem_arena_piece(w->arena)) : 0);
+    return sram_piece(w) + (w->arena && !sram_arena(w) ? heap_bulk_sram(psram_piece(w)) : 0);
 }
 
 // The largest arena in a free piece of n bytes that `taken` bytes go off for the rest and the start's place.
@@ -70,9 +79,9 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
         }
     }
     if (want->arena && want->pool == HEAP_POOL_PSRAM) {
-        if (!heap_psram_top_fits(core1_mem_arena_piece(want->arena))) {
+        if (!heap_psram_top_fits(psram_piece(want))) {
             if (most)
-                *most = arena_in(heap_pool_largest_free(HEAP_POOL_PSRAM), CORE1_ARENA_WAY);
+                *most = arena_in(heap_pool_largest_free(HEAP_POOL_PSRAM), CORE1_ARENA_WAY + below(want));
             return CORE1_MEM_NO_PSRAM;
         }
     }
@@ -81,12 +90,14 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
 
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
     *out = (core1_mem_t){.tag = want->tag};
+    if (want->stack_psram && (!want->arena || sram_arena(want)))
+        return false;                   // no piece to put it in (a bug)
     void *sram = heap_alloc_reserved(want->tag, sram_piece(want));
     if (!sram)
         return false;
     void *pool = NULL;
     if (want->arena && !sram_arena(want)) {
-        pool = heap_alloc_psram_top(want->tag, core1_mem_arena_piece(want->arena));
+        pool = heap_alloc_psram_top(want->tag, psram_piece(want));
         if (!pool) {
             heap_release(want->tag, sram);
             return false;
@@ -103,15 +114,19 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
         out->told = at;
         at += out->told_len = round_up(want->told);
     }
-    if (want->stack) {
+    if (want->stack && !want->stack_psram) {
         out->stack = at;
         at += out->stack_len = round_up(want->stack);
     }
     out->block = at;
     out->block_len = round_up(want->block);
     if (want->arena) {
-        out->arena = pool ? arena_at(pool) : out->block + out->block_len;
+        out->arena = pool ? arena_at((uint8_t *)pool + below(want)) : out->block + out->block_len;
         out->arena_len = round_up(want->arena);
+        if (below(want)) {
+            out->stack_len = below(want);
+            out->stack = out->arena - out->stack_len;
+        }
     }
     return true;
 }

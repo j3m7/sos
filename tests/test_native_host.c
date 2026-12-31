@@ -227,6 +227,7 @@ static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const cha
 
 static char said[4096], out[8192];
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
+static void in_part(shell_sub_t *s) { sh.job.route = s; }
 static shell_job_fn jobs[CORE1_PLACES];
 static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
@@ -262,6 +263,17 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     }
 }
 int shell_write_space(shell_t *s) { (void)s; return space; }
+static int err_space = 4096;        // the terminal's, for messages
+static char err_out[4096];
+int shell_ewrite_space(shell_t *s) { (void)s; return err_space; }
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    (void)s;
+    size_t n = strlen(err_out);
+    if (len < sizeof err_out - n) {
+        memcpy(err_out + n, buf, len);
+        err_out[n + len] = '\0';
+    }
+}
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
@@ -445,7 +457,7 @@ void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
     (void)uid;
     snprintf(to, cap, "/home/%s", name);
 }
-void files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; }
+bool files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; return false; }
 static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
 bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
@@ -733,6 +745,103 @@ TEST(loads_block_by_block) {
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!step(false));
     nothing_held();
+}
+
+static void elf(const char *name) {     // in place of the program fresh() put there
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", NATIVE_DATA, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        abort();
+    file_len = fread(file, 1, sizeof file, f);
+    fclose(f);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
+}
+
+// An ELF file (docs/design/program-file.md): what isn't of the file is zero, also between its parts.
+TEST(an_elf_file) {
+    for (int far = 0; far < 2; far++) {
+        fresh();
+        elf("tables.elf");
+        uint32_t data = 0;
+        for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+            if (file[at] == 1)
+                data = at;              // the last PT_LOAD
+        CHECK(data);
+        uint32_t gap = far ? 0x8000 : 0;  // its data, further away: a hole in the code region
+        uint32_t v;
+        memcpy(&v, file + data + 8, 4);
+        v += gap;
+        memcpy(file + data + 8, &v, 4);
+        for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+            if (file[at] == 2)          // no relocations: it isn't run
+                memset(file + at, 0, 32);
+        CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+        native("native -m 256K /prog one two");
+        CHECK(t && !failed);
+        const load_t *l = &t->at;
+        uint8_t *mem = (uint8_t *)(uintptr_t)l->mem.code.start;
+        uint32_t n = l->mem.data.end - l->mem.code.start;
+        CHECK_EQ(n, 256 * 1024);
+        memset(mem, 0xa5, n);
+        loaded();
+        uint8_t *want = calloc(1, n);
+        if (!want)
+            abort();
+        for (int i = 0; i < LOAD_PIECES; i++)
+            memcpy(want + (l->piece[i].to - l->mem.code.start), file + l->piece[i].from, l->piece[i].len);
+        uint32_t routine = native_fix_size();
+        for (uint32_t i = 0; i < n; i++)
+            if (i >= routine && i < l->stack_top - l->mem.code.start && mem[i] != want[i]) {
+                CHECK_EQ(i, n);
+                break;
+            }
+        free(want);
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+        nothing_held();
+    }
+    // The heap it asks for, in its note.
+    fresh();
+    elf("tables.elf");
+    uint32_t heap = 3u << 20, note = 0;
+    for (uint32_t at = 0; at + 28 <= file_len && !note; at += 4)
+        if (!memcmp(file + at, "\4\0\0\0\14\0\0\0\1\0\0\0SOS", 16))
+            note = at;
+    CHECK(note);
+    memcpy(file + note + 20, &heap, 4);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    native("native /prog");
+    CHECK(t && !failed && asked > heap && asked < heap + 100000);
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    nothing_held();
+    // Refused, with the reason; and each read that can fail.
+    fresh();
+    elf("tables.elf");
+    file[note] = 5;
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    native("native /prog");
+    CHECK(failed && strstr(said, "isn't built for SOS"));
+    nothing_held();
+    for (unsigned i = 1; i <= 2; i++) {
+        fresh();
+        elf("hello.elf");
+        fs_mem_fail(FS_MEM_READ, i, FS_IO);
+        native("native /prog");
+        CHECK(failed && strstr(said, "can't be read"));
+        nothing_held();
+    }
+    static const char *const cut[] = { "", "\177ELF" };
+    for (unsigned i = 0; i < 2; i++) {
+        fresh();
+        CHECK_EQ(fs_mem_put("/prog", cut[i], strlen(cut[i])), FS_OK);
+        native("native /prog");
+        CHECK(failed && strstr(said, "not a program file"));
+        nothing_held();
+    }
 }
 
 TEST(how_it_ends) {
@@ -1142,6 +1251,36 @@ TEST(files_of_a_stopped_one) {
     }
 }
 
+// What a program writes to file 2 is a message, given out by the terminal's room and not the pipe's.
+TEST(messages) {
+    fresh();
+    native("native /prog");
+    loaded();
+    err_out[0] = '\0';
+    space = 0;                          // what reads the pipe is slow
+    t->err = true;
+    core1_prints("no such file\n");
+    CHECK(step(false));
+    CHECK(!strcmp(err_out, "no such file\n") && !strstr(out, "no such"));
+    CHECK_EQ(t->tail, t->head);
+    core1_prints("again\n");
+    space = 4096;
+    err_space = 0;
+    CHECK(step(false));
+    CHECK(!strstr(err_out, "again") && !strstr(out, "again"));
+    err_space = 4096;
+    CHECK(step(false));
+    CHECK(strstr(err_out, "again\n") != NULL);
+    t->err = false;
+    core1_prints("result\n");
+    CHECK(step(false));
+    CHECK(strstr(out, "result\n") && !strstr(err_out, "result"));
+    core1_ends(NATIVE_EXITED, 0);
+    for (int i = 0; i < 5 && job; i++)
+        step(false);
+    CHECK_EQ(ends, 1);
+}
+
 TEST(much_output) {
     fresh();
     native("native /prog");
@@ -1314,6 +1453,37 @@ TEST(asks_in_the_background) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
+}
+
+// A part of `a && b &`: in the background, and after `fg` brought the line back.
+TEST(asks_as_a_part_of_a_background_list) {
+    static shell_bg_t entry;
+    static shell_sub_t part;
+    for (int i = 0; i < 4; i++) {
+        fresh();
+        terminal = false;
+        out_pipe = true;                // what the shell says of any inner line
+        part.asks = i < 2;
+        in_part(&part);
+        sh.jobs.cur = i % 2 ? NULL : &entry;
+        native("native /prog");
+        loaded();
+        CHECK(t->tty[0] == (i < 2) && !t->tty[1]);
+        core1_prints("name? ");
+        reads(9);
+        step(false);
+        CHECK((question != NULL) == (i < 2));
+        if (i < 2) {
+            CHECK(!strcmp(prompt, "name? ") && prompt_here);
+            person("x");
+            CHECK(got("x\n"));
+        }
+        sh.jobs.cur = NULL;
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        in_part(NULL);
+        nothing_held();
+    }
 }
 
 TEST(nobody_to_ask_in_the_background) {
@@ -2560,6 +2730,7 @@ TEST_MAIN(
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);
     RUN(loads_block_by_block);
+    RUN(an_elf_file);
     RUN(how_it_ends);
     RUN(refusals);
     RUN(a_read_that_fails);
@@ -2568,12 +2739,13 @@ TEST_MAIN(
     RUN(user_del_and_a_second_start);
     RUN(files);
     RUN(files_of_a_stopped_one);
+    RUN(messages);
     RUN(much_output);
     RUN(lines_from_a_person);
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
     RUN(asks_in_the_background);
-    RUN(nobody_to_ask_in_the_background);
+    RUN(asks_as_a_part_of_a_background_list); RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);

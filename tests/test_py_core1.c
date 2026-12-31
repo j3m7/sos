@@ -64,6 +64,13 @@ void script_print(const char *s, size_t len) {
         told.stop = true;
 }
 
+static char err_out[512];           // what went to stderr, which is in `out` too, where it came
+void script_print_err(const char *s, size_t len) {
+    size_t n = strlen(err_out);
+    snprintf(err_out + n, sizeof(err_out) - n, "%.*s", (int)len, s);
+    script_print(s, len);
+}
+
 script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len) {
     CHECK(!strcmp(path, "/home/ann/f.py"));

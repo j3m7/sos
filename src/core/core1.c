@@ -29,6 +29,9 @@
 #include "core/fault.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#ifdef SOS_SAMPLER
+#include "core/pcsample.h"
+#endif
 #include "core/log.h"
 #include "core/meter.h"
 #include "core/psheap.h"
@@ -125,6 +128,9 @@ static void core1_main(void) {
     flash_safe_execute_core_init();     // let core 0 pause this core while it writes flash
 #ifdef CORE1_USER
     box_ring_listen();
+#endif
+#ifdef SOS_SAMPLER
+    pcsample_core1();
 #endif
     for (;;) {
         while (core1_task.state != CORE1_START)

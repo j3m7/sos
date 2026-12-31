@@ -53,6 +53,8 @@ typedef struct {
     const char *(*look)(const void *who, const char *path, make_stat_t *st);
     // The whole file in *text (heap_release(HEAP_SHELL)), a byte of room after it. NULL, or why not.
     const char *(*load)(const void *who, const char *path, size_t max, char **text, size_t *len);
+    // A root shell is told when others can change the file; true: it was.
+    bool (*warn)(shell_t *sh, const char *path);
     make_rm_t (*remove)(const void *who, const char *path, const char **why);
     bool (*now)(fs_time_t *t);                  // the clock files are dated with; false: it isn't set
     bool (*stopping)(void);                     // a program nobody waits for hasn't ended yet
