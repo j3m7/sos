@@ -21,9 +21,9 @@
 #include "ssh/sshd.h"
 #include "test.h"
 
-// The SSH_STACK_* figures in server.c: 3096 to take input in, 1952 to send, 2048 for interrupts.
+// The SSH_STACK_* figures in server.c: 3096 to take input in, 1960 to send, 2048 for interrupts.
 #define ROOM_ALL (3096 + 2048)
-#define ROOM_SEND (1952 + 2048)
+#define ROOM_SEND (1960 + 2048)
 
 static uint32_t client_window = 0x200000;       // what logged_in()'s channel opens with
 

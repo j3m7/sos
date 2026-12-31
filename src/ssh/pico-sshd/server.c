@@ -194,11 +194,11 @@ _Static_assert(SOS_SSH_MAX_SHELLS * (SSH_PASS_WAIT_US / 1000) <= SOS_WATCHDOG_MS
    (cd8ca3c9, 2026-12-04) summed along the call graph. Taking the client's input in
    (ssh_session_process_input(): wolfSSH_worker() and the packets it handles) takes 3096
    bytes; sending (ssh_session_flush(): a packet and its MAC, and the lwIP work send_cb runs
-   as it releases the lock) 1952. Interrupts share core 0's stack and may need
+   as it releases the lock) 1960. Interrupts share core 0's stack and may need
    SSH_STACK_IRQ_RESERVE more at any point. A write called deeper than that doesn't wait: it
    takes what fits and drops the rest, as for a client that isn't reading. */
 #define SSH_STACK_INPUT 3096
-#define SSH_STACK_SEND 1952
+#define SSH_STACK_SEND 1960
 #define SSH_STACK_IRQ_RESERVE 2048
 /* A shell session's input: more wolfSSH_worker() calls in a pass while input waits, for up to
    this long (ssh_session_service()). */
@@ -2791,7 +2791,7 @@ bool ssh_session_output_backlog(ssh_session_t *ss)
 	       ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV;
 }
 
-static int session_write(ssh_session_t *ss, const char *buf, int length, bool err)
+static int out_write(ssh_session_t *ss, const char *buf, int length, bool err)
 {
 	ssh_server_t *st = ss ? ss->server : NULL;
 	int written = 0;
@@ -2874,12 +2874,12 @@ static int session_write(ssh_session_t *ss, const char *buf, int length, bool er
 
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 {
-	return session_write(ss, buf, length, false);
+	return out_write(ss, buf, length, false);
 }
 
 int ssh_session_write_err(ssh_session_t *ss, const char *buf, int length)
 {
-	return session_write(ss, buf, length, ss && ss->out_err);
+	return out_write(ss, buf, length, ss && ss->out_err);
 }
 
 void ssh_session_send_output(ssh_session_t *ss)
