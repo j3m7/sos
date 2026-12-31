@@ -408,12 +408,14 @@ TEST(a_questions_prompt_is_one_line) {
 // line and in a pipe it can't.
 TEST(a_part_of_a_background_list_may_ask) {
     static const char prompt[] = "name: ";
-    for (int i = 0; i < 3; i++) {
+    static pipe_stage_t stage;
+    for (int i = 0; i < 4; i++) {           // as a part; a script's line; before a filter; into a file
         shell_sub_t line = {.asks = i != 1};
         begin();
         stub_piped_out = true;
         stub_sh.job.route = &line;
-        stub_sh.job.pipe.pending = i == 2;
+        stub_sh.job.pipe.first = i == 2 ? &stage : NULL;
+        stub_sh.job.pipe.to_file = i == 3;
         fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
         stub_shell_step();
         if (i) {
@@ -424,7 +426,8 @@ TEST(a_part_of_a_background_list_may_ask) {
             stub_shell_answer(SHELL_EOF);
         }
         stub_sh.job.route = NULL;
-        stub_sh.job.pipe.pending = false;
+        stub_sh.job.pipe.first = NULL;
+        stub_sh.job.pipe.to_file = false;
         stub_piped_out = false;
         collect();
     }

@@ -1268,9 +1268,11 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
 shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
 
 // Is it a part of `a && b &`, which may ask though it runs inside another job: `fg` poses its question? Not where
-// its output goes into a pipe or a file.
+// its output goes into a pipe or a file, nor on a channel with nobody to ask (`ssh -T`).
 static inline bool shell_part_asks(const shell_t *sh) {
-    return sh->job.route && sh->job.route->asks && !sh->job.chain && !sh->job.pipe.pending;
+    const pipeline_t *p = &sh->job.pipe;
+    return sh->job.route && sh->job.route->asks && !sh->job.chain && !p->first && !p->to_file &&
+           p->sink == PIPE_SINK_TERMINAL && !(sh->io && sh->io->plain);
 }
 
 // The depth of the script whose line runs now: 0 at the prompt.

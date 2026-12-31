@@ -3721,6 +3721,8 @@ static bool job_matches(const shell_job_t *j, shell_job_fn fn, const void *arg) 
     return j->fn == fn && j->arg == arg;
 }
 
+static bool list_part_is(const shell_t *sh, shell_job_fn fn, const void *arg);
+
 bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     if (!fn)
         return false;
@@ -3729,7 +3731,7 @@ bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     for (int i = 0; i < SHELL_BG_MAX; i++)
         if (sh->jobs.tab[i] && job_matches(&sh->jobs.tab[i]->job, fn, arg))
             return true;
-    return false;
+    return list_part_is(sh, fn, arg);
 }
 
 // One step of a background job (or its cancel: `kill`, the session's end).
@@ -5141,6 +5143,14 @@ static bool is_list_job(shell_job_fn fn) {
     return fn == list_job_step;
 }
 
+// Is it the part of such a line that runs now?
+static bool list_part_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
+    for (const list_job_t *j = list_jobs; j; j = j->next)
+        if (j->owner == sh && job_matches(&j->sub.inner, fn, arg))
+            return true;
+    return false;
+}
+
 static void list_job_begin(shell_t *sh, const char *line, bool typed) {
     list_job_t *j = heap_zalloc(HEAP_SHELL, sizeof(*j));
     if (!j) {
@@ -5187,6 +5197,10 @@ static __attribute__((noinline)) const char *list_job_refused(shell_t *sh, const
 static const shell_question_t *part_question(const shell_question_t *q) { return q; }
 static void question_clear(shell_question_t *q) { memset(q, 0, sizeof(*q)); }
 static void list_dropped(shell_t *sh, shell_question_t *q) { (void)sh, (void)q; }
+static bool list_part_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
+    (void)sh, (void)fn, (void)arg;
+    return false;
+}
 static bool is_list_job(shell_job_fn fn) {
     (void)fn;
     return false;

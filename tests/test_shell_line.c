@@ -12543,6 +12543,23 @@ TEST(a_background_list_asks_twice_in_its_own_directory) {
     CHECK(!strcmp(sh.cwd, was) && !sh.job.fn);
     shell_end(&sh);
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    // The part that runs is found as a job of its own is: the Lua prompt looks for its line so.
+    static const char *const typed[] = {"job && who &\r", "who && job &\r"};
+    for (int i = 0; i < 4; i++) {
+        start(&io_plain);
+        job_steps = 1000;
+        feed(typed[i % 2]);
+        idle(4);
+        if (i > 1) {
+            type("fg\r");
+            idle(3);
+        }
+        CHECK(shell_job_is(&sh, fake_job, &job_arg_token));
+        CHECK(!shell_job_is(&sh, fake_job, NULL));
+        shell_end(&sh);
+        CHECK(!shell_job_is(&sh, fake_job, &job_arg_token));
+    }
+    job_steps = 3;
     start_sudo(&io_sudo);                           // root's part still runs when its connection goes: it asks nobody
     job_steps = 5;
     type("sudo job && who &\r");
