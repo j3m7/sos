@@ -1978,7 +1978,8 @@ static bool repl_step(shell_t *sh, void *arg, bool cancel) {
         // must say so too: until it is in its wait for a line it gets none, and the stop that was
         // asked stays asked, whatever the script says of its line (and at its start, while its
         // arena is cleared, the line waits for the first wait).
-        if (repl_busy(j) || script_run_not_in_line(&j->run))
+        // (Nor one that is over, whose files are still being closed.)
+        if (repl_busy(j) || job_over(j) || script_run_not_in_line(&j->run))
             return true;
         out_drop(j);            // what that line printed after Ctrl-C
         script_run_stop_clear(&j->run);
