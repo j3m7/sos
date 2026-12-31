@@ -356,6 +356,10 @@ pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t 
         *why = tee_no_open;
         return NULL;
     }
+    if (tee_open_now) {                         // the fake card holds one file
+        *why = "in use";
+        return NULL;
+    }
     tee_shell = s;
     snprintf(tee_path, sizeof(tee_path), "%s", path);
     tee_append = append;
@@ -1080,6 +1084,8 @@ static const char *mk_load(const void *who, const char *path, size_t max, char *
     if (!f)
         return "no such file";
     *text = heap_alloc(HEAP_SHELL, f->len + 1);
+    if (!*text)
+        return "not enough memory";
     memcpy(*text, f->text, f->len);
     *len = f->len;
     return NULL;
