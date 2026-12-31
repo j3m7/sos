@@ -83,10 +83,10 @@ static bool takes_paths(const words_t *w, int i) {
     return false;
 }
 
-// Whose home a ~ is: on a line someone typed, theirs, `sudo` in front or not (sudo.md §3); on a
-// script's, cron's or make's line, that of the user it runs as.
+// Whose home a ~ is: on a line someone typed, theirs, `sudo` in front or not (sudo.md §3), also where it runs as
+// one job (`a && b &`, `watch 'a; b'`); on a script's, cron's or make's line, that of the user it runs as.
 static const char *line_home(shell_t *sh, bool mount, char *out, size_t cap) {
-    return sh->job.route ? shell_home(sh, shell_uid(sh), shell_user(sh), mount, out, cap)
+    return sh->job.route && !sh->job.route->typed ? shell_home(sh, shell_uid(sh), shell_user(sh), mount, out, cap)
                          : shell_home(sh, shell_login_uid(sh), shell_login_user(sh), mount, out, cap);
 }
 
@@ -3560,6 +3560,8 @@ uint64_t shell_question_started_us(const shell_t *sh, shell_answer_fn fn) {
     return e ? e->ask.started_us : shell_now_us();
 }
 
+// The question goes with nobody's answer. In the foreground its part has failed: `|| b` runs, as after a program
+// that was killed while it ran.
 static void drop(shell_t *sh, shell_answer_fn fn, const void *const *arg) {
     if (!fn)
         return;
@@ -3567,6 +3569,9 @@ static void drop(shell_t *sh, shell_answer_fn fn, const void *const *arg) {
         lineedit_clear(&sh->le);        // a half-typed answer must not become a command line
         pend_drop(sh);
         shell_cancel_question(sh);
+        shell_job_failed(sh);
+        if (sh->list && !sh->job.fn)
+            list_goes_on(sh);           // no prompt() comes: the owner shows the input again
     }
     for (int i = 0; i < SHELL_BG_MAX; i++) {
         shell_bg_t *e = sh->jobs.tab[i];
@@ -3582,6 +3587,8 @@ static void drop(shell_t *sh, shell_answer_fn fn, const void *const *arg) {
 }
 
 void shell_question_drop(shell_t *sh, shell_answer_fn fn) {
+    if (is_question(&sh->ask, fn, NULL) && !sh->jobs.cur)
+        list_end(sh);                   // its connection has gone (chat_unregister()): the rest doesn't run
     drop(sh, fn, NULL);
 }
 
@@ -4322,6 +4329,7 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                 if (sudo_session_word(argc, argv)) {
                     shell_eprintf(sh, "sudo: '%s' is the session's own: type it without sudo\n", cmd);
                     shell_job_failed(sh);
+                    pipe_redirect_never(&sh->job.pipe);
                     return true;
                 }
             }
@@ -4355,6 +4363,7 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
             if (no)
                 upto = saves;
             if (need & ~granted || no) {
+                pipe_redirect_never(&sh->job.pipe);
                 char what[96];
                 size_t n = 0;
                 for (int k = 0; k <= upto && n < sizeof(what); k++)
@@ -4929,6 +4938,7 @@ static void list_job_begin(shell_t *sh, const char *line, bool typed) {
     }
     snprintf(j->line, sizeof(j->line), "%s", line);
     j->typed = j->sub.log_names = typed;
+    j->sub.typed = true;
     j->owner = sh;
     j->next = list_jobs;
     list_jobs = j;
