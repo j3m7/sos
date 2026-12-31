@@ -31,6 +31,7 @@
 #include "files/rm.h"
 #include "files/samepath.h"
 #include "files/sdcard.h"
+#include "files/walk.h"
 #include "fs/fs.h"
 #include "shell/options.h"
 #include "shell/complete.h"
@@ -39,7 +40,7 @@
 #define PATH_LEN     256        // a path of up to 255 bytes, and its NUL
 #define STEP_US      20000      // work per job step before letting the main loop run
 #define COPY_CHUNK   4096
-#define CP_MADE_MAX  256        // sources of one cp at most: a line's words (GLOB_WORDS_MAX)
+#define CP_MADE_MORE 256        // the files made are kept for so many more at a time: a line's words (GLOB_WORDS_MAX)
 #define TAB_DIR_MAX  256        // directory entries Tab reads at most (it blocks the main loop)
 #define SYNC_US      1000000    // a file being written is synced at most this often (files.h)
 
@@ -1272,6 +1273,24 @@ void files_cat(shell_t *sh, const char *who, const char *arg) {
 
 // --- cp ----------------------------------------------------------------------------------------
 
+#define CP_ROOM (WALK_PATH_LEN + PATH_LEN + 128)    // an entry's messages at most: its path, a name, why
+_Static_assert(CP_ROOM <= SHELL_ROOM_MAX, "an output offers that much when it is empty");
+#define CP_MADE_DIR 0x8000u     // in cp_tree_t.mode: the directory is one this cp made
+
+// -r: the directory being copied. Its paths on the card are the walk's (up to 511 bytes), a copy's are dst_path
+// (up to 255, as typed ones).
+typedef struct {
+    walk_t walk;
+    bool on;                    // copying names[next - 1], a directory
+    bool all;                   // so far everything in it was copied
+    size_t src_top, dst_top;    // where the way down begins in the walk's path, and ends in dst_path
+    fs_id_t dst_id;             // the directory it is copied to, once there: never copied itself
+    bool dst_there;
+    uint16_t mode[WALK_LEVELS]; // of the directories being walked
+    unsigned files, dirs;       // copied
+    uint64_t bytes, t0;
+} cp_tree_t;
+
 typedef struct {
     fs_file_t src, dst;
     fs_id_t part_id;                // the .part made: only this one is installed or deleted
@@ -1286,12 +1305,13 @@ typedef struct {
     char dir[SHELL_PATH_MAX];   // the working directory it started in: later names resolve
                                 // against it, never the shell's current one (jobs.md §3)
     int n, next;                // sources names[0 .. n), the destination names[n]
-    bool open;                  // copying names[next - 1] (src) to part_path (dst)
+    bool open;                  // copying a file (src) to part_path (dst): names[next - 1], or one below it
+    cp_tree_t *tree;            // -r: else NULL
     // The files this job made (several sources), as hashes of their stored paths: two sources
     // with one name (`cp */config /backup`) mustn't have the second replace the first. A hash
     // collision would only refuse a copy.
-    uint32_t made[CP_MADE_MAX];
-    int n_made;
+    uint32_t *made;
+    int n_made, made_cap;
 } cp_job_t;
 
 // A path as the card names it (samepath_stored()), hashed (FNV-1a); 0 if it can't be.
@@ -1312,89 +1332,89 @@ static bool cp_made(const cp_job_t *j, uint32_t h) {
     return false;
 }
 
-// Open the next source and its <to>.part, as the shell. False (said, the command failed) if it
-// can't be.
-static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
+// Room for one more in `made`, before its file is copied: without it nothing would keep a later source from
+// replacing that. More than a line's words (-r) leave the heap its reserve.
+static bool cp_made_room(cp_job_t *j) {
+    if (j->n == 1 || j->n_made < j->made_cap)
+        return true;
+    const size_t n = ((size_t)j->made_cap + CP_MADE_MORE) * sizeof(*j->made);
+    uint32_t *more = j->made ? heap_realloc_reserved(HEAP_FILES, j->made, n) : fs_files_alloc(HEAP_FILES, n);
+    if (!more)
+        return false;
+    j->made = more;
+    j->made_cap += CP_MADE_MORE;
+    return true;
+}
+
+// Messages name the file they are about: there is more than one.
+static bool cp_named(const cp_job_t *j) {
+    return j->n > 1 || (j->tree && j->tree->on);
+}
+
+static bool cp_refuse(shell_t *sh, const char *path, const char *why) {
+    files_say(sh, true, "cp: ", path, ": ", why, NULL);
+    shell_job_failed(sh);
+    return false;
+}
+
+static void cp_tree_end(shell_t *sh, cp_job_t *j, const char *why);
+
+// With -r, what every later file would meet too (a full card, no memory) ends it all.
+static void cp_stop(shell_t *sh, cp_job_t *j, const char *why) {
+    if (!j->tree)
+        return;
+    if (j->tree->on)
+        cp_tree_end(sh, j, why);
+    not_reached(sh, "cp", why, j->n - j->next, "source", "sources");
+    j->next = j->n;
+}
+
+// Open the file `src`, called `a` in messages, and dst_path's .part, as the shell. False (said, the command
+// failed) if it can't be.
+static bool cp_file(shell_t *sh, cp_job_t *j, const char *a, const char *src, uint16_t mode) {
     const fs_cred_t *who = files_cred(sh);
-    const char *b = j->names[j->n];
-    bool many = j->n > 1;
-    char src[PATH_LEN];
-    if (!path_resolve(j->dir, a, src, sizeof(src))) {
-        files_say(sh, true, "cp: ", a, ": path too long", NULL);
-        shell_job_failed(sh);
-        return false;
-    }
-    // The source's ".." first: what follows would speak of the path as resolved.
-    fs_err_t walk = asdir_dots(who, j->dir, a);
-    if (walk != FS_OK) {
-        files_say(sh, true, "cp: ", a, ": ", fs_strerror(walk), NULL);
-        shell_job_failed(sh);
-        return false;
-    }
-    samepath_t same;
-    samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
-    if (!dest_for(sh, "cp", j->dir, src, b, many, j->dst_path, &same, &ss))
-        return false;
+    const char *to = cp_named(j) ? j->dst_path : j->names[j->n];
     files_note_change(sh, j->dst_path);
     // The copy goes to <to>.part (part_name(): a name too long for it cut first) and replaces
     // <to> only once whole (files_install_part()): an abort or a full card leaves the old <to>
     // as it was (#556).
-    if (!part_name(j->part_path, sizeof(j->part_path), j->dst_path)) {
-        files_say(sh, true, "cp: ", a, ": path too long", NULL);
-        shell_job_failed(sh);
-        return false;
-    }
+    if (!part_name(j->part_path, sizeof(j->part_path), j->dst_path))
+        return cp_refuse(sh, a, "path too long");
     files_note_change(sh, j->part_path);
-    // (same: samepath_move(src, dst), from dest_for(): the same path, or the same inode.)
-    if (same == SAMEPATH_SAME) {
-        if (many)
-            files_say(sh, true, "cp: ", a, ": source and destination are the same", NULL);
-        else
-            shell_eprintf(sh, "cp: source and destination are the same\n");
-        shell_job_failed(sh);
-        return false;
-    }
-    // A path too long to compare wasn't looked at in full: it is looked up by itself.
-    bool dir = same == SAMEPATH_TOO_LONG ? kind_at(who, src) == FS_KIND_DIR
-                                         : ss.found && ss.st.kind == FS_KIND_DIR;
-    if (strcmp(src, "/") == 0 || dir) {
-        files_say(sh, true, "cp: ", a, ": is a directory (cp copies files)", NULL);
-        shell_job_failed(sh);
-        return false;
-    }
-    fs_err_t err = asdir_check(who, j->dir, a, src);
-    if (err == FS_OK)
-        err = fs_open(&j->src, who, src, FS_O_READ);
-    if (err != FS_OK) {
-        files_say(sh, true, "cp: ", a, ": ", fs_strerror(err), NULL);
-        shell_job_failed(sh);
-        return false;
-    }
+    fs_err_t err = fs_open(&j->src, who, src, FS_O_READ);
+    if (err != FS_OK)
+        return cp_refuse(sh, a, fs_strerror(err));
     int kind = kind_at(who, j->dst_path);
     bool there = kind >= 0;
     if (kind == FS_KIND_DIR) {
-        files_say(sh, true, "cp: ", many ? j->dst_path : b, ": is a directory", NULL);
-        shell_job_failed(sh);
         fs_close(&j->src);
-        return false;
+        return cp_refuse(sh, to, "is a directory");
     }
-    if (there && many && cp_made(j, stored_hash(j->dst_path))) {
+    if (there && j->n > 1 && cp_made(j, stored_hash(j->dst_path))) {
         files_say(sh, true, "cp: ", a, ": will not overwrite just-created ", j->dst_path, NULL);
         shell_job_failed(sh);
         fs_close(&j->src);
         return false;
     }
+    if (!cp_made_room(j)) {
+        fs_close(&j->src);
+        cp_refuse(sh, a, "out of memory");
+        cp_stop(sh, j, "out of memory");
+        return false;
+    }
     // A new file only: a <to>.part already there is someone's, not ours to overwrite. Private
     // while it is written (permissions.md §5); its mode comes before the rename (cp_close()).
     err = files_open_new(&j->dst, who, j->part_path, &j->part_id);
-    j->src_mode = ss.found ? ss.st.mode : FS_MODE_FILE;
+    j->src_mode = mode;
     if (err != FS_OK) {
         if (err == FS_EXIST)
-            files_part_exists(sh, "cp", path_basename(j->part_path));
+            files_part_exists(sh, "cp", cp_named(j) ? j->part_path : path_basename(j->part_path));
         else
-            files_say(sh, true, "cp: ", many ? j->dst_path : b, ": ", fs_strerror(err), NULL);
+            files_say(sh, true, "cp: ", to, ": ", fs_strerror(err), NULL);
         shell_job_failed(sh);
         fs_close(&j->src);
+        if (err == FS_NOSPC)
+            cp_stop(sh, j, fs_strerror(err));
         return false;
     }
     j->done = 0;
@@ -1405,6 +1425,190 @@ static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
     return true;
 }
 
+// dest_for() for `cp -r d/. to`, what is in d: into `to` itself, whether it is there or not (as GNU's cp, for
+// "d/.." too).
+static bool dest_of_dots(shell_t *sh, cp_job_t *j, const char *src, samepath_t *same, samepath_stat_t *ss) {
+    const char *to = j->names[j->n];
+    if (!path_resolve(j->dir, to, j->dst_path, PATH_LEN))
+        return cp_refuse(sh, to, "path too long");
+    fs_err_t err = asdir_check(files_cred(sh), j->dir, to, j->dst_path);
+    if (err != FS_OK)
+        return cp_refuse(sh, to, fs_strerror(err));
+    *same = samepath_move_stat(files_cred(sh), src, j->dst_path, ss, NULL);
+    return true;
+}
+
+// --- cp -r: a directory ---
+
+static void cp_tree_start(cp_job_t *j, const fs_cred_t *who, const char *src) {
+    cp_tree_t *t = j->tree;
+    memset(t, 0, sizeof(*t));
+    t->on = t->all = true;
+    t->src_top = strlen(src) + (src[1] != '\0');
+    t->dst_top = strcmp(j->dst_path, "/") ? strlen(j->dst_path) : 0;
+    t->t0 = time_us_64();
+    walk_start(&t->walk, who, src);             // (it fits: a typed path)
+}
+
+// dst_path for the entry the walk just gave. False: too long.
+static bool cp_tree_dst(cp_job_t *j) {
+    const cp_tree_t *t = j->tree;
+    const char *path = walk_path(&t->walk), *down = strlen(path) > t->src_top ? path + t->src_top : "";
+    size_t room = PATH_LEN - t->dst_top;
+    return (size_t)snprintf(j->dst_path + t->dst_top, room, "%s%s", *down || !t->dst_top ? "/" : "", down) < room;
+}
+
+static void cp_tree_refuse(shell_t *sh, cp_job_t *j, const char *path, const char *why) {
+    cp_refuse(sh, path, why);
+    j->tree->all = false;
+}
+
+// The directory's walk is over: what was copied. `why`: it was stopped.
+static void cp_tree_end(shell_t *sh, cp_job_t *j, const char *why) {
+    cp_tree_t *t = j->tree;
+    walk_stop(&t->walk);
+    t->on = false;
+    uint64_t us = time_us_64() - t->t0;
+    char line[160];
+    snprintf(line, sizeof(line), "copied %u %s and %u %s, %llu bytes in %llu ms (%llu KB/s)%s",
+             t->files, t->files == 1 ? "file" : "files", t->dirs, t->dirs == 1 ? "directory" : "directories",
+             (unsigned long long)t->bytes, (unsigned long long)(us / 1000),
+             (unsigned long long)(us ? t->bytes * 1000000 / 1024 / us : 0),
+             why || !t->all ? "; not all of it" : "");
+    if (why)
+        files_say(sh, true, "cp: ", j->names[j->next - 1], ": stopped (", why, "): ", line, NULL);
+    else
+        files_say(sh, true, j->names[j->next - 1], ": ", line, NULL);
+}
+
+// A directory of the tree: made, or there already.
+static void cp_tree_dir(shell_t *sh, cp_job_t *j, const fs_stat_t *st) {
+    cp_tree_t *t = j->tree;
+    const fs_cred_t *who = files_cred(sh);
+    const char *src = walk_path(&t->walk);
+    if (!cp_tree_dst(j)) {
+        cp_tree_refuse(sh, j, src, "path too long");
+        walk_prune(&t->walk);
+        return;
+    }
+    // The tree was changed meanwhile, and this is where the copies go.
+    if (t->dst_there && st->id.ino == t->dst_id.ino && st->id.gen == t->dst_id.gen) {
+        cp_tree_refuse(sh, j, src, "a directory can't be copied into itself");
+        walk_prune(&t->walk);
+        return;
+    }
+    uint16_t *mode = &t->mode[walk_depth(&t->walk) - 1];
+    *mode = 0;
+    int kind = kind_at(who, j->dst_path);
+    fs_err_t err = kind == FS_KIND_DIR ? FS_OK : kind >= 0 ? FS_NOTDIR : FS_NOENT;
+    if (kind < 0) {
+        files_note_change(sh, j->dst_path);
+        // Private, then with the source's bits under the mask, and the owner's own until all is in it.
+        err = fs_mkdir_flags(who, j->dst_path, FS_O_PRIVATE);
+        if (err == FS_OK) {
+            *mode = (uint16_t)((st->mode & 0777u & ~FS_UMASK) | CP_MADE_DIR);
+            err = fs_set_mode(who, j->dst_path, (*mode & 0777u) | 0700u);
+        }
+    }
+    fs_stat_t to;
+    if (err == FS_OK && !t->dst_there && (err = fs_stat(who, j->dst_path, &to)) == FS_OK) {
+        t->dst_id = to.id;
+        t->dst_there = true;
+    }
+    if (err != FS_OK) {
+        cp_tree_refuse(sh, j, j->dst_path, fs_strerror(err));
+        walk_prune(&t->walk);
+        if (err == FS_NOSPC)
+            cp_stop(sh, j, fs_strerror(err));
+        return;
+    }
+    t->dirs++;
+}
+
+// The next entry of the tree: one step of the walk, and what it asks for.
+static __attribute__((noinline)) void cp_tree_next(shell_t *sh, cp_job_t *j) {
+    cp_tree_t *t = j->tree;
+    fs_stat_t st;
+    int err;
+    switch (walk_next(&t->walk, &st, &err)) {
+    case WALK_ENTER:
+        cp_tree_dir(sh, j, &st);
+        break;
+    case WALK_FILE:
+        if (st.kind != FS_KIND_FILE)
+            cp_tree_refuse(sh, j, walk_path(&t->walk), st.kind == FS_KIND_LINK ? "a link: not copied"
+                                                                               : "not a file: not copied");
+        else if (!cp_tree_dst(j))
+            cp_tree_refuse(sh, j, walk_path(&t->walk), "path too long");
+        else if (!cp_file(sh, j, walk_path(&t->walk), walk_path(&t->walk), st.mode))
+            t->all = false;
+        break;
+    case WALK_LEAVE: {
+        uint16_t mode = t->mode[walk_depth(&t->walk)];
+        if (mode & CP_MADE_DIR && (mode & 0700u) != 0700u && cp_tree_dst(j)) {
+            fs_err_t e = fs_set_mode(files_cred(sh), j->dst_path, mode & 0777u);
+            if (e != FS_OK)
+                cp_tree_refuse(sh, j, j->dst_path, fs_strerror(e));
+        }
+        break;
+    }
+    case WALK_ERROR:
+        files_say(sh, true, "cp: ", walk_path(&t->walk), err == WALK_TOO_LONG ? "/" : "",
+                  err == WALK_TOO_LONG ? st.name : "", ": ", walk_strerror(err), NULL);
+        shell_job_failed(sh);
+        t->all = false;
+        break;
+    case WALK_MORE:
+        break;
+    case WALK_END:
+        cp_tree_end(sh, j, NULL);
+        break;
+    }
+}
+
+// Begin the next source: a file's copy, or with -r a directory's walk. False (said, the command failed) if it
+// can't be.
+static bool cp_open(shell_t *sh, cp_job_t *j, const char *a) {
+    const fs_cred_t *who = files_cred(sh);
+    char src[PATH_LEN];
+    if (!path_resolve(j->dir, a, src, sizeof(src)))
+        return cp_refuse(sh, a, "path too long");
+    // The source's ".." first: what follows would speak of the path as resolved.
+    fs_err_t err = asdir_dots(who, j->dir, a);
+    if (err != FS_OK)
+        return cp_refuse(sh, a, fs_strerror(err));
+    samepath_t same;
+    samepath_stat_t ss;         // what the lookups found of src: no second lookup (#1011)
+    if (!(j->tree && path_ends_in_dots(a)
+              ? dest_of_dots(sh, j, src, &same, &ss)
+              : dest_for(sh, "cp", j->dir, src, j->names[j->n], j->n > 1, j->dst_path, &same, &ss)))
+        return false;
+    // (same: samepath_move(src, dst), from dest_for(): the same path, or the same inode.)
+    if (same == SAMEPATH_SAME) {
+        if (j->n > 1)
+            return cp_refuse(sh, a, "source and destination are the same");
+        shell_eprintf(sh, "cp: source and destination are the same\n");
+        shell_job_failed(sh);
+        return false;
+    }
+    // A path too long to compare wasn't looked at in full: it is looked up by itself.
+    bool dir = same == SAMEPATH_TOO_LONG ? kind_at(who, src) == FS_KIND_DIR
+                                         : ss.found && ss.st.kind == FS_KIND_DIR;
+    if (strcmp(src, "/") == 0 || dir) {
+        if (!j->tree)
+            return cp_refuse(sh, a, "is a directory (-r copies it)");
+        if (same != SAMEPATH_APART)
+            return cp_refuse(sh, a, same == SAMEPATH_INSIDE ? "a directory can't be copied into itself"
+                                                            : "path too long");
+        cp_tree_start(j, who, src);
+        return true;
+    }
+    err = asdir_check(who, j->dir, a, src);
+    if (err != FS_OK)
+        return cp_refuse(sh, a, fs_strerror(err));
+    return cp_file(sh, j, a, src, ss.found ? ss.st.mode : FS_MODE_FILE);
+}
+
 // The open copy ends: whole (err FS_OK, not cancelled or gone: installed over <to>), or not.
 // The words for a failure are fs_strerror()'s (a short write's FS_NOSPC: "the card is full").
 static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool gone) {
@@ -1413,8 +1617,9 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
     fs_err_t cr = fs_close(&j->dst);
     if (err == FS_OK)
         err = cr;
-    const char *a = j->names[j->next - 1];
-    bool many = j->n > 1;
+    cp_tree_t *t = j->tree && j->tree->on ? j->tree : NULL;
+    const char *a = t ? walk_path(&t->walk) : j->names[j->next - 1];
+    bool many = cp_named(j);
     if (gone) {
         // The files are gone with the old mount, and the destination's name is another card's:
         // stop, deleting nothing (#446).
@@ -1445,6 +1650,10 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
                       at_part == MADE_OTHER ? "another file is in the temporary file's place"
                                             : fs_strerror(gone_err), NULL);
         shell_job_failed(sh);
+        if (t)
+            t->all = false;
+        if (err == FS_NOSPC)
+            cp_stop(sh, j, fs_strerror(err));
     } else {
         const char *why;
         // A new <to> gets the source's bits under the mask; a <to> that is there keeps its own
@@ -1456,6 +1665,17 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
                 files_remove_made(sh, "cp", files_cred(sh), j->part_path, &j->part_id);
             files_say(sh, true, "cp: ", j->dst_path, ": ", why, NULL);
             shell_job_failed(sh);
+            if (t)
+                t->all = false;
+            if (!strcmp(why, fs_strerror(FS_NOSPC)))
+                cp_stop(sh, j, why);
+            return;
+        }
+        if (j->n > 1)                           // (cp_made_room())
+            j->made[j->n_made++] = stored_hash(j->dst_path);
+        if (t) {                                // counted: cp_tree_end() says it
+            t->files++;
+            t->bytes += j->done;
             return;
         }
         uint64_t us = time_us_64() - j->t0;
@@ -1463,8 +1683,6 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         snprintf(line, sizeof(line), "copied %llu bytes in %llu ms (%llu KB/s)",
                  (unsigned long long)j->done, (unsigned long long)(us / 1000),
                  (unsigned long long)(us ? j->done * 1000000 / 1024 / us : 0));
-        if (many && j->n_made < CP_MADE_MAX)
-            j->made[j->n_made++] = stored_hash(j->dst_path);
         if (many)
             files_say(sh, true, a, ": ", line, NULL);
         else
@@ -1480,10 +1698,15 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
     for (unsigned round = 0;
          !cancel && !gone && loop_step_more(t0, time_us_64(), STEP_US, round); round++) {
         if (!j->open) {
-            if (j->next == j->n)
+            const bool in_tree = j->tree && j->tree->on;
+            if (!in_tree && j->next == j->n)
                 break;
-            if (!shell_job_room(sh, 3 * PATH_LEN))
+            if (!shell_job_room(sh, CP_ROOM))
                 return true;                        // wait for the client to read
+            if (in_tree) {
+                cp_tree_next(sh, j);
+                continue;
+            }
             cp_open(sh, j, j->names[j->next++]);
             continue;
         }
@@ -1505,10 +1728,12 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         if (j->open) {
             cp_close(sh, j, FS_OK, cancel, gone);   // (it says so and fails the command)
         } else {
-            if (gone)
+            if (gone && !(j->tree && j->tree->on))
                 shell_eprintf(sh, "cp: stopped: " FILES_CARD_CHANGED "\n");
             shell_job_failed(sh);
         }
+        if (j->tree && j->tree->on)
+            cp_tree_end(sh, j, cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED);
         not_reached(sh, "cp", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED,
                     j->n - j->next, "source", "sources");
     } else if (j->open) {
@@ -1518,28 +1743,34 @@ static bool cp_step(shell_t *sh, void *arg, bool cancel) {
         else
             shell_job_ready(sh);                    // the copy goes on: no sleep (#1079)
         return true;
-    } else if (j->next < j->n) {
-        shell_job_ready(sh);                        // the next source is ready: no sleep (#1079)
+    } else if (j->next < j->n || (j->tree && j->tree->on)) {
+        shell_job_ready(sh);                        // the next file is ready: no sleep (#1079)
         return true;
     }
     heap_release(HEAP_FILES, (void *)j->names);
+    heap_release(HEAP_FILES, j->tree);
+    heap_release(HEAP_FILES, j->made);
     return job_done(j, j->hold);
 }
 
 static void cmd_cp(shell_t *sh, int argc, char **argv) {
-    static const char usage[] = "cp <from> <to>, cp <from>... <dir>";
+    static const char usage[] = "cp [-r] <from> <to>, cp [-r] <from>... <dir>";
     unsigned given = 0;
     int last = 0;
-    if (!path_options(sh, &argc, &argv, "", &given, &last, usage) ||
+    if (!path_options(sh, &argc, &argv, "rR", &given, &last, usage) ||
         !path_args(sh, argc, argv, 2, argc - 1, usage) ||
         !sources_fit(sh, "cp", argc, argv))
         return;
     // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
     cp_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
-    char **copy = j ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
+    if (j && given)
+        j->tree = fs_files_zalloc(HEAP_FILES, sizeof(*j->tree));
+    char **copy = j && (j->tree || !given) ? files_copy_names(argc - 1, (const char *const *)argv + 1) : NULL;
     if (!copy) {
         shell_eprintf(sh, "cp: out of memory\n");
         shell_job_failed(sh);
+        if (j)
+            heap_release(HEAP_FILES, j->tree);
         heap_release(HEAP_FILES, j);
         return;
     }
@@ -1651,7 +1882,7 @@ void files_help(shell_t *sh) {
     shell_printf(sh, "ls [-aAlnhFdtSr1] [path]  list directories (and files) on the SD card\n");
     shell_printf(sh, "cd [dir], pwd     change / show the working directory\n");
     shell_printf(sh, "cat <file>...     print files, or after a '|' what comes in (Ctrl-C stops)\n");
-    shell_printf(sh, "cp <from> <to>    copy a file (Ctrl-C stops); cp <from>... <dir>\n");
+    shell_printf(sh, "cp [-r] <from> <to>  copy a file (-r: a tree); cp <from>... <dir>\n");
     shell_printf(sh, "mv <from> <to>    move or rename; mv <from>... <dir>\n");
     shell_printf(sh, "rm [-rf] <path>... delete files or empty directories; -r whole trees\n");
     shell_printf(sh, "mkdir [-p] <dir>...  create directories (-p: and those above)\n");

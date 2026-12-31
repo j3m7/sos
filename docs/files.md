@@ -15,8 +15,9 @@ shell, SSH included, and each shell has its own working directory:
 | `ls [-aAlnhFdtSr1] [<path>...]` | list directories as GNU `ls` does: sorted names, in columns on a terminal; `-l` with mode, owner, group, size and date (`-h`: sizes as `4.0K`, `13M`), `-a` and `-A` names with a leading dot, `-F` marks directories, `-d` a directory itself, `-t` and `-S` the newest or largest first, `-r` the other way round, `-1` a name a line (`man ls`) |
 | `cd [dir]`, `pwd` | change and show the working directory |
 | `cat <file>...` | print files; after a `\|` what comes in |
-| `cp <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused). `mv` replaces a file at the destination (`-n` keeps it), never a directory |
-| `cp <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
+| `cp [-r] <from> <to>`, `mv <from> <to>` | copy, move or rename (to a directory: keeps the name; names are their bytes, so `mv docs Docs` renames, or moves `docs` into `Docs` if that is a directory). A directory can't be moved into itself (`mv /a /a/b` is refused). `mv` replaces a file at the destination (`-n` keeps it), never a directory |
+| `cp [-r] <from>... <dir>`, `mv <from>... <dir>` | copy or move several into a directory already there, each by its name; one that fails is reported and the rest still go |
+| `cp -r <dir> <to>` | copy a directory and all in it, into `<to>/<dir>` if `<to>` is there; what is there already is merged into. The copies are yours; links are reported, not copied (`man cp`) |
 | `rm [-f] <path>...`, `mkdir [-p] <dir>...` | delete files or empty directories (`-f`: a missing one is no failure), create directories (`-p`: and those above); each path in turn, a failed one reported and the rest still done |
 | `rmdir [-v] <dir>...` | delete empty directories only |
 | `df [-h] [<path>...]` | the card's size, used and free space, in the columns `df` has on Linux |
