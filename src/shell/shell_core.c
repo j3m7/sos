@@ -1643,9 +1643,13 @@ bool shell_line_amp(const char *text) {
 }
 
 // Does this command run only at the prompt? By its flag, and `kill %<n>`, which is about this shell's jobs: the rest of
-// `kill` isn't. `next`: the word after it, or NULL.
-static bool prompt_only(unsigned flags, const char *name, const char *next) {
-    return (flags & SHELL_SCREEN) || (!strcmp(name, "kill") && next && next[0] == '%');
+// `kill` isn't. `cmd`: its name and the words after it, up to a NULL.
+static bool prompt_only(unsigned flags, char *const *cmd) {
+    bool job = false;
+    if (!strcmp(cmd[0], "kill"))
+        for (int i = 1; cmd[i] && !job; i++)    // `kill -9 %1` too
+            job = cmd[i][0] == '%';
+    return (flags & SHELL_SCREEN) || job;
 }
 
 const char *shell_capture_refused(shell_t *sh, const words_t *w) {
@@ -1656,7 +1660,7 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w) {
             continue;
         const char *name = w->v[i];
         // All the tables, whatever the console's lock: watch goes on behind it (#701).
-        if (!name || !prompt_only(flags_in(shell_all_tables(), name), name, w->v[i + 1]))
+        if (!name || !prompt_only(flags_in(shell_all_tables(), name), w->v + i))
             continue;
         if (!strcmp(name, "more") || !strcmp(name, "man"))     // captured, they print the text
             continue;
@@ -4753,7 +4757,7 @@ static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w
     const shell_cmd_t *c = cmd_find(name);
     if (!c)
         return sub_check_name(sh, w, i, first, cwd_unsure, why, size);
-    if (prompt_only(c->flags, name, i + 1 < w->n ? w->v[i + 1] : NULL)) {
+    if (prompt_only(c->flags, w->v + i)) {
         snprintf(why, size, "%.32s%s runs only at the prompt: not in a script", name, strcmp(name, "kill") ? "" : " %<n>");
         return why;
     }
@@ -5381,7 +5385,7 @@ static void run_background(shell_t *sh, words_t *w, int argc, char *list, const 
         if (i && w->kind[i - 1] != WORD_PIPE)
             continue;
         const char *name = w->v[i];
-        if (name && (!strcmp(name, "more") || prompt_only(cmd_flags(sh, name), name, i + 1 < w->n ? w->v[i + 1] : NULL))) {
+        if (name && (!strcmp(name, "more") || prompt_only(cmd_flags(sh, name), w->v + i))) {
             shell_eprintf(sh, "&: %s%s runs only in the foreground\n", name, strcmp(name, "kill") ? "" : " %<n>");
             sh->job.failed = true;
             return;
@@ -5917,9 +5921,11 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
 // quotes a space, quote, backslash, bracket, wildcard or operator character gets a backslash (not the first
 // byte when the line already ends in one), and so does a ~ or a # that starts the word (`first`: nothing of it
 // is typed yet), as it is a name's and neither the home nor a comment. Inside '...' each byte goes in as it is but a "'",
-// which closes the quote, is escaped and opens it again ('\''); inside "..." each but '"' and '\'.
+// which closes the quote, is escaped and opens it again ('\''); inside "..." each but '"' and '\', and the ?
+// of a $? (the last status), which "" keeps apart from its $. `last`: the byte the line has before it, '\\' only for
+// one that is a character itself: inside "..." it is doubled before one it would escape.
 // The quote stays open. Returns the bytes, or SIZE_MAX when they don't fit.
-static size_t tab_spell(const complete_at_t *at, bool first, const char *text, size_t n, char *out,
+static size_t tab_spell(const complete_at_t *at, bool first, char last, const char *text, size_t n, char *out,
                         size_t room) {
     size_t len = 0;
     for (size_t i = 0; i < n; i++) {
@@ -5930,7 +5936,9 @@ static size_t tab_spell(const complete_at_t *at, bool first, const char *text, s
                 pre = "'\\'";
         } else if (at->quote == '"') {
             if (c == '"' || c == '\\')
-                pre = "\\";
+                pre = i == 0 && last == '\\' ? "\\\\" : "\\";
+            else if (c == '?' && (i ? text[i - 1] : last) == '$')
+                pre = "\"\"";
         } else if (!(at->escape && i == 0) &&
                    (strchr(" '\"\\|>&;<()*?", c) || ((c == '~' || c == '#') && first && i == 0))) {
             pre = "\\";
@@ -5943,6 +5951,14 @@ static size_t tab_spell(const complete_at_t *at, bool first, const char *text, s
         out[len++] = c;
     }
     return len;
+}
+
+// The byte before the cursor; not a backslash that belongs to one before it (`\\`).
+static char tab_last(const shell_t *sh) {
+    size_t n = 0;
+    while (n < sh->le.cursor && sh->le.text[sh->le.cursor - 1 - n] == '\\')
+        n++;
+    return n ? (n % 2 ? '\\' : '\0') : sh->le.cursor ? sh->le.text[sh->le.cursor - 1] : '\0';
 }
 
 static void line_tab(shell_t *sh, bool again) {
@@ -5973,7 +5989,7 @@ static void line_tab(shell_t *sh, bool again) {
         char out[LINEEDIT_MAX];             // inserted at the cursor (docs/design/line-editing.md §5)
         size_t room = LINEEDIT_MAX - sh->le.len;
         size_t add = sh->ask.fn ? m.common - typed
-                                : tab_spell(&at, at.start == sh->le.cursor, m.first + typed,
+                                : tab_spell(&at, at.start == sh->le.cursor, tab_last(sh), m.first + typed,
                                             m.common - typed, out, room);
         if (add == SIZE_MAX || add + (end != '\0') > room) {
             shell_term_ctl(sh, "\a");
