@@ -9,7 +9,7 @@ The board needs an image with the test commands, and the user (--user, claude) m
 Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh, in_screen and ways (this says how).
 
 Steps, all of them if none is named: hostile, ways, spins, two, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
-at the end; `flash` adds and removes the group `endstest` over and over. No flashing, no restart.
+at the end; `flash` changes the time zone over and over and puts the old one back. No flashing, no restart.
 Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
 """
 import argparse
@@ -332,21 +332,29 @@ def after():
         say(re.search("(?m)" + STOPPED, cut) and right(out), f"{name}, after a cut")
 
 
-GROUP = (["group add endstest", "group del endstest"], [r"^added group endstest", r"^removed group endstest"])
+# A setting that is one value, and that nothing but the clock's display goes by.
+ZONES = (["timectl zone Asia/Tokyo", "timectl zone America/Denver"], [r"^zone: +Asia/Tokyo", r"^zone: +America/Denver"])
+
+
+def zone():
+    """The time zone as it is saved, name and rule; and whether the card's zones have just that rule for it."""
+    out = r.run("timectl zone")
+    m = re.search(r"^zone: +(\S+)\s+rule: +(\S+)", out, re.M)
+    return (m[1], m[2]) if m else None, "on the card" in out and "its rule for" not in out and "it has no zone" not in out
 
 
 def flash():
     """Settings are written while programs fault, and right after a ring."""
     faults = hellos = 0
-    with Beside("root", *GROUP):
+    with Beside("root", *ZONES):
         for _ in range(3):
             out = lines(p, ["native read_sram", "native hello", "native deep_stack"] * 10)
             faults += len(re.findall(r"^native: .*stopped: ", out, re.M))
             hellos += exact("hello", out)
     say(faults == 60 and hellos == 30, f"{faults} of 60 faults and {hellos} of 30 others while settings were written")
     for i in range(10):
-        out, wrote = stopped_by_other("native loop", 0.8 + i * 0.03, GROUP[0], True)
-        say(re.search("(?m)" + STOPPED, out) and all(re.search(w, wrote, re.M) for w in GROUP[1]), f"cut {i}, settings right behind it")
+        out, wrote = stopped_by_other("native loop", 0.8 + i * 0.03, ZONES[0], True)
+        say(re.search("(?m)" + STOPPED, out) and all(re.search(w, wrote, re.M) for w in ZONES[1]), f"cut {i}, settings right behind it")
     fine("those")
 
 
@@ -389,8 +397,9 @@ boots = lambda: number(r, "uptime", r"up (\d+)d") * 86400 + sum(  # noqa: E731
     int(x) * y for x, y in zip(re.search(r"up \d+d (\d+):(\d+):(\d+)", up()).groups(), (3600, 60, 1)))
 if "no such" not in p.run("ls ends"):
     sys.exit("~/ends is there already: from a run that was stopped? Remove it first")
-if "endstest" in r.run("group"):
-    sys.exit("the group endstest is there already: 'group del endstest' first")
+zone0, comes_back = zone()
+if "flash" in STEPS and not (zone0 and comes_back):
+    sys.exit(f"`flash` changes the time zone, and couldn't put this one back as it is: {zone0}")
 up0, clock0, resets0 = boots(), time.monotonic(), resets_now()
 p.run("mkdir ends")
 try:
@@ -408,8 +417,9 @@ finally:
     p, r = shell(args.user), shell("root")
     for n in running():
         r.run(f"kill {n}")
-    if "endstest" in r.run("group"):
-        r.run("group del endstest")
+    if "flash" in STEPS:
+        r.run(f"timectl zone {zone0[0]}")
+        say(zone()[0] == zone0, f"the time zone is as before: {' '.join(zone0)}")
     n = resets_now() - resets0
     say(args.resets < 0 or n == args.resets, f"core 1 was reset {n} times" if args.resets >= 0 else "resets not looked at")
     n = 0 if args.resets < 0 else number(r, "core1 resets", r"; (\d+) tasks began without")
