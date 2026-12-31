@@ -1404,7 +1404,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         // Removed only while it is the file made: the destination is untouched. It can fail too
         // (a card gone read-only).
         fs_err_t gone_err;
-        int at_part = samepath_made(files_cred(sh), j->part_path, &j->part_id, &gone_err);
+        samepath_made_t at_part = samepath_made(files_cred(sh), j->part_path, &j->part_id, &gone_err);
         if (at_part == MADE_SAME)
             gone_err = fs_remove(files_cred(sh), j->part_path);
         bool removed = gone_err == FS_OK || no_name(gone_err);
