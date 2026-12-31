@@ -3,7 +3,7 @@
 //
 // Is this open file root's, so that nobody else can change it or put another in its place? Asked before what is in it is given to
 // other people's programs too (docs/design/shared-code.md §5): code that several programs share, and libraries. Stricter
-// than files_untrusted_why() (files.h), which only warns: any doubt is a no here.
+// than files_untrusted_why() (files.h): it asks about the open file too, sticky directories are a no, and so is any doubt.
 
 #ifndef SOS_ROOTALONE_H
 #define SOS_ROOTALONE_H

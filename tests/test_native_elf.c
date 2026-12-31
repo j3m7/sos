@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "native/abi.h"
 #include "native/load.h"
 
 #include "test.h"
