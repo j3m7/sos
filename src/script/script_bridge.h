@@ -186,8 +186,11 @@ typedef struct {
 #define LR_WRITE_MORE    1          // append: the rest of the same write
 #define LR_WRITE_NEW     2          // a new file only, refused if one is there: a download's
                                     // .part, which is never someone else's file (#556)
-// LR_REMOVE and LR_RENAME are for the last write's file alone: refused once the card changed since that
-// write's first chunk, as a continuation is. The path would name a file on the card put in since.
+// The host takes that file's identity too (fs_file_id()): a continuation is refused unless the path
+// still names it, and it never creates one.
+// LR_REMOVE and LR_RENAME are for the last write's file alone: refused unless the path names it, and once
+// the card changed since that write's first chunk, as a continuation is. The path would name a file on
+// the card put in since.
 
 // A file as a chunked read's open found it (LR_READ, script_held_read_id(), #698, #1270): the
 // next chunk, which may open the file again by name, compares it with this to see a file

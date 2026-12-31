@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/script/script_host.c: when a script's request is let go of, and what one may ask when. The service is
-// the real one, with tests/lua_service around it, as in fuzz/fuzz_lua_bridge.c.
+// src/script/script_host.c: when a script's request is let go of, what one may ask when, and that a write of
+// more than one piece stays with the file it made. The service is the real one, with tests/lua_service
+// around it, as in fuzz/fuzz_lua_bridge.c. Built over the layer's card in memory and over ext4 (its twin).
 
 #include <stdlib.h>
 #include <string.h>
@@ -242,6 +243,114 @@ TEST(the_next_script_starts_at_once) {
     }
 }
 
+// --- a write of more than one piece -------------------------------------------------------------------
+
+// One request about files, answered in one pass. `data`: LR_WRITE's piece, or LR_RENAME's target.
+static bool file_ask(uint8_t kind, const char *path, uint32_t offset, const char *data) {
+    size_t len = data ? strlen(data) + (kind == LR_RENAME) : 0;
+    fake_core1_ask(kind, path, offset, 0, data, (uint32_t)len);
+    script_host_poll(true);
+    CHECK(answered());
+    return script_ans.result >= 0;
+}
+
+static void a_dir(const char *path) {
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, 0777), FS_OK);
+}
+
+static void a_file(const char *path, const char *text) {
+    CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, 1000, 1000), FS_OK);    // the script's own (stub_sh's user)
+}
+
+static bool holds(const char *path, const char *text) {
+    char got[64];
+    size_t n = 0;
+    fs_file_t f;
+    if (fs_open(&f, &FS_SYSTEM, path, FS_O_READ) != FS_OK)
+        return false;
+    CHECK_EQ(fs_read(&f, got, sizeof(got), &n), FS_OK);
+    fs_close(&f);
+    return n == strlen(text) && !memcmp(got, text, n);
+}
+
+static bool absent(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_NOENT;
+}
+
+// The two writes that make a file: a download's and a copy's.
+static const uint32_t MAKES[] = {LR_WRITE_NEW, LR_WRITE_FIRST};
+
+// A script's first piece is in /a/b/f.part. Then /a is renamed to /moved and made again, with another
+// file at the same path (`other`), or none.
+static void moved_under_a_write(uint32_t make, bool other) {
+    begin();
+    a_dir("/a");
+    a_dir("/a/b");
+    CHECK(file_ask(LR_WRITE, "/a/b/f.part", make, "one "));
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/a", "/moved", 0), FS_OK);
+    a_dir("/a");
+    a_dir("/a/b");
+    if (other)
+        a_file("/a/b/f.part", "other");
+}
+
+TEST(a_continuation_is_for_the_file_the_write_made) {
+    for (size_t m = 0; m < 2; m++) {
+        for (int other = 0; other < 2; other++) {
+            moved_under_a_write(MAKES[m], other);
+            CHECK(!file_ask(LR_WRITE, "/a/b/f.part", LR_WRITE_MORE, "two"));
+            CHECK(other ? holds("/a/b/f.part", "other") : absent("/a/b/f.part"));
+            CHECK(holds("/moved/b/f.part", "one "));
+            collect();
+        }
+    }
+}
+
+TEST(a_download_puts_in_place_the_file_it_made) {
+    for (int other = 0; other < 2; other++) {
+        moved_under_a_write(LR_WRITE_NEW, other);
+        a_file("/a/b/f", "old");
+        CHECK(!file_ask(LR_RENAME, "/a/b/f.part", 0, "/a/b/f"));
+        CHECK(!strcmp(script_ans.error, other ? "another file is in the temporary file's place"
+                                              : "the temporary file is gone"));
+        CHECK(holds("/a/b/f", "old"));
+        CHECK(other ? holds("/a/b/f.part", "other") : absent("/a/b/f.part"));
+        CHECK(holds("/moved/b/f.part", "one "));
+        collect();
+    }
+}
+
+TEST(a_failed_write_removes_the_file_it_made) {
+    for (size_t m = 0; m < 2; m++) {
+        moved_under_a_write(MAKES[m], true);
+        CHECK(!file_ask(LR_REMOVE, "/a/b/f.part", 0, NULL));
+        CHECK(holds("/a/b/f.part", "other"));
+        CHECK(holds("/moved/b/f.part", "one "));
+        collect();
+    }
+}
+
+// The file is the same one once its directory has its name again, or when it is named where it went.
+TEST(a_write_goes_on_with_its_file) {
+    for (size_t m = 0; m < 2; m++) {
+        moved_under_a_write(MAKES[m], false);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, "/a/b"), FS_OK);
+        CHECK_EQ(fs_remove(&FS_SYSTEM, "/a"), FS_OK);
+        CHECK_EQ(fs_rename(&FS_SYSTEM, "/moved", "/a", 0), FS_OK);
+        CHECK(file_ask(LR_WRITE, "/a/b/f.part", LR_WRITE_MORE, "two"));
+        CHECK(holds("/a/b/f.part", "one two"));
+        CHECK(file_ask(LR_RENAME, "/a/b/f.part", 0, "/a/b/f"));
+        CHECK(holds("/a/b/f", "one two") && absent("/a/b/f.part"));
+        CHECK(file_ask(LR_WRITE, "/a/b/g", MAKES[m], "three"));
+        CHECK(file_ask(LR_REMOVE, "/a/b/g", 0, NULL));
+        CHECK(absent("/a/b/g"));
+        collect();
+    }
+}
+
 // --- the rest -----------------------------------------------------------------------------------------
 
 // How a script that failed leaves its line: an error of its own came after all it printed; one that was killed
@@ -359,7 +468,9 @@ TEST(a_reboot_that_might_find_no_image) {
     collect();
 }
 
-TEST_MAIN(RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
+          RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
+          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);
