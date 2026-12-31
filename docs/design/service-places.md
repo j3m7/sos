@@ -143,7 +143,7 @@ content into it anyway. Nothing else is within its reach.
 | a card job wants core 1 | it is refused and named, as with programs, until step 2 |
 | the card is taken out | the command ends as today, and the service with it |
 
-`ps` shows it as `unpacking`, with the user and the command it works for. `kill` takes the service off core 1, and the command ends with the same message.
+`ps` shows it as `unpacking`, with the user and the command it works for. `kill` takes the service off core 1, and that file fails with `stopped ('kill')`.
 
 ## 6. Time
 
