@@ -548,7 +548,7 @@ the table and stops the running task ([cron.md](cron.md)).
   which switch the scheduler, stay root's, and a user's `cron run` obeys them (today `run`
   works with the scheduler off, which is right for root alone). An entry's number is its
   place in the table, as today, so a user's own may be 3, 7 and 9.
-- **Nothing of another user's entries is shown**: the list, `status` (the running entry, the
+- **Nothing of another user's entries is shown** by `cron` (while a script of one runs, `ps` tells everybody its name): the list, `status` (the running entry, the
   next ones, what is waiting) and the lines the table kept because it couldn't read them are
   filtered by owner; a number that is someone else's answers as a number that isn't there. A
   line the table couldn't read is root's: only root sees it, and only root's `del` removes it

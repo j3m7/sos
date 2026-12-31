@@ -2525,6 +2525,28 @@ TEST(kill_with_two) {
     all_over();
 }
 
+// What others see of a program's row when its path is cut: the name if it is still in there, and never a directory's.
+TEST(the_name_of_a_long_path) {
+#define D50 "private-private-private-private-private-private-xx"
+    static const struct { const char *path; int at, len; } S[] = {
+        {"/" D50 "/prog", 52, 4}, {"/" D50 "/" D50 "/prog", 95, 0},
+    };
+    fresh();
+    CHECK(fs_mkdir(&FS_SYSTEM, "/" D50) == FS_OK && fs_mkdir(&FS_SYSTEM, "/" D50 "/" D50) == FS_OK);
+    CHECK(fs_set_mode(&FS_SYSTEM, "/" D50, 0755) == FS_OK && fs_set_mode(&FS_SYSTEM, "/" D50 "/" D50, 0755) == FS_OK);
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        char words[160];
+        core1_row_t r = {0};
+        CHECK_EQ(fs_mem_put(S[i].path, file, file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, S[i].path, 0755), FS_OK);
+        snprintf(words, sizeof words, "native %s secret", S[i].path);
+        native(words);
+        loaded();
+        CHECK(row(0, &r) && !strstr(r.what, "secret") && r.name_at == S[i].at && r.name_len == S[i].len);
+        all_over();
+    }
+}
+
 // `ps`: one row for each, numbers that don't come back, and what each is at.
 TEST(the_rows_of_two) {
     core1_row_t r = {0}, q = {0};       // as core1_row() hands them over
@@ -2808,6 +2830,7 @@ TEST_MAIN(
     RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);
+    RUN(the_name_of_a_long_path);
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);
     RUN(two_screens);
