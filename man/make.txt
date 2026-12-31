@@ -85,13 +85,14 @@ RECIPES
     A line has 256 bytes and 32 words at most once its variables are in it.
     Put a long list of options into a file, one a line, and give 'cc @file'.
 
-    What /bin/sh would take for something else is refused before the recipe's
-    first line runs: '&', '<', '$', backquotes, brackets, 'if' and the
-    like. The recipe stops at the first line that fails. A line may have
-    several parts, 'cd src && cc x.c', and goes by the last that ran: in
-    'a; b' a failure of a doesn't stop it. Unlike with /bin/sh, a line whose
-    last part is a pipe fails when any command of the pipe does, and a
-    command given a wrong option ends the line: nothing after it runs.
+    What /bin/sh would take for something else is refused before the
+    recipe's first line runs: '&', '<', '$' (but '$$?', how the line's last
+    command went), backquotes, brackets, 'if' and the like. The recipe stops
+    at the first line that fails. A line may have several parts, 'cd src &&
+    cc x.c', and goes by the last that ran: in 'a; b' a failure of a doesn't
+    stop it. Unlike with /bin/sh, a line whose last part is a pipe fails
+    when any command of the pipe does, and a command given a wrong option
+    ends the line: nothing after it runs.
 
     A recipe can't run 'make', ask a question or take the screen.
 

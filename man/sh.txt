@@ -7,10 +7,10 @@ SYNOPSIS
 DESCRIPTION
     Runs the command lines in the file, one after another, as if typed at
     the prompt: the same commands, quotes, pipes ('|') and '>' files. A
-    script is a plain list of lines; it has no variables, conditions,
-    loops or arguments (Lua is for logic, and Lua doesn't run commands).
-    A pattern ('cat /sys/log/*.log', man intro) is expanded when its line
-    runs, into the files there then.
+    script is a plain list of lines; it has no variables (but '$?', below),
+    conditions, loops or arguments (Lua is for logic, and Lua doesn't run
+    commands). A pattern ('cat /sys/log/*.log', man intro) is expanded when
+    its line runs, into the files there then.
 
         # /var/conf/refresh.sh: refresh the manual and the time zones
         man install
@@ -66,6 +66,14 @@ DESCRIPTION
 
     A command given a wrong option ends the line, before '||' too, and with
     it the script, unless the line starts with '-'.
+
+    A script that stops has failed as the command that stopped it: 'sh x.sh;
+    echo $?' shows that command's 1, 2 or 127.
+
+    '$?' is how the last command went ('man intro'). As a failure stops the
+    script, it is of use after '||' and behind a line that starts with '-':
+
+        cp a.txt /backup || echo "cp failed: $?"
 
     A command that asks a question (a confirmation, a password, 'lua'
     without a file) stops the script: "asks a question; stopped". Nothing

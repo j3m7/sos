@@ -236,6 +236,16 @@ SEVERAL COMMANDS IN A LINE
     checked first, and nothing of it runs if a quote isn't closed or a part
     is missing ('a &&').
 
+    '$?' is how the last command went: 0 it worked, 1 it failed or was
+    stopped (Ctrl-C, Ctrl-Z), 2 a wrong option or word, 127 there is no such
+    command. 'ssh <device-ip> <command>' gives the same numbers. After a
+    pipe it is that of its last command:
+
+        fetch https://example.org/a.txt; echo "fetch gave $?"
+
+    'echo $?' is a command too, so a second one shows 0. In '...' and after a
+    \ it is only the two characters. There are no other variables.
+
     Unlike on Linux, a command that doesn't exist here, or that is typed
     wrong (an option it doesn't have), ends the line, after '||' and ';' too:
     a line written for Linux doesn't go on with half of it missing. The
@@ -256,12 +266,12 @@ QUOTING
     words go to the command with single spaces between them: 'echo a   b'
     prints "a b". Quotes make one word of what they hold, spaces included:
     in '...' everything is taken as it is; in "..." too, except that \" is a
-    " and \\ is a \. Outside quotes a backslash takes the next character as
-    it is ('a\ b' is one word). The quotes themselves don't reach the
-    command: 'echo "a   b"' prints "a   b". The commands that take paths (ls,
-    cd, cat, cp, mv, rm, mkdir, edit, more, lua) get each word whole, so a
-    quoted path is one argument however many spaces it holds, and 'cd a b'
-    is two (a usage error).
+    ", \\ is a \ and '$?' is a number (above). Outside quotes a backslash
+    takes the next character as it is ('a\ b' is one word). The quotes
+    themselves don't reach the command: 'echo "a   b"' prints "a   b". The
+    commands that take paths (ls, cd, cat, cp, mv, rm, mkdir, edit, more,
+    lua) get each word whole, so a quoted path is one argument however many
+    spaces it holds, and 'cd a b' is two (a usage error).
 
     A path that ends in '/' means a directory, as on Linux: 'cp notes backup/'
     and 'cat notes/' are refused when backup and notes are files ('not a
@@ -287,8 +297,8 @@ QUOTING
 
     Unquoted, 'wall don't' says "unmatched quote" and runs nothing, and a '>'
     in Lua code or an '->' in a message would write a file. Nothing else is
-    special but '~' (HOME), wildcards (PATTERNS), a '#' (a comment, below)
-    and what joins commands (next): no variables.
+    special but '~' (HOME), wildcards (PATTERNS), a '#' (a comment, below),
+    what joins commands (next) and '$?': no variables.
 
     '<', '>&' and '(' or ')' aren't supported. A line with one outside
     quotes is refused and nothing of it runs. '&' works only as the last
