@@ -12,6 +12,8 @@
 #include "pico/time.h"
 
 #include "core/core1.h"
+#include "core/core1_clear.h"
+#include "core/core1_mem.h"
 #include "core/core1_places.h"
 #include "core/fault.h"
 
@@ -162,22 +164,38 @@ static bool go(core1_place_t *p, native_task_t *t, native_end_t *end) {
     return box_frame(t->at.mem.data, t->regs.psp, t->regs.exc_return) != 0;
 }
 
-static native_end_t run(core1_place_t *p, native_task_t *t) {
-    native_end_t end;
-    const load_t *l = &t->at;
-    if (!box_sau_ok(NULL))
-        return NATIVE_BAD_CHIP;
-    // What the last user left. The code region is core 0's to clear: it is read-only here already, for
-    // this code too. The beats say that it goes on; once the program runs there are none.
-    for (uint32_t at = l->mem.data.start; at < l->mem.data.end; at += CLEAR_STEP) {
-        uint32_t n = l->mem.data.end - at;
-        memset((void *)(uintptr_t)at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);
+// Zeros from `at` to `end`, whose length the program's file may choose: in steps, each with a turn for the others after it.
+// The beats say that it goes on. Whole lines go past the cache (core1_clear()), the odd bytes at both ends on their own.
+// False when a stop came.
+static bool clear(core1_place_t *p, uint32_t at, uint32_t end) {
+    while (at < end) {
+        uint32_t n = end - at, odd = at % CORE1_MEM_ALIGN;
+        if (odd)
+            n = n < CORE1_MEM_ALIGN - odd ? n : CORE1_MEM_ALIGN - odd;
+        else if (n > CLEAR_STEP)
+            n = CLEAR_STEP;
+        else if (n > CORE1_MEM_ALIGN)
+            n -= n % CORE1_MEM_ALIGN;
+        core1_clear((void *)(uintptr_t)at, n);
+        at += n;
         core1_pulse.beats++;
         p->beats++;
         if (core1_place_leaves(p))
-            return NATIVE_STOPPED;
+            return false;
         core1_place_pause(p);
     }
+    return true;
+}
+
+static native_end_t run(core1_place_t *p, native_task_t *t) {
+    native_end_t end;
+    const load_t *l = &t->at;
+    if (!box_sau_ok(NULL) || !box_faults_ok())
+        return NATIVE_BAD_CHIP;
+    // What the last user left. The code region is core 0's to clear: it is read-only here already, for
+    // this code too.
+    if (!clear(p, l->mem.data.start, l->mem.data.end))
+        return NATIVE_STOPPED;
     __dmb();
     t->stage = NATIVE_READY;
     core1_wake();
@@ -197,7 +215,8 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
         return end;
     if (*(uint32_t *)(uintptr_t)t->regs.psp)
         return NATIVE_DAMAGED;
-    memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
+    if (!clear(p, l->stack_low, l->stack_top))
+        return NATIVE_STOPPED;
 
     begin(t, l->entry, l->stack_top, 0, (uint32_t[3]){ t->argc, t->argv, t->envp }, l->table_at);
     for (;;) {

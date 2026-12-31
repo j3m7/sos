@@ -8,7 +8,7 @@
 # which has the sources in tinycc/, nor when SOS_TINYCC names a directory with them. Nothing is installed. A build that is there
 # already is made again only if something changed; a directory that is no such build is refused.
 set -euo pipefail
-commit=ca3f7853ff6450a412ff25b3619ad5726a97980c
+commit=01a27323b9bd4406618bcefe78c150d7de1f39b6
 dir=${1:?usage: build-cc.sh <directory>}
 sdk=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 from=${SOS_TINYCC:-}

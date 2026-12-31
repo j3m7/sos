@@ -158,7 +158,7 @@ Already true and kept: `flashop.c` refuses a `flash_range_program()` source outs
   now.
 - **Not always the caller's buffer.** Single-sector reads go through the read-ahead buffer
   (`ra.buf`, 4 KB) and are copied out of it (`readahead.c:47-65`), and an encrypted card's
-  writes go from the encryption layer's buffer (`cs->buf`, 7.5 KB, `sdcard.c:405-418`). Both are
+  writes go from the encryption layer's buffer (`cs->buf`, 4 KB, on the Pico 2 W 2 KB: ext4.md §5.3). Both are
   DMA targets and stay `HEAP_INTERNAL` whatever M2 shows (`cs` also holds the card's key, §3.3).
   On an encrypted card no TX DMA ever reads a caller's buffer, so M2 runs on a plain card (§8).
 - **Ordering.** SD transfers start and complete inside main-loop calls on core 0; flash writes
@@ -445,7 +445,7 @@ the source constants):
 | Files | the small blocks with a handle (`cat`'s 0.7 KB, a pipe's file 96 B, the staging sweep, the time zone list and install jobs, a bare handle's 80 B in cron, SFTP, scripts and Lua's file hash) | | fast: not worth the pool |
 | Files | `sd format`'s work block (the card job's, `card_job.c`), `sd test`'s and `sd rbench`'s buffers | | internal: the driver's DMA writes from them to raw sectors, and a transmit DMA from PSRAM fails (§3.2); `sd test` and `sd rbench` also measure the card |
 | Files | `man install`'s unpacking (`unpack_t`, 10 KB: zlib's state, the tar parser) | | fast: no file handle; not moved |
-| Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB) | | internal (§3.2, §3.3) |
+| Files | the read-ahead buffer (4 KB), the encrypted-card layer (7.5 KB; 5.5 on the Pico 2 W) | | internal (§3.2, §3.3) |
 | Certificates | the stored roots' file and its DER (`certstore.c`, up to 64 KB), the DER of an old file and a bundle's base64 (`certchain.c`, `certbundle.c`), `tls roots add`'s job 30 KB (`add_job_t`) and its question 4 KB (`add_pending_t`) | the file's size; 30 KB and 4 KB for the job and the question | bulk (phase 3, #1163): public, parsed and copied on core 0's main loop; the file too, as the card layer sends a PSRAM buffer through SRAM (ext4.md §5.3); the job's chain filled inside `wolfSSL_connect()` under `tls_poll()`, its body by `http_read()`'s copy, never by lwIP's callbacks |
 | Certificates | `tls roots add`'s stage (its file handle) and the new file (`fs_write()`'s buffer) | the file's size | bulk (the handle holds no buffer; the card layer sends a PSRAM buffer through SRAM), with no reserve kept on a fallback, unlike `FS_HEAP_FILES`'s blocks (3d) |
 | Misc | the chat ring 6 KB (`chat.c`), a detached SSH shell's output ring 4 KB each (`detach.c`), cron's task runner 4.5 KB (`cron.c`'s `runner_t`: a shell never typed into, its line from the card's table, no file buffer) | | bulk (phase 3, #1164); each used on core 0's main loop only, never by an interrupt handler or core 1 |
@@ -869,6 +869,7 @@ uncached 519.1 and 513.6 ns. What this means:
 - PSRAM reads stream at about 27 MB/s either way, a ninth of SRAM.
 - **Writes through the cached window are a third of the uncached speed.** The likely cause: a
   write miss fills the line from PSRAM first, and each line written goes back to PSRAM later.
+  The memory of core 1's programs and scripts is cleared past it for that reason (`src/core/core1_clear.c`).
 - A random read misses the cache either way, so it costs more cached (a whole line) than uncached
   (one word).
 - For phase 1, the pool could hand out its blocks through the uncached window (`0x15000000`)

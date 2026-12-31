@@ -366,6 +366,9 @@ objects, so it also holds core 0's code in those files to the rule.
   | 2 MB, the default | 0.036 s | 0.23 s |
   | 4 MB | 0.036 s | 0.42 s |
 
+  Since 2026-12-31 PSRAM is cleared past the cache (`src/core/core1_clear.c`), more than twice as fast: 0.071 s instead of 0.173
+  for the default script, whose start takes 0.11 s instead of 0.20 to 0.22 (dev-4, `lua -e`).
+
   A command that is a script pays it at each use. Clearing as memory is first used (a fault in
   the arena above the cleared part clears the next piece and goes on) would make a small script
   start as fast as today. Lua's allocator writes at the far end of its pool when it is set up,

@@ -749,6 +749,7 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
         src/core/core1_box_chip.c
         src/core/core1_box_frame.c
         src/core/core1_box_sau.c
+        src/core/core1_clear.c
         src/core/core1_user.c
         src/core/core1_places.c
         src/core/core1_turns.c

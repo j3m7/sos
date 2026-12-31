@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Several scripts at once, with a program beside them: all use variables at the same addresses, and the double
-// coprocessor. Each must find its own values after every turn of another's, and zeros when it starts, whoever was
+// coprocessor, and each has an arena. Each must find its own values after every turn of another's, and zeros when it starts, whoever was
 // there before and however that one ended. The runner, the turns, the switch and the fault handler are the board's.
 
 #include <string.h>
@@ -26,8 +26,10 @@
 #define VARS 24u                        // words: three of a region's lines
 
 static A32 uint32_t runner[CORE1_PLACES_STACK / 4];
-static A32 uint32_t stack[SCRIPTS][128], other_stack[64], other_data[8];
-static A32 uint8_t arena[SCRIPTS][32];
+// Below the variables, as in the PSRAM of a Pico Plus 2 W: above them, a stack pointer there is under its limit.
+static A32 uint32_t __attribute__((section(".data.stacks"))) stack[SCRIPTS][128];
+static A32 uint32_t other_stack[64], other_data[8];
+static A32 volatile uint32_t arena[SCRIPTS][16];
 static A32 volatile uint32_t vars[VARS];
 static A32 volatile uint32_t dcp[8];    // the coprocessor's six words: this machine has none
 static struct A32 {
@@ -77,12 +79,14 @@ void __wrap_box_doubles_in(const uint32_t *from) { for (int i = 0; i < 6; i++) d
 
 // --- scripts ------------------------------------------------------------------------------------------
 
-static bool __attribute__((noinline)) mine(uint32_t seed) {
+static bool __attribute__((noinline)) mine(uint32_t me, uint32_t seed) {
     bool ok = true;
     for (uint32_t i = 0; i < VARS; i++)
         ok &= vars[i] == seed + i;
     for (uint32_t i = 0; i < 6; i++)
         ok &= dcp[i] == ~seed - i;
+    for (uint32_t i = 0; i < 16; i++)
+        ok &= arena[me][i] == (seed ^ i);
     return ok;
 }
 static void __attribute__((noinline)) begin(uint32_t me) {
@@ -91,6 +95,8 @@ static void __attribute__((noinline)) begin(uint32_t me) {
         any |= vars[i];
     for (uint32_t i = 0; i < 6; i++)
         any |= dcp[i];
+    for (uint32_t i = 0; i < 16; i++)
+        any |= arena[me][i];
     data[me].not_zero += any != 0;
 }
 static void __attribute__((noinline)) round_of(uint32_t me, uint32_t n) {
@@ -99,8 +105,10 @@ static void __attribute__((noinline)) round_of(uint32_t me, uint32_t n) {
         vars[i] = seed + i;
     for (uint32_t i = 0; i < 6; i++)
         dcp[i] = ~seed - i;
+    for (uint32_t i = 0; i < 16; i++)
+        arena[me][i] = seed ^ i;
     for (int look = 0; look < 6; look++) {
-        data[me].bad += !mine(seed);
+        data[me].bad += !mine(me, seed);
         if (look == 2)
             core1_user_now();
         if (look == 4 && n % 8 == me)
@@ -116,6 +124,22 @@ static void s_watches(void *arg) {
     data[me].done = 1;
 }
 static void s_faults(void *arg) { begin(NUM(arg)); round_of(NUM(arg), 1); round_of(NUM(arg), 2); *(volatile uint32_t *)NUM(user) = 1; }
+// Its stack pointer among the variables: what an interrupt stores there goes out and comes back with them. No
+// floating point: the frame has to fit.
+static uint32_t __attribute__((naked, noinline)) elsewhere(void *top) {
+    (void)top;
+    __asm volatile("push {r4-r7, lr}\n mov r4, sp\n mov sp, r0\n movw r5, #0x5a5a\n mov r6, r5\n mov r7, r5\n mov r12, r5\n"
+                   "movs r0, #0\n mov r1, #6000\n"
+                   "1: cmp r6, r5\n it ne\n orrne r0, #1\n cmp r7, r5\n it ne\n orrne r0, #1\n cmp r12, r5\n it ne\n orrne r0, #1\n"
+                   "subs r1, #1\n bne 1b\n"
+                   "mov sp, r4\n pop {r4-r7, pc}\n");
+}
+static volatile uint32_t came_back;
+static void s_elsewhere(void *arg) {
+    begin(NUM(arg));
+    data[NUM(arg)].bad += elsewhere((void *)NUM(vars + VARS)) != 0;
+    data[NUM(arg)].done = 2;
+}
 static void s_ends(void *arg) { begin(NUM(arg)); round_of(NUM(arg), 3); }
 static void s_goes_on(void *arg) { begin(NUM(arg)); for (uint32_t n = 0;; n++) round_of(NUM(arg), n & 0xffff); }
 
@@ -139,13 +163,14 @@ static void put(unsigned i, void (*fn)(void *)) {
     extern char __flash_binary_start[], __flash_binary_end[];
     core1_place_t *p = &core1_place[i];
     memset(kept[i], 0, sizeof kept[i]);
-    mem[i] = (core1_mem_t){.stack = (uint8_t *)stack[i], .stack_len = sizeof stack[i], .arena = arena[i], .arena_len = sizeof arena[i]};
+    mem[i] = (core1_mem_t){.stack = (uint8_t *)stack[i], .stack_len = sizeof stack[i], .arena = (uint8_t *)NUM(arena[i]), .arena_len = sizeof arena[i]};
     user[i] = (core1_user_t){.entry = fn, .arg = (void *)(uintptr_t)i, .mem = &mem[i], .end = 99};
     p->table = (core1_regions_t){0};
     core1_regions_add(&p->table, (core1_span_t){NUM(__flash_binary_start), NUM(__flash_binary_end)}, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(&p->table, (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(vars), NUM(vars) + sizeof vars}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(dcp), NUM(dcp) + sizeof dcp}, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    core1_regions_add(&p->table, (core1_span_t){NUM(arena[i]), NUM(arena[i]) + sizeof arena[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(&data[i]), NUM(&data[i]) + sizeof data[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
     p->vars = (core1_span_t){NUM(vars), NUM(vars) + sizeof vars};
@@ -183,7 +208,7 @@ static void put_program(void) {
 
 // The last script's place has one after the other, which end in every way; the others watch.
 void agent(void) {
-    static void (*const KINDS[])(void *) = {s_faults, s_goes_on, s_ends};
+    static void (*const KINDS[])(void *) = {s_faults, s_goes_on, s_ends, s_elsewhere};
     clock_us += step / 50;
     if (++ticks > 60000) {
         say("FAILED: run %lu: it never ends\n", (unsigned long)doing);
@@ -202,8 +227,10 @@ void agent(void) {
     if (core1_place_out(last)) {
         if (user[SCRIPTS - 1].end < 8)
             ended_as[user[SCRIPTS - 1].end]++;
+        came_back += user[SCRIPTS - 1].entry == s_elsewhere && data[SCRIPTS - 1].done == 2;
+        data[SCRIPTS - 1].done = 0;
         if (turns_left) {
-            put(SCRIPTS - 1, KINDS[turns_left-- % 3]);
+            put(SCRIPTS - 1, KINDS[turns_left-- % 4]);
             marked = ticks + 8 + doing % 13;
             box_ring();
         }
@@ -234,10 +261,11 @@ int tests(void) {
         memset((void *)data, 0, sizeof data);
         memset((void *)vars, 0xa5, sizeof vars);        // whoever had core 1 before
         memset((void *)dcp, 0xa5, sizeof dcp);
+        memset((void *)arena, 0xa5, sizeof arena);
         other_data[0] = 0;
         ticks = 0;
         leaving = false;
-        turns_left = 12;
+        turns_left = 16;
         core1_places_leave(false);
         for (unsigned i = 0; i < SCRIPTS - 1; i++)
             put(i, s_watches);
@@ -261,6 +289,7 @@ int tests(void) {
     CHECK(ended_as[CORE1_USER_CUT] >= 100, ended_as[CORE1_USER_CUT]);
     CHECK(ended_as[CORE1_USER_FINE] >= 100, ended_as[CORE1_USER_FINE]);
     CHECK(swaps > 1000, swaps);
+    CHECK(came_back == 160, came_back);
     say("%lu rounds, %lu changes from script to script; %d checks, %d failed\n", (unsigned long)rounds, (unsigned long)swaps, checks, failed);
     return failed;
 }
