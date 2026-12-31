@@ -1176,9 +1176,10 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   the heap when the first script runs, and keeps it until 30 s after the last. On a Pico Plus 2 W
   it is 12 KB, for the turns that scripts and programs take, and each script's own stack of 32 KB
   is taken when it starts and given back when it ends. It is in the heap if 64 KB above the reserve
-  are left then, and else in PSRAM, where the script runs slower: `ps` says `slow stack`. Mostly that is 1 to 8 %; much more only
+  are left then, and else in PSRAM, where the script runs slower: `ps` says `slow stack`. Mostly that is 1 to 8 %. It is more
+  for a script that makes strings all the time (`string.format()` and `rep()` in a loop: up to 1.65 times as long), and
   where C functions and the script call each other nested deep, as a `gsub()` whose function calls
-  `gsub()` again (a loop with `string.find()` avoids that). With `-s`
+  `gsub()` again (1.8 times; a loop with `string.find()` avoids that). With `-s`
   it is always in the heap. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 

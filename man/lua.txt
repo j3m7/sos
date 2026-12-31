@@ -18,9 +18,9 @@ DESCRIPTION
     On a Pico Plus 2 W core 1's own stack is 12 KB, and each script brings
     one of 32 KB: the interpreter runs without the processor's privilege
     there, with only its own memory to write. When the heap is short that
-    stack is in PSRAM, so the script starts all the same but runs slower,
-    mostly by 1 to 8 %; 'ps' says "slow stack" then. With -s it is always in
-    the heap.
+    stack is in PSRAM, so the script starts all the same but runs slower:
+    mostly by 1 to 8 %, one that makes strings all the time by up to 65 %;
+    'ps' says "slow stack" then. With -s it is always in the heap.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
@@ -34,13 +34,14 @@ DESCRIPTION
 
     On a Pico 2 W one script runs at a time. On a Pico Plus 2 W up to four
     run at once, together with compiled programs ('man native'): from
-    several sessions, with '&', with 'lua -b', from cron. While one waits the
-    others work, and those that compute share the core evenly. An open prompt
-    has a place too. A fifth is refused ("core 1 has no place for another
-    script ('ps')"), and so is one the memory has no room for: of scripts
-    with the default 2 MB three fit, a fourth needs a smaller -m. While a
-    card job such as 'sd check' runs, none can start. Scripts can't be piped
-    into each other.
+    several sessions, with '&', with 'lua -b', from cron. While one waits
+    the others work, and those that compute share the core evenly: two take
+    twice as long each, or up to 3 times when both use much memory, as they
+    share the PSRAM's cache too. An open prompt has a place too. A fifth is
+    refused ("core 1 has no place for another script ('ps')"), and so is one
+    the memory has no room for: of scripts with the default 2 MB three fit,
+    a fourth needs a smaller -m. While a card job such as 'sd check' runs,
+    none can start. Scripts can't be piped into each other.
 
     Quote the code after -e with '...': the shell takes quotes, '|', '>' and
     ';' for itself and refuses brackets, '<' and '&' (QUOTING in 'man
