@@ -190,6 +190,7 @@ static void streams(void) {
     // A stream's own file again, which is being written; and one that can't be opened then.
     f = fopen("own", "w"); fputs("one", f); f = freopen("own", "a", f); fputs(" two", f); f = freopen("own", "r+", f); printf("%s", f && fgets(out, 40, f) ? out : "-");
     f = freopen("own", "w", f); fputs("3", f); f = freopen("own", "r", f); printf(" %s", f && fgets(out, 40, f) ? out : "-"); f = freopen("own", "w", f); printf(" %d %d\n", !!f, f ? fclose(f) : -1);
+    f = tmpfile(); printf("%d", f ? fileno(f) : -1); if (f) fclose(f); printf(" %d\n", close(0) < 0);      // 0 is free since fclose(stdin)
     unlink("own");
     unlink("f");
     f = tmpfile(); if (f) { fputs("tmp", f); rewind(f); printf("%s\n", fgets(out, 10, f)); fclose(f); } else printf("no tmpfile %d\n", errno);
