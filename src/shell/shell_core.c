@@ -760,7 +760,7 @@ static void not_elevated(shell_t *sh) {
 static void prompt_draw(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
-    if (sh->io->plain)
+    if (sh->io->plain || (sh->one_line && !sh->ask.fn))
         return;
     char own[SHELL_PROMPT_MAX];
     const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh, own);
@@ -893,6 +893,8 @@ static bool list_goes_on(shell_t *sh) {
 
 // What was typed behind the line waits for its last part.
 static bool list_keeps(shell_t *sh, const char *buf, size_t n) {
+    if (sh->one_line && !sh->ask.fn)
+        return true;                        // typed after its only line: nobody's
     if (!list_waiting(sh))
         return false;
     stash(sh, buf, n);
@@ -2601,7 +2603,7 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         line_wrong(sh);
         return;
     }
-    if (background && sh->io->plain) {
+    if (background && (sh->io->plain || sh->one_line)) {
         shell_eprintf(sh, "&: a background job would end with this connection: run it without &\n");
         line_wrong(sh);
     } else if (background) {
@@ -2783,6 +2785,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->glob_line = sh->glob_capture = NULL;    // a new session (shell_forget() released any)
     sh->list = NULL;            // (shell_end() did)
     sh->words = NULL;
+    sh->one_line = false;
     lineedit_wipe(&sh->le);
     pend_drop(sh);              // wiped, not just forgotten: half a secret's character
     shown_forget(sh);
@@ -2880,7 +2883,7 @@ static void plain_check(shell_t *sh) {
         end_job_quietly(sh);
     root_line_drop(sh);
     list_end(sh);
-    shell_eprintf(sh, "needs a terminal: log in with ssh and type it there\n");
+    shell_eprintf(sh, "needs a terminal: use ssh -t\n");
     line_not_run(sh);
 }
 
@@ -2909,7 +2912,7 @@ void shell_exec(shell_t *sh, const char *line) {
 
 bool shell_exec_over(const shell_t *sh, unsigned *status) {
     *status = sh->job.status;
-    return !shell_fg_busy(sh) && !sh->ask.fn;
+    return !fg_running(sh) && !sh->root_line && !sh->ask.fn;    // (keys typed ahead are nobody's)
 }
 
 void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
@@ -4061,7 +4064,7 @@ static bool fg_stop(shell_t *sh) {
     size_t n = strcspn(first, " ");
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
              first);
-    if (cmd_flags(sh, name) & SHELL_SCREEN) {
+    if (sh->one_line || (cmd_flags(sh, name) & SHELL_SCREEN)) {     // (it would end with the connection)
         shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
         return false;
     }
@@ -5828,8 +5831,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             if (sh->le.len == 0) {
                 shell_printf(sh, "\n");
                 pend_drop(sh);
-                if (sh->ask.fn && sh->ask.eof) {  // ...or end of input for the question
-                    answer_question(sh, SHELL_EOF);
+                if (sh->ask.fn && (sh->ask.eof || sh->one_line)) {  // ...or end of input for the question
+                    answer_question(sh, sh->ask.eof ? SHELL_EOF : NULL);
                     if (sh->job.fn) {
                         stash(sh, buf + i + 1, n - (i + 1));
                         return;
@@ -6155,6 +6158,8 @@ static void poll_fg(shell_t *sh) {
     sh->in.cut = false;
     if (root_line_run(sh) || list_run(sh))
         return;
+    if (sh->one_line && !sh->job.fn && !sh->ask.fn)
+        return;                     // its line has ended: what is typed is no other
     if (sh->job.pipe.first)         // a line runs: tee and `>` sync a stalled stream
         pipe_tick(&sh->job.pipe);
     for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)

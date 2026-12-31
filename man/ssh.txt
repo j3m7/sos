@@ -141,8 +141,9 @@ THE SERVER
     status: 0 it worked, 1 it failed, 2 an option or a word SOS doesn't have,
     127 no such command, 255 no connection or the board restarts. The output
     comes byte for byte, error messages with it. What asks a question
-    or needs the whole screen fails: log in for it. The command gets no input,
-    and ends when ssh does. 'echo version | ssh -T <device-ip>' runs each line
+    or needs the whole screen fails without a terminal: 'ssh -t <device-ip>
+    edit notes.txt' gives it one. The command gets no other input, and ends when
+    ssh does. 'echo version | ssh -T <device-ip>' runs each line
     piped in, without its status.
 
     A connection that drops while its shell is running something leaves the

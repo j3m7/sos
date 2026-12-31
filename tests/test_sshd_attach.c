@@ -257,13 +257,32 @@ TEST(a_restart_ends_a_command_without_a_note) {
     CHECK_EQ(stub_disconnects, 1);
 }
 
+// `ssh -t board edit a`: a login's terminal, one line, and the end.
+TEST(a_command_at_a_terminal_runs_one_line) {
+    reset();
+    forget_output();
+    with_pty = true;
+    ssh_shell_t *s = login_exec(0, "edit a");
+    with_pty = false;
+    CHECK(!strcmp(stub_exec_line, "edit a"));
+    CHECK(!strcmp(stub_printed, ""));
+    CHECK(s->sh.one_line);
+    CHECK(s->sh.io == &session_io);
+    s->sh.job.before = SHELL_FAILED;
+    s->sh.io->logout(s->sh.ctx);                // `false ; exit`
+    CHECK_EQ(sessions[0].exit_status, SHELL_FAILED);
+    stub_exec_over = true;
+    stub_exec_status = 2;
+    sshd_poll();
+    CHECK_EQ(sessions[0].exit_status, 2);
+    drop(0);
+    CHECK_EQ(detach_count(), 0);                // not kept either
+
+    CHECK(!login(1, key_a, sizeof(key_a), alice_uid)->sh.one_line);
+}
+
 TEST(a_command_that_cannot_run_is_refused) {
     reset();
-    with_pty = true;
-    login_exec(0, "edit a");
-    with_pty = false;
-    CHECK(!strcmp(stub_exec_line, ""));
-    CHECK(strstr(stub_exec_refused, "ssh -t"));
     login_exec(1, NULL);
     CHECK(!strcmp(stub_exec_line, ""));
     CHECK(strstr(stub_exec_refused, "control character"));
@@ -561,6 +580,7 @@ int main(void) {
     RUN(the_wait_for_a_reader_is_ended_by_others);
     RUN(a_logout_waits_for_the_reader_of_piped_lines_only);
     RUN(a_restart_ends_a_command_without_a_note);
+    RUN(a_command_at_a_terminal_runs_one_line);
     RUN(a_command_that_cannot_run_is_refused);
     RUN(a_command_is_not_kept_and_a_login_still_is);
     RUN(attach_and_its_words_know_only_the_same_users_detached_shells);
