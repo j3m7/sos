@@ -102,7 +102,8 @@ make "load again" a 16-bit `mov` and no access to memory; whether that pays is m
 **Recommended: build "addresses of globals" as r9 at once,** not first as a better pc-relative form that is then replaced.
 
 **GNU ld can't check our object files in this form.** The relocations are standard (`R_ARM_THM_MOVW_BREL` and its two relatives, 87 to 89), but GNU ld 2.47 doesn't subtract the base (read in its
-source), and GCC's own FDPIC objects use others. So the earlier order "our generator with GNU ld first" falls away. Instead our linker is checked against `readelf` and the emulator's strict loader, and GCC's finished files check our loader.
+source), and GCC's own FDPIC objects use others. So the earlier order "our generator with GNU ld first" falls away. Instead our linker is checked against `readelf` and the emulator's strict loader, and GCC's finished files check our loader. GNU ld
+leaves `DT_PLTGOT` out of a file without a table of jumps, which one module never has (shared-library-trial.md §3): GCC's test files need a small linker script that puts it in, or a jump that brings the table along. To be tried first in step 2.
 
 ## 5. The loader
 
