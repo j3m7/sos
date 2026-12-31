@@ -12158,6 +12158,9 @@ TEST(the_last_status) {
         CHECK(!strcmp(got, w[i].ran));
         shell_end(&sh);
     }
+    // A new session's own, whatever the last one's was.
+    CHECK(then_ran("nosuch\r", "nosuch", ""));
+    CHECK(then_ran("", "say $?", "say 0"));
     // The line has no room for the number: nothing of it runs.
     char line[SHELL_LINE_MAX + 1];
     memset(line, 'x', sizeof(line));

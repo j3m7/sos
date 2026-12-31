@@ -1112,6 +1112,7 @@ void shell_discard_input(shell_t *sh) {
     pend_drop(sh);
     shown_forget(sh);
     shell_clear_history(sh);
+    sh->job.status = sh->job.before = SHELL_OK;     // $?: not for who logs in next
     sh->ahead.len = 0;
     sh->ahead.lost = false;
     sh->in.last_was_cr = false;
@@ -2978,6 +2979,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->job.arg = NULL;
     sh->job.key = NULL;
     sh->job.elevated = false;
+    sh->job.status = sh->job.before = SHELL_OK;     // $?
     pipe_drop(sh);
     sh->ahead.len = 0;
     sh->ahead.lost = false;

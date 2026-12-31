@@ -516,7 +516,7 @@ TEST(puts_the_status_in_a_line) {
         {"echo '$?'", "echo '$?'"}, {"echo \\$?", "echo \\$?"}, {"echo \"\\$?\"", "echo \"\\$?\""},
         {"echo \\\\$?", "echo \\\\7"}, {"echo \"it's $?\"", "echo \"it's 7\""}, {"echo 'a \"'$?'\" b'", "echo 'a \"'7'\" b'"},
         {"echo $?>f", "echo '7'>f"}, {"echo 1$?>>f", "echo 1'7'>>f"}, {"echo $? > f", "echo 7 > f"}, {"echo \"$?>\"", "echo \"7>\""},
-        {"echo $?>f $?", "echo '7'>f 7"}, {"echo $?2>f", "echo '7'2>f"}, {"echo $?$?>f", "echo '7''7'>f"}, {"echo $?2 >f", "echo 72 >f"}, {"echo $ ? $a $$ $", "echo $ ? $a $$ $"}, {"echo $$?", "echo $7"}, {"echo $??", "echo 7?"},
+        {"echo $?>f $?", "echo '7'>f 7"}, {"echo $?2>f", "echo '7'2>f"}, {"a 2>&$?", "a 2>&'7'"}, {"a&&$?", "a&&'7'"}, {"echo $?$?>f", "echo '7''7'>f"}, {"echo $?2 >f", "echo 72 >f"}, {"echo $ ? $a $$ $", "echo $ ? $a $$ $"}, {"echo $$?", "echo $7"}, {"echo $??", "echo 7?"},
         {"", ""}, {"echo \\", "echo \\"}, {"echo '$?", "echo '$?"},
     };
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {

@@ -212,7 +212,7 @@ The result of a list is the exit status of `ssh board <command>` ([ssh-exec.md](
 4. **`$?` is the last status**, by the numbers `ssh board <command>` gives (the user's decision): 0 worked, 1 failed, 2 a
    wrong option or word, 127 no such command. There is no other variable. It is that of the last command that ran, of a pipe
    its last one's; an empty line or a comment changes nothing. A command stopped by
-   Ctrl-C or Ctrl-Z gives 1, and `sh x.sh` the number of the line that stopped it. `echo '$?'` and `echo \$?` print the characters, `echo "$?"` the
+   Ctrl-C or Ctrl-Z gives 1, and `sh x.sh` the exit code of the command that stopped it. `echo '$?'` and `echo \$?` print the characters, `echo "$?"` the
    number. The number is put in as a part starts, before anything reads its words. A script, a line of cron's, each
    line of a recipe and each run of `watch` start with 0.
 5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Here the rest of the line ends with it (the user's

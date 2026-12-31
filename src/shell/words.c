@@ -369,8 +369,10 @@ static char *status_at(char *c, const char *end, char *quote) {
     return NULL;
 }
 
-// Would the number for the $? at `c`, outside quotes, be read as the one before a >?
-static bool before_err(const char *c) {
+// Would the number for the $? at `c` of `line`, outside quotes, be read as the one before a >, or behind >&?
+static bool part_of_operator(const char *line, const char *c) {
+    if (c > line && c[-1] == '&')
+        return true;
     while ((*c == '$' && c[1] == '?') || (*c >= '0' && *c <= '9'))
         c += *c == '$' ? 2 : 1;
     return *c == '>';
@@ -383,14 +385,14 @@ bool words_put_status(char *line, size_t len, size_t size, unsigned status) {
     const char *end = line + (len < now ? len : now - 1);
     char quote = '\0';
     for (char *c = line; (c = status_at(c, end, &quote)); c += 2) {
-        now = now - 2 + n + (!quote && before_err(c) ? 2 : 0);
+        now = now - 2 + n + (!quote && part_of_operator(line, c) ? 2 : 0);
         most = now > most ? now : most;
     }
     if (most > size)
         return false;
     quote = '\0';
     for (char *c = line; (c = status_at(c, end, &quote));) {
-        const bool apart = !quote && before_err(c);
+        const bool apart = !quote && part_of_operator(line, c);
         const size_t put = n + (apart ? 2 : 0);
         memmove(c + put, c + 2, strlen(c + 2) + 1);
         if (apart)

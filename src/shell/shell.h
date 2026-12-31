@@ -964,7 +964,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len);
 // incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
 void shell_job_failed(shell_t *sh);
 
-// After shell_job_failed(), for a job that ran a line of its own (`sh x.sh`): $? is that line's `status`.
+// After shell_job_failed(), for a job that ran a line of its own (`sh x.sh`): $? is what that line's was.
 void shell_job_failed_as(shell_t *sh, unsigned status);
 // The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
 // that differs, `cat` and one of its files missing): the line fails, but all it had to write is
