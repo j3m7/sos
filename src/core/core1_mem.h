@@ -88,6 +88,9 @@ typedef enum {
 // largest free piece, so no figure from before says what is left for this.
 core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_t *most);
 
+// For a message: the SRAM that `want` takes in one piece, and in *room the most that could be had with `spare` left as above.
+size_t core1_mem_sram(const core1_mem_want_t *want, size_t spare, size_t *room);
+
 // Take it: false, and nothing held, when it can't be had with heap_reserve() left free.
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out);
 // Give it back; nothing for one that holds nothing.

@@ -10,7 +10,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | | |
 |---|---|
 | `start/` | the startup code every program begins with; `note.c`, what a program says about itself; `memory.c`, what the compiler calls, for programs without the C library |
-| `libc/` | the C library: files from yasos_libc in `yasos/`, the math functions from musl in `musl/`, the layer over SOS's calls in `sos.c` |
+| `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the heap in `heap/` |
 | `patches/` | changes to the compiler before ours |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `view/` | SOS's own full-screen list, pager and editor for a program: `view.h` says how, `tests/views.c` is an example |
@@ -73,7 +73,14 @@ A program that says what heap it needs gets that and its code, data and stack, h
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
 The math functions work out doubles in software; those for floats (`sinf`, `sqrtf`) are faster.
-`printf` has no `%a`: it takes the argument and prints `%a` as it stands. It would add 1.2 KB to every program that prints.
+
+The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
+
+- `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME`, as in root's programs, which run as `nobody`, both fail.
+- `freopen()` can't open the file again that the stream itself has open for writing: SOS opens no file twice while it is being written. Close it first.
+- After `close(1)` the next `open()` doesn't give the number 1; `freopen()` of `stdout` works.
+- `time_t` and `off_t` have 64 bits: objects and libraries made with the library before have to be compiled again.
+- A function of your own with external linkage called `memcpy`, `memset`, `memchr` or `strnlen` takes the place of the library's in `printf()` too.
 
 #### The compiler makes itself on a board
 

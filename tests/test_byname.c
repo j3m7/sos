@@ -361,6 +361,7 @@ TEST(a_lua_first_line_may_give_luas_options) {
     CHECK(lua_line("#!/sys/bin/lua -p -m 4M\n", true, 4u << 20));
     CHECK(lua_line("#! \t/sys/bin/lua\t-m  8M \t-p \r\n", true, 8u << 20));
     CHECK(lua_line("#!/sys/bin/lua -p -m 4M", true, 4u << 20));     // the end of the file
+    CHECK(lua_line("#!/sys/bin/lua -f -m 4M\n", false, 4u << 20));
     char shown[BYNAME_SHOW_MAX + 1];
     static const char *const bad[] = {
         "/sys/bin/lua -x", "/sys/bin/lua -m", "/sys/bin/lua -m 9M", "/sys/bin/lua -m 1K",
@@ -492,7 +493,7 @@ TEST(a_shell_script_takes_no_words) {
     reset();
     file("/var/bin/plot", "#!/usr/bin/env lua\nprint()\n");
     CHECK_EQ(find("plot", NULL, 2), BYNAME_REFUSED);        // the interpreter is the reason
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)"));
 }
 
 TEST(an_unknown_interpreter_is_refused_with_the_line) {
@@ -500,7 +501,7 @@ TEST(an_unknown_interpreter_is_refused_with_the_line) {
     file("/home/alice/bin/plot", "#!/usr/bin/env lua\n");
     file("/var/bin/plot", LUA_FILE);
     CHECK_EQ(find("plot", "alice", 0), BYNAME_REFUSED);     // not on to /var/bin
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)"));
     reset();
     file("/var/bin/plot", "#!/sys/bin/lua -m 512\n");
     CHECK_EQ(find("plot", NULL, 0), BYNAME_REFUSED);

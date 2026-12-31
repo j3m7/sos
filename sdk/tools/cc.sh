@@ -13,7 +13,7 @@ tcc=${1:?usage: cc.sh <compiler\'s directory> <arguments>}
 shift
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Never the PC's own headers: without the library, a program still has the library's stdint.h and the like.
-headers=(-nostdinc "-I$here/libc/include" "-I$here/libc/yasos" "-I$tcc/include")
+headers=(-nostdinc "-I$here/libc/include" "-I$here/libc/musl/include" "-I$tcc/include")
 what=(-nostdlib "${headers[@]}" "-I$here/start" "-I$here/../src" "$here/start/start.c")
 if [ -x "$tcc/thumb-tcc" ]; then
     own=("$tcc/thumb-tcc" "-B$tcc" -nostdlib "${headers[@]}")

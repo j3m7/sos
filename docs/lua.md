@@ -112,13 +112,13 @@ plot data.csv 10                 # runs: lua /home/alice/bin/plot data.csv 10
 plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' work
 ```
 
-- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, `lua`'s `-p` or `-s` and `-m <size>` if the
+- **The first line** is `#!`, spaces or tabs, `/sys/bin/lua`, `lua`'s `-p` or `-s`, `-m <size>` and `-f` if the
   app needs them, spaces or tabs, an optional CR, and the end of the line. `#!/sys/bin/lua -m 4M`
   runs the app as `lua -m 4M <file> <words>`: with 4 MB, in PSRAM on a Pico Plus 2 W
   ([Limits and internals](#limits-and-internals)). With `-p` on the line the app is refused on a
   board without PSRAM (`lua: -p needs PSRAM, and this board has none`). The options count when the app is started by
   its name; `lua <file>` takes its own. Another option, a wrong size and `#!/usr/bin/env lua` are refused
-  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] runs Lua)`), as is a line over
+  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)`), as is a line over
   64 bytes. A file with no `#!` is a shell script, run as `sh <file>`: it takes no words
   (`backup: a shell script takes no words`). So a Lua file without the line stops at its first
   line as a shell script does; the line, not `.lua` in the name, makes it Lua. Call the app
@@ -1180,7 +1180,10 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   for a script that makes strings all the time (`string.format()` and `rep()` in a loop: up to 1.65 times as long), and
   where C functions and the script call each other nested deep, as a `gsub()` whose function calls
   `gsub()` again (1.8 times; a loop with `string.find()` avoids that). With `-s`
-  it is always in the heap. Core 1 pauses while core 0 writes flash.
+  it is always in the heap. `-f` makes that a condition: the script starts with its stack in the heap, where it stays,
+  or is refused at once (`lua: no fast stack (-f): 55 KB of SRAM needed in one piece, 21 KB free beside the reserve`, exit code 1). It leaves the 64 KB free, with `-s` too, where
+  the script's whole memory has to fit beside them. In a first
+  line (`#!/sys/bin/lua -f`) a program asks for it itself. On a Pico 2 W it is always so. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 
   | | Pico 2 W | Pico Plus 2 W |

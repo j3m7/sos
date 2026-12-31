@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 failed=
 with=("-B$tcc/lib" -ccompat -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -nostdinc
-      -Ilibc/include -Ilibc/yasos "-I$tcc/include")
+      -Ilibc/include -Ilibc/musl/include "-I$tcc/include")
 gcc -Wall -Wextra -Werror -O1 tests/joined.c -o "$work/pc"
 "$work/pc" > "$work/want"
 gcc -w -O1 -fsanitize=undefined -fno-sanitize-recover tests/conditions.c -o "$work/pc"

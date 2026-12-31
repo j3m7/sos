@@ -5,21 +5,24 @@
 // static here (HOW=1), global here (HOW=2), global in another file (HOW=3 calls them, HOW=4 has them), and declared as
 // the library's are, with the functions after their calls or by an alias (HOW=5). HOW=6: variables with such names,
 // which point to functions.
-// Each must run, once per call, whatever the library's one would have done. Only printf() is the library's.
+// Each must run, once per call, whatever the library's one would have done. Only printf() is the library's, and what that
+// calls itself can't be the program's too: C keeps those names for the library. So the global ones leave out four.
 
 int printf(const char *fmt, ...);
 extern int ran;
 
 #if HOW < 5
 
-#define NAMES(X) X(strlen) X(strnlen) X(strcmp) X(strncmp) X(strcpy) X(strncpy) X(stpcpy) X(stpncpy) X(strcat) X(strncat) \
-    X(strchr) X(strrchr) X(strstr) X(strpbrk) X(strcspn) X(strspn) X(memcmp) X(memchr) X(memmove) X(memcpy) X(memset) \
+#define NAMES(X) X(strlen) X(strcmp) X(strncmp) X(strcpy) X(strncpy) X(stpcpy) X(stpncpy) X(strcat) X(strncat) \
+    X(strchr) X(strrchr) X(strstr) X(strpbrk) X(strcspn) X(strspn) X(memcmp) X(memmove) PRINTFS(X) \
     X(bcopy) X(mempcpy) X(index) X(rindex) X(isdigit) X(toupper) X(labs) X(bcmp) X(isnan) \
     X(puts) X(putchar) X(fputs)
 
 #if HOW == 1
+#define PRINTFS(X) X(strnlen) X(memchr) X(memcpy) X(memset)
 #define SORT static __attribute__((noinline))
 #else
+#define PRINTFS(X)
 #define SORT __attribute__((noinline))
 #endif
 
@@ -90,19 +93,19 @@ int main(void) {
 typedef __SIZE_TYPE__ size_t;
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
-void *memcpy(void *to, const void *from, size_t n);
+void *memmove(void *to, const void *from, size_t n);
 int abs(int a);
 int ran;
 
-__attribute__((noinline)) size_t two(const char *s, size_t n) { ran++; return n + (s[0] == 'a'); }
-size_t strnlen(const char *s, size_t n) __attribute__((alias("two")));
+__attribute__((noinline)) size_t two(const char *s, const char *t) { ran++; return (size_t)t[0] + (s[0] == 'a'); }
+size_t strcspn(const char *s, const char *t) __attribute__((alias("two")));
 
 int main(void) {
     int puts = 3;                           // not what a printf() calls either
     char to[4] = "";
     printf("%d %d", (int)strlen("abc"), strcmp("a", "b"));
-    printf(" %d", (int)strnlen("abc", 40));
-    memcpy(to, "xyz", 4);
+    printf(" %d", (int)strcspn("abc", "("));
+    memmove(to, "xyz", 4);
     printf(" %s %d", to, abs(-puts));
     printf("\n");
     printf("a line\n");
@@ -113,7 +116,7 @@ int main(void) {
 __attribute__((noinline)) size_t strlen(const char *s) { ran++; return 77u + (s[0] == 'a'); }
 __attribute__((noinline)) int strcmp(const char *a, const char *b) { ran++; return a[0] * b[0]; }
 __attribute__((noinline)) int abs(int a) { ran++; return a + 1000; }
-__attribute__((noinline)) void *memcpy(void *to, const void *from, size_t n) {
+__attribute__((noinline)) void *memmove(void *to, const void *from, size_t n) {
     ran++;
     for (size_t i = 0; i < n; i++)
         ((char *)to)[i] = i + 1 < n ? (char)(((const char *)from)[i] - 1) : '\0';

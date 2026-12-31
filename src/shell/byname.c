@@ -47,7 +47,7 @@ static size_t blanks(const char *s, size_t i, size_t n) {
 // with *o filled (zeroed when there are none). A NUL in it is refused: the words would end there.
 static bool line_opts(const char *s, size_t n, script_opts_t *o) {
     char text[BYNAME_HEAD_MAX + 1];
-    char *v[4];                                 // -p -m <size>, and one too many
+    char *v[4];                                 // -p or -s, -m <size>, -f: no more
     int count = 0, at = 0;
     if (n >= sizeof(text) || memchr(s, '\0', n))
         return false;

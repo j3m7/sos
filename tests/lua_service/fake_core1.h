@@ -76,6 +76,7 @@ void fake_core1_forget_request(void);
 
 // The task ends: by itself, with hostile leftovers, or cut off as core1.c does it.
 void fake_core1_end(void);
+void fake_core1_fail(const char *error);     // by itself, with this error
 void fake_core1_cut(const char *why);
 
 #endif

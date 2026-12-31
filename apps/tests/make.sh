@@ -32,7 +32,7 @@ if [ -x "$tcc/thumb-tcc" ]; then            # what apps/cc/cc.c adds
     cat > "$work/cc" <<END
 #!/usr/bin/env bash
 t=$tcc s=$sos/sdk
-first=(-B\$t -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/yasos -I\$t/include)
+first=(-B\$t -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
 case " \$* " in
 *' -c '*) exec \$t/thumb-tcc "\${first[@]}" "\$@" ;;
 *) exec \$t/thumb-tcc "\${first[@]}" \$s/out/sos.o \$s/out/note.o "\$@" \$s/out/libc.a \$t/thumb-libtcc1.a ;;
@@ -43,7 +43,7 @@ cat > "$work/cc" <<END
 #!/usr/bin/env bash
 t=$tcc s=$sos/sdk
 first=(-B\$t/lib -L\$t -L\$t/lib/fp -ccompat -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16
-       -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/yasos -I\$t/include)
+       -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
 case " \$* " in
 *' -c '*) exec \$t/armv8m-tcc "\${first[@]}" "\$@" ;;
 *) exec \$t/armv8m-tcc "\${first[@]}" \$s/out/sos.o "\$@" \$s/out/libc.a \$s/out/libtcc1.a \$t/lib/fp/libtcc1-fp-vfpv4-sp-armv8m.a ;;
