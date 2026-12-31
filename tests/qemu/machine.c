@@ -115,13 +115,19 @@ static void hang(void) {
     leave(3);
 }
 
+// CPU 0 starts CPU 1 and waits, in RAM: QEMU now and then lets it go on after its wfi, and a test may have shut the code's memory
+// by then (code_shut()).
+static void __attribute__((noinline, noreturn, section(".ramfunc.start_and_wait"))) start_and_wait(void) {
+    REG(0x50021118) = 0;                // CPUWAIT: CPU 1 starts, from the same vectors
+    for (;;)
+        __asm volatile("wfi");
+}
+
 static void __attribute__((used)) start_c(void) {
     if (REG(0x5001f000) == 0) {         // CPU 0 has no floating point unit here: CPU 1 does it all
-        REG(0x50021118) = 0;            // CPUWAIT: it starts, from the same vectors
-        for (;;)
-            __asm volatile("wfi");
+        memcpy(_sdata, _sidata, (size_t)((char *)_edata - (char *)_sdata));     // for both
+        start_and_wait();
     }
-    memcpy(_sdata, _sidata, (size_t)((char *)_edata - (char *)_sdata));
     memset(_sbss, 0, (size_t)((char *)_ebss - (char *)_sbss));
     for (unsigned i = 0; i < 128; i++)
         vectors[i] = (uint32_t)(uintptr_t)hang;
