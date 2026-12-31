@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, more.c, ends.c and maths.c with the PC's library and, in the
-# emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c and maths.c with the PC's library and, in
+# the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours, at each of the compiler's levels (tools/levels.sh). The outputs must agree.
 # edges.c, ours alone, must print edges.txt. starts.c, with our own compiler: constructors and destructors.
 set -euo pipefail
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
@@ -12,7 +12,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 gcc -w -funsigned-char -D_GNU_SOURCE tests/libc/check.c -o "$work/check"
-mkdir "$work/root"
+mkdir -p "$work/root/var/tmp/$(id -u)"            # tmpfile()'s: the emulator's user is this one
 status=0
 (cd "$work/root" && USER=ann "$work/check" arg) > "$work/pc" || status=$?
 [ "$status" = 3 ]
@@ -25,6 +25,27 @@ for level in $(tools/levels.sh "$tcc"); do
     else
         echo "$level: they differ, or it ended with $status instead of 3"; failed=1
     fi
+done
+# The functions of string.h, ctype.h and stdlib.h without system calls, at their edges. -fno-builtin: at -O2 the
+# compiler calls helpers of its own runtime for many of them.
+gcc -w -O1 -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "$work/plain"
+"$work/plain" > "$work/pc"
+for level in $(tools/levels.sh "$tcc"); do
+    tools/cc.sh "$tcc" --libc "$level" -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "out/plain$level"
+    "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
+    diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
+done
+# Dates in zones north and south of the equator, without daylight saving time and with one that is behind, and the locale.
+gcc -w -O1 -D_GNU_SOURCE tests/libc/dates.c -o "$work/dates"
+for level in $(tools/levels.sh "$tcc"); do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/dates.c -o "out/dates$level"
+    for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0" CET-1CEST,M3.5.0,M10.5.0/3 "<-03>3" IST-1GMT0,M10.5.0,M3.5.0/1; do
+        hours=(hours)
+        case $zone in IST*) hours=() ;; esac         # of the hour that is there twice glibc takes the other one here; C allows both
+        TZ=$zone "$work/dates" "${hours[@]}" > "$work/pc"
+        ZONE=$zone "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/dates$level" "${hours[@]}" > "$work/sos$level" || true
+        diff "$work/pc" "$work/sos$level" && echo "dates, $level, $zone: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
 done
 gcc -w -std=gnu11 -O1 tests/libc/more.c -o "$work/more" -lm
 for level in $(tools/levels.sh "$tcc"); do
@@ -49,6 +70,17 @@ for level in $(tools/levels.sh "$tcc"); do
     diff tests/libc/edges.txt "$work/sos$level" &&
         echo "edges, $level: $(wc -l < tests/libc/edges.txt) lines agree" || failed=1
 done
+# printf(), scanf() and the streams.
+gcc -w -O1 -fno-builtin -funsigned-char tests/libc/stdio.c -lm -o "$work/stdio"
+for level in $(tools/levels.sh "$tcc"); do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/stdio.c -o "out/stdio$level"
+    for part in whole doubles texts scans streams; do
+        (cd "$work/root" && "$work/stdio" "$part") > "$work/pc"
+        "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/stdio$level" "$part" > "$work/sos$level" || true
+        diff "$work/pc" "$work/sos$level" && echo "stdio, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
+    [ -z "$(find "$work/root/var/tmp" -type f)" ] || { echo "stdio, $level: tmpfile() left a file"; failed=1; }
+done
 # What is in the files when a program has ended, and on a full card.
 gcc -w -D_GNU_SOURCE tests/libc/ends.c -o "$work/ends"
 ln -s /dev/full "$work/root/full"
@@ -67,6 +99,10 @@ for level in $(tools/levels.sh "$tcc"); do
         ends "$part" "${PYTHON:-python3}" "$PWD/tools/run.py" "$sos" "$work/root" "$PWD/out/ends$level" > "$work/sos$level"
         diff "$work/pc" "$work/sos$level" && echo "ends, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
     done
+    # On a terminal: a line is out when it ends, stderr at once, and what asks for a line before it waits.
+    (cd "$work/root" && python3 -I "$sos/sdk/tests/typed.py" Ann "$work/ends" order) > "$work/pc"
+    python3 -I tests/typed.py Ann "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/ends$level" order > "$work/sos$level"
+    diff "$work/pc" "$work/sos$level" && echo "ends, $level, order: $(wc -l < "$work/pc") lines agree" || failed=1
     # <what it is to say> <what is to be in the file, a command> <variables...> <how it writes>
     card() {
         local want=$1 file=$2 how=${*: -1} said
@@ -75,18 +111,22 @@ for level in $(tools/levels.sh "$tcc"); do
         if [ "$said" = "$want" ] && eval "$file" | cmp - "$work/root/pieces"; then return; fi
         echo "ends, $level, ${*:3}: $said, $(wc -c < "$work/root/pieces") bytes"; failed=1
     }
-    lost="ferror 1 fclose -1 errno 28"
-    for how in lines rewound bytes; do
-        for free in 0 50 290; do card "$lost" "head -c $free '$work/all'" CARD_FREE=$free $how; done
-        card "ferror 0 fclose 0 errno 0" "cat '$work/all'" CARD_FREE=300 $how
+    # A write that failed is said once, as on the PC: by the call it happened in, and by ferror() from then on, or by fclose().
+    now="ferror 1 fclose 0 errno 0" close="ferror 0 fclose -1 errno 28" fine="ferror 0 fclose 0 errno 0"
+    for free in 0 50 290; do
+        card "$close" "head -c $free '$work/all'" CARD_FREE=$free lines
+        card "$fine" "head -c $free '$work/all'" CARD_FREE=$free rewound     # rewind() forgets it
+        card "$now" "head -c $free '$work/all'" CARD_FREE=$free bytes
     done
-    card "fwrite 0 $lost" "true" CARD_FREE=0 piece
-    card "fwrite 300 ferror 0 fclose -1 errno 28" "head -c 299 '$work/all'" CARD_FREE=299 piece
-    card "fwrite 0 $lost" "true" CARD_FREE=0 half
-    # One write fails, then there is room again: it says so all the same, and nothing is there twice.
-    card "$lost" "sed 17d '$work/all'" CARD_FREE=48 CARD_AGAIN=1 lines
-    card "$lost" "tail -c 299 '$work/all'" CARD_FREE=0 CARD_AGAIN=1 bytes
-    card "fwrite 0 $lost" "true" CARD_FREE=0 CARD_AGAIN=1 piece
+    for how in lines rewound bytes; do card "$fine" "cat '$work/all'" CARD_FREE=300 $how; done
+    card "fwrite 0 $now" "true" CARD_FREE=0 piece
+    card "fwrite 299 $now" "head -c 299 '$work/all'" CARD_FREE=299 piece
+    card "fwrite 0 $now" "true" CARD_FREE=0 half
+    # One write fails, then there is room again: what wasn't written goes out with the next one, once.
+    card "$fine" "cat '$work/all'" CARD_FREE=48 CARD_AGAIN=1 lines
+    card "$now" "tail -c 299 '$work/all'" CARD_FREE=0 CARD_AGAIN=1 bytes
+    card "fwrite 0 $now" "true" CARD_FREE=0 CARD_AGAIN=1 piece
+    for free in 50 100; do card "fwrite 200 $fine" "cat '$work/all'" CARD_FREE=$free CARD_AGAIN=1 half; done
 done
 # Constructors and destructors, which the compiler before ours has no lists for.
 if [ -x "$tcc/thumb-tcc" ]; then
@@ -103,7 +143,10 @@ fi
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"
 cp libc/musl/private/fenv.h "$work/inc/"
-grep '^#define [hw]' libc/musl/private/features.h > "$work/inc/pc.h"
+cat > "$work/inc/pc.h" << 'END'
+#define hidden __attribute__((visibility("hidden")))
+#define weak_alias(old, new) extern __typeof(old) new __attribute__((weak, alias(#old)))
+END
 : > "$work/inc/fp_arch.h"
 pc=(gcc -w -O1 -fno-builtin -ffp-contract=off "-I$work/inc" -Ilibc/include -include "$work/inc/pc.h")
 for c in libc/musl/*.c libc/math_small.c; do echo "$c"; done |

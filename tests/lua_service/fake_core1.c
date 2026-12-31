@@ -55,6 +55,7 @@ static unsigned cur;
 static fake_core1_source_fn source;
 static unsigned every, barriers;
 static bool in_turn;
+bool fake_core1_stack;                      // core 1's own is taken (in the Plus 2 W's form)
 bool fake_core1_not_waiting;                // the runner's word on a script without privilege
 unsigned fake_core1_news;
 unsigned fake_core1_starts;
@@ -90,7 +91,7 @@ static int in_slots[SCRIPT_RUNS];           // done, but core 1's loop still has
 static int state(void) { return mine.state; }
 
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
-bool core1_places_stack_take(void) { return true; }
+bool core1_places_stack_take(void) { return fake_core1_stack = true; }
 static unsigned free_place(void) {
     unsigned i = 0;
     while (i < SCRIPT_RUNS && (places[i].state != CORE1_IDLE || memories[i].block))
@@ -98,7 +99,7 @@ static unsigned free_place(void) {
     return i;
 }
 const char *core1_places_refusal(bool script) { (void)script; return free_place() < SCRIPT_RUNS ? NULL : "core 1 has no place"; }
-void core1_memory_give(void) {}
+void core1_memory_give(void) { fake_core1_stack = false; }
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     unsigned i = free_place();
     if (i == SCRIPT_RUNS || !core1_mem_take(want, &memories[i]))
@@ -505,6 +506,15 @@ void fake_core1_end(void) {
     if (!fake_core1_alive())
         return;
     leave();
+    task_over(NULL);
+}
+
+void fake_core1_fail(const char *error) {
+    if (!fake_core1_alive())
+        return;
+    leave();
+    script_left.ok = false;
+    snprintf(script_left.error, sizeof(script_left.error), "%s", error);
     task_over(NULL);
 }
 

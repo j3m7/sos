@@ -269,7 +269,7 @@ static core1_mem_want_t with_place(const core1_mem_want_t *want) {
 
 size_t core1_place_bring_sram(const core1_mem_want_t *want) {
     core1_mem_want_t w = with_place(want);
-    return core1_mem_sram(&w) + (core1_places_has_stack() ? 0 : core1_mem_piece(CORE1_PLACES_STACK));
+    return core1_mem_heap(&w) + (core1_places_has_stack() ? 0 : core1_mem_piece(CORE1_PLACES_STACK));
 }
 
 core1_place_t *core1_place_bring(const core1_mem_want_t *want) {

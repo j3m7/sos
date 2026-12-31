@@ -96,9 +96,9 @@ static int32_t path_in(const openfiles_t *c, const uint8_t *data, uint32_t len, 
         return SOS_ENAMETOOLONG;
     if (!len)
         return SOS_ENOENT;
-    if (memchr(data, 0, len))
+    memcpy(path, data, len);                    // first: who asks may still write to `data`
+    if (memchr(path, 0, len))
         return SOS_EINVAL;
-    memcpy(path, data, len);
     path[len] = 0;
     *end = ending_of(path, len);
     return path_resolve(c->cwd, path, out, OPENFILES_PATH) ? 0 : SOS_ENAMETOOLONG;

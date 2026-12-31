@@ -140,7 +140,7 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *m) {
     }
     return true;
 }
-size_t core1_mem_sram(const core1_mem_want_t *w) { return w->priv + w->told + w->stack + w->block; }
+size_t core1_mem_heap(const core1_mem_want_t *w) { return w->priv + w->told + w->stack + w->block; }
 void core1_mem_give(core1_mem_t *m) {
     free(m->raw[0]);
     gives += m->block != NULL;

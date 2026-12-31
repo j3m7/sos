@@ -24,7 +24,7 @@ It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once i
 for everyone. It needs a firmware with the command `secret` and without the built-in `irc` (with it, `pkg`
 refuses the package), and root has to open `/sys/bin/native` for the user (`man native`).
 
-**Memory:** it takes 208 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
+**Memory:** it takes 220 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
 and older lines go.
 
 ## Building it on the board

@@ -144,7 +144,24 @@ void core1_place_wait(core1_place_t *p, uint64_t until) {
     else
         nap(until);
 }
-void core1_place_pause(core1_place_t *p) { pauses += p == &place; }
+// The runner gives the others a turn after 64 KB of zeros at most: what the routine left in the stack goes in such steps.
+static bool routine_fills, stop_in_stack;
+static uint32_t stated_stack, filled_to, still_dirty;
+static void look_at_stack(void) {
+    if (!routine_fills || !entries)
+        return;
+    uint32_t n = 0;
+    for (uint32_t at = t.at.stack_low; at < filled_to; at++)
+        n += arena[at - BASE] == DIRTY;
+    CHECK(still_dirty - n <= 64 * 1024u);
+    still_dirty = n;
+}
+void core1_place_pause(core1_place_t *p) {
+    pauses += p == &place;
+    look_at_stack();
+    if (stop_in_stack && entries)
+        place.stop = true;
+}
 
 fault_info_t fault_taken(void);
 fault_info_t fault_taken(void) { return (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true }; }
@@ -164,10 +181,16 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
         load_fix_t f;                   // its pointers are 32 bits long only on a board
         memcpy(&f, (void *)(uintptr_t)frame[0], sizeof f);
         frame[0] = (uint32_t)load_fix(&f);
+        if (routine_fills) {
+            filled_to = r->psp;
+            still_dirty = filled_to - t.at.stack_low;
+            memset(arena + (t.at.stack_low - BASE), DIRTY, still_dirty);
+        }
         return leave_at == 1 ? leave_how : BOX_CALL;
     }
     unsigned i = entries - 2;
     if (!i) {
+        look_at_stack();
         memcpy(first, frame, sizeof first);
         first_r9 = r->r4_r11[5];
         first_sp = r->psp + BOX_FRAME_BASIC;
@@ -211,6 +234,16 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
         abort();
     file_len = fread(file, 1, sizeof file, f);
     fclose(f);
+    if (stated_stack) {                 // an ELF file's PT_GNU_STACK says so
+        uint32_t at, type, found = 0;
+        memcpy(&at, file + 28, sizeof at);
+        for (unsigned i = 0; i < file[44]; i++, at += 32) {
+            memcpy(&type, file + at, sizeof type);
+            if (type == 0x6474e551u && ++found)
+                memcpy(file + at + 20, &stated_stack, sizeof stated_stack);
+        }
+        CHECK_EQ(found, 1);
+    }
     if (n)
         memcpy(calls, c, n * sizeof *c);
     n_calls = n;
@@ -248,7 +281,8 @@ static void fresh(void) {
     core0_loads = core0_drains = core0_answers = true;
     n_mails = 0;
     mail_answer = (openfiles_ans_t){ 0 };
-    stop_when_waiting = spoil = false;
+    stop_when_waiting = spoil = routine_fills = stop_in_stack = false;
+    stated_stack = 0;
     stop_at_entry = 0;
     now = 5000000;
     naps = 0;
@@ -277,6 +311,26 @@ TEST(a_run) {
     CHECK_EQ(first_sp, t.at.stack_top);
     CHECK_EQ(first_pc | 1, t.at.entry);
     CHECK_EQ(first[1], 0x1234);
+}
+
+// A stack of the file's choice, which the routine may have written all over: zeros at the program's start, and a turn for
+// the others after each step. A stop is taken between two.
+TEST(large_stack) {
+    static const uint32_t sizes[] = { 4096, 65536, 65544, 131072 + 8, 200001 };
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        fresh();
+        routine_fills = true;
+        stated_stack = sizes[i];
+        CHECK_EQ(go("tables.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+        CHECK_EQ(t.status, 7);
+        CHECK_EQ(t.at.stack_top - t.at.stack_low, (sizes[i] + 7) & ~7u);
+        CHECK_EQ(still_dirty, 0);
+    }
+    stop_in_stack = true;
+    CHECK_EQ(go("tables.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_STOPPED);
+    CHECK_EQ(entries, 1);
+    CHECK(still_dirty > 0);
+    fresh();
 }
 
 TEST(output) {
@@ -499,6 +553,7 @@ TEST(sleeps) {
 TEST_MAIN(
     map_arena();
     RUN(a_run);
+    RUN(large_stack);
     RUN(output);
     RUN(file_calls);
     RUN(stops);
