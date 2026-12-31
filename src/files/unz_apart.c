@@ -187,7 +187,9 @@ static bool too_long(struct unz_apart *a, uint32_t answers) {
 // The same while its command isn't asking, since nobody takes its output or its input is long in coming.
 static void watch(void *of) {
     struct unz_apart *a = of;
-    if (!a->ask.lost && too_long(a, a->user.stats.wakes))
+    uint32_t answers = a->user.stats.wakes;
+    // More answers than it has buffers: it only says that it gets on, and too_long() goes by that.
+    if (!a->ask.lost && (answers - a->ask.read > 2 || too_long(a, answers)))
         stopped(a);
 }
 

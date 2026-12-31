@@ -45,7 +45,7 @@ static core1_place_t *after(core1_place_t *p) {
     }
     return p->held->next;
 }
-#define EACH(p) (core1_place_t *p = after(NULL); p; p = after(p))
+#define EACH_P core1_place_t *p = after(NULL); p; p = after(p)
 
 // Until its slot is empty core 1's loop still has the place, though it says DONE already. Only then is there anything to look
 // for: core 0's loop asks for each place, many times a round.
@@ -56,7 +56,7 @@ bool core1_place_running(const core1_place_t *p) {
 
 static unsigned running(void) {
     unsigned n = 0;
-    for EACH(p)
+    for (EACH_P)
         n += core1_place_running(p);
     return n;
 }
@@ -66,7 +66,7 @@ bool core1_places_running(void) {
 }
 
 bool core1_places_stopping(void) {
-    for EACH(p)
+    for (EACH_P)
         if (core1_place_running(p) && !p->stop)
             return false;
     return running() != 0;
@@ -76,7 +76,7 @@ bool core1_places_stopping(void) {
 
 // The i-th that was started and isn't given back.
 static core1_place_t *held(unsigned i) {
-    for EACH(p)
+    for (EACH_P)
         if (p->state != CORE1_IDLE && !i--)
             return p;
     return NULL;
@@ -444,7 +444,7 @@ void core1_place_news(core1_place_t *p) {
 
 void core1_places_stop(void) {
     bool rings = false;
-    for EACH(p) {
+    for (EACH_P) {
         set_stop(p, true);
         __dmb();
         p->news = true;
@@ -505,7 +505,7 @@ const char *core1_places_poll(void) {
 }
 
 void core1_places_cut(const char *why) {
-    for EACH(p) {
+    for (EACH_P) {
         if (!core1_place_running(p) || p->state == CORE1_DONE)      // done: only its slot wasn't empty yet
             continue;
         if (p->held->job.kind->cut)

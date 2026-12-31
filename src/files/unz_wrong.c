@@ -121,6 +121,14 @@ static void answers_then_computes(void *arg) {
     core1_user_wake();
     never_yields(b);
 }
+static void computes_and_wakes(void *b) {
+    (void)b;
+    for (;;) {
+        for (volatile uint32_t i = 0; i < 5000000; i = i + 1)      // well below the time limit
+            ;
+        core1_user_wake();
+    }
+}
 static void stack_over(void *b) {
     (void)b;
     volatile uint8_t top[8] = {0};
@@ -136,7 +144,7 @@ const unz_wrong_t unz_wrongs[] = {
     {"reads-flash-behind", reads_flash_behind, false}, {"stack-over", stack_over, false},
     {"reads-sio", reads_sio, false}, {"coprocessor", coprocessor, false}, {"non-secure", non_secure, false},
     {"stack-on-registers", stack_on_registers, false}, {"stack-on-registers-fault", stack_on_registers_fault, false},
-    {"stack-on-told", stack_on_told, false}, {"answers-then-computes", answers_then_computes, false},
+    {"stack-on-told", stack_on_told, false}, {"answers-then-computes", answers_then_computes, false}, {"computes-and-wakes", computes_and_wakes, false},
     {NULL, NULL, false},
 };
 

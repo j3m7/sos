@@ -373,6 +373,16 @@ static void computes(void *b) {
         back();
     }
 }
+static void computes_and_wakes(void *b) {      // so that the time for a piece is never over
+    (void)b;
+    for (;;) {
+        for (unsigned i = 0; i < UNZ_PIECE_US / 2 / 9000; i++) {
+            runs->used += 9000;
+            back();
+        }
+        user_of(runs)->stats.wakes++;
+    }
+}
 static void wakes_for_nothing(void *b) {
     (void)b;
     for (;;)
@@ -396,7 +406,7 @@ TEST(services_that_do_wrong) {
     } rows[] = {
         {"a fault", faults_, 1, 0},       {"a call there isn't", calls_wrong, 0, 1}, {"it leaves", leaves_, 0, 1},
         {"it only waits", only_waits, 0, 0}, {"it waits for another word", waits_for_another, 0, 0},
-        {"it computes for ever", computes, 0, 0}, {"it wakes for nothing", wakes_for_nothing, 0, 0},
+        {"it computes for ever", computes, 0, 0}, {"it computes and wakes", computes_and_wakes, 0, 0}, {"it wakes for nothing", wakes_for_nothing, 0, 0},
         {"it writes anything", writes_all, 0, 0},
     };
     blob_t in = load("text.txt.gz");
@@ -463,10 +473,10 @@ TEST(a_slow_core_1_is_no_fault) {       // it has only little of its time
 // Its command doesn't ask, as nobody takes the output: the limit holds all the same, and is no reason to end one that waits.
 TEST(watched_while_nobody_asks) {
     blob_t in = load("text.txt.gz");
-    for (unsigned wrong = 0; wrong < 2; wrong++) {
+    for (unsigned wrong = 0; wrong < 3; wrong++) {
         unz_t u;
         blob_t out = {0};
-        instead = wrong ? computes : NULL;
+        instead = wrong == 1 ? computes : wrong ? computes_and_wakes : NULL;
         CHECK(unz_init_apart(&u, &sh, "gunzip"));
         const uint8_t *at = in.data;
         size_t left = in.len, made;
@@ -477,8 +487,8 @@ TEST(watched_while_nobody_asks) {
             fakes[0].job.kind->watch(fakes[0].job.of);
             core1_turns_(1);
         }
-        CHECK(wrong ? n > UNZ_PIECE_US / 9000 && n < 200 : n == 1000);
-        CHECK((unz_feed(&u, &at, &left, buf, sizeof buf, &made) == UNZ_FAILED) == wrong);
+        CHECK(wrong ? n > UNZ_PIECE_US / 9000 && n < 300 : n == 1000);
+        CHECK((unz_feed(&u, &at, &left, buf, sizeof buf, &made) == UNZ_FAILED) == !!wrong);
         CHECK(!wrong || !strcmp(u.error, UNZ_STOPPED));
         unz_end(&u);
         CHECK_EQ(live, 0);
