@@ -22,7 +22,9 @@
 #include "core/heaptag.h"
 #include "core/psheap.h"
 #include "lua/lua_mem.h"
+#include "core/core1_user.h"
 #include "script/script_bridge.h"
+#include "script/script_mem.h"
 #include "test.h"
 #include "tlsf.h"
 
@@ -118,6 +120,91 @@ TEST(arenas_start_at_one_place_in_the_cache) {
     CHECK_EQ((uintptr_t)a[0].arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
     core1_mem_give(&a[0]);
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
+// A script's stack is in SRAM while room for one more TLS connection is left above the reserve, and else in PSRAM right below
+// the arena, which starts at its place all the same. One in SRAM (-s) never has it there.
+TEST(a_stack_goes_to_psram_when_sram_is_short) {
+    fresh();
+    const uint32_t limit = 256 * 1024;
+    core1_mem_want_t w = lua_mem_want(limit, true);
+    CHECK(!w.stack_psram && w.stack == CORE1_STACK);
+    size_t fast = core1_mem_piece(w.priv + w.told + w.stack + w.block + 3 * CORE1_MEM_ALIGN);
+    sram_free = heap_reserve() + SCRIPT_STACK_SPARE + fast;
+    CHECK(!lua_mem_want(limit, true).stack_psram);
+    begin(limit, true);
+    CHECK(!script_mem_slow_stack(&mem) && heap_pool_of(mem.priv) == HEAP_POOL_SRAM && mem.stack == mem.told + mem.told_len);
+    end();
+
+    sram_free = heap_reserve() + SCRIPT_STACK_SPARE + fast - 6 * CORE1_MEM_ALIGN;
+    w = lua_mem_want(limit, true);
+    CHECK(w.stack_psram);
+    CHECK(!lua_mem_want(64 * 1024, false).stack_psram);
+    begin(limit, true);
+    CHECK(script_mem_slow_stack(&mem));
+    CHECK_EQ(mem.stack_len, CORE1_STACK);
+    CHECK_EQ((uintptr_t)mem.stack % CORE1_MEM_ALIGN, 0);
+    CHECK_EQ((uintptr_t)mem.arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
+    CHECK(mem.stack >= (uint8_t *)mem.raw[1] && mem.stack + mem.stack_len == mem.arena);
+    CHECK(mem.arena + mem.arena_len <= (uint8_t *)mem.raw[1] + psheap_usable(mem.raw[1]));
+    CHECK(mem.block == mem.told + mem.told_len);
+    CHECK(core1_mem_owns(&mem, mem.stack, mem.stack_len + 1) == false && core1_mem_owns(&mem, mem.stack, mem.stack_len));
+    CHECK(!core1_mem_owns(&mem, mem.stack - 1, 1));
+    memset(mem.stack, 0xff, mem.stack_len);     // nothing of the allocator's is there
+    CHECK(lua_mem_alloc(&m, NULL, 0, 100) != NULL);
+    end();
+
+    // Short of SRAM for the rest too: refused, whatever the PSRAM holds.
+    sram_free = heap_reserve() + 1024;
+    CHECK(lua_mem_start_admit(limit, true) != NULL);
+}
+
+// The largest arena that fits, to 1 KB: `most` is a bound that holds, and may be 3 % below it (psheap.h).
+static uint32_t largest_arena(core1_mem_want_t w) {
+    size_t most;
+    w.arena = 1u << 30;
+    CHECK_EQ(core1_mem_fits(&w, 0, &most), CORE1_MEM_NO_PSRAM);
+    CHECK(most > 0);
+    w.arena = most;
+    CHECK_EQ(core1_mem_fits(&w, 0, NULL), CORE1_MEM_FITS);
+    while (core1_mem_fits(&w, 0, NULL) == CORE1_MEM_FITS)
+        w.arena += 1024;
+    return (uint32_t)w.arena - 1024;
+}
+
+// An arena that leaves no room for the stack beside it: in SRAM then, below the spare room but above the reserve; and refused
+// if that isn't there either.
+TEST(a_large_arena_keeps_the_stack_in_sram) {
+    fresh();
+    const uint32_t limit = largest_arena((core1_mem_want_t){.tag = HEAP_LUA, .block = 1024, .pool = HEAP_POOL_PSRAM});
+    sram_free = heap_reserve() + SCRIPT_STACK_SPARE;        // enough for the stack, but not with the spare room
+    CHECK(lua_mem_want(64 * 1024, true).stack_psram);
+    CHECK(!lua_mem_want(limit, true).stack_psram);
+    begin(limit, true);
+    CHECK(!script_mem_slow_stack(&mem) && heap_pool_of(mem.stack) == HEAP_POOL_SRAM);
+    end();
+    sram_free = heap_reserve() + 24 * 1024;
+    CHECK(lua_mem_want(limit, true).stack_psram && lua_mem_start_admit(limit, true) != NULL);
+    CHECK(lua_mem_start_admit(64 * 1024, true) == NULL);
+}
+
+// With the stack there the largest arena that is said to fit does, and it is smaller by just that stack.
+TEST(the_largest_arena_beside_a_stack_in_psram) {
+    fresh();
+    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .stack = CORE1_STACK, .stack_psram = true, .pool = HEAP_POOL_PSRAM};
+    core1_mem_want_t without = w;
+    without.stack = 0;
+    w.arena = largest_arena(w);
+    CHECK_EQ(largest_arena(without), w.arena + CORE1_STACK);
+    CHECK(core1_mem_take(&w, &mem));
+    CHECK(mem.stack + mem.stack_len == mem.arena && mem.stack >= (uint8_t *)mem.raw[1]);
+    CHECK(mem.arena + mem.arena_len <= (uint8_t *)mem.raw[1] + psheap_usable(mem.raw[1]));
+    core1_mem_give(&mem);
+    w.pool = HEAP_POOL_SRAM;            // a stack can't be there without an arena there
+    w.arena = 1024;
+    CHECK(!core1_mem_take(&w, &mem) && !mem.block);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    CHECK(psheap_check());
 }
 
 static void blocks(bool psram) {
@@ -323,6 +410,7 @@ static const char *admit(uint32_t limit, bool psram) {
 TEST(a_psram_start_asks_each_pool_for_its_part) {
     fresh();
     core1_mem_want_t want = lua_mem_want(2 * 1024 * 1024, true);
+    want.stack = 0;                     // it is in PSRAM too when SRAM is as short as here
     size_t block = sram_of(&want, 0);
     sram_free = block + HEAP_RESERVE;
     sram_largest = block;
@@ -492,6 +580,9 @@ TEST(parts_lie_side_by_side_on_borders_of_their_own) {
 TEST_MAIN(
     RUN(the_block_and_the_arena);
     RUN(arenas_start_at_one_place_in_the_cache);
+    RUN(a_stack_goes_to_psram_when_sram_is_short);
+    RUN(a_large_arena_keeps_the_stack_in_sram);
+    RUN(the_largest_arena_beside_a_stack_in_psram);
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
     RUN(a_freed_block_is_used_again);

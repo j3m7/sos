@@ -96,6 +96,23 @@ TEST(an_arena_is_reached_from_its_start_to_its_end) {
     }
 }
 
+// A stack in PSRAM right below the arena: both are reached whole, nothing before or after them, and none of it can be run.
+TEST(a_stack_below_the_arena) {
+    core1_user_mem_t m = mem();
+    core1_regions_t t;
+    const uint32_t was = m.stack.start;
+    m.arena = (core1_span_t){0x11200fc0, 0x11400fc0};
+    m.stack = (core1_span_t){0x11200fc0 - 0x8000, 0x11200fc0};
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(may(&t, m.stack.start - 1), NOTHING);
+    CHECK_EQ(may(&t, m.stack.start), READ | WRITE);
+    CHECK_EQ(may(&t, m.stack.end - 1), READ | WRITE);
+    CHECK_EQ(may(&t, m.arena.start), READ | WRITE);
+    CHECK_EQ(may(&t, m.arena.end - 1), READ | WRITE);
+    CHECK_EQ(may(&t, m.arena.end), NOTHING);
+    CHECK_EQ(may(&t, was), NOTHING);        // where it is otherwise
+}
+
 TEST(nothing_is_both_written_and_run) {
     core1_user_mem_t m = mem();
     core1_regions_t t;
@@ -220,6 +237,7 @@ TEST(a_table_that_can_not_be_exact_is_refused) {
 TEST_MAIN(
     RUN(a_task_reaches_what_is_listed_and_nothing_else);
     RUN(an_arena_is_reached_from_its_start_to_its_end);
+    RUN(a_stack_below_the_arena);
     RUN(nothing_is_both_written_and_run);
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);

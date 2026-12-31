@@ -148,6 +148,15 @@ When it fails:
 When a line is named as missing in a full build (Lua and a card), the function was renamed or
 inlined: correct the line or take it out.
 
+**`tools/hot-code.py`** says what the check doesn't:
+
+- `sizes <sos.elf>`: which functions of the groups have grown, shrunk, come or gone since their sizes were recorded in
+  `config/ld/plus2w/hot-code.sizes`, and from which one on they lie elsewhere. After a new list or a new measurement:
+  `sizes <sos.elf> --record`.
+- `profile <sos.elf> <samples>...`: from a profile of that image, the functions that are hot and in no group, and those that
+  want the same places in the cache, three lines of code or more for two places. That is where to look, not what it
+  costs (§5): `tools/link-orders.py` measures.
+
 What moves the groups: a change to a listed function, a new compiler, a new Lua. The speeds may
 then change once. Look at them then, and before a
 release:
