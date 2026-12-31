@@ -27,13 +27,11 @@ CORE1_STATIC_SCRIPT script_own_t script_own_static;
 CORE1_STATIC_SCRIPT static uint32_t out_from;       // where it was when this script started, or last asked
 CORE1_STATIC_SCRIPT static bool http_open;      // core 0 holds a request whose body isn't all read
 
-void script_core1_told(script_told_t *told) {
 #if SCRIPT_IN_PIECE
-    script_me = told;
-#else
-    (void)told;                         // it is where it always is
-#endif
+const void *script_core1_me(void) {
+    return (const void *)&script_me;
 }
+#endif
 
 // --- the mailbox -----------------------------------------------------------------------------------------
 
@@ -620,6 +618,10 @@ void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
     script_left.ok = ok;
     script_left.mem_peak = mem_peak;
     script_left.run_ms = run_ms;
+}
+
+void script_job_floats(size_t peak) {
+    script_left.fp_peak = (uint32_t)peak;
 }
 
 script_prompt_t script_prompt_next(void) {

@@ -133,6 +133,11 @@ typedef struct {
 
 // Core 0: what such a task may touch, by its memory and the statics of its kind (core1_kind_t.vars). False: a bug.
 bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars);
+// What `priv` of such a task's memory needs: its core1_user_t, and behind it its values of those statics.
+size_t core1_user_priv(void);
+// Core 0, before the start: they are its own from now on, and all zero. The second says where its value of the static `var` is.
+void core1_user_vars(core1_place_t *p, const core1_mem_t *mem, int vars);
+void *core1_user_var(const core1_place_t *p, const void *var);
 // A place's entry (core/core1_places.h) for such a task: `arg` is its core1_user_t, and the place's table and `frames`
 // are the task's.
 void core1_user_entry(core1_place_t *p);

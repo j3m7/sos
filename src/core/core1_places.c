@@ -236,6 +236,7 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
         if (!take_clear(want, &shared[i].mem))
             break;
         core1_place[i].held = &shared[i];
+        core1_place[i].kept = NULL;     // the last one's
         return &core1_place[i];
     }
     core1_memory_give();                // the stack, if it was taken for this one

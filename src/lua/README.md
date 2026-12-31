@@ -10,7 +10,7 @@ others below. `lua_lang.c` describes Lua to them.
 
 ```
 core 1: lua_core1.c, script_core1.c     core 0: script_host.c (main loop)
-  interpreter, `sos` library  ──req──►  script_host_poll(): one request per pass
+  interpreter, `sos` library  ──req──►  script_host_poll(): one request a pass each
                               ◄──ans──  (files, log, time, HTTPS)
   print() ──► output ring buffer ─────► drained into the shell that started the script
 ```
@@ -180,7 +180,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
   their value; a syntax error at `<eof>` means the statement continues, and the text is kept for
   the next line. After a Ctrl-C it removes the hook that `interrupt()` left running every
   instruction, and doesn't print the "interrupted" error.
-- **`script_host_poll()`** answers at most one request per main-loop pass, each a bounded amount
+- **`script_host_poll()`** answers at most one request of each script per main-loop pass, and its shell's job one more, each a bounded amount
   of work, so the watchdog, SSH and the console keep going whatever the script does.
 - **HTTPS (`sos.http`):** core 0 owns the script's one request (`net/http.h`). Core 1 sends
   `LR_HTTP_REQUEST` with a pointer to an `http_opts_t` on its stack, whose strings are in the
@@ -258,7 +258,7 @@ directory if it is that one.
   failed or was stopped.
 - **Core 0:** only the script's own job step reads the pipe, since `shell_read_in()` needs the
   shell to know which command is reading. `job_step()` calls `serve_stdin()` before
-  `script_host_poll(false)`; it answers when `shell_read_in()` gives bytes, the end
+  `job_poll(j, false)`; it answers when `shell_read_in()` gives bytes, the end
   (`SHELL_IN_END`) or a failure (`SHELL_IN_FAILED`), and with 0 bytes leaves the request pending
   for the next pass, so the script waits on core 1 for the command before to write. `serve()`
   (from `script_host_poll()`) skips a pending `LR_STDIN` while the pipe is there, and answers it
@@ -321,7 +321,7 @@ directory if it is that one.
   as `serve_input()` does, turns the job into the one view of a full-screen host
   (`edit/fshost.h`): `taskscreen_start()`. The view is `edit/taskscreen.c`'s, which knows no
   mailbox: `screen_ops` in `script_host.c` gives it the script's requests. The view's step answers the script's requests as `job_step()` does
-  (`script_host_poll(false)`) and the screen's own (`lscr_serve()`); the open is answered once the
+  (`job_poll(j, false)`) and the screen's own (`lscr_serve()`); the open is answered once the
   terminal has said its size, or after 600 ms with 24 x 80. A key request waits in the view until
   a key, its time or the script stopping. `script_screen_view.c` (pure, host tested with the Lua side
   in `tests/test_lua_screen.c`) keeps each row's bytes (a heap block a row, grown as needed),

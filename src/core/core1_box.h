@@ -44,6 +44,9 @@ void box_switch_init(bool doubles);
 // Core 1, between two programs: whether the next one may use the double coprocessor. What is in it stays.
 void box_doubles(bool open);
 void box_doubles_new(void);             // nothing in it of whoever used it before
+// Its whole state, six words, a half-done operation's too, while it is open. After the first nothing is in it.
+void box_doubles_out(uint32_t *to);
+void box_doubles_in(const uint32_t *from);
 typedef enum {
     BOX_CALL,                           // its supervisor call: *regs is where it stands
     BOX_FAULT,                          // it faulted (fault_taken(), core/fault.h). It can't go on

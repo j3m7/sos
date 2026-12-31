@@ -8,8 +8,8 @@ DESCRIPTION
     The board has two cores. The first runs SOS itself: the shells, the
     network, the files. The second, core 1, runs a Lua script ('man lua') or
     a job on the SD card such as 'sd check', one at a time. On a Pico Plus 2 W
-    it has four places for compiled programs ('man native') and one Lua
-    script among them, all at once; a card job needs the core for itself.
+    it has four places, for scripts and compiled programs ('man native')
+    together, all at once; a card job needs the core for itself.
     Beside those, gunzip and zcat unpack there on that board, listed as
     'unpacking (gunzip)': the same command waits for it on the first core.
 

@@ -1,5 +1,8 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
+*Programs are made by our own compiler now and are ELF files ([program-file.md](program-file.md)). What this note says of the TinyCC
+fork and of YAFF is how it was decided and built before; SOS still runs YAFF files.*
+
 Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
 run, print, use files, read their input, know the time, start by their name and exit, and a C compiler
@@ -563,7 +566,8 @@ way to a DMA channel, so what was checked stays as it was.
 
 - **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
   describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
-  its starter, root's as "nobody" (question 1). The credential is copied at the start and kept by core 0.
+  its starter, root's as "nobody" (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
+  makes it "nobody"'s, for a program that still runs too.
   Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.

@@ -17,57 +17,77 @@
 #include "net/ping.h"
 #include "net/wifi.h"
 #include "script/script_bridge.h"
+#include "script/script_run.h"
 
 #define SCAN_TIMEOUT_US 5000000         // a scan takes about 0.5 s
 #define DNS_TIMEOUT_US  20000000        // as ping's backstop: lwIP's own retries end sooner
 
-static int pending = -1;                // the request being served, or -1
-static uint64_t started_us;
+typedef struct {
+    bool on;                            // a request is being served
+    int type;
+    uint64_t started_us;
+    bool scans;                         // it waits for the Wi-Fi names
+    // The lookup's answer, from lwIP's callback (under the lwIP lock). The number tells a late answer to
+    // an abandoned lookup from the current one's.
+    uint32_t dns_id;
+    bool dns_done, dns_ok, dns_refused;
+    ip_addr_t dns_addr;
+    ping_run_t *run;
+} net_t;
 
-static bool scan_mine;                  // the scan's name collection is ours to stop
-
-// The lookup's answer, from lwIP's callback (under the lwIP lock). dns_id tells a late answer to
-// an abandoned lookup from the current one's.
-static uint32_t dns_id;
-static bool dns_done, dns_ok, dns_refused;
-static ip_addr_t dns_addr;
-
-static ping_run_t *run;
+static net_t nets[SCRIPT_RUNS];         // one for each script
+static uint32_t dns_last;               // the last lookup's number, of all of them
+static bool scan_mine;                  // the scan's name collection is a script's to stop
 
 static void dns_cb(const char *name, const ip_addr_t *addr, void *arg) {
     (void)name;
-    if ((uint32_t)(uintptr_t)arg != dns_id)
-        return;
-    if (addr)
-        dns_addr = *addr;
-    dns_ok = addr != NULL;
-    dns_done = true;
-    loop_wake(WAKE_NET);
+    for (net_t *n = nets; n < nets + SCRIPT_RUNS; n++) {
+        if (!n->dns_id || (uint32_t)(uintptr_t)arg != n->dns_id)
+            continue;
+        if (addr)
+            n->dns_addr = *addr;
+        n->dns_ok = addr != NULL;
+        n->dns_done = true;
+        loop_wake(WAKE_NET);
+    }
 }
 
-void script_net_drop(void) {
-    if (run) {
-        ping_end(run);
-        run = NULL;
+static void drop(net_t *n) {
+    if (n->run) {
+        ping_end(n->run);
+        n->run = NULL;
     }
-    if (scan_mine && wifi_names_active())
-        wifi_names_stop();
-    scan_mine = false;
+    // Another script may wait for the same names: the last one stops the scan.
+    n->scans = false;
+    bool more = false;
+    for (const net_t *other = nets; other < nets + SCRIPT_RUNS; other++)
+        more |= other->scans;
+    if (!more) {
+        if (scan_mine && wifi_names_active())
+            wifi_names_stop();
+        scan_mine = false;
+    }
     if (board_radio_ok()) {                 // no lwIP without the Wi-Fi chip (#546)
         cyw43_arch_lwip_begin();
-        dns_id++;                           // a late answer is ignored
+        n->dns_id = 0;                      // a late answer is ignored
         cyw43_arch_lwip_end();
     }
-    pending = -1;
+    n->on = false;
+}
+
+void script_net_drop(unsigned who) {
+    drop(&nets[who]);
 }
 
 // Start the request; false with *err if it can't.
-static bool start(int type, const char *host, uint32_t count, const char **err) {
-    pending = type;
-    started_us = time_us_64();
+static bool start(net_t *n, int type, const char *host, uint32_t count, const char **err) {
+    n->on = true;
+    n->type = type;
+    n->started_us = time_us_64();
     switch (type) {
     case LR_SCAN:
-        scan_mine = !wifi_names_active();
+        scan_mine |= !wifi_names_active();
+        n->scans = true;
         wifi_names_start();
         if (!wifi_names_active()) {
             *err = "Wi-Fi isn't running";
@@ -80,19 +100,21 @@ static bool start(int type, const char *host, uint32_t count, const char **err) 
             return false;
         }
         cyw43_arch_lwip_begin();
-        uint32_t id = ++dns_id;
-        dns_done = dns_ok = dns_refused = false;
-        err_t e = net_resolve(host, &dns_addr, dns_cb, (void *)(uintptr_t)id);
+        if (!++dns_last)
+            ++dns_last;
+        n->dns_id = dns_last;
+        n->dns_done = n->dns_ok = n->dns_refused = false;
+        err_t e = net_resolve(host, &n->dns_addr, dns_cb, (void *)(uintptr_t)n->dns_id);
         if (e == ERR_OK)
-            dns_done = dns_ok = true;           // an address, or a name in lwIP's cache
+            n->dns_done = n->dns_ok = true;     // an address, or a name in lwIP's cache
         else if (e != ERR_INPROGRESS)
-            dns_done = dns_refused = true;
+            n->dns_done = n->dns_refused = true;
         cyw43_arch_lwip_end();
         return true;
     }
     case LR_PING:
-        run = ping_begin(host, count, err);
-        return run != NULL;
+        n->run = ping_begin(host, count, err);
+        return n->run != NULL;
     default:
         *err = "unknown request";
         return false;
@@ -114,9 +136,9 @@ static void count_network(const char *ssid, int rssi, void *arg) {
 }
 
 // Is the request finished? Then its answer is in w, or *err is set.
-static bool poll(script_info_t *w, const char **err) {
-    uint64_t elapsed = time_us_64() - started_us;
-    switch (pending) {
+static bool poll(net_t *n, script_info_t *w, const char **err) {
+    uint64_t elapsed = time_us_64() - n->started_us;
+    switch (n->type) {
     case LR_SCAN:
         if (wifi_names_each(count_network, NULL) && elapsed < SCAN_TIMEOUT_US)
             return false;                       // still scanning
@@ -126,14 +148,14 @@ static bool poll(script_info_t *w, const char **err) {
         bool done, ok;
         ip_addr_t addr;
         cyw43_arch_lwip_begin();
-        done = dns_done;
-        ok = dns_ok;
-        addr = dns_addr;
+        done = n->dns_done;
+        ok = n->dns_ok;
+        addr = n->dns_addr;
         cyw43_arch_lwip_end();
         if (!done && elapsed < DNS_TIMEOUT_US)
             return false;
         if (!done || !ok) {
-            *err = !done ? "DNS lookup timed out" : dns_refused ? net_resolve_refused()
+            *err = !done ? "DNS lookup timed out" : n->dns_refused ? net_resolve_refused()
                                                                 : "DNS lookup failed";
             return true;
         }
@@ -143,15 +165,15 @@ static bool poll(script_info_t *w, const char **err) {
         return true;
     }
     case LR_PING: {
-        if (ping_advance(run))
+        if (ping_advance(n->run))
             return false;
-        if (ping_failure(run)) {
-            *err = ping_failure(run);
+        if (ping_failure(n->run)) {
+            *err = ping_failure(n->run);
             return true;
         }
-        const ping_stats_t *s = ping_run_stats(run);
+        const ping_stats_t *s = ping_run_stats(n->run);
         char ip[IPADDR_STRLEN_MAX];
-        ping_run_address(run, ip, sizeof(ip));
+        ping_run_address(n->run, ip, sizeof(ip));
         script_info_str(w, "address", ip);
         script_info_int(w, "sent", s->sent);
         script_info_int(w, "received", s->received);
@@ -170,26 +192,27 @@ static bool poll(script_info_t *w, const char **err) {
     }
 }
 
-bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
+bool script_net_serve(unsigned who, int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err) {
     *err = NULL;
     *len = 0;
-    if (pending != type) {
-        script_net_drop();
-        if (!start(type, host, count, err)) {
-            script_net_drop();
+    net_t *n = &nets[who];
+    if (!n->on || n->type != type) {
+        drop(n);
+        if (!start(n, type, host, count, err)) {
+            drop(n);
             return true;
         }
     }
     script_info_t w;
     script_info_begin(&w, out, cap);
-    if (!poll(&w, err))
+    if (!poll(n, &w, err))
         return false;
     if (!*err) {
         *len = script_info_end(&w);
         if (!*len && w.failed)
             *err = "the answer didn't fit";
     }
-    script_net_drop();
+    drop(n);
     return true;
 }

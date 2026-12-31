@@ -272,7 +272,7 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
   the bytes**, not the download.
 - **Half the speed:** most likely the receive window, 8 segments as for most connections, where `fetch` asks for more. Not tried with
   a larger one. Enough for mail (§12); a downloader would want a field for it in `sos_connect_t`, which can grow.
-- `sdk/tests/hostile/bad_net.c`: the wrong calls it had then were refused (with a few more since, tried on no board), Ctrl-C ends a wait
+- `sdk/tests/hostile/bad_net.c`: the wrong calls it had then were refused (those added since too, on 2026-12-31), Ctrl-C ends a wait
   without end (with its server changed to one that leaves a silent client alone), and `mem` shows no memory left behind.
 
 ## 11. The user's answers, 2026-12-27

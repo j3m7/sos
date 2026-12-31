@@ -702,7 +702,10 @@ add_executable(test_native_run test_native_run.c ${SOS_ROOT}/src/native/run_call
 target_include_directories(test_native_run PRIVATE ${SOS_ROOT}/src)
 add_test(NAME native_run COMMAND test_native_run)
 # src/native/run_core1.c, core 1's side whole, with the code region read-only as the MPU has it (needs Linux's mmap).
-add_executable(test_native_core1 test_native_core1.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
+add_executable(test_core1_clear test_core1_clear.c ${SOS_ROOT}/src/core/core1_clear.c)
+target_include_directories(test_core1_clear PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/clear ${SOS_ROOT}/src)
+add_test(NAME core1_clear COMMAND test_core1_clear)
+add_executable(test_native_core1 test_native_core1.c stub_core1_clear.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c)

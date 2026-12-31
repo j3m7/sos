@@ -79,11 +79,6 @@ void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
 void core1_mpu_own(void) { static const core1_regions_t none; mpu_load(&none); loaded = NULL; }
 bool core1_mpu_boxed(void) { return loaded != NULL; }
 
-// The double coprocessor isn't in this machine.
-static uint32_t doubles_new;
-void __wrap_box_doubles_new(void);
-void __wrap_box_doubles_new(void) { doubles_new++; }
-
 // --- core 1's timer: agent() looks whether it is due ----------------------------------------------------
 
 static uint64_t alarm_at;               // 0: off
@@ -441,7 +436,7 @@ int tests(void) {
     doing = "without a tick";
     CHECK(run(s_good, false) == CORE1_USER_FINE);
     right = data.result;
-    CHECK(right > 5 && !data.ticks && doubles_new == 1);
+    CHECK(right > 5 && !data.ticks);
     CHECK(run(s_longer, false) == CORE1_USER_FINE);
     right_longer = data.result;
     CHECK(run(s_longer, true) == CORE1_USER_FINE);

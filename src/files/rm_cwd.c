@@ -96,11 +96,15 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
         }
     }
 #if SOS_HAVE_LUA
-    const shell_t *lua_owner;               // and a Lua script's, kept apart the same way (#881)
-    const char *lua_cwd = script_host_cwd(&lua_owner);
-    if (lua_cwd && rm_cwd_within(files_cred(sh), path, lua_cwd)) {
-        *who = lua_owner && lua_owner->io ? lua_owner->io->name : "lua -b";
-        return "a running Lua script's working directory is in it";
+    for (unsigned i = 0;; i++) {            // and each script's, kept apart the same way (#881)
+        const shell_t *owner;
+        const char *cwd = script_host_cwd(i, &owner);
+        if (!cwd)
+            break;
+        if (rm_cwd_within(files_cred(sh), path, cwd)) {
+            *who = owner && owner->io ? owner->io->name : "lua -b";
+            return "a running Lua script's working directory is in it";
+        }
     }
 #endif
     return NULL;

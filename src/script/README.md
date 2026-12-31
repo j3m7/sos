@@ -11,7 +11,7 @@ script runs, and every request are the same code for all.
 | File | What it is |
 |---|---|
 | `script_lang.h` | what core 0 has to know about a language |
-| `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop. What it knows of a script is one structure, `job_t` |
+| `script_host.c` | core 0's side: the command, the start and its gate, every request, output, the prompt, the stop. What it knows of a script is one structure, `job_t`, one for each that can run (`SCRIPT_RUNS`: 4 on a Plus 2 W, else 1). Which script asks comes from this list, never from the request |
 | `script_bridge.h` | what the two cores share: the job, the request and its answer, the output ring |
 | `script_core1.c` | core 1's side: every request, output, waiting, web requests, a job's result, the prompt's hand-over |
 | `script_runner.c` | what core 1's runner reads for a script, with privilege: never through the script's own pointer |
@@ -23,7 +23,7 @@ script runs, and every request are the same code for all.
 | `script_hash.c` | hashes and HMAC on core 0, in steps |
 | `script_codec.c` | base64 and hex, on core 1 |
 | `script_http_ask.c` | an HTTP request packed into the mailbox, and unpacked with every length checked |
-| `script_net.c` | Wi-Fi scan, name lookup and ping |
+| `script_net.c` | Wi-Fi scan, name lookup and ping, each script's own; the scan itself is shared |
 | `script_health.c`, `script_health_table.c` | read-only tables about the board |
 | `script_screen_view.c` | the full screen of a script: its rows and waiting keys |
 

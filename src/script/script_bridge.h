@@ -92,23 +92,12 @@ typedef struct {
     uint8_t ok;
     char error[256];
     uint32_t mem_peak;
+    uint32_t fp_peak;                   // of what its float conversions have (lua/lua_fp.h)
     uint32_t run_ms;
 } script_left_t;
 
-// lua_kind's `cut` (core/core1.h), on core 0: in script_host.c.
-void script_host_cut(const char *why);
-// A script's line in `ps`, and its end by `kill`: whom each is for is shell/ps_cmd.c's to decide.
-struct shell;
-struct core1_row;
-bool script_host_row(unsigned i, struct core1_row *r);
-const char *script_host_kill(uint32_t id);
-// The kinds' at_prompt (core/core1.h): the owner's shell has the prompt's question open, so the
-// script is where a line is waited for as far as core 0 itself knows.
-bool script_host_at_prompt(void);
-// What the script on core 1 was started with; NULL: none runs. For core 0, whose word it is (a kind's `detail`).
-const script_job_t *script_host_job(void);
 const char *script_host_name(void);     // the kinds' `detail`
-// All of these bytes are in the running script's own memory (script_run_owns()).
+// All of these bytes are in one running script's own memory (script_run_owns()).
 bool script_host_owns(const void *p, size_t len);
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------
@@ -326,6 +315,20 @@ typedef struct {
 #define SCRIPT_IN_PIECE 1
 #endif
 #endif
+
+// A language's kind (core/core1.h) on the Pico 2 W, where a script is core 1's only task, on core 0: in script_host.c.
+// The Plus 2 W has none of them, as there "the script" is any of several: script_run.c asks for the one of each place (script_host.h).
+#if SCRIPT_IN_PIECE
+#define SCRIPT_KIND_CORE0
+#else
+struct core1_row;
+void script_kind_cut(const char *why);
+bool script_kind_row(unsigned i, struct core1_row *r);
+const char *script_kind_kill(uint32_t id);
+bool script_kind_at_prompt(void);
+#define SCRIPT_KIND_CORE0 .cut = script_kind_cut, .row = script_kind_row, .kill = script_kind_kill, .at_prompt = script_kind_at_prompt,
+#endif
+
 #if !SCRIPT_IN_PIECE
 extern script_told_t script_told_static;
 extern script_own_t script_own_static;
@@ -340,8 +343,8 @@ extern script_told_t *script_me;        // script_core1.c
 #define script_mine (script_me->own)
 #endif
 
-// Core 0, before a start and once the scripts' statics are cleared: where the script finds its memory.
-void script_core1_told(script_told_t *told);
+// Where the variable script_me is, for core 0 to set the script's own value of it before the start.
+const void *script_core1_me(void);
 
 // The names the script's side uses (script_core1.c, a language's files).
 #define script_job      (script_me->job)

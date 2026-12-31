@@ -15,6 +15,7 @@
 #include "script/script_host.h"
 #include "core/board.h"
 #include "script/script_health_table.h"
+#include "script/script_run.h"
 
 #include <string.h>
 #include <sys/time.h>
@@ -89,7 +90,7 @@ static void sensors_table(script_info_t *w) {
 }
 
 // The script's own allocation is added by core 1, which keeps it.
-static void mem_table(script_info_t *w) {
+static void mem_table(script_info_t *w, const struct script_run *asks) {
     heap_info_t h = heap_info();
     // As `mem`'s first two lines: the top (mallinfo's arena, holes included; not a high-water
     // mark) and the largest single block free (#687).
@@ -146,8 +147,8 @@ static void mem_table(script_info_t *w) {
     core1_stack_use_t c1 = core1_stack_use();
     size_t c1_size, c1_peak = core1_stack_peak(&c1, &c1_size);
 #if SOS_HAVE_LUA || SOS_HAVE_PYTHON
-    size_t own_size, own_peak = script_host_stack_peak(&own_size);
-    if (own_peak)                       // Plus 2 W: the script asks about its own
+    size_t own_size, own_peak = script_run_stack_peak(asks, &own_size);
+    if (own_peak)                       // Plus 2 W: its own
         c1_peak = own_peak, c1_size = own_size;
 #endif
     script_info_int(w, "peak", (int64_t)c1_peak);
@@ -473,12 +474,12 @@ static void dmesg_table(script_info_t *w, uint32_t cursor) {
     script_info_bool(w, "lost", lost);
 }
 
-size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
+size_t script_health_fill(const struct script_run *asks, script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
     script_info_t w;
     script_info_begin(&w, buf, cap);
     switch (which) {
     case LH_SENSORS: sensors_table(&w); break;
-    case LH_MEM:     mem_table(&w); break;
+    case LH_MEM:     mem_table(&w, asks); break;
     case LH_VERSION: version_table(&w); break;
     case LH_RESET:   reset_table(&w); break;
     case LH_GLITCH:  glitch_table(&w); break;
