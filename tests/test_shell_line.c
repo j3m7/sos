@@ -12788,7 +12788,7 @@ TEST(a_question_dropped_by_its_owner_fails_its_part) {
             shell_question_drop(&sh, sh.ask.fn);
         else
             shell_question_drop_by(&sh, sh.ask.fn, arg);
-        if (arg)
+        if (arg != fake_answer_arg)                 // askend's own
             free(arg);
         shell_eprintf(&sh, "lua: the script was stopped ('kill')\n");
         shell_show_input(&sh);
