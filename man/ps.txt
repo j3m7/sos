@@ -10,6 +10,8 @@ DESCRIPTION
     a job on the SD card such as 'sd check', one at a time. On a Pico Plus 2 W
     it has four places for compiled programs ('man native') and one Lua
     script among them, all at once; a card job needs the core for itself.
+    Beside those, gunzip and zcat unpack there on that board, listed as
+    'unpacking (gunzip)': the same command waits for it on the first core.
 
     'ps' lists what runs on core 1, whoever started it and in whichever
     session:
