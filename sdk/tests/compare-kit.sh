@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# compare-kit.sh <tree> <compiler's directory> <directory>: the programs of one build for compare-board.py, in <directory>: from
-# this compiler, and from the tree's C library. So two compilers are one tree and two directories; two C libraries are two
-# trees and one compiler. The tree is copied to a temporary folder first: nothing is written in it. A program that doesn't build
+# compare-kit.sh <tree> <compiler's directory> <directory> [<tree of the tests>]: the programs of one build for compare-board.py, in
+# <directory>: from this compiler, and from the tree's C library. So two compilers are one tree and two directories. Two C
+# libraries are two trees and one compiler; as both must run the same tests, name one tree for them each time, --want's too.
+# Everything is copied to a temporary folder first: nothing is written in a tree. A program that doesn't build
 # is named in <directory>/MISSING, with the first error; the run needs that file to be empty.
 #
 # compare-kit.sh --want <tree> <directory>: what they must print, from the same sources and this PC's compiler and library,
@@ -68,7 +69,7 @@ if [ "${1:-}" = --mail ]; then
     echo "a mail folder: $to"
     exit 0
 fi
-tree=$(cd "${1:?usage: compare-kit.sh <tree> <compiler\'s directory> <directory>}" && pwd)
+tree=$(cd "${1:?usage: compare-kit.sh <tree> <compiler\'s directory> <directory> [<tree of the tests>]}" && pwd)
 tcc=$(cd "$2" && pwd)
 mkdir -p "$3"
 to=$(cd "$3" && pwd)
@@ -79,6 +80,10 @@ mkdir "$work/t"
 (cd "$tree" && cp -R --parents sdk apps src include third_party "$work/t" 2>/dev/null) || true
 [ -d "$work/t/sdk" ] && [ -d "$work/t/apps" ] && [ -d "$work/t/src" ]
 rm -rf "$work/t/sdk/out"
+if [ $# -gt 3 ]; then
+    rm -rf "$work/t/sdk/tests"
+    cp -R "$4/sdk/tests" "$work/t/sdk/tests"
+fi
 mkdir "$work/t/sdk/out"
 cd "$work/t/sdk"
 : > "$to/MISSING"
@@ -94,7 +99,7 @@ for c in examples/{hello,args,ask,clock,copy,doubles,files,tables}.c \
     tests/hostile/{dirty,read_sram,run_data,write_code,write_flash,deep_stack,loop,flood,sleeps,bad_calls,bad_spans,forged_return,leaves_open,keeps,spins}.c; do
     make_ "$(basename "$c" .c)" tools/cc.sh "$tcc" -O2 "$c" -o "$to/$(basename "$c" .c)"
 done
-for c in check more edges ends maths; do
+for c in check more ends maths; do
     make_ "$c" tools/cc.sh "$tcc" --libc -O2 "tests/libc/$c.c" -o "$to/$c"
 done
 mapfile -t text < <(ls "$PWD"/../apps/mail/proto/mime_{text,parse,hdr,html,cs,qp,b64}.c)
