@@ -132,6 +132,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
   - the region is in this one place's table, and only during its start: a turn of another program in between doesn't have it. It goes on every way out of the start. A fault inside it has an address in flash, and must still end only that program.
 - **Regions:** two while it runs, as today, and three during the start.
 - **The check of a call's addresses** gets the shared part as a range for reading only. A call that makes core 0 write must never reach it.
+- **Its place in the cache** is a choice like the arenas' (`CORE1_ARENA_AT`), which was measured with the code at the arena's start: the worst places took 1.3 to 1.9 times as long. Now the part's place decides that, and it is measured again.
 - **Where it lies:** arenas are cut from the end of the free PSRAM. Shared parts come from its start, or one that outlives its first user would split the pool.
 
 **The start:**
@@ -165,7 +166,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | **2. Two bases in the loader** | files of OS/ABI 65 load, each copy with its own code. The routine from flash | damaged files and the fuzzer as for ELF, with GCC's FDPIC files and ours; the hostile programs; each check taken out once | the privileged part has to read relocations, or believe a number from the box |
 | **3. The list, not wired in** | a pure module, with what `lslib` shows of each part: every order of start, end, kill, failure, reset | PC, all orders of up to four users, a fuzzer | the count needs a release that isn't tied to the program's own memory |
 | **4. Sharing** | §5 whole with `-m` as in §9 and `lslib` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `lslib` after each of these, as root and as another user. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
-| **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `lslib` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form | a second start takes over 50 ms longer than today's; memory is missing at the end |
+| **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `lslib` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form, with the part at several places of the cache | a second start takes over 50 ms longer than today's; memory is missing at the end |
 
 **After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are decided (the user, 2026-12-31).
 
@@ -206,6 +207,9 @@ So this plan neither helps the services nor waits for them. It would be otherwis
 | says its heap (`mail`, `irc`, Tetris, `cc`) | its heap, code, variables and stack | the same without the code, and the code beside it | the same for the first, less for each more |
 | says nothing | 2 MB with its code | **2 MB less its code,** and the code beside it | the same for the first, less for each more |
 
+That is for a program's own code. Two small things come on top: a part may lie up to 8 KB further on for its place in the cache, as an arena does, and its line in the list takes some SRAM. **With the C library shared it changes for the first program:** the library's 106 KB lie beside its 2 MB, where today the
+functions it uses are inside them. That is once for all programs, but three that say nothing, which just fit today, then usually don't. The default has to be looked at again there: 1.9 MB would do.
+
 So the default isn't 2 MB any more but what is left of 2 MB, and the heap stays as large as today. Without this rule each program that says nothing would take its code on top. Only a number that somebody types means more than before.
 
 **Which starts fail then, and didn't before: only those with `-m`,** for want of the code's size. The largest `-m` that fits, with 7,995,368 bytes free in one piece (*board*, dev-4, 12-29) and today's sizes (*worked out*):
@@ -236,7 +240,8 @@ The first has no advice about `-m`, as less of it wouldn't help. If the code is 
 - **After an update** programs that run keep the old part, new ones get the new one. Both are there until the last old copy ends. The log of a fault names the part's hash, or nobody knows which version it was.
 - **What it depends on for a second user:** the right to start the file (checked each time) and free PSRAM. Not on the first one going on.
 - **A part whose last user ended is freed at once.** Keeping it for the next start would save the loading, but then somebody has to decide when it goes. Not now.
-- **One thing can be learned:** a start that is faster, or takes less memory, says that somebody else runs the same program. `ps` doesn't show that to others today (WHAT is `-` for them), only how much memory each has, which gives it away about as well. I'd accept it. Hiding it would mean not sharing between users.
+- **What others can learn.** A start that is faster says that somebody else runs the same program. But `ps` tells it already: WHAT is `-` for others, and MEMORY is exact, so a program whose file states its heap is known by that number. With the default above every program is, as each has its own code size. Rounding to 0.1 MB
+  wouldn't help, as the programs differ by more. **Recommended: accept it, and say so in both manuals.** Whoever wants it hidden has to leave out others' MEMORY in `ps`. That is for the user to choose.
 
 ## 10. Seeing what is shared
 
@@ -275,6 +280,7 @@ After an update of `mail` that `alice` still runs from before:
 
 - **The version is the file's hash,** its first 8 digits, the same that `sha256sum <file>` shows. So anybody can see whether what runs is what lies on the card. A program file has no version number in it. `pkg` knows the one of the installed package, but not of an old one that still runs.
 - **"old"** when the path has another file now, by the file's number, size and time, and "(old: the file is gone)" when there is none. It is looked up when the command runs. That needs the card; without it nothing is said.
+- **Two paths with the same bytes,** a copy or a hard link, share one part. FILE is the path it was loaded from.
 - **The number is that of `ps`,** so `kill 104` works from here as well.
 - **What isn't shared isn't in the list.** The code of such a program counts in its MEMORY in `ps`. For all others MEMORY is what each has for itself. So `ps` and the last line of `lslib` add up to what programs take.
 - **Nothing there:** "nothing is shared". A test of a board can look for that at its end.
@@ -283,7 +289,7 @@ After an update of `mail` that `alice` still runs from before:
 **What a user sees who isn't root,** by the rule of `ps`: number and user of everybody, but what they run only of oneself.
 - **A library:** in full, all its users, with `-` in place of others' programs.
 - **A program's code that one uses oneself:** the part and one's own copies. The copies of others aren't shown, as their line would say what they run, and USED counts only one's own.
-- **All other parts:** left out, with one line for their number and size.
+- **All other parts:** left out, with one line for their number. Not their size: it is that of one file's code, which anybody can look up.
 
 `alice` sees at the same time:
 
@@ -299,7 +305,7 @@ alice$ lslib
                         104 alice
  73 KB  90c2fe15     1  /var/bin/irc
                         107 alice
-3 shared, 435 KB; others use 1 more, 254 KB
+3 shared, 435 KB; others use 1 more
 ```
 
 **Other forms, not proposed:**
