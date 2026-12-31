@@ -847,6 +847,7 @@ TEST(how_it_ends) {
     static const struct { native_end_t end; int status; const char *says; } S[] = {
         { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
         { NATIVE_DAMAGED, 0, "native: /prog: the program file is damaged\n" },
+        { NATIVE_NOT_OUR_TWO, 0, "native: /prog: the program is in two parts (FDPIC), but SOS's compiler didn't make it\n" },
         { NATIVE_BAD_STACK, 0, "native: /prog: a call from a stack that isn't its own\n" },
         { NATIVE_BAD_CHIP, 0, "native: /prog: core 1's security settings aren't as SOS expects: not started\n" },
     };

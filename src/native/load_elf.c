@@ -166,7 +166,7 @@ static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64
     if (p->dynamic % 4 || p->dynamic_len % 8 || !in_one)
         return DAMAGED;
     if (h->abi == FDPIC && (!p->dynamic_len || p->dynamic >= p->text))
-        return DAMAGED;                 // it says where r9 is, and copies of a program can share it
+        return LOAD_NOT_OUR_TWO;        // it says where r9 is, and copies of a program can share it
     if (p->stack < LOAD_STACK_MIN)
         p->stack = LOAD_STACK_MIN;
     return NULL;

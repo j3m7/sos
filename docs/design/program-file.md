@@ -238,7 +238,7 @@ Our compiler makes one with `-mfdpic`. The file has OS/ABI 65 and version 0 of i
 |---|---|
 | Dynamic section | must be there, in the part that can't be written. `DT_PLTGOT` says where r9 points: on a word, from the data's start to its end |
 | Relocations | the table is in the part that can't be written too. 114: the word there moves with the code; 115: with the data; 164: a descriptor, a code address and then r9. No other |
-| `R_ARM_RELATIVE` (23) | refused, as "damaged" |
+| `R_ARM_RELATIVE` (23), or a dynamic section elsewhere | refused, with words of its own: SOS's compiler didn't make this file |
 | Code and data | may be any distance apart in the file, none included; the memory has them one behind the other |
 
 - **Why not 23:** its word alone says where an address points to. The address behind the last constant can be that of the first datum, and

@@ -97,7 +97,7 @@ int fix_elf(load_fix_t *f) {
             to[0].v += e.base;
             to[1].v = f->r9;
         } else {
-            return 1;
+            return e.two && again(kind) == R_ARM_RELATIVE ? 2 : 1;
         }
     }
     return 0;

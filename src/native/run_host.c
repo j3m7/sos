@@ -849,6 +849,7 @@ static void report(prog_t *p, shell_t *sh) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"
                       : p->task->end == NATIVE_DAMAGED ? "the program file is damaged"
+                      : p->task->end == NATIVE_NOT_OUR_TWO ? LOAD_NOT_OUR_TWO
                       : p->task->end == NATIVE_BAD_CHIP
                           ? "core 1's security settings aren't as SOS expects: not started"
                                                     : "a call from a stack that isn't its own");

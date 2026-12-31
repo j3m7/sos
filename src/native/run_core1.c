@@ -199,8 +199,9 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     begin(t, (uint32_t)(uintptr_t)load_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
     if (!go(p, t, &end))
         return end;
-    if (*(uint32_t *)(uintptr_t)t->regs.psp)
-        return NATIVE_DAMAGED;
+    uint32_t bad = *(uint32_t *)(uintptr_t)t->regs.psp;     // which of the two only chooses the words
+    if (bad)
+        return bad == 2 ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED;
     uint32_t r9 = f->r9;                // the box may have written anything here: a register of its own, which nothing else reads
     if (!box_regions(&p->table, &l->mem, (core1_span_t){0}))
         return NATIVE_BAD_CHIP;         // never: it was made with one more

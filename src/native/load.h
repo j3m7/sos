@@ -54,7 +54,11 @@ typedef struct {
     uint32_t text_at, data_at;
 } load_fix_t;
 
-// 0, or 1: the file is damaged.
+// Why a file in two parts isn't taken when another compiler made it: GCC's relocations don't say with which part an address
+// moves (docs/design/program-file.md §8.1).
+#define LOAD_NOT_OUR_TWO "the program is in two parts (FDPIC), but SOS's compiler didn't make it"
+
+// 0; 1: the file is damaged; 2: LOAD_NOT_OUR_TWO.
 int load_fix(load_fix_t *f);
 
 typedef struct {

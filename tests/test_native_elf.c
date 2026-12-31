@@ -164,7 +164,7 @@ TEST(headers) {
         { 5, 2, 1, "not a program for this board" },
         { MACHINE, 62, 2, "not a program for this board" },
         { FLAGS, 0x04000000, 4, "not a program for this board" },
-        { 7, 65, 1, DAMAGED },                  // in two parts, and no dynamic section
+        { 7, 65, 1, LOAD_NOT_OUR_TWO },         // in two parts, but its dynamic section is in the second
         { 8, 1, 1, NOT_OURS },
         { 7, 3, 1, NOT_OURS },
         { TYPE, 2, 2, "the program can't be moved: link it with -pie" },
@@ -538,17 +538,22 @@ TEST(two_parts) {
     // The dynamic section is in the first part, and is there.
     two();
     put(y + S_AT, data);
-    CHECK(says(DAMAGED));
+    CHECK(says(LOAD_NOT_OUR_TWO));
     two();
     put(y + S_TYPE, 0);
-    CHECK(says(DAMAGED));
+    CHECK(says(LOAD_NOT_OUR_TWO));
+    read_file("gcc-two.elf");           // GCC's, by GNU ld
+    CHECK(says(LOAD_NOT_OUR_TWO));
+    put(seg(DYNAMIC, 0) + S_AT, 0x120);
+    put(seg(DYNAMIC, 0) + S_FILE, 8);
+    CHECK(says(NULL));                  // nothing else is wrong with it
     // As one that is no such file it is damaged: its kinds of relocations are not known there. And the reverse.
     two();
     file[7] = 0;
     CHECK(says(NULL));
     CHECK_EQ(load(), 1);
     const struct { uint32_t at, v; int rc; } E[] = {
-        { rel + 4, 23, 1 }, { rel + 4, 0, 1 }, { rel + 4, 113, 1 }, { rel + 4, 116, 1 }, { rel + 4, 163, 1 }, { rel + 4, 114 | 1 << 8, 1 },
+        { rel + 4, 23, 2 }, { rel + 4, 0, 1 }, { rel + 4, 113, 1 }, { rel + 4, 116, 1 }, { rel + 4, 163, 1 }, { rel + 4, 114 | 1 << 8, 1 },
         { rel, data - 1, 1 }, { rel, data - 4, 1 }, { rel, 0, 1 }, { rel, text - 4, 1 }, { rel, end - 3, 1 }, { rel, 0xfffffffc, 1 },
         { rel, end - 4, 0 }, { rel, data, 0 }, { rel, data + 1, 0 },
         { rel + 13 * 8, end - 8, 0 }, { rel + 13 * 8, end - 7, 1 }, { rel + 13 * 8, end - 4, 1 }, { rel + 13 * 8, data - 4, 1 },

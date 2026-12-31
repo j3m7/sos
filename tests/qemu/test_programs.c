@@ -279,7 +279,7 @@ int tests(void) {
             if (task.at.elf.base && is(g->name, "tables")) {
                 for (damage = 2; damage <= 3; damage++) {
                     CHECK(!run(g, false));
-                    CHECK(task.end == NATIVE_DAMAGED && !said_n);
+                    CHECK(task.end == (damage == 3 && task.at.elf.two ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED) && !said_n);
                 }
                 damage = 0;
                 no_code = true;

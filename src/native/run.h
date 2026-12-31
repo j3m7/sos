@@ -66,7 +66,7 @@ uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int
 typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
 typedef enum { NATIVE_NO_MAIL, NATIVE_ASKED, NATIVE_ANSWERED } native_mail_t;
 typedef enum {
-    NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
+    NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_NOT_OUR_TWO, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
     NATIVE_FAULTED, NATIVE_CUT,
 } native_end_t;
 

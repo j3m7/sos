@@ -227,7 +227,7 @@ repairs)
     w the-routines-region box_check.c 'core1_regions_add(t, routine, CORE1_MAY_USER | CORE1_MAY_RUN);' '(void)routine;'
     w the-routines-region-taken-back run_core1.c 'box_regions(&p->table, &l->mem, (core1_span_t){0})' 'box_regions(&p->table, &l->mem, native_fix_at())'
     w the-mpu-told-of-it run_core1.c 'core1_place_table(p);' ''
-    w the-routines-answer run_core1.c 'if (*(uint32_t *)(uintptr_t)t->regs.psp)' 'if (0)'
+    w the-routines-answer run_core1.c 'if (bad)' 'if (0)'
     w the-routines-r9 run_core1.c 'uint32_t r9 = f->r9;' 'uint32_t r9 = l->table_at;'
     w no-23-in-two-parts load_fix.c 'e.two ? R_ARM_WITH_CODE : R_ARM_RELATIVE' 'e.two && again(kind) != R_ARM_RELATIVE ? R_ARM_WITH_CODE : R_ARM_RELATIVE'
     w the-datas-base load_fix.c 'to->v += e.data_base;' 'to->v += e.base;'
