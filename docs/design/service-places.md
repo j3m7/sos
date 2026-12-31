@@ -177,10 +177,13 @@ dev-4, 2026-12-31, main 1b24daec5 against 0a26af9a6. Unpacking: functions at equ
 | `gunzip` to a file | 598 to 606 KB/s | 682 to 702 KB/s | 15 % faster |
 | `gunzip -c` into `wc` | 1,405 to 1,476 KB/s | 2,017 to 2,131 KB/s | 44 % faster |
 | `tar xzf`, 30 files (still on core 0) | 409 to 423 KB/s | 412 to 416 KB/s | none seen |
-| 30 tiny files in one `gunzip`, each | 140 to 144 ms | 147 to 151 ms | 5 % slower |
+| 30 tiny files in one `gunzip`, each a new file (one sample a series) | 9.4 to 10.5 ms | 13.2 to 13.9 ms | over a third slower: the start |
+| the same, each replacing a file | 140 to 144 ms | 147 to 151 ms | 5 % slower |
 | `gunzip -c` of 5 bytes into `wc` | 5.2 to 5.9 ms | 7.9 to 10.3 ms | about 50 % slower: the start |
 | core 0's longest pass, into `wc` / to a file | 43 / 130 ms | 29 / 130 ms | one run each |
 | flash, fixed SRAM | | 4,768 and 44 bytes more | |
+
+**Each file pays for a start,** 3 to 4 ms, since each gets a new decoder. Most of it is the clearing of the 32 KB window in PSRAM: about 3.5 ms, *worked out* from the speed of writes through the cache ([psram.md](psram.md), M1).
 
 **What other programs lose.** A program that computes gets its even share of core 1 beside the unpacking. One that uses only registers and takes 3.0 s alone takes 6.7 s beside `gunzip -c` into `wc` (2.25 times) and 5.25 s beside `gunzip` to a file (1.75 times). On main it is 1.32 times in both cases, though the program has core 1 to itself there: core 0's work slows it, by the cache or the bus.
 

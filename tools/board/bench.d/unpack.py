@@ -22,7 +22,7 @@ FIGURES = [
     ("unpack.pipe", "KB/s", "higher", "`gunzip -c` of it into `wc`"),
     ("unpack.tar", "KB/s", "higher", "`tar xzf` of 30 files"),
     ("unpack.tiny", "ms", "lower", "`gunzip -c` of 5 bytes into `wc`: what a start costs"),
-    ("unpack.many", "ms", "lower", "`gunzip` of 30 such files in one command, to files: a file"),
+    ("unpack.many", "ms", "lower", "`gunzip` of 30 such files in one command, to new files: a file"),
 ]
 SIZE, FILES, LINE, TINY = 560 * 1024, 30, 80, 10
 TYPED = 256                                     # the longest line the shell takes
@@ -86,6 +86,7 @@ def run(b):
     b.add("unpack.tiny", b.repeat(tiny))
 
     def many():
+        b.out(f"rm {top}/tiny/*.txt", 120)      # replacing one takes 14 times as long as a new one, and would hide the start
         secs, out = b.run(f"gunzip -k -f {top}/tiny/*.gz")
         if out.count("5 bytes") != FILES:
             raise benchlib.Failed("gunzip: not all of the small files", out[-300:])
