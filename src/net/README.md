@@ -250,6 +250,11 @@ its restarts. So `keys_lost()` takes an association that has had no keys for 3 s
 board leaves and joins anew. Tried against that access point, traffic was back 10.6 to 13.2 s after
 it was, 4 of 4; without this, never. An open network has no keys to miss.
 
+A network that changes its security, from WPA2 to WPA3 say, is joined anew: the chip reports that the access
+point isn't what it was told to join, and `wifi_watch_event()` (`wifi_sec.c`) takes that for a lost link when it
+is about the access point the board was on, or comes after that sent the board away. The scan then says what is on
+offer. The same report about another access point with the network's name is ignored.
+
 ## WPA2 or WPA3
 
 `wifi_sec.c` reads what each access point offers from the elements of its beacon, which the chip's scan
@@ -260,6 +265,8 @@ access points offer together:
 |---|---|
 | WPA2 | WPA2 |
 | WPA3 | WPA3 |
+| only WPA or WEP | not at all (December 2026): `wifi scan` marks it, the log says so once, and the next saved network gets its turn |
+| WPA beside WPA2 | WPA2, with AES |
 | both | WPA3; if that fails and never worked there, WPA2 in the same turn (some access point's may not work with this chip), and from then on until that fails too, a restart, `wifi connect` or a change of the saved networks |
 | not known: hidden, or not seen by the scan | WPA2, and after the tries of a round WPA3, in turn |
 | anything, for a network joined with WPA3 before | WPA3; not at all if it isn't on offer |
@@ -279,12 +286,15 @@ access points offer together:
   back after 7, 5 of 5, the downloads whole there too. The key can't be renewed while connected: a second
   join leaves the old key's end where it was, and the chip's reassociation loses the link. Lives over
   43,200 s aren't taken.
+- **Never WPA:** the driver would ask for it by itself whenever the chip reports that an access point's security
+  isn't what was asked for. `wifi_watch_event()` keeps that report from it, while joining and while connected.
+  That is the protection; not joining a network with only WPA gives the message and the quick turn to the next
+  one. A stranger's access point with the name and only WPA keeps the board waiting only while the scan sees none
+  of the real ones.
 - **Never back to WPA2:** whoever sets up an access point with the network's name and WPA2 gets, from a
   board that joins it, enough to try passphrases against at leisure. So 3 s after a connection with WPA3
   that is saved with the network, and from then on it isn't joined with less; `wifi` says so. The first
-  connection isn't protected by that. The driver has a way back of its own, to WPA, which
-  `__wrap_cyw43_ll_wifi_set_wpa_auth()` closes for a join with WPA3. `wifi set`, or `wifi remove` and
-  `wifi add`, forgets it.
+  connection isn't protected by that. `wifi set`, or `wifi remove` and `wifi add`, forgets it.
 - **Refused once, asked twice** (`wpa3_once_more()`): the chip keeps the key of its last WPA3 connection
   with an access point and comes with that first. One that has started over since refuses it (reason 53);
   the chip then associates without a login and never gets keys, with the right password. That makes it

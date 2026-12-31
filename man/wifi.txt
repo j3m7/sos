@@ -47,6 +47,10 @@ DESCRIPTION
     network is gone for a few seconds, which open connections normally
     survive.
 
+    A network that offers only WPA or WEP isn't joined: those aren't safe
+    any more. 'wifi' and the log say so, and the next saved network gets its
+    turn. One that offers WPA beside WPA2 is joined with WPA2.
+
     Once a network was joined with WPA3 it says 'WPA3 only', and the board
     doesn't join it with WPA2 any more: an access point that has its name but
     no WPA3 may be somebody else's, after the password. 'wifi' says when that
@@ -85,7 +89,8 @@ DESCRIPTION
     'wifi scan' lists the access points around, the strongest first: the
     channel each is on, its signal, its address, its security and its
     network's name. '*' marks the one connected to; 'other' as security
-    needs more than a password. Several lines with one name are a network
+    needs more than a password; '(not supported)' marks a network with only
+    WPA or WEP. Several lines with one name are a network
     with several access points. '4+8' is an access point 40 MHz wide: on
     channel 4 and using channel 8 too, which is most of the band. The last
     line counts the access points on each channel. A network that hides its
