@@ -1,0 +1,22 @@
+From: Julio Martinez
+Subject: two comparisons of the same values in a row are not made one
+
+The pass cmp_field_fuse makes one comparison out of two of neighbouring fields. With two of the same values in a row, as in
+`if (!x && !x)`, it wrote over an operand that it still needed, and could take the wrong way. It is out of the list of
+passes. In all that SOS ships it was used in five functions, all of the compiler itself.
+
+For commit c79fd485 of the compiler (tools/build-tcc.sh). tests/arguments.c, in names.sh, tests it.
+
+diff --git a/source/opt/engine/pipeline_table.c b/source/opt/engine/pipeline_table.c
+index 9295c7d..f30c7fd 100644
+--- a/source/opt/engine/pipeline_table.c
++++ b/source/opt/engine/pipeline_table.c
+@@ -159,8 +159,6 @@ static const IROptPass memory_passes[] = {
+   PASS_GATED_CTX("sl_forward", tcc_ir_opt_memory_trigger_ex, FLAG(opt_store_load_fwd)),
+   /* Pattern only exists post-forwarding, and must precede the fusion group merging the SHL into the OR operand. */
+   PASS_GATED("bf_insert_extract", tcc_ir_opt_bitfield_insert_extract, FLAG(opt_const_prop)),
+-  /* Needs the post-forwarding symmetric register form, and must precede the fusion group folding a trailing shift into the CMP. */
+-  PASS_GATED("cmp_field_fuse", tcc_ir_opt_cmp_field_fuse, FLAG(opt_const_prop)),
+   PASS_GATED_CTX("const_cascade", tcc_ir_opt_const_prop_cascade_ex, FLAG(opt_const_prop)),
+   PASS_GATED("setif_fuse", tcc_ir_opt_setif_branch_fuse, FLAG(opt_const_prop)),
+   PASS_GATED("stack_bool", tcc_ir_opt_stack_bool_diamond, FLAG(opt_const_prop)),

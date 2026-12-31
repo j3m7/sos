@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,8 +40,67 @@ int main(void) {
     unlink("s");
     f = fmemopen(b, sizeof b, "r");
     errno = 0;
-    printf(" %d", fseek(f, 1, SEEK_SET));
-    printf(" %d\n", errno == ESPIPE);
+    printf(" %d", fseek(f, -1, SEEK_SET));
+    printf(" %d\n", errno == EINVAL);
+    fclose(f);
+
+    // Below 1 there is no acosh(); the PC's own rounds differently, so it isn't in maths.c.
+    static const double below[] = {-0.0, 0.5, -1.5, -2, -1e3, -1e5, -1e8, -1e300};
+    int none = 0;
+    for (int i = 0; i < 8; i++) {
+        volatile double v = acosh(below[i]);
+        volatile float w = acoshf((float)below[i]);
+        none += (v != v) + (w != w);
+    }
+    printf("%d\n", none);
+
+    // A buffer in memory that is too small, and one of the program's own for a file: glibc has its own ways.
+    char small[4];
+    f = fmemopen(small, sizeof small, "w");
+    printf("%d", fputs("1234", f) >= 0);
+    printf(" %d", fputs("5", f));
+    printf(" %d", errno == ENOSPC);
+    printf(" %d %.4s,", fclose(f), small);
+    static const int kinds[] = {_IOFBF, _IOLBF, _IONBF};
+    static char own[64];
+    for (int i = 0; i < 3; i++) {
+        struct stat was[2];
+        f = fopen("own", "w");
+        setvbuf(f, own, kinds[i], sizeof own);
+        fputs("ab", f);
+        stat("own", &was[0]);
+        fputs("c\n", f);
+        stat("own", &was[1]);
+        printf(" %d %d %d", (int)was[0].st_size, (int)was[1].st_size, fclose(f));
+    }
+    unlink("own");
+    printf("\n");
+
+    // Bases that don't exist: nothing is read. And no memory for a line: an error, not the end of the input.
+    static const int bases[] = {-1, 1, 37};
+    for (int i = 0; i < 3; i++) {
+        char *stop;
+        errno = 0;
+        printf("%ld", strtol("11", &stop, bases[i]));
+        printf(" %s %d", stop, errno == EINVAL);
+        errno = 0;
+        printf(" %lu", strtoul("11", &stop, bases[i]));
+        printf(" %s %d, ", stop, errno == EINVAL);
+    }
+    f = fmemopen(b, sizeof b, "r");
+    void *all = NULL;
+    for (size_t size = 1 << 20; size >= sizeof(void *); size /= 2)
+        for (void **p; (p = malloc(size)); all = p)
+            *p = all;
+    char *line = NULL;
+    size_t room_for = 0;
+    ssize_t got = getline(&line, &room_for, f);
+    while (all) {
+        void *before = *(void **)all;
+        free(all);
+        all = before;
+    }
+    printf("%d %d %d\n", (int)got, !!ferror(f), !!feof(f));
     fclose(f);
 
     // A size above INT_MAX, fgets() with room for the NUL alone, and "w" in memory, empty from the start.
@@ -72,5 +132,8 @@ int main(void) {
     __typeof__(&strncpy) volatile copy = strncpy;
     copy(d, end, 4);
     printf("%s\n", d);
-    return 0;
+    // A line is out when it ends, whichever function the compiler takes; what comes behind it is lost with _exit().
+    fputs("a line\n", stdout);
+    fputs("not this", stdout);
+    _exit(0);
 }
