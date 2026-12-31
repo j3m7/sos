@@ -14,7 +14,7 @@ Two native programs run at once. While one waits for a key, a file, the network 
 
 **What stays as it is:**
 
-- **Two connections for the whole board** (`TLS_MAX_USER_CONNS`), whoever opens them: programs, `fetch`, `http`. The IRC client holds one all the time and a mail sync takes one while it runs. A
+- **Two connections for the whole board** (`TLS_MAX_USER_CONNS`), whoever opens them: programs, `fetch`, `http` (since then root may open one more). The IRC client holds one all the time and a mail sync takes one while it runs. A
   third is refused, a scheduled sync's too. A connection needs 64 KB of free SRAM to start, so more than two isn't planned.
 - **A script or a card job needs core 1 alone.** With a mail reader open, `lua` is refused as today, and so is `sd check`. A script beside programs is step 3.
 - **One terminal shows one program.** A full-screen program can't be put aside with Ctrl-Z today, so two of them take two SSH sessions. A program without a full

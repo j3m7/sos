@@ -50,8 +50,8 @@ typedef struct {
 
 - **One set of numbers.** A connection's handle is never a file's number, so `read()` and `close()` need
   no second form. Programs take it as it is and calculate nothing from it.
-- **Two connections at most** for a program. That is also all that users have on the whole board
-  (`TLS_MAX_USER_CONNS`), whoever holds them.
+- **Two connections at most** for a program. That is also all that ordinary users have on the whole
+  board (`TLS_MAX_USER_CONNS`), whoever holds them; root may open one more.
 - **It is `tls_open_ex()` underneath**, with its admission (64 KB free for TLS), its check of the
   host name, roots and dates, and the routes of every other client. A program can't turn a check off.
 - **The three kinds:** TLS from the start; in the clear until `START_TLS`; plain for good.

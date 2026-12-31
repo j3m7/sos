@@ -33,11 +33,14 @@ DESCRIPTION
     4 KB of body in a minute ends the request with 'the server is too slow',
     so a live feed that sends a line now and then ends after a minute.
 
-    Two requests ('http', 'fetch' over https or http, or a Lua script's
-    sos.http, from any shells) can run at once; a third is refused until one
-    finishes, and one more TLS connection is always kept free for time sync.
-    A request is also refused while the heap is too low for a TLS handshake
-    (about 64 KB free).
+    Two connections can be open at once for all users together: 'http',
+    'fetch' over https or http, a script's sos.http, a program such as irc,
+    'ssh' to another host. A third is refused until one ends, except root's:
+    root may open one more, so that nobody keeps root from the network. Two
+    users, or one, can still keep the others from it, for as long as they
+    hold both; root sees their programs with 'ps' and ends them with 'kill'.
+    One more is always kept free for time sync. A request is also refused
+    while the heap is too low for a TLS handshake (about 64 KB free).
 
 SEE ALSO
     tls, lua, mem

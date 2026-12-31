@@ -45,6 +45,7 @@ typedef struct {
 typedef struct {
     progconn_secret_fn secret;          // NULL: there are none
     void *secret_of;                    // its first argument
+    bool root;                          // the program is root's
     progconn_one_t one[SOS_CONN_MAX];
     enum { PROGCONN_NO_SCREEN, PROGCONN_NO_KEYS, PROGCONN_KEYS } keys;      // the caller's to keep before a serve
     bool waiting;                       // SOS_CALL_POLL, until `until`

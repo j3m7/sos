@@ -130,11 +130,12 @@ static int32_t do_connect(progconn_t *p, const uint8_t *data, uint32_t len) {
         i++;
     if (i == SOS_CONN_MAX)
         return -SOS_EMFILE;
+    const tls_use_t use = p->root ? TLS_ROOT : TLS_USER;
     tls_opts_t o = { .clear_first = a.flags == SOS_CONN_CLEAR_FIRST };
     progconn_one_t *one = &p->one[i];
     memset(one, 0, sizeof *one);
-    one->c = a.flags == SOS_CONN_PLAIN ? tls_open_plain(a.host, a.port, NULL, a.timeout_ms, TLS_USER)
-                                       : tls_open_ex(a.host, a.port, &o, a.timeout_ms, TLS_USER);
+    one->c = a.flags == SOS_CONN_PLAIN ? tls_open_plain(a.host, a.port, NULL, a.timeout_ms, use)
+                                       : tls_open_ex(a.host, a.port, &o, a.timeout_ms, use);
     memcpy(one->host, a.host, sizeof one->host);
     one->port = a.port;
     return one->c ? SOS_CONN_FIRST + i : -SOS_ENOMEM;

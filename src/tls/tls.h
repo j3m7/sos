@@ -126,8 +126,8 @@ typedef struct {
     bool over_wifi;
 } tls_opts_t;
 
-// Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests
-// someone started) may hold all but one of the slots, so the system's (NTS) always finds one
+// Start a connection. alpn may be NULL. `use` says whose it is: ordinary users' connections (TLS_USER)
+// leave one of the slots to root's (TLS_ROOT), and all of these one to the system's (NTS)
 // (tls_admit.h). Returns NULL if out of memory; otherwise check tls_poll() for progress, which
 // may fail at once if the connection isn't admitted. timeout_ms covers DNS, connect and
 // handshake together.
