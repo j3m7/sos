@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <ext4.h>
+#include <ext4_hash.h>
 #include <ext4_mkfs.h>
 
 #include "fs/ext4_mem.h"
@@ -184,4 +185,14 @@ void ext4_part_find(const uint8_t mbr[512], uint64_t volume_sectors, uint64_t *s
         *start = s;
         *count = n;
     }
+}
+
+bool ext4_format_name_hash(const uint8_t *name, uint32_t len, const uint8_t seed[16],
+                           uint8_t version, bool unsigned_chars, uint32_t *hash) {
+    uint32_t words[4], minor;
+    memcpy(words, seed, sizeof words);
+    if (version > EXT2_HTREE_TEA || len == 0 || len > 255)
+        return false;
+    int v = version + (unsigned_chars ? EXT2_HTREE_LEGACY_UNSIGNED : 0);
+    return ext2_htree_hash((const char *)name, (int)len, words, v, hash, &minor) == EOK;
 }

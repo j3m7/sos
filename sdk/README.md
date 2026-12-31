@@ -66,6 +66,7 @@ A program that says what heap it needs gets that and its code, data and stack, h
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
 The math functions work out doubles in software; those for floats (`sinf`, `sqrtf`) are faster.
+`printf` has no `%a`: it takes the argument and prints `%a` as it stands. It would add 1.2 KB to every program that prints.
 
 #### The compiler compiles itself on a board
 

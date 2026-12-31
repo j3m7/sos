@@ -216,6 +216,12 @@ static bool join_line(shell_t *sh, int argc, char **argv, char *out, size_t size
 static const char *check_line(shell_t *sh, const char *line) {
     char copy[SHELL_LINE_MAX + 1];
     snprintf(copy, sizeof(copy), "%s", line);
+    if (words_many(copy)) {                     // `a; b`: every part, as a script's line
+        static char no[128];
+        if (shell_line_amp(copy))
+            return "a line ending in '&' can't be watched: it runs in the foreground";
+        return shell_sub_check(sh, copy, false, no, sizeof(no));
+    }
     words_t w;
     const char *why = words_split(copy, &w);
     if (why)

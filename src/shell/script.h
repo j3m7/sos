@@ -74,5 +74,7 @@ void script_command(shell_t *sh, int argc, char **argv, const script_fs_t *fs);
 // keeps its own `cd` apart from its shell's between steps, so `rm -r` asks here too (#784).
 // Main loop only.
 const char *script_cwd_nth(unsigned i, const shell_t **sh);
+// The same for the lines of several parts that run as one job (`cd d && b &`; shell_core.c).
+const char *list_cwd_nth(unsigned i, const shell_t **sh);
 
 #endif

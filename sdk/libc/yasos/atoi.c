@@ -89,7 +89,8 @@ unsigned long strtoul(const char *view s, out char *borrows(s) *view maybe endpt
   v = strtoull(s, endptr, base);
   if (errno == ERANGE)
     return ULONG_MAX;
-  errno = saved;
+  if (!errno) /* SOS: a base that doesn't exist is an error too */
+    errno = saved;
   if (neg)
     v = -v;
   if (v > ULONG_MAX) {
@@ -159,6 +160,13 @@ static int strto_base(inout const char *view *view s, int base, out const char *
 }
 
 unsigned long long strtoull(const char *view s, out char *borrows(s) *view maybe endptr, int base) {
+  /* SOS: no such base: nothing is read, as POSIX says. */
+  if (base < 0 || base == 1 || base > 36) {
+    errno = EINVAL;
+    if (endptr)
+      *endptr = unsafe((char *view)s);
+    return 0;
+  }
   const char *view start = s;
   const char *view maybe after_zero = nullptr;
   unsigned long long num = 0;
@@ -203,6 +211,13 @@ unsigned long long strtoull(const char *view s, out char *borrows(s) *view maybe
 }
 
 long long strtoll(const char *view s, out char *borrows(s) *view maybe endptr, int base) {
+  /* SOS: no such base: nothing is read, as POSIX says. */
+  if (base < 0 || base == 1 || base > 36) {
+    errno = EINVAL;
+    if (endptr)
+      *endptr = unsafe((char *view)s);
+    return 0;
+  }
   const char *view start = s;
   const char *view maybe after_zero;
   unsigned long long num = 0;

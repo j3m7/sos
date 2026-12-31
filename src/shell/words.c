@@ -155,6 +155,11 @@ static bool sh_word(const char *p) {
     return false;
 }
 
+bool words_many(const char *line) {
+    size_t end, next;
+    return words_part(line, 0, &end, &next) != WORDS_LAST && end < words_comment(line);
+}
+
 bool words_next_part(const char *line, size_t *at, char *part, size_t size) {
     const size_t all = strlen(line);
     if (*at >= all)
@@ -207,8 +212,6 @@ const char *words_list_check(const char *line) {
         if (c == '&') {
             if (in_word || p[1] || (p > line && p[-1] != ' '))
                 return "& works only at the end of a line, after a space; quote it if it's text";
-            if (and_or)
-                return "a line with && or || can't run in the background yet";
             if (last == OPEN)
                 return "a | or > has nothing after it";
             if (last == NOTHING && later)

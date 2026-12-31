@@ -264,3 +264,7 @@ float strtof(const char *text, char **endptr) {
         errno = ERANGE;
     return f;
 }
+
+// Here, so that only a program that uses one of them has the rest.
+long double strtold(const char *text, char **endptr) { return strtod(text, endptr); }
+double atof(const char *text) { return strtod(text, NULL); }
