@@ -102,7 +102,7 @@ read fails here, with the file system's reason):
 | First line | Runs as |
 |---|---|
 | `#!/sys/bin/lua`, with `-p` and `-m <size>` or without | `lua [-p] [-m <size>] <file> <words...>` |
-| no line: the file starts with the bytes `YAFF` | `native <file> <words...>` (native.md §8), tested first, in every build. One without native programs says so and never takes the file for a shell script |
+| no line: the file starts with the bytes `YAFF`, or those of ELF, `7f 45 4c 46` | `native <file> <words...>` (native.md §8), tested first, in every build. One without native programs says so and never takes the file for a shell script |
 | no `#!` | `sh <file>`; words after the name are refused: `backup: a shell script takes no words` (`sh` has no arguments, `man sh`) |
 | any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)` |
 
