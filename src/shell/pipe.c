@@ -93,6 +93,11 @@ void pipe_write(pipeline_t *p, const char *buf, size_t len) {
         p->out(p->sh, buf, len);
 }
 
+void pipe_form_write(pipeline_t *p, const char *buf, size_t len) {
+    if (p->first && !p->done && !p->discard)
+        pipe_emit(p->first, buf, len);
+}
+
 void pipe_file(pipeline_t *p, const char *name, bool many) {
     p->file_skip = false;
     if (!p->done && !p->discard && p->first && p->first->f->file)
@@ -1114,7 +1119,7 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     // command's. `filter`: the filter that a `2>` here would be for.
     const char *filter = NULL;
     pipe_err_t err = PIPE_ERR_TERMINAL;     // set at the end, as the chain is: what is said here is the shell's
-    bool form = !strcmp(w->v[0] ? w->v[0] : "", FILEFORM_CAT) && count_plain(w, 0) == start;
+    bool form = p->file_form = !strcmp(w->v[0] ? w->v[0] : "", FILEFORM_CAT) && count_plain(w, 0) == start;
     for (int i = start; i < w->n;) {
         pipe_stage_t *st;
         if (is_err(w, i)) {

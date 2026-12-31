@@ -1287,7 +1287,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         for (int i = 2; i < argc; i++) {
             if (!strcmp(argv[i], "/gone")) {
                 shell_eprintf(sh, "%s: %s: no such file\n", argv[1], argv[i]);
-                shell_job_failed(sh);
+                shell_job_failed_whole(sh);         // as files.c: the others' output is all there
                 continue;
             }
             shell_file_mark(sh, argv[i], argc > 3);
@@ -13055,6 +13055,11 @@ TEST(messages_go_where_the_line_says) {
         {"fails 2>/dev/null || say no", "<say no>\n", ""},
         {"grep one /gone /a 2>/dev/null", "/a:one\n", ""},     // a command, though it runs as a filter
         {"grep one /gone 2> f", "", "grep: /gone: no such file\n"},
+        {"grep one /gone 2>&1", "grep: /gone: no such file\n", ""},        // not through its own filter
+        {"grep one /gone /a > f 2>&1", "", "grep: /gone: no such file\n/a:one\n"},
+        {"grep one /gone /a 2>&1 | grep such", "grep: /gone: no such file\n", ""},
+        {"grep one /gone /a 2>&1 | rd", "rd: 33 bytes\n", ""},
+        {"wc -l /gone 2>&1", "wc: /gone: no such file\n0\n", ""},
         {"nosuch 2>/dev/null || say b", "nosuch: unknown command (try 'help')\nnot run: say b\n", ""}, // ends all: it is seen
         {"needadmin 2>/dev/null", "", ""},
         {"quiet 2> f", "", ""},                             // empty, but there

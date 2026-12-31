@@ -748,7 +748,9 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
     pipeline_t *to = err_pipe(sh);
     if (to) {
         const bool output = to->output;
-        if (to->err == PIPE_ERR_OUT)
+        if (to->err == PIPE_ERR_OUT && to->file_form)
+            pipe_form_write(to, buf, len);
+        else if (to->err == PIPE_ERR_OUT)
             write_out(sh, buf, len);
         else if (to->err == PIPE_ERR_UNDER)
             to->out(sh, buf, len);          // the terminal, or watch's frame
@@ -2024,8 +2026,8 @@ static bool line_pipe_open(shell_t *sh, words_t *w, int from) {
             p->out = pipe_append;
         } else {
             p->sink = PIPE_SINK_TERMINAL;
-            shell_eprintf(sh, "%s: not enough free memory for the pager, running without it "
-                              "(closing an SSH session may help)\n", p->name);
+            own_word(sh, "%s: not enough free memory for the pager, running without it "
+                         "(closing an SSH session may help)\n", p->name);
         }
     }
     return true;
@@ -2819,7 +2821,7 @@ static bool root_line_run(shell_t *sh) {
         snprintf(sh->line, sizeof(sh->line), "%s", sh->root_line);
     root_line_drop(sh);
     if (!idle) {
-        shell_eprintf(sh, "sudo: something else started first; the line didn't run\n");
+        own_word(sh, "sudo: something else started first; the line didn't run\n");
         return false;
     }
     run_line(sh, sh->line, true);
@@ -2889,7 +2891,6 @@ static bool run_words_in(shell_t *sh, words_t *w, int argc) {
         return run_chain(sh, w, argc, at, more_cmds + 1);
     if (!line_pipe_open(sh, w, argc))       // a stage doesn't parse: why, and nothing runs
         return false;
-    sh->job.pipe.file_form = !strcmp(w->v[0], FILEFORM_CAT);
     if (!execute(sh, argc, w->v)) {         // no such command: no stage runs (a redirect's file
         pipe_drop(sh);                      // isn't made), and the message is the terminal's
         no_command(sh, w->v[0]);

@@ -194,6 +194,9 @@ bool pipe_redirect_open(pipeline_t *p);
 // said on the terminal, and so is this and what comes after it.
 void pipe_err_write(pipeline_t *p, const char *buf, size_t len);
 
+// A message of `grep x <file> 2>&1`, whose command and first filter are one: past that filter.
+void pipe_form_write(pipeline_t *p, const char *buf, size_t len);
+
 // The command's messages go to the terminal from now on, and their file is closed.
 void pipe_err_drop(pipeline_t *p);
 
