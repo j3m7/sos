@@ -282,13 +282,81 @@ static void several_files(void) {
     CHECK(strstr(out, "tail: 5: no such file") != NULL && strstr(out, "three\n") != NULL);
     run("tail -- 5");
     CHECK_OUT("tail: 5: no such file\n");
-    run("tail -c 5 /a.txt");
-    CHECK(strstr(out, "tail: -c: unknown option\nusage: tail") == out && !job && failed_calls == 1);
+    run("tail -q 5 /a.txt");
+    CHECK(strstr(out, "tail: -q: unknown option\nusage: tail") == out && !job && failed_calls == 1);
     run("tail -n x /a.txt");
     CHECK(strstr(out, "tail: x: not a number from 0 to 999999\nusage:") == out && !job);
     run("tail 5 /a.txt");                           // a count, then one file: no header
     while (step(0)) {}
     CHECK_OUT("one\ntwo\nthree\n");
+    card_end();
+}
+
+// -c, and +n: read a piece a step, however long.
+static void bytes_and_from(void) {
+    card();
+    write_file("/a.txt", "one\ntwo\nthree\n");
+    write_file("/b.txt", "x\ny\n");
+    static const char *const rows[][2] = {
+        {"tail -c 5 /a.txt", "hree\n"}, {"tail -c 0 /a.txt", ""}, {"tail -c 99 /a.txt", "one\ntwo\nthree\n"},
+        {"tail -c +5 /a.txt", "two\nthree\n"}, {"tail -c +99 /a.txt", ""}, {"tail -c +0 /b.txt", "x\ny\n"},
+        {"tail -n +2 /a.txt", "two\nthree\n"}, {"tail -n +1 /b.txt", "x\ny\n"}, {"tail -n +0 /b.txt", "x\ny\n"},
+        {"tail -n +9 /a.txt", ""},
+        {"tail -n +2 /a.txt /b.txt", "==> /a.txt <==\ntwo\nthree\n\n==> /b.txt <==\ny\n"},
+        {"tail -c 2 /a.txt /b.txt", "==> /a.txt <==\ne\n\n==> /b.txt <==\ny\n"},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        run(rows[i][0]);
+        while (step(0)) {}
+        CHECK_OUT(rows[i][1]);
+        CHECK(!failed_calls);
+    }
+    static char big[20001];                         // more than one piece
+    for (size_t i = 0; i < sizeof(big) - 1; i++)
+        big[i] = i % 10 == 9 ? '\n' : (char)('a' + i / 10 % 26);
+    write_file("/big", big);
+    run("tail -n +101 /big");
+    while (step(0)) {}
+    CHECK(!strcmp(out, big + 1000));
+    run("tail -c 15000 /big");
+    while (step(0)) {}
+    CHECK(!strcmp(out, big + 5000));
+    fs_mem_fail_from(FS_MEM_READ, 3, FS_CORRUPT);
+    run("tail -n +1 /big");
+    while (step(0)) {}
+    CHECK(failed_calls == 1 && strstr(out, "tail: /big: ") != NULL);
+    fs_mem_fail_from(FS_MEM_READ, 0, FS_OK);
+    run("tail -f -n +4 /b.txt");                    // the lines before it may still be to come
+    CHECK(step(0) && step(0));
+    CHECK_OUT("");
+    write_file("/b.txt", "x\ny\nz\nw\n");
+    CHECK(step(TAIL_POLL_US) && step(0));
+    CHECK_OUT("w\n");
+    ctrl_c();
+    run("tail -f -c +10 /b.txt");
+    CHECK(step(0) && step(0));
+    write_file("/b.txt", "x\ny\nz\nw\n1234\n");
+    CHECK(step(TAIL_POLL_US) && step(0));
+    CHECK_OUT("234\n");
+    ctrl_c();
+    card_end();
+}
+
+// After a truncation all of the file is new: nothing of it is skipped, and it is followed as before.
+static void truncated_while_skipping(void) {
+    card();
+    static const char *const lines[] = {"tail -f -c +100 /t.txt", "tail -f -n +10 /t.txt", "tail -f -c +1 /t.txt"};
+    for (size_t i = 0; i < 3; i++) {
+        write_file("/t.txt", "one\ntwo\nthree\n");
+        run(lines[i]);
+        CHECK(step(0) && step(0) && step(0));
+        out_len = 0;
+        out[0] = '\0';
+        write_file("/t.txt", "ab\n");
+        CHECK(step(TAIL_POLL_US) && step(0));
+        CHECK_OUT("tail: /t.txt: truncated\nab\n");
+        ctrl_c();
+    }
     card_end();
 }
 
@@ -434,6 +502,8 @@ static void ends_when_gone(void) {
 TEST_MAIN(
     last_lines();
     several_files();
+    bytes_and_from();
+    truncated_while_skipping();
     refusals();
     follows();
     follows_a_burst();

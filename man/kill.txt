@@ -21,12 +21,14 @@ DESCRIPTION
     stopped by itself. A number is never used twice before the board
     restarts, so the number of something that has ended stops nothing.
 
-    There are no signals. A program that hasn't ended after 1 s is cut off,
-    and a script that ignores its stop for 10 s is too (not on a Pico 2 W).
-    What a script or program printed last has a second to reach its session.
-    A card job stops where it safely can; 'sd format' can't be stopped part
-    way, and 'kill' says so. At Lua's prompt Ctrl-C ends only the line that
-    is running; 'kill' ends the prompt.
+    There are no signals. -9, -KILL, -15 and -TERM in front of the numbers
+    are taken and change nothing; any other is refused. A program that
+    hasn't ended after 1 s is cut off, and a script that ignores its stop
+    for 10 s is too (not on a Pico 2 W). What a script or program printed
+    last has a second to reach its session. A card job stops where it safely
+    can; 'sd format' can't be stopped part way, and 'kill' says so. At Lua's
+    prompt Ctrl-C ends only the line that is running; 'kill' ends the
+    prompt.
 
     'kill %<n>' stops background job <n> of this shell ('jobs' lists them),
     running or stopped, as Ctrl-C stops a command in the foreground: it is

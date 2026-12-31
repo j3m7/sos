@@ -129,6 +129,28 @@ bool options_count(options_t *o, unsigned long least, unsigned long *n) {
     return false;
 }
 
+bool options_part(options_t *o, int c, bool plus, options_part_t *part) {
+    if (c == OPTIONS_BAD)
+        return false;
+    part->bytes = c == 'c';
+    part->from = plus && *o->value == '+' && digit(o->value[1]);
+    o->value += part->from;
+    return options_count(o, 0, &part->n);
+}
+
+size_t options_part_skip(const char *buf, size_t len, bool bytes, unsigned long *skip) {
+    size_t i = 0;
+    if (bytes) {
+        i = *skip < len ? (size_t)*skip : len;
+        *skip -= i;
+        return i;
+    }
+    while (i < len && *skip)
+        if (buf[i++] == '\n')
+            --*skip;
+    return i;
+}
+
 int options_echo(int argc, char **argv, bool *newline) {
     int i = 1;
     *newline = true;

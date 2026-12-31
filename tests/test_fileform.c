@@ -71,6 +71,7 @@ TEST(the_three_filters) {
 TEST(options_of_head_and_wc) {
     CHECK_REWRITE("head -n 5 /a", CAT "head /a | head -n 5", 3);
     CHECK_REWRITE("head -5 /a /b", CAT "head /a /b | head -5", 4);
+    CHECK_REWRITE("head -c 5 /a", CAT "head /a | head -c 5", 3);
     CHECK_REWRITE("head /a -n 5 /b", CAT "head /a /b | head -n 5", 4);
     CHECK_REWRITE("head -n 5 6 /a", CAT "head 6 /a | head -n 5", 4);    // a file named 6
     CHECK_REWRITE("head -- 5 /a", CAT "head 5 /a | head --", 4);

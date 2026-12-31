@@ -22,7 +22,7 @@
 
 // Their options (options.h): here and in the filters (pipe.c).
 #define GREP_OPTIONS "vinq"
-#define HEAD_OPTIONS "#n:"
+#define HEAD_OPTIONS "#n:c:"
 #define WC_OPTIONS   "lwc"
 
 // If the line's command (its first *argc words) is head, grep or wc with files after the
