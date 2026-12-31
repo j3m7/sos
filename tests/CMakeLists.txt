@@ -731,10 +731,12 @@ find_program(GNU_MAKE NAMES gmake make REQUIRED)
 add_executable(test_make test_make.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_make PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_make PRIVATE _GNU_SOURCE GNU_MAKE="${GNU_MAKE}")
+target_link_options(test_make PRIVATE -Wl,--wrap=mk_new,--wrap=mk_free)     # to read what a run has counted
 sos_split_test(make test_make projects=projects random=random_projects patterns=random_patterns
                included=random_included refused=refused)
 # ... and the card's side of it, through the file layer over its card in memory (over ext4 as its twin).
 add_executable(test_make_fs test_make_fs.c ${SOS_ROOT}/src/make/make_fs.c ${SOS_ROOT}/src/files/path.c
+    ${SOS_ROOT}/src/files/untrusted.c
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_make_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME make_fs COMMAND test_make_fs)
@@ -1286,6 +1288,8 @@ if (BASH_EXE)
     add_test(NAME board_beside COMMAND python3 ${SOS_ROOT}/tools/test/beside-test.py)
     # tools/board/bench.py: the comparison's verdicts, the test data, the guards before a run.
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
+    # tools/link-orders.py: the orders' lines, equal places from a map, the verdicts, what stops a run.
+    add_test(NAME link_orders COMMAND python3 ${SOS_ROOT}/tools/test/link-orders-test.py)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)

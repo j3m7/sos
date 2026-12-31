@@ -12,7 +12,7 @@
 //
 // The ring is heap (HEAP_CHAT, about 5.6 KB) only while chat is in use (#1059): taken at the
 // first wall, chat join or script wall, given back by chat_poll() CHAT_KEEP_S after nothing holds
-// it: nobody in the room, no line waiting to be posted, and every peer has had every message
+// it: nobody in the room, and every peer has had every message
 // meant for it (and been told what it missed). The cost: a peer that doesn't read holds it until
 // it does. The console gets nothing while locked, and its idle lock is on by default, so after
 // any wall from SSH or a script the ring (about 5.6 KB) stays until the console is unlocked;

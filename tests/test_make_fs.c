@@ -52,6 +52,15 @@ void log_msg(int priority, const char *fmt, ...) {
     va_end(ap);
 }
 
+static char said[256];
+void shell_eprintf(shell_t *s, const char *fmt, ...) {
+    (void)s;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(said, sizeof(said), fmt, ap);
+    va_end(ap);
+}
+
 static const make_fs_t *card;
 void make_command(shell_t *sh, int argc, char **argv, const make_fs_t *fs) {
     (void)sh, (void)argc, (void)argv;
@@ -117,6 +126,21 @@ TEST(removes) {
     CHECK(strstr(logged, "removed /w/x.o"));
 }
 
+// Root's make on a file that others can change: one line, and it goes on.
+TEST(warns_root) {
+    put("/w/theirs", "all:\n", 0644);
+    said[0] = '\0';
+    CHECK(!card->warn(&sh, "/w/theirs"));
+    CHECK(!said[0]);
+    static const shell_io_t io;
+    shell_t root = {.io = &io, .login_uid = SHELL_UID_ROOT};
+    CHECK(card->warn(&root, "/w/theirs"));
+    CHECK(strstr(said, "make: warning: /w/theirs isn't root's"));
+    said[0] = '\0';
+    CHECK(!card->warn(&root, "/w/none"));
+    CHECK(!said[0]);
+}
+
 TEST(clock) {
     fs_time_t now = { 0 };
     CHECK(!card->now(&now));
@@ -137,6 +161,7 @@ int main(int argc, char **argv) {
     RUN(looks);
     RUN(loads);
     RUN(removes);
+    RUN(warns_root);
     RUN(clock);
     test_failures += test_unknown_names();
     printf("%d checks, %d failures\n", test_checks, test_failures);

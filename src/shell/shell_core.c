@@ -761,7 +761,7 @@ static void not_elevated(shell_t *sh) {
 static void prompt_draw(shell_t *sh) {
     shell_term_flush(sh);       // a command that ended on half a character
     time_done(sh);              // `time <line>`: the line has ended (#1001)
-    if (sh->io->plain)
+    if (sh->io->plain || (sh->one_line && !sh->ask.fn))
         return;
     char own[SHELL_PROMPT_MAX];
     const char *p = sh->ask.fn ? sh->ask.prompt : shell_prompt(sh, own);
@@ -2535,11 +2535,12 @@ static bool list_begin(shell_t *sh, char *cmd) {
     return true;
 }
 
-// `&` on a connection that carries one command (`ssh board a &`): said, true.
+// `&` on a connection that carries one command (`ssh board a &`, `ssh -t` too): said, true.
 static bool plain_refuses(shell_t *sh) {
-    if (sh->io->plain)
+    const bool one = sh->io->plain || sh->one_line;
+    if (one)
         shell_eprintf(sh, "&: a background job would end with this connection: run it without &\n");
-    return sh->io->plain;
+    return one;
 }
 
 static void run_part(shell_t *sh, char *cmd, bool elevated);
@@ -2833,6 +2834,7 @@ void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx) {
     sh->glob_line = sh->glob_capture = NULL;    // a new session (shell_forget() released any)
     sh->list = NULL;            // (shell_end() did)
     sh->words = NULL;
+    sh->one_line = false;
     lineedit_wipe(&sh->le);
     pend_drop(sh);              // wiped, not just forgotten: half a secret's character
     shown_forget(sh);
@@ -2930,7 +2932,7 @@ static void plain_check(shell_t *sh) {
         end_job_quietly(sh);
     root_line_drop(sh);
     list_end(sh);
-    shell_eprintf(sh, "needs a terminal: log in with ssh and type it there\n");
+    shell_eprintf(sh, "needs a terminal: use ssh -t\n");
     line_not_run(sh);
 }
 
@@ -2959,7 +2961,7 @@ void shell_exec(shell_t *sh, const char *line) {
 
 bool shell_exec_over(const shell_t *sh, unsigned *status) {
     *status = sh->job.status;
-    return !shell_fg_busy(sh) && !sh->ask.fn;
+    return !fg_running(sh) && !sh->root_line && !sh->ask.fn;    // (keys typed ahead are nobody's)
 }
 
 void shell_init(shell_t *sh, const shell_io_t *io, void *ctx) {
@@ -3116,6 +3118,13 @@ static int bg_space(shell_t *sh) {
     return room < SHELL_JOB_RING ? (int)room : SHELL_JOB_RING;
 }
 
+static int terminal_space(shell_t *sh) {
+    if (!sh->io->write_space)
+        return SHELL_ROOM_MAX;
+    int n = sh->io->write_space(sh->ctx);
+    return n > 0 ? n : 0;
+}
+
 // By the ways shell_ewrite() goes.
 static int ewrite_space(shell_t *sh) {
     if (sh->job.chain && sh->job.chain->muted && chain_cur(sh))
@@ -3133,10 +3142,7 @@ static int ewrite_space(shell_t *sh) {
         return SHELL_ROOM_MAX;
     if (bg_holds(sh))
         return bg_space(sh);
-    if (!sh->io->write_space)
-        return SHELL_ROOM_MAX;
-    int n = sh->io->write_space(sh->ctx);
-    return n > 0 ? n : 0;
+    return terminal_space(sh);
 }
 
 static int offered(shell_t *sh, int n) {
@@ -3149,6 +3155,10 @@ static int offered(shell_t *sh, int n) {
 int shell_ewrite_space(shell_t *sh) { return offered(sh, ewrite_space(sh)); }
 
 int shell_write_space(shell_t *sh) { return offered(sh, write_space(sh)); }
+
+int shell_message_space(shell_t *sh) {
+    return sh->io ? terminal_space(sh) : 0;
+}
 
 static int write_space(shell_t *sh) {
     if (to_ring(sh)) {                      // into the next command: the ring's room
@@ -3177,8 +3187,7 @@ static int write_space(shell_t *sh) {
     // `> path`: the output goes to the card, not the channel, so a slow client doesn't slow it.
     if (sh->job.pipe.to_file && to_pipe(sh))
         return SHELL_FILE_SPACE;
-    int n = sh->io->write_space(sh->ctx);
-    return n > 0 ? n : 0;
+    return terminal_space(sh);
 }
 
 bool shell_output_held(shell_t *sh) {
@@ -4141,7 +4150,7 @@ static bool fg_stop(shell_t *sh) {
     size_t n = strcspn(first, " ");
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
              first);
-    if (cmd_flags(sh, name) & SHELL_SCREEN && !is_list_job(sh->job.fn)) {
+    if (sh->one_line || (cmd_flags(sh, name) & SHELL_SCREEN && !is_list_job(sh->job.fn))) {     // (it would end with the connection)
         shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
         return false;
     }
@@ -5917,6 +5926,17 @@ static void input_dropped(shell_t *sh, size_t n) {
     loop_due_now();
 }
 
+// A shell for one line, which has ended or waits for its next part: nothing that is typed now is a line.
+static bool takes_no_line(const shell_t *sh) {
+    return sh->one_line && !sh->job.fn && !sh->ask.fn;
+}
+
+// Ctrl-C, or a question without an answer: its command may not have said that it failed.
+static void line_stopped(shell_t *sh) {
+    if (sh->one_line && !sh->job.fn && !sh->ask.fn && sh->job.status == SHELL_OK)
+        line_not_run(sh);
+}
+
 static void process_input(shell_t *sh, const char *buf, size_t n) {
     if (sh->in.fresh) {                     // dropped to the end of the pass (shell_input_fresh())
         input_dropped(sh, n);
@@ -5924,6 +5944,8 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
     }
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
+        if (takes_no_line(sh) && !(c == 0x03 && list_waiting(sh)))     // (Ctrl-C between two parts ends the rest)
+            return;
         if ((i && pass_over(sh)) || line_waits(sh, c)) {
             stash(sh, buf + i, n - i);
             return;
@@ -6038,6 +6060,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 stash(sh, buf + i + 1, n - (i + 1));    // login holding its question back,
                 return;                         // #667): the rest is the job's, no prompt
             }
+            line_stopped(sh);
             prompt(sh);
             if (list_keeps(sh, buf + i + 1, n - (i + 1)))
                 return;
@@ -6045,8 +6068,14 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
             if (sh->le.len == 0) {
                 shell_printf(sh, "\n");
                 pend_drop(sh);
-                if (sh->ask.fn && sh->ask.eof) {  // ...or end of input for the question
-                    answer_question(sh, SHELL_EOF);
+                if (sh->ask.fn && (sh->ask.eof || sh->one_line)) {  // ...or end of input for the question
+                    if (sh->ask.eof) {
+                        answer_question(sh, SHELL_EOF);
+                    } else {                        // as Ctrl-C
+                        list_end(sh);
+                        answer_question(sh, NULL);
+                        line_stopped(sh);
+                    }
                     if (sh->job.fn) {
                         stash(sh, buf + i + 1, n - (i + 1));
                         return;
@@ -6342,6 +6371,8 @@ static void poll_job(shell_t *sh, bool stuck) {
         }
         if (!sh->term.at_line_start && !sh->io->plain && !(sh->ask.fn && sh->ask.here) && !list_next(sh))
             write_out(sh, "\n", 1);
+        if (cancel)
+            line_stopped(sh);
         prompt(sh);
     }
 }
@@ -6373,6 +6404,8 @@ static void poll_fg(shell_t *sh) {
                                     (uint32_t)shell_now_us() - sh->in.dropped_us < DROP_QUIET_US));
     sh->in.cut = false;
     if (root_line_run(sh) || list_run(sh))
+        return;
+    if (takes_no_line(sh))
         return;
     if (sh->job.pipe.first)         // a line runs: tee and `>` sync a stalled stream
         pipe_tick(&sh->job.pipe);
@@ -6427,7 +6460,7 @@ static void poll_fg(shell_t *sh) {
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()). What is to be dropped is read to its end (shell_input_fresh()).
-    while (!sh->job.fn && !sh->ahead.len && !list_waiting(sh) && (sh->in.fresh || !pass_over(sh)) &&
+    while (!sh->job.fn && !sh->ahead.len && !list_waiting(sh) && !takes_no_line(sh) && (sh->in.fresh || !pass_over(sh)) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);

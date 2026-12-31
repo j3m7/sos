@@ -456,7 +456,7 @@ void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
     (void)uid;
     snprintf(to, cap, "/home/%s", name);
 }
-void files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; }
+bool files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; return false; }
 static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
 bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {

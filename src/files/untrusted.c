@@ -42,10 +42,11 @@ __attribute__((noinline)) const char *files_untrusted_why(const fs_cred_t *who, 
     return NULL;
 }
 
-void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
+bool files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
     if (!sh || !shell_is_root(sh))
-        return;
+        return false;
     const char *why = files_untrusted_why(files_cred(sh), 0, path);
     if (why)
         shell_eprintf(sh, "%s: warning: %.100s %s: read it before you trust it\n", cmd, path, why);
+    return why;
 }

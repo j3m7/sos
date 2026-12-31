@@ -35,8 +35,9 @@ delivered), time stamp, kind (wall, chat, join, leave) and text.
 
 `chat_deliver(sh)` walks the ring from the peer's `next`. A wall is for every peer except the
 sender. Chat, join and leave are for peers in the room since before the message. Each message
-is written only if it fits in `shell_write_space()` together with the prompt redraw;
-otherwise delivery stops until a later pass. While the shell is in raw mode (a full-screen
+is broken into the reader's rows (`wrap()`, also when joining shows the last lines) and written
+only if it fits in `shell_message_space()` together with the prompt redraw: the terminal's own
+room, whatever a running job writes to. Otherwise delivery stops until a later pass. While the shell is in raw mode (a full-screen
 program such as `edit` owns the screen, `shell_raw_mode()`), nothing is delivered; messages
 wait in the ring as for a slow client. Output goes between `shell_hide_input()` and
 `shell_show_input()`, like a log line: the typed line is cleared and redrawn after it (a secret
@@ -47,7 +48,8 @@ so overwriting freely would drop lines even for readers that keep up. So when a 
 line would overwrite a message some peer hasn't had yet, and that message is younger than
 `CHAT_WAIT_US` (2 s), the sender waits: `wait_for_room()` runs as a job, which also holds back
 the rest of the sender's typed input, and posts once the readers have caught up or the
-message is old enough. A stalled client therefore holds a sender back for at most 2 s. Ctrl-C
+message is old enough. The job holds the text, so several can wait at once (`wall one &`,
+`wall two &`). A stalled client therefore holds a sender back for at most 2 s. Ctrl-C
 while waiting drops the message (and in the chat leaves the room). Joins and leaves never wait.
 
 When a message is about to be overwritten, every peer that hasn't got past it yet is moved
@@ -66,7 +68,7 @@ When a session ends in the room, `chat_unregister()` announces that it left.
 
 ## Memory
 
-The peer table is static: 1.6 KB (four peers, each with room for a waiting line). Every login is
+The peer table is static: 608 bytes (four peers), 760 on the Plus 2 W (five). Every login is
 registered in it and `who` reads it, so neither may fail for want of memory.
 
 The ring (5.6 KB) is heap, tag `chat` in `mem`, and only while chat is in use (#1059):
@@ -76,8 +78,8 @@ The ring (5.6 KB) is heap, tag `chat` in `mem`, and only while chat is in use (#
   the 64 KB a TLS handshake needs (core/heap.h). Without room, `wall` and `chat` refuse with
   `not enough free memory for the messages (6 KB)` and `sos.wall` returns `nil` and the same
   reason. Nothing else posts without the ring held: a chat line or a leave comes from a peer in
-  the room, and a sender waiting for room is held (`peer_t.waiting`). `post()` asserts it.
-- **Held** (`ring_held()`), however long, while anyone is in the room or waiting to post, or
+  the room, and a wall that has waited takes the ring again. `post()` asserts it.
+- **Held** (`ring_held()`), however long, while anyone is in the room, or
   a peer hasn't had a message meant for it (`pending()`) or been told what it missed. Messages a
   peer would never get (a room it isn't in, or left) don't count.
 - **Given back** by `chat_poll()` (each main-loop pass) `CHAT_KEEP_S` (60 s) after it stopped

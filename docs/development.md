@@ -617,6 +617,10 @@ times what a person waits for, writes the figures to a JSON file and a markdown 
 `bench.py compare` puts two runs side by side. The results kept for each release, and the
 changes from one to the next, are in [docs/benchmarks/](benchmarks/README.md).
 
+One build of a change against one of main says little about speed, because the order the code is linked in changes it by
+10 % and more: for that, `tools/link-orders.py` times several orders of each
+([design/code-placement.md](design/code-placement.md) §4).
+
 `bench.py list` names every figure. The groups:
 
 | Group | What it measures | Card |
@@ -625,7 +629,7 @@ changes from one to the next, are in [docs/benchmarks/](benchmarks/README.md).
 | `system` | once the board has been up 200 s, then a minute apart: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
 | `ssh` | key exchange (`ssh-keyscan`), a login, a command's round trip, a keystroke's echo (median, 90th percentile), `cat` to the terminal | `ssh.output` only |
 | `net` | the board answering a ping, an HTTPS request (`http head`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
-| `lua` | start, an arithmetic loop, strings, floating point, tables, calls, `sos.hash`, `print` | no |
+| `lua` | start, an arithmetic loop, strings, floating point, `math.sin`, tables, calls, `sos.hash`, `print` | no |
 | `sftp` | upload and download of the big file; 1 KB files up, listed, removed | yes |
 | `fs` | `sd test` (console), `wc` (a plain read), `cp`, `gzip`, `zcat`, an `sh` script writing 100 small files | yes |
 | `hash` | `sha256sum`, `sha1sum`, `sha512sum` of the big file | yes |

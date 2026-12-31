@@ -25,7 +25,7 @@ TEST(topics_are_command_names) {
 TEST(topic_of_a_page_file) {
     char t[MAN_TOPIC_MAX + 1];
     CHECK(man_topic_of("wifi.txt", t, sizeof(t)) && !strcmp(t, "wifi"));
-    CHECK(man_topic_of("LOG.TXT", t, sizeof(t)) && !strcmp(t, "log"));   // any case, as FAT
+    CHECK(!man_topic_of("Log.txt", t, sizeof(t)) && !man_topic_of("log.TXT", t, sizeof(t)));
     CHECK(!man_topic_of("wifi.~new", t, sizeof(t)));           // still downloading
     CHECK(!man_topic_of("wifi", t, sizeof(t)));
     CHECK(!man_topic_of(".txt", t, sizeof(t)));

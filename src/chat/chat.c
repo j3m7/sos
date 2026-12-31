@@ -40,14 +40,16 @@ typedef struct {
     uint32_t room_since;                // first message seq of this stay in the room
     uint32_t next;                      // seq of the next message to look at
     uint32_t missed;                    // messages for it the ring overwrote before delivery
-    // A wall or chat line waiting for room in the ring (see wait_for_room()).
-    uint8_t wait_kind;
-    bool waiting;                       // wait_for_room() is running: it will post
-    char wait_text[SHELL_LINE_MAX + 1];
     // At most CHAT_PER_SEC lines a second (#538): this second's start and count.
     uint64_t quota_since_us;
     unsigned quota_count;
 } peer_t;
+
+// A wall or chat line waiting for room in the ring: its job's own (wait_for_room()), heap.
+typedef struct {
+    uint8_t kind;
+    char text[];
+} waiting_t;
 
 static const chat_hooks_t *hooks;
 static peer_t peers[CHAT_MAX_PEERS];
@@ -129,9 +131,9 @@ static bool for_peer(const msg_t *m, const peer_t *p) {
 }
 
 // The ring, taken from the heap if it isn't held: false if there's no room for it (the heap's
-// reserve rules, core/heaptag.h's heap_alloc_or_reclaim()). Before anything is posted: wall, chat
-// and a script's wall refuse on false; a leave or a chat line comes only from a peer in the
-// room, which holds the ring (ring_held()).
+// reserve rules, core/heaptag.h's heap_alloc_or_reclaim()). Before anything is posted: wall, chat,
+// a script's wall and one that has waited refuse on false; a leave or a chat line comes only from a
+// peer in the room, which holds the ring (ring_held()).
 static bool ring_take(void) {
     idle = false;
     if (ring)
@@ -158,13 +160,13 @@ static bool pending(const peer_t *p) {
     return false;
 }
 
-// The ring can't go, however long that lasts: someone is in the room or waiting to post, or
-// hasn't had a message meant for it, or hasn't been told what it missed. A locked console (no
+// The ring can't go, however long that lasts: someone is in the room, or hasn't had a message
+// meant for it, or hasn't been told what it missed. A locked console (no
 // delivery) or a client that has stopped reading holds it so until it reads (chat.h).
 static bool ring_held(void) {
     for (unsigned i = 0; i < CHAT_MAX_PEERS; i++) {
         const peer_t *p = &peers[i];
-        if (p->sh && (p->in_room || p->waiting || p->missed || pending(p)))
+        if (p->sh && (p->in_room || p->missed || pending(p)))
             return true;
     }
     return false;
@@ -192,8 +194,9 @@ void chat_poll(void) {
     idle = false;
 }
 
-// The ring is held: ring_take() said so, or `from` is in the room or waiting (ring_held()).
-static void post(peer_t *from, int kind, const char *text) {
+// `from`: the sender's peer id, 0 for a script; `slot` -1 then. `name` is clean()'s.
+// The ring is held: ring_take() said so, or the sender is in the room (ring_held()).
+static void post(uint32_t from, int slot, const char *name, int kind, const char *text) {
     assert(ring);                       // a caller that breaks the rule above
     if (!ring && !ring_take())
         return;                         // (release builds) nothing to post into
@@ -210,17 +213,20 @@ static void post(peer_t *from, int kind, const char *text) {
         }
     }
     m->seq = head++;
-    m->from = from->id;
+    m->from = from;
     m->kind = (uint8_t)kind;
     m->posted_us = now_us();
     m->stamp[0] = '\0';
     if (hooks && hooks->stamp)
         hooks->stamp(m->stamp, sizeof(m->stamp));
-    _Static_assert(sizeof(m->name) == sizeof(from->name), "msg_t.name holds a peer's name");
-    strcpy(m->name, from->name);
-    m->slot = from->id ? (int)from->slot : -1;
+    snprintf(m->name, sizeof(m->name), "%s", name);
+    m->slot = slot;
     clean(m->text, SHELL_LINE_MAX, text ? text : "");
     loop_wake(WAKE_LOOP);               // every other shell delivers it in the next pass
+}
+
+static void post_as(const peer_t *p, int kind, const char *text) {
+    post(p->id, (int)p->slot, p->name, kind, text);
 }
 
 // Posting now would overwrite a message that someone hasn't had yet, and that message is recent.
@@ -250,6 +256,7 @@ static void who_of(const msg_t *m, char *out, size_t len) {
         snprintf(out, len, "%s", m->name);
 }
 
+#define LINE_MAX_BYTES (CHAT_STAMP_MAX + CHAT_NAME_MAX + SHELL_LINE_MAX + 40)
 static int format(const msg_t *m, char *buf, size_t len) {
     char who[CHAT_NAME_MAX + 8];
     who_of(m, who, sizeof(who));
@@ -268,7 +275,8 @@ static int format(const msg_t *m, char *buf, size_t len) {
 // A message's rows as the receiver's terminal will show them: broken before the last column,
 // each row after the first starting with two spaces, so no row the sender filled can look like a
 // message of its own ("[wall ...") (#538). n bytes of `in` (one line, ending in '\n') into out;
-// its length. Widths are the shell's (charwidth()); a byte that isn't UTF-8 counts one column.
+// its length. Widths are the shell's (charwidth()); a byte that isn't UTF-8 counts one column, and
+// a character with U+FE0F behind it two: many terminals draw it as an emoji.
 static size_t wrap(const char *in, size_t n, char *out, size_t cap, unsigned width) {
     unsigned cols = width > 4 ? width - 1 : 79;    // one column spare: no wrap at the edge
     size_t o = 0;
@@ -295,6 +303,8 @@ static size_t wrap(const char *in, size_t n, char *out, size_t cap, unsigned wid
                  (uint32_t)((unsigned char)in[i + 2] & 0x3f) << 6 | ((unsigned char)in[i + 3] & 0x3f);
         int w = charwidth(cp);
         unsigned cw = w > 0 ? (unsigned)w : 0;
+        if (cw < 2 && n - i >= len + 3 && !memcmp(in + i + len, "\xef\xb8\x8f", 3))
+            cw = 2;
         if (col + cw > cols && col > 2) {           // the next row, behind two spaces
             out[o++] = '\n';
             out[o++] = ' ';
@@ -307,6 +317,18 @@ static size_t wrap(const char *in, size_t n, char *out, size_t cap, unsigned wid
         col += cw;
     }
     return o;
+}
+
+#define ROWS_MAX (2 * LINE_MAX_BYTES)       // a message in rows (3 bytes more each)
+// The message as a terminal `width` columns wide shows it, into rows[ROWS_MAX]; its length.
+static size_t rows_of(const msg_t *m, char *rows, unsigned width) {
+    char buf[LINE_MAX_BYTES];
+    int n = format(m, buf, sizeof(buf));
+    if (n < 0)
+        n = 0;
+    if ((size_t)n >= sizeof(buf))
+        n = sizeof(buf) - 1;
+    return wrap(buf, (size_t)n, rows, ROWS_MAX, width);
 }
 
 // Output room needed besides the message: clearing the line, then redrawing the prompt and
@@ -325,20 +347,20 @@ void chat_deliver(shell_t *sh) {
         p->next = head;
     if (shell_screen_held(sh))  // a full-screen program owns the screen, or `| more` is
         return;                 // capturing a command's output: messages wait
-    char buf[CHAT_STAMP_MAX + CHAT_NAME_MAX + SHELL_LINE_MAX + 40];
-    char rows[2 * sizeof(buf)];                 // buf, wrapped (3 bytes more a row)
+    char rows[ROWS_MAX];
     unsigned width = shell_width(sh);
-    int space = shell_write_space(sh) - redraw_cost(sh);
+    // Of the terminal itself, where it goes: not of the file or the pipe a running job writes to.
+    int space = shell_message_space(sh) - redraw_cost(sh);
     bool hidden = false;
 
     if (p->missed) {
-        int n = snprintf(buf, sizeof(buf), "(%lu message%s missed)\n",
+        int n = snprintf(rows, sizeof(rows), "(%lu message%s missed)\n",
                          (unsigned long)p->missed, p->missed == 1 ? "" : "s");
         if (n + 1 > space)
             return;
         shell_hide_input(sh);
         hidden = true;
-        shell_write(sh, buf, (size_t)n);
+        shell_write(sh, rows, (size_t)n);
         space -= n + 1;
         p->missed = 0;
     }
@@ -348,12 +370,7 @@ void chat_deliver(shell_t *sh) {
             p->next++;
             continue;
         }
-        int f = format(m, buf, sizeof(buf));
-        if (f < 0)
-            f = 0;
-        if ((size_t)f >= sizeof(buf))
-            f = sizeof(buf) - 1;
-        int n = (int)wrap(buf, (size_t)f, rows, sizeof(rows), width);
+        int n = (int)rows_of(m, rows, width);
         if (n + 1 > space)
             break;              // the rest on a later pass
         if (!hidden) {
@@ -395,7 +412,7 @@ static void leave_room(peer_t *p) {
     if (!p->in_room)
         return;
     p->in_room = false;
-    post(p, MSG_LEAVE, NULL);
+    post_as(p, MSG_LEAVE, NULL);
 }
 
 static void chat_line(shell_t *sh, char *line, void *arg);
@@ -481,7 +498,7 @@ static void ask_again(shell_t *sh) {
 }
 
 static void sent(shell_t *sh, peer_t *self, int kind, const char *text) {
-    post(self, kind, text);
+    post_as(self, kind, text);
     if (kind == MSG_WALL) {
         unsigned others = 0;
         for (unsigned i = 0; i < CHAT_MAX_PEERS; i++)
@@ -493,29 +510,33 @@ static void sent(shell_t *sh, peer_t *self, int kind, const char *text) {
     }
 }
 
-// Job: post the waiting message once the ring has room. Ctrl-C (or the session ending) drops it,
-// and in the chat also leaves the room.
+// Job: post the waiting message (`arg`, a waiting_t) once the ring has room. Ctrl-C (or the
+// session ending) drops it, and in the chat also leaves the room.
 static bool wait_for_room(shell_t *sh, void *arg, bool cancel) {
-    (void)arg;
-    peer_t *self = find(sh);
-    if (!self)
-        return false;
-    self->waiting = false;              // set again below while it keeps waiting
-    if (cancel) {
-        if (self->wait_kind == MSG_WALL) {
+    waiting_t *w = arg;
+    peer_t *self = find(sh);            // NULL: its session was dropped meanwhile
+    if (!cancel && self && ring_full())
+        return true;
+    if (w->kind == MSG_WALL) {
+        if (cancel || !self) {
             shell_eprintf(sh, "wall: not sent\n");
             shell_job_failed(sh);
-        } else if (self->in_room) {
+        } else if (!ring_take()) {      // given back while this job was stopped
+            no_memory(sh, "wall", "not sent");
+        } else {
+            sent(sh, self, MSG_WALL, w->text);
+        }
+    } else if (self && self->in_room) {
+        if (cancel) {
             leave_room(self);
             shell_printf(sh, "(left the chat)\n");
+        } else {
+            sent(sh, self, MSG_CHAT, w->text);
         }
-        return false;
+    } else {                            // registered anew meanwhile, or not at all: out of the room
+        shell_eprintf(sh, "chat: not sent\n");
     }
-    if (ring_full()) {
-        self->waiting = true;
-        return true;
-    }
-    sent(sh, self, self->wait_kind, self->wait_text);
+    heap_release(HEAP_CHAT, w);
     return false;
 }
 
@@ -547,10 +568,20 @@ static void send(shell_t *sh, peer_t *self, int kind, const char *text) {
         sent(sh, self, kind, text);
         return;
     }
-    self->wait_kind = (uint8_t)kind;
-    self->waiting = true;
-    snprintf(self->wait_text, sizeof(self->wait_text), "%s", text);
-    shell_run_job(sh, wait_for_room, NULL);
+    size_t n = strlen(text) + 1;
+    waiting_t *w = heap_alloc_or_reclaim_in(HEAP_CHAT, HEAP_BULK, sizeof(*w) + n);
+    if (!w) {
+        shell_eprintf(sh, "%s: others are still reading, and there is no memory to wait; not sent\n",
+                      kind == MSG_WALL ? "wall" : "chat");
+        if (kind == MSG_WALL)
+            shell_job_failed(sh);
+        else
+            ask_again(sh);
+        return;
+    }
+    w->kind = (uint8_t)kind;
+    memcpy(w->text, text, n);
+    shell_run_job(sh, wait_for_room, w);
 }
 
 static void chat_line(shell_t *sh, char *line, void *arg) {
@@ -610,18 +641,15 @@ void chat_cmd_chat(shell_t *sh, char *args) {
         if (ring[from_seq % CHAT_RING].kind == MSG_CHAT)
             shown++;
     }
-    char buf[CHAT_STAMP_MAX + CHAT_NAME_MAX + SHELL_LINE_MAX + 32];
+    char rows[ROWS_MAX];
     for (uint32_t s = from_seq; s < head; s++) {
         const msg_t *m = &ring[s % CHAT_RING];
-        if (m->seq == s && m->kind == MSG_CHAT) {
-            int n = format(m, buf, sizeof(buf));
-            if (n > 0)
-                shell_write(sh, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
-        }
+        if (m->seq == s && m->kind == MSG_CHAT)
+            shell_write(sh, rows, rows_of(m, rows, shell_width(sh)));
     }
     self->in_room = true;
     self->room_since = head;
-    post(self, MSG_JOIN, NULL);
+    post_as(self, MSG_JOIN, NULL);
     cmd_who_room(sh, self);
     shell_printf(sh, "(/who lists the room; /quit, Ctrl-C or Ctrl-D leaves)\n");
     ask_again(sh);
@@ -677,10 +705,9 @@ int chat_wall_from(const char *name, const char *text) {
         return -1;
     if (!ring_take())
         return -2;
-    static peer_t script;                       // a sender that is no peer: id 0, never registered
-    script.id = 0;
-    clean(script.name, CHAT_NAME_MAX, name);
-    post(&script, MSG_WALL, text);
+    char sender[CHAT_NAME_MAX + 1];
+    clean(sender, CHAT_NAME_MAX, name);
+    post(0, -1, sender, MSG_WALL, text);
     return (int)shells;
 }
 

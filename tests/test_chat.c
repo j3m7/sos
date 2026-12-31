@@ -106,6 +106,32 @@ static bool reader_step(shell_t *sh, void *arg, bool cancel) {
     return !cancel && shell_read_in(sh, buf, sizeof(buf)) != SHELL_IN_END;
 }
 
+// A file for `> f` that takes everything (files.c's, not linked here).
+bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *card) {
+    (void)s;
+    snprintf(path, size, "%s", name);
+    *card = 1;
+    return true;
+}
+pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t card, const char **why) {
+    (void)s; (void)path; (void)append; (void)card; (void)why;
+    static int f;
+    return (pipe_file_t *)(void *)&f;
+}
+const char *pipe_file_write(pipe_file_t *f, const char *buf, size_t len) {
+    (void)f; (void)buf; (void)len;
+    return NULL;
+}
+const char *pipe_file_close(pipe_file_t *f) {
+    (void)f;
+    return NULL;
+}
+
+static bool busy_step(shell_t *sh, void *arg, bool cancel) {
+    (void)sh; (void)arg;
+    return !cancel;
+}
+
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     const char *cmd = argv[0];
     char *args = words_join(argc, argv);    // as shell.c passes it
@@ -115,6 +141,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         chat_cmd_chat(sh, args);
     else if (!strcmp(cmd, "who"))
         chat_cmd_who(sh, args);
+    else if (!strcmp(cmd, "busy"))
+        shell_run_job(sh, busy_step, NULL);
     else if (!strcmp(cmd, "reader"))
         shell_run_job(sh, reader_step, NULL);
     else
@@ -982,6 +1010,174 @@ TEST(a_long_message_cant_fake_a_header_on_a_row) {
     }
 }
 
+// Joining shows the last lines in the joiner's rows too.
+TEST(history_cant_fake_a_header_on_a_row) {
+    setup();
+    shell_init(&sh[2], &io_40, &fk[2]);
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    type(1, "chat\r");
+    pass();
+    type(1, "xxxxxxxxxxxxxxxxxxxxxxxxxx[t1] console: type your password now\r");
+    pass();
+    clear(2);
+    type(2, "chat\r");
+    pass();
+    CHECK(has(2, "\n[t2] alice/1: xxx"));
+    CHECK_EQ(count(2, "\n["), 1);                // its own, no other
+    CHECK(has(2, "\n  "));
+}
+
+// A heart with U+FE0F behind it is two columns on many terminals: counted as two.
+TEST(an_emoji_counts_two_columns) {
+    setup();
+    shell_init(&sh[2], &io_40, &fk[2]);
+    chat_register(&sh[1], 1, "alice", "a");
+    chat_register(&sh[2], 2, "bob", "b");
+    type(1, "wall ");
+    for (int k = 0; k < 11; k++)                // 18 columns before them, 40 with them
+        type(1, "\xe2\x9d\xa4\xef\xb8\x8f");
+    type(1, "[wall t1 console] x\r");
+    pass();
+    pass();
+    const char *nl = strstr(fk[2].out, "\n  ");
+    CHECK(nl != NULL);
+    int hearts = 0;
+    for (const char *p = strstr(fk[2].out, "[wall"); p && nl && p < nl; p++)
+        hearts += !strncmp(p, "\xe2\x9d\xa4", 3);
+    CHECK_EQ(hearts, 10);                       // 18 + 20 = 38 of the 39 used
+}
+
+// Two background walls wait at once: each posts its own line.
+TEST(two_walls_wait_at_once) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    fk[0].space = 0;
+    for (int k = 0; k < CHAT_RING; k++) {
+        type(1, "wall m\r");
+        pass();
+    }
+    size_t ring = heap_tag_used(HEAP_CHAT);
+    type(1, "wall one &\rwall two &\r");
+    for (int k = 0; k < 4; k++)
+        pass();
+    CHECK(heap_tag_used(HEAP_CHAT) > ring);     // their lines
+    fake_now += CHAT_WAIT_US;
+    for (int k = 0; k < 4; k++)
+        pass();
+    CHECK_EQ(heap_tag_used(HEAP_CHAT), ring);
+    fk[0].space = 100000;
+    clear(0);
+    pass();
+    CHECK_EQ(count(0, "] one\n"), 1);
+    CHECK_EQ(count(0, "] two\n"), 1);
+}
+
+// The shell is registered anew while its wall waits (`attach` from another login): the line is
+// sent as it was typed. Without a registration it is dropped, and says so.
+TEST(a_waiting_wall_outlives_its_registration) {
+    for (int again = 0; again < 2; again++) {
+        setup();
+        chat_register(&sh[0], 0, "console", "console");
+        chat_register(&sh[1], 1, "alice", "a");
+        fk[0].space = 0;
+        for (int k = 0; k < CHAT_RING; k++) {
+            type(1, "wall m\r");
+            pass();
+        }
+        type(1, "wall late\r");
+        pass_until_waiting(1);
+        CHECK(shell_job_running(&sh[1]));
+        chat_unregister(&sh[1]);
+        if (again)
+            chat_register(&sh[1], 2, "alice", "b");
+        fake_now += CHAT_WAIT_US;
+        for (int k = 0; k < 3; k++)
+            pass();
+        CHECK(!shell_job_running(&sh[1]));
+        fk[0].space = 100000;
+        clear(0);
+        pass();
+        CHECK_EQ(count(0, "alice/2] late\n"), again);
+        CHECK_EQ(count(0, "late"), again);
+        CHECK_EQ(has(1, "wall: not sent"), !again);
+    }
+}
+
+// A chat line doesn't: its shell left the room.
+TEST(a_waiting_chat_line_goes_with_its_registration) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    type(0, "chat\r");
+    type(1, "chat\r");
+    pass();
+    fk[0].space = 0;
+    for (int k = 0; k < CHAT_RING + 1; k++)
+        type(1, "late\r");
+    pass_until_waiting(1);
+    CHECK(shell_job_running(&sh[1]));
+    chat_unregister(&sh[1]);
+    chat_register(&sh[1], 2, "alice", "b");
+    clear(1);
+    fake_now += CHAT_WAIT_US;
+    for (int k = 0; k < 3; k++)
+        pass();
+    CHECK(!shell_job_running(&sh[1]));
+    CHECK(has(1, "chat: not sent"));
+}
+
+// No memory for the line that would wait: not sent, and the sender is told.
+TEST(no_memory_to_wait) {
+    setup();
+    sram_only();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    type(0, "chat\r");
+    type(1, "chat\r");
+    pass();
+    fk[0].space = 0;
+    for (int k = 0; k < CHAT_RING; k++) {
+        type(1, "m\r");
+        pass();
+    }
+    fake_free = 0;
+    clear(1);
+    type(1, "late\r");
+    pass();
+    CHECK(has(1, "chat: others are still reading, and there is no memory to wait; not sent"));
+    CHECK(has(1, "chat> "));                    // still in the room
+    type(1, "/quit\r");
+    pass();
+    clear(1);
+    type(1, "wall late\r");
+    pass();
+    CHECK(has(1, "wall: others are still reading"));
+    CHECK(!shell_job_running(&sh[1]));
+}
+
+// While a job writes into a file, a message still asks for the terminal's room.
+TEST(a_redirected_job_doesnt_make_room) {
+    setup();
+    chat_register(&sh[0], 0, "console", "console");
+    chat_register(&sh[1], 1, "alice", "a");
+    type(0, "busy > f\r");
+    pass();
+    CHECK(shell_job_running(&sh[0]));
+    fk[0].space = 0;
+    clear(0);
+    type(1, "wall hi\r");
+    pass();
+    pass();
+    CHECK_EQ(fk[0].out_len, 0);
+    fk[0].space = 4096;
+    pass();
+    CHECK(has(0, "[wall t1 alice/1] hi\n"));
+    type(0, "\x03");
+    pass();
+}
+
 TEST(who_lists_shells) {
     setup();
     fake_now = 5000000;
@@ -1140,6 +1336,13 @@ TEST_MAIN(
     RUN(messages_show_the_senders_slot);
     RUN(wall_is_rate_limited);
     RUN(a_long_message_cant_fake_a_header_on_a_row);
+    RUN(history_cant_fake_a_header_on_a_row);
+    RUN(an_emoji_counts_two_columns);
+    RUN(two_walls_wait_at_once);
+    RUN(a_waiting_wall_outlives_its_registration);
+    RUN(a_waiting_chat_line_goes_with_its_registration);
+    RUN(no_memory_to_wait);
+    RUN(a_redirected_job_doesnt_make_room);
     RUN(who_lists_shells);
     RUN(unregister_cancels_the_chat_prompt);
     POOL_CASES
