@@ -161,13 +161,14 @@ Protection on core 1 is worth nothing if core 0 can be asked to do the damage.
 
 ## 4. The double coprocessor
 
-Lua's numbers with a fraction are doubles, and the chip's coprocessor makes them 3 to 7 times faster than software. Scripts have it, programs don't.
+Lua's numbers with a fraction are doubles, and the chip's coprocessor makes them 3 to 7 times faster than software. Scripts had it first; programs have it too since 2026-12-31 (#2104).
 
-- **Access changes with the turn:** open for a script, closed for a program. It is one register write on the way in.
-- **Its state** is 24 bytes, and a script can be interrupted in the middle of an operation. It is saved and restored together with the variables, by the same `loaded`, so only between two scripts. The SDK does
+- **Access changes with the turn:** open for scripts and programs, closed for what else runs in a place (unpacking). It is one register write on the way in.
+- **Its state** is 24 bytes, and a script can be interrupted in the middle of an operation. It is saved and restored when another one that has it gets its turn, whether script or program. Whose state is in it is noted apart from whose variables are in place (`computes` and `loaded` in `core1_turns.c`), so between a script and a program no variables are copied. The SDK does
   this for an interrupt that uses doubles, half-done operations included, but not as functions one can call. We write our own with the same six instructions (`double_fma_dcp.S`).
 - **Privileged code on core 1 must not compute with doubles.** A check after each link holds the runner's files to that today (`cmake/core1-doubles.cmake`). The turns and the programs' runner now run between a script's turns, so they join its list: `core1_turns.c`, `run_core1.c`, `run_call.c`.
-- **A new script** gets zeros, as today.
+- **A new script or program** gets zeros, and nothing starts with the coprocessor open and no room for its state (`core1_place_start()`).
+- **The remains of an operation** stay in it between turns while its owner is noted. So privileged code that computes doubles would have to save the owner's state first and note that nobody's is in it: else that owner could read what it left.
 
 ## 5. Memory, and how many
 

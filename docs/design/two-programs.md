@@ -179,7 +179,7 @@ What keeps a program from SOS keeps it from the other one:
 
 - **Memory:** only its own two regions are open to it. The other's memory is as closed as core 0's.
 - **Registers:** all are its own or cleared: the general ones, floating point, the flags, the stack limit. Step 1's test (`dirty`) looks at them after an end; here it has to run *between* two calls of the other.
-- **Coprocessors** stay closed for both, so there is nothing to switch.
+- **Coprocessors** stay closed for both, so there is nothing to switch. (Since 2026-12-31 the one for doubles is open to programs, and its state is switched: scripts-beside-programs.md §4.)
 - **What can be seen:** how fast the other one runs, from its own waits. The two share the flash and PSRAM cache, so one can measure the other. This isn't defended against.
 
 ## 7. Steps

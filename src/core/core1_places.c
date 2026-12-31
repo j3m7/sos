@@ -236,7 +236,7 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
         if (!take_clear(want, &shared[i].mem))
             break;
         core1_place[i].held = &shared[i];
-        core1_place[i].kept = NULL;     // the last one's
+        core1_place[i].kept = core1_place[i].doubles_kept = NULL;   // the last one's
         return &core1_place[i];
     }
     core1_memory_give();                // the stack, if it was taken for this one
@@ -304,6 +304,8 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job) {
     core1_held_t *h = p->held;
     if (core1_kind() && (!core1_places_on() || leaving || core1_stop_asked()))
         return "core 1 is still stopping what ran there: try again";    // asked since it was taken
+    if (job->kind->doubles != (p->doubles_kept != NULL))    // open without it, it would read another one's numbers
+        return "it has no room for the double coprocessor's state (a bug)";
     p->entry = job->kind->entry;
     p->stays = job->kind->stays;
     p->doubles = job->kind->doubles;

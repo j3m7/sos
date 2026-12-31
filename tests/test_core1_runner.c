@@ -224,6 +224,9 @@ static core1_place_t *begin_kind(const core1_place_kind_t *k, const char *name, 
         logged[0] = '\0';
     }
     cut[0] = '\0';
+    static uint32_t doubles[CORE1_DOUBLES_WORDS];
+    if (k->doubles)
+        p->doubles_kept = doubles;
     CHECK(!core1_place_start(p, &(core1_place_job_t){ .kind = k, .name = name, .id = next_id++, .of = cut }));
     CHECK_EQ(p->state, CORE1_START);
     CHECK(p->entry == k->entry && core1_places_on());
@@ -749,6 +752,22 @@ TEST(a_script_ends_without_a_reset_however_it_ends) {
     }
 }
 
+// Open without room for its state it would read another one's numbers; with room and closed, nobody would use that.
+TEST(the_double_coprocessor_and_the_room_for_its_state_go_together) {
+    core1_mem_want_t want = {0};
+    uint32_t words[CORE1_DOUBLES_WORDS] = {0};
+    core1_place_t *p = core1_place_take(&want);
+    const char *why = core1_place_start(p, &(core1_place_job_t){ .kind = &stays, .name = "x.lua", .id = 1, .of = cut_text });
+    CHECK(why && strstr(why, "coprocessor") && core1_place_out(p) && !core1_kind());
+    p->doubles_kept = words;
+    why = core1_place_start(p, &(core1_place_job_t){ .kind = &placed, .name = "x", .id = 1, .of = cut_text });
+    CHECK(why && strstr(why, "coprocessor") && core1_place_out(p) && !core1_kind());
+    core1_place_give(p);
+    p = core1_place_take(&want);        // the next one in it doesn't inherit the room
+    CHECK(p && !p->doubles_kept);
+    core1_place_give(p);
+}
+
 TEST(a_script_that_stops_in_its_own_time) {
     volatile bool word = false;
     core1_place_t *p = begin_kind(&stays, "x.lua", cut_text);
@@ -1006,6 +1025,7 @@ TEST_MAIN(
     RUN(how_deep_the_stack_is_used);
     RUN(a_stop_before_the_start);
     RUN(a_script_ends_without_a_reset_however_it_ends);
+    RUN(the_double_coprocessor_and_the_room_for_its_state_go_together);
     RUN(a_script_that_stops_in_its_own_time);
     RUN(boot_readies_the_ring);
     RUN(an_end_needs_no_reset);

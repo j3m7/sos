@@ -222,7 +222,7 @@ def ways():
                     if not beside:
                         one(f"sp {at} {how} plain")
                 fine(f"a stack at {at}")
-            for name in ("undefined", "bad_return", "nonsecure", "nonsecure_call", "vlstm_outside", "doubles", "pins",
+            for name in ("undefined", "bad_return", "nonsecure", "nonsecure_call", "vlstm_outside", "doubles_other", "pins",
                          "redundancy", "write 0xe0080000", "write 0xe0080004", "read 0xe0080004", "write 0xe000ed08",
                          "write 0x18000000", "read 0x14000000", "write 0x14000000"):       # the cache's upkeep, the flash past it
                 one(name)
@@ -230,7 +230,10 @@ def ways():
             out = p.run(f"{WAYS} vlstm_odd", 60)     # the architecture leaves open what it does: the next ones must be fine
             say(re.search("(?m)" + STOPPED + "|^GOT OUT$", out), f"ways vlstm_odd: {out.strip()[-110:]!r}")
             fine("vlstm_odd")
-            for name in ("vlstm", "vlstm_now", "vlldm_ones", "many", "half", "events", "masks"):
+            one("doubles_left")
+            one("doubles_new", "held")
+            fine("doubles_left")
+            for name in ("vlstm", "vlstm_now", "vlldm_ones", "many", "half", "doubles_kept", "events", "masks"):
                 one(name, "held")
             fine("those")
 

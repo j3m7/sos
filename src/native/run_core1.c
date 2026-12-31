@@ -133,12 +133,12 @@ static bool nap(core1_place_t *p, uint64_t us) {
     return came;
 }
 
-// Registers for a start at `entry` with the stack at `top`: all zero but `a`, lr and r9.
-static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back, const uint32_t a[3],
+// Registers for a start at `entry` with the stack at `top`: all zero but `a`, r0 to r3, lr and r9.
+static void begin(native_task_t *t, uint32_t entry, uint32_t top, uint32_t back, const uint32_t a[4],
                   uint32_t r9) {
     uint32_t *frame = (uint32_t *)(uintptr_t)(top - BOX_FRAME_BASIC);
     memset(frame, 0, BOX_FRAME_BASIC);
-    memcpy(frame, a, 3 * sizeof *a);
+    memcpy(frame, a, 4 * sizeof *a);
     frame[5] = back;                    // lr
     frame[6] = entry & ~1u;
     frame[7] = 1u << 24;                // Thumb
@@ -210,7 +210,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
     load_fix_t *f = (load_fix_t *)(uintptr_t)top;
     *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
-    begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[3]){ top }, 0);
+    begin(t, l->routine_at, top, (l->routine_at + fix_len()) | 1, (uint32_t[4]){ top }, 0);
     if (!go(p, t, &end))
         return end;
     if (*(uint32_t *)(uintptr_t)t->regs.psp)
@@ -218,7 +218,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     if (!clear(p, l->stack_low, l->stack_top))
         return NATIVE_STOPPED;
 
-    begin(t, l->entry, l->stack_top, 0, (uint32_t[3]){ t->argc, t->argv, t->envp }, l->table_at);
+    begin(t, l->entry, l->stack_top, 0, (uint32_t[4]){ t->argc, t->argv, t->envp, p->doubles ? SOS_HAS_DOUBLES : 0 }, l->table_at);
     for (;;) {
         if (core1_place_leaves(p))
             return NATIVE_STOPPED;
