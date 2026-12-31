@@ -71,6 +71,11 @@ struct jbd_fs {
 	bool dirty;
 };
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): whether the log has one of these
+ * blocks, as far as its place is kept (runs), or a block of its map that its
+ * inode names. */
+bool jbd_holds(const struct jbd_fs *jbd_fs, ext4_fsblk_t first, uint32_t count);
+
 struct jbd_buf {
 	uint32_t jbd_lba;
 	struct ext4_block block;

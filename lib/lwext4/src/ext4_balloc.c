@@ -208,9 +208,9 @@ int ext4_balloc_free_block(struct ext4_inode_ref *inode_ref, ext4_fsblk_t baddr)
 	struct ext4_sblock *sb = &fs->sb;
 
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): only a block of the
-	 * volume's data area can be freed; another number is damage. */
-	if (baddr <= ext4_get32(sb, first_data_block) ||
-	    baddr >= ext4_sb_get_blocks_cnt(sb))
+	 * volume's data area can be freed, and none of the log's, which are in
+	 * use as well; another number is damage. */
+	if (!ext4_fs_can_be_blocks(inode_ref, baddr, 1))
 		return EIO;
 
 	uint32_t bg_id = ext4_balloc_get_bgid_of_block(sb, baddr);
@@ -311,9 +311,7 @@ int ext4_balloc_free_blocks(struct ext4_inode_ref *inode_ref,
 	 * ext4_balloc_free_block(), the whole run inside the data area. */
 	if (count == 0)
 		return EOK;
-	if (first <= ext4_get32(sb, first_data_block) ||
-	    first >= ext4_sb_get_blocks_cnt(sb) ||
-	    count > ext4_sb_get_blocks_cnt(sb) - first)
+	if (!ext4_fs_can_be_blocks(inode_ref, first, count))
 		return EIO;
 
 	/* Compute indexes */
