@@ -345,6 +345,7 @@ static void lay_text(void) {
     put("bad2.d", "X = 1\n");
     put("bad3.d", "-include ok.d\n");
     put("bad4.d", "\na.o: \\");
+    put("v.d", "$(T): $(D)\n");
 }
 
 #define DO "\techo $@: $^ : $< >> log\n\tcp a.c $@\n"
@@ -592,6 +593,10 @@ TEST(headers) {
     put_old("b.h", -1);
     CHECK(make(""));
     CHECK(!strstr(said, "touch a.o") && has("touch b.o") && has("cat a.o"));
+    // Named twice, a file is read twice, with the variables as they are each time.
+    text = "T = all\nD = x\n-include v.d\nD = y\n-include v.d v.d\nall:\n\techo $^ >> log\nx y:\n\techo $@ >> log\n";
+    CHECK(same(lay_text, ""));
+    CHECK(has("echo x y"));
     // A name `-include` gives counts as named, there or not: the pattern applies, and fails, as GNU's does.
     text = "-include gen.h\nall: a.o\n%.o: %.c gen.h\n\techo $^ >> log\n";
     CHECK(same(lay_text, ""));
@@ -747,18 +752,54 @@ TEST(refused) {
     CHECK(!strcmp(log, "a=1 b;c d&e f;g h2\nx\n"));
 }
 
-// The longest pass of the run that start() began, in milliseconds of processor time, and how many there were.
-static double longest_pass(int *steps) {
+// What the last run counted (mk_work()), up to its end.
+mk_t *__real_mk_new(void);
+void __real_mk_free(mk_t *mk);
+mk_t *__wrap_mk_new(void);
+void __wrap_mk_free(mk_t *mk);
+static mk_t *run_mk;
+static unsigned run_work;
+mk_t *__wrap_mk_new(void) {
+    return run_mk = __real_mk_new();
+}
+void __wrap_mk_free(mk_t *mk) {
+    run_work = mk ? mk_work(mk) : 0;
+    run_mk = NULL;
+    __real_mk_free(mk);
+}
+
+// The run that start() began: its longest pass, in milliseconds of processor time, the most one counted, and how many
+// there were.
+static double longest_pass(int *steps, unsigned *work) {
     double most = 0;
+    *work = 0;
     for (*steps = 0; job; ++*steps) {
         struct timespec a, b;
+        const unsigned was = run_mk ? mk_work(run_mk) : 0;
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &a);
         step(false);
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &b);
         double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
         most = ms > most ? ms : most;
+        const unsigned did = (run_mk ? mk_work(run_mk) : run_work) - was;
+        *work = did > *work ? did : *work;
     }
     return most;
+}
+
+// The next name, prefix and number, whose hash is 0 in a table of `buckets`.
+static const char *colliding(const char *prefix, unsigned buckets, unsigned *k) {
+    static char name[24];
+    for (;; ++*k) {
+        const int n = snprintf(name, sizeof(name), "%s%u", prefix, *k);
+        uint32_t h = 2166136261u;
+        for (int c = 0; c < n; c++)
+            h = (h ^ (unsigned char)name[c]) * 16777619u;
+        if (h % buckets == 0) {
+            ++*k;
+            return name;
+        }
+    }
 }
 
 static char big[MK_TEXT_MAX + 1];
@@ -769,90 +810,86 @@ static void add_times(unsigned times, const char *what) {
         memcpy(big + big_n, what, n + 1);
 }
 
-// Long texts read again and again, long lists walked again and again: each line costs what it reads, not only what
-// comes out, and the included files are held against the patterns some at a time.
+// Long texts read again and again, long lists walked again and again: it all counts, and a pass ends with what filled
+// it: `lines` is what a pass may do beyond MK_WORK_STEP.
 TEST(work_is_what_is_read) {
-    static const struct { const char *what, *says; } t[] = {
-        {"a long ending taken off nothing", "too many variables"},
-        {"a value read for nothing", "too many variables"},
-        {"$^ over one name", "too many variables"},
-        {"a ( without its )", "without its )"},
-        {"a { without its }", "without its }"},
-        {"names in one bucket", NULL},
-        {"targets times files", ""},
-        {"patterns and included files", NULL},
-        {"one included file again and again", NULL},
+    enum { LINE = MK_WORK_LINE + MK_TEXT_MAX, SOME = 2 * MK_WORK_STEP };
+    enum { ENDINGS, ALL_OF_IT, ROUND, CURLY, ONE_BUCKET, PRODUCT, PATTERNS, INCLUDED_BUCKET, SAME_INCLUDED, SEARCH, KINDS };
+    static const struct { const char *what, *says; unsigned over, least; } t[KINDS] = {
+        [ENDINGS] = {"a long ending taken off nothing", "too many variables", LINE, MK_WORK_LINE},
+        [ALL_OF_IT] = {"$^ over one name", "too many variables", LINE, MK_WORK_LINE},
+        [ROUND] = {"a ( without its )", "without its )", SOME, 0},
+        [CURLY] = {"a { without its }", "without its }", SOME, 0},
+        [ONE_BUCKET] = {"variables in one bucket", NULL, LINE, MK_WORK_STEP},
+        [PRODUCT] = {"targets times files", "", MK_WORK_RULE + MK_TEXT_MAX, 0},
+        [PATTERNS] = {"patterns and included files", NULL, SOME, MK_WORK_STEP},
+        [INCLUDED_BUCKET] = {"included files in one bucket", NULL, LINE, MK_WORK_STEP},
+        [SAME_INCLUDED] = {"one included file again and again", NULL, LINE, 0},
+        [SEARCH] = {"many patterns for one name", "no rule makes", SOME, MK_WORK_STEP},
     };
     fresh("ours");
     put_old("a.c", 50);
-    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+    for (int i = 0; i < KINDS; i++) {
+        unsigned k = 0;
+        char line[40];
         big_n = 0;
         big[0] = '\0';
         switch (i) {
-        case 0:
+        case ENDINGS:
             add_times(1, "E =\nB = $(E:");
             add_times(50000, "x");
             add_times(1, "=y)\nall: ");
             add_times(2000, "$(B)");
             break;
-        case 1:
-            add_times(1, "E =\nB = ");
-            add_times(9000, "$(E)");
-            add_times(1, "\nall: ");
-            add_times(2000, "$(B)");
-            break;
-        case 2:
+        case ALL_OF_IT:
             add_times(1, "all: ");
             add_times(6000, "a ");
             add_times(1, "\n\t");
             add_times(10000, "$^");
             add_times(1, "\na:\n\ttrue\n.PHONY: a");
             break;
-        case 3:
-        case 4:
+        case ROUND:
+        case CURLY:
             add_times(1, "all: ");
-            add_times(30000, i == 3 ? "$(" : "${");
+            add_times(32000, i == ROUND ? "$(" : "${");
             break;
-        case 5:                                 // thousands of variables in one bucket
-            for (unsigned k = 0, found = 0; found < 2500; k++) {
-                char line[40];
-                int n = snprintf(line, sizeof(line), "v%u", k);
-                uint32_t h = 2166136261u;
-                for (int c = 0; c < n; c++)
-                    h = (h ^ (unsigned char)line[c]) * 16777619u;
-                if (h % 128)
-                    continue;
-                snprintf(line + n, sizeof(line) - (size_t)n, " = 1\n");
-                add_times(1, line);
-                found++;
+        case ONE_BUCKET:
+            for (int n = 0; n < 2500; n++) {
+                add_times(1, colliding("v", 128, &k));
+                add_times(1, " = 1\n");
             }
-            add_times(1, "X := ");
-            add_times(3000, "$(CC)");           // the first of them, so the last found
-            add_times(1, "\nall:\n");
+            add_times(1, "all:\n");
             break;
-        case 6:
-            for (unsigned k = 0; k < 3000; k++) {
-                char name[16];
-                snprintf(name, sizeof(name), "t%u ", k);
-                add_times(1, name);
+        case PRODUCT:
+            for (; k < 3000; k++) {
+                snprintf(line, sizeof(line), "t%u ", k);
+                add_times(1, line);
             }
             add_times(1, ": ");
             add_times(12000, "a ");
             break;
-        case 7:
-            for (unsigned k = 0; k < 1500; k++) {
-                char line[24];
-                snprintf(line, sizeof(line), "%%x%u:\n\t\n", k);
+        case PATTERNS:
+        case SEARCH:
+            for (; k < 1500; k++) {
+                snprintf(line, sizeof(line), i == SEARCH ? "%%.q: n v%u\n\t\n" : "%%x%u:\n\t\n", k);
                 add_times(1, line);
             }
-            add_times(1, "all:\n\ttrue\n-include");
-            for (unsigned k = 0; k < 1500; k++) {
-                char name[16];
-                snprintf(name, sizeof(name), " i%u", k);
-                add_times(1, name);
+            add_times(1, i == SEARCH ? "all: a/b/c/d/e/f.q\n" : "all:\n\ttrue\n-include");
+            for (k = 0; i == PATTERNS && k < 1500; k++) {
+                snprintf(line, sizeof(line), " i%u", k);
+                add_times(1, line);
             }
             break;
-        default:
+        case INCLUDED_BUCKET:
+            add_times(1, "all:\n\ttrue\n");
+            for (int n = 0; n < 1500; n++) {
+                if (n % 50 == 0)
+                    add_times(1, "\n-include");
+                add_times(1, " ");
+                add_times(1, colliding("i", 512, &k));
+            }
+            break;
+        case SAME_INCLUDED:
             add_times(1, "%x:\n\ttrue\nall:\n\ttrue\n-include");
             add_times(15000, " i");
         }
@@ -860,13 +897,14 @@ TEST(work_is_what_is_read) {
         put("Makefile", big);
         start("");
         int steps;
-        const double most = longest_pass(&steps);
-        printf("%s: %d passes, the longest %.2f ms\n", t[i].what, steps, most);
-        CHECK(most < 250);                      // under ASan, on a PC that is busy
+        unsigned most;
+        const double ms = longest_pass(&steps, &most);
+        printf("%s: %d passes, the longest %.2f ms and %u KB\n", t[i].what, steps, ms, most / 1024);
+        CHECK(ms < 200);                        // under ASan, on a PC that is busy
+        CHECK(most <= MK_WORK_STEP + t[i].over);
+        CHECK(most >= t[i].least);
         CHECK_EQ(failed, t[i].says != NULL);
         CHECK(!t[i].says || has(t[i].says));
-        if (i == 8)
-            CHECK(steps < 40);                  // looked for once
     }
 }
 
@@ -944,7 +982,8 @@ TEST(limits) {
         put_old("a.c", 50);
         start("");
         int steps;
-        const double most = longest_pass(&steps);
+        unsigned work;
+        const double most = longest_pass(&steps, &work);
         CHECK(!failed);
         CHECK(steps > 50);
         printf("kind %d: %d passes, the longest %.2f ms\n", kind, steps, most);

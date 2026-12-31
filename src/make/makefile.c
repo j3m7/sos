@@ -14,8 +14,7 @@
 #define CHUNK 4096u
 #define BUCKETS 128u
 #define FILE_BUCKETS 512u
-#define WORK_NODE 16u                   // a step through a list, in bytes of mk_work()
-#define WORK_VAR 1024u                  // a variable: `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
+#define WORK_VAR 1024u                  // a variable, in bytes of mk_work(): `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
 #define READ_LINES 32                   // lines read in one pass
 
 typedef struct chunk {
@@ -43,6 +42,7 @@ struct mk {
     char *out;                          // what is being expanded
     size_t out_len, out_cap;
     unsigned work, line_work;           // mk_work(), and where this line's began
+    unsigned line_most;                 // ... and how much it may be
     unsigned mark;
     char *in, *stop;                    // the text still to be read
     unsigned next_line;
@@ -153,14 +153,23 @@ static bool blank(char c) {
     return c == ' ' || c == '\t';
 }
 
-// Every loop over text or a list that a Makefile makes longer counts here, before it runs where it can.
+// Loops over text or a list that a Makefile makes longer count here, before they run where they can.
 static bool work(mk_t *mk, size_t n) {
     mk->work += (unsigned)n;
-    return mk->work - mk->line_work <= MK_WORK_LINE || fail(mk, "too many variables and names for one line");
+    return mk->work - mk->line_work <= mk->line_most || fail(mk, "too many variables and names for one line");
+}
+
+static void work_from_here(mk_t *mk, unsigned most) {
+    mk->line_work = mk->work;
+    mk->line_most = most;
 }
 
 unsigned mk_work(const mk_t *mk) {
     return mk->work;
+}
+
+void mk_worked(mk_t *mk, size_t n) {
+    mk->work += (unsigned)n;
 }
 
 static bool put(mk_t *mk, const char *s, size_t n) {
@@ -189,7 +198,7 @@ static bool put(mk_t *mk, const char *s, size_t n) {
 static var_t *var_find(mk_t *mk, const char *name, size_t n, uint32_t hash) {
     mk->work += (unsigned)n;
     for (var_t *v = mk->vars[hash % BUCKETS]; v; v = v->next) {
-        mk->work += WORK_NODE;
+        mk->work += MK_WORK_NODE;
         if (v->hash != hash || v->name_n != n)
             continue;
         mk->work += (unsigned)n;
@@ -212,7 +221,7 @@ static bool automatic(mk_t *mk, char c) {
     for (const mk_dep_t *d = first; d; d = d->next) {
         if (c == '<')
             return put(mk, d->file->name, strlen(d->file->name));
-        if (!work(mk, WORK_NODE))
+        if (!work(mk, MK_WORK_NODE))
             return false;
         if (d->file->mark == mk->mark)
             continue;
@@ -325,7 +334,7 @@ static bool expand(mk_t *mk, const char *s, size_t n, unsigned depth) {
 
 static char *expanded(mk_t *mk, const char *s, size_t n) {
     mk->out_len = 0;
-    mk->line_work = mk->work;
+    work_from_here(mk, MK_WORK_LINE);
     return put(mk, "", 0) && expand(mk, s, n, 0) ? mk->out : NULL;
 }
 
@@ -416,7 +425,7 @@ static const char *plain_name(const char *name) {
 static mk_file_t *file_find(mk_t *mk, const char *name, size_t n, uint32_t hash) {
     mk->work += (unsigned)n;
     for (mk_file_t *f = mk->hash[hash % FILE_BUCKETS]; f; f = f->hash_next) {
-        mk->work += WORK_NODE;
+        mk->work += MK_WORK_NODE;
         if (f->hash != hash)
             continue;
         mk->work += (unsigned)n;
@@ -472,9 +481,10 @@ static bool stem_of(const mk_pattern_t *p, const char *part, size_t *stem) {
     return true;
 }
 
-size_t mk_stem(const mk_pattern_t *p, const char *name) {
+size_t mk_stem(mk_t *mk, const mk_pattern_t *p, const char *name) {
     const char *part = matched_part(p, name);
     size_t n;
+    mk->work += (unsigned)(2 * MK_WORK_NODE + (size_t)(part - name) + strlen(part));
     // Nothing for the % is a fit only with a directory before it, as GNU make has it.
     return stem_of(p, part, &n) ? n + (size_t)(part - name) : 0;
 }
@@ -498,7 +508,7 @@ bool mk_dep_name(const mk_pattern_t *p, const mk_name_t *dep, const char *name, 
 
 static bool add_dep(mk_t *mk, mk_dep_t ***end, const char *name) {
     mk_dep_t *d = keep(mk, sizeof(*d));
-    if (!d || !(d->file = mk_file(mk, name)) || !work(mk, WORK_NODE))
+    if (!d || !(d->file = mk_file(mk, name)) || !work(mk, MK_WORK_NODE))
         return false;
     **end = d;
     *end = &d->next;
@@ -508,7 +518,7 @@ static bool add_dep(mk_t *mk, mk_dep_t ***end, const char *name) {
 bool mk_apply(mk_t *mk, const mk_pattern_t *p, mk_file_t *f) {
     char name[MK_NAME_MAX + 1];
     mk_dep_t *deps = NULL, **end = &deps;
-    mk->line_work = mk->work;
+    work_from_here(mk, MK_WORK_RULE);
     for (const mk_name_t *d = p->deps; d; d = d->next) {
         mk->line = p->line;
         if (!mk_dep_name(p, d, f->name, name, sizeof(name)))
@@ -557,7 +567,7 @@ static bool names(mk_t *mk, char *text, mk_name_t **list) {
         // `.d` files name the same headers again and again: one text for all.
         const mk_file_t *f = mk_find(mk, name);
         *w = (mk_name_t){.text = f ? f->name : keep_text(mk, name, strlen(name))};
-        if (!w->text || !work(mk, WORK_NODE + n))
+        if (!w->text || !work(mk, MK_WORK_NODE + n))
             return false;
         *list = w;
         list = &w->next;
@@ -582,10 +592,10 @@ static bool record_pattern(mk_t *mk) {
         return fail(mk, "a pattern rule without a recipe");
     for (const mk_pattern_t *q = mk->patterns; q; q = q->next) {
         const mk_name_t *a = q->deps, *b = mk->deps;
-        if (!work(mk, WORK_NODE))
+        if (!work(mk, MK_WORK_NODE))
             return false;
         while (a && b && !strcmp(a->text, b->text)) {
-            if (!work(mk, WORK_NODE + strlen(a->text)))
+            if (!work(mk, MK_WORK_NODE + strlen(a->text)))
                 return false;
             a = a->next, b = b->next;
         }
@@ -647,7 +657,7 @@ static bool record(mk_t *mk) {
     if (!mk->rule || !mk->targets)              // (a rule has a target: read_rule())
         return true;
     mk->rule = false;
-    mk->line_work = mk->work;
+    work_from_here(mk, MK_WORK_RULE);
     unsigned at = mk->line;
     mk->line = mk->rule_line;                   // what is wrong is the rule
     bool pattern = false, plain = false;
@@ -666,7 +676,7 @@ static bool record(mk_t *mk) {
             return fail(mk, ".PHONY stands alone, without a recipe");
         for (const mk_name_t *d = mk->deps; d; d = d->next) {
             mk_file_t *f = mk_file(mk, d->text);
-            if (!f || !work(mk, WORK_NODE))
+            if (!f || !work(mk, MK_WORK_NODE))
                 return false;
             f->phony = f->target = f->mentioned = true;
         }
@@ -752,22 +762,13 @@ static bool read_include(mk_t *mk, char *text) {
     mk_name_t *list;
     if (!s || !names(mk, s, &list))
         return false;
-    for (mk_name_t **p = &list; *p;) {
-        mk_name_t *w = *p;
+    for (const mk_name_t *w = list; w; w = w->next) {
         if (strchr(w->text, '%'))
             return fail(mk, "%.40s: a %% in a file's name", w->text);
         mk_file_t *f = mk_file(mk, w->text);
-        if (!f || !work(mk, WORK_NODE))
+        if (!f || !work(mk, MK_WORK_NODE))
             return false;
         f->mentioned = true;                    // there or not
-        if (f->included) {                      // once is enough: it holds nothing but rules without a recipe
-            *p = w->next;
-            w->next = mk->spare;
-            mk->spare = w;
-            continue;
-        }
-        f->included = true;
-        p = &w->next;
     }
     if (!list)
         return true;
