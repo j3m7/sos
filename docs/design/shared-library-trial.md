@@ -61,6 +61,8 @@ All of this together, for programs that run at the same time:
   names. It saves with the second copy already, most for large programs.
 - Constants with addresses in them stay per copy and are counted as shared here, so the real gain is a little smaller. The program's own
   writable data isn't in the sums; it is the same in all three.
+- **It would break a rule of §4**, that nothing a user controls goes into a shared part, unless only programs in root's directories are shared. That
+  covers the installed ones; a user's own program would keep a copy for each start.
 - Whether programs are started twice, by two users or in two sessions, is what decides its worth.
 
 ## 3. The files
