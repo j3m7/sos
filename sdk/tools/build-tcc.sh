@@ -26,7 +26,7 @@ if [[ -d $sdk/tinycc ]]; then
     git -c user.name=sos -c user.email=sos@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m "the sources"
 else
     cd "$dir"
-    git fetch -q --depth 1 https://github.com/j3m7/tinycc "$commit"
+    git fetch -q --depth 1 https://github.com/j3m7/tinycc-matgla "$commit"
     git checkout -q --detach FETCH_HEAD
     [[ $(git rev-parse HEAD) == "$commit" ]]
     for p in "$patches"/*.patch; do
