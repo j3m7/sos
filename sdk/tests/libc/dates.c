@@ -94,7 +94,7 @@ static void written(void) {
 
 static void read_back(void) {
     static const char *const in[][2] = { { "2026-12-30 21:07:59", "%Y-%m-%d %H:%M:%S" }, { "30 Dec 2026", "%d %b %Y" }, { "Wednesday, 30-December-26", "%A, %d-%B-%y" },
-        { "12/30/26 09:07 PM", "%D %I:%M %p" }, { "2026-13-01", "%Y-%m-%d" }, { "24:00", "%R" }, { "99", "%y" }, { "68", "%y" }, { "x", "%d" }, { "100%", "100%%" } };
+        { "12/30/26 09:07 PM", "%D %I:%M %p" }, { "2026-13-01", "%Y-%m-%d" }, { "24:00", "%R" }, { "99", "%y" }, { "68", "%y" }, { "x", "%d" }, { "2026-12-30 PST rest", "%F %Z rest" }, { "100%", "100%%" } };
     for (size_t i = 0; i < sizeof in / sizeof in[0]; i++) {
         struct tm d = { 0 };
         const char *end = strptime(in[i][0], in[i][1], &d);

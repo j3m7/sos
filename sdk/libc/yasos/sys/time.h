@@ -3,8 +3,8 @@
 #include <sys/types.h>
 
 /* tv_sec is spelled time_t and tv_usec suseconds_t, as POSIX has them, so the
-   two can never drift apart from time_t again (sys/types.h says why that
-   mattered). Both are `long` today. */
+   two can never drift apart from time_t again (SOS: 64 bits;
+   the microseconds are a `long`). */
 typedef struct timeval {
   time_t tv_sec;
   suseconds_t tv_usec;

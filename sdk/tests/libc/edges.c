@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define END ((char *)0x11100000)    // where tools/run.py's memory ends
@@ -124,6 +125,29 @@ int main(void) {
     free(full);
     printf(" %d", remove("big"));
     printf(" %d\n", access("big", F_OK));
+
+    static const int E[] = { 0, ENOENT, EBADF, ENAMETOOLONG, ENOSYS, ENOTEMPTY, EOVERFLOW, ESTALE, 12345 };
+    for (int i = 0; i < 9; i++)
+        printf("%s. ", strerror(E[i]));
+    printf("\n");
+
+    // strptime() and strftime() with a zone's name, which glibc ignores in the first and believes in the second.
+    setenv("TZ", "IST-1GMT0,M10.5.0,M3.5.0/1", 1);
+    static const char *const Z[] = { "IST", "GMT", "UTC", "IS" };
+    struct tm t = { .tm_mday = 1 };
+    for (int i = 0; i < 4; i++) {
+        t.tm_isdst = 7;
+        const char *end = strptime(Z[i], "%Z", &t);
+        printf("%d %d ", t.tm_isdst, end && !*end);
+    }
+    time_t summer = 1782907200, winter = 1767268800;
+    printf("%s ", localtime(&summer)->tm_zone);
+    printf("%s ", localtime(&winter)->tm_zone);
+    t.tm_zone = "mine";
+    t.tm_isdst = 0;
+    printf("%d", (int)strftime(d, sizeof d, "%Z", &t));
+    setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);              // another zone while the program runs
+    printf(" %s\n", localtime(&summer)->tm_zone);
 
     // Four bytes with no NUL and nothing behind them: nothing more is read. This overwrites the arguments.
     char *end = END - 4;

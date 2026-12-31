@@ -30,7 +30,9 @@ struct tm {
 #include <sys/yasc/time.h>
 
 time_t time(time_t *timep);
+struct __locale_struct;
 size_t strftime(char *s, size_t len, const char *fmt, const struct tm *tm) __yl_nonnull(3, 4);
+size_t strftime_l(char *s, size_t len, const char *fmt, const struct tm *tm, struct __locale_struct *locale) __yl_nonnull(3, 4);
 struct tm *localtime(const time_t *timep) __yl_nonnull(1);
 struct tm *localtime_r(const time_t *timer, struct tm *result) __yl_nonnull(1, 2);
 struct tm *gmtime(const time_t *timep) __yl_nonnull(1);

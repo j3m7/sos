@@ -39,8 +39,8 @@ void tzset(void) {
 // The zone at `t`, UTC or, with `local`, what a clock there showed. *other: the offset at the zone's other time.
 void __secs_to_zone(long long t, int local, int *dst, long *offset, long *other, const char **name) {
     tzset();
-    // A local time is daylight saving time if it is so read as such: the hour that is there twice is the first one, and
-    // one the clock skips goes on into the next, as with glibc.
+    // A local time is daylight saving time if it is so read as such. With clocks put forward for it: the hour that is there
+    // twice is the first one, and one the clock skips goes on into the next. Where they are put back for it (Ireland), the other.
     tzrule_local_t l = tzrule_at(&zone, local && daylight ? t - zone.dst_off : t);
     if (local && !l.dst)
         l.offset = zone.std_off, l.abbr = zone.std;

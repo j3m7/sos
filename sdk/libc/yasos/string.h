@@ -11,6 +11,8 @@
 /* yasc's reading of the results that may be null (sys/_attrs.h) */
 #include <sys/yasc/string.h>
 
+struct __locale_struct;
+
 void *memcpy(void *dst, const void *src, size_t n);
 void *mempcpy(void *dst, const void *src, size_t n);
 void *memccpy(void *dst, const void *src, int c, size_t n);
@@ -43,6 +45,10 @@ char *strtok_r(char *str, const char *delimiters, char **saveptr) __yl_nonnull(2
 char *strerror(int errnum);
 int strcoll(const char *a, const char *b) __yl_nonnull(1, 2);
 size_t strxfrm(char *dst, const char *src, size_t n);
+// SOS: locale_t is a struct __locale_struct *.
+char *strerror_l(int errnum, struct __locale_struct *locale);
+int strcoll_l(const char *a, const char *b, struct __locale_struct *locale) __yl_nonnull(1, 2);
+size_t strxfrm_l(char *dst, const char *src, size_t n, struct __locale_struct *locale);
 char *stpcpy(char *dst, const char *src) __yl_nonnull(1, 2);
 char *stpncpy(char *dst, const char *src, size_t n);
 

@@ -167,7 +167,7 @@ static void by_address(void) {
     printf(" %s %d %d\n", d, d[4], d[5]);
     static const int E[] = {ENAMETOOLONG, ENOSYS, ENOTEMPTY, EOVERFLOW, ESTALE};
     for (int i = 0; i < 5; i++)
-        printf("%s. ", strerror(E[i]));
+        printf("%d ", strerror(E[i])[0] != 0 && strcmp(strerror(E[i]), strerror(12345)));   // the words are musl's: edges.c
     printf("\n%d %d\n", CHAR_MIN, CHAR_MAX);
     srandom(1);
     long a = random();

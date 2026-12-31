@@ -432,7 +432,8 @@ static void pause_us(uint64_t us) { call(SOS_CALL_SLEEP, (int)(uint32_t)us, (int
 int nanosleep(struct timespec *want, struct timespec *left) {
     if (want->tv_sec < 0 || want->tv_nsec < 0 || want->tv_nsec > 999999999)
         return result(-EINVAL);
-    pause_us((uint64_t)want->tv_sec * 1000000 + (uint32_t)(want->tv_nsec + 999) / 1000);
+    long long s = want->tv_sec < 1LL << 40 ? want->tv_sec : 1LL << 40;      // 35,000 years do, and don't overflow
+    pause_us((uint64_t)s * 1000000 + (uint32_t)(want->tv_nsec + 999) / 1000);
     if (left)
         left->tv_sec = left->tv_nsec = 0;
     return 0;
