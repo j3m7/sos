@@ -158,6 +158,13 @@ copy B:       | table, variables | heap ... | stack | arguments |
 - **The reference is a field of the program's record** and is given back together with the program's memory (`core1_place_give()`), never by a mechanism beside it. A second release does nothing.
 - **Whoever waits for a part begins again when its loading ends without success.** Nobody goes on with half a part.
 
+**Nothing here takes core 1 for granted** (the user, 2026-12-31: core 0's idle time may be used one day; new code that needs core 1 says why in a comment). Two copies of one program may run at the same moment, one on each core:
+- The routine has no data of its own, and all the loader knows is in the program's record and memory. Both cores see flash and PSRAM through one cache, so both see the same code.
+- **Only core 0's main loop takes and gives references,** wherever the program runs. A program on core 0 never does it itself.
+- A part goes only after the memory of its last program has been given back, so a copy that still runs on the other core keeps it.
+- The allocator's state is in each program's data.
+- What knows core 1 is the code for turns, not the sharing: whose table is loaded, and whose turn it is (`core1_turns.c`, `core1_place_table()` with it). For core 0 there would be one of each per core.
+
 **The safety rules stay as they are:** only programs in root's directories, nothing a user controls in a shared part (no byte, no place, no size), and the privileged part reads no symbol and no relocation.
 
 ## 6. Steps
