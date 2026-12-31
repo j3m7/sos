@@ -11,7 +11,7 @@
 // Rules, a subset of POSIX sh word splitting:
 // - Words are separated by one or more spaces.
 // - '...': everything up to the next ' is literal, including ", \, |, > and spaces.
-// - "...": literal, except that \" is " and \\ is \; any other backslash is kept as it is.
+// - "...": literal, except that \" is ", \\ is \ and \$? is $?; any other backslash is kept as it is.
 // - \x outside quotes: x is literal, whatever it is (a space, a quote, |, >, \).
 // - |, >, >>, 2>, 2>> and 2>&1 outside quotes are operators, the last three where a word would start. They end the word before them and need no spaces
 //   ("a|b" is a, |, b); ">>" is one operator, ">>>" is ">>" then ">".
@@ -26,7 +26,7 @@
 // - What sh would take for an operator that isn't here is an error, not a word: ;, &&, ||, <, >&, a
 //   number right before > (but 2, above), and a & that isn't the line's last byte with a space before it
 //   (words_unsupported()). As words they would be arguments: `rm a && cp b c` would delete b and c.
-// - Nothing else is special: no variables, #, backquotes or $(...).
+// - Nothing else is special: no variables (but $?, words_put_status()), #, backquotes or $(...).
 // - An unmatched quote, a line ending in an unescaped backslash, or a 33rd word is an error.
 
 #include <stdbool.h>
@@ -109,6 +109,11 @@ bool words_next_part(const char *line, size_t *at, char *part, size_t size);
 // open quote, what words_unsupported() refuses but ;, && and ||, and what would make parts of a line that
 // sh reads as one thing: ( and ), and {, }, !, `if`, `for`, `test` and their like where a command starts.
 const char *words_list_check(const char *line);
+
+// Puts `status` in the place of every $? in `line` (`size` bytes) that is outside '...' and not after a
+// backslash; before the split, so that its ? is no pattern. Before a > the number is quoted, or it would
+// be taken for a stream's (`echo $?>f`). False: no room; `line` is as it was.
+bool words_put_status(char *line, size_t size, unsigned status);
 
 // Split `line` in place. Returns NULL, or why not: words_unsupported()'s texts (`line` is as it
 // was then), "unmatched quote", "line ends in \", "too many words". `line` is

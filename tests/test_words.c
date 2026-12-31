@@ -509,7 +509,42 @@ TEST(what_a_list_may_be) {
     }
 }
 
+TEST(puts_the_status_in_a_line) {
+    static const struct { const char *line, *with; } t[] = {
+        {"echo $?", "echo 7"}, {"$?", "7"}, {"echo a$?b $?", "echo a7b 7"}, {"echo \"was $?.\"", "echo \"was 7.\""},
+        {"echo '$?'", "echo '$?'"}, {"echo \\$?", "echo \\$?"}, {"echo \"\\$?\"", "echo \"\\$?\""},
+        {"echo \\\\$?", "echo \\\\7"}, {"echo \"it's $?\"", "echo \"it's 7\""}, {"echo 'a \"'$?'\" b'", "echo 'a \"'7'\" b'"},
+        {"echo $?>f", "echo '7'>f"}, {"echo 1$?>>f", "echo 1'7'>>f"}, {"echo $? > f", "echo 7 > f"}, {"echo \"$?>\"", "echo \"7>\""},
+        {"echo $?>f $?", "echo '7'>f 7"}, {"echo $ ? $a $$ $", "echo $ ? $a $$ $"}, {"echo $$?", "echo $7"}, {"echo $??", "echo 7?"},
+        {"", ""}, {"echo \\", "echo \\"}, {"echo '$?", "echo '$?"},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        char line[64];
+        snprintf(line, sizeof(line), "%s", t[i].line);
+        CHECK(words_put_status(line, sizeof(line), 7));
+        if (strcmp(line, t[i].with))
+            fprintf(stderr, "  %s -> %s\n", t[i].line, line);
+        CHECK(!strcmp(line, t[i].with));
+        const size_t n = strlen(t[i].with) + 1;         // to the byte, and not one less
+        snprintf(line, sizeof(line), "%s", t[i].line);
+        CHECK(words_put_status(line, n > strlen(t[i].line) ? n : sizeof(line), 7));
+        if (n > strlen(t[i].line) + 1) {
+            snprintf(line, sizeof(line), "%s", t[i].line);
+            CHECK(!words_put_status(line, n - 1, 7) && !strcmp(line, t[i].line));
+        }
+    }
+    char line[16] = "a $? $?";
+    CHECK(words_put_status(line, sizeof(line), 127) && !strcmp(line, "a 127 127"));
+    snprintf(line, sizeof(line), "a $? $?");
+    CHECK(!words_put_status(line, 9, 127) && !strcmp(line, "a $? $?"));
+    words_t w;                                          // the characters, where they are quoted
+    char esc[] = "echo \"\\$?\" '$?' \\$? \"\\$a\"";
+    CHECK(!words_split(esc, &w) && w.n == 5 && !strcmp(w.v[1], "$?") && !strcmp(w.v[2], "$?") && !strcmp(w.v[3], "$?") &&
+          !strcmp(w.v[4], "\\$a"));
+}
+
 TEST_MAIN(
+    RUN(puts_the_status_in_a_line);
     RUN(refuses_the_operators_it_doesnt_have);
     RUN(puts_words_back_into_a_line);
     RUN(splits_every_rule);
