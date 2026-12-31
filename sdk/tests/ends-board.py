@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""How native programs and scripts end on a board (docs/design/program-end.md section 6), about 8 minutes. By hand only.
+"""How native programs and scripts end on a board (docs/design/program-end.md section 6), about 11 minutes. By hand only.
 
     sdk/tests/ends-board.py --board <name> --who <who holds its slot> [--runs 1000] [<step>...]
 
 The board needs an image with the test commands, and the user (--user, claude) must be allowed to run native programs.
-Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh and in_screen (this says how).
+Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh, in_screen and ways (this says how).
 
-Steps, all of them if none is named: hostile, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
+Steps, all of them if none is named: hostile, ways, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
 at the end; `flash` adds and removes the group `endstest` over and over. No flashing, no restart.
 Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
 """
 import argparse
+import contextlib
 import os
 import re
 import subprocess
@@ -33,7 +34,7 @@ ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("--resets", type=int, default=0, help="how many resets of core 1 are right; -1: don't look")
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "scripts", "screen", "after", "flash", "many", "time"]
+STEPS = args.steps or ["hostile", "ways", "scripts", "screen", "after", "flash", "many", "time"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -41,7 +42,7 @@ if why:
 KEY = [os.path.expanduser(x) for x in KEYS.get(args.user, [])]
 OUT = os.path.join(ROOT, "sdk/out")
 PROGRAMS = ["hello", "dirty", "read_sram", "run_data", "write_code", "write_flash", "deep_stack", "loop", "flood", "sleeps",
-            "bad_calls", "bad_spans", "forged_return", "in_screen"]
+            "bad_calls", "bad_spans", "forged_return", "in_screen", "ways"]
 bad = 0
 
 
@@ -169,6 +170,48 @@ def hostile():
         out = stopped_by_other(f"native {name} > flooded" if name == "flood" else f"native {name}")
         say(re.search("(?m)" + STOPPED, out), f"{name}: {out.strip()[-110:]!r}")
         fine(name)
+
+
+# Core 0's stack, its variables, core 1's own stack, the flash, the ROM, the chip's registers and the processor's, no memory.
+PLACES = ["0x20081f00", "0x20002000", "0x20080f00", "0x10001000", "0x100", "0x40010000", "0xd0000100", "0xe000ed00",
+          "0xe0080010", "0xf0000000", "0xfffffff8"]
+
+
+def ways():
+    """Odd stack pointers and instructions (ways.c), then the same beside another program, and scripts' doubles in turns."""
+    def one(line, want=None):
+        out = p.run(f"time native ways {line}", 60)
+        failed = "(failed)" in out
+        good = not failed and exact("held", out) == 1 if want else failed and re.search("(?m)" + STOPPED, out) and "GOT OUT" not in out
+        say(good, f"ways {line}: {' '.join(re.findall('^native: .*|^held|^WRONG|^GOT OUT', out, re.M))[-110:]!r}")
+
+    for beside in (False, True):
+        with Beside(args.user, ["native hello"] * 5, [r"^hello$"], ["cd ends"]) if beside else contextlib.nullcontext():
+            for at in PLACES:
+                for how in ("svc", "udf", "bkpt", "bxns", "load"):
+                    one(f"sp {at} {how}")
+                    if not beside:
+                        one(f"sp {at} {how} plain")
+                fine(f"a stack at {at}")
+            for name in ("undefined", "bad_return", "nonsecure", "nonsecure_call", "vlstm_outside", "vlstm_odd", "doubles", "pins",
+                         "redundancy", "write 0xe0080000", "write 0xe0080004", "read 0xe0080004", "write 0xe000ed08"):
+                one(name)
+                fine(name)
+            for name in ("vlstm", "vlldm_ones", "many", "half", "events", "masks"):
+                one(name, "held")
+            fine("those")
+    for at in PLACES:                   # nothing of its own happens: a tick or the bell finds it
+        out = stopped_by_other(f"native ways sp {at} spin", 0.5)
+        say(re.search("(?m)" + STOPPED, out), f"a stack at {at}, spins: {out.strip()[-110:]!r}")
+    fine("those")
+    # Two scripts at once, each half way through an operation on doubles when the other's turn comes.
+    lua = "local s,x=0.5,1.0 for i=1,300000 do x=(x*1.0000001+i/3.0)/1.5 s=s+x-i*0.1 end print(string.format('%.17g',s))"
+    alone = re.search(r"^-?\d\S*$", p.run(f'lua -e "{lua}"', 120), re.M)
+    if not alone:
+        return say(False, "doubles in a script: no result")
+    with Beside(args.user, [f'lua -e "{lua}"'], [rf"^{re.escape(alone[0])}$"]):
+        n = sum(exact(alone[0], p.run(f'lua -e "{lua}"', 120)) for _ in range(20))
+    say(n == 20, f"doubles in two scripts at once: {n} of 20 as alone, {alone[0]}")
 
 
 GOOD = ('lua -e "local s=0.5 for i=1,2000 do s=s+i*0.25 end print(s)"', "500250.5")
@@ -299,7 +342,7 @@ def time_():
 have = [n for n in [*PROGRAMS, "doubles"] if os.path.exists(f"{OUT}/{n}-O2")]
 if len(have) < len(PROGRAMS) + 1:
     sys.exit(f"not built: {sorted({*PROGRAMS, 'doubles'} - set(have))}. in_screen: in sdk/, tools/libc.sh <tcc>, then "
-             "tools/cc.sh <tcc> --libc -O2 tests/in_screen.c -o out/in_screen-O2")
+             "tools/cc.sh <tcc> --libc -O2 tests/in_screen.c -o out/in_screen-O2; ways: tools/gcc.sh -O2 tests/ways.c -o out/ways-O2")
 up = lambda: r.run("uptime")  # noqa: E731
 boots = lambda: number(r, "uptime", r"up (\d+)d") * 86400 + sum(  # noqa: E731
     int(x) * y for x, y in zip(re.search(r"up \d+d (\d+):(\d+):(\d+)", up()).groups(), (3600, 60, 1)))
@@ -317,7 +360,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
+        {"hostile": hostile, "ways": ways, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
 finally:
     p.close()                           # and new sessions, whatever these two were in the middle of
     r.close()
