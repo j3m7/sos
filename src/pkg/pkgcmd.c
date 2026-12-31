@@ -146,7 +146,7 @@ typedef struct {
 
 #define NOT_FINISHED "not finished: the next 'pkg install', 'update' or 'remove' goes on with it"
 
-#define SAY(...) files_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
+#define SAY(...) pkg_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
 // A reason against the run; more may follow.
 #define FAULT(...) do { SAY(__VA_ARGS__); shell_job_failed(sh); j->faults++; } while (0)
@@ -270,27 +270,27 @@ static void show_needs(shell_t *sh, const pkg_t *p) {
     for (unsigned i = 0; i < p->needs_n; i++) {
         const pkg_need_t *n = &p->needs[i];
         bool any = !n->least.part[0] && !n->least.part[1] && !n->least.part[2];
-        files_say(sh, 0, "needs:    ", n->name, any ? "" : " >= ", any ? "" : pkg_version_text(&n->least, v), NULL);
+        pkg_say(sh, 0, "needs:    ", n->name, any ? "" : " >= ", any ? "" : pkg_version_text(&n->least, v), NULL);
     }
 }
 
 static void show_signer(shell_t *sh, const pkgsig_verdict_t *v) {
     static const char *const words[] = {"signed:   by ", "signed:   no", "signed:   by a key that isn't trusted, ",
                                         "signed:   wrongly: "};
-    files_say(sh, 0, words[v->is], v->is == PKGSIG_BAD ? v->why : v->by, NULL);
+    pkg_say(sh, 0, words[v->is], v->is == PKGSIG_BAD ? v->why : v->by, NULL);
 }
 
 static void show(shell_t *sh, const pkg_t *p, const pkgsig_verdict_t *v) {
     char files[16];
     snprintf(files, sizeof(files), "%u", p->files);
-    files_say(sh, 0, "name:     ", p->name, NULL);
-    files_say(sh, 0, "version:  ", version(p), NULL);
+    pkg_say(sh, 0, "name:     ", p->name, NULL);
+    pkg_say(sh, 0, "version:  ", version(p), NULL);
     if (p->about[0])
-        files_say(sh, 0, "about:    ", p->about, NULL);
+        pkg_say(sh, 0, "about:    ", p->about, NULL);
     show_needs(sh, p);
     if (p->psram)
-        files_say(sh, 0, "board:    one with PSRAM", NULL);
-    files_say(sh, 0, "files:    ", files, NULL);
+        pkg_say(sh, 0, "board:    one with PSRAM", NULL);
+    pkg_say(sh, 0, "files:    ", files, NULL);
     show_signer(sh, v);
 }
 
@@ -298,7 +298,7 @@ static void show(shell_t *sh, const pkg_t *p, const pkgsig_verdict_t *v) {
 static void show_line(shell_t *sh, const pkg_t *p, const char *note) {
     char head[PKG_NAME_MAX + PKG_VERSION_TEXT + 16];
     snprintf(head, sizeof(head), "%-16s %-8s ", p->name, version(p));
-    files_say(sh, 0, head, p->about, note ? "  [" : "", note ? note : "", note ? "]" : "", NULL);
+    pkg_say(sh, 0, head, p->about, note ? "  [" : "", note ? note : "", note ? "]" : "", NULL);
 }
 
 // The signature of the package installed as `name`, whose PKG is `text`.
@@ -321,12 +321,12 @@ static void show_installed(shell_t *sh, job_t *j, const pkg_t *p, const char *te
     pkgsig_verdict_t v;
     judge_installed(j, p->name, text, len, &v);
     if (j->what == DO_INFO) {
-        files_say(sh, 0, "in:       ", j->area.top, "/apps/", p->name, NULL);
+        pkg_say(sh, 0, "in:       ", j->area.top, "/apps/", p->name, NULL);
         show(sh, p, &v);
         return;
     }
     if (!j->area_shown)
-        files_say(sh, 0, j->area.pages ? "the system's:" : "yours:", NULL);
+        pkg_say(sh, 0, j->area.pages ? "the system's:" : "yours:", NULL);
     j->area_shown = true;
     show_line(sh, p, v.is == PKGSIG_GOOD ? NULL : v.is == PKGSIG_NONE ? "not signed" :
               v.is == PKGSIG_UNKNOWN ? "signed by a key that isn't trusted" : "bad signature");
@@ -867,7 +867,7 @@ static bool read_whole(shell_t *sh, job_t *j) {
         show(sh, &c->pkg, &c->verdict);
         for (unsigned i = 0; i < c->pkg.needs_n; i++)
             if (!met(j, &c->pkg.needs[i]))
-                files_say(sh, 0, "missing:  ", c->pkg.needs[i].name, NULL);
+                pkg_say(sh, 0, "missing:  ", c->pkg.needs[i].name, NULL);
         return finish(j);
     }
     const pkgsig_verdict_t *v = &c->verdict;
@@ -1440,7 +1440,7 @@ static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
         (void)fs_close(&j->out);
     }
     byname_kind_t kind = err == FS_OK ? byname_first_line(head, n, NULL, shown, sizeof(shown)) : BYNAME_REFUSED;
-    files_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
+    pkg_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
     return true;
 }
 

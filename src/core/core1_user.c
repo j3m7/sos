@@ -109,13 +109,15 @@ static core1_span_t statics_of(int vars) {
 #define KEPT_AT ((sizeof(core1_user_t) + 7) & ~(size_t)7)
 
 size_t core1_user_priv(void) {
-    return KEPT_AT + core1_place_kept((size_t)(__core1_statics_end - __core1_statics_start));
+    return KEPT_AT + (size_t)(__core1_statics_end - __core1_statics_start) + CORE1_DOUBLES_WORDS * sizeof(uint32_t);
 }
 
 void core1_user_vars(core1_place_t *p, const core1_mem_t *mem, int vars) {
     p->vars = statics_of(vars);
     p->kept = (uint32_t *)(void *)(mem->priv + KEPT_AT);
-    memset(p->kept, 0, core1_place_kept(p->vars.end - p->vars.start));
+    size_t len = p->vars.end - p->vars.start;
+    p->doubles_kept = p->kept + len / sizeof(uint32_t);
+    memset(p->kept, 0, len + CORE1_DOUBLES_WORDS * sizeof(uint32_t));
 }
 
 void *core1_user_var(const core1_place_t *p, const void *var) {

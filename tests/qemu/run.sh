@@ -42,21 +42,22 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
-        more=("$1/core1_user.c" ../stub_core1_clear.c "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
+        more=("$1/core1_user.c" ../stub_core1_clear.c "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u
+              "-Wl,--wrap=box_doubles_out,--wrap=box_doubles_in")
         [ "$3" = script_end ] || more+=(-DBESIDE=1 -DCORE1_TURN_US=300u)
     elif [ "$3" = several_scripts ]; then
         more=("$1/core1_user.c" ../stub_core1_clear.c "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c"
               "-Wl,--wrap=box_doubles_out,--wrap=box_doubles_in" -DCORE1_TURN_US=150u)
     elif [ "$3" = two_programs ]; then
-        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles,--wrap=fault_contain")
+        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles,--wrap=box_doubles_out,--wrap=box_doubles_in,--wrap=fault_contain")
     elif [ "$3" = several_programs ]; then
-        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles,--wrap=fault_contain")
+        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles,--wrap=box_doubles_out,--wrap=box_doubles_in,--wrap=fault_contain")
         file=two_programs
     elif [ "$3" = one_that_stays ]; then
-        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
+        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles,--wrap=box_doubles_out,--wrap=box_doubles_in,--wrap=fault_contain")
         file=two_programs
     elif [ "$3" = slots ]; then
-        more=("$1/core1_turns.c" -DSEVERAL -DSLOTS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
+        more=("$1/core1_turns.c" -DSEVERAL -DSLOTS "-Wl,--wrap=box_doubles,--wrap=box_doubles_out,--wrap=box_doubles_in,--wrap=fault_contain")
         file=two_programs
     elif [[ "$3" = nmi? ]]; then
         more=("-DCASE=${3#nmi}")
@@ -179,11 +180,13 @@ repairs)
     test=several_scripts
     w each-ones-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
     w only-its-own-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' 'core1_clear(mem->arena + at - 32, n + 32);'
-    w the-variables-kept core1_turns.c 'copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, len);' ''
-    w the-variables-of-each core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, len);' ''
-    w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->kept + len / 4);' ''
-    w the-coprocessor-of-each core1_turns.c 'box_doubles_in(p->kept + len / 4);' ''
+    w the-variables-kept core1_turns.c $'    if (was)\n        copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, was->vars.end - was->vars.start);\n' '    (void)was;'
+    w the-variables-of-each core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, p->vars.end - p->vars.start);' ''
     w the-variables-of-one-that-is-over core1_turns.c $'    if (loaded == p)\n        loaded = NULL;\n' ''
+    w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->doubles_kept);' '(void)was;'
+    w the-coprocessor-of-each core1_turns.c 'box_doubles_in(p->doubles_kept);' ''
+    w the-coprocessor-of-one-that-is-over core1_turns.c $'    if (computes == p)\n        computes = NULL;\n' ''
+    w the-coprocessor-without-variables core1_turns.c 'if (!p->doubles || computes == p)' 'if (!p->kept || computes == p)'
     test=two_programs
     w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
     w the-table-of-each core1_turns.c 'if (ready != p) {' 'if (!ready) {'

@@ -173,7 +173,7 @@ What takes turns is one task to `core1.c` (`places_kind`, in `core1_places.c`), 
 - **Speed:** what a script's call and wait go through runs from RAM, which `cmake/core1-fast.cmake` checks after every link. An arena in PSRAM starts at one place in the cache (`core1_mem.h`): it decides how fast a script computes.
 
 - **Several scripts** use the interpreters' fixed variables at the same addresses. `loaded` in `core1_turns.c` says whose values are there, and `vars_in()` puts this script's in before it goes on: the last one's go
-  to the private part of its memory, with the double coprocessor's six words. Between a script and a program nothing is copied. So **core 0 may not read these variables**: it would see another script's.
+  to the private part of its memory. The double coprocessor's six words are swapped on their own (`computes`, `doubles_in()`), as programs have that and no variables. Between a script and a program no variables are copied. So **core 0 may not read these variables**: it would see another script's.
 
 The turns are tested with the real switch and fault handler in QEMU (`tests/qemu/test_two_programs.c`), the swap in `test_several_scripts.c`.
 

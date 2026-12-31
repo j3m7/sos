@@ -123,7 +123,9 @@ flash and write and execute all of the programs' memory: its box is wider than t
   change it.
 - **Coprocessors** (`CPACR`): the floating point unit is open, the double coprocessor (4) too if
   nothing on core 1's privileged side uses it meanwhile. GPIO (0) and redundancy (7) are closed to
-  unprivileged code (lua-arena.md §13). As built, 4 is closed too, and phase 3 starts that way (§12.1).
+  unprivileged code (lua-arena.md §13). In the first version 4 was closed too (§12.1). It is open to a program in its turns
+  since 2026-12-31 (#2104, [scripts-beside-programs.md](scripts-beside-programs.md) §4), and r3 at the start says so
+  ([program-file.md](program-file.md) §5).
 - **Nothing left over is readable.** A program can read memory it never wrote, which a Lua script
   can't. So the runner clears the whole arena before the start (the pool's blocks keep what their
   last user left: mail, another user's file), and every register, the floating point unit's and

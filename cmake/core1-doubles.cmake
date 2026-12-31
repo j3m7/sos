@@ -1,6 +1,6 @@
-# Does privileged code on core 1 keep off the double coprocessor (docs/design/script-box.md §5)? A
-# script's task without privilege has it to itself, with an operation perhaps half done when an
-# interrupt or one of its calls comes: the runner, the switch, the tick, the fault handler and the pause
+# Does privileged code on core 1 keep off the double coprocessor (docs/design/script-box.md §5)? The
+# scripts and programs, without privilege, have it to themselves, with an operation perhaps half done when an
+# interrupt or one of their calls comes, and could read what was left in it: the runner, the switch, the tick, the fault handler and the pause
 # for a flash write must then compute no doubles. Run after every link of sos for the Plus 2 W.
 #
 #   cmake -DNM=<nm> -DOBJECTS=<file: the objects, one a line> [-DREMOVE=<files to delete on failure>]
@@ -21,15 +21,15 @@ function(fail why)
     foreach(f IN LISTS REMOVE)
         file(REMOVE "${f}")
     endforeach()
-    message(FATAL_ERROR "Privileged code on core 1 would use doubles: ${why}\nA script's task has the "
-            "double coprocessor to itself (docs/design/script-box.md §5): compute it another way, or on "
+    message(FATAL_ERROR "Privileged code on core 1 would use doubles: ${why}\nScripts and programs have the "
+            "double coprocessor to themselves (docs/design/script-box.md §5): compute it another way, or on "
             "core 0. The outputs were deleted, so the next build links again.")
 endfunction()
 
-# SOS's own, then the SDK's: the launch and the pause of core 1, and the flash write that asks for it.
-set(held "/src/core/(core1|core1_user|core1_turns|core1_tick|core1_box|core1_box_frame|core1_box_sau|core1_mpu|memguard|mpu|fault|loopwake)\\.c\\.o$")
-set(held "${held}|/src/native/(run_core1|run_call)\\.c\\.o$|/pico_multicore/multicore\\.c\\.o$|/pico_flash/flash\\.c\\.o$")
-set(needed core1.c.o core1_tick.c.o core1_mpu.c.o memguard.c.o mpu.c.o fault.c.o loopwake.c.o multicore.c.o flash.c.o ${ALSO})
+# SOS's own, then the SDK's: the launch and the pause of core 1, the flash write that asks for it, the time, and the cache's clearing.
+set(held "/src/core/(core1|core1_user|core1_user_plan|core1_places|core1_regions|core1_turns|core1_tick|core1_box|core1_box_frame|core1_box_sau|core1_clear|core1_wait|core1_mpu|memguard|meter|mpu|fault|fault_rule|loopwake)\\.c\\.o$")
+set(held "${held}|/src/native/(run_core1|run_call|load|box_check)\\.c\\.o$|/pico_multicore/multicore\\.c\\.o$|/pico_flash/flash\\.c\\.o$|/hardware_timer/timer\\.c\\.o$|/hardware_xip_cache/xip_cache\\.c\\.o$")
+set(needed core1.c.o core1_tick.c.o core1_mpu.c.o memguard.c.o mpu.c.o fault.c.o loopwake.c.o multicore.c.o flash.c.o timer.c.o xip_cache.c.o ${ALSO})
 
 file(STRINGS "${OBJECTS}" objects)
 set(seen "")

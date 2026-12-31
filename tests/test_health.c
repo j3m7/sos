@@ -182,6 +182,19 @@ TEST(changes_are_logged) {
     CHECK(!health_inject("nope", HEALTH_FAIL, "x"));
 }
 
+// A check's text can name a program by its file: for every reader it is one line of text, and letters stay.
+TEST(a_name_in_a_text_makes_no_line_of_its_own) {
+    setup();
+    health_run_boot();
+    CHECK(health_inject("trng", HEALTH_WARN, "a\nb\tc\x1b[2J\x9b\xc2\x9b\xe2\x80\xae" "d\x7f \xc3\xa4\xe6\x97\xa5 runs"));
+    CHECK(!strcmp(health_entry(0)->result.text, "a b c.[2J...d. \xc3\xa4\xe6\x97\xa5 runs"));
+    char row[HEALTH_ROW_MAX];
+    health_format_row(row, sizeof(row), 0);
+    CHECK(strstr(row, " a b c.[2J...d. ") && !strchr(row, '\n'));
+    CHECK(health_inject("trng", HEALTH_PASS, "\xe6\x97 running 5 s"));      // a name cut inside a character
+    CHECK(!strcmp(health_entry(0)->result.text, ". running 5 s"));
+}
+
 TEST(boot_summary_names_warnings_and_both_gates) {
     setup();
     fakes[0].status = HEALTH_WARN;
@@ -753,6 +766,7 @@ TEST_MAIN(
     RUN(judge_load);
     RUN(steady_board_logs_only_the_summary);
     RUN(changes_are_logged);
+    RUN(a_name_in_a_text_makes_no_line_of_its_own);
     RUN(boot_summary_names_warnings_and_both_gates);
     RUN(boot_tier_refuses_more);
     RUN(boot_time_is_measured);
