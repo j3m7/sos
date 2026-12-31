@@ -1711,7 +1711,11 @@ settings record: what two copies in flash can hold, and saves, repairs and erase
 cut or a dead sector), `settab` (the fields of the three settings records: what is taken is within
 its bounds and saves the same again), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
-tokenizer: a typed line split into words, quotes removed in place), `sums` (a checksum list for
+tokenizer: a typed line split into words, quotes removed in place, words made into a line again, and
+the parts of `a && b; c`), `globexp` (the shell's wildcards over a tree of files: every name or a refused line, never some of
+them), `complete` (Tab over names that may hold anything), `shell` (whole sessions in the shell of
+`tests/test_shell_line.c`: lines, keys, jobs, questions and pipes; after it, Ctrl-C still leads to a prompt
+and nothing is left open), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:
 each input is decoded in one piece and in pieces, which must agree), `unzip` (the whole command,
 listing and extracting, on any archive) and `tar` (what `tar tf` and
@@ -1863,6 +1867,9 @@ build-fuzz32/test_py_run && build-fuzz32/fuzz_python -max_total_time=600 -max_le
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
+
+`globexp` and `shell` can make each request for memory fail: `tests/fuzz/heap_fail.c`, which takes the place of
+`src/core/heaptag.c`.
 
 New interesting inputs collect in `build-fuzz/corpus/<target>/`; a crash is written to
 `build-fuzz/crashes/<target>/` and the run stops. To keep a crash fixed, fix the code and add
