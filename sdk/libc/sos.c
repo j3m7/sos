@@ -591,16 +591,18 @@ __attribute__((noreturn)) void exit(int status) {
 
 __attribute__((noreturn)) void abort(void) { _exit(134); }       // what a shell shows for SIGABRT elsewhere
 
-// A counter of the compiler's own tests, weak and visible in its runtime library: ours, hidden, takes its
+#ifndef SOS_ELF
+// For the compiler before ours. A counter of its own tests, weak and visible in its runtime library: ours, hidden, takes its
 // place, or the program file would have a name in it.
 volatile int chk_calls;
 
-// The compiler puts checks around copies whose room it knows (sys/_fortify.h); one that fails ends here.
+// It puts checks around copies whose room it knows; one that fails ends here.
 __attribute__((noreturn)) void __chk_fail(void) {
     static const char said[] = "a copy larger than its room: stopped\n";
     call(SOS_CALL_WRITE, 2, (int)said, sizeof said - 1, 0);
     abort();
 }
+#endif
 
 void _start(int argc, char **argv, char **envp) {
     __environ = envp;
