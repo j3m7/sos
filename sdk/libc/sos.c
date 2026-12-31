@@ -317,8 +317,11 @@ int fcntl(int fd, int what, ...) {
         return files[fd].open ? files[fd].flags | (files[fd].append ? O_APPEND : 0) : O_RDWR;
     case F_SETFL:
         va_start(ap, what);
-        files[fd].append = (va_arg(ap, int) & O_APPEND) && !(files[fd].flags & O_APPEND);
+        n = va_arg(ap, int) & O_APPEND;
         va_end(ap);
+        if (files[fd].open && (files[fd].flags & O_APPEND))
+            return n ? 0 : result(-EINVAL);     // SOS knows of it since open(), and can't be told otherwise
+        files[fd].append = n != 0;
         return 0;
     }
     return result(-EINVAL);

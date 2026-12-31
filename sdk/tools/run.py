@@ -15,6 +15,7 @@ With NET=<port> too, the calls on connections work: each goes to that port of th
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words"."""
+import fcntl
 import base64
 import ctypes as C
 import os
@@ -422,7 +423,11 @@ class Program:
         if n == 1:
             if a[2] & ~O_KNOWN:
                 return -22
-            fd = os.open(path(a[0], a[1]), a[2], a[3])
+            # Who writes a file has it alone, as in the firmware (fs/fs_table.c).
+            name, writes = path(a[0], a[1]), a[2] & 3 != 0
+            if any((writes or fcntl.fcntl(fd, fcntl.F_GETFL) & 3) and self.same(fd, name) for fd in self.files.values()):
+                return -16
+            fd = os.open(name, a[2], a[3])
             m = next((i for i in range(3, 9) if i not in self.files), None)      # 6 files, as the firmware
             if m is None:
                 os.close(fd)

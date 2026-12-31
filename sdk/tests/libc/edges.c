@@ -6,6 +6,7 @@
 // makes). What it prints is in edges.txt.
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -39,6 +40,20 @@ int main(void) {
     printf(" %d", fseek(f, -1, SEEK_SET));
     printf(" %d\n", errno == EINVAL);
     fclose(f);
+
+    // SOS takes O_APPEND at the open for good: fcntl() says so. One that came later can go again.
+    int fd = open("s", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    printf("%d", fcntl(fd, F_SETFL, 0));
+    printf(" %d", errno == EINVAL);
+    printf(" %d %d", fcntl(fd, F_SETFL, O_APPEND), !!(fcntl(fd, F_GETFL) & O_APPEND));
+    close(fd);
+    fd = open("s", O_WRONLY);
+    fcntl(fd, F_SETFL, O_APPEND);
+    printf(" %d %d\n", fcntl(fd, F_SETFL, 0), fcntl(fd, F_GETFL) == O_WRONLY);
+    printf("%d", open("s", O_RDONLY));                          // and who writes a file has it alone
+    printf(" %d\n", errno == EBUSY);
+    close(fd);
+    unlink("s");
 
     // Below 1 there is no acosh(); the PC's own rounds differently, so it isn't in maths.c.
     static const double below[] = {-0.0, 0.5, -1.5, -2, -1e3, -1e5, -1e8, -1e300};
