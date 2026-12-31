@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The startup code, as small as it can be: the firmware enters _start with argc, argv and the
-// environment in r0 to r2 and the address of the table of addresses in r9. The calls are those of
+// environment in r0 to r2, and in r9 the address of the table of addresses (0 for an ELF file, which has none). The calls are those of
 // native/abi.h, one function each until there is a C library: an answer below 0 is an error's number, negated.
 
 #include "native/abi.h"

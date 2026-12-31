@@ -10,7 +10,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | | |
 |---|---|
 | `self/` | the Makefile with which the compiler compiles itself on a board |
-| `start/` | the startup code every program begins with |
+| `start/` | the startup code every program begins with; `note.c`, what an ELF program says about itself |
 | `libc/` | the C library: files from yasos_libc in `yasos/`, the math functions from musl in `musl/`, the layer over SOS's calls in `sos.c` |
 | `patches/` | changes to the compiler, put in when it is built |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
@@ -18,7 +18,8 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network and an image with the test commands); `libc.sh` tests the library, `names.sh`, `registers.sh`, `flags.sh` and `many.sh` what `patches/` changes in the compiler, `lost.py` looks for one of its mistakes in any program, `screen.sh` the screen calls, `views.sh` the full-screen views, `self.sh` the compiler compiling itself; `card-source.sh` its package made from the directory for a board; `self-ref.sh` and `self-board.py` the same on a board; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand |
 | `tools/build-tcc.sh` | downloads the pinned compiler and builds it for this PC; in `cc`'s source package it takes the copy there |
 | `tools/cc.sh` | compiles a program with the options SOS needs; with `--libc`, with the library `tools/libc.sh` built |
-| `tools/apart.py` | takes a program file apart and checks it by the rules of the loader |
+| `tools/gcc.sh` | the same with GCC, without the C library: an ELF file ([docs/design/program-file.md](../docs/design/program-file.md)) |
+| `tools/apart.py` | takes a program file apart and checks it by the rules of the loader (not an ELF file: `readelf` does) |
 | `tools/run.py` | runs a program on the PC, in an emulated processor |
 | `tools/build-self.sh` | builds the compiler itself as a program for SOS: `out/tcc`, and `out/cc` with the front end |
 | `tools/card.sh` | puts what a board's card needs for it into `out/card` |
