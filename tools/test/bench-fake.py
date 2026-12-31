@@ -6,7 +6,7 @@
 # runs this): a few dozen lines of shell over a socket pair, working in a directory of the
 # workstation, answering with the firmware's own lines (src/shell/pipe.c wc_line(),
 # src/files/files.c, tar.c, tar_create.c, gzip.c, src/shell/shell.c cmd_mem()). The modules
-# run whole (sftp, fs, hash, pipes, dir, and system's end figures), their checks included: a
+# run whole (sftp, fs, unpack, hash, pipes, dir, and system's end figures), their checks included: a
 # wrong hash, count or summary line fails here as it would on a board. Then the record of the
 # run is checked for what must not be in a published file: the board's serial, name and
 # address, and the board's output.
@@ -14,6 +14,7 @@
 #   tools/test/bench-fake.py        prints "ok", or what went wrong (exit 1)
 
 import argparse
+import glob
 import gzip
 import hashlib
 import io
@@ -53,6 +54,9 @@ class Shell:
         stages = [s.strip() for s in line.split(" | ")]
         data, said = self.command(stages[0].split())
         for stage in stages[1:]:
+            if stage == "sha256sum":
+                data = f"{hashlib.sha256(data).hexdigest()}  -\n".encode()
+                continue
             if stage != "wc":
                 return f"{stage.split()[0]}: unknown command\n"
             data = self.wc(data).encode()
@@ -83,10 +87,17 @@ class Shell:
             else:
                 os.unlink(path)
             return b"", ""
-        if cmd in ("cat", "zcat"):
-            with open(self.p(args[0]), "rb") as f:
-                data = f.read()
-            return (gzip.decompress(data) if cmd == "zcat" else data), ""
+        if cmd in ("cat", "zcat") or (cmd == "gunzip" and args[0] == "-c"):
+            data = b""
+            for path in sorted(glob.glob(self.p(args[-1]))):
+                with open(path, "rb") as f:
+                    data += f.read()
+            return (data if cmd == "cat" else gzip.decompress(data)), ""
+        if cmd == "gunzip":
+            path = self.p(args[-1])
+            with open(path, "rb") as f, open(path.removesuffix(".gz"), "wb") as out:
+                out.write(gzip.decompress(f.read()))
+            return b"", f"{os.path.basename(path)}: unpacked\n"
         if cmd == "wc":
             with open(self.p(args[0]), "rb") as f:
                 return self.wc(f.read()).encode(), ""
@@ -120,7 +131,7 @@ class Shell:
                     if line.strip():
                         self.line(line.strip())
             return b"", ""
-        if cmd == "tar" and args[0] == "xf":
+        if cmd == "tar" and args[0] in ("xf", "xzf"):
             with tarfile.open(self.p(args[1])) as tar:
                 names = tar.getmembers()
                 tar.extractall(self.p(args[3]), filter="data")
@@ -264,11 +275,11 @@ def main():
         b.data = benchlib.make_data(tmp, a.size, a.text, a.files, a.small)
         benchlib.upload(b)
         os.environ.pop("SOS_CONSOLE_PASSWORD", None)        # fs.sdtest: left out, with a reason
-        for g in ("sftp", "fs", "hash", "pipes", "dir"):
+        for g in ("sftp", "fs", "unpack", "hash", "pipes", "dir"):
             benchlib.run_group(b, mods[g])
         benchlib.run_group(b, mods["system"], mods["system"].finish)
 
-        want = {f[0] for g in ("sftp", "fs", "hash", "pipes", "dir") for f in mods[g].FIGURES}
+        want = {f[0] for g in ("sftp", "fs", "unpack", "hash", "pipes", "dir") for f in mods[g].FIGURES}
         want -= {"fs.sdtest.write", "fs.sdtest.read"}
         want |= {"end.heap", "end.stack"}
         check(not b.failed, f"failed on the fake board: {b.failed}")
