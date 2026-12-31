@@ -265,9 +265,10 @@ left out answers as any unknown command does.
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
 `minsize` (those presets, everything on; `minsize` with the test commands too), the Plus 2 W's two presets, the burn image and the images with the
-permanent commands (built only). `just features-fast` builds seven of them (`full`, `no-lua`,
-`plus2w`, `full-test` for the code only the test commands compile, and the optimised
-`release`, `minsize` and `plus2w-release`): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
+permanent commands (built only). `just features-fast` builds eight of them (`full`, `no-lua`,
+`plus2w`, `full-test` for the code only the test commands compile, the optimised
+`release`, `minsize` and `plus2w-release`, and `pico2w-none`: without a card most of `src/files/` isn't in
+the image, and a call into that code from elsewhere fails only there): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
 ([development](development.md#ci)).
 
 Only one run builds at a time on the machine, whichever checkout it starts from: the script locks
