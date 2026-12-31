@@ -1811,6 +1811,8 @@ static bool serve_screen_open(job_t *j, shell_t *sh) {
     if (j->stdin_piped || shell_output_piped(sh) || shell_in_background(sh))
         why = shell_in_background(sh) ? "no screen: the script runs in the background"
                                       : "no screen: the script runs in a pipe or a shell script";
+    else if (sh->io->unattended)                // cron's, or ssh's command
+        why = "no screen: the script has no terminal";
     else if (!taskscreen_start(sh, &screen_ops, job_arg(j), j->lang->name))
         why = "not enough memory for the screen";
     if (why)

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "core/core1.h"
+#include "edit/taskscreen_abi.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "lua/lua_lang.h"
@@ -447,6 +448,21 @@ TEST(a_part_of_a_background_list_may_ask) {
     }
 }
 
+// sos.screen in a script that cron runs, or a command given to ssh: nobody's terminal, so none opens.
+TEST(no_screen_without_a_terminal) {
+    static const shell_io_t unattended = {.name = "cron", .unattended = true};
+    for (int i = 0; i < 2; i++) {
+        begin();
+        if (i)
+            stub_sh.io = &unattended;
+        fake_core1_ask(LR_SCREEN, "", SOS_CALL_SCREEN_OPEN, 0, NULL, 0);
+        stub_shell_step();
+        CHECK_EQ(answered(), i);        // at a terminal: once the screen is there
+        CHECK(!i || !strcmp((const char *)script_ans.error, "no screen: the script has no terminal"));
+        collect();
+    }
+}
+
 // `ps`: a script's own part of its row.
 TEST(a_scripts_row) {
     begin();
@@ -513,7 +529,7 @@ TEST(a_reboot_that_might_find_no_image) {
 
 TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);
