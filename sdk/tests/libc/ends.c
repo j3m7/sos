@@ -68,13 +68,15 @@ static void full(void) {
 
 // 300 bytes in lines, in one piece, in two, or as bytes without a buffer, and whether anything said that they aren't all there.
 static void pieces(char how) {
-    static char all[300];
+    static char all[300], own[158];     // musl keeps 8 bytes of a buffer for ungetc()
     FILE *f = fopen("pieces", "w");
     for (int i = 0; i < 100; i++)
         sprintf(all + (size_t)i * 3, "%02d%c", i, i < 99 ? '\n' : '\0');
     all[299] = '\n';
     if (how == 'b')
         setvbuf(f, NULL, _IONBF, 0);
+    if (how == 'p' || how == 'h')
+        setvbuf(f, own, _IOFBF, sizeof own);
     if (how == 'p')
         printf("fwrite %d ", (int)fwrite(all, 1, sizeof all, f));
     else if (how == 'h') {

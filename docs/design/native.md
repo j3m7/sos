@@ -280,6 +280,9 @@ works over a fixed heap. All of it is built the way §6 ends up needing. The lib
 and the startup code live on the card, under `/var` like other installed files; where exactly is
 settled with the layout (fs-layout.md).
 
+**Since then:** musl took its place, function by function and then as a whole; of yasos_libc the heap is left
+(`sdk/LICENCES.md`).
+
 ## 8. Starting a program
 
 - **The gate:** `/sys/bin/native`, made `root:root` 0700, so only root may start programs until

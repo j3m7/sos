@@ -157,6 +157,7 @@ static void streams(void) {
     fseek(f, -30, SEEK_END); printf(" [%s]\n", fgets(out, 40, f));
     rewind(f); for (int i = 0; i < 3; i++) printf("%d ", fgetc(f));
     printf("%d", ungetc('Z', f)); printf(" %ld", ftell(f)); printf(" %c", fgetc(f)); printf(" %ld\n", ftell(f));
+    fseek(f, -7, SEEK_END); int rest = (int)fread(out, 1, 100, f); printf("%d %.*s %d\n", rest, rest, out, !!feof(f)); clearerr(f);
     fpos_t at; fseek(f, 5000, SEEK_SET); fgetpos(f, &at); int c1 = fgetc(f); fread(out, 1, 1100, f); fsetpos(f, &at); printf("%d %d\n", c1 == fgetc(f), !!feof(f));
     printf("%d", fseek(f, -1, SEEK_SET)); printf(" %d\n", errno == EINVAL);
     uint32_t all = 0; long bytes = 0; rewind(f);

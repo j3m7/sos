@@ -24,7 +24,7 @@ static long answer(long r) { return r < 0 ? -errno : r; }
 // not with musl.
 long __sos_SYS_read(int fd, void *to, size_t n) {
     FILE *out = __stdout_used;
-    if (fd == 0 && out && out->wpos != out->wbase && out->lbf >= 0 && isatty(0))
+    if (fd == 0 && out && out->wpos != out->wbase && out->lbf >= 0)
         fflush(out);
     return answer(read(fd, to, n));
 }

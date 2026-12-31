@@ -81,7 +81,7 @@ static struct {
     int number;             // SOS's, or ASIDE
     unsigned short open;    // how often it's to be closed; 0: a free place
     unsigned used;          // `clock_` at its last use
-    off_t at;             // while aside, with what the file was then
+    off_t at;               // while aside, with what the file was then
     sos_stat_t was;
 } files[FILES];
 static unsigned clock_;

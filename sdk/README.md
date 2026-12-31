@@ -11,7 +11,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 |---|---|
 | `self/` | the Makefile with which the compiler compiles itself on a board |
 | `start/` | the startup code every program begins with; `note.c`, what an ELF program says about itself |
-| `libc/` | the C library: files from yasos_libc in `yasos/`, the math functions from musl in `musl/`, the layer over SOS's calls in `sos.c` |
+| `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the heap in `heap/` |
 | `patches/` | changes to the compiler, put in when it is built |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `view/` | SOS's own full-screen list, pager and editor for a program: `view.h` says how, `tests/views.c` is an example |

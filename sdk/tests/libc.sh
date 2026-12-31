@@ -12,7 +12,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 gcc -w -funsigned-char -D_GNU_SOURCE tests/libc/check.c -o "$work/check"
-mkdir "$work/root"
+mkdir -p "$work/root/tmp"
 status=0
 (cd "$work/root" && USER=ann "$work/check" arg) > "$work/pc" || status=$?
 [ "$status" = 3 ]
@@ -31,7 +31,7 @@ done
 gcc -w -O1 -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "$work/plain"
 "$work/plain" > "$work/pc"
 for level in -O0 -O2; do
-    tools/cc.sh "$tcc" --libc "$level" -fno-builtin tests/libc/plain.c -o "out/plain$level"
+    tools/cc.sh "$tcc" --libc "$level" -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "out/plain$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done
@@ -70,6 +70,16 @@ for level in -O0 -O2; do
     diff tests/libc/edges.txt "$work/sos$level" &&
         echo "edges, $level: $(wc -l < tests/libc/edges.txt) lines agree" || failed=1
 done
+# printf(), scanf() and the streams.
+gcc -w -O1 -fno-builtin -funsigned-char tests/libc/stdio.c -lm -o "$work/stdio"
+for level in -O0 -O2; do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/stdio.c -o "out/stdio$level"
+    for part in whole doubles texts scans streams; do
+        (cd "$work/root" && "$work/stdio" "$part") > "$work/pc"
+        "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/stdio$level" "$part" > "$work/sos$level" || true
+        diff "$work/pc" "$work/sos$level" && echo "stdio, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
+done
 # What is in the files when a program has ended, and on a full card.
 gcc -w -D_GNU_SOURCE tests/libc/ends.c -o "$work/ends"
 ln -s /dev/full "$work/root/full"
@@ -96,18 +106,22 @@ for level in -O0 -O2; do
         if [ "$said" = "$want" ] && eval "$file" | cmp - "$work/root/pieces"; then return; fi
         echo "ends, $level, ${*:3}: $said, $(wc -c < "$work/root/pieces") bytes"; failed=1
     }
-    lost="ferror 1 fclose -1 errno 28"
-    for how in lines rewound bytes; do
-        for free in 0 50 290; do card "$lost" "head -c $free '$work/all'" CARD_FREE=$free $how; done
-        card "ferror 0 fclose 0 errno 0" "cat '$work/all'" CARD_FREE=300 $how
+    # A write that failed is said once, as on the PC: by the call it happened in, and by ferror() from then on, or by fclose().
+    now="ferror 1 fclose 0 errno 0" close="ferror 0 fclose -1 errno 28" fine="ferror 0 fclose 0 errno 0"
+    for free in 0 50 290; do
+        card "$close" "head -c $free '$work/all'" CARD_FREE=$free lines
+        card "$fine" "head -c $free '$work/all'" CARD_FREE=$free rewound     # rewind() forgets it
+        card "$now" "head -c $free '$work/all'" CARD_FREE=$free bytes
     done
-    card "fwrite 0 $lost" "true" CARD_FREE=0 piece
-    card "fwrite 300 ferror 0 fclose -1 errno 28" "head -c 299 '$work/all'" CARD_FREE=299 piece
-    card "fwrite 0 $lost" "true" CARD_FREE=0 half
-    # One write fails, then there is room again: it says so all the same, and nothing is there twice.
-    card "$lost" "sed 17d '$work/all'" CARD_FREE=48 CARD_AGAIN=1 lines
-    card "$lost" "tail -c 299 '$work/all'" CARD_FREE=0 CARD_AGAIN=1 bytes
-    card "fwrite 0 $lost" "true" CARD_FREE=0 CARD_AGAIN=1 piece
+    for how in lines rewound bytes; do card "$fine" "cat '$work/all'" CARD_FREE=300 $how; done
+    card "fwrite 0 $now" "true" CARD_FREE=0 piece
+    card "fwrite 299 $now" "head -c 299 '$work/all'" CARD_FREE=299 piece
+    card "fwrite 0 $now" "true" CARD_FREE=0 half
+    # One write fails, then there is room again: what wasn't written goes out with the next one, once.
+    card "$fine" "cat '$work/all'" CARD_FREE=48 CARD_AGAIN=1 lines
+    card "$now" "tail -c 299 '$work/all'" CARD_FREE=0 CARD_AGAIN=1 bytes
+    card "fwrite 0 $now" "true" CARD_FREE=0 CARD_AGAIN=1 piece
+    for free in 50 100; do card "fwrite 200 $fine" "cat '$work/all'" CARD_FREE=$free CARD_AGAIN=1 half; done
 done
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"

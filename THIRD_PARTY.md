@@ -24,12 +24,11 @@ firmware, with its origin and license.
 | `cmake/wolfssh_pico.cmake` | `cmake/wolfssh_pico.cmake` | `src/wolfsftp.c` left out of the glob (SOS compiles it, patched, through `src/ssh/sftp_wolf.c`) |
 | `config/user_settings.h` | `wolfssl/user_settings.h` (a wolfSSL example, Copyright wolfSSL Inc., GPL-2.0-or-later) | See the header comment in the file |
 
-### yasos_libc and musl, for programs in C
+### musl, for programs in C
 
-Not in the firmware: `sdk/libc/yasos` (<https://github.com/matgla/yasos_libc>; MIT, ISC and GPL-3.0-or-later by
-file) and `sdk/libc/musl` (<https://musl.libc.org>: math, string, ctype, time, locale, errors and part of
-stdlib; MIT and licenses like it).
-The commits, the license of each file and the changes are in [`sdk/LICENCES.md`](sdk/LICENCES.md).
+Not in the firmware: `sdk/libc/musl` (<https://musl.libc.org>; MIT and licences like it) and `sdk/libc/heap`
+(<https://github.com/matgla/yasos_libc>; MIT), a C library for native programs. `sdk/LICENCES.md` has the details, and the
+compiler's licence.
 
 ### XFOIL and AVL, for the apps
 

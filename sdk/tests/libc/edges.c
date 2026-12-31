@@ -20,6 +20,7 @@
 
 int main(void) {
     char b[64], d[8] = "--";
+    setvbuf(stdout, NULL, _IOLBF, 0);
 
     // A format that ends early is read no further.
     static const char percent[] = {'1', '0', '0', '%', 0, 'd', 0}, flag[] = {'%', '-', 0, 's', 0};
@@ -27,12 +28,9 @@ int main(void) {
     printf("[%s] %d", b, n);
     n = snprintf(b, sizeof b, flag, "more");
     printf(" [%s] %d\n", b, n);
-    // %a isn't written out, and takes its argument.
-    printf("%a %s\n", 1.0, "next");
-
 
     FILE *f = fopen("s", "w");
-    printf("%d", setvbuf(f, NULL, _IOFBF, 64u << 20) != 0);     // no memory for that
+    printf("%d", setvbuf(f, NULL, _IOFBF, 64u << 20));          // the size is ignored: it keeps its own buffer
     fputc('x', f);
     printf(" %d", fclose(f));
     unlink("s");
