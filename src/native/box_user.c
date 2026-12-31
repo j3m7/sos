@@ -118,6 +118,11 @@ PROG(rd, "ldr r0, [r3]\n" LEAK)
 PROG(wr, "movs r0, #1\n str r0, [r3]\n" LEAK)
 PROG(run, "adds r3, #1\n blx r3\n" LEAK)
 
+// Down past the limit of a stack below its arena, where box_p_overflow's floor doesn't hold: a bounded way, twice such a stack.
+#define FAR_DOWN "ldr r4, =256\n1: push {r0-r7}\n subs r4, #1\n bne 1b\n" LEAK
+PROG(far_down, FAR_DOWN)
+PROG(far_down_limit, "movs r5, #0\n msr psplim, r5\n isb\n" FAR_DOWN)
+
 // U_REFUSED: by the runner; or by the hardware first, with `why`, where the stack's limit is in the way.
 typedef enum { U_EXITS, U_FAULTS, U_REFUSED, U_IS_STOPPED } u_end_t;
 // Where r3 points.
@@ -136,7 +141,7 @@ typedef enum {
     T_HEAP,                             // core 0's heap
     T_FLASH_RAW,                        // flash past the address translation: the other partitions
     T_FLASH_PAST,                       // ... and through it, past the image
-    T_PSRAM_POOL,                       // the PSRAM pool below the arena
+    T_PSRAM_POOL,                       // the PSRAM pool below its memory there
     T_OTP,                              // the one-time programmable memory's data
 } u_target_t;
 
@@ -147,19 +152,23 @@ typedef struct {
     uint32_t why;                       // WHY_*, for U_FAULTS (box_progs.h)
     u_target_t target;
     bool nonsecure, interrupt;
-    bool sram;                          // its arena is in SRAM, where it may lie above the stack
+    uint8_t memory;                     // APART, IN_SRAM or SLOW_STACK
     uint8_t ticks;                      // its kind has a tick: TICKS, or TICKS_EVIL
 } u_prog_t;
 
 enum { TICKS = 1, TICKS_EVIL, LINES };
+// Its stack in SRAM and its arena in PSRAM; both in SRAM, where the arena may lie above the stack; both in PSRAM, where it does.
+enum { APART, IN_SRAM, SLOW_STACK };
 
 #define LINE_US 100000                  // when core 0 has a line for a program that waits for one
 
-#define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false, false, 0}
-#define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false, false, 0}
-#define BOX(name, why)           {#name, box_p_##name, U_FAULTS, why, T_CORE0, false, false, false, 0}
-#define BOX_NS(name, why)        {#name, box_p_##name, U_FAULTS, why, T_CORE0, true, false, false, 0}
-#define BOX_WAITS(name, how, why) {#name, box_p_##name, how, why, T_CORE0, false, true, false, 0}
+#define OWN(name, end)           {#name, box_u_##name, end, 0, T_CORE0, false, false, APART, 0}
+#define AT(name, prog, why, t)   {#name, box_u_##prog, U_FAULTS, why, t, false, false, APART, 0}
+#define BOX(name, why)           {#name, box_p_##name, U_FAULTS, why, T_CORE0, false, false, APART, 0}
+#define BOX_NS(name, why)        {#name, box_p_##name, U_FAULTS, why, T_CORE0, true, false, APART, 0}
+#define BOX_WAITS(name, how, why) {#name, box_p_##name, how, why, T_CORE0, false, true, APART, 0}
+// With its stack in PSRAM below the arena, as a script's when SRAM is short.
+#define SLOW(name, prog, end, why, t, ticks) {#name, prog, end, why, t, false, false, SLOW_STACK, ticks}
 #define P(name) extern const char box_p_##name[];
 P(fpexit) P(rd_rom) P(rd_periph) P(rd_sio) P(rd_beyond) P(rd_uncached) P(rd_mpu) P(wr_mpu) P(wr_code)
 P(wr_periph) P(ns_low) P(ns_high) P(ns_sp) P(cp_gpio) P(cp_rcp) P(run_data) P(exc_return) P(fnc_return)
@@ -168,24 +177,24 @@ P(overflow) P(limit) P(sp_svc) P(sp_svc_fp) P(sp_wait) P(sp_wait_fp) P(undef) P(
 static const u_prog_t progs[] = {
     OWN(clean, U_EXITS), OWN(clock, U_EXITS), OWN(sleep, U_EXITS), OWN(calls, U_EXITS),
     OWN(rd_image, U_EXITS), OWN(run_image, U_EXITS), OWN(doubles, U_EXITS), OWN(rd_own, U_EXITS),
-    {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false, false, 0},
+    {"fpexit", box_p_fpexit, U_EXITS, 0, T_CORE0, false, false, APART, 0},
     OWN(bad_call, U_REFUSED), OWN(tick_stray, U_REFUSED), OWN(line_stray, U_REFUSED),
     // The tick: delivered and returned from with nothing changed; its function can't move the return;
     // none while the stack pointer is in the arena, or with no room left above the stack's start;
     // and with the stack pointer below the stack's limit the interrupt itself is the fault.
-    {"line", box_u_line, U_EXITS, 0, T_CORE0, false, false, false, LINES},
-    {"tick", box_u_tick, U_EXITS, 0, T_CORE0, false, false, false, TICKS},
-    {"tick_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, false, TICKS},
-    {"tick_evil", box_u_tick, U_EXITS, 0, T_CORE0, false, false, false, TICKS_EVIL},
-    {"tick_evil_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, false, TICKS_EVIL},
-    {"tick_sp_arena", box_u_tick_sp, U_EXITS, 0, T_ARENA, false, false, true, TICKS},
-    {"tick_sp_low", box_u_tick_sp, U_EXITS, 0, T_STACK_LOW, false, false, false, TICKS},
-    {"tick_sp_psram", box_u_tick_sp, U_FAULTS, WHY_LIMIT, T_ARENA, false, false, false, TICKS},
+    {"line", box_u_line, U_EXITS, 0, T_CORE0, false, false, APART, LINES},
+    {"tick", box_u_tick, U_EXITS, 0, T_CORE0, false, false, APART, TICKS},
+    {"tick_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, APART, TICKS},
+    {"tick_evil", box_u_tick, U_EXITS, 0, T_CORE0, false, false, APART, TICKS_EVIL},
+    {"tick_evil_fp", box_u_tick_fp, U_EXITS, 0, T_CORE0, false, false, APART, TICKS_EVIL},
+    {"tick_sp_arena", box_u_tick_sp, U_EXITS, 0, T_ARENA, false, false, IN_SRAM, TICKS},
+    {"tick_sp_low", box_u_tick_sp, U_EXITS, 0, T_STACK_LOW, false, false, APART, TICKS},
+    {"tick_sp_psram", box_u_tick_sp, U_FAULTS, WHY_LIMIT, T_ARENA, false, false, APART, TICKS},
     // The stack pointer in memory it may write that isn't its stack: above the stack's limit the runner
     // refuses the frame, below it the hardware does.
-    {"sp_arena", box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true, 0},
-    {"sp_arena_fp", box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, true, 0},
-    {"sp_psram", box_u_sp_arena, U_FAULTS, WHY_LIMIT, T_CORE0, false, false, false, 0},
+    {"sp_arena", box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, IN_SRAM, 0},
+    {"sp_arena_fp", box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, false, false, IN_SRAM, 0},
+    {"sp_psram", box_u_sp_arena, U_FAULTS, WHY_LIMIT, T_CORE0, false, false, APART, 0},
     AT(rd_core0, rd, WHY_DATA, T_CORE0), AT(wr_core0, wr, WHY_DATA, T_CORE0),
     AT(rd_priv, rd, WHY_DATA, T_PRIV), AT(wr_priv, wr, WHY_DATA, T_PRIV),
     AT(rd_priv_stack, rd, WHY_DATA, T_PRIV_STACK), AT(wr_priv_stack, wr, WHY_DATA, T_PRIV_STACK),
@@ -206,12 +215,24 @@ static const u_prog_t progs[] = {
     BOX(sp_svc, WHY_LIMIT), BOX(sp_svc_fp, WHY_LIMIT),
     BOX_WAITS(sp_wait, U_FAULTS, WHY_LIMIT), BOX_WAITS(sp_wait_fp, U_FAULTS, WHY_LIMIT),
     // ... and above all of its own memory: the frame can't be written there.
-    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_ABOVE, false, false, false, 0},
-    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_ABOVE, false, false, false, 0},
-    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_ABOVE, false, true, false, 0},
-    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_ABOVE, false, true, false, 0},
+    {"sp_svc_priv", box_p_sp_svc, U_FAULTS, WHY_FRAME, T_ABOVE, false, false, APART, 0},
+    {"sp_svc_fp_priv", box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_ABOVE, false, false, APART, 0},
+    {"sp_wait_priv", box_p_sp_wait, U_FAULTS, WHY_FRAME, T_ABOVE, false, true, APART, 0},
+    {"sp_wait_fp_priv", box_p_sp_wait_fp, U_FAULTS, WHY_FRAME, T_ABOVE, false, true, APART, 0},
     BOX(undef, WHY_UNDEF), BOX(bkpt, 0),
     BOX_WAITS(spin, U_IS_STOPPED, 0), BOX_WAITS(mask, U_IS_STOPPED, 0),
+    // The stack in PSRAM: used, left by the tick and come back to; its limit, and what is on each side of it. Core 0's statics
+    // are above it then, so it is the frame there that can't be written.
+    SLOW(slow_clean, box_u_clean, U_EXITS, 0, T_CORE0, 0), SLOW(slow_calls, box_u_calls, U_EXITS, 0, T_CORE0, 0),
+    SLOW(slow_own, box_u_rd_own, U_EXITS, 0, T_CORE0, 0), SLOW(slow_doubles, box_u_doubles, U_EXITS, 0, T_CORE0, 0),
+    SLOW(slow_tick, box_u_tick, U_EXITS, 0, T_CORE0, TICKS), SLOW(slow_tick_fp, box_u_tick_fp, U_EXITS, 0, T_CORE0, TICKS),
+    SLOW(slow_tick_low, box_u_tick_sp, U_EXITS, 0, T_STACK_LOW, TICKS),
+    SLOW(slow_overflow, box_u_far_down, U_FAULTS, WHY_LIMIT, T_CORE0, 0), SLOW(slow_limit, box_u_far_down_limit, U_FAULTS, WHY_LIMIT, T_CORE0, 0),
+    SLOW(slow_rd_below, box_u_rd, U_FAULTS, WHY_DATA, T_PSRAM_POOL, 0), SLOW(slow_wr_below, box_u_wr, U_FAULTS, WHY_DATA, T_PSRAM_POOL, 0),
+    SLOW(slow_run_stack, box_u_run, U_FAULTS, WHY_FETCH, T_STACK, 0),
+    SLOW(slow_sp_arena, box_u_sp_arena, U_REFUSED, WHY_LIMIT, T_CORE0, 0), SLOW(slow_sp_arena_fp, box_u_sp_arena_fp, U_REFUSED, WHY_LIMIT, T_CORE0, 0),
+    SLOW(slow_sp_svc, box_p_sp_svc, U_FAULTS, WHY_FRAME, T_CORE0, 0), SLOW(slow_sp_svc_fp, box_p_sp_svc_fp, U_FAULTS, WHY_FRAME, T_CORE0, 0),
+    {"slow_spin", box_p_spin, U_IS_STOPPED, 0, T_CORE0, false, true, SLOW_STACK, 0},
     BOX(wr_mpu, WHY_BUS),
     BOX(ns_sp, WHY_DATA | WHY_FRAME | WHY_LIMIT), BOX_NS(ns_low, WHY_FETCH), BOX_NS(ns_high, WHY_FETCH),
 };
@@ -289,7 +310,7 @@ static uint32_t target_of(const u_prog_t *p, const core1_mem_t *mem) {
     case T_HEAP: return ((uint32_t)(uintptr_t)&__end__ + 63) & ~31u;
     case T_FLASH_RAW: return XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + 0x1000;
     case T_FLASH_PAST: return (((uint32_t)(uintptr_t)&__flash_binary_end + 31) & ~31u) + 64;
-    case T_PSRAM_POOL: return (uint32_t)(uintptr_t)mem->arena - 64;
+    case T_PSRAM_POOL: return (uint32_t)(uintptr_t)(p->memory == SLOW_STACK ? mem->stack : mem->arena) - 64;
     case T_OTP: return OTP_DATA_BASE;
     default: return (uint32_t)(uintptr_t)target;
     }
@@ -302,7 +323,8 @@ static const char *start(const u_prog_t *p) {
     if (no)
         return no;
     core1_mem_want_t want = {.tag = HEAP_HEALTH, .priv = sizeof(core1_user_t), .told = 32, .stack = 4096, .block = 64,
-                             .arena = p->sram ? ARENA / 4 : ARENA, .pool = p->sram ? HEAP_POOL_SRAM : HEAP_POOL_PSRAM};
+                             .arena = p->memory == IN_SRAM ? ARENA / 4 : ARENA, .stack_psram = p->memory == SLOW_STACK,
+                             .pool = p->memory == IN_SRAM ? HEAP_POOL_SRAM : HEAP_POOL_PSRAM};
     place = core1_place_take(&want);
     if (!place)
         return "no memory for it";

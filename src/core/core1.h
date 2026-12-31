@@ -49,6 +49,7 @@ typedef struct core1_row {
     uint32_t age_s;
     uint64_t cpu_us;                    // of core 1
     uint32_t mem_bytes;                 // 0: not known
+    bool slow_stack;                    // its stack is in PSRAM for want of SRAM (a script's)
     char what[176];                     // its path and arguments
 } core1_row_t;
 

@@ -285,6 +285,16 @@ endforeach()
 
 # --- SOS firmware ------------------------------------------------------------
 # One directory per subsystem; see src/README.md.
+# The access point (its DHCP and DNS servers too), and forwarding between the two networks. Named one by
+# one, with no $<...>: the flags below are set by file name.
+set(SOS_SOURCES_AP)
+if (SOS_FEATURE_AP)
+    list(APPEND SOS_SOURCES_AP src/net/ap_conf.c src/net/ap_dhcp.c src/net/ap_dns.c src/net/dhcpd.c
+        src/net/dns_local.c src/net/dnsd.c src/net/wifi_ap.c src/net/wifi_ap_cmd.c)
+endif()
+if (SOS_FEATURE_FORWARD)
+    list(APPEND SOS_SOURCES_AP src/net/fw_pass.c src/net/dns_relay.c)
+endif()
 set(SOS_SOURCES
     src/main.c
     src/core/log.c
@@ -420,16 +430,7 @@ set(SOS_SOURCES
     src/time/tzshow.c
     src/time/tzzone.c
     src/net/net_settings.c
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_conf.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_dhcp.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/ap_dns.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dhcpd.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dns_local.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/dnsd.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap.c>
-    $<$<BOOL:${SOS_FEATURE_FORWARD}>:src/net/fw_pass.c>
-    $<$<BOOL:${SOS_FEATURE_FORWARD}>:src/net/dns_relay.c>
-    $<$<BOOL:${SOS_FEATURE_AP}>:src/net/wifi_ap_cmd.c>
+    ${SOS_SOURCES_AP}
     src/net/wifi.c
     src/net/wifi_cmd.c
     src/net/wifistat.c
@@ -725,6 +726,11 @@ if (SOS_HAVE_FILES)
     if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
         list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
     endif()
+    if (SOS_SLOTS)          # `update install`, `keep`, `back` and an installed image's trial
+        list(APPEND SOS_SOURCES src/shell/update_install.c
+            src/core/updwrite.c src/core/updback.c src/core/updrun.c
+            src/core/updtrial.c)
+    endif()
 else()
     list(APPEND SOS_SOURCES src/ssh/sftp_none.c)   # the SFTP entry points pico-sshd calls
 endif()
@@ -1019,6 +1025,14 @@ if (SOS_FEATURE_PYTHON)
     include(cmake/micropython.cmake)
     sos_add_micropython(micropython)
     sos_add_python_sos(sos micropython)
+    set(SOS_PYTHON_GLUE src/python/py_sos.c src/python/py_files.c src/python/py_io.c)
+    list(TRANSFORM SOS_PYTHON_GLUE PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+    foreach(f ${SOS_PYTHON_GLUE})           # the warnings first: the file's own options turn two of them off
+        get_source_file_property(own ${f} COMPILE_OPTIONS)
+        set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS};${own}")
+    endforeach()
+    # wipe_stack() clears 2 KB on purpose. These files run on a script's own stack of 32 KB.
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/python/py_files.c APPEND PROPERTY COMPILE_OPTIONS -Wstack-usage=2200)
     target_link_libraries(sos micropython)
 endif()
 
@@ -1160,10 +1174,7 @@ endif()
 # `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
-    target_sources(sos PRIVATE src/shell/update_install.c
-        src/core/updwrite.c src/core/updback.c src/core/updrun.c
-        src/core/updtrial.c)
-    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)
+    target_compile_definitions(sos PRIVATE SOS_UPDATE_INSTALL=1)     # its sources: SOS_SOURCES, above
 endif()
 
 # Test builds only (#546): -DSOS_TEST_CYW43_INIT_FAIL=ON doesn't start the Wi-Fi chip's driver,
@@ -1346,7 +1357,10 @@ if (SOS_STACK_PROTECTOR)
         src/ssh/sftp_wolf.c
         src/core/memhold.c src/core/memlimit.c                  # SOS_TEST_COMMANDS
         src/core/trng_dump.c                                    # SOS_TEST_COMMANDS
-        src/files/sdfault.c                                     # SOS_TEST_COMMANDS
+        src/core/polltime.c src/shell/core1_cmd.c               # SOS_TEST_COMMANDS
+        src/files/sdfault.c src/core/k1time.c                   # SOS_TEST_COMMANDS
+        src/core/psramtest.c src/core/psramtest_board.c         # SOS_PSRAM_TEST
+        src/native/box_check.c                                  # with SOS_FEATURE_NATIVE, and in test builds
         ${SOS_PERMANENT_SOURCES}                                # SOS_PERMANENT_COMMANDS
         src/core/rootburn_board.c                               # SOS_BURN_IMAGE
         src/tls/tls_profile.c                                   # SOS_TLS_PROFILE
@@ -1359,6 +1373,7 @@ if (SOS_STACK_PROTECTOR)
         ${SDCARD_SOURCES}
         ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES}              # SOS_HAVE_FILES (#1405)
         ${SOS_PSRAM_SOURCES}                                    # the Plus 2 W (#1418)
+        ${SOS_PYTHON_GLUE}                                      # SOS_FEATURE_PYTHON
     )
     # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
     # their sources are read from the targets. Sources of a library this image doesn't build are
@@ -1375,10 +1390,14 @@ if (SOS_STACK_PROTECTOR)
     endforeach()
     list(FILTER SOS_SSP_SOURCES INCLUDE REGEX "\\.c$")      # no assembly, no generator expressions
     list(REMOVE_ITEM SOS_SSP_SOURCES src/core/stackguard.c)
+    list(REMOVE_DUPLICATES SOS_SSP_SOURCES)
     set_property(SOURCE ${SOS_SSP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -fstack-protector-strong)
 endif()
 # Seeds the guard: never protected, whatever the target's or the toolchain's default.
 set_property(SOURCE src/core/stackguard.c APPEND PROPERTY COMPILE_OPTIONS -fno-stack-protector)
+
+include(cmake/source-flags.cmake)
+sos_check_source_flags(sos)
 
 # Every build: keep a copy of the ELF as linked, before the SDK's seal below (a hash, and a
 # signature with SOS_SIGN_KEY). A signed build's tools/seal-check.sh seals it again from scratch

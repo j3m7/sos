@@ -429,8 +429,9 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
     user.uid = user.gid = uid;
     return &user;
 }
-void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
+bool files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
     shell_eprintf(sh, "%s %s", cmd, path);
+    return false;
 }
 void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
     snprintf(out, cap, uid == SHELL_UID_ROOT ? "/" : "/home/%s", name);
