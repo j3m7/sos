@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-30): **approved by the user; PR 1 to PR 4 of §9 are built, the rest isn't:** one script runs beside up to three programs. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-30): **approved by the user; PR 1 to PR 5 of §9 are built, the last isn't:** one script runs beside up to three programs, with its stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
