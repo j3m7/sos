@@ -49,6 +49,20 @@ All of this together, for programs that run at the same time:
 - **An optimiser changes all of this:** fewer bytes in the library and in the programs, and fewer calls.
 - **Speed:** a call into the library costs four more instructions, and each call of the rule one load. The trial measures it.
 
+**A program's own code shared too**, when it is started twice (program-file.md §8; not in the trial). By calculation only, from the figures above:
+
+| Started twice | Static | Its code shared, C library inside it | Its code and the C library shared |
+|---|---|---|---|
+| `mail` twice | 604,560 | 322,382: 282 KB less | 369,234: 235 KB less |
+| `irc` twice | 286,962 | 156,037: 131 KB less | 194,911: 92 KB less |
+| Tetris twice | 102,766 | 62,998: 40 KB less | 103,456: about the same |
+
+- **This needs no shared library:** it is the same loader with two bases, the same count of users and the same compiler's part, without
+  names. It saves with the second copy already, most for large programs.
+- Constants with addresses in them stay per copy and are counted as shared here, so the real gain is a little smaller. The program's own
+  writable data isn't in the sums; it is the same in all three.
+- Whether programs are started twice, by two users or in two sessions, is what decides its worth.
+
 ## 3. The files
 
 A module is a program or a library: ELF, `ET_DYN`, OS/ABI 65, with one segment to read and run and one to read and write.
@@ -276,4 +290,5 @@ code, and the Pico 2 W.
 1. Whether repairs in one place and smaller files are reason enough: memory is saved only from the third program at once on (§2).
 2. Whether the trial comes before the compiler's optimisations or after them. The session that writes the compiler would optimise first: the
    sums in §2 depend on the size of the code and the number of calls, and both change.
-3. The limits in §9.
+3. Whether a program's own code should be shared first, before any library: it saves more, sooner, and needs less (§2, last table).
+4. The limits in §9.
