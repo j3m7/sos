@@ -48,6 +48,8 @@ class Shell:
         return os.path.join(self.root, path.lstrip("/"))
 
     def line(self, line):
+        if len(line) > 256:
+            return "line over 256 bytes; not run\n"
         if "; " in line:
             return "".join(self.line(one) for one in line.split("; "))
         target = None

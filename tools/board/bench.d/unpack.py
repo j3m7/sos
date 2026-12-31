@@ -25,6 +25,7 @@ FIGURES = [
     ("unpack.many", "ms", "lower", "`gunzip` of 30 such files in one command, to files: a file"),
 ]
 SIZE, FILES, LINE, TINY = 560 * 1024, 30, 80, 10
+TYPED = 256                                     # the longest line the shell takes
 
 
 def archives():
@@ -73,13 +74,15 @@ def run(b):
                                check=lambda o: "gave an error" if "tar: " in o else None))
     if want not in b.out(f"cat {top}/un/f*.txt | sha256sum", 120):
         b.fail(["unpack.tar"], "the files' hash differs")
-    line = "; ".join([f"gunzip -c {top}/un5.gz | wc"] * TINY)
+    one = f"gunzip -c {top}/un5.gz | wc"
+    times = min(TINY, (TYPED + 2) // (len(one) + 2))
+    line = "; ".join([one] * times)
 
     def tiny():
         secs, out = b.run(line)
-        if out.count("\n") != TINY - 1:
+        if out.count("\n") != times - 1:
             raise benchlib.Failed("gunzip: not all of them", out[-300:])
-        return secs * 1000 / TINY
+        return secs * 1000 / times
     b.add("unpack.tiny", b.repeat(tiny))
 
     def many():
