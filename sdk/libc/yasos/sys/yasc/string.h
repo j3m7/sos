@@ -34,8 +34,7 @@ char * borrows(s) maybe strrchr(const char * view s, int c);
 char * borrows(s) maybe strstr(const char * view s, const char * view r);
 char * borrows(s) maybe strpbrk(const char * view s, const char * view accept);
 /* length-bounded: s may be null with n == 0 */
-void * borrows(s) maybe memchr(const void * view maybe s, int c, long n);
-void * borrows(s) maybe __memchr_c(const void * view maybe s, int c, long n);
+void * borrows(s) maybe memchr(const void * view maybe s, int c, size_t n);
 void * borrows(s) maybe memrchr(const void * view maybe s, int c, size_t n);
 /* null when no token is left; str is null after the first call */
 char * borrows(static, str) maybe strtok(inout char * view maybe str, const char * view delimiters);

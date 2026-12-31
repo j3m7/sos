@@ -3,42 +3,7 @@
 #include <limits.h>
 #include <stdlib.h>
 
-/*
- * The magnitude is accumulated unsigned: "-2147483648" is INT_MIN, which C
- * requires atoi to return, but its magnitude does not fit in an int, so a
- * signed accumulator overflowed -- undefined behaviour inside the libc on a
- * well-defined input (UBSan traps on it).  Unsigned arithmetic wraps by
- * definition, and the conversion back is implementation-defined (two's
- * complement on every compiler we build with), not undefined.
- *
- * errno: C leaves the result undefined when the value does not fit and POSIX
- * says atoi/atol "need not affect errno", so neither touches it -- glibc's
- * ERANGE through strtol is not required.  Callers that need to detect
- * overflow or "not a number" use strtol.
- */
-int atoi(const char *view s) {
-  unsigned num = 0;
-  int neg = 0;
-  while (isspace(*s))
-    s++;
-  if (*s == '-' || *s == '+')
-    neg = *s++ == '-';
-  while ((unsigned)(*s - '0') <= 9u)
-    num = num * 10u + (unsigned)(*s++ - '0');
-  return (int)(neg ? 0u - num : num);
-}
-
-long atol(const char *view s) {
-  unsigned long num = 0;
-  int neg = 0;
-  while (isspace(*s))
-    s++;
-  if (*s == '-' || *s == '+')
-    neg = *s++ == '-';
-  while ((unsigned)(*s - '0') <= 9u)
-    num = num * 10ul + (unsigned long)(*s++ - '0');
-  return (long)(neg ? 0ul - num : num);
-}
+/* SOS: atoi() and atol() are musl's, ../musl/stdlib. */
 
 /* The value of `c` as a digit in `base`, or -1. The ranges have to be checked
  * both ways: testing only `c <= '9'` / `c <= 'Z'` read the punctuation between

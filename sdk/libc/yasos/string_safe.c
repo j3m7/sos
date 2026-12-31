@@ -23,30 +23,6 @@
 
 #include <string.h>
 
-/* SRC into DST, cut to SIZE - 1 bytes and always terminated when SIZE > 0.
-   Returns strlen(SRC): a result >= SIZE means it was cut. */
-size_t strlcpy(char *dst, const char *src, size_t size)
-{
-  size_t len = strlen(src);
-  if (size) {
-    size_t n = len < size - 1 ? len : size - 1;
-    memcpy(dst, src, n);
-    dst[n] = '\0';
-  }
-  return len;
-}
-
-/* SRC after the string in DST, the whole within SIZE bytes. Returns the
-   length it tried to make; when DST holds no terminator within SIZE, it is
-   left alone and the result is SIZE + strlen(SRC). */
-size_t strlcat(char *dst, const char *src, size_t size)
-{
-  size_t dlen = strnlen(dst, size);
-  if (dlen == size)
-    return size + strlen(src);
-  return dlen + strlcpy(dst + dlen, src, size - dlen);
-}
-
 /* memset that is never optimised away, for secrets about to go out of scope.
    tcc knows memset by name (its dead store passes drop one into a buffer
    that is not read again) but not this function, so a call is opaque to it;
@@ -59,7 +35,3 @@ void *memset_explicit(void *s, int c, size_t n)
   return s;
 }
 
-void explicit_bzero(void *s, size_t n)
-{
-  memset_explicit(s, 0, n);
-}

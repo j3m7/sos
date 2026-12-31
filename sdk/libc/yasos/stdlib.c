@@ -32,18 +32,6 @@ char *itoa(int n, char *s, int base) {
   return s;
 }
 
-int abs(int n) {
-  return n >= 0 ? n : -n;
-}
-
-long int labs(long int n) {
-  return n >= 0 ? n : -n;
-}
-
-long long int llabs(long long int n) {
-  return n >= 0 ? n : -n;
-}
-
 /* The environment. `environ` is whatever the start code handed over, or
  * whatever the program put there itself; setenv/putenv/unsetenv change it in
  * place while it is the array they allocated, and copy it into a new one the
@@ -318,10 +306,6 @@ void __libc_finalize_and_exit(int status) {
  * they came into every program. */
 
 /* strtoll lives in atoi.c, beside strtol. */
-
-long long atoll(const char *nptr) {
-  return strtoll(nptr, NULL, 10);
-}
 
 static unsigned long seed = 1;
 

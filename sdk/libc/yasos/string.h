@@ -16,17 +16,18 @@ void *mempcpy(void *dst, const void *src, size_t n);
 void *memccpy(void *dst, const void *src, int c, size_t n);
 void *memmove(void *dst, const void *src, size_t n);
 void *memset(void *s, int v, size_t n);
-void *memchr(const void *s, int c, long n);
+void *memchr(const void *s, int c, size_t n);
 void *memrchr(const void *s, int c, size_t n);
 int memcmp(const void *s1, const void *s2, size_t n);
 
 char *strcpy(char *dst, const char *src) __yl_nonnull(1, 2);
 char *strchr(const char *s, int c) __yl_nonnull(1);
 char *strrchr(const char *s, int c) __yl_nonnull(1);
+char *strchrnul(const char *s, int c) __yl_nonnull(1);
 size_t strlen(const char *s) __yl_nonnull(1);
 size_t strnlen(const char *s, size_t n);
 
-char *strncpy(char *d, const char *s, long n);
+char *strncpy(char *d, const char *s, size_t n);
 char *strcat(char *d, const char *s) __yl_nonnull(1, 2);
 char *strncat(char *d, const char *s, size_t n);
 int strcmp(const char *str1, const char *str2) __yl_nonnull(1, 2);
@@ -39,11 +40,6 @@ size_t strspn(const char *s, const char *accept) __yl_nonnull(1, 2);
 size_t strcspn(const char *s, const char *reject) __yl_nonnull(1, 2);
 char *strtok(char *str, const char *delimiters) __yl_nonnull(2);
 char *strtok_r(char *str, const char *delimiters, char **saveptr) __yl_nonnull(2, 3);
-/* faster implementations */
-#define memchr(s, c, n) __memchr_c(s, c, n)
-
-void *__memchr_c(const void *s, int c, long n);
-
 char *strerror(int errnum);
 char *stpcpy(char *dst, const char *src) __yl_nonnull(1, 2);
 char *stpncpy(char *dst, const char *src, size_t n);

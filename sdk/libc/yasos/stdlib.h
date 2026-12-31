@@ -49,7 +49,8 @@ int on_exit(void (*func)(int, void *), void *arg) __yl_nonnull(1);
 char *getenv(const char *name) __yl_nonnull(1);
 int putenv(char *string) __yl_nonnull(1);
 
-void qsort(void *a, int n, int sz, int (*cmp)(const void *, const void *)) __yl_nonnull(4);
+void qsort(void *a, size_t n, size_t sz, int (*cmp)(const void *, const void *)) __yl_nonnull(4);
+void qsort_r(void *a, size_t n, size_t sz, int (*cmp)(const void *, const void *, void *), void *arg) __yl_nonnull(4);
 void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (*compar)(const void *, const void *)) __yl_nonnull(1, 5);
 int mkstemp(char *t) __yl_nonnull(1);

@@ -22,9 +22,9 @@ for c in libc/yasos/*.c libc/yasos/noos/*.c libc/atoi_plain.c libc/fmt_float.c l
     "$tcc/armv8m-tcc" "${flags[@]}" -c "$c" -o "$o"
     objects+=("$o")
 done
-# musl's math functions, one object each: a program gets those it uses.
+# musl's functions, one object each: a program gets those it uses.
 rm -f out/libc/musl_*.o
-printf '%s\n' libc/musl/*.c | xargs -P "${JOBS:-6}" -I{} sh -c 'o=out/libc/musl_$(basename "$1" .c).o; shift; "$@" -o "$o"' - {} \
+printf '%s\n' libc/musl/*.c libc/musl/{string,ctype,stdlib}/*.c | xargs -P "${JOBS:-6}" -I{} sh -c 'o=out/libc/musl_$(basename "$1" .c).o; shift; "$@" -o "$o"' - {} \
     "$tcc/armv8m-tcc" -Ilibc/musl/private "${flags[@]}" -c {}
 objects+=(out/libc/musl_*.o)
 "$tcc/armv8m-tcc" "${flags[@]}" -c libc/sos.c -o out/sos.o
