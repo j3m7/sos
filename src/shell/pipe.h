@@ -106,6 +106,7 @@ struct pipeline {
     pipe_out_fn out;            // the sink's function
     pipe_err_t err;             // the messages of the command before `first`
     pipe_stage_t *err_file;     // a quiet tee, outside the chain: only messages reach it
+    bool output;                // the command has written some: what isn't a message
     bool err_aside;             // the shell says something of the line's files: to the terminal
     shell_t *sh;
     bool pending;               // the producer is a job: the line ends when it does

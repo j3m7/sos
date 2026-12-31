@@ -1097,7 +1097,7 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start) {
     p->first = NULL;
     p->err = PIPE_ERR_TERMINAL;
     p->err_file = NULL;
-    p->err_aside = false;
+    p->err_aside = p->output = false;
     p->done = p->discard = p->file_before = p->drain = false;
     p->failed = p->broken = p->stopped = false;     // a failure of an earlier line without stages must not linger
     p->sink = PIPE_SINK_TERMINAL;

@@ -164,6 +164,10 @@ else: `cat /dev/null` says "no such file".
 When the file can't be opened, the command doesn't start. When it can't be written later, that is said on the terminal,
 with every message from then on, and the command goes on; the line has failed.
 
+A command that the shell refuses before it starts leaves this file as it was too, and the refusal is on the terminal. Messages
+in the output's place (`2>&1`) don't count as output: a command that failed with nothing else to show has cut nothing.
+`a 2> f | b > f` isn't noticed: two commands that write one file, as with `tee f | b > f`.
+
 Each command of a line has its own: it is kept in the pipeline that takes the command's output (`pipeline_t.err`), and
 `shell_ewrite()` asks there first. `2>&1` writes as output is written; before a `>`, as it would be without that.
 A filter has no messages but its usage, which is said before anything runs: `| grep x 2>/dev/null` is taken and changes nothing,

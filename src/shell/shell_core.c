@@ -38,6 +38,7 @@
 
 static void term_out(shell_t *sh, const char *buf, size_t len);
 static bool routed(const shell_t *sh);
+static void line_over(shell_t *sh);
 static void route_out(shell_t *sh, const char *buf, size_t len, bool msg);
 static void sub_enter(shell_t *sh, shell_sub_t *s);
 static void sub_leave(shell_t *sh, shell_sub_t *s);
@@ -427,7 +428,7 @@ static void pipe_reset(pipeline_t *p) {
     p->to_file = false;
     p->err = PIPE_ERR_TERMINAL;
     p->err_file = NULL;
-    p->err_aside = false;
+    p->err_aside = p->output = false;
 }
 
 // The line is cancelled (Ctrl-C, the session ended): the filters' held text and the capture go.
@@ -437,21 +438,29 @@ static void pipe_drop(shell_t *sh) {
     pipe_reset(&sh->job.pipe);
 }
 
-// The command turned out not to be one to pipe (it asks a question, or draws its own screen):
-// the filters are closed, what was captured so far goes to the screen, and the rest will too. Its messages go
-// on to where `2>` sends them, until the line ends (line_over()).
-static void pipe_release(shell_t *sh) {
+// The same without the place of its messages, which stays until the line ends (line_over()). The capture is
+// returned, a HEAP_EDIT block or NULL.
+static char *filters_drop(shell_t *sh, size_t *len) {
     pipeline_t *p = &sh->job.pipe;
     const pipe_err_t err = p->err;
     pipe_stage_t *err_file = p->err_file;
     p->err_file = NULL;
     pipe_close(p);
     char *text = p->buf;
-    size_t len = p->len;
+    *len = p->len;
     pipe_reset(p);
     p->err = err;
     p->err_file = err_file;
     p->pending = err != PIPE_ERR_TERMINAL || err_file;
+    return text;
+}
+
+// The command turned out not to be one to pipe (it asks a question, or draws its own screen):
+// the filters are closed, what was captured so far goes to the screen, and the rest will too. Its messages go
+// on to where `2>` sends them, until the line ends (line_over()).
+static void pipe_release(shell_t *sh) {
+    size_t len;
+    char *text = filters_drop(sh, &len);
     if (len)
         term_out(sh, text, len);
     heap_release(HEAP_EDIT, text);
@@ -622,6 +631,12 @@ static bool to_pipe(const shell_t *sh) {
            (!p->paging || p->capturing);
 }
 
+// The pipeline behind the command that runs now.
+static pipeline_t *own_pipe(shell_t *sh) {
+    chain_t *c = sh->job.chain;
+    return c && c->cur >= 0 && c->cur < chain_n(c) - 1 ? &c->seg[c->cur] : &sh->job.pipe;
+}
+
 // The pipeline whose `2>` takes what is said now, or NULL. Not what the shell says itself: between a line's
 // commands, from outside the line, of its files, or in the pager's and watch's frames.
 static pipeline_t *err_pipe(shell_t *sh) {
@@ -629,11 +644,9 @@ static pipeline_t *err_pipe(shell_t *sh) {
     if (p->aside || p->err_aside || sh->jobs.msg_aside ||
         ((p->paging || p->sink == PIPE_SINK_CAPTURE) && !p->capturing))
         return NULL;
-    chain_t *c = sh->job.chain;
-    if (c && c->cur < 0)
+    if (sh->job.chain && sh->job.chain->cur < 0)
         return NULL;
-    if (c && c->cur < chain_n(c) - 1)
-        p = &c->seg[c->cur];
+    p = own_pipe(sh);
     return p->err == PIPE_ERR_TERMINAL ? NULL : p;
 }
 
@@ -648,6 +661,7 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
         cur->wrote = cur->output = true;
     if (c && c->muted && chain_cur(sh))
         return;
+    own_pipe(sh)->output |= len > 0;
     if (c && to_ring(sh))       // `c &&`: to_ring() checks it, but the analyzer loses track of it
         pipe_write(&c->seg[c->cur], buf, len);
     else if (to_pipe(sh))
@@ -655,6 +669,9 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
     else
         term_out(sh, buf, len);
 }
+
+// As shell_eprintf(), for what the shell says itself while a line's command is in place: past its `2>`.
+static void __attribute__((format(printf, 2, 3))) own_word(shell_t *sh, const char *fmt, ...);
 
 // The sink of a chain's inner segment: ring[cur]. A ring that can't take it (past
 // SHELL_PIPE_MAX) ends the command as failed (binary-pipes.md §2), and the reader sees
@@ -667,13 +684,9 @@ static void ring_out(shell_t *sh, const char *buf, size_t len) {
     if (pipe_ring_put(r, buf, len))
         return;
     chain_cmd_t *m = &c->cmd[c->cur];
-    if (!m->failed) {
-        const bool aside = sh->job.pipe.err_aside;
-        sh->job.pipe.err_aside = true;      // with 2>&1 it would come back here
-        shell_eprintf(sh, "%s: output over %u KB for a pipe\n", m->name,
-                      (unsigned)(SHELL_PIPE_MAX / 1024));
-        sh->job.pipe.err_aside = aside;
-    }
+    if (!m->failed)                         // (past the line's `2>&1`, which would bring it back here)
+        own_word(sh, "%s: output over %u KB for a pipe\n", m->name,
+                 (unsigned)(SHELL_PIPE_MAX / 1024));
     m->failed = m->broken = true;
     c->seg[c->cur].done = true;             // nothing more from it: chain_step() stops it
 }
@@ -734,12 +747,14 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
         return;
     pipeline_t *to = err_pipe(sh);
     if (to) {
+        const bool output = to->output;
         if (to->err == PIPE_ERR_OUT)
             write_out(sh, buf, len);
         else if (to->err == PIPE_ERR_UNDER)
-            term_out(sh, buf, len);
+            to->out(sh, buf, len);          // the terminal, or watch's frame
         else
             pipe_err_write(to, buf, len);
+        to->output = output;                // it is none
         return;
     }
     if (routed(sh)) {                       // a script's line: a message of the script's
@@ -764,6 +779,20 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     if (n < 0)
         return;
     shell_ewrite(sh, buf, fit_output(buf, n, fmt));
+}
+
+static void own_word(shell_t *sh, const char *fmt, ...) {
+    char buf[SHELL_PRINTF_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    const bool aside = sh->job.pipe.err_aside;
+    sh->job.pipe.err_aside = true;
+    shell_ewrite(sh, buf, fit_output(buf, n, fmt));
+    sh->job.pipe.err_aside = aside;
 }
 
 // The search prompt (docs/design/line-editing-2.md §4.3): "(reverse-i-search)'<query>': ".
@@ -970,8 +999,11 @@ static bool list_keeps(shell_t *sh, const char *buf, size_t n) {
 // The line has ended, or left only a question (which has its own flag): the prompt. A message that
 // draws it again while a command starts isn't the line's end: shell_show_input() only draws.
 // The line has ended: a command that asked something left the place of its messages open (pipe_release()).
+static void line_ignored(shell_t *sh, char *answer, void *arg);
+
 static void line_over(shell_t *sh) {
-    if (sh->job.pipe.pending && !sh->job.fn && !sh->ask.fn && !sh->jobs.cur)
+    const bool asks = sh->ask.fn && sh->ask.fn != line_ignored;     // ("Enter goes on" is no command's)
+    if (sh->job.pipe.pending && !sh->job.fn && !asks && !sh->jobs.cur)
         pipe_finish(sh);
 }
 
@@ -1797,7 +1829,7 @@ static void capture_execute(shell_t *sh, void *arg) {
     const words_t *outer = sh->words;
     sh->words = l->w;
     if (!execute(sh, l->argc, l->w->v))
-        shell_eprintf(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
+        own_word(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
     sh->words = outer;
 }
 
@@ -3011,7 +3043,7 @@ static void plain_check(shell_t *sh) {
         end_job_quietly(sh);
     root_line_drop(sh);
     list_end(sh);
-    shell_eprintf(sh, "needs a terminal: use ssh -t\n");
+    own_word(sh, "needs a terminal: use ssh -t\n");
     line_not_run(sh);
 }
 
@@ -3137,7 +3169,9 @@ void shell_job_failed(shell_t *sh) {
     // failure.
     if (ending_quietly || (sh->job.chain && sh->job.chain->muted))
         return;
-    bool cut = !sh->job.whole;              // shell_job_failed_whole()
+    const pipeline_t *own = own_pipe(sh);
+    // Of an output that was only to come, with messages in its place (2>&1), nothing is cut.
+    bool cut = !sh->job.whole && (own->err != PIPE_ERR_OUT || own->output);     // shell_job_failed_whole()
     sh->job.failed = true;
     chain_t *c = sh->job.chain;
     chain_cmd_t *m = chain_cur(sh);
@@ -4097,7 +4131,7 @@ static shell_bg_t *bg_admit(shell_t *sh, const char *who) {
             slot = &sh->jobs.tab[i];
     }
     if (!slot) {
-        shell_eprintf(sh, "%s: this shell has %d background jobs already ('jobs')\n", who,
+        own_word(sh, "%s: this shell has %d background jobs already ('jobs')\n", who,
                       SHELL_BG_MAX);
         return NULL;
     }
@@ -4108,7 +4142,7 @@ static shell_bg_t *bg_admit(shell_t *sh, const char *who) {
     // The board's count, except for a shell's first entry: every shell can run one background
     // job, whatever the others hold (§3.2); the board goes over by one a shell at most.
     if (board >= SOS_JOBS_BG_MAX && ids) {
-        shell_eprintf(sh, "%s: too many background jobs (%u on the board)\n", who, board);
+        own_word(sh, "%s: too many background jobs (%u on the board)\n", who, board);
         return NULL;
     }
     unsigned id = 1;
@@ -4117,7 +4151,7 @@ static shell_bg_t *bg_admit(shell_t *sh, const char *who) {
     // In SRAM as the shell is (psram.md §3.3): it holds a line as typed.
     shell_bg_t *e = heap_zalloc_in(HEAP_SHELL, HEAP_INTERNAL, sizeof(*e));
     if (!e) {
-        shell_eprintf(sh, "%s: out of memory for a background job\n", who);
+        own_word(sh, "%s: out of memory for a background job\n", who);
         return NULL;
     }
     holdbuf_init(&e->held, NULL, 0);
@@ -4306,9 +4340,7 @@ static bool fg_stop(shell_t *sh) {
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
              first);
     if (sh->one_line || (cmd_flags(sh, name) & SHELL_SCREEN && !is_list_job(sh->job.fn))) {     // (it would end with the connection)
-        sh->job.pipe.err_aside = true;      // the shell's own word
-        shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
-        sh->job.pipe.err_aside = false;
+        own_word(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
         return false;
     }
     shell_bg_t *e = bg_admit(sh, "Ctrl-Z");
@@ -4502,6 +4534,12 @@ static bool sub_asked(const shell_t *sh) {
 // words up to the one that is flagged; the command's own check still runs when it is allowed.
 // One flagged SHELL_SAVES is refused too while the settings can't be saved.
 // False if there is no such command (run_line() says so).
+// The shell refuses the command: its files stay as they are, and why is said on the terminal.
+static void redirect_never(shell_t *sh) {
+    pipe_redirect_never(&sh->job.pipe);
+    pipe_err_drop(own_pipe(sh));
+}
+
 bool shell_redirect_open(shell_t *sh) {
     const chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur > 0)
@@ -4522,15 +4560,15 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                 continue;
             if (sh->job.elevated && !sh->job.route) {   // a script's line has its own directory
                 if (sudo_session_word(argc, argv)) {
+                    redirect_never(sh);
                     shell_eprintf(sh, "sudo: '%s' is the session's own: type it without sudo\n", cmd);
                     shell_job_failed(sh);
-                    pipe_redirect_never(&sh->job.pipe);
                     return true;
                 }
             }
             if (sh->job.elevated && !shell_user_is_root(shell_login_uid(sh)) &&
                 (!strcmp(cmd, "lua") || (!strcmp(cmd, "native") && argc > 1)))
-                shell_eprintf(sh, "sudo: a program runs as \"nobody\", not as root\n");
+                own_word(sh, "sudo: a program runs as \"nobody\", not as root\n");
             unsigned granted = shell_rights(sh);
             unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
             int upto = 0, saves = c->flags & SHELL_SAVES ? 0 : -1;  // the word flagged SHELL_SAVES
@@ -4558,7 +4596,7 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
             if (no)
                 upto = saves;
             if (need & ~granted || no) {
-                pipe_redirect_never(&sh->job.pipe);
+                redirect_never(sh);
                 char what[96];
                 size_t n = 0;
                 for (int k = 0; k <= upto && n < sizeof(what); k++)
@@ -5354,7 +5392,7 @@ static void ahead_lost(shell_t *sh) {
 // it (#1067).
 static void input_lost(shell_t *sh) {
     shell_hide_input(sh);
-    shell_eprintf(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
+    own_word(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
     shell_show_input(sh);
     sh->le.lost = true;
 }
@@ -6182,7 +6220,7 @@ static void line_lost(shell_t *sh) {
         lineedit_wipe_kill(&sh->le);
     lineedit_clear(&sh->le);
     shown_forget(sh);
-    shell_eprintf(sh, answer ? "answer over %d bytes; not used\n" : "line over %d bytes; not run\n",
+    own_word(sh, answer ? "answer over %d bytes; not used\n" : "line over %d bytes; not run\n",
                   SHELL_LINE_MAX);
     shell_job_failed(sh);
     answer_question(sh, NULL);
@@ -6543,7 +6581,7 @@ static void poll_raw(shell_t *sh) {
             p->prod_arg = NULL;
             p->drain = false;
             p->paging = false;                  // the pager is gone: the job's output is the line's
-            shell_eprintf(sh, "writing the rest into the file; Ctrl-C stops\n");
+            own_word(sh, "writing the rest into the file; Ctrl-C stops\n");
             shell_run_job(sh, prod, arg);
             return;
         }
@@ -6604,7 +6642,8 @@ static void poll_job(shell_t *sh, bool stuck) {
         const char *mark = sh->term.at_line_start ? "^C\n" : "\n^C\n";
         if (sh->job.pipe.pending) {             // a pipeline: ^C first, straight to the terminal,
             term_out(sh, mark, strlen(mark));   // then held and captured output goes (and a
-            pipe_drop(sh);                  // tee or `>` file says it is incomplete)
+            size_t len;                     // tee or `>` file says it is incomplete)
+            heap_release(HEAP_EDIT, filters_drop(sh, &len));
         } else {
             shell_printf(sh, "%s", mark);
         }
