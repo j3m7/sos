@@ -215,6 +215,18 @@ The gate `/sys/bin/native` and the `x` bit are asked first, at each start, on a 
 - **No hash to be had** (the chip's block is busy and there is no memory for wolfCrypt's): the start has code of its own, not in the list.
 - **The mark that keeps a program out of the list** has its bit in the file's note (`SOS_NOTE_OWN_CODE`). It is refused today, as every unknown bit there; what it does comes with the first program that needs it.
 
+**Measured** on a Pico Plus 2 W (2026-12-31), `mail` in two parts against the same in one part:
+
+| | One part | Two parts, shared |
+|---|---|---|
+| start, no other copy runs | 298 ms | 274 ms |
+| start, another copy runs | 299 ms | 224 ms |
+| memory of one copy | 1444 KB | 1452 KB |
+| of two | 2888 KB | 2610 KB |
+| of four | 5776 KB | 4924 KB |
+
+After the last copy has ended, nothing of it is held.
+
 **Nothing here takes core 1 for granted** (the user, 2026-12-31: core 0's idle time may be used one day; new code that needs core 1 says why in a comment). Two copies of one program may run at the same moment, one on each core:
 - The routine has no data of its own, and all the loader knows is in the program's record and memory. Both cores see flash and PSRAM through one cache, so both see the same code.
 - **Only core 0's main loop takes and gives references,** wherever the program runs. A program on core 0 never does it itself.

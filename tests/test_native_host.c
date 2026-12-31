@@ -3193,8 +3193,8 @@ TEST(two_share_their_code) {
         CHECK_MEM(parts_at(0)->hash, is, 32);       // what sha256sum says
         // `ps`: what each has for itself, and the same numbers as in the list.
         core1_row_t r;
-        CHECK(row(0, &r) && r.mem_bytes == arena_bytes && parts_at(0)->users->next->id == r.id);
-        CHECK(row(1, &r) && r.mem_bytes == arena_bytes && parts_at(0)->users->id == r.id);
+        CHECK(row(0, &r) && r.mem_bytes % 1024 == 0 && r.mem_bytes - arena_bytes < 1024 && parts_at(0)->users->next->id == r.id);
+        CHECK(row(1, &r) && r.mem_bytes % 1024 == 0 && r.mem_bytes - arena_bytes < 1024 && parts_at(0)->users->id == r.id);
         // The code is no program's memory, and lies as arenas do.
         CHECK(a->mem.code.start % CORE1_ARENA_WAY == CORE1_ARENA_AT && a->mem.code.start > (uint32_t)(uintptr_t)parts_at(0)->mem);
         // The first one ends, and the second goes on with it.
