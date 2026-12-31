@@ -1,6 +1,6 @@
 # `ssh board <command>`: design note
 
-Status (2026-12-30): **steps 1 and 4 are built** (the command and its status, `ssh -t`); steps 2 and 3 of §5 are not. §6 has the decisions.
+Status (2026-12-30): **steps 1, 2 and 4 are built** (the command and its status, messages apart, `ssh -t`); step 3 of §5 is not. §6 has the decisions.
 
 ## 1. What it is for
 
@@ -22,7 +22,7 @@ tar c site | ssh sos2 'tar x'           data into a command
 | `ssh b 'a && b'`, `'a \| b > f'` | the remote shell's line | same: the line is one typed at SOS's prompt, with the operators once they are there |
 | `ssh b ls '*.txt'` | the words are joined, and the remote shell expands `*` | same |
 | `ssh b cat pic.jpg > pic.jpg` | exact bytes | same: no `\r` added, no control character replaced |
-| `ssh b 'ls /x' 2> err` | messages and output arrive apart | same (step 2) |
+| `ssh b 'ls /x' 2> err` | messages and output arrive apart | same |
 | `x \| ssh b 'cat > f'` | the command reads what is piped in | same (step 3) |
 | `ssh b edit f` | "not a terminal", or a mess | refused, with the advice to use `ssh -t` |
 | `ssh -t b edit f` | a terminal, and it works | same: a login that runs one line and ends |
@@ -55,6 +55,11 @@ success until then.
   it wrote is sent to its end, then the status, then the channel closes.
 - **Without a terminal** the output isn't changed: it is what a `>` file would get. A command that asks a question,
   or needs the whole screen, is refused with "needs a terminal".
+- **Messages go apart** without a terminal, as SSH's stderr data: what `2>` on the board takes, and nothing else. With `ssh -t`, a login or
+  `ssh -T` with lines piped in there is one stream. SSH has one window for both, so a reader on the PC that stops taking the
+  output holds up the messages too, as on Linux. On the board they share the session's one buffer and leave it in the order they were
+  written. How the PC mixes them on its screen isn't promised. A command whose messages were cut fails, as one
+  whose output was.
 - **With `ssh -t`** the line runs as at the prompt, with questions, colours, full-screen programs and Ctrl-C, but no other line follows it: what
   is typed after it is dropped. `&` and Ctrl-Z are refused, as a job would end with the connection. A program that is open when
   the connection drops ends too, where a login's is kept. `ssh -t b attach d1` is the exception: the shell it gets back
@@ -74,7 +79,7 @@ success until then.
 ## 5. Steps, one PR each
 
 1. **The command and its status**, without a terminal, messages and output together. After step 1 of the operators.
-2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them.
+2. **Messages apart** (SSH's second stream), after step 4 of the operators, which sorts them. *Built: 1.0 KB on the Pico 2 W, 1 KB of heap while such a command runs.*
 3. **Data into the command** (`x | ssh b cmd`), for the commands that read a pipe.
 4. **`ssh -t b cmd`** (decision 3). *Built, before steps 2 and 3, which it doesn't need: 192 bytes on the Pico 2 W.*
 
