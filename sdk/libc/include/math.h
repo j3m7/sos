@@ -33,6 +33,7 @@ float floorf(float x), truncf(float x), ceilf(float x), roundf(float x);
 float atan2f(float x, float y), powf(float x, float y), hypotf(float x, float y), fmodf(float x, float y);
 float remainderf(float x, float y), fminf(float x, float y), fmaxf(float x, float y), fdimf(float x, float y);
 float copysignf(float x, float y);
+long double ldexpl(long double x, int n);            // a long double is a double here
 float ldexpf(float x, int n), scalbnf(float x, int n), frexpf(float x, int *n), modff(float x, float *whole);
 float remquof(float x, float y, int *quotient);
 long lroundf(float x), lrintf(float x);

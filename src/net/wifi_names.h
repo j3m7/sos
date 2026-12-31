@@ -64,8 +64,8 @@ bool wifi_station_hidden(const wifi_station_t *s);
 
 // Its name for one line of a list, into `out` (WIFI_NAME_LEN_MAX + 1 bytes), terminated. The
 // name is a stranger's text: every control character (a newline would start a line of the
-// list, ESC a terminal sequence) and DEL become '.'. Bytes above ASCII stay; the shell's own
-// filter (termtext.h) takes care of them on a terminal.
+// list, ESC a terminal sequence) and DEL become '.', and so does what
+// else termtext_line() (shell/termtext.h) replaces: C1 controls, broken UTF-8, invisible characters.
 void wifi_station_name(const wifi_station_t *s, char *out);
 
 #endif

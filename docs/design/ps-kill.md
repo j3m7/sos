@@ -35,7 +35,7 @@ stopping 107 /var/bin/cc
 - **STATE:** `runs`, `waits`, `asks` (for a line from the person), `stopping`, or `ends`: it is over, but holds its place and memory until its shell has taken the last output; for a job of core 0 (step 3) `stopped` and `paused` as in `jobs`. A job that is done isn't listed. `waits` is what the program's runner says about it, so a program that waits in a loop of its own `runs`. After Ctrl-Z a program computes on until it needs the terminal: only its shell's job stands still.
   `ps` shows what the program does, `jobs` that the job is stopped.
 - **CPU:** time on core 1 (§5).
-- **WHAT:** the path (its first 95 bytes), and a script's arguments; a control character in it shows as `?`. `-` for another user's (§4).
+- **WHAT:** the path (its first 95 bytes), and a script's arguments; as somebody else's words show anywhere (`termtext_line()`): a line break as a space, a control or an invisible character as `.`. `-` for another user's (§4).
 
 The table fits 80 columns with short names, and each column is as wide as its longest entry (a user's name has 16 characters at most). WHAT comes last and is cut to the terminal's width. In a pipe it isn't cut, so `ps | grep cc` works.
 

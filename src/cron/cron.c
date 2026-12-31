@@ -17,6 +17,7 @@
 #include "cron/cron_sched.h"
 #include "files/path.h"
 #include "shell/byname.h"
+#include "shell/termtext.h"
 #include "shell/words.h"
 
 #define CRON_TAB_MAX (CRON_MAX * (SHELL_LINE_MAX + 48))     // the file's longest
@@ -1394,6 +1395,7 @@ static void list(shell_t *sh) {
                          .uid = shell_is_root(sh) ? e->uid : 0, .on = e->on, .what = e->what};
         char line[SHELL_LINE_MAX + 64];
         cron_line_format(&l, line, sizeof(line));
+        termtext_line(line, sizeof(line) - 1, line);
         shell_printf(sh, "%s\n", line);
         char who[SHELL_USER_MAX + 1];
         if (l.uid && cron_port_user(l.uid, who, sizeof(who)))

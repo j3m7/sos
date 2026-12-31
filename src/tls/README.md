@@ -7,10 +7,12 @@ connections through it for plain http (`tls_open_plain()`, below). The wolfSSL b
 
 ## `tls_admit.c`: how many connections (pure C, host tested)
 
-Up to three connections can be open at once (`TLS_MAX_CONNS`). `tls_open()` says whose each one
-is: requests someone started (`http`, `sos.http`, `fetch`) are `TLS_USER` and may hold two of them
-(`TLS_MAX_USER_CONNS`); the third is kept for the firmware's own (`TLS_SYSTEM`, NTS). So four
-shells running `http` at once can't make time sync fail. A connection also needs
+Up to four connections can be open at once (`TLS_MAX_CONNS`). `tls_open()` says whose each one
+is: what ordinary users start (`http`, `sos.http`, `fetch`, a program, `ssh`) is `TLS_USER` and may hold two
+of them (`TLS_MAX_USER_CONNS`); root's (`TLS_ROOT`, the same in all else) may take a third, so users who
+hold theirs don't keep root from the network; the last is kept for the firmware's own (`TLS_SYSTEM`, NTS). So
+four shells running `http` at once can't make time sync fail. Whose it is comes from core 0's record of who
+started the script or program, never from its request. A connection also needs
 `TLS_HEAP_NEEDED` of free heap to start, about what one takes at the peak of its handshake (the
 11.7 KB receive buffer plus wolfSSL); with less, it's refused with "not enough free memory"
 rather than failing halfway, or making SSH sessions, Lua or the editor fail to allocate. A
@@ -126,7 +128,7 @@ which saves about 20 KB of flash. A build with `SOS_WOLF_DEBUG` keeps it.
   (`WOLFSSL_ALT_CERT_CHAINS`), and never trusted: a server that sends a root cross-signed by an
   older one (imap.gmail.com: GTS Root R4 issued by GlobalSign Root CA) verifies with either
   root. `note_untrusted()` names the root to add from the highest certificate sent.
-- **Clock not set:** a `TLS_USER` connection isn't started (`tls_admit_clock()`: "the clock
+- **Clock not set:** a `TLS_USER` or `TLS_ROOT` connection isn't started (`tls_admit_clock()`: "the clock
   isn't set, so certificates can't be checked; run 'timectl sync'"). The `TLS_SYSTEM` one, NTS-KE,
   which sets the clock, goes ahead: `verify_cb()` accepts a chain whose only fault is its dates
   (`tls_dates_waived()`), roots load without checking their own dates (`tls_load_root()`), and

@@ -9,7 +9,7 @@
 
 /* SOS: the 32 that C asks for; each unused slot is a function pointer + an arg
  * pointer in per-process .bss. */
-#define ATEXIT_MAX 32
+#define ATEXIT_MAX 33         // 32 for the program, and one for its destructors (libc/sos.c)
 
 char **environ;
 

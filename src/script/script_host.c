@@ -1032,10 +1032,12 @@ static http_req_t *start_http(job_t *j, const char **err) {
     }
     memcpy(ask->packed, j->job->data, len);
     http_req_t *r = NULL;
-    if (!script_http_unpack(ask, len, &o) || !script_run_owns(&j->run, o.body, o.body_len))
+    if (!script_http_unpack(ask, len, &o) || !script_run_owns(&j->run, o.body, o.body_len)) {
         *err = "not a request";
-    else
+    } else {
+        o.root = shell_user_is_root(j->starter_uid);    // not what the script says of itself
         r = http_start(&o, err);
+    }
     heap_release(HEAP_HTTP, ask);
     return r;
 }

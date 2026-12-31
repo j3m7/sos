@@ -513,7 +513,7 @@ target_include_directories(test_wifi_sec PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_sec COMMAND test_wifi_sec)
 
 # src/net/wifi_names.c: the network names a scan saw, for Tab at an SSID question.
-add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c)
+add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_wifi_names PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_names COMMAND test_wifi_names)
 
@@ -564,7 +564,7 @@ target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
-add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/script/script_opts.c)
+add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
@@ -2256,7 +2256,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # memory, with a fresh chain of letsencrypt.org's shape; the verdicts must not change.
     if (TARGET OpenSSL::SSL)
         add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c
-            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c)
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/tls/tls_versions.c)
         target_include_directories(test_tls_yield PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
@@ -2264,7 +2264,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         # (STARTTLS, docs/design/email.md §10.2), ordinary TLS and plain connections.
         add_executable(test_tls_conn test_tls_conn.c tls_yield_server.c ${SOS_ROOT}/src/tls/tls.c
             ${SOS_ROOT}/src/core/meter.c
-            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/tls/tls_versions.c
             ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
             ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
             ${SOS_ROOT}/apps/mail/proto/starttls.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c)
@@ -3433,10 +3433,10 @@ if (TARGET wolfcrypt_host)
 endif()
 
 # The SFTP client's protocol, against OpenSSH's sftp-server where there is one.
-add_executable(test_sftpc test_sftpc.c ${SOS_ROOT}/src/ssh/sftpc.c)
+add_executable(test_sftpc test_sftpc.c ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_sftpc PRIVATE ${SOS_ROOT}/src)
 add_test(NAME sftpc COMMAND test_sftpc)
-sos_fuzz(sftpc ${SOS_ROOT}/src/ssh/sftpc.c)
+sos_fuzz(sftpc ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/shell/termtext.c)
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
 # card in memory with a protected-path oracle (tests/fuzz/memcard.c), set up as sshd.c sets it

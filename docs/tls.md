@@ -263,9 +263,9 @@ certificate checked against the trusted roots ([above](#trusted-root-certificate
 filters what the server sends before it reaches the terminal (no escape sequences, invisible or
 bidi characters); `sos.http` gives a script the bytes as they are.
 
-- Two requests (`http`, `sos.http`, `fetch` over https or plain http) can run at once; a third
-  is refused ("too many HTTP requests at once") until one finishes. One more TLS connection is
-  always kept free for time sync (NTS).
+- Two connections (`http`, `sos.http`, `fetch` over https or plain http, a program's, `ssh` to another
+  host) can be open at once for all users together; a third is refused ("too many HTTP requests at
+  once") until one ends. Root may open one more, and another is always kept free for time sync (NTS).
 - Only `fetch` takes plain `http://` URLs; `http` and `sos.http` refuse them.
 - A request is refused while the heap is too low for a TLS handshake (about 64 KB free), and
   when that much is free but in pieces: the connection's receive buffer (11.4 KB, 22.8 KB for

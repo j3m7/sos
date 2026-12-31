@@ -28,7 +28,7 @@ has() { grep -qF -- "$1" "$at/out" || { echo "$level: no '$1' in:"; cat "$at/out
 hasnt() { ! grep -qF -- "$1" "$at/out" || { echo "$level: there is '$1' in:"; cat "$at/out"; exit 1; }; }
 file() { [ -e "$cur/$1" ] || { echo "$level: no file $1:"; ls "$cur"; exit 1; }; }
 
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     at=$work/$level
     mail=$at/root/var/mail/$(id -u)
     cur=$mail/work/cur
