@@ -342,7 +342,6 @@ static const char *start(const u_prog_t *p) {
                      .code = (uint32_t)(uintptr_t)p->entry & ~1u, .target = target_of(p, mem),
                      .entry = (uint32_t)(uintptr_t)p->entry | 1u};
     arena_below = mem->arena < mem->stack;
-    box_u_ticks = 0;
     for (unsigned i = 0; i < count_of(target); i++)
         target[i] = TARGET_WORD + i;
     cut_why[0] = '\0';
