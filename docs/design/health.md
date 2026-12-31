@@ -2761,6 +2761,10 @@ longest pass of a minute without a warning, and nothing said which part it was.
 - **The line.** A pass over 2 s is logged as a warning with its length and the part that took most of
   it. One line a part in 5 minutes; the next one says how many had none. It names the part of the loop,
   never a command, a file or a user.
+- **The card's share** (2026-12-31, #1683). When the pass read, wrote or synced the card, the line goes on with it:
+  `main loop held for 6.1 s, 6.0 s of it by sshd; card: 5.8 s in 70 calls, longest 1.9 s`. A card that is slow and
+  then finishes, within 2 s for each block, is no error and is said nowhere else. It is of all parts whose time counts,
+  not only of the one named, and leaves out the card's start. Core 1's card jobs aren't in it.
 - **The warning.** `load` is WARN for 10 minutes after such a pass, unless it already warns about
   something else.
 - **On purpose.** Some work is one long step and feeds the watchdog itself. It calls
