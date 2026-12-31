@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "shell/termtext.h"
+
 enum {
     INIT = 1, VERSION = 2, OPEN = 3, CLOSE = 4, READ = 5, WRITE = 6, OPENDIR = 11, READDIR = 12,
     REMOVE = 13, MKDIR = 14, RMDIR = 15, REALPATH = 16, STAT = 17, RENAME = 18, STATUS = 101,
@@ -262,9 +264,7 @@ static void refused(sftpc_t *s, uint32_t code, view_t *v) {
         const uint8_t *p = get_str(v, &len);
         char why[100];
         text(why, sizeof(why), p, v->bad ? 0 : len);
-        for (char *q = why; *q; q++)            // it stays inside our line
-            if ((unsigned char)*q < 0x20 || *q == 0x7f)
-                *q = '?';
+        termtext_line(why, sizeof(why) - 1, why);   // it stays inside our line
         char all[140];
         snprintf(all, sizeof(all), "refused by the server%s%s", why[0] ? ": " : "", why);
         say(s, all);

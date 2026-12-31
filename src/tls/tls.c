@@ -968,7 +968,7 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
 #endif
 
     cyw43_arch_lwip_begin();
-    unsigned slot = TLS_MAX_CONNS, open = 0, open_user = 0, opening = 0;
+    unsigned slot = TLS_MAX_CONNS, open = 0, open_user = 0, open_root = 0, opening = 0;
     for (unsigned i = 0; i < TLS_MAX_CONNS; i++) {
         if (!conns[i]) {
             if (slot == TLS_MAX_CONNS)
@@ -976,10 +976,11 @@ static tls_conn_t *conn_open(const char *host, uint16_t port, const tls_opts_t *
         } else {
             open++;
             open_user += conns[i]->use == TLS_USER;
+            open_root += conns[i]->use == TLS_ROOT;
             opening += still_opening(conns[i], time_us_64());
         }
     }
-    const char *refused = tls_admit(open, open_user, opening, use, plain, free_heap, largest,
+    const char *refused = tls_admit(open, open_user, open_root, opening, use, plain, free_heap, largest,
                                     c->rx_window);
     if (!refused)
         refused = tls_admit_setup(opening, plain, setup, free_heap, largest);

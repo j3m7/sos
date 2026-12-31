@@ -11,7 +11,7 @@ tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" -Istart -I../src tests/screen.c -o "out/screen$level"
     KEYS=q "${PYTHON:-python3}" tools/run.py .. "$work/root" "out/screen$level" calls > "$work/said" || true
     grep -aq '^calls: ok$' "$work/said" || { echo "$level: a wrong call"; tail -n 5 "$work/said"; exit 1; }

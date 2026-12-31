@@ -542,6 +542,7 @@ static void fake_answer(shell_t *sh, char *answer, void *arg) {
 static size_t src_left, src_made;
 static int src_steps, src_cancels;
 static bool src_fail, src_say, src_whole;    // whole: "srcbad", which fails with its 500 bytes written
+static bool src_skip;                         // "srcskip", which fails before its 900 bytes and writes them all
 
 static char pattern_at(size_t i) {
     return (char)('a' + i % 26);
@@ -557,6 +558,10 @@ static bool fake_src(shell_t *s, void *arg, bool cancel) {
     src_steps++;
     if (src_say && src_steps == 1)
         shell_eprintf(s, "src: going\n");
+    if (src_skip && src_steps == 1) {
+        shell_eprintf(s, "srcskip: one left out\n");
+        shell_job_failed_whole(s);
+    }
     if (src_fail && src_steps == 2) {
         shell_eprintf(s, src_whole ? "srcbad: a bad result\n" : "srcfail: broke\n");
         if (src_whole)
@@ -710,11 +715,12 @@ static int chain_command(shell_t *s, const char *cmd) {
     if (nap_command(s, cmd))
         return 1;
     if (!strncmp(cmd, "src ", 4) || !strcmp(cmd, "srcfail") || !strcmp(cmd, "srcbad") ||
-        !strncmp(cmd, "srcmsg ", 7)) {
+        !strcmp(cmd, "srcskip") || !strncmp(cmd, "srcmsg ", 7)) {
         src_whole = !strcmp(cmd, "srcbad");
         src_fail = src_whole || !strcmp(cmd, "srcfail");
         src_say = !strncmp(cmd, "srcmsg ", 7);
-        src_left = src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
+        src_skip = !strcmp(cmd, "srcskip");
+        src_left = src_skip ? 900 : src_fail ? 500 : (size_t)atoi(cmd + (src_say ? 7 : 4));
         src_made = 0;
         src_steps = src_cancels = 0;
         shell_run_job(s, fake_src, NULL);
@@ -1613,6 +1619,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
+    {"srcskip", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
 // The fake commands scripts run (shell_sub_check() looks them up): hidden from Tab.
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
@@ -1667,6 +1674,7 @@ static const struct {
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
     {"/signs", {"a&b;c<d"}},
+    {"/amp", {"&1", "&1x"}},
     {"/marks", {"photo (1).jpg", "st*r", "wh?t"}},
     {"/hash", {"#notes"}},
     {"/bs", {"a\\\"b", "c\\\\d", "e$?f", "g\\$?h", "i\\j", "k\\"}},
@@ -7081,6 +7089,26 @@ TEST(tab_echo_text_is_free) {
     CHECK_OUT("echo hi > readme.txt and\a");
 }
 
+// 2>&1 is an operator, not a path that starts with &: such a name is quoted.
+TEST(tab_offers_no_file_for_2_to_1) {
+    static const char *const none[] = {"echo hi 2>&1", "echo hi 2>&", "echo hi >&1", "echo hi > &1"};
+    for (size_t i = 0; i < sizeof(none) / sizeof(none[0]); i++) {
+        start(&io_plain);
+        strcpy(sh.cwd, "/amp");
+        feed(none[i]);
+        type("\t");
+        CHECK(line_is(none[i]));
+    }
+    start(&io_plain);
+    strcpy(sh.cwd, "/amp");
+    type("echo hi 2>\\&1x\t");
+    CHECK(line_is("echo hi 2>\\&1x "));
+    start(&io_plain);
+    strcpy(sh.cwd, "/amp");
+    type("echo hi 2>'&\t");
+    CHECK(line_is("echo hi 2>'&1"));
+}
+
 TEST(tab_a_word_that_ends_with_nothing) {
     start(&io_plain);
     type("web g\t");
@@ -8915,6 +8943,31 @@ TEST(a_failed_command_with_its_output_whole) {
     CHECK_OUT("src 900 > /f\nsos> ");
     CHECK(!sh.job.failed);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// As tar with a file it can't read: the failure comes first and the output after it. `&&` stops there; in a pipe the
+// next command reads everything, and its own result is the line's, as on Linux.
+TEST(a_failure_before_an_output_that_is_whole) {
+    start(&io_plain);
+    type("srcskip > /f && say b\r");
+    run_out(10);
+    idle(5);
+    CHECK_EQ(tee_len, 900);
+    CHECK_HAS("srcskip: one left out\n");
+    CHECK_LACKS("<say b>");
+    CHECK_LACKS("incomplete");
+    clear_out();
+    type("say $?\r");
+    idle(5);
+    CHECK_HAS("<say 1>\n");
+    clear_out();
+    rd_len = 0;
+    type("srcskip | rd && say $?\r");
+    run_out(20);
+    idle(5);
+    CHECK_EQ(rd_len, 900);
+    CHECK_HAS("srcskip: one left out\nrd: 900 bytes\n<say 0>\nsos> ");
+    shell_end(&sh);
 }
 
 // What reads it gets a normal end, a job or not; a file before that reader is whole as well.
@@ -16448,6 +16501,7 @@ TEST_MAIN(
     RUN(chain_pages_with_more);
     RUN(failed_line_says_its_file_is_incomplete);
     RUN(a_failed_command_with_its_output_whole);
+    RUN(a_failure_before_an_output_that_is_whole);
     RUN(a_failed_command_with_its_output_whole_before_a_reader);
     RUN(a_failed_line_of_a_script_and_the_scripts_file);
     RUN(head_after_tee_drains_into_the_file);
@@ -16510,6 +16564,7 @@ TEST_MAIN(
     RUN(tab_completes_the_file_after_echo_redirect);
     RUN(tab_spells_a_name_that_means_itself);
     RUN(tab_echo_text_is_free);
+    RUN(tab_offers_no_file_for_2_to_1);
     RUN(tab_a_word_that_ends_with_nothing);
     RUN(tab_values_from_a_function);
     RUN(tab_completes_a_question_from_its_completer);

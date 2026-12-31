@@ -437,7 +437,7 @@ TEST(a_servers_text_stays_on_its_line) {
     done(at);
     CHECK(sftpc_remove(&s, "x"));
     CHECK_EQ(sftpc_step(&s, 8), SFTPC_REFUSED);
-    CHECK(!strcmp(sftpc_error(&s), "refused by the server: no??sent x: 5 bytes?[2J?"));
+    CHECK(!strcmp(sftpc_error(&s), "refused by the server: no sent x: 5 bytes.[2J."));
 }
 
 TEST(a_path_too_long_starts_nothing) {

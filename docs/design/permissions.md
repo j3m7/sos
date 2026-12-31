@@ -55,7 +55,7 @@ The user's, 2026-12-17.
 | 7 | Reading the log | Root's: the files in `/sys/log` and `dmesg` |
 | 8 | What every user still sees of the others | As today: `who`, `ssh` (names, session numbers, addresses), `user`, `key list`, `config`, `wall` and `chat` |
 | 9 | A plain card whose owners were written under another configuration | Root only until root runs `sd adopt` (§6) |
-| 10 | Room kept for root | One of the 3 SSH sessions; the last part of the card's space and file count; the last files of the open-file table (§11). No shares between ordinary users |
+| 10 | Room kept for root | One of the 3 SSH sessions; the last part of the card's space and file count; the last files of the open-file table; one network connection (§11). No shares between ordinary users |
 
 ### 2.1 What followed, and its answers
 
@@ -780,6 +780,12 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   files and 8 handles (first figures) are for root's and the system's opens, so that three
   users with everything open can't stop the log or root's `ls`. SFTP's own count of open files
   and directories (`src/ssh/sftp_fs.c`) keeps its last 2 for root in the same way.
+- **One network connection.** Ordinary users hold at most 2 between them, whatever opened them
+  (`http`, `fetch`, `sos.http`, a program, `ssh`); root may open one more, and the time sync always
+  has its own (`src/tls/tls_admit.h`). A connection still needs its free memory, which on a Pico 2 W
+  may be missing for a third. Root alone may hold all three, and then every ordinary request is refused
+  until one ends. It doesn't keep one ordinary user from holding both, and the others
+  from the network, until root ends that program (§12, shares).
 
 ## 12. What this does not protect
 
@@ -790,7 +796,8 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 - **The card's id is no authenticator.** It is public: anyone who can read `/sys/owners` from
   an adopted card can write it onto a crafted card, and that card's `cron.tab` and autorun
   would then run. Encryption is what protects a card, not its id.
-- **Shares.** The heap, the processor, the 16 open files, the background jobs and the card's
+- **Shares.** The heap, the processor, the 16 open files, the network
+  connections, the background jobs and the card's
   space beyond §11's reserve are first come, first served. One user can slow the board or
   fill the card for the others. The same goes for the three things the board does one at a
   time: a Lua script, a mail session, a scheduled task. A user's task is stopped at its

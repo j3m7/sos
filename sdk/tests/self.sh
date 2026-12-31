@@ -2,36 +2,137 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# self.sh <compiler's directory>: builds the compiler as a program for SOS (build-self.sh), then
-# lets that program, in the emulator, compile and link its own sources, and compares every file with what the PC's
-# compiler makes. About 35 minutes of processor time; JOBS (4) at once. PYTHON: one with the `unicorn` package.
+# self.sh <our compiler's directory> [<test_pkg_cmd>]: `cc`, the compiler as a program for SOS, in the emulator (tools/run.py; $PYTHON
+# has the `unicorn` package): it compiles, links, says errors and keeps no half files; it finds its files in each place where
+# they may be; and it makes itself from the directory for a board, the same byte for byte. The source package has all that its
+# own build needs. With test_pkg_cmd, the board's `pkg` packs that directory, and PKG is pack.py's.
 set -euo pipefail
-tcc=$(cd "${1:?usage: self.sh <compiler\'s directory>}" && pwd)
+export LC_ALL=C.UTF-8
+tcc=$(cd "${1:?usage: self.sh <our compiler\'s directory> [<test_pkg_cmd>]}" && pwd)
+pkg=${2:+$(realpath "$2")}
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
-export MEM=8388608 tcc sos                  # the most `native -m` gives
-one() {                                     # a line of out/self/jobs, with the paths of out/root
-    local line=$1 o rest
-    o=$(basename "${line%% *}")
-    rest=$(sed -E 's, -I\./, -Iself/,g; s, -Isource/, -Iself/source/,g; s, -I\.( |$), -Iself ,g; s, -I/[^ ]*/out/self/src/?, -Iself/,g
-                   s,-c (/[^ ]*/out/self/src/)?source/,-c self/source/,; s/ -DTCC_GITHASH=[^ ]*//' <<< "${line#* }")
-    # shellcheck disable=SC2086 # words
-    tests/both.sh "$tcc" "$sos" "tmp/$o" $rest -O2 -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_STATIC -DCONFIG_TCC_BCHECK=0 \
-        -DCONFIG_TCC_BACKTRACE=0 -DLIBTCCAPI=
-}
-if [ "${ONE:-}" ]; then one "$ONE"; exit; fi
-tools/libc.sh "$tcc" > /dev/null
-tools/build-self.sh "$tcc"
-tools/root.sh "$tcc"
-mkdir out/root/self
-(cd out/self/src && tar cf - --exclude=lib --exclude=win32 --exclude=docs .) | tar xf - -C out/root/self
-failed=0
-xargs -d '\n' -P "${JOBS:-4}" -I{} env ONE={} nice tests/self.sh "$tcc" < out/self/jobs > out/self/result || failed=1
-grep -v '^same' out/self/result || true
-echo "$(grep -c '^same' out/self/result) of $(wc -l < out/self/jobs) files are the same"
-[ $failed = 0 ] || exit 1
-objects=$(cd out/root && ls tmp/[0-9][0-9][0-9].o)
-# Without --gc-sections the linker holds all of the objects at once, and 8 MB is about what it needs.
-# shellcheck disable=SC2086 # words
-tests/both.sh "$tcc" "$sos" tmp/tcc -Wl,--gc-sections lib/tcc/sos.o $objects lib/tcc/libc.a lib/tcc/libtcc1.a \
-    lib/tcc/fp/libtcc1-fp-vfpv4-sp-armv8m.a
+sdk=$sos/sdk
+"$sdk/tools/libc.sh" "$tcc" > /dev/null
+"$sdk/tools/build-self.sh" "$tcc" > /dev/null
+card=$sdk/out/card
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/root/var" "$work/root/w"
+cp -R "$card/var/cc" "$work/root/var/"
+cd "$work/root"
+# <heap wanted at most> <arguments>: the board's cc
+cc() { MEM=$1 "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "${CC:-$sdk/out/cc}" "${@:2}"; }
+fail() { echo "self: $*" >&2; exit 1; }
+small=4194304
+
+cp "$card/board/examples/hello.c" w/
+cc $small w/hello.c -o w/hello
+"${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . w/hello > said || true
+grep -qi hello said || fail "hello says $(cat said)"
+cc $small -c w/hello.c -o w/hello.o
+cc $small w/hello.o -o w/hello2
+cmp w/hello w/hello2
+printf 'int twice(int x) { return 2 * x; }\n' > w/two.c
+printf '#include <stdio.h>\nint twice(int);\nint main(void) { printf("%%d\\n", twice(21)); return 0; }\n' > w/main.c
+cc $small -c w/two.c -o w/two.o
+cc $small -ar rcs w/two.a w/two.o
+for with in w/two.c w/two.o w/two.a; do
+    cc $small w/main.c $with -o w/main
+    [ "$("${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . w/main)" = 42 ] || fail "with $with"
+done
+printf 'int main(void) {\n    int a = 1;\n    return b;\n}\n' > w/bad.c
+status=0
+cc $small w/bad.c -o w/bad > said 2>&1 || status=$?
+[ "$status" = 1 ] || fail "an error's exit status: $status"
+grep -q 'bad.c:3: error' said || fail "an error's message: $(cat said)"
+[ ! -e w/bad ] || fail "a program in spite of an error"
+cc $small -v > said || fail "-v: exit status $?"
+grep -q version said || fail "-v: $(cat said)"
+echo "cc: compiles, links and says errors"
+
+# A card that is full at some place of the file: a message and no file.
+size=$(stat -c %s w/hello)
+for free in 0 1 $((size / 3)) $((size / 2)) $((size - 1)); do
+    rm -f w/full
+    ! MEM=$small CARD_FREE=$free "${PYTHON:-python3}" "$sdk/tests/fullcard.py" "$sos" . "$sdk/out/cc" w/hello.c -o w/full > said 2>&1 || fail "no error with a full card ($free)"
+    grep -q 'could not write' said || fail "a full card ($free): $(cat said)"
+    [ ! -e w/full ] || fail "half a file on a full card ($free)"
+done
+echo "cc: a full card is an error, and leaves no half file"
+
+# Its files: beside it, or in apps/ beside its bin/.
+mv var/cc w/files
+mkdir -p own home/bin home/apps
+cp -R w/files/{lib,include} own/
+cp "$sdk/out/cc" own/cc
+NAME=../own/cc CC=own/cc cc $small w/hello.c -o w/hello3
+cmp w/hello w/hello3
+rm -r own
+mv w/files home/apps/cc
+cp "$sdk/out/cc" home/bin/cc
+NAME=/home/bin/cc CC=home/bin/cc cc $small w/hello.c -o w/hello4
+cmp w/hello w/hello4
+mv home/apps/cc var/cc
+echo "cc: finds its files"
+
+# What its PKG.in takes is what the package has.
+(cd "$card/var/cc" && find . -type f | sed 's,^\./,,' | sort) > "$work/has"
+(cd "$card/board" && read -ra patterns < <(sed -n 's/^files: //p' PKG.in) &&
+    for p in "${patterns[@]}"; do compgen -G "$p"; done | while read -r f; do [ ! -f "$f" ] || echo "$f"; done | sort) > "$work/takes"
+diff "$work/has" "$work/takes"
+while read -r f; do cmp "$card/board/$f" "$card/var/cc/$f"; done < "$work/has"
+
+# Itself, with the board's `make` (built for the PC by its test) and the Makefile as it is: `native` starts the emulator with the
+# memory it is told, and cc is the one just built.
+gcc -std=gnu11 -w -D_GNU_SOURCE -DSOS_HAVE_{LUA,FILES,NATIVE,PYTHON}=1 '-DGNU_MAKE="make"' "-I$sos/src" "$sos"/tests/test_make.c "$sos"/src/make/make{,file}.c "$sos/src/shell/words.c" \
+    "$sos/src/core/heaptag.c" -Wl,--wrap=mk_new,--wrap=mk_free -o "$work/make"
+cp -R "$card/board" "$work/root/board"
+mkdir "$work/bin"
+cat > "$work/bin/native" << END
+#!/usr/bin/env bash
+[ "\$1 \$3" = "-m /var/bin/cc" ] || { echo "native: \$*"; exit 2; }
+mem=\$((\${2%M} * 1048576))
+shift 3
+MEM=\$mem exec "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "$sdk/out/cc" "\$@"
+END
+chmod +x "$work/bin/native"
+cd "$work/root/board"
+mkdir var                                   # the directory is "/" there
+cp -R ../var/cc var/
+long=$(make -r -n cc | awk 'length > 255 || NF > 32')
+[ -z "$long" ] || fail "too long for SOS's shell: $long"
+board_make() { PATH=$work/bin:$PATH MAKE_DIR=$PWD "$work/make" "$@"; }
+board_make cc > said || fail "make: $(cat said)"
+cmp cc "$sdk/out/cc"
+grep -q 'up to date' < <(board_make cc) || fail "made again though nothing changed"
+echo "cc: makes itself with the board's make, the same $(stat -c %s cc) bytes"
+
+# Not in the source package itself, which has no pack.py.
+if [ -e "$sos/.git" ]; then
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'   # root may run this in somebody's checkout
+    "$sos/apps/pack.py" --uncommitted --out "$work/repo" cc > /dev/null
+    mkdir "$work/unpacked"
+    tar xzf "$work"/repo/cc-*-source.tgz -C "$work/unpacked" --strip-components=1
+    (
+        cd "$work/unpacked"
+        mv sdk/out "$work/packed"                 # what it brings, and what comes out
+        sdk/tools/build-cc.sh "$work/pc"
+        sdk/tools/libc.sh "$work/pc"
+        sdk/tools/build-self.sh "$work/pc"
+    ) > "$work/log" 2>&1 || { tail -5 "$work/log"; fail "the source package doesn't build"; }
+    cmp "$work/unpacked/sdk/out/cc" "$sdk/out/cc"
+    diff -r "$work/unpacked/sdk/out/card/board" "$card/board"
+    echo "cc: its source package builds the same"
+fi
+
+if [ "$pkg" ]; then
+    [ -e "$work/repo" ] || fail "the part with test_pkg_cmd needs a git checkout"
+    mkdir "$work/src"
+    cp -R "$card/board" "$work/src/cc"
+    cp "$sdk/out/cc" "$work/src/cc/cc"
+    tar xzOf "$work"/repo/cc-[0-9]*[0-9].tgz apps/cc/PKG > "$work/src/cc.PKG"
+    (cd "$work/src" && find cc -type f ! -path 'cc/tinycc/*') > "$work/src/cc.files"
+    echo cc > "$work/src/apps"
+    PKG_SOURCES=$work/src "$pkg" the_apps_packed_here
+    echo "cc: the board's pkg makes the same package"
+fi

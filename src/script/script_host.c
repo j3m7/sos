@@ -1032,10 +1032,12 @@ static http_req_t *start_http(job_t *j, const char **err) {
     }
     memcpy(ask->packed, j->job->data, len);
     http_req_t *r = NULL;
-    if (!script_http_unpack(ask, len, &o) || !script_run_owns(&j->run, o.body, o.body_len))
+    if (!script_http_unpack(ask, len, &o) || !script_run_owns(&j->run, o.body, o.body_len)) {
         *err = "not a request";
-    else
+    } else {
+        o.root = shell_user_is_root(j->starter_uid);    // not what the script says of itself
         r = http_start(&o, err);
+    }
     heap_release(HEAP_HTTP, ask);
     return r;
 }
@@ -1830,6 +1832,8 @@ static bool serve_screen_open(job_t *j, shell_t *sh) {
     if (j->stdin_piped || shell_output_piped(sh) || shell_in_background(sh))
         why = shell_in_background(sh) ? "no screen: the script runs in the background"
                                       : "no screen: the script runs in a pipe or a shell script";
+    else if (sh->io->unattended)                // cron's, or ssh's command
+        why = "no screen: the script has no terminal";
     else if (!taskscreen_start(sh, &screen_ops, job_arg(j), j->lang->name))
         why = "not enough memory for the screen";
     if (why)

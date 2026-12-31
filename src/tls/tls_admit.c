@@ -13,13 +13,16 @@ bool tls_counts_as_opening(bool plain, bool handshaking, uint64_t now_us, uint64
     return !plain && handshaking && now_us <= deadline_us;
 }
 
-const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
+const char *tls_admit(unsigned open, unsigned open_user, unsigned open_root, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring) {
     if (open >= TLS_MAX_CONNS)
         return plain ? "too many connections open" : "too many TLS connections open";
     if (use == TLS_USER && open_user >= TLS_MAX_USER_CONNS)
         return "too many HTTP requests at once (" STR(TLS_MAX_USER_CONNS)
                " at most; try again when one finishes)";
+    if (use != TLS_SYSTEM && open_user + open_root >= TLS_MAX_PEOPLE_CONNS)
+        return "too many HTTP requests at once (" STR(TLS_MAX_PEOPLE_CONNS)
+               " at most, root's included; try again when one finishes)";
     size_t need = plain ? TLS_PLAIN_HEAP_NEEDED : TLS_HEAP_NEEDED;
     if (heap_free < need || (heap_free - need) / TLS_HEAP_NEEDED < (size_t)opening)
         return plain ? "not enough free memory for a connection"
@@ -45,7 +48,7 @@ const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t h
 }
 
 const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set) {
-    if (use == TLS_USER && !plain && !clock_set)
+    if (use != TLS_SYSTEM && !plain && !clock_set)
         return TLS_CLOCK_NOT_SET;
     return 0;
 }

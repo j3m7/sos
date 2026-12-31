@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Must end with "bad_net: ok". The calls on connections (net/progconn_abi.h) asked wrongly, then one connection to
-// a server, left open at the end: it needs the network. With `forever`, a wait that nothing ends: for Ctrl-C. Needs an image with the
-// test commands; in any other it says so.
+// a server, left open at the end: it needs the network. With `forever`, a wait that nothing ends: for Ctrl-C. An image
+// without these calls gets "no such calls here".
 
 #include "net/progconn_abi.h"
 #include "sos.h"
@@ -53,7 +53,10 @@ int main(int argc, char **argv) {
     static const int NONE[] = { SOS_CONN_FIRST, SOS_CONN_FIRST + 1, SOS_CONN_FIRST + 2, 0, -1, 0x7fffffff };
     for (unsigned i = 0; i < sizeof NONE / sizeof *NONE; i++) {
         want(SOS_CALL_START_TLS, NONE[i], 0, 0, -SOS_EBADF);
-        l[0].handle = NONE[i];
+        l[0].handle = NONE[i];                          // -1 is the open screen's keys: they can only be read,
+        l[0].want = 0;                                  // and there is no screen
+        want(SOS_CALL_POLL, (int)l, 1, 1000, NONE[i] == SOS_POLL_KEYS ? -SOS_EINVAL : -SOS_EBADF);
+        l[0].want = SOS_POLL_READ;
         want(SOS_CALL_POLL, (int)l, 1, 1000, -SOS_EBADF);
     }
     want(SOS_CALL_CLOSE, SOS_CONN_FIRST, 0, 0, -SOS_EBADF);

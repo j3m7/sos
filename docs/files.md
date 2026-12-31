@@ -354,8 +354,8 @@ when its whole path on the card has up to 511 bytes; a longer one is skipped and
 too long, skipped`), never cut. GNU tar, bsdtar and `tar xf` here read names of that length.
 
 - **Skipped and said:** the archive itself, files being written (open for writing elsewhere,
-  e.g. an SFTP upload or `tee`), unreadable files, paths that don't exist. A path with `..` is
-  refused.
+  e.g. an SFTP upload or `tee`), unreadable files, paths that don't exist. All but the first make
+  the command fail, and the archive is made with the rest. A path with `..` is refused.
 - **Nothing half-written:** it writes `<archive>.part` and renames it at the end; Ctrl-C, an
   error or a full card deletes the `.part`, and so does an archive with nothing in it. An
   existing archive is replaced only with `-f`.

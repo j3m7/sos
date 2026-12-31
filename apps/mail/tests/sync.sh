@@ -149,7 +149,7 @@ one() (
     mail 2 nonsense
     echo "$level: the program syncs, and says what is wrong"
 )
-one -O0 & first=$!
+[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
 one -O2 & second=$!
 failed=
 wait "$first" || failed=1

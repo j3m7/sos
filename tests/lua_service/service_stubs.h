@@ -55,6 +55,7 @@ extern unsigned stub_syncs;
 extern bool stub_net_waits;
 extern unsigned stub_net_starts, stub_http_starts;
 unsigned stub_net_busy(void);           // so many scripts have one under way
+extern bool stub_http_root;                    // the last one is root's
 int stub_http_open(void);
 bool stub_http_connecting(void);
 extern char stub_asked[SHELL_LINE_MAX + 1];     // the last question's prompt

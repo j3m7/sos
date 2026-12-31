@@ -61,7 +61,7 @@ static struct {
     // What comes out: a character or a sequence not complete yet.
     unsigned char part[32];
     size_t part_len, want;
-    char last[4096];                        // the text since the last clear, its start only
+    char last[16384];                       // the text since the last clear, its end: a background job may say much
     size_t last_len;
 } term;
 
@@ -111,8 +111,11 @@ static void term_write(void *ctx, const char *buf, int len) {
     (void)ctx;
     for (int i = 0; i < len; i++) {
         see((unsigned char)buf[i]);
-        if (term.last_len < sizeof(term.last) - 1)
-            term.last[term.last_len++] = buf[i];
+        if (term.last_len == sizeof(term.last) - 1) {
+            term.last_len /= 2;
+            memmove(term.last, term.last + sizeof(term.last) - 1 - term.last_len, term.last_len);
+        }
+        term.last[term.last_len++] = buf[i];
     }
     term.last[term.last_len] = '\0';
 }
@@ -157,9 +160,12 @@ static bool small_number(const char *s) {
 }
 
 // The test's commands, but for those that would leave the fakes' own buffers or take for ever.
+static bool asked;                          // the target's own `say alive` is typed: nobody else's says it
 bool shell_execute(shell_t *s, int argc, char **argv);
 bool shell_execute(shell_t *s, int argc, char **argv) {
     if (strchr(argv[0], ' '))                   // 'sync -1', quoted: one word here, two to the fakes
+        return false;
+    if (!asked && argc > 1 && !strcmp(argv[1], "alive"))
         return false;
     static const char *const counts[] = {"gen", "src", "srcmsg", "sync", "chunky", "bigj", "bigjlate", "nap"};
     for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
@@ -307,6 +313,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     for (int i = 0; i < HEAP_TAGS; i++)
         held[i] = heap_tag_used((heap_tag_t)i);
     const unsigned how = fuzz_byte(&data, &size);
+    asked = false;
     begin(how);
     if (how & 8) {                              // `ssh -t board <line>`
         const uint8_t *nl = memchr(data, '\r', size);
@@ -328,6 +335,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         fake_now_us += 10000000;                // what follows an answer cut short at once isn't taken
         pass();
         term.last_len = 0;
+        term.last[0] = '\0';
+        asked = true;
         if (!term.over)
             send("say alive\r", 10);
         for (int i = 0; i < 20 && !term.over && !strstr(term.last, "<say alive>"); i++)

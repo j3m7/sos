@@ -442,7 +442,7 @@ static bool ask_for(shell_t *sh, job_t *j, const char *file) {
     j->got = 0;
     j->gathered = 0;
     const char *err = "failed";
-    j->req = http_start(&(http_opts_t){.method = "GET", .url = j->url}, &err);
+    j->req = http_start(&(http_opts_t){.method = "GET", .url = j->url, .root = shell_is_root(sh)}, &err);
     return j->req ? true : give_up(sh, j, j->url, err);
 }
 

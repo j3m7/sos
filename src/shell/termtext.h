@@ -37,6 +37,12 @@ size_t termtext_filter(termtext_t *t, const uint8_t *in, size_t len, char *out);
 // Returns the number written.
 size_t termtext_flush(termtext_t *t, char *out);
 
+// Somebody else's words (a name, a comment, a path) as part of a line of ours: the filter over the C string
+// `in`, with line breaks and tabs as spaces, cut to at most `max` bytes at a character's end. `out` holds
+// max + 1 and may be `in`: the result is never longer. For what a command says about others, also where the
+// session itself passes every byte on (`ssh board ps`).
+void termtext_line(char *out, size_t max, const char *in);
+
 // A code point the filter replaces even though it's valid UTF-8 (C1 controls, bidi controls,
 // invisible characters; see termtext.c). For other programs that show text, like the editor.
 bool termtext_hidden(uint32_t cp);

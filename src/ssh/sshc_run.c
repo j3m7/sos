@@ -537,7 +537,7 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s) {
     known_name(s->to.host, s->to.port, r->name);
     r->can_ask = sshc_run_can_ask(sh);
     run = r;
-    sshc_opts_t o = {.to = &r->s.to, .user = r->user, .what = s->what, .command = r->s.command,
+    sshc_opts_t o = {.to = &r->s.to, .user = r->user, .root = shell_is_root(sh), .what = s->what, .command = r->s.command,
                      .no_password = !r->can_ask,
                      .term = sh->io->console ? "vt100" : "xterm-256color"};
     sshc_run_size(sh, &o.cols, &o.rows);
