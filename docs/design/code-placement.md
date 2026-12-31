@@ -164,11 +164,17 @@ release:
     tools/board/bench.py run --who NAME --board dev-3 --only lua,hash,dir --no-reboot --out /tmp/new
     tools/board/bench.py compare OLD.json /tmp/new.json
 
-To make the list anew: a timer interrupt that notes the interrupted address in a buffer, about
-every 100 us with a period that isn't a multiple of anything the code does, while the commands of
-interest run; then the addresses counted by function with `nm -n -S`. Core 1 can't be sampled that
-way on the Plus 2 W, where a script runs unprivileged; Lua's share is from the Pico 2 W. The
-interrupt isn't in SOS.
+To make the list anew, take a profile with a test build that has `sample` (core/pcsample.h; root's):
+
+    cmake --preset plus2w-release -B build-sampler -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON
+    sample 97 8000        # on the board: about every 97 us, up to 8,000 samples of each core
+    <the command of interest>
+    sample dump           # the interrupted addresses, core 0's (A) and core 1's (B)
+
+A timer interrupt on each core notes the address it interrupted; the time between two varies, so that it keeps step with
+nothing. It sees programs and scripts on core 1 too, which run without privilege on the Plus 2 W. It doesn't see code that runs
+with interrupts off. A core that waits is woken by it, so an idle core looks busier than it is. `tools/hot-code.py profile` reads the
+dump against the same image's ELF file, without the samples in which the core only waits.
 
 ## 4. Comparing two versions
 
