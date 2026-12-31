@@ -348,8 +348,11 @@ Beside a program, a second SSH session open in every case, as it alone costs a r
 | Strings | 691 ms | 693 ms | 1,369 ms |
 | `math.sin()` loop | 2,120 ms | 2,111 ms | 4,348 ms |
 
+**`sos.uptime()` is a known price:** 4.4 to 5.3 µs, about 20 %, accepted by the user with the request. Core 1 answers it itself, and each such call now looks whose turn it is, which takes 0.8 µs.
+
 What PR 4 taught about speed:
 
+- **Where Lua's code lies in flash moves the figures by 11 to 38 %,** with the same code. On the day of the merge, main moved nearly all of it by 0x1360 bytes: strings went from 687 to 762 ms, `math.sin()` from 2,101 to 2,901 ms, the integer loop by nothing. Main with its code at the new positions had 761 and 3,314 ms. So builds are compared at equal positions only. Fixed positions for the hot code are #1883.
 - **Where a script's memory starts in the cache decides how fast it computes.** Flash and PSRAM share 16 KB. Beside a program that only waited, a script started 32 bytes further down and computed sines 1.6 times slower, though the program did nothing. All arenas start at one place now; `core1_mem.h` says how it was chosen, and how to measure again. The gain for sines in the first table is probably this.
 - **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
 - **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
