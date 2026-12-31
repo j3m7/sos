@@ -113,7 +113,7 @@ static void note_end(script_run_t *r) {
         core1_place_cut_text(r->place, why, sizeof why);
     else
         core1_place_bad_text(r->place, core1_user_end_text(end), why, sizeof why);
-    r->kind->cut(why);
+    script_host_cut(r, why);
 }
 
 int script_run_state(script_run_t *r) {

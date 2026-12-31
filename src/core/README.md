@@ -158,7 +158,7 @@ no lock): a reset elsewhere could leave malloc's or the SD driver's mutex held (
 
 ## Programs that take turns (`core1_places.h`)
 
-What takes turns is one task to `core1.c` (`places_kind`, in `core1_places.c`), with four *places* in it, for native programs and one script (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts each further one beside those that run, and `script/script_run.c` a script.
+What takes turns is one task to `core1.c` (`places_kind`, in `core1_places.c`), with four *places* in it, for native programs and scripts (Plus 2 W; [two-programs.md](../../docs/design/two-programs.md)). `native/run_host.c` starts each further one beside those that run, and `script/script_run.c` a script.
 
 - **Core 1, `core1_turns.c`:** a loop on core 1's own stack gives each place its turn. The privileged code that serves a program's calls (`native/run_core1.c`)
   runs on a stack of 2 KB for each place, at the bottom of core 1's. Where it waits it calls `core1_place_wait()`, which is a turn for the other places; core 1
@@ -172,7 +172,10 @@ What takes turns is one task to `core1.c` (`places_kind`, in `core1_places.c`), 
 
 - **Speed:** what a script's call and wait go through runs from RAM, which `cmake/core1-fast.cmake` checks after every link. An arena in PSRAM starts at one place in the cache (`core1_mem.h`): it decides how fast a script computes.
 
-The turns are tested with the real switch and fault handler in QEMU (`tests/qemu/test_two_programs.c`).
+- **Several scripts** use the interpreters' fixed variables at the same addresses. `loaded` in `core1_turns.c` says whose values are there, and `vars_in()` puts this script's in before it goes on: the last one's go
+  to the private part of its memory, with the double coprocessor's six words. Between a script and a program nothing is copied. So **core 0 may not read these variables**: it would see another script's.
+
+The turns are tested with the real switch and fault handler in QEMU (`tests/qemu/test_two_programs.c`), the swap in `test_several_scripts.c`.
 
 ## Crypto heap (`cryptoheap.c`)
 

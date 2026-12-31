@@ -414,11 +414,6 @@ static job_t *job_at(script_run_t *r) {
     return r ? (job_t *)(void *)r : NULL;
 }
 
-script_run_t *script_host_one(void) {
-    job_t *j = job_on_core1(jobs);
-    return j ? &j->run : NULL;
-}
-
 // The script was taken off core 1. What it leaves is core 0's now, and holds whatever it had written: it gets the
 // answer a script that failed leaves.
 void script_host_cut(script_run_t *r, const char *why) {
@@ -2458,11 +2453,6 @@ size_t script_host_float_peak(void) {
     return last_float_peak;
 }
 
-const script_job_t *script_host_job(void) {
-    const job_t *j = job_on_core1(jobs);
-    return j ? j->job : NULL;
-}
-
 bool script_host_in_psram(void) {
     for (job_t *j = jobs; (j = job_on_core1(j)) != NULL; j++)
         if (j->job->psram)
@@ -2534,7 +2524,13 @@ void script_host_kill(script_run_t *r) {
         kill_job(j);
 }
 
+#if !SCRIPT_IN_PIECE
 // The kinds': core 1's only task, on the Pico 2 W.
+static script_run_t *script_host_one(void) {
+    job_t *j = job_on_core1(jobs);
+    return j ? &j->run : NULL;
+}
+
 void script_kind_cut(const char *why) {
     script_host_cut(script_host_one(), why);
 }
@@ -2552,6 +2548,7 @@ const char *script_kind_kill(uint32_t id) {
 bool script_kind_at_prompt(void) {
     return script_host_at_prompt(script_host_one());
 }
+#endif
 
 // A script `uid` started, the first from `j` on; NULL: none. Never root's or "nobody"'s.
 static job_t *job_by(uint16_t uid, job_t *j) {

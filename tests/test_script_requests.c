@@ -481,6 +481,10 @@ TEST(as_many_as_there_are_places) {
         script_left.ok = false;
         fake_core1_cut("stopped: core 1 was reset");
         script_host_poll(true);
+        for (unsigned i = 0; i < SCRIPT_RUNS; i++) {    // the others hear nothing of it
+            fake_core1_who(i);
+            CHECK(i == 2 || !script_left.error[0]);
+        }
         script_host_poll(true);
         CHECK_EQ(script_host_bg_state(handle[2]), SCRIPT_BG_FAILED);
         CHECK(!start_task(1000, "ann", &more) && fake_core1_current() == 2);

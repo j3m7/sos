@@ -25,7 +25,6 @@ void script_host_poll(bool main_loop);
 // A script by where it runs (script_run.h), for script_run.c; NULL: there is none, and nothing happens.
 struct script_run;
 struct core1_row;
-struct script_run *script_host_one(void);       // the first that runs: the only one on the Pico 2 W
 // It was ended from outside.
 void script_host_cut(struct script_run *r, const char *why);
 // Its line in `ps`, and its end by `kill`: whom each is for is shell/ps_cmd.c's to decide.

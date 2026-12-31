@@ -81,11 +81,12 @@ const char *script_host_name(void) {    // as script_host.c's
     return script_job.repl ? "lua prompt" : script_job.code ? "lua -e" : slash ? slash + 1 : script_job.path;
 }
 void core1_stop(void) { ask_stop(true); }
+#if !SCRIPT_IN_PIECE
 void script_kind_cut(const char *why) { (void)why; }
 bool script_kind_row(unsigned i, struct core1_row *r) { (void)i, (void)r; return true; }
 const char *script_kind_kill(uint32_t id) { (void)id; return NULL; }
 bool script_kind_at_prompt(void) { return false; }
-const script_job_t *script_host_job(void) { return &the_told.job; }
+#endif
 void fault_test(const char *how) { (void)how; abort(); }
 void fault_test_canary(void);
 void fault_test_canary(void) { abort(); }

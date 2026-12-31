@@ -96,16 +96,7 @@ typedef struct {
     uint32_t run_ms;
 } script_left_t;
 
-// A language's kind (core/core1.h) on the Pico 2 W, where a script is core 1's only task, on core 0: in script_host.c.
-// On the Plus 2 W script_run.c asks for the script of each place (script_host.h).
-struct core1_row;
-void script_kind_cut(const char *why);
-bool script_kind_row(unsigned i, struct core1_row *r);
-const char *script_kind_kill(uint32_t id);
-bool script_kind_at_prompt(void);
 const char *script_host_name(void);     // the kinds' `detail`
-// What the script on core 1, the first of them, was started with; NULL: none runs. For core 0, whose word it is.
-const script_job_t *script_host_job(void);
 // All of these bytes are in one running script's own memory (script_run_owns()).
 bool script_host_owns(const void *p, size_t len);
 
@@ -323,6 +314,20 @@ typedef struct {
 #define SCRIPT_IN_PIECE 1
 #endif
 #endif
+
+// A language's kind (core/core1.h) on the Pico 2 W, where a script is core 1's only task, on core 0: in script_host.c.
+// The Plus 2 W has none of them, as there "the script" is any of several: script_run.c asks for the one of each place (script_host.h).
+#if SCRIPT_IN_PIECE
+#define SCRIPT_KIND_CORE0
+#else
+struct core1_row;
+void script_kind_cut(const char *why);
+bool script_kind_row(unsigned i, struct core1_row *r);
+const char *script_kind_kill(uint32_t id);
+bool script_kind_at_prompt(void);
+#define SCRIPT_KIND_CORE0 .cut = script_kind_cut, .row = script_kind_row, .kill = script_kind_kill, .at_prompt = script_kind_at_prompt,
+#endif
+
 #if !SCRIPT_IN_PIECE
 extern script_told_t script_told_static;
 extern script_own_t script_own_static;

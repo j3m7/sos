@@ -1903,8 +1903,5 @@ const core1_kind_t lua_kind = {
     .answered = script_answered,
     .taken = script_taken,
     .patience_s = 10,                   // BGCHECK_CORE1_STOP_US: when the health check fails
-    .cut = script_kind_cut,
-    .row = script_kind_row,
-    .kill = script_kind_kill,
-    .at_prompt = script_kind_at_prompt,
+    SCRIPT_KIND_CORE0
 };
