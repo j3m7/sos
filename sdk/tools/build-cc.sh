@@ -7,6 +7,10 @@
 # C library, include/, and the sources in source/. The commit below is downloaded, about 9 MB. Not in cc's source package (apps/cc/README.md),
 # which has the sources in tinycc/, nor when SOS_TINYCC names a directory with them. Nothing is installed. A build that is there
 # already is made again only if something changed; a directory that is no such build is refused.
+#
+# Programs get their code and data apart, so that copies can share the code (docs/design/shared-code.md); -mno-fdpic makes the form
+# in one part. The linker doesn't mix them, and what is made here has the default's. For comparisons SOS_CC_FORM=one makes a
+# compiler, in a directory of its own, whose default is one part; libc.sh and all the rest follow it.
 set -euo pipefail
 commit=a8593c7c4d1d8e399f14f6eff3e461c833ea7e01
 dir=${1:?usage: build-cc.sh <directory>}
@@ -18,7 +22,12 @@ if [[ -n $from ]]; then
     from=$(cd "$from" && pwd)
     stamp=$(cd "$from" && cat ./*.[ch] ./*.def lib/*.[chS] include/*.h | sha256sum)
 fi
-stamp=$(cat "$sdk/tools/build-cc.sh" "$sdk/start/memory.c" | sha256sum)$stamp
+case ${SOS_CC_FORM:-two} in
+two) two=1 ;;
+one) two=0 ;;
+*) echo "build-cc.sh: SOS_CC_FORM is 'two' or 'one'" >&2; exit 1 ;;
+esac
+stamp=$two$(cat "$sdk/tools/build-cc.sh" "$sdk/start/memory.c" | sha256sum)$stamp
 if [[ -e $dir ]]; then
     [[ -f $dir/sos-cc-stamp ]] || { echo "build-cc.sh: $dir is there and not a build of our compiler" >&2; exit 1; }
     [[ $(< "$dir/sos-cc-stamp") != "$stamp" ]] || exit 0
@@ -51,6 +60,8 @@ cat > config.h << 'H'
 #define CONFIG_TCC_CRTPREFIX "{B}/lib"
 #define TCC_LIBTCC1 "thumb-libtcc1.a"
 H
+# The form of programs without an option: code and data apart, so that copies share the code (docs/design/shared-code.md).
+echo "#define CONFIG_TCC_FDPIC $two" >> config.h
 target=(-DTCC_TARGET_ARM -DTCC_ARM_VFP -DTCC_ARM_EABI -DTCC_TARGET_THUMB)
 gcc -w -DC2STR "$source/conftest.c" -o c2str
 ./c2str "$source/include/tccdefs.h" tccdefs_.h

@@ -15,6 +15,7 @@ memory:I debug_at:I debug:I""".split()
 NAMES, KINDS = zip(*(f.split(":") for f in FIELDS))
 HEADER = struct.Struct("<" + "".join(KINDS))
 CODE, DATA = 0, 1
+TWO = 65            # the OS/ABI of an ELF file in two parts
 
 
 def take_elf(b, verbose):
@@ -27,11 +28,13 @@ def take_elf(b, verbose):
 
     head = struct.unpack_from("<16sHHIIIIIHHHHHH", b.ljust(52, b"\0"))
     entry, count = head[4], head[10]
-    if not rule(len(b) >= 52 and head[0] == b"\x7fELF\1\1\1" + bytes(9) and head[1:4] == (3, 40, 1)
+    if not rule(len(b) >= 52 and head[0] == b"\x7fELF\1\1\1" + bytes([b[7]]) + bytes(8)
+                and b[7] in (0, TWO) and head[1:4] == (3, 40, 1)
                 and head[7] >> 24 == 5 and head[9] == 32, "header"):
         return wrong
     if not rule(1 <= count <= 8 and head[5] == 52 and 52 + 32 * count <= len(b), "program headers"):
         return wrong
+    two = b[7] == TWO                   # code and data at any distance (-mfdpic)
     parts, end, code, data, dynamic, note, runs = [], 0, 0, 0, None, None, False
     for i in range(count):
         kind, off, at, _, size, memory, flags, align = struct.unpack_from("<8I", b, 52 + 32 * i)
@@ -57,7 +60,7 @@ def take_elf(b, verbose):
     rule(runs, "entry")
     rule(note and len(note) == 28 and note[:16] == struct.pack("<III4s", 4, 12, 1, b"SOS\0")
          and note[24:] == bytes(4), "the note of a program for SOS")
-    rule(not data or data & ~31 >= code, "data in the code's last 32 bytes")
+    rule(two or not data or data & ~31 >= code, "data in the code's last 32 bytes")
     if wrong:
         return wrong
 
@@ -72,19 +75,30 @@ def take_elf(b, verbose):
         tag, value = word(at), word(at + 4)
         if not tag:
             break
-        rule(tag in (17, 18, 19), f"an entry {tag} in the dynamic table")
+        rule(tag in ((3, 17, 18, 19) if two else (17, 18, 19)) and tag not in tags, f"an entry {tag} in the dynamic table")
         tags[tag] = value
-    seen, length = set(), tags.get(18, 0)
+    seen, count_of, length = set(), {}, tags.get(18, 0)
+    if two:
+        table = tags.get(3, -1)
+        rule(dynamic and dynamic[0] + dynamic[1] <= code, "a file in two parts has its dynamic table in the code")
+        rule(table % 4 == 0 and data <= table <= end, "where r9 leads to")
+        rule(not length or tags.get(17, 0) + length <= code, "a file in two parts has its relocations in the code")
     rule(length % 8 == 0 and (not length or tags.get(19) == 8), "table of relocations")
     for at in range(tags.get(17, 0), tags.get(17, 0) + length, 8):
         where, info = word(at), word(at + 4)
-        if not rule(info == 23 and where is not None and data and data <= where and where + 4 <= end
-                    and where not in seen, "a relocation"):
+        words = {where, where + 4} if two and info == 164 and where is not None else {where}
+        if not rule(info in ((114, 115, 164) if two else (23,)) and where is not None and data and data <= where
+                    and max(words) + 4 <= end and not words & seen, "a relocation"):
             break
-        seen.add(where)
-        rule((word(where) or 0) & ~1 <= end, "a relocated word")
+        seen |= words
+        if info == 164:
+            rule((word(where) or 0) & 1 and word(where) < code and word(where + 4) == 0, "a function's descriptor")
+        elif not two:
+            rule((word(where) or 0) & ~1 <= end, "a relocated word")    # in two parts it may lie outside: §8.1
+        count_of[info] = count_of.get(info, 0) + 1
     if verbose:
-        print(f"code {code}, data {end - data if data else 0}, relocations {len(seen)}, "
+        print(f"{'two parts' if two else 'one part'}, code {code}, data {end - data if data else 0}, "
+              f"relocations {sum(count_of.values())}, "
               f"heap {struct.unpack_from('<I', note, 20)[0]}")
     return wrong
 
