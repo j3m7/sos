@@ -5,7 +5,7 @@
 // they are looked for, and what a file's first line says it is. A first word that no command table
 // knows is looked for as a file in the caller's `bin` directories; the first regular file found
 // is read for its first bytes (a native program's magic, `#!/sys/bin/lua` for Lua, no `#!` for a shell
-// script), and the line becomes `native <file> <words>`, `lua [-p | -s] [-m <size>] <file> <words>`, with
+// script), and the line becomes `native <file> <words>`, `lua [-p | -s] [-m <size>] [-f] <file> <words>`, with
 // the options of the first line, or `sh <file>`.
 //
 // Pure C over two callbacks: the card is behind byname_card_t (files/byname_fs.c implements it over

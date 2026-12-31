@@ -32,6 +32,15 @@ bool script_mem_slow_stack(const core1_mem_t *mem) {
     return mem->stack && mem->arena && mem->stack + mem->stack_len == mem->arena;
 }
 
+const char *script_mem_no_fast_stack(core1_mem_want_t want) {
+    want.stack_psram = false;
+    size_t room, need = core1_mem_sram(&want, SCRIPT_STACK_SPARE, &room);
+    static char why[96];
+    snprintf(why, sizeof(why), "no fast stack (-f): %u KB of SRAM needed, %u KB free beside the reserve",
+             (unsigned)((need + 1023) / 1024), (unsigned)(room / 1024));
+    return why;
+}
+
 script_told_t *script_mem_told(const core1_mem_t *mem) {
     return (script_told_t *)(void *)mem->told;
 }
@@ -47,6 +56,11 @@ core1_mem_want_t script_mem_want(core1_mem_want_t w) {
 bool script_mem_slow_stack(const core1_mem_t *mem) {
     (void)mem;
     return false;
+}
+
+const char *script_mem_no_fast_stack(core1_mem_want_t want) {
+    (void)want;
+    return SCRIPT_START_REFUSED;                // (not asked: no stack is slow here)
 }
 
 script_told_t *script_mem_told(const core1_mem_t *mem) {

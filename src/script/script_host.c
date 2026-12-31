@@ -2141,7 +2141,7 @@ static const char *job_name(const job_t *j) {
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
 // tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
 // opts: where its state goes and the most it may allocate (script_opts.h); all zero: PSRAM on a board
-// that has it, else SRAM (docs/design/lua-arena.md §5.2), and that pool's default limit.
+// that has it, else SRAM (docs/design/lua-arena.md §5.2), that pool's default limit, and a stack where there is room.
 static const char *start_job(const script_lang_t *l, shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
                              const script_opts_t *opts, job_t **started) {
@@ -2215,6 +2215,10 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     if (!mem) {
         give_memory(j);
         return no_room ? no_room : psram ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
+    }
+    if (opts->fast && script_mem_slow_stack(mem)) {
+        give_memory(j);
+        return script_mem_no_fast_stack(l->want(limit, psram));
     }
     if (code) {
         memcpy(line, code, code_len + 1);
@@ -2595,7 +2599,7 @@ static void host_usage(shell_t *sh, const script_lang_t *l) {
 }
 
 void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t *l) {
-    // The options first, with any form that starts a script (script_opts.h): -p or -s, where its
+    // The options first, with any form that starts a script (script_opts.h): -p or -s, -f, where its
     // state goes, and -m <size>, its limit for this run (#1137), which any user may pass: the
     // reserve and the pool's room still hold.
     script_opts_t o;

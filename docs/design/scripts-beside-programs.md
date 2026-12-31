@@ -209,7 +209,7 @@ How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and P
 | calls of functions (fib) | 70 ms | 80 ms | +14 % |
 
 **Strings can cost much more than the 5 % there.** PR 6 measured another loop, `("%d"):format(i):rep(2)` 5,000 times into a table and one `table.concat()`: 541 ms with the stack in SRAM, 886 in PSRAM, so 1.64 times as long. That is over the 1.5 of §10. The user
-decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack. Whether another place for the stack in the cache helps is still to be tried.
+decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack (`-f`, also in a script's first line). Whether another place for the stack in the cache helps is still to be tried.
 
 **Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
 

@@ -22,6 +22,9 @@ core1_mem_want_t script_mem_want(core1_mem_want_t w);
 #define SCRIPT_STACK_SPARE (64u * 1024)
 // Whether the stack of a script with this memory is the slower kind, for `ps`.
 bool script_mem_slow_stack(const core1_mem_t *mem);
+// Why a script that asks for a fast stack (`-f`) doesn't start, once a start for `want` got the slower kind and its memory is
+// given back: what it needs in SRAM and what is free beside the reserve and the room above (in a static buffer).
+const char *script_mem_no_fast_stack(core1_mem_want_t want);
 // Where they are in a piece taken for `w`, or for `w` with a longer block.
 script_told_t *script_mem_told(const core1_mem_t *mem);
 script_own_t *script_mem_own(const core1_mem_t *mem, const core1_mem_want_t *w);

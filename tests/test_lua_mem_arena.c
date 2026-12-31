@@ -142,6 +142,10 @@ TEST(a_stack_goes_to_psram_when_sram_is_short) {
     w = lua_mem_want(limit, true);
     CHECK(w.stack_psram);
     CHECK(!lua_mem_want(64 * 1024, false).stack_psram);
+    char said[96];                              // to `-f`: the same figures, a piece of `fast` bytes and what there is for it
+    snprintf(said, sizeof(said), "no fast stack (-f): %u KB of SRAM needed, %u KB free beside the reserve",
+             (unsigned)((core1_mem_piece(w.priv + w.told + w.stack + w.block) + 1023) / 1024), (unsigned)((fast - 6 * CORE1_MEM_ALIGN) / 1024));
+    CHECK(!strcmp(script_mem_no_fast_stack(w), said));
     begin(limit, true);
     CHECK(script_mem_slow_stack(&mem));
     CHECK_EQ(mem.stack_len, CORE1_STACK);

@@ -719,7 +719,7 @@ static const char *task_path(const char *cwd, const words_t *w, int at, char *pa
 
 #define LUA_TASK_USE "a Lua task is 'lua " SCRIPT_OPTS_USE " <file>', nothing else"
 
-// `lua [-p | -s] [-m <size>] <file>` (the options as the lua command takes them, script_opts.h): NULL with
+// `lua [-p | -s] [-m <size>] [-f] <file>` (the options as the lua command takes them, script_opts.h): NULL with
 // the options in *o and the file's path, resolved from cwd, in path, and the file as typed in
 // file[] (for messages; may be NULL). `cwd` is where a relative path starts (the entry's user's
 // home, §8.1). Otherwise why it isn't a Lua task: LUA_TASK_USE, or what is
@@ -1601,7 +1601,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
         list |= what[at_part] != '\0';
         if (words_split(text, &w))
             break;                              // said below
-        // A Lua task is the whole line, `lua [-p | -s] [-m <size>] <file>` (#1137): not -e, and not lua
+        // A Lua task is the whole line, `lua [-p | -s] [-m <size>] [-f] <file>` (#1137): not -e, and not lua
         // after a pipe (it reads one: `... | lua <file>`), whatever runs before. -p on a board
         // without PSRAM is refused when it starts (logged).
         if (w.v[0] && !strcmp(w.v[0], "lua") && list) {
