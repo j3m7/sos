@@ -14,7 +14,6 @@
 typedef enum {
     SSH_SERVED_NONE,        // the server accepted no key
     SSH_SERVED_AUTH,        // a key was accepted (signature verified), but no session followed
-                            // (the client asked only for what is refused: exec, say)
     SSH_SERVED_LOGIN,       // logged in to a shell
     SSH_SERVED_SFTP,        // logged in to the SFTP subsystem
 } ssh_served_t;

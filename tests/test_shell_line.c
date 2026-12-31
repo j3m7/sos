@@ -14915,6 +14915,108 @@ TEST(glob_a_program_gets_every_name) {
     CHECK(strstr(bn_ran[0], "|n00|n01|") && strstr(bn_ran[0], "|n59"));
 }
 
+// --- one line without a terminal: `ssh board <command>` (docs/design/ssh-exec.md) --------------
+
+static const shell_io_t io_exec = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .columns = no_terminal,
+    .unattended = true, .plain = true,
+};
+
+// The status of `line`, run as a command given to ssh; 999: it hasn't ended.
+static unsigned exec_line(const char *line) {
+    start(&io_exec);
+    fake.in = "";
+    shell_exec(&sh, line);
+    unsigned status;
+    for (int i = 0; i < 1000; i++) {
+        if (shell_exec_over(&sh, &status))
+            return status;
+        shell_poll(&sh);
+    }
+    return 999;
+}
+
+TEST(exec_prints_the_output_alone) {
+    CHECK_EQ(exec_line("hello"), SHELL_OK);
+    CHECK_OUT("<hello>\n");
+    CHECK_EQ(exec_line(""), SHELL_OK);
+    CHECK_OUT("");
+    CHECK_EQ(exec_line("hostile"), SHELL_OK);       // every byte as it is
+    CHECK_EQ(fake.out_len, sizeof(HOSTILE) - 1);
+    CHECK(!memcmp(fake.out, HOSTILE, sizeof(HOSTILE) - 1));
+    CHECK_EQ(exec_line("half"), SHELL_OK);
+    CHECK_OUT("a\xc3");
+    CHECK_EQ(exec_line("ctl"), SHELL_OK);           // no terminal to control
+    CHECK_OUT("x\n");
+    piped_seen = false;
+    exec_line("probe");
+    CHECK(piped_seen);
+}
+
+TEST(exec_gives_the_lines_status) {
+    CHECK_EQ(exec_line("fails"), SHELL_FAILED);
+    CHECK_OUT("fails: no\n");
+    CHECK_EQ(exec_line("wrong"), SHELL_MISUSED);
+    CHECK_EQ(exec_line("nosuch"), SHELL_NO_COMMAND);
+    CHECK_EQ(exec_line("fails || hello"), SHELL_OK);
+    CHECK_OUT("fails: no\n<hello>\n");
+    CHECK_EQ(exec_line("hello && fails"), SHELL_FAILED);
+    CHECK_EQ(exec_line("gen 300 ; hello"), SHELL_OK);   // a job first, then the rest
+    CHECK(strstr(fake.out, "<hello>\n"));
+}
+
+TEST(exec_refuses_what_needs_a_terminal) {
+    CHECK_EQ(exec_line("ask"), SHELL_FAILED);
+    CHECK_OUT("before the question\nanswered <(cancelled)>\nneeds a terminal: log in with ssh and type it there\n");
+    CHECK_EQ(exec_line("askagain ; hello"), SHELL_FAILED);     // the rest doesn't run
+    CHECK(!strstr(fake.out, "<hello>"));
+    CHECK_EQ(exec_line("asksecret"), SHELL_FAILED);
+    CHECK_EQ(exec_line("askend"), SHELL_FAILED);
+    CHECK_EQ(exec_line("raw"), SHELL_FAILED);
+    CHECK_EQ(raw_cancels, 1);                       // it has freed what it held
+    CHECK_EQ(exec_line("job &"), SHELL_MISUSED);
+    CHECK(strstr(fake.out, "without &"));
+    CHECK_EQ(exec_line("hello && job &"), SHELL_MISUSED);      // one job of several parts too: none of it runs
+    CHECK_OUT("&: a background job would end with this connection: run it without &\n");
+}
+
+TEST(exec_adds_no_newline) {
+    CHECK_EQ(exec_line("gen 7"), SHELL_OK);         // a job, as cat's
+    CHECK_OUT("abcdefg");
+    CHECK_EQ(exec_line("gen 3 ; gen 2"), SHELL_OK);
+    CHECK_OUT("abcab");
+}
+
+TEST(exec_logs_out) {
+    exec_line("logout");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(sh.job.before, SHELL_OK);
+    exec_line("fails ; logout");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(sh.job.before, SHELL_FAILED);          // what the session ends with
+}
+
+TEST(exec_passes_more_through) {
+    CHECK_EQ(exec_line("gen 4000"), SHELL_OK);
+    const size_t len = fake.out_len;
+    CHECK(len >= 4000);
+    CHECK_EQ(exec_line("gen 4000 | more"), SHELL_OK);
+    CHECK_EQ(fake.out_len, len);                    // all of it, and no bar
+}
+
+TEST(exec_takes_one_line_of_a_lines_length) {
+    static char line[SHELL_LINE_MAX + 2];
+    memset(line, 'a', SHELL_LINE_MAX);
+    CHECK_EQ(exec_line(line), SHELL_OK);
+    line[SHELL_LINE_MAX] = 'a';
+    CHECK_EQ(exec_line(line), SHELL_MISUSED);
+    CHECK(strstr(fake.out, "too long"));
+    CHECK_EQ(exec_line("hello\nhello"), SHELL_MISUSED);
+    CHECK(strstr(fake.out, "more than one line"));
+    CHECK_EQ(exec_line("hello\x1b"), SHELL_MISUSED);
+    CHECK_EQ(n_executed, 0);
+}
+
 TEST_MAIN(
     OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
@@ -15464,5 +15566,12 @@ TEST_MAIN(
     RUN(time_without_a_meter);
     RUN(time_keeps_the_commands_wildcards);
     RUN(time_tab_completes_the_command);
+    RUN(exec_prints_the_output_alone);
+    RUN(exec_gives_the_lines_status);
+    RUN(exec_refuses_what_needs_a_terminal);
+    RUN(exec_adds_no_newline);
+    RUN(exec_logs_out);
+    RUN(exec_passes_more_through);
+    RUN(exec_takes_one_line_of_a_lines_length);
     POOL_CASES
 )
