@@ -42,6 +42,7 @@ if why:
     sys.exit(why)
 KEY = [os.path.expanduser(x) for x in KEYS.get(args.user, [])]
 OUT = os.path.join(ROOT, "sdk/out")
+made = lambda n: f"{OUT}/{n}.elf" if n == "ways" else f"{OUT}/{n}-O2"      # GCC's, and our compiler's  # noqa: E731
 PROGRAMS = ["hello", "dirty", "read_sram", "run_data", "write_code", "write_flash", "deep_stack", "loop", "flood", "sleeps",
             "bad_calls", "bad_spans", "forged_return", "in_screen", "ways"]
 bad = 0
@@ -350,10 +351,10 @@ def time_():
         print(f"         {name}: {' '.join(f'{x:.1f}' for x in took)} ms each")
 
 
-have = [n for n in [*PROGRAMS, "doubles"] if os.path.exists(f"{OUT}/{n}-O2")]
+have = [n for n in [*PROGRAMS, "doubles"] if os.path.exists(made(n))]
 if len(have) < len(PROGRAMS) + 1:
     sys.exit(f"not built: {sorted({*PROGRAMS, 'doubles'} - set(have))}. in_screen: in sdk/, tools/libc.sh <tcc>, then "
-             "tools/cc.sh <tcc> --libc -O2 tests/in_screen.c -o out/in_screen-O2; ways: tools/gcc.sh -O2 tests/ways.c -o out/ways-O2")
+             "tools/cc.sh <tcc> --libc -O2 tests/in_screen.c -o out/in_screen-O2; ways: tools/gcc.sh -O2 tests/ways.c -o out/ways.elf")
 up = lambda: r.run("uptime")  # noqa: E731
 boots = lambda: number(r, "uptime", r"up (\d+)d") * 86400 + sum(  # noqa: E731
     int(x) * y for x, y in zip(re.search(r"up \d+d (\d+):(\d+):(\d+)", up()).groups(), (3600, 60, 1)))
@@ -364,7 +365,7 @@ if "endstest" in r.run("group"):
 up0, clock0, resets0 = boots(), time.monotonic(), resets_now()
 p.run("mkdir ends")
 try:
-    sftp([x for n in have for x in (f"put {OUT}/{n}-O2 ends/{n}", f"chmod 755 ends/{n}")])
+    sftp([x for n in have for x in (f"put {made(n)} ends/{n}", f"chmod 755 ends/{n}")])
     sftp([f"put {ROOT}/sdk/examples/hello.c ends/hello.c"])
     p.run("cd ends")
     lines(p, ["native hello"])

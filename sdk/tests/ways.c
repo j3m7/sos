@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Odd instructions and stack pointers, one for each run, for ends-board.py: what tests/qemu/test_program_end.c does, on the
-// chip. By GCC alone: tools/gcc.sh -O2 tests/ways.c -o out/ways-O2.
+// chip. By GCC alone: tools/gcc.sh -O2 tests/ways.c -o out/ways.elf.
 //   ways sp <address> <svc|udf|bkpt|bxns|load|spin> [plain]   its stack pointer there, then that; plain: no floating point
 //   ways <read|write> <address>
 //   ways <a name of FAULTS>         must be stopped
