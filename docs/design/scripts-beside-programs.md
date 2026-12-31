@@ -222,6 +222,7 @@ decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a r
 64 KB as the threshold stays (the sequencer for the user, 2026-12-30).
 
 **PSRAM:** 7.99 MB in one piece. A script has 2 MB by default, so three fit, and the fourth needs a smaller `-m`. The arena's size and the default don't change.
+The free part needn't lie in one piece: beside two scripts of 2 MB, 3.9 MB were free in two pieces of at most 1.9 MB (*measured*, dev-4, 2026-12-31), and a program with the usual 2 MB was refused with that figure. One with `-m 1700K` fits.
 
 **The places are shared: four for scripts and programs together,** first come, first served, as decided for programs. Places of their own for scripts would cost 2 KB of stack and 1 KB of RAM each, all the time, for a number that memory rarely allows.
 
