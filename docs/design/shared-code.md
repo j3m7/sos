@@ -54,7 +54,7 @@ Two ways to share only a program's own code:
 **Decided (the user, 2026-12-31): FDPIC from the start.** The 1 % is what the simpler way would save, and it would be thrown away.
 
 **Left out until the library comes,** because one module needs none of it: names and their search, `DT_NEEDED`, the table of jumps (PLT), a second region for a library, the list of offered names.
-What is needed: OS/ABI 65, `DT_PLTGOT`, relocations 23 (`R_ARM_RELATIVE`) and 164 (`R_ARM_FUNCDESC_VALUE`). So the routine in the box stays about as simple as it is.
+What is needed: OS/ABI 65, `DT_PLTGOT`, relocations 114 and 115 (our own: an address that moves with the code, or with the data) and 164 (`R_ARM_FUNCDESC_VALUE`). So the routine in the box stays about as simple as it is.
 
 ## 4. The compiler: to be settled before other work
 
@@ -124,7 +124,7 @@ copy A:       | table, variables | heap ... | stack | arguments |    its own are
 copy B:       | table, variables | heap ... | stack | arguments |
 ```
 
-- **Two bases.** An address in the file belongs to the segment whose range holds it (shared-library-trial.md §4).
+- **Two bases.** Each address in the file says with which of the two segments it moves (shared-library-trial.md §4). `R_ARM_RELATIVE` (23), which doesn't say it, is refused in such a file.
 - **Every relocation lies in the data,** which is each copy's own. Nothing is written into the shared part once it is loaded.
 - **The fix-up routine runs from the firmware's flash,** through a region that covers it and nothing else (32-byte steps, filled up). Today it is copied behind the program's code, which is no longer possible. It has no data and calls nothing, and the build checks that already. Three things beside the region:
   - its return, the `svc #0` that core 1 writes behind the copy today, is linked in, inside the same region;

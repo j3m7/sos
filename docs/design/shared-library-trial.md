@@ -96,7 +96,8 @@ files tried show, so that option is required. Its list `.rofixup`, for programs 
 
 | Number | Name | What the routine writes |
 |---|---|---|
-| 23 | `R_ARM_RELATIVE` | the word there, moved by the base of the segment it points into |
+| 114, 115 | our own, `R_ARM_PRIVATE_2` and `_3` | the word there, moved by the base of the code's segment (114) or of the data's (115) |
+| 23 | `R_ARM_RELATIVE` | refused in such a file: it doesn't say which segment |
 | 21 | `R_ARM_GLOB_DAT` | the address of a name's data |
 | 2 | `R_ARM_ABS32` | the same plus the word there: a pointer to another module's data in initialised data |
 | 163 | `R_ARM_FUNCDESC` | the address of a function's one descriptor (§5) |
@@ -119,8 +120,9 @@ program A:    | code, constants | libc's data | A's data | heap ... | stack | ar
 program B:    | code, constants | libc's data | B's data | heap ... | stack | arguments |
 ```
 
-- **A module has two bases**, one for each segment. An address in a file belongs to the segment whose range holds it; an address in neither
-  is damage. The end of a range counts as inside, as `_end` and a pointer behind the last object are such addresses. The two ranges don't touch in the file, so that an end address isn't taken for the other's start: the linker leaves a gap.
+- **A module has two bases**, one for each segment. Which one an address moves with is said by its relocation, not by where it
+  lies: the end of the last constant can be the address of the first variable (it was in a third of the random programs made for this), and the element
+  before an array's first lies in no segment. Files of GCC's linker have only 23. They can be used in tests if their segments don't touch; SOS takes none.
 - **Each program has the library's data for itself:** `errno`, stdio's buffers, the heap's lists, the time zone. That is 10 KB, half of it stdio's buffers and SOS's own calls. So
   one program's `errno` or half-written line is never another's, and nothing in the shared part can be written by anybody.
 - **The heap and the stack belong to the program.** The library's `sbrk()` asks SOS for their limits, as today.
