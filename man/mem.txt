@@ -34,9 +34,10 @@ DESCRIPTION
     last task went into core 1's 32 KB stack, and which kind it was. That
     stack is heap, counted under 'core1' while a task runs and for 30 s
     after; then core 1 is parked and the 32 KB come back. On a Pico Plus
-    2 W a script's stack is 36 KB, 32 KB of them the script's. Native
-    programs share one of 12 KB: 4 KB, and 2 KB for each program's place.
-    The line then says how deep both went, the deepest place for all.
+    2 W it is 12 KB: 4 KB, and 2 KB for the place of each program or script.
+    The line then says how deep both went, the deepest place for all. A
+    script's own stack there, 32 KB, is taken and given back with it; how
+    deep the last script went into that is shown too.
 
     The heap is about 370 KB and is shared: a shell's SSH session takes
     about 27 KB, an SFTP session about 73 KB while transferring (23 KB on a

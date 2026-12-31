@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // A task whose own entry runs without privilege on core 1 (docs/design/script-box.md §3): a script's
-// interpreter, which is the firmware's own code. The runner (core/core1.c) stays privileged on the top
-// CORE1_STACK_PRIV bytes of core 1's stack, where its interrupts run too. The entry runs below that,
-// on the process stack, under an MPU table that lists all it may touch (core1_user_plan()), entered
+// interpreter, which is the firmware's own code. It has a place (core/core1_places.h), and beside programs it takes its
+// turns. The runner is privileged, on the place's small stack. The entry runs on the task's own stack, under an MPU table
+// that lists all it may touch (core1_user_plan()), entered
 // and left through the switch native programs use (core/core1_box.h). What needs privilege it asks of
 // the runner with a supervisor call: its end, the clock, a sleep.
 //
@@ -13,7 +13,7 @@
 // interpreter runs with privilege, as it always did.
 //
 // The interpreters' code is the same on both boards, so what differs asks core1_is_user() first:
-// core1_now_us() and core1_wait_until() (core/core1_wait.h) are the two it needs.
+// what core/core1_wait.h has.
 
 #ifndef SOS_CORE1_USER_H
 #define SOS_CORE1_USER_H
@@ -26,7 +26,9 @@
 #include "core/core1_box.h"
 #include "core/core1_mem.h"
 #include "core/core1_mpu.h"
+#include "core/core1_places.h"
 #include "core/core1_regions.h"
+#include "core/fault.h"
 
 #ifdef CORE1_MPU
 #define CORE1_USER 1
@@ -57,18 +59,6 @@ bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m);
 // skipped. Pure, as the table.
 uint32_t core1_user_tick_at(core1_span_t stack, uint32_t psp, uint32_t exc_return);
 
-// What the alarm's handler does with a tick that is due (§3.1, rules 1 and 5), from its own
-// EXC_RETURN, which the hardware made. ENTER: it interrupted the task itself, thread mode on the
-// process stack, so the task runs the function next. NOTE: it interrupted the runner or the switch;
-// the runner enters it before the task goes on. DROP: the kind has nothing to run in a tick, or the
-// last tick's function still runs (one at a time).
-typedef enum { CORE1_USER_TICK_DROP, CORE1_USER_TICK_NOTE, CORE1_USER_TICK_ENTER } core1_user_tick_way_t;
-core1_user_tick_way_t core1_user_tick_way(bool has_fn, bool busy, uint32_t exc_return);
-
-#ifdef CORE1_USER
-
-#define CORE1_STACK_PRIV 4096u
-
 // The task's calls: the number in r12, as a native program's (native/abi.h), then `svc #0`. The
 // interpreter and the runner are one image, so the numbers are nobody's to keep. END: the entry's
 // return. NOW: the clock, in r0 and r1. SLEEP: until the time in r0 and r1, or less (core1_sleep()).
@@ -94,48 +84,61 @@ typedef enum {
     CORE1_USER_BAD_CALL,                // a call the runner doesn't know
     CORE1_USER_BAD_CHIP,                // core 1's security attribution isn't the expected one
     CORE1_USER_FAULTED,                 // fault_taken() (core/fault.h) says at what
-    CORE1_USER_CUT,                     // core 0 had it taken off core 1 (core1_user_leave())
+    CORE1_USER_CUT,                     // core 0 had it taken off core 1 (core1_place_t.mark)
 } core1_user_end_t;
 
 typedef struct {
     uint32_t calls;                     // the task's supervisor calls
-    uint32_t clear_us;                  // clearing its arena before the start
-    uint32_t stack_priv;                // the deepest use of the privileged part of the stack
+    uint32_t clear_us;                  // clearing its arena before the start, the others' turns meanwhile too
     uint32_t status;                    // r0 at its end: a test program's (native/box_user.c)
     uint32_t ticks;                     // ticks whose function it was made to run
-    uint32_t ticks_skipped;             // ... and those it wasn't: no frame of its in its stack part, or no room
+    uint32_t ticks_skipped;             // ... and those it wasn't: no frame of its in its stack, or no room
 } core1_user_stats_t;
 
-// The last task's that ran so.
-const core1_user_stats_t *core1_user_stats(void);
-// Where core 1's stack starts, for a test that aims at it (core/core1.c); 0: none is taken.
-uint32_t core1_user_stack_low(void);
-// The task ended in one of these ways and waits to be collected; which. Core 1 is back in core1.c's loop then.
-core1_user_end_t core1_user_ended(void);
-void core1_user_say(core1_user_end_t e);     // core 1's loop: the last thing it does for such a task
-// Core 0: the task is to be left, wherever it stands, or not entered any more. It stays so until core1_user_forget().
-void core1_user_leave(void);
+#ifndef CORE1_USER_TICK_US              // (tests/qemu has its own)
+#define CORE1_USER_TICK_US 1000000u     // a tick so often while its code computes
+#define CORE1_USER_STOP_US 50000u       // ... and so often from a stop on, the first at once
+#endif
+
+// What the runner knows of such a task, in the part of the task's memory that is closed to it (core1_mem_t's `priv`).
+// Core 0 fills in the first part before the start, and reads the rest.
+typedef struct {
+    void (*entry)(void *arg);           // without privilege, on the memory's `stack`
+    void *arg;
+    void (*tick)(void);                 // the task runs it itself, now and then; NULL: none
+    const core1_mem_t *mem;
+    // Privileged looks at what core 0 has told the task, of whose memory they may read only `told`. NULL: it has none.
+    // The number of the last line sent to its prompt, and *leave when the prompt is to be left; the number of the last request that is answered;
+    // how much of the output has been taken.
+    uint32_t (*line)(const core1_mem_t *mem, bool *leave);
+    const volatile uint32_t *(*answered)(const core1_mem_t *mem);
+    const volatile uint32_t *(*taken)(const core1_mem_t *mem);
+
+    // Core 1's.
+    volatile uint32_t end;              // core1_user_end_t, once the place is over
+    fault_info_t fault;                 // CORE1_USER_FAULTED: at what
+    core1_user_stats_t stats;
+    box_regs_t regs;                    // while it stands still
+    uint32_t line_told;                 // the last line it was told of
+    volatile bool painted;              // its stack is filled with a pattern: how deep it goes can be seen
+    bool busy;                          // its tick's function runs: one at a time
+    uint32_t psp, exc_return;           // what the tick interrupted: where, and the frame's kind
+    uint32_t was[BOX_FRAME_BASIC / 4];  // ... and that frame's own words, as the hardware wrote them
+} core1_user_t;
+
+// Core 0: what such a task may touch, by its memory and the statics of its kind (core1_kind_t.vars). False: a bug.
+bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars);
+// A place's entry (core/core1_places.h) for such a task: `arg` is its core1_user_t, and the place's table and `frames`
+// are the task's.
+void core1_user_entry(core1_place_t *p);
+#ifdef SOS_BOX_TEST
+extern core1_user_stats_t core1_user_last;       // the last task's that is over
+#endif
 const char *core1_user_end_text(core1_user_end_t e);
-void core1_user_forget(void);
-// Core 0, when it had to reset core 1 under such a task: the privileged stack's depth, for the statistics.
-void core1_user_cut(void);
+// Core 0: the most the task has used of its stack.
+size_t core1_user_stack_peak(const core1_mem_t *mem);
 
-// Core 0: the task is inside its wait for a line. The runner's word, from memory the task can't
-// write: the heartbeat's CORE1_WAIT_LINE is the task's own and counts for nothing here.
-bool core1_user_in_line(void);
-
-// Core 1, the runner, with the table on: the kind's entry(arg) without privilege on `stack`, after
-// `mem`'s arena is cleared. Returns when the task is over, and how it ended. `stack_priv` is the part above, for the
-// figures. The kind's tick is the runner's to start here, not its caller's.
-core1_user_end_t core1_user_run(const core1_kind_t *k, void *arg, core1_span_t stack,
-                                core1_span_t stack_priv, const core1_mem_t *mem);
-
-// The alarm's handler (core1_tick.c). Is the task that ticks one without privilege? Then a tick that
-// is due is given to core1_user_tick() with the handler's own EXC_RETURN, and the handler leaves with
-// what that returns: the same, or the one that enters the tick's function in the task (§3.1).
-bool core1_user_ticks(void);
-uint32_t core1_user_tick(uint32_t exc_return);
-
+#ifdef CORE1_USER
 // Thread mode without privilege: the task's own code. A handler is privileged whatever CONTROL says,
 // and reads its number in IPSR, where the task's code reads 0. Neither read needs privilege.
 static inline __attribute__((always_inline)) bool core1_is_user(void) {
@@ -155,13 +158,7 @@ void core1_user_room(uint32_t taken);
 
 #else
 
-#define CORE1_STACK_PRIV 0u
-
 static inline bool core1_is_user(void) {
-    return false;
-}
-
-static inline bool core1_user_in_line(void) {
     return false;
 }
 

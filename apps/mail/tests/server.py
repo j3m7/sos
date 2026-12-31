@@ -104,6 +104,11 @@ while True:
                 which, how, flags = re.match(r"(\S+) (\S+) \((.*)\)", rest).groups()
                 for u in uids(which, box):
                     (box[u][1].update if how[0] == "+" else box[u][1].difference_update)(flags.split())
+            elif word == "UID EXPUNGE":
+                for u in uids(rest, box):
+                    if "\\Deleted" in box[u][1]:
+                        say(f"* {sorted(box).index(u) + 1} EXPUNGE\r\n")
+                        del box[u]
             elif word == "UID MOVE":
                 which, _, name = rest.partition(" ")
                 to = boxes[name.strip('"')]
