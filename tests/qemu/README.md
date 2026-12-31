@@ -14,7 +14,8 @@ each kind of end, starts the next one at that very moment, and fills every slot.
 and the programs of `sdk/tests/hostile`, made by GCC as ELF files (`sdk/tools/gcc.sh`), and with `SOS_TCC=<directory>` by our compiler too.
 
 `test_nmi.c` raises the NMI, as the redundancy coprocessor does on the board: in ordinary code, in an interrupt, in a hard
-fault's handler and with a full stack. The record must say where, and the chip must be reset. Only a board shows the coprocessor.
+fault's handler and with a full stack. The record must say where, and the chip must be reset. Then the same, and a bus
+fault, while the code's memory is shut, as the flash is while it is written: the handler runs from RAM alone. Only a board shows the coprocessor.
 
 `run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
 to fail. Some minutes; run it when the test or one of the files changes.

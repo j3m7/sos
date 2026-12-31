@@ -38,7 +38,7 @@ make_programs() {
     printf '.section .rodata.list,"a"\n.balign 4\n.global programs\nprograms:\n' | cat - "$out/programs.body" > "$out/programs.S"
 }
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots, programs or nmi0 to nmi3>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots, programs or nmi0 to nmi5>
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
@@ -121,13 +121,13 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs nmi0 nmi1 nmi2 nmi3; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs nmi0 nmi1 nmi2 nmi3 nmi4 nmi5; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     fp_heap "$root/src/lua" > "$out/fp_heap.log" 2>&1 & jobs+=($!)
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs,fp_heap,nmi0,nmi1,nmi2,nmi3}.log
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs,fp_heap,nmi0,nmi1,nmi2,nmi3,nmi4,nmi5}.log
     exit $bad
     ;;
 repairs)
