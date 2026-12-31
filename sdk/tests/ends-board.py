@@ -8,7 +8,7 @@
 The board needs an image with the test commands, and the user (--user, claude) must be allowed to run native programs.
 Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh, in_screen and ways (this says how).
 
-Steps, all of them if none is named: hostile, ways, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
+Steps, all of them if none is named: hostile, ways, two, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
 at the end; `flash` adds and removes the group `endstest` over and over. No flashing, no restart.
 Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
 """
@@ -32,9 +32,10 @@ ap.add_argument("--who", required=True)
 ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("--resets", type=int, default=0, help="how many resets of core 1 are right; -1: don't look")
+ap.add_argument("--stop", action="store_true", help="end at the first line that isn't as it must be")
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "ways", "scripts", "screen", "after", "flash", "many", "time"]
+STEPS = args.steps or ["hostile", "ways", "two", "scripts", "screen", "after", "flash", "many", "time"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -50,6 +51,9 @@ def say(ok, text):
     global bad
     bad += not ok
     print(time.strftime("%H:%M:%S"), "ok  " if ok else "BAD ", text, flush=True)
+    if args.stop and not ok:
+        args.stop = False               # (the clean-up still says what it finds)
+        raise SystemExit("stopped at the first one that isn't as it must be")
 
 
 def shell(user, tty=False):
@@ -178,7 +182,7 @@ PLACES = ["0x20081f00", "0x20002000", "0x20080f00", "0x10001000", "0x100", "0x40
 
 
 def ways():
-    """Odd stack pointers and instructions (ways.c), then the same beside another program, and scripts' doubles in turns."""
+    """Odd stack pointers and instructions (ways.c), then the same beside another program."""
     def one(line, want=None):
         out = p.run(f"time native ways {line}", 60)
         failed = "(failed)" in out
@@ -208,7 +212,10 @@ def ways():
         out = stopped_by_other(f"native ways {what}", 0.5)
         say(re.search("(?m)" + STOPPED, out), f"ways {what}: {out.strip()[-110:]!r}")
     fine("those")
-    # Two scripts at once, each half way through an operation on doubles when the other's turn comes.
+
+
+def two():
+    """Two scripts at once, each half way through an operation on doubles when the other's turn comes."""
     lua = "local s,x=0.5,1.0 for i=1,300000 do x=(x*1.0000001+i/3.0)/1.5 s=s+x-i*0.1 end print(string.format('%.17g',s))"
     alone = re.search(r"^-?\d\S*$", p.run(f'lua -e "{lua}"', 120), re.M)
     if not alone:
@@ -364,7 +371,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "ways": ways, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
+        {"hostile": hostile, "ways": ways, "two": two, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
 finally:
     p.close()                           # and new sessions, whatever these two were in the middle of
     r.close()
