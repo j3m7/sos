@@ -881,7 +881,7 @@ Each prints what it holds, the bytes left unallocated and the largest block that
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work in a root shell
 only, like configuration changes.
 
-For example, `sd format`'s encrypted path asks for the card's 7.5 KB block only after the
+For example, `sd format`'s encrypted path asks for the card's 7.5 KB block (5.5 on the Pico 2 W) only after the
 question, and after its 32 KB work buffer: `mem hold 34`, `sd unmount`, `mem hold leave 3`,
 `mem release first 12`, `sd format`, then wait for the 34 KB to come back before typing `yes`.
 
@@ -1019,7 +1019,7 @@ the count. These commands are root's: the console, or `ssh root@<host>`.
 **What counts as a write:** each write request that reaches the card driver, from any user
 of the card: the file system (files, the log writer, `sd format`, `sd test`) and the
 encrypted card's header writes. On a plain card a multi-sector write is one write. On an
-encrypted card it is one write per chunk of up to 8 sectors, since the layer encrypts a
+encrypted card it is one write per chunk of up to 8 sectors (4 on the Pico 2 W), since the layer encrypts a
 chunk at a time. While the card is mounted, the log writer's writes land in the
 count too, so the N that hits a given `cp` varies from run to run: read the count with
 `sd fault`.

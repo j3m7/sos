@@ -187,6 +187,10 @@ static void streams(void) {
     printf("%d\n", fine);
     unlink("g");
     struct stat st; f = freopen("f", "r", stdin); printf("%d %d", !!f, fstat(0, &st)); printf(" %d %d", !!S_ISREG(st.st_mode), (int)st.st_size); fclose(stdin); printf(" %d\n", fstat(0, &st));
+    // A stream's own file again, which is being written; and one that can't be opened then.
+    f = fopen("own", "w"); fputs("one", f); f = freopen("own", "a", f); fputs(" two", f); f = freopen("own", "r+", f); printf("%s", f && fgets(out, 40, f) ? out : "-");
+    f = freopen("own", "w", f); fputs("3", f); f = freopen("own", "r", f); printf(" %s", f && fgets(out, 40, f) ? out : "-"); f = freopen("own", "w", f); printf(" %d %d\n", !!f, f ? fclose(f) : -1);
+    unlink("own");
     unlink("f");
     f = tmpfile(); if (f) { fputs("tmp", f); rewind(f); printf("%s\n", fgets(out, 10, f)); fclose(f); } else printf("no tmpfile %d\n", errno);
     char name[L_tmpnam]; f = tmpnam(name) ? fopen(name, "wx") : NULL; printf("tmpnam %d", !!f); if (f) fclose(f); printf(" %d", remove(name)); f = tmpfile(); printf(" %d\n", !!f);   // this one is left open
