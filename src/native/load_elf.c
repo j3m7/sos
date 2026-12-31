@@ -127,7 +127,7 @@ static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64
         if ((s.flags & (RUN | WRITE)) == (RUN | WRITE))
             return "the program has code that can be written";
         if (s.align > ALIGN_MOST)
-            return "the program has large pages: link it with -z max-page-size=32";
+            return "the program asks for an alignment over 4096: link it with -z max-page-size=32";
         if (s.align & (s.align - 1) || s.file > s.memory || (uint64_t)s.from + s.file > file || s.at < end ||
             p->pieces == LOAD_PIECES || (!p->pieces && s.at >= CORE1_REGION_STEP))
             return DAMAGED;
@@ -157,10 +157,12 @@ static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64
         p->data = p->data_file = p->data_end = (uint32_t)up(p->text, CORE1_REGION_STEP);
     if ((p->data & ~(CORE1_REGION_STEP - 1)) < p->text)
         return "the program's data is too close to its code: link it with -z max-page-size=32";
-    // What the fix-up reads must have been loaded; it checks the tables itself.
-    uint64_t dynamic_end = (uint64_t)p->dynamic + p->dynamic_len;
-    if (p->dynamic % 4 || p->dynamic_len % 8 ||
-        (p->dynamic_len && dynamic_end > p->text && (p->dynamic < p->data || dynamic_end > p->data_file)))
+    // The dynamic section, which the fix-up reads, is whole in one piece of the file.
+    bool in_one = !p->dynamic_len;
+    for (unsigned i = 0; i < p->pieces; i++)
+        in_one = in_one || (p->dynamic >= p->piece[i].to && p->dynamic - p->piece[i].to <= p->piece[i].len &&
+                            p->dynamic_len <= p->piece[i].len - (p->dynamic - p->piece[i].to));
+    if (p->dynamic % 4 || p->dynamic_len % 8 || !in_one)
         return DAMAGED;
     if (p->stack < LOAD_STACK_MIN)
         p->stack = LOAD_STACK_MIN;

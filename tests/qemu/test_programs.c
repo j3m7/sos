@@ -133,9 +133,16 @@ static void load(void) {
         memcpy((void *)(uintptr_t)l->piece[i].to, prog->from + l->piece[i].from, l->piece[i].len);
     native_fix_copy((uint8_t *)(uintptr_t)l->routine_at);
     memcpy((void *)(uintptr_t)l->stack_top, words, words_n);
-    if (damage && l->elf.base)          // the dynamic section asks for a library
-        *(uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic) = 1;
-    else if (damage)
+    uint32_t *dynamic = (uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic), rel = 0;
+    if (damage == 1 && l->elf.base) {   // the dynamic section asks for a library
+        *dynamic = 1;
+    } else if (l->elf.base) {           // the last relocation is of another kind
+        for (uint32_t i = 0; damage && i < l->elf.dynamic_len / 4 && dynamic[i]; i += 2)
+            rel += dynamic[i] == 17 ? dynamic[i + 1] : dynamic[i] == 18 ? dynamic[i + 1] - 4 : 0;
+        if (damage)
+            *(uint32_t *)(uintptr_t)(l->elf.base + rel) = 2;
+    }
+    if (damage && !l->elf.base)
         *(uint32_t *)(uintptr_t)l->piece[LOAD_RELOCS].to = 2;
     if (cut_off) {
         REG(0xe000e014) = 200000;
@@ -221,7 +228,7 @@ int tests(void) {
     box_ring_init();
     box_ring_listen();
     box_switch_init(false);
-    unsigned ran = 0;
+    unsigned ran = 0, ran_of[sizeof WANT / sizeof *WANT] = { 0 };
     for (const program_t *g = programs; g < programs_end; g++) {
         doing = g->name;
         unsigned w = 0;
@@ -237,7 +244,7 @@ int tests(void) {
         CHECK(!why);
         if (why)
             continue;
-        ran++;
+        ran++, ran_of[w]++;
         if (WANT[w].end == NATIVE_CUT && task.end == NATIVE_STOPPED)
             task.end = NATIVE_CUT;
         if (WANT[w].end == NATIVE_CUT)
@@ -259,9 +266,17 @@ int tests(void) {
         if (!task.at.elf.base ? task.at.piece[LOAD_RELOCS].len : task.at.elf.dynamic_len) {
             CHECK(!run(g, false));
             CHECK(task.end == NATIVE_DAMAGED && !said_n);
+            if (task.at.elf.base && is(g->name, "tables")) {
+                damage = 2;
+                CHECK(!run(g, false));
+                CHECK(task.end == NATIVE_DAMAGED && !said_n);
+            }
         }
     }
-    CHECK(ran >= sizeof WANT / sizeof *WANT);
+    for (unsigned w = 0; w < sizeof WANT / sizeof *WANT; w++) {
+        doing = WANT[w].name;
+        CHECK(ran_of[w]);
+    }
     say("programs from their files: %u ran, %d checks, %d failed\n", ran, checks, failed);
     return failed;
 }

@@ -165,7 +165,7 @@ TEST(headers) {
         { SEGMENTS_AT, 0xfffffff0, 4, DAMAGED },
         { 42, 31, 2, DAMAGED },
         { SEGMENTS, 0, 2, DAMAGED },
-        { SEGMENTS, 9, 2, DAMAGED },
+        { SEGMENTS, 13, 2, DAMAGED },
         { SEGMENTS, 0xffff, 2, DAMAGED },
         { ENTRY, 0, 4, DAMAGED },
         { ENTRY, 0x100, 4, DAMAGED },           // no Thumb bit
@@ -229,7 +229,7 @@ TEST(segments) {
         { d + S_FLAGS, 4, DAMAGED },            // no .bss outside data
         { t + S_FLAGS, 4, DAMAGED },            // the entry doesn't run
         { t + S_FLAGS, 6, DAMAGED },            // no code at all
-        { t + S_ALIGN, 65536, "the program has large pages: link it with -z max-page-size=32" },
+        { t + S_ALIGN, 65536, "the program asks for an alignment over 4096: link it with -z max-page-size=32" },
         { t + S_ALIGN, 48, DAMAGED },
         { t + S_AT, 32, DAMAGED },
         { t + S_FILE, text - 4, DAMAGED },      // less in the file than in memory
@@ -305,8 +305,6 @@ static int spoiled(uint32_t at, uint32_t v) {
     put(at, v);
     CHECK(says(NULL));
     int rc = load();
-    if (!(at >= get(seg(LOAD, 0) + S_FILE)))
-        return rc;
     CHECK(!memcmp(place(l.elf.base), file, get(seg(LOAD, 0) + S_FILE)));
     return rc;
 }
@@ -386,19 +384,11 @@ TEST(more_headers) {
     file_len = at + 56;
     put(n + S_FROM, at);
     CHECK(says(NULL));
-    uint8_t note[32];
-    memcpy(note, file + n, 32);
-    memcpy(file + seg(STACK, 0), note, 32);     // two notes: the first counts
+    memcpy(file + seg(STACK, 0), file + n, 32);     // two notes: the first counts
     put(seg(NOTE, 1) + S_FROM, at + 28);
     CHECK(says(NULL));
     put(seg(NOTE, 0) + S_FROM, at + 28);
     CHECK(says("the program is built for another version of SOS"));
-    // Eight headers, seven of them parts.
-    for (unsigned i = 0; i < 8; i++)
-        memcpy(file + 52 + 32 * i, file + seg(LOAD, 0), 32);
-    put2(SEGMENTS, 8);
-    memcpy(file + 52 + 32 * 7, note, 32);
-    CHECK(says(DAMAGED));
 }
 
 TEST(cut_off) {
@@ -419,7 +409,7 @@ TEST(other_layouts) {
     read_file("hello.elf");
     uint32_t n = get(seg(NOTE, 0) + S_FROM);
     memmove(file + 0x400, file + n, 28);
-    memset(file + 52, 0, 32 * 8);
+    memset(file + 52, 0, 32 * 12);
     put2(SEGMENTS, 6);
     put(ENTRY, 0x521);
     file_len = 0x1000;
@@ -437,6 +427,19 @@ TEST(other_layouts) {
     put(ENTRY, 0x521);
     segment(5, LOAD, 0x800, 0x700, 0x40, 0x100, 6);
     CHECK(says(DAMAGED));                       // five
+    put2(SEGMENTS, 7);
+    segment(2, 0, 0, 0, 0, 0, 0);
+    static const struct { uint32_t at; const char *says; } D[] = {      // the dynamic section, in each part and between them
+        { 0x440, NULL }, { 0x460, NULL }, { 0x464, DAMAGED }, { 0x4a0, DAMAGED }, { 0x540, NULL }, { 0x5a0, DAMAGED },
+        { 0x640, NULL }, { 0x660, NULL }, { 0x680, DAMAGED }, { 0x700, NULL }, { 0x720, NULL }, { 0x728, DAMAGED },
+        { 0x740, DAMAGED }, { 0x7e0, DAMAGED }, { 0xfffffff0, DAMAGED },
+    };
+    for (unsigned i = 0; i < sizeof D / sizeof *D; i++) {
+        segment(6, DYNAMIC, 0, D[i].at, 0x20, 0x20, 6);
+        if (!says(D[i].says))
+            CHECK_EQ(D[i].at, 0);
+    }
+    segment(6, 0, 0, 0, 0, 0, 0);
     segment(2, 0, 0, 0, 0, 0, 0);
     CHECK(says(NULL));
     CHECK_EQ(l.heap, l.elf.base + 0x800);

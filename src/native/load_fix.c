@@ -62,7 +62,7 @@ int fix_elf(const load_fix_t *f) {
     }
     if (!bytes)
         return 0;
-    // The whole table was loaded, so it is no longer than the file.
+    // In what was loaded, or cleared: zeros are no relocation, so what isn't of the file ends the loop.
     bool in_text = rel < e.text && bytes <= e.text - rel;
     bool in_data = rel >= e.data && rel < e.data_file && bytes <= e.data_file - rel;
     if (size != 8 || bytes % 8 || !(in_text || in_data) || e.data_end - e.data < 4)

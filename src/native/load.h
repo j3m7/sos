@@ -19,7 +19,7 @@
 
 #include "native/box_check.h"
 
-#define LOAD_HEAD      308u             // the file's first bytes, zeros after its end: ELF's header and program headers
+#define LOAD_HEAD      436u             // the file's first bytes, zeros after its end: ELF's header and program headers
 #define LOAD_HEAD_YAFF 144u             // YAFF's header, the shortest file there is
 #define LOAD_MORE      28u              // the most that load_more_at() asks for
 #define LOAD_STACK      (32u * 1024)    // for a file that asks for nothing

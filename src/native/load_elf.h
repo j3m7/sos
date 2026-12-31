@@ -9,7 +9,7 @@
 #include "native/abi.h"
 #include "native/load.h"
 
-#define ELF_SEGMENTS 8u                 // program headers, right behind the header
+#define ELF_SEGMENTS 12u                // program headers, right behind the header: LLVM's linker makes ten
 #define ELF_NOTE     28u                // our note's bytes
 #define ELF_CALLS    SOS_ABI_VERSION    // the version of the calls it names
 

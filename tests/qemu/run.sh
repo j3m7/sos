@@ -20,6 +20,8 @@ make_programs() {
         for level in -O0 -O2; do
             [ "$name$level" != dirty-O0 ] || continue       # over a minute here
             "$root/sdk/tools/gcc.sh" "$level" "$c" -o "$dir/$name.gcc$level"
+            [ "$name$level" != tables-O2 ] || ! command -v ld.lld > /dev/null ||     # LLVM's linker: more parts, in another order
+                "$root/sdk/tools/gcc.sh" "$level" -fuse-ld=lld "$c" -o "$dir/$name.lld$level"
             [ -z "${SOS_TCC:-}" ] || "$root/sdk/tools/cc.sh" "$SOS_TCC" "$level" "$c" -o "$dir/$name.tcc$level"
         done
     done

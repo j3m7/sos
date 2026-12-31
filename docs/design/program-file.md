@@ -52,12 +52,12 @@ our compiler's objects, which checks our linker. It can't share code or leave it
 
 | | |
 |---|---|
-| Header | 32 bits, little-endian, `ET_DYN`, `EM_ARM`, EABI version 5, OS/ABI 0; the program headers right behind it, at most 8 |
+| Header | 32 bits, little-endian, `ET_DYN`, `EM_ARM`, EABI version 5, OS/ABI 0; the program headers right behind it, at most 12 |
 | Entry | in a segment that runs, with its Thumb bit |
 | `PT_LOAD` | at most four, in ascending order, not overlapping, the first below address 32: first those that aren't writable (code, constants, relocations), which are whole in the file, then the writable ones, if any. None both writable and executable |
 | Alignment | `p_align` a power of two up to 4096. Writable data starts in an MPU grain (32 bytes) that holds nothing of the part before it |
 | `PT_DYNAMIC` | whole in one part's bytes from the file. `DT_REL`, `DT_RELSZ`, `DT_RELENT` = 8; other entries are ignored, except those refused below |
-| Relocations | the table whole in one part's bytes from the file. `R_ARM_RELATIVE` only, in the file's writable data and `.bss`, at any address: a packed structure's pointer isn't on a word |
+| Relocations | the table inside what was loaded or cleared. `R_ARM_RELATIVE` only, in the file's writable data and `.bss`, at any address: a packed structure's pointer isn't on a word |
 | `PT_GNU_STACK` | its size is the stack (`-z stack-size`); 0 or no header: 32 KB; less than 4 KB is raised to that. Its execute flag is ignored: the stack never runs |
 | `PT_NOTE` | ours, below, alone in its header: the first header of exactly 28 bytes is taken for it. Others are ignored, no list of notes is walked |
 
@@ -73,9 +73,13 @@ it is refused as "not built for SOS". A static Linux program would otherwise sta
 built with each program (`sdk/start/note.c`) and takes it as `-DSOS_HEAP=N`; `sdk/tools/gcc.sh` does that. A symbol set at the
 link doesn't work there: GNU ld takes its value for an address, and refuses an address in a part that can't be written.
 
-**Refused**, each with its message: another machine or kind of file; a library (`PT_INTERP`, `DT_NEEDED`); thread-local data
-(`PT_TLS`); relocations in code (`DT_TEXTREL`); `DT_RELA`, `DT_JMPREL` and any other relocation; a segment both writable and
+**Refused**: another machine or kind of file; a library (`PT_INTERP`; `DT_NEEDED`); thread-local data
+(`PT_TLS`); relocations in code (`DT_TEXTREL`); `DT_RELA`, a table for calls to a library (`DT_PLTRELSZ`) and any other relocation; a segment both writable and
 executable; an unknown version or way to find data; numbers that don't fit the file, the arena or each other ("damaged").
+Each has its own message, except what only the routine in the box sees (`DT_NEEDED`, `DT_TEXTREL`, the relocations): that is "damaged" too.
+
+**Other linkers:** LLVM's `ld.lld` makes files that are taken (`-fuse-ld=lld` for `sdk/tools/gcc.sh`). A build id or another note
+beside ours makes a file "not built for SOS", as GNU ld puts all notes under one header.
 
 Nothing says that a program needs floating point: the unit is open to every program (native.md §4).
 
@@ -102,7 +106,7 @@ arena: | fix-up routine | code, constants, relocations | data, .bss | heap ... |
 
 ## 5. Who does what
 
-**Privileged, core 0**, from the first 308 bytes of the file and the note:
+**Privileged, core 0**, from the first 436 bytes of the file and the note:
 - one pure function says what goes where, or why not. All sums are in 64 bits, as today; it reads no relocation and no
   dynamic section;
 - it checks that the dynamic section lies whole in what is loaded, without reading it;
@@ -112,7 +116,8 @@ arena: | fix-up routine | code, constants, relocations | data, .bss | heap ... |
 **In the box, unprivileged:** the fix-up routine reads the dynamic section to its end, then checks that the whole table lies in what
 was loaded, before the first word is written. For each entry, read once, it checks the kind and that the place lies in the file's
 writable data, not in the heap or on the stack, where its own description is; then it adds the base to the word there. **It can't run long:**
-both tables were loaded whole, so together they are no longer than the file; and like any program it is ended by Ctrl-C and `kill`. The word itself isn't checked: a
+both tables lie in the program's memory, and it ends at the first entry that isn't one, as cleared memory isn't; and like any program it is
+ended by Ctrl-C and `kill`. The word itself isn't checked: a
 wrong one hurts this program only, like a wrong pointer of its own. A damaged table ends as "damaged", or as a fault of the
 program.
 
@@ -135,7 +140,8 @@ These programs are the tests' input until our compiler writes files, and stay as
 
 ## 7. Cost and tests
 
-- **Only builds with native programs** pay: the Plus 2 W by default. The Pico 2 W's image doesn't change.
+- **Only builds with native programs** pay: the Plus 2 W by default. In the Pico 2 W's image only the look at a file's first bytes grows, so
+  that it says of an ELF file that it can't run it, too.
 - **YAFF's loader:** 1,520 bytes of layout and 216 of fix-up routine (-Os), and both fall away at the switch. **ELF's:** 1,912 and
   about 240 more in the routine, which has both formats now. With -O2, as the image is built, the two formats together take 2,777 bytes
   more than YAFF alone did, and 1,850 go with it. No static RAM.
@@ -144,8 +150,7 @@ These programs are the tests' input until our compiler writes files, and stay as
 **Tests:**
 - the layout and the routine on the PC, with files by GCC and by hand: each refusal, each number at its limits, cut-off files,
   one or several segments, unaligned places;
-- two fuzz targets: header and note with the layout; the dynamic section and relocations with the routine, over memory of
-  exactly the size it was told;
+- a fuzz target for all of it: header and note with the layout, then the routine over memory of exactly the size it was told;
 - **what tells on a bad file:** relocations at the routine, the heap, the stack, the arguments, the table itself, and near 2^32; an entry
   without its Thumb bit or between two parts; a hole in the code region, over memory that was used before. Each check was taken
   out once, and a test failed;
@@ -172,7 +177,7 @@ that needs what it has: a function pointer that brings its library's data addres
 | The generator (TinyCC) | data by r9, descriptors, r9 saved and restored, four new relocations |
 | The file | `R_ARM_RELATIVE`, `R_ARM_FUNCDESC_VALUE`, or the list `.rofixup`; a load map in r7 |
 | The loader | two bases; descriptors, or the map and the program's own start code |
-| Linker for GCC's programs | another build of GNU ld (its FDPIC target; not tried) |
+| Linker for GCC's programs | another build of GNU ld, for its FDPIC target: tried (§9.3) |
 
 The other way was r9 set once at the start, with function pointers as always: within 1 % of the size and less work, but with one table of
 addresses for the whole program, so without libraries. The loader refuses OS/ABI 65 until that step is built.
@@ -215,7 +220,55 @@ files go on working beside it.
 | `src/core/core1_places.c`, `core1_place_part()` (test builds) | the code runs from the arena's start to the data |
 | `src/native/box_check.h`, `box_mem_t` | says so in its comment; its code takes any two spans |
 
-## 9. Sources
+## 9. Shared libraries, a sketch for the FDPIC step
+
+Not built. First the C library and SOS's own code for programs (`sdk/view`, the parts of `src/` it uses).
+
+### 9.1 What they save
+
+Code and constants in bytes, -O2, of the programs as built today with the YAFF compiler. The linker takes a library's files whole, and
+the compiler's runtime (`rt_builtin`) is one large file: a runtime cut finer would save part of this without any sharing.
+
+| | its own | SOS's code | C library, start and calls | compiler's runtime | all |
+|---|---|---|---|---|---|
+| Tetris | 5,295 | 1,132 | 22,167 | 12,246 | 40,840 |
+| `irc` | 29,681 | 29,804 | 23,168 | 12,246 | 94,899 |
+| `mail` | 156,990 | 48,605 | 25,141 | 12,246 | 242,982 |
+| `cc` | 2,459,320 | 7,026 | 28,188 | 17,976 | 2,512,510 |
+
+- **In memory** a shared C library saves about 35 KB for each program after the first, so about 100 KB with four at once, of 8 MB. SOS's code
+  saves up to 30 KB more when `mail` and `irc` run together. The +4 % of FDPIC takes some of it back: 10 KB for `mail`.
+- **Two copies of one program** save more: the whole code, 2.5 MB for a second `cc`.
+- **On the card and in loading time** the same bytes count per program. A small program gains most: Tetris would shrink to a sixth.
+- **The better reason is updates:** a mistake repaired in the library is repaired in every program, without building each again.
+- Each program still needs the library's data for itself: about 5 KB, most of it the buffers of `sos.c`.
+
+### 9.2 How it could work
+
+| Question | Proposal |
+|---|---|
+| Who finds a library | a **small dynamic linker in the box**, in place of today's fix-up routine: it reads the names (`DT_NEEDED`), looks symbols up and puts addresses in, with the program's rights |
+| Who loads it | **core 0**, asked by a call with a name: it opens the file, lays it out with the function it has for programs, and answers with where the parts are (FDPIC's load map). The privileged part reads no symbol and no list of names |
+| Until when | all at the start, nothing looked up later; the call is closed before the program's own code runs |
+| Where it lies | code in PSRAM, one copy with a count of its users; in flash later, as a program's (§8). Data in each program's own data region |
+| The protection | one region more per library, for its code. A program uses two today and the chip has eight, so **four libraries at most** would leave two in reserve |
+| Which file | one fixed directory of root's, by a name with a number: `libc.so.1`. The number goes up when old programs would no longer run with it |
+| Updates | the new file goes in by a rename. Programs that run keep the copy they have, new ones get the new one: two copies for a while. Which copy is the same goes by the content's hash |
+| Trust | a library runs with the rights of whoever starts the program. So the directory and the file must be root's and writable by nobody else, or it isn't loaded; and nothing a user sets (a variable, the program's directory) names another place |
+| Programs without libraries | go on as they are, static |
+
+### 9.3 Open
+
+- Whether the runtime's helpers go into the C library or stay in each program.
+- What the library shows: today every name in it is hidden, on purpose. A list of what programs may use is a promise to keep.
+- How large the dynamic linker gets, and what a start costs: one search in a hash table for each name used.
+- An export table for `sdk/view` ties programs to SOS's own code. Perhaps it stays static until it has settled.
+- **GNU ld as the check: works.** GNU ld 2.47 built for `arm-none-uclinuxfdpiceabi` (two minutes; `-m armelf_linux_fdpiceabi`) links what
+  the GCC we have makes with `-mfdpic`: a program, a library, and a program that uses it, all marked OS/ABI 65, in our 32-byte pages. Read with
+  `readelf`, not run. A program with `-pie` gets `R_ARM_RELATIVE`, `R_ARM_FUNCDESC` and `R_ARM_FUNCDESC_VALUE`; with a library also
+  `R_ARM_GLOB_DAT` for its data. Linked `-static` it gets the list `.rofixup` instead, but is no longer `ET_DYN`.
+
+## 10. Sources
 
 - ARM FDPIC ABI 1.0: github.com/mickael-guene/fdpic_doc, `abi.txt`.
 - bFLT: Linux `include/linux/flat.h` and `fs/binfmt_flat.c`; github.com/uclinux-dev/elf2flt.
