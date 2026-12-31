@@ -211,7 +211,8 @@ static void step(void) {
     }
     default: newer(); break;
     }
-    if (no_line && script_host_running() && fake_core1_not_waiting)
+    // (One that has ended meanwhile, before core 0 knows it, reads none.)
+    if (no_line && fake_core1_alive() && fake_core1_not_waiting)
         must(job_now()->repl_seq == line, "a line for a script that isn't in its wait for one");
     // With no request waiting nothing of one is still worked on.
     if (what % 24 < 2 && fake_core1_quiet())

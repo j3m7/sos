@@ -204,7 +204,7 @@ static bool is_name(const char *word) {
 // The line with the rest of `word` behind it is the same line with that word whole.
 static void check_spelt(const char *line, size_t len, const complete_at_t *at, const char *word) {
     const char *rest = word + at->typed;
-    char *whole = malloc(len + 4 * strlen(rest) + 3), *p = whole;
+    char *whole = malloc(len + 4 * strlen(rest) + 3), *p = whole;    // (at most three bytes before each)
     memcpy(p, line, len);
     p += len;
     size_t slashes = 0;                     // a last lone one inside "..." is itself until a \ or " follows
@@ -216,6 +216,9 @@ static void check_spelt(const char *line, size_t len, const complete_at_t *at, c
         if (at->quote == '\'' && *s == '\'') {
             memcpy(p, "'\\'", 3);
             p += 3;
+        } else if (at->quote == '"' && *s == '?' && p > whole && p[-1] == '$') {
+            memcpy(p, "\"\"", 2);           // kept apart from its $: together they are the last status
+            p += 2;
         } else if (at->quote == '"' ? *s == '"' || *s == '\\' : !at->quote && !(at->escape && s == rest)) {
             *p++ = '\\';
         }

@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #include "shell/words.h"
 #include "test.h"
@@ -423,6 +424,25 @@ TEST(at_reports_the_word_at_the_cursor) {
     }
 }
 
+// Nothing at the cursor or behind it counts: a byte there that would end an escape is not looked at.
+TEST(at_reads_no_byte_behind_the_cursor) {
+    static const struct { const char *line; size_t len; const char *text; } cases[] = {
+        {"\"a\\$?", 4, "a\\$"}, {"\"a\\$?", 5, "a$?"}, {"\"a\\\"", 3, "a\\"}, {"\"a\\\\", 3, "a\\"}, {"\"a\\$?", 3, "a\\"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char text[16];
+        word_at_t a;
+        words_at(cases[i].line, cases[i].len, text, &a);
+        CHECK(!strcmp(text, cases[i].text));
+        char *exact = malloc(cases[i].len);         // the sanitizer sees a read past it
+        CHECK(exact);
+        memcpy(exact, cases[i].line, cases[i].len);
+        words_at(exact, cases[i].len, text, &a);
+        CHECK(!strcmp(text, cases[i].text));
+        free(exact);
+    }
+}
+
 // The words before the cursor's word are whole: words_split() takes them, and the word, its
 // quote closed, is what words_split() makes of it.
 TEST(at_agrees_with_split) {
@@ -572,6 +592,7 @@ TEST_MAIN(
     RUN(splits_in_place);
     RUN(join_gives_the_arguments_single_spaced);
     RUN(at_reports_the_word_at_the_cursor);
+    RUN(at_reads_no_byte_behind_the_cursor);
     RUN(at_agrees_with_split);
     RUN(a_line_falls_into_its_parts);
     RUN(a_comment_starts_at_a_word);
