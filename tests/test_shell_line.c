@@ -27,6 +27,7 @@
 #include "shell/fileform.h"
 #include "shell/login.h"
 #include "core/log.h"
+#include "shell/script.h"
 #include "shell/shell.h"
 #include "shell/words.h"
 #include "bg_entry.h"
@@ -12166,6 +12167,8 @@ TEST(a_list_in_the_background) {
         {"say a; say b && nosuch &", "say a", "nosuch: unknown command"},
         {"say a && raw | more &", "", "more needs the screen"},
         {"say a && fg &", "", "fg runs only at the prompt"},
+        {"time say a && say b &", "", "time isn't for a line of several parts"},
+        {"say a && time say b &", "", "time isn't for a line of several parts"},
         {"say a && &", "", "& needs a command before it"},
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
@@ -12220,6 +12223,17 @@ TEST(a_list_in_the_background_is_one_job) {
     type("chdir /sys && pwdx && say b &\r");
     idle(20);
     CHECK_HAS("[1] done: chdir /sys && pwdx && say b\n");
+    const shell_t *owner = NULL;
+    CHECK(!list_cwd_nth(0, &owner));                // ended: no directory of its is kept from rm -r
+    job_steps = 1000;
+    job_calls = 0;
+    type("chdir /sys && job &\r");
+    idle(4);
+    const char *cwd = list_cwd_nth(0, &owner);
+    CHECK(cwd && !strcmp(cwd, "/sys") && owner == &sh && !list_cwd_nth(1, &owner));
+    type("kill %1\r");
+    idle(4);
+    CHECK(!list_cwd_nth(0, &owner));
     CHECK_HAS("/sys\n");
     CHECK(!strcmp(sh.cwd, was));
     shell_end(&sh);
@@ -12253,13 +12267,45 @@ TEST(sudo_in_a_background_list_is_its_first_parts) {
     idle(20);
     CHECK_ACTED("");
     CHECK_HAS("admincmd: needs root");
-    start_sudo(&io_sudo);
+    start_sudo(&io_sudo);                           // said before the password is asked
     type("sudo who && admincmd &\r");
-    if (sh.ask.fn)
-        type("right\r");
-    idle(20);
-    CHECK_ACTED("r");
+    CHECK(sh.ask.fn == NULL);
+    CHECK_ACTED("");
     CHECK_HAS("admincmd: needs root");
+    start_sudo(&io_sudo);                           // the first part is root's to look at: after it
+    type("sudo nosuch && who &\r");
+    CHECK(sh.ask.fn != NULL);
+    type("right\r");
+    idle(20);
+    CHECK_ACTED("");
+    CHECK_HAS("nosuch: unknown command");
+    start_sudo(&io_sudo);                           // brought back in its second part, it can be stopped again
+    job_steps = 1000;
+    type("sudo who && job &\r");
+    type("right\r");
+    idle(8);
+    type("fg\r");
+    idle(3);
+    CHECK(sh.job.fn != NULL && !sh.job.elevated);
+    clear_out();
+    type("\x1a");
+    CHECK_HAS("stopped: sudo who && job");
+    CHECK(!sh.job.fn);
+    type("kill %1\r");
+    idle(5);
+    CHECK_EQ(bg_used(&sh), 0);
+    shell_end(&sh);
+    // `sudo watch 'a; b'`: the line watched is all root's.
+    start_sudo(&io_sudo);
+    sh.job.elevated = SHELL_ELEVATED;
+    char *text;
+    size_t len;
+    bool failed;
+    const char *why;
+    CHECK_EQ(capture("who; who", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+    heap_release(HEAP_EDIT, text);
+    CHECK_ACTED("rr");
+    sh.job.elevated = 0;
     shell_end(&sh);
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
 }
@@ -14791,6 +14837,10 @@ TEST(glob_a_commands_name_after_sudo) {
     idle(6);
     CHECK_EQ(logged("sudo: wh*"), 1);
     CHECK_EQ(logged("sudo: the pattern in that name gave who"), 1);
+    type("sudo wh* && wh* &\r");                    // the first part of a background line too; the second isn't root's
+    idle(12);
+    CHECK_EQ(logged("sudo: the pattern in that name gave who"), 2);
+    CHECK_ACTED("rru");
 }
 
 // With a later command's name a pattern the log has them all.

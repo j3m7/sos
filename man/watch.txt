@@ -50,7 +50,8 @@ NOTES
     as they change. The output of watch itself can't be piped. 'watch more
     <file>' isn't refused: under watch, more's output goes to watch's screen
     and not the terminal, so it prints the file, as 'more <file> | tail'
-    does.
+    does. In a line of several parts (watch 'a; b') jobs, man and more are
+    refused.
 
 SEE ALSO
     more, mem, net, dmesg

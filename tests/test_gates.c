@@ -182,7 +182,8 @@ static const count_t expected[] = {
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/sudo.c", 0, 0, 1, 0, 0},               // a root login's `sudo` asks nothing
-    {"shell/shell_core.c", 0, 0, 5, 0, 4},         // the prompt's # or >; whether a question is root's;
+    {"shell/shell_core.c", 0, 0, 6, 0, 4},         // the prompt's # or >; whether a question is root's; what a pattern
+                                                   // named is logged for a user's `sudo`, twice (a list's part too);
                                                    // `sudo <app>` says whose the app is; a root login's
                                                    // `sudo` outlives its connection; the lock, logout with jobs, what is typed behind a logout, bind
     {"shell/console_hold.c", 0, 0, 0, 0, 1},       // the lock's own shell is the console's
@@ -286,8 +287,7 @@ static const flags_t expected_flags[] = {
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
     {"shell/complete.c", 4, 3, 0},                  // + root's words after `sudo`
-    {"shell/shell_core.c", 6, 8, 6},                // + shell_dispatch(); `sudo a && b &` is looked at before the
-                                                    // password, as root's: every part is checked again as it runs
+    {"shell/shell_core.c", 5, 8, 6},                // + shell_dispatch(), and the look at `a && b &` before it starts
 };
 
 TEST(every_flagged_word_is_accounted_for) {

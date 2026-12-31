@@ -232,6 +232,14 @@ const char *make_cwd_nth(unsigned i, const shell_t **s) {
 
 // A running `pkg build`'s (pkgpack.c's pkgpack_cwd_nth()).
 static const char *build_cwd;   // NULL: none
+static const char *list_cwd;    // a background line's (shell_core.c's list_cwd_nth())
+
+const char *list_cwd_nth(unsigned i, const shell_t **s) {
+    if (i || !list_cwd)
+        return NULL;
+    *s = NULL;
+    return list_cwd;
+}
 
 const char *pkgpack_cwd_nth(unsigned i, const shell_t **s) {
     if (i || !build_cwd)
@@ -1015,6 +1023,11 @@ TEST(rm_r_refuses_a_running_makes_directory) {
     CHECK_OUT("rm: /t: a running pkg build's working directory is in it (?)\n");
     CHECK(exists("/t/d0/before"));
     build_cwd = NULL;
+    list_cwd = "/t/d0";
+    run("rm -r /t");
+    CHECK_OUT("rm: /t: a background line's working directory is in it (?)\n");
+    CHECK(exists("/t/d0/before"));
+    list_cwd = NULL;
     card_end();
 }
 
