@@ -17,9 +17,9 @@
 // nowhere else.
 bool man_topic_ok(char *s);
 
-// The topic of a file in /man, for Tab: "wifi.txt" (any case, as FAT matched it) gives "wifi"
-// in `topic` (lower-cased, `cap` bytes). False for anything else: another extension (a page
-// still downloading, ".~new"), or a name that isn't a topic.
+// The topic of a file in /man: "wifi.txt" gives "wifi" in `topic` (`cap` bytes). False for
+// anything else: another extension (a page still downloading, ".~new"), a name that isn't a topic,
+// or one with a capital, which `man <topic>` would never open (names differ by case).
 bool man_topic_of(const char *file, char *topic, size_t cap);
 
 #endif
