@@ -815,8 +815,9 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
 - **What root chooses to run, and to schedule.** Root may run any executable file, a
   user's included (§7); a root shell says so in one warning line before it runs (`sh`,
   `lua`, `native`, and `make` for its Makefile and the files that includes) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
-  root's or that group or others can write, and goes on (`files_warn_untrusted()`); and a script in root's schedule that someone else can change is a
-  way to root (§8.1).
+  root's or that group or others can write, and goes on (`files_warn_untrusted()`). Root's schedule doesn't: there nobody reads the line, so a program or
+  `sh` script that someone else can change is refused at each run (§8.1). A Makefile that root's schedule runs
+  with `make` is only warned of.
 - **A script in a shared directory** loads the modules someone else puts beside it (§5).
 - **A user's own mistakes.** `chmod 777` on a home, a script run from another user's
   directory, a key shared between two people.
@@ -1118,7 +1119,9 @@ Then:
    number answers "no entry"); `on` and `off` and `add -u <user>` are root's; 4 entries a user, 12
    for the users, a user's limit at most 10 minutes; a control character in a line is refused (a
    forged `user=` can't be typed). `cron add` warns when a script isn't its user's or root's to change
-   (`files_untrusted_why()`), and a root Lua task says so in the log at each run. `sd adopt`
+   (`files_untrusted_why()`), and a root Lua task says so in the log at each run. *Since 2026-12-31* (the user)
+   root's programs and `sh` scripts that others can change, or that have a directory above them that others can, are
+   refused, at `cron add` and at each run (`cron_refuses()`). `sd adopt`
    (`cron_switch_all_off()`) switches root's entries off and removes every other; `user del`
    and `config reset` (`cron_user_removed()`) remove a user's and stop their task. Host
    tests: `test_cron.c` (per user, no reach into another's, as whom a task runs, credentials,

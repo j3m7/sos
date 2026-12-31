@@ -33,6 +33,7 @@
 #include "core/secrets.h"
 #include "core/settings.h"
 #include "core/utf8cut.h"
+#include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -42,7 +43,6 @@
 #include "net/progconn.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
-#include "shell/record.h"
 #include "time/timesync.h"
 
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
@@ -311,10 +311,8 @@ static void notes_change(void *of, const char *path) {
         return;
     const char *more = p->noted++ ? "more protected paths: " : "";
     p->noted_path = h;
-    if (p->owner)
-        shell_log_change(p->owner, "native: %.60s: changing %s%.100s", p->desc, more, path);
-    else                                // its shell is gone
-        record_change(p->starter_name, "native: %.60s: changing %s%.100s", p->desc, more, path);
+    // As root: this is no step of its line's job, whose rights shell_log_change() would go by.
+    shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
 }
 
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
@@ -1180,6 +1178,8 @@ void native_command(shell_t *sh, int argc, char **argv) {
             why = "out of memory";
         else if (!path_resolve(sh->cwd, argv[at], path, sizeof sh->cwd))
             why = "path too long";
+        else if (cron_refuses(sh, path))
+            why = "refused";
         else
             why = start(p, sh, path, argc - at, argv + at, limit);
         heap_release(HEAP_NATIVE, path);

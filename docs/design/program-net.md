@@ -113,7 +113,7 @@ isn't given it, but a hostile one can still get it from the server: see "What is
     secret remove <name>
 
 - **On the card:** `/var/conf/secrets/<uid>/<name>`, the directory root's, 0700, as the mail
-  accounts' is. Only a program that root starts can read the files, and what is in them is sealed.
+  accounts' is. No program but one that root starts can read the files, and what is in them is sealed.
 - **Sealed** as those are: AES-256-GCM, a key from the same base with a use of its own
   (`mailkey_derive()`), bound to the owner, the name and the servers. A file that is edited, renamed or
   moved to another user no longer opens. `config reset` ends all of them; the files stay, as mail's do, and

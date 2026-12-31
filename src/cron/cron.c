@@ -52,6 +52,7 @@ typedef enum {
     NOTE_NO_CRED,                   // refused: the user has no credential record
     NOTE_NO_MEMORY,                 // refused: not enough memory
     NOTE_NO_START,                  // refused: its Lua script didn't start
+    NOTE_OTHERS,                    // refused: root's, and someone else can change what it runs
     NOTE_CORE1,                     // its program had no core 1 to run on: skipped
     NOTE_USER_LOG,                  // its output couldn't be written to cron.log
 } note_t;
@@ -65,6 +66,7 @@ static const char *const note_texts[] = {
     "refused: no credential record for the user: the board needs a restart",
     "refused: not enough memory",
     "refused: its Lua script didn't start (the log says why)",
+    "refused: someone other than root could change what it runs (the log says which file)",
     "skipped: another program or script was running on core 1 ('ps')",
     "its output couldn't be written to cron.log in the home",
 };
@@ -96,6 +98,7 @@ typedef struct {
     bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
     uint32_t lua_handle;            // cron_port_lua_start()'s
     uint64_t stop_us;               // when a Lua task was asked to stop
+    bool others;                    // cron_refuses() refused a file of this run
     unsigned num;
     unsigned limit;                 // minutes, the entry's when it started
     uint64_t start_us;
@@ -142,6 +145,7 @@ static struct {
 
 static const char *add_check(const char *what, char *why, size_t size, bool probe, uint16_t uid,
                              const char *cwd);
+static bool others_can_change(const entry_t *e, char *said, size_t size);
 static void turn_taken(uint16_t uid);
 
 // An entry's time limit: a user's is the default at most (§8.1), root's as it was written.
@@ -630,6 +634,30 @@ bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
     return cron_is_runner(sh) && up < CRON_REBOOT_MIN_S;
 }
 
+#define OTHERS_SAID 400
+
+// Why root's schedule doesn't run `path`, and what to do about `at` (cron_port_untrusted()'s).
+static void others_say(char *out, size_t size, const char *path, const char *why, const char *at) {
+    int n = snprintf(out, size, "%.100s %s: root's schedule doesn't run it", path, why);
+    if (at[0] && n > 0 && (size_t)n < size)
+        snprintf(out + n, size - (size_t)n, ". First 'chown root %.100s' and 'chmod go-w %.100s'", at, at);
+}
+
+__attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path) {
+    if (!cron_is_runner(sh) || !shell_is_root(sh) || !run)
+        return false;
+    char at[SHELL_PATH_MAX], said[OTHERS_SAID];
+    const char *why = cron_port_untrusted(0, path, at, sizeof(at));
+    if (!why)
+        return false;
+    if (!run->others) {
+        others_say(said, sizeof(said), path, why, at);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u refused: %s", run->num, said);
+    }
+    run->others = true;
+    return true;
+}
+
 // The FNV-1a hash of entry n's line.
 static uint32_t line_hash(unsigned n) {
     uint32_t h = 2166136261u;
@@ -678,6 +706,8 @@ static void task_finish(last_t last, const char *how) {
     uint32_t secs = (uint32_t)((shell_now_us() - r->start_us) / 1000000u);
     if (r->stop[0])
         last = LAST_STOPPED;
+    else if (r->others)
+        last = LAST_REFUSED, how = "";
     char shown[WHAT_SHOWN + 1];
     what_shown(r->what, shown, sizeof(shown));
     char of[SHELL_USER_MAX + 8] = "";
@@ -692,6 +722,8 @@ static void task_finish(last_t last, const char *how) {
         e->last = (uint8_t)last;
         e->last_at = r->start_at;
         e->last_secs = secs;
+        if (r->others)
+            note_set(e, NOTE_OTHERS);
     }
     runner_free();
 }
@@ -849,7 +881,7 @@ static void task_start(unsigned n) {
         // A root entry that runs a file someone else can change says so (§8.1, as `lua` does for
         // a root shell): a Lua task has no shell to say it on.
         if (!e->uid) {
-            const char *warn = cron_port_untrusted(0, path);
+            const char *warn = cron_port_untrusted(0, path, NULL, 0);
             if (warn)
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u: warning: %.100s %s: "
                         "read it before you trust it", n, path, warn);
@@ -1413,7 +1445,12 @@ static void list(shell_t *sh) {
                          last_names[e->last], secs);
         } else
             shell_printf(sh, "    next: %s\n", next);
-        note_shown(sh, n, e, "    ");
+        char *said = e->uid ? NULL : heap_alloc(HEAP_SHELL, OTHERS_SAID);
+        if (said && others_can_change(e, said, OTHERS_SAID))
+            shell_printf(sh, "    refused: %s\n", said);
+        else
+            note_shown(sh, n, e, "    ");
+        heap_release(HEAP_SHELL, said);
     }
     // A line the table couldn't read is root's: only root sees it (§8.1).
     if (shell_is_root(sh))
@@ -1545,16 +1582,18 @@ typedef struct {
 } chk_warn_t;
 static chk_warn_t *chk_warn;        // CHK_WARNS of them, from the first found until `cron add` ends
 static unsigned chk_warns, chk_warns_more;
+static bool chk_others;             // it refused the line for such a script: root's
 
 static void chk_clear(void) {
     if (chk_warn)
         heap_release(HEAP_SHELL, chk_warn);
     chk_warn = NULL;
     chk_warns = chk_warns_more = 0;
+    chk_others = false;
 }
 
 static void chk_script_found(uint16_t uid, const char *path) {
-    const char *why = cron_port_untrusted(uid, path);
+    const char *why = cron_port_untrusted(uid, path, NULL, 0);
     if (!why)
         return;
     if (!chk_warn)
@@ -1565,6 +1604,16 @@ static void chk_script_found(uint16_t uid, const char *path) {
     }
     snprintf(chk_warn[chk_warns].path, sizeof(chk_warn[0].path), "%s", path);
     chk_warn[chk_warns++].why = why;
+}
+
+// Root's: refused, as each run would be (cron_refuses()).
+static __attribute__((noinline)) bool others_why(const char *path, char *why, size_t size) {
+    char at[SHELL_PATH_MAX];
+    const char *no = cron_port_untrusted(0, path, at, sizeof(at));
+    if (no)
+        others_say(why, size, path, no, at);
+    chk_others = no;
+    return no;
 }
 
 // Does the line run a script by its name: a word no command knows, as its first or after a `|`,
@@ -1680,12 +1729,24 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%.64s: %s", w.v[at], no);
                 return why;
             }
-            if (probe)
+            if (probe && uid)
                 chk_script_found(uid, path);
+            else if (probe && others_why(path, why, size))
+                return why;
         }
         moved |= !strcmp(w.v[0], "cd");
     }
     return NULL;
+}
+
+// Root's entry as it is on the card now: whether its next run would be refused for what its line names.
+static bool others_can_change(const entry_t *e, char *said, size_t size) {
+    char home[SHELL_PATH_MAX];
+    cron_port_home(e->uid, "root", home, sizeof(home));
+    (void)add_check(e->what, said, size, true, e->uid, home);
+    bool others = chk_others;
+    chk_clear();
+    return others;
 }
 
 #define USER_ENTRIES 4              // an ordinary user's entries at most (§8.1)
@@ -1749,7 +1810,7 @@ static bool add(shell_t *sh, int argc, char **argv) {
         n += (size_t)k;
     }
     cron_line_t l = {.limit = CRON_LIMIT_DEFAULT, .on = true};
-    char why[128];
+    char why[OTHERS_SAID];
     const char *rest = cron_sched_parse(sched_text, &l.sched, why, sizeof(why));
     if (rest)
         rest = cron_limit_parse(rest, &l.limit, why, sizeof(why));
@@ -1830,7 +1891,7 @@ static bool add(shell_t *sh, int argc, char **argv) {
     next_shown(&tab[num - 1], next, sizeof(next));
     shell_eprintf(sh, "cron: entry %u added: next run %s\n", num, next);
     // A script that someone but the entry's user and root may change gives them the user's rights
-    // at every run (§8.1): said, not refused. Root's entries are the ones that matter most.
+    // at every run (§8.1): said, not refused. (A program or `sh` script of root's was refused above.)
     for (unsigned i = 0; i < chk_warns; i++)
         shell_eprintf(sh, "cron: warning: %.100s %s: whoever can change it gets %s's rights at "
                           "every run\n", chk_warn[i].path, chk_warn[i].why, uid ? who : "root");

@@ -365,7 +365,8 @@ host like the rest of SOS.
    as "nobody". *Changed 2026-12-31:* a program that root starts has root's rights, as on Linux, whatever program it
    is: from a root shell, with `sudo`, in root's schedule and in root's `sh` scripts. Commands such as `tar` and
    `edit` are to become programs, and as "nobody" root couldn't use them on root's files. Such a program can take over
-   the board through the card, by root's schedule for one; the box keeps it from memory, settings and keys only. Lua
+   the board through the card, by root's schedule for one; the box keeps it from memory, the settings and the board's own keys, not from key files on
+   the card. Lua
    and Python scripts of root's stay "nobody".
 2. **Does a secured board run native programs?** *Decided 2026-12-22:* yes, behind the gate, root
    only by default, and not before phase 2's escape tests have all passed.

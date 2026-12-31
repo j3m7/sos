@@ -10087,7 +10087,7 @@ static int sudo_ran;
 static void sudo_ran_run(shell_t *s, int argc, char **argv) { (void)s, (void)argc, (void)argv; sudo_ran++; }
 static const shell_cmd_t t_dispatch[] = {
     {"fg", NULL, sudo_ran_run, NULL, SHELL_SCREEN}, {"cd", NULL, sudo_ran_run, NULL, 0},
-    {"lua", NULL, sudo_ran_run, NULL, 0}, {0}};
+    {"lua", NULL, sudo_ran_run, NULL, 0}, {"native", NULL, sudo_ran_run, NULL, 0}, {0}};
 static const shell_cmd_t *const sudo_tables[] = {t_dispatch, NULL};
 
 TEST(sudo_is_refused_before_it_asks) {
@@ -10139,6 +10139,9 @@ TEST(sudo_is_refused_before_it_asks) {
     CHECK(shell_dispatch(&sh, sudo_tables, 1, cd_argv));
     sh.job.route = NULL;
     CHECK_EQ(sudo_ran, 1);
+    static char native_word[] = "native";
+    char *native_argv[] = {native_word, file, NULL};
+    CHECK(shell_dispatch(&sh, sudo_tables, 2, native_argv));    // a program is root
     CHECK_LACKS("\"nobody\"");
     CHECK(shell_dispatch(&sh, sudo_tables, 2, lua_argv));
     CHECK_HAS("sudo: a Lua script runs as \"nobody\", not as root\n");
@@ -10147,7 +10150,7 @@ TEST(sudo_is_refused_before_it_asks) {
     CHECK(shell_dispatch(&sh, sudo_tables, 1, fg_argv));
     CHECK(shell_dispatch(&sh, sudo_tables, 2, lua_argv));
     CHECK_LACKS("sudo");
-    CHECK_EQ(sudo_ran, 4);
+    CHECK_EQ(sudo_ran, 5);
     shell_end(&sh);
     start_sudo(&io_sudo_noterm);
     type("sudo who\r");

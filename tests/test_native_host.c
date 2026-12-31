@@ -19,6 +19,7 @@
 #include "core/settings.h"
 #include "edit/fshost.h"
 #include "edit/taskscreen.h"
+#include "cron/cron.h"
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
@@ -440,7 +441,9 @@ void log_msg(int pri, const char *fmt, ...) {
 }
 static char recorded[4][256];           // the changes to protected paths
 static unsigned records;
-void shell_log_change(const shell_t *s, const char *fmt, ...) {
+static int recorded_as = -1;
+void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
+    recorded_as = uid;
     CHECK(s == &sh && records < 4);
     va_list ap;
     va_start(ap, fmt);
@@ -466,6 +469,8 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
 void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
     snprintf(to, cap, uid ? "/home/%s" : "/%s", name);
 }
+static bool scheduled;
+bool cron_refuses(const shell_t *s, const char *path) { (void)s; return scheduled && !strcmp(path, "/prog"); }
 bool files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; return false; }
 static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
@@ -1170,6 +1175,11 @@ TEST(roots_program_has_roots_rights) {
     core1_ends(NATIVE_STOPPED, 0);
     polls(20);
     nothing_held();
+    by_root();                          // others can change it: not from root's schedule
+    scheduled = true;
+    native("native /prog");
+    CHECK(failed && !job && strstr(said, "native: /prog: refused"));
+    scheduled = false;
     by_root();                          // no mark to run: not root's either
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0600), FS_OK);
     native("native /prog");
@@ -1211,11 +1221,11 @@ TEST(roots_changes_to_protected_paths_are_recorded) {
     CHECK_EQ(records, 0);
     CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "var/conf/motd").value, 4);
     CHECK_EQ(call(SOS_CALL_CHMOD, 0600, 0, "/var/conf/motd").value, 0);
-    CHECK(records == 1 && !strcmp(recorded[0], "native: /prog: changing /var/conf/motd"));
+    CHECK(records == 1 && !strcmp(recorded[0], "native: /prog: asks to change /var/conf/motd") && recorded_as == 0);
     CHECK_EQ(call(SOS_CALL_MKDIR, 0700, 0, "/var/conf/a").value, 0);
     CHECK_EQ(call(SOS_CALL_RMDIR, 0, 0, "/var/conf/a").value, 0);
     CHECK_EQ(call(SOS_CALL_UNLINK, 0, 0, "/var/conf/none").value, -SOS_ENOENT);
-    CHECK(records == 2 && !strcmp(recorded[1], "native: /prog: changing more protected paths: /var/conf/a"));
+    CHECK(records == 2 && !strcmp(recorded[1], "native: /prog: asks to change more protected paths: /var/conf/a"));
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(20);

@@ -103,11 +103,20 @@ WHAT RUNS
     rights: a line that needs more refuses the whole script then.
 
     Whoever can change a script an entry runs gets the entry's user's
-    rights at every run: a script in root's schedule that someone else
-    can write is a way to root. 'cron add' warns when the script, or a
-    directory on the way to it, isn't theirs or root's to change, and a
-    root entry running such a file says so in the log at each run. Keep
-    a scheduled script private to its owner ('chmod go-w').
+    rights at every run. So root's schedule doesn't run a program or an
+    'sh' script that someone else can change: one that isn't root's, that
+    group or others can write, or that has such a directory anywhere above
+    it. 'cron add' refuses it, a run refuses it too, also as a line of
+    another script, the log says which file and why, and 'cron' shows it at
+    the entry. To put it right, as root:
+
+        chown root /srv/backup.sh
+        chmod go-w /srv/backup.sh
+
+    and the same for a directory it names. A Lua script of root's runs as
+    "nobody" and is only warned of, at 'cron add' and in the log at each
+    run. For a user's entry 'cron add' warns when others than the user and
+    root can change the file. Keep a scheduled script private to its owner.
 
     A command that asks a question stops the task ("it asks a question").
 
@@ -161,7 +170,7 @@ WHAT RUNS
 
     Its working directory is its user's home (/root for root's). A shell
     script or a program of root's runs from there. A Lua script doesn't:
-    root's run as "nobody", who can't enter /root, so keep them in /var/bin
+    root's runs as "nobody", who can't enter /root, so keep them in /var/bin
     and give the whole path.
 
     A change a task makes to the board is recorded as the task's: "by root
