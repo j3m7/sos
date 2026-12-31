@@ -683,6 +683,11 @@ add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c $
 target_include_directories(test_native_elf PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_elf PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_elf COMMAND test_native_elf)
+# The same with the two parts of a file that has two further from each other than they are in it.
+add_executable(test_native_elf_apart test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+target_include_directories(test_native_elf_apart PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_native_elf_apart PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native" LOAD_APART=36864u)
+add_test(NAME native_elf_apart COMMAND test_native_elf_apart)
 find_program(ARM_GCC_EXE arm-none-eabi-gcc)
 if (ARM_GCC_EXE)
     add_test(NAME native_fix_alone COMMAND ${CMAKE_COMMAND} -DGCC=${ARM_GCC_EXE} -DROOT=${SOS_ROOT}

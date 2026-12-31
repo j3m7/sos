@@ -100,6 +100,7 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     return &place;
 }
 const core1_mem_t *core1_place_memory(const core1_place_t *p) { return &memories[no(p)]; }
+core1_span_t native_fix_at(void) { return (core1_span_t){ 0x10012340, 0x10012580 }; }
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     const core1_place_kind_t *k = j->kind;
     CHECK(p == &place && (!kind || kind == k) && j->id == last_id);
@@ -108,7 +109,10 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     const core1_regions_t *r = &p->table;
     const uint32_t base = BASE + cur * MOST;
     CHECK(k->patience_s == 1 && k->entry == native_entry && k->program && k->stops_by_cut);
-    CHECK_EQ(r->n, 2);
+    CHECK_EQ(r->n, 3);
+    CHECK_EQ(r->at[2].start, native_fix_at().start);
+    CHECK_EQ(r->at[2].end, native_fix_at().end);
+    CHECK_EQ(r->may[2], CORE1_MAY_USER | CORE1_MAY_RUN);
     CHECK_EQ(r->at[0].start, base);
     CHECK_EQ(r->at[0].end, r->at[1].start);
     CHECK_EQ(r->at[1].end, base + memory.arena_len);
@@ -202,10 +206,6 @@ static void core1_prints(const char *s) {
 
 void native_entry(core1_place_t *p) { (void)p; }  // never called: the test is core 1
 
-// The made-up routine: room for more than one step of the clearing, of which little is written.
-#define FIX 24u
-uint32_t native_fix_size(void) { return 40000; }
-void native_fix_copy(uint8_t *to) { memset(to, 0x77, FIX); }
 
 // A call of the program's: its answer once core 0 has it, within `passes`.
 static openfiles_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, uint32_t a1, const char *data,
@@ -600,13 +600,12 @@ static void one_run(void) {
     CHECK_EQ(arena[0], 0xa5);
     loaded();
     CHECK_EQ(fs_mem_open_files(), 0);
-    // Every byte is the file's, the routine's, the arguments' or zero.
+    // Every byte is the file's, the arguments' or zero.
     static uint8_t want[256 * 1024];
     const load_t *l = &t->at;
     memset(want, 0, sizeof want);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(want + (l->piece[i].to - BASE), file + l->piece[i].from, l->piece[i].len);
-    memset(want + (l->routine_at - BASE), 0x77, FIX);
     CHECK(!memcmp(want, arena, l->stack_top - BASE));
     // The arguments.
     CHECK_EQ(t->argc, 3);
@@ -775,21 +774,21 @@ static void elf(const char *name) {     // in place of the program fresh() put t
 
 // An ELF file (docs/design/program-file.md): what isn't of the file is zero, also between its parts.
 TEST(an_elf_file) {
-    for (int far = 0; far < 2; far++) {
+    for (int far = 0; far < 3; far++) {
         fresh();
-        elf("tables.elf");
+        elf(far == 2 ? "tables-two.elf" : "tables.elf");
         uint32_t data = 0;
         for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
             if (file[at] == 1)
                 data = at;              // the last PT_LOAD
         CHECK(data);
-        uint32_t gap = far ? 0x8000 : 0;  // its data, further away: a hole in the code region
+        uint32_t gap = far == 1 ? 0x8000 : 0;  // its data, further away: a hole in the code region
         uint32_t v;
         memcpy(&v, file + data + 8, 4);
         v += gap;
         memcpy(file + data + 8, &v, 4);
         for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
-            if (file[at] == 2)          // no relocations: it isn't run
+            if (file[at] == 2 && far < 2)       // no relocations: it isn't run
                 memset(file + at, 0, 32);
         CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
         native("native -m 256K /prog one two");
@@ -805,9 +804,8 @@ TEST(an_elf_file) {
             abort();
         for (int i = 0; i < LOAD_PIECES; i++)
             memcpy(want + (l->piece[i].to - l->mem.code.start), file + l->piece[i].from, l->piece[i].len);
-        uint32_t routine = native_fix_size();
         for (uint32_t i = 0; i < n; i++)
-            if (i >= routine && i < l->stack_top - l->mem.code.start && mem[i] != want[i]) {
+            if (i < l->stack_top - l->mem.code.start && mem[i] != want[i]) {
                 CHECK_EQ(i, n);
                 break;
             }
@@ -862,6 +860,7 @@ TEST(how_it_ends) {
     static const struct { native_end_t end; int status; const char *says; } S[] = {
         { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
         { NATIVE_DAMAGED, 0, "native: /prog: the program file is damaged\n" },
+        { NATIVE_NOT_OUR_TWO, 0, "native: /prog: the program is in two parts (FDPIC), but SOS's compiler didn't make it\n" },
         { NATIVE_BAD_STACK, 0, "native: /prog: a call from a stack that isn't its own\n" },
         { NATIVE_BAD_CHIP, 0, "native: /prog: core 1's security settings aren't as SOS expects: not started\n" },
     };

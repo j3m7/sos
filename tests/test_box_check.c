@@ -9,10 +9,11 @@
 #include "test.h"
 
 static const box_mem_t mem = {.code = {0x11100000, 0x11110000}, .data = {0x11110000, 0x11180000}};
+#define NONE ((core1_span_t){0})
 
 TEST(the_table_has_two_regions_and_none_both_writable_and_runnable) {
     core1_regions_t t;
-    CHECK(box_regions(&t, &mem));
+    CHECK(box_regions(&t, &mem, NONE));
     CHECK_EQ(t.n, 2);
     for (unsigned i = 0; i < t.n; i++) {
         uint32_t rbar = core1_region_rbar(&t, i);
@@ -23,19 +24,33 @@ TEST(the_table_has_two_regions_and_none_both_writable_and_runnable) {
     CHECK_EQ(core1_region_rbar(&t, 1), 0x11110003u);    // may write, not run
 }
 
+TEST(a_start_has_one_more) {
+    core1_regions_t t;
+    CHECK(box_regions(&t, &mem, (core1_span_t){0x10012340, 0x10012580}));
+    CHECK_EQ(t.n, 3);
+    CHECK_EQ(core1_region_rbar(&t, 2), 0x10012346u);    // read-only, may run
+    CHECK_EQ(core1_region_rlar(&t, 2), 0x10012561u);
+    CHECK(!box_may(&mem, 0x10012340, 4, false));        // no call may name it
+    // Not on whole lines, or over the program's own: no start.
+    CHECK(!box_regions(&t, &mem, (core1_span_t){0x10012344, 0x10012580}));
+    CHECK(!box_regions(&t, &mem, (core1_span_t){0x10012340, 0x10012570}));
+    CHECK(!box_regions(&t, &mem, (core1_span_t){0x10012580, 0x10012340}));
+    CHECK(!box_regions(&t, &mem, (core1_span_t){0x1117ffe0, 0x11180020}));
+}
+
 TEST(memory_that_can_not_be_protected_is_refused) {
     core1_regions_t t;
     box_mem_t m = mem;
     m.data.start = m.code.end - 32;                 // overlap
-    CHECK(!box_regions(&t, &m));
+    CHECK(!box_regions(&t, &m, NONE));
     m = mem, m.code.end -= 4;                       // off the MPU's step
-    CHECK(!box_regions(&t, &m));
+    CHECK(!box_regions(&t, &m, NONE));
     m = mem, m.code.end = m.code.start;
-    CHECK(!box_regions(&t, &m));
+    CHECK(!box_regions(&t, &m, NONE));
     m = mem, m.data.end = m.data.start;
-    CHECK(!box_regions(&t, &m));
+    CHECK(!box_regions(&t, &m, NONE));
     m = mem, m.data.end = m.data.start - 32;
-    CHECK(!box_regions(&t, &m));
+    CHECK(!box_regions(&t, &m, NONE));
 }
 
 TEST(addresses_at_the_edges) {
@@ -93,6 +108,7 @@ TEST(a_frame_only_within_the_span_given) {
 
 TEST_MAIN(
     RUN(the_table_has_two_regions_and_none_both_writable_and_runnable);
+    RUN(a_start_has_one_more);
     RUN(memory_that_can_not_be_protected_is_refused);
     RUN(addresses_at_the_edges);
     RUN(lengths_that_wrap);

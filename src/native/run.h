@@ -66,7 +66,7 @@ uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int
 typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
 typedef enum { NATIVE_NO_MAIL, NATIVE_ASKED, NATIVE_ANSWERED } native_mail_t;
 typedef enum {
-    NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
+    NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_NOT_OUR_TWO, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
     NATIVE_FAULTED, NATIVE_CUT,
 } native_end_t;
 
@@ -100,8 +100,7 @@ typedef struct {
 
 void native_entry(core1_place_t *p);    // core 1, in the program's place; `arg` is its native_task_t
 
-// The bytes of code load_layout() has to leave room for, and those bytes put at `to` (core 0).
-uint32_t native_fix_size(void);
-void native_fix_copy(uint8_t *to);
+// Where load_fix() lies in the firmware, for the table of a start: whole regions' lines with nothing else in them.
+core1_span_t native_fix_at(void);
 
 #endif
