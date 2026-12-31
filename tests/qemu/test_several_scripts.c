@@ -300,7 +300,7 @@ int tests(void) {
         }
         for (unsigned i = 0; i < SCRIPTS - 1; i++)
             CHECK(data[i].done && user[i].end == CORE1_USER_FINE, i);
-        CHECK(other_data[0] > 20, other_data[0]);
+        CHECK(other_data[0] > 20, other_data[0]);          // (one round is six words written and 24 compared)
         CHECK(!other_data[1], other_data[1]);
         CHECK(other_data[2] == 1, other_data[2]);
     }

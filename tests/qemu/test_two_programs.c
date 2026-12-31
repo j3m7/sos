@@ -63,8 +63,8 @@ void core1_tick_stop(void) { alarm_at = 0; }
 void core1_tick_start(void (*fn)(void)) { alarm_at = 1; alarm_fn = fn; }
 void core1_tick_at(uint64_t at, void (*fn)(void)) { alarm_at = at ? at : 1; alarm_fn = fn; }
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
-// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here.
-// This machine has no double coprocessor.
+// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here,
+// and so is its state.
 static uint32_t dcp[CORE1_DOUBLES_WORDS];
 void __wrap_box_doubles_out(uint32_t *to);
 void __wrap_box_doubles_in(const uint32_t *from);
