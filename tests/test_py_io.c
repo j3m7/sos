@@ -88,8 +88,13 @@ script_result_t script_wait_until(uint64_t until) {
 
 // --- running a script --------------------------------------------------------------------------------
 
-static void write_text(void *ctx, const char *s, size_t len, bool error) {
+static char messages[64];           // what went to sys.stderr: in `out` too, where it came
+
+static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
+    const bool error = what == PY_REPORT;
     (void)ctx;
+    if (what == PY_ERR)
+        snprintf(messages + strlen(messages), sizeof(messages) - strlen(messages), "%.*s", (int)len, s);
     char *to = error ? err : out;
     size_t *n = error ? &err_len : &out_len, cap = error ? sizeof(err) : sizeof(out);
     if (len < cap - *n) {
@@ -229,6 +234,7 @@ TEST(output) {
     reset();
     PRINTS("import sys\nprint(sys.stdout.write('a\\n'), file=sys.stderr)\nprint('b', end='', file=sys.stdout)\n"
            "sys.stdout.flush()", "a\n2\nb");
+    CHECK_STR(messages, "2\n");
     FAILS("import sys\nsys.stdin.write('a')", "AttributeError");
 }
 

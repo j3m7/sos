@@ -539,6 +539,7 @@ static bool line_result(shell_t *sh, make_t *j, shell_sub_result_t r) {
             return recipe_failed(sh, j, "failed");
         shell_eprintf(sh, "make: %s:%u: %s: failed, ignored\n", j->file, j->line, j->cur->name);
         return true;
+    case SHELL_SUB_WAITS:                   // (never here)
     case SHELL_SUB_ASKED:
         return recipe_failed(sh, j, "asks a question");
     case SHELL_SUB_SCREEN:

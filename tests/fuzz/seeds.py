@@ -221,6 +221,65 @@ def words():
     write("words", "home", b"cp ~/a ~ '~/b' \\~ ~\"/c\" ~bob x/~ ./~|tee ~/d>~")
     write("words", "operators", b"a 2>&1 ';' \\< x&y || b; c && d < e &")
     write("words", "errors", b"wall don't \\")
+    write("words", "parts", b"say a && 'if' '#b' ; c '(d)' \\; || e  # f ; g")
+
+
+# --- globexp: a digit (which request for memory fails), a line, and a tree's paths ----------------
+
+def globexp():
+    write("globexp", "300", b'0rm *\n+')
+    write("globexp", "bytes", b'0cat *\xff ?\xc3\xa9*\n\xc3\xa9\xff\nz\xff\n')
+    write("globexp", "directories", b'0cp */*.c ?/ out/\na/x.c\na/y.c\nb/x.c\nd/')
+    write("globexp", "dots-no-memory", b'2rm ../*/../?/. ./*\na/b\nc\n')
+    write("globexp", "dots-long", b'0rm *' + b'/.' * 125 + b''.join(b'\nd%02d/' % i for i in range(40)))
+    write("globexp", "files", b'0rm *.txt b/*\na.txt\nb.txt\nb/c\nb/d/\nz')
+    write("globexp", "many", b'0rm */n*\na/+\nb/+')
+    write("globexp", "name-is-a-pattern", b'0r? *x "*"? > o*\nrm\nax\nbx\nout')
+    write("globexp", "no-memory", b'1rm *\na')
+    write("globexp", "no-memory-later", b'3rm */*\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/+')
+    write("globexp", "options-and-counts", b'0rm * 1*\n-r\n12\n1/x\n.hidden')
+    write("globexp", "pipe", b'0lua *.lua ".x"* | tee -a o*\na.lua\nout\n')
+    write("globexp", "read-error", b'0rm a/* b/*\na/x\nb/y\nb/!\nb/z')
+    write("globexp", "read-error-echo", b'0echo b/* a/*\na/x\nb/y\nb/!')
+    write("globexp", "tar", b'0tar cf *.tgz -C d* a*\nx.tgz\nd1/\na1\na2')
+
+
+# --- complete: a digit (bits: see the target), the line up to Tab, and names ----------------------
+
+def complete():
+    write("complete", "app", b'0~/app f; app ~\nfile')
+    write("complete", "backslash", b'0cat x\\\nx y\nx\nx|y')
+    write("complete", "directory", b'0cd d/\ndocs/\nfile\nd e/')
+    write("complete", "double-quote", b'0cat "a\na"b\\c\na  b\n')
+    write("complete", "file", b'0cat no\nnotes.txt\nnose/\nother')
+    write("complete", "hostile", b'0cat e\nesc\x1b[2J\ne\xe2\x80\xae\ne\xc2\x9b\ne\xff\ne\xc2\xa0\n\xc3\xa9\ne\xed\xa0\x80\ne\xc0\x80')
+    write("complete", "no-home", b'4cat ~\nx')
+    write("complete", "prefixes", b'0sudo time log \nx')
+    write("complete", "quote", b"0cat 'it\nit's\nit is\n")
+    write("complete", "redirect-home", b'2cat x > ~/o\nout\n')
+    write("complete", "root-words", b'1log e\nx')
+    write("complete", "scripts", b'0fo\nfoo\nfoo bar\ncat')
+    write("complete", "stage", b'0a && cat x | te\ntest\nterm')
+    write("complete", "values", b'0key del a\nabc\na b\n')
+
+
+# --- shell: a session's first byte, then what is typed (0xfb to 0xff: see the target) -------------
+
+def shell():
+    write("shell", "by-name", b'\x04bn-opts a b\rtime bn-lua | wc\r/var/bin/bn-env &\r')
+    write("shell", "editing", b'\x00say \xc3\xa9\xe6\xbc\xa2 abc\x1b[D\x1b[D\x7f\r\x12say\x12\x07\x1b[A\x1b[B\x15\x19\r')
+    write("shell", "hostile", b'\x01hostile\rhalf\rsplit\rcat *.txt\rrm *\r')
+    write("shell", "jobs-and-pager", b'\x00src 2000 | rd &\rgen 2000 | grep a | more\r\xfe\x04q\xfe\x03jobs -o 1\r')
+    write("shell", "line-of-parts", b'\x00say hi && who | grep w > /f ; job &\r\xfe\x0fjobs\r\xfe\x05')
+    write("shell", "logout", b'\x05sudo who\rpw\rlogout\rlogout\r')
+    write("shell", "no-memory", b'\x00\xfc\x05job | grep s | wc > /f\r\xfe\x0f\xfc\x02say a && gen 900 | more\r\xfe\x05q')
+    write("shell", "one-line", b'\x08say one ; job && ask\ryes\r')
+    write("shell", "outside", b'\x00make\r\xfe\x0f\xfb\x04say x\xfb\x04\r\xfb\x01gen 2000\r\xfe\x03\x03\xfb\x01')
+    write("shell", "quoted-counts", b"\x00'sync -1'\r'chunky 5 -1'\r\xfe\x03")
+    write("shell", "questions", b'\x00askend && say x\r\xfe\x02yes\rask\r\x03asksecret\rpw\r')
+    write("shell", "scripts", b'\x00sh /s2\r\xfe\x04yes\r\xfe\x0f\nsh /s4 &\r\xfe\x0ffg\ryes\r\x11')
+    write("shell", "stop-bg-fg", b'\x04job\r\xfe\x01\x1a\xfe\x02bg\r\xfe\x08jobs\rfg %1\r\x03')
+    write("shell", "tab", b'\x00cat do\tgu\t\t\rtimectl s\t\t\r')
 
 
 # --- tzrule: [year - 1970] then a POSIX TZ rule ------------------------------------------------
@@ -1271,7 +1330,7 @@ def sftpc():
     write("sftpc", "refused", bytes([0, 255]) + status(0, 3))
 
 
-for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, tzrule,
+for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, globexp, complete, shell, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
           mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
           sshc, sshc_known, sftpc, sshc_term):

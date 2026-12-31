@@ -12,6 +12,7 @@
 #include "py/stream.h"
 
 #include "py_files.h"
+#include "py_run.h"
 
 #ifndef NO_QSTR                         // upstream's scan for names knows none of SOS's headers
 #include "pico/stdlib.h"
@@ -77,10 +78,15 @@ static mp_uint_t stdin_read(mp_obj_t self, void *to, mp_uint_t size, int *errcod
     return n;
 }
 
+extern const mp_obj_base_t mp_sys_stderr_obj;
+
 static mp_uint_t stdout_write(mp_obj_t self, const void *from, mp_uint_t size, int *errcode) {
-    (void)self;
     (void)errcode;
-    mp_hal_stdout_tx_strn(from, size);
+    if (MP_OBJ_TO_PTR(self) == &mp_sys_stderr_obj) {
+        py_write_err(from, size);
+    } else {
+        mp_hal_stdout_tx_strn(from, size);
+    }
     return size;
 }
 
@@ -114,7 +120,7 @@ static MP_DEFINE_CONST_OBJ_TYPE(stdout_type, MP_QSTR_TextIOWrapper, MP_TYPE_FLAG
                                 locals_dict, &stdout_dict);
 const mp_obj_base_t mp_sys_stdin_obj = {&stdin_type};
 const mp_obj_base_t mp_sys_stdout_obj = {&stdout_type};
-const mp_obj_base_t mp_sys_stderr_obj = {&stdout_type};     // the shell has one output
+const mp_obj_base_t mp_sys_stderr_obj = {&stdout_type};     // known by its address (stdout_write())
 
 // --- input() ----------------------------------------------------------------------------------
 

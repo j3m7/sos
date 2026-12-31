@@ -357,8 +357,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
         // In the background its output has no terminal, but `fg` lets the person answer (input_step()): a
         // program that asks first whether it may, shows its question.
-        p->task->tty[0] = !p->piped && (person || (shell_in_background(sh) && !shell_output_piped(sh) &&
-                                             shell_session_terminal(sh)));
+        p->task->tty[0] = !p->piped && (person || (((shell_in_background(sh) && !shell_output_piped(sh)) ||
+                                                          shell_part_asks(sh)) && shell_session_terminal(sh)));
         p->task->tty[1] = p->task->tty[2] = person;
         p->starter_uid = shell_uid(sh);
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
@@ -810,7 +810,8 @@ static void drain(prog_t *p, shell_t *sh) {
     uint32_t left = out_waiting(p);
     __dmb();
     while (left) {
-        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
+        const bool err = p->task->err;              // the same for all of `left`
+        int space = (err ? shell_ewrite_space(sh) : shell_write_space(sh)) / 2;     // room for "\n" -> "\r\n"
         if (space <= 0)
             return;
         uint32_t from = p->task->tail % NATIVE_OUT, n = left;
@@ -818,7 +819,7 @@ static void drain(prog_t *p, shell_t *sh) {
             n = NATIVE_OUT - from;
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        shell_write(sh, p->task->out + from, n);
+        (err ? shell_ewrite : shell_write)(sh, p->task->out + from, n);
         note_tail(p, p->task->out + from, n);
         __dmb();
         p->task->tail += n;
@@ -1010,7 +1011,7 @@ static bool input_step(prog_t *p, shell_t *sh) {
         look_ends(p, false);
         return false;
     }
-    if (shell_output_piped(sh) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
+    if ((shell_output_piped(sh) && !shell_part_asks(sh)) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
         answered(p, 0, 0);
         return false;
     }
@@ -1019,7 +1020,7 @@ static bool input_step(prog_t *p, shell_t *sh) {
     look_dropped(p);
     p->tail[p->tail_len] = '\0';
     p->asking = true;
-    bool person = shell_has_terminal(sh) || shell_in_background(sh);    // (then for `fg` to ask)
+    bool person = shell_has_terminal(sh) || shell_in_background(sh) || shell_part_asks(sh);     // (then for `fg` to ask)
     bool shown = p->tail_ok && p->tail_len && person;
     shell_ask_eof(sh, shown ? p->tail : "", input_answer, job_of(p));
     if (shown || !person)   // (what may not be drawn again keeps a row of its own)

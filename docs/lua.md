@@ -371,7 +371,7 @@ The rest of Lua's `io`:
 | `io.write(...)` | prints strings and numbers as they are: no newline, no tabs |
 | `io.read(...)` | reads the script's input, with `f:read()`'s formats |
 | `io.lines([path, ...])` | an iterator over a file's lines, closed when the loop ends, or over the input |
-| `io.stdin`, `io.stdout`, `io.stderr` | the input and output as files. `io.stderr` goes where `io.stdout` does; none can be closed or moved in |
+| `io.stdin`, `io.stdout`, `io.stderr` | the input and output as files. `io.stderr` is for messages: they go to the terminal, never into a pipe or a `>` file; none can be closed or moved in |
 | `io.input([file])`, `io.output([file])` | the file `io.read` and `io.write` use, or another one in its place (a file, or a path to open) |
 | `io.flush()` | the output's `f:flush()` |
 | `io.close([file])` | closes a file, without one the output's |

@@ -180,6 +180,13 @@ void script_print(const char *s, size_t len) {
     }
 }
 
+static char err_out[512];           // what went to stderr, which is in `out` too, where it came
+void script_print_err(const char *s, size_t len) {
+    size_t n = strlen(err_out);
+    snprintf(err_out + n, sizeof(err_out) - n, "%.*s", (int)len, s);
+    script_print(s, len);
+}
+
 static int64_t clock_now;                      // 0: not set
 static uint32_t chance;
 static int left_with;
@@ -515,7 +522,7 @@ TEST(streams) {
     PRINTS("print(io.read()) print(io.read())", "nil\nlater\n");     // a refusal is not the end
     PRINTS("print(io.stdin, io.stdout, io.stderr) io.write('x') io.flush() io.output('fl') io.write('kept') io.flush() "
            "print(io.close(), io.open('fl'):read('a')) print(io.input())",
-           "file (stdin) file (stdout) file (stdout)\nxtrue kept\nfile (stdin)\n");
+           "file (stdin) file (stdout) file (stderr)\nxtrue kept\nfile (stdin)\n");
     FAILS("io.close(nil)", "bad argument #1");
     FAILS("io.lines('none')", ":1: none: no such file");
     comes_in(NULL, NULL);
@@ -527,6 +534,7 @@ TEST(streams) {
     comes_in(NULL, NULL);
     PRINTS("io.write('a', 1, 2.5) io.stdout:write('b'):write('c\\n') io.stderr:write('e\\n') io.stdout:flush() "
            "print(io.stdout:setvbuf('no'), io.type(io.stdout), io.type(5))", "a12.5bc\ne\ntrue file nil\n");
+    CHECK_STR(err_out, "e\n");                          // a message, and nothing else is
     FAILS("io.write({})", "bad argument #1");
     FAILS("io.read('x')", "bad argument #1");
     PRINTS("print(io.stdin:close()) print(io.stdout:read()) print(io.stdin:write('x')) print((io.stdin:seek())) "

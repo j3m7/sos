@@ -22,8 +22,8 @@ DESCRIPTION
     'a && b &' is one job: b starts in the background too, if a went well.
     Of 'a; b &' only b goes there. A 'cd' in such a job is the job's own:
     'cd /home/alice/prog && make &' leaves you where you are. 'sudo' works
-    in front of it, for the first part only. A part that asks a question
-    ends such a job, as it ends a script ('man sh').
+    in front of it, for the first part only. When a part asks a question,
+    the job waits for 'fg', and goes on with the rest after the answer.
 
     What a background job prints is held, not shown: the screen stays
     yours. When the job ends, its notice and everything it printed are

@@ -26,7 +26,8 @@ static char out[65536], err[65536];         // a deep traceback is long
 static size_t out_len, err_len;
 static unsigned long polls, interrupt_at, abort_at;     // which poll asks for it; 0: never
 
-static void write_text(void *ctx, const char *s, size_t len, bool is_err) {
+static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
+    const bool is_err = what == PY_REPORT;
     (void)ctx;
     char *to = is_err ? err : out;
     size_t *n = is_err ? &err_len : &out_len;

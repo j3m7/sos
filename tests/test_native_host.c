@@ -227,6 +227,7 @@ static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const cha
 
 static char said[4096], out[8192];
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
+static void in_part(shell_sub_t *s) { sh.job.route = s; }
 static shell_job_fn jobs[CORE1_PLACES];
 static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
@@ -262,6 +263,17 @@ void shell_write(shell_t *s, const char *buf, size_t len) {
     }
 }
 int shell_write_space(shell_t *s) { (void)s; return space; }
+static int err_space = 4096;        // the terminal's, for messages
+static char err_out[4096];
+int shell_ewrite_space(shell_t *s) { (void)s; return err_space; }
+void shell_ewrite(shell_t *s, const char *buf, size_t len) {
+    (void)s;
+    size_t n = strlen(err_out);
+    if (len < sizeof err_out - n) {
+        memcpy(err_out + n, buf, len);
+        err_out[n + len] = '\0';
+    }
+}
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
@@ -1239,6 +1251,36 @@ TEST(files_of_a_stopped_one) {
     }
 }
 
+// What a program writes to file 2 is a message, given out by the terminal's room and not the pipe's.
+TEST(messages) {
+    fresh();
+    native("native /prog");
+    loaded();
+    err_out[0] = '\0';
+    space = 0;                          // what reads the pipe is slow
+    t->err = true;
+    core1_prints("no such file\n");
+    CHECK(step(false));
+    CHECK(!strcmp(err_out, "no such file\n") && !strstr(out, "no such"));
+    CHECK_EQ(t->tail, t->head);
+    core1_prints("again\n");
+    space = 4096;
+    err_space = 0;
+    CHECK(step(false));
+    CHECK(!strstr(err_out, "again") && !strstr(out, "again"));
+    err_space = 4096;
+    CHECK(step(false));
+    CHECK(strstr(err_out, "again\n") != NULL);
+    t->err = false;
+    core1_prints("result\n");
+    CHECK(step(false));
+    CHECK(strstr(out, "result\n") && !strstr(err_out, "result"));
+    core1_ends(NATIVE_EXITED, 0);
+    for (int i = 0; i < 5 && job; i++)
+        step(false);
+    CHECK_EQ(ends, 1);
+}
+
 TEST(much_output) {
     fresh();
     native("native /prog");
@@ -1411,6 +1453,37 @@ TEST(asks_in_the_background) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
+}
+
+// A part of `a && b &`: in the background, and after `fg` brought the line back.
+TEST(asks_as_a_part_of_a_background_list) {
+    static shell_bg_t entry;
+    static shell_sub_t part;
+    for (int i = 0; i < 4; i++) {
+        fresh();
+        terminal = false;
+        out_pipe = true;                // what the shell says of any inner line
+        part.asks = i < 2;
+        in_part(&part);
+        sh.jobs.cur = i % 2 ? NULL : &entry;
+        native("native /prog");
+        loaded();
+        CHECK(t->tty[0] == (i < 2) && !t->tty[1]);
+        core1_prints("name? ");
+        reads(9);
+        step(false);
+        CHECK((question != NULL) == (i < 2));
+        if (i < 2) {
+            CHECK(!strcmp(prompt, "name? ") && prompt_here);
+            person("x");
+            CHECK(got("x\n"));
+        }
+        sh.jobs.cur = NULL;
+        core1_ends(NATIVE_EXITED, 0);
+        step(false);
+        in_part(NULL);
+        nothing_held();
+    }
 }
 
 TEST(nobody_to_ask_in_the_background) {
@@ -2666,12 +2739,13 @@ TEST_MAIN(
     RUN(user_del_and_a_second_start);
     RUN(files);
     RUN(files_of_a_stopped_one);
+    RUN(messages);
     RUN(much_output);
     RUN(lines_from_a_person);
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
     RUN(asks_in_the_background);
-    RUN(nobody_to_ask_in_the_background);
+    RUN(asks_as_a_part_of_a_background_list); RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
     RUN(time_and_directory);

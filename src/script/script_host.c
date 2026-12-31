@@ -1597,8 +1597,10 @@ void script_host_poll(bool main_loop) {
 static void drain(job_t *j, shell_t *sh) {
     __dmb();
     uint32_t left = out_waiting(j);
+    __dmb();                                    // the head first, then what it says is there
     while (left) {
-        int space = shell_write_space(sh) / 2;  // room for "\n" -> "\r\n"
+        const bool err = j->own->out_err != 0;  // the same for all of `left`: it changes in an empty ring
+        int space = (err ? shell_ewrite_space(sh) : shell_write_space(sh)) / 2;     // room for "\n" -> "\r\n"
         if (space <= 0)
             return;
         uint32_t start = j->told->out_tail % SCRIPT_OUT_SIZE;
@@ -1607,7 +1609,7 @@ static void drain(job_t *j, shell_t *sh) {
             n = SCRIPT_OUT_SIZE - start;           // up to the end of the ring
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        shell_write(sh, j->job->out + start, n);
+        (err ? shell_ewrite : shell_write)(sh, j->job->out + start, n);
         __dmb();
         j->told->out_tail += n;
         left -= n;
@@ -1656,7 +1658,7 @@ static bool serve_input(job_t *j, shell_t *sh) {
         return false;
     if (j->ans->type != LR_INPUT || job_stopping(j) || out_waiting(j))
         return false;                   // (a stopping script's is answered by serve())
-    if (j->stdin_piped || shell_output_piped(sh)) {
+    if (j->stdin_piped || (shell_output_piped(sh) && !shell_part_asks(sh))) {
         j->ans->len = 0;
         req_error(j, INPUT_NO_TERMINAL);
         req_done(j);
@@ -1667,7 +1669,7 @@ static bool serve_input(job_t *j, shell_t *sh) {
         if (*p == '\n')
             *p = '.';
     j->input_asked = true;
-    bool here = j->ans->arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh);
+    bool here = j->ans->arg == 1, person = shell_has_terminal(sh) || shell_in_background(sh) || shell_part_asks(sh);
     if (here && !person)
         j->input_prompt[0] = '\0';
     shell_ask_eof(sh, j->input_prompt, input_answer, job_arg(j));

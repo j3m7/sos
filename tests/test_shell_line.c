@@ -191,6 +191,7 @@ static int job_ask_step;                    // the step that asks a question (0:
 static int job_silent;                      // steps from the first that print nothing
 static int piped_seen = -1;                 // shell_output_piped() in the last "probe" or job step
 static int job_space;                       // shell_write_space() its last step saw
+static int msgroom[2];                      // `msgroom`: the room for output and for messages
 static int call_seen = -1;                  // shell_captured_for_view() in the last job step
 static int pending_seen = -1;               // shell_question_pending(fake_answer) in the last step
 static void fake_answer(shell_t *sh, char *answer, void *arg);
@@ -354,6 +355,10 @@ pipe_file_t *pipe_file_open(shell_t *s, const char *path, bool append, uint32_t 
     }
     if (tee_no_open) {
         *why = tee_no_open;
+        return NULL;
+    }
+    if (tee_open_now) {                         // the fake card holds one file
+        *why = "in use";
         return NULL;
     }
     tee_shell = s;
@@ -1080,6 +1085,8 @@ static const char *mk_load(const void *who, const char *path, size_t max, char *
     if (!f)
         return "no such file";
     *text = heap_alloc(HEAP_SHELL, f->len + 1);
+    if (!*text)
+        return "not enough memory";
     memcpy(*text, f->text, f->len);
     *len = f->len;
     return NULL;
@@ -1205,6 +1212,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     }
     if ((!strcmp(argv[0], "chdir") || !strcmp(argv[0], "cd")) && argc == 2) {   // the working directory
         snprintf(sh->cwd, sizeof(sh->cwd), "%s", argv[1]);
+        return true;
+    }
+    if (!strcmp(argv[0], "msgroom")) {
+        msgroom[0] = shell_write_space(sh);
+        msgroom[1] = shell_ewrite_space(sh);
         return true;
     }
     if (!strcmp(argv[0], "pwdx")) {
@@ -1554,8 +1566,8 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // shell_execute() runs it
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
-    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
-    H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
+    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("ask"), H("askdeny"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("quiet"), H("chdir"), H("pwdx"), H("msgroom"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
     {"rejoin", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_KEEPS}, {"rejoing", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -6047,6 +6059,17 @@ TEST(write_space) {
     CHECK_EQ(shell_write_space(&sh), 300);
     fake_space = -5;
     CHECK_EQ(shell_write_space(&sh), 0);
+    CHECK_EQ(shell_ewrite_space(&sh), 0);
+    fake_space = 300;
+    CHECK_EQ(shell_ewrite_space(&sh), 300);
+    // In a pipe the output's room is the pipe's, and the messages' still the terminal's.
+    msgroom[0] = msgroom[1] = -1;
+    type("msgroom | grep x\r");
+    CHECK(msgroom[0] == 300 && msgroom[1] == 300);
+    type("msgroom > /f\r");
+    CHECK(msgroom[0] == SHELL_FILE_SPACE && msgroom[1] == 300);
+    type("msgroom &\r");                        // both into its ring
+    CHECK(msgroom[0] == msgroom[1] && msgroom[0] > 300);
 }
 
 // More room than the output has when empty is never there: a job that asks for it goes on at what
@@ -12295,7 +12318,7 @@ TEST(a_list_in_the_background) {
         {"fails && say a; say b || say c &", "fails|say b", "[1] done: say b || say c\n"},
         {"say a || say b; job & # why", "say a|job", "[1] done: job\n"},
         {"job | wc && say b &", "job|say b", "[1] done: job | wc && say b\n"},
-        {"say a && ask && say b &", "say a|ask", "[1] failed: say a && ask && say b\n"},
+        {"say a && ask && say b &", "say a|ask", "[1] stopped: say a && ask && say b (asks a question; 'fg %1')\n"},
         // Looked at before any of it runs, the part in front too.
         {"say a && nosuch &", "", "nosuch: unknown command"},
         {"say a; say b && nosuch &", "say a", "nosuch: unknown command"},
@@ -12374,6 +12397,189 @@ TEST(a_list_in_the_background_is_one_job) {
 }
 
 // `sudo a && b &`: the password first, then a is root's and b isn't.
+// A part in the background asks: the whole line waits for `fg`, and goes on with the answer. Each part keeps its own
+// rights, whenever the answer comes and however the question ends.
+typedef enum { YES, LATE_YES, CTRL_C, KILL, DROPPED, TAKEN, LEFT_NOW, LOGOUT, SHOWN_TAKEN, SHOWN_DROPPED, SHOWN_LEFT } bgq_t;
+
+static const char *bgq_run(const char *line, bgq_t how) {
+    start_sudo(&io_sudo);
+    feed(line);
+    if (sudo_rest(line))
+        type("right\r");
+    idle(10);
+    const shell_bg_t *e = sh.jobs.tab[0];
+    CHECK(e && e->state == SHELL_BG_STOPPED && e->ask.fn && !sh.ask.fn);
+    if (!e)
+        return "";
+    const shell_answer_fn fn = shell_question_pending(&sh, fake_answer) ? fake_answer : deny_answer;
+    CHECK(shell_question_pending(&sh, fn) && !shell_question_shown(&sh, fn));
+    CHECK(shell_question_is_root(&sh, fn) == (e->ask.elevated != 0));
+    CHECK_HAS("asks a question; 'fg %1'");
+    type("bg\r");                                   // it waits for `fg` only
+    idle(3);
+    CHECK_HAS("bg: [1] asks a question");
+    type("yes\r");                                  // a line of the prompt's, no answer
+    idle(3);
+    CHECK(shell_question_pending(&sh, fn));
+    if (how == LATE_YES)
+        fake_now_us += 3600ull * 1000000;           // sudo's minute is long over
+    if (how == YES || how == LATE_YES || how == CTRL_C || how >= SHOWN_TAKEN) {
+        type("fg\r");
+        idle(5);
+        CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
+        type("\x1a");                               // Ctrl-Z does nothing at a question
+        CHECK(sh.ask.fn && shell_question_shown(&sh, fn));
+    }
+    switch (how) {
+    case YES:
+    case LATE_YES:
+        type("yes\r");
+        break;
+    case CTRL_C:
+        type("\x03");
+        break;
+    case KILL:
+        type("kill %1\r");
+        break;
+    case DROPPED:
+    case SHOWN_DROPPED:
+        shell_hide_input(&sh);
+        shell_question_drop_by(&sh, fn, NULL);
+        shell_show_input(&sh);
+        break;
+    case TAKEN:
+    case SHOWN_TAKEN:
+        CHECK(shell_question_cancel(&sh, fn, "root took over"));
+        CHECK_HAS("root took over\n");
+        break;
+    case SHOWN_LEFT:
+        shell_left(&sh);
+        CHECK_HAS("sudo: ended: a root command may not ask");
+        break;
+    case LEFT_NOW:
+        CHECK_EQ(shell_question_is_root(&sh, fn), sudo_rest(line) && !strstr(line, "sudo who"));
+        if (shell_question_is_root(&sh, fn)) {
+            shell_left(&sh);
+        } else {                                    // the user's own waits until they are back
+            shell_left(&sh);
+            idle(5);
+            CHECK(shell_question_pending(&sh, fn));
+            type("fg\r");
+            idle(5);
+            type("yes\r");
+        }
+        break;
+    case LOGOUT:
+        shell_end(&sh);
+        break;
+    }
+    if (how != LOGOUT) {
+        idle(30);
+        CHECK(!shell_question_pending(&sh, fn) && !sh.ask.fn && !sh.job.fn && !sh.job.elevated && !shell_is_root(&sh));
+        CHECK_EQ(bg_used(&sh), 0);
+        const shell_t *owner;
+        CHECK(!list_cwd_nth(0, &owner));
+        const size_t n = strlen(acted);
+        type("who\r");                              // the prompt is the user's own
+        idle(3);
+        CHECK(!strcmp(acted + n, "u"));
+        acted[n] = '\0';
+        shell_end(&sh);
+    }
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+    return acted;
+}
+
+TEST(a_background_list_waits_for_an_answer) {
+    static const struct { const char *line; bgq_t how; const char *acted; } t[] = {
+        // Root's part asks: its answer acts as root, and the rest as the user.
+        {"sudo ask && who &\r", YES, "ru"},         {"sudo ask && who &\r", LATE_YES, "ru"},
+        {"sudo ask || who &\r", YES, "r"},
+        // Nobody answers: the rest doesn't run, whether the part has failed by that or not.
+        {"sudo ask && who &\r", CTRL_C, "r"},       {"sudo askdeny || who &\r", CTRL_C, ""},
+        {"sudo ask && who &\r", KILL, "r"},         {"sudo askdeny || who &\r", KILL, ""},
+        {"sudo ask && who &\r", TAKEN, "r"},        {"sudo askdeny || who &\r", TAKEN, ""},
+        {"sudo ask && who &\r", SHOWN_TAKEN, "r"},  {"sudo askdeny || who &\r", SHOWN_TAKEN, ""},
+        {"sudo ask && who &\r", LEFT_NOW, "r"},     {"sudo askdeny || who &\r", LEFT_NOW, ""},
+        {"sudo ask && who &\r", SHOWN_LEFT, "r"},   {"sudo askdeny || who &\r", SHOWN_LEFT, ""},
+        {"sudo ask && who &\r", LOGOUT, "r"},       {"sudo askdeny || who &\r", LOGOUT, ""},
+        // Its owner was killed: the part has failed.
+        {"sudo ask && who &\r", DROPPED, ""},       {"sudo ask || who &\r", DROPPED, "u"},
+        {"sudo ask && who &\r", SHOWN_DROPPED, ""}, {"sudo ask || who &\r", SHOWN_DROPPED, "u"},
+        // "no" is a failure.
+        {"sudo askdeny && who &\r", YES, ""},       {"sudo askdeny || who &\r", YES, "u"},
+        // The user's part, after root's and alone.
+        {"sudo who && ask && who &\r", YES, "ruu"}, {"sudo who && ask && who &\r", LATE_YES, "ruu"},
+        {"sudo who && ask && who &\r", CTRL_C, "ru"}, {"sudo who && askdeny || who &\r", LEFT_NOW, "ru"},
+        {"who && ask && who &\r", YES, "uuu"},      {"who && ask || who &\r", YES, "uu"},
+        {"who && ask &\r", YES, "uu"},              {"who && ask && who &\r", LOGOUT, "uu"},
+        {"who && ask && who &\r", TAKEN, "uu"},     {"who && ask || who &\r", DROPPED, "uu"},
+        {"who && ask > /f && who &\r", YES, "uuu"}, {"who && ask | grep x && who &\r", KILL, "uu"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        const char *got = bgq_run(t[i].line, t[i].how);
+        if (strcmp(got, t[i].acted))
+            fprintf(stderr, "  %.*s, %d: acted %s, not %s\n%s\n", (int)strcspn(t[i].line, "\r"), t[i].line, t[i].how, got,
+                    t[i].acted, fake.out);
+        CHECK(!strcmp(got, t[i].acted));
+    }
+}
+
+// The line's own directory is there after the answer, the shell's stays; a second question waits as the first.
+TEST(a_background_list_asks_twice_in_its_own_directory) {
+    start(&io_plain);
+    char was[SHELL_PATH_MAX];
+    memcpy(was, sh.cwd, sizeof(was));
+    type("chdir /sys && ask && ask && pwdx &\r");
+    for (int i = 0; i < 2; i++) {
+        idle(10);
+        CHECK(!strcmp(sh.cwd, was));
+        const shell_t *owner = NULL;
+        const char *cwd = list_cwd_nth(0, &owner);
+        CHECK(cwd && !strcmp(cwd, "/sys") && owner == &sh);
+        if (!i)
+            type("fg\r");
+        idle(5);
+        CHECK(sh.ask.fn != NULL);
+        type("yes\r");
+    }
+    idle(10);
+    CHECK_HAS("/sys\n");
+    CHECK(!strcmp(sh.cwd, was) && !sh.job.fn);
+    shell_end(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    // The part that runs is found as a job of its own is: the Lua prompt looks for its line so.
+    static const char *const typed[] = {"job && who &\r", "who && job &\r"};
+    for (int i = 0; i < 4; i++) {
+        start(&io_plain);
+        job_steps = 1000;
+        feed(typed[i % 2]);
+        idle(4);
+        if (i > 1) {
+            type("fg\r");
+            idle(3);
+        }
+        CHECK(shell_job_is(&sh, fake_job, &job_arg_token));
+        CHECK(!shell_job_is(&sh, fake_job, NULL));
+        shell_end(&sh);
+        CHECK(!shell_job_is(&sh, fake_job, &job_arg_token));
+    }
+    job_steps = 3;
+    start_sudo(&io_sudo);                           // root's part still runs when its connection goes: it asks nobody
+    job_steps = 5;
+    type("sudo job && who &\r");
+    type("right\r");
+    idle(2);
+    shell_left(&sh);
+    for (int i = 0; i < SHELL_BG_MAX; i++)
+        CHECK(!sh.jobs.tab[i] || !sh.jobs.tab[i]->job.elevated || sh.jobs.tab[i]->job.elevated == SHELL_ELEVATED_LEFT);
+    idle(20);
+    CHECK(!shell_any_elevated(&sh));
+    job_steps = 3;
+    shell_end(&sh);
+}
+
 TEST(sudo_in_a_background_list_is_its_first_parts) {
     start_sudo(&io_sudo);
     type("sudo who && who &\r");
@@ -15808,6 +16014,8 @@ TEST_MAIN(
     RUN(ctrl_z_leaves_the_rest_of_a_list_out);
     RUN(a_list_in_the_background);
     RUN(a_list_in_the_background_is_one_job);
+    RUN(a_background_list_waits_for_an_answer);
+    RUN(a_background_list_asks_twice_in_its_own_directory);
     RUN(sudo_in_a_background_list_is_its_first_parts);
     RUN(watch_captures_a_list);
     RUN(ctrl_c_in_the_pager_ends_the_line);

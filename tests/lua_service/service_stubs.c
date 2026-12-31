@@ -101,6 +101,8 @@ bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
 int shell_write_space(shell_t *sh) { (void)sh; return stub_room; }
+int shell_ewrite_space(shell_t *sh) { (void)sh; return stub_room; }
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) { shell_write(sh, buf, len); }
 void shell_write(shell_t *sh, const char *buf, size_t len) {
     (void)sh;
     volatile char sum = 0;
