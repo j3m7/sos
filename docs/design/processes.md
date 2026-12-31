@@ -88,7 +88,7 @@ the code and tells the parent. Children go on without a parent. A session's end 
 | Script | an interpreter with a file | none on the Plus 2 W; the kernel's on the Pico 2 W, as today (§7.3) |
 | Kernel job | work the kernel does in steps, or a card job: `sd check`, `update`, `wifi scan` | the kernel's |
 
-So `ps` shows all that runs, and `kill` stops all that can be stopped. The `core1` command goes. Everybody sees a process's number, user and time. Its path and
+So `ps` shows all that runs, and `kill` stops all that can be stopped. The `core1` command goes. Everybody sees a process's number, name, user and time. Its path and
 arguments, and the right to stop it, are its user's and root's (permissions.md §8). A kernel job can refuse, as `sd format` does.
 
 **Left out at first:** threads, shared memory, signal handlers, swapping, priorities. §3.1 relies on the first two.
