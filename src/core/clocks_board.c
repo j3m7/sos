@@ -359,9 +359,9 @@ static bool set_sys(shell_t *sh, unsigned mhz) {
     }
     shell_printf(sh, "sys: %u MHz from the next boot ('reboot')\n", mhz);
     if (mhz * 1000u > CLOCKS_LIMIT_SYS_KHZ)
-        shell_printf(sh, "warning: over the chip's rated 150 MHz. Its first boot is a trial: if the "
-                         "board resets within\n3 minutes, or Wi-Fi doesn't start, it goes back to "
-                         "150 MHz until 'clocks sys' is given again\n");
+        shell_eprintf(sh, "warning: over the chip's rated 150 MHz. Its first boot is a trial: if the "
+                          "board resets within\n3 minutes, or Wi-Fi doesn't start, it goes back to "
+                          "150 MHz until 'clocks sys' is given again\n");
     return true;
 }
 

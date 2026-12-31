@@ -1721,7 +1721,7 @@ static void capture_execute(shell_t *sh, void *arg) {
     const words_t *outer = sh->words;
     sh->words = l->w;
     if (!execute(sh, l->argc, l->w->v))
-        shell_printf(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
+        shell_eprintf(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
     sh->words = outer;
 }
 
@@ -2498,7 +2498,7 @@ static bool list_begin(shell_t *sh, char *cmd) {
         return false;
     const char *why = words_list_check(cmd);
     if (why) {
-        shell_printf(sh, "%s\n", why);
+        shell_eprintf(sh, "%s\n", why);
         line_wrong(sh);
         return false;
     }
@@ -2575,7 +2575,7 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
     const char *no = list ? list_job_refused(sh, rest ? rest : cmd, rest, said, sizeof(said))
                           : rest ? words_unsupported(rest) : NULL;  // said before the password is asked
     if (no) {
-        shell_printf(sh, "%s\n", no);
+        shell_eprintf(sh, "%s\n", no);
         line_wrong(sh);
         return;
     }
@@ -2631,7 +2631,7 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         why = line_expand(sh, &w, &argc, &sh->glob_line, &by_pattern);
     if (why) {                              // nothing runs
         if (*why)
-            shell_printf(sh, "%s\n", why);
+            shell_eprintf(sh, "%s\n", why);
         if (wrong)
             line_wrong(sh);
         else
@@ -2642,9 +2642,9 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         log_names(sh, &w);
     fileform_rewrite(&w, &argc);            // `head 5 <file>`: `cat <file> | head 5` (#715)
     if (!argc) {
-        shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
-                         "or <command> > <path>%s\n", background ? ", then & to run it in the "
-                                                                    "background" : "");
+        shell_eprintf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
+                          "or <command> > <path>%s\n", background ? ", then & to run it in the "
+                                                                     "background" : "");
         line_wrong(sh);
         return;
     }

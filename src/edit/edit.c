@@ -390,17 +390,17 @@ static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *e
     if (err == FS_NOENT && quiet_missing)
         return true;                        // a new file
     if (err != FS_OK) {
-        shell_printf(sh, "edit: %s: %s\n", path, fs_strerror(err));
+        shell_eprintf(sh, "edit: %s: %s\n", path, fs_strerror(err));
         return false;
     }
     if (dir) {
-        shell_printf(sh, "edit: %s: is a directory\n", path);
+        shell_eprintf(sh, "edit: %s: is a directory\n", path);
         return false;
     }
     // Sizes are 64 bits: compared before the narrowing, so 4 GB + n doesn't pass as n.
     if (fsize > (uint64_t)editor_max_text()) {
-        shell_printf(sh, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
-                     (unsigned long long)(fsize / 1024), (unsigned)(editor_max_text() / 1024));
+        shell_eprintf(sh, "edit: %s: too big to edit (%llu KB, %u KB at most)\n", path,
+                      (unsigned long long)(fsize / 1024), (unsigned)(editor_max_text() / 1024));
         return false;
     }
     *size = (size_t)fsize;
@@ -411,7 +411,7 @@ static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *e
 static __attribute__((noinline)) void refuse(shell_t *sh, const char *path,
                                             const fsedit_why_t *why) {
     char words[128];
-    shell_printf(sh, "edit: %s: %s\n", path, fsedit_why_text(why, words, sizeof(words)));
+    shell_eprintf(sh, "edit: %s: %s\n", path, fsedit_why_text(why, words, sizeof(words)));
 }
 
 // Open the editor on `size` bytes read from `path` (0 bytes and no path: a new file), straight
@@ -432,7 +432,7 @@ static bool read_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *path, siz
         fs_err_t err = fs_open(&e->file, files_cred(sh), path, FS_O_READ);
         if (err == FS_OK && fs_size(&e->file) != size) {    // grown since stat_file() (SFTP, HTTP)
             fs_close(&e->file);
-            shell_printf(sh, "edit: %s: changed while opening, try again\n", path);
+            shell_eprintf(sh, "edit: %s: changed while opening, try again\n", path);
             return false;
         }
         if (err == FS_OK) {
@@ -440,7 +440,7 @@ static bool read_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *path, siz
             fs_close(&e->file);
         }
         if (err != FS_OK || got != size) {
-            shell_printf(sh, "edit: %s: %s\n", path, err != FS_OK ? fs_strerror(err) : "short read");
+            shell_eprintf(sh, "edit: %s: %s\n", path, err != FS_OK ? fs_strerror(err) : "short read");
             return false;
         }
     }
@@ -452,11 +452,11 @@ static bool read_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *path, siz
 // caller's to free.
 static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
     if (!path_resolve(sh->cwd, file, e->path, sizeof(e->path))) {
-        shell_printf(sh, "path too long\n");
+        shell_eprintf(sh, "path too long\n");
         return false;
     }
     if (strlen(e->path) + sizeof(TMP_SUFFIX) > PATH_LEN) {
-        shell_printf(sh, "edit: path too long\n");
+        shell_eprintf(sh, "edit: path too long\n");
         return false;
     }
     bool exists;
@@ -465,13 +465,13 @@ static bool open_file(shell_t *sh, edit_t *e, fsedit_t *v, const char *file) {
         return false;
     fs_err_t walk = asdir_dots(files_cred(sh), sh->cwd, file);
     if (walk != FS_OK) {
-        shell_printf(sh, "edit: %s\n", fs_strerror(walk));
+        shell_eprintf(sh, "edit: %s\n", fs_strerror(walk));
         return false;
     }
     if (!stat_file(sh, e->path, true, &exists, &size))
         return false;
     if (path_names_dir(file)) {             // `edit x/`: no file is opened or made by that name
-        shell_printf(sh, "edit: %s\n", fs_strerror(exists ? FS_NOTDIR : FS_ISDIR));
+        shell_eprintf(sh, "edit: %s\n", fs_strerror(exists ? FS_NOTDIR : FS_ISDIR));
         return false;
     }
     e->card = files_card();
@@ -564,7 +564,7 @@ static void session_drop(edit_t *e, fsedit_t *v) {
 
 void edit_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
-        shell_printf(sh, "usage: edit <file>\n");
+        shell_eprintf(sh, "usage: edit <file>\n");
         shell_job_misused(sh);
         return;
     }
@@ -579,13 +579,15 @@ void edit_command(shell_t *sh, int argc, char **argv) {
     edit_t *e;
     fsedit_t *v;
     if (!h || !session_new(&e, &v)) {
-        shell_printf(sh, "edit: out of memory\n");
+        shell_eprintf(sh, "edit: out of memory\n");
+        shell_job_failed(sh);
         fshost_discard(h);
         return;
     }
     if (open_file(sh, e, v, argv[1])) {
         fsedit_run(v, h, sh);
     } else {
+        shell_job_failed(sh);
         session_drop(e, v);
         fshost_discard(h);
     }

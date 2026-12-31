@@ -290,7 +290,7 @@ void shell_printf(shell_t *sh, const char *fmt, ...) {
     size_t n = strlen(shown);
     snprintf(shown + n, sizeof(shown) - n, "%s", line);
 }
-static char told[512];                  // the last error
+static char told[1024];                 // the messages
 void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     (void)sh;
     va_list ap;
@@ -299,7 +299,8 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     trace("    shell| %s", line);
     va_end(ap);
-    snprintf(told, sizeof(told), "%s", line);
+    size_t n = strlen(told);
+    snprintf(told + n, sizeof(told) - n, "%s", line);
 }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 static void (*while_asked)(void);       // what happens while the question waits
@@ -1426,7 +1427,7 @@ TEST(a_question_leaves_the_card_to_others) {
 TEST(a_question_answered_no_starts_nothing) {
     ask_first(NULL, true);
     CHECK_EQ(prepares, 1);
-    CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    CHECK(job_step == NULL && strstr(told, "not tried") != NULL);
     CHECK_EQ(line_failed, 1);
     take_and_give();
     CHECK(taken_while_asked);
@@ -1435,7 +1436,7 @@ TEST(a_question_whose_session_ends) {
     session_ends = true;                        // Ctrl-C as well
     ask_first(NULL, false);
     session_ends = false;
-    CHECK(job_step == NULL && strstr(shown, "not tried") != NULL);
+    CHECK(job_step == NULL && strstr(told, "not tried") != NULL);
     CHECK_EQ(line_failed, 1);
     take_and_give();
     CHECK(taken_while_asked);
