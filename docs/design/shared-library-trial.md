@@ -308,8 +308,9 @@ code, and the Pico 2 W.
 - 2026-12-30: the order. Optimisations, a program's own code, then the library.
 - 2026-12-31: **the shared C library is built,** not only tried, though it saves no memory with few programs: "Lets commit to it now, I plan on running more concurrent programs and it will pay off then."
 - 2026-12-31: the files are FDPIC from the start, also for a program's own code.
+- 2026-12-31: a shared part counts toward nobody's `-m` (shared-code.md §9), and a command shows what is loaded and who uses it (§10 there).
 
-**Open:** the limits in §9. Whose memory limit a shared part counts against: shared-code.md §9. How many programs are to run at once: §11.
+**Open:** the limits in §9. The form of that command. How many programs are to run at once: §11.
 
 ## 11. More than four at once
 
