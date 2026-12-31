@@ -2009,7 +2009,7 @@ is used once.
 **Cost estimate:** text about +5 KB (the march, the hash steps, the split of `sd check`), bss
 under 100 bytes (the boot-time hash copy, the armed test faults). While `health full` runs: the
 RAM test's blocks (free heap down to 96 KB, for a fraction of a second), about 200 bytes for
-the hash, and `sd check`'s 7 KB plus its 4 to 16 KB window and the card's 7.5 KB layer.
+the hash, and `sd check`'s 7 KB plus its 4 to 16 KB window and the card's 7.5 KB layer (5.5 on the Pico 2 W).
 
 #### Decisions on review
 

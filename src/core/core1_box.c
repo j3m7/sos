@@ -275,12 +275,23 @@ void CORE1_FAST(box_doubles_in)(const uint32_t *from) {
                    "mcrr p4, #0, r2, r3, c2\n" : : "r"(from) : "r2", "r3");
 }
 
+bool box_faults_ok(void) {
+    return !(m33_hw->aircr & M33_AIRCR_BFHFNMINS_BITS);
+}
+
 void box_switch_init(bool doubles) {
     current = going = NULL;
     // Both cores use one vector table; core 0 makes no supervisor call.
     exception_handler_t was = exception_get_vtable_handler(SVCALL_EXCEPTION);
     if (was != svc_entry)
         exception_set_exclusive_handler(SVCALL_EXCEPTION, svc_entry);
+
+    // A call comes before every interrupt, as after a reset: none finds a program half way out. And faults are
+    // the Secure state's, as after a reset: with BFHFNMINS the handler would be another one. box_faults_ok() looks
+    // whether that holds. The two bits that act when a 1 is written stay 0.
+    m33_hw->shpr[1] &= ~0xff000000u;      // SHPR2: the whole byte, the SDK's name for it has three of the four bits
+    m33_hw->aircr = (m33_hw->aircr & ~(M33_AIRCR_VECTKEY_BITS | M33_AIRCR_BFHFNMINS_BITS | M33_AIRCR_SYSRESETREQ_BITS |
+                                       M33_AIRCR_VECTCLRACTIVE_BITS)) | 0x05fau << M33_AIRCR_VECTKEY_LSB;
 
     // 01: privileged code only. GPIO (0), the double coprocessor (4), redundancy (7).
     uint32_t cp = m33_hw->cpacr;
@@ -296,8 +307,8 @@ void box_switch_init(bool doubles) {
 
     // The floating point registers go into the frame at once: a late write could land in memory that
     // is no longer the program's. And cleared on the way back from an interrupt that used them, which the
-    // program could read its values in.
-    m33_hw->fpccr = (m33_hw->fpccr | M33_FPCCR_ASPEN_BITS | M33_FPCCR_CLRONRET_BITS) & ~M33_FPCCR_LSPEN_BITS;
+    // program could read its values in. TS off: the frame has room for s0 to s15 alone, as box_frame() counts it.
+    m33_hw->fpccr = (m33_hw->fpccr | M33_FPCCR_ASPEN_BITS | M33_FPCCR_CLRONRET_BITS) & ~(M33_FPCCR_LSPEN_BITS | M33_FPCCR_TS_BITS);
 
     // Non-secure: an MPU with no region and no default map, and unprivileged. The first instruction
     // fetched in that state faults.

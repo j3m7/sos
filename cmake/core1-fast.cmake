@@ -12,7 +12,7 @@ set(flash_core1_turns first ended put_on_stack core1_place_pause core1_place_use
 set(flash_core1_user call tick_done leave core1_user_end_text core1_user_now core1_user_sleep core1_user_line core1_user_wake
     core1_user_ask core1_user_room core1_user_table core1_user_stack_peak core1_user_entry core1_user_priv core1_user_vars core1_user_var statics_of run tick_enter wait_for_line stack_of span)
 set(flash_core1_box ring_entry box_leave rung box_ring_init box_ring_listen box_ring box_ring_own box_doubles box_doubles_new
-    box_switch_init)
+    box_faults_ok box_switch_init)
 set(flash_core1_box_frame)
 
 function(fail why)

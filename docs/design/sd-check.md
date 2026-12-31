@@ -371,7 +371,7 @@ are covered in `ceil(count / 8W)` passes:
   passes, 4 KB means 32. The checker's own state (`sizeof(fsck_t)`, 16.6 KB on the board since #999,
   6.6 KB before) holds the directory stack (64 levels × 28 bytes), the sector buffers, two name
   buffers (255 UTF-16 characters each), the repeated-name check's 10.3 KB (§5), exFAT's entry set
-  reader, the path and the report line. The encryption layer's 7.5 KB is allocated by `detect()` as
+  reader, the path and the report line. The encryption layer's 7.5 KB (5.5 on the Pico 2 W) is allocated by `detect()` as
   for any mount.
 - **Time:** each pass reads every directory and every FAT sector that a chain passes through,
   plus its window's share of the FAT or bitmap. A NoFatChain exFAT file costs no FAT reads, and
