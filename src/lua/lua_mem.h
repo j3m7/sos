@@ -28,6 +28,12 @@
 #define LUA_ARENA 0
 #endif
 #endif
+// Float conversions on a state of the script's own (lua_fp.h): on a board. A host build uses its C library.
+#if LUA_ARENA || defined(PICO_ON_DEVICE)
+#define LUA_FP 1
+#else
+#define LUA_FP 0
+#endif
 
 // The shared heap's free bytes are read again after the script has grown by this much since the
 // last look. heap_free() is mallinfo(), which walks malloc's free lists under its lock: too slow

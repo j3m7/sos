@@ -154,15 +154,9 @@ list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
 # number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
 # and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
 # (lua_numbertocstring), so it writes what tostring does.
-# On the Plus 2 W it runs on a state and memory of the script's own (src/lua/lua_fp.h,
-# docs/design/lua-arena.md §5.3): core 1 stays out of the heap core 0 uses.
-if (SOS_BOARD_FAMILY STREQUAL "plus2")
-    set(SOS_LUA_SNPRINTF sos_lua_snprintf)
-else()
-    set(SOS_LUA_SNPRINTF __real_snprintf)
-endif()
+# It runs on a state of the script's own (src/lua/lua_fp.h, docs/design/lua-arena.md §5.3).
 set_source_files_properties(${LUA_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=${SOS_LUA_SNPRINTF}")
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=sos_lua_snprintf")
 # lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
 # stop check's tick (#1431, lua_port.h).
 set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
@@ -665,6 +659,8 @@ set(SOS_SOURCES_LUA
 )
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     list(APPEND SOS_SOURCES_LUA src/lua/lua_fp.c src/lua/lua_fp_pool.c)
+else()
+    list(APPEND SOS_SOURCES_LUA src/lua/lua_fp_heap.c)
 endif()
 # HTTPD: the web server (docs/design/httpd.md).
 set(SOS_SOURCES_HTTPD
@@ -964,11 +960,14 @@ if (SOS_HAVE_FILES)
     target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 endif()
 # The C library's allocator and errno, for the float conversions Lua makes on core 1 with a state of
-# its own (src/lua/lua_fp.c); every other call goes on to the library.
-if (SOS_FEATURE_LUA AND SOS_BOARD_FAMILY STREQUAL "plus2")
-    foreach(sym _malloc_r _calloc_r _realloc_r _free_r __errno)
+# its own (src/lua/lua_fp.h); every other call goes on to the library.
+if (SOS_FEATURE_LUA)
+    foreach(sym _malloc_r _calloc_r _realloc_r _free_r)
         target_link_options(sos PRIVATE -Wl,--wrap=${sym})
     endforeach()
+    if (SOS_BOARD_FAMILY STREQUAL "plus2")
+        target_link_options(sos PRIVATE -Wl,--wrap=__errno)
+    endif()
 endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
@@ -1173,6 +1172,13 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
+# Test builds only: -DSOS_SAMPLER=ON adds `sample`, which notes by a timer where both cores are, for
+# finding the hot code (docs/design/code-placement.md §3).
+option(SOS_SAMPLER "TEST ONLY: add the sample command, a profile of both cores" OFF)
+if (SOS_SAMPLER AND NOT SOS_TEST_COMMANDS)
+    message(FATAL_ERROR "SOS_SAMPLER needs SOS_TEST_COMMANDS=ON (test builds only)")
+endif()
+
 # `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
@@ -1249,6 +1255,12 @@ if (SOS_TEST_COMMANDS)
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
+    endif()
+    if (SOS_SAMPLER)
+        target_sources(sos PRIVATE src/core/pcsample.c)
+        set_source_files_properties(src/core/pcsample.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+        target_compile_definitions(sos PRIVATE SOS_SAMPLER=1)
+        message(STATUS "SOS: this image has `sample`, the profile of both cores (SOS_SAMPLER)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
@@ -1362,6 +1374,7 @@ if (SOS_STACK_PROTECTOR)
         src/core/polltime.c src/shell/core1_cmd.c               # SOS_TEST_COMMANDS
         src/files/sdfault.c src/core/k1time.c                   # SOS_TEST_COMMANDS
         src/core/psramtest.c src/core/psramtest_board.c         # SOS_PSRAM_TEST
+        src/core/pcsample.c                                     # SOS_SAMPLER
         src/native/box_check.c                                  # with SOS_FEATURE_NATIVE, and in test builds
         ${SOS_PERMANENT_SOURCES}                                # SOS_PERMANENT_COMMANDS
         src/core/rootburn_board.c                               # SOS_BURN_IMAGE

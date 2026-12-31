@@ -1877,14 +1877,25 @@ static void run_job(void) {
     script_job_end(ok, mem.peak, (uint32_t)((script_now_us() - t0) / 1000));
 }
 
+#if LUA_FP && !LUA_ARENA
+void lua_fp_no_memory(void) {
+    lua_State *L = running_L;
+    if (L)
+        luaL_error(L, "not enough memory");
+    panic("no memory for a number, outside a script");
+}
+#endif
+
 static void lua_entry(void *arg) {
     (void)arg;
-#if LUA_ARENA
+#if LUA_FP
     lua_fp_begin(lua_mem_fp(script_job.mem));
 #endif
     run_job();
 #if LUA_ARENA
     script_left.fp_peak = (uint32_t)lua_fp_peak();
+#endif
+#if LUA_FP
     lua_fp_end();
 #endif
 }

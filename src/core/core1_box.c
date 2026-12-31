@@ -167,7 +167,8 @@ box_back_t __attribute__((naked, noinline, no_instrument_function)) CORE1_FAST(b
 // --- the ring ----------------------------------------------------------------------------------------
 //
 // A doorbell, the chip's interrupt from one core to the other. It has the priority of all others, so it never
-// comes in the middle of one, and what it finds is the program or the runner.
+// comes in the middle of one (but for a test build's sampler, which only reads), and what it finds is the
+// program or the runner.
 
 static int bell = -1;                   // box_ring_init()'s
 

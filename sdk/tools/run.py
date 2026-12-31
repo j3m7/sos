@@ -44,12 +44,14 @@ SHIM = r"""
 // The arena's image, and what the start needs: entry, table, heap, stack_low, stack_top. NULL, or why not.
 const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at, uint32_t size, uint32_t args,
                  uint32_t out[6]) {
-    const char *why = "short";
-    if (len < LOAD_HEAD) return why;
-    uint32_t arch = load_arch_at(file, len, &why);
-    if (!arch) return why;
+    const char *why;
+    uint8_t head[LOAD_HEAD] = { 0 }, more[LOAD_MORE] = { 0 };
+    memcpy(head, file, len < sizeof head ? len : sizeof head);
+    uint32_t n, from = load_more_at(head, len, &n, &why);
+    if (!from) return why;
+    memcpy(more, file + from, n);
     load_t l;
-    why = load_layout(&l, file, file + arch, len, (core1_span_t){ at, at + size }, 512, args);
+    why = load_layout(&l, head, more, len, (core1_span_t){ at, at + size }, 512, args);
     if (why) return why;
     memset(arena, 0, size);
     for (int i = 0; i < LOAD_PIECES; i++)
@@ -67,7 +69,7 @@ def loader(sos):
     d = tempfile.mkdtemp()
     with open(f"{d}/shim.c", "w") as f:
         f.write(SHIM)
-    src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
+    src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
     subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-I{sos}/src", f"{d}/shim.c",
                     *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
     lib = C.CDLL(f"{d}/shim.so")
