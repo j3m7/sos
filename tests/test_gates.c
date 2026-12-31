@@ -286,7 +286,8 @@ static const flags_t expected_flags[] = {
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
     {"shell/complete.c", 4, 3, 0},                  // + root's words after `sudo`
-    {"shell/shell_core.c", 5, 8, 5},                // + shell_dispatch()
+    {"shell/shell_core.c", 6, 8, 6},                // + shell_dispatch(); `sudo a && b &` is looked at before the
+                                                    // password, as root's: every part is checked again as it runs
 };
 
 TEST(every_flagged_word_is_accounted_for) {
