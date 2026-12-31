@@ -284,7 +284,7 @@ void box_switch_init(bool doubles) {
 
     // A call comes before every interrupt, as after a reset: none finds a program half way out. And faults are
     // the Secure state's, which nothing changes: with BFHFNMINS the handler would be another one.
-    m33_hw->shpr[1] &= ~M33_SHPR2_PRI_11_3_BITS;   // SHPR2
+    m33_hw->shpr[1] &= ~0xff000000u;      // SHPR2: the whole byte, the SDK's name for it has three of the four bits
     if (m33_hw->aircr & M33_AIRCR_BFHFNMINS_BITS)
         panic("faults go to the Non-secure state");
 
