@@ -208,7 +208,13 @@ How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and P
 | strings | 276 ms | 299 ms | +8 % |
 | calls of functions (fib) | 70 ms | 80 ms | +14 % |
 
-The stack is what C code uses, not Lua's own calls, which are in the arena. So it shows where C and Lua call each other: a little in a sort, much only when they are nested deep.
+**Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
+
+- a loop with `string.find()` or `gmatch()` in place of a `gsub()` whose function calls `gsub()` again: nothing is nested, whatever memory the stack is in
+- starting it again when more SRAM is free, for example with fewer SSH sessions open
+- `lua -s`, which always has the stack in SRAM, if 64 KB are enough for the script
+
+64 KB as the threshold stays (the sequencer for the user, 2026-12-30).
 
 **PSRAM:** 7.99 MB in one piece. A script has 2 MB by default, so three fit, and the fourth needs a smaller `-m`. The arena's size and the default don't change.
 

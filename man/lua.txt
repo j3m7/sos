@@ -18,8 +18,9 @@ DESCRIPTION
     On a Pico Plus 2 W core 1's own stack is 12 KB, and each script brings
     one of 32 KB: the interpreter runs without the processor's privilege
     there, with only its own memory to write. When the heap is short that
-    stack is in PSRAM, so the script starts all the same but runs slower;
-    'ps' says "slow stack" then. With -s it is always in the heap.
+    stack is in PSRAM, so the script starts all the same but runs slower,
+    mostly by 1 to 8 %; 'ps' says "slow stack" then. With -s it is always in
+    the heap.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
