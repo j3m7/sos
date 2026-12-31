@@ -203,6 +203,23 @@ TEST(a_command_whose_output_was_cut_fails) {
     CHECK_EQ(sessions[0].exit_status, SHELL_FAILED);
 }
 
+TEST(a_commands_messages_go_apart) {
+    reset();
+    ssh_shell_t *s = login_exec(0, "cat big");
+    stub_err_written = 0;
+    s->sh.io->write(s->sh.ctx, "whole", 5);
+    CHECK_EQ(stub_err_written, 0);
+    s->sh.io->write_err(s->sh.ctx, "no", 2);
+    CHECK_EQ(stub_err_written, 2);
+    CHECK_EQ(session_poll_output[0], 7u);       // both of the pass's budget
+    CHECK(!sessions[0].output_lost);
+    stub_err_full = true;
+    s->sh.io->write_err(s->sh.ctx, "no", 2);
+    stub_err_full = false;
+    CHECK(sessions[0].output_lost);
+    CHECK(!session_io.write_err);               // a login has one stream
+}
+
 // A command has ended, and its client still passes the output on: who else ends that wait.
 static void waiting(unsigned slot) {
     login_exec(slot, "cat big");
@@ -581,6 +598,7 @@ int main(void) {
     RUN(a_command_ends_its_session_with_its_status);
     RUN(exit_keeps_the_status_before_it);
     RUN(a_command_whose_output_was_cut_fails);
+    RUN(a_commands_messages_go_apart);
     RUN(the_wait_for_a_reader_is_ended_by_others);
     RUN(a_logout_waits_for_the_reader_of_piped_lines_only);
     RUN(a_restart_ends_a_command_without_a_note);

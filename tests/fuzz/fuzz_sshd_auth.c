@@ -117,6 +117,13 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
     (void)ss; (void)buf;
     return length;
 }
+static int stub_err_written;            // bytes said as messages
+static bool stub_err_full;
+int ssh_session_write_err(ssh_session_t *ss, const char *buf, int length) {
+    (void)ss; (void)buf;
+    stub_err_written += length;
+    return stub_err_full ? 0 : length;
+}
 int ssh_session_write_space(ssh_session_t *ss) { (void)ss; return 1024; }
 bool ssh_session_output_backlog(ssh_session_t *ss) { (void)ss; return false; }
 bool ssh_session_input_ready(const ssh_session_t *ss) { (void)ss; return false; }

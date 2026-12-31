@@ -15203,8 +15203,9 @@ static const shell_io_t io_exec = {
 };
 
 // The status of `line`, run as a command given to ssh; 999: it hasn't ended.
+static const shell_io_t *exec_io = &io_exec;
 static unsigned exec_line(const char *line) {
-    start(&io_exec);
+    start(exec_io);
     fake.in = "";
     shell_exec(&sh, line);
     unsigned status;
@@ -15265,6 +15266,41 @@ TEST(exec_adds_no_newline) {
     CHECK_OUT("abcdefg");
     CHECK_EQ(exec_line("gen 3 ; gen 2"), SHELL_OK);
     CHECK_OUT("abcab");
+}
+
+// The same with messages apart, as sshd.c's channel for it has them.
+static char apart[1024];
+static size_t apart_len;
+static void fake_write_err(void *ctx, const char *buf, int len) {
+    (void)ctx;
+    CHECK(apart_len + (size_t)len < sizeof(apart));
+    memcpy(apart + apart_len, buf, (size_t)len);
+    apart_len += (size_t)len;
+    apart[apart_len] = '\0';
+}
+static const shell_io_t io_apart = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .write_err = fake_write_err, .logout = fake_logout,
+    .columns = no_terminal, .unattended = true, .plain = true,
+};
+#define APART(line, status, out, err) do {  \
+        apart_len = 0;                      \
+        apart[0] = '\0';                    \
+        exec_io = &io_apart;                \
+        CHECK_EQ(exec_line(line), status);  \
+        exec_io = &io_exec;                 \
+        CHECK_OUT(out);                     \
+        CHECK(!strcmp(apart, err));         \
+    } while (0)
+
+TEST(exec_has_messages_apart) {
+    APART("hello", SHELL_OK, "<hello>\n", "");
+    APART("fails", SHELL_FAILED, "", "fails: no\n");
+    APART("fails || hello", SHELL_OK, "<hello>\n", "fails: no\n");
+    APART("hello ; fails ; hello", SHELL_OK, "<hello>\n<hello>\n", "fails: no\n");
+    APART("nosuch", SHELL_NO_COMMAND, "", "nosuch: unknown command (try 'help')\n");
+    APART("ask", SHELL_FAILED, "before the question\nanswered <(cancelled)>\n", "needs a terminal: use ssh -t\n");
+    APART("job &", SHELL_MISUSED, "", "&: a background job would end with this connection: run it without &\n");
+    APART("hello", SHELL_OK, "<hello>\n", "");
 }
 
 TEST(exec_logs_out) {
@@ -15946,6 +15982,7 @@ TEST_MAIN(
     RUN(exec_gives_the_lines_status);
     RUN(exec_refuses_what_needs_a_terminal);
     RUN(exec_adds_no_newline);
+    RUN(exec_has_messages_apart);
     RUN(exec_logs_out);
     RUN(exec_passes_more_through);
     RUN(exec_takes_one_line_of_a_lines_length);

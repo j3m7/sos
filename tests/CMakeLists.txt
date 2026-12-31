@@ -3529,6 +3529,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_write_wait test_sshd_write_wait.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_write_wait PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_write_wait COMMAND test_sshd_write_wait)
+    # A command's messages on SSH's second stream (docs/design/ssh-exec.md).
+    add_executable(test_sshd_err test_sshd_err.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_err PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_err COMMAND test_sshd_err)
     # The poll flags a session only while a send is stalled (#1225): idle sessions get no work.
     add_executable(test_sshd_poll test_sshd_poll.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_poll PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3546,7 +3550,7 @@ if (TARGET wolfssh_host)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_wolfssh_psram
              test_sftp_readdir_wolfssh test_sftp_long_wolfssh test_sftp_no_memory
-             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
+             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_err test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
@@ -3845,7 +3849,7 @@ endforeach()
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
 foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
-          test_sftp_fs test_sshd_authlog test_sshd_write_wait
+          test_sftp_fs test_sshd_authlog test_sshd_write_wait test_sshd_err
           test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -3882,6 +3886,7 @@ target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_err PRIVATE stub_shell_waits.c)
 target_sources(test_sums PRIVATE stub_shell_waits.c)
 target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
