@@ -1751,7 +1751,8 @@ static void cancelled_format(const char *words, format_end_t end) {
     if (!job)
         return;
     core1_row_t r;                      // `ps`
-    CHECK(core1_row(0, &r) && r.id >= 100 && !r.uid && r.shell == &format_sh && r.line && !strncmp(r.what, "sd format, ", 11));
+    CHECK(core1_row(0, &r) && r.id >= 100 && !r.uid && r.shell == &format_sh && r.line && !strncmp(r.what, "sd format, ", 11) &&
+          !r.name_at && r.name_len == 9);
     const char *goes_on = card_job_kill(r.id);          // `kill`: not part way
     CHECK(goes_on && !strcmp(goes_on, "it can't be stopped part way") && !core1_task.stop);
     if (end == ENDED_ALREADY)

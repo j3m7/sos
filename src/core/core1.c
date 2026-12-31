@@ -644,6 +644,7 @@ bool core1_row(unsigned i, core1_row_t *r) {
         r->age_s = core1_task_seconds();
         r->cpu_us = (uint64_t)sampled_ms * 1000;
         snprintf(r->what, sizeof r->what, "%s", k->name);
+        core1_row_name(r, 0, strlen(r->what));
     }
     return k->row ? k->row(i, r) : !has_places(k);
 }

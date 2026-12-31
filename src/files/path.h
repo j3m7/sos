@@ -29,6 +29,8 @@ bool path_ends_in_dots(const char *path);
 
 // The last component of a normalized path ("" for "/").
 const char *path_basename(const char *path);
+// Where the last part of `path` begins, in a copy that kept its first `kept` bytes; `kept` if it isn't in there.
+size_t path_name_at(const char *path, size_t kept);
 
 // Append "/<name>" to the directory `dir` (absolute, normalized) in `out`; false if too long.
 bool path_join(const char *dir, const char *name, char *out, size_t n);

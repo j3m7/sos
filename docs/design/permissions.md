@@ -509,7 +509,7 @@ mount).
   *starter's* credential, in the one place every start goes through, before the script's
   own credential above is taken. Root starts a script that runs as "nobody" and passes.
 - **`kill <id>`** (`core1 stop` before) is for who started it, and root. **`ps`** (`core1` before) tells everyone
-  that something runs, whose it is and how busy it is; its path and arguments are for its starter and root
+  that something runs, its name, whose it is and how busy it is; its path and arguments are for its starter and root
   ([ps-kill.md](ps-kill.md) §4).
 - **`user del`**: the user's sessions end (as built) and their jobs with them; a Lua script
   and a mail session of theirs are stopped; their scheduled entries are removed; their

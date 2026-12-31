@@ -36,7 +36,9 @@ DESCRIPTION
             stack is in PSRAM too and it runs slower ('man lua').
     WHAT    A program's path, a script's path and arguments, or how far a card
             job has got; the first 95 bytes of a path. Only its user and root
-            see this; for others it is '-'.
+            see all of this. Others see the name alone: the last part of the
+            path, 'lua -e' without the code, 'sd check'. It is '-' when the
+            directories alone fill the 95 bytes.
 
     On a terminal WHAT is cut to what is left of the line, in a pipe it isn't:
 

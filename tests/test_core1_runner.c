@@ -273,6 +273,7 @@ TEST(the_list_of_what_runs) {
     CHECK(core1_row(0, &r));
     uint32_t first = r.id;
     CHECK(first >= 100 && !r.uid && !r.shell && !r.cpu_us && r.state == CORE1_ROW_RUNS && !strcmp(r.what, "native"));
+    CHECK(!r.name_at && r.name_len == 6);
     CHECK(!core1_row(1, &r));
     CHECK(core1_kill(first) && !core1_task.stop);   // this kind has no way to stop
     now += 3000000;

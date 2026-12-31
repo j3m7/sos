@@ -480,6 +480,7 @@ TEST(a_scripts_row) {
     core1_row_t r = {.state = CORE1_ROW_RUNS};
     CHECK(fake_core1_row(&r) && r.shell == &stub_sh && r.line && !r.cron && r.state == CORE1_ROW_RUNS);
     CHECK(r.mem_bytes && !strcmp(r.what, "lua -e x"));
+    CHECK(!r.name_at && r.name_len == 6);                       // others see "lua -e", not the code
     static const char prompt[] = "name: ";
     fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
     stub_shell_step();
@@ -495,7 +496,7 @@ TEST(a_scripts_row) {
     CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, 1000, "ann", &handle));
     r = (core1_row_t){0};
     CHECK(fake_core1_row(&r) && r.cron && !r.shell && !r.line && r.uid == 1000 && !strcmp(r.user, "ann"));
-    CHECK(!strcmp(r.what, "/f.lua"));
+    CHECK(!strcmp(r.what, "/f.lua") && r.name_at == 1 && r.name_len == 5);
     collect();
     start();                            // the next one isn't cron's
     CHECK(fake_core1_row(&r) && !r.cron && r.shell == &stub_sh);

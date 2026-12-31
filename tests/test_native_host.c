@@ -2534,7 +2534,7 @@ TEST(the_rows_of_two) {
     CHECK(r.id >= 100 && q.id == r.id + 1);
     CHECK(r.uid == sh.login_uid && !strcmp(r.user, "ann") && r.shell == &sh && r.line == &sh.cwd && !r.cron);
     CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == 2 * 1024 * 1024);
-    CHECK(!strcmp(r.what, "/prog"));
+    CHECK(!strcmp(r.what, "/prog") && r.name_at == 1 && r.name_len == 4);
     places[0].waiting = CORE1_WAIT_NONE;
     CHECK(row(0, &r) && r.state == CORE1_ROW_RUNS);
     places[0].waiting = CORE1_WAIT_SLEEP;
