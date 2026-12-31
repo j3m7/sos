@@ -10056,6 +10056,10 @@ TEST(sudo_is_refused_before_it_asks) {
         CHECK_HAS("is the session's own");
         CHECK(!sh.ask.fn);
     }
+    char kill[] = "kill", nine[] = "-9", job1[] = "%1", id[] = "104";
+    CHECK(sudo_session_word(3, (char *[]){kill, nine, job1, NULL}));    // seen when it starts, behind the password
+    CHECK(sudo_session_word(3, (char *[]){kill, id, job1, NULL}));
+    CHECK(!sudo_session_word(3, (char *[]){kill, nine, id, NULL}));
     clear_out();
     type("sudo kill 104\r");                    // by its number it is root's to stop
     CHECK_LACKS("is the session's own");
