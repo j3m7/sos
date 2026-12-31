@@ -17,8 +17,8 @@ Our own code here is under the GNU General Public License, version 3 or later, a
 Changed here: `stdio.c` (the digits of `%f` and `%g` come from `libc/fmt_float.c`, and `%e` was added; `fflush(NULL)`,
 `fclose()` and what a failed write leaves; precision, `%n`, `%a`, mode "x", `fseek()`, `ftell()`, `fmemopen()`,
 `setvbuf()`, `fwrite()` at a line's end, `dprintf()`, `fputc()`'s result, `getdelim()` without memory), `atoi.c` (bases that
-don't exist), `scanf.c` (`setbuf()`, `fgets()` with no room, streams in memory), `stdio.h` (the list of open streams), `stdlib.c`
-(`strtod` and `strtof` moved to `libc/strtod.c`; `exit()` flushes every stream; `itoa()`, `srandom()`, 32 `atexit()`
+don't exist), `scanf.c` (`setbuf()`, `fgets()` with no room, streams in memory; its `scanf()` family is in `scan.c`), `stdio.h` (the list of open streams), `stdlib.c`
+(`strtod`, `strtof`, `strtold` and `atof` moved to `libc/strtod.c`; `exit()` flushes every stream; `itoa()`, `srandom()`, 32 `atexit()`
 handlers), `limits.h` (`PATH_MAX`, `CHAR_MIN`, `CHAR_MAX`), `noos/malloc.c` (`realloc()` at the heap's end),
 `string.c` (`strrchr()`, `strerror()`), `stringc.c` (`strncpy()`, `strstr()`), `strings.c` (`strncasecmp`),
 `math_runtime.c` (`ilogb()`), `setjmp.h` (the size of `jmp_buf`; its code is `libc/setjmp.S`). Left out, because they
