@@ -289,7 +289,9 @@ static core1_user_end_t run(void (*entry)(void *), bool with_tick) {
     script->entry = core1_user_entry;
     script->arg = &user;
     script->stays = script->doubles = true;
+    script->stack = NUM(runner);
     script->state = CORE1_START;
+    core1_place_put(script);
     if (beside) {
         uint32_t *f = other_stack + 64 - 8;
         memset(f, 0, 32);
@@ -301,7 +303,9 @@ static core1_user_end_t run(void (*entry)(void *), bool with_tick) {
         table(&other->table, other_stack, sizeof other_stack, other_data, sizeof other_data);
         other->frames = (core1_span_t){NUM(other_stack), NUM(other_stack) + sizeof other_stack};
         other->entry = other_entry;
+        other->stack = NUM(runner) + CORE1_PLACE_STACK;
         other->state = CORE1_START;
+        core1_place_put(other);
     }
     core1_places_leave(false);
     script_over = false;

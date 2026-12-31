@@ -38,19 +38,22 @@ make_programs() {
     printf '.section .rodata.list,"a"\n.balign 4\n.global programs\nprograms:\n' | cat - "$out/programs.body" > "$out/programs.S"
 }
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays or programs>
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots or programs>
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
         more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" "-Wl,--wrap=box_doubles_new" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
         [ "$3" = script_end ] || more+=(-DBESIDE=1 -DCORE1_TURN_US=300u)
     elif [ "$3" = two_programs ]; then
-        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles")
+        more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles,--wrap=fault_contain")
     elif [ "$3" = several_programs ]; then
-        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles")
+        more=("$1/core1_turns.c" -DSEVERAL "-Wl,--wrap=box_doubles,--wrap=fault_contain")
         file=two_programs
     elif [ "$3" = one_that_stays ]; then
-        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles")
+        more=("$1/core1_turns.c" -DSEVERAL -DSTAYS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
+        file=two_programs
+    elif [ "$3" = slots ]; then
+        more=("$1/core1_turns.c" -DSEVERAL -DSLOTS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
         file=two_programs
     elif [ "$3" = programs ]; then
         make_programs
@@ -101,12 +104,12 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays programs; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,programs}.log
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs}.log
     exit $bad
     ;;
 repairs)
@@ -115,7 +118,7 @@ repairs)
     room() { while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done; }
     w() { room; without "$@" & jobs+=($!); }
     # First each image as it is, so that what follows says something.
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots; do
         room
         build_and_run "$root/src/core" "whole-$t" $t > "$out/whole-$t.log" 2>&1 || { echo "FAILS AS IT IS: $t"; exit 1; } & jobs+=($!)
     done
@@ -180,6 +183,15 @@ repairs)
     w the-time-from-nothing core1_turns.c $'p->used = 0;\n' ''
     w the-table-taken-back core1_turns.c $'core1_mpu_own();\n        ready = NULL;' ''
     w the-limit-lifted core1_turns.c $'"msr msplim, r0\\n"' ''
+    test=slots
+    w the-end-on-the-loops-stack core1_turns.c $'static void __attribute__((noreturn)) first(void) {' $'static void ended(core1_place_t *p);\nstatic void __attribute__((noreturn)) first(void) {' core1_turns.c '    p->over = true;' '    ended(p);'
+    w the-slot-last core1_turns.c $'    p->state = CORE1_DONE;\n' '' core1_turns.c $'    core1_wake();\n}' $'    p->state = CORE1_DONE;\n    core1_wake();\n}'
+    w the-time-before-the-end core1_turns.c $'    turn_is_over(p);\n    if (p->over)\n        ended(p);' $'    if (p->over)\n        ended(p);\n    turn_is_over(p);'
+    w the-last-turn-forgotten core1_turns.c $'    turn = NULL;\n    __dmb();' '    __dmb();'
+    w the-fault-handlers-bounds core1_turns.c 'fault_contain(NULL, 0, false, false, false);' ''
+    w the-bounds-of-the-one-that-goes-on core1_turns.c $'        fault_contain(NULL, 0, false, false, false);    // else they are another\'s, which goes on with them\n    }\n' $'    }\n    fault_contain(NULL, 0, false, false, false);\n'
+    w the-table-before-the-memory core1_turns.c $'    if (ready == p) {                   // its table goes' $'    if (0) {                   // its table goes'
+    w the-wake-after-the-end core1_turns.c $'    core1_wake();\n}' '}'
     }
     bad=0
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
