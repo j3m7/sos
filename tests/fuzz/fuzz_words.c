@@ -84,7 +84,7 @@ static void check_parts(const char *text) {
 // $?: in a block of exactly `size` bytes, against a scan of our own that puts two bytes no line has in its place.
 static void check_status(const char *line, size_t limit, size_t room, unsigned status) {
     const size_t len = strlen(line), size = len + 1 + room;
-    if (strpbrk(line, "\x01\x02"))
+    if (strpbrk(line, "\x01\x02") || strstr(line, "2>&$?"))     // (2>&1 then: the shell refuses its >& before that)
         return;
     char digits[8], *mark = strdup(line), quote = '\0';
     snprintf(digits, sizeof(digits), "%u", status);
