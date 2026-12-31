@@ -14,6 +14,8 @@
 #include "pico/platform.h"
 #ifdef SOS_TEST_COMMANDS
 #include "hardware/rcp.h"
+#include "hardware/structs/qmi.h"
+#include "pico/bootrom.h"
 #endif
 
 #include "core/core1_box.h"
@@ -436,6 +438,31 @@ void fault_test_rcp(void) {
     __isb();
     rcp_iequal(1, 2);
     busy_wait_at_least_cycles(1000);
+}
+
+// The flash as in the middle of an erase (the SDK's flash_range_erase()), without one: after the ROM's
+// calls it could still be read, only slowly; in direct mode a read of it is a bus fault.
+void __attribute__((noreturn)) __no_inline_not_in_flash_func(fault_test_flash_off)(bool nmi) {
+    rom_connect_internal_flash_fn connect =
+        (rom_connect_internal_flash_fn)rom_func_lookup_inline(ROM_FUNC_CONNECT_INTERNAL_FLASH);
+    rom_flash_exit_xip_fn exit_xip = (rom_flash_exit_xip_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_EXIT_XIP);
+    rom_flash_flush_cache_fn flush =
+        (rom_flash_flush_cache_fn)rom_func_lookup_inline(ROM_FUNC_FLASH_FLUSH_CACHE);
+    m33_hw->cpacr |= M33_CPACR_CP7_BITS;
+    __dsb();
+    __isb();
+    connect();
+    exit_xip();
+    flush();                            // else what the cache has could still be read
+    qmi_hw->direct_csr |= QMI_DIRECT_CSR_EN_BITS;
+    while (qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS)
+        ;
+    if (nmi)
+        rcp_iequal(1, 2);
+    else
+        (void)*(const volatile uint32_t *)XIP_BASE;
+    for (;;)                            // nothing came of it: the watchdog's, with no record
+        ;
 }
 #endif
 
