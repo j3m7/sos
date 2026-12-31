@@ -850,7 +850,7 @@ TEST(how_it_ends) {
         { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
         { NATIVE_DAMAGED, 0, "native: /prog: the program file is damaged\n" },
         { NATIVE_BAD_STACK, 0, "native: /prog: a call from a stack that isn't its own\n" },
-        { NATIVE_BAD_CHIP, 0, "native: /prog: core 1's SAU lets Non-secure code out of the boot ROM: not started\n" },
+        { NATIVE_BAD_CHIP, 0, "native: /prog: core 1's security settings aren't as SOS expects: not started\n" },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         fresh();

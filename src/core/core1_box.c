@@ -275,6 +275,10 @@ void CORE1_FAST(box_doubles_in)(const uint32_t *from) {
                    "mcrr p4, #0, r2, r3, c2\n" : : "r"(from) : "r2", "r3");
 }
 
+bool box_faults_ok(void) {
+    return !(m33_hw->aircr & M33_AIRCR_BFHFNMINS_BITS);
+}
+
 void box_switch_init(bool doubles) {
     current = going = NULL;
     // Both cores use one vector table; core 0 makes no supervisor call.
@@ -283,10 +287,9 @@ void box_switch_init(bool doubles) {
         exception_set_exclusive_handler(SVCALL_EXCEPTION, svc_entry);
 
     // A call comes before every interrupt, as after a reset: none finds a program half way out. And faults are
-    // the Secure state's, which nothing changes: with BFHFNMINS the handler would be another one.
+    // the Secure state's: with BFHFNMINS the handler would be another one. box_faults_ok() looks whether that holds.
     m33_hw->shpr[1] &= ~0xff000000u;      // SHPR2: the whole byte, the SDK's name for it has three of the four bits
-    if (m33_hw->aircr & M33_AIRCR_BFHFNMINS_BITS)
-        panic("faults go to the Non-secure state");
+    m33_hw->aircr = (m33_hw->aircr & ~(M33_AIRCR_VECTKEY_BITS | M33_AIRCR_BFHFNMINS_BITS)) | 0x05fau << M33_AIRCR_VECTKEY_LSB;
 
     // 01: privileged code only. GPIO (0), the double coprocessor (4), redundancy (7).
     uint32_t cp = m33_hw->cpacr;

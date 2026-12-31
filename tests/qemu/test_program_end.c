@@ -464,7 +464,10 @@ int tests(void) {
     fault_contain(stack, sizeof stack, true, true, true);
     box_ring_init();
     box_ring_listen();
+    m33_hw->aircr = 0x05fau << M33_AIRCR_VECTKEY_LSB | M33_AIRCR_BFHFNMINS_BITS;       // somebody's
+    CHECK(!box_faults_ok());
     box_switch_init(false);
+    CHECK(box_faults_ok());
     __asm volatile("msr msplim, %0" : : "r"(NUM(stack) + sizeof stack));   // any limit below, to see it kept
     good_runs();
     faults();
