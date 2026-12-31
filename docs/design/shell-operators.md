@@ -1,6 +1,6 @@
 # `&&`, `||`, `;` and `2>`: design note
 
-Status (2026-12-30): **approved; steps 1 and 2 are built** (`grep`'s part of step 1 follows). Elsewhere than at the prompt a line
+Status (2026-12-30): **approved; steps 1 and 2 are built**. Elsewhere than at the prompt a line
 with one of these is still refused and nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
 
 ## 1. What a line does

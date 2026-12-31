@@ -4262,7 +4262,7 @@ TEST(pipe_stage_that_does_not_parse_runs_nothing) {
     start(&io_plain);
     type("x | grep\r");
     CHECK_EQ(n_executed, 0);
-    CHECK_OUT("x | grep\nusage: <command> | grep [-v] [-i] [-n] <text>\nsos> ");
+    CHECK_OUT("x | grep\nusage: <command> | grep [-vinq] <text>\nsos> ");
     clear_out();
     type("job | head x | more\r");
     CHECK_EQ(n_executed, 0);
@@ -6669,7 +6669,7 @@ TEST(tab_completes_pipeline_stages_and_their_options) {
     type("cat docs/x | gr\t");                       // after a path command too
     CHECK(line_is("cat docs/x | grep "));
     type("-\t\t");
-    CHECK(strstr(fake.out, "-i  -n  -v") != NULL);
+    CHECK(strstr(fake.out, "-i  -n  -q  -v") != NULL);
     type("v\t");
     CHECK(line_is("cat docs/x | grep -v "));
     type("fox | w\t");
@@ -7285,7 +7285,7 @@ TEST(tab_matches_earlier_words_de_quoted) {
     CHECK(line_is("ti\\mectl s\"y\"nc "));
     start(&io_plain);
     type("ls | \"grep\" -\t\t");
-    CHECK(strstr(fake.out, "-i  -n  -v") != NULL);
+    CHECK(strstr(fake.out, "-i  -n  -q  -v") != NULL);
     start(&io_plain);
     type("\"ti me\" \t");                            // not a command
     CHECK_OUT("\"ti me\" \a");
@@ -11537,7 +11537,7 @@ TEST(kill_stops_a_background_job) {
 TEST(script_line_keeps_its_stages_while_the_foreground_asks) {
     start(&io_plain);
     ff_reset();
-    ff_put("/s", "job\ngen 60 | grep nothing-matches\nsay counted | wc\n");
+    ff_put("/s", "job\n-gen 60 | grep nothing-matches\nsay counted | wc\n");
     job_steps = 6;                              // line 1 runs for a few passes
     job_silent = 100;
     type("sh /s &\r");
@@ -11809,6 +11809,24 @@ TEST(a_list_runs_the_parts_sh_would) {
         {"wc /gone || say b", "cat-files wc /gone|say b", 0},
         {"wc /gone | wc && say b", "cat-files wc /gone|say b", 0},
         {"wc /a.txt && say b", "cat-files wc /a.txt|say b", 0},
+        {"grep o /a.txt && say b", "cat-files grep /a.txt|say b", 0},       // a line, or none: failed
+        {"grep zz /a.txt && say b", "cat-files grep /a.txt", 1},
+        {"grep zz /a.txt || say b", "cat-files grep /a.txt|say b", 0},
+        {"grep -v o /a.txt > /f && say b", "cat-files grep /a.txt|say b", 0},
+        {"grep zz /a.txt > /f && say b", "cat-files grep /a.txt", 1},
+        {"grep -q two /a.txt && say b", "cat-files grep /a.txt|say b", 0},
+        {"grep -q zz /a.txt && say b", "cat-files grep /a.txt", 1},
+        {"grep o /a.txt /gone && say b", "cat-files grep /a.txt /gone", 1},
+        {"grep -q o /gone /a.txt && say b", "cat-files grep /gone /a.txt|say b", 0},
+        {"grep -q zz /gone /a.txt && say b", "cat-files grep /gone /a.txt", 1},
+        {"grep -x o /a.txt || say b", "", 2},
+        {"say a | grep zz && say b", "say a", 1},
+        {"say a | grep a && say b", "say a|say b", 0},
+        {"say a | grep zz | wc && say b", "say a|say b", 0},    // wc's is the line's
+        {"say a | grep zz | tee /f && say b", "say a|say b", 0},
+        {"job | grep zz && say b", "job", 1},
+        {"job | grep -q step && say b", "job|say b", 0},
+        {"say a | grep zz | rd && say b", "rd|say a|say b", 0},
         {"fails > /f && say b", "fails", 1},                    // a > is none
         {"say a # b; say c", "say a", 0},
         {"say a;# b", "say a", 0},
@@ -11830,6 +11848,17 @@ TEST(a_list_runs_the_parts_sh_would) {
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
         CHECK(list_ran(t[i].line, t[i].ran, t[i].status));
+}
+
+// A script stops at a `grep` that found nothing; `|| true` can't be there yet, a '-' in front can.
+TEST(a_script_stops_at_a_grep_without_a_match) {
+    script_run(&io_plain, "say a | grep zz\nsay b\n");
+    CHECK_LACKS("<say b>");
+    CHECK_HAS("x.sh:1");
+    shell_end(&sh);
+    script_run(&io_plain, "- say a | grep zz\nsay a | grep zz | wc\nsay a | grep a\nsay b\n");
+    CHECK_HAS("<say b>");
+    shell_end(&sh);
 }
 
 // One prompt at the end, no newline of the shell's between two parts, and the line once in the history.
@@ -15060,6 +15089,7 @@ TEST_MAIN(
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
     RUN(a_list_runs_the_parts_sh_would);
+    RUN(a_script_stops_at_a_grep_without_a_match);
     RUN(a_list_is_one_line);
     RUN(a_list_keeps_what_is_typed_behind_it);
     RUN(ctrl_c_ends_a_list);

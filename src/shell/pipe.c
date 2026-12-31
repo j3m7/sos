@@ -193,11 +193,13 @@ static bool bare_count(const char *args, unsigned long *n) {
     return true;
 }
 
-// --- grep [-v] [-i] [-n] <text> ----------------------------------------------------------------
+// --- grep [-vinq] <text> -----------------------------------------------------------------------
 
 typedef struct {
     pipe_stage_t st;
     bool invert, nocase, number;
+    bool quiet;                 // -q: shows nothing, and has enough with the first line
+    bool found;                 // a line went through
     bool cont;                  // the piece being read continues a line cut at PIPE_LINE_MAX
     uint64_t line;              // the number of the line being read (for -n; 64 bits, #899)
     size_t plen, len;
@@ -238,6 +240,12 @@ static void grep_line(grep_t *g) {
     if (!g->cont)
         g->line++;
     if (contains(g) != g->invert) {
+        g->found = true;
+        if (g->quiet) {
+            pipe_shut(&g->st);
+            g->len = 0;
+            return;
+        }
         if (g->label[0]) {
             pipe_emit(&g->st, g->label, strlen(g->label));
             pipe_emit(&g->st, ":", 1);
@@ -255,7 +263,7 @@ static void grep_line(grep_t *g) {
 
 static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
     grep_t *g = grep_of(st);
-    for (size_t i = 0; i < len; i++) {
+    for (size_t i = 0; i < len && !(g->quiet && g->found); i++) {
         if (buf[i] == '\n') {
             if (!g->cont || g->len)         // not the empty rest of a line cut at a piece's end
                 grep_line(g);
@@ -270,10 +278,34 @@ static void grep_write(pipe_stage_t *st, const char *buf, size_t len) {
     }
 }
 
+// The last line without a newline.
+static void grep_flush(grep_t *g) {
+    if (g->len)
+        grep_line(g);
+}
+
+// Is this stage what the line ends with? Then its result is the line's. Not with another filter or `more`
+// behind it, in the filters before a command, or under `watch`, whose line has no result.
+static bool quiet_tee(const pipe_stage_t *st);     // the shell's `> path`
+static bool ends_the_line(const pipe_stage_t *st) {
+    const pipeline_t *p = st->pipe;
+    return p == &p->sh->job.pipe && p->sink == PIPE_SINK_TERMINAL &&
+           (!st->next || quiet_tee(st->next));
+}
+
 static void grep_end(pipe_stage_t *st) {
     grep_t *g = grep_of(st);
-    if (g->len)                             // a last line without a newline
-        grep_line(g);
+    grep_flush(g);
+    if (!ends_the_line(st))
+        return;
+    shell_job_t *job = &st->pipe->sh->job;
+    if (!g->found) {                        // no line: failed, as in sh
+        job->failed = true;
+        job->status = SHELL_FAILED;
+    } else if (g->quiet && st->pipe->file_form) {   // GNU's: a match counts, whatever file wasn't there
+        job->failed = st->pipe->failed = false;
+        job->status = SHELL_OK;
+    }
 }
 
 // A file form's files: each one's lines counted from 1, its last line ended with it, and
@@ -284,7 +316,7 @@ static void grep_file(pipe_stage_t *st, const char *name, bool many) {
         snprintf(g->label, sizeof(g->label), "%s", many ? name : "");
         g->line = 0;
     } else {
-        grep_end(st);
+        grep_flush(g);
         g->label[0] = '\0';
     }
     g->cont = false;
@@ -292,28 +324,28 @@ static void grep_file(pipe_stage_t *st, const char *name, bool many) {
 }
 
 static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
-    bool invert = false, nocase = false, number = false;
-    // Words of option letters come first, then one word, the text, as in sh: 'grep "no route"'
-    // (a word that starts with '-' but isn't all option letters, "-x" or "-", is the text).
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-' && argv[i][1]; i++) {
-        size_t n = 1;
-        while (argv[i][n] == 'v' || argv[i][n] == 'i' || argv[i][n] == 'n')
-            n++;
-        if (argv[i][n])
-            break;
-        invert |= strchr(argv[i], 'v') != NULL;
-        nocase |= strchr(argv[i], 'i') != NULL;
-        number |= strchr(argv[i], 'n') != NULL;
+    bool invert = false, nocase = false, number = false, quiet = false;
+    options_t o;
+    options_begin(&o, argc, argv, GREP_OPTIONS);
+    for (int c; (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == OPTIONS_BAD) {
+            shell_eprintf(sh, "grep: %s (a text that starts with '-' goes behind '--')\n", o.why);
+            return NULL;
+        }
+        invert |= c == 'v';
+        nocase |= c == 'i';
+        number |= c == 'n';
+        quiet |= c == 'q';
     }
-    if (i != argc - 1 || !*argv[i]) {
-        shell_printf(sh, "usage: <command> | grep [-v] [-i] [-n] <text>\n");
+    // One word, the text, as in sh: 'grep "no route"'.
+    if (o.at != argc - 1 || !*argv[o.at]) {
+        shell_eprintf(sh, "usage: <command> | grep [-vinq] <text>\n");
         return NULL;
     }
-    const char *text = argv[i];
+    const char *text = argv[o.at];
     size_t plen = strlen(text);
     if (plen > PIPE_PATTERN_MAX) {
-        shell_printf(sh, "grep: the text is longer than %d bytes\n", PIPE_PATTERN_MAX);
+        shell_eprintf(sh, "grep: the text is longer than %d bytes\n", PIPE_PATTERN_MAX);
         return NULL;
     }
     grep_t *g = stage_new(sh, &grep_filter, sizeof(grep_t));
@@ -322,6 +354,7 @@ static pipe_stage_t *grep_open(shell_t *sh, int argc, char **argv) {
     g->invert = invert;
     g->nocase = nocase;
     g->number = number;
+    g->quiet = quiet;
     g->plen = plen;
     for (size_t j = 0; j < plen; j++)
         g->pattern[j] = nocase ? fold(text[j]) : text[j];
@@ -1094,9 +1127,10 @@ int pipe_ring_get(pipe_ring_t *r, char *buf, size_t len) {
 
 // --- Tab -------------------------------------------------------------------------------------
 
-static const shell_word_t grep_options[4];
-static const shell_word_t grep_options[4] = {
-    {"-i", grep_options, 0}, {"-n", grep_options, 0}, {"-v", grep_options, 0}, {0}};
+static const shell_word_t grep_options[5];
+static const shell_word_t grep_options[5] = {
+    {"-i", grep_options, 0}, {"-n", grep_options, 0}, {"-q", grep_options, 0},
+    {"-v", grep_options, 0}, {0}};
 #if SOS_HAVE_FILES
 static const shell_word_t tee_options[2] = {{"-a", NULL, SHELL_PATH}, {0}};
 #endif
