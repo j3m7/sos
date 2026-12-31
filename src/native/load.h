@@ -103,9 +103,10 @@ uint32_t load_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
 const char *load_layout_apart(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
                               uint64_t file, uint32_t code, core1_span_t arena, uint32_t args);
 
-// What load_fix() gets for this layout, its code in the arena; `arena` is where the arena's first byte is.
+// What load_fix() gets for this layout; `arena` is where the code region's first byte is. Its data is as far from there as the
+// layout says, also when the code lies apart.
 load_fix_t load_fixes(const load_t *l, uint8_t *arena);
-// ... and with its code apart: where the first byte of each is.
+// ... and where the two regions are somewhere else, each by itself (a test on a PC).
 load_fix_t load_fixes_apart(const load_t *l, uint8_t *code, uint8_t *arena);
 
 #endif

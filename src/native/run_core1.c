@@ -199,8 +199,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     // and the first call is its end: the program's own code hasn't run. The program never sees the routine's region.
     uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
     load_fix_t *f = (load_fix_t *)(uintptr_t)top;
-    *f = l->apart ? load_fixes_apart(l, (uint8_t *)(uintptr_t)l->mem.code.start, (uint8_t *)(uintptr_t)l->mem.data.start)
-                  : load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
+    *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
     begin(t, (uint32_t)(uintptr_t)load_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
     if (!go(p, t, &end))
         return end;
