@@ -19,9 +19,10 @@ DESCRIPTION
     one of 32 KB: the interpreter runs without the processor's privilege
     there, with only its own memory to write. When the heap is short that
     stack is in PSRAM, so the script starts all the same but runs slower:
-    mostly by 1 to 8 %, one that makes strings all the time by up to 65 %;
-    'ps' says "slow stack" then. With -s it is always in the heap, and with
-    -f a script that can't have it there doesn't start.
+    mostly by 1 to 8 %, one that makes strings all the time by up to 65 %,
+    and one that calls math.sin() all the time takes up to 2.7 times as
+    long; 'ps' says "slow stack" then. With -s it is always in the heap, and
+    with -f a script that can't have it there doesn't start.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
