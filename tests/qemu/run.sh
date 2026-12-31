@@ -71,6 +71,20 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
+# The C library's float conversions on the Pico 2 W's state for them, with each of their allocations failing in turn.
+fp_heap() {             # <the directory of lua_fp_heap.c>
+    local src=$root/src elf=$out/fp_heap.elf
+    arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O2 -g -Wall -Wextra -Werror \
+        -ffunction-sections -Istub -I. "-I$src" "-I$sdk/src/rp2350/hardware_structs/include" \
+        "-I$sdk/src/rp2350/hardware_regs/include" "-I$sdk/src/rp2_common/hardware_base/include" \
+        "-I$sdk/src/common/pico_base_headers/include" -DPICO_RP2350=1 -nostartfiles --specs=nosys.specs \
+        -Wl,--gc-sections -Wl,-T,link.ld -Wl,--defsym=__exidx_start=0,--defsym=__exidx_end=0 \
+        "-Wl,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_realloc_r,--wrap=_free_r" \
+        machine.c test_fp_heap.c "$1/lua_fp_heap.c" "$src/lua/lua_fp_pool.c" -o "$elf" > "$elf.err" 2>&1 || { cat "$elf.err"; return 1; }
+    timeout "${limit:-240}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none \
+        -semihosting-config enable=on,target=native -kernel "$elf"
+}
+
 without() {             # <name> then, once or more: <file> <this> <what to put in its place>
     local dir=$out/$1
     mkdir -p "$dir"
@@ -107,9 +121,10 @@ case "${1:-}" in
     for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
+    fp_heap "$root/src/lua" > "$out/fp_heap.log" 2>&1 & jobs+=($!)
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs}.log
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs,fp_heap}.log
     exit $bad
     ;;
 repairs)
