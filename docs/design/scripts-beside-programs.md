@@ -187,8 +187,28 @@ Core 1's own 12 KB come on top, once. dev-4 has 245 KB free with nothing running
 
 **SRAM or PSRAM: the board decides at the start.** In SRAM if 64 KB above the reserve are left afterwards, which is what one more TLS connection needs. Else in PSRAM,
 in one piece with the arena and right below it, so that the arena starts at its place in the cache all the same. If a large `-m` leaves no room for it there, it is in SRAM after all, as long as the reserve stays. On an otherwise idle board that means the first script has a fast stack
-and the others a slower one. A model says 1.1 to 1.3 times slower for Lua and 1.0 to 1.4 for Python, not measured on a board. Programs have their stacks in PSRAM too. `-s` asks for fast memory, so there the stack is in SRAM, or the script is refused.
+and the others a slower one. Programs have their stacks in PSRAM too. `-s` asks for fast memory, so there the stack is in SRAM, or the script is refused.
 `ps` shows when a script has the slower kind: `slow stack` beside its memory.
+
+How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and Python, SRAM held back for the second column, medians of ten, a request's of 24. Its times are not those of a release.
+
+| | Stack in SRAM | Stack in PSRAM | |
+|---|---|---|---|
+| Lua: integer loop | 1,948 ms | 1,961 ms | +1 % |
+| strings | 799 ms | 835 ms | +5 % |
+| `math.sin()` loop | 1,753 ms | 1,814 ms | +4 % |
+| calls of Lua functions (fib) | 252 ms | 259 ms | +3 % |
+| `gsub` with a function | 127 ms | 137 ms | +7 % |
+| sort with a function | 287 ms | 335 ms | +17 % |
+| `gsub` in `gsub`, 12 deep | 135 ms | 240 ms | +78 % |
+| a file lookup | 1,104 µs | 1,184 µs | +7 % |
+| a bare request | 317 µs | 324 µs | +2 % |
+| a start | 0.19 s | 0.20 s | |
+| Python: integer loop | 1,502 ms | 1,566 ms | +4 % |
+| strings | 276 ms | 299 ms | +8 % |
+| calls of functions (fib) | 70 ms | 80 ms | +14 % |
+
+The stack is what C code uses, not Lua's own calls, which are in the arena. So it shows where C and Lua call each other: a little in a sort, much only when they are nested deep.
 
 **PSRAM:** 7.99 MB in one piece. A script has 2 MB by default, so three fit, and the fourth needs a smaller `-m`. The arena's size and the default don't change.
 
