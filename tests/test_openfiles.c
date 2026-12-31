@@ -20,6 +20,14 @@ static uint8_t data[SOS_IO_MAX];
 static openfiles_ans_t ans;
 static int passes;                      // of the last request
 
+static char told[4][64];                // the paths it says are to be changed
+static int n_told;
+static void on_change(void *of, const char *path) {
+    CHECK(of == told);
+    if (n_told < 4)
+        snprintf(told[n_told++], sizeof told[0], "%s", path);
+}
+
 static const fs_cred_t ALICE = { .uid = 1000, .gid = 1000 };
 static const fs_cred_t BOB = { .uid = 1001, .gid = 1001 };
 
@@ -400,6 +408,29 @@ TEST(rights) {
     CHECK_EQ(c_close(c_open("a", SOS_O_WRONLY | SOS_O_CREAT, 0644)), 0);
 }
 
+// Every call that changes something under a path says so before it does, with the resolved path; a look says nothing.
+TEST(what_is_to_be_changed_is_told) {
+    setup();
+    c.changes = on_change;
+    c.changes_of = told;
+#define TOLD(call, n, first) do { n_told = 0, told[0][0] = '\0'; (void)(call); \
+    CHECK_EQ(n_told, n); CHECK(!strcmp(told[0], first)); } while (0)
+    TOLD(c_open("/f", SOS_O_WRONLY | SOS_O_CREAT, 0644), 1, "/f");
+    TOLD(c_open("/f", 0, 0), 0, "");
+    TOLD(c_open("/f", SOS_O_WRONLY, 0), 1, "/f");
+    TOLD(c_open("/none", SOS_O_RDWR, 0), 1, "/none");
+    for (fs_err_t e; openfiles_close_one(&c, &e);)
+        ;
+    TOLD(on_path(SOS_CALL_CHMOD, "/f", 0600, 0), 1, "/f");
+    TOLD(c_rename("/f", "/g"), 2, "/f");
+    CHECK(!strcmp(told[1], "/g"));
+    TOLD(on_path(SOS_CALL_MKDIR, "/d", 0755, 0), 1, "/d");
+    TOLD(on_path(SOS_CALL_RMDIR, "/d", 0, 0), 1, "/d");
+    TOLD(on_path(SOS_CALL_UNLINK, "/g", 0, 0), 1, "/g");
+    TOLD(on_path(SOS_CALL_STAT, "/", 0, 0), 0, "");
+#undef TOLD
+}
+
 TEST(numbers) {
     setup();
     for (int i = 0; i < OPENFILES_FILES; i++) {
@@ -717,6 +748,7 @@ TEST_MAIN(
     RUN(names);
     RUN(stat_and_fstat);
     RUN(rights);
+    RUN(what_is_to_be_changed_is_told);
     RUN(numbers);
     RUN(directories);
     RUN(hostile_requests);

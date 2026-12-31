@@ -412,7 +412,7 @@ class Program:
 
     def stat(self, s, at, room):
         self.put(at, struct.pack("<IIQqIIIIII", min(room, 48), s.st_mode, s.st_size, s.st_mtime_ns // 10**9, s.st_ino & 0xFFFFFFFF, 0,
-                                 s.st_uid, s.st_gid, s.st_mtime_ns % 10**9, 0)[:room])
+                                 int(os.environ.get("OWNER", s.st_uid)), s.st_gid, s.st_mtime_ns % 10**9, 0)[:room])
         return 0
 
     def serve(self, n, a):

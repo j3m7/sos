@@ -23,8 +23,8 @@ static int failed(const char *what, const char *text) {
 
 static bool place(char *to) {
     const char *home = getenv("HOME");
-    if (!home || !*home) {                      // root's programs run as "nobody"
-        fprintf(stderr, "irc: settings are kept in your home directory, and you have none here (root's programs have none): "
+    if (!home || !*home) {                      // a shell without a user, or no home on the card
+        fprintf(stderr, "irc: settings are kept in your home directory, and you have none here: "
                         "give the server and the nickname (man irc)\n");
         return false;
     }

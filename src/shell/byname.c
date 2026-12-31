@@ -311,7 +311,7 @@ size_t byname_names(const char *prefix, size_t limit, const char *user, const by
                 if (shut[g])
                     continue;
             }
-            // Execute is asked for the credential the run will use: an app's is not the starter's
+            // Execute is asked for the credential the run will use: a Lua script's is not the starter's
             // (root's runs as "nobody").
             if (card->may_exec && !card->may_exec(ctx, s->path, kind))
                 continue;

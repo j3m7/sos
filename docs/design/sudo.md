@@ -58,7 +58,8 @@ Console password:
   `sudo sh <file>` runs a script as root, and is the way to do several things.
 - **Refused for what is the session's own:** `sudo`, `attach`, `fg`, `bg`, `jobs`, `kill %<n>`, `cd`, `exit`,
   and `logout` without a number. `sudo logout <n>` ends another session, which is root's to do.
-- **Lua and native programs run as "nobody"** under `sudo`, as when root starts them (`script_uid()`).
+- **A native program has root's rights** under `sudo`, as when root starts it (`program_uid()`; "nobody" until 2026-12-31).
+- **A Lua script runs as "nobody"** even so (`script_uid()`), and `sudo` says so first.
   So `sudo <app>` has fewer rights than `<app>`, and may not reach `alice`'s files. It says so in one
   line before the app starts.
 - **Commands are looked up as root's:** a name that isn't built in is looked for in root's

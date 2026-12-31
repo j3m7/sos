@@ -130,6 +130,12 @@ for level in $(tools/levels.sh "$tcc"); do
         "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/stdio$level" "$part" > "$work/sos$level" || true
         diff "$work/pc" "$work/sos$level" && echo "stdio, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
     done
+    # Root's program: its home is uid 0's, so its temporary files are in /var/tmp/0, and nowhere else.
+    [ "$(id -u)" = 0 ] || mv "$work/root/var/tmp/$(id -u)" "$work/root/var/tmp/0"       # 0 in CI's container
+    (cd "$work/root" && "$work/stdio" streams) > "$work/pc"
+    OWNER=0 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/stdio$level" streams > "$work/sos$level" || true
+    diff "$work/pc" "$work/sos$level" && echo "stdio, $level, streams as root: $(wc -l < "$work/pc") lines agree" || failed=1
+    [ "$(id -u)" = 0 ] || mv "$work/root/var/tmp/0" "$work/root/var/tmp/$(id -u)"
     [ -z "$(find "$work/root/var/tmp" -type f)" ] || { echo "stdio, $level: tmpfile() left a file"; failed=1; }
 done
 # What is in the files when a program has ended, and on a full card.

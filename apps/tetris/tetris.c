@@ -73,7 +73,7 @@ static void best_write(int score) {
     const char *path = best_file();
     FILE *f = path ? fopen(path, "w") : NULL;
     if (!f)
-        return;                         // no home, as root's programs: only this game's
+        return;                         // no home: only this game's
     fprintf(f, "%d\n", score);
     fclose(f);
 }

@@ -259,7 +259,8 @@ this board: 'update install' would take it
 |---|---|
 | Root, over SSH too, and so a stolen root SSH key | **Yes,** and they can take the key away |
 | Root's `sh` scripts and scheduled lines | **Yes,** with nobody there: they have root's rights |
-| Apps that root starts, in Lua or C | Not with root's key: they run as "nobody" |
+| Programs in C that root starts | **Yes,** and they can send the key away: they have root's rights |
+| Lua scripts that root starts | Not with root's key: they run as "nobody" |
 | Apps that another user starts | **Yes, with that user's keys:** they run as the user, and can send a key away. So make keys as root |
 | Another user | Not with root's key: 0600. If they may `sudo` ([sudo.md](sudo.md)), yes |
 | Someone with the card | Not if it is encrypted. If it is plain, **yes** |

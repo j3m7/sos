@@ -149,8 +149,11 @@ static const char *t_look(const void *who, const char *path, make_stat_t *st) {
                         .size = (uint64_t)s.st_size, .mtime = {s.st_mtim.tv_sec, (uint32_t)s.st_mtim.tv_nsec}};
     return NULL;
 }
+static const char *others_file;         // one that others can change
 static const char *t_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
     (void)who;
+    if (others_file && !strcmp(strrchr(path, '/') + 1, others_file))
+        return "others can change it";
     FILE *f = fopen(path, "rb");
     if (!f)
         return "no such file";
@@ -190,15 +193,7 @@ static uint32_t the_card = 1;
 static uint32_t t_card(void) {
     return the_card;
 }
-static const char *others_file;         // one that others can change
-static bool t_warn(shell_t *s, const char *path) {
-    const char *slash = strrchr(path, '/');
-    if (!others_file || strcmp(slash ? slash + 1 : path, others_file))
-        return false;
-    shell_eprintf(s, "make: warning: %s\n", others_file);
-    return true;
-}
-static const make_fs_t fs = {t_card, t_mount, t_who, t_resolve, t_look, t_load, t_warn, t_remove, t_now, t_stopping, t_us, t_note};
+static const make_fs_t fs = {t_card, t_mount, t_who, t_resolve, t_look, t_load, t_remove, t_now, t_stopping, t_us, t_note};
 
 // --- helpers --------------------------------------------------------------------------------------
 
@@ -998,8 +993,8 @@ TEST(a_pass_does_so_much) {
     }
 }
 
-// Root hears once that others can change what its make runs.
-TEST(others_files_are_told) {
+// A file the card's side refuses, the Makefile or an included one: nothing runs, not one line, with -n too.
+TEST(others_files_stop_it) {
     fresh("ours");
     put("Makefile", "all:\n\ttrue\n-include a.d b.d\n");
     put("a.d", "all: x\nx:\n");
@@ -1008,14 +1003,16 @@ TEST(others_files_are_told) {
     for (int i = 0; i < 3; i++) {
         others_file = files[i];
         put("x", "");
-        CHECK(make(""));
-        char line[64];
-        snprintf(line, sizeof(line), "make: warning: %s\n", files[i]);
-        CHECK(has(line));
+        for (int dry = 0; dry < 2; dry++) {
+            CHECK(!make(dry ? "-n" : ""));
+            char line[64];
+            snprintf(line, sizeof(line), "make: %s: others can change it\n", files[i]);
+            CHECK(has(line) && !has("true\n"));
+        }
     }
     others_file = NULL;
     CHECK(make(""));
-    CHECK(!strstr(said, "warning"));
+    CHECK(has("true\n"));
 }
 
 TEST(limits) {
@@ -1327,7 +1324,7 @@ int main(int argc, char **argv) {
     RUN(a_pass_does_so_much);
     RUN(a_long_list_counts_each_time_it_is_walked);
     RUN(a_large_rule_is_recorded);
-    RUN(others_files_are_told);
+    RUN(others_files_stop_it);
     RUN(words);
     RUN(within_a_second);
     RUN(dated_again);

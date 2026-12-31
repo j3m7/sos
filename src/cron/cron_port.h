@@ -56,8 +56,8 @@ const fs_cred_t *cron_port_cred(uint16_t uid);
 // Where that user's task starts (files_home_dir()): their home (root's is /root), "/" with none.
 void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap);
 // Whether the file at `path` (resolved) can be changed by someone but root and uid: NULL, or why
-// (files_untrusted_why()). For the warning at `cron add` and at each run of a root entry.
-const char *cron_port_untrusted(uint16_t uid, const char *path);
+// (files_untrusted_why(), and `at` as there).
+const char *cron_port_untrusted(uint16_t uid, const char *path, char *at, size_t at_size);
 
 // A user's task output (docs/design/permissions.md §8.1): `line` appended to `<home>/cron.log`
 // as `who`, the entry's user, private; past USER_LOG_MAX the file becomes cron.log.1 (replacing

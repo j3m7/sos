@@ -33,6 +33,7 @@
 #include "core/secrets.h"
 #include "core/settings.h"
 #include "core/utf8cut.h"
+#include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -78,6 +79,8 @@ typedef struct {
     openfiles_req_t req;                // the call being served, core 0's own copy
     bool serving;
     progconn_t *conns;                  // the program's connections; NULL until its first (docs/design/program-net.md §2)
+    uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
+    uint8_t noted;                      // lines written of them, 2 at most
     char close_error[64];               // of a file the program left open; "": none
     // Its standard input.
     bool piped;                         // a pipe comes into its line
@@ -244,7 +247,6 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     char *pwd = heap_alloc(HEAP_NATIVE, sizeof sh->cwd + 8);
     if (!pwd)
         return "out of memory";
-    // Root's program runs as "nobody", who has no home.
     bool nobody = cred->uid == SHELL_UID_NOBODY || !shell_user(sh)[0];
     snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : shell_user(sh));
     snprintf(pwd, sizeof sh->cwd + 8, "PWD=%s", sh->cwd);
@@ -303,6 +305,23 @@ static const char *no_memory(size_t arena) {
     return why;
 }
 
+// A program of root's is about to change `path`: recorded as a command's change is (files_note_change()), the first protected
+// path and then once that there are more.
+static void notes_change(void *of, const char *path) {
+    prog_t *p = of;
+    if (p->noted > 1 || !path_is_protected(path))
+        return;
+    uint32_t h = 2166136261u;
+    for (const char *c = path; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    if (p->noted && p->noted_path == h)
+        return;
+    const char *more = p->noted++ ? "more protected paths: " : "";
+    p->noted_path = h;
+    // As root: this is no step of its line's job, whose rights shell_log_change() would go by.
+    shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
+}
+
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
 static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
     static char why_not[64];
@@ -317,7 +336,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     why = core1_places_refusal(false);
     if (why)
         return why;
-    const fs_cred_t *cred = files_cred_own(script_uid(sh));
+    const fs_cred_t *cred = files_cred_own(program_uid(sh));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     fs_err_t err = fs_open(&p->file, cred, path, FS_O_READ | FS_O_EXEC);
@@ -353,6 +372,11 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
             why = "out of memory";
         else if (!openfiles_begin(p->calls, cred, sh->cwd))
             why = "path too long";
+        else if (fs_cred_is_root(cred)) {
+            p->calls->changes = notes_change;
+            p->calls->changes_of = p;
+            p->noted = 0;
+        }
     }
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
@@ -1162,6 +1186,8 @@ void native_command(shell_t *sh, int argc, char **argv) {
             why = "out of memory";
         else if (!path_resolve(sh->cwd, argv[at], path, sizeof sh->cwd))
             why = "path too long";
+        else if (cron_refuses(sh, path))
+            why = "refused";
         else
             why = start(p, sh, path, argc - at, argv + at, limit);
         heap_release(HEAP_NATIVE, path);

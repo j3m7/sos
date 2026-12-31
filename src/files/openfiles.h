@@ -44,6 +44,8 @@ typedef struct {
     opendir_t dirs[OPENFILES_DIRS];
     char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
     fs_err_t err;                       // of the call being served
+    void (*changes)(void *of, const char *path);    // told before a call changes what is at `path`, or tries to; NULL: nobody
+    void *changes_of;                   // both the caller's to set after openfiles_begin()
 } openfiles_t;
 
 // A request as the runner writes it: numbers, and `len` bytes of data (a path, two, or a write's).
