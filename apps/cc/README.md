@@ -1,6 +1,6 @@
 # cc: a C compiler that runs on the board
 
-TinyCC with a code generator for this processor, a C library for SOS and a front end (`cc.c`) that adds the options every program for SOS needs. On a Pico
+TinyCC with a code generator for this processor, a C library for SOS and a front end (`cc.c`) that tells it where its files are. On a Pico
 Plus 2 W whose firmware has native programs; root has to open `/sys/bin/native` for the user (`man native`).
 
 ```
@@ -9,6 +9,9 @@ cc hello.c -o hello
 ```
 
 `cc` looks for its libraries and headers in the directory it lies in, then in `apps/cc` beside its `bin`, then in `/var/cc`.
+
+The options are TinyCC's: `cc -h` and `cc -hh` list them. `cc -ar rcs libx.a a.o b.o` makes a library, and `cc -ar r libx.a b.o` puts a new
+`b.o` into it.
 
 `examples/` has a few programs to try. What the compiler can do, and the memory it takes, is in
 `sdk/README.md`.
