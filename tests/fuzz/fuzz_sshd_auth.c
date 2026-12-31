@@ -117,9 +117,11 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length) {
     (void)ss; (void)buf;
     return length;
 }
+static int stub_err_written __attribute__((unused));    // bytes said as messages; test_sshd_attach.c, which has this file in it, reads it
 static bool stub_err_full;
 int ssh_session_write_err(ssh_session_t *ss, const char *buf, int length) {
     (void)ss; (void)buf;
+    stub_err_written += length;
     return stub_err_full ? 0 : length;
 }
 int ssh_session_write_space(ssh_session_t *ss) { (void)ss; return 1024; }
