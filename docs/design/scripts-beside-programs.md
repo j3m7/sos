@@ -417,6 +417,7 @@ PR 6 on dev-4: one image with test commands that count the turns, no main beside
 
 - **The turns are fair.** By the scheduler's own count each gets 0.50, 0.33 or 0.25 of the core, in turns of 10 ms. A script that only reads the clock was away for 10.2 ms at most beside one that computes, 20.3 beside three, 15.3 beside two and one that logs.
 - **2.84 is over the 2.4 above.** The script had half of the core, so the rest is the cache, which both share.
+- **Beside a program that sleeps, a request takes 14 % longer in the release images,** over the 5 % above, and not because of PR 6: main (f37750143) goes from 292 to 333 µs, PR 6 (9c50d563b) from 288 to 329, medians of ten at equal positions. The first figure is with a second SSH session open that does nothing, since the program needs one. Without it they take 275 and 268. Where the 41 µs go isn't known yet.
 - **In the last two rows** the strings pay for the stack in PSRAM as well: 5.11 is 3.1 times what they take alone with it there, 6.81 is 4.2 times.
 
 **At once, whatever the figure:** a watcher finds a wrong value, core 1 has to be reset, or the board restarts. The work goes on only when the reason is known, repaired, and the whole test has passed again. "It happens
