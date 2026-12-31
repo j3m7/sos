@@ -230,6 +230,8 @@ static size_t part_words(const complete_src_t *src, const char *line, size_t len
     at->typed = cur.len;
     at->quote = cur.quote;
     at->escape = cur.escape;
+    if (cur.after == WORD_AFTER_REDIRECT && cur.start < len && line[cur.start] == '&')
+        return 0;                               // 2>&1, or no line that runs: no path starts with a bare &
     if (cur.after == WORD_AFTER_REDIRECT)       // the shell's redirect, on any command: a path
         return complete_path(src, text, cur.len, cur.home, false, at, fn, arg, partial);
 

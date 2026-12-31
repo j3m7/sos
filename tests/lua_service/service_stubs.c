@@ -30,6 +30,7 @@
 #include "script/script_health.h"
 #include "script/script_host.h"
 #include "script/script_net.h"
+#include "script/script_run.h"
 #include "time/timesync.h"
 
 static uint64_t clock_us = 700000000;
@@ -72,18 +73,28 @@ static struct {
     size_t hist_size;
 } ask;
 
+static struct { shell_job_fn fn; void *arg; } behind[3];
+static unsigned nbehind;
 void shell_run_job(shell_t *sh, shell_job_fn fn, void *arg) {
     (void)sh;
+    if (job.fn && job.arg != arg && nbehind < 3) {      // another line's (`&`): it goes on once this one is over
+        behind[nbehind].fn = job.fn;
+        behind[nbehind++].arg = job.arg;
+    }
     job.fn = fn;
     job.arg = arg;
     job.started++;
 }
 bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg) {
     (void)sh;
+    for (unsigned i = 0; i < nbehind; i++)
+        if (behind[i].fn == fn && behind[i].arg == arg)
+            return true;
     return job.fn == fn && job.arg == arg;
 }
 bool stub_failed, stub_failed_whole;
-const void *shell_job_owner(shell_t *sh) { return &sh->job; }
+unsigned stub_line;
+const void *shell_job_owner(shell_t *sh) { return (const char *)&sh->job + stub_line; }
 void shell_job_failed(shell_t *sh) { stub_failed = true; stub_failed_whole = sh->job.whole; }
 bool shell_input_piped(const shell_t *sh) { (void)sh; return stub_piped_in; }
 bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
@@ -148,6 +159,10 @@ void shell_ask_history(shell_t *sh, char *buf, size_t size) {
 bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg) {
     (void)sh;
     return ask.fn && ask.fn == fn && ask.arg == arg;
+}
+void *shell_question_arg(const shell_t *sh, shell_answer_fn fn) {
+    (void)sh;
+    return ask.fn == fn ? ask.arg : NULL;
 }
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg) {
     if (shell_question_pending_by(sh, fn, arg))
@@ -259,6 +274,10 @@ bool stub_shell_job(void) { return job.fn; }
 bool stub_shell_step(void) {
     if (fs.ops)
         return screen_step();
+    if (!job.fn && nbehind) {
+        job.fn = behind[--nbehind].fn;
+        job.arg = behind[nbehind].arg;
+    }
     if (!job.fn)
         return false;
     unsigned was = job.started;
@@ -300,8 +319,13 @@ struct http_req {
 };
 uint8_t stub_http_step;
 static int http_open;
-static const http_req_t *http_now;
-bool stub_http_connecting(void) { return http_open && !http_now->in; }
+static const http_req_t *https[SCRIPT_RUNS];     // one for each script at most
+bool stub_http_connecting(void) {
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        if (https[i] && !https[i]->in)
+            return true;
+    return false;
+}
 
 static void read_text(const char *s) {
     if (s)
@@ -327,13 +351,16 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     memset(r->resp.hdr, 'h', sizeof(r->resp.hdr));
     r->resp.hdr_len = stub_http_step & 1 ? HTTP_HEADERS_MAX : 0;
     http_open++;
-    http_now = r;
     stub_http_starts++;
     stub_http_root = o->root;
-    if (http_open > 1) {
-        fprintf(stderr, "a script has two HTTP requests\n");
+    unsigned i = 0;
+    while (i < SCRIPT_RUNS && https[i])
+        i++;
+    if (i == SCRIPT_RUNS) {
+        fprintf(stderr, "more HTTP requests than scripts\n");
         abort();
     }
+    https[i] = r;
     return r;
 }
 http_state_t http_poll(http_req_t *r) {
@@ -354,6 +381,9 @@ int http_read(http_req_t *r, void *buf, size_t len) {
 void http_close(http_req_t *r) {
     if (!r)
         return;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        if (https[i] == r)
+            https[i] = NULL;
     free(r->body);
     free(r);
     http_open--;
@@ -371,38 +401,43 @@ unsigned http_redirects(const http_req_t *r) { (void)r; return 0; }
 bool http_decoded(const http_req_t *r) { (void)r; return false; }
 const char *http_url(const http_req_t *r) { (void)r; return "https://example.org/"; }
 
-static bool net_busy;
-static int net_type;
+static bool net_busy[SCRIPT_RUNS];
+static int net_type[SCRIPT_RUNS];
 bool stub_net_waits;
 unsigned stub_net_starts, stub_http_starts;
-bool stub_net_busy(void) { return net_busy; }
+unsigned stub_net_busy(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < SCRIPT_RUNS; i++)
+        n += net_busy[i];
+    return n;
+}
 int stub_http_open(void) { return http_open; }
-bool script_net_serve(int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
+bool script_net_serve(unsigned who, int type, const char *host, uint32_t count, uint8_t *out, size_t cap,
                    size_t *len, const char **err) {
     (void)count;
     read_text(host);
-    if (net_busy && type != net_type) {
+    if (net_busy[who] && type != net_type[who]) {
         fprintf(stderr, "a network request goes on for another kind\n");
         abort();
     }
-    if (!net_busy) {
-        net_busy = true;
-        net_type = type;
+    if (!net_busy[who]) {
+        net_busy[who] = true;
+        net_type[who] = type;
         stub_net_starts++;
         return false;
     }
     if (stub_net_waits)
         return false;
-    net_busy = false;
+    net_busy[who] = false;
     memset(out, 'n', cap);
     *len = cap;
     *err = stub_http_step & 1 ? "no such host" : NULL;
     return true;
 }
-void script_net_drop(void) { net_busy = false; }
+void script_net_drop(unsigned who) { net_busy[who] = false; }
 
 int stub_held(void) {
-    return http_open + !!ask.fn + !!job.fn + !!fs.h + net_busy;
+    return http_open + !!ask.fn + !!job.fn + !!fs.h + (int)stub_net_busy();
 }
 
 // --- the card ----------------------------------------------------------------------------------------
@@ -475,8 +510,8 @@ bool random_bytes(void *ctx, uint8_t *out, size_t len) {
     memset(out, 0x5a, len);
     return true;
 }
-size_t script_health_fill(script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
-    (void)arg;
+size_t script_health_fill(const struct script_run *asks, script_health_table_t which, uint32_t arg, uint8_t *buf, size_t cap) {
+    (void)asks, (void)arg;
     memset(buf, (int)which, cap);
     return cap;
 }
@@ -508,6 +543,7 @@ void stub_reset(void) {
     snprintf(stub_sh.login_user, sizeof(stub_sh.login_user), "ann");
     snprintf(stub_sh.cwd, sizeof(stub_sh.cwd), "/");
     stub_piped_in = stub_piped_out = false;
+    stub_line = nbehind = 0;
     stub_http_step = 0;
     reads = 0;
     stub_room = 512;

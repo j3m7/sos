@@ -26,11 +26,8 @@ size_t lua_fp_size(void);
 // Core 1, around a script: `mem` is lua_fp_size() bytes, aligned to 8.
 void lua_fp_begin(void *mem);
 void lua_fp_end(void);
-// With an arena only, as is lua_fp_peak(). Core 0, after it reset core 1 under a script: its memory goes, so
-// nothing may point to it.
-void lua_fp_forget(void);
 
-// The reserve's most bytes held by the running or last script, for the tests' and `mem`'s eyes.
+// Core 1, before lua_fp_end(), with an arena only: the most of the reserve that this script has held.
 size_t lua_fp_peak(void);
 
 // Without an arena: raises "not enough memory" in the running script (lua_core1.c). Doesn't return.

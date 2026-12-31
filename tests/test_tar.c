@@ -393,7 +393,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
 static uint8_t in_data[1 << 20];
 static size_t in_len, in_pos, in_chunk = 700;
 static bool in_piped, in_fails, in_gap;
-static int failed_calls;
+static int failed_calls, failed_cut;    // and those that say the output is cut
 
 bool shell_input_piped(const shell_t *s) {
     (void)s;
@@ -428,8 +428,8 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
 }
 
 void shell_job_failed(shell_t *s) {
-    (void)s;
     failed_calls++;
+    failed_cut += !s->job.whole;            // shell_job_failed_whole()
 }
 
 // files.c's cat-files (a file form's producer): nothing here has stages to tell.
@@ -2597,25 +2597,56 @@ TEST(c_to_the_output_stopped) {
     CHECK_EQ(failed_calls, 1);
     cancel_after = 0;
     err_len = 0;
-    failed_calls = 0;
+    failed_cut = 0;
     run("tar c nothing-here");
     CHECK(strstr(err, "nothing to archive") != NULL);
-    CHECK_EQ(failed_calls, 1);
+    CHECK_EQ(failed_cut, 1);
     out_piped = msgs_apart = false;
     check_released();
 }
 
-// To the output a skipped path is said and the command succeeds: a failure would make the next
-// command drop the archive.
+// To the output a skipped path is said and the command fails, but what it writes is a whole archive of the rest: the
+// next command gets it all and isn't told that it is cut. One that is stopped after that is cut.
 TEST(c_to_the_output_past_a_skipped_path) {
     setup();
     static tt_entry_t e[32];
     c_tree(e);
     out_piped = msgs_apart = true;
+    for (int z = 0; z < 2; z++) {
+        run(z ? "tar cz t" : "tar c t");
+        size_t len = out_len;
+        uint8_t *want = malloc(len);
+        memcpy(want, out, len);
+        err_len = 0;
+        failed_calls = failed_cut = 0;
+        run(z ? "tar cz nothing-here t" : "tar c nothing-here t");
+        CHECK(strstr(err, "tar: nothing-here: no such file or directory\n") != NULL);
+        CHECK(strstr(err, "6 files, 16 directories, 1 skipped: ") != NULL);
+        CHECK(len && out_len == len && !memcmp(out, want, len));
+        CHECK_EQ(failed_calls, 1);
+        CHECK_EQ(failed_cut, 0);
+        free(want);
+    }
     err_len = 0;
-    failed_calls = 0;
-    run("tar c t nothing-here");
-    CHECK(strstr(err, "nothing-here: no such file or directory") != NULL);
+    failed_calls = failed_cut = 0;
+    fs_mem_fail(FS_MEM_READDIR, 1, FS_IO);      // a directory that can't be read
+    run("tar c t/a.txt t");
+    fs_mem_fail(FS_MEM_READDIR, 0, FS_OK);
+    CHECK(strstr(err, "1 skipped: ") != NULL);
+    CHECK(failed_calls > 0);
+    CHECK_EQ(failed_cut, 0);
+    err_len = 0;
+    failed_calls = failed_cut = 0;
+    write_space = 100;
+    tick = 20000;
+    cancel_after = 5;
+    run("tar c nothing-here t");
+    CHECK(strstr(err, "stopped: Ctrl-C; the archive is incomplete\n") != NULL);
+    CHECK_EQ(failed_calls, 2);
+    CHECK_EQ(failed_cut, 1);
+    cancel_after = 0;
+    failed_calls = failed_cut = 0;
+    run("tar c t");
     CHECK_EQ(failed_calls, 0);
     out_piped = msgs_apart = false;
     check_released();

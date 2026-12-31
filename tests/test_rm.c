@@ -252,9 +252,9 @@ const char *pkgpack_cwd_nth(unsigned i, const shell_t **s) {
 static const char *lua_cwd;     // NULL: none runs
 static const shell_t *lua_sh;
 
-const char *script_host_cwd(const shell_t **s) {
-    *s = lua_sh;
-    return lua_cwd;
+const char *script_host_cwd(unsigned i, const shell_t **s) {      // the second of two
+    *s = i ? lua_sh : NULL;
+    return !lua_cwd ? NULL : i == 0 ? "/elsewhere" : i == 1 ? lua_cwd : NULL;
 }
 
 // ls asks for its columns: no terminal here, so a name a line.

@@ -18,9 +18,9 @@ DESCRIPTION
     On a Pico Plus 2 W core 1's own stack is 12 KB, and each script brings
     one of 32 KB: the interpreter runs without the processor's privilege
     there, with only its own memory to write. When the heap is short that
-    stack is in PSRAM, so the script starts all the same but runs slower,
-    mostly by 1 to 8 %; 'ps' says "slow stack" then. With -s it is always in
-    the heap.
+    stack is in PSRAM, so the script starts all the same but runs slower:
+    mostly by 1 to 8 %, one that makes strings all the time by up to 65 %;
+    'ps' says "slow stack" then. With -s it is always in the heap.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
@@ -32,11 +32,16 @@ DESCRIPTION
     without running any of the script's code). The output goes to the shell
     that started the script, and Ctrl-C stops it, as does ending the session.
 
-    One script runs at a time. On a Pico Plus 2 W it runs beside up to three
-    compiled programs ('man native'): while it waits they work, and those
-    that compute share the core evenly with it. An open prompt counts as the
-    running script. While four programs run ("core 1 has no place for another
-    script ('ps')"), or a card job such as 'sd check', none can start.
+    On a Pico 2 W one script runs at a time. On a Pico Plus 2 W up to four
+    run at once, together with compiled programs ('man native'): from
+    several sessions, with '&', with 'lua -b', from cron. While one waits
+    the others work, and those that compute share the core evenly: two take
+    twice as long each, or up to 3 times when both use much memory, as they
+    share the PSRAM's cache too. An open prompt has a place too. A fifth is
+    refused ("core 1 has no place for another script ('ps')"), and so is one
+    the memory has no room for: of scripts with the default 2 MB three fit,
+    a fourth needs a smaller -m. While a card job such as 'sd check' runs,
+    none can start. Scripts can't be piped into each other.
 
     Quote the code after -e with '...': the shell takes quotes, '|', '>' and
     ';' for itself and refuses brackets, '<' and '&' (QUOTING in 'man
@@ -53,8 +58,9 @@ DESCRIPTION
 
     'lua -b <file>' runs a script in the background with no shell: its output
     goes to the log, a line at a time (dmesg; at most 10 lines a second, the
-    rest counted as dropped), and its end is logged. 'ps' shows the running
-    script, 'kill <id>' stops it wherever it runs ('man kill'). If the card
+    rest counted as dropped), and its end is logged. On a Pico Plus 2 W
+    several run so, each logging under its own name. 'ps' shows them,
+    'kill <id>' stops one wherever it runs ('man kill'). If the card
     has /var/lua/autorun.lua it starts in the background a few seconds after
     boot, except after a crash or watchdog reset (then start it by hand). Use
     'lua ./-x' to run a file whose name starts with '-', here -x.

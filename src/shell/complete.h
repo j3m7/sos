@@ -76,7 +76,8 @@ typedef struct {
 // command or word marked SHELL_PATH, every word that isn't one of its words is a path, and so is
 // the last word: then the entries of the directory it names that start with what follows its
 // last '/' match too (only directories with SHELL_DIR). After an unquoted '>' or '>>' (the
-// shell's redirect, on any command) the word is a path; after that path, nothing. Words that
+// shell's redirect, on any command) the word is a path, but none that starts with an unquoted '&'
+// (2>&1); after that path, nothing. Words that
 // come from a function (SHELL_VALUES_OF, shell.h) are offered like the others, when they pass
 // the same check as file names.
 //
