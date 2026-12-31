@@ -85,7 +85,7 @@ jobs:
                 src/shell/charwidth* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
                 src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.h | src/core/memlimit.h | \
                 src/core/sealer.h | src/core/utf8cut.h | \
-                tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
+                tests/data/native/* | tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
               esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
                 echo "not documentation: $f"
