@@ -128,6 +128,9 @@ typedef struct {
     // The card a write's first chunk landed on (script_bridge.h, LR_WRITE_*). Not a Lua permission
     // (#415): the host's file service keeping one write on one card (#446).
     files_card_t write_card;
+    // The file that write made (fs_file_id()): its appends, rename and removal are for it alone,
+    // whatever the path names by then.
+    fs_id_t write_id;
 #endif
 #if SCRIPT_FILES
     openfiles_t *files;                 // what it keeps open (script_files.h); NULL: nothing
@@ -521,16 +524,27 @@ static void serve_write(job_t *j) {
     }
     // A download's .part (LR_WRITE_NEW) is private until it takes its mode at the finish's rename
     // (permissions.md §5).
-    unsigned mode = FS_O_WRITE | FS_O_CREATE |
-                    (j->ans->offset == LR_WRITE_FIRST ? FS_O_TRUNC
-                     : j->ans->offset == LR_WRITE_NEW ? FS_O_EXCL | FS_O_PRIVATE : FS_O_APPEND);
+    bool more = j->ans->offset == LR_WRITE_MORE;
+    unsigned mode = FS_O_WRITE |
+                    (more ? FS_O_APPEND
+                     : j->ans->offset == LR_WRITE_NEW ? FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE
+                                                      : FS_O_CREATE | FS_O_TRUNC);
     fs_err_t err = fs_open(&f, cred_of(j), path, mode);
     if (err == FS_EXIST) {
         req_error(j, "exists (move or remove it)");
         return;
     }
     size_t n = 0;
+    fs_id_t id;
+    if (err == FS_OK && (err = fs_file_id(&f, &id)) != FS_OK)
+        fs_close(&f);
+    if (err == FS_OK && more && (id.ino != j->write_id.ino || id.gen != j->write_id.gen)) {
+        fs_close(&f);
+        req_error(j, "the file was moved or replaced while being written");
+        return;
+    }
     if (err == FS_OK) {
+        j->write_id = id;
         fs_err_t we = fs_write(&f, j->job->data, j->ans->len, &n);
         fs_err_t ce = fs_close(&f);
         // A short write (FS_NOSPC) is said after the close's own result, as before.
@@ -591,6 +605,11 @@ static void serve_remove(job_t *j) {
         req_error(j, FILES_CARD_CHANGED);
         return;
     }
+    const char *other = files_not_made(cred_of(j), path, &j->write_id);
+    if (other) {
+        req_error(j, other);
+        return;
+    }
     fs_err_t err = fs_remove(cred_of(j), path);
     if (err != FS_OK)
         req_error(j, fs_strerror(err));
@@ -630,6 +649,11 @@ static void serve_rename(job_t *j) {
     // Only on the card its pieces went to (#446).
     if (files_card_changed(j->write_card)) {
         req_error(j, FILES_CARD_CHANGED);
+        return;
+    }
+    const char *other = files_not_made(cred_of(j), from, &j->write_id);
+    if (other) {
+        req_error(j, other);
         return;
     }
     // The root is never in the way: f_stat() refused it, where fs_stat() gives a directory, and

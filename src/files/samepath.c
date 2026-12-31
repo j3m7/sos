@@ -111,3 +111,23 @@ const char *samepath_refusal(samepath_t r) {
     }
     return NULL;
 }
+
+// The fs_stat_t (296 bytes) is in this frame only.
+__attribute__((noinline)) samepath_made_t samepath_made(const fs_cred_t *who, const char *path,
+                                                        const fs_id_t *made, fs_err_t *err) {
+    fs_stat_t st;
+    *err = fs_stat(who, path, &st);
+    if (*err != FS_OK)
+        return *err == FS_NOENT || *err == FS_NOPATH || *err == FS_NOTDIR ? MADE_GONE : MADE_UNKNOWN;
+    return st.kind == FS_KIND_FILE && st.id.ino == made->ino && st.id.gen == made->gen
+               ? MADE_SAME : MADE_OTHER;
+}
+
+const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
+    fs_err_t err;
+    samepath_made_t at = samepath_made(who, path, made, &err);
+    return at == MADE_SAME    ? NULL
+           : at == MADE_GONE  ? "the temporary file is gone"
+           : at == MADE_OTHER ? "another file is in the temporary file's place"
+                              : fs_strerror(err);
+}
