@@ -15,19 +15,22 @@
 #include <string.h>
 #include <unistd.h>
 
+#define FREE 1u
+#define BEFORE_FREE 2u
 struct block {
     struct block *before;       // only while that is free
     size_t size;                // and FREE, BEFORE_FREE
-    struct block *next, **link; // while it is free: the next of its list, and what points here
+    struct block *next;         // while it is free: the next of its list,
+    uintptr_t link;             // and the address of what points here, made odd
 };
-#define FREE 1u
-#define BEFORE_FREE 2u
+// `link` can come to lie where an earlier block had its size. Odd, that still reads as free: see free().
+#define ODD(pointer) ((uintptr_t)(pointer) | FREE)
 #define SIZE(b) ((b)->size & ~7u)
 #define AT(b, n) ((struct block *)((char *)(b) + (n)))
 #define MEMORY(b) ((void *)((char *)(b) + 8))
 #define BLOCK(p) ((struct block *)((char *)(p) - 8))
 #define SMALLEST 16u
-#define LARGEST (1u << 24)      // as much memory as the chip can address: no block and no heap is larger
+#define LARGEST (1u << 24)      // as much memory as the chip can address: no block in use is larger
 
 // The lists: one for each multiple of 8 up to 16 << STEPS, then 1 << STEPS for each power of two.
 #define STEPS 2
@@ -49,6 +52,8 @@ static int highest(uint32_t word) {         // bit that is set
 static unsigned list_of(size_t size) {
     if (size < 16u << STEPS)
         return size >> 3;
+    if (size >= LARGEST)                    // several that became one; malloc() looks at sizes in its own list
+        return LISTS - 1;
     int e = highest(size);
     return ((unsigned)(e - STEPS - 2) << STEPS) + ((size >> (e - STEPS)) & ((1u << STEPS) - 1));
 }
@@ -62,15 +67,23 @@ static size_t size_for(size_t n) {
     return n <= SMALLEST - 4 ? SMALLEST : (n + 4 + 7) & ~7u;
 }
 
-// Out of its list.
+static void damaged(void) {
+    write(2, "the heap is damaged\n", 20);
+    abort();
+}
+
+// Out of its list. A program that writes past a block can have spoiled `link`: then it ends here, or by a fault when that isn't
+// an address of its own, before anything is written there.
 static void take(struct block *b) {
-    struct block *next = b->next, **link = b->link;
-    *link = next;
+    struct block *next = b->next;
+    if (*(struct block **)(b->link - FREE) != b)
+        damaged();
+    *(struct block **)(b->link - FREE) = next;
     if (next) {
-        next->link = link;
+        next->link = b->link;
         return;
     }
-    unsigned l = (unsigned)((uintptr_t)link - (uintptr_t)lists) / sizeof *lists;
+    unsigned l = (unsigned)(b->link - (uintptr_t)lists) / sizeof *lists;
     if (l < LISTS)                          // it was the only one
         some[l >> 5] &= ~(1u << (l & 31));
 }
@@ -94,10 +107,10 @@ static void give(struct block *b, size_t size) {
     unsigned l = list_of(size);
     struct block *first = lists[l];
     b->next = first;
-    b->link = &lists[l];
+    b->link = ODD(&lists[l]);
     lists[l] = b;
     if (first)
-        first->link = &b->next;
+        first->link = ODD(&b->next);
     else
         some[l >> 5] |= 1u << (l & 31);
 }
@@ -247,7 +260,7 @@ void *memalign(size_t to, size_t n) {
         errno = ENOMEM;
         return NULL;
     }
-    char *p = malloc(size + to + SMALLEST);
+    char *p = malloc(size + to);              // a block of 8 more: at worst p is 8 bytes behind such an address
     if (!p)
         return NULL;
     char *at = (char *)(((uintptr_t)p + to - 1) & ~(uintptr_t)(to - 1));

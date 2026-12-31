@@ -110,8 +110,12 @@ done
 # The heap, with every block looked at after each call.
 for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/heap.c -o "out/heap$level"
-    MEM=$((6 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" || true
-    if [ "$(tail -1 "$work/sos$level")" = "a block freed twice: right" ]; then
+    MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" || true
+    status=0
+    said=$("${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" spoil 2>&1) || status=$?
+    if [ "$said, $status" != "the heap is damaged, 134" ]; then
+        echo "heap, $level: a spoiled block: $said, $status"; failed=1
+    elif [ "$(tail -2 "$work/sos$level")" = $'18 MB free: right\na block freed twice: right' ]; then
         echo "heap, $level: right"
     else
         echo "heap, $level:"; tail -3 "$work/sos$level"; failed=1

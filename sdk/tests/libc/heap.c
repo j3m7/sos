@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// heap.c [<rounds> [<calls>]]: the library's heap, for tests/libc.sh. First as every program has it; then a second one with its insides
+// heap.c [<rounds> [<calls>] | spoil]: the library's heap, for tests/libc.sh. First as every program has it; then a second one with its insides
 // open, in memory of this test's: random calls in heaps that are soon full, in one of 3.5 MB, and with memory taken in between by
 // sbrk(). After each call the whole heap is looked at, and what is in each block.
 #include <errno.h>
@@ -26,6 +26,8 @@ static void twice(void) {
     free(big); free(big);
     free(a); free(b); free(c); free(last);
 }
+
+static void *more(size_t n) { return sbrk((intptr_t)n); }   // the program's own memory, for a heap larger than any block
 
 static char *room;
 static size_t at, top;
@@ -69,7 +71,7 @@ static void whole(void) {
         struct block **from = &lists[l];
         for (struct block *b = lists[l]; b; from = &b->next, b = b->next, listed++) {
             struct block *next = AT(b, SIZE(b));
-            MUST(b->link == from && list_of(SIZE(b)) == l && (b->size & 7) == FREE && SIZE(b) >= SMALLEST);
+            MUST(b->link == ODD(from) && list_of(SIZE(b)) == l && (b->size & 7) == FREE && SIZE(b) >= SMALLEST);
             MUST(!(next->size & FREE) && next->size & BEFORE_FREE && next->before == b);
         }
     }
@@ -88,7 +90,13 @@ static void holds(int i, size_t n) {
     MUST(!n || p[n - 1] == c);
 }
 
+// Blocks that were freed, some to be freed once more. Not those whose memory the program got again since.
+static char *gone[32];
+
 static void got(int i, void *p, size_t n) {
+    for (int k = 0; k < 32; k++)
+        if (gone[k] > (char *)p - 4 && gone[k] - 4 < (char *)p + h_usable(p))
+            gone[k] = NULL;
     MUST(!((uintptr_t)p & 7) && h_usable(p) >= n && (char *)p >= room && (char *)p + h_usable(p) <= room + at);
     mine[i].p = p;
     mine[i].n = n;
@@ -102,6 +110,7 @@ static void again(size_t size) {
     memset(lists, 0, sizeof lists);
     memset(some, 0, sizeof some);
     memset(mine, 0, sizeof mine);
+    memset(gone, 0, sizeof gone);
     end = first = NULL;
 }
 
@@ -157,11 +166,14 @@ static void walk(size_t size, int shift, int between, int calls) {
         } else {
             holds(i, mine[i].n);
             h_free(mine[i].p);
-            if (what == 11)
-                h_free(mine[i].p);
+            gone[rnd(32)] = (char *)mine[i].p;
             mine[i].p = NULL;
         }
         whole();
+        if (!rnd(4)) {
+            h_free(gone[rnd(32)]);
+            whole();
+        }
     }
     for (int i = 0; i < BLOCKS; i++) {
         if (mine[i].p)
@@ -211,6 +223,15 @@ static void places(void) {
     h_free(b);
     whole();
     MUST(first->size & FREE && AT(first, SIZE(first)) == end);
+    // A block freed twice, when what the list keeps in a free block lies where its size was.
+    again(1 << 16);
+    a = h_malloc(100), b = h_malloc(40);
+    first = BLOCK(a);
+    h_free(a);
+    h_free(b);
+    MUST(h_malloc(92) == a);
+    h_free(b);
+    whole();
     puts("places: right");
 }
 
@@ -236,7 +257,39 @@ static void sizes(void) {
     puts("sizes: right");
 }
 
+// Two neighbours of 9 MB, which are more than the largest block when both are free. Only with memory for it.
+static void large(void) {
+    room = more((20 << 20) + 7);
+    if (room == (char *)-1)
+        return;
+    room = (char *)(((uintptr_t)room + 7) & ~(uintptr_t)7);
+    again(20 << 20);
+    char *a = h_malloc(9 << 20), *b = h_malloc(9 << 20);
+    MUST(a && b && h_malloc(10));
+    first = BLOCK(a);
+    h_free(a);
+    h_free(b);
+    whole();
+    MUST(h_malloc(15 << 20) == a);
+    whole();
+    puts("18 MB free: right");
+}
+
+// A program that wrote past a block: it is ended at the first use of what it spoiled.
+static void spoil(void) {
+    char *a = malloc(100), *b = malloc(100), *c = malloc(100);
+    free(b);
+    for (int i = 25; i < 30; i++)
+        ((uintptr_t *)a)[i] = (uintptr_t)a | 1;
+    free(c);
+    puts("not noticed");
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "spoil")) {
+        spoil();
+        return 0;
+    }
     int rounds = argc > 1 ? atoi(argv[1]) : 1, calls = argc > 2 ? atoi(argv[2]) : 2500;
     twice();
     room = malloc((7 << 20) / 2 + 16);
@@ -252,6 +305,7 @@ int main(int argc, char **argv) {
     places();
     sizes();
     free(room);
+    large();
     twice();
     puts("a block freed twice: right");
     return 0;
