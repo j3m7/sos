@@ -634,25 +634,31 @@ bool cron_reboot_refused(const shell_t *sh, unsigned *up_s) {
     return cron_is_runner(sh) && up < CRON_REBOOT_MIN_S;
 }
 
-#define OTHERS_SAID 400
+#define OTHERS_SAID (3 * SHELL_PATH_MAX + 160)
 
-// Why root's schedule doesn't run `path`, and what to do about `at` (cron_port_untrusted()'s).
+// Why root's schedule doesn't run `path`, and what to do; `at` is cron_port_untrusted()'s. Never to take a directory
+// from whoever has it: it may be their home.
 static void others_say(char *out, size_t size, const char *path, const char *why, const char *at) {
-    int n = snprintf(out, size, "%.100s %s: root's schedule doesn't run it", path, why);
-    if (at[0] && n > 0 && (size_t)n < size)
-        snprintf(out + n, size - (size_t)n, ". First 'chown root %.100s' and 'chmod go-w %.100s'", at, at);
+    if (!strcmp(path, at))
+        snprintf(out, size, "%.*s %s: root's schedule doesn't run it. First 'chown root %s' and 'chmod go-w %s'",
+                 SHELL_PATH_MAX, path, why, at, at);
+    else
+        snprintf(out, size, "%.*s %s%s%s%s: root's schedule doesn't run it. Move it to a directory of root's, as /root",
+                 SHELL_PATH_MAX, path, why, at[0] ? " (" : "", at, at[0] ? ")" : "");
 }
 
 __attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path) {
     if (!cron_is_runner(sh) || !shell_is_root(sh) || !run)
         return false;
-    char at[SHELL_PATH_MAX], said[OTHERS_SAID];
+    char at[SHELL_PATH_MAX];
     const char *why = cron_port_untrusted(0, path, at, sizeof(at));
     if (!why)
         return false;
-    if (!run->others) {
-        others_say(said, sizeof(said), path, why, at);
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u refused: %s", run->num, said);
+    if (!run->others) {                 // three lines: one of the log has 160 bytes
+        const unsigned n = run->num;
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u refused: %s", n, path);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u: it %s", n, why);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u: 'cron' says what to do", n);
     }
     run->others = true;
     return true;
@@ -1448,7 +1454,9 @@ static void list(shell_t *sh) {
         char *said = e->uid ? NULL : heap_alloc(HEAP_SHELL, OTHERS_SAID);
         if (said && others_can_change(e, said, OTHERS_SAID))
             shell_printf(sh, "    refused: %s\n", said);
-        else
+        else if (said)
+            said[0] = '\0';
+        if (!said || !said[0] || e->note != NOTE_OTHERS)
             note_shown(sh, n, e, "    ");
         heap_release(HEAP_SHELL, said);
     }

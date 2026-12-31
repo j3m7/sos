@@ -15,6 +15,9 @@
 #include "native/native.h"
 #include "time/timesync.h"
 
+#include <stdio.h>
+#include <string.h>
+
 static bool card_mount(shell_t *sh) {
     return sdcard_mount(sh);
 }
@@ -36,20 +39,37 @@ static const char *card_look(const void *who, const char *path, make_stat_t *st)
     return NULL;
 }
 
+// Root's make doesn't read what others can change: its lines would run with root's rights. NULL, or that.
+static __attribute__((noinline)) const char *others_can_change(const fs_cred_t *who, const char *path) {
+    static char said[2 * SHELL_PATH_MAX + 240];
+    char at[SHELL_PATH_MAX];
+    const char *why = who->uid ? NULL : files_untrusted_why(who, 0, path, at, sizeof(at));
+    if (!why)
+        return NULL;
+    int n = snprintf(said, sizeof(said), "%s: root's make doesn't read it. Build as a user, then "
+                     "'sudo pkg install' what 'pkg build' makes", why);
+    if (!strcmp(at, path))
+        snprintf(said + n, sizeof(said) - (size_t)n, "; or 'chown root %s' and 'chmod go-w %s'", at, at);
+    return said;
+}
+
 static const char *card_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
     if (!f)
         return "out of memory";
-    const char *why = NULL;
     fs_err_t err = fs_open(f, who, path, FS_O_READ);
     if (err != FS_OK) {
         heap_release(HEAP_FILES, f);
         return fs_strerror(err);
     }
+    // The file that is open: nothing else of core 0 runs until it is read.
+    const char *why = others_can_change(who, path);
     uint64_t size = fs_size(f);
     char *p = NULL;
     *len = 0;
-    if (size > max)
+    if (why)
+        ;
+    else if (size > max)
         why = "too large for a Makefile";
     else if (!(p = heap_alloc_reserved_in(HEAP_SHELL, HEAP_BULK, (size_t)size + 1)))
         why = "out of memory";
@@ -62,10 +82,6 @@ static const char *card_load(const void *who, const char *path, size_t max, char
     else
         *text = p;
     return why;
-}
-
-static bool card_warn(shell_t *sh, const char *path) {
-    return files_warn_untrusted(sh, "make", path);
 }
 
 static make_rm_t card_remove(const void *who, const char *path, const char **why) {
@@ -94,7 +110,7 @@ static uint32_t card_id(void) {
 
 static const make_fs_t card = {
     .card = card_id, .mount = card_mount, .who = card_who, .resolve = path_resolve, .look = card_look, .load = card_load,
-    .warn = card_warn, .remove = card_remove, .now = card_now, .stopping = native_stopping, .us = shell_now_us, .note = card_note,
+    .remove = card_remove, .now = card_now, .stopping = native_stopping, .us = shell_now_us, .note = card_note,
 };
 
 static void run_make(shell_t *sh, int argc, char **argv) {

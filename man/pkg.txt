@@ -122,8 +122,16 @@ MAKING ONE
     'tree: sdk/out/card/licences' adds the licences that have to go with the
     program, from the package cc, which has to be installed.
 
-    Root doesn't build: a Makefile runs commands. Build another's sources
-    only if you would run their program: 'make -n' shows the commands.
+    Root doesn't build: a Makefile runs commands. Build as a user, and
+    install for everybody as root:
+
+      alice@sos> pkg build -s ~/pack.key
+      alice@sos> sudo pkg install hello-1.0.0.tgz
+
+    What is installed so is root's, and alice can't change it. Root must have
+    added pack.key.pub once ('pkg key add'); without -s the second line needs
+    --unsigned. Build another's sources only if you would run their program:
+    'make -n' shows the commands.
 
     The files taken are listed, and hello-1.0.0.tgz is in the working
     directory; -f replaces one that is there. Without -s it

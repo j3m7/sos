@@ -105,13 +105,20 @@ WHEN IT STOPS
     card is changed, make stops and removes nothing.
 
 ROOT
-    The lines run with your rights. A root shell says so once when the
-    Makefile, or a file it includes, isn't root's alone to change:
+    The lines run with your rights. Root's make, also with sudo, in a
+    script and in the schedule, reads no Makefile that someone else can
+    change, and no such file that it includes: one that isn't root's, that
+    group or others can write, or that has such a directory anywhere above
+    it. It stops before the first line runs, with -n too, and says what to do:
 
-        make: warning: /home/ann/Makefile isn't root's, or group or others
-        can write it: read it before you trust it
+        make: Makefile: is in a directory that isn't root's alone: root's
+        make doesn't read it. Build as a user, then 'sudo pkg install' what
+        'pkg build' makes
 
-    and goes on (see 'man sh').
+    That is the way for a program that everybody is to have: only its
+    installation needs root, and what is installed is root's ('man pkg').
+    Only the Makefiles are looked at: what their lines start, a compiler or
+    a script, is yours to know.
 
 TIMES
     make goes by the files' times. A file copied with its date (SFTP, tar) has

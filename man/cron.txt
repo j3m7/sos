@@ -107,16 +107,18 @@ WHAT RUNS
     'sh' script that someone else can change: one that isn't root's, that
     group or others can write, or that has such a directory anywhere above
     it. 'cron add' refuses it, a run refuses it too, also as a line of
-    another script, the log says which file and why, and 'cron' shows it at
-    the entry. To put it right, as root:
+    another script. The log says which file and why, and 'cron' shows it at
+    the entry with what to do: for a file
 
         chown root /srv/backup.sh
         chmod go-w /srv/backup.sh
 
-    and the same for a directory it names. A Lua script of root's runs as
-    "nobody" and is only warned of, at 'cron add' and in the log at each
-    run. For a user's entry 'cron add' warns when others than the user and
-    root can change the file. Keep a scheduled script private to its owner.
+    and if a directory above it is someone else's, move the script to one of
+    root's, such as /root. A Makefile is asked the same by 'make'. A Lua
+    script of root's runs as "nobody" and is only warned of, at 'cron add'
+    and in the log at each run. For a user's entry 'cron add' warns when
+    others than the user and root can change the file. Keep a scheduled
+    script private to its owner.
 
     A command that asks a question stops the task ("it asks a question").
 

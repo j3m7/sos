@@ -126,19 +126,40 @@ TEST(removes) {
     CHECK(strstr(logged, "removed /w/x.o"));
 }
 
-// Root's make on a file that others can change: one line, and it goes on.
-TEST(warns_root) {
-    put("/w/theirs", "all:\n", 0644);
-    said[0] = '\0';
-    CHECK(!card->warn(&sh, "/w/theirs"));
-    CHECK(!said[0]);
-    static const shell_io_t io;
-    shell_t root = {.io = &io, .login_uid = SHELL_UID_ROOT};
-    CHECK(card->warn(&root, "/w/theirs"));
-    CHECK(strstr(said, "make: warning: /w/theirs isn't root's"));
-    said[0] = '\0';
-    CHECK(!card->warn(&root, "/w/none"));
-    CHECK(!said[0]);
+// Root's make reads nothing that others can change: the file by its owner, group or others, or a directory above it.
+TEST(refuses_for_root) {
+    static const struct { const char *path; uint16_t owner, mode, top_owner, top_mode; const char *at; } t[] = {
+        {"/r/d/ok", 0, 0644, 0, 0755, NULL},
+        {"/r/d/owner", 1000, 0644, 0, 0755, "/r/d/owner"},
+        {"/r/d/group", 0, 0664, 0, 0755, "/r/d/group"},
+        {"/r/d/others", 0, 0646, 0, 0755, "/r/d/others"},
+        {"/r/d/above1", 0, 0644, 1000, 0755, "/r"},
+        {"/r/d/above2", 0, 0644, 0, 0775, "/r"},
+        {"/r/d/above3", 0, 0644, 0, 0757, "/r"},
+        {"/r/d/sticky", 0, 0644, 0, 01777, NULL},
+    };
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/r"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/r/d"), FS_OK);
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+        put(t[i].path, "all:\n", t[i].mode);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, t[i].path, t[i].owner, t[i].owner), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r", t[i].top_owner, t[i].top_owner), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r", t[i].top_mode), FS_OK);
+        char *text = NULL, want[80];
+        size_t len = 0;
+        const char *why = card->load(&FS_ROOT, t[i].path, 100, &text, &len);
+        snprintf(want, sizeof want, "; or 'chown root %s' and 'chmod go-w %s'", t[i].path, t[i].path);
+        CHECK(t[i].at ? why && strstr(why, "Build as a user, then 'sudo pkg install'") && !text : !why && len == 5);
+        if (t[i].at)                    // a directory may be somebody's home: nothing is said of taking it
+            CHECK(!strcmp(t[i].at, t[i].path) ? strstr(why, want) != NULL : !strstr(why, "chown"));
+        heap_release(HEAP_SHELL, text);
+        text = NULL;
+        CHECK(card->load(&ALICE, t[i].path, 100, &text, &len) == NULL);      // a user's isn't asked
+        heap_release(HEAP_SHELL, text);
+    }
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0);
+    CHECK_EQ(heap_tag_used(HEAP_FILES), 0);
 }
 
 TEST(clock) {
@@ -161,7 +182,7 @@ int main(int argc, char **argv) {
     RUN(looks);
     RUN(loads);
     RUN(removes);
-    RUN(warns_root);
+    RUN(refuses_for_root);
     RUN(clock);
     test_failures += test_unknown_names();
     printf("%d checks, %d failures\n", test_checks, test_failures);

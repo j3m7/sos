@@ -494,6 +494,41 @@ TEST(root_is_warned_about_a_file_that_is_not_roots_alone) {
     card_end();
 }
 
+// `sh` looks at the file when the line starts and reads it a pass later: one that isn't there yet is asked for who could
+// put it there meanwhile. A sticky directory lets everybody.
+TEST(a_file_that_is_not_there_yet) {
+    card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/ann"), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/ann", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/inbox"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/inbox/roots"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/inbox", 01777), FS_OK);
+    char at[32];
+    static const struct { const char *path, *at; } t[] = {
+        {"/x.sh", ""}, {"/ann/x.sh", "/ann"}, {"/ann/none/x.sh", "/ann"}, {"/inbox/x.sh", "/inbox"},
+        {"/inbox/none/x.sh", "/inbox"}, {"/inbox/roots/x.sh", ""}, {"/ann", ""}, {"/inbox/roots", "/inbox"},
+    };
+    shell_of(SHELL_UID_ROOT);
+    scheduled = true;
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+        const char *no = files_untrusted_why(&FS_ROOT, 0, t[i].path, at, sizeof at);
+        CHECK(!strcmp(at, t[i].at) && !no == !*t[i].at);
+        CHECK((resolved(t[i].path) == NULL) == (no != NULL));
+    }
+    scheduled = false;
+    CHECK(resolved("/ann/x.sh") != NULL && said[0] == '\0');     // by hand: the read says that it isn't there
+    // What can't be looked at isn't vouched for: the file, then its directory.
+    put_as(0, 0644, "/x.sh", "echo\n");
+    for (unsigned nth = 1; nth < 3; nth++) {
+        fs_mem_fail(FS_MEM_STAT, nth, FS_IO);
+        CHECK(files_untrusted_why(&FS_ROOT, 0, "/x.sh", NULL, 0) != NULL);
+        fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+    }
+    CHECK(files_untrusted_why(&FS_ROOT, 0, "/x.sh", NULL, 0) == NULL);
+    card_end();
+}
+
 // The directory a file is in, when its path is over 255 bytes, isn't looked at: the file is then
 // not vouched for (#1427; it used to pass). No command names a file there yet; `tar x`, `unzip`
 // and SFTP make such places. At 255 bytes the directory is looked at as any other.
@@ -610,6 +645,7 @@ TEST(a_script_unmarked_given_away_or_swapped_between_two_reads) {
 TEST_MAIN(
     RUN(any_path_resolves_for_every_shell);
     RUN(root_is_warned_about_a_file_that_is_not_roots_alone);
+    RUN(a_file_that_is_not_there_yet);
     RUN(a_file_in_a_directory_past_255_bytes_is_not_vouched_for);
     RUN(a_script_is_read_to_run_by_owner_and_mode);
     RUN(the_way_to_a_script_needs_search_on_each_directory);

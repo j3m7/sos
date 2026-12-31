@@ -814,10 +814,10 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   directory under `/sys` or `/var/conf` that root leaves writable is writable.
 - **What root chooses to run, and to schedule.** Root may run any executable file, a
   user's included (§7); a root shell says so in one warning line before it runs (`sh`,
-  `lua`, `native`, and `make` for its Makefile and the files that includes) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
+  `lua`, `native`) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
   root's or that group or others can write, and goes on (`files_warn_untrusted()`). Root's schedule doesn't: there nobody reads the line, so a program or
-  `sh` script that someone else can change is refused at each run (§8.1). A Makefile that root's schedule runs
-  with `make` is only warned of.
+  `sh` script that someone else can change is refused at each run (§8.1). Nor does root's `make`
+  read a Makefile, or a file it includes, that someone else can change (the user, 2026-12-31): its lines would run as root.
 - **A script in a shared directory** loads the modules someone else puts beside it (§5).
 - **A user's own mistakes.** `chmod 777` on a home, a script run from another user's
   directory, a key shared between two people.

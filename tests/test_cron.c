@@ -2978,15 +2978,18 @@ TEST(roots_schedule_runs_nothing_others_can_change) {
     untrusted_path2 = "/srv/prog";
     untrusted_why = "is in a directory that isn't root's alone";
     untrusted_at = "/srv";
-#define SAID "/srv/a.sh is in a directory that isn't root's alone: root's schedule doesn't run it. " \
-             "First 'chown root /srv' and 'chmod go-w /srv'"
+#define SAID "/srv/a.sh is in a directory that isn't root's alone (/srv): root's schedule doesn't run it. " \
+             "Move it to a directory of root's, as /root"
     CHECK(as_says(0, "cron", "    refused: " SAID));
     CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "cron: " SAID));
     CHECK(as_says(0, "cron add every 1h -- 'say x | native /srv/prog'", "cron: /srv/prog is in a directory"));
     CHECK(lacks("say x"));
     log_clear();
     CHECK(run_out(1));
-    CHECK(in_log("cron: entry 1 refused: " SAID) && !in_log("ran a"));
+    CHECK(in_log("cron: entry 1 refused: /srv/a.sh\n") && !in_log("ran a"));
+    CHECK(in_log("cron: entry 1: it is in a directory that isn't root's alone\n"));
+    for (const char *l = logged; *l; l = strchr(l, '\n') + 1)
+        CHECK(strcspn(l, "\n") < 130);                          // the log has 160 for it and what it puts before it
     CHECK(in_log("cron: entry 1 'sh /srv/a.sh' ended: refused after"));
     native_runs = 0;
     log_clear();
@@ -2995,7 +2998,7 @@ TEST(roots_schedule_runs_nothing_others_can_change) {
     // Twice in a run: said once, and the rest of the line runs.
     log_clear();
     CHECK(run_out(3));
-    const char *once = strstr(logged, "refused: " SAID);
+    const char *once = strstr(logged, "refused: /srv/a.sh\n");
     CHECK(once && !strstr(once + 1, "refused: /") && in_log("last") && !in_log("ran a"));
     untrusted_path2 = NULL;                                     // put right since: the list has the last run's
     CHECK(as_says(0, "cron", "    refused: someone other than root could change what it runs"));
@@ -3010,10 +3013,20 @@ TEST(roots_schedule_runs_nothing_others_can_change) {
     CHECK(run_out(1) && run_out(2) && run_out(3));
     CHECK(in_log("ran b") && !in_log("refused"));
     CHECK(lacks("refused: /") && lacks("could change"));
-    // No place to name: nothing to do is said.
-    untrusted_path = "/srv/a.sh";
+    // The file itself, or no place to name.
+    untrusted_path = untrusted_at = "/srv/a.sh";
+    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh",
+                  "root's schedule doesn't run it. First 'chown root /srv/a.sh' and 'chmod go-w /srv/a.sh'"));
     untrusted_at = "";
-    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "root's schedule doesn't run it\n"));
+    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "isn't root's alone: root's schedule doesn't run it. Move"));
+    // What the list says of the run before stays, unless it was this.
+    core1_is = CRON_CORE1_TAKEN;
+    untrusted_path = "/srv/prog";
+    CHECK(run_now(2));
+    core1_is = CRON_CORE1_FREE;
+    CHECK(as_says(0, "cron", "    refused: /srv/prog"));
+    CHECK(as_says(0, "cron", "    skipped: another program"));
+    untrusted_path = "/srv/a.sh";
     // A user's entry is asked for that user and only warned of, and root's shell by hand isn't the schedule's.
     CHECK(as_says(0, "cron add -u alice every 1h -- sh /srv/a.sh", "entry 4 added"));
     CHECK(!strcmp(untrusted_asked, "1000 /srv/a.sh"));

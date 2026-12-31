@@ -716,7 +716,7 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         else
             dir = argv[i];
     }
-    if (build && shell_is_root(sh)) {           // cc runs as "nobody" for root, and could write nothing here
+    if (build && shell_is_root(sh)) {           // its lines would have root's rights
         SAY("root doesn't build: a Makefile runs commands. Build as another user");
         shell_job_failed(sh);
         return true;
